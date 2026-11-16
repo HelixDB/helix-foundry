@@ -3,14 +3,14 @@
 
 CREATE TABLE accounts (
   account_id text NOT NULL,
-  name text,
-  industry text,
-  country text,
-  city text,
-  employees integer,
-  segment text,
-  account_manager text,
-  customer_since date,
+  name text NOT NULL,
+  industry text NOT NULL,
+  country text NOT NULL,
+  city text NOT NULL,
+  employees integer NOT NULL,
+  segment text NOT NULL,
+  account_manager text NOT NULL,
+  customer_since date NOT NULL,
   PRIMARY KEY (account_id)
 );
 INSERT INTO accounts (account_id, name, industry, country, city, employees, segment, account_manager, customer_since) VALUES
@@ -57,11 +57,11 @@ INSERT INTO accounts (account_id, name, industry, country, city, employees, segm
 
 CREATE TABLE contacts (
   contact_id text NOT NULL,
-  account_id text,
-  full_name text,
-  title text,
-  email text,
-  role text,
+  account_id text NOT NULL,
+  full_name text NOT NULL,
+  title text NOT NULL,
+  email text NOT NULL,
+  role text NOT NULL,
   PRIMARY KEY (contact_id),
   FOREIGN KEY (account_id) REFERENCES accounts (account_id)
 );
@@ -190,16 +190,16 @@ INSERT INTO contacts (contact_id, account_id, full_name, title, email, role) VAL
 
 CREATE TABLE subscriptions (
   subscription_id text NOT NULL,
-  account_id text,
-  plan text,
-  seats integer,
-  price_per_seat_usd numeric(10,2),
-  discount_pct integer,
-  monthly_amount_usd numeric(12,2),
-  billing text,
-  status text,
-  started_on date,
-  term_months integer,
+  account_id text NOT NULL,
+  plan text NOT NULL,
+  seats integer NOT NULL,
+  price_per_seat_usd numeric(10,2) NOT NULL,
+  discount_pct integer NOT NULL,
+  monthly_amount_usd numeric(12,2) NOT NULL,
+  billing text NOT NULL,
+  status text NOT NULL,
+  started_on date NOT NULL,
+  term_months integer NOT NULL,
   current_term_end date,
   ended_on date,
   cancel_reason text,
@@ -255,12 +255,12 @@ INSERT INTO subscriptions (subscription_id, account_id, plan, seats, price_per_s
 
 CREATE TABLE invoices (
   invoice_id text NOT NULL,
-  subscription_id text,
-  account_id text,
-  issued_on date,
-  due_on date,
-  amount_usd numeric(12,2),
-  status text,
+  subscription_id text NOT NULL,
+  account_id text NOT NULL,
+  issued_on date NOT NULL,
+  due_on date NOT NULL,
+  amount_usd numeric(12,2) NOT NULL,
+  status text NOT NULL,
   paid_on date,
   PRIMARY KEY (invoice_id),
   FOREIGN KEY (subscription_id) REFERENCES subscriptions (subscription_id),
@@ -633,14 +633,14 @@ INSERT INTO invoices (invoice_id, subscription_id, account_id, issued_on, due_on
 
 CREATE TABLE support_tickets (
   ticket_id text NOT NULL,
-  account_id text,
-  requester_id text,
-  opened_at timestamptz,
+  account_id text NOT NULL,
+  requester_id text NOT NULL,
+  opened_at timestamptz NOT NULL,
   closed_at timestamptz,
-  priority text,
-  status text,
-  category text,
-  subject text,
+  priority text NOT NULL,
+  status text NOT NULL,
+  category text NOT NULL,
+  subject text NOT NULL,
   PRIMARY KEY (ticket_id),
   FOREIGN KEY (account_id) REFERENCES accounts (account_id),
   FOREIGN KEY (requester_id) REFERENCES contacts (contact_id)
@@ -977,8 +977,8 @@ INSERT INTO support_tickets (ticket_id, account_id, requester_id, opened_at, clo
 CREATE TABLE product_usage (
   account_id text NOT NULL,
   month text NOT NULL,
-  active_users integer,
-  jobs_scheduled integer,
+  active_users integer NOT NULL,
+  jobs_scheduled integer NOT NULL,
   PRIMARY KEY (account_id, month),
   FOREIGN KEY (account_id) REFERENCES accounts (account_id)
 );
