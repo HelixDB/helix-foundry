@@ -151,6 +151,11 @@
          "prop": "signed_on",
          "op": "\u003c",
          "value": "2026-04-03"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2026-04"
         }
        ],
        "ids": null,
@@ -496,6 +501,71 @@
          "prop": "signed_on",
          "op": "\u003c",
          "value": "2021-01-01"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-02"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-03"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-04"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-05"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-06"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-07"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-08"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-09"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-10"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-11"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-12"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2021"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2021-01"
         }
        ],
        "ids": null,
@@ -532,6 +602,71 @@
           "prop": "signed_on",
           "op": "\u003c",
           "value": "2022-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-02"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-03"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-04"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-05"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-06"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-07"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-08"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-09"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-10"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-11"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-12"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-01"
          }
         ],
         "ids": null,
@@ -567,6 +702,71 @@
           "prop": "signed_on",
           "op": "\u003c",
           "value": "2023-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-02"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-03"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-04"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-05"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-06"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-07"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-08"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-09"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-10"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-11"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-12"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-01"
          }
         ],
         "ids": null,
@@ -602,6 +802,71 @@
           "prop": "signed_on",
           "op": "\u003c",
           "value": "2024-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-02"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-03"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-04"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-05"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-06"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-07"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-08"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-09"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-10"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-11"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-12"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-01"
          }
         ],
         "ids": null,
@@ -637,6 +902,71 @@
           "prop": "signed_on",
           "op": "\u003c",
           "value": "2025-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-02"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-03"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-04"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-05"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-06"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-07"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-08"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-09"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-10"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-11"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-12"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-01"
          }
         ],
         "ids": null,
@@ -672,6 +1002,71 @@
           "prop": "signed_on",
           "op": "\u003c",
           "value": "2026-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-02"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-03"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-04"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-05"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-06"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-07"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-08"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-09"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-10"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-11"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-12"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2026"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2026-01"
          }
         ],
         "ids": null,
@@ -832,6 +1227,11 @@
          "prop": "signed_on",
          "op": "\u003c",
          "value": "2026-03-04"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2026-03"
         }
        ],
        "ids": null,
@@ -1394,6 +1794,11 @@
          "prop": "signed_on",
          "op": "\u003c",
          "value": "2026-02-02"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2026-02"
         }
        ],
        "ids": null,
@@ -1795,6 +2200,16 @@
          "prop": "signed_on",
          "op": "\u003c",
          "value": "2026-01-03"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2026"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2026-01"
         }
        ],
        "ids": null,
@@ -1974,6 +2389,11 @@
          "prop": "signed_on",
          "op": "\u003c",
          "value": "2025-04-04"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2025-04"
         }
        ],
        "ids": null,
@@ -2562,6 +2982,11 @@
          "prop": "signed_on",
          "op": "\u003c",
          "value": "2026-04-10"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2026-04"
         }
        ],
        "ids": null,
@@ -2907,6 +3332,71 @@
          "prop": "signed_on",
          "op": "\u003c",
          "value": "2021-01-01"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-02"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-03"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-04"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-05"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-06"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-07"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-08"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-09"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-10"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-11"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2020-12"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2021"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2021-01"
         }
        ],
        "ids": null,
@@ -2943,6 +3433,71 @@
           "prop": "signed_on",
           "op": "\u003c",
           "value": "2022-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-02"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-03"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-04"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-05"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-06"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-07"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-08"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-09"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-10"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-11"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2021-12"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-01"
          }
         ],
         "ids": null,
@@ -2978,6 +3533,71 @@
           "prop": "signed_on",
           "op": "\u003c",
           "value": "2023-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-02"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-03"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-04"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-05"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-06"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-07"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-08"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-09"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-10"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-11"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2022-12"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-01"
          }
         ],
         "ids": null,
@@ -3013,6 +3633,71 @@
           "prop": "signed_on",
           "op": "\u003c",
           "value": "2024-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-02"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-03"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-04"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-05"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-06"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-07"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-08"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-09"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-10"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-11"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2023-12"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-01"
          }
         ],
         "ids": null,
@@ -3048,6 +3733,71 @@
           "prop": "signed_on",
           "op": "\u003c",
           "value": "2025-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-02"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-03"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-04"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-05"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-06"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-07"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-08"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-09"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-10"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-11"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2024-12"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-01"
          }
         ],
         "ids": null,
@@ -3083,6 +3833,71 @@
           "prop": "signed_on",
           "op": "\u003c",
           "value": "2026-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-02"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-03"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-04"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-05"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-06"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-07"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-08"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-09"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-10"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-11"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2025-12"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2026"
+         },
+         {
+          "prop": "signed_on",
+          "op": "!=",
+          "value": "2026-01"
          }
         ],
         "ids": null,
@@ -3243,6 +4058,11 @@
          "prop": "signed_on",
          "op": "\u003c",
          "value": "2026-03-11"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2026-03"
         }
        ],
        "ids": null,
@@ -3805,6 +4625,11 @@
          "prop": "signed_on",
          "op": "\u003c",
          "value": "2026-02-09"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2026-02"
         }
        ],
        "ids": null,
@@ -4206,6 +5031,16 @@
          "prop": "signed_on",
          "op": "\u003c",
          "value": "2026-01-10"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2026"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2026-01"
         }
        ],
        "ids": null,
@@ -4385,6 +5220,11 @@
          "prop": "signed_on",
          "op": "\u003c",
          "value": "2025-04-11"
+        },
+        {
+         "prop": "signed_on",
+         "op": "!=",
+         "value": "2025-04"
         }
        ],
        "ids": null,
