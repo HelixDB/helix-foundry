@@ -175,6 +175,13 @@ const failure = (f: unknown) => fails(parseFindingResponse({ finding: f }));
 // ---------------------------------------------------------------- findings
 
 describe("parseFindingResponse", () => {
+  it("reads a value with empty words: a template's slot the data left blank (a lead's gap once it has a success)", () => {
+    const f = finding(base({ segments: [{ value: { slot: "gap" } }] }));
+    expect(f.base.segments).toEqual([
+      { value: "", slot: "gap", evidence: "", pointer: "" },
+    ]);
+  });
+
   it("reads an insight with words whose values are chips to evidence", () => {
     const f = finding(base());
     expect(f).toMatchObject({
@@ -531,9 +538,9 @@ describe("parseFindingResponse", () => {
       "finding.segments[0]",
     ],
     [
-      "a value with no words",
-      base({ segments: [{ value: { slot: "n" } }] }),
-      "missing",
+      "a value whose words aren't a string",
+      base({ segments: [{ value: { slot: "n", display: 4 } }] }),
+      "wrong_type",
       "finding.segments[0].value.display",
     ],
     [

@@ -414,7 +414,7 @@ export function Segments({ segments }: { segments: readonly Segment[] }) {
       {segments.map((s, i) =>
         "text" in s ? (
           <span key={i}>{s.text}</span>
-        ) : (
+        ) : !s.value ? null : (
           <span key={i} className="dg-chip">
             {s.value}
           </span>

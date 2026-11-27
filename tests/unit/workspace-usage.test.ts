@@ -253,7 +253,7 @@ describe("the mock's usage route", () => {
     resetState();
   });
 
-  it("serves the month with every task's cap, the total counting loads, questions and assessments", async () => {
+  it("serves the month with every task's cap, the total counting loads, questions, assessments and decisions", async () => {
     (config as { askSpentUsdMicros?: number }).askSpentUsdMicros = 2_500_000;
     const r = await call("GET", "/v1/workspaces/ws_acme/foundry/usage");
     expect(r.status).toBe(200);
@@ -266,6 +266,7 @@ describe("the mock's usage route", () => {
       ["FOUNDRY_USAGE_TASK_QUESTIONS", "30000000"],
       ["FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS", "20000000"],
       ["FOUNDRY_USAGE_TASK_REVIEW_ADVICE", "10000000"],
+      ["FOUNDRY_USAGE_TASK_FINDINGS", "10000000"],
     ]);
     const spent = Object.fromEntries(
       u.tasks!.map((t) => [t.task, Number(t.spentUsdMicros)]),
@@ -276,7 +277,8 @@ describe("the mock's usage route", () => {
     expect(Number(u.totalUsdMicros)).toBe(
       spent.FOUNDRY_USAGE_TASK_LOADS! +
         spent.FOUNDRY_USAGE_TASK_QUESTIONS! +
-        spent.FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS!,
+        spent.FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS! +
+        spent.FOUNDRY_USAGE_TASK_FINDINGS!,
     );
   });
 

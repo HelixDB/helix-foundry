@@ -267,31 +267,27 @@ const main = (page: Page) => page.getByRole("main");
 const lead = (page: Page, name: RegExp) =>
   main(page).getByRole("link", { name });
 
-// Blocked by the mock's golden: the lead_shift state writes Silverbirch's gap
-// value with an empty display, which the site refuses to read (a request to
-// site-mock in the ledger). Everything else of the flow works.
-test.fixme(
-  "a lead dismissed as already handled comes back when a later success appears",
-  async ({ page }) => {
-    await page.goto(`${D}?tab=leads`);
-    await lead(page, /Silverbirch Travel/).click();
-    await main(page).getByRole("button", { name: "Dismiss" }).click();
-    const why = page.getByRole("dialog", { name: "Dismiss this lead" });
-    await why.getByRole("radio", { name: /^Already handled/ }).check();
-    await why.getByRole("button", { name: "Dismiss" }).click();
-    await expect(
-      main(page).getByRole("button", { name: "Restore" }),
-    ).toBeVisible({
+test("a lead dismissed as already handled comes back when a later success appears", async ({
+  page,
+}) => {
+  await page.goto(`${D}?tab=leads`);
+  await lead(page, /Silverbirch Travel/).click();
+  await main(page).getByRole("button", { name: "Dismiss" }).click();
+  const why = page.getByRole("dialog", { name: "Dismiss this lead" });
+  await why.getByRole("radio", { name: /^Already handled/ }).check();
+  await why.getByRole("button", { name: "Dismiss" }).click();
+  await expect(main(page).getByRole("button", { name: "Restore" })).toBeVisible(
+    {
       timeout: 15_000,
-    });
-    await page.goto(`${D}?tab=leads`);
-    await expect(lead(page, /Silverbirch Travel/)).toHaveCount(0);
-    // A paid invoice dated after the dismissal is a new round.
-    await mock.configure({ findingsLeadShift: true });
-    await page.goto(`${D}?tab=leads`);
-    await expect(lead(page, /Silverbirch Travel/)).toBeVisible();
-  },
-);
+    },
+  );
+  await page.goto(`${D}?tab=leads`);
+  await expect(lead(page, /Silverbirch Travel/)).toHaveCount(0);
+  // A paid invoice dated after the dismissal is a new round.
+  await mock.configure({ findingsLeadShift: true });
+  await page.goto(`${D}?tab=leads`);
+  await expect(lead(page, /Silverbirch Travel/)).toBeVisible();
+});
 
 test("a lead whose gap stopped holding is acted on", async ({ page }) => {
   // Vantor's lead is open first; its gap stops holding in the next run.

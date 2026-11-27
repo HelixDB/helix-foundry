@@ -136,6 +136,7 @@ export function Words({
     <>
       {segments.map((s, i) => {
         if ("text" in s) return <span key={i}>{s.text}</span>;
+        if (!s.value) return null;
         const known =
           !!onShow &&
           !!s.evidence &&

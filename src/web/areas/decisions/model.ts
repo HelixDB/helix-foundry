@@ -383,7 +383,8 @@ function segment(x: unknown, path: string): Segment {
   const v = rec(o.value, join(path, "value"));
   const vp = join(path, "value");
   return {
-    value: need(v, "display", vp),
+    // Empty for a slot the data left blank (a lead's gap, once it has a success).
+    value: text(v, "display", vp),
     slot: text(v, "slot", vp),
     evidence: text(v, "evidence", vp),
     pointer: text(v, "pointer", vp),
