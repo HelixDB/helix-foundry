@@ -61,7 +61,7 @@ func TestHuntPassPublishesLeadsFromTheCriteria(t *testing.T) {
 	require.NoError(t, json.Unmarshal(done.Last, &last))
 	assert.Equal(t, "ran", last.Outcome)
 	assert.Equal(t, uint32(2), last.Published)
-	assert.Equal(t, uint32(last.Reached), last.Of-last.Of+last.Reached)
+	assert.LessOrEqual(t, last.Reached, last.Of, "it reached no more than there are")
 	require.NotNil(t, done.Cursor)
 }
 
@@ -244,7 +244,8 @@ func TestHunterCadence(t *testing.T) {
 		week(fx)
 		s := allowedAI(fx)
 		s.hunt = func(_ context.Context, _ Env, in HuntIn) (HuntOut, error) {
-			assert.Equal(t, 3, in.Anchors-in.Anchors+3)
+			assert.Equal(t, 5, in.Anchors, "c1, c2, c4, c5 and c6 fit and were anchored")
+			assert.Equal(t, 2, in.Leads)
 			return HuntOut{Variants: []StoredVariant{{Fingerprint: "v1", Doc: json.RawMessage(`{"fingerprint":"v1","why":"synonym"}`)}}, End: "done"}, nil
 		}
 		fx.run(model.FoundryFindingsHunt)

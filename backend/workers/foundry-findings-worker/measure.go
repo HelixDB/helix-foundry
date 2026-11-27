@@ -67,8 +67,11 @@ func (rc *runCtx) measure(ctx context.Context) error {
 	candidates := rc.plan
 	candidates.Measures = pickGrains(rc.plan.Measures, last)
 	if rc.claim.Reason == model.FoundryFindingsRecheck {
-		keep := slices.DeleteFunc(slices.Clone(candidates.Measures), func(p findings.Planned) bool { return !rc.open[p.Identity] })
-		candidates.Measures = keep
+		// the measures behind open findings: the reads of their evidence (a finding on a share rests on its denominator too)
+		behind := rc.measuresBehindFindings()
+		candidates.Measures = slices.DeleteFunc(slices.Clone(candidates.Measures), func(p findings.Planned) bool {
+			return !rc.open[p.Identity] && !behind[shapeOf(p.Read())]
+		})
 	}
 	max := findings.MaxMeasuresPerRun
 	if rc.claim.Reason == model.FoundryFindingsRecheck {
@@ -513,4 +516,24 @@ func (r *runner) recheckRoom(ontologyID string, now time.Time) int {
 	}
 	r.rechecks[ontologyID] = t
 	return room
+}
+
+// measuresBehindFindings are the shapes of the measures the open detector findings under re-check rest on.
+func (rc *runCtx) measuresBehindFindings() map[string]bool {
+	out := map[string]bool{}
+	for _, f := range rc.toCheck {
+		if f.Origin != model.OriginDetector || f.Proof == nil || f.Proof.ExpiredAt != nil {
+			continue
+		}
+		proof, err := findings.ParseProof(f.Proof.JSON)
+		if err != nil {
+			continue
+		}
+		for _, ev := range proof.Evidence {
+			if _, live := ev.At.(findings.AtLive); live && measureEvidence.MatchString(string(ev.ID)) {
+				out[shapeOf(ev.Read)] = true
+			}
+		}
+	}
+	return out
 }

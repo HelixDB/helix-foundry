@@ -1,0 +1,408 @@
+package foundryfindingsworker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/store"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// A foundry-read status is the failure of a call the run reacts to.
+func TestClassifyStatuses(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err   error
+		want  ReadFailure
+		moved bool
+	}{
+		"a pod with no permit":      {status.Error(codes.ResourceExhausted, "the pod already runs 2 background reads; try again when one ends"), ReadContended, false},
+		"a workspace slot":          {status.Error(codes.ResourceExhausted, "the workspace already runs 1 background graph reads"), ReadContended, false},
+		"a result too large":        {status.Error(codes.ResourceExhausted, "the reads' result is 5 MiB, past the 3 MiB"), ReadBudget, false},
+		"the gateway refused":       {status.Error(codes.ResourceExhausted, "rate_limited"), ReadThrottled, false},
+		"too slow":                  {status.Error(codes.DeadlineExceeded, "the reads took too long"), ReadBudget, false},
+		"a paused database":         {status.Error(codes.FailedPrecondition, "the database is paused"), ReadPaused, false},
+		"a starting database":       {status.Error(codes.Unavailable, "rate_limit_unavailable"), ReadPaused, false},
+		"a load of another version": {status.Error(codes.FailedPrecondition, "load_mismatch: the load was created with ontology version foundry-v2"), "", true},
+		"a load being deleted":      {status.Error(codes.FailedPrecondition, "the load is being deleted"), "", true},
+		"a database gone":           {status.Error(codes.NotFound, "no database"), "", true},
+		"anything else":             {status.Error(codes.Internal, "boom"), ReadUnavailable, false},
+		"no status":                 {errors.New("connection reset"), ReadUnavailable, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := classify(tc.err)
+			if tc.moved {
+				assert.ErrorIs(t, err, ErrStale)
+				return
+			}
+			var re *ReadError
+			require.ErrorAs(t, err, &re)
+			assert.Equal(t, tc.want, re.Why)
+			assert.ErrorIs(t, err, tc.err, "the cause is kept")
+		})
+	}
+	assert.ErrorIs(t, classify(status.Error(codes.Canceled, "gone")), status.Error(codes.Canceled, "gone"), "a cancel is not a failure of the read")
+}
+
+func TestParseResult(t *testing.T) {
+	ok := `{"results":[{"ok":{"kind":"query","result":{"kind":"count","count":3}}},{"error":{"code":"too_broad","count":9}}],"stats":{"helix_requests":7,"requests":[2,5]}}`
+	got, err := parseResult(ok, 2)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(7), got.helix)
+	assert.Equal(t, []uint32{2, 5}, got.requests)
+	assert.IsType(t, findings.Answered{}, got.outcomes[0])
+	assert.Equal(t, findings.Failed{Code: "too_broad", Count: 9}, got.outcomes[1])
+
+	// With no accounting a call costs an item each.
+	got, err = parseResult(`{"results":[{"ok":{"kind":"query"}}]}`, 1)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(1), got.helix)
+
+	for name, raw := range map[string]string{
+		"not json":          `{`,
+		"a result missing":  `{"results":[]}`,
+		"both ok and error": `{"results":[{"ok":{"kind":"query"},"error":{"code":"x"}}]}`,
+		"neither":           `{"results":[{}]}`,
+	} {
+		_, err := parseResult(raw, 1)
+		assert.Error(t, err, name)
+	}
+}
+
+func TestReadCallLimits(t *testing.T) {
+	fx := breaksFixture(t)
+	rd := &background{client: fx.read, db: fx.db, budget: newHelixBudget(), now: fx.r.now, load: loadRef{WorkspaceID: wsID, OntologyID: ontID, LoadID: loadID}, state: findings.LoadState{LoadID: loadID, Rev: 7}}
+	_, err := rd.Read(context.Background(), nil)
+	assert.Error(t, err, "a call carries at least one item")
+	_, err = rd.Read(context.Background(), make([]json.RawMessage, MaxItemsPerCall+1))
+	assert.Error(t, err, "and at most twenty")
+	assert.Zero(t, fx.read.callCount())
+}
+
+func TestHelixBudgetIsPerWorkspaceAndPerDay(t *testing.T) {
+	b := newHelixBudget()
+	day := testNow
+	b.add("w1", day, 10)
+	b.add("w1", day, 5)
+	b.add("w2", day, 1)
+	assert.Equal(t, uint64(15), b.used("w1", day))
+	assert.Equal(t, uint64(1), b.used("w2", day))
+	assert.Equal(t, uint64(0), b.used("w3", day))
+	assert.Equal(t, uint64(0), b.used("w1", day.AddDate(0, 0, 1)), "tomorrow starts again")
+	b.add("w1", day.AddDate(0, 0, 1), 2)
+	assert.Equal(t, uint64(2), b.used("w1", day.AddDate(0, 0, 1)))
+}
+
+// The day's bound is the larger of what the store counts (plus this run) and what this process counted.
+func TestDayBoundTakesTheLarger(t *testing.T) {
+	mk := func(base uint64) *background {
+		return &background{budget: newHelixBudget(), now: func() time.Time { return testNow }, load: loadRef{WorkspaceID: wsID}, base: base}
+	}
+	assert.False(t, mk(0).Spent())
+	assert.True(t, mk(DailyHelixRequests).Spent(), "the store says the day is spent")
+	b := mk(0)
+	b.budget.add(wsID, testNow, DailyHelixRequests)
+	assert.True(t, b.Spent(), "this process says so")
+	b = mk(DailyHelixRequests - 1)
+	assert.False(t, b.Spent())
+	b.count(1)
+	assert.True(t, b.Spent(), "the run's own requests count on the store's total")
+	assert.Equal(t, uint32(1), b.Requests())
+}
+
+func TestSpendLedgerReservesAndSettles(t *testing.T) {
+	db := newFakeStore()
+	l := &spendLedger{db: db, ws: wsID, ont: ontID, month: monthOf(testNow.AddDate(0, 0, 3)), cap: 7_000_000}
+	assert.Equal(t, time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), l.month)
+	res, err := l.Reserve(context.Background(), model.FoundryFindingsHunts, 1_250_000)
+	require.NoError(t, err)
+	assert.Equal(t, model.FoundryFindingsSpendRequest{WorkspaceID: wsID, OntologyID: ontID, Component: model.FoundryFindingsHunts, Month: l.month, Micros: 1_250_000, Cap: 7_000_000}, db.reserved[0])
+	require.NoError(t, res.Settle(context.Background(), 9_000_000), "a call that cost more than reserved settles at the reservation")
+	assert.Equal(t, []int64{1_250_000}, db.settled)
+	assert.Equal(t, int64(1_250_000), l.Spent())
+	require.NoError(t, res.Settle(context.Background(), 1))
+	assert.Len(t, db.settled, 1, "once")
+
+	r2, err := l.Reserve(context.Background(), model.FoundryFindingsSwarm, 10)
+	require.NoError(t, err)
+	require.NoError(t, r2.Settle(context.Background(), -5))
+	assert.Equal(t, int64(0), db.settled[1], "never a negative cost")
+
+	for _, stop := range []model.FoundryFindingsSpendStop{model.FoundryFindingsSpendMonth, model.FoundryFindingsSpendHuntShare, model.FoundryFindingsSpendHuntsDue} {
+		db.reserveStop = stop
+		_, err := l.Reserve(context.Background(), model.FoundryFindingsSwarm, 1)
+		var ce *CapError
+		require.ErrorAs(t, err, &ce)
+		assert.Equal(t, stop, ce.Stop)
+		assert.Contains(t, err.Error(), string(stop))
+	}
+}
+
+func TestShapeOfIgnoresDates(t *testing.T) {
+	a := shapeOf(json.RawMessage(`{"query":{"start":{"type":"Invoice","where":[{"prop":"issued_on","op":">=","value":"2026-09-27"},{"prop":"issued_on","op":"<","value":"2026-10-27"}]}}}`))
+	b := shapeOf(json.RawMessage(`{"query":{"start":{"type":"Invoice","where":[{"prop":"issued_on","op":">=","value":"2026-08-28"},{"prop":"issued_on","op":"<","value":"2026-09-27"}]}}}`))
+	c := shapeOf(json.RawMessage(`{"query":{"start":{"type":"Ticket","where":[{"prop":"issued_on","op":">=","value":"2026-08-28"},{"prop":"issued_on","op":"<","value":"2026-09-27"}]}}}`))
+	assert.Equal(t, a, b, "the window moved: the same measure")
+	assert.NotEqual(t, a, c)
+	assert.Equal(t, "not json", shapeOf(json.RawMessage(`not json`)))
+}
+
+func TestRecheckRoomIsPerOntologyAndDay(t *testing.T) {
+	r := &runner{}
+	var total int
+	for i := 0; i < 10; i++ {
+		room := r.recheckRoom("o1", testNow)
+		total += min(room, findings.MaxMeasuresPerRun)
+	}
+	assert.Equal(t, recheckItemsPerDay, total, "at most 1,000 items an ontology a day")
+	assert.Zero(t, r.recheckRoom("o1", testNow))
+	assert.Equal(t, recheckItemsPerDay, r.recheckRoom("o2", testNow))
+	assert.Equal(t, recheckItemsPerDay, r.recheckRoom("o1", testNow.AddDate(0, 0, 1)))
+}
+
+func TestPickGrainsKeepsOneGrainPerSeries(t *testing.T) {
+	plan := func(grain string) findings.Planned {
+		key := "series|Invoice|issued_on|" + grain + "|count"
+		return findings.Planned{Key: key, Identity: findings.IdentityOf(key), Family: model.FamilyLongTrend}
+	}
+	all := []findings.Planned{plan("month"), plan("quarter"), plan("year"), {Key: "count|Invoice", Identity: "count|Invoice", Family: model.FamilyVolume}}
+	keys := func(ps []findings.Planned) []string {
+		var out []string
+		for _, p := range ps {
+			out = append(out, p.Key)
+		}
+		return out
+	}
+	month := func(before uint64, buckets ...int) map[string]findings.Measure {
+		var groups []string
+		if before > 0 {
+			groups = append(groups, fmt.Sprintf(`{"value":"before","count":%d}`, before))
+		}
+		for i, n := range buckets {
+			groups = append(groups, fmt.Sprintf(`{"value":"2026-%02d","count":%d}`, i+1, n))
+		}
+		ans := fmt.Sprintf(`{"kind":"query","result":{"kind":"group_count","groups":[%s],"total_groups":%d}}`, strings.Join(groups, ","), len(groups))
+		return map[string]findings.Measure{plan("month").Key: {Key: plan("month").Key, Outcome: findings.Answered{Answer: json.RawMessage(ans)}}}
+	}
+	assert.Equal(t, []string{"series|Invoice|issued_on|month|count", "count|Invoice"}, keys(pickGrains(all, nil)), "month first")
+	assert.Equal(t, []string{"series|Invoice|issued_on|year|count", "count|Invoice"}, keys(pickGrains(all, month(findings.NMin, 20, 20))), "years once the before bucket is big")
+	assert.Equal(t, []string{"series|Invoice|issued_on|quarter|count", "count|Invoice"}, keys(pickGrains(all, month(0, 1, 2, 3, 4))), "quarters when months are sparse")
+	assert.Equal(t, []string{"series|Invoice|issued_on|month|count", "count|Invoice"}, keys(pickGrains(all, month(0, 30, 40, 50))))
+	one := []findings.Planned{plan("quarter")}
+	assert.Equal(t, keys(one), keys(pickGrains(one, nil)), "a series planned at one grain stays")
+}
+
+func TestWritesMerge(t *testing.T) {
+	rc := &runCtx{writes: map[string]store.FoundryFindingWrite{}}
+	seen := func(score float64) store.FoundryFindingWrite {
+		return store.FoundryFindingWrite{Fingerprint: "f", Event: findings.Seen{Strength: findings.Opens{}}, Score: score}
+	}
+	rc.lose("f", model.StaleNotRefound{})
+	assert.IsType(t, findings.Lost{}, rc.writes["f"].Event)
+	rc.put(seen(0.2))
+	assert.IsType(t, findings.Seen{}, rc.writes["f"].Event, "a Seen beats a Lost")
+	rc.lose("f", model.StaleNotRefound{})
+	assert.IsType(t, findings.Seen{}, rc.writes["f"].Event, "and a Lost never beats a Seen")
+	rc.put(seen(0.9))
+	assert.Equal(t, 0.9, rc.writes["f"].Score, "twins keep the higher scoring proof")
+	rc.put(seen(0.5))
+	assert.Equal(t, 0.9, rc.writes["f"].Score)
+}
+
+func TestQuotedDocsAreTheDocumentsAProofQuotes(t *testing.T) {
+	ev := func(id string, answer string) findings.Evidence {
+		e, err := findings.NewEvidence(findings.EvidenceID(id), json.RawMessage(`{"evidence":{}}`), findings.AtLive{}, json.RawMessage(answer))
+		require.NoError(t, err)
+		return e
+	}
+	p := findings.Proof{Evidence: []findings.Evidence{
+		ev("p1", `{"kind":"evidence","items":[{"kind":"quote","doc_id":"d2","quote":"x"},{"kind":"row","source":"s"},{"kind":"quote","doc_id":"d1"}]}`),
+		ev("p2", `{"kind":"evidence","items":[{"kind":"quote","doc_id":"d2"}]}`),
+		ev("p3", `{"kind":"query"}`),
+	}}
+	assert.Equal(t, []string{"d1", "d2"}, quotedDocs(p))
+	assert.Empty(t, quotedDocs(findings.Proof{}))
+}
+
+func TestWriteOfRefusesAFindingTheTableCannotHold(t *testing.T) {
+	fx := breaksFixture(t)
+	fx.run(model.FoundryFindingsFull)
+	rc := fx.rcFor()
+	v := rc.verifiedOfFirst(t, fx)
+	w, err := rc.writeOf(v, findings.Seen{Strength: findings.Opens{}})
+	require.NoError(t, err)
+	assert.Equal(t, "breaks.insight", w.Template)
+	assert.NotEmpty(t, w.ReadKeys)
+
+	huge := v
+	huge.Context = []json.RawMessage{json.RawMessage(`"` + strings.Repeat("x", maxContextBytes) + `"`)}
+	_, err = rc.writeOf(huge, findings.Seen{})
+	assert.ErrorContains(t, err, "context")
+}
+
+func TestTruncate(t *testing.T) {
+	assert.Equal(t, "abc", truncate("abcdef", 3))
+	assert.Equal(t, "ab", truncate("ab", 3))
+}
+
+func TestStoredVariantsFingerprints(t *testing.T) {
+	var v storedVariants
+	require.NoError(t, json.Unmarshal([]byte(`{"pending":[{"fingerprint":"a"},{"nope":1},{"fingerprint":"b"}],"dismissed":["z"]}`), &v))
+	assert.Equal(t, map[string]bool{"a": true, "b": true, "z": true}, v.fingerprints())
+	assert.Empty(t, storedVariants{}.fingerprints())
+}
+
+func TestDateColumnOf(t *testing.T) {
+	q := json.RawMessage(`{"start":{"type":"Company"},"steps":[{"to":"Deal"}],"return":{"rows":{"columns":[{"at":0,"prop":null},{"at":1,"prop":"status_since"},{"at":0,"prop":"domain"}]}}}`)
+	ty, prop, ok := dateColumnOf(q, 1)
+	assert.True(t, ok)
+	assert.Equal(t, "Deal", ty)
+	assert.Equal(t, "status_since", prop)
+	ty, prop, ok = dateColumnOf(q, 2)
+	assert.True(t, ok)
+	assert.Equal(t, "Company", ty)
+	assert.Equal(t, "domain", prop)
+	_, _, ok = dateColumnOf(q, 0)
+	assert.False(t, ok, "the entity column is no date")
+	_, _, ok = dateColumnOf(q, 9)
+	assert.False(t, ok)
+}
+
+func TestSchemaOfTheVersion(t *testing.T) {
+	s, err := schemaOf(testTOML, map[string][]string{"Invoice": {"src"}})
+	require.NoError(t, err)
+	assert.Equal(t, findings.PropDate, s.Types["Invoice"].Props["issued_on"])
+	assert.Equal(t, findings.PropNumber, s.Types["Invoice"].Props["amount_usd"])
+	assert.Equal(t, findings.PropText, s.Types["Invoice"].Props["status"])
+	assert.Equal(t, []string{"invoice_id"}, s.Types["Invoice"].Identifiers)
+	assert.Equal(t, []string{"src"}, s.Fills["Invoice"])
+	_, err = schemaOf("not = [toml", nil)
+	assert.Error(t, err)
+	for kind, want := range map[string]findings.PropType{"datetime": findings.PropDateTime, "integer": findings.PropNumber, "boolean": findings.PropBool, "string": findings.PropText, "Date": findings.PropDate} {
+		assert.Equal(t, want, propType(kind), kind)
+	}
+}
+
+func TestCoverageKeepsNamedSkipsBounded(t *testing.T) {
+	var c coverage
+	for i := 0; i < 2*maxSkipNotes; i++ {
+		c.skip(findings.Planned{Key: fmt.Sprintf("k%d", i), Family: model.FamilyVolume}, model.SkipBudget{})
+	}
+	c.skip(findings.Planned{Key: "u"}, model.SkipUnchanged{})
+	c.skip(findings.Planned{Key: "i"}, model.SkipIdle{})
+	assert.Len(t, c.Skips, maxSkipNotes)
+	assert.Equal(t, 2*maxSkipNotes, c.SkipCounts["budget"], "the counts are exact")
+	assert.Equal(t, 1, c.SkipCounts["unchanged"])
+	assert.Equal(t, 1, c.SkipCounts["idle"])
+	c.reject(findings.Excluded)
+	c.reject(findings.Excluded)
+	assert.Equal(t, 2, c.Rejected["excluded"])
+}
+
+func TestHuntRoles(t *testing.T) {
+	crit, err := findings.ParseCriteria([]byte(vcCriteria()))
+	require.NoError(t, err)
+	var got []string
+	for _, rq := range rolesOf(crit) {
+		got = append(got, fmt.Sprintf("%s:%s:%d", rq.Name, rq.role, rq.alt))
+	}
+	assert.Equal(t, []string{"thesis:match:-1", "passed_deal:anchor:0", "later_round:success:0", "crm_known:anchor:1", "no_deal:absent:1", "later_round_known:success:1"}, got)
+	assert.Nil(t, rolesOf(findings.Criteria{})[0:0])
+}
+
+// The tick claims while it has free slots and works each claimed run on its own.
+func TestTickClaimsUpToTheSlots(t *testing.T) {
+	fx := breaksFixture(t)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var started int
+	inner := fx.read.answerFn
+	fx.read.answerFn = func(item string) (string, bool) {
+		if strings.HasPrefix(item, `{"measures":`) {
+			mu.Lock()
+			started++
+			mu.Unlock()
+			<-release
+		}
+		return inner(item)
+	}
+	claims := make(chan *model.FoundryFindingsClaim, 10)
+	for i := 0; i < 6; i++ {
+		c := fx.claim(model.FoundryFindingsFull)
+		c.Run.ID = fmt.Sprintf("run-%d", i)
+		claims <- c
+	}
+	db := &claimingStore{fakeStore: fx.db, claims: claims}
+	fx.r.db = db
+	var running sync.WaitGroup
+	fx.r.tick(context.Background(), &running)
+	assert.Equal(t, runSlots, db.claimed, "four runs at once, no more")
+	assert.Len(t, fx.r.slots, runSlots)
+	assert.Equal(t, 1, db.pruned, "the tick prunes")
+	close(release)
+	running.Wait()
+	assert.Len(t, fx.r.slots, 0, "every slot is given back")
+	fx.r.tick(context.Background(), &running)
+	running.Wait()
+	assert.Equal(t, 6, db.claimed, "the next tick claims the rest")
+	assert.Equal(t, 1, db.pruned, "pruning is hourly")
+}
+
+type claimingStore struct {
+	*fakeStore
+	claims  chan *model.FoundryFindingsClaim
+	claimed int
+	pruned  int
+}
+
+func (c *claimingStore) ClaimFoundryFindingRun(context.Context, string, string, time.Duration) (*model.FoundryFindingsClaim, error) {
+	select {
+	case claim := <-c.claims:
+		c.claimed++
+		return claim, nil
+	default:
+		return nil, nil
+	}
+}
+
+func (c *claimingStore) PruneFoundryFindings(context.Context, int) (int, int, error) {
+	c.pruned++
+	return 0, 0, nil
+}
+
+func TestNewIsInertWhenOffAndRefusesWhatItNeeds(t *testing.T) {
+	cfg := configWith(false)
+	task, err := New(Deps{Cfg: cfg})
+	require.NoError(t, err)
+	assert.Equal(t, Name, task.Name())
+	assert.Nil(t, task.runner, "off, it claims nothing and needs no store")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- task.Start(ctx) }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	require.NoError(t, <-done)
+	require.NoError(t, task.Stop(context.Background()))
+
+	cfg = configWith(true)
+	_, err = New(Deps{Cfg: cfg})
+	assert.ErrorContains(t, err, "db not configured")
+	cfg.Read.Address = ""
+	_, err = New(Deps{Cfg: cfg, DB: store.Unimplemented{}})
+	assert.ErrorContains(t, err, "foundry_read.address")
+	cfg = configWith(true)
+	cfg.Foundry.Findings.HTTP.Listen = ""
+	_, err = New(Deps{Cfg: cfg, DB: store.Unimplemented{}})
+	assert.ErrorContains(t, err, "http.listen")
+}

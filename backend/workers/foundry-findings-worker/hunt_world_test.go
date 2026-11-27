@@ -57,6 +57,7 @@ func vcCriteria() string {
 type company struct {
 	id, domain string
 	devtools   bool
+	synonym    bool   // fits when the thesis also names "devtools2"
 	passed     string // the day it was passed on, or ""
 	known      string // the day the fund's CRM first held it, or ""
 	deal       bool   // whether a deal exists (for "never met")
@@ -123,10 +124,10 @@ func criterion(item string) string {
 }
 
 // presence is a company's date for a criterion, and whether it has any.
-func (c company) presence(crit string) (string, bool) {
+func (c company) presence(crit, value string) (string, bool) {
 	switch crit {
 	case "thesis":
-		return "2022-01-01", c.devtools
+		return "2022-01-01", c.devtools && value != "devtools2" || c.synonym && value == "devtools2"
 	case "passed_deal":
 		return c.passed, c.passed != ""
 	case "later_round", "later_round_known":
@@ -175,8 +176,12 @@ func (w *world) answer(item string) (string, bool) {
 		return "", false
 	}
 	ids := read.Query.Start.IDs
+	value := "devtools"
+	if crit == "thesis" && len(read.Query.Start.Where) > 0 {
+		value = fmt.Sprint(read.Query.Start.Where[0].Value)
+	}
 	cellsOf := func(c company) string {
-		date, _ := c.presence(crit)
+		date, _ := c.presence(crit, value)
 		if crit == "thesis" {
 			return fmt.Sprintf(`{"cells":[%s,%q,%q],"edges":[]}`, ent(c.id), c.domain, date)
 		}
@@ -191,13 +196,13 @@ func (w *world) answer(item string) (string, bool) {
 		_ = json.Unmarshal(read.Query.Return["rows"], &rows)
 		var matching []company
 		for _, c := range w.companies {
-			if _, ok := c.presence(crit); ok && (crit == "passed_deal" || crit == "crm_known") {
+			if _, ok := c.presence(crit, value); ok && (crit == "passed_deal" || crit == "crm_known") {
 				matching = append(matching, c)
 			}
 		}
 		sort.SliceStable(matching, func(i, j int) bool {
-			a, _ := matching[i].presence(crit)
-			b, _ := matching[j].presence(crit)
+			a, _ := matching[i].presence(crit, value)
+			b, _ := matching[j].presence(crit, value)
 			return a > b
 		})
 		// the keyset condition the cursor adds: date <= last
@@ -208,7 +213,7 @@ func (w *world) answer(item string) (string, bool) {
 		for _, wc := range wheres {
 			if wc.Op == "<=" {
 				last := fmt.Sprint(wc.Value)
-				matching = filterCompanies(matching, func(c company) bool { d, _ := c.presence(crit); return d <= last })
+				matching = filterCompanies(matching, func(c company) bool { d, _ := c.presence(crit, value); return d <= last })
 			}
 		}
 		if rows.Offset < len(matching) {
@@ -228,7 +233,7 @@ func (w *world) answer(item string) (string, bool) {
 		var out []string
 		for _, id := range ids {
 			if c := w.get(id); c != nil {
-				if _, ok := c.presence(crit); ok {
+				if _, ok := c.presence(crit, value); ok {
 					out = append(out, cellsOf(*c))
 				}
 			}
@@ -238,7 +243,7 @@ func (w *world) answer(item string) (string, bool) {
 		var groups []string
 		for _, id := range ids {
 			if c := w.get(id); c != nil {
-				if _, ok := c.presence(crit); ok {
+				if _, ok := c.presence(crit, value); ok {
 					groups = append(groups, fmt.Sprintf(`{"value":%s,"count":1}`, ent(id)))
 				}
 			}
@@ -248,7 +253,7 @@ func (w *world) answer(item string) (string, bool) {
 		var groups []string
 		for _, id := range ids {
 			if c := w.get(id); c != nil {
-				if d, ok := c.presence(crit); ok {
+				if d, ok := c.presence(crit, value); ok {
 					groups = append(groups, fmt.Sprintf(`{"value":%s,"aggregate":%q,"values":1}`, ent(id), d))
 				}
 			}

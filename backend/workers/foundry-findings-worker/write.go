@@ -134,12 +134,13 @@ func hashOf(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// put records a write for a fingerprint: a Seen beats a Lost, and the first of two Seens stays.
+// put records a write for a fingerprint: a Seen beats a Lost, and of two Seens (twins: one lead under two
+// subjects) the higher scoring proof stays.
 func (rc *runCtx) put(w store.FoundryFindingWrite) {
 	if old, ok := rc.writes[w.Fingerprint]; ok {
 		_, oldSeen := old.Event.(findings.Seen)
 		_, newSeen := w.Event.(findings.Seen)
-		if oldSeen || !newSeen {
+		if (oldSeen && !newSeen) || (oldSeen && newSeen && old.Score >= w.Score) || (!oldSeen && !newSeen) {
 			return
 		}
 	}

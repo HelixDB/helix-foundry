@@ -2,6 +2,7 @@ package foundryfindingsworker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -159,7 +160,7 @@ func (rc *runCtx) env(resolved ai.Resolved) (Env, error) {
 		return Env{}, fmt.Errorf("the notebook is not loaded")
 	}
 	return Env{
-		Resolved: resolved, Reader: rc.rd, Ledger: rc.ledger, Notebook: &notebookAdapter{rc: rc}, Gate: gateFunc(rc.gateWith),
+		Resolved: resolved, Reader: recordingReader{rc}, Ledger: rc.ledger, Notebook: &notebookAdapter{rc: rc}, Gate: gateFunc(rc.gateWith),
 		Scene: Scene{Stamp: rc.rd.stampAt(rc.asked), Tests: rc.tests, Plan: rc.plan, Names: rc.names, Syncs: rc.syncs, Goals: rc.goalMap(), Now: rc.now},
 		Dry:   &dryRunner{rc: rc},
 	}, nil
@@ -261,4 +262,24 @@ func (rc *runCtx) seriesLabel(id string) string {
 		return row.Identity
 	}
 	return "a series"
+}
+
+// recordingReader is the Reader the model half reads through: what it reads is recorded with the run's code-made
+// reads (so the gate finds a refuter's replay among them) and its entity names are learned.
+type recordingReader struct{ rc *runCtx }
+
+func (r recordingReader) Read(ctx context.Context, items []json.RawMessage) (Reply, error) {
+	reply, err := r.rc.rd.Read(ctx, items)
+	if err != nil {
+		return reply, err
+	}
+	if !reply.Overlapped {
+		for i, o := range reply.Outcomes {
+			if a, ok := o.(findings.Answered); ok {
+				r.rc.remember(items[i], a.Answer)
+				r.rc.names.learn(a.Answer)
+			}
+		}
+	}
+	return reply, nil
 }

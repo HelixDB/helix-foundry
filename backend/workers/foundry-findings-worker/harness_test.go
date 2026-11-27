@@ -356,6 +356,8 @@ type fakeRead struct {
 	errs    map[string]string
 	// answerFn, if set, answers an item before the table.
 	answerFn func(item string) (answer string, ok bool)
+	// errFn, if set, fails an item with an engine error (its JSON) before any answer.
+	errFn func(item string) (string, bool)
 	// failCall, if set, fails the nth call (1-based) with a status.
 	failCall map[int]error
 	// failWhen fails a call whose items satisfy it.
@@ -409,7 +411,13 @@ func (r *fakeRead) Read(_ context.Context, req *foundryreadv1.ReadRequest, _ ...
 	}
 	results := make([]string, len(items))
 	for i, it := range items {
+		engineErr, hasErr := "", false
+		if r.errFn != nil {
+			engineErr, hasErr = r.errFn(it)
+		}
 		switch {
+		case hasErr:
+			results[i] = fmt.Sprintf(`{"error":%s}`, engineErr)
 		case r.errs[it] != "":
 			results[i] = fmt.Sprintf(`{"error":%s}`, r.errs[it])
 		default:
@@ -581,3 +589,34 @@ func (fx *fixture) run(reason model.FoundryFindingsReason) model.FoundryFindings
 }
 
 var _ = fmt.Sprint
+
+// rcFor is a run's context on the fixture, as a run leaves it.
+func (fx *fixture) rcFor() *runCtx {
+	rc := fx.r.newRunCtx(fx.claim(model.FoundryFindingsFull))
+	rc.asked, rc.names = findings.DayOf(testNow), newAnswerNames()
+	return rc
+}
+
+// verifiedOfFirst is the verified candidate the fixture's run published.
+func (rc *runCtx) verifiedOfFirst(t *testing.T, fx *fixture) findings.Verified {
+	t.Helper()
+	w := only(t, fx.db.written())
+	proof, err := findings.ParseProof(w.Proof)
+	require.NoError(t, err)
+	body, err := findings.ParseBody(w.Body)
+	require.NoError(t, err)
+	c := findings.Candidate{Origin: findings.FromDetector{ID: "breaks"}, Family: w.Family, Tab: w.Tab, Body: body, Proof: proof}
+	var context []json.RawMessage
+	require.NoError(t, json.Unmarshal(w.Context, &context))
+	var keys []string
+	require.NoError(t, json.Unmarshal(w.ReadKeys, &keys))
+	return findings.Verified{Fingerprint: w.Fingerprint, Candidate: c, Scores: findings.Scores{Relevance: 1, Magnitude: 1, Confidence: 1, Novelty: 1}, Context: context, ReadKeys: keys}
+}
+
+// configWith is the host's configuration for New.
+func configWith(enabled bool) *config.Config {
+	cfg := config.Defaults()
+	cfg.Foundry.Findings.Enabled = enabled
+	cfg.Read.Address = "localhost:50068"
+	return &cfg
+}
