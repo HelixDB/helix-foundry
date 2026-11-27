@@ -24,7 +24,8 @@ async function setAi(page: Page, on: boolean) {
   await page.goto("/settings/decisions");
   const sw = page.getByRole("switch", { name: "Find decisions with AI" });
   await expect(sw).toBeEnabled();
-  await (on ? sw.check() : sw.uncheck());
+  // A switch saves before it moves.
+  if ((await sw.isChecked()) !== on) await sw.click();
   await expect(sw).toBeChecked({ checked: on });
 }
 

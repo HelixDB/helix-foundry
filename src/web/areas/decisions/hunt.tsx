@@ -128,8 +128,7 @@ export function HuntAuthoring({
   const drafting = useMutation({ mutationFn: () => draftHunt(ws, o, text) });
   const review = drafting.data ? draftReview(drafting.data) : undefined;
   // The builder starts from the criteria it can take, else from its first type.
-  const startBuilder = () => {
-    setMode("build");
+  const seedBuilder = () => {
     const taken = criteria ? fromCriteria(criteria) : undefined;
     if (taken?.ok) setBuilder(taken.value);
     else {
@@ -142,8 +141,12 @@ export function HuntAuthoring({
       setBuilder(first ? initialState(schema, first) : null);
     }
   };
+  const startBuilder = () => {
+    setMode("build");
+    seedBuilder();
+  };
   useEffect(() => {
-    if (mode === "build" && !builder && schema.types.size) startBuilder();
+    if (mode === "build" && !builder && schema.types.size) seedBuilder();
   }, [mode, builder, schema]);
 
   const built = mode === "build" && builder ? compile(builder) : undefined;

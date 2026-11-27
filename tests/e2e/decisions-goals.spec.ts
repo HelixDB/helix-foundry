@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
   await loadContracts(page);
 });
 
-test("the owner turns on finding decisions with AI and sets its cap", async ({
+test("the owner turns finding decisions with AI off and on, and sets its cap", async ({
   page,
 }) => {
   await page.goto("/settings/decisions");
@@ -26,9 +26,17 @@ test("the owner turns on finding decisions with AI and sets its cap", async ({
     "true",
   );
   const ai = page.getByRole("switch", { name: "Find decisions with AI" });
-  await expect(ai).not.toBeChecked();
-  await ai.check();
   await expect(ai).toBeChecked();
+  await ai.click();
+  await expect(ai).not.toBeChecked();
+  await page.reload();
+  await expect(
+    page.getByRole("switch", { name: "Find decisions with AI" }),
+  ).not.toBeChecked();
+  await page.getByRole("switch", { name: "Find decisions with AI" }).click();
+  await expect(
+    page.getByRole("switch", { name: "Find decisions with AI" }),
+  ).toBeChecked();
   const cap = page.getByRole("textbox", { name: "Monthly cap for AI" });
   await cap.fill("lots");
   await expect(
@@ -43,24 +51,17 @@ test("the owner turns on finding decisions with AI and sets its cap", async ({
   await expect(
     page.getByRole("textbox", { name: "Monthly cap for AI" }),
   ).toHaveValue("12.5");
-  await expect(
-    page.getByRole("switch", { name: "Find decisions with AI" }),
-  ).toBeChecked();
 });
 
 test("mutes and unmutes a kind of finding", async ({ page }) => {
   await page.goto("/settings/decisions");
-  const mix = page.getByRole("checkbox", { name: "Mix", exact: true });
-  await mix.check();
-  await expect(mix).toBeChecked();
+  const mix = () => page.getByRole("checkbox", { name: "Mix", exact: true });
+  await mix().click();
+  await expect(mix()).toBeChecked();
   await page.reload();
-  await expect(
-    page.getByRole("checkbox", { name: "Mix", exact: true }),
-  ).toBeChecked();
-  await page.getByRole("checkbox", { name: "Mix", exact: true }).uncheck();
-  await expect(
-    page.getByRole("checkbox", { name: "Mix", exact: true }),
-  ).not.toBeChecked();
+  await expect(mix()).toBeChecked();
+  await mix().click();
+  await expect(mix()).not.toBeChecked();
 });
 
 test("a server that takes too few calls at once can't run the AI, and says so", async ({
@@ -153,7 +154,8 @@ test("a restricted member reads a hunt's text alone and writes nothing", async (
   await page.context().clearCookies();
   await page.goto("/login");
   await signIn(page, "eve@example.com");
-  await page.goto(O);
+  // A restricted member's overview is Decisions' page, where goals sit.
+  await page.goto("/decisions/ont_acme_contracts");
   const goals = page.getByRole("region", { name: "Goals" });
   await expect(goals).toContainText(
     "Find customers who went cold and came back",
