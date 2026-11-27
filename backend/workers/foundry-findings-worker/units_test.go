@@ -28,18 +28,19 @@ func TestClassifyStatuses(t *testing.T) {
 		want  ReadFailure
 		moved bool
 	}{
-		"a pod with no permit":      {status.Error(codes.ResourceExhausted, "the pod already runs 2 background reads; try again when one ends"), ReadContended, false},
-		"a workspace slot":          {status.Error(codes.ResourceExhausted, "the workspace already runs 1 background graph reads"), ReadContended, false},
-		"a result too large":        {status.Error(codes.ResourceExhausted, "the reads' result is 5 MiB, past the 3 MiB"), ReadBudget, false},
-		"the gateway refused":       {status.Error(codes.ResourceExhausted, "rate_limited"), ReadThrottled, false},
-		"too slow":                  {status.Error(codes.DeadlineExceeded, "the reads took too long"), ReadBudget, false},
-		"a paused database":         {status.Error(codes.FailedPrecondition, "the database is paused"), ReadPaused, false},
-		"a starting database":       {status.Error(codes.Unavailable, "rate_limit_unavailable"), ReadPaused, false},
-		"a load of another version": {status.Error(codes.FailedPrecondition, "load_mismatch: the load was created with ontology version foundry-v2"), "", true},
-		"a load being deleted":      {status.Error(codes.FailedPrecondition, "the load is being deleted"), "", true},
-		"a database gone":           {status.Error(codes.NotFound, "no database"), "", true},
-		"anything else":             {status.Error(codes.Internal, "boom"), ReadUnavailable, false},
-		"no status":                 {errors.New("connection reset"), ReadUnavailable, false},
+		"a pod with no permit":                      {status.Error(codes.ResourceExhausted, "the pod already runs 2 background reads; try again when one ends"), ReadContended, false},
+		"a workspace slot":                          {status.Error(codes.ResourceExhausted, "the workspace already runs 1 background graph reads"), ReadContended, false},
+		"a result too large":                        {status.Error(codes.ResourceExhausted, "the reads' result is 5 MiB, past the 3 MiB"), ReadBudget, false},
+		"the gateway refused":                       {status.Error(codes.ResourceExhausted, "rate_limited"), ReadThrottled, false},
+		"too slow":                                  {status.Error(codes.DeadlineExceeded, "the reads took too long"), ReadBudget, false},
+		"a paused database":                         {status.Error(codes.FailedPrecondition, "the database is paused"), ReadPaused, false},
+		"a starting database":                       {status.Error(codes.Unavailable, "rate_limit_unavailable"), ReadPaused, false},
+		"a query past the gateway's attempt budget": {status.Error(codes.Unavailable, "the graph failed: helix: Got Error from server: managed writer did not stabilize within the failover wait budget"), ReadSlow, false},
+		"a load of another version":                 {status.Error(codes.FailedPrecondition, "load_mismatch: the load was created with ontology version foundry-v2"), "", true},
+		"a load being deleted":                      {status.Error(codes.FailedPrecondition, "the load is being deleted"), "", true},
+		"a database gone":                           {status.Error(codes.NotFound, "no database"), "", true},
+		"anything else":                             {status.Error(codes.Internal, "boom"), ReadUnavailable, false},
+		"no status":                                 {errors.New("connection reset"), ReadUnavailable, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := classify(tc.err)

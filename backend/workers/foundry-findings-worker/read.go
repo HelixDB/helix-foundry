@@ -43,7 +43,15 @@ const (
 	ReadBudget ReadFailure = "budget"
 	// ReadUnavailable is anything else: the transport failed.
 	ReadUnavailable ReadFailure = "unavailable"
+	// ReadSlow: the hosted gateway gave up on a query that ran past its attempt budget and answered 503
+	// failover_wait_unavailable (not a 408). It is one read's trouble, not the database starting: ReadAt settles it
+	// into that read's budget failure and never returns it.
+	ReadSlow ReadFailure = "slow"
 )
+
+// maxSlowCalls is how many calls in a row may end slow with no answer between them before the database, not a read,
+// is taken to be at fault: the run is then paused as for an unavailable one.
+const maxSlowCalls = 3
 
 // ReadError is a Read call that failed: the call, not a read of it, which
 // would be a findings.Failed outcome.
@@ -105,6 +113,8 @@ type background struct {
 	mu       sync.Mutex
 	requests uint64
 	calls    int
+	// slowCalls is the calls in a row that ended slow, since the last that answered.
+	slowCalls int
 }
 
 // Requests is the Helix requests this run has made.
@@ -172,7 +182,12 @@ func (b *background) ReadAt(ctx context.Context, items []json.RawMessage, asked 
 	if err != nil {
 		// A call that failed may still have sent requests; count what it can have cost.
 		b.count(uint64(len(items)))
-		return Reply{}, classify(err)
+		err = classify(err)
+		var re *ReadError
+		if errors.As(err, &re) && re.Why == ReadSlow {
+			return b.slow(ctx, items, asked, re)
+		}
+		return Reply{}, err
 	}
 	post, err := b.db.FoundryLoadState(ctx, b.load.OntologyID)
 	switch {
@@ -188,9 +203,48 @@ func (b *background) ReadAt(ctx context.Context, items []json.RawMessage, asked 
 		return Reply{}, &ReadError{Why: ReadUnavailable, Err: err}
 	}
 	b.count(res.Helix)
+	b.mu.Lock()
+	b.slowCalls = 0
+	b.mu.Unlock()
 	return Reply{
 		Stamp: b.stampAt(asked), Outcomes: res.Outcomes, Requests: res.Requests,
 		Overlapped: pre.Writing || post.Writing || post.Rev != pre.Rev || post.Rev != b.state.Rev,
+	}, nil
+}
+
+// slow settles a call the gateway gave up on after its attempt budget. The engine would have answered a read that
+// ran out of time as its `budget` failure, so the read that is too slow is that: the items are tried in halves to
+// find it, the others are answered, and the run goes on. Calls that end slow again and again with nothing answered
+// between them are the database's trouble, not a read's, and fail as an unavailable database does.
+func (b *background) slow(ctx context.Context, items []json.RawMessage, asked findings.Day, cause *ReadError) (Reply, error) {
+	if len(items) == 1 {
+		b.mu.Lock()
+		b.slowCalls++
+		persistent := b.slowCalls >= maxSlowCalls
+		b.mu.Unlock()
+		if persistent {
+			return Reply{}, &ReadError{Why: ReadPaused, Err: cause.Err}
+		}
+		return Reply{
+			Stamp:    b.stampAt(asked),
+			Outcomes: []findings.Outcome{findings.Failed{Code: string(ontologyagent.ReadBudgetExceeded)}},
+			Requests: []uint32{1},
+		}, nil
+	}
+	half := len(items) / 2
+	first, err := b.ReadAt(ctx, items[:half], asked)
+	if err != nil {
+		return Reply{}, err
+	}
+	second, err := b.ReadAt(ctx, items[half:], asked)
+	if err != nil {
+		return Reply{}, err
+	}
+	return Reply{
+		Stamp:      second.Stamp,
+		Outcomes:   append(first.Outcomes, second.Outcomes...),
+		Requests:   append(first.Requests, second.Requests...),
+		Overlapped: first.Overlapped || second.Overlapped,
 	}, nil
 }
 
@@ -233,6 +287,10 @@ func classify(err error) error {
 		}
 		return &ReadError{Why: ReadPaused, Err: err}
 	case codes.Unavailable:
+		// the engine passes the gateway's message on: what a query past the attempt budget is answered with
+		if strings.Contains(msg, "failover wait budget") || strings.Contains(msg, "failover_wait_unavailable") {
+			return &ReadError{Why: ReadSlow, Err: err}
+		}
 		return &ReadError{Why: ReadPaused, Err: err}
 	case codes.Canceled:
 		return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +57,45 @@ func TestRunPausesOrDefersWithoutLosingFindings(t *testing.T) {
 			assert.NotEmpty(t, end.Error)
 		})
 	}
+}
+
+// The hosted gateway answers a query that outran its attempt budget with a 503 failover_wait_unavailable after ~90 s,
+// not a 408. One read too slow is that read's budget skip: the others in its call are answered and the run finishes.
+func TestTooSlowReadIsThatMeasuresBudgetSkip(t *testing.T) {
+	fx := breaksFixture(t)
+	fx.read.failWhen = func(items []string) error {
+		for _, it := range items {
+			if strings.Contains(it, `"tag":"breaks"`) {
+				return status.Error(codes.Unavailable, "the graph failed: helix: Got Error from server: managed writer did not stabilize within the failover wait budget")
+			}
+		}
+		return nil
+	}
+	end := fx.run(model.FoundryFindingsFull)
+	assert.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+	var cov coverage
+	require.NoError(t, json.Unmarshal(end.Coverage, &cov))
+	assert.Equal(t, 1, cov.SkipCounts["budget"], "the slow fold only")
+	assert.Equal(t, 4, fx.read.callCount(), "the catalogue, the call that failed, then each read alone")
+}
+
+// Reads that are slow call after call with nothing answered between them are the database's trouble: the run pauses
+// as for a database that is starting.
+func TestSlowCallAfterSlowCallPausesTheRun(t *testing.T) {
+	fx := breaksFixture(t)
+	fx.measure(planEntry{key: "count|Contact", family: "volume", types: []string{"Contact"}, query: countQuery("Contact", "count"), answer: countAnswer(9)})
+	fx.read.failWhen = func(items []string) error {
+		for _, it := range items {
+			if !strings.HasPrefix(it, `{"measures":`) {
+				return status.Error(codes.Unavailable, "the graph failed: helix: Got Error from server: managed writer did not stabilize within the failover wait budget")
+			}
+		}
+		return nil
+	}
+	end := fx.run(model.FoundryFindingsFull)
+	assert.Equal(t, model.FoundryFindingsPaused, end.Status, end.Error)
+	assert.Equal(t, retryPaused, end.Retry)
+	assert.Empty(t, fx.db.written())
 }
 
 // A load that changes between phases, or is written in place mid-run, publishes nothing of the old one.
