@@ -559,3 +559,29 @@ export function editValue(
   }
   return { ok: true, value: edited };
 }
+
+/**
+ * Criteria without one criterion a person deleted from a draft: a match (but
+ * not the last), an absence, or a success (its alternative then says "Not
+ * pursued"). An anchor, the last match and a name that is none leave nothing
+ * to delete. A rank on the deleted one goes with it.
+ *
+ * @example
+ * dropCriterion(c, "no_investment")?.alternatives[0]!.absent.length; // 0
+ */
+export function dropCriterion(c: Criteria, name: string): Criteria | undefined {
+  const line = criterionLines(c).find((l) => l.criterion.name === name);
+  if (!line || line.role === "anchor" || (line.role === "match" && c.match.length === 1))
+    return undefined;
+  const drop = (x: Criterion) => x.name !== name;
+  return {
+    ...c,
+    match: c.match.filter(drop),
+    alternatives: c.alternatives.map((a) => ({
+      ...a,
+      absent: a.absent.filter(drop),
+      success: a.success && a.success.criterion.name === name ? null : a.success,
+    })),
+    rank: c.rank?.criterion === name ? null : c.rank,
+  };
+}

@@ -9,6 +9,7 @@ export type SettingsTab =
   | "access"
   | "apps"
   | "billing"
+  | "decisions"
   | "enrichment"
   | "sharing"
   | "slack";

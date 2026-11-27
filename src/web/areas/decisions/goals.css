@@ -1,0 +1,216 @@
+/* Goals, hunts and Settings › Decisions. */
+.dg-panel {
+  display: grid;
+  gap: var(--hf-space-3);
+}
+.dg-goal {
+  display: grid;
+  gap: var(--hf-space-2);
+  padding: var(--hf-space-3);
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius);
+  background: var(--hf-surface);
+}
+.dg-goal-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--hf-space-2);
+}
+.dg-goal-text {
+  flex: 1 1 260px;
+  margin: 0;
+  font-size: var(--hf-text-md);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.dg-muted {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+.dg-limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hf-space-3);
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+.dg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hf-space-2);
+}
+.dg-words {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dg-words li {
+  display: grid;
+  gap: 2px;
+  font-size: var(--hf-text-sm);
+}
+.dg-role {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.dg-chip {
+  padding: 0 6px;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-accent-soft);
+  color: var(--hf-accent-text);
+}
+.dg-count {
+  color: var(--hf-muted);
+  font-variant-numeric: tabular-nums;
+}
+.dg-samples {
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-xs);
+  overflow-wrap: anywhere;
+}
+.dg-caveat,
+.dg-warning {
+  padding: var(--hf-space-2) var(--hf-space-3);
+  border-radius: var(--hf-radius);
+  font-size: var(--hf-text-sm);
+}
+.dg-caveat {
+  background: var(--hf-info-soft);
+  color: var(--hf-info-text);
+}
+.dg-warning {
+  background: var(--hf-sunken);
+  color: var(--hf-text-2);
+}
+.dg-variant {
+  display: grid;
+  gap: 4px;
+  padding: var(--hf-space-2) var(--hf-space-3);
+  border: 1px dashed var(--hf-border-strong);
+  border-radius: var(--hf-radius);
+}
+.dg-editor {
+  display: grid;
+  gap: var(--hf-space-3);
+}
+.dg-prefills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hf-space-1);
+}
+.dg-prefills button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dg-values {
+  display: grid;
+  gap: var(--hf-space-1);
+}
+.dg-values label {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(120px, 2fr);
+  align-items: center;
+  gap: var(--hf-space-2);
+  font-size: var(--hf-text-sm);
+}
+.dg-values input {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--hf-border-strong);
+  border-radius: var(--hf-radius);
+  background: var(--hf-field);
+  color: var(--hf-text);
+  font: inherit;
+}
+.dg-builder {
+  display: grid;
+  gap: var(--hf-space-3);
+}
+.dg-alt,
+.dg-crit {
+  display: grid;
+  gap: var(--hf-space-2);
+  padding: var(--hf-space-3);
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius);
+}
+.dg-crit {
+  background: var(--hf-sunken);
+}
+.dg-crit-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hf-space-2);
+  font-size: var(--hf-text-sm);
+  font-weight: 600;
+}
+.dg-branch {
+  display: grid;
+  gap: var(--hf-space-1);
+  padding-left: var(--hf-space-3);
+  border-left: 2px solid var(--hf-border-strong);
+}
+.dg-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hf-space-1);
+  font-size: var(--hf-text-sm);
+}
+.dg-cond {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hf-space-1);
+}
+.dg-cond input {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--hf-border-strong);
+  border-radius: var(--hf-radius);
+  background: var(--hf-field);
+  color: var(--hf-text);
+  font: inherit;
+}
+.dg-settings {
+  display: grid;
+  gap: var(--hf-space-2);
+}
+.dg-families {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--hf-space-2);
+}
+.dg-bar {
+  height: 6px;
+  border-radius: var(--hf-radius-pill);
+  background: var(--hf-sunken);
+  overflow: hidden;
+}
+.dg-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--hf-accent);
+}
+.dg-chip-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--hf-radius-pill);
+  background: var(--hf-accent-soft);
+  color: var(--hf-accent-text);
+  font-size: var(--hf-text-sm);
+  text-decoration: none;
+}

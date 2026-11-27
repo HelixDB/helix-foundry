@@ -5,6 +5,7 @@ import {
   criteriaBounds,
   criteriaJson,
   criterionLines,
+  dropCriterion,
   editValue,
   parseCriteria,
   queryCount,
@@ -458,5 +459,29 @@ describe("values", () => {
       editValue(nulls, { criterion: dec.name, query: 0, step: 0, cond: 0 }, "x")
         .ok,
     ).toBe(false);
+  });
+});
+
+describe("dropCriterion", () => {
+  it("deletes a match, an absence or a success, and nothing else", () => {
+    const c = vc();
+    expect(dropCriterion(c, "seed_eu")!.match.map((m) => m.name)).toEqual(["thesis_sector"]);
+    expect(dropCriterion(c, "no_recent_activity")!.alternatives[1]!.absent.map((x) => x.name)).toEqual(["no_decision"]);
+    const noSuccess = dropCriterion(c, "later_round")!;
+    expect(noSuccess.alternatives[0]!.success).toBeNull();
+    expect(noSuccess.alternatives[1]!.success?.criterion.name).toBe("later_round_known");
+    expect(criteriaBounds(noSuccess)).toBeNull();
+  });
+  it("keeps anchors, the last match and unknown names", () => {
+    const c = vc();
+    expect(dropCriterion(c, "passed_deal")).toBeUndefined();
+    expect(dropCriterion(c, "nope")).toBeUndefined();
+    const one = dropCriterion(c, "seed_eu")!;
+    expect(dropCriterion(one, "thesis_sector")).toBeUndefined();
+  });
+  it("clears a rank on the deleted criterion and keeps another", () => {
+    const c = { ...vc(), rank: { criterion: "seed_eu", col: 0, scale: "1" } };
+    expect(dropCriterion(c, "seed_eu")!.rank).toBeNull();
+    expect(dropCriterion(c, "thesis_sector")!.rank).toEqual(c.rank);
   });
 });

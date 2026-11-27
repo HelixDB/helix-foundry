@@ -27,6 +27,7 @@ export const workspaceShell: AreaShell = {
               label: "People enrichment",
             },
           ]),
+      { to: workspacePaths.settings("decisions"), label: "Decisions" },
       { to: workspacePaths.settings("slack"), label: "Slack" },
       ...(publicLinks
         ? [{ to: workspacePaths.settings("sharing"), label: "Sharing" }]

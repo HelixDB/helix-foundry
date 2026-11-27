@@ -21,6 +21,7 @@ import { canManage, useWorkspace } from "../../ui";
 import { AccessTab } from "./access";
 import { AiTab } from "./ai";
 import { BillingTab } from "./billing";
+import { DecisionsTab } from "../decisions/settings";
 import { EnrichmentTab } from "./enrichment";
 import { publicLinks } from "../dashboards/public-links";
 import { SharingTab } from "./sharing";
@@ -104,6 +105,7 @@ const tabs: { id: Tab; label: string }[] = [
         { id: "billing" as const, label: "Plan & billing" },
         { id: "enrichment" as const, label: "People enrichment" },
       ]),
+  { id: "decisions" as const, label: "Decisions" },
   { id: "slack" as const, label: "Slack" },
   // Public dashboard links, where the build has them (never a local one).
   ...(publicLinks ? [{ id: "sharing" as const, label: "Sharing" }] : []),
@@ -164,6 +166,8 @@ function SettingsPage({ tab }: { tab: Tab }) {
           <BillingTab />
         ) : tab === "sharing" ? (
           <SharingTab />
+        ) : tab === "decisions" ? (
+          <DecisionsTab />
         ) : tab === "slack" ? (
           <SlackTab />
         ) : (
@@ -176,7 +180,7 @@ function SettingsPage({ tab }: { tab: Tab }) {
 
 // /settings, /settings/ai, /settings/members, /settings/access,
 // /settings/apps where the build offers connected apps,
-// /settings/billing (where Stripe Checkout returns) and
+// /settings/decisions, /settings/billing (where Stripe Checkout returns) and
 // /settings/enrichment, /settings/slack, and /settings/sharing where the
 // build has public dashboard links; only /settings, /settings/ai and
 // /settings/slack in a local build.
@@ -199,6 +203,7 @@ export function SettingsRoutes() {
           />
         </>
       )}
+      <Route path="decisions" element={<SettingsPage tab="decisions" />} />
       <Route path="slack" element={<SettingsPage tab="slack" />} />
       {publicLinks && (
         <Route path="sharing" element={<SettingsPage tab="sharing" />} />
