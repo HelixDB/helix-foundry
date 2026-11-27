@@ -60,3 +60,29 @@ func TestRunRecordsTheCounts(t *testing.T) {
 	assert.Equal(t, 1, c.Verified)
 	assert.Equal(t, 1, c.Opened)
 }
+
+// The segmented windows of a measured prop's top values are planned by their keys, read and saved with the run.
+func TestSegmentedWindowsArePlannedFromTheValuesMeasured(t *testing.T) {
+	fx := newFixture(t)
+	for _, back := range []string{"0", "1", "2", "3", "364"} {
+		key := "window|Invoice|issued_on|" + back
+		fx.measure(planEntry{key: key, family: "trend", types: []string{"Invoice"}, query: countQuery("Invoice", key), answer: countAnswer(40)})
+	}
+	values := `{"kind":"query","query_echo":{},"result":{"kind":"group_count","groups":[{"value":"paid","count":90},{"value":"overdue","count":30}],"total_groups":2},"stats":{"matched":0,"patterns":0,"terminal":"store"}}`
+	fx.measure(planEntry{key: "values|Invoice|status", family: "mix", types: []string{"Invoice"}, query: countQuery("Invoice", "values"), answer: values})
+	for _, back := range []string{"0", "1", "2", "3", "364"} {
+		key := "segmented|window%7CInvoice%7Cissued_on%7C" + back + "|status|overdue"
+		fx.measure(planEntry{key: key, family: "segment_trend", types: []string{"Invoice"}, query: countQuery("Invoice", key), answer: countAnswer(12), segment: true})
+	}
+	end := fx.run(model.FoundryFindingsFull)
+	require.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+	require.Len(t, fx.db.saved, 1)
+	var keys []string
+	for _, m := range fx.db.saved[0].Measures {
+		keys = append(keys, m.Key)
+	}
+	assert.Contains(t, keys, "segmented|window%7CInvoice%7Cissued_on%7C0|status|overdue")
+	assert.Contains(t, keys, "segmented|window%7CInvoice%7Cissued_on%7C364|status|overdue")
+	assert.Len(t, keys, 11, "the six measured of the catalogue and the five segmented windows")
+	assert.Contains(t, fx.db.saved[0].Planned, "segmented|window%7CInvoice%7Cissued_on%7C0|status|overdue")
+}

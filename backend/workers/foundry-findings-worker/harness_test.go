@@ -574,6 +574,8 @@ type planEntry struct {
 	query       string
 	timeDep     bool
 	answer      string
+	// segment is a measure the catalogue does not plan: only a read of its key plans it.
+	segment bool
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -624,13 +626,16 @@ func (fx *fixture) sourceID() string {
 	return fx.source
 }
 
-func (fx *fixture) planAnswer() string {
+func (fx *fixture) planAnswer(item string) string {
 	if fx.planOverride != "" {
 		return fx.planOverride
 	}
 	var ms []string
 	fills := map[string][]string{}
 	for _, e := range fx.plan {
+		if asked := strings.Contains(item, `"keys"`) && strings.Contains(item, `"`+e.key+`"`); e.segment != asked {
+			continue
+		}
 		types, _ := json.Marshal(e.types)
 		ms = append(ms, fmt.Sprintf(`{"measure_key":%q,"identity":%q,"family":%q,"types":%s,"query":%s,"more":[],"terminal":"store","time_dependent":%t,"sources":[%q],"requests":1,"basis":%q}`,
 			e.key, findings.IdentityOf(e.key), e.family, types, e.query, e.timeDep, fx.sourceID(), "basis-"+e.key))
@@ -644,7 +649,7 @@ func (fx *fixture) planAnswer() string {
 
 func (fx *fixture) answer(item string) (string, bool) {
 	if strings.HasPrefix(item, `{"measures":`) {
-		return fx.planAnswer(), true
+		return fx.planAnswer(item), true
 	}
 	a, ok := fx.reads[item]
 	return a, ok

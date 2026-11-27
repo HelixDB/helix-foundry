@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -107,6 +108,9 @@ func (rc *runCtx) measure(ctx context.Context) error {
 	}
 
 	stopped := rc.read(ctx, sel.Batches, fresh)
+	if stopped == nil {
+		stopped = rc.segments(ctx, last, fresh, byKey, &sel)
+	}
 	if errors.Is(stopped, ErrStale) {
 		return ErrStale // what was read belongs to a load that is gone: nothing of it is saved
 	}
@@ -133,6 +137,72 @@ func (rc *runCtx) measure(ctx context.Context) error {
 		return stopped
 	}
 	return nil
+}
+
+// maxSegmentKeys bounds the segmented windows a run plans: five windows of each of five values of a categorical
+// prop, so eight (type, date prop, prop) triples.
+const maxSegmentKeys = 200
+
+// segments plans and reads the segmented windows (segment_trend) of what the run measured: the engine's
+// catalogue does not name them, as they depend on the values a load holds. They are added to the run's selection
+// and saved with it. A refusal or a failed plan leaves them out, as a measure the run could not read; a stale
+// load, a paused or busy database ends the run as any read does.
+func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.Measure, byKey map[string]findings.Planned, sel *findings.Selection) error {
+	have := make(map[string]findings.Measure, len(last)+len(fresh))
+	maps.Copy(have, last)
+	maps.Copy(have, fresh)
+	keys := findings.SegmentKeys(have)
+	if len(keys) == 0 {
+		return nil
+	}
+	keys = keys[:min(len(keys), maxSegmentKeys)]
+	item, err := ontologyagent.NewReads(ontologyagent.MeasuresRead{Keys: keys})
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(item)
+	if err != nil {
+		return err
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return err
+	}
+	reply, err := rc.rd.Read(ctx, items[:1])
+	var re *ReadError
+	switch {
+	case errors.Is(err, ErrStale):
+		return ErrStale
+	case errors.As(err, &re) && (re.Why == ReadPaused || re.Why == ReadBusy):
+		return rc.stopFor(err)
+	case err != nil || reply.Overlapped:
+		return nil
+	}
+	answered, ok := reply.Outcomes[0].(findings.Answered)
+	if !ok {
+		return nil
+	}
+	plan, err := findings.ParsePlan(answered.Answer)
+	if err != nil {
+		return nil
+	}
+	wanted := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		wanted[k] = true
+	}
+	var planned []findings.Planned
+	for _, p := range plan.Measures {
+		if wanted[p.Key] && p.Family == model.FamilySegmentTrend {
+			planned = append(planned, p)
+			byKey[p.Key] = p
+		}
+	}
+	if len(planned) == 0 {
+		return nil
+	}
+	sel.Picked = append(sel.Picked, planned...)
+	rc.cnt.Selected = len(sel.Picked)
+	return rc.read(ctx, findings.Batch(planned), fresh)
 }
 
 // loadPlan reads the catalogue (`measures`) once a run, with the day each table source last synced, and
