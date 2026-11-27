@@ -703,6 +703,9 @@ func text(c *Candidate, run Run) *Rejected {
 		if r := unitFits(name, s); r != nil {
 			return r
 		}
+		if r := countNoun(name, s, c.Proof.Evidence); r != nil {
+			return r
+		}
 	}
 	if d, ok := c.Body.(Decision); ok {
 		for _, o := range d.Options {
@@ -787,6 +790,75 @@ func unitFits(name string, s Slot) *Rejected {
 	return nil
 }
 
+// countNoun ties a count slot's noun to what its reads count: every read the operand takes a value from
+// is a query whose count is of the slot's type. The type is derived from the read, never from the claim's text.
+func countNoun(name string, s Slot, evidence []Evidence) *Rejected {
+	u, ok := s.Unit.(UnitCount)
+	if !ok || u.Type == "" {
+		return nil
+	}
+	refs := Refs(s.Operand)
+	if len(refs) == 0 {
+		return reject(BadText, "slot %s names %s, which no read counts", name, u.Type)
+	}
+	for _, id := range refs {
+		i := slices.IndexFunc(evidence, func(e Evidence) bool { return e.ID == id })
+		if i < 0 {
+			return reject(BadText, "slot %s reads %s, which is not in the proof", name, id)
+		}
+		if ty, ok := countedType(evidence[i].Read); !ok || ty != u.Type {
+			return reject(BadText, "slot %s counts %s, a noun of another type than its read's", name, u.Type)
+		}
+	}
+	return nil
+}
+
+// countedType is the type a query read counts: the type at the position of its count's distinct_at or of its
+// group_count's or aggregate's at (the start when none, which a path of one has). Other reads count nothing.
+func countedType(read json.RawMessage) (string, bool) {
+	var item struct {
+		Query json.RawMessage `json:"query"`
+	}
+	if json.Unmarshal(read, &item) != nil || len(item.Query) == 0 {
+		return "", false
+	}
+	q, err := parseQuery(item.Query)
+	if err != nil {
+		return "", false
+	}
+	var at struct {
+		At         *uint `json:"at"`
+		DistinctAt *uint `json:"distinct_at"`
+	}
+	var pos *uint
+	switch {
+	case q.Return.Count != nil:
+		if json.Unmarshal(q.Return.Count, &at) != nil {
+			return "", false
+		}
+		pos = at.DistinctAt
+	case q.Return.GroupCount != nil:
+		if json.Unmarshal(q.Return.GroupCount, &at) != nil {
+			return "", false
+		}
+		pos = at.At
+	case q.Return.Aggregate != nil:
+		if json.Unmarshal(q.Return.Aggregate, &at) != nil {
+			return "", false
+		}
+		pos = at.At
+	default:
+		return "", false
+	}
+	if pos == nil {
+		if len(q.Steps) > 0 {
+			return "", false
+		}
+		return q.Start.Type, true
+	}
+	return q.typeAt(*pos)
+}
+
 // 7 ---- aimed ----
 
 func aimed(c *Candidate, run Run) *Rejected {
@@ -819,11 +891,12 @@ func aimed(c *Candidate, run Run) *Rejected {
 		}
 		visit(doc)
 	}
+	// an entity key is the {type, id} an answer carries; only a document-only entity is named by a string
 	check := func(ty, id string, key TargetKey) bool {
 		if key == ByNormName {
 			return names[id]
 		}
-		return refs[EntityRef{ty, id}] || names[id]
+		return refs[EntityRef{ty, id}]
 	}
 	for _, t := range c.Targets {
 		if !check(t.Type, t.ID, t.Key) {

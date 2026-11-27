@@ -964,3 +964,119 @@ func TestGateMutationsHistoryEvidenceOfGoal(t *testing.T) {
 		}, BadConst},
 	})
 }
+
+// gateCase builds a detector family's gold candidate and the run it verifies in.
+func gateCase(t *testing.T, fx func() *detectFixture, fam model.FindingFamily, kind model.FindingKind) (Candidate, Run) {
+	t.Helper()
+	f := fx()
+	out := Detect(f.in())
+	r := f.run()
+	r.Tests = out.Tests
+	return clone(t, signalByFamily(t, out, fam, kind).Candidate()), r
+}
+
+func TestGateCountNounTiedToTheRead(t *testing.T) {
+	c, r := gateCase(t, gmBreaks, model.FamilyBreaks, model.FindingInsight)
+	require.IsType(t, Verified{}, Gate(c, r), "the true noun verifies")
+	for _, name := range []string{"n", "total"} {
+		t.Run(name, func(t *testing.T) {
+			c, r := gateCase(t, gmBreaks, model.FamilyBreaks, model.FindingInsight)
+			s := c.Proof.Text.Slots[name]
+			s.Unit = UnitCount{Type: "Customer"}
+			c.Proof.Text.Slots[name] = s
+			rej, ok := Gate(c, r).(Rejected)
+			require.True(t, ok, "a noun of a type the read does not count verified")
+			require.Equal(t, BadText, rej.Reason, rej.Detail)
+			require.Contains(t, rej.Detail, "another type")
+		})
+	}
+	t.Run("a bare count of another type", func(t *testing.T) {
+		c, r := gateCase(t, gmBreaks, model.FamilyBreaks, model.FindingChange)
+		s := c.Proof.Text.Slots["after"]
+		s.Unit = UnitCount{Type: "Customer", Bare: true}
+		c.Proof.Text.Slots["after"] = s
+		require.IsType(t, Rejected{}, Gate(c, r))
+	})
+	t.Run("a noun no read counts", func(t *testing.T) {
+		c, r := gateCase(t, gmBreaks, model.FamilyBreaks, model.FindingInsight)
+		c.Proof.Text.Slots["n"] = Slot{Operand: Const{Name: "n_min", V: NumInt(40)}, Unit: UnitCount{Type: "Invoice"}, V: NumInt(40)}
+		require.IsType(t, Rejected{}, Gate(c, r))
+	})
+}
+
+func TestCountedType(t *testing.T) {
+	for _, tc := range []struct {
+		name, read, want string
+	}{
+		{"a count at the start", `{"query":{"start":{"type":"Invoice"},"return":{"count":{"distinct_at":0}}}}`, "Invoice"},
+		{"a count of a step", `{"query":{"start":{"type":"Company"},"steps":[{"via":"deal_for","dir":"in","to":"Deal"}],"return":{"count":{"distinct_at":1}}}}`, "Deal"},
+		{"a count of a lone path", `{"query":{"start":{"type":"Deal"},"return":{"count":{"distinct_at":null}}}}`, "Deal"},
+		{"a count of an unnamed place of a longer path", `{"query":{"start":{"type":"Company"},"steps":[{"via":"v","dir":"in","to":"Deal"}],"return":{"count":{"distinct_at":null}}}}`, ""},
+		{"a count past the path", `{"query":{"start":{"type":"Company"},"return":{"count":{"distinct_at":3}}}}`, ""},
+		{"a group count", `{"query":{"start":{"type":"Invoice"},"return":{"group_count":{"at":0,"prop":"status"}}}}`, "Invoice"},
+		{"an aggregate", `{"query":{"start":{"type":"Invoice"},"steps":[{"via":"billed_to","dir":"out","to":"Customer"}],"return":{"aggregate":{"fns":["count"],"at":1,"prop":"name","group_by":{"at":0}}}}}`, "Customer"},
+		{"rows count nothing", `{"query":{"start":{"type":"Invoice"},"return":{"rows":{"columns":[],"limit":1}}}}`, ""},
+		{"a read of another kind", `{"measures":{}}`, ""},
+		{"not a read", `[`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := countedType(json.RawMessage(tc.read))
+			require.Equal(t, tc.want != "", ok)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestGateTargetTiedToTheTypeAndIDOfAnAnswer(t *testing.T) {
+	c, r := gateCase(t, gmConcentration, model.FamilyConcentration, model.FindingInsight)
+	require.IsType(t, Verified{}, Gate(c, r), "the true target verifies")
+	require.NotEmpty(t, c.Targets)
+	t.Run("another type, the same id", func(t *testing.T) {
+		c, r := gateCase(t, gmConcentration, model.FamilyConcentration, model.FindingInsight)
+		c.Targets[0].Type = "Customer"
+		rej, ok := Gate(c, r).(Rejected)
+		require.True(t, ok)
+		require.Equal(t, Unaimed, rej.Reason, rej.Detail)
+	})
+	t.Run("a name equal to another entity's id", func(t *testing.T) {
+		evidence := func(group string) []Evidence {
+			return []Evidence{{ID: "e1", Answer: json.RawMessage(`{"kind":"query","result":{"groups":[` + group + `]}}`)}}
+		}
+		target := func(ty, id string, key TargetKey) *Candidate {
+			return &Candidate{Targets: []Target{{Type: ty, ID: id, Key: key}}}
+		}
+		// the answer holds an Account a1 and a Customer c9 whose injected name is "a1"
+		both := evidence(`{"value":{"type":"Account","id":"a1","name":"A"}},{"value":{"type":"Customer","id":"c9","name":"a1"}}`)
+		injected := evidence(`{"value":{"type":"Customer","id":"c9","name":"a1"}}`)
+		for _, tc := range []struct {
+			name string
+			c    *Candidate
+			ev   []Evidence
+			ok   bool
+		}{
+			{"the entity itself", target("Account", "a1", ByEntityKey), both, true},
+			{"a name read as an id", target("Account", "a1", ByEntityKey), injected, false},
+			{"a name read as an id of the type it names", target("Customer", "a1", ByEntityKey), injected, false},
+			{"a document-only entity by its name", target("Customer", "a1", ByNormName), injected, true},
+			{"a name that no answer holds", target("Customer", "nobody", ByNormName), injected, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tc.c.Proof.Evidence = tc.ev
+				rej := aimed(tc.c, Run{})
+				if tc.ok {
+					require.Nil(t, rej)
+					return
+				}
+				require.NotNil(t, rej)
+				require.Equal(t, Unaimed, rej.Reason)
+			})
+		}
+	})
+	t.Run("a decision's action target", func(t *testing.T) {
+		d := Candidate{Body: Decision{Action: Action{Kind: ActionInvestigate, Targets: []EntityRef{{Type: "Customer", ID: "a1"}}}},
+			Proof: Proof{Evidence: []Evidence{{ID: "e1", Answer: json.RawMessage(`{"groups":[{"type":"Account","id":"a1","name":"Customer"}]}`)}}}}
+		rej := aimed(&d, Run{})
+		require.NotNil(t, rej)
+		require.Equal(t, Unaimed, rej.Reason)
+	})
+}
