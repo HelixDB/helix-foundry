@@ -1731,3 +1731,315 @@ describe("calls a limit kept from running", () => {
     expect(NOT_RUN_TEXT.input).not.toMatch(/limit/);
   });
 });
+
+// The Decisions operations' displays (backend agent/display.go): a finding by
+// its enums alone, a goal's name and text untrusted, shown as text.
+describe("the Decisions' cards", () => {
+  const FP = "ab".repeat(32);
+  const FINDING = {
+    fingerprint: FP,
+    kind: "lead",
+    family: "hunt",
+    status: "new",
+    goal_id: "g1",
+  };
+  const view = (op: string, display: unknown) =>
+    cardView(parseCard(op, display) as AgentCard);
+  const finding = (extra: object = {}) => ({
+    ontology: ONT,
+    finding: FINDING,
+    ...extra,
+  });
+  const GOAL = { id: "g1", name: "Find lapsed fintechs" };
+  const CASES: [string, string, unknown][] = [
+    [
+      "accept",
+      "accept_finding",
+      finding({ option_id: "o2", finding: { ...FINDING, kind: "decision" } }),
+    ],
+    ["acknowledge", "acknowledge_finding", finding()],
+    ["dismiss", "dismiss_finding", finding({ reason: "already_handled" })],
+    ["restore", "restore_finding", finding()],
+    ["check", "check_finding", finding()],
+    ["discover", "discover_findings", { ontology: ONT }],
+    ["hunt", "discover_findings", { ontology: ONT, goal: GOAL }],
+    [
+      "create",
+      "create_goal",
+      { ontology: ONT, text: "Find lapsed fintechs", kind: "hunt" },
+    ],
+    [
+      "update",
+      "update_goal",
+      { ontology: ONT, goal: GOAL, text: "New words", kind: "metric" },
+    ],
+    ["update with nothing", "update_goal", { ontology: ONT, goal: GOAL }],
+    ["archive", "archive_goal", { ontology: ONT, goal: GOAL }],
+    [
+      "confirm",
+      "confirm_variant",
+      { ontology: ONT, goal: GOAL, variant: "v1", confirm: true },
+    ],
+    [
+      "dismiss a variant",
+      "dismiss_variant",
+      { ontology: ONT, goal: GOAL, variant: "v1", confirm: false },
+    ],
+  ];
+
+  it.each(CASES)("reads %s as the backend writes it", (_n, op, display) => {
+    expect(parseCard(op, JSON.stringify(display))).toEqual({
+      operation: op,
+      display,
+    });
+  });
+
+  it("leaves out an enum it doesn't know, and refuses what has none of what it needs", () => {
+    const c = parseCard(
+      "acknowledge_finding",
+      finding({
+        finding: {
+          ...FINDING,
+          kind: "rumour",
+          family: "magic",
+          status: "gone",
+          goal_id: "a b",
+        },
+      }),
+    );
+    expect(c?.display).toEqual({ ontology: ONT, finding: { fingerprint: FP } });
+    for (const [op, display] of [
+      ["acknowledge_finding", finding({ finding: { fingerprint: "../x" } })],
+      [
+        "acknowledge_finding",
+        finding({ finding: { fingerprint: FP.toUpperCase() } }),
+      ],
+      ["acknowledge_finding", { ontology: ONT }],
+      ["accept_finding", finding()],
+      ["accept_finding", finding({ option_id: "a b" })],
+      ["dismiss_finding", finding()],
+      ["dismiss_finding", finding({ reason: "bored" })],
+      ["discover_findings", { ontology: ONT, goal: { id: "../x" } }],
+      ["create_goal", { ontology: ONT, text: "", kind: "hunt" }],
+      ["create_goal", { ontology: ONT, text: "x", kind: "magic" }],
+      ["update_goal", { ontology: ONT, goal: { id: "" } }],
+      ["archive_goal", { ontology: ONT }],
+      [
+        "confirm_variant",
+        { ontology: ONT, goal: GOAL, variant: "v1", confirm: false },
+      ],
+      [
+        "dismiss_variant",
+        { ontology: ONT, goal: GOAL, variant: "v1", confirm: true },
+      ],
+      ["confirm_variant", { ontology: ONT, goal: GOAL, variant: "v1" }],
+      [
+        "confirm_variant",
+        { ontology: ONT, goal: GOAL, variant: "a/b", confirm: true },
+      ],
+    ] as const)
+      expect(
+        parseCard(op, display),
+        `${op} ${JSON.stringify(display)}`,
+      ).toBeUndefined();
+  });
+
+  it("words each card from enums and ids, never a finding's words", () => {
+    expect(view("acknowledge_finding", finding())).toMatchObject({
+      title: "Follow up on the lead of “Sales graph”",
+      run: "Follow up",
+      target: "Sales graph",
+    });
+    expect(
+      view(
+        "acknowledge_finding",
+        finding({ finding: { fingerprint: FP, kind: "insight" } }),
+      ),
+    ).toMatchObject({
+      title: "Acknowledge the insight of “Sales graph”",
+      run: "Acknowledge",
+    });
+    expect(
+      view("acknowledge_finding", finding({ finding: { fingerprint: FP } }))
+        .title,
+    ).toBe("Acknowledge a finding of “Sales graph”");
+    const accept = view(
+      "accept_finding",
+      finding({ option_id: "o2", finding: { ...FINDING, kind: "decision" } }),
+    );
+    expect(accept.title).toBe(
+      "Accept an option of the decision of “Sales graph”",
+    );
+    expect(accept.facts).toContainEqual({ label: "Option", value: "o2" });
+    expect(accept.facts).toContainEqual({
+      label: "Finding",
+      value: "Decision · Hunts · new",
+    });
+    const dismiss = view("dismiss_finding", finding({ reason: "wrong_match" }));
+    expect(dismiss.facts).toContainEqual({
+      label: "Reason",
+      value: "Wrong match",
+    });
+    expect(dismiss.does).toContain("deletes the proof");
+    expect(view("restore_finding", finding()).does).toContain("finds it again");
+    expect(
+      view(
+        "restore_finding",
+        finding({ finding: { fingerprint: FP, kind: "insight" } }),
+      ).does,
+    ).toBe("Brings the dismissed finding back as new.");
+    expect(view("check_finding", finding()).run).toBe("Re-check");
+    expect(view("discover_findings", { ontology: ONT })).toMatchObject({
+      title: "Look for findings in “Sales graph” now",
+      run: "Look now",
+    });
+    expect(
+      view("discover_findings", { ontology: ONT, goal: GOAL }),
+    ).toMatchObject({
+      title: "Hunt “Find lapsed fintechs” now",
+      run: "Hunt now",
+    });
+    expect(
+      view("create_goal", {
+        ontology: ONT,
+        text: "Find lapsed fintechs",
+        kind: "unmeasured",
+      }).facts,
+    ).toEqual([
+      { label: "Ontology", value: "Sales graph" },
+      { label: "Goal", value: "Find lapsed fintechs" },
+      { label: "Measured by", value: "Nothing (its words only)" },
+    ]);
+    const update = view("update_goal", {
+      ontology: ONT,
+      goal: GOAL,
+      text: "New words",
+      kind: "hunt",
+    });
+    expect(update.facts).toContainEqual({
+      label: "New text",
+      value: "New words",
+    });
+    expect(update.facts).toContainEqual({
+      label: "Now measured by",
+      value: "A hunt for leads",
+    });
+    expect(
+      view("update_goal", { ontology: ONT, goal: GOAL }).facts,
+    ).toHaveLength(2);
+    expect(view("archive_goal", { ontology: ONT, goal: GOAL }).run).toBe(
+      "Archive",
+    );
+    expect(
+      view("confirm_variant", {
+        ontology: ONT,
+        goal: GOAL,
+        variant: "v1",
+        confirm: true,
+      }),
+    ).toMatchObject({
+      title: "Confirm a suggested change to the hunt “Find lapsed fintechs”",
+      run: "Confirm",
+    });
+    expect(
+      view("dismiss_variant", {
+        ontology: ONT,
+        goal: GOAL,
+        variant: "v1",
+        confirm: false,
+      }).run,
+    ).toBe("Dismiss");
+  });
+
+  it("keeps a goal's markup as the text it is", () => {
+    const evil = "<img src=x onerror=alert(1)> [x](http://e.test)";
+    const v = view("create_goal", { ontology: ONT, text: evil, kind: "hunt" });
+    expect(v.facts).toContainEqual({ label: "Goal", value: evil });
+    const h = view("discover_findings", {
+      ontology: ONT,
+      goal: { id: "g1", name: evil },
+    });
+    expect(h.title).toBe(`Hunt “${evil}” now`);
+  });
+
+  describe("where a ran one opens", () => {
+    const ran = (operation: string, display: unknown): FoundryAgentAction => ({
+      id: "a",
+      operation,
+      target: "ontology:ws1/ont1",
+      displayJson: JSON.stringify(display),
+      status: "succeeded",
+      resultJson: JSON.stringify({ content_trust: "untrusted", result: {} }),
+    });
+    it.each<[string, string, unknown, unknown]>([
+      [
+        "accept_finding",
+        "accept",
+        finding({ option_id: "o1" }),
+        { to: `/decisions/ont1/${FP}`, label: "Open the finding" },
+      ],
+      [
+        "acknowledge_finding",
+        "ack",
+        finding(),
+        { to: `/decisions/ont1/${FP}`, label: "Open the finding" },
+      ],
+      [
+        "dismiss_finding",
+        "dismiss",
+        finding({ reason: "not_a_fit" }),
+        { to: `/decisions/ont1/${FP}`, label: "Open the finding" },
+      ],
+      [
+        "check_finding",
+        "check",
+        finding(),
+        { to: `/decisions/ont1/${FP}`, label: "Open the finding" },
+      ],
+      [
+        "restore_finding",
+        "a lead",
+        finding(),
+        { to: "/decisions/ont1?tab=leads", label: "Open Decisions" },
+      ],
+      [
+        "restore_finding",
+        "another",
+        finding({ finding: { fingerprint: FP, kind: "insight" } }),
+        { to: "/decisions/ont1", label: "Open Decisions" },
+      ],
+      [
+        "discover_findings",
+        "a run",
+        { ontology: ONT },
+        { to: "/decisions/ont1", label: "Open Decisions" },
+      ],
+      [
+        "discover_findings",
+        "a hunt",
+        { ontology: ONT, goal: GOAL },
+        { to: "/decisions/ont1?tab=leads&goal=g1", label: "Open Decisions" },
+      ],
+      [
+        "create_goal",
+        "create",
+        { ontology: ONT, text: "x", kind: "hunt" },
+        { to: "/decisions/ont1", label: "Open Decisions" },
+      ],
+      [
+        "archive_goal",
+        "archive",
+        { ontology: ONT, goal: GOAL },
+        { to: "/decisions/ont1", label: "Open Decisions" },
+      ],
+      [
+        "confirm_variant",
+        "confirm",
+        { ontology: ONT, goal: GOAL, variant: "v1", confirm: true },
+        { to: "/decisions/ont1", label: "Open Decisions" },
+      ],
+    ])("%s (%s)", (op, _n, display, link) => {
+      expect(resultLink(ran(op, display))).toEqual(link);
+    });
+  });
+});

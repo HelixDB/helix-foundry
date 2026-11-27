@@ -3407,6 +3407,53 @@ export type AgentActionDisplays = {
   resume_workflow: { automation: AgentAutomationRef };
   delete_workflow: { automation: AgentAutomationRef };
   run_workflow: { automation: AgentAutomationRef };
+  // Decisions (backend agent/display.go): a finding by its enums, never a
+  // word of it; a goal's text and name are a person's or the model's:
+  // untrusted, shown as text.
+  accept_finding: AgentFindingDisplay;
+  acknowledge_finding: AgentFindingDisplay;
+  dismiss_finding: AgentFindingDisplay;
+  restore_finding: AgentFindingDisplay;
+  check_finding: AgentFindingDisplay;
+  discover_findings: { ontology: AgentRef; goal?: AgentRef };
+  create_goal: {
+    ontology: AgentRef;
+    text: string;
+    kind: "unmeasured" | "metric" | "hunt";
+  };
+  update_goal: {
+    ontology: AgentRef;
+    goal: AgentRef;
+    text?: string;
+    kind?: "metric" | "hunt";
+  };
+  archive_goal: { ontology: AgentRef; goal: AgentRef };
+  confirm_variant: AgentVariantDisplay;
+  dismiss_variant: AgentVariantDisplay;
+};
+/**
+ * A finding as a card names it, by enums alone; `option_id` is the option an
+ * accept picks and `reason` the one a dismiss gives (a lead's: not_a_fit,
+ * already_handled or wrong_match).
+ */
+export type AgentFindingDisplay = {
+  ontology: AgentRef;
+  finding: {
+    fingerprint: string;
+    kind?: "insight" | "change" | "decision" | "lead" | "emerging";
+    family?: string;
+    status?: "new" | "acknowledged" | "accepted" | "dismissed" | "stale";
+    goal_id?: string;
+  };
+  option_id?: string;
+  reason?: "not_a_fit" | "already_handled" | "wrong_match";
+};
+/** A hunt's suggested variant a card confirms or dismisses; `confirm` says which. */
+export type AgentVariantDisplay = {
+  ontology: AgentRef;
+  goal: AgentRef;
+  variant: string;
+  confirm: boolean;
 };
 /** An automation as it was when the action was prepared, with its status. */
 export type AgentAutomationRef = AgentRef & { status?: AutomationStatus };

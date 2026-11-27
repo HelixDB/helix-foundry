@@ -1153,6 +1153,17 @@ const VERBS: Record<AgentOperation, string> = {
   resume_workflow: "resume a workflow",
   delete_workflow: "delete a workflow",
   run_workflow: "run a workflow",
+  accept_finding: "accept a decision's option",
+  acknowledge_finding: "acknowledge a finding",
+  dismiss_finding: "dismiss a finding",
+  restore_finding: "restore a finding",
+  check_finding: "re-check a finding",
+  discover_findings: "look for findings",
+  create_goal: "add a goal",
+  update_goal: "change a goal",
+  archive_goal: "archive a goal",
+  confirm_variant: "confirm a hunt's suggested change",
+  dismiss_variant: "dismiss a hunt's suggested change",
 };
 
 /**
@@ -1503,9 +1514,18 @@ const loadPlan = (
 
 /** Who sends a message: what Founder may prepare for them. */
 type Who = "manager" | "member" | "grantee";
-// No words ask for update_workflow: a workflow's edits are its page's.
+// No words ask for update_workflow: a workflow's edits are its page's. Nor
+// for the decisions' operations: the mock never prepares them, it only runs
+// the ones a card carries.
 type Intent =
-  | Exclude<AgentOperation, "update_workflow">
+  | Exclude<
+      AgentOperation,
+      | "update_workflow"
+      | `${string}_finding`
+      | "discover_findings"
+      | `${string}_goal`
+      | `${string}_variant`
+    >
   | "connect"
   | "relay_questions";
 
@@ -1855,6 +1875,10 @@ function operationOf(
         | "revoke_assistant_helper"
         | `${string}_dashboard`
         | `${string}_workflow`
+        | `${string}_finding`
+        | `${string}_findings`
+        | `${string}_goal`
+        | `${string}_variant`
       >
     | "relay_questions",
   a: Ask,
@@ -4216,6 +4240,18 @@ function continuationScript(a: StoredAction, ask: Ask): Step[] {
       };
       return [started, said(() => words[a.operation])];
     }
+    case "accept_finding":
+    case "acknowledge_finding":
+    case "dismiss_finding":
+    case "restore_finding":
+    case "check_finding":
+    case "discover_findings":
+    case "create_goal":
+    case "update_goal":
+    case "archive_goal":
+    case "confirm_variant":
+    case "dismiss_variant":
+      return [started, said(() => `Done: ${VERBS[a.operation]}.`)];
     case "create_dashboard":
       return [
         started,
@@ -4272,6 +4308,20 @@ const SAMPLE_CONFIG = () => ({
       "utf8",
     ),
   },
+});
+
+/** A goal payload's metric or hunt as the REST body writes it. */
+const goalKind = (p: Record<string, any>) => ({
+  ...(p.metric !== undefined && {
+    metric: {
+      queryJson: JSON.stringify(p.metric.query),
+      pointer: p.metric.pointer,
+      ...(p.metric.target !== undefined && { target: p.metric.target }),
+    },
+  }),
+  ...(p.hunt !== undefined && {
+    hunt: { criteriaJson: JSON.stringify(p.hunt) },
+  }),
 });
 
 /** The action's REST call, as the person who clicked: the WFE's answer. */
@@ -4440,6 +4490,54 @@ function run(a: StoredAction, userId: string): MockReply {
         ...(p.spec !== undefined && { specJson: JSON.stringify(p.spec) }),
         clientToken: a.id,
       });
+  }
+  // Decisions: a finding or a goal by its id, as the site's own calls make it.
+  const finding = (verb: string) =>
+    `${at}/findings/${(a.display as { finding: { fingerprint: string } }).finding.fingerprint}:${verb}`;
+  switch (a.operation) {
+    case "accept_finding":
+      return wfe(userId, "POST", finding("accept"), { optionId: p.option_id });
+    case "acknowledge_finding":
+      return wfe(userId, "POST", finding("acknowledge"), {});
+    case "dismiss_finding":
+      return wfe(userId, "POST", finding("dismiss"), {
+        reason: `FOUNDRY_DISMISS_REASON_${String(p.reason).toUpperCase()}`,
+      });
+    case "restore_finding":
+      return wfe(userId, "POST", finding("restore"), {});
+    case "check_finding":
+      return wfe(userId, "POST", finding("check"), {});
+    case "discover_findings":
+      return wfe(userId, "POST", `${at}/findings:discover`, {
+        ...(p.goal_id !== undefined && { goalId: p.goal_id }),
+      });
+    case "create_goal":
+      return wfe(userId, "POST", `${at}/goals`, {
+        text: p.text,
+        ...goalKind(p),
+      });
+    case "update_goal":
+      return wfe(userId, "PATCH", `${at}/goals/${p.goal_id}`, {
+        ...(p.text !== undefined && { text: p.text }),
+        ...goalKind(p),
+        ...(p.expected_rev !== undefined && { expectedRev: p.expected_rev }),
+      });
+    case "archive_goal":
+      return wfe(userId, "POST", `${at}/goals/${p.goal_id}:archive`, {});
+    case "confirm_variant":
+      return wfe(
+        userId,
+        "POST",
+        `${at}/goals/${p.goal_id}/variants/${p.variant}:confirm`,
+        { rev: p.rev },
+      );
+    case "dismiss_variant":
+      return wfe(
+        userId,
+        "POST",
+        `${at}/goals/${p.goal_id}/variants/${p.variant}:dismiss`,
+        {},
+      );
   }
   // The other dashboard operations act on the one their target names.
   const board = `${WS(ws)}/dashboards/${a.display.dashboard.id}`;

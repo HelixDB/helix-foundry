@@ -76,6 +76,17 @@ describe("pageContext", () => {
     // The page that starts a new workflow, its conversation or a draft.
     ["/workflows/new", "", { newAutomation: true }],
     ["/workflows/new", "?template=blank", { newAutomation: true }],
+    // The Decisions page: its ontology, and the finding open (a fingerprint),
+    // which takes no load.
+    ["/decisions/ont_1", "?tab=leads", { ontologyId: "ont_1" }],
+    [
+      "/decisions/ont_1/" + "ab".repeat(32),
+      "?tab=health&load=load_1",
+      { ontologyId: "ont_1", findingId: "ab".repeat(32) },
+    ],
+    // Not a fingerprint: left out, the ontology stays.
+    ["/decisions/ont_1/AB" + "ab".repeat(31), "", { ontologyId: "ont_1" }],
+    ["/decisions/ont_1/<script>", "", { ontologyId: "ont_1" }],
   ])("%s%s names %j", (path, search, context) => {
     expect(pageContext(path, search)).toEqual(context);
   });
@@ -91,6 +102,8 @@ describe("pageContext", () => {
     ["/explore"],
     ["/ontology/has space"],
     ["/ontology/" + "x".repeat(129)],
+    ["/decisions"],
+    ["/decisions/has space"],
     ["/dashboards"],
     ["/dashboards/dash_1/edit"],
     ["/dashboards/has space"],

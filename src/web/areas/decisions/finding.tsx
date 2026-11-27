@@ -460,7 +460,7 @@ function FindingBody({ finding: f, back }: { finding: Finding; back: string }) {
                 icon={MessageCircle}
                 onClick={() =>
                   shell.assistant.compose(
-                    `About this finding: ${title}`,
+                    "What should I know about this finding, and what should I do about it?",
                     "button",
                   )
                 }

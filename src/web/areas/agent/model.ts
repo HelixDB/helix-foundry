@@ -1,4 +1,6 @@
 import type {
+  AgentFindingDisplay,
+  AgentVariantDisplay,
   AgentActionDisplays,
   AgentActionStatus,
   AgentAutomationRef,
@@ -36,6 +38,14 @@ import { formatDate, plural } from "../../kit/util";
 import { automationPaths } from "../automations/paths";
 import { dashboardPaths } from "../dashboards/paths";
 import { dataPaths } from "../data/paths";
+import {
+  DISMISS_REASON_LABELS,
+  FAMILIES,
+  FAMILY_LABELS,
+  KIND_LABELS,
+  type Family,
+} from "../decisions/model";
+import { decisionsPaths } from "../decisions/paths";
 import { reviewCopy } from "../documents/model";
 import { aType, notInDataText } from "../reviews/choices";
 import { entityId } from "../explore/model";
@@ -122,6 +132,7 @@ export const isLiveTurn = (t?: { status?: FoundryAgentTurnStatus } | null) =>
  * pageContext("/workflows/new", "", "ont_1"); // { newAutomation: true, ontologyId: "ont_1" }
  * pageContext("/ask/ont_1", "", "ont_2"); // { ontologyId: "ont_1" }
  * pageContext("/ontology/ont_1/review", "?card=9f…"); // { ontologyId: "ont_1", reviewCardId: "9f…" }
+ * pageContext("/decisions/ont_1/" + "ab".repeat(32), ""); // { ontologyId: "ont_1", findingId: "abab…" }
  * pageContext("/ontology/new", ""); // null
  * pageContext("/data", ""); // null
  */
@@ -148,6 +159,13 @@ function urlContext(pathname: string, search: string): AgentPageContext | null {
   if (section === "dashboards")
     return ID.test(ontologyId) && sub === undefined
       ? { dashboardId: ontologyId }
+      : null;
+  // A finding open on the Decisions page, which Founder is told of.
+  if (section === "decisions")
+    return ID.test(ontologyId)
+      ? FINGERPRINT.test(sub || "")
+        ? { ontologyId, findingId: sub }
+        : { ontologyId }
       : null;
   if (
     !["ontology", "explore", "ask"].includes(section || "") ||
@@ -1060,6 +1078,75 @@ function decision(x: unknown): AgentDecision | undefined {
   }
 }
 
+// Decisions' displays: enums are lower-case names this page knows; one it
+// doesn't is left out, never guessed.
+const FINDING_KINDS = [
+  "insight",
+  "change",
+  "decision",
+  "lead",
+  "emerging",
+] as const;
+const FINDING_STATUSES = [
+  "new",
+  "acknowledged",
+  "accepted",
+  "dismissed",
+  "stale",
+] as const;
+const FINGERPRINT = /^[0-9a-f]{64}$/;
+const DISMISSALS = ["not_a_fit", "already_handled", "wrong_match"] as const;
+function findingDisplay(
+  d: Record<string, unknown>,
+): AgentFindingDisplay | undefined {
+  const ontology = ref(d.ontology),
+    f = isRecord(d.finding) ? d.finding : undefined,
+    fingerprint = f && typeof f.fingerprint === "string" ? f.fingerprint : "";
+  if (!ontology || !f || !FINGERPRINT.test(fingerprint)) return undefined;
+  const family = str(f.family);
+  return {
+    ontology,
+    finding: {
+      fingerprint,
+      ...opt(
+        "kind",
+        FINDING_KINDS.find((k) => k === f.kind),
+      ),
+      ...opt(
+        "family",
+        family && Object.values(FAMILIES).some((x) => x === family)
+          ? family
+          : undefined,
+      ),
+      ...opt(
+        "status",
+        FINDING_STATUSES.find((s) => s === f.status),
+      ),
+      ...opt("goal_id", ids(f.goal_id)),
+    },
+    ...opt("option_id", ids(d.option_id)),
+    ...opt(
+      "reason",
+      DISMISSALS.find((r) => r === d.reason),
+    ),
+  };
+}
+function variantDisplay(
+  d: Record<string, unknown>,
+): AgentVariantDisplay | undefined {
+  const ontology = ref(d.ontology),
+    goal = ref(d.goal),
+    variant = ids(d.variant);
+  return ontology && goal && variant && typeof d.confirm === "boolean"
+    ? { ontology, goal, variant, confirm: d.confirm }
+    : undefined;
+}
+const ontologyAndGoal = (d: Record<string, unknown>) => {
+  const ontology = ref(d.ontology),
+    goal = ref(d.goal);
+  return ontology && goal ? { ontology, goal } : undefined;
+};
+
 /** Each operation's display, read without trust: undefined when it isn't one. */
 const DISPLAYS: {
   [K in AgentOperation]: (
@@ -1303,6 +1390,52 @@ const DISPLAYS: {
   run_workflow: (d) => {
     const automation = automationRef(d.automation);
     return automation ? { automation } : undefined;
+  },
+  accept_finding: (d) => {
+    const x = findingDisplay(d);
+    return x && x.option_id ? x : undefined;
+  },
+  acknowledge_finding: findingDisplay,
+  dismiss_finding: (d) => {
+    const x = findingDisplay(d);
+    return x && x.reason ? x : undefined;
+  },
+  restore_finding: findingDisplay,
+  check_finding: findingDisplay,
+  discover_findings: (d) => {
+    const ontology = ref(d.ontology);
+    if (!ontology || (d.goal !== undefined && !ref(d.goal))) return undefined;
+    return { ontology, ...opt("goal", ref(d.goal)) };
+  },
+  create_goal: (d) => {
+    const ontology = ref(d.ontology),
+      text = str(d.text),
+      kind = (["unmeasured", "metric", "hunt"] as const).find(
+        (k) => k === d.kind,
+      );
+    return ontology && text && kind ? { ontology, text, kind } : undefined;
+  },
+  update_goal: (d) => {
+    const x = ontologyAndGoal(d);
+    return x
+      ? {
+          ...x,
+          ...opt("text", str(d.text) || undefined),
+          ...opt(
+            "kind",
+            (["metric", "hunt"] as const).find((k) => k === d.kind),
+          ),
+        }
+      : undefined;
+  },
+  archive_goal: ontologyAndGoal,
+  confirm_variant: (d) => {
+    const x = variantDisplay(d);
+    return x && x.confirm ? x : undefined;
+  },
+  dismiss_variant: (d) => {
+    const x = variantDisplay(d);
+    return x && !x.confirm ? x : undefined;
   },
 };
 
@@ -1911,7 +2044,145 @@ const VIEWS: {
     run: "Run now",
     target: nameOf(d.automation),
   }),
+  accept_finding: (d) => ({
+    title: `Accept an option of ${findingText(d)}`,
+    facts: findingFacts(d),
+    does: "Records the option as accepted on the decision. Nothing else is changed; the decision stays until it stops holding.",
+    run: "Accept",
+    target: nameOf(d.ontology),
+  }),
+  acknowledge_finding: (d) => ({
+    title:
+      d.finding.kind === "lead"
+        ? `Follow up on ${findingText(d)}`
+        : `Acknowledge ${findingText(d)}`,
+    facts: findingFacts(d),
+    does:
+      d.finding.kind === "lead"
+        ? "Marks the lead as being followed up. Nothing else is changed."
+        : "Marks it as seen. Nothing else is changed.",
+    run: d.finding.kind === "lead" ? "Follow up" : "Acknowledge",
+    target: nameOf(d.ontology),
+  }),
+  dismiss_finding: (d) => ({
+    title: `Dismiss ${findingText(d)}`,
+    facts: [
+      ...findingFacts(d),
+      { label: "Reason", value: DISMISS_REASON_LABELS[d.reason!] },
+    ],
+    does: "Dismisses it and deletes the proof kept for it. Restore brings it back.",
+    run: "Dismiss",
+    target: nameOf(d.ontology),
+  }),
+  restore_finding: (d) => ({
+    title: `Restore ${findingText(d)}`,
+    facts: findingFacts(d),
+    does:
+      d.finding.kind === "lead"
+        ? "Brings the dismissed lead back; the hunt finds it again on its next pass."
+        : "Brings the dismissed finding back as new.",
+    run: "Restore",
+    target: nameOf(d.ontology),
+  }),
+  check_finding: (d) => ({
+    title: `Re-check ${findingText(d)}`,
+    facts: findingFacts(d),
+    does: "Reads what it rests on again now and says whether every claim still holds. It may then no longer hold.",
+    run: "Re-check",
+    target: nameOf(d.ontology),
+  }),
+  discover_findings: (d) => ({
+    title: d.goal
+      ? `Hunt ${quoted(d.goal)} now`
+      : `Look for findings in ${quoted(d.ontology)} now`,
+    facts: [
+      { label: "Ontology", value: nameOf(d.ontology) },
+      ...(d.goal ? [{ label: "Goal", value: nameOf(d.goal) }] : []),
+    ],
+    does: d.goal
+      ? "Asks for a hunt of this goal on the current load, once a day at most. Leads show on the Decisions page when it ends."
+      : "Asks for a findings run on the current load, once an hour at most. What it finds shows on the Decisions page when it ends.",
+    run: d.goal ? "Hunt now" : "Look now",
+    target: nameOf(d.ontology),
+  }),
+  create_goal: (d) => ({
+    title: `Add a goal to ${quoted(d.ontology)}`,
+    facts: [
+      { label: "Ontology", value: nameOf(d.ontology) },
+      { label: "Goal", value: d.text },
+      { label: "Measured by", value: GOAL_KINDS[d.kind] },
+    ],
+    does: "Adds the goal for the ontology’s findings to rank by. Its payload below says what it measures or hunts.",
+    run: "Add goal",
+    target: nameOf(d.ontology),
+  }),
+  update_goal: (d) => ({
+    title: `Change the goal ${quoted(d.goal)}`,
+    facts: [
+      { label: "Ontology", value: nameOf(d.ontology) },
+      { label: "Goal", value: nameOf(d.goal) },
+      ...(d.text ? [{ label: "New text", value: d.text }] : []),
+      ...(d.kind
+        ? [{ label: "Now measured by", value: GOAL_KINDS[d.kind] }]
+        : []),
+    ],
+    does: "Changes the goal as its payload below says. A hunt whose criteria change makes its old leads stale.",
+    run: "Change goal",
+    target: nameOf(d.goal),
+  }),
+  archive_goal: (d) => ({
+    title: `Archive the goal ${quoted(d.goal)}`,
+    facts: [
+      { label: "Ontology", value: nameOf(d.ontology) },
+      { label: "Goal", value: nameOf(d.goal) },
+    ],
+    does: "Archives the goal: findings that rest on it go stale, and a hunt stops.",
+    run: "Archive",
+    target: nameOf(d.goal),
+  }),
+  confirm_variant: (d) => ({
+    title: `Confirm a suggested change to the hunt ${quoted(d.goal)}`,
+    facts: variantFacts(d),
+    does: "Applies the suggested change to the hunt’s criteria and starts a new revision; its leads are found again under it.",
+    run: "Confirm",
+    target: nameOf(d.goal),
+  }),
+  dismiss_variant: (d) => ({
+    title: `Dismiss a suggested change to the hunt ${quoted(d.goal)}`,
+    facts: variantFacts(d),
+    does: "Drops the suggestion; the hunt’s criteria stay as they are.",
+    run: "Dismiss",
+    target: nameOf(d.goal),
+  }),
 };
+
+const GOAL_KINDS = {
+  unmeasured: "Nothing (its words only)",
+  metric: "A number it tracks",
+  hunt: "A hunt for leads",
+};
+/** A finding in words from its enums alone: "the lead", "a decision that is new". */
+const findingText = (d: AgentFindingDisplay) =>
+  `${d.finding.kind ? `the ${d.finding.kind}` : "a finding"} of ${quoted(d.ontology)}`;
+const findingFacts = (d: AgentFindingDisplay) => [
+  { label: "Ontology", value: nameOf(d.ontology) },
+  {
+    label: "Finding",
+    value: [
+      d.finding.kind ? KIND_LABELS[d.finding.kind] : "A finding",
+      d.finding.family ? FAMILY_LABELS[d.finding.family as Family] : undefined,
+      d.finding.status,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  },
+  ...(d.option_id ? [{ label: "Option", value: d.option_id }] : []),
+];
+const variantFacts = (d: AgentVariantDisplay) => [
+  { label: "Ontology", value: nameOf(d.ontology) },
+  { label: "Goal", value: nameOf(d.goal) },
+  { label: "Suggestion", value: d.variant },
+];
 
 /** A workflow as a card names it, with whether it runs. */
 const automationText = (a: AgentAutomationRef) =>
@@ -2149,6 +2420,42 @@ export function resultLink(
       return on(
         made && automationPaths.automationRun(card.display.automation.id, made),
         "Open the run",
+      );
+    case "accept_finding":
+    case "acknowledge_finding":
+    case "dismiss_finding":
+    case "check_finding":
+      return on(
+        decisionsPaths.finding(
+          card.display.ontology.id,
+          card.display.finding.fingerprint,
+        ),
+        "Open the finding",
+      );
+    // A restored lead is found again by its pass: it has no page until then.
+    case "restore_finding":
+      return on(
+        decisionsPaths.ontologyDecisions(card.display.ontology.id, {
+          tab: card.display.finding.kind === "lead" ? "leads" : undefined,
+        }),
+        "Open Decisions",
+      );
+    case "discover_findings":
+      return on(
+        decisionsPaths.ontologyDecisions(card.display.ontology.id, {
+          tab: card.display.goal ? "leads" : undefined,
+          goalId: card.display.goal?.id,
+        }),
+        "Open Decisions",
+      );
+    case "create_goal":
+    case "update_goal":
+    case "archive_goal":
+    case "confirm_variant":
+    case "dismiss_variant":
+      return on(
+        decisionsPaths.ontologyDecisions(card.display.ontology.id),
+        "Open Decisions",
       );
   }
 }

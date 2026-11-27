@@ -1202,7 +1202,7 @@ export function Composer({
     qc = useQueryClient();
   const page = pageContext(location.pathname, location.search, about),
     pageKey = page
-      ? `${page.ontologyId || ""}/${page.loadId || ""}/${page.dashboardId || ""}/${page.newAutomation ? "new" : ""}/${page.reviewCardId || ""}`
+      ? `${page.ontologyId || ""}/${page.loadId || ""}/${page.dashboardId || ""}/${page.newAutomation ? "new" : ""}/${page.reviewCardId || ""}/${page.findingId || ""}`
       : "";
   const [dropped, setDropped] = useState("");
   const context = page && dropped !== pageKey ? page : null;
@@ -1527,7 +1527,9 @@ function NamedChip({
                 ? ` / ${load ? `${loadVersion(load)} load` : "a load"}`
                 : context.reviewCardId
                   ? " / this review"
-                  : ""
+                  : context.findingId
+                    ? " / this finding"
+                    : ""
             }`}
       </Tag>
       <DropChip onDrop={onDrop} />
