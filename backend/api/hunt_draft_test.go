@@ -258,6 +258,11 @@ description = "Who asked."
 		assert.Contains(t, draftInstructions, fmt.Sprintf("1 to %d]}", findings.MaxAlternatives))
 		assert.Contains(t, draftInstructions, fmt.Sprintf("0 to %d]", findings.MaxAbsent))
 	})
+	t.Run("the instructions scope a period to its act and read an unbounded never as ever", func(t *testing.T) {
+		assert.Contains(t, draftInstructions, "A period bounds only the act it is said with")
+		assert.Contains(t, draftInstructions, `"never" means ever`)
+		assert.Contains(t, draftInstructions, "one attribute may be carried by several properties")
+	})
 	t.Run("the instructions name nothing of any one ontology", func(t *testing.T) {
 		for _, noun := range []string{"devtools", "fintech", "deal", "fundinground", "status_since", "pass_reason", "seed", "series", "partner", "invested", "passed", "sourced", "decided_on"} {
 			assert.NotContains(t, strings.ToLower(draftInstructions), noun)
