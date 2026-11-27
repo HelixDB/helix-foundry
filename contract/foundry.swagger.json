@@ -3533,6 +3533,105 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/findings-settings": {
+      "get": {
+        "summary": "The workspace's findings switches; any member reads them.",
+        "operationId": "FoundryService_GetFoundryFindingsSettings",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryFindingsSettingsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      },
+      "patch": {
+        "summary": "Changes the switches given. The owner.",
+        "operationId": "FoundryService_UpdateFoundryFindingsSettings",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryFindingsSettingsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceUpdateFoundryFindingsSettingsBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/findings-summary": {
+      "get": {
+        "summary": "The open findings of every ontology the caller may query, counted over\nwhat the caller may see.",
+        "operationId": "FoundryService_GetFoundryFindingsSummary",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetFoundryFindingsSummaryResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/ontologies": {
       "get": {
         "operationId": "FoundryService_ListFoundryOntologies",
@@ -4197,6 +4296,463 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings": {
+      "get": {
+        "summary": "Findings (decision discovery): what the background runs of an ontology's\ncurrent load published, ranked against its goals. A page of an\nontology's findings the caller may see, with no proofs, the latest run\nand its coverage (counts for owners, admins and viewers holding every\nsource; outcomes alone for others). subject=type:id finds an entity's\nopen lead.",
+        "operationId": "FoundryService_ListFoundryFindings",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListFoundryFindingsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "status",
+            "description": "Statuses wanted; none selects every status.\n\n - FOUNDRY_FINDING_STATUS_ACKNOWLEDGED: Acknowledged (a lead's reads \"Following up\").\n - FOUNDRY_FINDING_STATUS_ACCEPTED: A decision whose option a person accepted.\n - FOUNDRY_FINDING_STATUS_DISMISSED: Dismissed: no proof is kept.\n - FOUNDRY_FINDING_STATUS_STALE: No longer holds, or can't be checked.",
+            "in": "query",
+            "required": false,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "FOUNDRY_FINDING_STATUS_UNSPECIFIED",
+                "FOUNDRY_FINDING_STATUS_NEW",
+                "FOUNDRY_FINDING_STATUS_ACKNOWLEDGED",
+                "FOUNDRY_FINDING_STATUS_ACCEPTED",
+                "FOUNDRY_FINDING_STATUS_DISMISSED",
+                "FOUNDRY_FINDING_STATUS_STALE"
+              ]
+            },
+            "collectionFormat": "multi"
+          },
+          {
+            "name": "kind",
+            "description": " - FOUNDRY_FINDING_KIND_INSIGHT: What is true.\n - FOUNDRY_FINDING_KIND_CHANGE: What moved between two loads.\n - FOUNDRY_FINDING_KIND_DECISION: What to do, among options, with what would flip it.\n - FOUNDRY_FINDING_KIND_LEAD: An entity a hunt goal's criteria find.\n - FOUNDRY_FINDING_KIND_EMERGING: A pattern that held out of sample over later loads.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "FOUNDRY_FINDING_KIND_UNSPECIFIED",
+              "FOUNDRY_FINDING_KIND_INSIGHT",
+              "FOUNDRY_FINDING_KIND_CHANGE",
+              "FOUNDRY_FINDING_KIND_DECISION",
+              "FOUNDRY_FINDING_KIND_LEAD",
+              "FOUNDRY_FINDING_KIND_EMERGING"
+            ],
+            "default": "FOUNDRY_FINDING_KIND_UNSPECIFIED"
+          },
+          {
+            "name": "tab",
+            "description": " - FOUNDRY_FINDING_TAB_HEALTH: The data's own state: freshness, coverage, breaks, source gaps.",
+            "in": "query",
+            "required": false,
+            "type": "string",
+            "enum": [
+              "FOUNDRY_FINDING_TAB_UNSPECIFIED",
+              "FOUNDRY_FINDING_TAB_DECISIONS",
+              "FOUNDRY_FINDING_TAB_HEALTH",
+              "FOUNDRY_FINDING_TAB_LEADS"
+            ],
+            "default": "FOUNDRY_FINDING_TAB_UNSPECIFIED"
+          },
+          {
+            "name": "goalId",
+            "description": "A hunt goal's leads only.",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "subject",
+            "description": "One lead by its subject, \"type:id\" (looked up by a hash).",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "pageSize",
+            "description": "At most 50.",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
+          },
+          {
+            "name": "pageToken",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings/{fingerprint}": {
+      "get": {
+        "summary": "One finding with its proof. NOT_FOUND for one the caller may not see.",
+        "operationId": "FoundryService_GetFoundryFinding",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryFindingResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings/{fingerprint}:accept": {
+      "post": {
+        "summary": "Accepts one option of a decision, recording who, when, the option and the\nproof's hash. Decisions only. Owners and admins.",
+        "operationId": "FoundryService_AcceptFoundryFinding",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryFindingResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceAcceptFoundryFindingBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings/{fingerprint}:acknowledge": {
+      "post": {
+        "summary": "Marks an insight, change or emerging finding acknowledged (a lead:\n\"Following up\"). Owners and admins.",
+        "operationId": "FoundryService_AcknowledgeFoundryFinding",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryFindingResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceAcknowledgeFoundryFindingBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings/{fingerprint}:check": {
+      "post": {
+        "summary": "Re-reads the finding's claims now on the interactive lane and returns it\nwith what changed (stored against now), going stale if they no longer\nhold. At most 1 per 5 minutes per finding and 12 an hour per ontology.",
+        "operationId": "FoundryService_CheckFoundryFinding",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1CheckFoundryFindingResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceCheckFoundryFindingBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings/{fingerprint}:dismiss": {
+      "post": {
+        "summary": "Dismisses a finding and deletes its proof. A lead needs a reason.\nOwners and admins.",
+        "operationId": "FoundryService_DismissFoundryFinding",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryFindingResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceDismissFoundryFindingBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings/{fingerprint}:restore": {
+      "post": {
+        "summary": "Reopens a dismissed finding as new. Owners and admins.",
+        "operationId": "FoundryService_RestoreFoundryFinding",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryFindingResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "fingerprint",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceRestoreFoundryFindingBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings:discover": {
+      "post": {
+        "summary": "Asks for a findings run now (\"Hunt now\" with goal_id: that hunt, at most\nonce a day per goal). Owners and admins; metered.",
+        "operationId": "FoundryService_DiscoverFoundryFindings",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1DiscoverFoundryFindingsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceDiscoverFoundryFindingsBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/generations": {
       "get": {
         "operationId": "FoundryService_ListOntologyGenerations",
@@ -4375,6 +4931,399 @@
             "required": true,
             "schema": {
               "$ref": "#/definitions/FoundryServiceCancelOntologyGenerationBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals": {
+      "get": {
+        "summary": "The ontology's goals the caller may see (a hunt's criteria only while\nevery criterion is whole for the caller).",
+        "operationId": "FoundryService_ListFoundryGoals",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListFoundryGoalsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "archived",
+            "description": "Archived goals instead of active ones.",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      },
+      "post": {
+        "summary": "Makes a goal: unmeasured (text only), a metric (a typed query dry-run\non save) or a hunt (criteria checked and dry-run on save). At most 10\nactive per ontology and 3 hunts per workspace. Owners and admins.",
+        "operationId": "FoundryService_CreateFoundryGoal",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryGoalResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceCreateFoundryGoalBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals/{goalId}": {
+      "patch": {
+        "summary": "Changes a goal's text or its measure; a hunt's changed criteria bump its\nrevision and are checked and dry-run again. Owners and admins.",
+        "operationId": "FoundryService_UpdateFoundryGoal",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryGoalResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "goalId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceUpdateFoundryGoalBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals/{goalId}/variants/{variant}:confirm": {
+      "post": {
+        "summary": "Confirms a hunter's suggested criteria change: bumps the hunt's revision.\nRefused if the revision moved since it was proposed. Owners and admins.",
+        "operationId": "FoundryService_ConfirmFoundryHuntVariant",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryGoalResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "goalId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "variant",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceConfirmFoundryHuntVariantBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals/{goalId}/variants/{variant}:dismiss": {
+      "post": {
+        "summary": "Dismisses a suggested change; the hunter remembers it. Owners and admins.",
+        "operationId": "FoundryService_DismissFoundryHuntVariant",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryGoalResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "goalId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "variant",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceDismissFoundryHuntVariantBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals/{goalId}:archive": {
+      "post": {
+        "summary": "Archives a goal: its findings go stale and a hunt's dismissed leads are\ndeleted. Owners and admins.",
+        "operationId": "FoundryService_ArchiveFoundryGoal",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryGoalResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "goalId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceArchiveFoundryGoalBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals:draft-hunt": {
+      "post": {
+        "summary": "Has the model draft a hunt's criteria from the owner's text, then dry-runs\nthem, synchronously (55 s). Owners and admins; AI-allowed builds only; at\nmost 5 an hour per user and 20 a day per workspace; at most $0.10.",
+        "operationId": "FoundryService_DraftFoundryHunt",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1DraftFoundryHuntResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceDraftFoundryHuntBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals:dry-run": {
+      "post": {
+        "summary": "Checks hunt criteria written by hand (the builder) and dry-runs each\ncriterion on the interactive lane. Owners and admins; metered.",
+        "operationId": "FoundryService_DryRunFoundryHunt",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1DryRunFoundryHuntResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "ontologyId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceDryRunFoundryHuntBody"
             }
           }
         ],
@@ -7266,6 +8215,18 @@
         }
       }
     },
+    "FoundryServiceAcceptFoundryFindingBody": {
+      "type": "object",
+      "properties": {
+        "optionId": {
+          "type": "string",
+          "description": "One of the decision's options (FoundryFindingOption.id)."
+        }
+      }
+    },
+    "FoundryServiceAcknowledgeFoundryFindingBody": {
+      "type": "object"
+    },
     "FoundryServiceAddFoundryDashboardQuestionVisualBody": {
       "type": "object",
       "properties": {
@@ -7320,6 +8281,9 @@
         }
       },
       "description": "ApproveFoundryAutomationRequest is its owner's click on the spec they read\nat expected_revision: it becomes active, its schedule firing next at its\nfirst time after now, an event trigger counting only work that ends from\nnow. Only the owner, signed in to the site: an agent through the MCP, a\nkey or a grantee is PERMISSION_DENIED. Approving an approved spec again\nchanges nothing; another revision is FAILED_PRECONDITION, reason\nFOUNDRY_AUTOMATION_CHANGED."
+    },
+    "FoundryServiceArchiveFoundryGoalBody": {
+      "type": "object"
     },
     "FoundryServiceAskFoundryQuestionBody": {
       "type": "object",
@@ -7425,6 +8389,9 @@
       "type": "object",
       "description": "CancelOntologyGenerationRequest ends a generation that is queued, running\nor waiting for answers, storing no draft, so the ontology may generate\nagain; a running one's turn stops at the worker's next lease renewal. One\nthat ended is FAILED_PRECONDITION. It needs what GenerateOntology needs."
     },
+    "FoundryServiceCheckFoundryFindingBody": {
+      "type": "object"
+    },
     "FoundryServiceCompleteFoundryDocumentUploadBody": {
       "type": "object",
       "description": "CompleteFoundryDocumentUploadRequest checks the bytes PUT to the upload\nURL and marks the document uploaded. Every ontology whose live or current\nload reads its set then reads it, where the caller may write the\nontology's database; reads says what happened for each."
@@ -7447,6 +8414,16 @@
         },
         "state": {
           "type": "string"
+        }
+      }
+    },
+    "FoundryServiceConfirmFoundryHuntVariantBody": {
+      "type": "object",
+      "properties": {
+        "rev": {
+          "type": "integer",
+          "format": "int64",
+          "description": "The criteria revision the person saw it on: refused (ABORTED) if moved."
         }
       }
     },
@@ -7551,6 +8528,22 @@
     },
     "FoundryServiceCreateFoundryEventSourceTokenBody": {
       "type": "object"
+    },
+    "FoundryServiceCreateFoundryGoalBody": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "1 to 1,000 characters."
+        },
+        "metric": {
+          "$ref": "#/definitions/v1FoundryGoalMetric"
+        },
+        "hunt": {
+          "$ref": "#/definitions/v1FoundryGoalHuntInput"
+        }
+      },
+      "description": "CreateFoundryGoalRequest makes a goal. With neither metric nor hunt it is an\nunmeasured goal, its text only."
     },
     "FoundryServiceCreateFoundryLoadBody": {
       "type": "object",
@@ -7672,13 +8665,34 @@
     "FoundryServiceDisconnectFoundrySlackBody": {
       "type": "object"
     },
+    "FoundryServiceDiscoverFoundryFindingsBody": {
+      "type": "object",
+      "properties": {
+        "goalId": {
+          "type": "string",
+          "description": "Hunt this goal now (at most once a day per goal); empty asks a run of\nthe ontology (at most once an hour)."
+        }
+      }
+    },
     "FoundryServiceDismissFoundryAgentActionBody": {
       "type": "object",
       "description": "DismissFoundryAgentActionRequest records the caller's no; no turn starts."
     },
+    "FoundryServiceDismissFoundryFindingBody": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/definitions/v1FoundryDismissReason",
+          "description": "Required for a lead (INVALID_ARGUMENT without), ignored otherwise."
+        }
+      }
+    },
     "FoundryServiceDismissFoundryHealFindingBody": {
       "type": "object",
       "description": "DismissFoundryHealFindingRequest dismisses an open finding by its\nfingerprint, for the caller. NOT_FOUND for a fingerprint the ontology has\nno finding of; FAILED_PRECONDITION for one superseded. One already\ndismissed is returned as it is."
+    },
+    "FoundryServiceDismissFoundryHuntVariantBody": {
+      "type": "object"
     },
     "FoundryServiceDraftFoundryGoalBody": {
       "type": "object",
@@ -7701,6 +8715,15 @@
         }
       }
     },
+    "FoundryServiceDraftFoundryHuntBody": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "What the hunt looks for, in plain words, at most 1,000 characters. It\nreaches the model as quoted data."
+        }
+      }
+    },
     "FoundryServiceDrawFoundryReviewSpotChecksBody": {
       "type": "object",
       "properties": {
@@ -7709,6 +8732,14 @@
         }
       },
       "description": "DrawFoundryReviewSpotChecksRequest draws the spot checks of load_id,\nwhich must be the current load (FAILED_PRECONDITION otherwise)."
+    },
+    "FoundryServiceDryRunFoundryHuntBody": {
+      "type": "object",
+      "properties": {
+        "criteriaJson": {
+          "type": "string"
+        }
+      }
     },
     "FoundryServiceExecuteFoundryAgentActionBody": {
       "type": "object",
@@ -7908,6 +8939,9 @@
           "description": "The company's website or domain, as typed: \"acme.com\",\n\"https://www.acme.com/about\"; reduced to its registrable domain."
         }
       }
+    },
+    "FoundryServiceRestoreFoundryFindingBody": {
+      "type": "object"
     },
     "FoundryServiceResumeFoundryAutomationBody": {
       "type": "object",
@@ -8292,6 +9326,52 @@
       },
       "description": "UpdateFoundryEnrichmentRequest records an owner's change, kept as history\nwith the notice they were shown. Turning it on needs Helix's flag\n(FAILED_PRECONDITION) and Foundry Pro (FAILED_PRECONDITION, reason\nFOUNDRY_PRO_REQUIRED); turning it off is always allowed: running lookups\nare cancelled, stored profiles deleted, and each ontology whose loads\napplied some is loaded again without them."
     },
+    "FoundryServiceUpdateFoundryFindingsSettingsBody": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "agentEnabled": {
+          "type": "boolean"
+        },
+        "monthlyUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "Millionths of a US dollar; 0 or more."
+        },
+        "mutedFamilies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/v1FoundryFindingFamily"
+          },
+          "description": "Replaces the muted families when set_muted_families is true, so an empty\nlist can clear them."
+        },
+        "setMutedFamilies": {
+          "type": "boolean"
+        }
+      }
+    },
+    "FoundryServiceUpdateFoundryGoalBody": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "metric": {
+          "$ref": "#/definitions/v1FoundryGoalMetric"
+        },
+        "hunt": {
+          "$ref": "#/definitions/v1FoundryGoalHuntInput"
+        },
+        "expectedRev": {
+          "type": "integer",
+          "format": "int64",
+          "description": "A hunt's revision the person edited from: refused (ABORTED) if it moved."
+        }
+      },
+      "description": "UpdateFoundryGoalRequest changes what is set. A goal's kind is replaced as a\nwhole; a metric and a hunt can't be swapped for each other\n(FAILED_PRECONDITION)."
+    },
     "FoundryServiceUpdateFoundryOntologyBody": {
       "type": "object",
       "properties": {
@@ -8507,6 +9587,27 @@
           "type": "string"
         }
       }
+    },
+    "v1CheckFoundryFindingResponse": {
+      "type": "object",
+      "properties": {
+        "finding": {
+          "$ref": "#/definitions/v1FoundryFinding"
+        },
+        "holds": {
+          "type": "boolean",
+          "description": "Whether every claim still holds."
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryFindingSegment"
+          },
+          "description": "The claims that moved, in words (untrusted text)."
+        }
+      },
+      "description": "CheckFoundryFindingResponse is the finding after a re-read: it may now be\nstale."
     },
     "v1Connector": {
       "type": "object",
@@ -9305,6 +10406,16 @@
     "v1DeleteFoundryReviewDecisionResponse": {
       "type": "object"
     },
+    "v1DiscoverFoundryFindingsResponse": {
+      "type": "object",
+      "properties": {
+        "dueAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the run is due: now."
+        }
+      }
+    },
     "v1DraftFoundryGoalResponse": {
       "type": "object",
       "properties": {
@@ -9315,6 +10426,42 @@
         "name": {
           "type": "string",
           "description": "A name for the ontology, at most 60 characters."
+        }
+      }
+    },
+    "v1DraftFoundryHuntResponse": {
+      "type": "object",
+      "properties": {
+        "draft": {
+          "$ref": "#/definitions/v1FoundryHuntDraft"
+        },
+        "cannot": {
+          "$ref": "#/definitions/v1FoundryHuntCannot"
+        }
+      }
+    },
+    "v1DryRunFoundryHuntResponse": {
+      "type": "object",
+      "properties": {
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryHuntWords"
+          }
+        },
+        "counts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryHuntCriterionCount"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -11073,6 +12220,17 @@
       },
       "description": "What became of a release, resolve or prop decision in the ontology's\ncurrent load."
     },
+    "v1FoundryDismissReason": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_DISMISS_REASON_UNSPECIFIED",
+        "FOUNDRY_DISMISS_REASON_NOT_A_FIT",
+        "FOUNDRY_DISMISS_REASON_ALREADY_HANDLED",
+        "FOUNDRY_DISMISS_REASON_WRONG_MATCH"
+      ],
+      "default": "FOUNDRY_DISMISS_REASON_UNSPECIFIED",
+      "description": "FoundryDismissReason is why a lead was dismissed. Only ALREADY_HANDLED\nreopens it by itself, when a later success appears (a new round); the\nothers come back only by Restore. WRONG_MATCH counts into a Data health\ninsight on the subject type."
+    },
     "v1FoundryDocument": {
       "type": "object",
       "properties": {
@@ -11753,6 +12911,789 @@
       "default": "FOUNDRY_FILE_READ_STATE_UNSPECIFIED",
       "description": "FoundryFileReadState is what reading a document has come to.\n\n - FOUNDRY_FILE_READ_STATE_READY: Ontologies can read it: text, or a file whose read succeeded (a PDF's\ntext is then on :content).\n - FOUNDRY_FILE_READ_STATE_READING: Being read, or waiting to be (retrying says when after a failure). A\ngeneration started now leaves it out; a load waits for a PDF, and reads\nit once its read ends.\n - FOUNDRY_FILE_READ_STATE_FAILED: It can't be read: error says why, and a load records the PDF failed\nwith the same code. Upload a fixed file, or fix a connection's at its\nsource for its next sync to read again."
     },
+    "v1FoundryFinding": {
+      "type": "object",
+      "properties": {
+        "fingerprint": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/v1FoundryFindingKind"
+        },
+        "family": {
+          "$ref": "#/definitions/v1FoundryFindingFamily"
+        },
+        "tab": {
+          "$ref": "#/definitions/v1FoundryFindingTab"
+        },
+        "status": {
+          "$ref": "#/definitions/v1FoundryFindingStatus"
+        },
+        "origin": {
+          "$ref": "#/definitions/v1FoundryFindingOrigin"
+        },
+        "challenge": {
+          "$ref": "#/definitions/v1FoundryFindingChallenge"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryFindingSegment"
+          },
+          "description": "The words, in order; every value a chip to its evidence."
+        },
+        "score": {
+          "$ref": "#/definitions/v1FoundryFindingScore"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryFindingEntity"
+          },
+          "description": "The entities it is about (at most 10), as the evidence rows name them."
+        },
+        "insight": {
+          "$ref": "#/definitions/v1FoundryFindingInsight"
+        },
+        "change": {
+          "$ref": "#/definitions/v1FoundryFindingChange"
+        },
+        "decision": {
+          "$ref": "#/definitions/v1FoundryFindingDecision"
+        },
+        "lead": {
+          "$ref": "#/definitions/v1FoundryFindingLead"
+        },
+        "emerging": {
+          "$ref": "#/definitions/v1FoundryFindingEmerging"
+        },
+        "accepted": {
+          "$ref": "#/definitions/v1FoundryFindingAcceptance",
+          "description": "Set while status is ACCEPTED."
+        },
+        "dismissReason": {
+          "$ref": "#/definitions/v1FoundryDismissReason",
+          "description": "Set while a lead is DISMISSED."
+        },
+        "stale": {
+          "$ref": "#/definitions/v1FoundryFindingStale",
+          "description": "Set while status is STALE."
+        },
+        "decidedByUserId": {
+          "type": "string",
+          "description": "Who last acknowledged, accepted or dismissed it, and when."
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "goalId": {
+          "type": "string",
+          "description": "The goal it is about (a decision's, a lead's, a goal-progress change's)."
+        },
+        "loadId": {
+          "type": "string",
+          "description": "The load, version, run and day it was last measured on."
+        },
+        "versionId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "askedOn": {
+          "type": "string"
+        },
+        "firstSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastCheckedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "proof": {
+          "$ref": "#/definitions/v1FoundryFindingProof",
+          "description": "Get only: the proof. Unset in a list, and once the finding is dismissed."
+        }
+      },
+      "description": "FoundryFinding is one finding, named by its fingerprint (stable across\nruns, loads and versions), as the caller may see it. A partial grantee is\nshown a finding only when every read it shows or rests on is whole for them."
+    },
+    "v1FoundryFindingAcceptance": {
+      "type": "object",
+      "properties": {
+        "optionId": {
+          "type": "string"
+        },
+        "proofHash": {
+          "type": "string",
+          "description": "The hash of the proof it was accepted on."
+        },
+        "byUserId": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "FoundryFindingAcceptance records an accepted decision."
+    },
+    "v1FoundryFindingActionKind": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_FINDING_ACTION_KIND_UNSPECIFIED",
+        "FOUNDRY_FINDING_ACTION_KIND_INVESTIGATE",
+        "FOUNDRY_FINDING_ACTION_KIND_CONTACT",
+        "FOUNDRY_FINDING_ACTION_KIND_PRIORITIZE",
+        "FOUNDRY_FINDING_ACTION_KIND_FIX",
+        "FOUNDRY_FINDING_ACTION_KIND_STOP"
+      ],
+      "default": "FOUNDRY_FINDING_ACTION_KIND_UNSPECIFIED",
+      "description": "FoundryFindingActionKind is what a decision proposes, a closed set."
+    },
+    "v1FoundryFindingAgentState": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_FINDING_AGENT_STATE_UNSPECIFIED",
+        "FOUNDRY_FINDING_AGENT_STATE_RAN",
+        "FOUNDRY_FINDING_AGENT_STATE_SKIPPED",
+        "FOUNDRY_FINDING_AGENT_STATE_PAUSED"
+      ],
+      "default": "FOUNDRY_FINDING_AGENT_STATE_UNSPECIFIED",
+      "description": "FoundryFindingAgentState is what the model swarm did in a run.\n\n - FOUNDRY_FINDING_AGENT_STATE_SKIPPED: Nothing changed enough to ask it.\n - FOUNDRY_FINDING_AGENT_STATE_PAUSED: No AI provider (or an excluded server, Free without a sold plan, the\nswitch off, the month's budget spent): see FoundryFindingRun.agent_reason."
+    },
+    "v1FoundryFindingChallenge": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_FINDING_CHALLENGE_UNSPECIFIED",
+        "FOUNDRY_FINDING_CHALLENGE_NONE",
+        "FOUNDRY_FINDING_CHALLENGE_SURVIVED",
+        "FOUNDRY_FINDING_CHALLENGE_UNCHALLENGED",
+        "FOUNDRY_FINDING_CHALLENGE_CHALLENGED"
+      ],
+      "default": "FOUNDRY_FINDING_CHALLENGE_UNSPECIFIED",
+      "description": "FoundryFindingChallenge is how the refuter treated a finding.\n\n - FOUNDRY_FINDING_CHALLENGE_NONE: Not subject to one (a detector's insight or change).\n - FOUNDRY_FINDING_CHALLENGE_CHALLENGED: The refuter found a code-verified contradiction; shown, never dropped."
+    },
+    "v1FoundryFindingChange": {
+      "type": "object",
+      "properties": {
+        "before": {
+          "type": "string"
+        },
+        "after": {
+          "type": "string"
+        },
+        "dir": {
+          "$ref": "#/definitions/v1FoundryFindingDirection"
+        },
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "FoundryFindingChange says what moved: before is a recorded baseline read\nand after a live one (evidence ids of the proof)."
+    },
+    "v1FoundryFindingDecision": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/v1FoundryFindingActionKind"
+        },
+        "actionTargets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryFindingEntity"
+          }
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryFindingOption"
+          },
+          "description": "2 to 4 options, exactly one do_nothing."
+        },
+        "goalId": {
+          "type": "string"
+        },
+        "restsOn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "flips": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryFindingFlip"
+          },
+          "description": "Shown to a viewer only when its impact read is whole for them, so a\npartial grantee sees fewer, never other, flips."
+        },
+        "tradeoff": {
+          "type": "string",
+          "description": "The model's judgement, bounded and untrusted."
+        }
+      },
+      "description": "FoundryFindingDecision says what to do."
+    },
+    "v1FoundryFindingDirection": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_FINDING_DIRECTION_UNSPECIFIED",
+        "FOUNDRY_FINDING_DIRECTION_UP",
+        "FOUNDRY_FINDING_DIRECTION_DOWN"
+      ],
+      "default": "FOUNDRY_FINDING_DIRECTION_UNSPECIFIED",
+      "description": "FoundryFindingDirection is which way a change or emerging pattern moved."
+    },
+    "v1FoundryFindingEmerging": {
+      "type": "object",
+      "properties": {
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "since": {
+          "type": "string",
+          "description": "The first day it was observed (YYYY-MM-DD), and over how many loads."
+        },
+        "loads": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "dir": {
+          "$ref": "#/definitions/v1FoundryFindingDirection"
+        }
+      },
+      "description": "FoundryFindingEmerging says a pattern held out of sample."
+    },
+    "v1FoundryFindingEntity": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "description": "FoundryFindingEntity is an entity a finding names: its type and id within\nthe type, and its label as of the finding's read (untrusted text)."
+    },
+    "v1FoundryFindingFamily": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_FINDING_FAMILY_UNSPECIFIED",
+        "FOUNDRY_FINDING_FAMILY_VOLUME",
+        "FOUNDRY_FINDING_FAMILY_BREAKS",
+        "FOUNDRY_FINDING_FAMILY_MIX",
+        "FOUNDRY_FINDING_FAMILY_TREND",
+        "FOUNDRY_FINDING_FAMILY_FRESHNESS",
+        "FOUNDRY_FINDING_FAMILY_COVERAGE",
+        "FOUNDRY_FINDING_FAMILY_FLAGS",
+        "FOUNDRY_FINDING_FAMILY_CONCENTRATION",
+        "FOUNDRY_FINDING_FAMILY_OUTLIER",
+        "FOUNDRY_FINDING_FAMILY_CYCLE_TIME",
+        "FOUNDRY_FINDING_FAMILY_SEGMENT_TREND",
+        "FOUNDRY_FINDING_FAMILY_HUB",
+        "FOUNDRY_FINDING_FAMILY_SOURCE_GAP",
+        "FOUNDRY_FINDING_FAMILY_GOAL_PROGRESS",
+        "FOUNDRY_FINDING_FAMILY_LONG_TREND",
+        "FOUNDRY_FINDING_FAMILY_COHORT",
+        "FOUNDRY_FINDING_FAMILY_HUNT"
+      ],
+      "default": "FOUNDRY_FINDING_FAMILY_UNSPECIFIED",
+      "description": "FoundryFindingFamily is the measure a finding rests on. An emerging\nfinding has its measure's; a hunt's leads and miss pattern are HUNT."
+    },
+    "v1FoundryFindingFlip": {
+      "type": "object",
+      "properties": {
+        "threshold": {
+          "$ref": "#/definitions/v1FoundryFindingThresholdFlip"
+        },
+        "verified": {
+          "$ref": "#/definitions/v1FoundryFindingVerifiedFlip"
+        }
+      },
+      "description": "FoundryFindingFlip is what would change a decision."
+    },
+    "v1FoundryFindingInsight": {
+      "type": "object",
+      "properties": {
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The proof's claim ids it rests on."
+        }
+      },
+      "description": "FoundryFindingInsight says what is true."
+    },
+    "v1FoundryFindingKind": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_FINDING_KIND_UNSPECIFIED",
+        "FOUNDRY_FINDING_KIND_INSIGHT",
+        "FOUNDRY_FINDING_KIND_CHANGE",
+        "FOUNDRY_FINDING_KIND_DECISION",
+        "FOUNDRY_FINDING_KIND_LEAD",
+        "FOUNDRY_FINDING_KIND_EMERGING"
+      ],
+      "default": "FOUNDRY_FINDING_KIND_UNSPECIFIED",
+      "description": "FoundryFindingKind is what a finding is.\n\n - FOUNDRY_FINDING_KIND_INSIGHT: What is true.\n - FOUNDRY_FINDING_KIND_CHANGE: What moved between two loads.\n - FOUNDRY_FINDING_KIND_DECISION: What to do, among options, with what would flip it.\n - FOUNDRY_FINDING_KIND_LEAD: An entity a hunt goal's criteria find.\n - FOUNDRY_FINDING_KIND_EMERGING: A pattern that held out of sample over later loads."
+    },
+    "v1FoundryFindingLead": {
+      "type": "object",
+      "properties": {
+        "goalId": {
+          "type": "string"
+        },
+        "subject": {
+          "$ref": "#/definitions/v1FoundryFindingEntity"
+        },
+        "criteriaRev": {
+          "type": "integer",
+          "format": "int64",
+          "description": "The criteria revision it was found under."
+        },
+        "alt": {
+          "type": "integer",
+          "format": "int64",
+          "description": "Which alternative held (0-based), in the criteria's order."
+        },
+        "match": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gap": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "success": {
+          "type": "string",
+          "description": "The success claim; unset reads \"Not pursued\", never \"Missed\"."
+        }
+      },
+      "description": "FoundryFindingLead says a hunt goal's criteria find one subject. Every\nclaim is derived by code from the confirmed criteria revision."
+    },
+    "v1FoundryFindingOption": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "servesGoalId": {
+          "type": "string",
+          "description": "The goal it serves, if any."
+        },
+        "cost": {
+          "type": "string"
+        },
+        "doNothing": {
+          "type": "boolean"
+        }
+      },
+      "description": "FoundryFindingOption is one of a decision's choices. label and cost are the\nmodel's bounded free text, shown as \"Model's judgement, not proven\" and\nuntrusted; exactly one option is do_nothing, whose words code writes."
+    },
+    "v1FoundryFindingOrigin": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_FINDING_ORIGIN_UNSPECIFIED",
+        "FOUNDRY_FINDING_ORIGIN_DETECTOR",
+        "FOUNDRY_FINDING_ORIGIN_AGENT",
+        "FOUNDRY_FINDING_ORIGIN_SEEDED"
+      ],
+      "default": "FOUNDRY_FINDING_ORIGIN_UNSPECIFIED",
+      "description": "FoundryFindingOrigin is who raised a finding.\n\n - FOUNDRY_FINDING_ORIGIN_DETECTOR: A deterministic detector.\n - FOUNDRY_FINDING_ORIGIN_AGENT: The model swarm (\"Written by the model\"); its claims passed the gate.\n - FOUNDRY_FINDING_ORIGIN_SEEDED: The criteria pass of a hunt goal (no model)."
+    },
+    "v1FoundryFindingProof": {
+      "type": "object",
+      "properties": {
+        "json": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "askedOn": {
+          "type": "string",
+          "description": "The day (YYYY-MM-DD) every read of it was asked as of."
+        },
+        "expiredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Set once a stale finding's answers were stripped (30 days after it went\nstale): the claims remain, the numbers don't."
+        }
+      },
+      "description": "FoundryFindingProof is a finding's proof: the typed claims, the recorded\nevidence they rest on and the rendered words (proof JSON, parsed without\ntrust). Get only; a list never carries one."
+    },
+    "v1FoundryFindingResponse": {
+      "type": "object",
+      "properties": {
+        "finding": {
+          "$ref": "#/definitions/v1FoundryFinding"
+        }
+      }
+    },
+    "v1FoundryFindingRun": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "loadId": {
+          "type": "string"
+        },
+        "versionId": {
+          "type": "string"
+        },
+        "askedOn": {
+          "type": "string",
+          "description": "The day every read of the run was asked as of (YYYY-MM-DD)."
+        },
+        "reason": {
+          "$ref": "#/definitions/v1FoundryFindingRunReason"
+        },
+        "status": {
+          "$ref": "#/definitions/v1FoundryFindingRunStatus"
+        },
+        "agent": {
+          "$ref": "#/definitions/v1FoundryFindingAgentState"
+        },
+        "agentReason": {
+          "type": "string",
+          "description": "Why the swarm was paused or skipped, in words (empty if it ran)."
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Why measures were skipped (the skip codes of the run's coverage, such as\ntoo_broad, budget, throttled, contended, busy, overlapped), once each,\nwithout counts."
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "finishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "countsJson": {
+          "type": "string",
+          "description": "Whole-load only: the run's counts and coverage as JSON (the run's\n`counts` and `coverage` objects), the Helix requests it made and its\nmodel spend in millionths of a US dollar. Unset for a partial grantee."
+        },
+        "coverageJson": {
+          "type": "string"
+        },
+        "helixRequests": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "usdMicros": {
+          "type": "string",
+          "format": "int64"
+        }
+      },
+      "description": "FoundryFindingRun is a findings run of an ontology: what it covered. The\nnumbers are of the whole load, so only owners, admins and viewers holding\nevery source of the load get counts_json; everyone else gets the outcome\nenums alone."
+    },
+    "v1FoundryFindingRunReason": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_FINDING_RUN_REASON_UNSPECIFIED",
+        "FOUNDRY_FINDING_RUN_REASON_FULL",
+        "FOUNDRY_FINDING_RUN_REASON_MANUAL",
+        "FOUNDRY_FINDING_RUN_REASON_HUNT",
+        "FOUNDRY_FINDING_RUN_REASON_RECHECK"
+      ],
+      "default": "FOUNDRY_FINDING_RUN_REASON_UNSPECIFIED",
+      "description": "FoundryFindingRunReason is why a run was made (the widest owed wins)."
+    },
+    "v1FoundryFindingRunStatus": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_FINDING_RUN_STATUS_UNSPECIFIED",
+        "FOUNDRY_FINDING_RUN_STATUS_RUNNING",
+        "FOUNDRY_FINDING_RUN_STATUS_PUBLISHED",
+        "FOUNDRY_FINDING_RUN_STATUS_INCOMPLETE",
+        "FOUNDRY_FINDING_RUN_STATUS_PAUSED",
+        "FOUNDRY_FINDING_RUN_STATUS_DEFERRED",
+        "FOUNDRY_FINDING_RUN_STATUS_FAILED",
+        "FOUNDRY_FINDING_RUN_STATUS_STALE"
+      ],
+      "default": "FOUNDRY_FINDING_RUN_STATUS_UNSPECIFIED",
+      "description": "FoundryFindingRunStatus is how a findings run ended.\n\n - FOUNDRY_FINDING_RUN_STATUS_INCOMPLETE: Stopped at a limit; the next run resumes it.\n - FOUNDRY_FINDING_RUN_STATUS_PAUSED: Not run: no current load, the database is starting or its queries are\npaused, or a switch is off.\n - FOUNDRY_FINDING_RUN_STATUS_DEFERRED: Not run: a load or a question boosted the database.\n - FOUNDRY_FINDING_RUN_STATUS_STALE: Its lease was taken (an enrichment purge) or lapsed: it published nothing."
+    },
+    "v1FoundryFindingScore": {
+      "type": "object",
+      "properties": {
+        "score": {
+          "type": "number",
+          "format": "double"
+        },
+        "relevance": {
+          "type": "number",
+          "format": "double"
+        },
+        "magnitude": {
+          "type": "number",
+          "format": "double"
+        },
+        "confidence": {
+          "type": "number",
+          "format": "double"
+        },
+        "novelty": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "description": "FoundryFindingScore is how a finding ranks, each part in [0, 1]."
+    },
+    "v1FoundryFindingSegment": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/definitions/v1FoundryFindingSegmentValue"
+        }
+      },
+      "description": "FoundryFindingSegment is one piece of a finding's words, rendered once in\nGo: text, or a value a client shows as a chip that opens its evidence."
+    },
+    "v1FoundryFindingSegmentValue": {
+      "type": "object",
+      "properties": {
+        "display": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "pointer": {
+          "type": "string"
+        }
+      },
+      "description": "FoundryFindingSegmentValue is a value shown: how it reads, which slot of the\ntemplate it fills, and where in the proof it comes from (evidence and\npointer are empty when it is a name)."
+    },
+    "v1FoundryFindingStale": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/definitions/v1FoundryFindingStaleReason"
+        },
+        "detail": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The reason's rendered particulars (see FoundryFindingStaleReason)."
+        },
+        "was": {
+          "$ref": "#/definitions/v1FoundryFindingStatus",
+          "description": "NEW, ACKNOWLEDGED or ACCEPTED. It returns to it when it holds again."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "FoundryFindingStale says why a finding went stale and what it was."
+    },
+    "v1FoundryFindingStaleReason": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_FINDING_STALE_REASON_UNSPECIFIED",
+        "FOUNDRY_FINDING_STALE_REASON_NOT_REFOUND",
+        "FOUNDRY_FINDING_STALE_REASON_NOT_MEASURABLE",
+        "FOUNDRY_FINDING_STALE_REASON_NOT_RECHECKED",
+        "FOUNDRY_FINDING_STALE_REASON_DATA_CHANGED",
+        "FOUNDRY_FINDING_STALE_REASON_TIME_PASSED",
+        "FOUNDRY_FINDING_STALE_REASON_SCHEMA_GONE",
+        "FOUNDRY_FINDING_STALE_REASON_UNREADABLE",
+        "FOUNDRY_FINDING_STALE_REASON_FLIPPED",
+        "FOUNDRY_FINDING_STALE_REASON_CROWDED_OUT",
+        "FOUNDRY_FINDING_STALE_REASON_GOAL_CHANGED",
+        "FOUNDRY_FINDING_STALE_REASON_GOAL_ARCHIVED",
+        "FOUNDRY_FINDING_STALE_REASON_SUBJECT_GONE",
+        "FOUNDRY_FINDING_STALE_REASON_ACTED"
+      ],
+      "default": "FOUNDRY_FINDING_STALE_REASON_UNSPECIFIED",
+      "description": "FoundryFindingStaleReason is why a finding went stale.\n\n - FOUNDRY_FINDING_STALE_REASON_NOT_REFOUND: The detector measured and no longer emits it.\n - FOUNDRY_FINDING_STALE_REASON_NOT_MEASURABLE: Its measure left this version's catalogue, or its history was reset.\n - FOUNDRY_FINDING_STALE_REASON_NOT_RECHECKED: Unmeasured since detail[\"since\"] (a date).\n - FOUNDRY_FINDING_STALE_REASON_DATA_CHANGED: A claim became false: detail has claim, before and after (rendered text).\n - FOUNDRY_FINDING_STALE_REASON_TIME_PASSED: It held as of its day, which has passed.\n - FOUNDRY_FINDING_STALE_REASON_SCHEMA_GONE: A read names a type, property or link the version lost.\n - FOUNDRY_FINDING_STALE_REASON_UNREADABLE: Three re-checks in a row could not read it.\n - FOUNDRY_FINDING_STALE_REASON_FLIPPED: A decision's premise flipped (detail[\"flip\"]).\n - FOUNDRY_FINDING_STALE_REASON_CROWDED_OUT: A cap took the lowest score.\n - FOUNDRY_FINDING_STALE_REASON_GOAL_CHANGED: Its goal's criteria moved on.\n - FOUNDRY_FINDING_STALE_REASON_SUBJECT_GONE: A lead's subject left the load.\n - FOUNDRY_FINDING_STALE_REASON_ACTED: A lead's gap stopped holding while it still fits and succeeded (\"Acted on\")."
+    },
+    "v1FoundryFindingStatus": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_FINDING_STATUS_UNSPECIFIED",
+        "FOUNDRY_FINDING_STATUS_NEW",
+        "FOUNDRY_FINDING_STATUS_ACKNOWLEDGED",
+        "FOUNDRY_FINDING_STATUS_ACCEPTED",
+        "FOUNDRY_FINDING_STATUS_DISMISSED",
+        "FOUNDRY_FINDING_STATUS_STALE"
+      ],
+      "default": "FOUNDRY_FINDING_STATUS_UNSPECIFIED",
+      "description": "FoundryFindingStatus is where a finding stands. A stale finding says what\nit was in FoundryFinding.stale.\n\n - FOUNDRY_FINDING_STATUS_ACKNOWLEDGED: Acknowledged (a lead's reads \"Following up\").\n - FOUNDRY_FINDING_STATUS_ACCEPTED: A decision whose option a person accepted.\n - FOUNDRY_FINDING_STATUS_DISMISSED: Dismissed: no proof is kept.\n - FOUNDRY_FINDING_STATUS_STALE: No longer holds, or can't be checked."
+    },
+    "v1FoundryFindingTab": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_FINDING_TAB_UNSPECIFIED",
+        "FOUNDRY_FINDING_TAB_DECISIONS",
+        "FOUNDRY_FINDING_TAB_HEALTH",
+        "FOUNDRY_FINDING_TAB_LEADS"
+      ],
+      "default": "FOUNDRY_FINDING_TAB_UNSPECIFIED",
+      "description": "FoundryFindingTab is where a finding is listed: Decisions and Health are\ntabs of the Decisions section; leads have their own.\n\n - FOUNDRY_FINDING_TAB_HEALTH: The data's own state: freshness, coverage, breaks, source gaps."
+    },
+    "v1FoundryFindingThresholdFlip": {
+      "type": "object",
+      "properties": {
+        "claim": {
+          "type": "string"
+        },
+        "marginJson": {
+          "type": "string",
+          "description": "The margin's operand tree as the proof stores it (JSON, parsed without\ntrust)."
+        }
+      },
+      "description": "FoundryFindingThresholdFlip: a margin of one of the decision's claims; the\ndecision flips when it changes sign."
+    },
+    "v1FoundryFindingVerifiedFlip": {
+      "type": "object",
+      "properties": {
+        "removalJson": {
+          "type": "string",
+          "description": "The removal (remove a fact, or unset a property) as JSON, parsed without\ntrust."
+        },
+        "impact": {
+          "type": "string"
+        },
+        "pred": {
+          "type": "string"
+        }
+      },
+      "description": "FoundryFindingVerifiedFlip: a premise removal the engine verified: with the\nremoval applied, pred is lost (evidence impact holds the read)."
+    },
+    "v1FoundryFindingsCount": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/v1FoundryFindingKind"
+        },
+        "tab": {
+          "$ref": "#/definitions/v1FoundryFindingTab"
+        },
+        "open": {
+          "type": "string",
+          "format": "int64",
+          "description": "Open means NEW, ACKNOWLEDGED or ACCEPTED."
+        },
+        "new": {
+          "type": "string",
+          "format": "int64",
+          "description": "Of those, NEW."
+        }
+      },
+      "description": "FoundryFindingsCount is open findings of one kind and tab, with how many\nare new."
+    },
+    "v1FoundryFindingsSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Findings run for the workspace (default on)."
+        },
+        "agentEnabled": {
+          "type": "boolean",
+          "description": "\"Find decisions with AI\": the model swarm, hunters and drafts (default\noff; the owner turns it on)."
+        },
+        "monthlyUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "The month's cap on model spend for findings, in millionths of a US\ndollar, as the owner set it; unset for the host's default."
+        },
+        "mutedFamilies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/v1FoundryFindingFamily"
+          },
+          "description": "Families whose findings are not made."
+        },
+        "effectiveMonthlyUsdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "The month's cap that applies, with this month's spend."
+        },
+        "spentUsdMicros": {
+          "type": "string",
+          "format": "int64"
+        },
+        "agentAvailable": {
+          "type": "boolean",
+          "description": "Whether the build's AI provider can run the swarm (false: Ollama or an\nOpenAI-compatible server taking at most 2 calls at once, no provider, or\nFree without a sold plan; insights, changes and leads still work)."
+        },
+        "agentUnavailableReason": {
+          "type": "string",
+          "description": "Why it is not, in words (empty when available)."
+        }
+      },
+      "description": "FoundryFindingsSettings are a workspace's switches for findings."
+    },
+    "v1FoundryFindingsSettingsResponse": {
+      "type": "object",
+      "properties": {
+        "settings": {
+          "$ref": "#/definitions/v1FoundryFindingsSettings"
+        }
+      }
+    },
+    "v1FoundryFindingsSummary": {
+      "type": "object",
+      "properties": {
+        "ontologyId": {
+          "type": "string"
+        },
+        "counts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryFindingsCount"
+          }
+        },
+        "running": {
+          "type": "boolean",
+          "description": "Whether a run of the ontology is running now."
+        }
+      },
+      "description": "FoundryFindingsSummary is one ontology's open findings that the caller may\nsee, for the sidebar badge and the overview notice."
+    },
     "v1FoundryFoldWhy": {
       "type": "object",
       "properties": {
@@ -11763,6 +13704,149 @@
           "type": "string"
         }
       }
+    },
+    "v1FoundryGoal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ontologyId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "description": "At most 1,000 characters; untrusted, and reaches models only as quoted\ndata."
+        },
+        "metric": {
+          "$ref": "#/definitions/v1FoundryGoalMetric"
+        },
+        "hunt": {
+          "$ref": "#/definitions/v1FoundryGoalHunt"
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "watching": {
+          "type": "string",
+          "format": "int64",
+          "description": "How many hypotheses the notebook is watching for it: owners, admins and\nviewers holding every source only. The notebook has no list API."
+        },
+        "createdByUserId": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "FoundryGoal is what an ontology's people want to understand or find. Goals\nare per ontology, created by people and never automatically; at most 10 are\nactive per ontology and at most 3 hunts per workspace. A goal with neither\nmetric nor hunt set is unmeasured: its text only."
+    },
+    "v1FoundryGoalDirection": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_GOAL_DIRECTION_UNSPECIFIED",
+        "FOUNDRY_GOAL_DIRECTION_INCREASE",
+        "FOUNDRY_GOAL_DIRECTION_DECREASE",
+        "FOUNDRY_GOAL_DIRECTION_HOLD"
+      ],
+      "default": "FOUNDRY_GOAL_DIRECTION_UNSPECIFIED",
+      "description": "FoundryGoalDirection is where a metric's number should go."
+    },
+    "v1FoundryGoalHunt": {
+      "type": "object",
+      "properties": {
+        "criteriaJson": {
+          "type": "string",
+          "description": "The criteria (JSON, parsed without trust: closed, bounded, checked).\nUnset for a partial grantee who can't see them."
+        },
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryHuntWords"
+          },
+          "description": "Each criterion in words, grouped by role; empty with criteria_json unset."
+        },
+        "rev": {
+          "type": "integer",
+          "format": "int64",
+          "description": "Bumped by every criteria change."
+        },
+        "last": {
+          "$ref": "#/definitions/v1FoundryHuntLast",
+          "description": "The last pass; unset before the first."
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryHuntVariant"
+          },
+          "description": "Pending variants: owners and admins only."
+        },
+        "nextHuntAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it is next due to hunt (the weekly slot, or Hunt now); owners and\nadmins only."
+        }
+      },
+      "description": "FoundryGoalHunt is a standing search: owner-confirmed typed criteria that a\ncode pass screens every subject in reach against, publishing leads. The\ncriteria and their words are shown to a viewer only when every criterion\nquery is whole for them; else the goal's text alone."
+    },
+    "v1FoundryGoalHuntInput": {
+      "type": "object",
+      "properties": {
+        "criteriaJson": {
+          "type": "string"
+        }
+      },
+      "description": "FoundryGoalHuntInput is what a hunt is made or changed with: its criteria\n(JSON), checked and dry-run again server-side."
+    },
+    "v1FoundryGoalMetric": {
+      "type": "object",
+      "properties": {
+        "queryJson": {
+          "type": "string",
+          "description": "The typed query (JSON, parsed without trust)."
+        },
+        "pointer": {
+          "type": "string",
+          "description": "Where the number is in the answer: /count or /value."
+        },
+        "target": {
+          "$ref": "#/definitions/v1FoundryGoalTarget"
+        }
+      },
+      "description": "FoundryGoalMetric is a goal measured by one typed query returning a count\nor an ungrouped aggregate; its values are a history series."
+    },
+    "v1FoundryGoalResponse": {
+      "type": "object",
+      "properties": {
+        "goal": {
+          "$ref": "#/definitions/v1FoundryGoal"
+        }
+      }
+    },
+    "v1FoundryGoalTarget": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string",
+          "description": "A decimal in text (\"1250.5\")."
+        },
+        "direction": {
+          "$ref": "#/definitions/v1FoundryGoalDirection"
+        },
+        "by": {
+          "type": "string",
+          "description": "YYYY-MM-DD; unset for no date."
+        }
+      },
+      "description": "FoundryGoalTarget is where a metric should be, and by when."
     },
     "v1FoundryGraphJob": {
       "type": "object",
@@ -12088,6 +14172,203 @@
         }
       },
       "description": "FoundryHealVersion names a version, by id and number."
+    },
+    "v1FoundryHuntCannot": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_HUNT_CANNOT_UNSPECIFIED",
+        "FOUNDRY_HUNT_CANNOT_NO_SUBJECT_TYPE",
+        "FOUNDRY_HUNT_CANNOT_NO_DECISION_DATA",
+        "FOUNDRY_HUNT_CANNOT_NO_SUCCESS_DATA"
+      ],
+      "default": "FOUNDRY_HUNT_CANNOT_UNSPECIFIED",
+      "description": "FoundryHuntCannot is why a draft couldn't be made.\n\n - FOUNDRY_HUNT_CANNOT_NO_SUBJECT_TYPE: The ontology has no type the text is about.\n - FOUNDRY_HUNT_CANNOT_NO_DECISION_DATA: The ontology holds no data of the decision the hunt is about.\n - FOUNDRY_HUNT_CANNOT_NO_SUCCESS_DATA: The ontology holds no dated later-success data: only \"Not pursued\"\ncan be said."
+    },
+    "v1FoundryHuntCriterionCount": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "count": {
+          "type": "string",
+          "format": "int64"
+        },
+        "unfilled": {
+          "type": "boolean"
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryHuntSample"
+          }
+        }
+      },
+      "description": "FoundryHuntCriterionCount is one criterion's dry run: how many subjects it\nreturns, whether the source that fills it was unfilled, and up to 5 named\nsamples."
+    },
+    "v1FoundryHuntDraft": {
+      "type": "object",
+      "properties": {
+        "criteriaJson": {
+          "type": "string"
+        },
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryHuntWords"
+          }
+        },
+        "counts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryHuntCriterionCount"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What Check warns about, for the person to see at confirm (for instance a\ncurrent property read where a dated row has the point-in-time one)."
+        },
+        "usdMicros": {
+          "type": "string",
+          "format": "int64",
+          "description": "What the draft cost, in millionths of a US dollar."
+        }
+      },
+      "description": "FoundryHuntDraft is criteria a model drafted, checked, with a dry run."
+    },
+    "v1FoundryHuntLast": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "$ref": "#/definitions/v1FoundryHuntOutcome"
+        },
+        "reached": {
+          "type": "integer",
+          "format": "int64",
+          "description": "It reached `reached` of `of` anchor rows (the pass is complete when equal)\nand success_coverage is the share of subjects passing Match and an anchor\nthat have any success row (0..1)."
+        },
+        "of": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "successCoverage": {
+          "type": "number",
+          "format": "double"
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "FoundryHuntLast is what a hunt's last pass did. The numbers are of the\nwhole load: owners, admins and full-grant viewers only; a partial grantee\ngets the outcome."
+    },
+    "v1FoundryHuntOutcome": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_HUNT_OUTCOME_UNSPECIFIED",
+        "FOUNDRY_HUNT_OUTCOME_RAN",
+        "FOUNDRY_HUNT_OUTCOME_UNCHANGED",
+        "FOUNDRY_HUNT_OUTCOME_NO_AI",
+        "FOUNDRY_HUNT_OUTCOME_BUDGET",
+        "FOUNDRY_HUNT_OUTCOME_PAUSED"
+      ],
+      "default": "FOUNDRY_HUNT_OUTCOME_UNSPECIFIED",
+      "description": "FoundryHuntOutcome is how a hunt's last run went.\n\n - FOUNDRY_HUNT_OUTCOME_UNCHANGED: Its criteria, data and dismissals were unchanged: nothing re-run.\n - FOUNDRY_HUNT_OUTCOME_NO_AI: The hunter (model) was skipped, no AI provider; the criteria pass ran.\n - FOUNDRY_HUNT_OUTCOME_PAUSED: Deferred or paused (a boost, a starting or paused database, throttling)."
+    },
+    "v1FoundryHuntSample": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "description": "FoundryHuntSample is a named sample a dry run returns (untrusted)."
+    },
+    "v1FoundryHuntVariant": {
+      "type": "object",
+      "properties": {
+        "variant": {
+          "type": "string",
+          "description": "Names it (a hash of its change), whatever revision it was proposed on."
+        },
+        "baseRev": {
+          "type": "integer",
+          "format": "int64",
+          "description": "The criteria revision it was proposed on; confirming after the criteria\nmoved is refused."
+        },
+        "why": {
+          "$ref": "#/definitions/v1FoundryHuntVariantWhy"
+        },
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryFindingSegment"
+          },
+          "description": "The change in words (\"Add Developer Tools to sector\")."
+        },
+        "newSubjects": {
+          "type": "string",
+          "format": "int64",
+          "description": "The dry run's new subjects and up to 5 named samples (\"Suggested: +7\ncompanies\")."
+        },
+        "samples": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryHuntSample"
+          }
+        },
+        "criteriaJson": {
+          "type": "string",
+          "description": "The criteria as confirming it would leave them (JSON, parsed without\ntrust), for the edit view."
+        }
+      },
+      "description": "FoundryHuntVariant is a typed change to a hunt's criteria that its hunter\nproposes and an owner or admin confirms or dismisses. Nothing publishes\nunder an unconfirmed variant. Seen by owners and admins only: its counts\nand samples are of the whole load."
+    },
+    "v1FoundryHuntVariantWhy": {
+      "type": "string",
+      "enum": [
+        "FOUNDRY_HUNT_VARIANT_WHY_UNSPECIFIED",
+        "FOUNDRY_HUNT_VARIANT_WHY_WIDEN",
+        "FOUNDRY_HUNT_VARIANT_WHY_NARROW",
+        "FOUNDRY_HUNT_VARIANT_WHY_PATH",
+        "FOUNDRY_HUNT_VARIANT_WHY_SYNONYM"
+      ],
+      "default": "FOUNDRY_HUNT_VARIANT_WHY_UNSPECIFIED",
+      "description": "FoundryHuntVariantWhy is why the hunter proposes a variant."
+    },
+    "v1FoundryHuntWords": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string",
+          "description": "The criterion's role: match, anchor, absence or success."
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryFindingSegment"
+          }
+        }
+      },
+      "description": "FoundryHuntWords is one criterion in words, a line of segments (chips are\nvalues that read from the dry run), as Criteria.Words renders it."
     },
     "v1FoundryLabelFact": {
       "type": "object",
@@ -14258,10 +16539,11 @@
         "FOUNDRY_USAGE_TASK_API_SOURCES",
         "FOUNDRY_USAGE_TASK_QUESTIONS",
         "FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS",
-        "FOUNDRY_USAGE_TASK_REVIEW_ADVICE"
+        "FOUNDRY_USAGE_TASK_REVIEW_ADVICE",
+        "FOUNDRY_USAGE_TASK_FINDINGS"
       ],
       "default": "FOUNDRY_USAGE_TASK_UNSPECIFIED",
-      "description": "FoundryUsageTask is a kind of model work a workspace's month of AI spend\nis broken down by (FoundryUsage). Ontology drafts (generations and\nrevisions) are not among them: they record tokens, not dollars; nor are\ngeneration titles, which record no spend at all.\n\n - FOUNDRY_USAGE_TASK_LOADS: Loads and extracts of the workspace's ontologies, created this month:\nreading documents into their graphs, which is all of a load's model\nspend (tables load at no model cost). Capped by foundry.graph.monthly_usd\n(config.FoundryGraphConfig.MonthBudget), the budget the graph worker\nchecks.\n - FOUNDRY_USAGE_TASK_API_SOURCES: What work no person started (refreshes, and extracts no one asked for)\nspent extracting the workspace's API sources' pieces this month, its\ndeleted sources' included. Capped by\nfoundry.events.max_system_usd_per_workspace_month. Part of LOADS' spend,\nso FoundryUsage.total_usd_micros counts it once, there.\n - FOUNDRY_USAGE_TASK_QUESTIONS: Questions charged this month (claimed in it, whenever asked), as the\nquestions budget counts them (FoundryQuestionBudget). Capped by\nfoundry.ask.monthly_usd.\n - FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS: Workflow runs' assessments charged this month (the ontology agent's\nAssess, on the questions model), capped by\nfoundry.workflows.assess.monthly_usd, apart from questions'.\n - FOUNDRY_USAGE_TASK_REVIEW_ADVICE: Review advice charged this month: Founder's model's suggestions on the\nreview cards the rules leave undecided, on the verify model, capped by\nfoundry.reviews.advise.monthly_usd, apart from every other task's."
+      "description": "FoundryUsageTask is a kind of model work a workspace's month of AI spend\nis broken down by (FoundryUsage). Ontology drafts (generations and\nrevisions) are not among them: they record tokens, not dollars; nor are\ngeneration titles, which record no spend at all.\n\n - FOUNDRY_USAGE_TASK_LOADS: Loads and extracts of the workspace's ontologies, created this month:\nreading documents into their graphs, which is all of a load's model\nspend (tables load at no model cost). Capped by foundry.graph.monthly_usd\n(config.FoundryGraphConfig.MonthBudget), the budget the graph worker\nchecks.\n - FOUNDRY_USAGE_TASK_API_SOURCES: What work no person started (refreshes, and extracts no one asked for)\nspent extracting the workspace's API sources' pieces this month, its\ndeleted sources' included. Capped by\nfoundry.events.max_system_usd_per_workspace_month. Part of LOADS' spend,\nso FoundryUsage.total_usd_micros counts it once, there.\n - FOUNDRY_USAGE_TASK_QUESTIONS: Questions charged this month (claimed in it, whenever asked), as the\nquestions budget counts them (FoundryQuestionBudget). Capped by\nfoundry.ask.monthly_usd.\n - FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS: Workflow runs' assessments charged this month (the ontology agent's\nAssess, on the questions model), capped by\nfoundry.workflows.assess.monthly_usd, apart from questions'.\n - FOUNDRY_USAGE_TASK_REVIEW_ADVICE: Review advice charged this month: Founder's model's suggestions on the\nreview cards the rules leave undecided, on the verify model, capped by\nfoundry.reviews.advise.monthly_usd, apart from every other task's.\n - FOUNDRY_USAGE_TASK_FINDINGS: Findings' model work charged this month (the swarm, hunters and hunt\ndrafts), capped by the workspace's findings month\n(FoundryFindingsSettings.effective_monthly_usd_micros), apart from every\nother task's."
     },
     "v1FoundryWorkflow": {
       "type": "object",
@@ -14870,6 +17152,18 @@
         }
       }
     },
+    "v1GetFoundryFindingsSummaryResponse": {
+      "type": "object",
+      "properties": {
+        "ontologies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryFindingsSummary"
+          }
+        }
+      }
+    },
     "v1GetFoundryReviewSummaryResponse": {
       "type": "object",
       "properties": {
@@ -15271,6 +17565,41 @@
         }
       },
       "description": "Newest first, revoked ones included, at most 50."
+    },
+    "v1ListFoundryFindingsResponse": {
+      "type": "object",
+      "properties": {
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryFinding"
+          }
+        },
+        "nextPageToken": {
+          "type": "string"
+        },
+        "latestRun": {
+          "$ref": "#/definitions/v1FoundryFindingRun",
+          "description": "The ontology's latest run, if it has had one."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether findings run here and for this workspace (the switches)."
+        }
+      }
+    },
+    "v1ListFoundryGoalsResponse": {
+      "type": "object",
+      "properties": {
+        "goals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FoundryGoal"
+          }
+        }
+      }
     },
     "v1ListFoundryHealFindingsResponse": {
       "type": "object",
