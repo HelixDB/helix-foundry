@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -106,12 +108,47 @@ type dumpGoal struct {
 	Variants json.RawMessage `json:"variants_json"`
 }
 
+// dumpVersion is a version's definition: what the engine plans the catalogue from.
+type dumpVersion struct {
+	ID           string `json:"id"`
+	OntologyTOML string `json:"ontology_toml"`
+	MappingsTOML string `json:"mappings_toml"`
+}
+
+// dumpLoad is a load of the ontology and what its generation names: `input` is the generation's input, whose
+// `tables` the load reads; Marked says the load has its access marker.
+type dumpLoad struct {
+	ID        string          `json:"id"`
+	VersionID string          `json:"version_id"`
+	Input     json.RawMessage `json:"input"`
+	Marked    sqlBool         `json:"marked"`
+	Enriched  sqlBool         `json:"enriched"`
+}
+
+// dumpSource is the snapshot of a table a load holds; SyncedAt is empty for one that never synced.
+type dumpSource struct {
+	LoadID      string  `json:"load_id"`
+	ConnectorID string  `json:"connector_id"`
+	Table       string  `json:"table"`
+	SyncedAt    *string `json:"synced_at"`
+}
+
+// dumpSet is a document set a load holds documents of.
+type dumpSet struct {
+	LoadID string `json:"load_id"`
+	SetID  string `json:"set_id"`
+}
+
 // Phase is one phase's dump.
 type Phase struct {
 	Measures []dumpMeasure
 	Findings []dumpFinding
 	Runs     []dumpRun
 	Goals    []dumpGoal
+	Versions []dumpVersion
+	Loads    []dumpLoad
+	Sources  []dumpSource
+	Sets     []dumpSet
 }
 
 func readLines[T any](path string) ([]T, error) {
@@ -151,8 +188,142 @@ func LoadPhase(dir, phase string) (Phase, error) {
 	if p.Runs, err = readLines[dumpRun](filepath.Join(dir, phase+".runs.jsonl")); err != nil {
 		return p, err
 	}
-	p.Goals, err = readLines[dumpGoal](filepath.Join(dir, phase+".goals.jsonl"))
+	if p.Goals, err = readLines[dumpGoal](filepath.Join(dir, phase+".goals.jsonl")); err != nil {
+		return p, err
+	}
+	if p.Versions, err = readLines[dumpVersion](filepath.Join(dir, phase+".versions.jsonl")); err != nil {
+		return p, err
+	}
+	if p.Loads, err = readLines[dumpLoad](filepath.Join(dir, phase+".loads.jsonl")); err != nil {
+		return p, err
+	}
+	if p.Sources, err = readLines[dumpSource](filepath.Join(dir, phase+".sources.jsonl")); err != nil {
+		return p, err
+	}
+	p.Sets, err = readLines[dumpSet](filepath.Join(dir, phase+".sets.jsonl"))
 	return p, err
+}
+
+// PlanVersion is what a version's catalogue is planned from.
+type PlanVersion struct{ OntologyTOML, MappingsTOML string }
+
+// PlanReader asks the engine for the catalogue of a version as of a day (YYYY-MM-DD), given the day each table's
+// source last synced, by source id: the answer of the `measures` read, as the worker's phase B asks it.
+type PlanReader func(v PlanVersion, asked string, syncs map[string]string) (json.RawMessage, error)
+
+// attachInputs gives rec the plan answer and the inputs of the loads it was measured over, from the last phase's
+// dump of the ontology's versions, loads and sources, and names every table's source src_<table> (the ids hash the
+// connector's id, which differs on every stack run) so that a recording made again is the same file.
+func attachInputs(rec *Recording, last Phase, plan PlanReader) error {
+	versions := map[string]dumpVersion{}
+	for _, v := range last.Versions {
+		versions[v.ID] = v
+	}
+	loads := map[string]dumpLoad{}
+	for _, l := range last.Loads {
+		loads[l.ID] = l
+	}
+	names := map[string]string{} // the engine's source id of a table to src_<table>
+	real := func(connector, table string) string {
+		id := ontologyagent.TableSourceID(connector, table)
+		names[id] = "src_" + table
+		return id
+	}
+	tablesOf := map[string][]string{}
+	for _, l := range last.Loads {
+		var input struct {
+			Tables []struct {
+				ConnectorID string `json:"connector_id"`
+				Table       string `json:"table"`
+			} `json:"tables"`
+		}
+		if len(l.Input) > 0 && string(l.Input) != "null" {
+			if err := json.Unmarshal(l.Input, &input); err != nil {
+				return fmt.Errorf("load %s: generation input: %w", l.ID, err)
+			}
+		}
+		for _, t := range input.Tables {
+			tablesOf[l.ID] = append(tablesOf[l.ID], real(t.ConnectorID, t.Table))
+		}
+	}
+	syncedOf := map[string][]string{}
+	syncDay := map[string]map[string]string{}
+	for _, src := range last.Sources {
+		id := real(src.ConnectorID, src.Table)
+		if src.SyncedAt == nil || *src.SyncedAt == "" || *src.SyncedAt == "NULL" {
+			continue
+		}
+		syncedOf[src.LoadID] = append(syncedOf[src.LoadID], id)
+		if syncDay[src.LoadID] == nil {
+			syncDay[src.LoadID] = map[string]string{}
+		}
+		syncDay[src.LoadID][id] = (*src.SyncedAt)[:min(10, len(*src.SyncedAt))]
+	}
+	setIDs := map[string]bool{}
+	for _, s := range last.Sets {
+		setIDs[s.SetID] = true
+	}
+	setNames := map[string]string{}
+	for i, id := range slices.Sorted(maps.Keys(setIDs)) {
+		setNames[id] = fmt.Sprintf("set-%d", i+1)
+	}
+	setsOf := map[string][]string{}
+	for _, s := range last.Sets {
+		setsOf[s.LoadID] = append(setsOf[s.LoadID], setNames[s.SetID])
+	}
+	named := func(ids []string) []string {
+		var out []string
+		for _, id := range ids {
+			out = append(out, cmpOr(names[id], id))
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+	rec.Loads = map[string]RecLoad{}
+	add := func(id string) {
+		if l, ok := loads[id]; ok && id != "" {
+			sets := slices.Clone(setsOf[id])
+			slices.Sort(sets)
+			rec.Loads[id] = RecLoad{Version: l.VersionID, Tables: named(tablesOf[id]), Synced: named(syncedOf[id]), Sets: slices.Compact(sets),
+				Enriched: bool(l.Enriched), Unknown: !bool(l.Marked) || len(l.Input) == 0 || string(l.Input) == "null"}
+		}
+	}
+	add(rec.LoadID)
+	for _, m := range rec.Measures {
+		add(m.LoadID)
+		if m.Base != nil {
+			add(m.Base.LoadID)
+		}
+	}
+	if plan != nil && rec.LoadID != "" {
+		l, ok := loads[rec.LoadID]
+		v, haveV := versions[l.VersionID]
+		if !ok || !haveV {
+			return fmt.Errorf("recording %s: the dump has no load %s or its version", rec.Name, rec.LoadID)
+		}
+		answer, err := plan(PlanVersion{OntologyTOML: v.OntologyTOML, MappingsTOML: v.MappingsTOML}, rec.AskedOn, syncDay[rec.LoadID])
+		if err != nil {
+			return fmt.Errorf("recording %s: %w", rec.Name, err)
+		}
+		rec.Plan = answer
+	}
+	// every source id the recording holds, in the plan, the keys and the reads, by its table's name
+	doc, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	var pairs []string
+	for _, id := range slices.Sorted(maps.Keys(names)) {
+		pairs = append(pairs, id, names[id])
+	}
+	doc = []byte(strings.NewReplacer(pairs...).Replace(string(doc)))
+	var renamed Recording
+	if err := json.Unmarshal(doc, &renamed); err != nil {
+		return err
+	}
+	sort.Slice(renamed.Measures, func(i, j int) bool { return renamed.Measures[i].Key < renamed.Measures[j].Key })
+	*rec = renamed
+	return nil
 }
 
 // readTypes are the types a query read starts at and steps to: a measure row has no types column.
@@ -290,8 +461,9 @@ func mustMarshal(v any) []byte {
 	return b
 }
 
-// Assemble makes the recordings of an index from the phase dumps of dir.
-func Assemble(dir string, idx Index) (map[string]Recording, error) {
+// Assemble makes the recordings of an index from the phase dumps of dir. With a plan reader each also holds the
+// engine's catalogue of its last load; without one, or in a dump that has no loads, it holds none.
+func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, error) {
 	out := map[string]Recording{}
 	for _, e := range idx.Recordings {
 		if len(e.Phases) == 0 {
@@ -366,6 +538,11 @@ func Assemble(dir string, idx Index) (map[string]Recording, error) {
 				}
 			}
 		}
+		if len(last.Loads) > 0 {
+			if err := attachInputs(&rec, last, plan); err != nil {
+				return nil, err
+			}
+		}
 		out[e.Name] = canon(rec)
 	}
 	return out, nil
@@ -420,6 +597,16 @@ func canon(r Recording) Recording {
 		return n
 	}
 	r.LoadRev, r.LoadID, r.Version = rev(r.LoadID), loadName[r.LoadID], version(r.Version)
+	if r.Loads != nil {
+		named := map[string]RecLoad{}
+		for _, ld := range loads { // in the order of the loads, so a version first named here is named alike every time
+			if l, ok := r.Loads[ld.id]; ok {
+				l.Version = version(l.Version)
+				named[loadName[ld.id]] = l
+			}
+		}
+		r.Loads = named
+	}
 	for i := range r.Measures {
 		m := &r.Measures[i]
 		m.LoadRev, m.LoadID, m.VersionID = rev(m.LoadID), loadName[m.LoadID], version(m.VersionID)

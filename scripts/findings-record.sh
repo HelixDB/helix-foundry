@@ -95,6 +95,19 @@ dump_phase() {
     'status', status, 'coverage', coverage) FROM foundry_finding_runs WHERE ontology_id = '$ont' ORDER BY started_at" | query runs
   echo "SELECT JSON_OBJECT('id', id, 'last_hunt', last_hunt, 'variants_json', variants_json) FROM foundry_goals
     WHERE ontology_id = '$ont' AND kind = 'hunt'" | query goals
+  # What the engine plans the catalogue from and what the worker's source-change guard compares: the ontology's versions,
+  # and per load its generation's tables, the snapshots it holds, the document sets it holds and whether it was enriched.
+  echo "SELECT JSON_OBJECT('id', id, 'ontology_toml', JSON_UNQUOTE(JSON_EXTRACT(definition, '$.ontology_toml')),
+    'mappings_toml', JSON_UNQUOTE(JSON_EXTRACT(definition, '$.mappings_toml'))) FROM foundry_ontology_versions WHERE ontology_id = '$ont'" | query versions
+  echo "SELECT JSON_OBJECT('id', l.id, 'version_id', l.version_id, 'input', g.input, 'marked', a.load_id IS NOT NULL,
+    'enriched', EXISTS (SELECT 1 FROM foundry_load_enrichments e WHERE e.load_id = l.id))
+    FROM foundry_loads l JOIN foundry_ontology_versions v ON v.id = l.version_id
+    LEFT JOIN foundry_ontology_generations g ON g.id = v.generation_id LEFT JOIN foundry_load_access a ON a.load_id = l.id
+    WHERE l.ontology_id = '$ont' AND l.status IN ('ready', 'partial') ORDER BY l.created_at, l.id" | query loads
+  echo "SELECT JSON_OBJECT('load_id', s.load_id, 'connector_id', s.connector_id, 'table', s.table_name, 'synced_at', CAST(s.synced_at AS CHAR))
+    FROM foundry_load_sources s JOIN foundry_loads l ON l.id = s.load_id WHERE l.ontology_id = '$ont' ORDER BY s.load_id, s.connector_id, s.table_name" | query sources
+  echo "SELECT DISTINCT JSON_OBJECT('load_id', ld.load_id, 'set_id', ld.set_id) FROM foundry_load_documents ld
+    JOIN foundry_loads l ON l.id = ld.load_id WHERE l.ontology_id = '$ont' ORDER BY 1" | query sets
   touch "$dump/$phase.done"
   echo "dumped $phase ($(wc -l <"$dump/$phase.measures.jsonl") measures, $(wc -l <"$dump/$phase.findings.jsonl") findings)"
 }

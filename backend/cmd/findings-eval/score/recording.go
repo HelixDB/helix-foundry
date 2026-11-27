@@ -23,9 +23,17 @@ type Recording struct {
 	LoadRev uint64 `json:"load_rev"`
 	// Version is the ontology version the load was read under.
 	Version string `json:"version_id"`
-	// Ends are the days each type's data ends, when the recording knows them; a type missing one ends on AskedOn.
-	Ends     map[string]string `json:"ends,omitempty"`
-	Measures []RecMeasure      `json:"measures"`
+	// Ends are the days each type's data ends, when the recording has no Plan to say so; a type missing one ends on
+	// AskedOn.
+	Ends map[string]string `json:"ends,omitempty"`
+	// Plan is the answer of the catalogue read (`measures`) the worker makes at the start of a run, as the recorder
+	// asked the engine for it over the version and syncs of Load: the ends, fills and predicates source gaps,
+	// coverage and freshness are read against. Source ids are named src_<table>.
+	Plan json.RawMessage `json:"plan,omitempty"`
+	// Loads are what each load the measures were taken or held against read, by load: the inputs the worker's
+	// source-change guard compares.
+	Loads    map[string]RecLoad `json:"loads,omitempty"`
+	Measures []RecMeasure       `json:"measures"`
 	// Published are the findings the run stored, as the API lists them (optional).
 	Published []Published `json:"published,omitempty"`
 	// Leads, Runs, Coverage and Variants are a hunt's record (optional).
@@ -33,6 +41,21 @@ type Recording struct {
 	Runs     []RunLeads     `json:"runs,omitempty"`
 	Coverage *HuntCoverage  `json:"coverage,omitempty"`
 	Variants []VariantEntry `json:"variants,omitempty"`
+}
+
+// RecLoad is what a load read, as the worker's guard (access.Inputs) knows it.
+type RecLoad struct {
+	Version string `json:"version_id"`
+	// Tables are the sources of the tables its version's generation names, by src_<table>.
+	Tables []string `json:"tables,omitempty"`
+	// Synced are those of them that had a snapshot taken when the load was made.
+	Synced []string `json:"synced,omitempty"`
+	// Sets are the document sets whose documents it holds, by set-<n> in the order of their ids.
+	Sets []string `json:"sets,omitempty"`
+	// Enriched says People enrichment's profiles were applied.
+	Enriched bool `json:"enriched,omitempty"`
+	// Unknown says what it read cannot be told: it has no marker or no generation naming its tables.
+	Unknown bool `json:"unknown,omitempty"`
 }
 
 // RecMeasure is a measure row: the read, its answer on this load, and the answer it replaced on the load before.
@@ -139,8 +162,11 @@ func recState(id string, rev uint64) findings.LoadState {
 	return findings.LoadState{LoadID: id, Rev: rev}
 }
 
-// Replay runs the detectors over r's measures, as the worker's phase C does, and gates each signal. A type whose
-// baseline was measured under another version or mapping is marked changed: the source-change guard.
+// Replay runs the detectors over r's measures, as the worker's phase C does, and gates each signal. A type is marked
+// changed as the worker's source-change guard marks it (workers/foundry-findings-worker/guard.go): its baseline was
+// measured under another version, or a source that fills it differs between the load the baseline is of and this
+// one, or one that fills it had not synced. The sources come from the recorded Plan and Loads; a recording without
+// them is guarded by the versions alone, and its ends are the day asked.
 func (r Recording) Replay() (Replay, error) {
 	asked, err := findings.ParseDay(r.AskedOn)
 	if err != nil {
@@ -153,15 +179,33 @@ func (r Recording) Replay() (Replay, error) {
 			return Replay{}, fmt.Errorf("recording %s: ends %s: %w", r.Name, t, err)
 		}
 	}
+	var plan findings.Plan
+	if len(r.Plan) > 0 {
+		if plan, err = findings.ParsePlan(r.Plan); err != nil {
+			return Replay{}, fmt.Errorf("recording %s: plan: %w", r.Name, err)
+		}
+	} else {
+		plan = findings.Plan{Ends: ends}
+	}
+	if plan.Fills == nil {
+		plan.Fills = map[string][]string{}
+	}
 	in := findings.DetectIn{
-		Plan: findings.Plan{Ends: ends, Fills: map[string][]string{}},
+		Plan: plan,
 		Cur:  map[string]findings.Measure{}, Base: map[string]findings.Measure{}, Open: map[string]bool{},
 		Changed: map[string]bool{}, Unchecked: map[string]bool{},
 	}
 	run := findings.Run{LoadID: r.LoadID, VersionID: r.Version, State: cur, AskedOn: asked, Tests: 1,
 		Answers: map[string]json.RawMessage{}, Stored: map[string]findings.Measure{}, History: map[string]json.RawMessage{},
-		Goals: map[findings.GoalID]findings.Goal{}, Fills: map[string][]string{}, Syncs: map[string]findings.Day{}, Bulk: map[string][]findings.Day{},
+		Goals: map[findings.GoalID]findings.Goal{}, Fills: plan.Fills, Syncs: map[string]findings.Day{}, Bulk: map[string][]findings.Day{},
 		Dismissed: map[string]model.FindingDismissed{}, Priors: map[string]findings.Prior{}, Forbidden: findings.Forbidden{}}
+	if l, ok := r.Loads[r.LoadID]; ok {
+		// a source with a snapshot is as fresh as the day asked: the recording keeps no wall-clock day of a sync
+		for _, src := range l.Synced {
+			run.Syncs[src] = asked
+		}
+	}
+	baseLoads := map[string]bool{}
 	for _, m := range r.Measures {
 		mAsked := asked
 		if m.AskedOn != "" {
@@ -199,8 +243,11 @@ func (r Recording) Replay() (Replay, error) {
 					in.Changed[t] = true
 				}
 			}
+			if m.Base.LoadID != "" && m.Base.LoadID != r.LoadID {
+				baseLoads[m.Base.LoadID] = true
+			}
 		}
-		if m.Family == model.FamilyFreshness {
+		if len(r.Plan) == 0 && m.Family == model.FamilyFreshness {
 			for _, t := range m.Types {
 				if _, ok := ends[t]; !ok {
 					ends[t] = asked
@@ -208,7 +255,31 @@ func (r Recording) Replay() (Replay, error) {
 			}
 		}
 	}
-	if len(ends) > 0 {
+	if curLoad, ok := r.Loads[r.LoadID]; ok {
+		for t := range unfinishedTypes(plan.Fills, curLoad) {
+			in.Changed[t] = true
+		}
+		for id := range baseLoads {
+			base, ok := r.Loads[id]
+			if !ok {
+				continue
+			}
+			for t := range changedTypes(plan.Fills, curLoad, base) {
+				for key, b := range in.Base {
+					if b.State.LoadID == id && slices.Contains(in.Cur[key].Types, t) {
+						in.Changed[t] = true
+					}
+				}
+			}
+		}
+	}
+	switch {
+	case len(r.Plan) > 0:
+		in.PlanRead = json.RawMessage(`{"measures":{}}`)
+		in.PlanAnswer = r.Plan
+		k, _ := findings.ReadKey(in.PlanRead)
+		run.Answers[k] = in.PlanAnswer
+	case len(ends) > 0:
 		es := map[string]string{}
 		for t, d := range ends {
 			es[t] = d.String()
@@ -233,6 +304,48 @@ func (r Recording) Replay() (Replay, error) {
 	}
 	slices.Sort(rep.Fingerprints)
 	return rep, nil
+}
+
+// changedTypes are the types a source that fills them differs on between the loads: a table one has and the other
+// lacks, the document sets as a whole when a set fills it, or the inputs of one that cannot be told. It is the
+// worker's changedTypes (guard.go) over a recording's loads.
+func changedTypes(fills map[string][]string, cur, base RecLoad) map[string]bool {
+	out := map[string]bool{}
+	if cur.Unknown && base.Unknown {
+		return out
+	}
+	all := cur.Unknown != base.Unknown || cur.Enriched != base.Enriched
+	sameSets := slices.Equal(cur.Sets, base.Sets)
+	for ty, sources := range fills {
+		for _, src := range sources {
+			curT, baseT := slices.Contains(cur.Tables, src), slices.Contains(base.Tables, src)
+			switch {
+			case !curT && !baseT:
+				if !sameSets {
+					out[ty] = true
+				}
+			case curT != baseT:
+				out[ty] = true
+			}
+		}
+		if all {
+			out[ty] = true
+		}
+	}
+	return out
+}
+
+// unfinishedTypes are the types a table that has not synced fills (the worker's unfinishedTypes).
+func unfinishedTypes(fills map[string][]string, cur RecLoad) map[string]bool {
+	out := map[string]bool{}
+	for ty, sources := range fills {
+		for _, src := range sources {
+			if slices.Contains(cur.Tables, src) && !slices.Contains(cur.Synced, src) {
+				out[ty] = true
+			}
+		}
+	}
+	return out
 }
 
 func cmpOr(a, b string) string {

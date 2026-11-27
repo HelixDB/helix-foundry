@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 )
 
 const dumpMeasureLine = `{"key":"count|Invoice","identity":"count|Invoice","family":"volume","basis":"b","read":{"query":{"start":{"type":"Invoice","where":[],"ids":null,"text":null},"return":{"count":{"distinct_at":null}},"tag":"count|Invoice"}},` +
@@ -31,7 +33,7 @@ func TestAssembleAndRecordAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recs, err := Assemble(dir, idx)
+	recs, err := Assemble(dir, idx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +43,7 @@ func TestAssembleAndRecordAgain(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	idx.Recordings[0].Phases = []string{"run1"}
-	recs, _ = Assemble(dir, idx)
+	recs, _ = Assemble(dir, idx, nil)
 	r = recs["vc.noai"]
 	if len(r.Measures) != 1 || r.Measures[0].Types[0] != "Invoice" || r.Measures[0].Base == nil || r.Coverage == nil || r.Coverage.SuccessCoverage != 0.5 || r.AskedOn != "2026-11-03" {
 		t.Fatalf("%+v", r)
@@ -90,5 +92,153 @@ func TestRecordingsAreStableAcrossRuns(t *testing.T) {
 	}
 	if a.LoadID != "load-2" || a.Measures[0].Base.LoadID != "load-1" || a.Version == a.Measures[0].Base.VersionID {
 		t.Fatalf("%+v", a)
+	}
+}
+
+// plannedDump writes a dump of two loads of one ontology: the first reads the contacts table, the second also the
+// connector's contacts_extra, under a second version. connector names the connector of the run: its id is hashed into
+// every source id, so two runs name the same tables by different ids.
+func plannedDump(t *testing.T, connector string) (string, Index) {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := strings.NewReplacer(`"load1"`, `"loadB"`, `"load0"`, `"loadA"`, `"prev_version_id":"v1"`, `"prev_version_id":"vA"`, `"version_id":"v1"`, `"version_id":"vB"`).Replace(dumpMeasureLine)
+	stated := strings.Replace(line, `"key":"count|Invoice"`, `"key":"stated|Account|`+ontologyagentSource(connector, "accounts")+`|`+ontologyagentSource(connector, "crm")+`"`, 1)
+	write("p.measures.jsonl", stated)
+	write("p.runs.jsonl", `{"id":"r1","load_id":"loadB","load_rev":7,"version_id":"vB","asked_on":"2026-11-03","status":"published","coverage":{}}`)
+	write("p.versions.jsonl", `{"id":"vA","ontology_toml":"a","mappings_toml":"ma"}`+"\n"+`{"id":"vB","ontology_toml":"b","mappings_toml":"mb"}`)
+	input := func(tables ...string) string {
+		var ts []string
+		for _, tb := range tables {
+			ts = append(ts, `{"connector_id":"`+connector+`","table":"`+tb+`"}`)
+		}
+		return `{"tables":[` + strings.Join(ts, ",") + `]}`
+	}
+	write("p.loads.jsonl", `{"id":"loadA","version_id":"vA","input":`+input("accounts", "crm", "contacts")+`,"marked":1,"enriched":0}`+"\n"+
+		`{"id":"loadB","version_id":"vB","input":`+input("accounts", "crm", "contacts", "contacts_extra")+`,"marked":1,"enriched":0}`)
+	write("p.sources.jsonl", `{"load_id":"loadA","connector_id":"`+connector+`","table":"accounts","synced_at":"2026-11-27 10:00:00.000000"}`+"\n"+
+		`{"load_id":"loadB","connector_id":"`+connector+`","table":"accounts","synced_at":"2026-11-27 11:00:00.000000"}`+"\n"+
+		`{"load_id":"loadB","connector_id":"`+connector+`","table":"crm","synced_at":"2026-11-27 11:00:00.000000"}`+"\n"+
+		`{"load_id":"loadB","connector_id":"`+connector+`","table":"contacts","synced_at":null}`)
+	write("index.json", `{"fixture":"acme","recordings":[{"name":"w","phases":["p"]}]}`)
+	idx, err := LoadIndex(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir, idx
+}
+
+func ontologyagentSource(connector, table string) string {
+	return ontologyagent.TableSourceID(connector, table)
+}
+
+// The recording holds the engine's catalogue of its last load, asked over that load's version and syncs, and what
+// each load read; source ids are named by table, so the connector's id leaves no trace.
+func TestAssembleHoldsThePlanAndTheLoadsInputs(t *testing.T) {
+	var recs [2]Recording
+	for i, connector := range []string{"01CONNECTOR-A", "01CONNECTOR-B"} {
+		dir, idx := plannedDump(t, connector)
+		var asked struct {
+			v      PlanVersion
+			day    string
+			syncs  map[string]string
+			called int
+		}
+		plan := func(v PlanVersion, day string, syncs map[string]string) (json.RawMessage, error) {
+			asked.v, asked.day, asked.syncs, asked.called = v, day, syncs, asked.called+1
+			return json.RawMessage(`{"kind":"measures","measures":[],"fills":{"Account":["` + ontologyagentSource(connector, "accounts") + `"]},"ends":{"Account":"2026-11-03"},"preds":[],"left_out":0,"refused":[]}`), nil
+		}
+		got, err := Assemble(dir, idx, plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs[i] = got["w"]
+		if asked.called != 1 || asked.v.OntologyTOML != "b" || asked.v.MappingsTOML != "mb" || asked.day != "2026-11-03" {
+			t.Fatalf("the plan is of the last load's version and the day asked: %+v", asked)
+		}
+		wantSyncs := map[string]string{ontologyagentSource(connector, "accounts"): "2026-11-27", ontologyagentSource(connector, "crm"): "2026-11-27"}
+		if len(asked.syncs) != 2 || asked.syncs[ontologyagentSource(connector, "crm")] != "2026-11-27" || len(wantSyncs) != 2 {
+			t.Fatalf("a table with no snapshot has no sync: %v", asked.syncs)
+		}
+	}
+	ja, _ := json.Marshal(recs[0])
+	jb, _ := json.Marshal(recs[1])
+	if string(ja) != string(jb) {
+		t.Fatalf("a run on another connector is another file:\n%s\n%s", ja, jb)
+	}
+	r := recs[0]
+	if !strings.Contains(string(r.Plan), `"src_accounts"`) || strings.Contains(string(r.Plan), "src_0") || !strings.HasPrefix(r.Measures[0].Key, "stated|Account|src_accounts|src_crm") {
+		t.Fatalf("sources are named by table: %s %s", r.Plan, r.Measures[0].Key)
+	}
+	now, before := r.Loads[r.LoadID], r.Loads[r.Measures[0].Base.LoadID]
+	if r.LoadID != "load-2" || len(now.Tables) != 4 || len(before.Tables) != 3 || now.Version == before.Version || now.Unknown {
+		t.Fatalf("%+v", r.Loads)
+	}
+	if !strings.Contains(strings.Join(now.Synced, ","), "src_crm") || strings.Contains(strings.Join(now.Synced, ","), "src_contacts,") || len(now.Synced) != 2 {
+		t.Fatalf("only tables with a snapshot synced: %v", now.Synced)
+	}
+}
+
+// The worker's source-change guard over a recording: a source one load has and the other lacks, or one that never
+// synced, holds back the type it fills, under the same version as well as another.
+func TestReplayGuardsTheTypesTheInputsChanged(t *testing.T) {
+	plan := json.RawMessage(`{"kind":"measures","measures":[],"fills":{"Contact":["src_contacts","src_contacts_extra"]},"ends":{"Contact":"2026-11-03"},"preds":[],"left_out":0,"refused":[]}`)
+	jumped := func(now, before RecLoad) Recording {
+		rec := contactCount(471, 371, "version-2") // the same version both times
+		rec.LoadID, rec.AskedOn, rec.Plan = "load-2", "2026-11-03", plan
+		rec.Measures[0].LoadID, rec.Measures[0].Base.LoadID, rec.Measures[0].Base.AskedOn = "load-2", "load-1", "2026-10-27"
+		rec.Measures[0].Basis, rec.Measures[0].Base.Basis = "b", "b"
+		rec.Measures[0].Read = json.RawMessage(`{"query":{"start":{"type":"Contact","where":[],"ids":null,"text":null},"return":{"count":{"distinct_at":null}},"tag":"c"}}`)
+		rec.Loads = map[string]RecLoad{"load-2": now, "load-1": before}
+		return rec
+	}
+	hasChange := func(rec Recording) bool {
+		rep, err := rec.Replay()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range rep.Observed {
+			if strings.Contains(o.Key, "count|Contact") {
+				return true
+			}
+		}
+		return false
+	}
+	same := RecLoad{Version: "version-2", Tables: []string{"src_contacts"}, Synced: []string{"src_contacts"}}
+	if !hasChange(jumped(same, same)) {
+		t.Fatal("the control: with equal inputs the jump is a finding")
+	}
+	extra := RecLoad{Version: "version-2", Tables: []string{"src_contacts", "src_contacts_extra"}, Synced: []string{"src_contacts", "src_contacts_extra"}}
+	if hasChange(jumped(extra, same)) {
+		t.Fatal("a table that fills the type was added under the same version: the guard holds it back")
+	}
+	unsynced := RecLoad{Version: "version-2", Tables: []string{"src_contacts"}}
+	if hasChange(jumped(unsynced, same)) {
+		t.Fatal("a table that has not synced fills the type: the guard holds it back")
+	}
+	if hasChange(jumped(RecLoad{Version: "version-2", Unknown: true}, same)) {
+		t.Fatal("a load whose inputs cannot be told on one side only changes every type")
+	}
+}
+
+func TestChangedTypesComparesSetsWhenADocumentSourceFillsTheType(t *testing.T) {
+	fills := map[string][]string{"Company": {"src_companies", "docs"}}
+	a := RecLoad{Tables: []string{"src_companies"}, Sets: []string{"set-1"}}
+	b := RecLoad{Tables: []string{"src_companies"}, Sets: []string{"set-1", "set-2"}}
+	if !changedTypes(fills, a, b)["Company"] {
+		t.Fatal("a document set was added to a type that documents fill")
+	}
+	if changedTypes(fills, a, a)["Company"] {
+		t.Fatal("the same sets and tables change nothing")
+	}
+	if !changedTypes(fills, a, RecLoad{Tables: []string{"src_companies"}, Sets: a.Sets, Enriched: true})["Company"] {
+		t.Fatal("enrichment applied on one side changes every type")
+	}
+	if len(changedTypes(fills, RecLoad{Unknown: true}, RecLoad{Unknown: true})) != 0 {
+		t.Fatal("inputs unknown on both sides leave nothing to compare")
 	}
 }

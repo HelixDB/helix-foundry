@@ -15,6 +15,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -47,6 +48,7 @@ func run(args []string) int {
 	check := fs.Bool("check", false, "record: compare with the recordings in testdata and write nothing; exit 1 when they differ")
 	prefix := fs.String("prefix", "", "record: name the vc recordings from this prefix (5k for the 5k fixture) instead of vc")
 	only := fs.String("only", "", "replay: print only the signals whose family, key or words hold this text")
+	engine := fs.String("engine", cmp.Or(os.Getenv("FINDINGS_RECORD_ENGINE"), "ontology-agent"), "record: the ontology agent binary that plans each recording's catalogue (the build the stack ran)")
 	out := fs.String("out", "", "swarm: write the verified findings' words here, for hand labelling")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 64
@@ -63,7 +65,7 @@ func run(args []string) int {
 	case "swarm":
 		rows, err = swarmCommand(ctx, newPaths(r), *fixture, *rec, *scripted, *out)
 	case "record":
-		return recordCommand(newPaths(r), *dump, *check, *prefix)
+		return recordCommand(newPaths(r), *dump, *check, *prefix, *engine)
 	case "replay":
 		return replayCommand(*rec, *only)
 	case "precision":

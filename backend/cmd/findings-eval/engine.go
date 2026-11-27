@@ -1,0 +1,126 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"time"
+
+	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+)
+
+// enginePlans asks an ontology agent binary for the catalogue (`measures` read) of a version, as the findings worker
+// does at the start of a run. The engine plans it "from its version alone, with no read of the graph" (agent-server
+// read/measures.rs), so the answer is a function of the version's two TOMLs, the day asked and the syncs: asked here
+// from what the stack's MySQL held, by the same agent build the stack ran, with the same typed builder the worker
+// uses. A read checks the load's marker first, which a one-marker Helix stand-in answers. The stack serves this read
+// to no REST client (ReadFoundryGraph leaves the version's mappings out of the request, and `measures` refuses a
+// request without them), so the recorder cannot ask it there.
+//
+// The engine starts at the first plan asked; stop ends it.
+func enginePlans(engine string) (plan score.PlanReader, stop func()) {
+	var client *ontologyagent.Client
+	var cleanup []func()
+	var helixURL string
+	start := func() error {
+		helix := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"m": []any{map[string]any{
+				"ontology_version": "draft", "node_labels": []string{}, "edge_labels": []string{}, "deleting": false, "indexes": nil,
+			}}})
+		}))
+		cleanup = append(cleanup, helix.Close)
+		helixURL = helix.URL
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return err
+		}
+		addr := l.Addr().String()
+		if err := l.Close(); err != nil {
+			return err
+		}
+		files, err := os.MkdirTemp("", "findings-eval-engine-")
+		if err != nil {
+			return err
+		}
+		cleanup = append(cleanup, func() { os.RemoveAll(files) })
+		cmd := exec.Command(engine, "serve", "--files-root", files, "--addr", addr)
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil {
+			return fmt.Errorf("start %s: %w (record needs the ontology agent the stack ran: --engine or FINDINGS_RECORD_ENGINE)", engine, err)
+		}
+		cleanup = append(cleanup, func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		c, err := ontologyagent.Dial(addr)
+		if err != nil {
+			return err
+		}
+		cleanup = append(cleanup, func() { _ = c.Close() })
+		// the server takes a moment to listen
+		for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_, err = c.Info(ctx)
+			cancel()
+			if err == nil {
+				client = c
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("the ontology agent did not come up: %w", err)
+			}
+		}
+	}
+	stop = func() {
+		for i := len(cleanup) - 1; i >= 0; i-- {
+			cleanup[i]()
+		}
+	}
+	return func(v score.PlanVersion, asked string, syncs map[string]string) (json.RawMessage, error) {
+		if client == nil {
+			if err := start(); err != nil {
+				return nil, err
+			}
+		}
+		reads, err := ontologyagent.NewReads(ontologyagent.MeasuresRead{Syncs: syncs})
+		if err != nil {
+			return nil, err
+		}
+		request, err := json.Marshal(ontologyagent.ReadRequest{
+			RequestID: "record-" + asked, Database: "record", Load: "load_record",
+			OntologyTOML: v.OntologyTOML, OntologyVersion: "draft", MappingsTOML: v.MappingsTOML,
+			Helix:   ontologyagent.HelixTarget{URL: helixURL, Token: "none", MaxRequestBytes: 1 << 20, TimeoutSecs: 5},
+			AskedAt: asked,
+			Budget:  ontologyagent.ReadBudget{Rounds: 64, Facts: 200000, PerList: 10000, Instances: 2000000, ScanEntities: 20000, WallMS: 60000},
+			Reads:   reads,
+		})
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		result, err := client.Read(ctx, request)
+		if err != nil {
+			return nil, fmt.Errorf("the catalogue of %s: %w", asked, err)
+		}
+		var parsed struct {
+			Results []struct {
+				OK    json.RawMessage `json:"ok"`
+				Error json.RawMessage `json:"error"`
+			} `json:"results"`
+		}
+		if err := json.Unmarshal(result, &parsed); err != nil || len(parsed.Results) != 1 {
+			return nil, fmt.Errorf("the catalogue's result does not read: %s", result)
+		}
+		if len(parsed.Results[0].OK) == 0 {
+			return nil, fmt.Errorf("the engine refused the catalogue: %s", parsed.Results[0].Error)
+		}
+		return parsed.Results[0].OK, nil
+	}, stop
+}

@@ -11,7 +11,7 @@ import (
 
 // recordCommand assembles the recordings of a stack run's dump into backend/findings/testdata/<fixture>, or with
 // check compares them with what is there. It returns the process exit code.
-func recordCommand(p paths, dump string, check bool, prefix string) int {
+func recordCommand(p paths, dump string, check bool, prefix, engine string) int {
 	if dump == "" {
 		fmt.Fprintln(os.Stderr, "record needs --dump <directory>")
 		return 64
@@ -21,7 +21,9 @@ func recordCommand(p paths, dump string, check bool, prefix string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	recs, err := score.Assemble(dump, idx)
+	plan, stop := enginePlans(engine)
+	defer stop()
+	recs, err := score.Assemble(dump, idx, plan)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
