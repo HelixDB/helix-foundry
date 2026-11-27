@@ -14,3 +14,20 @@ services:
       POSTGRES_USER: foundry
       POSTGRES_PASSWORD: stack-only-sample-password
     volumes: ["../tests/stack/seed.sql:/docker-entrypoint-initdb.d/seed.sql:ro"]
+  # The VC "missed deals" fixture (scripts/vc-fund.mjs): a made-up fund's
+  # pipeline, for the eval only: docker compose --profile eval up. Another
+  # snapshot (vc+7d.sql, vc+14d.sql) replaces vc.sql to move the fund on.
+  vc-db:
+    profiles: [eval]
+    image: postgres:16
+    environment:
+      POSTGRES_DB: vc
+      POSTGRES_USER: vc
+      POSTGRES_PASSWORD: vc
+    volumes:
+      ["../tests/findings/vc/vc.sql:/docker-entrypoint-initdb.d/vc.sql:ro"]
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vc -d vc"]
+      interval: 2s
+      retries: 30

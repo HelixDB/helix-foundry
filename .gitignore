@@ -27,3 +27,6 @@ coverage
 
 # The helper's build
 /agent-host/dist
+
+# The 5,000-company fixture: 5k.sha256 pins it, vc-fund.mjs --scale 5k writes it
+/tests/findings/vc/5k/

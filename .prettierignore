@@ -15,3 +15,6 @@ tests/unit/__fixtures__/event-render
 backend
 # The helper's build
 agent-host/dist
+# The planted fixtures, byte for byte as their generators write them
+local/acme/eval
+tests/findings/vc

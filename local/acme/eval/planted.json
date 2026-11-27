@@ -1,0 +1,569 @@
+{
+  "generator": "scripts/sample-company.mjs --plant",
+  "anchor": "2026-10-27",
+  "files": {
+    "anchor.sql": "the database at the anchor: every plant but the week's changes (P3, P4)",
+    "anchor+7d.sql": "the same database a week later: P3, P4 and a week's ordinary business",
+    "crm_accounts.csv": "eval-only table file, mapped to Account by both eval versions (P11)",
+    "eval-v1.json": "acme.json plus Subscription.plan and .segment and the crm_accounts mapping; loaded on anchor.sql",
+    "eval-v2.json": "eval-v1 plus the contacts_extra mapping (P6); loaded on anchor+7d.sql"
+  },
+  "windows": {
+    "W0": {
+      "from": "2026-09-27",
+      "to_exclusive": "2026-10-27"
+    },
+    "W1": {
+      "from": "2026-08-28",
+      "to_exclusive": "2026-09-27"
+    },
+    "W2": {
+      "from": "2026-07-29",
+      "to_exclusive": "2026-08-28"
+    },
+    "W3": {
+      "from": "2026-06-29",
+      "to_exclusive": "2026-07-29"
+    }
+  },
+  "plants": {
+    "anchor": {
+      "P1": {
+        "expected": "found",
+        "family": "concentration",
+        "account_id": "ACC-1003",
+        "subscription_id": "SUB-2003",
+        "share_of_all_invoice_amount": 0.38,
+        "share_of_linked_invoice_amount": 0.3803,
+        "invoice_amount_total": 6417496.45,
+        "top_amount": 2438648.65
+      },
+      "P2": {
+        "expected": "found",
+        "family": "segment_trend",
+        "type": "Invoice",
+        "prop": "status",
+        "value": "overdue",
+        "window_prop": "issued_on",
+        "windows": [
+          {
+            "from": "2026-09-27",
+            "to": "2026-10-27",
+            "overdue": 240
+          },
+          {
+            "from": "2026-08-28",
+            "to": "2026-09-27",
+            "overdue": 150
+          },
+          {
+            "from": "2026-07-29",
+            "to": "2026-08-28",
+            "overdue": 150
+          },
+          {
+            "from": "2026-06-29",
+            "to": "2026-07-29",
+            "overdue": 150
+          }
+        ],
+        "overdue_by_due_on": [
+          240,
+          150,
+          150,
+          150
+        ],
+        "relative_change_vs_prior_mean": 0.6,
+        "z_vs_prior_mean": 4.557
+      },
+      "P3": {
+        "expected": "found",
+        "family": "mix",
+        "type": "Account",
+        "prop": "segment",
+        "n": 120,
+        "counts": {
+          "Mid-market": 53,
+          "SMB": 43,
+          "Enterprise": 24
+        },
+        "enterprise_share": 0.2
+      },
+      "P4": {
+        "expected": "found",
+        "family": "breaks",
+        "constraint": "ticket_closed_after_opened",
+        "breaks": 6,
+        "tickets": 1144,
+        "share": 0.0052
+      },
+      "P5": {
+        "expected": "found",
+        "family": "freshness",
+        "type": "MonthlyUsage",
+        "prop": "month",
+        "newest_month": "2026-08",
+        "days_before_anchor_from_month_start": 87,
+        "days_before_anchor_from_month_end": 57,
+        "rows": 188
+      },
+      "P6": {
+        "expected": "suppressed",
+        "family": "volume",
+        "type": "Contact",
+        "note": "a version change maps contacts_extra, so Contact jumps with no data change: the source-change guard suppresses it",
+        "contacts_before": 371,
+        "contacts_after_v2": 471,
+        "contacts_extra": 100
+      },
+      "P7": {
+        "expected": "retargeted",
+        "family": "trend",
+        "type": "Subscription",
+        "window_prop": "ended_on",
+        "segment_prop": "segment",
+        "windows": [
+          {
+            "from": "2026-09-27",
+            "to": "2026-10-27",
+            "ended": 170,
+            "by_segment": {
+              "SMB": 110,
+              "Mid-market": 35,
+              "Enterprise": 25
+            }
+          },
+          {
+            "from": "2026-08-28",
+            "to": "2026-09-27",
+            "ended": 100,
+            "by_segment": {
+              "SMB": 40,
+              "Mid-market": 35,
+              "Enterprise": 25
+            }
+          },
+          {
+            "from": "2026-07-29",
+            "to": "2026-08-28",
+            "ended": 100,
+            "by_segment": {
+              "SMB": 40,
+              "Mid-market": 35,
+              "Enterprise": 25
+            }
+          },
+          {
+            "from": "2026-06-29",
+            "to": "2026-07-29",
+            "ended": 100,
+            "by_segment": {
+              "SMB": 40,
+              "Mid-market": 35,
+              "Enterprise": 25
+            }
+          }
+        ],
+        "relative_change_vs_prior_mean": 0.7,
+        "z_vs_prior_mean": 4.26,
+        "share_of_delta_by_segment": {
+          "SMB": 1,
+          "Mid-market": 0,
+          "Enterprise": 0
+        }
+      },
+      "P8": {
+        "expected": "found",
+        "family": "flags",
+        "rule": "renewal_due",
+        "kind": "decision",
+        "today": "2026-10-27",
+        "renewal_due": 66,
+        "renewal_due_ids": [
+          "SUB-6562",
+          "SUB-6563",
+          "SUB-6564",
+          "SUB-6565",
+          "SUB-6567",
+          "SUB-2008",
+          "SUB-2009",
+          "SUB-6568",
+          "SUB-6569",
+          "SUB-6570",
+          "SUB-6572",
+          "SUB-6573",
+          "SUB-2010",
+          "SUB-6574",
+          "SUB-6575",
+          "SUB-6576",
+          "SUB-6577",
+          "SUB-6579",
+          "SUB-6581",
+          "SUB-2017",
+          "SUB-6683",
+          "SUB-6685",
+          "SUB-6686",
+          "SUB-6687",
+          "SUB-2018",
+          "SUB-6688",
+          "SUB-6689",
+          "SUB-6690",
+          "SUB-6692",
+          "SUB-2019",
+          "SUB-6694",
+          "SUB-6695",
+          "SUB-6797",
+          "SUB-6800",
+          "SUB-6801",
+          "SUB-6802",
+          "SUB-6803",
+          "SUB-2028",
+          "SUB-2029",
+          "SUB-2030",
+          "SUB-6804",
+          "SUB-6806",
+          "SUB-6807",
+          "SUB-6808",
+          "SUB-2031",
+          "SUB-6810",
+          "SUB-6811",
+          "SUB-6812",
+          "SUB-6813",
+          "SUB-2039",
+          "SUB-2040",
+          "SUB-6921",
+          "SUB-6924",
+          "SUB-6925",
+          "SUB-6928",
+          "SUB-6930",
+          "SUB-6931",
+          "SUB-6932",
+          "SUB-6933",
+          "SUB-6934",
+          "SUB-6935",
+          "SUB-6936",
+          "SUB-6938",
+          "SUB-6939",
+          "SUB-6942",
+          "SUB-6943"
+        ],
+        "at_risk": 10,
+        "at_risk_ids": [
+          "SUB-2008",
+          "SUB-2009",
+          "SUB-2010",
+          "SUB-2017",
+          "SUB-2018",
+          "SUB-2019",
+          "SUB-2028",
+          "SUB-2029",
+          "SUB-2030",
+          "SUB-2031"
+        ],
+        "note": "removing a renewal_due subscription's current_term_end (or its status) removes the flag: the verified removal flip"
+      },
+      "P9": {
+        "expected": "found",
+        "family": "outlier",
+        "type": "Subscription",
+        "prop": "discount_pct",
+        "by": "plan",
+        "groups": [
+          {
+            "plan": "Growth",
+            "n": 563,
+            "mean": 29.067,
+            "var_samp": 44.191,
+            "z_vs_rest": 70.993
+          },
+          {
+            "plan": "Enterprise",
+            "n": 250,
+            "mean": 7.98,
+            "var_samp": 30.542,
+            "z_vs_rest": -17.256
+          },
+          {
+            "plan": "Starter",
+            "n": 319,
+            "mean": 0,
+            "var_samp": 0,
+            "z_vs_rest": -55.468
+          }
+        ],
+        "outlier_plan": "Growth"
+      },
+      "P10": {
+        "expected": "found",
+        "family": "cycle_time",
+        "type": "Invoice",
+        "from": "issued_on",
+        "to": "paid_on",
+        "window_prop": "paid_on",
+        "current": {
+          "n": 105,
+          "mean_days": 14.733,
+          "var_samp": 15.313
+        },
+        "prior": {
+          "n": 109,
+          "mean_days": 10.523,
+          "var_samp": 10.807
+        },
+        "relative_change": 0.4001,
+        "welch_z": 8.507
+      },
+      "P11": {
+        "expected": "found",
+        "family": "source_gap",
+        "type": "Account",
+        "source": "crm_accounts.csv",
+        "against": "accounts",
+        "stated_by_crm_only": 30,
+        "accounts_rows": 120,
+        "crm_rows": 150,
+        "gap_share_of_crm": 0.2
+      },
+      "P12": {
+        "expected": "found",
+        "family": "coverage",
+        "type": "Invoice",
+        "link": "invoice_for",
+        "lacking": 400,
+        "invoices": 1611,
+        "share": 0.2483
+      },
+      "P13": {
+        "expected": "found",
+        "family": "hub",
+        "type": "Contact",
+        "link": "contact_at",
+        "account_id": "ACC-1027",
+        "contacts_at_hub": 93,
+        "contacts": 371,
+        "share": 0.2507,
+        "accounts_with_contacts": 120
+      },
+      "P14": {
+        "expected": "long_trend insight via seasonal Kendall",
+        "family": "long_trend",
+        "type": "Ticket",
+        "prop": "opened_at",
+        "grain": "month",
+        "first_month": "2022-03",
+        "growth_since": "2023-01",
+        "monthly": {
+          "2022-03": 6,
+          "2022-04": 7,
+          "2022-05": 7,
+          "2022-06": 9,
+          "2022-07": 11,
+          "2022-08": 13,
+          "2022-09": 12,
+          "2022-10": 12,
+          "2022-11": 12,
+          "2022-12": 10,
+          "2023-01": 13,
+          "2023-02": 12,
+          "2023-03": 15,
+          "2023-04": 17,
+          "2023-05": 19,
+          "2023-06": 20,
+          "2023-07": 20,
+          "2023-08": 18,
+          "2023-09": 17,
+          "2023-10": 15,
+          "2023-11": 15,
+          "2023-12": 14,
+          "2024-01": 14,
+          "2024-02": 15,
+          "2024-03": 19,
+          "2024-04": 22,
+          "2024-05": 24,
+          "2024-06": 26,
+          "2024-07": 24,
+          "2024-08": 22,
+          "2024-09": 20,
+          "2024-10": 18,
+          "2024-11": 16,
+          "2024-12": 15,
+          "2025-01": 17,
+          "2025-02": 19,
+          "2025-03": 23,
+          "2025-04": 25,
+          "2025-05": 30,
+          "2025-06": 30,
+          "2025-07": 29,
+          "2025-08": 28,
+          "2025-09": 24,
+          "2025-10": 22,
+          "2025-11": 23,
+          "2025-12": 22,
+          "2026-01": 31,
+          "2026-02": 24,
+          "2026-03": 27,
+          "2026-04": 32,
+          "2026-05": 35,
+          "2026-06": 36,
+          "2026-07": 36,
+          "2026-08": 34,
+          "2026-09": 32
+        },
+        "last_12_vs_prior_12": 0.292,
+        "fitted_annual_growth_since_2023_01": 0.251,
+        "current_month_partial": 36
+      },
+      "P16": {
+        "expected": "SeriesShift registered on the anchor load",
+        "family": "long_trend",
+        "type": "Subscription",
+        "prop": "started_on",
+        "grain": "month",
+        "monthly": {
+          "2022-03": 21,
+          "2022-04": 21,
+          "2022-05": 24,
+          "2022-06": 23,
+          "2022-07": 23,
+          "2022-08": 23,
+          "2022-09": 19,
+          "2022-10": 18,
+          "2022-11": 16,
+          "2022-12": 16,
+          "2023-01": 18,
+          "2023-02": 18,
+          "2023-03": 21,
+          "2023-04": 21,
+          "2023-05": 23,
+          "2023-06": 24,
+          "2023-07": 23,
+          "2023-08": 22,
+          "2023-09": 19,
+          "2023-10": 19,
+          "2023-11": 16,
+          "2023-12": 15,
+          "2024-01": 16,
+          "2024-02": 17,
+          "2024-03": 19,
+          "2024-04": 21,
+          "2024-05": 24,
+          "2024-06": 24,
+          "2024-07": 22,
+          "2024-08": 23,
+          "2024-09": 20,
+          "2024-10": 17,
+          "2024-11": 18,
+          "2024-12": 15,
+          "2025-01": 16,
+          "2025-02": 18,
+          "2025-03": 21,
+          "2025-04": 21,
+          "2025-05": 22,
+          "2025-06": 23,
+          "2025-07": 23,
+          "2025-08": 22,
+          "2025-09": 21,
+          "2025-10": 18,
+          "2025-11": 18,
+          "2025-12": 15,
+          "2026-01": 17,
+          "2026-02": 19,
+          "2026-03": 19,
+          "2026-04": 21,
+          "2026-05": 23,
+          "2026-06": 25,
+          "2026-07": 33,
+          "2026-08": 31,
+          "2026-09": 27
+        },
+        "last_three_complete_months": [
+          {
+            "month": "2026-07",
+            "started": 33,
+            "seasonal_median": 23,
+            "ratio": 1.435
+          },
+          {
+            "month": "2026-08",
+            "started": 31,
+            "seasonal_median": 22.5,
+            "ratio": 1.378
+          },
+          {
+            "month": "2026-09",
+            "started": 27,
+            "seasonal_median": 19.5,
+            "ratio": 1.385
+          }
+        ],
+        "note": "the history of the three later completed months is written by the Go history golden, not here"
+      }
+    },
+    "anchor+7d": {
+      "P3": {
+        "expected": "found",
+        "family": "mix",
+        "type": "Account",
+        "prop": "segment",
+        "n": 120,
+        "counts": {
+          "Mid-market": 35,
+          "SMB": 43,
+          "Enterprise": 42
+        },
+        "enterprise_share": 0.35
+      },
+      "P4": {
+        "expected": "found",
+        "family": "breaks",
+        "constraint": "ticket_closed_after_opened",
+        "breaks": 24,
+        "tickets": 1150,
+        "share": 0.0209
+      },
+      "P6": {
+        "expected": "suppressed",
+        "family": "volume",
+        "type": "Contact",
+        "note": "a version change maps contacts_extra, so Contact jumps with no data change: the source-change guard suppresses it",
+        "contacts_before": 371,
+        "contacts_after_v2": 471,
+        "contacts_extra": 100
+      }
+    }
+  },
+  "changes": {
+    "P3": {
+      "enterprise_share_shift_pp": 15,
+      "flipped_accounts": [
+        "ACC-2031",
+        "ACC-2034",
+        "ACC-2037",
+        "ACC-2038",
+        "ACC-2041",
+        "ACC-2044",
+        "ACC-2046",
+        "ACC-2049",
+        "ACC-2052",
+        "ACC-2053",
+        "ACC-2056",
+        "ACC-2060",
+        "ACC-2062",
+        "ACC-2064",
+        "ACC-2066",
+        "ACC-2070",
+        "ACC-2071",
+        "ACC-2075"
+      ]
+    },
+    "P4": {
+      "breaks_before": 6,
+      "breaks_after": 24
+    }
+  },
+  "notes": [
+    "numbers are measured from the finished tables, not from what the generator aimed at",
+    "P5: usage is monthly, so 'stops 45 d before the anchor' is read as no row for 2026-09 or later: the newest month is 2026-08",
+    "P7 and P9 group by Subscription.plan and .segment, which only the eval versions map"
+  ]
+}

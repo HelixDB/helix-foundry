@@ -16,8 +16,15 @@
 //
 //   pnpm exec playwright install chromium   # the PDFs are Chromium's print
 //   node scripts/sample-company.mjs
+//   node scripts/sample-company.mjs --check   # fails when acme.sql or a
+//                                              # Markdown document is stale
+//
+// --plant writes, apart from all of that and without touching it, the eval
+// snapshots of the planted golden set (sample-company-plant.mjs) into
+// local/acme/eval; with --check it fails when they are stale.
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { Buffer } from "node:buffer";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { chromium } from "@playwright/test";
@@ -28,6 +35,15 @@ const OUT = join(import.meta.dirname, "..", "public", "samples", "acme");
 const COPY = join(import.meta.dirname, "..", "backend", "sample", "acme");
 const SQL = join(import.meta.dirname, "..", "local", "acme", "acme.sql");
 const TODAY = "2026-10-27";
+const EVAL = join(import.meta.dirname, "..", "local", "acme", "eval");
+
+const FLAGS = new Set(process.argv.slice(2));
+const PLANT = FLAGS.delete("--plant");
+const CHECK = FLAGS.delete("--check");
+if (FLAGS.size) {
+  process.stderr.write(`unknown arguments: ${[...FLAGS].join(" ")}\n`);
+  process.exit(2);
+}
 
 // ---------------------------------------------------------------- Helpers
 
@@ -1242,12 +1258,26 @@ const contracts = {
 
 // ---------------------------------------------------------------- Write
 
-for (const dir of [OUT, COPY]) {
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-}
+const WRITES = !PLANT && !CHECK;
+if (WRITES)
+  for (const dir of [OUT, COPY]) {
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+  }
+// A file is written, or with --check compared with the one on disk.
+const stale = [];
+const emit = (path, body) => {
+  if (!CHECK) return writeFileSync(path, body);
+  let have;
+  try {
+    have = readFileSync(path);
+  } catch {
+    // missing: stale
+  }
+  if (!have || !Buffer.from(body).equals(have)) stale.push(path);
+};
 const write = (name, body) => {
-  for (const dir of [OUT, COPY]) writeFileSync(join(dir, name), body);
+  if (!PLANT) for (const dir of [OUT, COPY]) emit(join(dir, name), body);
 };
 // Each table's rows, for acme.sql.
 const rowsOf = {};
@@ -1324,15 +1354,18 @@ write("Brightmoor renewal call 2026-10-21.md", brightmoorCall);
 write("Sable Solar escalation 2026-10-08.md", sableThread);
 write("Incident report 2026-10-07 dispatch sync.md", incident);
 
-const browser = await chromium.launch();
-try {
-  const page = await browser.newPage();
-  for (const [name, html] of Object.entries(contracts)) {
-    await page.setContent(html, { waitUntil: "load" });
-    write(name, await page.pdf({ format: "Letter", printBackground: true }));
+// The PDFs carry their creation date, so --check leaves them out.
+if (WRITES) {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    for (const [name, html] of Object.entries(contracts)) {
+      await page.setContent(html, { waitUntil: "load" });
+      write(name, await page.pdf({ format: "Letter", printBackground: true }));
+    }
+  } finally {
+    await browser.close();
   }
-} finally {
-  await browser.close();
 }
 
 // ---------------------------------------------------------------- SQL
@@ -1387,43 +1420,72 @@ const literal = (v, type) =>
     : type === "integer" || type.startsWith("numeric")
       ? String(v)
       : `'${String(v).replace(/'/g, "''")}'`;
-const sql = [
-  "-- Acme Corp, the sample company, as a local install's acme-db serves it.",
-  "-- Written by scripts/sample-company.mjs; edit that, not this.",
-  "",
-  ...Object.entries(SCHEMA).flatMap(([name, t]) => {
-    const rows = rowsOf[name],
-      cols = Object.keys(rows[0]),
-      type = (c) => t.types?.[c] ?? "text";
-    const keyOf = (ref) => SCHEMA[ref].key[0];
-    return [
-      `CREATE TABLE ${name} (`,
-      [
-        ...cols.map(
-          (c) => `  ${c} ${type(c)}${t.key.includes(c) ? " NOT NULL" : ""}`,
-        ),
-        `  PRIMARY KEY (${t.key.join(", ")})`,
-        ...Object.entries(t.refs ?? {}).map(
-          ([c, ref]) =>
-            `  FOREIGN KEY (${c}) REFERENCES ${ref} (${keyOf(ref)})`,
-        ),
-      ].join(",\n"),
-      ");",
-      `INSERT INTO ${name} (${cols.join(", ")}) VALUES`,
-      rows
-        .map((r) => `  (${cols.map((c) => literal(r[c], type(c))).join(", ")})`)
-        .join(",\n") + ";",
-      "",
-    ];
-  }),
-  "CREATE ROLE acme_reader LOGIN PASSWORD 'acme';",
-  "GRANT USAGE ON SCHEMA public TO acme_reader;",
-  "GRANT SELECT ON ALL TABLES IN SCHEMA public TO acme_reader;",
-  "",
-].join("\n");
-mkdirSync(join(SQL, ".."), { recursive: true });
-writeFileSync(SQL, sql);
+// A schema's tables, from their rows, as a script PostgreSQL runs.
+const dump = (schema, rows, header) =>
+  [
+    ...header,
+    "",
+    ...Object.entries(schema).flatMap(([name, t]) => {
+      const cols = Object.keys(rows[name][0]),
+        type = (c) => t.types?.[c] ?? "text";
+      const keyOf = (ref) => schema[ref].key[0];
+      return [
+        `CREATE TABLE ${name} (`,
+        [
+          ...cols.map(
+            (c) => `  ${c} ${type(c)}${t.key.includes(c) ? " NOT NULL" : ""}`,
+          ),
+          `  PRIMARY KEY (${t.key.join(", ")})`,
+          ...Object.entries(t.refs ?? {}).map(
+            ([c, ref]) =>
+              `  FOREIGN KEY (${c}) REFERENCES ${ref} (${keyOf(ref)})`,
+          ),
+        ].join(",\n"),
+        ");",
+        `INSERT INTO ${name} (${cols.join(", ")}) VALUES`,
+        rows[name]
+          .map(
+            (r) => `  (${cols.map((c) => literal(r[c], type(c))).join(", ")})`,
+          )
+          .join(",\n") + ";",
+        "",
+      ];
+    }),
+    "CREATE ROLE acme_reader LOGIN PASSWORD 'acme';",
+    "GRANT USAGE ON SCHEMA public TO acme_reader;",
+    "GRANT SELECT ON ALL TABLES IN SCHEMA public TO acme_reader;",
+    "",
+  ].join("\n");
 
-process.stdout.write(
-  `${accounts.length} accounts, ${contacts.length} contacts, ${subscriptions.length} subscriptions, ${invoices.length} invoices, ${tickets.length} tickets, ${usage.length} usage rows, ${Object.keys(contracts).length} contracts → ${OUT}\n`,
-);
+if (PLANT) {
+  const { plant } = await import("./sample-company-plant.mjs");
+  const out = plant({
+    rows: rowsOf,
+    schema: SCHEMA,
+    today: TODAY,
+    vocab: { FIRST, LAST, TITLES, CITIES, SUBJECTS, STAFF, HOURS },
+    dump,
+  });
+  if (!CHECK) mkdirSync(EVAL, { recursive: true });
+  for (const [name, body] of Object.entries(out.files))
+    emit(join(EVAL, name), body);
+  process.stdout.write(`${out.summary} → ${EVAL}\n`);
+} else {
+  emit(
+    SQL,
+    dump(SCHEMA, rowsOf, [
+      "-- Acme Corp, the sample company, as a local install's acme-db serves it.",
+      "-- Written by scripts/sample-company.mjs; edit that, not this.",
+    ]),
+  );
+  process.stdout.write(
+    `${accounts.length} accounts, ${contacts.length} contacts, ${subscriptions.length} subscriptions, ${invoices.length} invoices, ${tickets.length} tickets, ${usage.length} usage rows, ${Object.keys(contracts).length} contracts → ${OUT}\n`,
+  );
+}
+
+if (stale.length) {
+  process.stderr.write(
+    `stale, run scripts/sample-company.mjs${PLANT ? " --plant" : ""}:\n${stale.map((f) => `  ${f}`).join("\n")}\n`,
+  );
+  process.exit(1);
+}

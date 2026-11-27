@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -43,11 +44,11 @@ const SQL = readFileSync(join(ROOT, "local", "acme", "acme.sql"), "utf8");
 
 type Row = Record<string, string | number | null>;
 
-/** A table's rows as acme.sql inserts them: text, a number or NULL each. */
-function table(name: string): Row[] {
+/** A table's rows as a script inserts them: text, a number or NULL each. */
+function tableIn(sql: string, name: string): Row[] {
   const insert = new RegExp(
     `INSERT INTO ${name} \\(([^)]+)\\) VALUES\\n  \\(([\\s\\S]*?)\\);\\n`,
-  ).exec(SQL);
+  ).exec(sql);
   if (!insert) throw new Error(`acme.sql inserts no ${name}`);
   const cols = insert[1]!.split(", ");
   return insert[2]!.split("),\n  (").map((line) => {
@@ -64,6 +65,7 @@ function table(name: string): Row[] {
     return Object.fromEntries(cols.map((c, i) => [c, values[i] ?? null]));
   });
 }
+const table = (name: string) => tableIn(SQL, name);
 
 describe("sampleInView", () => {
   it("is everywhere while the sample is the only ontology", () => {
@@ -705,5 +707,242 @@ describe("the sample tour's wait", () => {
     expect(tourFirstAsk({ ...base, suggestion: undefined })).toEqual({
       kind: "none",
     });
+  });
+});
+
+// The planted golden set (plan §14), local/acme/eval, which
+// scripts/sample-company.mjs --plant writes beside the shipped sample and
+// never into it.
+describe("the planted golden set", () => {
+  const EVAL = join(ROOT, "local", "acme", "eval");
+  const read = (name: string) => readFileSync(join(EVAL, name), "utf8");
+  const ANCHOR = read("anchor.sql");
+  const WEEK = read("anchor+7d.sql");
+  const planted = JSON.parse(read("planted.json")) as {
+    anchor: string;
+    plants: { anchor: Record<string, any>; "anchor+7d": Record<string, any> };
+  };
+  const at = (sql: string) => (name: string) => tableIn(sql, name);
+  const a = at(ANCHOR),
+    w = at(WEEK);
+  const num = (v: unknown) => Number(v);
+  const sum = (xs: number[]) => xs.reduce((n, x) => n + x, 0);
+  const days = (s: string, n: number) =>
+    new Date(Date.parse(s.slice(0, 10)) + n * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+  const window = (k: number) => [
+    days(planted.anchor, -30 * (k + 1)),
+    days(planted.anchor, -30 * k),
+  ];
+  const inWindow = (day: unknown, k: number) =>
+    String(day).slice(0, 10) >= window(k)[0]! && String(day) < window(k)[1]!;
+
+  it("is as of the shipped sample's day", () => {
+    expect(planted.anchor).toBe("2026-10-27");
+    expect(
+      readFileSync(join(ROOT, "scripts", "sample-company.mjs"), "utf8"),
+    ).toContain('const TODAY = "2026-10-27"');
+  });
+
+  it("is what the generator writes", () => {
+    execFileSync(
+      process.execPath,
+      [join(ROOT, "scripts", "sample-company.mjs"), "--plant", "--check"],
+      { stdio: "pipe" },
+    );
+    execFileSync(
+      process.execPath,
+      [join(ROOT, "scripts", "sample-company.mjs"), "--check"],
+      { stdio: "pipe" },
+    );
+  }, 60_000);
+
+  it("leaves every plant out of the shipped sample", () => {
+    expect(SQL).not.toContain("contacts_extra");
+    const invoices = table("invoices");
+    expect(invoices.filter((v) => v.subscription_id === null)).toHaveLength(0);
+    expect(invoices.filter((v) => v.status === "overdue")).toHaveLength(3);
+    expect(
+      table("support_tickets").filter(
+        (t) =>
+          t.closed_at !== null && String(t.closed_at) < String(t.opened_at),
+      ),
+    ).toHaveLength(0);
+    expect(table("accounts")).toHaveLength(40);
+    expect(table("product_usage").some((u) => u.month === "2026-09")).toBe(
+      true,
+    );
+    // Neither the long ticket history nor the long subscription history.
+    expect(
+      Math.min(
+        ...table("support_tickets").map((t) => Date.parse(String(t.opened_at))),
+      ),
+    ).toBeGreaterThan(Date.parse("2025-10-31"));
+    expect(table("subscriptions").every((s) => !("segment" in s))).toBe(true);
+  });
+
+  it("holds the plants, in the anchor's tables and not the shipped ones", () => {
+    expect(a("accounts")).toHaveLength(120);
+    expect(a("contacts_extra")).toHaveLength(100);
+    const created = [...ANCHOR.matchAll(/CREATE TABLE (\w+) \(/g)].map(
+      (m) => m[1],
+    );
+    expect(created).toEqual([
+      "accounts",
+      "contacts",
+      "contacts_extra",
+      "subscriptions",
+      "invoices",
+      "support_tickets",
+      "product_usage",
+    ]);
+    const p = planted.plants.anchor;
+
+    // P1: one subscription holds 38% of invoice amounts.
+    const invoices = a("invoices");
+    const total = sum(invoices.map((v) => num(v.amount_usd)));
+    const by = new Map<string, number>();
+    for (const v of invoices)
+      if (v.subscription_id !== null)
+        by.set(
+          String(v.subscription_id),
+          (by.get(String(v.subscription_id)) ?? 0) + num(v.amount_usd),
+        );
+    const [top, topAmount] = [...by.entries()].sort((x, y) => y[1] - x[1])[0]!;
+    expect(top).toBe(p.P1.subscription_id);
+    expect(topAmount / total).toBeCloseTo(0.38, 3);
+    expect(topAmount / total).toBeCloseTo(p.P1.share_of_all_invoice_amount, 3);
+
+    // P2 and P7: a rise in one 30-day window, all of it in one segment.
+    const overdue = [3, 2, 1, 0].map(
+      (k) =>
+        invoices.filter(
+          (v) => v.status === "overdue" && inWindow(v.issued_on, k),
+        ).length,
+    );
+    expect(overdue).toEqual([150, 150, 150, 240]);
+    expect(p.P2.windows.map((x: { overdue: number }) => x.overdue)).toEqual([
+      240, 150, 150, 150,
+    ]);
+    const subs = a("subscriptions");
+    const ended = (k: number, segment: string) =>
+      subs.filter(
+        (s) =>
+          s.ended_on !== null &&
+          inWindow(s.ended_on, k) &&
+          s.segment === segment,
+      ).length;
+    expect([3, 2, 1].map((k) => ended(k, "SMB"))).toEqual([40, 40, 40]);
+    expect(ended(0, "SMB")).toBe(110);
+    for (const g of ["Mid-market", "Enterprise"])
+      expect(new Set([3, 2, 1, 0].map((k) => ended(k, g))).size).toBe(1);
+
+    // P3: Enterprise's share of accounts, a week on, up 15 points.
+    const share = (rows: Row[]) =>
+      rows.filter((x) => x.segment === "Enterprise").length / rows.length;
+    expect(share(w("accounts")) - share(a("accounts"))).toBeCloseTo(0.15, 6);
+    expect(p.P3.enterprise_share).toBeCloseTo(share(a("accounts")), 4);
+    expect(planted.plants["anchor+7d"].P3.enterprise_share).toBeCloseTo(
+      share(w("accounts")),
+      4,
+    );
+
+    // P4: tickets closed before they opened, 6 and then 24.
+    const broken = (rows: Row[]) =>
+      rows.filter(
+        (t) =>
+          t.closed_at !== null && String(t.closed_at) < String(t.opened_at),
+      ).length;
+    expect([
+      broken(a("support_tickets")),
+      broken(w("support_tickets")),
+    ]).toEqual([6, 24]);
+
+    // P5: no usage after August.
+    expect(
+      a("product_usage")
+        .map((u) => String(u.month))
+        .sort()
+        .at(-1),
+    ).toBe("2026-08");
+
+    // P8: renewal_due is the rule: not canceled, term ends within 90 days.
+    const due = subs
+      .filter(
+        (s) =>
+          s.status !== "canceled" &&
+          s.current_term_end !== null &&
+          String(s.current_term_end) <= days(planted.anchor, 90),
+      )
+      .map((s) => s.subscription_id);
+    expect(due).toEqual(p.P8.renewal_due_ids);
+
+    // P11: 30 accounts the table file alone states.
+    const crm = read("crm_accounts.csv").trim().split("\n").slice(1);
+    const ids = new Set(a("accounts").map((x) => x.account_id));
+    expect(crm.filter((l) => !ids.has(l.split(",")[0]!))).toHaveLength(30);
+    expect(crm).toHaveLength(150);
+
+    // P12: invoices lacking a subscription, a quarter of them.
+    const lacking = invoices.filter((v) => v.subscription_id === null).length;
+    expect(lacking / invoices.length).toBeCloseTo(p.P12.share, 4);
+    expect(lacking / invoices.length).toBeGreaterThan(0.2);
+
+    // P13: one account holds a quarter of the contacts.
+    const contacts = a("contacts");
+    const per = new Map<string, number>();
+    for (const c of contacts)
+      per.set(String(c.account_id), (per.get(String(c.account_id)) ?? 0) + 1);
+    const hub = Math.max(...per.values());
+    expect(hub / contacts.length).toBeCloseTo(0.25, 2);
+    expect(per.size).toBeGreaterThanOrEqual(20);
+
+    // P6: the week's version adds contacts_extra, which the files don't change.
+    expect(w("contacts_extra")).toEqual(a("contacts_extra"));
+    expect(p.P6.contacts_after_v2 - p.P6.contacts_before).toBe(100);
+
+    // P14: tickets a month, +25% a year since 2023-01.
+    const monthly = (rows: Row[], prop: string) => {
+      const out: Record<string, number> = {};
+      for (const r of rows) {
+        const m = String(r[prop]).slice(0, 7);
+        out[m] = (out[m] ?? 0) + 1;
+      }
+      return out;
+    };
+    const tickets = monthly(a("support_tickets"), "opened_at");
+    for (const [m, n] of Object.entries(p.P14.monthly))
+      expect(tickets[m]).toBe(n);
+    const series = Object.entries(p.P14.monthly as Record<string, number>)
+      .filter(([m]) => m >= "2023-01")
+      .map(([, n]) => Math.log(n));
+    const meanX = (series.length - 1) / 2,
+      meanY = sum(series) / series.length;
+    const slope =
+      sum(series.map((y, i) => (i - meanX) * (y - meanY))) /
+      sum(series.map((_, i) => (i - meanX) ** 2));
+    expect(Math.exp(slope * 12) - 1).toBeCloseTo(0.25, 1);
+
+    // P16: subscriptions started a month, the last three complete months +40%.
+    const starts = monthly(subs, "started_on");
+    for (const [m, n] of Object.entries(p.P16.monthly))
+      expect(starts[m]).toBe(n);
+    for (const { ratio } of p.P16.last_three_complete_months)
+      expect(ratio).toBeGreaterThan(1.3);
+  });
+
+  it("has a week's version of its own", () => {
+    for (const name of ["eval-v1.json", "eval-v2.json"]) {
+      const bundle = JSON.parse(read(name)) as {
+        ontology_toml: string;
+        mappings_toml: string;
+      };
+      expect(bundle.ontology_toml).toMatch(/plan = "string"/);
+      expect(bundle.mappings_toml).toContain("{{table:crm_accounts}}");
+      expect(bundle.mappings_toml.includes("{{table:contacts_extra}}")).toBe(
+        name === "eval-v2.json",
+      );
+    }
   });
 });

@@ -1,0 +1,159 @@
+{
+  "note": "Goal texts a hunt is drafted from. intent is the predicate a person means, over the messy values; answer is its set of company domains at the anchor. Recall and precision of a drafted hunt are scored against it.",
+  "drafts": [
+    {
+      "id": "thesis",
+      "text": "Devtools companies in Europe that we passed on at seed, or that sat in our CRM and we never met, that later raised a Series A or at least 5 million.",
+      "intent": {
+        "sectorIn": [
+          "devtools",
+          "Devtools",
+          "dev tools",
+          "DevTools",
+          "Developer Tools",
+          "developer tools",
+          "crypto devtools"
+        ],
+        "stage": "seed",
+        "region": "EU",
+        "floor": 5000000,
+        "alt1": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ],
+          "press": true
+        },
+        "alt2": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
+      "answer": [
+        "axiloopsamplelabs.example",
+        "axistacksamplelabs.example",
+        "drevcoresamplelabs.example",
+        "drevfoldsamplelabs.example",
+        "eskmintsampleworks.example",
+        "eskportsampleworks.example",
+        "glimbitsamplesystems.example",
+        "glimstersamplesystems.example",
+        "gryphstersampleinc.example",
+        "hexlysamplelabs.example",
+        "ionoorasamplelabs.example",
+        "junostacksampleworks.example",
+        "krynflowsampleworks.example",
+        "lyranodesamplelabs.example",
+        "quillhubsamplelabs.example",
+        "quillloopsamplesystems.example",
+        "rillablesampleinc.example",
+        "tarnjetsamplesystems.example",
+        "veloflowsampleinc.example",
+        "xenonodesamplesoftware.example"
+      ]
+    },
+    {
+      "id": "fintech_us",
+      "text": "US fintech seed companies we passed on that went on to raise 5 million or more.",
+      "intent": {
+        "sectorIn": [
+          "fintech",
+          "Fintech",
+          "Fin Tech",
+          "financial technology"
+        ],
+        "stage": "seed",
+        "region": "US",
+        "floor": 5000000,
+        "alt1": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ],
+          "press": true
+        }
+      },
+      "answer": [
+        "zetacosamplelabs.example"
+      ]
+    },
+    {
+      "id": "health_cold",
+      "text": "Health companies in the EU we knew of and never followed up with that later raised at least 5 million.",
+      "intent": {
+        "sectorIn": [
+          "health",
+          "Healthcare",
+          "healthtech",
+          "Health Tech"
+        ],
+        "stage": "*",
+        "region": "EU",
+        "floor": 5000000,
+        "alt2": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
+      "answer": []
+    },
+    {
+      "id": "climate_big",
+      "text": "Climate companies in Europe we passed on at any stage that later raised 10 million or more.",
+      "intent": {
+        "sectorIn": [
+          "climate",
+          "Climate Tech",
+          "climatetech"
+        ],
+        "stage": "*",
+        "region": "EU",
+        "floor": 10000000,
+        "alt1": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ],
+          "press": true
+        }
+      },
+      "answer": []
+    },
+    {
+      "id": "devtools_uk",
+      "text": "UK developer tools companies we passed on at seed that later raised 5 million or more.",
+      "intent": {
+        "sectorIn": [
+          "devtools",
+          "Devtools",
+          "dev tools",
+          "DevTools",
+          "Developer Tools",
+          "developer tools",
+          "crypto devtools"
+        ],
+        "stage": "seed",
+        "region": "UK",
+        "floor": 5000000,
+        "alt1": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ],
+          "press": true
+        }
+      },
+      "answer": []
+    }
+  ]
+}

@@ -1,0 +1,151 @@
+account_id,name,industry,country
+ACC-1001,Greywater Environmental,Environmental services,United States
+ACC-1002,Yarrow Mobile Veterinary,Veterinary care,Australia
+ACC-1003,Bramble Pool Care,Pool maintenance,United States
+ACC-1004,Ironwood Tree Surgeons,Arboriculture,United Kingdom
+ACC-1005,Riverside Elevator Co.,Elevator maintenance,Australia
+ACC-1006,Ashgrove Plumbing & Heating,Plumbing,United States
+ACC-1007,Thornbury Locksmiths,Locksmiths,United Kingdom
+ACC-1008,Quarry Lane Electric,Electrical contracting,Canada
+ACC-1009,Vantage Lift Trucks,Equipment rental,United States
+ACC-1010,Northgate Pest Control,Pest control,United Kingdom
+ACC-1011,Upland Water Utilities,Water utilities,United States
+ACC-1012,Merrow Security Systems,Security systems,Ireland
+ACC-1013,Foxglove Home Nursing,Home healthcare,Canada
+ACC-1014,Alder Glass & Glazing,Glazing,United States
+ACC-1015,Pinecrest Home Health,Home healthcare,United States
+ACC-1016,Halvorsen Freight,Freight and logistics,Canada
+ACC-1017,Redfern Waste Solutions,Waste management,United States
+ACC-1018,Kingfisher Irrigation,Irrigation,Canada
+ACC-1019,Nettlefield Septic,Septic services,United Kingdom
+ACC-1020,Corbel HVAC Services,HVAC,United States
+ACC-1021,Fenwick Fire Protection,Fire safety,Canada
+ACC-1022,Juniper Home Care,Home healthcare,United States
+ACC-1023,Brightmoor Facilities,Facilities management,United Kingdom
+ACC-1024,Calder Telecom Installations,Telecoms installation,United States
+ACC-1025,Millbank Signage,Signage installation,United States
+ACC-1026,Driftwood Moving Co.,Moving and storage,Australia
+ACC-1027,Pemberton Medical Equipment,Medical equipment servicing,United States
+ACC-1028,Sable Solar,Solar installation,United States
+ACC-1029,Hollis Garage Doors,Garage doors,United States
+ACC-1030,Tidewater Plumbing Co.,Plumbing,Australia
+ACC-1031,Elmstead Solar,Solar installation,Australia
+ACC-1032,Cobalt Fiber Networks,Telecoms installation,United States
+ACC-1033,Larkspur Landscaping,Landscaping,Canada
+ACC-1034,Granite Peak Generators,Power generation servicing,United States
+ACC-1035,Oakhurst Roofing,Roofing,United States
+ACC-1036,Westbrook Cleaning Group,Commercial cleaning,United States
+ACC-1037,Lowmoor Boiler Services,Heating,Canada
+ACC-1038,Saltmarsh Marine Services,Marine servicing,United Kingdom
+ACC-1039,Orchard Street Clinics,Community clinics,United Kingdom
+ACC-1040,Kettering Appliance Repair,Appliance repair,United Kingdom
+ACC-2001,Amber Cleaning Inc.,Commercial cleaning,United States
+ACC-2002,Ember Plumbing Ltd,Plumbing,Canada
+ACC-2003,Jasper Fire Safety Partners,Fire safety,Canada
+ACC-2004,Lumen Drainage Ltd,Drainage,Australia
+ACC-2005,Maple Fabrication Co.,Metal fabrication,Ireland
+ACC-2006,Nimbus Refrigeration Group,Refrigeration,United States
+ACC-2007,Nimbus Security Group,Security systems,United States
+ACC-2008,Pike Telecom Co.,Telecoms installation,United States
+ACC-2009,Quill Fabrication Ltd,Metal fabrication,United States
+ACC-2010,Slate Telecom Group,Telecoms installation,United States
+ACC-2011,Tarn Roofing Co.,Roofing,United States
+ACC-2012,Willow Heating Services,Heating,United Kingdom
+ACC-2013,Yonder Pumps Partners,Water utilities,United Kingdom
+ACC-2014,Zephyr Drainage Co.,Drainage,Canada
+ACC-2015,Umber Fire Safety Inc.,Fire safety,Australia
+ACC-2016,Zephyr Heating Group,Heating,United States
+ACC-2017,Birch Mechanical Inc.,Mechanical contracting,United States
+ACC-2018,Tarn Glazing Services,Glazing,Australia
+ACC-2019,Slate Roofing Partners,Roofing,United States
+ACC-2020,Cedar Drainage Co.,Drainage,United Kingdom
+ACC-2021,Zephyr Pest Control Co.,Pest control,Canada
+ACC-2022,Maple Pumps Inc.,Water utilities,United States
+ACC-2023,Iris Telecom Partners,Telecoms installation,United States
+ACC-2024,Kestrel Fabrication Partners,Metal fabrication,United Kingdom
+ACC-2025,Cedar Fabrication Services,Metal fabrication,United States
+ACC-2026,Zephyr Lifts Group,Elevator maintenance,United States
+ACC-2027,Dune Drainage Co.,Drainage,Ireland
+ACC-2028,Quill Telecom Services,Telecoms installation,United States
+ACC-2029,Tarn Telecom Services,Telecoms installation,United States
+ACC-2030,Cedar Heating Partners,Heating,United Kingdom
+ACC-2031,Russet Lifts Co.,Elevator maintenance,United Kingdom
+ACC-2032,Amber Refrigeration Ltd,Refrigeration,Australia
+ACC-2033,Tarn Drainage Ltd,Drainage,Canada
+ACC-2034,Tarn Heating Group,Heating,United States
+ACC-2035,Iris Roofing Co.,Roofing,United States
+ACC-2036,Iris Security Group,Security systems,United States
+ACC-2037,Kestrel Fire Safety Services,Fire safety,United Kingdom
+ACC-2038,Amber Pest Control Partners,Pest control,United States
+ACC-2039,Ember Heating Group,Heating,Australia
+ACC-2040,Harbor Roofing Ltd,Roofing,United States
+ACC-2041,Slate Pumps Group,Water utilities,Canada
+ACC-2042,Yonder Glazing Co.,Glazing,United Kingdom
+ACC-2043,Iris Paving Inc.,Paving,United States
+ACC-2044,Nimbus Plumbing Group,Plumbing,United Kingdom
+ACC-2045,Amber Glazing Group,Glazing,United States
+ACC-2046,Vesper Security Group,Security systems,Ireland
+ACC-2047,Zephyr Plumbing Services,Plumbing,United States
+ACC-2048,Ember Roofing Group,Roofing,United States
+ACC-2049,Jasper Paving Ltd,Paving,United Kingdom
+ACC-2050,Russet Fire Safety Co.,Fire safety,Australia
+ACC-2051,Ember Pest Control Co.,Pest control,United States
+ACC-2052,Lumen Pest Control Ltd,Pest control,Australia
+ACC-2053,Harbor Heating Ltd,Heating,United Kingdom
+ACC-2054,Russet Pest Control Ltd,Pest control,Canada
+ACC-2055,Slate Drainage Group,Drainage,United States
+ACC-2056,Dune Electrical Inc.,Electrical contracting,United States
+ACC-2057,Lumen Paving Group,Paving,Australia
+ACC-2058,Cedar Pumps Inc.,Water utilities,United States
+ACC-2059,Vesper Roofing Co.,Roofing,United States
+ACC-2060,Zephyr Refrigeration Group,Refrigeration,United States
+ACC-2061,Lumen Lifts Partners,Elevator maintenance,United Kingdom
+ACC-2062,Pike Electrical Partners,Electrical contracting,United States
+ACC-2063,Pike Security Co.,Security systems,Ireland
+ACC-2064,Amber Fabrication Services,Metal fabrication,Canada
+ACC-2065,Pike Heating Group,Heating,United States
+ACC-2066,Nimbus Fire Safety Ltd,Fire safety,United Kingdom
+ACC-2067,Vesper Telecom Services,Telecoms installation,United Kingdom
+ACC-2068,Yonder Fabrication Co.,Metal fabrication,United States
+ACC-2069,Amber Mechanical Services,Mechanical contracting,United States
+ACC-2070,Iris Cleaning Group,Commercial cleaning,Ireland
+ACC-2071,Amber Telecom Group,Telecoms installation,United Kingdom
+ACC-2072,Cedar Paving Partners,Paving,Australia
+ACC-2073,Quill Drainage Ltd,Drainage,United States
+ACC-2074,Harbor Lifts Co.,Elevator maintenance,Australia
+ACC-2075,Umber Plumbing Partners,Plumbing,Canada
+ACC-2076,Vesper Pest Control Partners,Pest control,United States
+ACC-2077,Iris Fire Safety Inc.,Fire safety,United States
+ACC-2078,Umber Pest Control Services,Pest control,United States
+ACC-2079,Umber Roofing Inc.,Roofing,United States
+ACC-2080,Ember Refrigeration Partners,Refrigeration,United States
+ACC-9001,Pike Lifts Services,Elevator maintenance,United Kingdom
+ACC-9002,Willow Pumps Co.,Water utilities,United Kingdom
+ACC-9003,Iris Electrical Group,Electrical contracting,Australia
+ACC-9004,Onyx Heating Ltd,Heating,United Kingdom
+ACC-9005,Ember Paving Services,Paving,Ireland
+ACC-9006,Slate Paving Inc.,Paving,Australia
+ACC-9007,Nimbus Heating Co.,Heating,Ireland
+ACC-9008,Lumen Mechanical Co.,Mechanical contracting,United Kingdom
+ACC-9009,Quill Electrical Partners,Electrical contracting,United Kingdom
+ACC-9010,Willow Paving Partners,Paving,United States
+ACC-9011,Flint Mechanical Ltd,Mechanical contracting,Australia
+ACC-9012,Ember Lifts Partners,Elevator maintenance,United Kingdom
+ACC-9013,Kestrel Paving Ltd,Paving,Ireland
+ACC-9014,Birch Glazing Ltd,Glazing,Australia
+ACC-9015,Dune Mechanical Partners,Mechanical contracting,United Kingdom
+ACC-9016,Kestrel Electrical Co.,Electrical contracting,Canada
+ACC-9017,Flint Cleaning Group,Commercial cleaning,Australia
+ACC-9018,Dune Paving Group,Paving,United Kingdom
+ACC-9019,Gale Mechanical Inc.,Mechanical contracting,Canada
+ACC-9020,Flint Security Group,Security systems,United States
+ACC-9021,Amber Drainage Inc.,Drainage,Australia
+ACC-9022,Jasper Fabrication Partners,Metal fabrication,Ireland
+ACC-9023,Amber Plumbing Ltd,Plumbing,Australia
+ACC-9024,Harbor Fabrication Co.,Metal fabrication,Ireland
+ACC-9025,Nimbus Telecom Services,Telecoms installation,Canada
+ACC-9026,Willow Fabrication Partners,Metal fabrication,Canada
+ACC-9027,Pike Cleaning Ltd,Commercial cleaning,Australia
+ACC-9028,Dune Pest Control Services,Pest control,Canada
+ACC-9029,Kestrel Mechanical Ltd,Mechanical contracting,Canada
+ACC-9030,Vesper Refrigeration Ltd,Refrigeration,Ireland
