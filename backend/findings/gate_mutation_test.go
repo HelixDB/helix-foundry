@@ -166,7 +166,7 @@ func gmSegmentTrend() *detectFixture {
 	f := newFixture()
 	f.add("values|Account|segment", model.FamilyMix, "Account", groupsAnswer(2, "Enterprise", 300, "SMB", 100), nil)
 	for back, n := range map[int]int{0: 60, 1: 41, 2: 42, 3: 40, 4: 20} {
-		k := fmt.Sprintf("segmented|segment|Enterprise|window|Account|created_on|%d|30", back)
+		k := segmentedKey(windowKey("Account", "created_on", back), "segment", "Enterprise")
 		f.cur[k] = measure(k, model.FamilySegmentTrend, []string{"Account"}, countAnswer(n), newState, today)
 	}
 	return f
@@ -191,8 +191,8 @@ func gmGoalProgress() *detectFixture {
 
 func gmCohort() *detectFixture {
 	f := newFixture()
-	f.add("cohort|Account|created_on|year|prop:renewed", model.FamilyCohort, "Account",
-		[]byte(`{"kind":"cohort","buckets":[{"bucket":"2020","n":100,"x":12},{"bucket":"2021","n":100,"x":30},{"bucket":"2022","n":100,"x":14},{"bucket":"2023","n":100,"x":15},{"bucket":"2024","n":100,"x":16}]}`), nil)
+	key := "cohort|Account|created_on|year|prop:renewed"
+	f.cur[key] = cohortMeasure(key, "Account", "created_on", 2020, []int{100, 100, 100, 100, 100}, []int{12, 30, 14, 15, 16})
 	return f
 }
 

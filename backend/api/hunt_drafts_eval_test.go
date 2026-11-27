@@ -167,7 +167,7 @@ func TestDraftScoring(t *testing.T) {
 	var sumR, sumP float64
 	var spent int64
 	for _, d := range drafts {
-		system, user := draftPrompt(d.Text, schema)
+		system, user := draftPrompt(d.Text, schema, engine.TopValues(schema, draftValueProps, draftValuesPerType, draftValuesShown))
 		wait := draftRetryWait
 		if mode != "live" {
 			wait = 0

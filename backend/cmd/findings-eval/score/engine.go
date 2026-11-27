@@ -482,3 +482,56 @@ func (e *VCEngine) Leads(c findings.Criteria, fills map[string][]string) ([]stri
 	sort.Strings(out)
 	return out, nil
 }
+
+// TopValues mimics the draft prompt's `values|Type|prop` measures over the tables: per type, the most common values
+// (at most perProp) of up to perType text props that are no identifier, in the alphabetical order the plan's keys
+// sort in, and at most maxProps in all. Which props the engine's plan measures is its own; here they are the
+// categorical ones (at most 50 distinct values).
+func (e *VCEngine) TopValues(schema findings.Schema, maxProps, perType, perProp int) map[string]map[string][]string {
+	type cand struct{ typ, prop string }
+	var cands []cand
+	for ty, t := range schema.Types {
+		for p, kind := range t.Props {
+			if kind == findings.PropText && !slices.Contains(t.Identifiers, p) {
+				cands = append(cands, cand{ty, p})
+			}
+		}
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		return cands[i].typ+"|"+cands[i].prop < cands[j].typ+"|"+cands[j].prop
+	})
+	out := map[string]map[string][]string{}
+	count, per := 0, map[string]int{}
+	for _, c := range cands {
+		if count >= maxProps || per[c.typ] >= perType {
+			continue
+		}
+		freq := map[string]int{}
+		for _, ent := range e.entities[c.typ] {
+			if v, ok := ent.props[c.prop].(string); ok && v != "" {
+				freq[v]++
+			}
+		}
+		if len(freq) == 0 || len(freq) > 50 {
+			continue
+		}
+		values := make([]string, 0, len(freq))
+		for v := range freq {
+			values = append(values, v)
+		}
+		sort.Slice(values, func(i, j int) bool {
+			if freq[values[i]] != freq[values[j]] {
+				return freq[values[i]] > freq[values[j]]
+			}
+			return values[i] < values[j]
+		})
+		values = values[:min(len(values), perProp)]
+		if out[c.typ] == nil {
+			out[c.typ] = map[string][]string{}
+		}
+		out[c.typ][c.prop] = values
+		count++
+		per[c.typ]++
+	}
+	return out
+}
