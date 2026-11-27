@@ -43,6 +43,7 @@ type findingsCore struct {
 	owed     foundrymodel.FoundryFindingsOwed
 	hyps     []foundrymodel.FoundryFindingsHypothesis
 	sample   bool
+	loadID   string
 	aiConfig *foundrymodel.FoundryAIConfig
 
 	// what was asked of it
@@ -71,7 +72,7 @@ type decision struct {
 
 func newFindingsCore() *findingsCore {
 	return &findingsCore{findings: map[string]*foundrymodel.FoundryFinding{}, goals: map[string]*foundrymodel.FoundryGoal{},
-		settings: &foundrymodel.FoundryFindingsSettings{WorkspaceID: "ws-1", Enabled: true}, visibility: map[string]*foundrymodel.FoundryFindingsVisibility{}}
+		loadID: "load-1", settings: &foundrymodel.FoundryFindingsSettings{WorkspaceID: "ws-1", Enabled: true}, visibility: map[string]*foundrymodel.FoundryFindingsVisibility{}}
 }
 
 func (c *findingsCore) add(f *foundrymodel.FoundryFinding) *foundrymodel.FoundryFinding {
@@ -250,6 +251,10 @@ func (c *findingsCore) ReserveFoundryFindingSpend(_ context.Context, r foundrymo
 func (c *findingsCore) SettleFoundryFindingSpend(_ context.Context, _, _ string, _ time.Time, _ foundrymodel.FoundryFindingsComponent, reserved, used int64) error {
 	c.settled = append(c.settled, [2]int64{reserved, used})
 	return nil
+}
+
+func (c *findingsCore) FoundryLoadState(context.Context, string) (foundrymodel.FoundryFindingsLoadState, error) {
+	return foundrymodel.FoundryFindingsLoadState{LoadID: c.loadID, Rev: 5}, nil
 }
 
 func (c *findingsCore) GetActiveFoundryAIConfig(context.Context, string) (*foundrymodel.FoundryAIConfig, error) {
