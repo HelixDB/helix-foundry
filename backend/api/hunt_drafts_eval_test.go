@@ -175,14 +175,21 @@ func TestDraftScoring(t *testing.T) {
 	var sumR, sumP float64
 	var spent int64
 	for _, d := range drafts {
-		system, user := draftPrompt(d.Text, schema, notes, engine.TopValues(schema, draftValueProps, draftValuesPerType, draftValuesShown))
+		values := draftValues{}
+		for typ, props := range engine.TopValues(schema, draftValueProps, draftValuesPerType, draftValuesShown) {
+			values[typ] = map[string]valueSet{}
+			for prop, held := range props {
+				values[typ][prop] = valueSet{Values: held, Complete: len(held) < draftValuesShown}
+			}
+		}
+		ask := draftPrompt(d.Text, schema, notes, values)
 		wait := draftRetryWait
 		if mode != "live" {
 			wait = 0
 		}
-		maxOut, fits := draftOutput(binding.Pricer, system, user)
+		maxOut, fits := draftOutput(binding.Pricer, ask)
 		require.True(t, fits, "the prompt fits the cap")
-		res, cost, failure, refusal := draftCriteria(context.Background(), binding, schema, system, user, maxOut, wait)
+		res, cost, failure, refusal := draftCriteria(context.Background(), binding, schema, values, ask, maxOut, wait)
 		var got []string
 		status := "drafted"
 		switch {

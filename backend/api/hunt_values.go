@@ -21,10 +21,20 @@ const (
 	draftValueBytes    = 60
 )
 
+// valueSet is what the data holds of one text property: its most common values, or all of them when the read held no
+// more than it returned.
+type valueSet struct {
+	Values   []string
+	Complete bool
+}
+
+// draftValues are the value sets of the properties a draft is told of, by type and property.
+type draftValues map[string]map[string]valueSet
+
 // topValues reads the most common values of the text properties the plan measures (`values|Type|prop`: at most eight a
 // type and forty in all, identifiers left out), by type and prop. A read that fails leaves its prop out: a draft is
 // written without it.
-func (s *Service) topValues(ctx context.Context, o *foundrymodel.FoundryOntology, load *foundrymodel.FoundryLoad, schema findings.Schema, plan findings.Plan) map[string]map[string][]string {
+func (s *Service) topValues(ctx context.Context, o *foundrymodel.FoundryOntology, load *foundrymodel.FoundryLoad, schema findings.Schema, plan findings.Plan) draftValues {
 	perType := map[string]int{}
 	var picked []findings.Planned
 	measures := slices.Clone(plan.Measures)
@@ -41,7 +51,7 @@ func (s *Service) topValues(ctx context.Context, o *foundrymodel.FoundryOntology
 		perType[parts[1]]++
 		picked = append(picked, m)
 	}
-	out := map[string]map[string][]string{}
+	out := draftValues{}
 	if len(picked) == 0 {
 		return out
 	}
@@ -62,23 +72,29 @@ func (s *Service) topValues(ctx context.Context, o *foundrymodel.FoundryOntology
 		if err != nil {
 			continue
 		}
+		// complete: every group of the read is here, whole
+		complete := g.TotalGroups == 0 && len(g.Groups) < draftValuesShown || g.TotalGroups > 0 && int(g.TotalGroups) <= len(g.Groups)
 		var values []string
 		for _, grp := range g.Groups {
-			if grp.Null || grp.Key == "" || len(values) >= draftValuesShown {
+			if grp.Null || grp.Key == "" {
+				continue
+			}
+			if len(values) >= draftValuesShown {
+				complete = false
 				continue
 			}
 			v := grp.Key
 			if len(v) > draftValueBytes {
-				v = strings.ToValidUTF8(v[:draftValueBytes], "")
+				v, complete = strings.ToValidUTF8(v[:draftValueBytes], ""), false
 			}
 			values = append(values, v)
 		}
 		parts := findings.KeyParts(m.Key)
 		if len(values) > 0 {
 			if out[parts[1]] == nil {
-				out[parts[1]] = map[string][]string{}
+				out[parts[1]] = map[string]valueSet{}
 			}
-			out[parts[1]][parts[2]] = values
+			out[parts[1]][parts[2]] = valueSet{Values: values, Complete: complete}
 		}
 	}
 	return out

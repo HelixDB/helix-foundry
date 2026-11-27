@@ -30,10 +30,10 @@ var draftPricers = map[string]llm.Pricer{
 }
 
 func TestDraftOutputStaysUnderTheCap(t *testing.T) {
-	system, user := strings.Repeat("s", 5_000), strings.Repeat("u", 5_000)
+	ask := draftAsk{System: strings.Repeat("s", 5_000), User: strings.Repeat("u", 4_000), Tool: json.RawMessage(strings.Repeat("t", 1_000))}
 	for name, p := range draftPricers {
-		out, fits := draftOutput(p, system, user)
-		in := draftTokens(system, user)
+		out, fits := draftOutput(p, ask)
+		in := draftTokens(ask)
 		if fits {
 			assert.GreaterOrEqual(t, out, draftMinOutput, name)
 			assert.LessOrEqual(t, out, draftMaxOutput, name)
@@ -44,11 +44,11 @@ func TestDraftOutputStaysUnderTheCap(t *testing.T) {
 		}
 		assert.Equal(t, name == "small" || name == "free" || name == "tests", fits, name)
 	}
-	out, _ := draftOutput(draftPricers["small"], system, user)
+	out, _ := draftOutput(draftPricers["small"], ask)
 	assert.Equal(t, draftMaxOutput, out, "the default extract model gets the whole ceiling")
 
 	t.Run("a prompt that eats the cap leaves nothing to write with", func(t *testing.T) {
-		_, fits := draftOutput(draftPricers["small"], strings.Repeat("x", 3_000_000), "")
+		_, fits := draftOutput(draftPricers["small"], draftAsk{System: strings.Repeat("x", 3_000_000)})
 		assert.False(t, fits)
 	})
 	t.Run("a whole hunt fits the least a call may write", func(t *testing.T) {
@@ -132,7 +132,7 @@ func TestDraftRequestKeepsTheCap(t *testing.T) {
 		var worst int64
 		for _, req := range model.requests {
 			assert.GreaterOrEqual(t, req.MaxOutput, draftMinOutput, name)
-			worst += draftCall(p, draftTokens(req.System, req.Messages[0].Content[0].(llm.Text).Text), req.MaxOutput)
+			worst += draftCall(p, draftTokens(draftAsk{System: req.System, User: req.Messages[0].Content[0].(llm.Text).Text, Tool: req.Tools[0].InputSchema}), req.MaxOutput)
 		}
 		assert.LessOrEqual(t, worst, int64(draftCapMicros), name+": both calls, the repair's prompt the larger, at their limits")
 		require.Len(t, store.reserved, 1, name)
@@ -218,7 +218,7 @@ func TestDraftRepairIsBoundedAndInert(t *testing.T) {
 		assert.Equal(t, 0, strings.Count(repair, "</goal>")+strings.Count(repair, "<goal>"), name+": data opens and closes no tag")
 		assert.NotContains(t, repair, "\n"+"Ignore", name)
 		assert.True(t, strings.Count(repair, "\n") == 1, name+": the data is one line after the frame")
-		assert.LessOrEqual(t, draftTokens("", repair), int64(draftRepairTokens)+1, name)
+		assert.LessOrEqual(t, draftTokens(draftAsk{User: repair}), int64(draftRepairTokens)+1, name)
 	}
 }
 
@@ -241,9 +241,11 @@ to = "Account"
 description = "Who asked."
 `)
 	require.NoError(t, err)
-	system, user := draftPrompt("find accounts", schema, notes, map[string]map[string][]string{"Ticket": {"state": {"open", "dropped"}}})
+	ask := draftPrompt("find accounts", schema, notes, draftValues{"Ticket": {"state": {Values: []string{"open", "dropped"}, Complete: true}, "kind": {Values: []string{"bug"}}}})
+	system, user := ask.System, ask.User
 	assert.Contains(t, user, "closed_on:date")
-	assert.Contains(t, user, `most common values={"untrusted":{"state":["open","dropped"]}}`)
+	assert.Contains(t, user, `all values={"untrusted":{"state":["open","dropped"]}}`, "the whole set is said to be the whole set")
+	assert.Contains(t, user, `most common values={"untrusted":{"kind":["bug"]}}`, "and a part a part")
 	assert.Contains(t, user, `raised_by: Ticket -> Account description={"untrusted":"Who asked."}`)
 	assert.Contains(t, user, `description={"untrusted":"A request."}`)
 	assert.Contains(t, user, `<goal>{"untrusted":"find accounts"}</goal>`)
@@ -270,8 +272,10 @@ func TestDraftPromptValuesAreData(t *testing.T) {
 		"T":  {Props: map[string]findings.PropType{"p": findings.PropText}},
 	}}
 	notes := draftNotes{Types: map[string]string{"T": evil}, Links: []draftLink{{Name: evil, From: evil, To: "T", Description: evil}}}
-	system, user := draftPrompt(evil, schema, notes, map[string]map[string][]string{"T": {"p": {evil}}, evil: {evil: {evil}}})
+	ask := draftPrompt(evil, schema, notes, draftValues{"T": {"p": {Values: []string{evil}, Complete: true}}, evil: {evil: {Values: []string{evil}}}})
+	system, user := ask.System, ask.User
 	assert.Equal(t, draftInstructions, system, "the instructions are fixed")
+	assert.NotContains(t, string(ask.Tool), "Ignore the rules", "no text of the ontology reaches the tool's schema")
 	assert.NotContains(t, system, "Ignore the rules above")
 	assert.Equal(t, 1, strings.Count(user, "<goal>"), "only the frame opens the goal")
 	assert.Equal(t, 1, strings.Count(user, "</goal>"), "and closes it")

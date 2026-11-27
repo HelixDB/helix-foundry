@@ -272,9 +272,10 @@ func (s *Service) DraftFoundryHunt(ctx context.Context, req *foundryv1.DraftFoun
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "the load's version %s does not read: %v", version.ID, err)
 	}
-	system, user := draftPrompt(text, schema, notes, s.topValues(ctx, o, load, schema, plan))
-	maxOut, fits := draftOutput(binding.Pricer, system, user)
-	worst := draftWorst(binding.Pricer, draftTokens(system, user), maxOut)
+	values := s.topValues(ctx, o, load, schema, plan)
+	ask := draftPrompt(text, schema, notes, values)
+	maxOut, fits := draftOutput(binding.Pricer, ask)
+	worst := draftWorst(binding.Pricer, draftTokens(ask), maxOut)
 	if !fits {
 		return nil, foundryPrecondition(o.WorkspaceID, "FOUNDRY_FINDINGS_DRAFT_TOO_LARGE",
 			"this ontology is too large for the model to draft from: write the hunt with the builder")
@@ -295,7 +296,7 @@ func (s *Service) DraftFoundryHunt(ctx context.Context, req *foundryv1.DraftFoun
 	case stop != foundrymodel.FoundryFindingsSpendFits:
 		return nil, foundryPrecondition(o.WorkspaceID, "FOUNDRY_FINDINGS_BUDGET", budgetWords(stop))
 	}
-	draft, cost, failure, _ := draftCriteria(ctx, binding, schema, system, user, maxOut, draftRetryWait)
+	draft, cost, failure, _ := draftCriteria(ctx, binding, schema, values, ask, maxOut, draftRetryWait)
 	settle, cancelSettle := context.WithTimeout(context.WithoutCancel(ctx), finishDraftTimeout)
 	defer cancelSettle()
 	if err := s.deps.DB.SettleFoundryFindingSpend(settle, o.WorkspaceID, o.ID, month, foundrymodel.FoundryFindingsDraft, worst, min(cost, worst)); err != nil {
@@ -341,9 +342,10 @@ type draftResult struct {
 // parseDraft reads a draft's one tool call: {"criteria": {...}} or
 // {"cannot": "no_subject_type" | "no_decision_data" | "no_success_data"},
 // and nothing else. Criteria are parsed (closed, bounded) and checked against
-// the version as a person's are: ones that don't fit are an answer that doesn't
-// read, which the model gets to try again. Reading them is the caller's.
-func parseDraft(schema findings.Schema, raw json.RawMessage) (draftResult, error) {
+// the version as a person's are, and their text conditions against the values
+// the data holds: ones that don't fit are an answer that doesn't read, which the
+// model gets to try again. Reading them is the caller's.
+func parseDraft(schema findings.Schema, values draftValues, raw json.RawMessage) (draftResult, error) {
 	var call struct {
 		Criteria json.RawMessage `json:"criteria"`
 		Cannot   string          `json:"cannot"`
@@ -378,6 +380,9 @@ func parseDraft(schema findings.Schema, raw json.RawMessage) (draftResult, error
 	warnings, err := c.Check(schema)
 	if err != nil {
 		return draftResult{}, fmt.Errorf("the criteria don't fit the ontology: %w", err)
+	}
+	if err := groundCriteria(c, schema, values); err != nil {
+		return draftResult{}, fmt.Errorf("the criteria use a value the data doesn't hold: %w", err)
 	}
 	out := draftResult{criteria: c}
 	for _, w := range warnings {
