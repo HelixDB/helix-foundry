@@ -30,6 +30,9 @@ const model = process.env.FINDINGS_RECORD_AI === "model";
 const out = process.env.FINDINGS_RECORD_DIR || "/out/findings-record";
 const runs = Number(process.env.FINDINGS_RECORD_RUNS || 3);
 const reloads = Number(process.env.FINDINGS_RECORD_RELOADS || 5);
+// FINDINGS_RECORD_SAME_LOAD=1 makes each further run of a snapshot another run over the load the first made, not a new
+// load of the same data: a run measures the next of the catalogue's keys either way, and the load's minutes are saved.
+const sameLoad = process.env.FINDINGS_RECORD_SAME_LOAD === "1";
 const path = (...p: string[]) => join(process.cwd(), ...p);
 
 test.describe.configure({ mode: "serial" });
@@ -156,6 +159,17 @@ async function storeVersion(
   return { id, generationId };
 }
 
+// runAgain is a further run over a snapshot already loaded: a new load of the version, or the run of the same load
+// again. It returns the load the run was of and the run, for the next.
+async function runAgain(
+  versionId: string,
+  last: { loadId: string; runId: string },
+): Promise<{ loadId: string; runId: string }> {
+  const loadId = sameLoad ? last.loadId : (await load(null, versionId)).loadId;
+  const r = await published(loadId, 30, last.runId);
+  return { loadId, runId: r.latestRun.id };
+}
+
 // load makes a version current and loads it, and returns the load's id once it is ready.
 async function load(
   definition: Json | null,
@@ -205,12 +219,18 @@ async function oweNow(hunt = false) {
   );
 }
 
-// published waits for the findings run of a load to be published and returns its findings.
-async function published(loadId: string, minutes = 30): Promise<Json> {
+// published waits for the findings run of a load to be published and returns its findings. After is the run a
+// published one of the load must be later than, for a load run again.
+async function published(
+  loadId: string,
+  minutes = 30,
+  after = "",
+): Promise<Json> {
   await oweNow();
   return until("the findings run of the load", minutes, async () => {
     const r = await call("GET", o("/findings?pageSize=200"));
     const run = r.latestRun;
+    if (run?.id === after) return undefined;
     if (
       run?.loadId === loadId &&
       run.status === "FOUNDRY_FINDING_RUN_STATUS_PUBLISHED"
@@ -344,12 +364,14 @@ test("acme: the anchor, the week, the re-loads", async () => {
   );
   // A run measures at most 200 of the catalogue's keys and the next takes up where it stopped, so a snapshot is
   // recorded after `runs` loads of its data: the state a recording holds is the last, with the earlier loads' measures.
-  await published(v1.loadId);
+  let last = {
+    loadId: v1.loadId,
+    runId: (await published(v1.loadId)).latestRun.id,
+  };
   const anchor = [`anchor.run1`];
   await phase(anchor[0]);
   for (let i = 2; i <= runs; i++) {
-    const again = await load(null, v1.versionId);
-    await published(again.loadId);
+    last = await runAgain(v1.versionId, last);
     anchor.push(`anchor.run${i}`);
     await phase(anchor[i - 1]);
   }
@@ -362,12 +384,14 @@ test("acme: the anchor, the week, the re-loads", async () => {
   });
   await sync();
   const v1week = await load(null, v1.versionId);
-  await published(v1week.loadId);
+  last = {
+    loadId: v1week.loadId,
+    runId: (await published(v1week.loadId)).latestRun.id,
+  };
   const week = [`anchor+7d.run1`];
   await phase(week[0]);
   for (let i = 2; i <= runs; i++) {
-    const again = await load(null, v1.versionId);
-    await published(again.loadId);
+    last = await runAgain(v1.versionId, last);
     week.push(`anchor+7d.run${i}`);
     await phase(week[i - 1]);
   }

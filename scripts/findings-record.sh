@@ -9,8 +9,15 @@
 #   scripts/findings-record.sh --ai model         the model path: needs ANTHROPIC_API_KEY in this shell (never printed)
 #   scripts/findings-record.sh --fixture vc --scale 5k
 #                                                 the 5k fund (node scripts/vc-fund.mjs --scale 5k first), 8 runs
+#   FINDINGS_RECORD_SAME_LOAD=1 scripts/findings-record.sh --fixture acme
+#                                                 each further run of an Acme snapshot is another run of the load the first
+#                                                 made, not a new load of the same data: the same state a run measures, fewer loads
 #   scripts/findings-record.sh --check            records again and writes nothing: exit 1 when a recording differs
 #   scripts/findings-record.sh --dry-run          checks the inputs and prints what it would run, starting nothing
+#
+# Each recording also holds the catalogue the worker plans from, which the recorder asks the ontology agent for over the
+# last load's version (the agent of FOUNDRY_AGENT_IMAGE, or FINDINGS_RECORD_ENGINE): source gaps, coverage and freshness
+# replay against it.
 #
 # Idempotent: it wipes the stack's volumes as run.sh does, rewrites every recording it makes from scratch, and a run on the
 # same data makes the same files (loads and versions are named by their order, not their ids). The Acme ontology is pinned
@@ -177,6 +184,19 @@ serve() {
   done
 }
 
+# engine_binary names an ontology agent binary of the build the stack runs (FOUNDRY_AGENT_IMAGE, else compose's): the
+# recorder asks it for each recording's catalogue, which it plans from the version alone. FINDINGS_RECORD_ENGINE names
+# one already on this machine.
+engine_binary() {
+  [ -n "${FINDINGS_RECORD_ENGINE:-}" ] && { echo "$FINDINGS_RECORD_ENGINE"; return 0; }
+  image=${FOUNDRY_AGENT_IMAGE:-$(sed -n 's/^  agent: &agent-image \${FOUNDRY_AGENT_IMAGE:-\(.*\)}$/\1/p' local/compose.yaml)}
+  [ -n "$image" ] || { echo "no agent image: set FOUNDRY_AGENT_IMAGE or FINDINGS_RECORD_ENGINE" >&2; return 1; }
+  dir=$(mktemp -d)
+  container=$(docker create "$image") && docker cp "$container:/usr/local/bin/ontology-agent" "$dir/ontology-agent" >/dev/null &&
+    docker rm "$container" >/dev/null || { echo "cannot take ontology-agent out of $image" >&2; return 1; }
+  echo "$dir/ontology-agent"
+}
+
 record_one() {
   f=$1
   # a run measures at most 200 keys and the catalogue and its segmented windows are ~500, so a snapshot is recorded
@@ -192,7 +212,7 @@ record_one() {
     echo "would run: FINDINGS_RECORD=$f FINDINGS_RECORD_AI=$ai FINDINGS_RECORD_RUNS=$runs FINDINGS_RECORD_SNAPSHOTS=$snapshots ${vcsql:+FINDINGS_EVAL_VC_SQL=$vcsql }\\"
     echo "  FOUNDRY_STACK_SPEC=findings-record.spec.ts FOUNDRY_STACK_PROFILES=eval ${ai:+$( [ "$ai" = model ] && echo FOUNDRY_STACK_MODELS=1 )} sh tests/stack/run.sh"
     echo "would dump the MySQL of each phase the spec signals into $dump, then:"
-    echo "  (cd backend && go run ./cmd/findings-eval record --dump ../$dump ${check:+$check }$prefix)"
+    echo "  (cd backend && go run ./cmd/findings-eval record --dump ../$dump --engine <ontology-agent of FOUNDRY_AGENT_IMAGE> ${check:+$check }$prefix)"
     return 0
   fi
   rm -rf "$dump"
@@ -215,8 +235,10 @@ record_one() {
   trap - INT TERM
   if [ "$status" -ne 0 ]; then echo "the stack run failed ($status): test-results/stack has its trace" >&2; return "$status"; fi
   [ -e "$dump/index.json" ] || { echo "the spec wrote no index.json: it did not finish" >&2; return 1; }
+  engine=$(engine_binary) || return 1
   # shellcheck disable=SC2086
-  (cd backend && go run ./cmd/findings-eval record --dump "../$dump" $check $prefix)
+  (cd backend && go run ./cmd/findings-eval record --dump "../$dump" --engine "$engine" $check $prefix) || return 1
+  [ -n "${FINDINGS_RECORD_ENGINE:-}" ] || rm -rf "$(dirname "$engine")"
 }
 
 if [ -n "${FINDINGS_RECORD_SERVE_ONLY:-}" ]; then
