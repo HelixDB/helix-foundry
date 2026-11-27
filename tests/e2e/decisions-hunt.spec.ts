@@ -19,13 +19,13 @@ const API = "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_contracts";
 const goals = (page: Page) => page.getByRole("region", { name: "Goals" });
 const dialog = (page: Page) => page.getByRole("dialog", { name: /goal/i });
 
-/** Owner turns on "Find decisions with AI" in Settings › Decisions. */
-async function allowAi(page: Page) {
+/** Owner turns "Find decisions with AI" off or on in Settings › Decisions. */
+async function setAi(page: Page, on: boolean) {
   await page.goto("/settings/decisions");
   const sw = page.getByRole("switch", { name: "Find decisions with AI" });
   await expect(sw).toBeEnabled();
-  await sw.check();
-  await expect(sw).toBeChecked();
+  await (on ? sw.check() : sw.uncheck());
+  await expect(sw).toBeChecked({ checked: on });
 }
 
 async function startHunt(page: Page, text: string) {
@@ -42,7 +42,6 @@ test.beforeEach(async ({ page }) => {
 test("drafts a hunt from words, edits a value and confirms it", async ({
   page,
 }) => {
-  await allowAi(page);
   await startHunt(page, "Customers who went cold and came back");
   const d = dialog(page);
   await d.getByRole("button", { name: "Draft criteria" }).click();
@@ -70,7 +69,6 @@ test("drafts a hunt from words, edits a value and confirms it", async ({
 test("a draft the model could not make says why, and the builder is still there", async ({
   page,
 }) => {
-  await allowAi(page);
   await mock.configure({ findingsDraft: "cannot" });
   await startHunt(page, "Companies that raised after we passed");
   const d = dialog(page);
@@ -84,7 +82,6 @@ test("a draft the model could not make says why, and the builder is still there"
 });
 
 test("a success with nothing in it shows the data caveat", async ({ page }) => {
-  await allowAi(page);
   await mock.configure({ findingsDraft: "unfilled" });
   await startHunt(page, "Customers who went cold");
   const d = dialog(page);
@@ -96,7 +93,6 @@ test("a success with nothing in it shows the data caveat", async ({ page }) => {
 });
 
 test("says when the month's budget is spent", async ({ page }) => {
-  await allowAi(page);
   await mock.configure({ findingsSpent: true });
   await startHunt(page, "Customers who went cold");
   const d = dialog(page);
@@ -111,7 +107,6 @@ test("says when the month's budget is spent", async ({ page }) => {
 });
 
 test("says when a person's drafts for the hour are used", async ({ page }) => {
-  await allowAi(page);
   for (let i = 0; i < 5; i++)
     await postToWfe(page, `${API}/goals:draft-hunt`, {
       text: "Customers who went cold",
@@ -126,9 +121,10 @@ test("says when a person's drafts for the hour are used", async ({ page }) => {
 test("builds a hunt by hand, counted as it grows, and confirms it", async ({
   page,
 }) => {
+  await setAi(page, false);
   await startHunt(page, "Customers whose contracts ended");
   const d = dialog(page);
-  // No AI is set up for this workspace: the builder is the way.
+  // The workspace's AI is off: the builder is the way.
   await expect(d.getByText("Drafting from your words needs")).toBeVisible();
   await choose(d.getByRole("combobox", { name: "Looking for" }), "Customer");
   const match = d.getByRole("group", { name: "Match 1" });
@@ -167,7 +163,7 @@ test("Hunt now runs once a day and says how the last hunt went", async ({
   const hunt = goals(page)
     .getByRole("article")
     .filter({ hasText: "went cold and came back" });
-  await expect(hunt).toContainText("Reached 11 of 11");
+  await expect(hunt).toContainText("Reached all 11");
   await hunt.getByRole("button", { name: "Hunt now" }).click();
   await expect(hunt).toContainText("the AI hunter was off");
   await hunt.getByRole("button", { name: "Hunt now" }).click();
@@ -206,7 +202,9 @@ test("a metric is written with its target, and a goal can be archived", async ({
   await goals(page).getByRole("button", { name: "New goal" }).click();
   const d = dialog(page);
   await d.getByRole("radio", { name: "Metric" }).click();
-  await d.getByLabel("What do you want to watch?").fill("Open invoices");
+  await d
+    .getByLabel("What do you want to watch?")
+    .fill("Unpaid invoices to watch");
   await choose(d.getByRole("combobox", { name: "Type" }), "Invoice");
   await choose(d.getByRole("combobox", { name: "Invoice property" }), "status");
   await d.getByLabel("status value").fill("open");
@@ -217,7 +215,7 @@ test("a metric is written with its target, and a goal can be archived", async ({
   await d.getByRole("button", { name: "Add goal" }).click();
   const card = goals(page)
     .getByRole("article")
-    .filter({ hasText: "Open invoices" });
+    .filter({ hasText: "Unpaid invoices to watch" });
   await expect(card).toContainText("Decrease to 5");
   await card.getByRole("button", { name: "Archive" }).click();
   await page

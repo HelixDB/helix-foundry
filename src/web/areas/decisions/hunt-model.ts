@@ -127,6 +127,13 @@ export function nounOf(type: string): Noun {
   return [one, /(s|x|ch|sh)$/.test(one) ? one + "es" : one + "s"];
 }
 
+/** The type a hunt looks for, from its criteria JSON; "subject" where they aren't shown or don't read. */
+export function huntSubject(criteriaJson: string | undefined): string {
+  const c =
+    criteriaJson === undefined ? undefined : parseCriteria(criteriaJson);
+  return c?.ok ? c.value.subject : "subject";
+}
+
 /** The count a criterion shows: its dry run's number, or why there is none. */
 export function countLine(c: CriterionCount | undefined, noun: Noun): string {
   if (!c) return "";

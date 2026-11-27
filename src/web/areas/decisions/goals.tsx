@@ -44,6 +44,7 @@ import {
   type MetricState,
 } from "./goals-model";
 import {
+  huntSubject,
   lastHuntLines,
   nounOf,
   refineOffered,
@@ -272,7 +273,8 @@ function HuntSummary({
     { id: o } = useOntology(),
     qc = useQueryClient();
   const [busy, setBusy] = useState("");
-  const last = lastHuntLines(g.last, ["subject", "subjects"]);
+  const noun = nounOf(huntSubject(g.criteriaJson)),
+    last = lastHuntLines(g.last, noun);
   // Dismissed leads of this hunt: enough of them, mostly "not a fit", offer
   // to refine the criteria.
   const dismissed = useQuery({
@@ -309,11 +311,7 @@ function HuntSummary({
   return (
     <>
       {!compact && g.words.length > 0 && (
-        <WordsList
-          words={g.words}
-          counts={new Map()}
-          noun={nounOf("subject")}
-        />
+        <WordsList words={g.words} counts={new Map()} noun={noun} />
       )}
       {!compact && g.criteriaJson === undefined && (
         <p className="dg-muted">
@@ -342,7 +340,7 @@ function HuntSummary({
             role="group"
             aria-label="Suggested change"
           >
-            <strong>{variantTitle(v, nounOf("subject"))}</strong>
+            <strong>{variantTitle(v, noun)}</strong>
             <span className="dg-muted">
               {variantWhy(v)}: <Segments segments={v.words} />
             </span>

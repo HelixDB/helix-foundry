@@ -14,6 +14,7 @@ import {
   dataCaveat,
   draftReview,
   errorReason,
+  huntSubject,
   lastHuntLines,
   nounOf,
   refineOffered,
@@ -104,6 +105,14 @@ describe("refusals", () => {
     expect(refusal(err(400, undefined, ""), "save").kind).toBe("other");
     expect(refusal(new TypeError("offline"), "other").kind).toBe("other");
     expect(refusal("nope", "other").kind).toBe("other");
+  });
+});
+
+describe("a hunt's subject", () => {
+  it("is the type its criteria look for, or a stand-in where they aren't shown or don't read", () => {
+    expect(huntSubject(raw)).toBe("Company");
+    expect(huntSubject(undefined)).toBe("subject");
+    expect(huntSubject("{}")).toBe("subject");
   });
 });
 

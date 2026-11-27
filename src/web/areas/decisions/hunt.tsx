@@ -113,15 +113,13 @@ export function HuntAuthoring({
   );
 
   const initial = existingJson ? parseCriteria(existingJson) : undefined;
-  const [mode, setMode] = useState<"describe" | "build">(
-    build
-      ? "build"
-      : existingJson
-        ? "describe"
-        : canDraft
-          ? "describe"
-          : "build",
-  );
+  // Until a person chooses, the way it starts: the builder when asked for
+  // (Refine criteria), the words a hunt has, a draft where drafting is on
+  // (read with the settings, so the choice can't be made before they are).
+  const [chosen, setMode] = useState<"describe" | "build" | null>(null);
+  const mode =
+    chosen ??
+    (build ? "build" : existingJson || canDraft ? "describe" : "build");
   const [criteria, setCriteria] = useState<Criteria | null>(
     initial?.ok ? initial.value : null,
   );
