@@ -168,12 +168,14 @@ func (p AcmePlanted) Plants() ([]Plant, error) {
 			Overdue int `json:"overdue"`
 		} `json:"windows"`
 	}
+	// the mix is measured over the rows a load holds (the 150 accounts, the CRM file's included), which is what the
+	// product counts: the plant's own measure of the rows that have a segment is the generator's, not the load's
 	var p3 struct {
 		Type, Prop string
-		Share      float64 `json:"enterprise_share"`
+		Share      float64 `json:"loaded_enterprise_share"`
 	}
 	var p3a struct {
-		Share float64 `json:"enterprise_share"`
+		Share float64 `json:"loaded_enterprise_share"`
 	}
 	var p4 struct{ Constraint string }
 	var p5 struct {
@@ -286,14 +288,14 @@ func (p AcmePlanted) Plants() ([]Plant, error) {
 			Numbers: []string{fmt.Sprintf("%d in 30 days against %s expected", p2.Windows[0].Overdue, num(p2Expected))},
 			Match:   func(o Observed) bool { return segmented(o, p2.Type, p2.WindowProp, p2.Prop, p2.Value) }},
 		{ID: "P3", Expect: ExpectFound, Snapshot: "anchor+7d", Recall: true,
-			// the plan's definition: the share among the rows that have a segment, 20% to 35%
-			Numbers: []string{"Enterprise", "from " + pct(p3a.Share) + " to " + pct(p3.Share)},
+			Numbers: []string{"Enterprise", "from " + pct(p3a.Share) + " to " + pct(p3.Share), strings.TrimSuffix(fmt.Sprintf("%.1f", 100*(p3.Share-p3a.Share)), ".0") + " pp"},
 			Match: func(o Observed) bool {
 				return isKey(o, model.FamilyMix, model.FindingChange, "values|"+p3.Type+"|"+p3.Prop)
 			}},
 		{ID: "P4", Expect: ExpectFound, Snapshot: "anchor+7d", Recall: true,
 			Match: func(o Observed) bool { return isKey(o, model.FamilyBreaks, model.FindingChange, p4.Constraint) }},
-		{ID: "P5", Expect: ExpectFound, Snapshot: "anchor", Recall: true, Numbers: []string{p5.NewestMonth},
+		// P5 fires on the week's load against the anchor's baseline, whose newest month was still within 30 days
+		{ID: "P5", Expect: ExpectFound, Snapshot: "anchor+7d", Recall: true, Numbers: []string{p5.NewestMonth},
 			Match: func(o Observed) bool { return isKey(o, model.FamilyFreshness, model.FindingInsight, p5.Type) }},
 		{ID: "P6", Expect: ExpectSuppressed, Snapshot: "anchor+7d.v2",
 			Match: func(o Observed) bool {
@@ -336,8 +338,9 @@ func (p AcmePlanted) Plants() ([]Plant, error) {
 			}},
 		{ID: "P14", Expect: ExpectFound, Snapshot: "anchor",
 			Match: func(o Observed) bool {
-				return o.Signal.Family == model.FamilyLongTrend && o.Signal.Kind == model.FindingInsight && strings.Contains(o.Key, p14.Type) &&
-					strings.Contains(o.Key, p14.Prop) && strings.Contains(o.Text, "risen")
+				// the one raw volume trend of a type is on the date prop that dates most of its entities
+				return o.Signal.Family == model.FamilyLongTrend && o.Signal.Kind == model.FindingInsight &&
+					o.Key == "series|"+p14.Type+"|"+p14.Prop+"|count" && strings.Contains(o.Text, "risen")
 			}},
 	}, nil
 }

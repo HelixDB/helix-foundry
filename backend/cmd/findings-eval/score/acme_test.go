@@ -53,7 +53,8 @@ func TestPlantsReadTheGeneratorsNumbers(t *testing.T) {
 		"P13": {"25.1%"},
 		"P9":  {"Growth"},
 		"P11": {"30"},
-		"P3":  {"Enterprise", "from 20% to 35%"},
+		"P3":  {"Enterprise", "from 16% to 31.3%", "15.3 pp"},
+		"P5":  {"2026-09"},
 	}
 	for _, p := range acmePlants(t) {
 		if w, ok := want[p.ID]; ok && !slices.Equal(p.Numbers, w) {
@@ -218,5 +219,55 @@ func TestPlantTextsSplitsTheFindingsByPlant(t *testing.T) {
 	}
 	if len(other) != 2 {
 		t.Fatalf("the other account's hub and the outlier are for a person: %v", other)
+	}
+}
+
+func TestP3IsTheShareOfTheLoadedRows(t *testing.T) {
+	plants := acmePlants(t)
+	key := "values|Account|segment"
+	good := obs(model.FamilyMix, model.FindingChange, key, "The mix of segment on Account shifted: Enterprise went from 16% to 31.3% (15.3 pp).", true)
+	if r := plantOK(t, plants, "anchor+7d", "P3", Recording{}, good); !r.OK {
+		t.Fatalf("%+v", r)
+	}
+	for name, o := range map[string]Observed{
+		"the share among rows that have a segment, which is not what a load holds": obs(model.FamilyMix, model.FindingChange, key,
+			"The mix of segment on Account shifted: Enterprise went from 20% to 39.2% (19.2 pp).", true),
+		"another segment": obs(model.FamilyMix, model.FindingChange, key, "The mix of segment on Account shifted: SMB went from 16% to 31.3% (15.3 pp).", true),
+		"another prop":    obs(model.FamilyMix, model.FindingChange, "values|Account|country", "The mix of country on Account shifted: Enterprise went from 16% to 31.3% (15.3 pp).", true),
+		"the old +12 pp":  obs(model.FamilyMix, model.FindingChange, key, "The mix of segment on Account shifted: Enterprise went from 16% to 28% (12 pp).", true),
+	} {
+		if r := plantOK(t, plants, "anchor+7d", "P3", Recording{}, o); r.OK {
+			t.Errorf("%s satisfied P3: %+v", name, r)
+		}
+	}
+}
+
+// P5 is a stop the week's load shows against the anchor's baseline, and P14 the one raw trend of the ticket volume.
+func TestP5AndP14(t *testing.T) {
+	plants := acmePlants(t)
+	fresh := obs(model.FamilyFreshness, model.FindingInsight, "newest|MonthlyUsage|month", "MonthlyUsage stopped arriving: the newest month is 2026-09, 34 days before the data's end.", true)
+	if r := plantOK(t, plants, "anchor+7d", "P5", Recording{}, fresh); !r.OK {
+		t.Fatalf("%+v", r)
+	}
+	if r := plantOK(t, plants, "anchor+7d", "P5", Recording{}, obs(model.FamilyFreshness, model.FindingInsight, "newest|MonthlyUsage|month", "MonthlyUsage stopped arriving: the newest month is 2026-08, 87 days before the data's end.", true)); r.OK {
+		t.Errorf("the stale month the old fixture stopped at satisfied P5: %+v", r)
+	}
+	for _, p := range plants {
+		if p.ID == "P5" && p.Snapshot != "anchor+7d" {
+			t.Errorf("P5 is the week's: %s", p.Snapshot)
+		}
+	}
+	trend := obs(model.FamilyLongTrend, model.FindingInsight, "series|Ticket|opened_at|count", "opened_at on Ticket has risen for 4.6 years, 25.1% a year.", true)
+	if r := plantOK(t, plants, "anchor", "P14", Recording{}, trend); !r.OK {
+		t.Fatalf("%+v", r)
+	}
+	for name, o := range map[string]Observed{
+		"closed_at, the date that dates fewer tickets": obs(model.FamilyLongTrend, model.FindingInsight, "series|Ticket|closed_at|count", "closed_at on Ticket has risen for 4.6 years, 26.3% a year.", true),
+		"a trend of a measure of the dates":            obs(model.FamilyLongTrend, model.FindingInsight, "series|Ticket|opened_at|days:closed_at", "opened_at on Ticket has risen for 4.6 years, 25.1% a year.", true),
+		"falling":                                      obs(model.FamilyLongTrend, model.FindingInsight, "series|Ticket|opened_at|count", "opened_at on Ticket has fallen for 4.6 years, 25.1% a year.", true),
+	} {
+		if r := plantOK(t, plants, "anchor", "P14", Recording{}, o); r.OK {
+			t.Errorf("%s satisfied P14: %+v", name, r)
+		}
 	}
 }
