@@ -249,9 +249,12 @@ func orRev(a, b uint64) uint64 {
 }
 
 // PlainText is a finding's words as the API's plain names show them.
-func PlainText(r findings.Rendered) string {
+func PlainText(r findings.Rendered) string { return PlainSegments(r.Segments(findings.PlainNames{})) }
+
+// PlainSegments is segments as plain words, value chips as their display.
+func PlainSegments(segs []findings.Segment) string {
 	var b strings.Builder
-	for _, seg := range r.Segments(findings.PlainNames{}) {
+	for _, seg := range segs {
 		switch s := seg.(type) {
 		case findings.Text:
 			b.WriteString(s.S)

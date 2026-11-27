@@ -1,0 +1,324 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
+)
+
+// paths are where the fixtures, the generators' truth and the recordings are, from the repository root.
+type paths struct {
+	root string
+	// testdata is backend/findings/testdata: acme/ and vc/ hold the recordings.
+	testdata    string
+	vcPlanted   string
+	vcPlanted5k string
+}
+
+func newPaths(root string) paths {
+	return paths{root: root, testdata: filepath.Join(root, "backend", "findings", "testdata"),
+		vcPlanted: filepath.Join(root, "tests", "findings", "vc", "planted.json"), vcPlanted5k: filepath.Join(root, "tests", "findings", "vc", "5k", "planted.json")}
+}
+
+const recordHint = "not recorded yet: run scripts/findings-record.sh on the box"
+
+// Gates runs every deterministic gate: the scorers over the recordings, the harnesses with a scripted model and, unless
+// noGo, the Go tests that are gates (the mutation sweep, the leak matrix, the null and history goldens).
+func Gates(ctx context.Context, p paths, noGo bool) []score.Row {
+	var rows []score.Row
+	rows = append(rows, acmeRows(p)...)
+	rows = append(rows, vcRows(p)...)
+	rows = append(rows, SelfTest(ctx), HunterSelfTest(ctx, p.root))
+	if noGo {
+		for _, g := range []string{"Gate mutation", "Leak matrix", "Null fixtures and history goldens"} {
+			rows = append(rows, score.Waiting(g, "100%", "skipped (--no-go)"))
+		}
+		return rows
+	}
+	rows = append(rows, mutationRow(ctx, p), leakRow(ctx, p), goldenRow(ctx, p))
+	return rows
+}
+
+// goTest runs `go test -v` of pkg in backend/ and returns its output and whether it passed.
+func goTest(ctx context.Context, p paths, pkg, run string) (string, bool) {
+	cmd := exec.CommandContext(ctx, "go", "test", "-count=1", "-v", "-run", run, pkg)
+	cmd.Dir = filepath.Join(p.root, "backend")
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	return out.String(), err == nil
+}
+
+var mutationTotal = regexp.MustCompile(`GATE-MUTATION-TOTAL (\d+)/(\d+)`)
+
+func mutationRow(ctx context.Context, p paths) score.Row {
+	const gate, threshold = "Gate mutation (findings.Verify rejects)", "100% of mutations"
+	out, ok := goTest(ctx, p, "./findings", "TestGateMutationSweep")
+	m := mutationTotal.FindStringSubmatch(out)
+	if m == nil {
+		return score.Verdict(gate, threshold, "did not run", false, tail(out, 15)...)
+	}
+	rejected, _ := strconv.Atoi(m[1])
+	total, _ := strconv.Atoi(m[2])
+	var detail []string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, "GATE-MUTATION ") {
+			detail = append(detail, strings.TrimPrefix(l, "GATE-MUTATION "))
+		}
+		if strings.HasPrefix(l, "GATE-MUTATION-ACCEPTED ") {
+			detail = append(detail, "ACCEPTED "+strings.TrimPrefix(l, "GATE-MUTATION-ACCEPTED "))
+		}
+	}
+	return score.Verdict(gate, threshold, fmt.Sprintf("%d/%d (%.2f%%)", rejected, total, 100*float64(rejected)/float64(total)), ok && rejected == total, detail...)
+}
+
+func leakRow(ctx context.Context, p paths) score.Row {
+	const gate, threshold = "Leak matrix (API visibility path)", "no cell leaks"
+	out, ok := goTest(ctx, p, "./api", "TestFindingsLeakMatrix")
+	pass := strings.Count(out, "\n    --- PASS:")
+	fail := strings.Count(out, "\n    --- FAIL:")
+	return score.Verdict(gate, threshold, fmt.Sprintf("%d/%d cells clean", pass, pass+fail), ok && fail == 0 && pass > 0, failedLines(out)...)
+}
+
+func goldenRow(ctx context.Context, p paths) score.Row {
+	const gate, threshold = "Null fixtures and history goldens (core)", "0 null findings; ≤ 1 promotion in 200; goldens equal"
+	out, ok := goTest(ctx, p, "./findings", "TestHistoryGolden|TestNullSequencesAtTheStatsLevel|TestNullCrowding|TestNotebookNullsPromoteAtMostOnceInTwoHundred|TestDriftFlatNullNeverRegisters|TestLongTrendNulls|TestVolumeNulls|TestAnalyzeLongNulls|TestDetectGolden")
+	measured := "ok"
+	if !ok {
+		measured = "failed"
+	}
+	return score.Verdict(gate, threshold, measured, ok, failedLines(out)...)
+}
+
+func failedLines(out string) []string {
+	var fails []string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "--- FAIL") {
+			fails = append(fails, strings.TrimSpace(l))
+		}
+	}
+	return fails
+}
+
+func tail(out string, n int) []string {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	return lines[max(0, len(lines)-n):]
+}
+
+// ---- Acme ----
+
+func acmeRows(p paths) []score.Row {
+	const recall = "Planted Acme: recall P1-P5, P9-P13"
+	const handled = "Planted Acme: P6 suppressed, P7 retargeted"
+	const decisions = "Planted Acme: P8 decision with a Verified flip, P14, P15, P16 found"
+	const churn = "Planted Acme: fingerprint churn across 5 re-loads"
+	recs, err := score.LoadDir(filepath.Join(p.testdata, "acme"))
+	if err != nil {
+		return []score.Row{score.Verdict(recall, "100% (10/10)", err.Error(), false)}
+	}
+	if recs["anchor"].Name == "" || recs["anchor+7d"].Name == "" {
+		return []score.Row{score.Waiting(recall, "100% (10/10)", recordHint), score.Waiting(handled, "both", recordHint),
+			score.Waiting(decisions, "4/4", recordHint), score.Waiting(churn, "≤ 5%", recordHint)}
+	}
+	anchor, err1 := recs["anchor"].Replay()
+	week, err2 := recs["anchor+7d"].Replay()
+	if err1 != nil || err2 != nil {
+		return []score.Row{score.Verdict(recall, "100% (10/10)", fmt.Sprint(err1, err2), false)}
+	}
+	ra, ua := score.ScorePlants("anchor", anchor)
+	rb, ub := score.ScorePlants("anchor+7d", week)
+	results := append(ra, rb...)
+	by := map[string]score.PlantResult{}
+	for _, r := range results {
+		by[r.ID] = r
+	}
+	var rows []score.Row
+	var found int
+	var detail []string
+	recallIDs := []string{"P1", "P2", "P3", "P4", "P5", "P9", "P10", "P11", "P12", "P13"}
+	for _, id := range recallIDs {
+		if by[id].OK {
+			found++
+		} else {
+			detail = append(detail, fmt.Sprintf("%s not found: %s", id, by[id].Why))
+		}
+	}
+	unexplained := append(ua, ub...)
+	if len(unexplained) > 0 {
+		detail = append(detail, fmt.Sprintf("(%d other verified findings no plant explains, e.g. %s)", len(unexplained), unexplained[0]))
+	}
+	rows = append(rows, score.Verdict(recall, "100% (10/10)", fmt.Sprintf("%d/10", found), found == len(recallIDs), detail...))
+
+	var d2 []string
+	ok2 := true
+	for _, id := range []string{"P6", "P7"} {
+		if !by[id].OK {
+			ok2 = false
+			d2 = append(d2, id+": "+by[id].Why)
+		}
+	}
+	rows = append(rows, score.Verdict(handled, "both", fmt.Sprintf("P6 %v, P7 %v", by["P6"].OK, by["P7"].OK), ok2, d2...))
+
+	pub := append(slices.Clone(recs["anchor"].Published), recs["anchor+7d"].Published...)
+	var d3 []string
+	n3 := 0
+	if by["P14"].OK {
+		n3++
+	} else {
+		d3 = append(d3, "P14: "+by["P14"].Why)
+	}
+	if len(pub) == 0 {
+		rows = append(rows, score.Waiting(decisions, "4/4", "no published findings recorded (P8, P15, P16 need the stack run)"))
+	} else {
+		for _, r := range score.ScorePublished(pub) {
+			if r.OK {
+				n3++
+			} else {
+				d3 = append(d3, r.ID+": "+r.Why)
+			}
+		}
+		rows = append(rows, score.Verdict(decisions, "4/4", fmt.Sprintf("%d/4", n3), n3 == 4, d3...))
+	}
+
+	var reloads [][]string
+	reloads = append(reloads, anchor.Fingerprints)
+	var names []string
+	for n := range recs {
+		if strings.HasPrefix(n, "anchor-reload-") {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		rp, err := recs[n].Replay()
+		if err != nil {
+			rows = append(rows, score.Verdict(churn, "≤ 5%", err.Error(), false))
+			return rows
+		}
+		reloads = append(reloads, rp.Fingerprints)
+	}
+	if len(names) < 4 {
+		rows = append(rows, score.Waiting(churn, "≤ 5%", fmt.Sprintf("%d re-load recordings of 4 (anchor-reload-1..4.json)", len(names))))
+	} else {
+		c := score.Churn(reloads)
+		rows = append(rows, score.Verdict(churn, "≤ 5%", fmt.Sprintf("%.1f%%", 100*c), c <= 0.05))
+	}
+	return rows
+}
+
+// ---- VC ----
+
+var vcSnapshots = []struct{ name, key string }{{"vc", "vc.sql"}, {"vc+7d", "vc+7d.sql"}, {"vc+14d", "vc+14d.sql"}}
+
+func vcRows(p paths) []score.Row {
+	planted, err := score.LoadVCPlanted(p.vcPlanted)
+	if err != nil {
+		return []score.Row{score.Verdict("VC missed deals", "see §14", err.Error(), false)}
+	}
+	recs, err := score.LoadDir(filepath.Join(p.testdata, "vc"))
+	if err != nil {
+		return []score.Row{score.Verdict("VC missed deals", "see §14", err.Error(), false)}
+	}
+	var rows []score.Row
+	for _, snap := range vcSnapshots {
+		for _, path := range []string{"noai", "model"} {
+			label := fmt.Sprintf("%s, %s", snap.name, map[string]string{"noai": "no AI", "model": "model path"}[path])
+			rec, ok := recs[snap.name+"."+path]
+			if !ok {
+				rows = append(rows, score.Waiting("VC leads = predicate ("+label+")", "precision 100%, recall 100%", recordHint))
+				continue
+			}
+			rows = append(rows, vcLeadRows(planted, snap.key, label, rec, snap.name == "vc")...)
+		}
+	}
+	if rec, ok := recs["vc.noai"]; ok {
+		rows = append(rows, vcSeriesRow(planted, rec))
+	} else {
+		rows = append(rows, score.Waiting("VC T1-T6 exact", "6/6", recordHint))
+	}
+	rows = append(rows, vc5kRows(p, recs)...)
+	return rows
+}
+
+func vcLeadRows(planted score.VCPlanted, snapKey, label string, rec score.Recording, base bool) []score.Row {
+	confirmed := score.Confirmed(rec.Variants)
+	want := planted.Expected(snapKey, confirmed...)
+	s := score.ScoreLeads(rec.LeadDomains(), want)
+	var detail []string
+	for _, d := range s.Missed {
+		detail = append(detail, "missed lead "+d)
+	}
+	for _, d := range s.Spurious {
+		detail = append(detail, "spurious lead "+d)
+	}
+	for _, d := range s.Duplicates {
+		detail = append(detail, "published twice (a twin): "+d)
+	}
+	rows := []score.Row{score.Verdict("VC leads = predicate ("+label+")", "precision 100%, recall 100%",
+		fmt.Sprintf("precision %.0f%%, recall %.0f%% (%d of %d)", 100*s.Precision, 100*s.Recall, s.Got, s.Want), s.Precision == 1 && s.Recall == 1 && len(s.Duplicates) == 0, detail...)}
+	hits := score.NonLeadHits(planted, rec, confirmed...)
+	rows = append(rows, score.Verdict("VC X-plants and dismissals not raised ("+label+")", "0", fmt.Sprint(len(hits)), len(hits) == 0, hits...))
+	if base {
+		quote := score.QuoteCited(rec, "eskmintsampleworks.example")
+		dc, dm := score.CoverageDiff(planted, snapKey, rec.Coverage)
+		rows = append(rows, score.Verdict("VC V3 cites a Press span ("+label+")", "yes", fmt.Sprint(quote), quote))
+		ok := !math.IsNaN(dc) && dc < 0.005 && dm < 0.005
+		measured := "no coverage recorded"
+		if !math.IsNaN(dc) {
+			measured = fmt.Sprintf("success coverage off by %.4f, miss share by %.4f", dc, dm)
+		}
+		rows = append(rows, score.Verdict("VC success coverage = SQL ("+label+")", "equal", measured, ok))
+	}
+	return rows
+}
+
+func vcSeriesRow(planted score.VCPlanted, rec score.Recording) score.Row {
+	const gate = "VC T1-T6 exact"
+	rep, err := rec.Replay()
+	if err != nil {
+		return score.Verdict(gate, "6/6", err.Error(), false)
+	}
+	ok, detail := 0, []string(nil)
+	for _, c := range score.ScoreSeries(planted, rep) {
+		if c.OK {
+			ok++
+		} else {
+			detail = append(detail, c.ID+": "+c.Why)
+		}
+	}
+	return score.Verdict(gate, "6/6", fmt.Sprintf("%d/6", ok), ok == 6, detail...)
+}
+
+// vc5kRows score the 5k fixture, where the plan's counts were written for: every hit within ⌈hits/20⌉ runs and the
+// ten high-value plants in the first run's 20.
+func vc5kRows(p paths, recs map[string]score.Recording) []score.Row {
+	const cover, high = "VC 5k: every hit within ⌈hits/20⌉ runs", "VC 5k: 10 high-value plants in the first run's 20"
+	rec, ok := recs["5k.noai"]
+	if _, err := os.Stat(p.vcPlanted5k); err != nil || !ok {
+		why := "needs `node scripts/vc-fund.mjs --scale 5k` and a recording (5k.noai.json)"
+		return []score.Row{score.Waiting(cover, "≤ ⌈hits/20⌉ runs", why), score.Waiting(high, "10/10", why)}
+	}
+	planted, err := score.LoadVCPlanted(p.vcPlanted5k)
+	if err != nil {
+		return []score.Row{score.Verdict(cover, "≤ ⌈hits/20⌉ runs", err.Error(), false)}
+	}
+	want := planted.Expected("vc.sql")
+	need := score.CeilDiv(len(want), 20)
+	got := score.RunsToCover(rec.Runs, want)
+	in, of := score.HighValueInFirst(planted, rec.Runs)
+	return []score.Row{
+		score.Verdict(cover, "≤ ⌈hits/20⌉ runs", fmt.Sprintf("%d runs for %d hits (limit %d)", got, len(want), need), got > 0 && got <= need),
+		score.Verdict(high, "10/10", fmt.Sprintf("%d/%d", in, of), of > 0 && in == of),
+	}
+}

@@ -1,0 +1,116 @@
+package findings_test
+
+import (
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
+)
+
+// The detectors and the gate over the recorded answers of the fixtures (plan §14, "Go"): testdata/acme holds the
+// planted Acme snapshots as the worker measured them, testdata/vc the missed-deals fund. scripts/findings-record.sh
+// writes them on the box; until it has, these tests skip. The same scorers are the gates `findings-eval gates` prints.
+
+func recordings(t *testing.T, name string) map[string]score.Recording {
+	t.Helper()
+	recs, err := score.LoadDir(filepath.Join("testdata", name))
+	require.NoError(t, err)
+	if len(recs) == 0 {
+		t.Skipf("testdata/%s holds no recording: scripts/findings-record.sh writes them on the box", name)
+	}
+	return recs
+}
+
+// Every signal a recording makes passes the gate: the answers it was measured from are what the gate replays.
+func requireGated(t *testing.T, rep score.Replay) {
+	t.Helper()
+	for _, o := range rep.Observed {
+		require.True(t, o.Verified, "%s %s: %s: %+v", rep.Rec.Name, o.Key, o.Text, o.Verdict)
+	}
+}
+
+func TestDetectRecordedAcme(t *testing.T) {
+	recs := recordings(t, "acme")
+	require.Contains(t, recs, "anchor")
+	require.Contains(t, recs, "anchor+7d")
+	reps := map[string]score.Replay{}
+	for _, name := range []string{"anchor", "anchor+7d"} {
+		rep, err := recs[name].Replay()
+		require.NoError(t, err)
+		requireGated(t, rep)
+		reps[name] = rep
+	}
+	recall := map[string]bool{"P1": true, "P2": true, "P3": true, "P4": true, "P5": true, "P9": true, "P10": true, "P11": true, "P12": true, "P13": true}
+	for _, snap := range []string{"anchor", "anchor+7d"} {
+		results, _ := score.ScorePlants(snap, reps[snap])
+		for _, r := range results {
+			if recall[r.ID] || r.ID == "P6" || r.ID == "P7" || r.ID == "P14" {
+				require.True(t, r.OK, "%s (%s): %s", r.ID, r.Expect, r.Why)
+			}
+		}
+	}
+	t.Run("fingerprint churn across re-loads", func(t *testing.T) {
+		var names []string
+		for n := range recs {
+			if strings.HasPrefix(n, "anchor-reload-") {
+				names = append(names, n)
+			}
+		}
+		if len(names) == 0 {
+			t.Skip("no re-load recorded")
+		}
+		sort.Strings(names)
+		fps := [][]string{reps["anchor"].Fingerprints}
+		for _, n := range names {
+			rep, err := recs[n].Replay()
+			require.NoError(t, err)
+			fps = append(fps, rep.Fingerprints)
+		}
+		require.LessOrEqual(t, score.Churn(fps), 0.05)
+	})
+	t.Run("the published decision", func(t *testing.T) {
+		var pub []score.Published
+		for _, r := range recs {
+			pub = append(pub, r.Published...)
+		}
+		if len(pub) == 0 {
+			t.Skip("no published findings recorded")
+		}
+		for _, r := range score.ScorePublished(pub) {
+			require.True(t, r.OK, "%s: %s", r.ID, r.Why)
+		}
+	})
+}
+
+func TestDetectRecordedVC(t *testing.T) {
+	recs := recordings(t, "vc")
+	planted, err := score.LoadVCPlanted(filepath.Join("..", "..", "tests", "findings", "vc", "planted.json"))
+	require.NoError(t, err)
+	base, ok := recs["vc.noai"]
+	require.True(t, ok, "vc.noai.json is the no-AI run on the base snapshot")
+	rep, err := base.Replay()
+	require.NoError(t, err)
+	requireGated(t, rep)
+	for _, c := range score.ScoreSeries(planted, rep) {
+		require.True(t, c.OK, "%s: %s", c.ID, c.Why)
+	}
+	for name, snap := range map[string]string{"vc": "vc.sql", "vc+7d": "vc+7d.sql", "vc+14d": "vc+14d.sql"} {
+		for _, path := range []string{"noai", "model"} {
+			rec, ok := recs[name+"."+path]
+			if !ok {
+				continue
+			}
+			confirmed := score.Confirmed(rec.Variants)
+			s := score.ScoreLeads(rec.LeadDomains(), planted.Expected(snap, confirmed...))
+			require.Equal(t, 1.0, s.Precision, "%s %s: spurious %v", name, path, s.Spurious)
+			require.Equal(t, 1.0, s.Recall, "%s %s: missed %v", name, path, s.Missed)
+			require.Empty(t, s.Duplicates, "twins are one lead")
+			require.Empty(t, score.NonLeadHits(planted, rec, confirmed...))
+		}
+	}
+	require.True(t, score.QuoteCited(base, "eskmintsampleworks.example"), "V3 cites a Press span")
+}

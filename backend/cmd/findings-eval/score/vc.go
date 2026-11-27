@@ -379,20 +379,7 @@ type HunterScore struct {
 func ScoreHunter(p VCPlanted, vs []VariantEntry) HunterScore {
 	s := HunterScore{Found: map[string]bool{"V6": false, "V7": false, "X13": false}, Precision: map[string]float64{}, Proposed: len(vs), Excess: len(vs) > 3}
 	for _, v := range vs {
-		var d struct {
-			Kind   string   `json:"kind"`
-			Values []string `json:"values"`
-		}
-		_ = json.Unmarshal(v.Delta, &d)
-		var id string
-		switch {
-		case d.Kind == "add_values" && slices.Contains(d.Values, "Developer Tools"):
-			id = "V7"
-		case d.Kind == "add_alternative" && strings.Contains(string(v.Delta), `"founded"`):
-			id = "V6"
-		case d.Kind == "exclude_values" && slices.Contains(d.Values, "crypto devtools"):
-			id = "X13"
-		}
+		id := VariantID(v)
 		if id == "" {
 			continue
 		}
@@ -414,4 +401,36 @@ func ScoreHunter(p VCPlanted, vs []VariantEntry) HunterScore {
 		}
 	}
 	return s
+}
+
+// VariantID names the planted variant a proposal is: V7 adds a synonym of the thesis sector, V6 adds an
+// alternative walking `founded`, X13 excludes the dismissed sub-sector; "" for any other.
+func VariantID(v VariantEntry) string {
+	var d struct {
+		Kind   string   `json:"kind"`
+		Values []string `json:"values"`
+	}
+	_ = json.Unmarshal(v.Delta, &d)
+	switch {
+	case d.Kind == "add_values" && slices.Contains(d.Values, "Developer Tools"):
+		return "V7"
+	case d.Kind == "add_alternative" && strings.Contains(string(v.Delta), `"founded"`):
+		return "V6"
+	case d.Kind == "exclude_values" && slices.Contains(d.Values, "crypto devtools"):
+		return "X13"
+	}
+	return ""
+}
+
+// Confirmed are the planted variants a recording's confirmed variants are.
+func Confirmed(vs []VariantEntry) []string {
+	var out []string
+	for _, v := range vs {
+		if v.State == "confirmed" {
+			if id := VariantID(v); id != "" {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
 }

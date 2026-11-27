@@ -1,0 +1,95 @@
+// Command findings-eval is the evaluation harness of decision discovery (plan §14): it scores recorded runs against the
+// generators' ground truth, runs the gate-mutation sweep and the leak matrix, and runs the model half (the swarm and
+// the hunters) against recorded reads, with a real provider or a scripted model.
+//
+//	go run ./backend/cmd/findings-eval gates            every deterministic gate, one table
+//	go run ./backend/cmd/findings-eval swarm            the swarm on the Acme recording, a real provider (key in the env)
+//	go run ./backend/cmd/findings-eval swarm --scripted the same harness with a scripted model: no key
+//	go run ./backend/cmd/findings-eval hunter --fixture vc [--scripted] [--runs 3]
+//
+// It exits 1 when a gate fails and 2 when one is still pending (its recording does not exist yet).
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+
+	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
+)
+
+func main() { os.Exit(run(os.Args[1:])) }
+
+func run(args []string) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: findings-eval gates|swarm|hunter [flags]")
+		return 64
+	}
+	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	root := fs.String("root", "", "the repository root (default: found from the working directory)")
+	noGo := fs.Bool("no-go", false, "gates: skip the Go tests that are gates (the mutation sweep, the leak matrix, the goldens)")
+	scripted := fs.Bool("scripted", false, "swarm, hunter: a scripted model instead of the provider in the environment")
+	fixture := fs.String("fixture", "", "swarm, hunter: acme (default for swarm) or vc (default for hunter)")
+	rec := fs.String("recording", "", "swarm: the recording to run on (default testdata/acme/anchor.json, or testdata/vc/vc.noai.json for vc)")
+	runs := fs.Int("runs", 3, "hunter: runs allowed to propose the planted variants")
+	out := fs.String("out", "", "swarm: write the verified findings' words here, for hand labelling")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 64
+	}
+	r, err := repoRoot(*root)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	var rows []score.Row
+	switch args[0] {
+	case "gates":
+		rows = Gates(ctx, newPaths(r), *noGo)
+	case "swarm":
+		rows, err = swarmCommand(ctx, newPaths(r), *fixture, *rec, *scripted, *out)
+	case "hunter":
+		rows, err = hunterCommand(ctx, r, *fixture, *scripted, *runs)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n", args[0])
+		return 64
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if score.Print(os.Stdout, rows) {
+		return 0
+	}
+	for _, row := range rows {
+		if row.Status == score.Fail {
+			return 1
+		}
+	}
+	return 2
+}
+
+// repoRoot is the directory with backend/go.mod, from root or the working directory up.
+func repoRoot(root string) (string, error) {
+	if root != "" {
+		return filepath.Abs(root)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "backend", "go.mod")); err == nil {
+			return dir, nil
+		}
+		if up := filepath.Dir(dir); up != dir {
+			dir = up
+			continue
+		}
+		return "", fmt.Errorf("no backend/go.mod above the working directory: pass --root")
+	}
+}
