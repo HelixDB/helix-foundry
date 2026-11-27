@@ -3085,6 +3085,9 @@ export type AgentPageContext = {
   // The review card open in the review walk (64 lowercase hex), of
   // ontologyId's current load: Founder reads its review.
   reviewCardId?: string;
+  // The finding open on the Decisions page (its fingerprint, 64 lowercase
+  // hex), of ontologyId: Founder reads it.
+  findingId?: string;
 };
 
 /**
@@ -4976,6 +4979,430 @@ export type FoundryReviewSpotChecksResponse = {
   labels?: FoundryReviewLabel[];
 };
 export type DrawFoundryReviewSpotChecksRequest = { loadId: string };
+
+// ---------------------------------------------------------------- Ontology: findings
+// Decision discovery (backend/findings), under
+// /v1/workspaces/{workspaceId}/foundry: an ontology's findings (insights,
+// changes, decisions, leads and emerging patterns, each with a proof of
+// recorded, replayable reads), its goals and hunts, and the workspace's
+// switches. Enums are their names. Every string is untrusted data: entity
+// names, goal text and a decision's option words are shown as text, never as
+// markup or a link. areas/decisions/model.ts parses every answer without
+// trust into closed unions; the types here are the wire's.
+
+export type FoundryFindingKindName =
+  | "FOUNDRY_FINDING_KIND_UNSPECIFIED"
+  | "FOUNDRY_FINDING_KIND_INSIGHT"
+  | "FOUNDRY_FINDING_KIND_CHANGE"
+  | "FOUNDRY_FINDING_KIND_DECISION"
+  | "FOUNDRY_FINDING_KIND_LEAD"
+  | "FOUNDRY_FINDING_KIND_EMERGING";
+export type FoundryFindingStatusName =
+  | "FOUNDRY_FINDING_STATUS_UNSPECIFIED"
+  | "FOUNDRY_FINDING_STATUS_NEW"
+  | "FOUNDRY_FINDING_STATUS_ACKNOWLEDGED"
+  | "FOUNDRY_FINDING_STATUS_ACCEPTED"
+  | "FOUNDRY_FINDING_STATUS_DISMISSED"
+  | "FOUNDRY_FINDING_STATUS_STALE";
+export type FoundryFindingTabName =
+  | "FOUNDRY_FINDING_TAB_UNSPECIFIED"
+  | "FOUNDRY_FINDING_TAB_DECISIONS"
+  | "FOUNDRY_FINDING_TAB_HEALTH"
+  | "FOUNDRY_FINDING_TAB_LEADS";
+export type FoundryFindingFamilyName =
+  | "FOUNDRY_FINDING_FAMILY_UNSPECIFIED"
+  | "FOUNDRY_FINDING_FAMILY_VOLUME"
+  | "FOUNDRY_FINDING_FAMILY_BREAKS"
+  | "FOUNDRY_FINDING_FAMILY_MIX"
+  | "FOUNDRY_FINDING_FAMILY_TREND"
+  | "FOUNDRY_FINDING_FAMILY_FRESHNESS"
+  | "FOUNDRY_FINDING_FAMILY_COVERAGE"
+  | "FOUNDRY_FINDING_FAMILY_FLAGS"
+  | "FOUNDRY_FINDING_FAMILY_CONCENTRATION"
+  | "FOUNDRY_FINDING_FAMILY_OUTLIER"
+  | "FOUNDRY_FINDING_FAMILY_CYCLE_TIME"
+  | "FOUNDRY_FINDING_FAMILY_SEGMENT_TREND"
+  | "FOUNDRY_FINDING_FAMILY_HUB"
+  | "FOUNDRY_FINDING_FAMILY_SOURCE_GAP"
+  | "FOUNDRY_FINDING_FAMILY_GOAL_PROGRESS"
+  | "FOUNDRY_FINDING_FAMILY_LONG_TREND"
+  | "FOUNDRY_FINDING_FAMILY_COHORT"
+  | "FOUNDRY_FINDING_FAMILY_HUNT";
+export type FoundryFindingOriginName =
+  | "FOUNDRY_FINDING_ORIGIN_UNSPECIFIED"
+  | "FOUNDRY_FINDING_ORIGIN_DETECTOR"
+  | "FOUNDRY_FINDING_ORIGIN_AGENT"
+  | "FOUNDRY_FINDING_ORIGIN_SEEDED";
+export type FoundryFindingChallengeName =
+  | "FOUNDRY_FINDING_CHALLENGE_UNSPECIFIED"
+  | "FOUNDRY_FINDING_CHALLENGE_NONE"
+  | "FOUNDRY_FINDING_CHALLENGE_SURVIVED"
+  | "FOUNDRY_FINDING_CHALLENGE_UNCHALLENGED"
+  | "FOUNDRY_FINDING_CHALLENGE_CHALLENGED";
+export type FoundryFindingDirectionName =
+  | "FOUNDRY_FINDING_DIRECTION_UNSPECIFIED"
+  | "FOUNDRY_FINDING_DIRECTION_UP"
+  | "FOUNDRY_FINDING_DIRECTION_DOWN";
+export type FoundryDismissReasonName =
+  | "FOUNDRY_DISMISS_REASON_UNSPECIFIED"
+  | "FOUNDRY_DISMISS_REASON_NOT_A_FIT"
+  | "FOUNDRY_DISMISS_REASON_ALREADY_HANDLED"
+  | "FOUNDRY_DISMISS_REASON_WRONG_MATCH";
+export type FoundryFindingStaleReasonName =
+  | "FOUNDRY_FINDING_STALE_REASON_UNSPECIFIED"
+  | "FOUNDRY_FINDING_STALE_REASON_NOT_REFOUND"
+  | "FOUNDRY_FINDING_STALE_REASON_NOT_MEASURABLE"
+  | "FOUNDRY_FINDING_STALE_REASON_NOT_RECHECKED"
+  | "FOUNDRY_FINDING_STALE_REASON_DATA_CHANGED"
+  | "FOUNDRY_FINDING_STALE_REASON_TIME_PASSED"
+  | "FOUNDRY_FINDING_STALE_REASON_SCHEMA_GONE"
+  | "FOUNDRY_FINDING_STALE_REASON_UNREADABLE"
+  | "FOUNDRY_FINDING_STALE_REASON_FLIPPED"
+  | "FOUNDRY_FINDING_STALE_REASON_CROWDED_OUT"
+  | "FOUNDRY_FINDING_STALE_REASON_GOAL_CHANGED"
+  | "FOUNDRY_FINDING_STALE_REASON_GOAL_ARCHIVED"
+  | "FOUNDRY_FINDING_STALE_REASON_SUBJECT_GONE"
+  | "FOUNDRY_FINDING_STALE_REASON_ACTED";
+export type FoundryFindingActionKindName =
+  | "FOUNDRY_FINDING_ACTION_KIND_UNSPECIFIED"
+  | "FOUNDRY_FINDING_ACTION_KIND_INVESTIGATE"
+  | "FOUNDRY_FINDING_ACTION_KIND_CONTACT"
+  | "FOUNDRY_FINDING_ACTION_KIND_PRIORITIZE"
+  | "FOUNDRY_FINDING_ACTION_KIND_FIX"
+  | "FOUNDRY_FINDING_ACTION_KIND_STOP";
+export type FoundryFindingRunStatusName =
+  | "FOUNDRY_FINDING_RUN_STATUS_UNSPECIFIED"
+  | "FOUNDRY_FINDING_RUN_STATUS_RUNNING"
+  | "FOUNDRY_FINDING_RUN_STATUS_PUBLISHED"
+  | "FOUNDRY_FINDING_RUN_STATUS_INCOMPLETE"
+  | "FOUNDRY_FINDING_RUN_STATUS_PAUSED"
+  | "FOUNDRY_FINDING_RUN_STATUS_DEFERRED"
+  | "FOUNDRY_FINDING_RUN_STATUS_FAILED"
+  | "FOUNDRY_FINDING_RUN_STATUS_STALE";
+export type FoundryFindingRunReasonName =
+  | "FOUNDRY_FINDING_RUN_REASON_UNSPECIFIED"
+  | "FOUNDRY_FINDING_RUN_REASON_FULL"
+  | "FOUNDRY_FINDING_RUN_REASON_MANUAL"
+  | "FOUNDRY_FINDING_RUN_REASON_HUNT"
+  | "FOUNDRY_FINDING_RUN_REASON_RECHECK";
+export type FoundryFindingAgentStateName =
+  | "FOUNDRY_FINDING_AGENT_STATE_UNSPECIFIED"
+  | "FOUNDRY_FINDING_AGENT_STATE_RAN"
+  | "FOUNDRY_FINDING_AGENT_STATE_SKIPPED"
+  | "FOUNDRY_FINDING_AGENT_STATE_PAUSED";
+export type FoundryHuntOutcomeName =
+  | "FOUNDRY_HUNT_OUTCOME_UNSPECIFIED"
+  | "FOUNDRY_HUNT_OUTCOME_RAN"
+  | "FOUNDRY_HUNT_OUTCOME_UNCHANGED"
+  | "FOUNDRY_HUNT_OUTCOME_NO_AI"
+  | "FOUNDRY_HUNT_OUTCOME_BUDGET"
+  | "FOUNDRY_HUNT_OUTCOME_PAUSED";
+export type FoundryHuntVariantWhyName =
+  | "FOUNDRY_HUNT_VARIANT_WHY_UNSPECIFIED"
+  | "FOUNDRY_HUNT_VARIANT_WHY_WIDEN"
+  | "FOUNDRY_HUNT_VARIANT_WHY_NARROW"
+  | "FOUNDRY_HUNT_VARIANT_WHY_PATH"
+  | "FOUNDRY_HUNT_VARIANT_WHY_SYNONYM";
+export type FoundryGoalDirectionName =
+  | "FOUNDRY_GOAL_DIRECTION_UNSPECIFIED"
+  | "FOUNDRY_GOAL_DIRECTION_INCREASE"
+  | "FOUNDRY_GOAL_DIRECTION_DECREASE"
+  | "FOUNDRY_GOAL_DIRECTION_HOLD";
+export type FoundryHuntCannotName =
+  | "FOUNDRY_HUNT_CANNOT_UNSPECIFIED"
+  | "FOUNDRY_HUNT_CANNOT_NO_SUBJECT_TYPE"
+  | "FOUNDRY_HUNT_CANNOT_NO_DECISION_DATA"
+  | "FOUNDRY_HUNT_CANNOT_NO_SUCCESS_DATA";
+
+/** v1FoundryFindingSegment: one of text or value. */
+export type FoundryFindingSegment = {
+  text?: string;
+  // Evidence and pointer are empty when it is a name.
+  value?: {
+    display?: string;
+    slot?: string;
+    evidence?: string;
+    pointer?: string;
+  };
+};
+/** v1FoundryFindingEntity: its label is untrusted text. */
+export type FoundryFindingEntity = {
+  type?: string;
+  id?: string;
+  label?: string;
+};
+export type FoundryFindingScore = {
+  score?: number;
+  relevance?: number;
+  magnitude?: number;
+  confidence?: number;
+  novelty?: number;
+};
+export type FoundryFindingOption = {
+  id?: string;
+  // The model's bounded free text, untrusted.
+  label?: string;
+  servesGoalId?: string;
+  cost?: string;
+  doNothing?: boolean;
+};
+export type FoundryFindingFlip = {
+  threshold?: { claim?: string; marginJson?: string };
+  verified?: { removalJson?: string; impact?: string; pred?: string };
+};
+/** v1FoundryFinding: oneof body is the one of insight, change, decision, lead and emerging that is set. */
+export type FoundryFinding = {
+  fingerprint?: string;
+  kind?: FoundryFindingKindName;
+  family?: FoundryFindingFamilyName;
+  tab?: FoundryFindingTabName;
+  status?: FoundryFindingStatusName;
+  origin?: FoundryFindingOriginName;
+  challenge?: FoundryFindingChallengeName;
+  segments?: FoundryFindingSegment[];
+  score?: FoundryFindingScore;
+  targets?: FoundryFindingEntity[];
+  insight?: { claims?: string[] };
+  change?: {
+    before?: string;
+    after?: string;
+    dir?: FoundryFindingDirectionName;
+    claims?: string[];
+  };
+  decision?: {
+    action?: FoundryFindingActionKindName;
+    actionTargets?: FoundryFindingEntity[];
+    options?: FoundryFindingOption[];
+    goalId?: string;
+    restsOn?: string[];
+    flips?: FoundryFindingFlip[];
+    tradeoff?: string;
+  };
+  lead?: {
+    goalId?: string;
+    subject?: FoundryFindingEntity;
+    criteriaRev?: number;
+    alt?: number;
+    match?: string[];
+    gap?: string[];
+    success?: string;
+  };
+  emerging?: {
+    claims?: string[];
+    since?: string;
+    loads?: number;
+    dir?: FoundryFindingDirectionName;
+  };
+  accepted?: {
+    optionId?: string;
+    proofHash?: string;
+    byUserId?: string;
+    at?: string;
+  };
+  dismissReason?: FoundryDismissReasonName;
+  stale?: {
+    reason?: FoundryFindingStaleReasonName;
+    detail?: Record<string, string>;
+    was?: FoundryFindingStatusName;
+    at?: string;
+  };
+  decidedByUserId?: string;
+  decidedAt?: string;
+  goalId?: string;
+  loadId?: string;
+  versionId?: string;
+  runId?: string;
+  askedOn?: string;
+  firstSeenAt?: string;
+  lastSeenAt?: string;
+  lastCheckedAt?: string;
+  // Get only: the proof's JSON (areas/decisions/model.ts parseProof).
+  proof?: {
+    json?: string;
+    hash?: string;
+    askedOn?: string;
+    // Set once a stale finding's answers were stripped.
+    expiredAt?: string;
+  };
+};
+/** v1FoundryFindingRun: counts, coverage, requests and spend only for owners, admins and full-grant viewers. */
+export type FoundryFindingRun = {
+  id?: string;
+  loadId?: string;
+  versionId?: string;
+  askedOn?: string;
+  reason?: FoundryFindingRunReasonName;
+  status?: FoundryFindingRunStatusName;
+  agent?: FoundryFindingAgentStateName;
+  agentReason?: string;
+  // Skip codes (too_broad, budget, throttled, contended, busy, overlapped,
+  // idle, unchanged, not_planned, failed), once each.
+  skipped?: string[];
+  startedAt?: string;
+  finishedAt?: string;
+  countsJson?: string;
+  coverageJson?: string;
+  helixRequests?: number;
+  usdMicros?: string;
+};
+/** GET .../ontologies/{ontologyId}/findings. */
+export type ListFindingsResponse = {
+  findings?: FoundryFinding[];
+  nextPageToken?: string;
+  latestRun?: FoundryFindingRun;
+  // Whether findings run here and for this workspace.
+  enabled?: boolean;
+};
+export type FindingResponse = { finding?: FoundryFinding };
+/** POST .../findings/{fingerprint}:check. */
+export type CheckFindingResponse = {
+  finding?: FoundryFinding;
+  holds?: boolean;
+  // The claims that moved, in words (untrusted).
+  changes?: FoundryFindingSegment[];
+};
+export type AcceptFindingRequest = { optionId: string };
+// `reason` is required for a lead.
+export type DismissFindingRequest = { reason?: FoundryDismissReasonName };
+/** POST .../findings:discover; `goalId` hunts that goal now. */
+export type DiscoverFindingsRequest = { goalId?: string };
+export type DiscoverFindingsResponse = { dueAt?: string };
+export type FoundryFindingsCount = {
+  kind?: FoundryFindingKindName;
+  tab?: FoundryFindingTabName;
+  // int64.
+  open?: string;
+  new?: string;
+};
+export type FoundryFindingsSummary = {
+  ontologyId?: string;
+  counts?: FoundryFindingsCount[];
+  running?: boolean;
+};
+export type FindingsSummaryResponse = { ontologies?: FoundryFindingsSummary[] };
+
+export type FoundryHuntSample = { type?: string; id?: string; name?: string };
+export type FoundryHuntCriterionCount = {
+  name?: string;
+  // int64.
+  count?: string;
+  unfilled?: boolean;
+  samples?: FoundryHuntSample[];
+};
+export type FoundryHuntWords = {
+  name?: string;
+  // match, anchor, absence or success.
+  role?: string;
+  segments?: FoundryFindingSegment[];
+};
+export type FoundryHuntLast = {
+  outcome?: FoundryHuntOutcomeName;
+  reached?: number;
+  of?: number;
+  successCoverage?: number;
+  at?: string;
+};
+export type FoundryHuntVariant = {
+  variant?: string;
+  baseRev?: number;
+  why?: FoundryHuntVariantWhyName;
+  words?: FoundryFindingSegment[];
+  // int64.
+  newSubjects?: string;
+  samples?: FoundryHuntSample[];
+  criteriaJson?: string;
+};
+export type FoundryGoalTarget = {
+  // A decimal in text.
+  value?: string;
+  direction?: FoundryGoalDirectionName;
+  by?: string;
+};
+export type FoundryGoalMetric = {
+  queryJson?: string;
+  pointer?: string;
+  target?: FoundryGoalTarget;
+};
+/** v1FoundryGoal: oneof kind is metric or hunt; neither is the unmeasured goal. */
+export type FoundryGoal = {
+  id?: string;
+  ontologyId?: string;
+  text?: string;
+  metric?: FoundryGoalMetric;
+  hunt?: {
+    // Unset for a partial grantee who can't see the criteria.
+    criteriaJson?: string;
+    words?: FoundryHuntWords[];
+    rev?: number;
+    last?: FoundryHuntLast;
+    variants?: FoundryHuntVariant[];
+    nextHuntAt?: string;
+  };
+  archived?: boolean;
+  // int64.
+  watching?: string;
+  createdByUserId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+};
+export type ListGoalsResponse = { goals?: FoundryGoal[] };
+export type GoalResponse = { goal?: FoundryGoal };
+export type CreateGoalRequest = {
+  text: string;
+  metric?: FoundryGoalMetric;
+  hunt?: { criteriaJson: string };
+};
+export type UpdateGoalRequest = {
+  text?: string;
+  metric?: FoundryGoalMetric;
+  hunt?: { criteriaJson: string };
+  // The hunt's revision the person edited from.
+  expectedRev?: number;
+};
+export type DraftHuntRequest = { text: string };
+export type FoundryHuntDraft = {
+  criteriaJson?: string;
+  words?: FoundryHuntWords[];
+  counts?: FoundryHuntCriterionCount[];
+  warnings?: string[];
+  // int64.
+  usdMicros?: string;
+};
+/** POST .../goals:draft-hunt: oneof result is draft or cannot. */
+export type DraftHuntResponse = {
+  draft?: FoundryHuntDraft;
+  cannot?: FoundryHuntCannotName;
+};
+export type DryRunHuntRequest = { criteriaJson: string };
+export type DryRunHuntResponse = {
+  words?: FoundryHuntWords[];
+  counts?: FoundryHuntCriterionCount[];
+  warnings?: string[];
+};
+/** POST .../goals/{goalId}/variants/{variant}:confirm; `rev` is the revision the person saw. */
+export type ConfirmHuntVariantRequest = { rev: number };
+export type FoundryFindingsSettings = {
+  enabled?: boolean;
+  agentEnabled?: boolean;
+  // int64; unset for the host's default.
+  monthlyUsdMicros?: string;
+  mutedFamilies?: FoundryFindingFamilyName[];
+  // int64.
+  effectiveMonthlyUsdMicros?: string;
+  spentUsdMicros?: string;
+  agentAvailable?: boolean;
+  agentUnavailableReason?: string;
+};
+export type FindingsSettingsResponse = { settings?: FoundryFindingsSettings };
+/** PATCH /findings-settings: `mutedFamilies` replaces only while `setMutedFamilies` is true. */
+export type UpdateFindingsSettingsRequest = {
+  enabled?: boolean;
+  agentEnabled?: boolean;
+  // int64 as a string.
+  monthlyUsdMicros?: string;
+  mutedFamilies?: FoundryFindingFamilyName[];
+  setMutedFamilies?: boolean;
+};
 
 // ---------------------------------------------------------------- Ontology: suggestions
 // GET .../ontologies/{ontologyId}/heal-findings and POST

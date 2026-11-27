@@ -683,6 +683,7 @@ export function restrictedHoldingNothing(
  * and making an ontology open Ask; the Explorer's graph opens Records, and
  * an ontology's other pages its overview.
  *
+ *     granteeRedirect("/decisions/o/f") // undefined
  *     granteeRedirect("/data/connections/c") // "/ask"
  *     granteeRedirect("/explore/o") // "/explore/o/records"
  *     granteeRedirect("/ontology/o/loads/l") // "/ontology/o"
@@ -701,8 +702,10 @@ export function granteeRedirect(
     .split("/")
     .filter(Boolean);
   switch (first) {
+    // Decisions found in what its grants cover, filtered as the API filters.
     case "":
     case "ask":
+    case "decisions":
       return undefined;
     case "ontology":
       if (second === "new" || second === "sample") return "/ask";

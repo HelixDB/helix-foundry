@@ -31,7 +31,8 @@ export type PapiArea =
   | "automations"
   | "access"
   | "slack"
-  | "apps";
+  | "apps"
+  | "decisions";
 export type PapiRoute = {
   area: PapiArea;
   method: HttpMethod;
@@ -707,6 +708,104 @@ export const papiRoutes = [
     area: "ontology",
     method: "GET",
     path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/review-decisions",
+  },
+
+  // Decisions: an ontology's findings, goals and hunts, and the workspace's
+  // switches for them (the settings are not a grantee's).
+  {
+    area: "decisions",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/findings-summary",
+  },
+  {
+    area: "decisions",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/findings-settings",
+  },
+  {
+    area: "decisions",
+    method: "PATCH",
+    path: "/v1/workspaces/{workspaceId}/foundry/findings-settings",
+  },
+  {
+    area: "decisions",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings",
+  },
+  {
+    area: "decisions",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings/{fingerprint}",
+  },
+  {
+    area: "decisions",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings/{fingerprint}:check",
+  },
+  {
+    area: "decisions",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings/{fingerprint}:acknowledge",
+  },
+  {
+    area: "decisions",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings/{fingerprint}:accept",
+  },
+  {
+    area: "decisions",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings/{fingerprint}:dismiss",
+  },
+  {
+    area: "decisions",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings/{fingerprint}:restore",
+  },
+  {
+    area: "decisions",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/findings:discover",
+  },
+  {
+    area: "decisions",
+    method: "GET",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals",
+  },
+  {
+    area: "decisions",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals",
+  },
+  {
+    area: "decisions",
+    method: "PATCH",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals/{goalId}",
+  },
+  {
+    area: "decisions",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals/{goalId}:archive",
+  },
+  {
+    area: "decisions",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals:draft-hunt",
+  },
+  {
+    area: "decisions",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals:dry-run",
+  },
+  {
+    area: "decisions",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals/{goalId}/variants/{variant}:confirm",
+  },
+  {
+    area: "decisions",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/goals/{goalId}/variants/{variant}:dismiss",
   },
   {
     area: "ontology",

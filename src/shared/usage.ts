@@ -32,6 +32,8 @@ export const MASK_PATTERNS = [
   "/explore/*/entities/*",
   "/explore/*",
   "/ask/*",
+  "/decisions/*/*",
+  "/decisions/*",
   "/dashboards/*",
   "/workflows/new/**",
   "/workflows/*/runs/*",

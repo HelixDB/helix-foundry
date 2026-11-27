@@ -17,9 +17,10 @@ import {
 // other sections' panels beside it.
 
 describe("the sections", () => {
-  it("lists Ask first, then Dashboards, Workflows and Ontologies, with Connectors at the foot", () => {
+  it("lists Ask first, then Decisions, Dashboards, Workflows and Ontologies, with Connectors at the foot", () => {
     expect(primaryNav.map((n) => [n.label, n.to])).toEqual([
       ["Analyst", "/ask"],
+      ["Decisions", "/decisions"],
       ["Dashboards", "/dashboards"],
       ["Workflows", "/workflows"],
       ["Ontologies", "/ontology"],
@@ -31,6 +32,7 @@ describe("the sections", () => {
     // The palette and the fallback list them in the sidebar's order.
     expect(linkedSections.map((n) => n.id)).toEqual([
       "ask",
+      "decisions",
       "dashboards",
       "automations",
       "ontology",
@@ -39,9 +41,10 @@ describe("the sections", () => {
     ]);
   });
 
-  it("gives a grantee Analyst, Dashboards and Ontologies", () => {
+  it("gives a grantee Analyst, Decisions, Dashboards and Ontologies", () => {
     expect(granteeNav.map((n) => [n.id, n.label])).toEqual([
       ["ask", "Analyst"],
+      ["decisions", "Decisions"],
       ["dashboards", "Dashboards"],
       ["ontology", "Ontologies"],
     ]);
@@ -76,6 +79,7 @@ describe("on a build with Founder", () => {
     });
     expect(nav.granteeNav.map((n) => [n.id, n.label, n.to])).toEqual([
       ["ask", "Founder", "/ask"],
+      ["decisions", "Decisions", "/decisions"],
       ["dashboards", "Dashboards", "/dashboards"],
       ["ontology", "Ontologies", "/ontology"],
     ]);
@@ -96,6 +100,8 @@ describe("activeSection", () => {
     expect(activeSection("/data/connections/conn_1")).toBe("data");
     expect(activeSection("/settings/ai")).toBe("settings");
     expect(activeSection("/workflows/a/runs/r")).toBe("automations");
+    expect(activeSection("/decisions/ont_1/f3a9")).toBe("decisions");
+    expect(activeSection("/decisionsx")).toBeUndefined();
     expect(activeSection("/asks")).toBeUndefined();
     expect(activeSection("/nowhere")).toBeUndefined();
   });

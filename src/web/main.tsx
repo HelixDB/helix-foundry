@@ -94,6 +94,7 @@ const data = () => import("./areas/data"),
   ontology = () => import("./areas/ontology"),
   dashboards = () => import("./areas/dashboards"),
   automations = () => import("./areas/automations"),
+  decisions = () => import("./areas/decisions"),
   workspace = () => import("./areas/workspace");
 const SettingsRoutes = area(workspace, "SettingsRoutes"),
   // Slack's return from adding Helix Foundry, and its link to a person.
@@ -102,14 +103,15 @@ const SettingsRoutes = area(workspace, "SettingsRoutes"),
   RelayRoutes = area(workspace, "RelayRoutes"),
   // A partner app's request to read a workspace (hosted, where offered).
   OAuthRoutes = area(workspace, "OAuthRoutes");
-// Data, Ontology, Dashboards and Automations (Workflows, at /workflows) own
-// their whole URL prefix, and the
+// Data, Ontology, Decisions, Dashboards and Automations (Workflows, at
+// /workflows) own their whole URL prefix, and the
 // Ontology area also the Explorer's and Ask's: each *Routes component holds
 // its nested route table.
 const DataRoutes = area(data, "DataRoutes"),
   OntologyRoutes = area(ontology, "OntologyRoutes"),
   ExploreRoutes = area(ontology, "ExploreRoutes"),
   AskRoutes = area(ontology, "AskRoutes"),
+  DecisionsRoutes = area(decisions, "DecisionsRoutes"),
   DashboardsRoutes = area(dashboards, "DashboardsRoutes"),
   AutomationsRoutes = area(automations, "AutomationsRoutes");
 // Where a provider returns from connecting a source by signing in, where
@@ -203,6 +205,7 @@ function WorkspaceRoutes({
       <Route path="/ontology/*" element={<OntologyRoutes />} />
       <Route path="/explore/*" element={offered(<ExploreRoutes />)} />
       <Route path="/ask/*" element={offered(<AskRoutes />)} />
+      <Route path="/decisions/*" element={offered(<DecisionsRoutes />)} />
       <Route path="/dashboards/*" element={offered(<DashboardsRoutes />)} />
       <Route path="/workflows/*" element={offered(<AutomationsRoutes />)} />
       <Route path="/automations/*" element={<ToWorkflows />} />

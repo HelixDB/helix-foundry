@@ -3,6 +3,7 @@ import {
   Cable,
   LayoutDashboard,
   Rocket,
+  Scale,
   Settings,
   Shapes,
   Sparkles,
@@ -22,6 +23,7 @@ import type {
 import { automationsShell } from "../areas/automations/shell";
 import { dashboardsShell } from "../areas/dashboards/shell";
 import { dataShell } from "../areas/data/shell";
+import { decisionsShell } from "../areas/decisions/shell";
 import { ontologyShell } from "../areas/ontology/shell";
 import { workspaceShell } from "../areas/workspace/shell";
 
@@ -38,6 +40,7 @@ export type NavItem = {
 const areas: AreaShell[] = [
   dataShell,
   ontologyShell,
+  decisionsShell,
   dashboardsShell,
   automationsShell,
   workspaceShell,
@@ -63,6 +66,9 @@ const ask = (label: string, icon: LucideIcon) =>
   item("ask", "/ask", label, icon, ["/ask"]);
 export const primaryNav: NavItem[] = [
   FOUNDER ? ask("Founder", Bot) : ask("Analyst", Sparkles),
+  // What an ontology's findings runs published: insights, changes, decisions
+  // and leads, each with its proof.
+  item("decisions", "/decisions", "Decisions", Scale, ["/decisions"]),
   // Tiles of queries over ontologies' loads, pinned ones first.
   item("dashboards", "/dashboards", "Dashboards", LayoutDashboard, [
     "/dashboards",
@@ -89,11 +95,16 @@ export const navSection = (id: SectionId | undefined) =>
   (id && shownAs[id]) || id;
 // A grantee's sections (a member restricted to what source grants give):
 // Ask (Founder, read-only, with Founder in the build; else the Analyst), the
-// pinned dashboards and the ontologies its grants cover (with their
+// decisions found in what its grants cover, the pinned dashboards and the
+// ontologies its grants cover (with their
 // Explorer, whose Records read their shared loads; there is no graph for
 // it). Workflows are people's: a grantee has none.
 export const granteeNav: NavItem[] = primaryNav.filter(
-  (n) => n.id === "ask" || n.id === "dashboards" || n.id === "ontology",
+  (n) =>
+    n.id === "ask" ||
+    n.id === "decisions" ||
+    n.id === "dashboards" ||
+    n.id === "ontology",
 );
 // While the workspace is onboarding, its one section: the wizard, so Settings
 // (where an AI provider is chosen) has a way back.

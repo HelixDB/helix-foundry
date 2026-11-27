@@ -28,6 +28,13 @@ import type { WizardStepId } from "./areas/ontology/model";
 import { sampleAnswerTiming, sampleLoadTiming } from "./areas/ontology/sample";
 import type { AgentOperation } from "./areas/agent/model";
 import type { TemplateId } from "./areas/automations/model";
+import type {
+  DismissReason,
+  Family,
+  FindingKind,
+  HuntCannot,
+  StatusKind,
+} from "./areas/decisions/model";
 import type { Decidable, RuleId } from "./areas/reviews/advice";
 import type { SectionId } from "./shell/types";
 import type { PaidTier, Tier } from "./areas/workspace/plan";
@@ -95,6 +102,13 @@ export type SyncFrom =
  * know.
  */
 export type AgentSection = SectionId | "none";
+
+/** What a finding's events say of it: its kind and family, and the status it had when the person acted. */
+export type FindingProperties = {
+  kind: FindingKind;
+  family: Family;
+  status: StatusKind;
+};
 export type AgentOperationName = AgentOperation | "other";
 
 /** A dashboard call that may be refused (src/web/areas/dashboards/queries.ts). */
@@ -416,6 +430,26 @@ export type AnalyticsEvents = {
   review_nudge_shown: { size_bucket: SizeBucket };
   review_nudge_started: { size_bucket: SizeBucket };
   graph_exported: undefined;
+  // Decisions (areas/decisions): a finding opened, and what a person did
+  // with it. A re-check says whether every claim still held; a dismissed
+  // lead also reports its reason.
+  finding_viewed: FindingProperties;
+  finding_acknowledged: FindingProperties;
+  finding_accepted: FindingProperties;
+  finding_dismissed: FindingProperties;
+  finding_restored: FindingProperties;
+  finding_rechecked: FindingProperties & { holds: boolean };
+  lead_dismissed: { reason: DismissReason };
+  // A goal made, by what it measures (a metric, a hunt, or neither).
+  goal_created: { kind: "unmeasured" | "metric" | "hunt" };
+  // A hunt drafted from words (areas/decisions/hunt.tsx): drafted, or why it couldn't be.
+  hunt_drafted: { outcome: "draft" | HuntCannot };
+  // Hunt now on a goal.
+  hunt_requested: undefined;
+  // Settings › Decisions: one event for each switch changed.
+  findings_settings_changed: {
+    field: "enabled" | "agent" | "cap" | "muted_families";
+  };
   // Use cases (the Usage pages; the events keep their workflow_ names): an
   // agent's task, and the prompt that has an agent run it.
   workflow_created: undefined;
@@ -884,6 +918,7 @@ const SECTIONS: readonly AgentSection[] = [
   "ontology",
   "explore",
   "ask",
+  "decisions",
   "settings",
   "none",
 ];

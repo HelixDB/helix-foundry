@@ -7,6 +7,7 @@ export type SectionId =
   | "ontology"
   | "explore"
   | "ask"
+  | "decisions"
   | "dashboards"
   | "automations"
   | "settings";
