@@ -255,7 +255,18 @@ describe("parseSpec", () => {
     expect(
       ok({ kind: "finding_opened", ontology_id: "o1", finding_kind: "lead" }),
     ).toBe(true);
+    expect(
+      ok({
+        kind: "finding_opened",
+        ontology_id: "o1",
+        finding_kind: "lead",
+        family: "hunt",
+        goal_id: "g1",
+      }),
+    ).toBe(true);
     for (const wrong of [
+      { kind: "finding_opened", ontology_id: "o1", family: "vibes" },
+      { kind: "finding_opened", ontology_id: "o1", goal_id: "a b" },
       { kind: "finding_opened" },
       { kind: "finding_opened", ontology_id: "o1", finding_kind: "hunch" },
       { kind: "finding_opened", ontology_id: "o1", at_least: 5 },
@@ -395,6 +406,14 @@ describe("parseSpec", () => {
     );
     expect(one(most)).toBe(
       "node if can't check node start: a count is a Founder step's, or a document_arrived, sync_finished or reviews_waiting trigger's",
+    );
+    // Findings carry no count a condition may check.
+    const opened = node("start", "trigger", {
+      kind: "finding_opened",
+      ontology_id: "o1",
+    });
+    expect(error(spec([opened, most], [{ from: "start", to: "if" }]))).toMatch(
+      /^node if can't check node start: a count is/,
     );
     // A count follows the documents that arrived.
     const arrived = node("start", "trigger", {
@@ -613,6 +632,12 @@ describe("parseSpec", () => {
         expect(canonicalJson(filled.spec)).toContain(
           '{"kind":"finding_opened","ontology_id":"o1","finding_kind":"decision"}',
         );
+      if (t.id === "decisions-digest") {
+        expect(t.title).toBe("Email me when new decisions open");
+        expect(canonicalJson(filled.spec)).toContain(
+          '"message":"New decisions opened"',
+        );
+      }
       const empty = t.build({ timeZone: "UTC" });
       const missing = empty.spec.nodes.map(incomplete).filter(Boolean);
       expect(missing.length, t.id).toBe(

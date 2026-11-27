@@ -104,6 +104,27 @@ export function here(): string {
 // ---------------------------------------------------------------- reading
 
 const id = z.string().regex(TARGET_ID);
+/** The finding families a finding_opened trigger may narrow to (the backend's FindingFamilies). */
+const FINDING_FAMILIES = [
+  "volume",
+  "breaks",
+  "mix",
+  "trend",
+  "freshness",
+  "coverage",
+  "flags",
+  "concentration",
+  "outlier",
+  "cycle_time",
+  "segment_trend",
+  "hub",
+  "source_gap",
+  "goal_progress",
+  "long_trend",
+  "cohort",
+  "hunt",
+] as const;
+
 /** What a finding_opened trigger waits for, by its kind filter. */
 const FINDING_WORDS: Record<string, string> = {
   insight: "an insight",
@@ -177,7 +198,7 @@ const TRIGGER = z.union([
     finding_kind: z
       .enum(["insight", "change", "decision", "lead", "emerging"])
       .optional(),
-    family: z.string().min(1).optional(),
+    family: z.enum(FINDING_FAMILIES).optional(),
     goal_id: id.optional(),
   }),
   z.strictObject({ kind: z.literal("manual") }),
@@ -1650,7 +1671,7 @@ export const TEMPLATES: readonly Template[] = [
           {
             id: "email",
             kind: "notify",
-            config: { message: "A new decision is open" },
+            config: { message: "New decisions opened" },
             position: at(0, ROW),
           },
         ],

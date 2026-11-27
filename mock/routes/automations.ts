@@ -54,9 +54,16 @@ import {
 import { dashboardRoute, storedDashboard } from "./dashboards";
 import { dataRoutes, syncsEnded, storedConnector } from "./data";
 import { documentSets, documentsArrived } from "./documents";
-import { loadsEnded, queueLoad } from "./loads";
+import {
+  currentLoadId,
+  currentLoadVersionId,
+  loadsEnded,
+  queueLoad,
+} from "./loads";
 import { ontologyById } from "./ontologies";
 import { openReviews } from "./review-cards";
+import { findingsOn } from "../findings/viewer";
+import { current, kindName, settingsOf } from "../findings/store";
 import { currentVersionOf, draftsEnded } from "./ontology";
 import {
   automationDeleted,
@@ -96,6 +103,11 @@ import { manages } from "./workspaces";
 //   (reviewsFiredOn, the load it fired on): again for a new load, or after
 //   the count fell below its threshold (armed again, with no run) and rose
 //   past it;
+// - a finding_opened trigger finds, past its cursor, the findings of its
+//   ontology's current load first seen since (./findings: the findings the
+//   mock's run made), narrowed by its kind, family and goal, never those of
+//   a muted family, and fires one run for what matched; a lead that reopens
+//   keeps its first-seen time, so it is not found again here;
 // - a run walks one step every `automationStepMs` (500): an action runs the
 //   mock's real sync, load or publish as the owner; an Assistant step
 //   queues an Assistant turn of kind automation in the run's thread, run by
@@ -299,7 +311,8 @@ function checkedSpec(ws: string, raw: unknown): AutomationSpec | MockReply {
     if (
       t.kind === "load_ready" ||
       t.kind === "generation_finished" ||
-      t.kind === "reviews_waiting"
+      t.kind === "reviews_waiting" ||
+      t.kind === "finding_opened"
     )
       named.push([
         "ontology",
@@ -360,7 +373,8 @@ function automationOut(
       ? t.connector_id
       : t.kind === "load_ready" ||
           t.kind === "generation_finished" ||
-          t.kind === "reviews_waiting"
+          t.kind === "reviews_waiting" ||
+          t.kind === "finding_opened"
         ? t.ontology_id
         : t.kind === "document_arrived"
           ? t.set_id
@@ -598,7 +612,11 @@ function work(ws: string) {
     // Work its own runs started, directly or through automations they set
     // off, or past MAX_CHAIN_DEPTH runs, is skipped (the backend's loops).
     const what =
-      t.kind === "load_ready" || t.kind === "reviews_waiting" ? "load" : "sync";
+      t.kind === "load_ready" ||
+      t.kind === "reviews_waiting" ||
+      t.kind === "finding_opened"
+        ? "load"
+        : "sync";
     const loopOf = (id: string) => {
       const c = state.causes.get(id);
       if (!c) return "";
@@ -631,6 +649,46 @@ function work(ws: string) {
           Object.assign(a, { reviewsFiredOn: w.loadId, cursor: Date.now() });
       } else if (open < t.at_least && a.reviewsFiredOn === w.loadId)
         Object.assign(a, { reviewsFiredOn: null, cursor: Date.now() });
+      continue;
+    }
+    if (t.kind === "finding_opened") {
+      const o = ontologyById(t.ontology_id);
+      const loadId = o ? currentLoadId(o.id) : undefined;
+      if (!o || o.workspaceId !== ws || !loadId || !findingsOn(ws)) continue;
+      const set = settingsOf(ws);
+      const st = current(
+        o.id,
+        loadId,
+        currentLoadVersionId(o.id),
+        set.agentEnabled,
+      );
+      const opened = [...(st?.items.values() ?? [])]
+        .filter(
+          (i) =>
+            Date.parse(i.firstSeenAt) > a.cursor! &&
+            !set.mutedFamilies.includes(i.finding.family) &&
+            (!t.finding_kind || kindName(i.finding) === t.finding_kind) &&
+            (!t.family ||
+              i.finding.family ===
+                `FOUNDRY_FINDING_FAMILY_${t.family.toUpperCase()}`) &&
+            (!t.goal_id || i.finding.goalId === t.goal_id),
+        )
+        .sort((x, y) => x.firstSeenAt.localeCompare(y.firstSeenAt));
+      if (!opened.length) continue;
+      const last = opened[opened.length - 1]!;
+      const n = opened.length;
+      const fired = fire(
+        a,
+        `finding_opened:${last.finding.fingerprint}`,
+        { kind: t.kind, at: last.firstSeenAt, count: n },
+        {
+          summary: `${n === 1 ? "A finding opened" : `${n} findings opened`} in its ontology.`,
+          count: n,
+        },
+        false,
+        loopOf(loadId),
+      );
+      if (fired) a.cursor = Date.parse(last.firstSeenAt);
       continue;
     }
     const found = ended(t).filter((e) => e.at > a.cursor!);

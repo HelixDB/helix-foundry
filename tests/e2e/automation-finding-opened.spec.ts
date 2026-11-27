@@ -1,5 +1,15 @@
 import type { Page } from "@playwright/test";
-import { choose, expect, signIn, test } from "./support/mock";
+import {
+  choose,
+  expect,
+  loadContracts,
+  mock,
+  postToWfe,
+  signIn,
+  test,
+} from "./support/mock";
+
+const A = "/v1/workspaces/ws_acme/foundry/automations";
 
 // The finding_opened trigger in the workflow editor: its template, "Email me
 // when new decisions open", and the picker's kind-of-finding filter.
@@ -48,4 +58,55 @@ test("the trigger picker offers findings", async ({ page }) => {
   await expect(
     page.getByRole("option", { name: "When a finding opens in an ontology" }),
   ).toBeVisible();
+});
+
+test("runs once when a decision opens, and not for what was open before", async ({
+  page,
+}) => {
+  await mock.configure({ automationStepMs: 100 });
+  await signIn(page);
+  await loadContracts(page);
+  const at = (y: number) => ({ x: 0, y });
+  const made = (
+    await postToWfe(page, A, {
+      name: "New decisions",
+      clientToken: "e2e-new-decisions",
+      specJson: JSON.stringify({
+        v: 1,
+        nodes: [
+          {
+            id: "start",
+            kind: "trigger",
+            config: {
+              kind: "finding_opened",
+              ontology_id: "ont_acme_contracts",
+              finding_kind: "decision",
+            },
+            position: at(0),
+          },
+          {
+            id: "email",
+            kind: "notify",
+            config: { message: "New decisions opened" },
+            position: at(150),
+          },
+        ],
+        edges: [{ from: "start", to: "email" }],
+      }),
+    })
+  ).automation;
+  await postToWfe(page, `${A}/${made.id}:approve`, {
+    expectedRevision: made.revision,
+  });
+  // The leads and insights already open are not decisions: no run.
+  await page.goto(`/workflows/${made.id}?tab=runs`);
+  await expect(page.getByText("No runs yet")).toBeVisible();
+  // The next load brings a decision.
+  await mock.configure({ findingsShift: true });
+  await page.goto(`/workflows/${made.id}?tab=runs`);
+  await expect(
+    page
+      .getByRole("list", { name: "Runs" })
+      .getByRole("link", { name: /A finding opened in “Customer contracts”/ }),
+  ).toHaveCount(1, { timeout: 20_000 });
 });
