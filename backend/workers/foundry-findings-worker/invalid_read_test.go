@@ -88,6 +88,36 @@ func TestSwarmReaderFindsTheItemsAMalformedCallIsRefusedFor(t *testing.T) {
 	})
 }
 
+// An item the contract refuses is answered with the contract's words, without a call; the items beside it are read, and
+// the answers keep their places.
+func TestSwarmReaderAnswersAContractRefusalInItsWords(t *testing.T) {
+	ctx := context.Background()
+	stamp := findings.Stamp{LoadID: "load", State: findings.LoadState{LoadID: "load", Rev: 7}}
+	good := json.RawMessage(`{"query":{"tag":"a"}}`)
+	notAKind := json.RawMessage(`{"bogus":{}}`)
+	notAnObject := json.RawMessage(`{"query":[1]}`)
+	t.Run("between good items", func(t *testing.T) {
+		rd := &refusingReader{stamp: stamp}
+		got, err := swarmReader{r: rd, stamp: stamp}.Read(ctx, []json.RawMessage{good, notAKind, good, notAnObject})
+		require.NoError(t, err)
+		require.Len(t, got.Outcomes, 4)
+		assert.IsType(t, findings.Answered{}, got.Outcomes[0])
+		assert.Contains(t, got.Outcomes[1].(findings.Refused).Why, `"bogus"; it must be one of`)
+		assert.IsType(t, findings.Answered{}, got.Outcomes[2])
+		assert.Contains(t, got.Outcomes[3].(findings.Refused).Why, "must be an object")
+		require.Len(t, rd.calls, 1)
+		assert.Len(t, rd.calls[0], 2, "only the items the contract takes were sent")
+	})
+	t.Run("every item", func(t *testing.T) {
+		rd := &refusingReader{stamp: stamp}
+		got, err := swarmReader{r: rd, stamp: stamp}.Read(ctx, []json.RawMessage{notAKind})
+		require.NoError(t, err)
+		assert.IsType(t, findings.Refused{}, got.Outcomes[0])
+		assert.Empty(t, rd.calls, "nothing was read")
+		assert.Equal(t, stamp, got.Stamp)
+	})
+}
+
 // foundry-read's InvalidArgument is a refusal before any request of Helix's: it costs the day nothing and is its own
 // failure, which the code's reads treat as the bug it is.
 func TestAMalformedCallIsAnInvalidReadThatCostsNothing(t *testing.T) {

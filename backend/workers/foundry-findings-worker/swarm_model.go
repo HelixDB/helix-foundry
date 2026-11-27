@@ -12,6 +12,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/findings/swarm"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -256,7 +257,40 @@ type swarmReader struct {
 	stamp findings.Stamp
 }
 
+// Read answers the items the contract refuses with its words, as the engine would a malformed item, and reads the rest.
 func (s swarmReader) Read(ctx context.Context, items []json.RawMessage) (swarm.Reply, error) {
+	var good []json.RawMessage
+	refusal := make([]string, len(items))
+	for i, it := range items {
+		if _, err := ontologyagent.ParseReads("[" + string(it) + "]"); err != nil {
+			refusal[i] = err.Error()
+			continue
+		}
+		good = append(good, it)
+	}
+	if len(good) == len(items) {
+		return s.read(ctx, items)
+	}
+	reply := swarm.Reply{Stamp: s.stamp}
+	if len(good) > 0 {
+		var err error
+		if reply, err = s.read(ctx, good); err != nil {
+			return swarm.Reply{}, err
+		}
+	}
+	outcomes := make([]findings.Outcome, len(items))
+	for i, why := range refusal {
+		if why != "" {
+			outcomes[i] = findings.Refused{Why: why}
+			continue
+		}
+		outcomes[i], reply.Outcomes = reply.Outcomes[0], reply.Outcomes[1:]
+	}
+	reply.Outcomes = outcomes
+	return reply, nil
+}
+
+func (s swarmReader) read(ctx context.Context, items []json.RawMessage) (swarm.Reply, error) {
 	reply, err := s.r.Read(ctx, items)
 	var re *ReadError
 	switch {
@@ -278,11 +312,11 @@ func (s swarmReader) refuse(ctx context.Context, items []json.RawMessage, re *Re
 	if len(items) == 1 {
 		return swarm.Reply{Stamp: s.stamp, Outcomes: []findings.Outcome{findings.Refused{Why: status.Convert(re.Err).Message()}}}, nil
 	}
-	first, err := s.Read(ctx, items[:len(items)/2])
+	first, err := s.read(ctx, items[:len(items)/2])
 	if err != nil {
 		return swarm.Reply{}, err
 	}
-	second, err := s.Read(ctx, items[len(items)/2:])
+	second, err := s.read(ctx, items[len(items)/2:])
 	if err != nil {
 		return swarm.Reply{}, err
 	}
