@@ -2037,7 +2037,7 @@ const huntJson = JSON.stringify(HUNT, null, 2) + "\n";
 const DRAFTS = [
   {
     id: "thesis",
-    text: "Devtools companies in Europe that we passed on at seed, or that sat in our CRM and we never met, that later raised a Series A or at least 5 million.",
+    text: "Devtools companies in Europe that we passed on at seed, or that sat in our CRM and that we never decided on or spoke to in the last six months, that later raised a Series A or at least 5 million.",
     intent: {
       sectorIn: intentSectors,
       stage: "seed",
@@ -2082,7 +2082,7 @@ const DRAFTS = [
   },
   {
     id: "devtools_us_cold",
-    text: "US developer tools companies that sat in our CRM and we never met, that later raised 5 million or more.",
+    text: "US developer tools companies that sat in our CRM and that we never decided on or spoke to in the last six months, that later raised 5 million or more.",
     intent: {
       sectorIn: intentSectors,
       stage: "*",
