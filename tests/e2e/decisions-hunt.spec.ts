@@ -197,10 +197,11 @@ test("a suggested variant waits for Confirm, which bumps the criteria's revision
   const variant = hunt.getByRole("group", { name: "Suggested change" });
   await expect(variant).toContainText("Suggested: +8 customers");
   // Nothing changed yet: the criteria still read as before.
-  await expect(hunt).not.toContainText("voided");
+  const criteria = hunt.locator(".dg-words");
+  await expect(criteria).not.toContainText("voided");
   await variant.getByRole("button", { name: "Confirm" }).click();
   await expect(variant).toBeHidden();
-  await expect(hunt).toContainText("voided");
+  await expect(criteria).toContainText("voided");
 });
 
 test("a dismissed variant is gone", async ({ page }) => {
@@ -256,4 +257,42 @@ test("goal text from the server is shown as text", async ({ page }) => {
     "<img src=x onerror=alert(1)> and <b>bold</b>",
   );
   await expect(goals(page).locator("img, b")).toHaveCount(0);
+});
+
+// The leads a hunt found (the Leads tab is Decisions'): one dismissed as
+// already handled comes back when a success dated after it appears; one whose
+// gap stopped holding reads "Acted on".
+const D = "/decisions/ont_acme_contracts";
+const main = (page: Page) => page.getByRole("main");
+const lead = (page: Page, name: RegExp) =>
+  main(page).getByRole("link", { name });
+
+test("a lead dismissed as already handled comes back when a later success appears", async ({
+  page,
+}) => {
+  await page.goto(`${D}?tab=leads`);
+  await lead(page, /Silverbirch Travel/).click();
+  await main(page).getByRole("button", { name: "Dismiss" }).click();
+  const why = page.getByRole("dialog", { name: "Dismiss this lead" });
+  await why.getByRole("radio", { name: /^Already handled/ }).check();
+  await why.getByRole("button", { name: "Dismiss" }).click();
+  await expect(main(page).getByRole("button", { name: "Restore" })).toBeVisible(
+    {
+      timeout: 15_000,
+    },
+  );
+  await page.goto(`${D}?tab=leads`);
+  await expect(lead(page, /Silverbirch Travel/)).toHaveCount(0);
+  // A paid invoice dated after the dismissal is a new round.
+  await mock.configure({ findingsLeadShift: true });
+  await page.goto(`${D}?tab=leads`);
+  await expect(lead(page, /Silverbirch Travel/)).toBeVisible();
+});
+
+test("a lead whose gap stopped holding is acted on", async ({ page }) => {
+  await mock.configure({ findingsLeadActed: true });
+  await page.goto(`${D}?tab=leads`);
+  const gone = main(page).getByRole("region", { name: "No longer holds" });
+  await expect(gone).toContainText("Vantor");
+  await expect(gone).toContainText("Acted on");
 });
