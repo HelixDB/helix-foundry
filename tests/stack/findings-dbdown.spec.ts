@@ -55,6 +55,7 @@ test("down: a run asked for while HelixDB is stopped ends without publishing", a
       : undefined;
   });
   console.log("RUN WHILE DOWN", JSON.stringify(ended.latestRun));
+  expect(ended.latestRun.status).toBe("FOUNDRY_FINDING_RUN_STATUS_PAUSED");
   expect(ended.findings).toEqual([]);
 });
 
