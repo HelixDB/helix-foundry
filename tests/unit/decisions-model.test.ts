@@ -70,6 +70,7 @@ import {
   type Parsed,
 } from "@/web/areas/decisions/model";
 import { decisionsPaths } from "@/web/areas/decisions/paths";
+import { decisionsShell } from "@/web/areas/decisions/shell";
 
 // The Decisions area's logic (areas/decisions/model.ts, api.ts, paths.ts):
 // every answer of the findings and goals routes is read without trust into
@@ -80,6 +81,10 @@ vi.mock("@/web/api", async (actual) => ({
   api: vi.fn(),
 }));
 vi.mock("@/web/analytics", () => ({ trackEvent: vi.fn() }));
+const lastOpened = vi.hoisted(() => ({ id: "" }));
+vi.mock("@/web/areas/ontology/scope", () => ({
+  lastOntology: () => lastOpened.id,
+}));
 const call = vi.mocked(api);
 const track = vi.mocked(trackEvent);
 beforeEach(() => {
@@ -3074,5 +3079,36 @@ describe("a model left out for its provider", () => {
     expect(runNote(r, false, "No AI provider is set up.")[0]!.text).toBe(
       "Decisions need an AI provider that takes several calls at once; insights still appear. No AI provider is set up.",
     );
+  });
+});
+
+describe("the palette group", () => {
+  const load = decisionsShell.palette![0]!.load;
+  it("lists the open findings of the ontology last opened, with where they stand", async () => {
+    lastOpened.id = "o 1";
+    call.mockResolvedValueOnce({ findings: [base(), lead()] });
+    const items = await load("w1");
+    expect(items).toEqual([
+      {
+        id: FP,
+        title: "There are 412 rule breaks.",
+        subtitle: "Insight · New",
+        href: `/decisions/o%201/${FP}`,
+      },
+      {
+        id: FP,
+        title: "There are 412 rule breaks.",
+        subtitle: "Lead · New",
+        href: `/decisions/o%201/${FP}`,
+      },
+    ]);
+    expect(call.mock.calls[0]![0]).toContain(
+      "/ontologies/o%201/findings?status=FOUNDRY_FINDING_STATUS_NEW&status=FOUNDRY_FINDING_STATUS_ACKNOWLEDGED&status=FOUNDRY_FINDING_STATUS_ACCEPTED&status=FOUNDRY_FINDING_STATUS_STALE",
+    );
+  });
+  it("lists nothing before an ontology was opened", async () => {
+    lastOpened.id = "";
+    expect(await load("w1")).toEqual([]);
+    expect(call).not.toHaveBeenCalled();
   });
 });

@@ -237,3 +237,52 @@ test("says where the run stands: nothing yet, in progress, stopped, failed, paus
     "Decisions are off",
   );
 });
+
+test("a lead: why it fits and why it was missed, Following up, a dismissal that needs its reason, and acted on", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  await page.goto(`${O}?tab=leads`);
+  await row(page, /Easton Marine Supplies/).click();
+  // Its subject is named, and links to its page.
+  await expect(
+    main(page)
+      .getByText("About")
+      .locator("..")
+      .getByRole("link", { name: "Easton Marine Supplies" }),
+  ).toHaveAttribute("href", /\/explore\/ont_acme_contracts\/entities\//);
+  await expect(
+    main(page).getByRole("region", { name: "Why it fits" }),
+  ).toBeVisible();
+  // Without a success the lead says "Not pursued", never "Missed".
+  await expect(
+    main(page).getByRole("region", { name: "Why it was missed" }),
+  ).toContainText("Not pursued: no later success is recorded.");
+
+  await main(page).getByRole("button", { name: "Following up" }).click();
+  await expect(main(page).getByText("Following up").first()).toBeVisible();
+  await expect(
+    main(page).getByRole("button", { name: "Following up" }),
+  ).toHaveCount(0);
+
+  // A lead is dismissed with a reason, which the dialog insists on.
+  await main(page).getByRole("button", { name: "Dismiss" }).click();
+  const dialog = page.getByRole("dialog", { name: "Dismiss this lead" });
+  await expect(dialog.getByRole("button", { name: "Dismiss" })).toBeDisabled();
+  await dialog.getByRole("radio", { name: /^Already handled/ }).check();
+  await dialog.getByRole("button", { name: "Dismiss" }).click();
+  await expect(main(page).getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect(main(page).getByRole("button", { name: "Restore" })).toBeVisible(
+    {
+      timeout: 15_000,
+    },
+  );
+
+  // A gap that stops holding while it still fits: acted on, under No longer holds.
+  await mock.configure({ findingsLeadActed: true });
+  await page.goto(`${O}?tab=leads`);
+  const gone = main(page).getByRole("region", { name: "No longer holds" });
+  await expect(gone).toContainText("Harrowgate Apparel GmbH");
+  await expect(gone).toContainText("Acted on");
+});

@@ -285,6 +285,16 @@ function FindingBody({ finding: f, back }: { finding: Finding; back: string }) {
   const canDismiss = manage && !pending && (open || status.kind === "stale");
   const canRestore = manage && !pending && status.kind === "dismissed";
   const title = findingTitle(f);
+  // A lead is about its subject first, then the entities its evidence names.
+  const about =
+    f.kind === "lead"
+      ? [
+          f.subject,
+          ...f.base.targets.filter(
+            (t) => t.type !== f.subject.type || t.id !== f.subject.id,
+          ),
+        ]
+      : f.base.targets;
 
   // Evidence by where it is shown: each once, those the Why and Where it
   // comes from sections draw left to their sections.
@@ -478,10 +488,10 @@ function FindingBody({ finding: f, back }: { finding: Finding; back: string }) {
       <p className="dd-words" aria-label="What it says">
         <Words segments={f.base.segments} proof={parsed} onShow={show} />
       </p>
-      {f.base.targets.length > 0 && (
+      {about.length > 0 && (
         <p className="dd-targets">
           About{" "}
-          {f.base.targets.map((t, i) => (
+          {about.map((t, i) => (
             <span key={`${t.type}:${t.id}`}>
               {i > 0 && ", "}
               <EntityLink entity={t} view={view} />
