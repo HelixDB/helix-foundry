@@ -321,3 +321,14 @@ func TestDraftGoalTextIsDataToTheFrame(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(user, "<goal>"))
 	assert.NotContains(t, model.requests[0].System, "Ignore the rules")
 }
+
+func TestDraftTakesAMovingWindowOnADate(t *testing.T) {
+	sketch := `{"subject":"Company","match":[{"name":"m","any":[{"start":{"type":"Company","where":[]},"steps":[]}]}],
+	 "alternatives":[{"name":"a","anchor":{"known":{"name":"k","any":[{"start":{"type":"Company","where":[]},"steps":[],"date":{"at":0,"prop":"first_seen_on"}}]}},
+	  "absent":[{"name":"recent","any":[{"start":{"type":"Company","where":[]},"steps":[{"via":"deal_for","dir":"in","to":"Deal","where":[{"prop":"status_since","op":">=","value":"today-180d"}]}]}]}]}]}`
+	got, err := parseDraft(groundSchema(), nil, json.RawMessage(sketch))
+	require.NoError(t, err)
+	out, err := got.criteria.JSON()
+	require.NoError(t, err)
+	assert.Contains(t, string(out), `"value":"today-180d"`)
+}
