@@ -15,14 +15,14 @@ import (
 // finds "Developer Tools". They are the engine's `values|T|P` measures, read as the caller, and are data: they reach the
 // model wrapped as untrusted.
 const (
-	draftValueProps    = 12
-	draftValuesPerType = 3
+	draftValueProps    = 40
+	draftValuesPerType = 8
 	draftValuesShown   = 20
 	draftValueBytes    = 60
 )
 
-// topValues reads the most common values of the text properties the plan measures (`values|Type|prop`: at most three a
-// type and twelve in all, identifiers left out), by type and prop. A read that fails leaves its prop out: a draft is
+// topValues reads the most common values of the text properties the plan measures (`values|Type|prop`: at most eight a
+// type and forty in all, identifiers left out), by type and prop. A read that fails leaves its prop out: a draft is
 // written without it.
 func (s *Service) topValues(ctx context.Context, o *foundrymodel.FoundryOntology, load *foundrymodel.FoundryLoad, schema findings.Schema, plan findings.Plan) map[string]map[string][]string {
 	perType := map[string]int{}

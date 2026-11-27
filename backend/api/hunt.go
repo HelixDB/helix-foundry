@@ -14,6 +14,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
@@ -37,8 +38,6 @@ const (
 	draftDeadline = 55 * time.Second
 	// draftCapMicros is what one draft may cost: $0.10.
 	draftCapMicros = 100_000
-	// draftMaxOutput is the most tokens one call writes.
-	draftMaxOutput = 2_000
 	// draftCharsPerToken estimates a prompt's tokens from its bytes, on the
 	// generous side, for a call's worst case against the cap.
 	draftCharsPerToken = 3
@@ -261,9 +260,22 @@ func (s *Service) DraftFoundryHunt(ctx context.Context, req *foundryv1.DraftFoun
 	if err != nil {
 		return nil, err
 	}
-	system, user := draftPrompt(text, schema, s.topValues(ctx, o, load, schema, plan))
-	worst := draftCalls * binding.Pricer.Micros(llm.Usage{In: int64(len(system)+len(user)+len(draftSchema))/draftCharsPerToken + 1, Out: draftMaxOutput})
-	if worst > draftCapMicros {
+	version, err := s.loadOntologyVersion(ctx, o.ID, load.VersionID)
+	if err != nil {
+		return nil, err
+	}
+	var def ontologyagent.Definition
+	if err := json.Unmarshal(version.Definition, &def); err != nil {
+		return nil, status.Errorf(codes.Internal, "the load's version %s does not read", version.ID)
+	}
+	notes, err := draftNotesOf(def.OntologyTOML)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "the load's version %s does not read: %v", version.ID, err)
+	}
+	system, user := draftPrompt(text, schema, notes, s.topValues(ctx, o, load, schema, plan))
+	maxOut, fits := draftOutput(binding.Pricer, system, user)
+	worst := draftWorst(binding.Pricer, draftTokens(system, user), maxOut)
+	if !fits {
 		return nil, foundryPrecondition(o.WorkspaceID, "FOUNDRY_FINDINGS_DRAFT_TOO_LARGE",
 			"this ontology is too large for the model to draft from: write the hunt with the builder")
 	}
@@ -283,10 +295,7 @@ func (s *Service) DraftFoundryHunt(ctx context.Context, req *foundryv1.DraftFoun
 	case stop != foundrymodel.FoundryFindingsSpendFits:
 		return nil, foundryPrecondition(o.WorkspaceID, "FOUNDRY_FINDINGS_BUDGET", budgetWords(stop))
 	}
-	draft, cost, failure := llm.CallTool(ctx, binding, llm.Request{System: system, MaxOutput: draftMaxOutput,
-		Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.Text{Text: user}}}},
-		Tools:    []llm.Tool{{Name: draftTool, Description: draftToolDescription, InputSchema: draftSchema}}},
-		draftTool, draftCalls, draftRetryWait, func(raw json.RawMessage) (draftResult, error) { return parseDraft(schema, raw) })
+	draft, cost, failure, _ := draftCriteria(ctx, binding, schema, system, user, maxOut, draftRetryWait)
 	settle, cancelSettle := context.WithTimeout(context.WithoutCancel(ctx), finishDraftTimeout)
 	defer cancelSettle()
 	if err := s.deps.DB.SettleFoundryFindingSpend(settle, o.WorkspaceID, o.ID, month, foundrymodel.FoundryFindingsDraft, worst, min(cost, worst)); err != nil {

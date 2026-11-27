@@ -137,22 +137,30 @@ func TestDraftScoring(t *testing.T) {
 	require.NoError(t, err)
 	schema, err := score.SampleSchema(bundle)
 	require.NoError(t, err)
+	var sample struct {
+		OntologyTOML string `json:"ontology_toml"`
+	}
+	raw, err := os.ReadFile(bundle)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &sample))
+	notes, err := draftNotesOf(sample.OntologyTOML)
+	require.NoError(t, err)
 	engine, err := score.LoadVCEngine(fixtures+"vc.sql", bundle)
 	require.NoError(t, err)
 	hunt, err := os.ReadFile(fixtures + "hunt.json")
 	require.NoError(t, err)
 
-	binding := llm.Binding{Pricer: llm.Pricer{Input: 3000, Output: 15000}}
+	binding := llm.Binding{Pricer: llm.Pricer{Input: 100, Output: 500, CacheRead: 10, CacheWrite: 125}}
 	var rec *draftRecord
 	label := mode
 	switch mode {
 	case "scripted":
 		binding.Model = huntModel{hunt}
 	case "replay":
-		raw, err := os.ReadFile(draftRecordPath)
+		recorded, err := os.ReadFile(draftRecordPath)
 		require.NoError(t, err, "no recording: run `go run ./cmd/findings-eval drafts --live` with a provider in the environment")
 		rec = &draftRecord{}
-		require.NoError(t, json.Unmarshal(raw, rec))
+		require.NoError(t, json.Unmarshal(recorded, rec))
 		binding.Model, binding.Pricer, label = &recorder{rec: rec, used: map[string]int{}}, rec.Pricer, rec.Model
 	case "live":
 		set, err := provider.Bindings()
@@ -167,20 +175,14 @@ func TestDraftScoring(t *testing.T) {
 	var sumR, sumP float64
 	var spent int64
 	for _, d := range drafts {
-		system, user := draftPrompt(d.Text, schema, engine.TopValues(schema, draftValueProps, draftValuesPerType, draftValuesShown))
+		system, user := draftPrompt(d.Text, schema, notes, engine.TopValues(schema, draftValueProps, draftValuesPerType, draftValuesShown))
 		wait := draftRetryWait
 		if mode != "live" {
 			wait = 0
 		}
-		var refusal error
-		res, cost, failure := llm.CallTool(context.Background(), binding, llm.Request{System: system, MaxOutput: draftMaxOutput,
-			Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.Text{Text: user}}}},
-			Tools:    []llm.Tool{{Name: draftTool, Description: draftToolDescription, InputSchema: draftSchema}}},
-			draftTool, draftCalls, wait, func(raw json.RawMessage) (draftResult, error) {
-				out, err := parseDraft(schema, raw)
-				refusal = err
-				return out, err
-			})
+		maxOut, fits := draftOutput(binding.Pricer, system, user)
+		require.True(t, fits, "the prompt fits the cap")
+		res, cost, failure, refusal := draftCriteria(context.Background(), binding, schema, system, user, maxOut, wait)
 		var got []string
 		status := "drafted"
 		switch {
@@ -205,10 +207,10 @@ func TestDraftScoring(t *testing.T) {
 
 	switch mode {
 	case "live":
-		raw, err := json.MarshalIndent(rec, "", " ")
+		out, err := json.MarshalIndent(rec, "", " ")
 		require.NoError(t, err)
 		require.NoError(t, os.MkdirAll("../findings/testdata/drafts", 0o755))
-		require.NoError(t, os.WriteFile(draftRecordPath, append(raw, '\n'), 0o644))
+		require.NoError(t, os.WriteFile(draftRecordPath, append(out, '\n'), 0o644))
 	case "scripted":
 		// The confirmed hunt drafted for every text finds the fund's 15 leads: all of the thesis text's, none of the
 		// others', which the person means to be (almost) nothing. The scorer tells that from a good draft.
