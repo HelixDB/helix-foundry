@@ -22,7 +22,8 @@
 # For the findings recording (scripts/findings-record.sh), which runs only
 # its own spec and reads the stack's MySQL while it runs:
 #   FOUNDRY_STACK_SPEC=<file>   runs that spec of tests/stack alone;
-#   FOUNDRY_STACK_PROFILES=eval starts the eval databases (acme-eval-db, vc-db);
+#   FOUNDRY_STACK_PROFILES=...  the compose profiles it starts: eval, the planted Acme and VC databases the findings
+#                               specs read (acme-eval-db, vc-db), unless set, even to nothing;
 #   FOUNDRY_STACK_PASS=A,B      passes those environment variables to the suite
 #                               (FINDINGS_RECORD, FINDINGS_RECORD_RUNS, ...).
 set -eu
@@ -42,9 +43,10 @@ if [ -z "${FOUNDRY_IMAGE:-}" ]; then
 fi
 compose="docker compose -p helix-foundry-stack -f local/compose.yaml -f tests/stack/compose.yaml"
 # Ollama's profile, overriding local/.env's.
-export COMPOSE_PROFILES="${FOUNDRY_STACK_PROFILES:-}"
+profiles="${FOUNDRY_STACK_PROFILES-eval}"
+export COMPOSE_PROFILES="$profiles"
 if [ -n "${FOUNDRY_STACK_OLLAMA:-}" ]; then
-  export COMPOSE_PROFILES="ollama${FOUNDRY_STACK_PROFILES:+,$FOUNDRY_STACK_PROFILES}" \
+  export COMPOSE_PROFILES="ollama${profiles:+,$profiles}" \
     FOUNDRY_OLLAMA_MODEL="${FOUNDRY_STACK_OLLAMA_MODEL:-qwen3.5:4b}" \
     FOUNDRY_OLLAMA_DIGEST=
   compose="$compose -f tests/stack/ollama.yaml"
