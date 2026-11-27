@@ -522,6 +522,9 @@ describe("the run's state", () => {
     });
     expect(await findings()).toEqual([]);
     expect(
+      swaggerProblems(await list(), "v1ListFoundryFindingsResponse"),
+    ).toEqual([]);
+    expect(
       (await call("GET", `${F}/findings-summary`)).body.ontologies[0].counts,
     ).toEqual([]);
     knob({ findingsRun: null });
