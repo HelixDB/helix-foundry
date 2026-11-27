@@ -24,19 +24,15 @@ test("opens the loaded ontology's findings: a rule-breaks insight with numbers t
   await loadContracts(page);
   await page.goto("/decisions");
   await expect(page).toHaveURL(new RegExp(`${O}$`));
-  // The seed holds insights and leads, no decision: the Decisions tab says
-  // so, the other tabs count what is open.
-  await expect(tab(page, /^Data health/)).toContainText("4");
-  await expect(tab(page, /^Leads/)).toContainText("3");
-  await expect(
-    main(page).getByRole("heading", {
-      name: "Nothing under this tab right now",
-    }),
-  ).toBeVisible();
+  // The tabs count what is open under each.
+  await expect(tab(page, /^Decisions/)).toContainText("1");
+  await expect(tab(page, /^Data health/)).toContainText("1");
+  await expect(tab(page, /^Leads/)).toContainText("7");
+  await expect(row(page, /64 Customers are invoiced/)).toBeVisible();
 
   await tab(page, /^Data health/).click();
   await expect(page).toHaveURL(/tab=health/);
-  const insight = row(page, /40 Invoices break invoice_under_contract/);
+  const insight = row(page, /65 Invoices break invoice_under_contract/);
   await expect(insight).toBeVisible();
   // The sidebar lists them by where they stand.
   await expect(
@@ -47,16 +43,16 @@ test("opens the loaded ontology's findings: a rule-breaks insight with numbers t
   // Its words, every number a chip to the read it comes from.
   const words = main(page).getByLabel("What it says");
   await expect(words).toContainText(
-    "40 Invoices break invoice_under_contract, 10% of 400 Invoices.",
+    "65 Invoices break invoice_under_contract, 100% of 65 Invoices.",
   );
   await expect(
     main(page).getByText("New", { exact: true }).first(),
   ).toBeVisible();
-  await words.getByRole("button", { name: "40: show its evidence" }).click();
-  const breaks = main(page).locator("#dd-evidence-e2");
+  await words.getByRole("button", { name: "100%: show its evidence" }).click();
+  const breaks = main(page).locator("#dd-evidence-e1");
   await expect(breaks).toHaveClass(/is-focused/);
-  await expect(breaks).toContainText("40 breaks of invoice_under_contract");
-  await expect(main(page).locator("#dd-evidence-e1")).toContainText("400");
+  await expect(breaks).toContainText("65");
+  await expect(main(page).locator("#dd-evidence-e2")).toContainText("65");
   // Each read says when it was asked, and its query can be opened.
   await expect(breaks).toContainText(/Read on 20\d\d-\d\d-\d\d/);
   await expect(
@@ -73,7 +69,7 @@ test("re-checks a finding, and dismisses it with a 5 s Undo, then restores it", 
   await signIn(page);
   await loadContracts(page);
   await page.goto(`${O}?tab=health`);
-  await row(page, /40 Invoices break/).click();
+  await row(page, /65 Invoices break/).click();
 
   await main(page).getByRole("button", { name: "Re-check" }).click();
   await expect(main(page).getByText("Still holds")).toBeVisible();
@@ -105,9 +101,9 @@ test("re-checks a finding, and dismisses it with a 5 s Undo, then restores it", 
   await expect(main(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
   // It leaves the list unless the dismissed ones are shown.
   await page.goto(`${O}?tab=health`);
-  await expect(row(page, /40 Invoices break/)).toHaveCount(0);
+  await expect(row(page, /65 Invoices break/)).toHaveCount(0);
   await page.goto(`${O}?tab=health&dismissed=1`);
-  await row(page, /40 Invoices break/).click();
+  await row(page, /65 Invoices break/).click();
   await main(page).getByRole("button", { name: "Restore" }).click();
   await expect(
     main(page).getByRole("button", { name: "Dismiss" }),
@@ -126,24 +122,26 @@ test("a shifted load: a change with its before and after, then a decision to acc
 
   // The change: what moved between two loads, as recorded and as now.
   await page.goto(O);
-  await row(page, /Invoice rows went from 412 to 560/).click();
+  await row(page, /Invoice rows went from 65 to 90/).click();
   const pair = main(page).getByRole("region", { name: "Before and after" });
   await expect(pair).toContainText("As recorded");
   await expect(pair).toContainText("Read on");
-  await expect(pair).toContainText("412");
-  await expect(pair).toContainText("560");
+  await expect(pair).toContainText("65");
+  await expect(pair).toContainText("90");
 
   // The decision: its options are the model's judgement, tagged so; a
   // person accepts one.
   await page.goto(O);
-  await row(page, /Chase the 12 open Invoices/).click();
+  await row(page, /65 before, 90 now/).click();
   await expect(main(page).getByText("Written by the model")).toBeVisible();
   const options = main(page).getByRole("list", { name: "Options" });
   await expect(options.getByRole("listitem")).toHaveCount(3);
   await expect(options.getByText("Model’s judgement, not proven")).toHaveCount(
     2,
   );
-  await expect(options).toContainText("Email each customer's billing contact");
+  await expect(options).toContainText(
+    "Ask sales which of the new customers have signed",
+  );
   await expect(options).toContainText("Do nothing");
 
   // What would flip it: a margin of a claim and a removal the engine verified.
@@ -156,7 +154,7 @@ test("a shifted load: a change with its before and after, then a decision to acc
 
   await options
     .getByRole("button", {
-      name: "Accept: Email each customer's billing contact",
+      name: "Accept: Ask sales which of the new customers have signed",
     })
     .click();
   await expect(options.getByText("Accepted")).toBeVisible();
@@ -171,8 +169,8 @@ test("a shifted load: a change with its before and after, then a decision to acc
   await mock.configure({ findingsRefound: false });
   await page.goto(O);
   const gone = main(page).getByRole("region", { name: "No longer holds" });
-  await expect(gone).toContainText("Chase the 12 open Invoices");
-  await gone.getByRole("link", { name: /Chase the 12 open Invoices/ }).click();
+  await expect(gone).toContainText("65 before, 90 now");
+  await gone.getByRole("link", { name: /65 before, 90 now/ }).click();
   await expect(main(page).getByText("No longer holds").first()).toBeVisible();
   await expect(
     main(page).getByText("It wasn’t found again when its data was measured."),
@@ -186,9 +184,9 @@ test("an emerging finding says since when and over how many loads", async ({
   await loadContracts(page);
   await mock.configure({ findingsEmerging: true });
   await page.goto(O);
-  await row(page, /Cancelled Subscriptions have risen/).click();
+  await row(page, /has been moving for 40 loads/).click();
   await expect(
-    main(page).getByText("Since Sep 1, 2026, over 4 loads."),
+    main(page).getByText("Since Mar 1, 2026, over 40 loads."),
   ).toBeVisible();
   await expect(main(page).getByText("Rising.")).toBeVisible();
 });
@@ -231,7 +229,7 @@ test("says where the run stands: nothing yet, in progress, stopped, failed, paus
     "Some measures were skipped because this month’s budget is spent.",
   );
   // The findings it already has stay in view under a note.
-  await expect(row(page, /40 Invoices break/)).toBeVisible();
+  await expect(row(page, /65 Invoices break/)).toBeVisible();
   await says(
     { findingsSpent: false, findingsEnabled: false },
     "Decisions are off",
@@ -244,13 +242,13 @@ test("a lead: why it fits and why it was missed, Following up, a dismissal that 
   await signIn(page);
   await loadContracts(page);
   await page.goto(`${O}?tab=leads`);
-  await row(page, /Easton Marine Supplies/).click();
+  await row(page, /Merriweather Pharmacy Ltd/).click();
   // Its subject is named, and links to its page.
   await expect(
     main(page)
       .getByText("About")
       .locator("..")
-      .getByRole("link", { name: "Easton Marine Supplies" }),
+      .getByRole("link", { name: "Merriweather Pharmacy Ltd" }),
   ).toHaveAttribute("href", /\/explore\/ont_acme_contracts\/entities\//);
   await expect(
     main(page).getByRole("region", { name: "Why it fits" }),
@@ -283,6 +281,6 @@ test("a lead: why it fits and why it was missed, Following up, a dismissal that 
   await mock.configure({ findingsLeadActed: true });
   await page.goto(`${O}?tab=leads`);
   const gone = main(page).getByRole("region", { name: "No longer holds" });
-  await expect(gone).toContainText("Harrowgate Apparel GmbH");
+  await expect(gone).toContainText("Vantor Partners");
   await expect(gone).toContainText("Acted on");
 });

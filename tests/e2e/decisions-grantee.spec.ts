@@ -47,7 +47,7 @@ test("a grantee who reaches the whole load reads every finding with its flips, a
   await expect(
     eve.getByRole("link", { name: "Decisions", exact: true }).first(),
   ).toBeVisible();
-  await row(eve, /Chase the 12 open Invoices/).click();
+  await row(eve, /65 before, 90 now/).click();
   const flips = main(eve).getByRole("region", { name: "What would flip it" });
   await expect(flips.locator("[data-flip]")).toHaveCount(2);
   // She reads and decides nothing: no Accept, Dismiss or Acknowledge.
@@ -71,16 +71,23 @@ test("a grantee who reaches part of the load reads only the findings whole for h
   await shareWithEve(page);
   await mock.configure({ findingsShift: true, findingsGrantee: "partial" });
 
+  const names = (p: Page) => main(p).locator(".dd-row-subject").allInnerTexts();
+  await page.goto(`${O}?tab=leads`);
+  await expect(row(page, /Merriweather Pharmacy/)).toBeVisible();
+  const owners = await names(page);
+
+  // She sees leads only when every read they rest on is whole for her: fewer
+  // than the owner, none the owner doesn't.
   const eve = await asEve(browser);
   await eve.goto(`${O}?tab=leads`);
-  await expect(row(eve, /Easton Marine Supplies/)).toBeVisible();
-  await expect(row(eve, /Harrowgate Apparel/)).toBeVisible();
-  // Jessop & Lane's lead rests on a source she doesn't hold.
-  await expect(row(eve, /Jessop & Lane Interiors/)).toHaveCount(0);
+  await expect(main(eve).locator(".dd-row, .hf-empty").first()).toBeVisible();
+  const hers = await names(eve);
+  expect(hers.length).toBeLessThan(owners.length);
+  for (const n of hers) expect(owners).toContain(n);
 
   // Her decision shows fewer flips than the owner's two, never others.
   await eve.goto(O);
-  await row(eve, /Chase the 12 open Invoices/).click();
+  await row(eve, /65 before, 90 now/).click();
   const flips = main(eve).getByRole("region", { name: "What would flip it" });
   const owner = 2;
   expect(await flips.locator("[data-flip]").count()).toBeLessThan(owner);

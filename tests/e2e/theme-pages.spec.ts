@@ -232,7 +232,7 @@ test("every main page in both themes", async ({ page }, info) => {
   await visit("decisions", "/decisions/ont_acme_contracts?tab=health");
   await page
     .getByRole("main")
-    .getByRole("link", { name: /40 Invoices break/ })
+    .getByRole("link", { name: /65 Invoices break/ })
     .click();
   await expect(page.getByLabel("What it says")).toBeVisible();
   await settle(page);

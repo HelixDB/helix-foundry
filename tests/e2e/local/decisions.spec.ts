@@ -32,7 +32,7 @@ test("with no AI provider the insights appear, and the model's part says it was 
   await uploadAndLoadContract(page);
   await page.goto("/decisions/ont_acme_contracts?tab=health");
   await expect(
-    main(page).getByRole("link", { name: /40 Invoices break/ }),
+    main(page).getByRole("link", { name: /65 Invoices break/ }),
   ).toBeVisible();
   await expect(
     main(page).getByText(
@@ -53,7 +53,7 @@ test("an AI server that takes too few calls at once is named, and insights still
   await uploadAndLoadContract(page);
   await page.goto("/decisions/ont_acme_contracts?tab=health");
   await expect(
-    main(page).getByRole("link", { name: /40 Invoices break/ }),
+    main(page).getByRole("link", { name: /65 Invoices break/ }),
   ).toBeVisible();
   await expect(
     main(page).getByText(
@@ -69,7 +69,7 @@ test("a local install reads its leads as the one owner, with no grantee's notes"
   await uploadAndLoadContract(page);
   await page.goto("/decisions/ont_acme_contracts?tab=leads");
   await expect(
-    main(page).getByRole("link", { name: /Easton Marine Supplies/ }),
+    main(page).getByRole("link", { name: /Merriweather Pharmacy/ }),
   ).toBeVisible();
   await expect(main(page).getByText("Not shared with you")).toHaveCount(0);
 });
