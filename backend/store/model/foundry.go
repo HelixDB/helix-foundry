@@ -1046,6 +1046,11 @@ type FoundryGraphJobOutcome struct {
 	// recorded, those deleted since included, and is deleted otherwise
 	// (FinishFoundryGraphJob). Any other job ignores them.
 	HeldSets []string
+	// UncheckedTypes are the types the engine could not check on this load
+	// (the job result's created.unchecked.by_type), nil when the result said
+	// nothing: kept for the load's findings (breaks coverage), merged over
+	// the job's attempts.
+	UncheckedTypes []string
 	// MoveSent means the attempt sent its load's move in place (a resend
 	// job's fold): only such an attempt's failure counts against the move
 	// (store failFoundryLoadMove), not one that failed before it.

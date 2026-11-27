@@ -520,6 +520,9 @@ WHERE id=? AND workspace_id=? AND status<>'deleted'`, id, workspaceID); err != n
 		if _, err := tx.db.ExecContext(ctx, `DELETE FROM foundry_document_reads WHERE document_id=?`, id); err != nil {
 			return err
 		}
+		if err := tx.onFoundryDocumentsDeleted(ctx, workspaceID, []string{id}); err != nil {
+			return err
+		}
 		return tx.oweFoundryRemovals(ctx, ontologies, false)
 	})
 }

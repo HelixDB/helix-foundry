@@ -161,7 +161,7 @@ func New(d Deps) (*Task, error) {
 	t.advice = &advisor{
 		db: d.DB, dbs: d.Databases, gateway: t.runner.gateway, ai: resolver, plans: resolver.Plans, local: d.Cfg.Host.Local,
 		models: llm.NewFor, catalog: catalog, cfg: d.Cfg.Foundry.Reviews.Advise, workerID: workerID, now: time.Now,
-		readGap: reviewReadGap, retryWait: adviceRetryWait,
+		retryWait: adviceRetryWait,
 	}
 	return t, nil
 }

@@ -121,6 +121,23 @@ func (s *mysqlDB) SetFoundryEnrichmentConsent(ctx context.Context, c *model.Foun
 				return err
 			}
 		}
+		// The findings of the ontologies that applied profiles quote them:
+		// they are purged with the profiles.
+		purged, err := tx.db.QueryContext(ctx, `SELECT DISTINCT o.id FROM foundry_ontologies o
+JOIN foundry_load_enrichments e ON e.ontology_id = o.id JOIN foundry_loads l ON l.id = e.load_id
+WHERE o.workspace_id=? AND o.deleted_at IS NULL AND e.applied_key <> '' AND l.status NOT IN ('deleting', 'deleted')`, c.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		affected, err := scanStrings(purged)
+		if err != nil {
+			return err
+		}
+		for _, ontologyID := range affected {
+			if err := tx.purgeFoundryFindings(ctx, c.WorkspaceID, ontologyID); err != nil {
+				return err
+			}
+		}
 		_, err = tx.db.ExecContext(ctx, `INSERT INTO foundry_enrichment_purges (ontology_id, workspace_id)
 SELECT DISTINCT o.id, o.workspace_id FROM foundry_ontologies o
 JOIN foundry_load_enrichments e ON e.ontology_id = o.id JOIN foundry_loads l ON l.id = e.load_id
@@ -161,6 +178,12 @@ WHERE ontology_id=? AND status='writing'`, ontologyID); err != nil {
 		if err := s.cancelFoundryLoadEnrichments(ctx, ontologyID, true); err != nil {
 			return err
 		}
+		if err := s.deleteFoundryFindingsData(ctx, ontologyID, true); err != nil {
+			return err
+		}
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM foundry_findings_settings WHERE workspace_id=?`, workspaceID); err != nil {
+		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_enrichment_purges SET done_at=NOW(6) WHERE workspace_id=? AND done_at IS NULL`,
 		workspaceID); err != nil {
@@ -1133,6 +1156,10 @@ FROM foundry_loads l LEFT JOIN foundry_load_enrichments e ON e.load_id = l.id WH
 		case clean:
 			step = model.FoundryEnrichmentPurgeDone
 			if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_enrichment_purges SET done_at=NOW(6) WHERE ontology_id=?`, ontologyID); err != nil {
+				return err
+			}
+			// Its findings are measured afresh on the clean load.
+			if err := tx.releaseFoundryFindings(ctx, ontologyID); err != nil {
 				return err
 			}
 			current := ""

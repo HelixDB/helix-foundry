@@ -133,6 +133,12 @@ WHERE ontology_id=? AND active_key=1`, id); err != nil {
 				return fmt.Errorf("delete the ontology's %s: %w", table, err)
 			}
 		}
+		// So do its findings, goals and what they measured (a run in flight
+		// finds its run gone and writes nothing); the month's spend stays,
+		// as automation suggestions' does.
+		if err := tx.deleteFoundryFindingsData(ctx, id, true); err != nil {
+			return err
+		}
 		// Its workflows' runs hold what was read of its loads: they go with
 		// it.
 		if err := tx.deleteFoundryWorkflowRows(ctx, "ontology_id", id); err != nil {

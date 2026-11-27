@@ -439,7 +439,7 @@ func TestReviseInternalError(t *testing.T) {
 
 type queryFunc func(context.Context, string, string, []byte, http.Header) (helixgateway.Response, error)
 
-func (f queryFunc) Query(c context.Context, e, t string, b []byte, h http.Header) (helixgateway.Response, error) {
+func (f queryFunc) Query(c context.Context, e, t string, b []byte, h http.Header, _ helixgateway.Priority) (helixgateway.Response, error) {
 	return f(c, e, t, b, h)
 }
 func TestRevisionRefusesUnevaluatedRules(t *testing.T) {

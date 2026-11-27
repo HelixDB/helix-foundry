@@ -210,7 +210,7 @@ func newReviser(db store.Store, dbs ports.Databases, boosts ports.Boosts, cfg *c
 		// The evaluation's token, and its reads in flight, end with callCtx; a
 		// database paused, deleted or moved meanwhile takes no more of them.
 		callCtx, endCall := context.WithCancel(ctx)
-		token, err := proxy.Register(callCtx, binding, func(ctx context.Context) error {
+		token, err := proxy.Register(callCtx, binding, graphproxy.Interactive, func(ctx context.Context) error {
 			fresh, err := bind(ctx)
 			if err == nil && fresh != binding {
 				return status.Error(codes.FailedPrecondition, "ontology binding changed")

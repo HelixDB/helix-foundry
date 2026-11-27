@@ -397,6 +397,10 @@ WHERE load_id=? AND reason=? AND status='owed'`, *was, string(model.FoundryResen
 	if err := s.oweFoundryReviewAdvice(ctx, o.WorkspaceID, o.ID, loadID); err != nil {
 		return err
 	}
+	// And a findings run, which measures the current load.
+	if err := s.oweFoundryFindingsLoad(ctx, o); err != nil {
+		return err
+	}
 	return s.carryFoundryResolves(ctx, o)
 }
 

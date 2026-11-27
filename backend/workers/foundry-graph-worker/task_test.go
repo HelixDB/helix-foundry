@@ -1044,7 +1044,7 @@ type gateway struct {
 	askStatus int
 }
 
-func (g *gateway) Query(_ context.Context, _, tenantID string, body []byte, extra http.Header) (helixgateway.Response, error) {
+func (g *gateway) Query(_ context.Context, _, tenantID string, body []byte, extra http.Header, _ helixgateway.Priority) (helixgateway.Response, error) {
 	if key, ok := askingKey(body); ok {
 		g.mu.Lock()
 		defer g.mu.Unlock()

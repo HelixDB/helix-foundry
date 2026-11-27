@@ -17,3 +17,10 @@ const (
 	FoundrySlackRevokedThreads = foundrySlackRevokedThreads
 	FoundrySlackIdleThreads    = foundrySlackIdleThreads
 )
+
+// SetAfterFoundryFindingsPublishBatch runs fn after each batch a findings
+// publish commits, until the test ends.
+func SetAfterFoundryFindingsPublishBatch(t interface{ Cleanup(func()) }, fn func()) {
+	afterFoundryFindingsPublishBatch = fn
+	t.Cleanup(func() { afterFoundryFindingsPublishBatch = func() {} })
+}

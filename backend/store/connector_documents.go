@@ -276,6 +276,9 @@ WHERE id IN (`+idPlaceholders(len(ids))+`)`, toAnySlice(ids)...); err != nil {
 		toAnySlice(ids)...); err != nil {
 		return 0, fmt.Errorf("delete removed connector documents' reads: %w", err)
 	}
+	if err := s.onFoundryDocumentsDeleted(ctx, workspaceID, ids); err != nil {
+		return 0, err
+	}
 	return len(ids), nil
 }
 

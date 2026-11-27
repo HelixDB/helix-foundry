@@ -21,6 +21,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/events"
+	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -471,7 +472,6 @@ type Store interface {
 	RecountFoundryReviewLoads(ctx context.Context, limit int) (int, error)
 	ClearFoundryReviewLoads(ctx context.Context, limit int) (int, error)
 	ParkFoundryReviewLoad(ctx context.Context, loadID string) error
-	ReserveFoundryReviewRead(ctx context.Context, tenantID string, gap time.Duration) (time.Duration, error)
 	ClaimFoundryReviewDocuments(ctx context.Context, workerID string, lease time.Duration) ([]model.FoundryReviewClaim, error)
 	StoreFoundryReviewDocuments(ctx context.Context, workerID string, claim model.FoundryReviewClaim, indexed []model.FoundryReviewIndexed) (bool, error)
 	BackOffFoundryReviewDocument(ctx context.Context, workerID, loadID, docID string) (bool, error)
@@ -781,6 +781,50 @@ type Store interface {
 	CheckFoundryCompanyResearchHour(ctx context.Context, userID string, perUserPerHour int) error
 	StartFoundryCompanyResearch(ctx context.Context, r *model.FoundryCompanyResearch, limits model.FoundryCompanyResearchLimits) error
 	FinishFoundryCompanyResearch(ctx context.Context, workspaceID, id string, result json.RawMessage, spend model.FoundryCompanyResearchSpend) error
+
+	// Decision discovery (foundry_findings*.go)
+	ClaimFoundryFindingRun(ctx context.Context, workerID, runID string, lease time.Duration) (*model.FoundryFindingsClaim, error)
+	RenewFoundryFindingRun(ctx context.Context, workerID, runID string, lease time.Duration) error
+	FinishFoundryFindingRun(ctx context.Context, workerID, runID string, end model.FoundryFindingsRunEnd) (bool, error)
+	GetFoundryFindingRun(ctx context.Context, ontologyID, runID string) (*model.FoundryFindingsRun, error)
+	GetLatestFoundryFindingRun(ctx context.Context, ontologyID string) (*model.FoundryFindingsRun, error)
+	FoundryLoadState(ctx context.Context, ontologyID string) (model.FoundryFindingsLoadState, error)
+	FoundryLoadUnchecked(ctx context.Context, loadID string) ([]string, error)
+	FoundryDatabaseBoosted(ctx context.Context, ontologyID string) (bool, error)
+	ViewFoundryFindings(ctx context.Context, workspaceID, ontologyID string) error
+	FoundryFindingsOwed(ctx context.Context, ontologyID string) (model.FoundryFindingsOwed, error)
+	SaveFoundryFindingMeasures(ctx context.Context, in FoundryFindingMeasuresSave) ([]FoundryFindingSeriesResult, error)
+	AppendFoundryFindingSeries(ctx context.Context, workerID, runID string, samples []FoundryFindingSeriesSample, asOf findings.Day) ([]FoundryFindingSeriesResult, error)
+	ListFoundryFindingMeasures(ctx context.Context, ontologyID string, keys ...string) (map[string]model.FoundryFindingsMeasurePair, error)
+	ListFoundryFindingSeries(ctx context.Context, ontologyID string, ids ...string) ([]model.FoundryFindingsSeries, error)
+	PublishFoundryFindingRun(ctx context.Context, p FoundryFindingPublish) (FoundryFindingPublished, error)
+	RecordFoundryFindingCheckFailures(ctx context.Context, workerID, runID string, fingerprints []string) (map[string]uint8, error)
+	ListFoundryFindings(ctx context.Context, f model.FoundryFindingsFilter) ([]*model.FoundryFinding, string, error)
+	GetFoundryFinding(ctx context.Context, ontologyID, fingerprint string) (*model.FoundryFinding, error)
+	ListFoundryFindingsToCheck(ctx context.Context, ontologyID string, kinds []model.FindingKind, limit int) ([]*model.FoundryFinding, error)
+	ListFoundryFindingStates(ctx context.Context, ontologyID string) ([]model.FoundryFindingsState, error)
+	ListFoundryLeadExclusions(ctx context.Context, ontologyID, goalID string) ([]model.FoundryLeadExclusion, error)
+	DecideFoundryFinding(ctx context.Context, ontologyID, fingerprint, userID string, ev findings.Event) (*model.FoundryFinding, error)
+	SummarizeFoundryFindings(ctx context.Context, ontologyIDs []string) ([]model.FoundryFindingsOpenCount, error)
+	GetFoundryFindingVisibility(ctx context.Context, ontologyID, visibilityHash string) (*model.FoundryFindingsVisibility, error)
+	PutFoundryFindingVisibility(ctx context.Context, v model.FoundryFindingsVisibility) error
+	CreateFoundryGoal(ctx context.Context, g *model.FoundryGoal) error
+	GetFoundryGoal(ctx context.Context, ontologyID, id string) (*model.FoundryGoal, error)
+	ListFoundryGoals(ctx context.Context, ontologyID string, archived bool) ([]*model.FoundryGoal, error)
+	UpdateFoundryGoal(ctx context.Context, workspaceID, ontologyID, id string, u model.FoundryGoalUpdate) (*model.FoundryGoal, error)
+	ArchiveFoundryGoal(ctx context.Context, workspaceID, ontologyID, id string) error
+	DueFoundryHunts(ctx context.Context, ontologyID string, limit int) ([]model.FoundryHuntDue, error)
+	FinishFoundryHunt(ctx context.Context, workerID, runID string, f model.FoundryHuntFinish) (bool, error)
+	GetFoundryFindingsSettings(ctx context.Context, workspaceID string) (*model.FoundryFindingsSettings, error)
+	SetFoundryFindingsSettings(ctx context.Context, set *model.FoundryFindingsSettings) error
+	ListFoundryFindingHypotheses(ctx context.Context, ontologyID string, states ...string) ([]model.FoundryFindingsHypothesis, error)
+	SaveFoundryFindingHypotheses(ctx context.Context, workerID, runID string, hyps []model.FoundryFindingsHypothesis) error
+	SaveFoundryFindingCandidates(ctx context.Context, workerID, runID string, cands []model.FoundryFindingsCandidate) error
+	ListFoundryFindingCandidates(ctx context.Context, ontologyID, runID string) ([]model.FoundryFindingsCandidate, error)
+	ReserveFoundryFindingSpend(ctx context.Context, r model.FoundryFindingsSpendRequest) (model.FoundryFindingsSpendStop, error)
+	SettleFoundryFindingSpend(ctx context.Context, workspaceID, ontologyID string, month time.Time, c model.FoundryFindingsComponent, reserved, used int64) error
+	FoundryFindingMonthSpend(ctx context.Context, workspaceID string, month time.Time) ([]model.FoundryFindingsSpend, error)
+	PruneFoundryFindings(ctx context.Context, limit int) (stripped, deleted int, err error)
 }
 
 // mysqlDB is the MySQL Store. db is the pool, or the transaction inside

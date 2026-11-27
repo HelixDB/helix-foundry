@@ -27,6 +27,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/ontologygen"
 	agentv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
+	"github.com/helixdb/helix-foundry/backend/pkg/helixgateway"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/pkg/namewords"
 	"github.com/helixdb/helix-foundry/backend/ports"
@@ -1863,7 +1864,7 @@ func (r *runner) oweAskingDocuments(ctx context.Context, job *model.FoundryGraph
 		if err != nil {
 			return nil, permanent("could not build the read of a name's reviews", err)
 		}
-		resp, err := r.gateway.Query(ctx, binding.Endpoint, binding.TenantID, body, nil)
+		resp, err := r.gateway.Query(ctx, binding.Endpoint, binding.TenantID, body, nil, helixgateway.Interactive)
 		if err == nil && resp.StatusCode != 200 {
 			err = fmt.Errorf("the database answered %d", resp.StatusCode)
 		}

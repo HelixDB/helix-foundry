@@ -512,13 +512,21 @@ func (s *mysqlDB) FinishFoundryGraphJob(ctx context.Context, jobID, workerID str
 		}
 		p := outcome.Progress
 		attempt := `error=NULLIF(?, ''), report=COALESCE(CAST(? AS JSON), report), chunks_done=?, documents_done=?,
-  documents_total=?, indexes_pending_since=?, lease_owner=NULL, lease_until=NULL`
+  documents_total=?, indexes_pending_since=?, unchecked_types=COALESCE(CAST(? AS JSON), unchecked_types), lease_owner=NULL, lease_until=NULL`
 		var indexesPendingSince any
 		if outcome.IndexesPendingSince != nil {
 			indexesPendingSince = outcome.IndexesPendingSince.UTC()
 		}
+		var unchecked any
+		if outcome.UncheckedTypes != nil {
+			b, err := json.Marshal(outcome.UncheckedTypes)
+			if err != nil {
+				return err
+			}
+			unchecked = string(b)
+		}
 		attemptArgs := []any{outcome.Error, nullJSON(outcome.Report), p.ChunksDone, p.DocumentsDone, p.DocumentsTotal,
-			indexesPendingSince}
+			indexesPendingSince, unchecked}
 		if outcome.RetryAt != nil {
 			finish = model.FoundryGraphJobRetried
 			// A retry resumes where the tables are.
@@ -577,6 +585,15 @@ WHERE load_id=? AND (kind='prop' AND applied_status IN ('pending', 'carried', 'r
 		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_load_jobs SET status=?, active_key=NULL, finished_at=NOW(6), `+
 			attempt+` WHERE id=?`, append(append([]any{string(outcome.Status)}, attemptArgs...), jobID)...); err != nil {
 			return err
+		}
+		// An Extract, Apply or Resend that wrote the current load in place
+		// owes a findings recheck, debounced, which re-measures what open
+		// findings rest on.
+		if outcome.Status == model.FoundryGraphJobSucceeded && o.DeletedAt == nil && o.CurrentLoadID != nil && *o.CurrentLoadID == job.LoadID &&
+			(job.Kind == model.FoundryGraphJobExtract || job.Kind == model.FoundryGraphJobApply || job.Kind == model.FoundryGraphJobResend) {
+			if err := tx.oweFoundryFindings(ctx, o.WorkspaceID, o.ID, model.FoundryFindingsRecheck, foundryFindingRecheckDelay, time0); err != nil {
+				return err
+			}
 		}
 		// An apply that left the load's tables behind hands the refresh to a full
 		// load, while the load it was for is still current; that load's own end

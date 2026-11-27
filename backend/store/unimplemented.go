@@ -10,6 +10,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/events"
+	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -2463,10 +2464,6 @@ func (u Unimplemented) ParkFoundryReviewLoad(context.Context, string) error {
 	u.unimplemented("ParkFoundryReviewLoad")
 	return nil
 }
-func (u Unimplemented) ReserveFoundryReviewRead(context.Context, string, time.Duration) (time.Duration, error) {
-	u.unimplemented("ReserveFoundryReviewRead")
-	return 0, nil
-}
 func (u Unimplemented) ClaimFoundryReviewDocuments(context.Context, string, time.Duration) ([]model.FoundryReviewClaim, error) {
 	u.unimplemented("ClaimFoundryReviewDocuments")
 	return nil, nil
@@ -2536,4 +2533,174 @@ func (u Unimplemented) FinishFoundryCompanyResearch(context.Context, string, str
 func (u Unimplemented) GetFoundryCompanyResearch(context.Context, string, string) (*model.FoundryCompanyResearch, error) {
 	u.unimplemented("GetFoundryCompanyResearch")
 	return nil, nil
+}
+
+// Decision discovery (foundry_findings*.go)
+func (u Unimplemented) ClaimFoundryFindingRun(context.Context, string, string, time.Duration) (*model.FoundryFindingsClaim, error) {
+	u.unimplemented("ClaimFoundryFindingRun")
+	return nil, nil
+}
+func (u Unimplemented) RenewFoundryFindingRun(context.Context, string, string, time.Duration) error {
+	u.unimplemented("RenewFoundryFindingRun")
+	return nil
+}
+func (u Unimplemented) FinishFoundryFindingRun(context.Context, string, string, model.FoundryFindingsRunEnd) (bool, error) {
+	u.unimplemented("FinishFoundryFindingRun")
+	return false, nil
+}
+func (u Unimplemented) GetFoundryFindingRun(context.Context, string, string) (*model.FoundryFindingsRun, error) {
+	u.unimplemented("GetFoundryFindingRun")
+	return nil, nil
+}
+func (u Unimplemented) GetLatestFoundryFindingRun(context.Context, string) (*model.FoundryFindingsRun, error) {
+	u.unimplemented("GetLatestFoundryFindingRun")
+	return nil, nil
+}
+func (u Unimplemented) FoundryLoadState(context.Context, string) (model.FoundryFindingsLoadState, error) {
+	u.unimplemented("FoundryLoadState")
+	return model.FoundryFindingsLoadState{}, nil
+}
+func (u Unimplemented) FoundryLoadUnchecked(context.Context, string) ([]string, error) {
+	u.unimplemented("FoundryLoadUnchecked")
+	return nil, nil
+}
+func (u Unimplemented) FoundryDatabaseBoosted(context.Context, string) (bool, error) {
+	u.unimplemented("FoundryDatabaseBoosted")
+	return false, nil
+}
+func (u Unimplemented) ViewFoundryFindings(context.Context, string, string) error {
+	u.unimplemented("ViewFoundryFindings")
+	return nil
+}
+func (u Unimplemented) FoundryFindingsOwed(context.Context, string) (model.FoundryFindingsOwed, error) {
+	u.unimplemented("FoundryFindingsOwed")
+	return model.FoundryFindingsOwed{}, nil
+}
+func (u Unimplemented) SaveFoundryFindingMeasures(context.Context, FoundryFindingMeasuresSave) ([]FoundryFindingSeriesResult, error) {
+	u.unimplemented("SaveFoundryFindingMeasures")
+	return nil, nil
+}
+func (u Unimplemented) AppendFoundryFindingSeries(context.Context, string, string, []FoundryFindingSeriesSample, findings.Day) ([]FoundryFindingSeriesResult, error) {
+	u.unimplemented("AppendFoundryFindingSeries")
+	return nil, nil
+}
+func (u Unimplemented) ListFoundryFindingMeasures(context.Context, string, ...string) (map[string]model.FoundryFindingsMeasurePair, error) {
+	u.unimplemented("ListFoundryFindingMeasures")
+	return nil, nil
+}
+func (u Unimplemented) ListFoundryFindingSeries(context.Context, string, ...string) ([]model.FoundryFindingsSeries, error) {
+	u.unimplemented("ListFoundryFindingSeries")
+	return nil, nil
+}
+func (u Unimplemented) PublishFoundryFindingRun(context.Context, FoundryFindingPublish) (FoundryFindingPublished, error) {
+	u.unimplemented("PublishFoundryFindingRun")
+	return FoundryFindingPublished{}, nil
+}
+func (u Unimplemented) RecordFoundryFindingCheckFailures(context.Context, string, string, []string) (map[string]uint8, error) {
+	u.unimplemented("RecordFoundryFindingCheckFailures")
+	return nil, nil
+}
+func (u Unimplemented) ListFoundryFindings(context.Context, model.FoundryFindingsFilter) ([]*model.FoundryFinding, string, error) {
+	u.unimplemented("ListFoundryFindings")
+	return nil, "", nil
+}
+func (u Unimplemented) GetFoundryFinding(context.Context, string, string) (*model.FoundryFinding, error) {
+	u.unimplemented("GetFoundryFinding")
+	return nil, nil
+}
+func (u Unimplemented) ListFoundryFindingsToCheck(context.Context, string, []model.FindingKind, int) ([]*model.FoundryFinding, error) {
+	u.unimplemented("ListFoundryFindingsToCheck")
+	return nil, nil
+}
+func (u Unimplemented) ListFoundryFindingStates(context.Context, string) ([]model.FoundryFindingsState, error) {
+	u.unimplemented("ListFoundryFindingStates")
+	return nil, nil
+}
+func (u Unimplemented) ListFoundryLeadExclusions(context.Context, string, string) ([]model.FoundryLeadExclusion, error) {
+	u.unimplemented("ListFoundryLeadExclusions")
+	return nil, nil
+}
+func (u Unimplemented) DecideFoundryFinding(context.Context, string, string, string, findings.Event) (*model.FoundryFinding, error) {
+	u.unimplemented("DecideFoundryFinding")
+	return nil, nil
+}
+func (u Unimplemented) SummarizeFoundryFindings(context.Context, []string) ([]model.FoundryFindingsOpenCount, error) {
+	u.unimplemented("SummarizeFoundryFindings")
+	return nil, nil
+}
+func (u Unimplemented) GetFoundryFindingVisibility(context.Context, string, string) (*model.FoundryFindingsVisibility, error) {
+	u.unimplemented("GetFoundryFindingVisibility")
+	return nil, nil
+}
+func (u Unimplemented) PutFoundryFindingVisibility(context.Context, model.FoundryFindingsVisibility) error {
+	u.unimplemented("PutFoundryFindingVisibility")
+	return nil
+}
+func (u Unimplemented) CreateFoundryGoal(context.Context, *model.FoundryGoal) error {
+	u.unimplemented("CreateFoundryGoal")
+	return nil
+}
+func (u Unimplemented) GetFoundryGoal(context.Context, string, string) (*model.FoundryGoal, error) {
+	u.unimplemented("GetFoundryGoal")
+	return nil, nil
+}
+func (u Unimplemented) ListFoundryGoals(context.Context, string, bool) ([]*model.FoundryGoal, error) {
+	u.unimplemented("ListFoundryGoals")
+	return nil, nil
+}
+func (u Unimplemented) UpdateFoundryGoal(context.Context, string, string, string, model.FoundryGoalUpdate) (*model.FoundryGoal, error) {
+	u.unimplemented("UpdateFoundryGoal")
+	return nil, nil
+}
+func (u Unimplemented) ArchiveFoundryGoal(context.Context, string, string, string) error {
+	u.unimplemented("ArchiveFoundryGoal")
+	return nil
+}
+func (u Unimplemented) DueFoundryHunts(context.Context, string, int) ([]model.FoundryHuntDue, error) {
+	u.unimplemented("DueFoundryHunts")
+	return nil, nil
+}
+func (u Unimplemented) FinishFoundryHunt(context.Context, string, string, model.FoundryHuntFinish) (bool, error) {
+	u.unimplemented("FinishFoundryHunt")
+	return false, nil
+}
+func (u Unimplemented) GetFoundryFindingsSettings(context.Context, string) (*model.FoundryFindingsSettings, error) {
+	u.unimplemented("GetFoundryFindingsSettings")
+	return nil, nil
+}
+func (u Unimplemented) SetFoundryFindingsSettings(context.Context, *model.FoundryFindingsSettings) error {
+	u.unimplemented("SetFoundryFindingsSettings")
+	return nil
+}
+func (u Unimplemented) ListFoundryFindingHypotheses(context.Context, string, ...string) ([]model.FoundryFindingsHypothesis, error) {
+	u.unimplemented("ListFoundryFindingHypotheses")
+	return nil, nil
+}
+func (u Unimplemented) SaveFoundryFindingHypotheses(context.Context, string, string, []model.FoundryFindingsHypothesis) error {
+	u.unimplemented("SaveFoundryFindingHypotheses")
+	return nil
+}
+func (u Unimplemented) SaveFoundryFindingCandidates(context.Context, string, string, []model.FoundryFindingsCandidate) error {
+	u.unimplemented("SaveFoundryFindingCandidates")
+	return nil
+}
+func (u Unimplemented) ListFoundryFindingCandidates(context.Context, string, string) ([]model.FoundryFindingsCandidate, error) {
+	u.unimplemented("ListFoundryFindingCandidates")
+	return nil, nil
+}
+func (u Unimplemented) ReserveFoundryFindingSpend(context.Context, model.FoundryFindingsSpendRequest) (model.FoundryFindingsSpendStop, error) {
+	u.unimplemented("ReserveFoundryFindingSpend")
+	return "", nil
+}
+func (u Unimplemented) SettleFoundryFindingSpend(context.Context, string, string, time.Time, model.FoundryFindingsComponent, int64, int64) error {
+	u.unimplemented("SettleFoundryFindingSpend")
+	return nil
+}
+func (u Unimplemented) FoundryFindingMonthSpend(context.Context, string, time.Time) ([]model.FoundryFindingsSpend, error) {
+	u.unimplemented("FoundryFindingMonthSpend")
+	return nil, nil
+}
+func (u Unimplemented) PruneFoundryFindings(context.Context, int) (int, int, error) {
+	u.unimplemented("PruneFoundryFindings")
+	return 0, 0, nil
 }
