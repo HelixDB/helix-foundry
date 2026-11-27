@@ -14,9 +14,10 @@ var draftName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // draftToolSchema is the draft tool's input as a JSON Schema in which each criterion is shaped by its role, so a hunt
 // ParseCriteria refuses for its shape can't be written: a date column only on an anchor or a success (never on a match
-// or an absence), one of decided and known per anchor, the bounds of the counts, a query that returns rows, ordered
-// latest first, and an operator that takes the kind of value it is given. The ontology's types and links are
-// enumerated; its properties and values are checked by Check and by the values the data holds.
+// or an absence), one of decided and known per anchor, the bounds of the counts and a query that returns rows, ordered
+// latest first. The ontology's types and links are enumerated; its properties and values are checked by Check and by
+// the values the data holds. It is flat and has no alternatives of shapes, on purpose: given those, the model writes
+// the whole hunt as a string, which is the likelier to be broken JSON.
 func draftToolSchema(schema findings.Schema, links []draftLink) json.RawMessage {
 	type obj = map[string]any
 	names := func(in []string) any {
@@ -47,38 +48,31 @@ func draftToolSchema(schema findings.Schema, links []draftLink) json.RawMessage 
 		via = append(via, l.Name)
 	}
 	typeName := names(types)
-	nullable := func(t string) obj { return obj{"anyOf": []obj{{"type": t}, {"type": "null"}}} }
-	scalar := obj{"anyOf": []obj{{"type": "string"}, {"type": "number"}, {"type": "boolean"}}}
 	prop := obj{"type": "string"}
-	// the three shapes of a condition: what the operator takes decides the value's kind
-	condition := obj{"anyOf": []obj{
-		{"type": "object", "additionalProperties": false, "required": []string{"prop", "op", "value"}, "properties": obj{
-			"prop": prop, "op": obj{"enum": []string{"=", "!=", "<", "<=", ">", ">="}}, "value": scalar}},
-		{"type": "object", "additionalProperties": false, "required": []string{"prop", "op", "value"}, "properties": obj{
-			"prop": prop, "op": obj{"enum": []string{"contains", "starts_with"}}, "value": obj{"type": "string"}}},
-		{"type": "object", "additionalProperties": false, "required": []string{"prop", "op"}, "properties": obj{
-			"prop": prop, "op": obj{"enum": []string{"is_null", "not_null"}}}},
-	}}
-	conditions := obj{"type": "array", "items": obj{"$ref": "#/$defs/condition"}}
+	// one shape of condition, kept flat: a model given nested alternatives writes the whole hunt as a string
+	condition := obj{"type": "object", "additionalProperties": false, "required": []string{"prop", "op"}, "properties": obj{
+		"prop": prop, "op": obj{"type": "string", "enum": []string{"=", "!=", "<", "<=", ">", ">=", "contains", "starts_with", "is_null", "not_null"}},
+		"value": obj{"description": "the text, number, bool or day to compare with; none for is_null and not_null"}}}
+	conditions := obj{"type": "array", "items": condition}
 	query := obj{"type": "object", "additionalProperties": false, "required": []string{"start", "steps", "return"}, "properties": obj{
 		"start": obj{"type": "object", "additionalProperties": false, "required": []string{"type", "where"}, "properties": obj{
 			"type": typeName, "where": conditions, "ids": obj{"type": "null"}, "text": obj{"type": "null"}}},
 		"steps": obj{"type": "array", "items": obj{"type": "object", "additionalProperties": false, "required": []string{"via", "dir", "to"}, "properties": obj{
-			"via": names(via), "dir": obj{"enum": []string{"in", "out"}}, "to": typeName, "where": conditions}}},
+			"via": names(via), "dir": obj{"type": "string", "enum": []string{"in", "out"}}, "to": typeName, "where": conditions}}},
 		"return": obj{"type": "object", "additionalProperties": false, "required": []string{"rows"}, "properties": obj{
 			"rows": obj{"type": "object", "additionalProperties": false, "required": []string{"columns", "limit", "order_by"}, "properties": obj{
 				"columns": obj{"type": "array", "minItems": 1, "maxItems": 20, "items": obj{
 					"type": "object", "additionalProperties": false, "required": []string{"at", "prop"}, "properties": obj{
-						"at": obj{"type": "integer", "minimum": 0}, "prop": nullable("string")}}},
+						"at": obj{"type": "integer", "minimum": 0}, "prop": obj{"type": []string{"string", "null"}}}}},
 				"limit": obj{"type": "integer", "minimum": 1, "maximum": findings.MaxCriterionRows},
 				"order_by": obj{"type": "object", "additionalProperties": false, "required": []string{"at", "prop", "desc"}, "properties": obj{
-					"at": obj{"type": "integer", "minimum": 0}, "prop": prop, "desc": obj{"const": true}}},
+					"at": obj{"type": "integer", "minimum": 0}, "prop": prop, "desc": obj{"type": "boolean", "enum": []bool{true}}}},
 			}}}},
 	}}
 	name := obj{"type": "string", "pattern": `^[a-z0-9_]{1,32}$`}
 	// criterion is the shape of a criterion that has a date column (an anchor or a success) or none (a match or an absence)
 	criterion := func(dated bool) obj {
-		props := obj{"name": name, "any": obj{"type": "array", "minItems": 1, "maxItems": findings.MaxAnyBranches, "items": obj{"$ref": "#/$defs/query"}}}
+		props := obj{"name": name, "any": obj{"type": "array", "minItems": 1, "maxItems": findings.MaxAnyBranches, "items": query}}
 		required := []string{"name", "any"}
 		if dated {
 			props["date"] = obj{"type": "integer", "minimum": 1, "description": "the index of a date column of the query's columns, the one it is ordered by"}
@@ -86,21 +80,20 @@ func draftToolSchema(schema findings.Schema, links []draftLink) json.RawMessage 
 		}
 		return obj{"type": "object", "additionalProperties": false, "required": required, "properties": props}
 	}
-	anchor := func(kind string) obj {
-		return obj{"type": "object", "additionalProperties": false, "required": []string{kind}, "properties": obj{kind: obj{"$ref": "#/$defs/dated"}}}
-	}
-	identity := names(identifiers)
+	success := criterion(true)
+	success["description"] = "what happened after the anchor; leave it out when the person said nothing of it"
 	criteria := obj{"type": "object", "additionalProperties": false, "required": []string{"subject", "match", "alternatives"}, "properties": obj{
 		"subject":  typeName,
-		"identity": identity,
-		"match":    obj{"type": "array", "minItems": 1, "maxItems": findings.MaxMatch, "items": obj{"$ref": "#/$defs/undated"}},
+		"identity": names(identifiers),
+		"match":    obj{"type": "array", "minItems": 1, "maxItems": findings.MaxMatch, "items": criterion(false)},
 		"alternatives": obj{"type": "array", "minItems": 1, "maxItems": findings.MaxAlternatives, "items": obj{
 			"type": "object", "additionalProperties": false, "required": []string{"name", "anchor"}, "properties": obj{
-				"name":   name,
-				"anchor": obj{"anyOf": []obj{anchor("decided"), anchor("known")}},
-				"absent": obj{"type": "array", "maxItems": findings.MaxAbsent, "items": obj{"$ref": "#/$defs/undated"}},
-				"success": obj{"anyOf": []obj{{"$ref": "#/$defs/dated"}, {"type": "null"}},
-					"description": "what happened after the anchor, with its date column; null when the person said nothing of it"},
+				"name": name,
+				"anchor": obj{"type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1,
+					"description": "exactly one of decided and known",
+					"properties":  obj{"decided": criterion(true), "known": criterion(true)}},
+				"absent":  obj{"type": "array", "maxItems": findings.MaxAbsent, "items": criterion(false)},
+				"success": success,
 			}}},
 	}}
 	raw, err := json.Marshal(obj{
@@ -110,7 +103,6 @@ func draftToolSchema(schema findings.Schema, links []draftLink) json.RawMessage 
 			"cannot": obj{"type": "string", "enum": []string{"no_subject_type", "no_decision_data", "no_success_data"},
 				"description": "Why no criteria can be written: no type of the ontology is what the person wants to find; the ontology holds no record of the decision (passed on, went cold); or it holds no dated record of what happened after."},
 		},
-		"$defs": obj{"condition": condition, "query": query, "undated": criterion(false), "dated": criterion(true)},
 	})
 	if err != nil {
 		panic(err) // maps of strings and numbers always encode

@@ -20,7 +20,7 @@ type groundCondition struct {
 	Value json.RawMessage `json:"value"`
 }
 
-// groundCriteria refuses a text condition whose value the data does not hold, for a property whose whole set of
+// groundCriteria refuses an ordering the path or its type doesn't hold, and a text condition whose value the data does not hold, for a property whose whole set of
 // values was read: `=` and `!=` take one of them, `contains` a part of one and `starts_with` the start of one (the
 // engine compares text exactly, capitals included). A value the model made up finds nothing, or something the person
 // did not mean, and the dry run would only show a count. A property whose values were not all read (the most common
@@ -37,9 +37,30 @@ func groundCriteria(c findings.Criteria, schema findings.Schema, values draftVal
 					To    string
 					Where []groundCondition
 				}
+				Return struct {
+					Rows struct {
+						OrderBy struct {
+							At   uint
+							Prop string
+						} `json:"order_by"`
+					}
+				}
 			}
 			if json.Unmarshal(raw, &q) != nil {
 				continue // Check has read it already
+			}
+			// Check holds an ordering only to the date column of an anchor or a success: the engine refuses one at a
+			// position the path doesn't reach, or on a property its type doesn't have.
+			order := q.Return.Rows.OrderBy
+			if int(order.At) > len(q.Steps) {
+				return fmt.Errorf("criterion %q: it orders by position %d, but its path has positions 0 to %d", cr.Name, order.At, len(q.Steps))
+			}
+			at := q.Start.Type
+			if order.At > 0 {
+				at = q.Steps[order.At-1].To
+			}
+			if _, ok := schema.Types[at].Props[order.Prop]; !ok && order.Prop != "name" {
+				return fmt.Errorf("criterion %q: it orders by %s.%s, and %s has no such property", cr.Name, at, order.Prop, at)
 			}
 			for _, w := range q.Start.Where {
 				if err := groundOne(cr.Name, q.Start.Type, w, schema, values); err != nil {

@@ -190,3 +190,32 @@ func TestDraftDropsADateWhereNoneBelongs(t *testing.T) {
 		assert.Equal(t, `nope`, string(withoutStrayDates(json.RawMessage(`nope`))))
 	})
 }
+
+func TestGroundingRefusesAnOrderingOffThePath(t *testing.T) {
+	for name, c := range map[string]struct {
+		at   int
+		prop string
+		want string
+	}{
+		"past the path":   {2, "status_since", "positions 0 to 1"},
+		"a missing prop":  {1, "decided_on", "Deal has no such property"},
+		"on the path":     {1, "status_since", ""},
+		"the subject's":   {0, "first_seen_on", ""},
+		"the subject's x": {0, "status_since", "Company has no such property"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			query := rowsQuery(`{"type":"Company","where":[],"ids":null,"text":null}`, `[{"via":"deal_for","dir":"in","to":"Deal","where":[]}]`,
+				`[{"at":0,"prop":null},{"at":1,"prop":"status_since"}]`, c.at, c.prop)
+			cr, err := findings.ParseCriteria([]byte(huntCriteria("Company", "x")))
+			require.NoError(t, err)
+			cr.Match[0].Any = []json.RawMessage{json.RawMessage(query)}
+			err = groundCriteria(cr, groundSchema(), nil)
+			if c.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), c.want)
+		})
+	}
+}
