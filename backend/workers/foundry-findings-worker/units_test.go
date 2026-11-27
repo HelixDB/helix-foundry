@@ -394,3 +394,19 @@ func TestOpenIdentitiesAreTheStoredOnes(t *testing.T) {
 		"window|Deal|created_on": true, "window|Deal|created_on|0": true, "window|Deal|created_on|364": true,
 	}, got, "only open insights and changes; a prefix must end at a separator, so count|Inv is not count|Invoice")
 }
+
+func TestTouchKeepsALeadUnderItsSubjectAndCriteriaRevision(t *testing.T) {
+	body, err := findings.MarshalBody(findings.Lead{Goal: "g1", Subject: findings.EntityRef{Type: "Company", ID: "c1"}, Identity: "acme.io", CriteriaRev: 3})
+	require.NoError(t, err)
+	rc := &runCtx{asked: findings.DayOf(testNow), names: newAnswerNames()}
+	f := &model.FoundryFinding{Fingerprint: "fp", Kind: model.FindingLead, Body: body, Magnitude: 0.4}
+	w, err := rc.touch(f, findings.Proof{}, findings.Seen{Strength: findings.Opens{}})
+	require.NoError(t, err)
+	assert.Equal(t, "g1", w.GoalID)
+	assert.Equal(t, uint32(3), w.CriteriaRev)
+	require.NotNil(t, w.Subject)
+	assert.Equal(t, "c1", w.Subject.ID)
+	assert.Equal(t, store.FoundrySubjectHash("Company", "acme.io"), w.Subject.Hash, "hashed by identity, as when it was found")
+	require.NotNil(t, w.RankValue)
+	assert.InDelta(t, 0.4, *w.RankValue, 1e-9)
+}

@@ -171,6 +171,21 @@ func (rc *runCtx) touch(f *model.FoundryFinding, proof findings.Proof, ev findin
 	if f.GoalID != nil {
 		w.GoalID = *f.GoalID
 	}
+	// a lead is kept under its subject and criteria revision, as writeOf wrote it
+	if f.Kind == model.FindingLead {
+		body, err := findings.ParseBody(f.Body)
+		lead, ok := body.(findings.Lead)
+		if err != nil || !ok {
+			return w, errors.New("a lead whose body is not a lead")
+		}
+		identity := lead.Identity
+		if identity == "" {
+			identity = lead.Subject.ID
+		}
+		rank := f.Magnitude
+		w.GoalID, w.CriteriaRev, w.RankValue = string(lead.Goal), lead.CriteriaRev, &rank
+		w.Subject = &model.FoundryFindingsSubject{Type: lead.Subject.Type, ID: lead.Subject.ID, Hash: store.FoundrySubjectHash(lead.Subject.Type, identity)}
+	}
 	return w, nil
 }
 
