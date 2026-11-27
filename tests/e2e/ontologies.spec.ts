@@ -159,6 +159,7 @@ test("lists the ontologies beside the sidebar, with the open one's pages", async
   await expect(page).toHaveURL(/\/ontology\/ont_acme_contracts$/);
   await expect(nav.locator(".hf-nav-link")).toHaveText([
     "Founder",
+    "Decisions",
     "Dashboards",
     "Workflows",
     "Ontologies",
