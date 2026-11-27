@@ -30,7 +30,8 @@ type ReadResult struct {
 type ReadStats struct {
 	Instances, WallMS uint64
 	// HelixRequests is how many requests the whole request sent Helix, each
-	// attempt counted.
+	// attempt counted: those of the reads (Requests) and the call's own checks,
+	// which the budget doesn't meter, so it can pass the cap.
 	HelixRequests uint64
 	// Requests is how many each read sent, in the order of the reads; a read
 	// that failed before it read sent 0.
@@ -353,7 +354,8 @@ func requireFields(raw json.RawMessage, names ...string) error {
 // answer, of the kind the read asks, or its failure, whole. An entity answer's
 // failed parts must be whole too, and a field the contract doesn't name is
 // refused. maxHelix is the cap the request sent (zero for none named, the
-// engine's default): the request, and each read, must have sent no more. A
+// engine's default): the reads together, and each read, must have sent no
+// more (the call's own checks, in stats.helix_requests, are not metered). A
 // measures or admit read, which read nothing from the graph, sent none.
 func ParseReadResult(data []byte, reads Reads, maxHelix uint64) (ReadResult, error) {
 	if maxHelix == 0 {
@@ -385,8 +387,13 @@ func ParseReadResult(data []byte, reads Reads, maxHelix uint64) (ReadResult, err
 		return ReadResult{}, fmt.Errorf("read result has %d results for %d reads", len(raw.Results), reads.Len())
 	case len(raw.Stats.Requests) != reads.Len():
 		return ReadResult{}, fmt.Errorf("read result counts the requests of %d reads, not %d", len(raw.Stats.Requests), reads.Len())
-	case *raw.Stats.HelixRequests > maxHelix:
-		return ReadResult{}, fmt.Errorf("read result sent %d Helix requests, past the %d it was allowed", *raw.Stats.HelixRequests, maxHelix)
+	}
+	var metered uint64
+	for _, n := range raw.Stats.Requests {
+		metered += n
+	}
+	if metered > maxHelix {
+		return ReadResult{}, fmt.Errorf("read result's reads sent %d Helix requests, past the %d they were allowed", metered, maxHelix)
 	}
 	out := ReadResult{
 		AskedAt: *raw.AskedAt,

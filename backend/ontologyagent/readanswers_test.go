@@ -266,7 +266,7 @@ func TestParseReadResultRefusals(t *testing.T) {
 }
 
 // A request is held to the Helix requests it was allowed: the engine refuses
-// the read that would send one more, so a result past the cap is not one
+// the read that would send one more, so reads past the cap are not a result
 // it wrote, and reads that read nothing from the graph sent none.
 func TestParseReadResultHelixRequests(t *testing.T) {
 	reads, err := ParseReads(`[{"query":{"start":{"type":"A"},"return":{"count":{}}}},{"measures":{}},{"admit":{"items":[{"view":{}}]}}]`)
@@ -293,10 +293,19 @@ func TestParseReadResultHelixRequests(t *testing.T) {
 	if err := parse(newResult(results, DefaultHelixRequests+1), 0); err == nil {
 		t.Error("a read past the default cap parsed")
 	}
-	// Each read within its share, the sum past the cap.
-	over := strings.Replace(newResult(results, 1500), `"helix_requests":1500`, `"helix_requests":3000`, 1)
-	if err := parse(over, 2000); err == nil {
-		t.Errorf("a request past its cap parsed: %s", over)
+	// The call's own checks are not metered: the total may pass the cap while
+	// the reads stay within it.
+	unmetered := strings.Replace(newResult(results, 1500), `"helix_requests":1500`, `"helix_requests":3000`, 1)
+	if err := parse(unmetered, 2000); err != nil {
+		t.Errorf("a total past the cap, its reads within it: %v", err)
+	}
+	// Each read within the cap, the reads together past it.
+	twoQueries, err := ParseReads(`[{"query":{"start":{"type":"A"},"return":{"count":{}}}},{"query":{"start":{"type":"A"},"return":{"count":{}}}}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseReadResult([]byte(newResult([]string{count, count}, 1500, 1500)), twoQueries, 2000); err == nil {
+		t.Error("reads that together sent past the cap parsed")
 	}
 	for _, kind := range []int{1, 2} {
 		counts := []uint64{0, 0, 0}

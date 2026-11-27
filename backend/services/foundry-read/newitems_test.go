@@ -74,7 +74,8 @@ func TestReadNewItems(t *testing.T) {
 			code   codes.Code
 		}{
 			"background at its cap":         {background, resultOf(findingsAnswers, 2000, "0", "1999", "1", "0"), codes.OK},
-			"background past its cap":       {background, strings.Replace(resultOf(findingsAnswers, 0, "0", "0", "0", "0"), `"helix_requests":0`, `"helix_requests":2001`, 1), codes.Internal},
+			"the call's unmetered checks":   {background, resultOf(findingsAnswers, 2001, "0", "0", "1999", "0"), codes.OK},
+			"reads together past the cap":   {background, resultOf(findingsAnswers, 2001, "0", "1000", "1001", "0"), codes.Internal},
 			"a read past the cap":           {background, resultOf(findingsAnswers, 0, "0", "0", "2001", "0"), codes.Internal},
 			"a measures read that read":     {background, resultOf(findingsAnswers, 1, "1", "0", "0", "0"), codes.Internal},
 			"interactive past the default":  {foundryreadv1.ReadLane_READ_LANE_INTERACTIVE, resultOf(findingsAnswers, 0, "10001", "0", "0", "0"), codes.Internal},
