@@ -143,29 +143,53 @@ func Select(in SelectIn) Selection {
 	})
 	counts := map[string]int{}
 	seenIdentity := map[string]bool{}
+	// A window's measures (its current and prior windows, a span's two) are compared with each other, which the gate
+	// allows only when they were read on one load state: a run takes the whole group or none of it.
+	size := map[string]int{}
+	for _, p := range cands {
+		if g := pairGroup(p); g != "" && !seenIdentity[p.Identity] {
+			size[g]++
+		}
+	}
+	admitted := map[string]bool{}
+	reserved := 0
 	for _, p := range cands {
 		if seenIdentity[p.Identity] {
 			continue // one series per identity, whichever grain was planned first
 		}
+		g := pairGroup(p)
 		if last, ok := in.Last[p.Key]; ok && last.State == in.State && !p.TimeDep && !windowed(p) {
 			if !isSeriesKey(p) {
 				sel.Skipped[p.Key] = model.SkipUnchanged{}
 				continue
 			}
-			g := GrainMonth
+			grain := GrainMonth
 			if parts := KeyParts(p.Key); len(parts) > 3 {
-				g = Grain(parts[3])
+				grain = Grain(parts[3])
 			}
-			if !BucketRollover(g, last.AskedOn, in.AsOf, in.OntologyID) {
+			if !BucketRollover(grain, last.AskedOn, in.AsOf, in.OntologyID) {
 				sel.Skipped[p.Key] = model.SkipUnchanged{}
 				continue
 			}
 		}
 		if !withinBound(p, counts) {
 			sel.Skipped[p.Key] = model.SkipBudget{}
+			if g != "" && admitted[g] {
+				reserved--
+			}
 			continue
 		}
-		if len(sel.Picked) >= limit {
+		if g != "" && !admitted[g] {
+			if len(sel.Picked)+reserved+size[g] > limit {
+				sel.Skipped[p.Key] = model.SkipBudget{}
+				continue
+			}
+			admitted[g] = true
+			reserved += size[g]
+		}
+		if g != "" {
+			reserved--
+		} else if len(sel.Picked)+reserved >= limit {
 			sel.Skipped[p.Key] = model.SkipBudget{}
 			continue
 		}
@@ -174,6 +198,18 @@ func Select(in SelectIn) Selection {
 	}
 	sel.Batches = Batch(sel.Picked)
 	return sel
+}
+
+// pairGroup is what a measure's windows share: a window's key or a span's without its back, "" for any other.
+func pairGroup(p Planned) string {
+	if p.Family != model.FamilyTrend && p.Family != model.FamilyCycleTime {
+		return ""
+	}
+	i := strings.LastIndex(p.Key, "|")
+	if i < 0 {
+		return ""
+	}
+	return p.Key[:i]
 }
 
 // withinBound counts p against its family's bound and says whether it fits.

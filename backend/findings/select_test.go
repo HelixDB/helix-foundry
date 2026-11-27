@@ -3,6 +3,7 @@ package findings
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -115,6 +116,33 @@ func TestSelectGoesOnWhereTheLastRunStopped(t *testing.T) {
 		}
 	}
 	require.Len(t, seen, 12)
+}
+
+func TestSelectKeepsAWindowsMeasuresTogether(t *testing.T) {
+	var plan Plan
+	for _, ty := range []string{"A", "B", "C"} {
+		for _, back := range []string{"0", "1", "2", "3", "364"} {
+			plan.Measures = append(plan.Measures, planned("window|"+ty+"|d|"+back, model.FamilyTrend, 1, false, TerminalStore))
+		}
+		for _, back := range []string{"0", "1"} {
+			plan.Measures = append(plan.Measures, planned("span|"+ty+"|a|b|"+back, model.FamilyCycleTime, 1, false, TerminalStore))
+		}
+	}
+	for _, max := range []int{1, 6, 7, 8, 10, 13, 14, 20} {
+		sel := Select(SelectIn{Plan: plan, State: newState, AsOf: today, Max: max})
+		require.LessOrEqual(t, len(sel.Picked), max)
+		groups := map[string]int{}
+		for _, p := range sel.Picked {
+			groups[pairGroup(p)]++
+		}
+		for g, n := range groups {
+			want := 5
+			if strings.HasPrefix(g, "span") {
+				want = 2
+			}
+			require.Equal(t, want, n, "max %d: %s is taken whole or not at all", max, g)
+		}
+	}
 }
 
 func TestSelectBounds(t *testing.T) {
