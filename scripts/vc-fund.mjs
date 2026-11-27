@@ -2059,14 +2059,14 @@ const DRAFTS = [
     },
   },
   {
-    id: "health_cold",
-    text: "Health companies in the EU we knew of and never followed up with that later raised at least 5 million.",
+    id: "infra_eu",
+    text: "Infrastructure companies in Europe that we passed on and that later raised 5 million or more.",
     intent: {
-      sectorIn: ["health", "Healthcare", "healthtech", "Health Tech"],
+      sectorIn: ["infrastructure", "Infra"],
       stage: "*",
       region: "EU",
       floor: 5e6,
-      alt2: { currencies: ["USD", "EUR", "GBP"] },
+      alt1: { currencies: ["USD", "EUR", "GBP"], press: true },
     },
   },
   {
@@ -2081,14 +2081,14 @@ const DRAFTS = [
     },
   },
   {
-    id: "devtools_uk",
-    text: "UK developer tools companies we passed on at seed that later raised 5 million or more.",
+    id: "devtools_us_cold",
+    text: "US developer tools companies that sat in our CRM and we never met, that later raised 5 million or more.",
     intent: {
       sectorIn: intentSectors,
-      stage: "seed",
-      region: "UK",
+      stage: "*",
+      region: "US",
       floor: 5e6,
-      alt1: { currencies: ["USD", "EUR", "GBP"], press: true },
+      alt2: { currencies: ["USD", "EUR", "GBP"] },
     },
   },
 ];

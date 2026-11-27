@@ -1,0 +1,218 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"iter"
+	"os"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/helixdb/helix-foundry/backend/agent/llm"
+	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/provider"
+	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
+)
+
+// The draft scoring of plan §14, which `go run ./backend/cmd/findings-eval drafts` runs: the goal texts of
+// tests/findings/vc/drafts.json go through the drafting path of DraftFoundryHunt (its prompt, its one tool, its parse
+// and check, its retry) on a model, and each drafted hunt's answer over the fund's tables, by the reference engine
+// (score.VCEngine), is scored against the set the person means. FINDINGS_EVAL_DRAFTS names the model:
+//
+//	scripted  a model that drafts the confirmed hunt for every text (the harness's own check)
+//	replay    the recording of a real model's drafts (testdata/vc/drafts.record.json)
+//	live      the provider in the environment, written to that recording
+//
+// Without it the test is skipped. It prints one DRAFT-SCORE line a text and a DRAFT-AVERAGE line, which the command
+// turns into rows; only the scripted model's numbers are asserted here.
+
+const draftRecordPath = "../findings/testdata/vc/drafts.record.json"
+
+type recordedReply struct {
+	Input                          json.RawMessage `json:"input,omitempty"`
+	In, Out, CacheRead, CacheWrite int64
+	Refused                        string `json:"refused,omitempty"`
+}
+
+func (r recordedReply) usage() llm.Usage {
+	return llm.Usage{In: r.In, Out: r.Out, CacheRead: r.CacheRead, CacheWrite: r.CacheWrite}
+}
+
+type draftRecord struct {
+	Model   string                     `json:"model"`
+	Pricer  llm.Pricer                 `json:"pricer"`
+	Replies map[string][]recordedReply `json:"replies"`
+}
+
+// recorder is a model that records what it answers (live), or answers from a recording (replay).
+type recorder struct {
+	mu    sync.Mutex
+	inner llm.Model
+	rec   *draftRecord
+	used  map[string]int
+}
+
+func requestKey(r llm.Request) string {
+	raw, _ := json.Marshal(r)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func (m *recorder) Stream(ctx context.Context, r llm.Request) iter.Seq2[llm.Chunk, error] {
+	key := requestKey(r)
+	if m.inner == nil {
+		m.mu.Lock()
+		n := m.used[key]
+		m.used[key]++
+		replies := m.rec.Replies[key]
+		m.mu.Unlock()
+		return func(yield func(llm.Chunk, error) bool) {
+			if n >= len(replies) {
+				yield(nil, errors.New("the recording has no answer to this request: the prompt changed, record again with --live"))
+				return
+			}
+			rep := replies[n]
+			if rep.Refused != "" {
+				_ = yield(rep.usage(), nil) && yield(nil, &llm.Error{Kind: llm.ErrorKind(rep.Refused)})
+				return
+			}
+			_ = yield(llm.ToolUse{ID: "t", Name: draftTool, Input: rep.Input}, nil) && yield(rep.usage(), nil) && yield(llm.Stop{Reason: llm.StopToolUse}, nil)
+		}
+	}
+	return func(yield func(llm.Chunk, error) bool) {
+		var rep recordedReply
+		defer func() {
+			m.mu.Lock()
+			m.rec.Replies[key] = append(m.rec.Replies[key], rep)
+			m.mu.Unlock()
+		}()
+		for c, err := range m.inner.Stream(ctx, r) {
+			if err != nil {
+				var refused *llm.Error
+				if errors.As(err, &refused) {
+					rep.Refused = string(refused.Kind)
+				}
+				yield(nil, err)
+				return
+			}
+			switch c := c.(type) {
+			case llm.ToolUse:
+				if c.Name == draftTool && rep.Input == nil {
+					rep.Input = c.Input
+				}
+			case llm.Usage:
+				rep.In, rep.Out, rep.CacheRead, rep.CacheWrite = rep.In+c.In, rep.Out+c.Out, rep.CacheRead+c.CacheRead, rep.CacheWrite+c.CacheWrite
+			}
+			if !yield(c, nil) {
+				return
+			}
+		}
+	}
+}
+
+// huntModel is the scripted drafter: the confirmed hunt, for any text.
+type huntModel struct{ criteria json.RawMessage }
+
+func (m huntModel) Stream(context.Context, llm.Request) iter.Seq2[llm.Chunk, error] {
+	return func(yield func(llm.Chunk, error) bool) {
+		input, _ := json.Marshal(map[string]json.RawMessage{"criteria": m.criteria})
+		_ = yield(llm.ToolUse{ID: "t", Name: draftTool, Input: input}, nil) && yield(llm.Usage{In: 3000, Out: 900}, nil) && yield(llm.Stop{Reason: llm.StopToolUse}, nil)
+	}
+}
+
+func TestDraftScoring(t *testing.T) {
+	mode := os.Getenv("FINDINGS_EVAL_DRAFTS")
+	if mode == "" {
+		t.Skip("FINDINGS_EVAL_DRAFTS names the model to score drafts with: scripted, replay or live")
+	}
+	const fixtures, bundle = "../../tests/findings/vc/", "../sample/vc.json"
+	drafts, err := score.LoadDrafts(fixtures + "drafts.json")
+	require.NoError(t, err)
+	planted, err := score.LoadVCPlanted(fixtures + "planted.json")
+	require.NoError(t, err)
+	schema, err := score.SampleSchema(bundle)
+	require.NoError(t, err)
+	engine, err := score.LoadVCEngine(fixtures+"vc.sql", bundle)
+	require.NoError(t, err)
+	hunt, err := os.ReadFile(fixtures + "hunt.json")
+	require.NoError(t, err)
+
+	binding := llm.Binding{Pricer: llm.Pricer{Input: 3000, Output: 15000}}
+	var rec *draftRecord
+	label := mode
+	switch mode {
+	case "scripted":
+		binding.Model = huntModel{hunt}
+	case "replay":
+		raw, err := os.ReadFile(draftRecordPath)
+		require.NoError(t, err, "no recording: run `go run ./cmd/findings-eval drafts --live` with a provider in the environment")
+		rec = &draftRecord{}
+		require.NoError(t, json.Unmarshal(raw, rec))
+		binding.Model, binding.Pricer, label = &recorder{rec: rec, used: map[string]int{}}, rec.Pricer, rec.Model
+	case "live":
+		set, err := provider.Bindings()
+		require.NoError(t, err)
+		rec = &draftRecord{Model: set.Label, Pricer: set.Extract.Pricer, Replies: map[string][]recordedReply{}}
+		binding.Model, binding.Pricer, label = &recorder{inner: set.Extract.Model, rec: rec}, set.Extract.Pricer, set.Label
+	default:
+		t.Fatalf("FINDINGS_EVAL_DRAFTS is scripted, replay or live, not %q", mode)
+	}
+	fmt.Printf("DRAFT-MODEL %s\n", label)
+
+	var sumR, sumP float64
+	var spent int64
+	for _, d := range drafts {
+		system, user := draftPrompt(d.Text, schema)
+		wait := draftRetryWait
+		if mode != "live" {
+			wait = 0
+		}
+		var refusal error
+		res, cost, failure := llm.CallTool(context.Background(), binding, llm.Request{System: system, MaxOutput: draftMaxOutput,
+			Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.Text{Text: user}}}},
+			Tools:    []llm.Tool{{Name: draftTool, Description: draftToolDescription, InputSchema: draftSchema}}},
+			draftTool, draftCalls, wait, func(raw json.RawMessage) (draftResult, error) {
+				out, err := parseDraft(schema, raw)
+				refusal = err
+				return out, err
+			})
+		var got []string
+		status := "drafted"
+		switch {
+		case failure != "":
+			status = "failed: " + failure
+			if refusal != nil {
+				status += ": " + refusal.Error()
+			}
+		case res.cannot != 0:
+			status = "cannot: " + res.cannot.String()
+		default:
+			got, err = engine.Leads(res.criteria, schema.Fills)
+			require.NoError(t, err, d.ID)
+		}
+		want := planted.WithoutDocuments(d.Answer)
+		r, p := score.SetScore(got, want)
+		sumR, sumP, spent = sumR+r, sumP+p, spent+cost
+		fmt.Printf("DRAFT-SCORE %s recall=%.4f precision=%.4f found=%d meant=%d cost=%d status=%q\n", d.ID, r, p, len(got), len(want), cost, status)
+	}
+	n := float64(len(drafts))
+	fmt.Printf("DRAFT-AVERAGE recall=%.4f precision=%.4f cost=%d drafts=%d\n", sumR/n, sumP/n, spent, len(drafts))
+
+	switch mode {
+	case "live":
+		raw, err := json.MarshalIndent(rec, "", " ")
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll("../findings/testdata/vc", 0o755))
+		require.NoError(t, os.WriteFile(draftRecordPath, append(raw, '\n'), 0o644))
+	case "scripted":
+		// The confirmed hunt drafted for every text finds the fund's 15 leads: all of the thesis text's, none of the
+		// others', which the person means to be (almost) nothing. The scorer tells that from a good draft.
+		require.Less(t, sumP/n, 0.9)
+		require.Less(t, sumR/n, 1.0+1e-9)
+	}
+}

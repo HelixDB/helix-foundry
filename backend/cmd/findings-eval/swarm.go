@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/provider"
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
 	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/findings/swarm"
@@ -46,7 +47,7 @@ func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScri
 	if fixture == "" {
 		fixture = "acme"
 	}
-	ask, verify, label, err := providerBindings()
+	set, err := provider.Bindings()
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +60,7 @@ func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScri
 	if err != nil {
 		return nil, err
 	}
-	schema, err := sampleSchema(filepath.Join(p.root, "backend", "sample", fixture+".json"))
+	schema, err := score.SampleSchema(filepath.Join(p.root, "backend", "sample", fixture+".json"))
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +68,7 @@ func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScri
 	sc := selfScene()
 	sc.Stamp, sc.Schema, sc.Plan.Fills, sc.Tests = w.stamp, schema, schema.Fills, max(rep.Out.Tests, 1)
 	sc.Now = w.stamp.AskedOn.Time()
-	env := swarm.Env{Ask: ask, Verify: verify, Reader: w, Ledger: l, Notebook: &notebook{}, Gate: w.gate(sc), Scene: sc}
+	env := swarm.Env{Ask: set.Ask, Verify: set.Verify, Reader: w, Ledger: l, Notebook: &notebook{}, Gate: w.gate(sc), Scene: sc}
 	var signals []findings.Signal
 	forbidden := findings.Forbidden{}
 	for _, o := range rep.Observed {
@@ -82,9 +83,9 @@ func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScri
 	if err != nil {
 		return nil, err
 	}
-	rows := swarmRows("Swarm on "+filepath.Base(path)+", "+label, sr, res)
+	rows := swarmRows("Swarm on "+filepath.Base(path)+", "+set.Label, sr, res)
 	if out != "" {
-		doc, _ := json.MarshalIndent(map[string]any{"provider": label, "verified": sr.Texts, "rejected": sr.Rejected, "refuters": sr.Refuters}, "", " ")
+		doc, _ := json.MarshalIndent(map[string]any{"provider": set.Label, "verified": sr.Texts, "rejected": sr.Rejected, "refuters": sr.Refuters}, "", " ")
 		if err := os.WriteFile(out, doc, 0o644); err != nil {
 			return rows, err
 		}
@@ -141,12 +142,12 @@ func hunterCommand(ctx context.Context, root, fixture string, useScript bool, ru
 	if useScript {
 		rep, err = fx.RunHunter(ctx, fx.plantedHunter().binding(), runs)
 	} else {
-		ask, _, label, perr := providerBindings()
+		set, perr := provider.Bindings()
 		if perr != nil {
 			return nil, perr
 		}
-		name = "Hunter, " + label
-		rep, err = fx.RunHunter(ctx, ask, runs)
+		name = "Hunter, " + set.Label
+		rep, err = fx.RunHunter(ctx, set.Ask, runs)
 	}
 	if err != nil {
 		return nil, err

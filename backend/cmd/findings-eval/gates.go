@@ -34,20 +34,49 @@ func newPaths(root string) paths {
 const recordHint = "not recorded yet: run scripts/findings-record.sh on the box"
 
 // Gates runs every deterministic gate: the scorers over the recordings, the harnesses with a scripted model and, unless
-// noGo, the Go tests that are gates (the mutation sweep, the leak matrix, the null and history goldens).
+// noGo, the Go tests that are gates (the mutation sweep, the leak matrix, the null and history goldens, the lead
+// lifecycle and the spend gates).
 func Gates(ctx context.Context, p paths, noGo bool) []score.Row {
 	var rows []score.Row
 	rows = append(rows, acmeRows(p)...)
 	rows = append(rows, vcRows(p)...)
 	rows = append(rows, SelfTest(ctx), HunterSelfTest(ctx, p.root))
+	rows = append(rows, precisionGate(p)...)
 	if noGo {
-		for _, g := range []string{"Gate mutation", "Leak matrix", "Null fixtures and history goldens"} {
+		for _, g := range []string{"Drafts, scripted drafter", "Drafts, recorded model", "Gate mutation", "UntiedNumber", "Leak matrix"} {
 			rows = append(rows, score.Waiting(g, "100%", "skipped (--no-go)"))
+		}
+		for _, g := range goGates {
+			rows = append(rows, score.Waiting(g.gate, g.threshold, "skipped (--no-go)"))
 		}
 		return rows
 	}
-	rows = append(rows, mutationRow(ctx, p), leakRow(ctx, p), goldenRow(ctx, p))
+	rows = append(rows, draftRows(ctx, p, "scripted")...)
+	rows = append(rows, draftRows(ctx, p, "replay")...)
+	rows = append(rows, mutationRows(ctx, p)...)
+	rows = append(rows, leakRows(ctx, p)...)
+	for _, g := range goGates {
+		rows = append(rows, goRow(ctx, p, g))
+	}
 	return rows
+}
+
+// goGate is a gate that is Go tests: the tests of pkg that match run, which must all pass.
+type goGate struct{ gate, threshold, pkg, run string }
+
+var goGates = []goGate{
+	{"Null fixtures: 0 findings shown", "0 findings on every null fixture", "./findings", "TestVolumeNulls|TestLongTrendNulls|TestAnalyzeLongNulls"},
+	{"Null history: ≤ 1 promotion in 200, 0 on the rest, E1-null never", "≤ 1 in 200", "./findings", "TestNotebookNullsPromoteAtMostOnceInTwoHundred|TestNullSequencesAtTheStatsLevel|TestDriftFlatNullNeverRegisters"},
+	{"Null crowding: a real drift registers within 5 runs", "registers", "./findings", "TestNullCrowding"},
+	{"P15 emerging, E1 and E1-null (history goldens)", "registered by day 28, emerging at 42", "./findings", "TestHistoryGolden"},
+	{"P16 recent departure", "registered on the anchor load, emerging when 3 months hold", "./findings", "TestP16RecentDeparture"},
+	{"Detector goldens", "equal", "./findings", "TestDetectGolden"},
+	{"Lead lifecycle: 100 open leads, 6 weekly runs", "0 NotRechecked, 0 repeat finding_opened, Acted on a closed gap", "./workers/foundry-findings-worker", "TestLeadLifecycleOnTheRealStore"},
+	{"Spend: two replicas with a retried model overshoot by 0", "0", "./findings/swarm", "TestTwoReplicasWithRetriesNeverOvershoot"},
+	{"Spend: 100-run soak", "≤ $2 a swarm run, ≤ $1.25 a hunt goal", "./findings/swarm", "TestSoakStaysWithinTheCaps"},
+	{"Spend: the 60% split, no starvation either way", "hunts' due runs whole, swarm keeps 40%", "./findings/swarm", "TestTheSwarmAndTheHuntsShareTheMonthWithoutStarving"},
+	{"Leak matrix: Founder threads (drew)", "no thread holds less than it drew", "./agent", "TestFounderThreadsHoldWhatFindingsDrewOn|TestAFindingTheAPIRefusesDrawsOnNothing|TestAGranteesThreadHoldsTheChannelsOfTheFindingsItRead"},
+	{"Leak matrix: finding_opened trigger", "nothing hidden fires or is named; no words in the event", "./workers/foundry-automation-worker", "TestFindingOpened"},
 }
 
 // goTest runs `go test -v` of pkg in backend/ and returns its output and whether it passed.
@@ -60,45 +89,70 @@ func goTest(ctx context.Context, p paths, pkg, run string) (string, bool) {
 	return out.String(), err == nil
 }
 
+// goRow runs a Go gate: it passes when every test that matches passed and at least one ran; one that skips (the real
+// store's need MySQL: env/dddb) leaves the row pending.
+func goRow(ctx context.Context, p paths, g goGate) score.Row {
+	out, ok := goTest(ctx, p, g.pkg, g.run)
+	top := regexp.MustCompile(`(?m)^--- PASS: `).FindAllString(out, -1)
+	if strings.Contains(out, "\n--- SKIP:") || strings.HasPrefix(out, "--- SKIP:") {
+		return score.Waiting(g.gate, g.threshold, "skipped: needs the test database (HELIX_TEST_ROOT_DSN, env/dddb)")
+	}
+	sub := strings.Count(out, "\n    --- PASS:")
+	return score.Verdict(g.gate, g.threshold, fmt.Sprintf("%d tests pass, %d subtests", len(top), sub), ok && len(top) > 0, failedLines(out)...)
+}
+
 var mutationTotal = regexp.MustCompile(`GATE-MUTATION-TOTAL (\d+)/(\d+)`)
 
-func mutationRow(ctx context.Context, p paths) score.Row {
+// mutationRows are the sweep's: every mutation rejected, and, of its categories, the free text's (a digit, a number
+// word or an answer label no read ties to: UntiedNumber) with no pass at all.
+func mutationRows(ctx context.Context, p paths) []score.Row {
 	const gate, threshold = "Gate mutation (findings.Verify rejects)", "100% of mutations"
+	const untied = "UntiedNumber: no number in free text passes"
 	out, ok := goTest(ctx, p, "./findings", "TestGateMutationSweep")
 	m := mutationTotal.FindStringSubmatch(out)
 	if m == nil {
-		return score.Verdict(gate, threshold, "did not run", false, tail(out, 15)...)
+		return []score.Row{score.Verdict(gate, threshold, "did not run", false, tail(out, 15)...), score.Verdict(untied, "0 accepted", "did not run", false)}
 	}
 	rejected, _ := strconv.Atoi(m[1])
 	total, _ := strconv.Atoi(m[2])
 	var detail []string
+	var free []string
+	freeRejected, freeTotal := 0, 0
 	for _, l := range strings.Split(out, "\n") {
 		if strings.HasPrefix(l, "GATE-MUTATION ") {
 			detail = append(detail, strings.TrimPrefix(l, "GATE-MUTATION "))
+			var r, t int
+			var name string
+			if _, err := fmt.Sscanf(strings.TrimPrefix(l, "GATE-MUTATION "), "%d/%d %s", &r, &t, &name); err == nil && strings.Contains(l, "free text") {
+				freeRejected, freeTotal = freeRejected+r, freeTotal+t
+				free = append(free, strings.TrimPrefix(l, "GATE-MUTATION "))
+			}
 		}
 		if strings.HasPrefix(l, "GATE-MUTATION-ACCEPTED ") {
 			detail = append(detail, "ACCEPTED "+strings.TrimPrefix(l, "GATE-MUTATION-ACCEPTED "))
 		}
 	}
-	return score.Verdict(gate, threshold, fmt.Sprintf("%d/%d (%.2f%%)", rejected, total, 100*float64(rejected)/float64(total)), ok && rejected == total, detail...)
-}
-
-func leakRow(ctx context.Context, p paths) score.Row {
-	const gate, threshold = "Leak matrix (API visibility path)", "no cell leaks"
-	out, ok := goTest(ctx, p, "./api", "TestFindingsLeakMatrix")
-	pass := strings.Count(out, "\n    --- PASS:")
-	fail := strings.Count(out, "\n    --- FAIL:")
-	return score.Verdict(gate, threshold, fmt.Sprintf("%d/%d cells clean", pass, pass+fail), ok && fail == 0 && pass > 0, failedLines(out)...)
-}
-
-func goldenRow(ctx context.Context, p paths) score.Row {
-	const gate, threshold = "Null fixtures, history goldens, P15, P16, E1 (core)", "0 null findings; ≤ 1 promotion in 200; goldens equal"
-	out, ok := goTest(ctx, p, "./findings", "TestHistoryGolden|TestNullSequencesAtTheStatsLevel|TestNullCrowding|TestNotebookNullsPromoteAtMostOnceInTwoHundred|TestDriftFlatNullNeverRegisters|TestLongTrendNulls|TestVolumeNulls|TestAnalyzeLongNulls|TestDetectGolden")
-	measured := "ok"
-	if !ok {
-		measured = "failed"
+	return []score.Row{
+		score.Verdict(gate, threshold, fmt.Sprintf("%d/%d (%.2f%%)", rejected, total, 100*float64(rejected)/float64(total)), ok && rejected == total, detail...),
+		score.Verdict(untied, "0 accepted", fmt.Sprintf("%d/%d rejected", freeRejected, freeTotal), freeTotal > 0 && freeRejected == freeTotal, free...),
 	}
-	return score.Verdict(gate, threshold, measured, ok, failedLines(out)...)
+}
+
+// leakRows are the leak matrix on the API's visibility path: each cell of grantee × family × reach × evidence read
+// through the API and through the MCP tools, the lead whose funding source the grantee lacks, and the negative control,
+// where admit forced to say whole must leak in every cell beyond reach.
+func leakRows(ctx context.Context, p paths) []score.Row {
+	const gate, threshold = "Leak matrix (API, MCP tools, Summary, coverage, latestRun, last_hunt)", "no cell leaks; the control leaks in every cell"
+	out, ok := goTest(ctx, p, "./api", "TestFindingsLeakMatrix$|TestFindingsLeakMatrixThroughTheMCPTools|TestLeadOnAFundingSourceTheGranteeLacksIsRefused|TestLeakMatrixNegativeControl")
+	count := func(test string) (pass, fail int) {
+		return strings.Count(out, "\n    --- PASS: "+test+"/"), strings.Count(out, "\n    --- FAIL: "+test+"/")
+	}
+	api, apiFail := count("TestFindingsLeakMatrix")
+	mcp, mcpFail := count("TestFindingsLeakMatrixThroughTheMCPTools")
+	control, controlFail := count("TestLeakMatrixNegativeControl")
+	lead, leadFail := count("TestLeadOnAFundingSourceTheGranteeLacksIsRefused")
+	return []score.Row{score.Verdict(gate, threshold, fmt.Sprintf("API %d, MCP %d cells clean; control %d forced leaks; funding source %d", api, mcp, control, lead),
+		ok && apiFail+mcpFail+controlFail+leadFail == 0 && api > 0 && mcp > 0 && control > 0 && lead > 0, failedLines(out)...)}
 }
 
 func failedLines(out string) []string {

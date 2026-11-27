@@ -1,0 +1,77 @@
+{
+ "model": "Claude (ask claude-sonnet-5-5, verify claude-sonnet-5-5, draft claude-haiku-5-5)",
+ "pricer": {
+  "Input": 100,
+  "Output": 500,
+  "CacheRead": 10,
+  "CacheWrite": 125
+ },
+ "replies": {
+  "2057c1c9150a6784f92ab044ec200e331061e4a34ce13413ee92c75998cfb609": [
+   {
+    "input": {
+     "cannot": "no_decision_data"
+    },
+    "In": 4,
+    "Out": 1101,
+    "CacheRead": 1950,
+    "CacheWrite": 0
+   }
+  ],
+  "a576c5fa7398a024856fdd6ac18e879472027667a8d7cd6adfabc8b9b6abfa07": [
+   {
+    "In": 4,
+    "Out": 2000,
+    "CacheRead": 1956,
+    "CacheWrite": 0
+   },
+   {
+    "input": {},
+    "In": 4,
+    "Out": 2000,
+    "CacheRead": 1956,
+    "CacheWrite": 0
+   }
+  ],
+  "a6bd25cd190b619ec398b90096de21325d8f4f6429ca2271a6f05e70c71f8efc": [
+   {
+    "In": 4,
+    "Out": 1541,
+    "CacheRead": 1954,
+    "CacheWrite": 0
+   },
+   {
+    "In": 4,
+    "Out": 2000,
+    "CacheRead": 1954,
+    "CacheWrite": 0
+   }
+  ],
+  "d89b9970b0cd5fe32c11ec6a77ff484c9bc03762d8b83725e25813c69770eae4": [
+   {
+    "input": {
+     "cannot": "no_decision_data"
+    },
+    "In": 4,
+    "Out": 1516,
+    "CacheRead": 1953,
+    "CacheWrite": 0
+   }
+  ],
+  "e777ee86dfdb1333ff716868229f55499b4497343daee5267ca0dcbb2267f6af": [
+   {
+    "input": {},
+    "In": 4,
+    "Out": 2000,
+    "CacheRead": 1974,
+    "CacheWrite": 0
+   },
+   {
+    "In": 4,
+    "Out": 2000,
+    "CacheRead": 1974,
+    "CacheWrite": 0
+   }
+  ]
+ }
+}

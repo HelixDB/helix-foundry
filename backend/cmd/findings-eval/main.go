@@ -6,6 +6,8 @@
 //	go run ./backend/cmd/findings-eval swarm            the swarm on the Acme recording, a real provider (key in the env)
 //	go run ./backend/cmd/findings-eval swarm --scripted the same harness with a scripted model: no key
 //	go run ./backend/cmd/findings-eval hunter --fixture vc [--scripted] [--runs 3]
+//	go run ./backend/cmd/findings-eval drafts [--scripted|--live]   score the hunt drafts (replay of the recording by default)
+//	go run ./backend/cmd/findings-eval precision [--findings f.json]   the swarm's precision@5 by an LLM judge, checked against hand labels
 //	go run ./backend/cmd/findings-eval record --dump <dir> [--check]   assemble the recordings of a stack run (scripts/findings-record.sh)
 //
 // It exits 1 when a gate fails and 2 when one is still pending (its recording does not exist yet).
@@ -28,13 +30,15 @@ func run(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: findings-eval gates|swarm|hunter|record [flags]")
+		fmt.Fprintln(os.Stderr, "usage: findings-eval gates|swarm|hunter|drafts|precision|record [flags]")
 		return 64
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	root := fs.String("root", "", "the repository root (default: found from the working directory)")
 	noGo := fs.Bool("no-go", false, "gates: skip the Go tests that are gates (the mutation sweep, the leak matrix, the goldens)")
-	scripted := fs.Bool("scripted", false, "swarm, hunter: a scripted model instead of the provider in the environment")
+	scripted := fs.Bool("scripted", false, "swarm, hunter, drafts: a scripted model instead of the provider in the environment")
+	findingsFile := fs.String("findings", "", "precision: the file `swarm --out` wrote, whose first five verified findings are judged")
+	live := fs.Bool("live", false, "drafts: draft with the provider in the environment and record it, instead of replaying the recording")
 	fixture := fs.String("fixture", "", "swarm, hunter: acme (default for swarm) or vc (default for hunter)")
 	rec := fs.String("recording", "", "swarm: the recording to run on (default testdata/acme/anchor.json, or testdata/vc/vc.noai.json for vc)")
 	runs := fs.Int("runs", 3, "hunter: runs allowed to propose the planted variants")
@@ -58,6 +62,17 @@ func run(args []string) int {
 		rows, err = swarmCommand(ctx, newPaths(r), *fixture, *rec, *scripted, *out)
 	case "record":
 		return recordCommand(newPaths(r), *dump, *check, *prefix)
+	case "precision":
+		rows, err = precisionCommand(ctx, newPaths(r), *findingsFile)
+	case "drafts":
+		mode := "replay"
+		switch {
+		case *scripted:
+			mode = "scripted"
+		case *live:
+			mode = "live"
+		}
+		rows = draftRows(ctx, newPaths(r), mode)
 	case "hunter":
 		rows, err = hunterCommand(ctx, r, *fixture, *scripted, *runs)
 	default:
