@@ -25,13 +25,13 @@ import (
 // (score.VCEngine), is scored against the set the person means. FINDINGS_EVAL_DRAFTS names the model:
 //
 //	scripted  a model that drafts the confirmed hunt for every text (the harness's own check)
-//	replay    the recording of a real model's drafts (testdata/vc/drafts.record.json)
+//	replay    the recording of a real model's drafts (testdata/drafts/vc.json)
 //	live      the provider in the environment, written to that recording
 //
 // Without it the test is skipped. It prints one DRAFT-SCORE line a text and a DRAFT-AVERAGE line, which the command
 // turns into rows; only the scripted model's numbers are asserted here.
 
-const draftRecordPath = "../findings/testdata/vc/drafts.record.json"
+const draftRecordPath = "../findings/testdata/drafts/vc.json"
 
 type recordedReply struct {
 	Input                          json.RawMessage `json:"input,omitempty"`
@@ -207,7 +207,7 @@ func TestDraftScoring(t *testing.T) {
 	case "live":
 		raw, err := json.MarshalIndent(rec, "", " ")
 		require.NoError(t, err)
-		require.NoError(t, os.MkdirAll("../findings/testdata/vc", 0o755))
+		require.NoError(t, os.MkdirAll("../findings/testdata/drafts", 0o755))
 		require.NoError(t, os.WriteFile(draftRecordPath, append(raw, '\n'), 0o644))
 	case "scripted":
 		// The confirmed hunt drafted for every text finds the fund's 15 leads: all of the thesis text's, none of the

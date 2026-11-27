@@ -14,8 +14,8 @@ import (
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
 )
 
-// draftRecord is where a live run of the drafts is kept for replay: backend/findings/testdata/vc/drafts.record.json.
-func (p paths) draftRecord() string { return filepath.Join(p.testdata, "vc", "drafts.record.json") }
+// draftRecord is where a live run of the drafts is kept for replay: backend/findings/testdata/drafts/vc.json.
+func (p paths) draftRecord() string { return filepath.Join(p.testdata, "drafts", "vc.json") }
 
 var (
 	draftScoreLine   = regexp.MustCompile(`DRAFT-SCORE (\S+) recall=([\d.]+) precision=([\d.]+) found=(\d+) meant=(\d+) cost=(\d+) status=(".*")`)

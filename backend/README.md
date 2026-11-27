@@ -271,7 +271,7 @@ cd backend
 go run ./cmd/findings-eval gates            # every gate; add --no-go to skip the Go tests that are gates
 go run ./cmd/findings-eval swarm --scripted # the swarm harness on a scripted model: no key, runs in CI
 go run ./cmd/findings-eval hunter --fixture vc --scripted
-go run ./cmd/findings-eval drafts            # the hunt drafts: replay of findings/testdata/vc/drafts.record.json; --scripted, or --live to draft with the provider in the environment and record it
+go run ./cmd/findings-eval drafts            # the hunt drafts: replay of findings/testdata/drafts/vc.json; --scripted, or --live to draft with the provider in the environment and record it
 go run ./cmd/findings-eval precision --findings f.json   # the swarm's precision@5 by an LLM judge (f.json from `swarm --out`), checked against tests/findings/acme/labels.json
 ```
 
