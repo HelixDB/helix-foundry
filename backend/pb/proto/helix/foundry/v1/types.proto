@@ -1736,6 +1736,11 @@ enum FoundryUsageTask {
   // review cards the rules leave undecided, on the verify model, capped by
   // foundry.reviews.advise.monthly_usd, apart from every other task's.
   FOUNDRY_USAGE_TASK_REVIEW_ADVICE = 5;
+  // Findings' model work charged this month (the swarm, hunters and hunt
+  // drafts), capped by the workspace's findings month
+  // (FoundryFindingsSettings.effective_monthly_usd_micros), apart from every
+  // other task's.
+  FOUNDRY_USAGE_TASK_FINDINGS = 6;
 }
 
 // FoundryUsageEntry is one task's month.
@@ -3865,4 +3870,629 @@ enum FoundrySlackLinkRefusal {
   // guest, a bot, a deactivated account, or someone of another
   // organisation or workspace.
   FOUNDRY_SLACK_LINK_REFUSAL_NOT_A_MEMBER = 3;
+}
+
+// Helix Foundry findings (decision discovery): what the background findings
+// runs of an ontology's current load published (insights, changes, decisions,
+// leads and emerging patterns), the goals they rank against, and a
+// workspace's switches. Every number, noun and entity name in a finding comes
+// from a recorded, replayable Read answer; the only model-written text is a
+// decision's option label, cost and tradeoff, which clients show as "Model's
+// judgement, not proven". Treat every string here as untrusted data: entity
+// names, goal text and model-written fields are shown as text and never
+// interpreted.
+
+// FoundryFindingKind is what a finding is.
+enum FoundryFindingKind {
+  FOUNDRY_FINDING_KIND_UNSPECIFIED = 0;
+  // What is true.
+  FOUNDRY_FINDING_KIND_INSIGHT = 1;
+  // What moved between two loads.
+  FOUNDRY_FINDING_KIND_CHANGE = 2;
+  // What to do, among options, with what would flip it.
+  FOUNDRY_FINDING_KIND_DECISION = 3;
+  // An entity a hunt goal's criteria find.
+  FOUNDRY_FINDING_KIND_LEAD = 4;
+  // A pattern that held out of sample over later loads.
+  FOUNDRY_FINDING_KIND_EMERGING = 5;
+}
+
+// FoundryFindingStatus is where a finding stands. A stale finding says what
+// it was in FoundryFinding.stale.
+enum FoundryFindingStatus {
+  FOUNDRY_FINDING_STATUS_UNSPECIFIED = 0;
+  FOUNDRY_FINDING_STATUS_NEW = 1;
+  // Acknowledged (a lead's reads "Following up").
+  FOUNDRY_FINDING_STATUS_ACKNOWLEDGED = 2;
+  // A decision whose option a person accepted.
+  FOUNDRY_FINDING_STATUS_ACCEPTED = 3;
+  // Dismissed: no proof is kept.
+  FOUNDRY_FINDING_STATUS_DISMISSED = 4;
+  // No longer holds, or can't be checked.
+  FOUNDRY_FINDING_STATUS_STALE = 5;
+}
+
+// FoundryFindingTab is where a finding is listed: Decisions and Health are
+// tabs of the Decisions section; leads have their own.
+enum FoundryFindingTab {
+  FOUNDRY_FINDING_TAB_UNSPECIFIED = 0;
+  FOUNDRY_FINDING_TAB_DECISIONS = 1;
+  // The data's own state: freshness, coverage, breaks, source gaps.
+  FOUNDRY_FINDING_TAB_HEALTH = 2;
+  FOUNDRY_FINDING_TAB_LEADS = 3;
+}
+
+// FoundryFindingFamily is the measure a finding rests on. An emerging
+// finding has its measure's; a hunt's leads and miss pattern are HUNT.
+enum FoundryFindingFamily {
+  FOUNDRY_FINDING_FAMILY_UNSPECIFIED = 0;
+  FOUNDRY_FINDING_FAMILY_VOLUME = 1;
+  FOUNDRY_FINDING_FAMILY_BREAKS = 2;
+  FOUNDRY_FINDING_FAMILY_MIX = 3;
+  FOUNDRY_FINDING_FAMILY_TREND = 4;
+  FOUNDRY_FINDING_FAMILY_FRESHNESS = 5;
+  FOUNDRY_FINDING_FAMILY_COVERAGE = 6;
+  FOUNDRY_FINDING_FAMILY_FLAGS = 7;
+  FOUNDRY_FINDING_FAMILY_CONCENTRATION = 8;
+  FOUNDRY_FINDING_FAMILY_OUTLIER = 9;
+  FOUNDRY_FINDING_FAMILY_CYCLE_TIME = 10;
+  FOUNDRY_FINDING_FAMILY_SEGMENT_TREND = 11;
+  FOUNDRY_FINDING_FAMILY_HUB = 12;
+  FOUNDRY_FINDING_FAMILY_SOURCE_GAP = 13;
+  FOUNDRY_FINDING_FAMILY_GOAL_PROGRESS = 14;
+  FOUNDRY_FINDING_FAMILY_LONG_TREND = 15;
+  FOUNDRY_FINDING_FAMILY_COHORT = 16;
+  FOUNDRY_FINDING_FAMILY_HUNT = 17;
+}
+
+// FoundryFindingOrigin is who raised a finding.
+enum FoundryFindingOrigin {
+  FOUNDRY_FINDING_ORIGIN_UNSPECIFIED = 0;
+  // A deterministic detector.
+  FOUNDRY_FINDING_ORIGIN_DETECTOR = 1;
+  // The model swarm ("Written by the model"); its claims passed the gate.
+  FOUNDRY_FINDING_ORIGIN_AGENT = 2;
+  // The criteria pass of a hunt goal (no model).
+  FOUNDRY_FINDING_ORIGIN_SEEDED = 3;
+}
+
+// FoundryFindingChallenge is how the refuter treated a finding.
+enum FoundryFindingChallenge {
+  FOUNDRY_FINDING_CHALLENGE_UNSPECIFIED = 0;
+  // Not subject to one (a detector's insight or change).
+  FOUNDRY_FINDING_CHALLENGE_NONE = 1;
+  FOUNDRY_FINDING_CHALLENGE_SURVIVED = 2;
+  FOUNDRY_FINDING_CHALLENGE_UNCHALLENGED = 3;
+  // The refuter found a code-verified contradiction; shown, never dropped.
+  FOUNDRY_FINDING_CHALLENGE_CHALLENGED = 4;
+}
+
+// FoundryFindingDirection is which way a change or emerging pattern moved.
+enum FoundryFindingDirection {
+  FOUNDRY_FINDING_DIRECTION_UNSPECIFIED = 0;
+  FOUNDRY_FINDING_DIRECTION_UP = 1;
+  FOUNDRY_FINDING_DIRECTION_DOWN = 2;
+}
+
+// FoundryDismissReason is why a lead was dismissed. Only ALREADY_HANDLED
+// reopens it by itself, when a later success appears (a new round); the
+// others come back only by Restore. WRONG_MATCH counts into a Data health
+// insight on the subject type.
+enum FoundryDismissReason {
+  FOUNDRY_DISMISS_REASON_UNSPECIFIED = 0;
+  FOUNDRY_DISMISS_REASON_NOT_A_FIT = 1;
+  FOUNDRY_DISMISS_REASON_ALREADY_HANDLED = 2;
+  FOUNDRY_DISMISS_REASON_WRONG_MATCH = 3;
+}
+
+// FoundryFindingStaleReason is why a finding went stale.
+enum FoundryFindingStaleReason {
+  FOUNDRY_FINDING_STALE_REASON_UNSPECIFIED = 0;
+  // The detector measured and no longer emits it.
+  FOUNDRY_FINDING_STALE_REASON_NOT_REFOUND = 1;
+  // Its measure left this version's catalogue, or its history was reset.
+  FOUNDRY_FINDING_STALE_REASON_NOT_MEASURABLE = 2;
+  // Unmeasured since detail["since"] (a date).
+  FOUNDRY_FINDING_STALE_REASON_NOT_RECHECKED = 3;
+  // A claim became false: detail has claim, before and after (rendered text).
+  FOUNDRY_FINDING_STALE_REASON_DATA_CHANGED = 4;
+  // It held as of its day, which has passed.
+  FOUNDRY_FINDING_STALE_REASON_TIME_PASSED = 5;
+  // A read names a type, property or link the version lost.
+  FOUNDRY_FINDING_STALE_REASON_SCHEMA_GONE = 6;
+  // Three re-checks in a row could not read it.
+  FOUNDRY_FINDING_STALE_REASON_UNREADABLE = 7;
+  // A decision's premise flipped (detail["flip"]).
+  FOUNDRY_FINDING_STALE_REASON_FLIPPED = 8;
+  // A cap took the lowest score.
+  FOUNDRY_FINDING_STALE_REASON_CROWDED_OUT = 9;
+  // Its goal's criteria moved on.
+  FOUNDRY_FINDING_STALE_REASON_GOAL_CHANGED = 10;
+  FOUNDRY_FINDING_STALE_REASON_GOAL_ARCHIVED = 11;
+  // A lead's subject left the load.
+  FOUNDRY_FINDING_STALE_REASON_SUBJECT_GONE = 12;
+  // A lead's gap stopped holding while it still fits and succeeded ("Acted on").
+  FOUNDRY_FINDING_STALE_REASON_ACTED = 13;
+}
+
+// FoundryFindingActionKind is what a decision proposes, a closed set.
+enum FoundryFindingActionKind {
+  FOUNDRY_FINDING_ACTION_KIND_UNSPECIFIED = 0;
+  FOUNDRY_FINDING_ACTION_KIND_INVESTIGATE = 1;
+  FOUNDRY_FINDING_ACTION_KIND_CONTACT = 2;
+  FOUNDRY_FINDING_ACTION_KIND_PRIORITIZE = 3;
+  FOUNDRY_FINDING_ACTION_KIND_FIX = 4;
+  FOUNDRY_FINDING_ACTION_KIND_STOP = 5;
+}
+
+// FoundryFindingSegment is one piece of a finding's words, rendered once in
+// Go: text, or a value a client shows as a chip that opens its evidence.
+message FoundryFindingSegment {
+  oneof part {
+    string text = 1;
+    FoundryFindingSegmentValue value = 2;
+  }
+}
+
+// FoundryFindingSegmentValue is a value shown: how it reads, which slot of the
+// template it fills, and where in the proof it comes from (evidence and
+// pointer are empty when it is a name).
+message FoundryFindingSegmentValue {
+  string display = 1;
+  string slot = 2;
+  string evidence = 3;
+  string pointer = 4;
+}
+
+// FoundryFindingEntity is an entity a finding names: its type and id within
+// the type, and its label as of the finding's read (untrusted text).
+message FoundryFindingEntity {
+  string type = 1;
+  string id = 2;
+  string label = 3;
+}
+
+// FoundryFindingScore is how a finding ranks, each part in [0, 1].
+message FoundryFindingScore {
+  double score = 1;
+  double relevance = 2;
+  double magnitude = 3;
+  double confidence = 4;
+  double novelty = 5;
+}
+
+// FoundryFindingAcceptance records an accepted decision.
+message FoundryFindingAcceptance {
+  string option_id = 1;
+  // The hash of the proof it was accepted on.
+  string proof_hash = 2;
+  string by_user_id = 3;
+  google.protobuf.Timestamp at = 4;
+}
+
+// FoundryFindingStale says why a finding went stale and what it was.
+message FoundryFindingStale {
+  FoundryFindingStaleReason reason = 1;
+  // The reason's rendered particulars (see FoundryFindingStaleReason).
+  map<string, string> detail = 2;
+  // NEW, ACKNOWLEDGED or ACCEPTED. It returns to it when it holds again.
+  FoundryFindingStatus was = 3;
+  google.protobuf.Timestamp at = 4;
+}
+
+// FoundryFindingInsight says what is true.
+message FoundryFindingInsight {
+  // The proof's claim ids it rests on.
+  repeated string claims = 1;
+}
+
+// FoundryFindingChange says what moved: before is a recorded baseline read
+// and after a live one (evidence ids of the proof).
+message FoundryFindingChange {
+  string before = 1;
+  string after = 2;
+  FoundryFindingDirection dir = 3;
+  repeated string claims = 4;
+}
+
+// FoundryFindingOption is one of a decision's choices. label and cost are the
+// model's bounded free text, shown as "Model's judgement, not proven" and
+// untrusted; exactly one option is do_nothing, whose words code writes.
+message FoundryFindingOption {
+  string id = 1;
+  string label = 2;
+  // The goal it serves, if any.
+  optional string serves_goal_id = 3;
+  string cost = 4;
+  bool do_nothing = 5;
+}
+
+// FoundryFindingFlip is what would change a decision.
+message FoundryFindingFlip {
+  oneof flip {
+    FoundryFindingThresholdFlip threshold = 1;
+    FoundryFindingVerifiedFlip verified = 2;
+  }
+}
+
+// FoundryFindingThresholdFlip: a margin of one of the decision's claims; the
+// decision flips when it changes sign.
+message FoundryFindingThresholdFlip {
+  string claim = 1;
+  // The margin's operand tree as the proof stores it (JSON, parsed without
+  // trust).
+  string margin_json = 2;
+}
+
+// FoundryFindingVerifiedFlip: a premise removal the engine verified: with the
+// removal applied, pred is lost (evidence impact holds the read).
+message FoundryFindingVerifiedFlip {
+  // The removal (remove a fact, or unset a property) as JSON, parsed without
+  // trust.
+  string removal_json = 1;
+  string impact = 2;
+  string pred = 3;
+}
+
+// FoundryFindingDecision says what to do.
+message FoundryFindingDecision {
+  FoundryFindingActionKind action = 1;
+  repeated FoundryFindingEntity action_targets = 2;
+  // 2 to 4 options, exactly one do_nothing.
+  repeated FoundryFindingOption options = 3;
+  string goal_id = 4;
+  repeated string rests_on = 5;
+  // Shown to a viewer only when its impact read is whole for them, so a
+  // partial grantee sees fewer, never other, flips.
+  repeated FoundryFindingFlip flips = 6;
+  // The model's judgement, bounded and untrusted.
+  string tradeoff = 7;
+}
+
+// FoundryFindingLead says a hunt goal's criteria find one subject. Every
+// claim is derived by code from the confirmed criteria revision.
+message FoundryFindingLead {
+  string goal_id = 1;
+  FoundryFindingEntity subject = 2;
+  // The criteria revision it was found under.
+  uint32 criteria_rev = 3;
+  // Which alternative held (0-based), in the criteria's order.
+  uint32 alt = 4;
+  repeated string match = 5;
+  repeated string gap = 6;
+  // The success claim; unset reads "Not pursued", never "Missed".
+  optional string success = 7;
+}
+
+// FoundryFindingEmerging says a pattern held out of sample.
+message FoundryFindingEmerging {
+  repeated string claims = 1;
+  // The first day it was observed (YYYY-MM-DD), and over how many loads.
+  string since = 2;
+  uint32 loads = 3;
+  FoundryFindingDirection dir = 4;
+}
+
+// FoundryFindingProof is a finding's proof: the typed claims, the recorded
+// evidence they rest on and the rendered words (proof JSON, parsed without
+// trust). Get only; a list never carries one.
+message FoundryFindingProof {
+  string json = 1;
+  string hash = 2;
+  // The day (YYYY-MM-DD) every read of it was asked as of.
+  string asked_on = 3;
+  // Set once a stale finding's answers were stripped (30 days after it went
+  // stale): the claims remain, the numbers don't.
+  google.protobuf.Timestamp expired_at = 4;
+}
+
+// FoundryFinding is one finding, named by its fingerprint (stable across
+// runs, loads and versions), as the caller may see it. A partial grantee is
+// shown a finding only when every read it shows or rests on is whole for them.
+message FoundryFinding {
+  string fingerprint = 1;
+  FoundryFindingKind kind = 2;
+  FoundryFindingFamily family = 3;
+  FoundryFindingTab tab = 4;
+  FoundryFindingStatus status = 5;
+  FoundryFindingOrigin origin = 6;
+  FoundryFindingChallenge challenge = 7;
+  // The words, in order; every value a chip to its evidence.
+  repeated FoundryFindingSegment segments = 8;
+  FoundryFindingScore score = 9;
+  // The entities it is about (at most 10), as the evidence rows name them.
+  repeated FoundryFindingEntity targets = 10;
+  oneof body {
+    FoundryFindingInsight insight = 11;
+    FoundryFindingChange change = 12;
+    FoundryFindingDecision decision = 13;
+    FoundryFindingLead lead = 14;
+    FoundryFindingEmerging emerging = 15;
+  }
+  // Set while status is ACCEPTED.
+  optional FoundryFindingAcceptance accepted = 16;
+  // Set while a lead is DISMISSED.
+  optional FoundryDismissReason dismiss_reason = 17;
+  // Set while status is STALE.
+  optional FoundryFindingStale stale = 18;
+  // Who last acknowledged, accepted or dismissed it, and when.
+  string decided_by_user_id = 19;
+  google.protobuf.Timestamp decided_at = 20;
+  // The goal it is about (a decision's, a lead's, a goal-progress change's).
+  optional string goal_id = 21;
+  // The load, version, run and day it was last measured on.
+  string load_id = 22;
+  string version_id = 23;
+  string run_id = 24;
+  string asked_on = 25;
+  google.protobuf.Timestamp first_seen_at = 26;
+  google.protobuf.Timestamp last_seen_at = 27;
+  google.protobuf.Timestamp last_checked_at = 28;
+  // Get only: the proof. Unset in a list, and once the finding is dismissed.
+  optional FoundryFindingProof proof = 29;
+}
+
+// FoundryFindingRunStatus is how a findings run ended.
+enum FoundryFindingRunStatus {
+  FOUNDRY_FINDING_RUN_STATUS_UNSPECIFIED = 0;
+  FOUNDRY_FINDING_RUN_STATUS_RUNNING = 1;
+  FOUNDRY_FINDING_RUN_STATUS_PUBLISHED = 2;
+  // Stopped at a limit; the next run resumes it.
+  FOUNDRY_FINDING_RUN_STATUS_INCOMPLETE = 3;
+  // Not run: no current load, the database is starting or its queries are
+  // paused, or a switch is off.
+  FOUNDRY_FINDING_RUN_STATUS_PAUSED = 4;
+  // Not run: a load or a question boosted the database.
+  FOUNDRY_FINDING_RUN_STATUS_DEFERRED = 5;
+  FOUNDRY_FINDING_RUN_STATUS_FAILED = 6;
+  // Its lease was taken (an enrichment purge) or lapsed: it published nothing.
+  FOUNDRY_FINDING_RUN_STATUS_STALE = 7;
+}
+
+// FoundryFindingRunReason is why a run was made (the widest owed wins).
+enum FoundryFindingRunReason {
+  FOUNDRY_FINDING_RUN_REASON_UNSPECIFIED = 0;
+  FOUNDRY_FINDING_RUN_REASON_FULL = 1;
+  FOUNDRY_FINDING_RUN_REASON_MANUAL = 2;
+  FOUNDRY_FINDING_RUN_REASON_HUNT = 3;
+  FOUNDRY_FINDING_RUN_REASON_RECHECK = 4;
+}
+
+// FoundryFindingAgentState is what the model swarm did in a run.
+enum FoundryFindingAgentState {
+  FOUNDRY_FINDING_AGENT_STATE_UNSPECIFIED = 0;
+  FOUNDRY_FINDING_AGENT_STATE_RAN = 1;
+  // Nothing changed enough to ask it.
+  FOUNDRY_FINDING_AGENT_STATE_SKIPPED = 2;
+  // No AI provider (or an excluded server, Free without a sold plan, the
+  // switch off, the month's budget spent): see FoundryFindingRun.agent_reason.
+  FOUNDRY_FINDING_AGENT_STATE_PAUSED = 3;
+}
+
+// FoundryFindingRun is a findings run of an ontology: what it covered. The
+// numbers are of the whole load, so only owners, admins and viewers holding
+// every source of the load get counts_json; everyone else gets the outcome
+// enums alone.
+message FoundryFindingRun {
+  string id = 1;
+  string load_id = 2;
+  string version_id = 3;
+  // The day every read of the run was asked as of (YYYY-MM-DD).
+  string asked_on = 4;
+  FoundryFindingRunReason reason = 5;
+  FoundryFindingRunStatus status = 6;
+  FoundryFindingAgentState agent = 7;
+  // Why the swarm was paused or skipped, in words (empty if it ran).
+  string agent_reason = 8;
+  // Why measures were skipped (the skip codes of the run's coverage, such as
+  // too_broad, budget, throttled, contended, busy, overlapped), once each,
+  // without counts.
+  repeated string skipped = 9;
+  google.protobuf.Timestamp started_at = 10;
+  google.protobuf.Timestamp finished_at = 11;
+  // Whole-load only: the run's counts and coverage as JSON (the run's
+  // `counts` and `coverage` objects), the Helix requests it made and its
+  // model spend in millionths of a US dollar. Unset for a partial grantee.
+  optional string counts_json = 12;
+  optional string coverage_json = 13;
+  optional uint32 helix_requests = 14;
+  optional int64 usd_micros = 15;
+}
+
+// FoundryFindingsCount is open findings of one kind and tab, with how many
+// are new.
+message FoundryFindingsCount {
+  FoundryFindingKind kind = 1;
+  FoundryFindingTab tab = 2;
+  // Open means NEW, ACKNOWLEDGED or ACCEPTED.
+  int64 open = 3;
+  // Of those, NEW.
+  int64 new = 4;
+}
+
+// FoundryFindingsSummary is one ontology's open findings that the caller may
+// see, for the sidebar badge and the overview notice.
+message FoundryFindingsSummary {
+  string ontology_id = 1;
+  repeated FoundryFindingsCount counts = 2;
+  // Whether a run of the ontology is running now.
+  bool running = 3;
+}
+
+// FoundryHuntSample is a named sample a dry run returns (untrusted).
+message FoundryHuntSample {
+  string type = 1;
+  string id = 2;
+  string name = 3;
+}
+
+// FoundryHuntCriterionCount is one criterion's dry run: how many subjects it
+// returns, whether the source that fills it was unfilled, and up to 5 named
+// samples.
+message FoundryHuntCriterionCount {
+  string name = 1;
+  int64 count = 2;
+  bool unfilled = 3;
+  repeated FoundryHuntSample samples = 4;
+}
+
+// FoundryHuntWords is one criterion in words, a line of segments (chips are
+// values that read from the dry run), as Criteria.Words renders it.
+message FoundryHuntWords {
+  string name = 1;
+  // The criterion's role: match, anchor, absence or success.
+  string role = 2;
+  repeated FoundryFindingSegment segments = 3;
+}
+
+// FoundryHuntOutcome is how a hunt's last run went.
+enum FoundryHuntOutcome {
+  FOUNDRY_HUNT_OUTCOME_UNSPECIFIED = 0;
+  FOUNDRY_HUNT_OUTCOME_RAN = 1;
+  // Its criteria, data and dismissals were unchanged: nothing re-run.
+  FOUNDRY_HUNT_OUTCOME_UNCHANGED = 2;
+  // The hunter (model) was skipped, no AI provider; the criteria pass ran.
+  FOUNDRY_HUNT_OUTCOME_NO_AI = 3;
+  FOUNDRY_HUNT_OUTCOME_BUDGET = 4;
+  // Deferred or paused (a boost, a starting or paused database, throttling).
+  FOUNDRY_HUNT_OUTCOME_PAUSED = 5;
+}
+
+// FoundryHuntLast is what a hunt's last pass did. The numbers are of the
+// whole load: owners, admins and full-grant viewers only; a partial grantee
+// gets the outcome.
+message FoundryHuntLast {
+  FoundryHuntOutcome outcome = 1;
+  // It reached `reached` of `of` anchor rows (the pass is complete when equal)
+  // and success_coverage is the share of subjects passing Match and an anchor
+  // that have any success row (0..1).
+  optional uint32 reached = 2;
+  optional uint32 of = 3;
+  optional double success_coverage = 4;
+  google.protobuf.Timestamp at = 5;
+}
+
+// FoundryHuntVariantWhy is why the hunter proposes a variant.
+enum FoundryHuntVariantWhy {
+  FOUNDRY_HUNT_VARIANT_WHY_UNSPECIFIED = 0;
+  FOUNDRY_HUNT_VARIANT_WHY_WIDEN = 1;
+  FOUNDRY_HUNT_VARIANT_WHY_NARROW = 2;
+  FOUNDRY_HUNT_VARIANT_WHY_PATH = 3;
+  FOUNDRY_HUNT_VARIANT_WHY_SYNONYM = 4;
+}
+
+// FoundryHuntVariant is a typed change to a hunt's criteria that its hunter
+// proposes and an owner or admin confirms or dismisses. Nothing publishes
+// under an unconfirmed variant. Seen by owners and admins only: its counts
+// and samples are of the whole load.
+message FoundryHuntVariant {
+  // Names it (a hash of its change), whatever revision it was proposed on.
+  string variant = 1;
+  // The criteria revision it was proposed on; confirming after the criteria
+  // moved is refused.
+  uint32 base_rev = 2;
+  FoundryHuntVariantWhy why = 3;
+  // The change in words ("Add Developer Tools to sector").
+  repeated FoundryFindingSegment words = 4;
+  // The dry run's new subjects and up to 5 named samples ("Suggested: +7
+  // companies").
+  int64 new_subjects = 5;
+  repeated FoundryHuntSample samples = 6;
+  // The criteria as confirming it would leave them (JSON, parsed without
+  // trust), for the edit view.
+  string criteria_json = 7;
+}
+
+// FoundryGoalMetric is a goal measured by one typed query returning a count
+// or an ungrouped aggregate; its values are a history series.
+message FoundryGoalMetric {
+  // The typed query (JSON, parsed without trust).
+  string query_json = 1;
+  // Where the number is in the answer: /count or /value.
+  string pointer = 2;
+  optional FoundryGoalTarget target = 3;
+}
+
+// FoundryGoalDirection is where a metric's number should go.
+enum FoundryGoalDirection {
+  FOUNDRY_GOAL_DIRECTION_UNSPECIFIED = 0;
+  FOUNDRY_GOAL_DIRECTION_INCREASE = 1;
+  FOUNDRY_GOAL_DIRECTION_DECREASE = 2;
+  FOUNDRY_GOAL_DIRECTION_HOLD = 3;
+}
+
+// FoundryGoalTarget is where a metric should be, and by when.
+message FoundryGoalTarget {
+  // A decimal in text ("1250.5").
+  string value = 1;
+  FoundryGoalDirection direction = 2;
+  // YYYY-MM-DD; unset for no date.
+  optional string by = 3;
+}
+
+// FoundryGoalHunt is a standing search: owner-confirmed typed criteria that a
+// code pass screens every subject in reach against, publishing leads. The
+// criteria and their words are shown to a viewer only when every criterion
+// query is whole for them; else the goal's text alone.
+message FoundryGoalHunt {
+  // The criteria (JSON, parsed without trust: closed, bounded, checked).
+  // Unset for a partial grantee who can't see them.
+  optional string criteria_json = 1;
+  // Each criterion in words, grouped by role; empty with criteria_json unset.
+  repeated FoundryHuntWords words = 2;
+  // Bumped by every criteria change.
+  uint32 rev = 3;
+  // The last pass; unset before the first.
+  optional FoundryHuntLast last = 4;
+  // Pending variants: owners and admins only.
+  repeated FoundryHuntVariant variants = 5;
+  // When it is next due to hunt (the weekly slot, or Hunt now); owners and
+  // admins only.
+  google.protobuf.Timestamp next_hunt_at = 6;
+}
+
+// FoundryGoal is what an ontology's people want to understand or find. Goals
+// are per ontology, created by people and never automatically; at most 10 are
+// active per ontology and at most 3 hunts per workspace. A goal with neither
+// metric nor hunt set is unmeasured: its text only.
+message FoundryGoal {
+  string id = 1;
+  string ontology_id = 2;
+  // At most 1,000 characters; untrusted, and reaches models only as quoted
+  // data.
+  string text = 3;
+  oneof kind {
+    FoundryGoalMetric metric = 4;
+    FoundryGoalHunt hunt = 5;
+  }
+  bool archived = 6;
+  // How many hypotheses the notebook is watching for it: owners, admins and
+  // viewers holding every source only. The notebook has no list API.
+  optional int64 watching = 7;
+  string created_by_user_id = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp updated_at = 10;
+}
+
+// FoundryFindingsSettings are a workspace's switches for findings.
+message FoundryFindingsSettings {
+  // Findings run for the workspace (default on).
+  bool enabled = 1;
+  // "Find decisions with AI": the model swarm, hunters and drafts (default
+  // off; the owner turns it on).
+  bool agent_enabled = 2;
+  // The month's cap on model spend for findings, in millionths of a US
+  // dollar, as the owner set it; unset for the host's default.
+  optional int64 monthly_usd_micros = 3;
+  // Families whose findings are not made.
+  repeated FoundryFindingFamily muted_families = 4;
+  // The month's cap that applies, with this month's spend.
+  int64 effective_monthly_usd_micros = 5;
+  int64 spent_usd_micros = 6;
+  // Whether the build's AI provider can run the swarm (false: Ollama or an
+  // OpenAI-compatible server taking at most 2 calls at once, no provider, or
+  // Free without a sold plan; insights, changes and leads still work).
+  bool agent_available = 7;
+  // Why it is not, in words (empty when available).
+  string agent_unavailable_reason = 8;
 }

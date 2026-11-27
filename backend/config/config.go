@@ -111,6 +111,7 @@ type Foundry struct {
 	Automations AutomationsConfig `koanf:"automations"`
 	Slack       SlackConfig       `koanf:"slack"`
 	Onboarding  OnboardingConfig  `koanf:"onboarding"`
+	Findings    FindingsConfig    `koanf:"findings"`
 }
 
 // OnboardingConfig drives what helps a person set up their first
@@ -372,6 +373,47 @@ func (h HealConfig) Validate() error {
 	case h.Lease < 30*time.Second:
 		// Renewed every third of it; shorter would lapse on a slow renewal.
 		return fmt.Errorf("foundry.heal.lease must be at least 30s")
+	}
+	return nil
+}
+
+// FindingsConfig switches decision discovery (package findings, api/findings.go,
+// the foundry-findings-worker): the background runs that publish insights,
+// changes, decisions, leads and emerging patterns over an ontology's current
+// load. Everything else is a documented constant in package findings.
+type FindingsConfig struct {
+	// Enabled runs findings at all; a workspace's own switch narrows it. Off,
+	// the worker claims nothing and the API lists what was stored.
+	Enabled bool `koanf:"enabled"`
+	// Agent is the model half: the swarm, the hunters and hunt drafts.
+	Agent FindingsAgentConfig `koanf:"agent"`
+	// HTTP is the worker's health and metrics listener.
+	HTTP ServiceHTTPConfig `koanf:"http"`
+}
+
+// FindingsAgentConfig is the model half of findings.
+type FindingsAgentConfig struct {
+	// Enabled is the deployment's switch for the swarm, hunters and drafts; a
+	// workspace's owner turns them on for it (FoundryFindingsSettings).
+	Enabled bool `koanf:"enabled"`
+	// MonthlyUSD is a workspace's month of model spend on findings when its
+	// owner has set none: $20 on sold plans hosted, $10 locally.
+	MonthlyUSD float64 `koanf:"monthly_usd"`
+}
+
+// MonthlyMicros is MonthlyUSD in millionths of a US dollar.
+func (a FindingsAgentConfig) MonthlyMicros() int64 { return int64(math.Round(a.MonthlyUSD * 1e6)) }
+
+// Validate checks the settings where the findings worker or the API runs, once
+// findings are Enabled.
+func (f FindingsConfig) Validate(worker bool) error {
+	switch {
+	case !f.Enabled:
+		return nil
+	case f.Agent.Enabled && (!(f.Agent.MonthlyUSD > 0) || math.IsInf(f.Agent.MonthlyUSD, 0)):
+		return fmt.Errorf("foundry.findings.agent.monthly_usd must be positive")
+	case worker && f.HTTP.Listen == "":
+		return fmt.Errorf("foundry.findings.http.listen must be set when 'foundry-findings-worker' is in tasks")
 	}
 	return nil
 }
@@ -2197,6 +2239,9 @@ type Roles struct {
 	// foundry-ask-worker, foundry-enrichment-worker,
 	// foundry-notify-worker and foundry-heal-worker.
 	SyncWorker, DocumentWorker, OntologyWorker, GraphWorker, AskWorker, EnrichmentWorker, NotifyWorker, HealWorker bool
+	// FindingsWorker is the foundry-findings-worker: it measures current loads
+	// and publishes findings, its swarm calling models.
+	FindingsWorker bool
 	// AgentWorker is the foundry-agent-worker, the Assistant's turns.
 	AgentWorker bool
 	// AutomationWorker is the foundry-automation-worker: it fires
@@ -2213,7 +2258,7 @@ type Roles struct {
 // load and answer, the Assistant's, and foundry-read, which titles. The API
 // only reads and saves the setting.
 func (r Roles) modelCalls() bool {
-	return r.OntologyWorker || r.GraphWorker || r.AskWorker || r.AgentWorker || r.Read
+	return r.OntologyWorker || r.GraphWorker || r.AskWorker || r.AgentWorker || r.FindingsWorker || r.Read
 }
 
 // Validate checks c for a process that runs roles, beyond what each value's
@@ -2315,6 +2360,11 @@ func (c *Config) validateRoles(roles Roles) error {
 	}
 	if roles.NotifyWorker {
 		if err := f.Notify.Validate(); err != nil {
+			return err
+		}
+	}
+	if roles.API || roles.FindingsWorker {
+		if err := f.Findings.Validate(roles.FindingsWorker); err != nil {
 			return err
 		}
 	}
@@ -2749,6 +2799,10 @@ func Defaults() Config {
 		MaxNewPerClientPerHour: 5,
 		GapDays:                []int{7, 14, 28},
 		MinGapDays:             7,
+	}, Findings: FindingsConfig{
+		Enabled: true,
+		Agent:   FindingsAgentConfig{Enabled: true, MonthlyUSD: 10},
+		HTTP:    ServiceHTTPConfig{Listen: ":8105"},
 	}, Heal: HealConfig{
 		PollInterval: time.Minute,
 		Every:        24 * time.Hour,

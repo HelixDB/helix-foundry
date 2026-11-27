@@ -146,6 +146,27 @@ var methods = map[string]check{
 	foundry("ListFoundryHealFindings"):   checkOntology,
 	foundry("DismissFoundryHealFinding"): checkWorkspace,
 
+	// Findings: each handler reads the owner's own ontology and goals.
+	foundry("ListFoundryFindings"):           checkOntology,
+	foundry("GetFoundryFinding"):             checkOntology,
+	foundry("CheckFoundryFinding"):           checkOntology,
+	foundry("AcknowledgeFoundryFinding"):     checkOntology,
+	foundry("AcceptFoundryFinding"):          checkOntology,
+	foundry("DismissFoundryFinding"):         checkOntology,
+	foundry("RestoreFoundryFinding"):         checkOntology,
+	foundry("DiscoverFoundryFindings"):       checkOntology,
+	foundry("GetFoundryFindingsSummary"):     checkWorkspace,
+	foundry("ListFoundryGoals"):              checkOntology,
+	foundry("CreateFoundryGoal"):             checkOntology,
+	foundry("UpdateFoundryGoal"):             checkOntology,
+	foundry("ArchiveFoundryGoal"):            checkOntology,
+	foundry("DraftFoundryHunt"):              checkOntology,
+	foundry("DryRunFoundryHunt"):             checkOntology,
+	foundry("ConfirmFoundryHuntVariant"):     checkOntology,
+	foundry("DismissFoundryHuntVariant"):     checkOntology,
+	foundry("GetFoundryFindingsSettings"):    checkWorkspace,
+	foundry("UpdateFoundryFindingsSettings"): checkWorkspace,
+
 	// The Assistant: each handler reads the owner's own thread, turn or action.
 	foundry("SendFoundryAgentMessage"):    checkWorkspace,
 	foundry("ListFoundryAgentThreads"):    checkWorkspace,

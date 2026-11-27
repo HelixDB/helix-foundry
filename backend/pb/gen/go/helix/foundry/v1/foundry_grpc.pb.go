@@ -98,6 +98,25 @@ const (
 	FoundryService_DrawFoundryReviewSpotChecks_FullMethodName           = "/helix.foundry.v1.FoundryService/DrawFoundryReviewSpotChecks"
 	FoundryService_ListFoundryHealFindings_FullMethodName               = "/helix.foundry.v1.FoundryService/ListFoundryHealFindings"
 	FoundryService_DismissFoundryHealFinding_FullMethodName             = "/helix.foundry.v1.FoundryService/DismissFoundryHealFinding"
+	FoundryService_ListFoundryFindings_FullMethodName                   = "/helix.foundry.v1.FoundryService/ListFoundryFindings"
+	FoundryService_GetFoundryFinding_FullMethodName                     = "/helix.foundry.v1.FoundryService/GetFoundryFinding"
+	FoundryService_CheckFoundryFinding_FullMethodName                   = "/helix.foundry.v1.FoundryService/CheckFoundryFinding"
+	FoundryService_AcknowledgeFoundryFinding_FullMethodName             = "/helix.foundry.v1.FoundryService/AcknowledgeFoundryFinding"
+	FoundryService_AcceptFoundryFinding_FullMethodName                  = "/helix.foundry.v1.FoundryService/AcceptFoundryFinding"
+	FoundryService_DismissFoundryFinding_FullMethodName                 = "/helix.foundry.v1.FoundryService/DismissFoundryFinding"
+	FoundryService_RestoreFoundryFinding_FullMethodName                 = "/helix.foundry.v1.FoundryService/RestoreFoundryFinding"
+	FoundryService_DiscoverFoundryFindings_FullMethodName               = "/helix.foundry.v1.FoundryService/DiscoverFoundryFindings"
+	FoundryService_GetFoundryFindingsSummary_FullMethodName             = "/helix.foundry.v1.FoundryService/GetFoundryFindingsSummary"
+	FoundryService_ListFoundryGoals_FullMethodName                      = "/helix.foundry.v1.FoundryService/ListFoundryGoals"
+	FoundryService_CreateFoundryGoal_FullMethodName                     = "/helix.foundry.v1.FoundryService/CreateFoundryGoal"
+	FoundryService_UpdateFoundryGoal_FullMethodName                     = "/helix.foundry.v1.FoundryService/UpdateFoundryGoal"
+	FoundryService_ArchiveFoundryGoal_FullMethodName                    = "/helix.foundry.v1.FoundryService/ArchiveFoundryGoal"
+	FoundryService_DraftFoundryHunt_FullMethodName                      = "/helix.foundry.v1.FoundryService/DraftFoundryHunt"
+	FoundryService_DryRunFoundryHunt_FullMethodName                     = "/helix.foundry.v1.FoundryService/DryRunFoundryHunt"
+	FoundryService_ConfirmFoundryHuntVariant_FullMethodName             = "/helix.foundry.v1.FoundryService/ConfirmFoundryHuntVariant"
+	FoundryService_DismissFoundryHuntVariant_FullMethodName             = "/helix.foundry.v1.FoundryService/DismissFoundryHuntVariant"
+	FoundryService_GetFoundryFindingsSettings_FullMethodName            = "/helix.foundry.v1.FoundryService/GetFoundryFindingsSettings"
+	FoundryService_UpdateFoundryFindingsSettings_FullMethodName         = "/helix.foundry.v1.FoundryService/UpdateFoundryFindingsSettings"
 	FoundryService_CreateFoundryWorkflow_FullMethodName                 = "/helix.foundry.v1.FoundryService/CreateFoundryWorkflow"
 	FoundryService_ListFoundryWorkflows_FullMethodName                  = "/helix.foundry.v1.FoundryService/ListFoundryWorkflows"
 	FoundryService_GetFoundryWorkflow_FullMethodName                    = "/helix.foundry.v1.FoundryService/GetFoundryWorkflow"
@@ -365,6 +384,65 @@ type FoundryServiceClient interface {
 	// Hides an open finding until audits find it with twice the support it
 	// has now, or under a spelling it doesn't hold.
 	DismissFoundryHealFinding(ctx context.Context, in *DismissFoundryHealFindingRequest, opts ...grpc.CallOption) (*FoundryHealFindingResponse, error)
+	// Findings (decision discovery): what the background runs of an ontology's
+	// current load published, ranked against its goals. A page of an
+	// ontology's findings the caller may see, with no proofs, the latest run
+	// and its coverage (counts for owners, admins and viewers holding every
+	// source; outcomes alone for others). subject=type:id finds an entity's
+	// open lead.
+	ListFoundryFindings(ctx context.Context, in *ListFoundryFindingsRequest, opts ...grpc.CallOption) (*ListFoundryFindingsResponse, error)
+	// One finding with its proof. NOT_FOUND for one the caller may not see.
+	GetFoundryFinding(ctx context.Context, in *GetFoundryFindingRequest, opts ...grpc.CallOption) (*FoundryFindingResponse, error)
+	// Re-reads the finding's claims now on the interactive lane and returns it
+	// with what changed (stored against now), going stale if they no longer
+	// hold. At most 1 per 5 minutes per finding and 12 an hour per ontology.
+	CheckFoundryFinding(ctx context.Context, in *CheckFoundryFindingRequest, opts ...grpc.CallOption) (*CheckFoundryFindingResponse, error)
+	// Marks an insight, change or emerging finding acknowledged (a lead:
+	// "Following up"). Owners and admins.
+	AcknowledgeFoundryFinding(ctx context.Context, in *AcknowledgeFoundryFindingRequest, opts ...grpc.CallOption) (*FoundryFindingResponse, error)
+	// Accepts one option of a decision, recording who, when, the option and the
+	// proof's hash. Decisions only. Owners and admins.
+	AcceptFoundryFinding(ctx context.Context, in *AcceptFoundryFindingRequest, opts ...grpc.CallOption) (*FoundryFindingResponse, error)
+	// Dismisses a finding and deletes its proof. A lead needs a reason.
+	// Owners and admins.
+	DismissFoundryFinding(ctx context.Context, in *DismissFoundryFindingRequest, opts ...grpc.CallOption) (*FoundryFindingResponse, error)
+	// Reopens a dismissed finding as new. Owners and admins.
+	RestoreFoundryFinding(ctx context.Context, in *RestoreFoundryFindingRequest, opts ...grpc.CallOption) (*FoundryFindingResponse, error)
+	// Asks for a findings run now ("Hunt now" with goal_id: that hunt, at most
+	// once a day per goal). Owners and admins; metered.
+	DiscoverFoundryFindings(ctx context.Context, in *DiscoverFoundryFindingsRequest, opts ...grpc.CallOption) (*DiscoverFoundryFindingsResponse, error)
+	// The open findings of every ontology the caller may query, counted over
+	// what the caller may see.
+	GetFoundryFindingsSummary(ctx context.Context, in *GetFoundryFindingsSummaryRequest, opts ...grpc.CallOption) (*GetFoundryFindingsSummaryResponse, error)
+	// The ontology's goals the caller may see (a hunt's criteria only while
+	// every criterion is whole for the caller).
+	ListFoundryGoals(ctx context.Context, in *ListFoundryGoalsRequest, opts ...grpc.CallOption) (*ListFoundryGoalsResponse, error)
+	// Makes a goal: unmeasured (text only), a metric (a typed query dry-run
+	// on save) or a hunt (criteria checked and dry-run on save). At most 10
+	// active per ontology and 3 hunts per workspace. Owners and admins.
+	CreateFoundryGoal(ctx context.Context, in *CreateFoundryGoalRequest, opts ...grpc.CallOption) (*FoundryGoalResponse, error)
+	// Changes a goal's text or its measure; a hunt's changed criteria bump its
+	// revision and are checked and dry-run again. Owners and admins.
+	UpdateFoundryGoal(ctx context.Context, in *UpdateFoundryGoalRequest, opts ...grpc.CallOption) (*FoundryGoalResponse, error)
+	// Archives a goal: its findings go stale and a hunt's dismissed leads are
+	// deleted. Owners and admins.
+	ArchiveFoundryGoal(ctx context.Context, in *ArchiveFoundryGoalRequest, opts ...grpc.CallOption) (*FoundryGoalResponse, error)
+	// Has the model draft a hunt's criteria from the owner's text, then dry-runs
+	// them, synchronously (55 s). Owners and admins; AI-allowed builds only; at
+	// most 5 an hour per user and 20 a day per workspace; at most $0.10.
+	DraftFoundryHunt(ctx context.Context, in *DraftFoundryHuntRequest, opts ...grpc.CallOption) (*DraftFoundryHuntResponse, error)
+	// Checks hunt criteria written by hand (the builder) and dry-runs each
+	// criterion on the interactive lane. Owners and admins; metered.
+	DryRunFoundryHunt(ctx context.Context, in *DryRunFoundryHuntRequest, opts ...grpc.CallOption) (*DryRunFoundryHuntResponse, error)
+	// Confirms a hunter's suggested criteria change: bumps the hunt's revision.
+	// Refused if the revision moved since it was proposed. Owners and admins.
+	ConfirmFoundryHuntVariant(ctx context.Context, in *ConfirmFoundryHuntVariantRequest, opts ...grpc.CallOption) (*FoundryGoalResponse, error)
+	// Dismisses a suggested change; the hunter remembers it. Owners and admins.
+	DismissFoundryHuntVariant(ctx context.Context, in *DismissFoundryHuntVariantRequest, opts ...grpc.CallOption) (*FoundryGoalResponse, error)
+	// The workspace's findings switches; any member reads them.
+	GetFoundryFindingsSettings(ctx context.Context, in *GetFoundryFindingsSettingsRequest, opts ...grpc.CallOption) (*FoundryFindingsSettingsResponse, error)
+	// Changes the switches given. The owner.
+	UpdateFoundryFindingsSettings(ctx context.Context, in *UpdateFoundryFindingsSettingsRequest, opts ...grpc.CallOption) (*FoundryFindingsSettingsResponse, error)
 	// Workflows: an agent's task over an ontology, whose runs record what the
 	// agent read of the ontology and wrote to Foundry between its request and
 	// its answer. Owners and admins create and delete workflows; a caller that
@@ -1464,6 +1542,196 @@ func (c *foundryServiceClient) DismissFoundryHealFinding(ctx context.Context, in
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FoundryHealFindingResponse)
 	err := c.cc.Invoke(ctx, FoundryService_DismissFoundryHealFinding_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ListFoundryFindings(ctx context.Context, in *ListFoundryFindingsRequest, opts ...grpc.CallOption) (*ListFoundryFindingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFoundryFindingsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ListFoundryFindings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) GetFoundryFinding(ctx context.Context, in *GetFoundryFindingRequest, opts ...grpc.CallOption) (*FoundryFindingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryFindingResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryFinding_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) CheckFoundryFinding(ctx context.Context, in *CheckFoundryFindingRequest, opts ...grpc.CallOption) (*CheckFoundryFindingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckFoundryFindingResponse)
+	err := c.cc.Invoke(ctx, FoundryService_CheckFoundryFinding_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) AcknowledgeFoundryFinding(ctx context.Context, in *AcknowledgeFoundryFindingRequest, opts ...grpc.CallOption) (*FoundryFindingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryFindingResponse)
+	err := c.cc.Invoke(ctx, FoundryService_AcknowledgeFoundryFinding_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) AcceptFoundryFinding(ctx context.Context, in *AcceptFoundryFindingRequest, opts ...grpc.CallOption) (*FoundryFindingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryFindingResponse)
+	err := c.cc.Invoke(ctx, FoundryService_AcceptFoundryFinding_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) DismissFoundryFinding(ctx context.Context, in *DismissFoundryFindingRequest, opts ...grpc.CallOption) (*FoundryFindingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryFindingResponse)
+	err := c.cc.Invoke(ctx, FoundryService_DismissFoundryFinding_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) RestoreFoundryFinding(ctx context.Context, in *RestoreFoundryFindingRequest, opts ...grpc.CallOption) (*FoundryFindingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryFindingResponse)
+	err := c.cc.Invoke(ctx, FoundryService_RestoreFoundryFinding_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) DiscoverFoundryFindings(ctx context.Context, in *DiscoverFoundryFindingsRequest, opts ...grpc.CallOption) (*DiscoverFoundryFindingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DiscoverFoundryFindingsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_DiscoverFoundryFindings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) GetFoundryFindingsSummary(ctx context.Context, in *GetFoundryFindingsSummaryRequest, opts ...grpc.CallOption) (*GetFoundryFindingsSummaryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetFoundryFindingsSummaryResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryFindingsSummary_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ListFoundryGoals(ctx context.Context, in *ListFoundryGoalsRequest, opts ...grpc.CallOption) (*ListFoundryGoalsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFoundryGoalsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ListFoundryGoals_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) CreateFoundryGoal(ctx context.Context, in *CreateFoundryGoalRequest, opts ...grpc.CallOption) (*FoundryGoalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryGoalResponse)
+	err := c.cc.Invoke(ctx, FoundryService_CreateFoundryGoal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) UpdateFoundryGoal(ctx context.Context, in *UpdateFoundryGoalRequest, opts ...grpc.CallOption) (*FoundryGoalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryGoalResponse)
+	err := c.cc.Invoke(ctx, FoundryService_UpdateFoundryGoal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ArchiveFoundryGoal(ctx context.Context, in *ArchiveFoundryGoalRequest, opts ...grpc.CallOption) (*FoundryGoalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryGoalResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ArchiveFoundryGoal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) DraftFoundryHunt(ctx context.Context, in *DraftFoundryHuntRequest, opts ...grpc.CallOption) (*DraftFoundryHuntResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DraftFoundryHuntResponse)
+	err := c.cc.Invoke(ctx, FoundryService_DraftFoundryHunt_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) DryRunFoundryHunt(ctx context.Context, in *DryRunFoundryHuntRequest, opts ...grpc.CallOption) (*DryRunFoundryHuntResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DryRunFoundryHuntResponse)
+	err := c.cc.Invoke(ctx, FoundryService_DryRunFoundryHunt_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) ConfirmFoundryHuntVariant(ctx context.Context, in *ConfirmFoundryHuntVariantRequest, opts ...grpc.CallOption) (*FoundryGoalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryGoalResponse)
+	err := c.cc.Invoke(ctx, FoundryService_ConfirmFoundryHuntVariant_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) DismissFoundryHuntVariant(ctx context.Context, in *DismissFoundryHuntVariantRequest, opts ...grpc.CallOption) (*FoundryGoalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryGoalResponse)
+	err := c.cc.Invoke(ctx, FoundryService_DismissFoundryHuntVariant_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) GetFoundryFindingsSettings(ctx context.Context, in *GetFoundryFindingsSettingsRequest, opts ...grpc.CallOption) (*FoundryFindingsSettingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryFindingsSettingsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_GetFoundryFindingsSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryServiceClient) UpdateFoundryFindingsSettings(ctx context.Context, in *UpdateFoundryFindingsSettingsRequest, opts ...grpc.CallOption) (*FoundryFindingsSettingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FoundryFindingsSettingsResponse)
+	err := c.cc.Invoke(ctx, FoundryService_UpdateFoundryFindingsSettings_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2608,6 +2876,65 @@ type FoundryServiceServer interface {
 	// Hides an open finding until audits find it with twice the support it
 	// has now, or under a spelling it doesn't hold.
 	DismissFoundryHealFinding(context.Context, *DismissFoundryHealFindingRequest) (*FoundryHealFindingResponse, error)
+	// Findings (decision discovery): what the background runs of an ontology's
+	// current load published, ranked against its goals. A page of an
+	// ontology's findings the caller may see, with no proofs, the latest run
+	// and its coverage (counts for owners, admins and viewers holding every
+	// source; outcomes alone for others). subject=type:id finds an entity's
+	// open lead.
+	ListFoundryFindings(context.Context, *ListFoundryFindingsRequest) (*ListFoundryFindingsResponse, error)
+	// One finding with its proof. NOT_FOUND for one the caller may not see.
+	GetFoundryFinding(context.Context, *GetFoundryFindingRequest) (*FoundryFindingResponse, error)
+	// Re-reads the finding's claims now on the interactive lane and returns it
+	// with what changed (stored against now), going stale if they no longer
+	// hold. At most 1 per 5 minutes per finding and 12 an hour per ontology.
+	CheckFoundryFinding(context.Context, *CheckFoundryFindingRequest) (*CheckFoundryFindingResponse, error)
+	// Marks an insight, change or emerging finding acknowledged (a lead:
+	// "Following up"). Owners and admins.
+	AcknowledgeFoundryFinding(context.Context, *AcknowledgeFoundryFindingRequest) (*FoundryFindingResponse, error)
+	// Accepts one option of a decision, recording who, when, the option and the
+	// proof's hash. Decisions only. Owners and admins.
+	AcceptFoundryFinding(context.Context, *AcceptFoundryFindingRequest) (*FoundryFindingResponse, error)
+	// Dismisses a finding and deletes its proof. A lead needs a reason.
+	// Owners and admins.
+	DismissFoundryFinding(context.Context, *DismissFoundryFindingRequest) (*FoundryFindingResponse, error)
+	// Reopens a dismissed finding as new. Owners and admins.
+	RestoreFoundryFinding(context.Context, *RestoreFoundryFindingRequest) (*FoundryFindingResponse, error)
+	// Asks for a findings run now ("Hunt now" with goal_id: that hunt, at most
+	// once a day per goal). Owners and admins; metered.
+	DiscoverFoundryFindings(context.Context, *DiscoverFoundryFindingsRequest) (*DiscoverFoundryFindingsResponse, error)
+	// The open findings of every ontology the caller may query, counted over
+	// what the caller may see.
+	GetFoundryFindingsSummary(context.Context, *GetFoundryFindingsSummaryRequest) (*GetFoundryFindingsSummaryResponse, error)
+	// The ontology's goals the caller may see (a hunt's criteria only while
+	// every criterion is whole for the caller).
+	ListFoundryGoals(context.Context, *ListFoundryGoalsRequest) (*ListFoundryGoalsResponse, error)
+	// Makes a goal: unmeasured (text only), a metric (a typed query dry-run
+	// on save) or a hunt (criteria checked and dry-run on save). At most 10
+	// active per ontology and 3 hunts per workspace. Owners and admins.
+	CreateFoundryGoal(context.Context, *CreateFoundryGoalRequest) (*FoundryGoalResponse, error)
+	// Changes a goal's text or its measure; a hunt's changed criteria bump its
+	// revision and are checked and dry-run again. Owners and admins.
+	UpdateFoundryGoal(context.Context, *UpdateFoundryGoalRequest) (*FoundryGoalResponse, error)
+	// Archives a goal: its findings go stale and a hunt's dismissed leads are
+	// deleted. Owners and admins.
+	ArchiveFoundryGoal(context.Context, *ArchiveFoundryGoalRequest) (*FoundryGoalResponse, error)
+	// Has the model draft a hunt's criteria from the owner's text, then dry-runs
+	// them, synchronously (55 s). Owners and admins; AI-allowed builds only; at
+	// most 5 an hour per user and 20 a day per workspace; at most $0.10.
+	DraftFoundryHunt(context.Context, *DraftFoundryHuntRequest) (*DraftFoundryHuntResponse, error)
+	// Checks hunt criteria written by hand (the builder) and dry-runs each
+	// criterion on the interactive lane. Owners and admins; metered.
+	DryRunFoundryHunt(context.Context, *DryRunFoundryHuntRequest) (*DryRunFoundryHuntResponse, error)
+	// Confirms a hunter's suggested criteria change: bumps the hunt's revision.
+	// Refused if the revision moved since it was proposed. Owners and admins.
+	ConfirmFoundryHuntVariant(context.Context, *ConfirmFoundryHuntVariantRequest) (*FoundryGoalResponse, error)
+	// Dismisses a suggested change; the hunter remembers it. Owners and admins.
+	DismissFoundryHuntVariant(context.Context, *DismissFoundryHuntVariantRequest) (*FoundryGoalResponse, error)
+	// The workspace's findings switches; any member reads them.
+	GetFoundryFindingsSettings(context.Context, *GetFoundryFindingsSettingsRequest) (*FoundryFindingsSettingsResponse, error)
+	// Changes the switches given. The owner.
+	UpdateFoundryFindingsSettings(context.Context, *UpdateFoundryFindingsSettingsRequest) (*FoundryFindingsSettingsResponse, error)
 	// Workflows: an agent's task over an ontology, whose runs record what the
 	// agent read of the ontology and wrote to Foundry between its request and
 	// its answer. Owners and admins create and delete workflows; a caller that
@@ -3165,6 +3492,63 @@ func (UnimplementedFoundryServiceServer) ListFoundryHealFindings(context.Context
 }
 func (UnimplementedFoundryServiceServer) DismissFoundryHealFinding(context.Context, *DismissFoundryHealFindingRequest) (*FoundryHealFindingResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DismissFoundryHealFinding not implemented")
+}
+func (UnimplementedFoundryServiceServer) ListFoundryFindings(context.Context, *ListFoundryFindingsRequest) (*ListFoundryFindingsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryFindings not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetFoundryFinding(context.Context, *GetFoundryFindingRequest) (*FoundryFindingResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryFinding not implemented")
+}
+func (UnimplementedFoundryServiceServer) CheckFoundryFinding(context.Context, *CheckFoundryFindingRequest) (*CheckFoundryFindingResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CheckFoundryFinding not implemented")
+}
+func (UnimplementedFoundryServiceServer) AcknowledgeFoundryFinding(context.Context, *AcknowledgeFoundryFindingRequest) (*FoundryFindingResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method AcknowledgeFoundryFinding not implemented")
+}
+func (UnimplementedFoundryServiceServer) AcceptFoundryFinding(context.Context, *AcceptFoundryFindingRequest) (*FoundryFindingResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method AcceptFoundryFinding not implemented")
+}
+func (UnimplementedFoundryServiceServer) DismissFoundryFinding(context.Context, *DismissFoundryFindingRequest) (*FoundryFindingResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DismissFoundryFinding not implemented")
+}
+func (UnimplementedFoundryServiceServer) RestoreFoundryFinding(context.Context, *RestoreFoundryFindingRequest) (*FoundryFindingResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RestoreFoundryFinding not implemented")
+}
+func (UnimplementedFoundryServiceServer) DiscoverFoundryFindings(context.Context, *DiscoverFoundryFindingsRequest) (*DiscoverFoundryFindingsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DiscoverFoundryFindings not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetFoundryFindingsSummary(context.Context, *GetFoundryFindingsSummaryRequest) (*GetFoundryFindingsSummaryResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryFindingsSummary not implemented")
+}
+func (UnimplementedFoundryServiceServer) ListFoundryGoals(context.Context, *ListFoundryGoalsRequest) (*ListFoundryGoalsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListFoundryGoals not implemented")
+}
+func (UnimplementedFoundryServiceServer) CreateFoundryGoal(context.Context, *CreateFoundryGoalRequest) (*FoundryGoalResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateFoundryGoal not implemented")
+}
+func (UnimplementedFoundryServiceServer) UpdateFoundryGoal(context.Context, *UpdateFoundryGoalRequest) (*FoundryGoalResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpdateFoundryGoal not implemented")
+}
+func (UnimplementedFoundryServiceServer) ArchiveFoundryGoal(context.Context, *ArchiveFoundryGoalRequest) (*FoundryGoalResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ArchiveFoundryGoal not implemented")
+}
+func (UnimplementedFoundryServiceServer) DraftFoundryHunt(context.Context, *DraftFoundryHuntRequest) (*DraftFoundryHuntResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DraftFoundryHunt not implemented")
+}
+func (UnimplementedFoundryServiceServer) DryRunFoundryHunt(context.Context, *DryRunFoundryHuntRequest) (*DryRunFoundryHuntResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DryRunFoundryHunt not implemented")
+}
+func (UnimplementedFoundryServiceServer) ConfirmFoundryHuntVariant(context.Context, *ConfirmFoundryHuntVariantRequest) (*FoundryGoalResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ConfirmFoundryHuntVariant not implemented")
+}
+func (UnimplementedFoundryServiceServer) DismissFoundryHuntVariant(context.Context, *DismissFoundryHuntVariantRequest) (*FoundryGoalResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DismissFoundryHuntVariant not implemented")
+}
+func (UnimplementedFoundryServiceServer) GetFoundryFindingsSettings(context.Context, *GetFoundryFindingsSettingsRequest) (*FoundryFindingsSettingsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetFoundryFindingsSettings not implemented")
+}
+func (UnimplementedFoundryServiceServer) UpdateFoundryFindingsSettings(context.Context, *UpdateFoundryFindingsSettingsRequest) (*FoundryFindingsSettingsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpdateFoundryFindingsSettings not implemented")
 }
 func (UnimplementedFoundryServiceServer) CreateFoundryWorkflow(context.Context, *CreateFoundryWorkflowRequest) (*FoundryWorkflowResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateFoundryWorkflow not implemented")
@@ -4877,6 +5261,348 @@ func _FoundryService_DismissFoundryHealFinding_Handler(srv interface{}, ctx cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FoundryServiceServer).DismissFoundryHealFinding(ctx, req.(*DismissFoundryHealFindingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ListFoundryFindings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFoundryFindingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ListFoundryFindings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ListFoundryFindings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ListFoundryFindings(ctx, req.(*ListFoundryFindingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_GetFoundryFinding_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryFindingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetFoundryFinding(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetFoundryFinding_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetFoundryFinding(ctx, req.(*GetFoundryFindingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_CheckFoundryFinding_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CheckFoundryFindingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).CheckFoundryFinding(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_CheckFoundryFinding_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).CheckFoundryFinding(ctx, req.(*CheckFoundryFindingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_AcknowledgeFoundryFinding_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AcknowledgeFoundryFindingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).AcknowledgeFoundryFinding(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_AcknowledgeFoundryFinding_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).AcknowledgeFoundryFinding(ctx, req.(*AcknowledgeFoundryFindingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_AcceptFoundryFinding_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AcceptFoundryFindingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).AcceptFoundryFinding(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_AcceptFoundryFinding_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).AcceptFoundryFinding(ctx, req.(*AcceptFoundryFindingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_DismissFoundryFinding_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DismissFoundryFindingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).DismissFoundryFinding(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_DismissFoundryFinding_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).DismissFoundryFinding(ctx, req.(*DismissFoundryFindingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_RestoreFoundryFinding_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RestoreFoundryFindingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).RestoreFoundryFinding(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_RestoreFoundryFinding_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).RestoreFoundryFinding(ctx, req.(*RestoreFoundryFindingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_DiscoverFoundryFindings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DiscoverFoundryFindingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).DiscoverFoundryFindings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_DiscoverFoundryFindings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).DiscoverFoundryFindings(ctx, req.(*DiscoverFoundryFindingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_GetFoundryFindingsSummary_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryFindingsSummaryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetFoundryFindingsSummary(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetFoundryFindingsSummary_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetFoundryFindingsSummary(ctx, req.(*GetFoundryFindingsSummaryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ListFoundryGoals_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFoundryGoalsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ListFoundryGoals(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ListFoundryGoals_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ListFoundryGoals(ctx, req.(*ListFoundryGoalsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_CreateFoundryGoal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateFoundryGoalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).CreateFoundryGoal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_CreateFoundryGoal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).CreateFoundryGoal(ctx, req.(*CreateFoundryGoalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_UpdateFoundryGoal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateFoundryGoalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).UpdateFoundryGoal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_UpdateFoundryGoal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).UpdateFoundryGoal(ctx, req.(*UpdateFoundryGoalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ArchiveFoundryGoal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ArchiveFoundryGoalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ArchiveFoundryGoal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ArchiveFoundryGoal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ArchiveFoundryGoal(ctx, req.(*ArchiveFoundryGoalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_DraftFoundryHunt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DraftFoundryHuntRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).DraftFoundryHunt(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_DraftFoundryHunt_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).DraftFoundryHunt(ctx, req.(*DraftFoundryHuntRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_DryRunFoundryHunt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DryRunFoundryHuntRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).DryRunFoundryHunt(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_DryRunFoundryHunt_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).DryRunFoundryHunt(ctx, req.(*DryRunFoundryHuntRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_ConfirmFoundryHuntVariant_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConfirmFoundryHuntVariantRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).ConfirmFoundryHuntVariant(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_ConfirmFoundryHuntVariant_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).ConfirmFoundryHuntVariant(ctx, req.(*ConfirmFoundryHuntVariantRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_DismissFoundryHuntVariant_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DismissFoundryHuntVariantRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).DismissFoundryHuntVariant(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_DismissFoundryHuntVariant_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).DismissFoundryHuntVariant(ctx, req.(*DismissFoundryHuntVariantRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_GetFoundryFindingsSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFoundryFindingsSettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).GetFoundryFindingsSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_GetFoundryFindingsSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).GetFoundryFindingsSettings(ctx, req.(*GetFoundryFindingsSettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryService_UpdateFoundryFindingsSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateFoundryFindingsSettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryServiceServer).UpdateFoundryFindingsSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryService_UpdateFoundryFindingsSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryServiceServer).UpdateFoundryFindingsSettings(ctx, req.(*UpdateFoundryFindingsSettingsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -6945,6 +7671,82 @@ var FoundryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DismissFoundryHealFinding",
 			Handler:    _FoundryService_DismissFoundryHealFinding_Handler,
+		},
+		{
+			MethodName: "ListFoundryFindings",
+			Handler:    _FoundryService_ListFoundryFindings_Handler,
+		},
+		{
+			MethodName: "GetFoundryFinding",
+			Handler:    _FoundryService_GetFoundryFinding_Handler,
+		},
+		{
+			MethodName: "CheckFoundryFinding",
+			Handler:    _FoundryService_CheckFoundryFinding_Handler,
+		},
+		{
+			MethodName: "AcknowledgeFoundryFinding",
+			Handler:    _FoundryService_AcknowledgeFoundryFinding_Handler,
+		},
+		{
+			MethodName: "AcceptFoundryFinding",
+			Handler:    _FoundryService_AcceptFoundryFinding_Handler,
+		},
+		{
+			MethodName: "DismissFoundryFinding",
+			Handler:    _FoundryService_DismissFoundryFinding_Handler,
+		},
+		{
+			MethodName: "RestoreFoundryFinding",
+			Handler:    _FoundryService_RestoreFoundryFinding_Handler,
+		},
+		{
+			MethodName: "DiscoverFoundryFindings",
+			Handler:    _FoundryService_DiscoverFoundryFindings_Handler,
+		},
+		{
+			MethodName: "GetFoundryFindingsSummary",
+			Handler:    _FoundryService_GetFoundryFindingsSummary_Handler,
+		},
+		{
+			MethodName: "ListFoundryGoals",
+			Handler:    _FoundryService_ListFoundryGoals_Handler,
+		},
+		{
+			MethodName: "CreateFoundryGoal",
+			Handler:    _FoundryService_CreateFoundryGoal_Handler,
+		},
+		{
+			MethodName: "UpdateFoundryGoal",
+			Handler:    _FoundryService_UpdateFoundryGoal_Handler,
+		},
+		{
+			MethodName: "ArchiveFoundryGoal",
+			Handler:    _FoundryService_ArchiveFoundryGoal_Handler,
+		},
+		{
+			MethodName: "DraftFoundryHunt",
+			Handler:    _FoundryService_DraftFoundryHunt_Handler,
+		},
+		{
+			MethodName: "DryRunFoundryHunt",
+			Handler:    _FoundryService_DryRunFoundryHunt_Handler,
+		},
+		{
+			MethodName: "ConfirmFoundryHuntVariant",
+			Handler:    _FoundryService_ConfirmFoundryHuntVariant_Handler,
+		},
+		{
+			MethodName: "DismissFoundryHuntVariant",
+			Handler:    _FoundryService_DismissFoundryHuntVariant_Handler,
+		},
+		{
+			MethodName: "GetFoundryFindingsSettings",
+			Handler:    _FoundryService_GetFoundryFindingsSettings_Handler,
+		},
+		{
+			MethodName: "UpdateFoundryFindingsSettings",
+			Handler:    _FoundryService_UpdateFoundryFindingsSettings_Handler,
 		},
 		{
 			MethodName: "CreateFoundryWorkflow",

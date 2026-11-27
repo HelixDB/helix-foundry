@@ -454,6 +454,146 @@ service FoundryService {
     };
   }
 
+  // Findings (decision discovery): what the background runs of an ontology's
+  // current load published, ranked against its goals. A page of an
+  // ontology's findings the caller may see, with no proofs, the latest run
+  // and its coverage (counts for owners, admins and viewers holding every
+  // source; outcomes alone for others). subject=type:id finds an entity's
+  // open lead.
+  rpc ListFoundryFindings(ListFoundryFindingsRequest) returns (ListFoundryFindingsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/findings"};
+  }
+  // One finding with its proof. NOT_FOUND for one the caller may not see.
+  rpc GetFoundryFinding(GetFoundryFindingRequest) returns (FoundryFindingResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/findings/{fingerprint}"};
+  }
+  // Re-reads the finding's claims now on the interactive lane and returns it
+  // with what changed (stored against now), going stale if they no longer
+  // hold. At most 1 per 5 minutes per finding and 12 an hour per ontology.
+  rpc CheckFoundryFinding(CheckFoundryFindingRequest) returns (CheckFoundryFindingResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/findings/{fingerprint}:check"
+      body: "*"
+    };
+  }
+  // Marks an insight, change or emerging finding acknowledged (a lead:
+  // "Following up"). Owners and admins.
+  rpc AcknowledgeFoundryFinding(AcknowledgeFoundryFindingRequest) returns (FoundryFindingResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/findings/{fingerprint}:acknowledge"
+      body: "*"
+    };
+  }
+  // Accepts one option of a decision, recording who, when, the option and the
+  // proof's hash. Decisions only. Owners and admins.
+  rpc AcceptFoundryFinding(AcceptFoundryFindingRequest) returns (FoundryFindingResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/findings/{fingerprint}:accept"
+      body: "*"
+    };
+  }
+  // Dismisses a finding and deletes its proof. A lead needs a reason.
+  // Owners and admins.
+  rpc DismissFoundryFinding(DismissFoundryFindingRequest) returns (FoundryFindingResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/findings/{fingerprint}:dismiss"
+      body: "*"
+    };
+  }
+  // Reopens a dismissed finding as new. Owners and admins.
+  rpc RestoreFoundryFinding(RestoreFoundryFindingRequest) returns (FoundryFindingResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/findings/{fingerprint}:restore"
+      body: "*"
+    };
+  }
+  // Asks for a findings run now ("Hunt now" with goal_id: that hunt, at most
+  // once a day per goal). Owners and admins; metered.
+  rpc DiscoverFoundryFindings(DiscoverFoundryFindingsRequest) returns (DiscoverFoundryFindingsResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/findings:discover"
+      body: "*"
+    };
+  }
+  // The open findings of every ontology the caller may query, counted over
+  // what the caller may see.
+  rpc GetFoundryFindingsSummary(GetFoundryFindingsSummaryRequest) returns (GetFoundryFindingsSummaryResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/findings-summary"};
+  }
+  // The ontology's goals the caller may see (a hunt's criteria only while
+  // every criterion is whole for the caller).
+  rpc ListFoundryGoals(ListFoundryGoalsRequest) returns (ListFoundryGoalsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/goals"};
+  }
+  // Makes a goal: unmeasured (text only), a metric (a typed query dry-run
+  // on save) or a hunt (criteria checked and dry-run on save). At most 10
+  // active per ontology and 3 hunts per workspace. Owners and admins.
+  rpc CreateFoundryGoal(CreateFoundryGoalRequest) returns (FoundryGoalResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/goals"
+      body: "*"
+    };
+  }
+  // Changes a goal's text or its measure; a hunt's changed criteria bump its
+  // revision and are checked and dry-run again. Owners and admins.
+  rpc UpdateFoundryGoal(UpdateFoundryGoalRequest) returns (FoundryGoalResponse) {
+    option (google.api.http) = {
+      patch: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/goals/{goal_id}"
+      body: "*"
+    };
+  }
+  // Archives a goal: its findings go stale and a hunt's dismissed leads are
+  // deleted. Owners and admins.
+  rpc ArchiveFoundryGoal(ArchiveFoundryGoalRequest) returns (FoundryGoalResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/goals/{goal_id}:archive"
+      body: "*"
+    };
+  }
+  // Has the model draft a hunt's criteria from the owner's text, then dry-runs
+  // them, synchronously (55 s). Owners and admins; AI-allowed builds only; at
+  // most 5 an hour per user and 20 a day per workspace; at most $0.10.
+  rpc DraftFoundryHunt(DraftFoundryHuntRequest) returns (DraftFoundryHuntResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/goals:draft-hunt"
+      body: "*"
+    };
+  }
+  // Checks hunt criteria written by hand (the builder) and dry-runs each
+  // criterion on the interactive lane. Owners and admins; metered.
+  rpc DryRunFoundryHunt(DryRunFoundryHuntRequest) returns (DryRunFoundryHuntResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/goals:dry-run"
+      body: "*"
+    };
+  }
+  // Confirms a hunter's suggested criteria change: bumps the hunt's revision.
+  // Refused if the revision moved since it was proposed. Owners and admins.
+  rpc ConfirmFoundryHuntVariant(ConfirmFoundryHuntVariantRequest) returns (FoundryGoalResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/goals/{goal_id}/variants/{variant}:confirm"
+      body: "*"
+    };
+  }
+  // Dismisses a suggested change; the hunter remembers it. Owners and admins.
+  rpc DismissFoundryHuntVariant(DismissFoundryHuntVariantRequest) returns (FoundryGoalResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/ontologies/{ontology_id}/goals/{goal_id}/variants/{variant}:dismiss"
+      body: "*"
+    };
+  }
+  // The workspace's findings switches; any member reads them.
+  rpc GetFoundryFindingsSettings(GetFoundryFindingsSettingsRequest) returns (FoundryFindingsSettingsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/foundry/findings-settings"};
+  }
+  // Changes the switches given. The owner.
+  rpc UpdateFoundryFindingsSettings(UpdateFoundryFindingsSettingsRequest) returns (FoundryFindingsSettingsResponse) {
+    option (google.api.http) = {
+      patch: "/v1/workspaces/{workspace_id}/foundry/findings-settings"
+      body: "*"
+    };
+  }
+
   // Workflows: an agent's task over an ontology, whose runs record what the
   // agent read of the ontology and wrote to Foundry between its request and
   // its answer. Owners and admins create and delete workflows; a caller that
@@ -2550,6 +2690,234 @@ message DismissFoundryHealFindingRequest {
 }
 message FoundryHealFindingResponse {
   FoundryHealFinding finding = 1;
+}
+
+// ListFoundryFindingsRequest lists an ontology's findings that the caller may
+// see, best first within each status (New, Acknowledged, Accepted, Stale,
+// Dismissed). NOT_FOUND for an ontology of another workspace or one deleted.
+// Any unset filter selects all. In REST, enum filters are enum names
+// (kind=FOUNDRY_FINDING_KIND_LEAD) and status may repeat.
+message ListFoundryFindingsRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  // Statuses wanted; none selects every status.
+  repeated FoundryFindingStatus status = 3;
+  FoundryFindingKind kind = 4;
+  FoundryFindingTab tab = 5;
+  // A hunt goal's leads only.
+  string goal_id = 6;
+  // One lead by its subject, "type:id" (looked up by a hash).
+  string subject = 7;
+  // At most 50.
+  int32 page_size = 8;
+  string page_token = 9;
+}
+message ListFoundryFindingsResponse {
+  repeated FoundryFinding findings = 1;
+  string next_page_token = 2;
+  // The ontology's latest run, if it has had one.
+  optional FoundryFindingRun latest_run = 3;
+  // Whether findings run here and for this workspace (the switches).
+  bool enabled = 4;
+}
+
+message GetFoundryFindingRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string fingerprint = 3;
+}
+message FoundryFindingResponse {
+  FoundryFinding finding = 1;
+}
+
+message CheckFoundryFindingRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string fingerprint = 3;
+}
+// CheckFoundryFindingResponse is the finding after a re-read: it may now be
+// stale.
+message CheckFoundryFindingResponse {
+  FoundryFinding finding = 1;
+  // Whether every claim still holds.
+  bool holds = 2;
+  // The claims that moved, in words (untrusted text).
+  repeated FoundryFindingSegment changes = 3;
+}
+
+message AcknowledgeFoundryFindingRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string fingerprint = 3;
+}
+message AcceptFoundryFindingRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string fingerprint = 3;
+  // One of the decision's options (FoundryFindingOption.id).
+  string option_id = 4;
+}
+message DismissFoundryFindingRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string fingerprint = 3;
+  // Required for a lead (INVALID_ARGUMENT without), ignored otherwise.
+  FoundryDismissReason reason = 4;
+}
+message RestoreFoundryFindingRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string fingerprint = 3;
+}
+
+message DiscoverFoundryFindingsRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  // Hunt this goal now (at most once a day per goal); empty asks a run of
+  // the ontology (at most once an hour).
+  string goal_id = 3;
+}
+message DiscoverFoundryFindingsResponse {
+  // When the run is due: now.
+  google.protobuf.Timestamp due_at = 1;
+}
+
+message GetFoundryFindingsSummaryRequest {
+  string workspace_id = 1;
+}
+message GetFoundryFindingsSummaryResponse {
+  repeated FoundryFindingsSummary ontologies = 1;
+}
+
+message ListFoundryGoalsRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  // Archived goals instead of active ones.
+  bool archived = 3;
+}
+message ListFoundryGoalsResponse {
+  repeated FoundryGoal goals = 1;
+}
+
+// FoundryGoalHuntInput is what a hunt is made or changed with: its criteria
+// (JSON), checked and dry-run again server-side.
+message FoundryGoalHuntInput {
+  string criteria_json = 1;
+}
+// CreateFoundryGoalRequest makes a goal. With neither metric nor hunt it is an
+// unmeasured goal, its text only.
+message CreateFoundryGoalRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  // 1 to 1,000 characters.
+  string text = 3;
+  oneof kind {
+    FoundryGoalMetric metric = 4;
+    FoundryGoalHuntInput hunt = 5;
+  }
+}
+// UpdateFoundryGoalRequest changes what is set. A goal's kind is replaced as a
+// whole; a metric and a hunt can't be swapped for each other
+// (FAILED_PRECONDITION).
+message UpdateFoundryGoalRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string goal_id = 3;
+  optional string text = 4;
+  oneof kind {
+    FoundryGoalMetric metric = 5;
+    FoundryGoalHuntInput hunt = 6;
+  }
+  // A hunt's revision the person edited from: refused (ABORTED) if it moved.
+  optional uint32 expected_rev = 7;
+}
+message ArchiveFoundryGoalRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string goal_id = 3;
+}
+message FoundryGoalResponse {
+  FoundryGoal goal = 1;
+}
+
+message DraftFoundryHuntRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  // What the hunt looks for, in plain words, at most 1,000 characters. It
+  // reaches the model as quoted data.
+  string text = 3;
+}
+// FoundryHuntCannot is why a draft couldn't be made.
+enum FoundryHuntCannot {
+  FOUNDRY_HUNT_CANNOT_UNSPECIFIED = 0;
+  // The ontology has no type the text is about.
+  FOUNDRY_HUNT_CANNOT_NO_SUBJECT_TYPE = 1;
+  // The ontology holds no data of the decision the hunt is about.
+  FOUNDRY_HUNT_CANNOT_NO_DECISION_DATA = 2;
+  // The ontology holds no dated later-success data: only "Not pursued"
+  // can be said.
+  FOUNDRY_HUNT_CANNOT_NO_SUCCESS_DATA = 3;
+}
+// FoundryHuntDraft is criteria a model drafted, checked, with a dry run.
+message FoundryHuntDraft {
+  string criteria_json = 1;
+  repeated FoundryHuntWords words = 2;
+  repeated FoundryHuntCriterionCount counts = 3;
+  // What Check warns about, for the person to see at confirm (for instance a
+  // current property read where a dated row has the point-in-time one).
+  repeated string warnings = 4;
+  // What the draft cost, in millionths of a US dollar.
+  int64 usd_micros = 5;
+}
+message DraftFoundryHuntResponse {
+  oneof result {
+    FoundryHuntDraft draft = 1;
+    FoundryHuntCannot cannot = 2;
+  }
+}
+
+message DryRunFoundryHuntRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string criteria_json = 3;
+}
+message DryRunFoundryHuntResponse {
+  repeated FoundryHuntWords words = 1;
+  repeated FoundryHuntCriterionCount counts = 2;
+  repeated string warnings = 3;
+}
+
+message ConfirmFoundryHuntVariantRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string goal_id = 3;
+  string variant = 4;
+  // The criteria revision the person saw it on: refused (ABORTED) if moved.
+  uint32 rev = 5;
+}
+message DismissFoundryHuntVariantRequest {
+  string workspace_id = 1;
+  string ontology_id = 2;
+  string goal_id = 3;
+  string variant = 4;
+}
+
+message GetFoundryFindingsSettingsRequest {
+  string workspace_id = 1;
+}
+message UpdateFoundryFindingsSettingsRequest {
+  string workspace_id = 1;
+  optional bool enabled = 2;
+  optional bool agent_enabled = 3;
+  // Millionths of a US dollar; 0 or more.
+  optional int64 monthly_usd_micros = 4;
+  // Replaces the muted families when set_muted_families is true, so an empty
+  // list can clear them.
+  repeated FoundryFindingFamily muted_families = 5;
+  bool set_muted_families = 6;
+}
+message FoundryFindingsSettingsResponse {
+  FoundryFindingsSettings settings = 1;
 }
 
 // CreateFoundryWorkflowRequest makes a workflow of a live ontology. The same

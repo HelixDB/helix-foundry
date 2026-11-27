@@ -101,6 +101,9 @@ func TestValidateRoles(t *testing.T) {
 			Roles{GraphWorker: true}, "max_per_load must be at least cards_per_call"},
 		"the heal worker's sidecar": {func(c *Config) { c.Foundry.Heal.Enabled, c.Foundry.Graph.Agent.Addr = true, "agent:50051" }, Roles{HealWorker: true},
 			"foundry.graph.agent.addr"},
+		"the findings worker's listener": {func(c *Config) { c.Foundry.Findings.HTTP.Listen = "" }, Roles{FindingsWorker: true}, "foundry.findings.http.listen"},
+		"findings' month":                {func(c *Config) { c.Foundry.Findings.Agent.MonthlyUSD = 0 }, Roles{API: true}, "foundry.findings.agent.monthly_usd"},
+		"the findings worker's key":      {func(c *Config) { c.Foundry.AI.Default.APIKey = "" }, Roles{FindingsWorker: true}, "api_key must be set"},
 		"the heal worker's timeout": {func(c *Config) { c.Foundry.Heal.Enabled, c.Foundry.Graph.HelixTimeoutSecs = true, 0 }, Roles{HealWorker: true},
 			"helix_timeout_secs"},
 	} {

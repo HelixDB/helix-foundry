@@ -93,6 +93,30 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_ListFoundryHealFindings_FullMethodName:   Deny,
 	foundryv1.FoundryService_DismissFoundryHealFinding_FullMethodName: Deny,
 
+	// Findings (decision discovery): a grantee reads those it would get the
+	// same answer to under its visibility (the handler asks the engine's
+	// admit of every read a finding shows or rests on); everything that
+	// decides, hunts or sets up is for owners and admins.
+	foundryv1.FoundryService_ListFoundryFindings_FullMethodName:           Ontology,
+	foundryv1.FoundryService_GetFoundryFinding_FullMethodName:             Ontology,
+	foundryv1.FoundryService_CheckFoundryFinding_FullMethodName:           Ontology,
+	foundryv1.FoundryService_AcknowledgeFoundryFinding_FullMethodName:     Deny,
+	foundryv1.FoundryService_AcceptFoundryFinding_FullMethodName:          Deny,
+	foundryv1.FoundryService_DismissFoundryFinding_FullMethodName:         Deny,
+	foundryv1.FoundryService_RestoreFoundryFinding_FullMethodName:         Deny,
+	foundryv1.FoundryService_DiscoverFoundryFindings_FullMethodName:       Deny,
+	foundryv1.FoundryService_GetFoundryFindingsSummary_FullMethodName:     Workspace,
+	foundryv1.FoundryService_ListFoundryGoals_FullMethodName:              Ontology,
+	foundryv1.FoundryService_CreateFoundryGoal_FullMethodName:             Deny,
+	foundryv1.FoundryService_UpdateFoundryGoal_FullMethodName:             Deny,
+	foundryv1.FoundryService_ArchiveFoundryGoal_FullMethodName:            Deny,
+	foundryv1.FoundryService_DraftFoundryHunt_FullMethodName:              Deny,
+	foundryv1.FoundryService_DryRunFoundryHunt_FullMethodName:             Deny,
+	foundryv1.FoundryService_ConfirmFoundryHuntVariant_FullMethodName:     Deny,
+	foundryv1.FoundryService_DismissFoundryHuntVariant_FullMethodName:     Deny,
+	foundryv1.FoundryService_GetFoundryFindingsSettings_FullMethodName:    Deny,
+	foundryv1.FoundryService_UpdateFoundryFindingsSettings_FullMethodName: Deny,
+
 	// Workflows: a grantee with the Workflows permission lists an ontology's
 	// workflows and records its own runs; it reads every run of an ontology
 	// whose current load it holds all of, else only the runs it started.
