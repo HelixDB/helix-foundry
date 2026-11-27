@@ -3059,3 +3059,20 @@ describe("a run whose model part was skipped", () => {
     );
   });
 });
+
+describe("a model left out for its provider", () => {
+  it("adds the provider's reason after the fixed sentence", () => {
+    const r = ok(
+      parseFindingsPage({
+        latestRun: run({
+          agent: "FOUNDRY_FINDING_AGENT_STATE_PAUSED",
+          status: "FOUNDRY_FINDING_RUN_STATUS_PUBLISHED",
+          skipped: [],
+        }),
+      }),
+    ).latestRun!;
+    expect(runNote(r, false, "No AI provider is set up.")[0]!.text).toBe(
+      "Decisions need an AI provider that takes several calls at once; insights still appear. No AI provider is set up.",
+    );
+  });
+});

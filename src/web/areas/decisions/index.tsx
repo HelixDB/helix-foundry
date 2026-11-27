@@ -138,9 +138,11 @@ function DecisionsPage() {
     elsewhere: (mine?.counts ?? []).some((c) => c.open > 0),
   });
   const notes = data
-    ? runNote(data.latestRun, settings.data?.agentAvailable).filter(
-        (n) => n.id !== "agent" || data.enabled,
-      )
+    ? runNote(
+        data.latestRun,
+        settings.data?.agentAvailable,
+        settings.data?.agentUnavailableReason,
+      ).filter((n) => n.id !== "agent" || data.enabled)
     : [];
   return (
     <Page>

@@ -227,6 +227,17 @@ test("every main page in both themes", async ({ page }, info) => {
   await settle(page);
   await shoot("ask-analyst-thread");
 
+  // Decisions: the findings of the loaded ontology, and one with its words,
+  // its evidence drawn as the Analyst draws an answer, and its actions.
+  await visit("decisions", "/decisions/ont_acme_contracts?tab=health");
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: /40 Invoices break/ })
+    .click();
+  await expect(page.getByLabel("What it says")).toBeVisible();
+  await settle(page);
+  await shoot("decisions-finding");
+
   // Founder's dock (Founder's page has none), with an answer and its step
   // opened.
   await page.goto(O);

@@ -172,7 +172,7 @@ test("a shifted load: a change with its before and after, then a decision to acc
   await page.goto(O);
   const gone = main(page).getByRole("region", { name: "No longer holds" });
   await expect(gone).toContainText("Chase the 12 open Invoices");
-  await gone.getByRole("link").click();
+  await gone.getByRole("link", { name: /Chase the 12 open Invoices/ }).click();
   await expect(main(page).getByText("No longer holds").first()).toBeVisible();
   await expect(
     main(page).getByText("It wasn’t found again when its data was measured."),
@@ -191,4 +191,49 @@ test("an emerging finding says since when and over how many loads", async ({
     main(page).getByText("Since Sep 1, 2026, over 4 loads."),
   ).toBeVisible();
   await expect(main(page).getByText("Rising.")).toBeVisible();
+});
+
+test("says where the run stands: nothing yet, in progress, stopped, failed, paused, waiting, budget spent, and switched off", async ({
+  page,
+}) => {
+  await signIn(page);
+  // Before a load is current, there is nothing to find findings in.
+  await page.goto(O);
+  await expect(
+    main(page).getByRole("heading", { name: "No current load yet" }),
+  ).toBeVisible();
+
+  await loadContracts(page);
+  const says = async (
+    config: Parameters<typeof mock.configure>[0],
+    text: string | RegExp,
+  ) => {
+    await mock.configure(config);
+    await page.goto(`${O}?tab=health`);
+    await expect(main(page).getByText(text).first()).toBeVisible();
+  };
+  await says({ findingsRun: "pending" }, "Nothing has run yet");
+  await says({ findingsRun: "busy" }, "A run is in progress.");
+  await says(
+    { findingsRun: "incomplete" },
+    "The last run stopped at a limit and carries on next time.",
+  );
+  await says(
+    { findingsRun: "failed" },
+    "The last run failed. These are from earlier runs.",
+  );
+  await says(
+    { findingsRun: "paused" },
+    /Runs are paused: the database is starting or its queries are paused\./,
+  );
+  await says(
+    { findingsRun: null, findingsSpent: true },
+    "Some measures were skipped because this month’s budget is spent.",
+  );
+  // The findings it already has stay in view under a note.
+  await expect(row(page, /40 Invoices break/)).toBeVisible();
+  await says(
+    { findingsSpent: false, findingsEnabled: false },
+    "Decisions are off",
+  );
 });

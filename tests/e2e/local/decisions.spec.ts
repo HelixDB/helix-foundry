@@ -35,7 +35,12 @@ test("with no AI provider the insights appear, and the model's part says it was 
     main(page).getByRole("link", { name: /40 Invoices break/ }),
   ).toBeVisible();
   await expect(
-    main(page).getByText(/The model’s part was skipped/),
+    main(page).getByText(
+      /^Decisions need an AI provider that takes several calls at once; insights still appear\./,
+    ),
+  ).toBeVisible();
+  await expect(
+    main(page).getByText("No AI provider is set up for this workspace."),
   ).toBeVisible();
   // The model's finding isn't among them.
   await expect(main(page).getByText("Written by the model")).toHaveCount(0);
@@ -52,7 +57,7 @@ test("an AI server that takes too few calls at once is named, and insights still
   ).toBeVisible();
   await expect(
     main(page).getByText(
-      "Decisions need an AI provider that takes several calls at once; insights still appear.",
+      /^Decisions need an AI provider that takes several calls at once; insights still appear\. The workspace's model server takes fewer than three calls at once\./,
     ),
   ).toBeVisible();
 });

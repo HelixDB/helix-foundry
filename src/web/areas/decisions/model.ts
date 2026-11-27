@@ -2220,6 +2220,7 @@ export const EMPTY_TEXT: Record<
 export function runNote(
   run: Run | undefined,
   agentAvailable: boolean | undefined,
+  unavailableReason = "",
 ): { id: string; text: string }[] {
   if (!run) return [];
   const notes: { id: string; text: string }[] = [];
@@ -2256,7 +2257,7 @@ export function runNote(
       id: "agent",
       text:
         agentAvailable === false
-          ? EXCLUDED_AGENT_TEXT
+          ? `${EXCLUDED_AGENT_TEXT}${unavailableReason ? ` ${unavailableReason}` : ""}`
           : `The model’s part ${run.agent === "paused" ? "is paused" : "was skipped"}${run.agentReason ? `: ${run.agentReason}` : "."}`,
     });
   return notes;
