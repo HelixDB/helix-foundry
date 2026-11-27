@@ -113,24 +113,28 @@ func TestSeedReadAndPages(t *testing.T) {
 	})
 }
 
-func groupsOf(ids ...string) string {
+// groupsOf is a screen's count by subject: a fold of `count`, a group for each subject with a match.
+func groupsOf(ids ...string) string { return groupsOfTotal(len(ids), ids...) }
+
+func groupsOfTotal(total int, ids ...string) string {
 	var gs []string
 	for _, id := range ids {
-		gs = append(gs, fmt.Sprintf(`{"value":%s,"count":1}`, entityValue("Company", id)))
+		gs = append(gs, fmt.Sprintf(`{"key":%s,"results":{"count":1},"values":1}`, entityValue("Company", id)))
 	}
-	return fmt.Sprintf(`{"kind":"group_count","groups":[%s],"total_groups":%d}`, strings.Join(gs, ","), len(ids))
+	return fmt.Sprintf(`{"kind":"fold","groups":[%s],"total_groups":%d,"total":{"results":{"count":%d},"values":%d}}`, strings.Join(gs, ","), total, len(ids), len(ids))
 }
 
+// dateGroups is a screen's latest date by subject: a fold of `max`, none (and skipped) where its date is not to the day.
 func dateGroups(pairs ...string) string {
 	var gs []string
 	for i := 0; i < len(pairs); i += 2 {
-		agg := "null"
+		agg, extra := "null", `,"skipped":1`
 		if pairs[i+1] != "" {
-			agg = `"` + pairs[i+1] + `"`
+			agg, extra = `"`+pairs[i+1]+`"`, ""
 		}
-		gs = append(gs, fmt.Sprintf(`{"value":%s,"aggregate":%s,"values":1}`, entityValue("Company", pairs[i]), agg))
+		gs = append(gs, fmt.Sprintf(`{"key":%s,"results":{"max":%s},"values":1%s}`, entityValue("Company", pairs[i]), agg, extra))
 	}
-	return fmt.Sprintf(`{"kind":"grouped_aggregate","groups":[%s],"total_groups":%d}`, strings.Join(gs, ","), len(pairs)/2)
+	return fmt.Sprintf(`{"kind":"fold","groups":[%s],"total_groups":%d,"total":{"results":{"max":null},"values":%d}}`, strings.Join(gs, ","), len(pairs)/2, len(pairs)/2)
 }
 
 func screenOutcome(result string) Outcome { return Answered{Answer: query(result)} }
@@ -144,9 +148,10 @@ func TestScreen(t *testing.T) {
 	for _, r := range reads {
 		require.Contains(t, string(r.Read), `"c3"`, "start.ids is the page")
 		if r.Dates {
-			require.Contains(t, string(r.Read), `"max"`)
+			require.Contains(t, string(r.Read), `"fns":["max"]`)
 		} else {
-			require.Contains(t, string(r.Read), `"group_count"`)
+			require.Contains(t, string(r.Read), `"fns":["count"]`)
+			require.Contains(t, string(r.Read), `"group_by":{"at":0}`, "a count for each subject")
 		}
 	}
 	_, err = c.ScreenReads(nil)
@@ -170,13 +175,7 @@ func TestScreen(t *testing.T) {
 		"later_round_known.0.date":  screenOutcome(dateGroups()),
 	}
 	// c4: the success page held 100 groups of 101: c4 is not known to have none
-	out["later_round.0.count"] = screenOutcome(`{"kind":"group_count","groups":[` + strings.Join(func() []string {
-		var gs []string
-		for _, id := range []string{"c1", "c3", "c5"} {
-			gs = append(gs, fmt.Sprintf(`{"value":%s,"count":1}`, entityValue("Company", id)))
-		}
-		return gs
-	}(), ",") + `],"total_groups":101}`)
+	out["later_round.0.count"] = screenOutcome(groupsOfTotal(101, "c1", "c3", "c5"))
 	got, err := c.Screen(ids, out)
 	require.NoError(t, err)
 	verdicts := map[string]ScreenVerdict{}

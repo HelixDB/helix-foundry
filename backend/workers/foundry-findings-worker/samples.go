@@ -108,21 +108,14 @@ func samplesOf(cur map[string]findings.Measure, plan findings.Plan, goals []find
 			if err != nil || len(g.Groups) == 0 || g.Total == nil {
 				continue
 			}
-			value := func(i int) (float64, bool) {
-				if m.Family == model.FamilyHub {
-					return float64(g.Groups[i].Count), true
-				}
-				if len(g.Groups[i].Values) == 0 || g.Groups[i].Values[0] == nil {
-					return 0, false
-				}
-				return *g.Groups[i].Values[0], true
-			}
-			total := float64(g.Total.Count)
+			fn := "count" // a hub's groups' degrees; a concentration's sums
 			if m.Family == model.FamilyConcentration {
-				if len(g.Total.Values) == 0 || g.Total.Values[0] == nil {
-					continue
-				}
-				total = *g.Total.Values[0]
+				fn = "sum"
+			}
+			value := func(i int) (float64, bool) { return g.Groups[i].Result(fn) }
+			total, ok := g.Total.Result(fn)
+			if !ok {
+				continue
 			}
 			if total <= 0 {
 				continue

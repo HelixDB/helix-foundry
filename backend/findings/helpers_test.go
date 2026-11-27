@@ -47,9 +47,67 @@ func rowsAnswer(total int, rows ...string) json.RawMessage {
 	return query(fmt.Sprintf(`{"kind":"rows","rows":[%s],"total":%d}`, strings.Join(rows, ","), total))
 }
 
-// foldAnswer is a fold of fns; each group is `value|v1,v2,..|count`, entity values written type:id.
+// foldAnswer is a fold of fns (named as a request names them: count, sum, avg, var_samp, min, max; "mean" is accepted
+// for avg); each group is written by foldGroup (`value`, the functions' numbers in fns' order, how many values) and the
+// total by foldTotal, and become the engine's shape: groups `{key, results{fn: n}, values, skipped}`.
 func foldAnswer(fns string, totalGroups int, total string, groups ...string) json.RawMessage {
-	return query(fmt.Sprintf(`{"kind":"fold","fns":%s,"groups":[%s],"total_groups":%d,"total":%s}`, fns, strings.Join(groups, ","), totalGroups, total))
+	var names []string
+	if err := json.Unmarshal([]byte(fns), &names); err != nil {
+		panic(err)
+	}
+	for i, n := range names {
+		if n == "mean" {
+			names[i] = "avg"
+		}
+	}
+	results := func(vals []*float64) map[string]any {
+		out := map[string]any{}
+		for i, n := range names {
+			if i < len(vals) && vals[i] != nil {
+				out[n] = *vals[i]
+			} else {
+				out[n] = nil
+			}
+		}
+		return out
+	}
+	var gs []any
+	for _, raw := range groups {
+		var g struct {
+			Value   json.RawMessage `json:"value"`
+			Values  []*float64      `json:"values"`
+			Count   int             `json:"count"`
+			Skipped int             `json:"skipped"`
+		}
+		if err := json.Unmarshal([]byte(raw), &g); err != nil {
+			panic(err)
+		}
+		out := map[string]any{"key": g.Value, "results": results(g.Values), "values": g.Count}
+		if g.Skipped > 0 {
+			out["skipped"] = g.Skipped
+		}
+		gs = append(gs, out)
+	}
+	var t struct {
+		Values  []*float64 `json:"values"`
+		Count   int        `json:"count"`
+		Skipped int        `json:"skipped"`
+	}
+	if err := json.Unmarshal([]byte(total), &t); err != nil {
+		panic(err)
+	}
+	tot := map[string]any{"results": results(t.Values), "values": t.Count}
+	if t.Skipped > 0 {
+		tot["skipped"] = t.Skipped
+	}
+	if gs == nil {
+		gs = []any{}
+	}
+	raw, err := json.Marshal(map[string]any{"kind": "fold", "groups": gs, "total_groups": totalGroups, "total": tot})
+	if err != nil {
+		panic(err)
+	}
+	return query(string(raw))
 }
 
 func measure(key string, fam model.FindingFamily, types []string, answer json.RawMessage, st LoadState, asked Day) Measure {
@@ -101,8 +159,11 @@ func (f *detectFixture) run() Run {
 		Goals: map[GoalID]Goal{}, Fills: map[string][]string{}, Syncs: map[string]Day{}, Bulk: map[string][]Day{},
 		Dismissed: map[string]model.FindingDismissed{}, Priors: map[string]Prior{}, Forbidden: Forbidden{}}
 	for _, m := range f.cur {
-		k, _ := ReadKey(m.Read)
-		r.Answers[k] = mustAnswer(m).Answer
+		parts, _ := m.Parts()
+		for _, p := range parts {
+			k, _ := ReadKey(p.Read)
+			r.Answers[k] = p.Answer
+		}
 	}
 	for _, m := range f.base {
 		k, _ := ReadKey(m.Read)
@@ -189,8 +250,18 @@ func foldTotal(count, skipped int, vals ...float64) string {
 	return fmt.Sprintf(`{"values":[%s],"count":%d,"skipped":%d}`, strings.Join(vs, ","), count, skipped)
 }
 
+// windowKey is a window's key as the engine writes it: its back is 0 the current window, 1 to 3 the prior ones, and
+// 364 (a year's weeks) for the same window a year ago, which the tests call 4.
 func windowKey(ty, prop string, back int) string {
-	return fmt.Sprintf("window|%s|%s|%d|30", ty, prop, back)
+	if back == 4 {
+		back = 364
+	}
+	return fmt.Sprintf("window|%s|%s|%d", ty, prop, back)
+}
+
+// segmentedKey is a key narrowed to the rows whose prop is value, as the engine writes it.
+func segmentedKey(of, prop, value string) string {
+	return "segmented|" + escapeKey(of) + "|" + prop + "|" + escapeKey(value)
 }
 
 // signalFor finds a signal by family and requires exactly the identities.
@@ -216,7 +287,7 @@ func requireVerified(t *testing.T, f *detectFixture, out DetectOut, s Signal) Ve
 func textOf(s Signal) string { return plainText(s.Text.Segments(PlainNames{})) }
 
 // seriesAnswer is a bucketed group_count of month values from `from` (a first of month), counts[i] for month i;
-// a zero count is left out as the engine leaves empty buckets out.
+// a zero count is left out as the engine leaves empty buckets out, and `skipped` entities are in no bucket.
 func seriesAnswer(grain Grain, from string, to string, labels []string, counts []int, nullCount int) json.RawMessage {
 	var gs []string
 	for i, l := range labels {
@@ -224,11 +295,12 @@ func seriesAnswer(grain Grain, from string, to string, labels []string, counts [
 			gs = append(gs, fmt.Sprintf(`{"value":%q,"count":%d}`, l, counts[i]))
 		}
 	}
+	skipped := ""
 	if nullCount > 0 {
-		gs = append(gs, fmt.Sprintf(`{"value":null,"count":%d}`, nullCount))
+		skipped = fmt.Sprintf(`,"skipped":%d`, nullCount) // entities in no bucket
 	}
-	return json.RawMessage(fmt.Sprintf(`{"kind":"query","query_echo":{"start":{"type":"T"},"return":{"group_count":{"at":0,"prop":"d","limit":61,"bucket":{"grain":%q,"from":%q,"to":%q}}}},"result":{"kind":"group_count","groups":[%s],"total_groups":%d},"stats":{"matched":1,"patterns":1,"terminal":"store"}}`,
-		grain, from, to, strings.Join(gs, ","), len(gs)))
+	return json.RawMessage(fmt.Sprintf(`{"kind":"query","query_echo":{"start":{"type":"T"},"return":{"group_count":{"at":0,"prop":"d","limit":61,"bucket":{"grain":%q,"from":%q,"to":%q}}}},"result":{"kind":"group_count","groups":[%s],"total_groups":%d%s},"stats":{"matched":1,"patterns":1,"terminal":"store"}}`,
+		grain, from, to, strings.Join(gs, ","), len(gs), skipped))
 }
 
 // monthly returns the month labels from the first of `from` for n months.
@@ -247,3 +319,32 @@ func monthEnd(from string, n int) string {
 }
 
 func mathExp(x float64) float64 { return math.Exp(x) }
+
+// cohortMeasure is a `prop:S` cohort measure of one-year cohorts from firstYear: cohort i has ns[i] entities, xs[i] of
+// which have a value of S (a group of their own) and the rest none; its parts are the plain queries the engine plans.
+func cohortMeasure(key, ty, born string, firstYear int, ns, xs []int) Measure {
+	p := Planned{Key: key, Identity: IdentityOf(key), Family: model.FamilyCohort, Types: []string{ty}, Basis: "b-" + key}
+	var outcomes []Outcome
+	var requests []uint32
+	for i := range ns {
+		from, to := fmt.Sprintf("%d-01-01", firstYear+i), fmt.Sprintf("%d-01-01", firstYear+i+1)
+		q := fmt.Sprintf(`{"start":{"type":%q,"where":[{"prop":%q,"op":">=","value":%q},{"prop":%q,"op":"<","value":%q}]},"return":{"group_count":{"at":0,"prop":"s","limit":20}}}`, ty, born, from, born, to)
+		if i == 0 {
+			p.Query = json.RawMessage(q)
+		} else {
+			p.More = append(p.More, json.RawMessage(q))
+		}
+		groups := []string{fmt.Sprintf(`{"value":"yes","count":%d}`, xs[i])}
+		if ns[i]-xs[i] > 0 {
+			groups = append(groups, fmt.Sprintf(`{"value":null,"count":%d}`, ns[i]-xs[i]))
+		}
+		answer := fmt.Sprintf(`{"kind":"query","query_echo":%s,"result":{"kind":"group_count","groups":[%s],"total_groups":%d},"stats":{"matched":1,"patterns":1,"terminal":"store"}}`, q, strings.Join(groups, ","), len(groups))
+		outcomes = append(outcomes, Answered{Answer: json.RawMessage(answer)})
+		requests = append(requests, 1)
+	}
+	m, err := NewMeasureOf(p, outcomes, Stamp{LoadID: testLoad, VersionID: testVersion, State: newState, AskedOn: today}, requests)
+	if err != nil {
+		panic(err)
+	}
+	return m
+}

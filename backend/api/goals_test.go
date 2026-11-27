@@ -140,7 +140,9 @@ func TestCreateFoundryGoal(t *testing.T) {
 		assert.Equal(t, codes.InvalidArgument, status.Code(err))
 		_, err = createGoal(c, ctx, metric("[]", "/count"))
 		assert.Equal(t, codes.InvalidArgument, status.Code(err))
-		reader.answer = func(string) string { return `{"error":{"code":"too_broad","count":900000}}` }
+		reader.answer = func(string) string {
+			return `{"error":{"code":"too_broad","message":"m","limit":100000,"count":900000}}`
+		}
 		_, err = createGoal(c, ctx, metric(q, "/count"))
 		assert.Equal(t, codes.InvalidArgument, status.Code(err), "never read as zero")
 		assert.Contains(t, status.Convert(err).Message(), "too_broad")
@@ -194,14 +196,14 @@ func TestCreateFoundryGoal(t *testing.T) {
 			if strings.Contains(item, `"measures"`) {
 				return huntAnswers(item)
 			}
-			return `{"error":{"code":"too_broad","count":2000000}}`
+			return `{"error":{"code":"too_broad","message":"m","limit":100000,"count":2000000}}`
 		}
 		_, err := createGoal(c, ctx, hunt(huntCriteria("Company", "devtools")))
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 		assert.Contains(t, status.Convert(err).Message(), "too_broad")
 		reader.answer = func(item string) string {
 			if strings.Contains(item, `"measures"`) {
-				return `{"error":{"code":"invalid"}}`
+				return `{"error":{"code":"invalid","message":"m"}}`
 			}
 			return ""
 		}
@@ -591,7 +593,7 @@ func TestDraftFoundryHunt(t *testing.T) {
 			if strings.Contains(item, `"measures"`) {
 				return huntAnswers(item)
 			}
-			return `{"error":{"code":"budget"}}`
+			return `{"error":{"code":"budget","message":"m","limit":1}}`
 		}
 		_, err := draftHunt(c, ctx, "x")
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err))

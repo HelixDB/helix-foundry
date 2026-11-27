@@ -75,7 +75,7 @@ func TestTotalWhoseChangeIsOneSegments(t *testing.T) {
 	segment := func(f *detectFixture, now, p1, p2, p3 int) {
 		f.add("values|Account|segment", model.FamilyMix, "Account", groupsAnswer(2, "Enterprise", 300, "SMB", 100), nil)
 		for back, n := range map[int]int{0: now, 1: p1, 2: p2, 3: p3} {
-			k := fmt.Sprintf("segmented|segment|Enterprise|window|Account|created_on|%d|30", back)
+			k := segmentedKey(windowKey("Account", "created_on", back), "segment", "Enterprise")
 			f.cur[k] = measure(k, model.FamilySegmentTrend, []string{"Account"}, countAnswer(n), newState, today)
 		}
 	}

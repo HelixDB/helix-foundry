@@ -14,6 +14,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/findings/engineread"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryreadv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundryread/v1"
 	"github.com/helixdb/helix-foundry/backend/store"
 )
@@ -79,6 +81,8 @@ type loadRef struct {
 	// OntologyVersion is foundry-v<number>.
 	OntologyVersion string
 	OntologyTOML    string
+	// MappingsTOML is the version's mappings, which the `measures` read plans from.
+	MappingsTOML string
 }
 
 // background is a run's Reader: foundry-read's background lane, with the
@@ -152,13 +156,18 @@ func (b *background) ReadAt(ctx context.Context, items []json.RawMessage, asked 
 	case pre.LoadID != b.load.LoadID || pre.Rev != b.state.Rev:
 		return Reply{}, ErrStale
 	}
-	body, err := json.Marshal(items)
+	call, err := engineread.NewCall(items)
 	if err != nil {
 		return Reply{}, err
 	}
+	if call.Body == "" {
+		res := call.Invalid() // every item was refused by the contract, as the engine would
+		return Reply{Stamp: b.stampAt(asked), Outcomes: res.Outcomes, Requests: res.Requests}, nil
+	}
 	resp, err := b.client.Read(ctx, &foundryreadv1.ReadRequest{
 		WorkspaceId: b.load.WorkspaceID, OntologyId: b.load.OntologyID, LoadId: b.load.LoadID, OntologyVersion: b.load.OntologyVersion,
-		OntologyToml: b.load.OntologyTOML, ReadsJson: string(body), AskedAt: asked.String(), Lane: foundryreadv1.ReadLane_READ_LANE_BACKGROUND,
+		OntologyToml: b.load.OntologyTOML, MappingsToml: b.load.MappingsTOML, ReadsJson: call.Body, AskedAt: asked.String(),
+		Lane: foundryreadv1.ReadLane_READ_LANE_BACKGROUND,
 	}, grpcOptions...)
 	if err != nil {
 		// A call that failed may still have sent requests; count what it can have cost.
@@ -174,13 +183,13 @@ func (b *background) ReadAt(ctx context.Context, items []json.RawMessage, asked 
 	case post.LoadID != b.load.LoadID:
 		return Reply{}, ErrStale
 	}
-	res, err := parseResult(resp.GetResultJson(), len(items))
+	res, err := call.Parse(resp.GetResultJson(), ontologyagent.BackgroundReadBudget.HelixRequests)
 	if err != nil {
 		return Reply{}, &ReadError{Why: ReadUnavailable, Err: err}
 	}
-	b.count(res.helix)
+	b.count(res.Helix)
 	return Reply{
-		Stamp: b.stampAt(asked), Outcomes: res.outcomes, Requests: res.requests,
+		Stamp: b.stampAt(asked), Outcomes: res.Outcomes, Requests: res.Requests,
 		Overlapped: pre.Writing || post.Writing || post.Rev != pre.Rev || post.Rev != b.state.Rev,
 	}, nil
 }
@@ -229,44 +238,4 @@ func classify(err error) error {
 		return err
 	}
 	return &ReadError{Why: ReadUnavailable, Err: err}
-}
-
-type parsed struct {
-	outcomes []findings.Outcome
-	requests []uint32
-	helix    uint64
-}
-
-// parseResult reads a Read's result: one outcome per item, and what the
-// request cost in Helix requests (ReadStats.requests parallel to the results,
-// else one an item).
-func parseResult(raw string, n int) (parsed, error) {
-	var r struct {
-		Results []json.RawMessage `json:"results"`
-		Stats   struct {
-			HelixRequests *uint64  `json:"helix_requests"`
-			Requests      []uint64 `json:"requests"`
-		} `json:"stats"`
-	}
-	if err := json.Unmarshal([]byte(raw), &r); err != nil {
-		return parsed{}, fmt.Errorf("read result: %w", err)
-	}
-	if len(r.Results) != n {
-		return parsed{}, fmt.Errorf("read result has %d results for %d reads", len(r.Results), n)
-	}
-	out := parsed{requests: make([]uint32, n), helix: uint64(n)}
-	for i, res := range r.Results {
-		o, err := findings.ParseOutcome(res)
-		if err != nil {
-			return parsed{}, fmt.Errorf("result %d: %w", i, err)
-		}
-		out.outcomes = append(out.outcomes, o)
-		if i < len(r.Stats.Requests) {
-			out.requests[i] = uint32(min(r.Stats.Requests[i], 1<<32-1))
-		}
-	}
-	if r.Stats.HelixRequests != nil {
-		out.helix = *r.Stats.HelixRequests
-	}
-	return out, nil
 }

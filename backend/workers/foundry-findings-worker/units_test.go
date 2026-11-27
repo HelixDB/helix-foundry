@@ -56,31 +56,6 @@ func TestClassifyStatuses(t *testing.T) {
 	assert.ErrorIs(t, classify(status.Error(codes.Canceled, "gone")), status.Error(codes.Canceled, "gone"), "a cancel is not a failure of the read")
 }
 
-func TestParseResult(t *testing.T) {
-	ok := `{"results":[{"ok":{"kind":"query","result":{"kind":"count","count":3}}},{"error":{"code":"too_broad","count":9}}],"stats":{"helix_requests":7,"requests":[2,5]}}`
-	got, err := parseResult(ok, 2)
-	require.NoError(t, err)
-	assert.Equal(t, uint64(7), got.helix)
-	assert.Equal(t, []uint32{2, 5}, got.requests)
-	assert.IsType(t, findings.Answered{}, got.outcomes[0])
-	assert.Equal(t, findings.Failed{Code: "too_broad", Count: 9}, got.outcomes[1])
-
-	// With no accounting a call costs an item each.
-	got, err = parseResult(`{"results":[{"ok":{"kind":"query"}}]}`, 1)
-	require.NoError(t, err)
-	assert.Equal(t, uint64(1), got.helix)
-
-	for name, raw := range map[string]string{
-		"not json":          `{`,
-		"a result missing":  `{"results":[]}`,
-		"both ok and error": `{"results":[{"ok":{"kind":"query"},"error":{"code":"x"}}]}`,
-		"neither":           `{"results":[{}]}`,
-	} {
-		_, err := parseResult(raw, 1)
-		assert.Error(t, err, name)
-	}
-}
-
 func TestReadCallLimits(t *testing.T) {
 	fx := breaksFixture(t)
 	rd := &background{client: fx.read, db: fx.db, load: loadRef{WorkspaceID: wsID, OntologyID: ontID, LoadID: loadID}, state: findings.LoadState{LoadID: loadID, Rev: 7}}

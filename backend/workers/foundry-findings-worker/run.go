@@ -316,7 +316,7 @@ func (rc *runCtx) prelude(ctx context.Context) error {
 	if err := json.Unmarshal(version.Definition, &def); err != nil || version.Format != model.OntologyFormatAgentBundle {
 		return fmt.Errorf("the load's version is not an ontology agent draft: %v", err)
 	}
-	rc.load = loadRef{WorkspaceID: rc.ws, OntologyID: rc.ont, LoadID: st.LoadID, VersionID: st.VersionID, OntologyVersion: load.OntologyVersion(), OntologyTOML: def.OntologyTOML}
+	rc.load = loadRef{WorkspaceID: rc.ws, OntologyID: rc.ont, LoadID: st.LoadID, VersionID: st.VersionID, OntologyVersion: load.OntologyVersion(), OntologyTOML: def.OntologyTOML, MappingsTOML: def.MappingsTOML}
 	at, err := sample.AskedAt(ctx, r.db, rc.ont, rc.now)
 	if err != nil {
 		return fmt.Errorf("tell the day to ask: %w", err)

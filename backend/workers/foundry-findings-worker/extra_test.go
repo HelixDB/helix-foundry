@@ -292,10 +292,10 @@ func TestSamplesByFamily(t *testing.T) {
 		var groups []string
 		var sum int
 		for i, v := range values {
-			groups = append(groups, fmt.Sprintf(`{"value":{"type":"Account","id":"a%d","name":"n"},"values":[%d],"count":%d,"skipped":0}`, i, v, v/10))
+			groups = append(groups, fmt.Sprintf(`{"key":{"type":"Account","id":"a%d","name":"n"},"results":{"sum":%d},"values":%d}`, i, v, v/10))
 			sum += v
 		}
-		return fmt.Sprintf(`{"kind":"query","result":{"kind":"fold","fns":["sum"],"groups":[%s],"total_groups":%d,"total":{"values":[%d],"count":99,"skipped":0}}}`, strings.Join(groups, ","), len(values), sum)
+		return fmt.Sprintf(`{"kind":"query","result":{"kind":"fold","groups":[%s],"total_groups":%d,"total":{"results":{"sum":%d},"values":99}}}`, strings.Join(groups, ","), len(values), sum)
 	}
 	groupCount := func(pairs ...any) string {
 		var gs []string
@@ -310,7 +310,7 @@ func TestSamplesByFamily(t *testing.T) {
 	add("lacks|Invoice|invoice_for|out|Account", model.FamilyCoverage, []string{"Invoice"}, countAnswer(100))
 	add("newest|Ticket|opened_on", model.FamilyFreshness, []string{"Ticket"}, `{"kind":"query","result":{"kind":"rows","rows":[{"cells":["2026-09-12"]}],"total":1}}`)
 	add("share|Invoice|amount_usd|Account", model.FamilyConcentration, []string{"Invoice"}, fold(100, 90, 80, 70, 60, 50))
-	add("degree|Account|contact_at|in|Contact", model.FamilyHub, []string{"Account"}, `{"kind":"query","result":{"kind":"fold","fns":["count"],"groups":[{"value":{"type":"Account","id":"a","name":"n"},"values":[5],"count":30,"skipped":0}],"total_groups":1,"total":{"values":[100],"count":100,"skipped":0}}}`)
+	add("degree|Account|contact_at|in|Contact", model.FamilyHub, []string{"Account"}, `{"kind":"query","result":{"kind":"fold","groups":[{"key":{"type":"Account","id":"a","name":"n"},"results":{"count":30},"values":30}],"total_groups":1,"total":{"results":{"count":100},"values":100}}}`)
 	add("values|Invoice|status", model.FamilyMix, []string{"Invoice"}, groupCount("paid", 300, "open", 80, "void", 10, "x", 5, "null", 5))
 	add("stated|Invoice|s1|s2", model.FamilySourceGap, []string{"Invoice"}, countAnswer(30))
 	add("stated|Invoice|s1|", model.FamilyVolume, []string{"Invoice"}, countAnswer(300))

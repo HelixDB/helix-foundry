@@ -465,11 +465,24 @@ func (r *fakeRead) Read(_ context.Context, req *foundryreadv1.ReadRequest, _ ...
 			results[i] = fmt.Sprintf(`{"ok":%s}`, a)
 		}
 	}
-	helix := len(items)
+	helix := 0
+	for _, it := range items {
+		if !strings.HasPrefix(it, `{"measures":`) {
+			helix++
+		}
+	}
 	if r.helix > 0 {
 		helix = int(r.helix)
 	}
-	res := fmt.Sprintf(`{"asked_at":%q,"results":[%s],"stats":{"instances":0,"wall_ms":1,"helix_requests":%d}}`, req.GetAskedAt(), strings.Join(results, ","), helix)
+	// a read is a request of Helix's, but the catalogue's, which reads nothing
+	requests := make([]string, len(items))
+	for i, it := range items {
+		requests[i] = "1"
+		if strings.HasPrefix(it, `{"measures":`) {
+			requests[i] = "0"
+		}
+	}
+	res := fmt.Sprintf(`{"asked_at":%q,"results":[%s],"stats":{"instances":0,"wall_ms":1,"helix_requests":%d,"requests":[%s]}}`, req.GetAskedAt(), strings.Join(results, ","), helix, strings.Join(requests, ","))
 	return &foundryreadv1.ReadResponse{ResultJson: res}, nil
 }
 
@@ -580,8 +593,8 @@ func (fx *fixture) planAnswer() string {
 	fills := map[string][]string{}
 	for _, e := range fx.plan {
 		types, _ := json.Marshal(e.types)
-		ms = append(ms, fmt.Sprintf(`{"key":%q,"family":%q,"types":%s,"query":%s,"terminal":"store","time_dependent":%t,"sources":[%q],"requests":1,"basis":%q}`,
-			e.key, e.family, types, e.query, e.timeDep, fx.sourceID(), "basis-"+e.key))
+		ms = append(ms, fmt.Sprintf(`{"measure_key":%q,"identity":%q,"family":%q,"types":%s,"query":%s,"more":[],"terminal":"store","time_dependent":%t,"sources":[%q],"requests":1,"basis":%q}`,
+			e.key, findings.IdentityOf(e.key), e.family, types, e.query, e.timeDep, fx.sourceID(), "basis-"+e.key))
 		for _, ty := range e.types {
 			fills[ty] = []string{fx.sourceID()}
 		}

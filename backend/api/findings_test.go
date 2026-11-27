@@ -451,10 +451,11 @@ func (r *scriptedRead) Read(_ context.Context, in *foundryreadv1.ReadRequest, _ 
 			if r.whole == nil || r.whole(in.GetVisibilityJson(), string(item)) {
 				verdicts = append(verdicts, `{"verdict":"whole"}`)
 			} else {
-				verdicts = append(verdicts, `{"verdict":"narrowed","why":{"cause":"rows"}}`)
+				verdicts = append(verdicts, `{"verdict":"narrowed","why":{"cause":"rows","source":"funding"}}`)
 			}
 		}
 		results = []string{`{"ok":{"kind":"admit","verdicts":[` + strings.Join(verdicts, ",") + `]}}`}
+		return &foundryreadv1.ReadResponse{ResultJson: `{"asked_at":"2026-10-27","results":[` + strings.Join(results, ",") + `],"stats":{"instances":0,"wall_ms":1,"helix_requests":0,"requests":[0]}}`}, nil
 	} else {
 		for _, item := range reads {
 			out := ""
@@ -467,7 +468,19 @@ func (r *scriptedRead) Read(_ context.Context, in *foundryreadv1.ReadRequest, _ 
 			results = append(results, out)
 		}
 	}
-	return &foundryreadv1.ReadResponse{ResultJson: `{"asked_at":"2026-10-27","results":[` + strings.Join(results, ",") + `]}`}, nil
+	// each read but the catalogue sent Helix a request
+	requests := make([]string, len(reads))
+	helix := 0
+	for i, item := range reads {
+		requests[i] = "1"
+		if strings.HasPrefix(string(item), `{"measures"`) {
+			requests[i] = "0"
+		} else {
+			helix++
+		}
+	}
+	return &foundryreadv1.ReadResponse{ResultJson: fmt.Sprintf(`{"asked_at":"2026-10-27","results":[%s],"stats":{"instances":0,"wall_ms":1,"helix_requests":%d,"requests":[%s]}}`,
+		strings.Join(results, ","), helix, strings.Join(requests, ","))}, nil
 }
 
 // lane is the requests made on one lane.
@@ -927,7 +940,7 @@ func TestFindingsGrantees(t *testing.T) {
 		_, err := c.ListFoundryFindings(ctx, &foundryv1.ListFoundryFindingsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
 		assert.Equal(t, codes.Unavailable, status.Code(err))
 		reader2.err = nil
-		reader2.admitRaw = `{"results":[{"error":{"code":"invalid"}}]}`
+		reader2.admitRaw = `{"asked_at":"2026-10-27","results":[{"error":{"code":"invalid","message":"m"}}],"stats":{"instances":0,"wall_ms":1,"helix_requests":0,"requests":[0]}}`
 		_, err = c.GetFoundryFinding(ctx, &foundryv1.GetFoundryFindingRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Fingerprint: "fp-ok"})
 		assert.Equal(t, codes.Internal, status.Code(err), "an answer that isn't verdicts is refused")
 	})
@@ -1371,14 +1384,16 @@ func TestCheckFoundryFinding(t *testing.T) {
 		store.findings["fp-d"].Status = foundrymodel.FindingNew{}
 	})
 	t.Run("a read the engine refuses for now is unavailable, and never zero", func(t *testing.T) {
-		for _, code := range []string{"too_broad", "budget", "throttled"} {
-			reader.answer = func(string) string { return `{"error":{"code":"` + code + `","count":412118}}` }
+		for _, code := range []string{"too_broad", "budget", "hub"} {
+			reader.answer = func(string) string {
+				return `{"error":{"code":"` + code + `","message":"m","limit":100,"count":412118}}`
+			}
 			_, err := check("fp-i")
 			assert.Equal(t, codes.Unavailable, status.Code(err), code)
 		}
 	})
 	t.Run("a type the version lost is stale", func(t *testing.T) {
-		reader.answer = func(string) string { return `{"error":{"code":"invalid"}}` }
+		reader.answer = func(string) string { return `{"error":{"code":"invalid","message":"m"}}` }
 		got, err := check("fp-i")
 		require.NoError(t, err)
 		assert.False(t, got.GetHolds())

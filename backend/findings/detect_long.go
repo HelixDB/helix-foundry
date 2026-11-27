@@ -1,7 +1,6 @@
 package findings
 
 import (
-	"fmt"
 	"math"
 	"strings"
 
@@ -30,17 +29,19 @@ func (d *dctx) longTrend() {
 			}
 			d.longOne(longSeries{m: m}, parts[1], parts[2], parts[4], rawTrend)
 		case "segmented":
-			// segmented|<segProp>|<value>|series|T|D|grain|of
-			if len(parts) < 8 || parts[3] != "series" {
+			// segmented|<series key>|<prop>|<value>: the series of the rows with that value
+			seg, ok := ParseSegmented(m.Key)
+			of := KeyParts(seg.Of)
+			if !ok || len(of) < 5 || of[0] != "series" {
 				continue
 			}
-			total, ok := d.in.Cur[strings.Join(append([]string{"series"}, parts[4:]...), "|")]
+			total, ok := d.in.Cur[seg.Of]
 			if !ok {
 				continue
 			}
-			values := d.in.Cur["values|"+parts[4]+"|"+parts[1]]
-			ls := longSeries{m: m, total: &total, segment: parts[2], segProp: parts[1], values: &values}
-			d.longOne(ls, parts[4], parts[5], parts[7], rawTrend)
+			values := d.in.Cur["values|"+of[1]+"|"+seg.Prop]
+			ls := longSeries{m: m, total: &total, segment: seg.Value, segProp: seg.Prop, values: &values}
+			d.longOne(ls, of[1], of[2], of[4], rawTrend)
 		}
 	}
 }
@@ -64,21 +65,27 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 	if err != nil {
 		return
 	}
-	var counted, nulls uint64
+	var counted uint64
 	for _, x := range groups.Groups {
 		counted += x.Count
-		if x.Null {
-			nulls += x.Count
-		}
 	}
 	if counted < NMin {
 		return
 	}
-	if float64(nulls) > 0.5*float64(counted) {
+	// entities in no bucket: their date is not to the day, or absent
+	if float64(groups.Skipped) > 0.5*float64(counted+groups.Skipped) {
 		d.note(model.FamilyLongTrend, m.Identity, "dates not to the day")
 		return
 	}
 	cad := cadenceOf(g)
+	// the fold function a sum or days series reads its buckets' values from; a count's are the counts
+	fn := ""
+	switch {
+	case strings.HasPrefix(of, "sum:"):
+		fn = "sum"
+	case strings.HasPrefix(of, "days:"):
+		fn = "avg"
+	}
 	if ls.segment != "" && ls.values != nil {
 		if _, ok := ls.values.Usable(); !ok {
 			return
@@ -96,9 +103,9 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 		suffix string
 	}
 	analyze := func(b *builder) (verdict, Series, bool) {
-		var s Series = b.fromAnswer(m, bulk, datesValues, typeCount)
+		var s Series = b.fromAnswer(m, bulk, datesValues, typeCount, fn)
 		if ls.total != nil {
-			s = FromShare{Part: s, Total: b.fromAnswer(*ls.total, bulk, datesValues, typeCount)}
+			s = FromShare{Part: s, Total: b.fromAnswer(*ls.total, bulk, datesValues, typeCount, fn)}
 		}
 		if b.err != nil {
 			return verdict{}, nil, false
@@ -157,7 +164,7 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 			// the sample: every bucket's count behind the series
 			var counts []Operand
 			for _, x := range groups.Groups {
-				counts = append(counts, b.ref(m, false, fmt.Sprintf("/result/groups/%d/count", x.Index)))
+				counts = append(counts, b.ref(m, false, groups.CountPointer(x.Index)))
 			}
 			b.minSupport(Sum{counts}, "n_min")
 			alpha := "alpha_open"
@@ -166,11 +173,12 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 			}
 			b.claim(Trend{Series: series, Test: LongTest{Cadence: cad, Expect: v.kind}, Dir: modelDir, Alpha: b.th.C(alpha)})
 			if ls.segment != "" {
-				i := groupIndex(mustAnswerOf(ls.values), ls.segment)
+				vg := mustAnswerOf(ls.values)
+				i := groupIndex(vg, ls.segment)
 				if i < 0 {
 					return false
 				}
-				label := b.ref(*ls.values, false, fmt.Sprintf("/result/groups/%d/value", i))
+				label := b.ref(*ls.values, false, vg.KeyPointer(i))
 				b.claim(NonEmpty{E: label.E}) // the segment is a group of the type's own values
 				b.slot("segment", label, UnitLabel{})
 			}
@@ -236,8 +244,8 @@ func mustAnswerOf(m *Measure) Groups {
 }
 
 // fromAnswer is the series of a measure, with the bulk-date reads when there are any.
-func (b *builder) fromAnswer(m Measure, bulk bool, values, count Measure) FromAnswer {
-	s := FromAnswer{E: b.ref(m, false, "/result/total_groups").E, Pointer: "/result/groups"}
+func (b *builder) fromAnswer(m Measure, bulk bool, values, count Measure, fn string) FromAnswer {
+	s := FromAnswer{E: b.ref(m, false, "/result/total_groups").E, Pointer: "/result/groups", Fn: fn}
 	if bulk {
 		s.Bulk = &BulkSource{Values: b.ref(values, false, "/result/total_groups").E, Count: b.ref(count, false, cnt).E}
 	}
@@ -324,13 +332,13 @@ func (d *dctx) bulkDates() {
 		for _, day := range BulkDays(vg, n) {
 			i := groupIndex(vg, day.String())
 			d.try("bulk|"+ty+"|"+prop+"|"+day.String(), model.FamilyLongTrend, model.FindingInsight, func(b *builder) bool {
-				rows := b.ref(values, false, fmt.Sprintf("/result/groups/%d/count", i))
+				rows := b.ref(values, false, vg.CountPointer(i))
 				total := b.ref(count, false, cnt)
 				b.minSupport(rows, "bulk.count")
 				b.claim(Compare{L: Ratio{rows, total}, Op: Ge, R: b.th.C("bulk.share")})
 				b.sig.Tab = model.TabHealth
 				b.slot("n", rows, UnitCount{Type: ty})
-				b.slot("day", b.ref(values, false, fmt.Sprintf("/result/groups/%d/value", i)), UnitDate{})
+				b.slot("day", b.ref(values, false, vg.KeyPointer(i)), UnitDate{})
 				b.sig.Text.Template = "bulk.import"
 				b.sig.Magnitude = 0.1
 				return true

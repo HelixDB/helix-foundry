@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -122,15 +122,13 @@ func (d *dctx) flags() {
 
 func (d *dctx) concentration() {
 	for _, m := range d.measures(model.FamilyConcentration) {
-		d.foldShare(m, model.FamilyConcentration, "conc", "concentration.insight", "concentration.change",
-			func(i int) string { return fmt.Sprintf("/result/groups/%d/values/0", i) }, "/result/total/values/0", true, true)
+		d.foldShare(m, model.FamilyConcentration, "conc", "concentration.insight", "concentration.change", "sum", true, true)
 	}
 }
 
 func (d *dctx) hub() {
 	for _, m := range d.measures(model.FamilyHub) {
-		d.foldShare(m, model.FamilyHub, "hub", "hub.insight", "hub.change",
-			func(i int) string { return fmt.Sprintf("/result/groups/%d/count", i) }, "/result/total/count", false, false)
+		d.foldShare(m, model.FamilyHub, "hub", "hub.insight", "hub.change", "count", false, false)
 	}
 }
 
@@ -138,7 +136,7 @@ func (d *dctx) hub() {
 // concentration, the top five hold `conc.top5`), with at least `<p>.groups` groups; a change is the top
 // share rising by `<p>.shift`. With minGroup, groups of fewer than GroupMin rows are left out: the top is the
 // first group that has that many, and each group counted is claimed to.
-func (d *dctx) foldShare(m Measure, family model.FindingFamily, p, insightTpl, changeTpl string, valuePtr func(int) string, totalPtr string, top5, minGroup bool) {
+func (d *dctx) foldShare(m Measure, family model.FindingFamily, p, insightTpl, changeTpl, fn string, top5, minGroup bool) {
 	a, ok := m.Usable()
 	if !ok {
 		return
@@ -152,7 +150,8 @@ func (d *dctx) foldShare(m Measure, family model.FindingFamily, p, insightTpl, c
 	if err != nil || g.Total == nil {
 		return
 	}
-	countPtr := func(i int) string { return fmt.Sprintf("/result/groups/%d/count", i) }
+	valuePtr := func(g Groups, i int) string { return g.ResultPointer(i, fn) }
+	totalPtr := "/result/total/results/" + fn
 	// eligible are the places of the groups that count, top first
 	eligible := func(g Groups) []int {
 		var out []int
@@ -171,12 +170,12 @@ func (d *dctx) foldShare(m Measure, family model.FindingFamily, p, insightTpl, c
 	target := []Target{{Type: top.Type, ID: top.ID, Key: ByEntityKey}}
 	groupsMin := p + ".groups"
 	// support claims the groups counted have enough rows
-	support := func(b *builder, mm Measure, places []int, recorded bool) {
+	support := func(b *builder, mm Measure, gg Groups, places []int, recorded bool) {
 		if !minGroup {
 			return
 		}
 		for _, i := range places {
-			b.minSupport(b.ref(mm, recorded, countPtr(i)), "group_min")
+			b.minSupport(b.ref(mm, recorded, gg.CountPointer(i)), "group_min")
 		}
 	}
 	build := func(topN int) func(b *builder) bool {
@@ -189,10 +188,10 @@ func (d *dctx) foldShare(m Measure, family model.FindingFamily, p, insightTpl, c
 				}
 				places = idx[:5]
 			}
-			support(b, m, places, false)
+			support(b, m, g, places, false)
 			refs := make([]Operand, len(places))
 			for i, pl := range places {
-				refs[i] = b.ref(m, false, valuePtr(pl))
+				refs[i] = b.ref(m, false, valuePtr(g, pl))
 			}
 			var num Operand = refs[0]
 			if topN == 5 {
@@ -200,7 +199,7 @@ func (d *dctx) foldShare(m Measure, family model.FindingFamily, p, insightTpl, c
 			}
 			total := b.ref(m, false, totalPtr)
 			b.claim(Compare{L: Ratio{num, total}, Op: Ge, R: b.th.C(p + map[int]string{1: ".top1", 5: ".top5"}[topN])})
-			b.claim(Ranked{E: b.ref(m, false, valuePtr(idx[0])).E, Entity: top, Within: idx[0] + 1})
+			b.claim(Ranked{E: b.ref(m, false, valuePtr(g, idx[0])).E, Entity: top, Within: idx[0] + 1})
 			b.slotName("ty", NameType, "", ty)
 			if family == model.FamilyHub {
 				b.slotName("link", NameLink, ty, prop)
@@ -230,10 +229,10 @@ func (d *dctx) foldShare(m Measure, family model.FindingFamily, p, insightTpl, c
 	}
 	d.try(m.Identity, family, model.FindingChange, func(b *builder) bool {
 		b.minSupport(b.ref(m, false, "/result/total_groups"), groupsMin)
-		support(b, m, idx[:1], false)
-		support(b, base, bidx[:1], true)
-		after := Ratio{b.ref(m, false, valuePtr(idx[0])), b.ref(m, false, totalPtr)}
-		before := Ratio{b.ref(base, true, valuePtr(bidx[0])), b.ref(base, true, totalPtr)}
+		support(b, m, g, idx[:1], false)
+		support(b, base, bg, bidx[:1], true)
+		after := Ratio{b.ref(m, false, valuePtr(g, idx[0])), b.ref(m, false, totalPtr)}
+		before := Ratio{b.ref(base, true, valuePtr(bg, bidx[0])), b.ref(base, true, totalPtr)}
 		b.claim(Compare{L: Diff{after, before}, Op: Ge, R: b.th.C(p + ".shift")})
 		b.slotName("ty", NameType, "", ty)
 		if family == model.FamilyHub {
@@ -281,15 +280,14 @@ func (d *dctx) outlier() {
 		}
 		label := g.Groups[best].Key
 		d.try(m.Identity+"|"+shortHash(label), model.FamilyOutlier, model.FindingInsight, func(b *builder) bool {
-			grp := fmt.Sprintf("/result/groups/%d/", best)
-			n := b.ref(m, false, grp+"values/0")
+			n := b.ref(m, false, g.ResultPointer(best, "count"))
 			b.claim(Outlier{E: n.E, Group: best, AtLeast: b.th.C("outlier.z"), MinGroup: b.th.C("group_min"), MinGroups: b.th.C("outlier.groups")})
 			b.minSupport(n, "group_min")
-			b.slot("value", b.ref(m, false, grp+"value"), UnitLabel{})
+			b.slot("value", b.ref(m, false, g.KeyPointer(best)), UnitLabel{})
 			b.slotName("prop", NameProp, ty, parts[2])
 			b.slotName("ty", NameType, "", ty)
-			b.slot("mean", b.ref(m, false, grp+"values/1"), UnitNumber{})
-			b.slot("overall", b.ref(m, false, "/result/total/values/1"), UnitNumber{})
+			b.slot("mean", b.ref(m, false, g.ResultPointer(best, "avg")), UnitNumber{})
+			b.slot("overall", b.ref(m, false, "/result/total/results/avg"), UnitNumber{})
 			b.sig.Text.Template = "outlier.insight"
 			b.sig.Magnitude = MagOutlier(bestZ)
 			return true
@@ -300,17 +298,11 @@ func (d *dctx) outlier() {
 // welchRest is Welch's z of group i of a fold of count, mean and sample variance against all the other
 // groups, taken from the totals; ok is false for a group without the numbers.
 func welchRest(g Groups, i int) (z float64, ok bool) {
-	if g.Total == nil || len(g.Fns) != 3 || i >= len(g.Groups) {
+	if g.Total == nil || i >= len(g.Groups) {
 		return 0, false
 	}
-	vals := func(vs []*float64) (n, m, v float64, ok bool) {
-		if len(vs) != 3 || vs[0] == nil || vs[1] == nil || vs[2] == nil {
-			return 0, 0, 0, false
-		}
-		return *vs[0], *vs[1], *vs[2], true
-	}
-	n1, m1, v1, ok1 := vals(g.Groups[i].Values)
-	n, m, v, ok2 := vals(g.Total.Values)
+	n1, m1, v1, ok1 := spread(g.Groups[i].Results)
+	n, m, v, ok2 := spread(g.Total.Results)
 	n2 := n - n1
 	if !ok1 || !ok2 || n1 < 2 || n2 < 2 {
 		return 0, false
@@ -357,15 +349,15 @@ func (d *dctx) cycleTime() {
 			continue
 		}
 		d.try(m.Identity, model.FamilyCycleTime, model.FindingChange, func(b *builder) bool {
-			c := func(mm Measure, i int) Ref { return b.ref(mm, false, fmt.Sprintf("/result/total/values/%d", i)) }
-			n0, mean0, var0 := c(m, 0), c(m, 1), c(m, 2)
-			n1, mean1, var1 := c(p, 0), c(p, 1), c(p, 2)
+			c := func(mm Measure, fn string) Ref { return b.ref(mm, false, "/result/total/results/"+fn) }
+			n0, mean0, var0 := c(m, "count"), c(m, "avg"), c(m, "var_samp")
+			n1, mean1, var1 := c(p, "count"), c(p, "avg"), c(p, "var_samp")
 			b.minSupport(n0, "n_min")
 			b.minSupport(n1, "n_min")
 			// filled in at least half the rows, both windows
 			for _, mm := range []Measure{m, p} {
 				sk := b.ref(mm, false, "/result/total/skipped")
-				n := c(mm, 0)
+				n := c(mm, "count")
 				b.claim(Compare{L: Ratio{n, Sum{[]Operand{n, sk}}}, Op: Ge, R: b.th.C("half")})
 			}
 			b.claim(Compare{L: abs(RelChange{mean1, mean0}), Op: Ge, R: b.th.C("cycle.rel")})
@@ -407,7 +399,7 @@ func (d *dctx) segmentTrend() {
 			continue // only the top five groups are tested
 		}
 		d.windowTrend(model.FamilySegmentTrend, ws, ws.group, func(b *builder) (Ref, bool) {
-			return b.ref(values, false, fmt.Sprintf("/result/groups/%d/value", idx)), true
+			return b.ref(values, false, g.KeyPointer(idx)), true
 		})
 	}
 }
@@ -526,81 +518,210 @@ func (d *dctx) goalProgress() {
 
 // ---- 16 cohort ----
 
-// Cohort is one cohort bucket of a cohort answer: how many were born in it and how many of those
-// reached the outcome.
-type Cohort struct {
-	Bucket string
-	N, X   uint64
+// cohortData is one cohort of a cohort measure: the window its entities were born in, and how many they were
+// and how many reached the outcome, as operands over the evidence that says so.
+type cohortData struct {
+	// from is the first day of the window (the label of the cohort), read from its query's own echo.
+	from  string
+	n, x  uint64
+	nOf   func(b *builder) Operand
+	xOf   func(b *builder) Operand
+	label func(b *builder) Ref
 }
 
-// Cohorts reads a cohort answer: {"kind": "cohort", "buckets": [{"bucket", "n", "x"}]}, oldest
-// first (assumed 4.36.0 shape).
-func (a Answered) Cohorts() ([]Cohort, error) {
-	var c struct {
-		Kind    string `json:"kind"`
-		Buckets []struct {
-			Bucket string `json:"bucket"`
-			N      uint64 `json:"n"`
-			X      uint64 `json:"x"`
-		} `json:"buckets"`
+// echoFrom finds where a cohort query's echo holds the first day of its window: its `>=` condition on the
+// born prop.
+func echoFrom(answer json.RawMessage, born string) (ptr, day string, ok bool) {
+	var a struct {
+		Echo struct {
+			Start struct {
+				Where []struct {
+					Prop  string `json:"prop"`
+					Op    string `json:"op"`
+					Value string `json:"value"`
+				} `json:"where"`
+			} `json:"start"`
+		} `json:"query_echo"`
 	}
-	if err := json.Unmarshal(a.Answer, &c); err != nil {
-		return nil, err
+	if json.Unmarshal(answer, &a) != nil {
+		return "", "", false
 	}
-	if c.Kind != "cohort" {
-		return nil, fmt.Errorf("a %q answer is not a cohort's", c.Kind)
+	for i, w := range a.Echo.Start.Where {
+		if w.Prop == born && w.Op == ">=" {
+			return fmt.Sprintf("/query_echo/start/where/%d/value", i), w.Value, true
+		}
 	}
-	out := make([]Cohort, len(c.Buckets))
-	for i, b := range c.Buckets {
-		out[i] = Cohort{b.Bucket, b.N, b.X}
+	return "", "", false
+}
+
+// cohortsOf reads the cohorts of a cohort measure, oldest first, as its parts answer: for a `prop:S` outcome
+// the cohort's whole is the sum of its groups' counts (the groups must be all of them) and those that have a value
+// of S reached it; for a `has:link` outcome the answer counts those that did, and the whole is the series of
+// the born prop's counts over the cohort's window (from buckets that lie inside it). A cohort whose numbers
+// cannot be told is left out, and the run of cohorts ends there: only neighbours are compared.
+func (d *dctx) cohortsOf(m Measure, born, outcome string, window func(from string) (Period, bool)) []cohortData {
+	parts, err := m.Parts()
+	if err != nil {
+		return nil
 	}
-	return out, nil
+	var out []cohortData
+	for i, part := range parts {
+		ptr, from, ok := echoFrom(part.Answer, born)
+		if !ok {
+			return out
+		}
+		c := cohortData{from: from, label: func(b *builder) Ref { return b.refPart(m, i, part, false, ptr) }}
+		if strings.HasPrefix(outcome, "prop:") {
+			g, err := Answered{Answer: part.Answer}.Groups()
+			if err != nil || g.Kind != "group_count" || g.TotalGroups != uint64(len(g.Groups)) {
+				return out
+			}
+			var whole, with []int
+			for _, x := range g.Groups {
+				whole = append(whole, x.Index)
+				c.n += x.Count
+				if !x.Null {
+					with = append(with, x.Index)
+					c.x += x.Count
+				}
+			}
+			sum := func(places []int) func(b *builder) Operand {
+				return func(b *builder) Operand {
+					refs := make([]Operand, len(places))
+					for j, pl := range places {
+						refs[j] = b.refPart(m, i, part, false, g.CountPointer(pl))
+					}
+					return Sum{refs}
+				}
+			}
+			c.nOf, c.xOf = sum(whole), sum(with)
+		} else {
+			n, err := Answered{Answer: part.Answer}.Count()
+			if err != nil {
+				return out
+			}
+			p, ok := window(from)
+			if !ok {
+				return out
+			}
+			whole, nOf, ok := d.bornTotal(m, p)
+			if !ok {
+				return out
+			}
+			c.n, c.x, c.nOf = whole, n, nOf
+			c.xOf = func(b *builder) Operand { return b.refPart(m, i, part, false, "/result/count") }
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// bornTotal is how many entities were born in a window, from the series of the born prop's counts whose
+// buckets lie inside it (at any grain); ok is false when no series covers the window whole.
+func (d *dctx) bornTotal(cohort Measure, w Period) (uint64, func(b *builder) Operand, bool) {
+	parts := KeyParts(cohort.Key)
+	if len(parts) < 3 {
+		return 0, nil, false
+	}
+	for _, key := range sortedKeys(d.in.Cur) {
+		kp := KeyParts(key)
+		if len(kp) != 5 || kp[0] != "series" || kp[1] != parts[1] || kp[2] != parts[2] || kp[4] != "count" {
+			continue
+		}
+		sm := d.in.Cur[key]
+		a, ok := sm.Usable()
+		if !ok {
+			continue
+		}
+		g, err := a.Groups()
+		if err != nil {
+			continue
+		}
+		var n uint64
+		var places []int
+		for _, x := range g.Groups {
+			p, ok := ParseBucket(x.Key)
+			if x.Null || !ok || p.Start < w.Start || p.End > w.End {
+				continue
+			}
+			places = append(places, x.Index)
+			n += x.Count
+		}
+		// an empty bucket is absent: the window is covered when the series' range holds it, which its buckets' own
+		// first and last do not say. The series' echo does.
+		_, from, to, err := bucketEcho(a.Answer)
+		if err != nil || from > w.Start || to <= w.End || len(places) == 0 {
+			continue
+		}
+		return n, func(b *builder) Operand {
+			refs := make([]Operand, len(places))
+			for j, pl := range places {
+				refs[j] = b.ref(sm, false, g.CountPointer(pl))
+			}
+			return Sum{refs}
+		}, true
+	}
+	return 0, nil, false
+}
+
+func sortedKeys(m map[string]Measure) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (d *dctx) cohort() {
 	for _, m := range d.measures(model.FamilyCohort) {
-		a, ok := m.Usable()
-		if !ok {
+		if _, ok := m.Usable(); !ok {
 			continue
 		}
 		parts := KeyParts(m.Key)
-		if len(parts) < 5 {
+		if len(parts) != 5 {
 			continue
 		}
-		ty := parts[1]
-		cs, err := a.Cohorts()
-		if err != nil || len(cs) < 4 {
+		ty, born, grain, outcome := parts[1], parts[2], parts[3], parts[4]
+		window := func(from string) (Period, bool) {
+			p, err := ParsePeriod(from)
+			if err != nil || len(from) != 10 {
+				return Period{}, false
+			}
+			t := p.Start.Time()
+			if grain == "year" {
+				return Period{p.Start, DayOf(t.AddDate(1, 0, -1))}, true
+			}
+			return Period{p.Start, DayOf(t.AddDate(0, 3, -1))}, true
+		}
+		cs := d.cohortsOf(m, born, outcome, window)
+		if len(cs) < 4 {
 			continue
 		}
 		cs = cs[:len(cs)-1] // the newest cohort has had the least time to reach an outcome
-		outcome, kind := parts[4], NameProp
+		kind, name := NameProp, strings.TrimPrefix(outcome, "prop:")
 		if strings.HasPrefix(outcome, "has:") {
-			kind = NameLink
-		}
-		outcome = outcome[strings.Index(outcome, ":")+1:]
-		if kind == NameLink {
-			outcome = strings.SplitN(outcome, ":", 2)[0]
+			kind, name = NameLink, strings.SplitN(strings.TrimPrefix(outcome, "has:"), ":", 2)[0]
 		}
 		for i := 1; i < len(cs)-1; i++ {
 			i := i
-			share := func(c Cohort) float64 { return float64(c.X) / math.Max(float64(c.N), 1) }
+			share := func(c cohortData) float64 { return float64(c.x) / math.Max(float64(c.n), 1) }
 			if share(cs[i]) <= share(cs[i-1]) || share(cs[i]) <= share(cs[i+1]) {
 				continue // only a cohort higher than both neighbours stands out
 			}
-			d.try(m.Identity+"|"+cs[i].Bucket, model.FamilyCohort, model.FindingInsight, func(b *builder) bool {
-				at := func(j int, f string) Ref { return b.ref(m, false, "/buckets/"+strconv.Itoa(j)+"/"+f) }
+			d.try(m.Identity+"|"+cs[i].from, model.FamilyCohort, model.FindingInsight, func(b *builder) bool {
 				for _, j := range []int{i - 1, i, i + 1} {
-					b.minSupport(at(j, "n"), "group_min")
+					b.minSupport(cs[j].nOf(b), "group_min")
 				}
 				for _, j := range []int{i - 1, i + 1} {
-					b.claim(TwoProp{X1: at(i, "x"), N1: at(i, "n"), X2: at(j, "x"), N2: at(j, "n"), AtLeast: b.th.C("z_open"), MinDiff: b.th.C("cohort.pp")})
+					b.claim(TwoProp{X1: cs[i].xOf(b), N1: cs[i].nOf(b), X2: cs[j].xOf(b), N2: cs[j].nOf(b), AtLeast: b.th.C("z_open"), MinDiff: b.th.C("cohort.pp")})
 				}
 				b.slotName("ty", NameType, "", ty)
-				b.slot("bucket", at(i, "bucket"), UnitDate{})
-				b.slot("share", Ratio{at(i, "x"), at(i, "n")}, UnitPercent{})
-				b.slotName("outcome", kind, ty, outcome)
-				b.slot("prev", Ratio{at(i-1, "x"), at(i-1, "n")}, UnitPercent{})
-				b.slot("next", Ratio{at(i+1, "x"), at(i+1, "n")}, UnitPercent{})
+				b.slot("bucket", cs[i].label(b), UnitDate{})
+				b.slot("share", Ratio{cs[i].xOf(b), cs[i].nOf(b)}, UnitPercent{})
+				b.slotName("outcome", kind, ty, name)
+				b.slot("prev", Ratio{cs[i-1].xOf(b), cs[i-1].nOf(b)}, UnitPercent{})
+				b.slot("next", Ratio{cs[i+1].xOf(b), cs[i+1].nOf(b)}, UnitPercent{})
 				b.sig.Text.Template = "cohort.insight"
 				b.sig.Magnitude = MagPoints(100 * (share(cs[i]) - math.Max(share(cs[i-1]), share(cs[i+1]))))
 				return true

@@ -7,15 +7,14 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // This file is the only place the engine's `measures` and query answers are
-// parsed. The shapes follow the current Read contract (read_result.json) for
-// query answers and the plan's §3 and §5 for contract 4.36.0's additions; the
-// assumed ones are listed in the ledger ("Assumed 4.36.0 shapes") so
-// reconciling with the regenerated schemas is a change to this file alone.
+// parsed. The shapes are contract 4.36.0's (read_result.json, and the engine's
+// measure.rs for the key strings and the queries they plan).
 
 // LoadState names a load as it stood: the load and the newest succeeded graph
 // job on it, so an in-place Extract, Apply or Resend is a new state.
@@ -44,6 +43,8 @@ type Planned struct {
 	Types    []string
 	Sources  []string
 	Query    json.RawMessage
+	// More are the other queries of a cohort (oldest first, one request each): Query is its first.
+	More []json.RawMessage
 	// Basis is a hash of the query with dates replaced by their role: windows and
 	// series change their dates every run, so it is what "the mapping changed" compares.
 	Basis    string
@@ -54,11 +55,22 @@ type Planned struct {
 }
 
 // Read is the Read item that measures p: {"query": <Query>}, the query byte
-// for byte.
-func (p Planned) Read() json.RawMessage {
-	out := make([]byte, 0, len(p.Query)+10)
+// for byte. A cohort has more (Reads).
+func (p Planned) Read() json.RawMessage { return queryItem(p.Query) }
+
+// Reads are the Read items that measure p: Read, then one for each of More.
+func (p Planned) Reads() []json.RawMessage {
+	out := []json.RawMessage{p.Read()}
+	for _, q := range p.More {
+		out = append(out, queryItem(q))
+	}
+	return out
+}
+
+func queryItem(query json.RawMessage) json.RawMessage {
+	out := make([]byte, 0, len(query)+10)
 	out = append(out, `{"query":`...)
-	out = append(out, p.Query...)
+	out = append(out, query...)
 	return append(out, '}')
 }
 
@@ -98,10 +110,12 @@ func ParsePlan(answer json.RawMessage) (Plan, error) {
 	var a struct {
 		Kind     string `json:"kind"`
 		Measures []struct {
-			Key      string              `json:"key"`
+			Key      string              `json:"measure_key"`
+			Identity string              `json:"identity"`
 			Family   model.FindingFamily `json:"family"`
 			Types    []string            `json:"types"`
 			Query    json.RawMessage     `json:"query"`
+			More     []json.RawMessage   `json:"more"`
 			Terminal Terminal            `json:"terminal"`
 			TimeDep  bool                `json:"time_dependent"`
 			Sources  []string            `json:"sources"`
@@ -121,7 +135,7 @@ func ParsePlan(answer json.RawMessage) (Plan, error) {
 		Ends    map[string]string   `json:"ends"`
 		LeftOut uint32              `json:"left_out"`
 		Refused []struct {
-			Key   string `json:"key"`
+			Key   string `json:"measure_key"`
 			Error string `json:"error"`
 		} `json:"refused"`
 	}
@@ -133,12 +147,12 @@ func ParsePlan(answer json.RawMessage) (Plan, error) {
 	}
 	plan := Plan{Fills: a.Fills, Ends: make(map[string]Day, len(a.Ends)), LeftOut: a.LeftOut, Preds: map[string]PredInfo{}}
 	for _, m := range a.Measures {
-		if !m.Family.Valid() || m.Key == "" || len(m.Query) == 0 || (m.Terminal != TerminalStore && m.Terminal != TerminalRust) {
-			return Plan{}, fmt.Errorf("measure %q: bad family, query or terminal", m.Key)
+		if !m.Family.Valid() || m.Key == "" || m.Identity == "" || len(m.Query) == 0 || (m.Terminal != TerminalStore && m.Terminal != TerminalRust) {
+			return Plan{}, fmt.Errorf("measure %q: bad identity, family, query or terminal", m.Key)
 		}
 		plan.Measures = append(plan.Measures, Planned{
-			Key: m.Key, Identity: IdentityOf(m.Key), Family: m.Family, Types: m.Types, Sources: m.Sources,
-			Query: m.Query, Basis: m.Basis, Terminal: m.Terminal, TimeDep: m.TimeDep, Requests: m.Requests,
+			Key: m.Key, Identity: m.Identity, Family: m.Family, Types: m.Types, Sources: m.Sources,
+			Query: m.Query, More: m.More, Basis: m.Basis, Terminal: m.Terminal, TimeDep: m.TimeDep, Requests: m.Requests,
 		})
 	}
 	for _, p := range a.Preds {
@@ -162,6 +176,72 @@ func ParsePlan(answer json.RawMessage) (Plan, error) {
 // degree, stated, segmented, series, cohort). Detectors read the fields their
 // family documents; nothing else looks inside a key.
 func KeyParts(key string) []string { return strings.Split(key, "|") }
+
+// unescapeKey reads a key field the engine wrote with `%XX` for each byte of `%`, `|`, `:` and controls.
+func unescapeKey(s string) (string, bool) {
+	var out []byte
+	for i := 0; i < len(s); i++ {
+		if s[i] != '%' {
+			out = append(out, s[i])
+			continue
+		}
+		if i+3 > len(s) {
+			return "", false
+		}
+		b, err := strconv.ParseUint(s[i+1:i+3], 16, 8)
+		if err != nil {
+			return "", false
+		}
+		out = append(out, byte(b))
+		i += 2
+	}
+	return string(out), utf8.Valid(out)
+}
+
+// SegmentedKey is a `segmented|<key>|<prop>|<value>` key: the key it narrows (a window's or a
+// series'), and the text prop and value it narrows to.
+type SegmentedKey struct {
+	Of, Prop, Value string
+}
+
+// ParseSegmented reads a segmented key.
+//
+//	ParseSegmented("segmented|window%7CInvoice%7Cissued_on%7C0|status|overdue")
+//	// SegmentedKey{Of: "window|Invoice|issued_on|0", Prop: "status", Value: "overdue"}
+func ParseSegmented(key string) (SegmentedKey, bool) {
+	parts := KeyParts(key)
+	if len(parts) != 4 || parts[0] != "segmented" {
+		return SegmentedKey{}, false
+	}
+	of, ok1 := unescapeKey(parts[1])
+	value, ok2 := unescapeKey(parts[3])
+	return SegmentedKey{Of: of, Prop: parts[2], Value: value}, ok1 && ok2
+}
+
+// escapeKey is unescapeKey's inverse: `%XX` for each byte of `%`, `|`, `:` and controls.
+func escapeKey(s string) string {
+	var out strings.Builder
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c == '%' || c == '|' || c == ':' || c < 0x20 || c == 0x7f {
+			fmt.Fprintf(&out, "%%%02X", c)
+		} else {
+			out.WriteByte(c)
+		}
+	}
+	return out.String()
+}
+
+// WindowBack is a window's back as its key's last field writes it: 0 the current window, 1 to 3 the
+// prior ones, 4 the same window a year ago (written 364, its days).
+func WindowBack(field string) (int, bool) {
+	switch field {
+	case "0", "1", "2", "3":
+		return int(field[0] - '0'), true
+	case "364":
+		return 4, true
+	}
+	return 0, false
+}
 
 // IdentityOf is a key without a series' or cohort's grain, so a grain
 // fallback does not churn fingerprints.
@@ -306,6 +386,69 @@ func NewMeasure(p Planned, o Outcome, at Stamp, requests uint32) Measure {
 		Read: p.Read(), Outcome: o, State: at.State, VersionID: at.VersionID, AskedOn: at.AskedOn, TimeDep: p.TimeDep, Requests: requests}
 }
 
+// Part is one read of a measure that takes several (a cohort's) and what it answered.
+type Part struct {
+	Read, Answer json.RawMessage
+}
+
+// NewMeasureOf records a planned measure whose reads are outcomes (one per Planned.Reads), at the stamp:
+// the one outcome as it is; for several (a cohort), a failed one fails the measure, and else the answers are
+// kept whole, each with its read, in one `parts` answer (Answered.Parts). requests are one per read.
+func NewMeasureOf(p Planned, outcomes []Outcome, at Stamp, requests []uint32) (Measure, error) {
+	reads := p.Reads()
+	if len(outcomes) != len(reads) || len(requests) != len(reads) {
+		return Measure{}, fmt.Errorf("measure %s has %d reads and %d outcomes", p.Key, len(reads), len(outcomes))
+	}
+	var total uint32
+	for _, n := range requests {
+		total += n
+	}
+	if len(reads) == 1 {
+		return NewMeasure(p, outcomes[0], at, total), nil
+	}
+	var parts []Part
+	unfilled := false
+	for i, o := range outcomes {
+		switch o := o.(type) {
+		case Failed:
+			return NewMeasure(p, o, at, total), nil
+		case Answered:
+			unfilled = unfilled || o.Unfilled
+			parts = append(parts, Part{Read: reads[i], Answer: o.Answer})
+		default:
+			return Measure{}, fmt.Errorf("measure %s: outcome %T", p.Key, o)
+		}
+	}
+	raw, err := json.Marshal(map[string]any{"kind": "parts", "parts": parts})
+	if err != nil {
+		return Measure{}, err
+	}
+	if len(raw) > MaxMeasureAnswer {
+		return NewMeasure(p, Failed{Code: "too_large"}, at, total), nil // more than a measure's row keeps
+	}
+	return NewMeasure(p, Answered{Answer: raw, Unfilled: unfilled}, at, total), nil
+}
+
+// MaxMeasureAnswer is the most bytes of answer a measure keeps (the store's row holds 8 KiB).
+const MaxMeasureAnswer = 8192
+
+// Parts are the reads of a measure that took several and their answers, in order; a measure of one read
+// is its own single part.
+func (m Measure) Parts() ([]Part, error) {
+	a, ok := m.Answer()
+	if !ok {
+		return nil, fmt.Errorf("measure %s has no answer", m.Key)
+	}
+	var p struct {
+		Kind  string `json:"kind"`
+		Parts []Part `json:"parts"`
+	}
+	if err := json.Unmarshal(a.Answer, &p); err != nil || p.Kind != "parts" {
+		return []Part{{Read: m.Read, Answer: a.Answer}}, nil
+	}
+	return p.Parts, nil
+}
+
 // Stamp is where and when the measure was read.
 func (m Measure) Stamp() Stamp {
 	return Stamp{LoadID: m.State.LoadID, VersionID: m.VersionID, State: m.State, AskedOn: m.AskedOn}
@@ -339,7 +482,6 @@ type result struct {
 	Value       *float64          `json:"value"`
 	Values      json.RawMessage   `json:"values"`
 	Skipped     uint64            `json:"skipped"`
-	Fns         []string          `json:"fns"`
 }
 
 type rowOut struct {
@@ -398,30 +540,143 @@ type Group struct {
 	Null bool
 	// Entity is set for a group by entity.
 	Entity *EntityRef
-	// Count is how many entities, or values for an aggregate group.
+	// Count is how many entities a group_count group holds, and how many values an aggregate's or a
+	// fold's does (a fold with a `count` function: what it gave).
 	Count   uint64
 	Skipped uint64
-	// Values are a fold's functions' values, in Fns order (nil: no values).
-	Values []*float64
-	// Date is a grouped min or max of a date prop (answered as an ISO day or month).
-	Date *Period
+	// Value is a grouped aggregate's number (nil: none).
+	Value *float64
+	// Results are a fold group's functions' numbers by the function's name (nil: no value); Dates its
+	// least or greatest day of a date prop, a day, a month or a year as the data is written.
+	Results map[string]*float64
+	Dates   map[string]Period
 }
 
 // Groups are a grouped answer: group_count, grouped_aggregate or a fold.
 type Groups struct {
+	// Kind is the result's: group_count, grouped_aggregate or fold.
+	Kind        string
 	Groups      []Group
 	TotalGroups uint64
-	// Fns names a fold's functions.
-	Fns []string
-	// Total is a fold's ungrouped totals, if it has them.
+	// Skipped is how many entities a bucketed answer put in no bucket.
+	Skipped uint64
+	// Total is a fold's totals over every entity at the position, if it has them.
 	Total *GroupTotal
 }
 
 // GroupTotal is a fold's totals over every group.
 type GroupTotal struct {
-	Values  []*float64
-	Count   uint64
+	Results map[string]*float64
+	Dates   map[string]Period
+	// Values is how many values the functions are over; Skipped how many entities had none.
+	Values  uint64
 	Skipped uint64
+}
+
+// folded reads a fold's `results`: each function's number, or its day for a date's least or greatest.
+func folded(raw json.RawMessage) (map[string]*float64, map[string]Period, error) {
+	var in map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, nil, fmt.Errorf("fold results: %w", err)
+	}
+	nums, days := map[string]*float64{}, map[string]Period{}
+	for fn, v := range in {
+		v = bytes.TrimSpace(v)
+		switch {
+		case len(v) == 0 || string(v) == "null":
+			nums[fn] = nil
+		case v[0] == '"':
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				return nil, nil, err
+			}
+			p, err := ParsePeriod(s)
+			if err != nil {
+				return nil, nil, fmt.Errorf("fold %s: %w", fn, err)
+			}
+			days[fn] = p
+		default:
+			var f float64
+			if err := json.Unmarshal(v, &f); err != nil {
+				return nil, nil, fmt.Errorf("fold %s: %w", fn, err)
+			}
+			nums[fn] = &f
+		}
+	}
+	return nums, days, nil
+}
+
+// spread is the count, mean and sample variance a spread read's fold gives (`count`, `avg`, `var_samp`):
+// ok is false when any is none (a group of one value has no variance).
+func spread(results map[string]*float64) (n, mean, variance float64, ok bool) {
+	c, a, v := results["count"], results["avg"], results["var_samp"]
+	if c == nil || a == nil || v == nil {
+		return 0, 0, 0, false
+	}
+	return *c, *a, *v, true
+}
+
+// CountPointer is where group i of the answer holds how many it counts: a count (group_count), the
+// values an aggregate is over, or a fold's `count` function.
+func (g Groups) CountPointer(i int) string {
+	switch g.Kind {
+	case "group_count":
+		return fmt.Sprintf("/result/groups/%d/count", i)
+	case "fold":
+		if _, ok := g.Groups[i].Results["count"]; ok {
+			return fmt.Sprintf("/result/groups/%d/results/count", i)
+		}
+	}
+	return fmt.Sprintf("/result/groups/%d/values", i)
+}
+
+// KeyPointer is where group i of the answer holds its value: `value`, or a fold's `key`.
+func (g Groups) KeyPointer(i int) string {
+	if g.Kind == "fold" {
+		return fmt.Sprintf("/result/groups/%d/key", i)
+	}
+	return fmt.Sprintf("/result/groups/%d/value", i)
+}
+
+// ResultPointer is where group i of a fold holds a function's result.
+func (g Groups) ResultPointer(i int, fn string) string {
+	return fmt.Sprintf("/result/groups/%d/results/%s", i, fn)
+}
+
+// Result is a fold group's or total's number of a function, and whether it has one.
+func (g Group) Result(fn string) (float64, bool) {
+	v := g.Results[fn]
+	if v == nil {
+		return 0, false
+	}
+	return *v, true
+}
+
+// Result is a fold total's number of a function, and whether it has one.
+func (t GroupTotal) Result(fn string) (float64, bool) {
+	v := t.Results[fn]
+	if v == nil {
+		return 0, false
+	}
+	return *v, true
+}
+
+// groupKey reads a group's value: a label, a bucket, a number, an entity ({type, id}) or none.
+func groupKey(raw json.RawMessage, i int) (key string, null bool, entity *EntityRef, err error) {
+	value := bytes.TrimSpace(raw)
+	switch {
+	case len(value) == 0 || string(value) == "null":
+		return "", true, nil, nil
+	case value[0] == '"':
+		return key, false, nil, json.Unmarshal(value, &key)
+	case value[0] == '{':
+		var e EntityRef
+		if err := json.Unmarshal(value, &e); err != nil || e.Type == "" {
+			return "", false, nil, fmt.Errorf("group %d: not an entity", i)
+		}
+		return e.String(), false, &e, nil
+	}
+	return string(value), false, nil, nil
 }
 
 // Groups reads a grouped answer.
@@ -435,80 +690,54 @@ func (a Answered) Groups() (Groups, error) {
 	default:
 		return Groups{}, fmt.Errorf("a %q result is not grouped", r.Kind)
 	}
-	out := Groups{TotalGroups: r.TotalGroups, Fns: r.Fns}
-	if r.Kind == "fold" && len(r.Total) > 0 {
+	out := Groups{Kind: r.Kind, TotalGroups: r.TotalGroups, Skipped: r.Skipped}
+	if r.Kind == "fold" {
 		var t struct {
-			Values  []*float64 `json:"values"`
-			Count   uint64     `json:"count"`
-			Skipped uint64     `json:"skipped"`
+			Results json.RawMessage `json:"results"`
+			Values  uint64          `json:"values"`
+			Skipped uint64          `json:"skipped"`
+		}
+		if len(r.Total) == 0 {
+			return Groups{}, errors.New("a fold has totals")
 		}
 		if err := json.Unmarshal(r.Total, &t); err != nil {
 			return Groups{}, fmt.Errorf("fold total: %w", err)
 		}
-		out.Total = &GroupTotal{Values: t.Values, Count: t.Count, Skipped: t.Skipped}
+		nums, days, err := folded(t.Results)
+		if err != nil {
+			return Groups{}, err
+		}
+		out.Total = &GroupTotal{Results: nums, Dates: days, Values: t.Values, Skipped: t.Skipped}
 	}
 	for i, raw := range r.Groups {
 		var g struct {
 			Value     json.RawMessage `json:"value"`
+			Key       json.RawMessage `json:"key"`
 			Count     uint64          `json:"count"`
-			Aggregate json.RawMessage `json:"aggregate"`
-			Values    json.RawMessage `json:"values"`
+			Aggregate *float64        `json:"aggregate"`
+			Results   json.RawMessage `json:"results"`
+			Values    uint64          `json:"values"`
 			Skipped   uint64          `json:"skipped"`
 		}
 		if err := json.Unmarshal(raw, &g); err != nil {
 			return Groups{}, fmt.Errorf("group %d: %w", i, err)
 		}
 		grp := Group{Index: i, Count: g.Count, Skipped: g.Skipped}
+		keyRaw := g.Value
 		switch r.Kind {
-		case "group_count":
 		case "grouped_aggregate":
-			agg := bytes.TrimSpace(g.Aggregate)
-			switch {
-			case len(agg) == 0 || string(agg) == "null":
-				grp.Values = []*float64{nil}
-			case agg[0] == '"':
-				var s string
-				if err := json.Unmarshal(agg, &s); err != nil {
-					return Groups{}, err
-				}
-				p, err := ParsePeriod(s)
-				if err != nil {
-					return Groups{}, fmt.Errorf("group %d: %w", i, err)
-				}
-				grp.Date = &p
-			default:
-				var f float64
-				if err := json.Unmarshal(agg, &f); err != nil {
-					return Groups{}, fmt.Errorf("group %d aggregate: %w", i, err)
-				}
-				grp.Values = []*float64{&f}
-			}
-			if err := json.Unmarshal(g.Values, &grp.Count); err != nil {
-				return Groups{}, fmt.Errorf("group %d values: %w", i, err)
-			}
+			grp.Value, grp.Count = g.Aggregate, g.Values
 		case "fold":
-			if err := json.Unmarshal(g.Values, &grp.Values); err != nil {
-				return Groups{}, fmt.Errorf("group %d values: %w", i, err)
+			keyRaw, grp.Count = g.Key, g.Values
+			if grp.Results, grp.Dates, err = folded(g.Results); err != nil {
+				return Groups{}, fmt.Errorf("group %d: %w", i, err)
 			}
-		default:
-			return Groups{}, fmt.Errorf("a %q result is not grouped", r.Kind)
+			if n := grp.Results["count"]; n != nil && *n >= 0 {
+				grp.Count = uint64(*n)
+			}
 		}
-		value := bytes.TrimSpace(g.Value)
-		switch {
-		case len(value) == 0 || string(value) == "null":
-			grp.Null = true
-		case value[0] == '"':
-			if err := json.Unmarshal(value, &grp.Key); err != nil {
-				return Groups{}, err
-			}
-		case value[0] == '{':
-			var e EntityRef
-			if err := json.Unmarshal(value, &e); err != nil || e.Type == "" {
-				return Groups{}, fmt.Errorf("group %d: not an entity", i)
-			}
-			grp.Entity, grp.Key = &e, e.String()
-		default:
-			grp.Key = string(value)
+		if grp.Key, grp.Null, grp.Entity, err = groupKey(keyRaw, i); err != nil {
+			return Groups{}, err
 		}
 		out.Groups = append(out.Groups, grp)
 	}
@@ -566,14 +795,17 @@ type Impact struct {
 	Gained, Lost     []string
 }
 
-// ParseImpact reads an `impact` answer. Opened and resolved are constraint names; gained and
-// lost are `pred(arg, ...)` facts, each shown as its predicate name alone here (what a
-// flip watches for).
+// ParseImpact reads an `impact` answer. Opened and resolved are the violations of constraints
+// (named here by the constraint); gained and lost are facts of the watched predicates, each shown
+// as its predicate name alone here (what a flip watches for).
 func ParseImpact(answer json.RawMessage) (Impact, error) {
+	type breach struct {
+		Constraint string `json:"constraint"`
+	}
 	var a struct {
 		Kind     string   `json:"kind"`
-		Opened   []string `json:"opened"`
-		Resolved []string `json:"resolved"`
+		Opened   []breach `json:"opened"`
+		Resolved []breach `json:"resolved"`
 		Gained   []struct {
 			Pred string `json:"pred"`
 		} `json:"gained"`
@@ -587,7 +819,13 @@ func ParseImpact(answer json.RawMessage) (Impact, error) {
 	if a.Kind != "impact" {
 		return Impact{}, fmt.Errorf("a %q answer to an impact read", a.Kind)
 	}
-	out := Impact{Opened: a.Opened, Resolved: a.Resolved}
+	var out Impact
+	for _, b := range a.Opened {
+		out.Opened = append(out.Opened, b.Constraint)
+	}
+	for _, b := range a.Resolved {
+		out.Resolved = append(out.Resolved, b.Constraint)
+	}
 	for _, g := range a.Gained {
 		out.Gained = append(out.Gained, g.Pred)
 	}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/findings/engineread"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	foundryreadv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundryread/v1"
@@ -65,43 +66,37 @@ func (s *Service) readItemsAt(ctx context.Context, o *foundrymodel.FoundryOntolo
 	if err := json.Unmarshal(v.Definition, &def); err != nil || v.Format != foundrymodel.OntologyFormatAgentBundle {
 		return nil, status.Errorf(codes.Internal, "the load's version %s is not an ontology agent draft", v.ID)
 	}
+	// The version's mappings go with every read: the catalogue (`measures`) plans from them, and a grantee's reads narrow by them.
 	base := &foundryreadv1.ReadRequest{
 		WorkspaceId: o.WorkspaceID, OntologyId: o.ID, LoadId: load.ID, OntologyVersion: load.OntologyVersion(),
-		OntologyToml: def.OntologyTOML, AskedAt: asked.String(),
+		OntologyToml: def.OntologyTOML, MappingsToml: def.MappingsTOML, AskedAt: asked.String(),
 	}
 	if l, ok := granteeLoad(ctx); ok && l.Partial {
 		g, _ := access.GranteeFrom(ctx)
 		if base.VisibilityJson, err = s.granteeVisibility(ctx, g, load.ID); err != nil {
 			return nil, err
 		}
-		base.MappingsToml = def.MappingsTOML
 	}
 	out := make([]findings.Outcome, 0, len(items))
 	for len(items) > 0 {
 		n := min(len(items), ontologyagent.MaxReads)
-		raw, err := json.Marshal(items[:n])
+		call, err := engineread.NewCall(items[:n])
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "encode reads: %v", err)
 		}
-		req := proto.Clone(base).(*foundryreadv1.ReadRequest)
-		req.ReadsJson = string(raw)
-		resp, err := s.deps.FoundryRead.Read(ctx, req)
-		if err != nil {
-			return nil, err
-		}
-		var parsed struct {
-			Results []json.RawMessage `json:"results"`
-		}
-		if err := json.Unmarshal([]byte(resp.GetResultJson()), &parsed); err != nil || len(parsed.Results) != n {
-			return nil, status.Error(codes.Internal, "the graph reader returned a result Helix can't read")
-		}
-		for _, r := range parsed.Results {
-			o, err := findings.ParseOutcome(r)
+		res := call.Invalid() // every item refused by the contract, as the engine would
+		if call.Body != "" {
+			req := proto.Clone(base).(*foundryreadv1.ReadRequest)
+			req.ReadsJson = call.Body
+			resp, err := s.deps.FoundryRead.Read(ctx, req)
 			if err != nil {
+				return nil, err
+			}
+			if res, err = call.Parse(resp.GetResultJson(), 0); err != nil {
 				return nil, status.Errorf(codes.Internal, "the graph reader returned a result Helix can't read: %v", err)
 			}
-			out = append(out, o)
 		}
+		out = append(out, res.Outcomes...)
 		items = items[n:]
 	}
 	return out, nil
@@ -124,7 +119,19 @@ func (s *Service) huntSchema(ctx context.Context, o *foundrymodel.FoundryOntolog
 	if err != nil {
 		return findings.Schema{}, status.Errorf(codes.Internal, "the load's version %s does not read: %v", v.ID, err)
 	}
-	out, err := s.readItems(ctx, o, load, []json.RawMessage{json.RawMessage(`{"measures":{}}`)})
+	catalogue, err := ontologyagent.NewReads(ontologyagent.MeasuresRead{})
+	if err != nil {
+		return findings.Schema{}, status.Errorf(codes.Internal, "the catalogue read: %v", err)
+	}
+	raw, err := json.Marshal(catalogue)
+	if err != nil {
+		return findings.Schema{}, status.Errorf(codes.Internal, "the catalogue read: %v", err)
+	}
+	var asks []json.RawMessage
+	if err := json.Unmarshal(raw, &asks); err != nil {
+		return findings.Schema{}, status.Errorf(codes.Internal, "the catalogue read: %v", err)
+	}
+	out, err := s.readItems(ctx, o, load, asks)
 	if err != nil {
 		return findings.Schema{}, err
 	}

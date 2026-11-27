@@ -293,12 +293,15 @@ func (TwoProp) claim()    {}
 type Series interface{ series() }
 
 type (
-	// FromAnswer reads a bucketed group_count answer of evidence E at Pointer (the
-	// groups array), filled with zeros between its first and last bucket from the
-	// read's own bucket bounds.
+	// FromAnswer reads a bucketed answer of evidence E at Pointer (the groups array): a group_count's counts,
+	// filled with zeros between its first and last bucket from the read's own bucket bounds, or the Fn
+	// results of a fold.
 	FromAnswer struct {
 		E       EvidenceID
 		Pointer string
+		// Fn names the fold function whose result is each bucket's value ("sum", "avg"); empty for the counts
+		// of a group_count, and for those a bucket the answer lacks is zero, for a fold's a gap.
+		Fn string
 		// Bulk drops the buckets that hold an import day (a day 5% of the rows, and at least
 		// 20, share), found in two other evidence reads; nil keeps every bucket.
 		Bulk *BulkSource
@@ -886,6 +889,7 @@ func (ev *Evidence) rank(entity EntityRef) (int, error) {
 			} `json:"rows"`
 			Groups []struct {
 				Value json.RawMessage `json:"value"`
+				Key   json.RawMessage `json:"key"`
 			} `json:"groups"`
 		} `json:"result"`
 	}
@@ -900,6 +904,10 @@ func (ev *Evidence) rank(entity EntityRef) (int, error) {
 		cells = append(cells, r.Cells[0])
 	}
 	for _, g := range a.Result.Groups {
+		if len(g.Key) > 0 {
+			cells = append(cells, g.Key) // a fold's group
+			continue
+		}
 		cells = append(cells, g.Value)
 	}
 	return slices.IndexFunc(cells, func(c json.RawMessage) bool {
@@ -931,17 +939,11 @@ func (e env) evalOutlier(c Outlier) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if c.Group < 0 || c.Group >= len(g.Groups) || g.Total == nil || len(g.Fns) != 3 {
+	if c.Group < 0 || c.Group >= len(g.Groups) || g.Total == nil {
 		return Result{}, errors.New("outlier needs a fold of count, mean and variance with totals")
 	}
-	vals := func(vs []*float64) (n, m, v float64, ok bool) {
-		if len(vs) != 3 || vs[0] == nil || vs[1] == nil || vs[2] == nil {
-			return 0, 0, 0, false
-		}
-		return *vs[0], *vs[1], *vs[2], true
-	}
-	n1, m1, v1, ok1 := vals(g.Groups[c.Group].Values)
-	n, m, v, ok2 := vals(g.Total.Values)
+	n1, m1, v1, ok1 := spread(g.Groups[c.Group].Results)
+	n, m, v, ok2 := spread(g.Total.Results)
 	if !ok1 || !ok2 {
 		return Result{false, "a group without a mean or variance"}, nil
 	}

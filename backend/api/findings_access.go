@@ -222,33 +222,32 @@ func (s *Service) admitCall(ctx context.Context, sc *admitScope, items []json.Ra
 	if s.deps.FoundryRead == nil {
 		return nil, status.Error(codes.Unavailable, "findings can't be checked against your access here: graph reads are not available")
 	}
-	reads, err := json.Marshal([]any{map[string]any{"admit": map[string]any{"items": items}}})
+	reads, err := ontologyagent.NewReads(ontologyagent.AdmitRead{Items: items})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "encode admit: %v", err)
+	}
+	body, err := json.Marshal(reads)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "encode admit: %v", err)
 	}
 	req := proto.Clone(sc.req).(*foundryreadv1.ReadRequest) // a copy: the scope is shared by the batches
-	req.ReadsJson = string(reads)
+	req.ReadsJson = string(body)
 	resp, err := s.deps.FoundryRead.Read(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	var parsed struct {
-		Results []struct {
-			OK *struct {
-				Kind     string `json:"kind"`
-				Verdicts []struct {
-					Verdict string `json:"verdict"`
-				} `json:"verdicts"`
-			} `json:"ok"`
-		} `json:"results"`
+	res, err := ontologyagent.ParseReadResult([]byte(resp.GetResultJson()), reads, 0)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "the graph reader returned an access answer Helix can't read: %v", err)
 	}
-	if err := json.Unmarshal([]byte(resp.GetResultJson()), &parsed); err != nil || len(parsed.Results) != 1 || parsed.Results[0].OK == nil ||
-		parsed.Results[0].OK.Kind != "admit" || len(parsed.Results[0].OK.Verdicts) != len(items) {
+	answered, _ := res.Outcomes[0].(ontologyagent.Answered)
+	admit, ok := answered.Answer.(ontologyagent.AdmitAnswer)
+	if !ok || len(admit.Verdicts) != len(items) {
 		return nil, status.Error(codes.Internal, "the graph reader returned an access answer Helix can't read")
 	}
 	out := make([]bool, len(items))
-	for i, v := range parsed.Results[0].OK.Verdicts {
-		out[i] = v.Verdict == "whole"
+	for i, v := range admit.Verdicts {
+		_, out[i] = v.(ontologyagent.VerdictWhole)
 	}
 	return out, nil
 }

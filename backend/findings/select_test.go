@@ -56,7 +56,7 @@ func TestSelectPriority(t *testing.T) {
 		plan := Plan{Measures: []Planned{
 			planned("count|A", model.FamilyVolume, 1, false, TerminalStore),
 			planned("holds|f|A", model.FamilyFlags, 1, true, TerminalStore),
-			planned("window|A|p|0|30", model.FamilyTrend, 1, false, TerminalStore),
+			planned("window|A|p|0", model.FamilyTrend, 1, false, TerminalStore),
 			planned("count|B", model.FamilyVolume, 1, false, TerminalStore),
 		}}
 		last := map[string]Measure{}
@@ -107,16 +107,16 @@ func TestSelectBounds(t *testing.T) {
 	}
 	for ty := 0; ty < 10; ty++ {
 		for p := 0; p < 5; p++ {
-			ms = append(ms, planned(fmt.Sprintf("window|T%d|p%d|0|30", ty, p), model.FamilyTrend, 1, false, TerminalStore))
+			ms = append(ms, planned(fmt.Sprintf("window|T%d|p%d|0", ty, p), model.FamilyTrend, 1, false, TerminalStore))
 		}
 	}
 	for i := 0; i < 12; i++ {
-		ms = append(ms, planned(fmt.Sprintf("segmented|p|v%d|series|T|d|month|count", i), model.FamilyLongTrend, 1, false, TerminalStore))
+		ms = append(ms, planned(segmentedKey("series|T|d|month|count", "p", fmt.Sprintf("v%d", i)), model.FamilyLongTrend, 1, false, TerminalStore))
 	}
 	for i := 0; i < 6; i++ {
 		ms = append(ms, planned(fmt.Sprintf("series|T|d%d|month|sum:v", i), model.FamilyLongTrend, 1, false, TerminalStore))
 		ms = append(ms, planned(fmt.Sprintf("series|T|d%d|month|days:a", i), model.FamilyLongTrend, 1, false, TerminalStore))
-		ms = append(ms, planned(fmt.Sprintf("segmentedwindow|%d", i), model.FamilySegmentTrend, 1, false, TerminalStore))
+		ms = append(ms, planned(segmentedKey("window|T|d|0", "p", fmt.Sprintf("w%d", i)), model.FamilySegmentTrend, 1, false, TerminalStore))
 	}
 	sel := Select(SelectIn{Plan: Plan{Measures: ms}, Max: 1000})
 	count := map[model.FindingFamily]int{}

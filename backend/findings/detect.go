@@ -132,7 +132,7 @@ func (d *dctx) countTests() int {
 		}
 		switch m.Family {
 		case model.FamilyTrend, model.FamilySegmentTrend:
-			if strings.HasSuffix(strings.TrimSuffix(m.Key, "|"+KeyParts(m.Key)[len(KeyParts(m.Key))-1]), "|0") {
+			if _, back, ok := windowOf(m.Key); ok && back == 0 {
 				n++
 			}
 		case model.FamilyCycleTime, model.FamilyOutlier, model.FamilyCohort:
@@ -143,6 +143,23 @@ func (d *dctx) countTests() int {
 	}
 	return max(n, 1)
 }
+
+// windowOf reads a window's key, or a segmented window's: its type and date prop, and its back (WindowBack).
+func windowOf(key string) (w windowRef, back int, ok bool) {
+	parts := KeyParts(key)
+	if seg, isSeg := ParseSegmented(key); isSeg {
+		parts = KeyParts(seg.Of)
+		w.segProp, w.segment = seg.Prop, seg.Value
+	}
+	if len(parts) != 4 || parts[0] != "window" {
+		return windowRef{}, 0, false
+	}
+	back, ok = WindowBack(parts[3])
+	w.ty, w.prop = parts[1], parts[2]
+	return w, back, ok
+}
+
+type windowRef struct{ ty, prop, segProp, segment string }
 
 func (d *dctx) measures(family model.FindingFamily) []Measure {
 	var out []Measure
@@ -230,6 +247,41 @@ func (b *builder) ref(m Measure, recorded bool, ptr string) Ref {
 		v, err := valueAt(b.ev[i].Answer, ptr)
 		if err != nil {
 			b.err = fmt.Errorf("measure %s: %w", m.Key, err)
+			return Ref{}
+		}
+		if b.ev[i].Resolved == nil {
+			b.ev[i].Resolved = map[string]Value{}
+		}
+		b.ev[i].Resolved[ptr] = v
+	}
+	return Ref{E: id, Pointer: ptr}
+}
+
+// refPart is ref for one read of a measure that took several (a cohort's): the evidence is that read and its
+// answer as the engine gave it, so it replays on its own.
+func (b *builder) refPart(m Measure, part int, p Part, recorded bool, ptr string) Ref {
+	key := m.Key + "#" + strconv.Itoa(part) + "|" + strconv.FormatBool(recorded) + "|" + strconv.FormatUint(m.State.Rev, 10) + m.State.LoadID
+	id, ok := b.ids[key]
+	if !ok {
+		id = EvidenceID("e" + strconv.Itoa(len(b.ev)+1))
+		var at ReadAt = AtLive{m.Stamp()}
+		if recorded {
+			at = AtRecorded{m.Stamp()}
+		}
+		ev, err := NewEvidence(id, p.Read, at, p.Answer)
+		if err != nil {
+			b.err = err
+			return Ref{}
+		}
+		ev.Unfilled = m.Outcome.(Answered).Unfilled
+		b.ev = append(b.ev, ev)
+		b.ids[key] = id
+	}
+	i := slices.IndexFunc(b.ev, func(e Evidence) bool { return e.ID == id })
+	if _, done := b.ev[i].Resolved[ptr]; !done {
+		v, err := valueAt(b.ev[i].Answer, ptr)
+		if err != nil {
+			b.err = fmt.Errorf("measure %s part %d: %w", m.Key, part, err)
 			return Ref{}
 		}
 		if b.ev[i].Resolved == nil {
@@ -621,24 +673,24 @@ func (d *dctx) mixTry(m, base, total, baseTotal Measure, ty, prop, mover string,
 			curRefs, oldRefs := map[string]Operand{}, map[string]Operand{}
 			for _, g := range cg.Groups {
 				if !g.Null {
-					curRefs[g.Key] = b.ref(m, false, fmt.Sprintf("/result/groups/%d/count", g.Index))
+					curRefs[g.Key] = b.ref(m, false, cg.CountPointer(g.Index))
 				}
 			}
 			for _, g := range bg.Groups {
 				if !g.Null {
-					oldRefs[g.Key] = b.ref(base, true, fmt.Sprintf("/result/groups/%d/count", g.Index))
+					oldRefs[g.Key] = b.ref(base, true, bg.CountPointer(g.Index))
 				}
 			}
 			var label Ref
 			cShare, oShare := Operand(Const{Name: "zero", V: NumInt(0)}), Operand(Const{Name: "zero", V: NumInt(0)})
 			if cur >= 0 {
 				cShare = Ratio{curRefs[mover], nc}
-				label = b.ref(m, false, fmt.Sprintf("/result/groups/%d/value", cur))
+				label = b.ref(m, false, cg.KeyPointer(cur))
 			}
 			if old >= 0 {
 				oShare = Ratio{oldRefs[mover], nb}
 				if cur < 0 {
-					label = b.ref(base, true, fmt.Sprintf("/result/groups/%d/value", old))
+					label = b.ref(base, true, bg.KeyPointer(old))
 				}
 			}
 			if useTV {
@@ -681,20 +733,14 @@ type windowSet struct {
 func (d *dctx) windowSets(family model.FindingFamily) []windowSet {
 	sets := map[string]*windowSet{}
 	for _, m := range d.measures(family) {
-		parts := KeyParts(m.Key)
-		var ws windowSet
-		switch {
-		case family == model.FamilyTrend && len(parts) >= 5 && parts[0] == "window":
-			ws = windowSet{ty: parts[1], prop: parts[2], group: strings.Join(parts[:3], "|")}
-		case family == model.FamilySegmentTrend && len(parts) >= 8 && parts[0] == "segmented":
-			// segmented|<prop>|<value>|window|T|D|b|n
-			ws = windowSet{ty: parts[4], prop: parts[5], segment: parts[2], segProp: parts[1], group: strings.Join(parts[:6], "|")}
-		default:
+		w, back, ok := windowOf(m.Key)
+		if !ok || (family == model.FamilyTrend) != (w.segment == "" && w.segProp == "") {
 			continue
 		}
-		back, err := strconv.Atoi(parts[len(parts)-2])
-		if err != nil || back < 0 || back > 4 {
-			continue
+		// the group is the window without its back: window|T|D, or segmented|<window|T|D>|prop|value
+		ws := windowSet{ty: w.ty, prop: w.prop, segment: w.segment, segProp: w.segProp, group: "window|" + w.ty + "|" + w.prop}
+		if w.segProp != "" {
+			ws.group = "segmented|" + escapeKey(ws.group) + "|" + w.segProp + "|" + escapeKey(w.segment)
 		}
 		cur := sets[ws.group]
 		if cur == nil {
@@ -704,9 +750,6 @@ func (d *dctx) windowSets(family model.FindingFamily) []windowSet {
 		}
 		mm := m
 		cur.by[back] = &mm
-		if family == model.FamilySegmentTrend {
-			cur.prop = parts[5]
-		}
 	}
 	out := make([]windowSet, 0, len(sets))
 	for _, s := range sets {

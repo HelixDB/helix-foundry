@@ -2,6 +2,7 @@ package findings
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,14 +12,15 @@ import (
 
 func TestParsePlan(t *testing.T) {
 	raw := `{"kind":"measures","measures":[
-	 {"key":"series|T|d|month|count","family":"long_trend","types":["T"],"query":{"start":{"type":"T"}},"terminal":"store","time_dependent":false,"sources":["s1"],"requests":1,"basis":"b1"},
-	 {"key":"holds|late|T","family":"flags","types":["T"],"query":{"start":{"type":"T"}},"terminal":"rust","time_dependent":true,"sources":[],"basis":"b2"}],
+	 {"measure_key":"series|T|d|month|count","identity":"series|T|d|count","family":"long_trend","types":["T"],"query":{"start":{"type":"T"}},"more":[],"terminal":"store","time_dependent":false,"sources":["s1"],"requests":1,"basis":"b1"},
+	 {"measure_key":"holds|late|T","identity":"holds|late|T","family":"flags","types":["T"],"query":{"start":{"type":"T"}},"more":[],"terminal":"rust","time_dependent":true,"sources":[],"basis":"b2"},
+	 {"measure_key":"cohort|T|d|year|prop:s","identity":"cohort|T|d|prop:s","family":"cohort","types":["T"],"query":{"start":{"type":"T","where":[1]}},"more":[{"start":{"type":"T","where":[2]}},{"start":{"type":"T","where":[3]}}],"terminal":"store","time_dependent":false,"sources":[],"requests":3,"basis":"b3"}],
 	 "preds":[{"name":"late","kind":"derived","arity":1,"types":[["T"]],"derivable":true,"time_dependent":true,"terminal":"rust"}],
-	 "fills":{"T":["s1"]},"ends":{"T":"2026-10-27"},"left_out":3,"refused":[{"key":"x|y","error":"unknown"}]}`
+	 "fills":{"T":["s1"]},"ends":{"T":"2026-10-27"},"left_out":3,"refused":[{"measure_key":"x|y","error":"unknown"}]}`
 	p, err := ParsePlan([]byte(raw))
 	require.NoError(t, err)
-	require.Len(t, p.Measures, 2)
-	require.Equal(t, "series|T|d|count", p.Measures[0].Identity, "a series' identity omits its grain")
+	require.Len(t, p.Measures, 3)
+	require.Equal(t, "series|T|d|count", p.Measures[0].Identity, "a series' identity omits its grain, as the engine says")
 	require.Equal(t, TerminalRust, p.Measures[1].Terminal)
 	require.True(t, p.Measures[1].TimeDep)
 	require.Equal(t, uint32(1), *p.Measures[0].Requests)
@@ -28,13 +30,18 @@ func TestParsePlan(t *testing.T) {
 	require.Equal(t, []PlanRefusal{{"x|y", "unknown"}}, p.Refused)
 	require.True(t, p.Preds["late"].Derivable)
 	require.JSONEq(t, `{"query":{"start":{"type":"T"}}}`, string(p.Measures[0].Read()), "the query goes back byte for byte")
+	require.Len(t, p.Measures[0].Reads(), 1)
+	cohort := p.Measures[2].Reads()
+	require.Len(t, cohort, 3, "a cohort is its query and each of its more, in order")
+	require.JSONEq(t, `{"query":{"start":{"type":"T","where":[2]}}}`, string(cohort[1]))
 
 	for name, bad := range map[string]string{
 		"not json":     `{`,
 		"wrong kind":   `{"kind":"query"}`,
-		"bad family":   `{"kind":"measures","measures":[{"key":"k","family":"made_up","query":{},"terminal":"store"}]}`,
-		"no query":     `{"kind":"measures","measures":[{"key":"k","family":"volume","terminal":"store"}]}`,
-		"bad terminal": `{"kind":"measures","measures":[{"key":"k","family":"volume","query":{},"terminal":"mars"}]}`,
+		"bad family":   `{"kind":"measures","measures":[{"measure_key":"k","identity":"k","family":"made_up","query":{},"terminal":"store"}]}`,
+		"no query":     `{"kind":"measures","measures":[{"measure_key":"k","identity":"k","family":"volume","terminal":"store"}]}`,
+		"no identity":  `{"kind":"measures","measures":[{"measure_key":"k","family":"volume","query":{},"terminal":"store"}]}`,
+		"bad terminal": `{"kind":"measures","measures":[{"measure_key":"k","identity":"k","family":"volume","query":{},"terminal":"mars"}]}`,
 		"bad end":      `{"kind":"measures","measures":[],"ends":{"T":"soon"}}`,
 	} {
 		_, err := ParsePlan([]byte(bad))
@@ -48,7 +55,6 @@ func TestIdentityOfAndKeyParts(t *testing.T) {
 		"series|Invoice|issued_on|month|count":  "series|Invoice|issued_on|count",
 		"series|Invoice|issued_on|year|sum:amt": "series|Invoice|issued_on|sum:amt",
 		"cohort|Account|born|quarter|prop:x":    "cohort|Account|born|prop:x",
-		"segmented|p|v|series|T|D|month|count":  "segmented|p|v|series|T|D|month|count",
 	} {
 		require.Equal(t, want, IdentityOf(key))
 	}
@@ -121,17 +127,38 @@ func TestAnswerAccessors(t *testing.T) {
 
 	fold, err := Answered{Answer: foldAnswer(`["count","mean"]`, 2, foldTotal(10, 1, 10, 2.5), foldGroup(entityValue("A", "a1"), 4, 4, 2), foldGroup(`"x"`, 6, 6, 3))}.Groups()
 	require.NoError(t, err)
+	require.Equal(t, "fold", fold.Kind)
 	require.Equal(t, &EntityRef{"A", "a1"}, fold.Groups[0].Entity)
 	require.Equal(t, uint64(1), fold.LoadSkipped())
-	require.Equal(t, 2.5, *fold.Total.Values[1])
-	require.Equal(t, []string{"count", "mean"}, fold.Fns)
+	mean, ok := fold.Total.Result("avg")
+	require.True(t, ok)
+	require.Equal(t, 2.5, mean)
+	require.Equal(t, uint64(4), fold.Groups[0].Count, "a fold's count is its count function")
+	require.Equal(t, "/result/groups/1/results/count", fold.CountPointer(1))
+	require.Equal(t, "/result/groups/1/key", fold.KeyPointer(1))
+	require.Equal(t, "/result/groups/1/results/avg", fold.ResultPointer(1, "avg"))
+	require.Equal(t, "/result/groups/0/count", func() string { g, _ := Answered{Answer: groupsAnswer(1, "a", 1)}.Groups(); return g.CountPointer(0) }())
 
-	ga, err := Answered{Answer: query(`{"kind":"grouped_aggregate","groups":[{"value":{"type":"A","id":"a1","name":"n"},"aggregate":"2025-03-04","values":1},{"value":{"type":"A","id":"a2","name":"n"},"aggregate":"2025-03","values":1},{"value":{"type":"A","id":"a3","name":"n"},"aggregate":null,"values":0},{"value":{"type":"A","id":"a4","name":"n"},"aggregate":4.5,"values":2}],"total_groups":4}`)}.Groups()
+	dates, err := Answered{Answer: query(`{"kind":"fold","groups":[
+	 {"key":{"type":"A","id":"a1"},"results":{"max":"2025-03-04"},"values":1},
+	 {"key":{"type":"A","id":"a2"},"results":{"max":"2025-03"},"values":1},
+	 {"key":{"type":"A","id":"a3"},"results":{"max":null},"values":0,"skipped":1}],"total_groups":3,"total":{"results":{"max":"2025-03-04"},"values":2,"skipped":1}}`)}.Groups()
 	require.NoError(t, err)
-	require.Equal(t, OnDay(MustDay("2025-03-04")), *ga.Groups[0].Date)
-	require.False(t, ga.Groups[1].Date.Precise(), "a month is not a day")
-	require.Nil(t, ga.Groups[2].Values[0])
-	require.Equal(t, 4.5, *ga.Groups[3].Values[0])
+	require.Equal(t, OnDay(MustDay("2025-03-04")), dates.Groups[0].Dates["max"])
+	require.False(t, dates.Groups[1].Dates["max"].Precise(), "a month is not a day")
+	require.Empty(t, dates.Groups[2].Dates, "no day: its date was not to the day")
+	require.Equal(t, uint64(1), dates.Groups[2].Skipped)
+	require.Equal(t, OnDay(MustDay("2025-03-04")), *latestOf(dates.Groups[0].Dates))
+	require.Nil(t, latestOf(dates.Groups[2].Dates))
+
+	ga, err := Answered{Answer: query(`{"kind":"grouped_aggregate","groups":[{"value":"a","aggregate":null,"values":0},{"value":"b","aggregate":4.5,"values":2}],"total_groups":2}`)}.Groups()
+	require.NoError(t, err)
+	require.Nil(t, ga.Groups[0].Value)
+	require.Equal(t, 4.5, *ga.Groups[1].Value)
+	require.Equal(t, uint64(2), ga.Groups[1].Count)
+	require.Equal(t, "/result/groups/1/values", ga.CountPointer(1))
+	_, err = Answered{Answer: query(`{"kind":"fold","groups":[],"total_groups":0}`)}.Groups()
+	require.Error(t, err, "a fold has totals")
 	_, err = Answered{Answer: countAnswer(1)}.Groups()
 	require.Error(t, err)
 
@@ -160,17 +187,11 @@ func TestAnswerAccessors(t *testing.T) {
 	_, _, err = Answered{Answer: rowsAnswer(1, row(`5`))}.Newest()
 	require.Error(t, err)
 
-	cs, err := Answered{Answer: json.RawMessage(`{"kind":"cohort","buckets":[{"bucket":"2020","n":10,"x":2}]}`)}.Cohorts()
-	require.NoError(t, err)
-	require.Equal(t, []Cohort{{"2020", 10, 2}}, cs)
-	_, err = Answered{Answer: countAnswer(1)}.Cohorts()
-	require.Error(t, err)
-
 	require.Equal(t, "/result/count", ResultPointer("/count"))
 }
 
 func TestImpactAndLeaves(t *testing.T) {
-	im, err := ParseImpact(json.RawMessage(`{"kind":"impact","opened":["c1"],"resolved":["c2"],"gained":[{"pred":"g","args":[]}],"lost":[{"pred":"late","args":[]}]}`))
+	im, err := ParseImpact(json.RawMessage(`{"kind":"impact","opened":[{"constraint":"c1","severity":"warn","entities":[]}],"resolved":[{"constraint":"c2","severity":"info","entities":[{"type":"A","id":"a"}]}],"gained":[{"pred":"g","args":[]}],"lost":[{"pred":"late","args":[]}]}`))
 	require.NoError(t, err)
 	require.Equal(t, Impact{Opened: []string{"c1"}, Resolved: []string{"c2"}, Gained: []string{"g"}, Lost: []string{"late"}}, im)
 	_, err = ParseImpact(json.RawMessage(`{"kind":"query"}`))
@@ -216,4 +237,85 @@ func TestNewMeasureAndPlannedRead(t *testing.T) {
 	require.Equal(t, Stamp{LoadID: "l", VersionID: "v", State: LoadState{"l", 4}, AskedOn: today}, m.Stamp())
 	_, ok := m.Answer()
 	require.True(t, ok)
+}
+
+func TestSegmentedWindowAndEscapedKeys(t *testing.T) {
+	key := segmentedKey("window|Invoice|issued_on|364", "status", "past|due: 100%")
+	require.Equal(t, "segmented|window%7CInvoice%7Cissued_on%7C364|status|past%7Cdue%3A 100%25", key)
+	seg, ok := ParseSegmented(key)
+	require.True(t, ok)
+	require.Equal(t, SegmentedKey{Of: "window|Invoice|issued_on|364", Prop: "status", Value: "past|due: 100%"}, seg)
+	w, back, ok := windowOf(key)
+	require.True(t, ok)
+	require.Equal(t, windowRef{ty: "Invoice", prop: "issued_on", segProp: "status", segment: "past|due: 100%"}, w)
+	require.Equal(t, 4, back, "a year ago is 364 days back")
+	w, back, ok = windowOf("window|Invoice|issued_on|2")
+	require.True(t, ok)
+	require.Equal(t, windowRef{ty: "Invoice", prop: "issued_on"}, w)
+	require.Equal(t, 2, back)
+	for _, bad := range []string{"window|Invoice|issued_on|5", "window|Invoice|issued_on", "count|Invoice", "segmented|window|a|b", "segmented|x%ZZ|p|v", "segmented|x%|p|v"} {
+		_, _, ok := windowOf(bad)
+		require.False(t, ok, bad)
+	}
+	for _, f := range []struct {
+		field string
+		back  int
+		ok    bool
+	}{{"0", 0, true}, {"3", 3, true}, {"364", 4, true}, {"4", 0, false}, {"30", 0, false}, {"", 0, false}} {
+		back, ok := WindowBack(f.field)
+		require.Equal(t, f.ok, ok, f.field)
+		require.Equal(t, f.back, back, f.field)
+	}
+}
+
+func TestMeasureOfSeveralReads(t *testing.T) {
+	p := Planned{Key: "cohort|T|d|year|prop:s", Identity: "cohort|T|d|prop:s", Family: model.FamilyCohort, Types: []string{"T"}, Basis: "b",
+		Query: json.RawMessage(`{"start":{"type":"T","where":[1]}}`), More: []json.RawMessage{json.RawMessage(`{"start":{"type":"T","where":[2]}}`)}}
+	at := Stamp{LoadID: "l", VersionID: "v", State: LoadState{LoadID: "l", Rev: 1}, AskedOn: today}
+	a1, a2 := Answered{Answer: countAnswer(1)}, Answered{Answer: countAnswer(2)}
+	m, err := NewMeasureOf(p, []Outcome{a1, a2}, at, []uint32{1, 2})
+	require.NoError(t, err)
+	require.Equal(t, uint32(3), m.Requests)
+	require.JSONEq(t, string(p.Read()), string(m.Read), "the first read is the measure's")
+	parts, err := m.Parts()
+	require.NoError(t, err)
+	require.Len(t, parts, 2)
+	require.JSONEq(t, string(countAnswer(2)), string(parts[1].Answer))
+	require.JSONEq(t, `{"query":{"start":{"type":"T","where":[2]}}}`, string(parts[1].Read))
+	_, ok := m.Usable()
+	require.True(t, ok)
+
+	t.Run("one failed read fails the measure", func(t *testing.T) {
+		m, err := NewMeasureOf(p, []Outcome{a1, Failed{Code: "budget"}}, at, []uint32{1, 0})
+		require.NoError(t, err)
+		require.Equal(t, Failed{Code: "budget"}, m.Outcome)
+	})
+	t.Run("an unfilled part makes it unfilled", func(t *testing.T) {
+		m, err := NewMeasureOf(p, []Outcome{a1, Answered{Answer: countAnswer(2), Unfilled: true}}, at, []uint32{1, 1})
+		require.NoError(t, err)
+		_, ok := m.Usable()
+		require.False(t, ok)
+	})
+	t.Run("more than a row keeps fails the measure", func(t *testing.T) {
+		big := Answered{Answer: json.RawMessage(`{"kind":"query","pad":"` + strings.Repeat("x", MaxMeasureAnswer) + `"}`)}
+		m, err := NewMeasureOf(p, []Outcome{a1, big}, at, []uint32{1, 1})
+		require.NoError(t, err)
+		require.Equal(t, Failed{Code: "too_large"}, m.Outcome)
+	})
+	t.Run("one read is as NewMeasure makes it", func(t *testing.T) {
+		single := Planned{Key: "count|T", Identity: "count|T", Family: model.FamilyVolume, Query: json.RawMessage(`{"start":{"type":"T"}}`)}
+		m, err := NewMeasureOf(single, []Outcome{a1}, at, []uint32{4})
+		require.NoError(t, err)
+		require.Equal(t, a1, m.Outcome)
+		require.Equal(t, uint32(4), m.Requests)
+		parts, err := m.Parts()
+		require.NoError(t, err)
+		require.Len(t, parts, 1)
+	})
+	t.Run("outcomes and reads must match", func(t *testing.T) {
+		_, err := NewMeasureOf(p, []Outcome{a1}, at, []uint32{1})
+		require.Error(t, err)
+		_, err = Measure{Key: "k", Outcome: Failed{Code: "budget"}}.Parts()
+		require.Error(t, err)
+	})
 }

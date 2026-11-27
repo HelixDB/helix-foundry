@@ -1,7 +1,9 @@
 package findings
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -215,7 +217,7 @@ func TestSegmentTrend(t *testing.T) {
 	f := newFixture()
 	f.add("values|Account|segment", model.FamilyMix, "Account", groupsAnswer(2, "Enterprise", 300, "SMB", 100), nil)
 	for back, n := range map[int]int{0: 60, 1: 41, 2: 42, 3: 40, 4: 20} {
-		k := fmt.Sprintf("segmented|segment|Enterprise|window|Account|created_on|%d|30", back)
+		k := segmentedKey(windowKey("Account", "created_on", back), "segment", "Enterprise")
 		f.cur[k] = measure(k, model.FamilySegmentTrend, []string{"Account"}, countAnswer(n), newState, today)
 	}
 	out := Detect(f.in())
@@ -268,22 +270,27 @@ func TestGoalProgress(t *testing.T) {
 }
 
 func TestCohort(t *testing.T) {
-	cohort := func(xs ...int) []byte {
-		bs := ""
-		for i, x := range xs {
-			if i > 0 {
-				bs += ","
-			}
-			bs += fmt.Sprintf(`{"bucket":"%d","n":100,"x":%d}`, 2020+i, x)
+	key := "cohort|Account|created_on|year|prop:renewed"
+	cohorts := func(f *detectFixture, xs ...int) {
+		ns := make([]int, len(xs))
+		for i := range ns {
+			ns[i] = 100
 		}
-		return []byte(`{"kind":"cohort","buckets":[` + bs + `]}`)
+		f.cur[key] = cohortMeasure(key, "Account", "created_on", 2020, ns, xs)
 	}
 	f := newFixture()
-	f.add("cohort|Account|created_on|year|prop:renewed", model.FamilyCohort, "Account", cohort(12, 30, 14, 15, 16), nil)
+	cohorts(f, 12, 30, 14, 15, 16)
 	out := Detect(f.in())
 	s := signalByFamily(t, out, model.FamilyCohort, model.FindingInsight)
 	requireVerified(t, f, out, s)
-	require.Equal(t, "The 2021 cohort of Account has 30% renewed, against 12% before it and 14% after.", textOf(s))
+	require.Equal(t, "The 2021-01-01 cohort of Account has 30% renewed, against 12% before it and 14% after.", textOf(s))
+	p, _ := f.cur[key].Parts()
+	require.Len(t, p, 5, "each cohort is a read of its own, as the engine plans it")
+	var proof Proof
+	for _, v := range []Verdict{Gate(s.Candidate(), f.run())} {
+		proof = v.(Verified).Candidate.Proof
+	}
+	require.Len(t, proof.Evidence, 3, "the cohort and its two neighbours, each a replayable read")
 
 	for name, xs := range map[string][]int{
 		"equal shares":                  {20, 20, 20, 20, 20},
@@ -293,8 +300,69 @@ func TestCohort(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture()
-			f.add("cohort|Account|created_on|year|prop:renewed", model.FamilyCohort, "Account", cohort(xs...), nil)
+			cohorts(f, xs...)
 			require.Empty(t, signalIDs(Detect(f.in())))
 		})
 	}
+	t.Run("cohorts whose groups are not all there cannot be told", func(t *testing.T) {
+		f := newFixture()
+		cohorts(f, 12, 30, 14, 15, 16)
+		parts, _ := f.cur[key].Parts()
+		for i := range parts {
+			parts[i].Answer = json.RawMessage(strings.Replace(string(parts[i].Answer), `"total_groups":2`, `"total_groups":25`, 1))
+		}
+		raw, _ := json.Marshal(map[string]any{"kind": "parts", "parts": parts})
+		m := f.cur[key]
+		m.Outcome = Answered{Answer: raw}
+		f.cur[key] = m
+		require.Empty(t, signalIDs(Detect(f.in())))
+	})
+	t.Run("a has outcome counts from the series of the born prop", func(t *testing.T) {
+		hasKey := "cohort|Account|created_on|year|has:billed_to:out:Invoice"
+		p := Planned{Key: hasKey, Identity: hasKey, Family: model.FamilyCohort, Types: []string{"Account"}, Basis: "b"}
+		var outcomes []Outcome
+		var requests []uint32
+		for i, x := range []int{10, 45, 12, 14, 15} {
+			from, to := fmt.Sprintf("%d-01-01", 2020+i), fmt.Sprintf("%d-01-01", 2021+i)
+			q := fmt.Sprintf(`{"start":{"type":"Account","where":[{"prop":"created_on","op":">=","value":%q},{"prop":"created_on","op":"<","value":%q}]},"filters":[{"at":0,"has":{"via":"billed_to","dir":"out","to":"Invoice"}}],"return":{"count":{"distinct_at":0}}}`, from, to)
+			if i == 0 {
+				p.Query = json.RawMessage(q)
+			} else {
+				p.More = append(p.More, json.RawMessage(q))
+			}
+			outcomes = append(outcomes, Answered{Answer: json.RawMessage(fmt.Sprintf(`{"kind":"query","query_echo":%s,"result":{"kind":"count","count":%d},"stats":{"matched":1,"patterns":1,"terminal":"store"}}`, q, x))})
+			requests = append(requests, 1)
+		}
+		m, err := NewMeasureOf(p, outcomes, Stamp{LoadID: testLoad, VersionID: testVersion, State: newState, AskedOn: today}, requests)
+		require.NoError(t, err)
+		build := func(withSeries bool) *detectFixture {
+			f := newFixture()
+			f.cur[hasKey] = m
+			if withSeries {
+				// 120 months from 2016-01, 100 entities born in each of the cohorts' years: 25, 25, 25 and 25 a quarter
+				labels := monthLabels("2016-01-01", 120)
+				counts := make([]int, 120)
+				for i := range counts {
+					counts[i] = 8
+					if i >= 48 { // from 2020
+						counts[i] = 0
+						if i%3 == 0 {
+							counts[i] = 100 / 4 * 1
+						}
+					}
+				}
+				f.cur["series|Account|created_on|month|count"] = measure("series|Account|created_on|month|count", model.FamilyLongTrend, []string{"Account"},
+					seriesAnswer(GrainMonth, "2016-01-01", "2026-01-01", labels, counts, 0), newState, today)
+			}
+			return f
+		}
+		require.Empty(t, signalIDs(Detect(build(false).in())), "no series, no whole to take a share of")
+		f := build(true)
+		out := Detect(f.in())
+		var found bool
+		for _, s := range out.Signals {
+			found = found || s.Family == model.FamilyCohort
+		}
+		require.True(t, found, "%v", signalIDs(out))
+	})
 }

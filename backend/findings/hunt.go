@@ -237,8 +237,16 @@ func sortedStrings(s []string) []string { sort.Strings(s); return s }
 
 // ---- screening ----
 
-// ScreenRead is one read of a screen: an entity-grouped count, or an entity-grouped latest date, of a
-// criterion query over a page of subjects.
+// latestOf is a fold group's greatest day (`max`), nil when it has none.
+func latestOf(dates map[string]Period) *Period {
+	if p, ok := dates["max"]; ok {
+		return &p
+	}
+	return nil
+}
+
+// ScreenRead is one read of a screen: an entity-grouped count (a fold of `count`, grouped by the subject), or an
+// entity-grouped latest date (a fold of `max`), of a criterion query over a page of subjects.
 type ScreenRead struct {
 	ID        string
 	Role      Role
@@ -289,7 +297,9 @@ func (c Criteria) ScreenReads(ids []string) ([]ScreenRead, error) {
 				out = append(out, ScreenRead{ID: fmt.Sprintf("%s.%d.%s", rc.Name, i, suffix), Role: rc.Role, Criterion: rc.Name, Branch: i, Alt: rc.Alt, Dates: dates, Read: read})
 				return nil
 			}
-			if err := make1(map[string]any{"group_count": map[string]any{"at": 0, "limit": ScreenPage}}, false); err != nil {
+			// the entities at the query's last position, counted for each subject: a subject with none has no group
+			count := map[string]any{"fns": []string{"count"}, "at": len(q.Steps), "prop": "name", "group_by": map[string]any{"at": 0}, "limit": ScreenPage}
+			if err := make1(map[string]any{"aggregate": count}, false); err != nil {
 				return nil, err
 			}
 			if rc.Date != nil {
@@ -297,7 +307,7 @@ func (c Criteria) ScreenReads(ids []string) ([]ScreenRead, error) {
 				if err != nil {
 					return nil, err
 				}
-				agg := map[string]any{"fn": "max", "at": at, "prop": prop, "group_by": map[string]any{"at": 0}, "limit": ScreenPage}
+				agg := map[string]any{"fns": []string{"max"}, "at": at, "prop": prop, "group_by": map[string]any{"at": 0}, "limit": ScreenPage}
 				if err := make1(map[string]any{"aggregate": agg}, true); err != nil {
 					return nil, err
 				}
@@ -377,7 +387,7 @@ func (c Criteria) Screen(ids []string, outcomes map[string]Outcome) ([]Screened,
 				continue
 			}
 			if r.Dates {
-				bi.dates[grp.Entity.ID] = grp.Date
+				bi.dates[grp.Entity.ID] = latestOf(grp.Dates)
 			} else {
 				bi.present[grp.Entity.ID] = true
 			}

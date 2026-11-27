@@ -216,7 +216,7 @@ func TestLongTrendRampAndSegmentShare(t *testing.T) {
 			f.cur[key] = measure(key, model.FamilyLongTrend, []string{"Deal"}, seriesAnswer(GrainMonth, from, monthEnd(from, n), labels, counts, 0), newState, today)
 		}
 		mk("series|Deal|created_on|month|count", total)
-		mk("segmented|segment|devtools|series|Deal|created_on|month|count", part)
+		mk(segmentedKey("series|Deal|created_on|month|count", "segment", "devtools"), part)
 		f.add("values|Deal|segment", model.FamilyMix, "Deal", groupsAnswer(2, "devtools", 900, "other", 800), nil)
 		out := Detect(f.in())
 		var share *Signal

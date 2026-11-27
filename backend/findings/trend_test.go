@@ -54,9 +54,9 @@ func TestSeriesFromAnswer(t *testing.T) {
 		require.NoError(t, err)
 		require.InDelta(t, 25, sd.obs.At(0).V, 1e-12, "a share is in percent, so the effect floors mean points")
 	})
-	t.Run("a grouped aggregate leaves a bucket with none as a gap", func(t *testing.T) {
-		ga := json.RawMessage(`{"kind":"query","query_echo":{"return":{"aggregate":{"group_by":{"at":0,"prop":"d","bucket":{"grain":"quarter","from":"2024-01-01","to":"2025-01-01"}}}}},"result":{"kind":"grouped_aggregate","groups":[{"value":"2024-Q1","aggregate":10.5,"values":3},{"value":"2024-Q3","aggregate":null,"values":0},{"value":"2024-Q4","aggregate":12,"values":2}],"total_groups":3}}`)
-		sd, err := newEnv([]Evidence{{ID: "a", Answer: ga}}).seriesData(FromAnswer{E: "a"}, nil)
+	t.Run("a fold leaves a bucket with none as a gap", func(t *testing.T) {
+		ga := json.RawMessage(`{"kind":"query","query_echo":{"return":{"aggregate":{"group_by":{"at":0,"prop":"d","bucket":{"grain":"quarter","from":"2024-01-01","to":"2025-01-01"}}}}},"result":{"kind":"fold","groups":[{"key":"2024-Q1","results":{"count":3,"sum":10.5},"values":3},{"key":"2024-Q3","results":{"count":0,"sum":null},"values":0},{"key":"2024-Q4","results":{"count":2,"sum":12},"values":2}],"total_groups":3,"total":{"results":{"count":5,"sum":22.5},"values":5}}}`)
+		sd, err := newEnv([]Evidence{{ID: "a", Answer: ga}}).seriesData(FromAnswer{E: "a", Fn: "sum"}, nil)
 		require.NoError(t, err)
 		require.Equal(t, 2, sd.obs.Len())
 		require.Equal(t, GrainQuarter, sd.grain)

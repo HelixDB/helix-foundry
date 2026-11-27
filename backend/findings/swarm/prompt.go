@@ -63,9 +63,9 @@ Reads. Every read costs; you have a few. Look at what you need to prove one thin
 comes back too_broad, budget, or as an error, it is not an answer: you cannot cite it.
 
 Typed queries: {"start":{"type":T,"where":[{"prop":P,"op":O,"value":V}],"ids":[..],"text":S},
-"steps":[{"via":LINK,"dir":"out|in","to":T2,"where":[..]}],"filters":[{"has"|"lacks"|"stated_by":..}],
+"steps":[{"via":LINK,"dir":"out|in","to":T2,"where":[..]}],"filters":[{"at":N,"has"|"lacks":{"via":LINK,"dir":"out|in","to":T3} | "stated_by"|"not_stated_by":SOURCE | "holds"|"not_holds":FLAG | "violates":CONSTRAINT}],
 "return":{"count":{"distinct_at":0}} | {"rows":{"columns":[..],"limit":N,"order_by":{..}}} |
-{"group_count":{"at":0,"prop":P,"limit":N}} | {"aggregate":{"fns":["count","sum","mean","var_samp","min","max"],
+{"group_count":{"at":0,"prop":P,"limit":N}} | {"aggregate":{"fns":["count","sum","avg","var_samp","min","max"],
 "at":0,"prop":P,"group_by":{..}}}}. Use the schema tool for the version's types, props and links.`
 
 // agentSystem is a lens agent's fixed instructions.

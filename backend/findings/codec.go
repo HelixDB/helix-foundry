@@ -294,7 +294,7 @@ func encSeries(s Series) any {
 		if s.Bulk != nil {
 			bulk = obj{"values": s.Bulk.Values, "count": s.Bulk.Count}
 		}
-		return tagged("answer", "e", s.E, "p", s.Pointer, "bulk", bulk)
+		return tagged("answer", "e", s.E, "p", s.Pointer, "fn", s.Fn, "bulk", bulk)
 	case FromHistory:
 		return tagged("history", "e", s.E)
 	case FromShare:
@@ -312,15 +312,16 @@ func decSeries(raw json.RawMessage) (Series, error) {
 	case "answer":
 		e, err1 := get[EvidenceID](m, "e")
 		p, err2 := get[string](m, "p")
+		fn, err4 := get[string](m, "fn")
 		bulk, err3 := get[*struct {
 			Values EvidenceID `json:"values"`
 			Count  EvidenceID `json:"count"`
 		}](m, "bulk")
-		s := FromAnswer{E: e, Pointer: p}
+		s := FromAnswer{E: e, Pointer: p, Fn: fn}
 		if bulk != nil {
 			s.Bulk = &BulkSource{bulk.Values, bulk.Count}
 		}
-		return s, errors.Join(err1, err2, err3)
+		return s, errors.Join(err1, err2, err3, err4)
 	case "history":
 		e, err := get[EvidenceID](m, "e")
 		return FromHistory{e}, err

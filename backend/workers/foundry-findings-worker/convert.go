@@ -33,7 +33,7 @@ func toRow(m findings.Measure, at time.Time) (model.FoundryFindingsMeasure, erro
 // fromRow is a stored measure read back. Types come from the plan, which the row does not keep.
 func fromRow(row model.FoundryFindingsMeasure, types []string) findings.Measure {
 	m := findings.Measure{
-		Key: row.Key, Identity: findings.IdentityOf(row.Key), Family: row.Family, Types: types, Basis: row.Basis, Read: row.Read,
+		Key: row.Key, Identity: row.Identity, Family: row.Family, Types: types, Basis: row.Basis, Read: row.Read,
 		State: findings.LoadState{LoadID: row.LoadID, Rev: row.LoadRev}, VersionID: row.VersionID, AskedOn: findings.DayOf(row.AskedOn),
 		TimeDep: row.TimeDep, Requests: row.Requests,
 	}

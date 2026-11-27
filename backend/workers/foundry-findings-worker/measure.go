@@ -112,11 +112,15 @@ func (rc *runCtx) measure(ctx context.Context) error {
 	}
 	rc.cur = fresh
 	for _, m := range fresh {
-		if a, ok := m.Answer(); ok {
-			if k, err := findings.ReadKey(m.Read); err == nil {
-				rc.answers[k] = a.Answer
+		if _, ok := m.Answer(); ok {
+			parts, err := m.Parts()
+			if err != nil {
+				return err
 			}
-			rc.names.learn(a.Answer)
+			for _, p := range parts {
+				rc.remember(p.Read, p.Answer)
+				rc.names.learn(p.Answer)
+			}
 		}
 	}
 	if err := rc.save(ctx, sel, fresh, byKey, identities); err != nil {
@@ -147,10 +151,19 @@ func (rc *runCtx) loadPlan(ctx context.Context) error {
 	for src, d := range syncs {
 		syncDays[src] = d.String()
 	}
-	planItem, err := json.Marshal(map[string]any{"measures": map[string]any{"syncs": syncDays}})
+	item, err := ontologyagent.NewReads(ontologyagent.MeasuresRead{Syncs: syncDays})
 	if err != nil {
 		return err
 	}
+	raw, err := json.Marshal(item)
+	if err != nil {
+		return err
+	}
+	var planItems []json.RawMessage
+	if err := json.Unmarshal(raw, &planItems); err != nil {
+		return err
+	}
+	planItem := planItems[0]
 	reply, err := rc.rd.Read(ctx, []json.RawMessage{planItem})
 	if err != nil {
 		return rc.stopFor(err)
@@ -280,9 +293,10 @@ func skipOf(why ReadFailure) model.FindingSkip {
 // readBatch reads one batch. A call too large or too slow is read again as two halves, down to one
 // read, which is then a budget skip.
 func (rc *runCtx) readBatch(ctx context.Context, batch []findings.Planned, fresh map[string]findings.Measure) error {
-	items := make([]json.RawMessage, len(batch))
-	for i, p := range batch {
-		items[i] = p.Read()
+	// each planned measure is one read, a cohort's several, in order
+	var items []json.RawMessage
+	for _, p := range batch {
+		items = append(items, p.Reads()...)
 	}
 	reply, err := rc.rd.Read(ctx, items)
 	var re *ReadError
@@ -296,14 +310,20 @@ func (rc *runCtx) readBatch(ctx context.Context, batch []findings.Planned, fresh
 	if err != nil {
 		return err
 	}
-	for i, p := range batch {
-		switch {
-		case reply.Overlapped:
+	next := 0
+	for _, p := range batch {
+		n := len(p.Reads())
+		outcomes, requests := reply.Outcomes[next:next+n], reply.Requests[next:next+n]
+		next += n
+		if reply.Overlapped {
 			rc.cov.skip(p, model.SkipOverlapped{})
 			continue
 		}
-		m := findings.NewMeasure(p, reply.Outcomes[i], reply.Stamp, reply.Requests[i])
-		switch o := reply.Outcomes[i].(type) {
+		m, err := findings.NewMeasureOf(p, outcomes, reply.Stamp, requests)
+		if err != nil {
+			return err
+		}
+		switch o := m.Outcome.(type) {
 		case findings.Failed:
 			rc.cov.skip(p, o.Skip())
 		case findings.Answered:

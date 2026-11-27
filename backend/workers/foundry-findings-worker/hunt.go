@@ -883,8 +883,8 @@ func (rc *runCtx) bulkDays(ctx context.Context, crit findings.Criteria) (map[str
 		for _, grp := range g.Groups {
 			total += grp.Count
 		}
-		if g.Total != nil && g.Total.Count > total {
-			total = g.Total.Count
+		if g.Total != nil && g.Total.Values > total {
+			total = g.Total.Values
 		}
 		for _, grp := range g.Groups {
 			if grp.Count >= 20 && float64(grp.Count) >= 0.05*float64(total) {

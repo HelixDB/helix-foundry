@@ -209,10 +209,7 @@ func (e env) seriesData(s Series, since *Day) (seriesData, error) {
 			return seriesData{}, err
 		}
 		counts := groups.Groups
-		zeroFill := true
-		if r, err := a.result(); err == nil && r.Kind == "grouped_aggregate" {
-			zeroFill = false
-		}
+		zeroFill := s.Fn == ""
 		vals := map[int32]float64{}
 		for _, grp := range counts {
 			if grp.Null {
@@ -224,10 +221,11 @@ func (e env) seriesData(s Series, since *Day) (seriesData, error) {
 			}
 			v := float64(grp.Count)
 			if !zeroFill {
-				if len(grp.Values) != 1 || grp.Values[0] == nil {
+				fv, ok := grp.Result(s.Fn)
+				if !ok {
 					continue
 				}
-				v = *grp.Values[0]
+				v = fv
 			}
 			vals[BucketT(g, p)] = v
 		}

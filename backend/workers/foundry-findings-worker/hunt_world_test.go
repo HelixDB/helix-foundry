@@ -239,26 +239,26 @@ func (w *world) answer(item string) (string, bool) {
 			}
 		}
 		return queryAnswer(fmt.Sprintf(`{"kind":"rows","rows":[%s],"total":%d}`, strings.Join(out, ","), len(out))), true
-	case read.Query.Return["group_count"] != nil: // a screen's count
-		var groups []string
-		for _, id := range ids {
-			if c := w.get(id); c != nil {
-				if _, ok := c.presence(crit, value); ok {
-					groups = append(groups, fmt.Sprintf(`{"value":%s,"count":1}`, ent(id)))
-				}
-			}
-		}
-		return queryAnswer(fmt.Sprintf(`{"kind":"group_count","groups":[%s],"total_groups":%d}`, strings.Join(groups, ","), len(groups))), true
-	case read.Query.Return["aggregate"] != nil: // a screen's latest date
+	case read.Query.Return["aggregate"] != nil && strings.Contains(string(read.Query.Return["aggregate"]), `"max"`): // a screen's latest date
 		var groups []string
 		for _, id := range ids {
 			if c := w.get(id); c != nil {
 				if d, ok := c.presence(crit, value); ok {
-					groups = append(groups, fmt.Sprintf(`{"value":%s,"aggregate":%q,"values":1}`, ent(id), d))
+					groups = append(groups, fmt.Sprintf(`{"key":%s,"results":{"max":%q},"values":1}`, ent(id), d))
 				}
 			}
 		}
-		return queryAnswer(fmt.Sprintf(`{"kind":"grouped_aggregate","groups":[%s],"total_groups":%d}`, strings.Join(groups, ","), len(groups))), true
+		return queryAnswer(fmt.Sprintf(`{"kind":"fold","groups":[%s],"total_groups":%d,"total":{"results":{"max":null},"values":%d}}`, strings.Join(groups, ","), len(groups), len(groups))), true
+	case read.Query.Return["aggregate"] != nil: // a screen's count for each subject
+		var groups []string
+		for _, id := range ids {
+			if c := w.get(id); c != nil {
+				if _, ok := c.presence(crit, value); ok {
+					groups = append(groups, fmt.Sprintf(`{"key":%s,"results":{"count":1},"values":1}`, ent(id)))
+				}
+			}
+		}
+		return queryAnswer(fmt.Sprintf(`{"kind":"fold","groups":[%s],"total_groups":%d,"total":{"results":{"count":%d},"values":%d}}`, strings.Join(groups, ","), len(groups), len(groups), len(groups))), true
 	}
 	return "", false
 }
