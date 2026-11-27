@@ -69,15 +69,17 @@ type Hunt = Extract<Goal, { kind: "hunt" }>;
 /**
  * An ontology's goals, inside its scope: the full panel on the Decisions
  * page, or `compact` for the overview, which leaves out the criteria and
- * variants.
+ * variants. `quiet` shows nothing until the goals have been read (a page
+ * that offers them as a side note).
  */
-export function GoalsPanel({ compact }: { compact?: boolean }) {
+export function GoalsPanel({ compact, quiet }: { compact?: boolean; quiet?: boolean }) {
   const { id: ws, role, grantee } = useWorkspace(),
     { id: o } = useOntology();
   const goals = useQuery(goalQueries.list(ws, o));
   const author = canAuthorGoals(role, grantee);
   const [editing, setEditing] = useState<Goal | "new" | null>(null);
   const list = goals.data ?? [];
+  if (quiet && !goals.data) return null;
   const limits = goalLimits(list);
   return (
     <Panel
