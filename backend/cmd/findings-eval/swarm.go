@@ -83,6 +83,15 @@ func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScri
 	sc := selfScene()
 	sc.Stamp, sc.Schema, sc.Plan.Fills, sc.Tests = w.stamp, schema, schema.Fills, max(rep.Out.Tests, 1)
 	sc.Now = w.stamp.AskedOn.Time()
+	if len(rec.Plan) > 0 {
+		plan, err := findings.ParsePlan(rec.Plan)
+		if err != nil {
+			return nil, err
+		}
+		sc.Plan.Preds = plan.Preds
+	} else if sc.Plan.Preds, err = score.SamplePreds(filepath.Join(p.root, "backend", "sample", fixture+".json")); err != nil {
+		return nil, err
+	}
 	if fixture == "acme" {
 		sc.Goals = map[findings.GoalID]findings.Goal{acmeRenewalsGoal.ID: acmeRenewalsGoal}
 	}

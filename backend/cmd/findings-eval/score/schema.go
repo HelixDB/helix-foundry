@@ -68,6 +68,32 @@ func SampleSchema(path string) (findings.Schema, error) {
 	return out, nil
 }
 
+// SamplePreds are the predicates a sample's ontology plans, for a recording that holds no catalogue answer: its rules
+// (derived), as the version's rule names.
+func SamplePreds(path string) (map[string]findings.PredInfo, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var bundle struct {
+		OntologyTOML string `json:"ontology_toml"`
+	}
+	if err := json.Unmarshal(raw, &bundle); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	var ont struct {
+		Rules map[string]struct{} `toml:"rules"`
+	}
+	if _, err := toml.Decode(bundle.OntologyTOML, &ont); err != nil {
+		return nil, fmt.Errorf("%s ontology: %w", path, err)
+	}
+	out := map[string]findings.PredInfo{}
+	for name := range ont.Rules {
+		out[name] = findings.PredInfo{Name: name, Kind: "derived", Arity: 1, Derivable: true}
+	}
+	return out, nil
+}
+
 func propType(kind string) findings.PropType {
 	switch strings.ToLower(kind) {
 	case "date":
