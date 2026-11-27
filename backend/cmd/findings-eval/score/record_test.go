@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	worker "github.com/helixdb/helix-foundry/backend/workers/foundry-findings-worker"
 )
 
 const dumpMeasureLine = `{"key":"count|Invoice","identity":"count|Invoice","family":"volume","basis":"b","read":{"query":{"start":{"type":"Invoice","where":[],"ids":null,"text":null},"return":{"count":{"distinct_at":null}},"tag":"count|Invoice"}},` +
@@ -229,16 +230,16 @@ func TestChangedTypesComparesSetsWhenADocumentSourceFillsTheType(t *testing.T) {
 	fills := map[string][]string{"Company": {"src_companies", "docs"}}
 	a := RecLoad{Tables: []string{"src_companies"}, Sets: []string{"set-1"}}
 	b := RecLoad{Tables: []string{"src_companies"}, Sets: []string{"set-1", "set-2"}}
-	if !changedTypes(fills, a, b)["Company"] {
+	if !worker.ChangedTypes(fills, a.guardSources(), b.guardSources())["Company"] {
 		t.Fatal("a document set was added to a type that documents fill")
 	}
-	if changedTypes(fills, a, a)["Company"] {
+	if worker.ChangedTypes(fills, a.guardSources(), a.guardSources())["Company"] {
 		t.Fatal("the same sets and tables change nothing")
 	}
-	if !changedTypes(fills, a, RecLoad{Tables: []string{"src_companies"}, Sets: a.Sets, Enriched: true})["Company"] {
+	if !worker.ChangedTypes(fills, a.guardSources(), RecLoad{Tables: []string{"src_companies"}, Sets: a.Sets, Enriched: true}.guardSources())["Company"] {
 		t.Fatal("enrichment applied on one side changes every type")
 	}
-	if len(changedTypes(fills, RecLoad{Unknown: true}, RecLoad{Unknown: true})) != 0 {
+	if len(worker.ChangedTypes(fills, RecLoad{Unknown: true}.guardSources(), RecLoad{Unknown: true}.guardSources())) != 0 {
 		t.Fatal("inputs unknown on both sides leave nothing to compare")
 	}
 }

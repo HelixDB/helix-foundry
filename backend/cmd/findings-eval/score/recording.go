@@ -11,6 +11,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/store/model"
+	worker "github.com/helixdb/helix-foundry/backend/workers/foundry-findings-worker"
 )
 
 // Recording is one load of a fixture as the worker measured it, written by scripts/findings-record.sh from the
@@ -256,7 +257,11 @@ func (r Recording) Replay() (Replay, error) {
 		}
 	}
 	if curLoad, ok := r.Loads[r.LoadID]; ok {
-		for t := range unfinishedTypes(plan.Fills, curLoad) {
+		synced := map[string]bool{}
+		for _, src := range curLoad.Synced {
+			synced[src] = true
+		}
+		for t := range worker.UnfinishedTypes(plan.Fills, curLoad.guardSources(), synced) {
 			in.Changed[t] = true
 		}
 		for id := range baseLoads {
@@ -264,7 +269,7 @@ func (r Recording) Replay() (Replay, error) {
 			if !ok {
 				continue
 			}
-			for t := range changedTypes(plan.Fills, curLoad, base) {
+			for t := range worker.ChangedTypes(plan.Fills, curLoad.guardSources(), base.guardSources()) {
 				for key, b := range in.Base {
 					if b.State.LoadID == id && slices.Contains(in.Cur[key].Types, t) {
 						in.Changed[t] = true
@@ -306,46 +311,9 @@ func (r Recording) Replay() (Replay, error) {
 	return rep, nil
 }
 
-// changedTypes are the types a source that fills them differs on between the loads: a table one has and the other
-// lacks, the document sets as a whole when a set fills it, or the inputs of one that cannot be told. It is the
-// worker's changedTypes (guard.go) over a recording's loads.
-func changedTypes(fills map[string][]string, cur, base RecLoad) map[string]bool {
-	out := map[string]bool{}
-	if cur.Unknown && base.Unknown {
-		return out
-	}
-	all := cur.Unknown != base.Unknown || cur.Enriched != base.Enriched
-	sameSets := slices.Equal(cur.Sets, base.Sets)
-	for ty, sources := range fills {
-		for _, src := range sources {
-			curT, baseT := slices.Contains(cur.Tables, src), slices.Contains(base.Tables, src)
-			switch {
-			case !curT && !baseT:
-				if !sameSets {
-					out[ty] = true
-				}
-			case curT != baseT:
-				out[ty] = true
-			}
-		}
-		if all {
-			out[ty] = true
-		}
-	}
-	return out
-}
-
-// unfinishedTypes are the types a table that has not synced fills (the worker's unfinishedTypes).
-func unfinishedTypes(fills map[string][]string, cur RecLoad) map[string]bool {
-	out := map[string]bool{}
-	for ty, sources := range fills {
-		for _, src := range sources {
-			if slices.Contains(cur.Tables, src) && !slices.Contains(cur.Synced, src) {
-				out[ty] = true
-			}
-		}
-	}
-	return out
+// guardSources is a recorded load as the worker's source-change guard reads one.
+func (l RecLoad) guardSources() worker.LoadSources {
+	return worker.LoadSources{Tables: l.Tables, Sets: l.Sets, Enrichment: l.Enriched, Unknown: l.Unknown}
 }
 
 func cmpOr(a, b string) string {

@@ -9,35 +9,52 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 )
 
-// changedTypes are the types whose change signals the source-change guard holds back, between a baseline
+// LoadSources is what the source-change guard reads of a load: the sources that filled it, and whether that can be
+// told. Tables are the ids of the table sources (ontologyagent.TableSourceID), Sets the document sets in a canonical
+// order, so two loads are compared by value.
+type LoadSources struct {
+	Tables []string
+	Sets   []string
+	// Enrichment says People enrichment was applied.
+	Enrichment bool
+	// Unknown says the inputs cannot be told (no marker, or no generation naming the tables).
+	Unknown bool
+}
+
+// SourcesOf is the guard's view of a load's inputs.
+func SourcesOf(in access.Inputs) LoadSources {
+	out := LoadSources{Enrichment: in.Enrichment, Unknown: in.Unknown}
+	for _, t := range in.Tables {
+		out.Tables = append(out.Tables, ontologyagent.TableSourceID(t.ConnectorID, t.Table))
+	}
+	for _, s := range sortedSets(in.Sets) {
+		out.Sets = append(out.Sets, s.ConnectorID+"\x00"+s.SetID)
+	}
+	return out
+}
+
+// ChangedTypes are the types whose change signals the source-change guard holds back, between a baseline
 // load's inputs and the current load's: a source added to or taken from those that fill the type (its
 // tables, or the document sets of one filled by documents), People enrichment applied or not. fills are the
 // sources that fill each type, as the engine plans them. Inputs that cannot be told on one side only change
 // every type; on both sides there is nothing to compare.
-func changedTypes(fills map[string][]string, cur, base access.Inputs) map[string]bool {
+func ChangedTypes(fills map[string][]string, cur, base LoadSources) map[string]bool {
 	out := map[string]bool{}
 	if cur.Unknown && base.Unknown {
 		return out
 	}
 	all := cur.Unknown != base.Unknown || cur.Enrichment != base.Enrichment
-	tables := func(in access.Inputs) map[string]bool {
-		m := map[string]bool{}
-		for _, t := range in.Tables {
-			m[ontologyagent.TableSourceID(t.ConnectorID, t.Table)] = true
-		}
-		return m
-	}
-	curT, baseT := tables(cur), tables(base)
-	sameSets := slices.EqualFunc(sortedSets(cur.Sets), sortedSets(base.Sets), func(a, b access.SetRef) bool { return a == b })
+	sameSets := slices.Equal(cur.Sets, base.Sets)
 	for ty, sources := range fills {
 		for _, src := range sources {
+			curT, baseT := slices.Contains(cur.Tables, src), slices.Contains(base.Tables, src)
 			switch {
-			case !curT[src] && !baseT[src]:
+			case !curT && !baseT:
 				// not a table: a document set fills it, and the sets are compared as a whole
 				if !sameSets {
 					out[ty] = true
 				}
-			case curT[src] != baseT[src]:
+			case curT != baseT:
 				out[ty] = true
 			}
 		}
@@ -59,18 +76,13 @@ func sortedSets(s []access.SetRef) []access.SetRef {
 	return out
 }
 
-// unfinishedTypes are the types a table source that has not synced fills: what it holds is not all of it yet.
-func unfinishedTypes(fills map[string][]string, cur access.Inputs, synced map[string]bool) map[string]bool {
+// UnfinishedTypes are the types a table source of the load that has not synced fills: what it holds is not all of
+// it yet. synced are the ids of the sources that have.
+func UnfinishedTypes(fills map[string][]string, cur LoadSources, synced map[string]bool) map[string]bool {
 	out := map[string]bool{}
-	pending := map[string]bool{}
-	for _, t := range cur.Tables {
-		if id := ontologyagent.TableSourceID(t.ConnectorID, t.Table); !synced[id] {
-			pending[id] = true
-		}
-	}
 	for ty, sources := range fills {
 		for _, src := range sources {
-			if pending[src] {
+			if slices.Contains(cur.Tables, src) && !synced[src] {
 				out[ty] = true
 			}
 		}
@@ -107,11 +119,12 @@ func (rc *runCtx) guardTypes(ctx context.Context) error {
 	if !haveCur {
 		return nil
 	}
+	curSources := SourcesOf(cur.Inputs)
 	synced := map[string]bool{}
 	for src := range rc.syncs {
 		synced[src] = true
 	}
-	for t := range unfinishedTypes(rc.plan.Fills, cur.Inputs, synced) {
+	for t := range UnfinishedTypes(rc.plan.Fills, curSources, synced) {
 		rc.changed[t] = true
 	}
 	for id := range loads {
@@ -119,7 +132,7 @@ func (rc *runCtx) guardTypes(ctx context.Context) error {
 		if !ok {
 			continue // a load that is gone: there is nothing to compare with, and no reason to hold a signal back
 		}
-		for t := range changedTypes(rc.plan.Fills, cur.Inputs, base.Inputs) {
+		for t := range ChangedTypes(rc.plan.Fills, curSources, SourcesOf(base.Inputs)) {
 			for key, b := range rc.base {
 				if b.State.LoadID != id {
 					continue

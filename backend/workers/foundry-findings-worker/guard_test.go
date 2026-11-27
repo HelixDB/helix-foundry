@@ -21,6 +21,9 @@ var (
 func TestChangedTypes(t *testing.T) {
 	fills := map[string][]string{"Order": {ordersID}, "Payment": {paymentsID}, "Note": {"documents"}}
 	in := func(tables ...access.TableRef) access.Inputs { return access.Inputs{Tables: tables} }
+	changedTypes := func(fills map[string][]string, cur, base access.Inputs) map[string]bool {
+		return ChangedTypes(fills, SourcesOf(cur), SourcesOf(base))
+	}
 	t.Run("the same inputs change nothing", func(t *testing.T) {
 		assert.Empty(t, changedTypes(fills, in(ordersRef, paymentRef), in(paymentRef, ordersRef)))
 	})
@@ -49,8 +52,8 @@ func TestChangedTypes(t *testing.T) {
 func TestUnfinishedTypes(t *testing.T) {
 	fills := map[string][]string{"Order": {ordersID}, "Payment": {paymentsID}}
 	cur := access.Inputs{Tables: []access.TableRef{ordersRef, paymentRef}}
-	assert.Empty(t, unfinishedTypes(fills, cur, map[string]bool{ordersID: true, paymentsID: true}))
-	assert.Equal(t, map[string]bool{"Payment": true}, unfinishedTypes(fills, cur, map[string]bool{ordersID: true}), "a table never synced")
+	assert.Empty(t, UnfinishedTypes(fills, SourcesOf(cur), map[string]bool{ordersID: true, paymentsID: true}))
+	assert.Equal(t, map[string]bool{"Payment": true}, UnfinishedTypes(fills, SourcesOf(cur), map[string]bool{ordersID: true}), "a table never synced")
 }
 
 // The guard through a run: a load whose inputs differ from the baseline's, or a table that never synced, makes

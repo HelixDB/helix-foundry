@@ -8,7 +8,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -71,4 +73,28 @@ func Example_coverage() {
 	// Output:
 	// 1 1 1
 	// {"key":"flags|late|Invoice","family":"flags","code":"too_broad","count":412118}
+}
+
+// A table taken from a load changes the types it fills, so a change signal of them is held back; the other types are
+// unaffected.
+func ExampleChangedTypes() {
+	orders := access.TableRef{ConnectorID: "crm", Table: "orders"}
+	payments := access.TableRef{ConnectorID: "crm", Table: "payments"}
+	fills := map[string][]string{
+		"Order":   {ontologyagent.TableSourceID("crm", "orders")},
+		"Payment": {ontologyagent.TableSourceID("crm", "payments")},
+	}
+	cur := SourcesOf(access.Inputs{Tables: []access.TableRef{orders}})
+	base := SourcesOf(access.Inputs{Tables: []access.TableRef{orders, payments}})
+	fmt.Println(ChangedTypes(fills, cur, base))
+	// Output: map[Payment:true]
+}
+
+// A table that has not finished its first sync leaves its types unfinished.
+func ExampleUnfinishedTypes() {
+	orders := access.TableRef{ConnectorID: "crm", Table: "orders"}
+	fills := map[string][]string{"Order": {ontologyagent.TableSourceID("crm", "orders")}}
+	cur := SourcesOf(access.Inputs{Tables: []access.TableRef{orders}})
+	fmt.Println(UnfinishedTypes(fills, cur, map[string]bool{}))
+	// Output: map[Order:true]
 }
