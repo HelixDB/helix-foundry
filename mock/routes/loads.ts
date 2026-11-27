@@ -56,13 +56,8 @@ import {
   type UndoableLink,
   type WeakLink,
 } from "../graph/extract";
-import {
-  answer,
-  compile,
-  evaluate,
-  readsOf,
-  sweepViolations,
-} from "../graph/rules";
+import { answerRead } from "../graph/reads";
+import { compile, evaluate, readsOf, sweepViolations } from "../graph/rules";
 import { isRouted, scopeFor } from "../graph/scope";
 import { viewOf, type View } from "../graph/view";
 import {
@@ -2604,6 +2599,10 @@ const CURRENT_ONLY: Record<string, string> = {
   explain: "a proof is of what rules derive now",
   violations: "violation records are as the load holds them now",
   query: "a query reads the load as it is now",
+  impact: "an impact is of the load as it is now",
+  admit: "a verdict is of the load as it is now",
+  sections: "a search of sections reads the load as it is now",
+  measures: "a plan of measures is of the load as it is now",
 };
 
 export function readLoad(req: MockRequest, readsJson: unknown): MockReply {
@@ -2647,6 +2646,10 @@ export function readLoad(req: MockRequest, readsJson: unknown): MockReply {
       )
     : undefined;
   const model = rulesOf(l, view);
+  const full = view ? compile(String(def.ontology_toml || "")) : undefined;
+  const requests: number[] = reads.map((r) =>
+    ["view", "admit", "measures"].includes(Object.keys(r)[0]!) ? 0 : 1,
+  );
   return ok({
     resultJson: JSON.stringify({
       asked_at: now().slice(0, 10),
@@ -2660,9 +2663,20 @@ export function readLoad(req: MockRequest, readsJson: unknown): MockReply {
                 message: `${CURRENT_ONLY[kind]}, so it can't answer as of ${validAt} (valid_at)`,
               },
             }
-          : answer(model, r, { errors: knobs.readErrors, view });
+          : answerRead(model, r, {
+              errors: knobs.readErrors,
+              view,
+              versionId: l.versionId,
+              full,
+            });
       }),
-      stats: { instances: model.facts.size, wall_ms: 1 },
+      stats: {
+        instances: model.facts.size,
+        wall_ms: 1,
+        // A read of the graph costs a Helix request; a view or a plan none.
+        helix_requests: requests.reduce((a, b) => a + b, 0),
+        requests,
+      },
     }),
   } satisfies ReadFoundryGraphResponse);
 }
@@ -2676,13 +2690,15 @@ export function readCurrent(
   ontologyId: string,
   reads: unknown,
   view?: View,
-): ReturnType<typeof answer>[] | undefined {
+): ReturnType<typeof answerRead>[] | undefined {
   advanceLoads(ontologyId);
   const l = loadById(currentLoadId(ontologyId) || "");
   const parsed = readsOf(reads);
   if (!l || typeof parsed === "string") return undefined;
   const model = rulesOf(l, view);
-  return parsed.map((r) => answer(model, r, { view }));
+  return parsed.map((r) =>
+    answerRead(model, r, { view, versionId: l.versionId }),
+  );
 }
 
 export const loadRoutes: MockRoute[] = [

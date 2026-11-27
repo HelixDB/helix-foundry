@@ -51,7 +51,7 @@ describe("the read envelope", () => {
           },
         },
       ],
-      stats: { instances: 40, wall_ms: 8 },
+      stats: { instances: 40, wall_ms: 8, helix_requests: 0, requests: [] },
     };
     expect(contractErrors("read_result", body)).toEqual([]);
     expect(
@@ -145,7 +145,7 @@ describe("the read envelope", () => {
           },
         },
       ],
-      stats: { instances: 0, wall_ms: 1 },
+      stats: { instances: 0, wall_ms: 1, helix_requests: 0, requests: [] },
     };
     expect(contractErrors("read_result", body)).toEqual([]);
     const parsed = parseReadResult(JSON.stringify(body));

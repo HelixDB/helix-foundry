@@ -1,9 +1,15 @@
 import { parse, stringify } from "smol-toml";
 import type { OntologyQuery, QueryExpr } from "../../src/shared/wfe";
+import { timeLiteral } from "./fold";
 
 /** An expression's two props, in order. */
 const exprProps = (e: QueryExpr): string[] =>
-  "days_between" in e ? e.days_between : "diff" in e ? e.diff : e.ratio;
+  "days_between" in e
+    ? // A time (`today`, a day) written in place of a prop reads no property.
+      e.days_between.filter((p) => timeLiteral(p) === undefined)
+    : "diff" in e
+      ? e.diff
+      : e.ratio;
 import { isRecord } from "../../src/shared/json";
 import { contractErrors } from "../agent-contract";
 
@@ -73,6 +79,18 @@ export type View = {
   /** Whether it holds one row, by its source, mapping and stored key. */
   holdsRow: (source: string, mapping: string, rowKey: string) => boolean;
   holdsDocument: (documentId: string) => boolean;
+  /** The documents it holds: all, or only some (none, when the list is empty). */
+  documents: "all" | { only: string[] };
+  /** The properties its reader may not read at all. */
+  withheld: ReadonlySet<string>;
+  /** What of the version's rules the reader keeps, by name (`mapping::view::Kept`). */
+  kept: {
+    relations: ReadonlySet<string>;
+    derived: ReadonlySet<string>;
+    constraints: ReadonlySet<string>;
+    /** Whether some constraint was dropped for the reader. */
+    constraintsDropped: boolean;
+  };
 };
 
 type Table = Record<string, unknown>;
@@ -458,6 +476,19 @@ export function viewOf(
       ? part!.values.has(item)
       : part!.prefixes!.some((p) => item.startsWith(p));
   };
+  const withheldSet = new Set(
+    visibility.withheld.map((w) => key(w.type, w.prop)),
+  );
+  const kept = {
+    relations: relationsKept as ReadonlySet<string>,
+    derived: new Set(
+      ruleTables
+        .filter(([n]) => rulesKept.has(n))
+        .flatMap(([, r]) => heads(String(r.datalog || ""))),
+    ) as ReadonlySet<string>,
+    constraints: constraintsKept as ReadonlySet<string>,
+    constraintsDropped: constraintsKept.size < constraintTables.length,
+  };
   const partial = [
     ...[...types].filter(([, r]) => r === "partial").map(([t]) => t),
     ...[...props]
@@ -478,6 +509,9 @@ export function viewOf(
       holdsDocument,
       holdsWhole,
       holdsRow,
+      documents,
+      withheld: withheldSet,
+      kept,
     };
 
   // The ontology without what the reader doesn't see.
@@ -552,6 +586,9 @@ export function viewOf(
     holdsDocument,
     holdsWhole,
     holdsRow,
+    documents,
+    withheld: withheldSet,
+    kept,
   };
 }
 
@@ -702,8 +739,12 @@ export function admit(view: View, q: OntologyQuery) {
       `/return/aggregate/${a.expr ? "expr" : "prop"}`,
       props.map((p) => `\`${p}\``).join(" and "),
     );
-  return a.group_by && !fullProp(positions[a.group_by.at], a.group_by.prop)
-    ? refused("/return/aggregate/group_by/prop", `\`${a.group_by.prop}\``)
+  // Groups by the entity itself (no prop) are of a whole path, checked above.
+  const groupProp = (a.group_by as { prop?: string | null } | null)?.prop;
+  return a.group_by &&
+    groupProp != null &&
+    !fullProp(positions[a.group_by.at], groupProp)
+    ? refused("/return/aggregate/group_by/prop", `\`${groupProp}\``)
     : undefined;
 }
 

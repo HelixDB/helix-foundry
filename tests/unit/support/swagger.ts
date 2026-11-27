@@ -41,7 +41,8 @@ export function swaggerProblems(value: unknown, name: string): string[] {
           : bad("not an array");
       case "object": {
         if (v === null) return schema.properties ? [] : [];
-        if (typeof v !== "object" || Array.isArray(v)) return bad("not an object");
+        if (typeof v !== "object" || Array.isArray(v))
+          return bad("not an object");
         if (!schema.properties) return [];
         const props = schema.properties;
         return Object.entries(v).flatMap(([k, x]) =>

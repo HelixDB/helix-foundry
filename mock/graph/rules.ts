@@ -12,8 +12,20 @@ import {
   type Severity,
 } from "../../src/shared/foundry-read";
 import { contractErrors } from "../agent-contract";
-import type { QueryExpr } from "../../src/shared/wfe";
+import type { OntologyQuery, QueryExpr } from "../../src/shared/wfe";
 import { normName } from "./extract";
+import {
+  DAY_FUNCTIONS,
+  FUNCTIONS,
+  bucketLabel,
+  bucketsOf,
+  fold,
+  timeLiteral,
+  type Bucket,
+  type Fn,
+  type GroupKey,
+  type Taken,
+} from "./fold";
 import {
   HelixDateTime,
   type LoadGraph,
@@ -83,6 +95,8 @@ export type Program = {
   searchable: Set<string>;
   // Pred strings ("link:x", "relation:x") of what may never self-loop.
   binary: Set<string>;
+  // Each link's ends, from and to.
+  ends: Map<string, [string, string]>;
   rules: Rule[];
   constraints: Constraint[];
 };
@@ -285,6 +299,13 @@ export function compile(ontologyToml: string): Program {
         .map(([n]) => n),
     ),
     binary: new Set([...kinds].map(([n, k]) => `${k}:${n}`)),
+    ends: new Map(
+      links.flatMap(([n, t]) =>
+        typeof t.from === "string" && typeof t.to === "string"
+          ? [[n, [t.from, t.to]] as [string, [string, string]]]
+          : [],
+      ),
+    ),
     rules: [
       ...declared,
       ...tables(doc.rules).flatMap(([name, r]) =>
@@ -541,7 +562,7 @@ function keyText(m: Model, type: string, k: unknown): string | undefined {
   return props.map((p) => String(values[p])).join("/");
 }
 
-function lookupOf(m: Model, ref: unknown): MockNode[] {
+export function lookupOf(m: Model, ref: unknown): MockNode[] {
   const r = ref as Partial<
     Record<"type" | "id" | "name", unknown> & { key: unknown }
   > | null;
@@ -708,7 +729,7 @@ type Failure =
   | { code: "budget" | "hub"; message: string; limit: number }
   | { code: "unknown_entity"; message: string }
   | { code: "not_visible" | "invalid"; message: string; pointer?: string };
-type Answer = { ok: Record<string, unknown> } | { error: Failure };
+export type Answer = { ok: Record<string, unknown> } | { error: Failure };
 const invalid = (message: string): Answer => ({
   error: { code: "invalid", message },
 });
@@ -1138,7 +1159,7 @@ export function answer(
       },
     };
   }
-  return typedQuery(m, read.query, view);
+  return typedQuery(m, read.query as Query, view);
 }
 
 /** Whether the reader holds what a piece of evidence comes from. */
@@ -1156,8 +1177,52 @@ const heldEvidence = (
     ? view.holdsRow(String(i.source), String(i.mapping), String(i.row_key))
     : view.holdsDocument(String(i.doc_id));
 
-type Query = Extract<Read, { query: unknown }>["query"];
-type Where = NonNullable<Query["start"]["where"]>;
+type WireQuery = Extract<Read, { query: unknown }>["query"];
+type Where = NonNullable<WireQuery["start"]["where"]>;
+// Contract 4.36.0's additions to a typed query, which the site's own types
+// (src/shared/wfe.ts) don't name yet: tests of a step, groups by a calendar
+// bucket or the entity, and several functions at once.
+type Linked = { via: string; dir: "out" | "in"; to?: string | null };
+type Filter = { at: number } & (
+  | { holds: string }
+  | { not_holds: string }
+  | { violates: string }
+  | { has: Linked }
+  | { lacks: Linked }
+  | { stated_by: string }
+  | { not_stated_by: string }
+);
+type Aggregate = {
+  at: number;
+  fn?: Fn | null;
+  fns?: Fn[];
+  limit?: number;
+  group_by?: {
+    at: number;
+    prop?: string | null;
+    bucket?: Bucket | null;
+  } | null;
+} & (
+  | { prop: string; expr?: undefined }
+  | { expr: QueryExpr; prop?: undefined }
+);
+type GroupCountReturn = {
+  at: number;
+  prop: string;
+  limit?: number;
+  bucket?: Bucket | null;
+};
+type Return =
+  | Exclude<
+      WireQuery["return"],
+      { group_count: unknown } | { aggregate: unknown }
+    >
+  | { group_count: GroupCountReturn }
+  | { aggregate: Aggregate };
+type Query = Omit<WireQuery, "filters" | "return"> & {
+  filters?: Filter[];
+  return: Return;
+};
 
 // A prop as the engine's JSON writes it (schema's Instant, AutoSi): a
 // DateTime with no fraction when it is a whole second, else three digits.
@@ -1203,6 +1268,17 @@ function passes(n: MockNode, where: Where): boolean {
   });
 }
 
+/** The predicate a link, a relation or a rule-defined predicate of two places named `via` is, if it is one. */
+function predOf(m: Model, via: string): string | undefined {
+  if (m.program.binary.has(`link:${via}`)) return `link:${via}`;
+  if (m.program.binary.has(`relation:${via}`)) return `relation:${via}`;
+  return m.program.rules.some(
+    (r) => r.head.pred === `derived:${via}` && r.head.args.length === 2,
+  )
+    ? `derived:${via}`
+    : undefined;
+}
+
 /** Words of a name or a search, folded. */
 const words = (s: string) =>
   s
@@ -1229,7 +1305,14 @@ export function exprValue(
   props: Record<string, unknown>,
   e: QueryExpr,
 ): number | null {
-  const [a, b] = exprOperands(e).map((p) => props[p]);
+  // A time may be written in place of a prop: `today`, `today-30d`, a day, an instant.
+  const operand = (name: string) =>
+    name in props
+      ? props[name]
+      : "days_between" in e
+        ? timeLiteral(name)
+        : undefined;
+  const [a, b] = exprOperands(e).map(operand);
   const finite = (x: number) => (Number.isFinite(x) ? x : null);
   if ("days_between" in e) {
     // A date to the day from its midnight UTC; a datetime's DateTime by
@@ -1237,9 +1320,11 @@ export function exprValue(
     const time = (v: unknown) =>
       v instanceof HelixDateTime
         ? v.ms
-        : typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)
-          ? Date.parse(`${v}T00:00:00Z`)
-          : null;
+        : typeof v === "number" && !Number.isNaN(v)
+          ? v
+          : typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)
+            ? Date.parse(`${v}T00:00:00Z`)
+            : null;
     const [from, to] = [time(a), time(b)];
     return from === null ||
       to === null ||
@@ -1314,13 +1399,7 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
           `\`${c.prop}\` is a datetime: compare it with an RFC 3339 instant, such as 2026-03-14T09:30:00Z`,
         );
     }
-  const preds = steps.map((s) =>
-    m.program.binary.has(`link:${s.via}`)
-      ? `link:${s.via}`
-      : m.program.binary.has(`relation:${s.via}`)
-        ? `relation:${s.via}`
-        : `derived:${s.via}`,
-  );
+  const preds = steps.map((s) => predOf(m, s.via) ?? `derived:${s.via}`);
   const { ids = null, keys = null, text = null } = q.start;
   if ([ids, keys, text].filter((x) => x !== null).length > 1)
     return bad("/start/text", "give one of `ids`, `keys` and `text`");
@@ -1332,28 +1411,176 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
     limit < 1 || limit > 100
       ? bad(pointer, "groups come 1 to 100 at a time")
       : undefined;
+  // A bucket's grouped property must be a date or a datetime, and the limit
+  // must hold every bucket and `before`.
+  const bucketed = (
+    at: number,
+    prop: string,
+    bucket: Bucket,
+    limit: number,
+    pointers: { prop: string; bucket: string; limit: string },
+  ): Answer | undefined => {
+    const kind =
+      prop === "name" ? "string" : m.program.props.get(types[at]!)?.get(prop);
+    if (kind !== "date" && kind !== "datetime")
+      return bad(
+        pointers.prop,
+        `\`${prop}\` is not a date or datetime property: buckets group those`,
+      );
+    const n = bucketsOf(bucket);
+    if (typeof n === "string") return bad(pointers.bucket, n);
+    if (limit < n + 1)
+      return bad(
+        pointers.limit,
+        `the limit must hold every bucket and \`before\`: at least ${n + 1}`,
+      );
+    return undefined;
+  };
+  for (const [k, f] of filters.entries()) {
+    const pointer = `/filters/${k}`;
+    if (f.at > last)
+      return bad(
+        `${pointer}/at`,
+        `there is no position ${f.at}: the last is ${last}`,
+      );
+    if ("has" in f || "lacks" in f) {
+      const field = "has" in f ? "has" : "lacks";
+      const l = ("has" in f ? f.has : f.lacks)!;
+      const via = predOf(m, l.via);
+      if (!via)
+        return bad(
+          `${pointer}/${field}/via`,
+          `\`${l.via}\` is not a link, a relation or a rule-defined predicate of two places`,
+        );
+      const ends = via.startsWith("link:")
+        ? m.program.ends.get(l.via)
+        : undefined;
+      if (ends) {
+        const [near, far] = l.dir === "out" ? ends : [ends[1], ends[0]];
+        if (near !== types[f.at])
+          return bad(
+            `${pointer}/${field}/via`,
+            `\`${l.via}\` taken ${l.dir} doesn't leave a \`${types[f.at]}\``,
+          );
+        if (l.to != null && !m.program.types.has(l.to))
+          return bad(`${pointer}/${field}/to`, `\`${l.to}\` is not a type`);
+        if (l.to != null && l.to !== far)
+          return bad(
+            `${pointer}/${field}/to`,
+            `\`${l.via}\` doesn't lead to a \`${l.to}\``,
+          );
+      } else if (l.to != null && !m.program.types.has(l.to))
+        return bad(`${pointer}/${field}/to`, `\`${l.to}\` is not a type`);
+    }
+    const source =
+      "stated_by" in f
+        ? f.stated_by
+        : "not_stated_by" in f
+          ? f.not_stated_by
+          : undefined;
+    if (
+      source !== undefined &&
+      (!source || Buffer.byteLength(source) > 256 || /\p{Cc}/u.test(source))
+    )
+      return bad(
+        `${pointer}/${"stated_by" in f ? "stated_by" : "not_stated_by"}`,
+        "a source id is 1 to 256 bytes, without control characters",
+      );
+  }
   if ("group_count" in ret) {
-    const { at, prop, limit = 50 } = ret.group_count;
+    const { at, prop, limit = 50, bucket = null } = ret.group_count;
     const refused = groupLimit("/return/group_count/limit", limit);
     if (refused) return refused;
     if (at > last || !known(at, prop))
       return bad("/return/group_count/prop", `\`${prop}\` is no property`);
+    if (bucket) {
+      const wrong = bucketed(at, prop, bucket, limit, {
+        prop: "/return/group_count/prop",
+        bucket: "/return/group_count/bucket",
+        limit: "/return/group_count/limit",
+      });
+      if (wrong) return wrong;
+    }
   }
-  // An expression's two props, each one the type has (never `name`).
+  // An expression's two operands: a prop the type has, or (a time) `today`,
+  // `today-30d`, an ISO date or an RFC 3339 instant.
   const knownExpr = (at: number, e: QueryExpr) =>
-    exprOperands(e).every((p) => p !== "name" && known(at, p));
+    exprOperands(e).every(
+      (p) =>
+        (p !== "name" && known(at, p)) ||
+        ("days_between" in e && timeLiteral(p) !== undefined),
+    );
+  const aggregateFns: Fn[] = [];
   if ("aggregate" in ret) {
-    const { at, group_by = null, limit = 50 } = ret.aggregate;
+    const a = ret.aggregate;
+    const { at, group_by = null, limit = 50 } = a;
     const refused = groupLimit("/return/aggregate/limit", limit);
     if (refused) return refused;
-    const a = ret.aggregate;
+    if (at > last)
+      return bad(
+        "/return/aggregate/at",
+        `there is no position ${at}: the last is ${last}`,
+      );
+    if (a.fn && a.fns?.length)
+      return bad("/return/aggregate/fns", "give `fn` or `fns`, not both");
+    aggregateFns.push(...(a.fn ? [a.fn] : (a.fns ?? [])));
+    if (!aggregateFns.length)
+      return bad("/return/aggregate/fn", "give a function: `fn` or `fns`");
+    if (new Set(aggregateFns).size !== aggregateFns.length)
+      return bad("/return/aggregate/fns", "each function once");
     if (a.expr !== undefined) {
-      if (at > last || !knownExpr(at, a.expr))
+      if (!knownExpr(at, a.expr))
         return bad("/return/aggregate/expr", "no such expression");
-    } else if (at > last || a.prop === "name" || !known(at, a.prop))
-      return bad("/return/aggregate/prop", `\`${a.prop}\` is no number`);
-    if (group_by && (group_by.at > last || !known(group_by.at, group_by.prop)))
-      return bad("/return/aggregate/group_by", "no such group");
+    } else {
+      if (!known(at, a.prop) || a.prop === "name")
+        return bad("/return/aggregate/prop", `\`${a.prop}\` is no property`);
+      const kind = m.program.props.get(types[at]!)?.get(a.prop);
+      const allowed: readonly Fn[] =
+        kind === "date"
+          ? DAY_FUNCTIONS
+          : kind === "integer" || kind === "float"
+            ? FUNCTIONS
+            : ["count"];
+      const wrong = aggregateFns.findIndex((f) => !allowed.includes(f));
+      if (wrong >= 0)
+        return bad(
+          a.fn ? "/return/aggregate/fn" : `/return/aggregate/fns/${wrong}`,
+          kind === "date"
+            ? `\`${a.prop}\` is a date: only \`count\`, \`min\` and \`max\` apply, not \`${aggregateFns[wrong]}\``
+            : `\`${a.prop}\` is not an integer or float property: only \`count\` applies, not \`${aggregateFns[wrong]}\``,
+        );
+    }
+    if (group_by) {
+      if (group_by.at > last)
+        return bad(
+          "/return/aggregate/group_by/at",
+          `there is no position ${group_by.at}: the last is ${last}`,
+        );
+      if (group_by.prop != null && !known(group_by.at, group_by.prop))
+        return bad(
+          "/return/aggregate/group_by/prop",
+          `\`${group_by.prop}\` is no property`,
+        );
+      if (group_by.bucket) {
+        if (group_by.prop == null)
+          return bad(
+            "/return/aggregate/group_by/bucket",
+            "a bucket needs a `prop`: a date or datetime property",
+          );
+        const wrong = bucketed(
+          group_by.at,
+          group_by.prop,
+          group_by.bucket,
+          limit,
+          {
+            prop: "/return/aggregate/group_by/prop",
+            bucket: "/return/aggregate/group_by/bucket",
+            limit: "/return/aggregate/limit",
+          },
+        );
+        if (wrong) return wrong;
+      }
+    }
   }
   if ("rows" in ret) {
     const { columns, order_by = null, limit = 50, offset = 0 } = ret.rows;
@@ -1378,7 +1605,7 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
       return bad("/return/rows/order_by", "no such order");
   }
   if (view) {
-    const refused = admit(view, q);
+    const refused = admit(view, q as unknown as OntologyQuery);
     if (refused) return { error: refused };
   }
   // Position 0.
@@ -1448,6 +1675,15 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
   const stored = new Set(
     records(m).flatMap((r) => r.args.map((a) => `${r.constraint}\u001f${a}`)),
   );
+  const factsOf = (n: number, via: string, out: boolean) =>
+    [...m.facts.values()].filter(
+      (f) =>
+        f.pred === predOf(m, via) &&
+        f.args.length === 2 &&
+        f.args[out ? 0 : 1] === n,
+    );
+  const statedBy = (n: number, source: string) =>
+    aboutOf(m, n).some((x) => x.props.source === source);
   paths = paths.filter((p) =>
     filters.every((f) => {
       const n = p.nodes[f.at];
@@ -1455,9 +1691,42 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
       if ("holds" in f) return m.facts.has(factKey(`derived:${f.holds}`, [n]));
       if ("not_holds" in f)
         return !m.facts.has(factKey(`derived:${f.not_holds}`, [n]));
+      if ("has" in f || "lacks" in f) {
+        const l = ("has" in f ? f.has : f.lacks)!;
+        const found = factsOf(n, l.via, l.dir === "out").some(
+          (x) =>
+            l.to == null ||
+            m.g.node(x.args[l.dir === "out" ? 1 : 0]!)?.label === l.to,
+        );
+        return "has" in f ? found : !found;
+      }
+      if ("stated_by" in f) return statedBy(n, f.stated_by);
+      if ("not_stated_by" in f) return !statedBy(n, f.not_stated_by);
       return stored.has(`${f.violates}\u001f${n}`);
     }),
   );
+  // A bucketed property is bounded by `P < to`, absent values and all.
+  const bounded = (
+    at: number,
+    prop: string | null | undefined,
+    bucket: Bucket | null | undefined,
+  ) => {
+    if (!bucket || prop == null) return;
+    paths = paths.filter((p) => {
+      const v = m.g.node(p.nodes[at]!)!.props[prop];
+      return v instanceof HelixDateTime
+        ? v.ms < Date.parse(`${bucket.to}T00:00:00Z`)
+        : typeof v === "string" && v < bucket.to;
+    });
+  };
+  if ("group_count" in ret)
+    bounded(ret.group_count.at, ret.group_count.prop, ret.group_count.bucket);
+  if ("aggregate" in ret && ret.aggregate.group_by)
+    bounded(
+      ret.aggregate.group_by.at,
+      ret.aggregate.group_by.prop,
+      ret.aggregate.group_by.bucket,
+    );
   const echoReturn = () => {
     if ("rows" in ret)
       return {
@@ -1498,7 +1767,7 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
     return: echoReturn(),
   };
   // What a narrowed read matched would say how much it can't see.
-  const narrowed = !!view && narrows(view, q);
+  const narrowed = !!view && narrows(view, q as unknown as OntologyQuery);
   const stats = {
     matched: narrowed ? 0 : start.length,
     patterns: narrowed ? 0 : steps.length,
@@ -1531,7 +1800,7 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
     const result =
       "group_count" in ret
         ? groupCount(m, paths, ret.group_count)
-        : aggregateOf(m, paths, ret.aggregate);
+        : aggregateOf(m, paths, ret.aggregate, types);
     return { ok: { kind: "query", query_echo: echo, result, stats } };
   }
   const { columns, order_by = null, limit = 50, offset = 0 } = ret.rows;
@@ -1586,7 +1855,7 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
   const page = !narrowed
     ? rows.slice(offset, offset + limit)
     : rows
-        .slice(0, widened(view!, q))
+        .slice(0, widened(view!, q as unknown as OntologyQuery))
         .filter(
           (p) =>
             named.every(
@@ -1674,117 +1943,146 @@ const propOf = (m: Model, id: number, prop: string): GroupValue => {
 const groupValue = (v: GroupValue) =>
   v === null ? null : { untrusted: typeof v === "string" ? v : String(v) };
 
-/** Groups in the engine's order: by `measure`, greatest first, then by value, the absent last. */
-function ranked<G extends { value: GroupValue }>(
-  groups: G[],
-  measure: (g: G) => number | null,
-): G[] {
-  return groups.sort((a, b) => {
-    const x = measure(a),
-      y = measure(b);
-    if (x !== y) return x === null ? 1 : y === null ? -1 : y - x;
-    if (a.value === b.value) return 0;
-    if (a.value === null) return 1;
-    if (b.value === null) return -1;
-    return String(a.value).localeCompare(String(b.value));
-  });
-}
+/** A group's key as an answer writes it: a value, a bucket's label or the entity. */
+const keyJson = (k: GroupKey) =>
+  k.k === "value"
+    ? groupValue(k.v as GroupValue)
+    : k.k === "bucket"
+      ? k.label
+      : k.k === "entity"
+        ? k.ref
+        : null;
 
-/** How many distinct entities at `at` have each value of `prop`, most first. */
+/** How a group by a prop, or by a bucket of it, keys an entity; none for one in no bucket. */
+const keyOf =
+  (m: Model, prop: string, bucket?: Bucket | null) =>
+  (id: number): GroupKey | undefined => {
+    if (!bucket) {
+      const v = propOf(m, id, prop);
+      return v === null ? { k: "none" } : { k: "value", v };
+    }
+    const label = bucketLabel(bucket, m.g.node(id)!.props[prop]);
+    return label === null ? undefined : { k: "bucket", label };
+  };
+
+/** How many distinct entities at `at` have each value of `prop` (or fall in each bucket), most first. */
 function groupCount(
   m: Model,
   paths: Paths,
-  { at, prop, limit = 50 }: { at: number; prop: string; limit?: number },
+  { at, prop, limit = 50, bucket = null }: GroupCountReturn,
 ) {
-  const counts = new Map<GroupValue, number>();
-  for (const id of new Set(paths.map((p) => p.nodes[at]!))) {
-    const v = propOf(m, id, prop);
-    counts.set(v, (counts.get(v) || 0) + 1);
-  }
-  const groups = ranked(
-    [...counts].map(([value, count]) => ({ value, count })),
-    (g) => g.count,
-  );
+  const f = fold(paths, at, ["count"], () => ({ present: true }), "count", {
+    at,
+    limit,
+    key: keyOf(m, prop, bucket),
+  });
   return {
     kind: "group_count",
-    groups: groups
-      .slice(0, limit)
-      .map((g) => ({ value: groupValue(g.value), count: g.count })),
-    total_groups: groups.length,
+    groups: f.groups.map((g) => ({
+      value: keyJson(g.key),
+      count: g.row.values,
+    })),
+    total_groups: f.totalGroups,
+    ...(f.unkeyed ? { skipped: f.unkeyed } : {}),
   };
 }
 
 /**
- * A function of a numeric prop (or a number computed from two, `expr`) over
- * the distinct entities at `at`, or by the groups of `group_by`'s values
- * (each entity once in each group it is in), greatest first. A mean, least
- * or greatest of no values is null; a computed measure says how many
- * entities it had no value for (`skipped`, left out when none).
+ * Functions of a numeric prop, a date prop's days, or a number computed from
+ * two props, over the distinct entities at `at`, or by the groups of
+ * `group_by` (a prop's value, a bucket of it, or the entity), greatest
+ * first. One function of a number answers as an aggregate always did; any
+ * other answers every function by name (`fold`). An entity a computed
+ * measure or a date had no value for is counted as skipped.
  */
-function aggregateOf(
-  m: Model,
-  paths: Paths,
-  aggregate: {
-    fn: "sum" | "avg" | "min" | "max";
-    at: number;
-    group_by?: { at: number; prop: string } | null;
-    limit?: number;
-  } & ({ prop: string; expr?: never } | { expr: QueryExpr; prop?: never }),
-) {
-  const { fn, at, group_by = null, limit = 50 } = aggregate;
-  const of = (ids: Iterable<number>) => {
-    const all = [...ids];
-    const values = all.flatMap((id) => {
-      const props = m.g.node(id)!.props;
-      const v = aggregate.expr
-        ? exprValue(props, aggregate.expr)
-        : props[aggregate.prop];
-      return typeof v === "number" && Number.isFinite(v) ? [v] : [];
-    });
-    const skipped = aggregate.expr ? all.length - values.length : 0;
-    const sum = values.reduce((a, b) => a + b, 0);
-    const value = !values.length
-      ? fn === "sum"
-        ? 0
-        : null
-      : fn === "sum"
-        ? sum
-        : fn === "avg"
-          ? sum / values.length
-          : fn === "min"
-            ? Math.min(...values)
-            : Math.max(...values);
-    return {
-      aggregate: value,
-      values: values.length,
-      ...(skipped ? { skipped } : {}),
-    };
+function aggregateOf(m: Model, paths: Paths, a: Aggregate, types: string[]) {
+  const fns: Fn[] = a.fn ? [a.fn] : (a.fns ?? []);
+  const kind = a.expr
+    ? "calc"
+    : m.program.props.get(types[a.at]!)?.get(a.prop!);
+  const of: "number" | "day" | "count" =
+    kind === "calc" || kind === "integer" || kind === "float"
+      ? "number"
+      : kind === "date"
+        ? "day"
+        : "count";
+  const take = (id: number): Taken => {
+    const props = m.g.node(id)!.props;
+    if (a.expr) {
+      const v = exprValue(props, a.expr);
+      return v === null ? { skipped: true } : { number: v };
+    }
+    const v = props[a.prop!];
+    if (of === "day")
+      return typeof v === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(v) &&
+        !Number.isNaN(Date.parse(`${v}T00:00:00Z`))
+        ? { day: v }
+        : { skipped: true };
+    if (of === "number")
+      return typeof v === "number" && Number.isFinite(v)
+        ? { number: v }
+        : { none: true };
+    return v === null || v === undefined ? { none: true } : { present: true };
   };
-  if (!group_by)
+  const by = a.group_by;
+  const f = fold(
+    paths,
+    a.at,
+    fns,
+    take,
+    of,
+    by
+      ? {
+          at: by.at,
+          limit: a.limit ?? 50,
+          key:
+            by.prop == null
+              ? (id) => ({
+                  k: "entity",
+                  ref: refOf(m.g.node(id)!),
+                })
+              : keyOf(m, by.prop, by.bucket),
+        }
+      : undefined,
+  );
+  const number = (x: unknown) => (typeof x === "number" ? x : null);
+  const named = (row: {
+    results: unknown[];
+    values: number;
+    skipped: number;
+  }) => ({
+    results: Object.fromEntries(fns.map((fn, i) => [fn, row.results[i]])),
+    values: row.values,
+    ...(row.skipped ? { skipped: row.skipped } : {}),
+  });
+  const folded =
+    !!a.fns?.length || (of === "day" && !!a.fn) || (by && by.prop == null);
+  if (folded)
+    return {
+      kind: "fold",
+      groups: f.groups.map((g) => ({ key: keyJson(g.key), ...named(g.row) })),
+      total_groups: f.totalGroups,
+      total: named(f.total),
+      ...(f.unkeyed ? { skipped: f.unkeyed } : {}),
+    };
+  if (!by)
     return {
       kind: "aggregate",
-      ...(({ aggregate, ...counted }) => ({ value: aggregate, ...counted }))(
-        of(new Set(paths.map((p) => p.nodes[at]!))),
-      ),
+      value: number(f.total.results[0]),
+      values: f.total.values,
+      ...(f.total.skipped ? { skipped: f.total.skipped } : {}),
     };
-  const members = new Map<GroupValue, Set<number>>();
-  for (const p of paths) {
-    const v = propOf(m, p.nodes[group_by.at]!, group_by.prop);
-    members.set(v, (members.get(v) || new Set()).add(p.nodes[at]!));
-  }
-  const groups = ranked(
-    [...members].map(([value, ids]) => ({ value, ...of(ids) })),
-    (g) => g.aggregate,
-  );
   return {
     kind: "grouped_aggregate",
-    groups: groups.slice(0, limit).map((g) => ({
-      value: groupValue(g.value),
-      aggregate: g.aggregate,
-      values: g.values,
-      ...(g.skipped ? { skipped: g.skipped } : {}),
+    groups: f.groups.map((g) => ({
+      value: keyJson(g.key),
+      aggregate: number(g.row.results[0]),
+      values: g.row.values,
+      ...(g.row.skipped ? { skipped: g.row.skipped } : {}),
     })),
-    total_groups: groups.length,
+    total_groups: f.totalGroups,
+    ...(f.unkeyed ? { skipped: f.unkeyed } : {}),
   };
 }
 
