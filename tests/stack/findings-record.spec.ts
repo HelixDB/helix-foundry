@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 // Records the findings fixtures for backend/findings/testdata (scripts/findings-record.sh runs it, and dumps the
@@ -14,7 +20,7 @@ import { join } from "node:path";
 // no-AI path.
 //   acme: anchor (eval-v1), anchor+7d (eval-v2, the connector pointed at the week's database), reload-1..5 (the
 //         same version loaded again);
-//   vc:   the hunt goal confirmed, the seeded dismissals (X6, X13) made, then three runs of each snapshot (the fund
+//   vc:   the fund's ready-made version drafted as the vc sample (with the model, its memos and press uploaded), the hunt goal confirmed, the seeded dismissals (X6, X13) made, then three runs of each snapshot (the fund
 //         as it was, a week on, two weeks on); with the model, the hunter's variants confirmed (V6, V7) and a run.
 
 const record = process.env.FINDINGS_RECORD || "";
@@ -230,37 +236,61 @@ test("connects the eval database and makes an ontology on a new database", async
     await call("PATCH", f("/findings-settings"), { agentEnabled: true });
 });
 
-// pinToAnchor makes the ontology the sample's: an ontology that has a succeeded generation of the sample (Acme) is
-// asked as of 2026-10-27 (sample.AskedAt), which the planted data's dates are relative to. The sample's own draft is
-// stored and then replaced by the eval versions, which are what is loaded.
-async function pinToAnchor() {
-  const set = (
-    await call("POST", o("/document-sets"), {
-      name: "Eval pin",
-      description: "empty: pins the day",
-    })
-  ).set;
+// draftSample stores the sample's draft as a generation of the ontology (sample.AskedAt asks an ontology that has one
+// as of 2026-10-27, which the fixtures' dates are relative to) and returns its version, whose scope is the set.
+async function draftSample(sample: "acme" | "vc", setId: string) {
   const gen = (
     await call("POST", o(":generate"), {
-      sample: "acme",
+      sample,
       connectorIds: [connectorId],
-      documentSetIds: [(set ?? {}).id],
+      documentSetIds: [setId],
       goal: "pin the asked day to the anchor",
     })
   ).generation;
-  await until("the sample's draft", 10, async () => {
+  return until("the sample's draft", 10, async () => {
     const now = (await call("GET", o(`/generations/${gen.id}`))).generation;
     if (now.status === "ONTOLOGY_GENERATION_STATUS_FAILED")
       throw new Error(`the sample's draft failed: ${now.error}`);
     return now.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED"
-      ? true
+      ? (now.resultVersionId as string)
       : undefined;
   });
 }
 
+async function newSet(name: string): Promise<string> {
+  const set = (
+    await call("POST", f("/document-sets"), { name, description: name })
+  ).set;
+  return set.id;
+}
+
+// upload puts the files of a fixture directory into a set, as the site does: create, PUT to the presigned URL, complete.
+async function upload(setId: string, dir: string, prefix: string) {
+  for (const name of readdirSync(path(dir)).sort()) {
+    const bytes = readFileSync(path(dir, name));
+    const file = `${prefix}-${name}`;
+    const created = await call("POST", f("/documents"), {
+      name: file,
+      mediaType: "text/markdown",
+      sizeBytes: String(bytes.length),
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      clientToken: `rec-${file}`,
+      setId,
+    });
+    if (!created.upload) continue;
+    const put = await page.request.fetch(created.upload.url, {
+      method: created.upload.method || "PUT",
+      headers: created.upload.headers ?? {},
+      data: bytes,
+    });
+    expect(put.status(), `PUT ${file}`).toBeLessThan(300);
+    await call("POST", f(`/documents/${created.document.id}:complete`), {});
+  }
+}
+
 test("acme: the anchor, the week, the re-loads", async () => {
   test.skip(record !== "acme");
-  await pinToAnchor();
+  await draftSample("acme", await newSet("Eval pin"));
   const tables = [
     "accounts",
     "contacts",
@@ -298,21 +328,22 @@ test("acme: the anchor, the week, the re-loads", async () => {
 
 test("vc: the hunt, the dismissals, the snapshots", async () => {
   test.skip(record !== "vc");
-  const tables = [
-    "companies",
-    "crm_companies",
-    "partners",
-    "deals",
-    "funding_rounds",
-    "people",
-    "founders",
-  ];
   const planted = JSON.parse(
     readFileSync(path("tests/findings/vc/planted.json"), "utf8"),
   );
   const hunt = readFileSync(path("tests/findings/vc/hunt.json"), "utf8");
   const suffix = model ? "model" : "noai";
-  const v = await load(bundle("backend/sample/vc.json", tables));
+  // The fund's ready-made version, as a generation of the sample stores it: the day is pinned, and with the model its
+  // memos and press are in the version's scope. With no AI nothing reads documents (the load would wait for a
+  // provider), so none are uploaded and V3, whose round only a press release states, is not a lead of that path.
+  const documents = await newSet("Fund memos and press");
+  if (model) {
+    await upload(documents, "tests/findings/vc/memos", "memo");
+    await upload(documents, "tests/findings/vc/press", "press");
+  }
+  const versionId = await draftSample("vc", documents);
+  await call("POST", o(":set-current"), { versionId });
+  const v = await load(null, versionId);
   const goal = (
     await call("POST", o("/goals"), {
       text: "Devtools seed and Series A companies in the EU we passed on, let go cold or knew of and never met, that later raised",

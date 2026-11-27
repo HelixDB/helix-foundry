@@ -49,6 +49,15 @@ type VariantEntry struct {
 	State      string          `json:"state,omitempty"`
 }
 
+// PlantedLead is a lead of the predicate's answer.
+type PlantedLead struct {
+	Domain        string   `json:"domain"`
+	Alt           string   `json:"alt"`
+	SuccessSource string   `json:"success_source"`
+	SuccessAmount float64  `json:"success_amount"`
+	Plants        []string `json:"plants"`
+}
+
 // VCPlanted is tests/findings/vc/planted.json: the predicate's answer and the plants.
 type VCPlanted struct {
 	Anchor    string `json:"anchor"`
@@ -60,13 +69,7 @@ type VCPlanted struct {
 		SuccessCoverage float64  `json:"success_coverage"`
 		Leads           []string `json:"leads"`
 	} `json:"snapshots"`
-	Leads []struct {
-		Domain        string   `json:"domain"`
-		Alt           string   `json:"alt"`
-		SuccessSource string   `json:"success_source"`
-		SuccessAmount float64  `json:"success_amount"`
-		Plants        []string `json:"plants"`
-	} `json:"leads"`
+	Leads  []PlantedLead `json:"leads"`
 	Plants map[string]struct {
 		Domain string `json:"domain"`
 		Lead   bool   `json:"lead"`
@@ -138,6 +141,18 @@ func (p VCPlanted) Expected(snapshot string, confirmed ...string) []string {
 		out = append(out, d)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// WithoutDocuments drops from leads those whose only success a document states (V3's Press round): a path that reads no
+// document, as a load with no AI provider, cannot raise them.
+func (p VCPlanted) WithoutDocuments(leads []string) []string {
+	var out []string
+	for _, d := range leads {
+		if !slices.ContainsFunc(p.Leads, func(l PlantedLead) bool { return l.Domain == d && l.SuccessSource == "press" }) {
+			out = append(out, d)
+		}
+	}
 	return out
 }
 

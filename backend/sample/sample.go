@@ -32,8 +32,13 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
-// Acme is the one sample.
-const Acme = "acme"
+// The samples a generation can draft from: Acme, which a new workspace is offered, and VC, the venture fund of the
+// findings evaluation (tests/findings/vc, scripts/vc-fund.mjs), drafted the same way so that its ontology is asked on
+// the same day.
+const (
+	Acme = "acme"
+	VC   = "vc"
+)
 
 // What the website's sample tour makes (src/web/areas/ontology/sample.ts, SAMPLE), by the same
 // names, so the website knows an agent's sample as its own (the ontology by its name, the set by
@@ -48,9 +53,10 @@ const (
 
 // AnchorDate is the day the sample company's data is as of (YYYY-MM-DD, UTC):
 // scripts/sample-company.mjs generates its dates relative to it (its TODAY,
-// which sample_test.go keeps equal), and SetDescription names it. Every read
-// and question of the sample ontology is asked on it (AskedAt), so its
-// answers do not drift as the calendar moves past the data.
+// scripts/vc-fund.mjs for VC its ANCHOR, which sample_test.go keeps equal), and
+// SetDescription names it. Every read and question of a sample ontology is
+// asked on it (AskedAt), so its answers do not drift as the calendar moves past
+// the data.
 const AnchorDate = "2026-10-27"
 
 // The sample database's login, a read-only user of its one database, the same wherever it is
@@ -153,6 +159,26 @@ var Tables = []string{
 //go:embed acme.json
 var acme string
 
+//go:embed vc.json
+var vc string
+
+// VCTables are the VC sample's tables, by name.
+var VCTables = []string{"companies", "crm_companies", "deals", "founders", "funding_rounds", "partners", "people"}
+
+// TablesOf are the tables a draft of the sample called name needs synced, from one connector; false for a name that
+// is no sample.
+//
+//	tables, ok := sample.TablesOf(sample.VC)
+func TablesOf(name string) ([]string, bool) {
+	switch name {
+	case Acme:
+		return Tables, true
+	case VC:
+		return VCTables, true
+	}
+	return nil, false
+}
+
 var placeholder = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 
 // Draft returns the sample's agent_bundle Definition for one workspace:
@@ -162,17 +188,22 @@ var placeholder = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 //
 //	def, err := sample.Draft("acme", map[string]string{"accounts": "src_…", …}, "01J…")
 func Draft(name string, sources map[string]string, set string) (json.RawMessage, error) {
-	if name != Acme {
+	tables, ok := TablesOf(name)
+	if !ok {
 		return nil, fmt.Errorf("no sample is called %q", name)
 	}
+	draft := acme
+	if name == VC {
+		draft = vc
+	}
 	pairs := []string{"{{set}}", set}
-	for _, t := range Tables {
+	for _, t := range tables {
 		if sources[t] == "" {
 			return nil, fmt.Errorf("the sample's table %s is missing", t)
 		}
 		pairs = append(pairs, "{{table:"+t+"}}", sources[t])
 	}
-	def := strings.NewReplacer(pairs...).Replace(acme)
+	def := strings.NewReplacer(pairs...).Replace(draft)
 	if left := placeholder.FindString(def); left != "" {
 		return nil, fmt.Errorf("the sample's draft names %s, which nothing fills", left)
 	}
@@ -192,8 +223,8 @@ type Generations interface {
 // AskedAt is when a read or question of an ontology is asked, which its
 // rules' `today` is: now, except for the sample company's ontology, which is
 // always asked at the start of AnchorDate, so Analyst, Explorer and Decisions
-// agree on today. An ontology is the sample's when a generation of it stored
-// the sample draft (Input.Sample is Acme, succeeded), which a name or a
+// agree on today. An ontology is a sample's when a generation of it stored
+// a sample draft (Input.Sample is Acme or VC, succeeded), which a name or a
 // connector can't fake. It costs one list of the ontology's generations: a
 // caller asking many reads sends AskedAt's day with each (foundry-read's
 // asked_at) rather than asking again.
@@ -205,7 +236,7 @@ func AskedAt(ctx context.Context, db Generations, ontologyID string, now time.Ti
 		return time.Time{}, fmt.Errorf("sample: list generations: %w", err)
 	}
 	for _, g := range generations {
-		if g.Input.Sample == Acme && g.Status == model.OntologyGenerationSucceeded {
+		if (g.Input.Sample == Acme || g.Input.Sample == VC) && g.Status == model.OntologyGenerationSucceeded {
 			anchor, err := time.Parse(time.DateOnly, AnchorDate)
 			if err != nil {
 				panic(err) // a constant

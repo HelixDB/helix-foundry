@@ -74,6 +74,40 @@ func TestDraft(t *testing.T) {
 	}
 }
 
+// The VC sample drafts as Acme's does: a loadable bundle, each table mapped by its source id, its documents routed.
+func TestDraftVC(t *testing.T) {
+	sources := map[string]string{}
+	for _, name := range VCTables {
+		sources[name] = ontologyagent.TableSourceID("conn-vc", name)
+	}
+	raw, err := Draft(VC, sources, "01JSET00000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var def ontologyagent.Definition
+	if err := json.Unmarshal(raw, &def); err != nil {
+		t.Fatal(err)
+	}
+	gen := "gen"
+	refusal, err := ontologyagent.LoadRefusal(&model.OntologyVersion{Format: model.OntologyFormatAgentBundle, Definition: raw, GenerationID: &gen})
+	if err != nil || refusal != "" {
+		t.Fatalf("refused: %q %v", refusal, err)
+	}
+	for _, name := range VCTables {
+		if !strings.Contains(def.MappingsTOML, fmt.Sprintf("source = %q", sources[name])) {
+			t.Errorf("%s is not mapped by its id", name)
+		}
+	}
+	routes, err := ontologyagent.ParseDocumentRoutes(def.MappingsTOML)
+	if err != nil || !routes.Routes("01JSET00000000000000000000") {
+		t.Errorf("the fund's documents are routed nowhere (%v)", err)
+	}
+	delete(sources, "deals")
+	if _, err := Draft(VC, sources, "set"); err == nil || !strings.Contains(err.Error(), "deals") {
+		t.Errorf("a missing table: %v", err)
+	}
+}
+
 func TestDraftRefuses(t *testing.T) {
 	if _, err := Draft("globex", ids(), "set"); err == nil {
 		t.Error("another sample was drafted")
@@ -85,19 +119,31 @@ func TestDraftRefuses(t *testing.T) {
 	}
 }
 
-// The draft names exactly the sample's tables.
+// Each draft names exactly its sample's tables.
 func TestTablesAreTheDraftsTables(t *testing.T) {
-	named := []string{}
-	for _, m := range regexp.MustCompile(`\{\{table:([^{}]+)\}\}`).FindAllStringSubmatch(acme, -1) {
-		if !slices.Contains(named, m[1]) {
-			named = append(named, m[1])
+	for name, draft := range map[string]string{Acme: acme, VC: vc} {
+		named := []string{}
+		for _, m := range regexp.MustCompile(`\{\{table:([^{}]+)\}\}`).FindAllStringSubmatch(draft, -1) {
+			if !slices.Contains(named, m[1]) {
+				named = append(named, m[1])
+			}
+		}
+		slices.Sort(named)
+		tables, ok := TablesOf(name)
+		if want := slices.Sorted(slices.Values(tables)); !ok || !slices.Equal(named, want) {
+			t.Errorf("the %s draft names %v, its tables are %v", name, named, want)
 		}
 	}
-	slices.Sort(named)
-	want := slices.Sorted(slices.Values(Tables))
-	if !slices.Equal(named, want) {
-		t.Errorf("the draft names %v, Tables are %v", named, want)
-	}
+}
+
+func ExampleTablesOf() {
+	tables, ok := TablesOf(VC)
+	fmt.Println(tables, ok)
+	_, ok = TablesOf("globex")
+	fmt.Println(ok)
+	// Output:
+	// [companies crm_companies deals founders funding_rounds partners people] true
+	// false
 }
 
 func ExampleDraft() {
@@ -209,6 +255,18 @@ func TestExtractions(t *testing.T) {
 	}
 }
 
+// The VC fixture's anchor is the sample's.
+func TestAnchorDateVC(t *testing.T) {
+	script, err := os.ReadFile("../../scripts/vc-fund.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`const ANCHOR = "(\d{4}-\d{2}-\d{2})";`).FindSubmatch(script)
+	if m == nil || string(m[1]) != AnchorDate {
+		t.Fatalf("scripts/vc-fund.mjs ANCHOR = %q, AnchorDate = %s", m, AnchorDate)
+	}
+}
+
 // The anchor day is the day the generator makes the data as of, and the one
 // the description says.
 func TestAnchorDate(t *testing.T) {
@@ -253,6 +311,7 @@ func TestAskedAt(t *testing.T) {
 		"an AI draft":                  {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, "")}, now},
 		"the sample's, stored":         {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, Acme)}, anchor},
 		"the sample's under revisions": {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, ""), drafted(model.OntologyGenerationSucceeded, Acme)}, anchor},
+		"the VC sample's, stored":      {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, VC)}, anchor},
 		"the sample's, never stored":   {[]*model.OntologyGeneration{drafted(model.OntologyGenerationFailed, Acme), drafted(model.OntologyGenerationCancelled, Acme)}, now},
 		"another sample's name":        {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, "globex")}, now},
 	} {
