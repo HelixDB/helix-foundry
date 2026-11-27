@@ -146,20 +146,32 @@ test("a member who may not write goals sees them without controls", async ({
 
 test("a restricted member reads a hunt's text alone and writes nothing", async ({
   page,
+  browser,
 }) => {
+  // An owner shares Stripe with Eve, which holds part of Customer contracts.
+  await page.goto("/settings/access?tab=people");
+  await page.getByRole("button", { name: "Sources for Eve Adler" }).click();
+  const sources = page.getByRole("dialog", { name: "Sources for Eve Adler" });
+  await sources.getByRole("checkbox", { name: /^Stripe/ }).check();
+  await sources.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Saved what Eve Adler can read.")).toBeVisible();
   await mock.configure({ findingsGrantee: "partial" });
-  await page.context().clearCookies();
-  await page.goto("/login");
-  await signIn(page, "eve@example.com");
-  // A restricted member's overview is Decisions' page, where goals sit.
-  await page.goto("/decisions/ont_acme_contracts");
-  const goals = page.getByRole("region", { name: "Goals" });
+
+  const eve = await (
+    await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  ).newPage();
+  await signIn(eve, "eve@example.com");
+  await eve.goto("/decisions/ont_acme_contracts");
+  const goals = eve.getByRole("region", { name: "Goals" });
   await expect(goals).toContainText(
     "Find customers whose invoices were written off and never chased",
   );
   await expect(goals.getByRole("button", { name: "New goal" })).toHaveCount(0);
   await expect(goals.getByRole("button", { name: "Hunt now" })).toHaveCount(0);
-  // No criteria, no counts: she doesn't read every source they name.
-  await expect(goals).toContainText("The criteria are not shown to you");
+  // No criteria, no counts: she doesn't read every source they name, so the
+  // hunt is its text alone.
+  await expect(goals.getByText("Hunt", { exact: true })).toHaveCount(0);
+  await expect(goals.getByText("Match")).toHaveCount(0);
   await expect(goals).not.toContainText("Reached");
+  await eve.context().close();
 });

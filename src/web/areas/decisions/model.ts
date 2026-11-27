@@ -363,7 +363,7 @@ const CANNOTS = {
 } as const;
 export type HuntCannot = (typeof CANNOTS)[keyof typeof CANNOTS];
 /** Where the page's roles of a hunt's criteria words sit (FoundryHuntWords.role). */
-export const HUNT_ROLES = ["match", "anchor", "absence", "success"] as const;
+export const HUNT_ROLES = ["match", "anchor", "absent", "success"] as const;
 export type HuntRole = (typeof HUNT_ROLES)[number];
 
 // ---------------------------------------------------------------- words

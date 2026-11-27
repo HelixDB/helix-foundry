@@ -5,7 +5,7 @@
 // opened; its page lists the tab's findings (Decisions, Data health or
 // Leads, `?tab=`), and a finding opens under it by its fingerprint.
 import "./decisions.css";
-import { lazy, Suspense, type ComponentType } from "react";
+import { lazy, Suspense } from "react";
 import { Route, Routes, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Scale } from "lucide-react";
@@ -48,19 +48,12 @@ import {
   tabCounts,
   tabOf,
 } from "./model";
+import { GoalsPanel } from "./goals";
 import { decisionsPaths as paths } from "./paths";
 
 const FindingPage = lazy(() =>
   import("./finding").then((m) => ({ default: m.FindingPage })),
 );
-
-/**
- * The goals panel of site-goals' goals.tsx (CRUD, the metric builder, hunts):
- * it takes the page's ontology and reads the rest itself. Plugged in when
- * that file lands.
- */
-export type GoalsPanelProps = { ontologyId: string };
-const GoalsPanel: ComponentType<GoalsPanelProps> | null = null;
 
 export function DecisionsRoutes() {
   return (
@@ -177,7 +170,7 @@ function DecisionsPage() {
         }
       />
       <LoadNotice selection={selection} />
-      {GoalsPanel && tab !== "health" && <GoalsPanel ontologyId={o} />}
+      {tab !== "health" && <GoalsPanel />}
       {tab === "leads" && (
         <LeadsHeader
           ontologyId={o}
