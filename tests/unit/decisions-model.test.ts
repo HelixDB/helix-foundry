@@ -15,6 +15,7 @@ import {
   dryRunHunt,
   FindingsParseError,
   findingQueries,
+  goalsKey,
   goalQueries,
   listQuery,
   restoreFinding,
@@ -333,6 +334,20 @@ describe("parseFindingResponse", () => {
       loads: 4,
       dir: "up",
     });
+  });
+
+  it("reads a score left out, or a part of it null, as zeros", () => {
+    const none = finding(base({ score: undefined }));
+    expect(none.base.score).toEqual({
+      score: 0,
+      relevance: 0,
+      magnitude: 0,
+      confidence: 0,
+      novelty: 0,
+    });
+    expect(
+      finding(base({ score: { score: 0.4, novelty: null } })).base.score,
+    ).toMatchObject({ score: 0.4, novelty: 0, relevance: 0 });
   });
 
   it("keeps an injected name as text, never interpreting it", () => {
@@ -847,6 +862,16 @@ describe("parseFindingResponse", () => {
     expect(fails(parseFindingResponse(null)).why).toBe("not_an_object");
     expect(fails(parseFindingResponse({})).path).toBe("finding");
   });
+  it("lets an error that is not a parse failure through", () => {
+    const boom = new TypeError("boom");
+    expect(() =>
+      parseFindingResponse({
+        get finding(): never {
+          throw boom;
+        },
+      }),
+    ).toThrow(boom);
+  });
 });
 
 describe("parseRestoreResponse", () => {
@@ -887,6 +912,10 @@ describe("parseCheckResponse", () => {
     expect(
       fails(parseCheckResponse({ finding: base(), changes: [5] })).path,
     ).toBe("changes[0]");
+    // A top-level field has no path before it.
+    expect(
+      fails(parseCheckResponse({ finding: base(), holds: "yes" })).path,
+    ).toBe("holds");
   });
 });
 
@@ -1092,6 +1121,18 @@ describe("parseProof", () => {
       ["g", "outlier", ["e1", "e2", "e2", "e2"]],
       ["h", "trend", ["e1", "e2", "e2", "e2"]],
     ]);
+  });
+
+  it("reads evidence that resolved nothing as holding no values", () => {
+    const p = ok(
+      parseProof(
+        proofJson({
+          evidence: [evidence("e1", { resolved: undefined }), evidence("e2")],
+        }),
+        false,
+      ),
+    );
+    expect(p.evidence[0]!.resolved.size).toBe(0);
   });
 
   it("reads a proof whose answers were stripped only as expired", () => {
@@ -2187,6 +2228,11 @@ describe("the findings calls", () => {
     ]);
     expect((await q.queryFn()).findings).toHaveLength(1);
     expect(call).toHaveBeenCalledTimes(1);
+    // One lead by its subject is its own key, and a goal's list sits under goals.
+    const key = (subject?: { type: string; id: string }) =>
+      findingQueries.list("w1", "o1", { subject }).queryKey.join("/");
+    expect(key({ type: "Company", id: "co1" })).not.toBe(key());
+    expect(goalsKey("w1", "o1")).toEqual(["w1", "ontology", "o1", "goals"]);
   });
 
   it("throws a typed failure for an answer it can't read", async () => {
@@ -2516,6 +2562,16 @@ describe("evalOperand", () => {
     expect(
       evalOperand({ k: "days", a: ref("/n"), b: ref("/m") }, proof),
     ).toBeUndefined();
+    for (const k of ["diff", "mul", "max"] as const) {
+      expect(
+        evalOperand({ k, a: ref("/missing"), b: ref("/n") }, proof),
+        k,
+      ).toBeUndefined();
+      expect(
+        evalOperand({ k, a: ref("/n"), b: ref("/missing") }, proof),
+        k,
+      ).toBeUndefined();
+    }
   });
   it("words a comparison with its numbers when they compute", () => {
     expect(

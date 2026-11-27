@@ -722,6 +722,32 @@ describe("canonicalJson and sameSteps", () => {
     );
   });
 
+  it("writes a finding_opened trigger with only the narrowing it has", () => {
+    const written = (config: Record<string, unknown>) =>
+      JSON.parse(
+        canonicalJson(spec([node("start", "trigger", config as never)], [])),
+      ).nodes[0].config;
+    expect(
+      written({
+        goal_id: "g1",
+        family: "gap",
+        finding_kind: "lead",
+        ontology_id: "o1",
+        kind: "finding_opened",
+      }),
+    ).toEqual({
+      kind: "finding_opened",
+      ontology_id: "o1",
+      finding_kind: "lead",
+      family: "gap",
+      goal_id: "g1",
+    });
+    expect(written({ kind: "finding_opened", ontology_id: "o1" })).toEqual({
+      kind: "finding_opened",
+      ontology_id: "o1",
+    });
+  });
+
   it("writes an action step and the empty names as they are", () => {
     const act = spec(
       [
