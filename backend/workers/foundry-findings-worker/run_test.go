@@ -1,0 +1,63 @@
+package foundryfindingsworker
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/helixdb/helix-foundry/backend/findings"
+	foundryreadv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundryread/v1"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+func TestFullRunPublishesWithNoAIProvider(t *testing.T) {
+	fx := breaksFixture(t)
+	end := fx.run(model.FoundryFindingsFull)
+
+	assert.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+	require.Len(t, fx.db.saved, 1, "the measures are saved once")
+	assert.Len(t, fx.db.saved[0].Measures, 2)
+	assert.Equal(t, 2, len(fx.db.saved[0].Planned))
+
+	written := fx.db.written()
+	require.Len(t, written, 1, "the breaks insight")
+	for _, w := range written {
+		assert.Equal(t, model.FindingInsight, w.Kind)
+		assert.Equal(t, model.FamilyBreaks, w.Family)
+		assert.Equal(t, model.TabHealth, w.Tab)
+		assert.Equal(t, model.OriginDetector, w.Origin)
+		seen, ok := w.Event.(findings.Seen)
+		require.True(t, ok)
+		assert.IsType(t, findings.Opens{}, seen.Strength)
+		var proof json.RawMessage = w.Proof
+		_, err := findings.ParseProof(proof)
+		require.NoError(t, err, "the stored proof reads back")
+	}
+	// The model half is a clean skip with a reason.
+	require.NotNil(t, end.Agent)
+	assert.Equal(t, model.FoundryFindingsAgentPaused, *end.Agent)
+	assert.Equal(t, reasonNotConfigured, end.AgentReason)
+
+	// Every read went on the background lane, asked on the run's day.
+	for _, c := range fx.read.calls {
+		assert.Equal(t, foundryreadv1.ReadLane_READ_LANE_BACKGROUND, c.Lane)
+		assert.Equal(t, "2026-10-27", c.Asked)
+	}
+	assert.Greater(t, end.HelixRequests, uint32(0))
+	assert.Contains(t, string(end.Counts), `"opened":1`)
+}
+
+func TestRunRecordsTheCounts(t *testing.T) {
+	fx := breaksFixture(t)
+	end := fx.run(model.FoundryFindingsFull)
+	var c counts
+	require.NoError(t, json.Unmarshal(end.Counts, &c))
+	assert.Equal(t, 2, c.Planned)
+	assert.Equal(t, 2, c.Selected)
+	assert.Equal(t, 2, c.Answered)
+	assert.Equal(t, 1, c.Verified)
+	assert.Equal(t, 1, c.Opened)
+}
+

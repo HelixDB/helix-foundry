@@ -106,6 +106,9 @@ func (rc *runCtx) measure(ctx context.Context) error {
 	}
 
 	stopped := rc.read(ctx, sel.Batches, fresh)
+	if errors.Is(stopped, ErrStale) {
+		return ErrStale // what was read belongs to a load that is gone: nothing of it is saved
+	}
 	rc.cur = fresh
 	for _, m := range fresh {
 		if a, ok := m.Answer(); ok {
