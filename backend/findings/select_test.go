@@ -1,0 +1,164 @@
+package findings
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+func planned(key string, fam model.FindingFamily, requests uint32, timeDep bool, terminal Terminal) Planned {
+	r := requests
+	return Planned{Key: key, Identity: IdentityOf(key), Family: fam, Types: []string{"T"}, Query: []byte(`{}`), Terminal: terminal, TimeDep: timeDep, Requests: &r}
+}
+
+func TestSelectPriority(t *testing.T) {
+	plan := Plan{Measures: []Planned{
+		planned("count|A", model.FamilyVolume, 1, false, TerminalStore),
+		planned("holds|f|A", model.FamilyFlags, 1, false, TerminalStore),
+		planned("breaks|A|c", model.FamilyBreaks, 1, false, TerminalStore),
+		planned("newest|A|p", model.FamilyFreshness, 3, false, TerminalStore),
+		planned("newest|B|p", model.FamilyFreshness, 1, false, TerminalStore),
+	}}
+	q := []byte(`{"start":{"type":"A"},"return":{"count":{}}}`)
+	g := Goal{ID: "g1", Status: GoalActive, Kind: Metric{Query: q, Pointer: "/count"}}
+	keys := func(s Selection) []string {
+		var out []string
+		for _, p := range s.Picked {
+			out = append(out, p.Key)
+		}
+		return out
+	}
+	sel := Select(SelectIn{Plan: plan, Goals: []Goal{g}, Open: map[string]bool{"holds|f|A": true}, RunSeq: 0})
+	require.Equal(t, "holds|f|A", keys(sel)[0], "keys behind open findings first")
+	require.Equal(t, "goal|g1", keys(sel)[1], "then goal metrics")
+	require.Len(t, sel.Picked, 6)
+	// the rotation: run 3 starts at the fourth family
+	rot := Select(SelectIn{Plan: plan, RunSeq: 3})
+	require.Equal(t, model.FamilyFreshness, rot.Picked[0].Family, "the rotation starts at the fourth family, trend, which is not planned: the next present")
+	fresh := Select(SelectIn{Plan: plan, RunSeq: 4})
+	require.Equal(t, model.FamilyFreshness, fresh.Picked[0].Family)
+	require.Equal(t, "newest|B|p", fresh.Picked[0].Key, "the cheapest first within a family")
+	neg := Select(SelectIn{Plan: plan, RunSeq: -2})
+	require.Len(t, neg.Picked, 5)
+
+	t.Run("a cap", func(t *testing.T) {
+		sel := Select(SelectIn{Plan: plan, Max: 2})
+		require.Len(t, sel.Picked, 2)
+		require.Len(t, sel.Skipped, 3)
+		for _, s := range sel.Skipped {
+			require.Equal(t, model.SkipBudget{}, s)
+		}
+	})
+	t.Run("unchanged keys are skipped unless time-dependent or windowed", func(t *testing.T) {
+		plan := Plan{Measures: []Planned{
+			planned("count|A", model.FamilyVolume, 1, false, TerminalStore),
+			planned("holds|f|A", model.FamilyFlags, 1, true, TerminalStore),
+			planned("window|A|p|0|30", model.FamilyTrend, 1, false, TerminalStore),
+			planned("count|B", model.FamilyVolume, 1, false, TerminalStore),
+		}}
+		last := map[string]Measure{}
+		for _, p := range plan.Measures[:3] {
+			last[p.Key] = Measure{Key: p.Key, State: newState, AskedOn: today.Add(-1)}
+		}
+		sel := Select(SelectIn{Plan: plan, Last: last, State: newState, AsOf: today})
+		require.Equal(t, model.SkipUnchanged{}, sel.Skipped["count|A"])
+		require.Len(t, sel.Picked, 3, "the flag, the window and the key never measured")
+		sel = Select(SelectIn{Plan: plan, Last: last, State: LoadState{testLoad, 99}, AsOf: today})
+		require.Empty(t, sel.Skipped, "a new load state measures everything")
+	})
+	t.Run("series wait for a new load state or a bucket rollover", func(t *testing.T) {
+		plan := Plan{Measures: []Planned{planned("series|A|d|month|count", model.FamilyLongTrend, 1, false, TerminalStore)}}
+		last := map[string]Measure{"series|A|d|month|count": {State: newState, AskedOn: MustDay("2026-10-20")}}
+		sel := Select(SelectIn{Plan: plan, Last: last, State: newState, AsOf: MustDay("2026-10-27"), OntologyID: "o"})
+		require.Contains(t, sel.Skipped, "series|A|d|month|count")
+		// the first week of November, past this ontology's offset
+		off := RolloverOffset("o")
+		due := MustDay("2026-11-01").Add(off)
+		sel = Select(SelectIn{Plan: plan, Last: last, State: newState, AsOf: due, OntologyID: "o"})
+		require.Empty(t, sel.Skipped, "the bucket rolled over")
+		if off > 0 {
+			sel = Select(SelectIn{Plan: plan, Last: last, State: newState, AsOf: MustDay("2026-11-01"), OntologyID: "o"})
+			require.Contains(t, sel.Skipped, "series|A|d|month|count", "spread over the first week by the ontology's hash")
+		}
+	})
+	t.Run("one series per identity", func(t *testing.T) {
+		plan := Plan{Measures: []Planned{
+			planned("series|A|d|month|count", model.FamilyLongTrend, 1, false, TerminalStore),
+			planned("series|A|d|year|count", model.FamilyLongTrend, 1, false, TerminalStore),
+		}}
+		sel := Select(SelectIn{Plan: plan})
+		require.Len(t, sel.Picked, 1)
+	})
+}
+
+func TestSelectBounds(t *testing.T) {
+	var ms []Planned
+	for i := 0; i < 12; i++ {
+		ms = append(ms, planned(fmt.Sprintf("values|T|p%d", i), model.FamilyMix, 1, false, TerminalStore))
+	}
+	for i := 0; i < 25; i++ {
+		ms = append(ms, planned(fmt.Sprintf("holds|f%d|T", i), model.FamilyFlags, 1, false, TerminalStore))
+	}
+	for i := 0; i < 5; i++ {
+		ms = append(ms, planned(fmt.Sprintf("cohort|T|p%d|year|prop:x", i), model.FamilyCohort, 1, false, TerminalStore))
+	}
+	for ty := 0; ty < 10; ty++ {
+		for p := 0; p < 5; p++ {
+			ms = append(ms, planned(fmt.Sprintf("window|T%d|p%d|0|30", ty, p), model.FamilyTrend, 1, false, TerminalStore))
+		}
+	}
+	for i := 0; i < 12; i++ {
+		ms = append(ms, planned(fmt.Sprintf("segmented|p|v%d|series|T|d|month|count", i), model.FamilyLongTrend, 1, false, TerminalStore))
+	}
+	for i := 0; i < 6; i++ {
+		ms = append(ms, planned(fmt.Sprintf("series|T|d%d|month|sum:v", i), model.FamilyLongTrend, 1, false, TerminalStore))
+		ms = append(ms, planned(fmt.Sprintf("series|T|d%d|month|days:a", i), model.FamilyLongTrend, 1, false, TerminalStore))
+		ms = append(ms, planned(fmt.Sprintf("segmentedwindow|%d", i), model.FamilySegmentTrend, 1, false, TerminalStore))
+	}
+	sel := Select(SelectIn{Plan: Plan{Measures: ms}, Max: 1000})
+	count := map[model.FindingFamily]int{}
+	for _, p := range sel.Picked {
+		count[p.Family]++
+	}
+	require.Equal(t, 10, count[model.FamilyMix])
+	require.Equal(t, 20, count[model.FamilyFlags])
+	require.Equal(t, 3, count[model.FamilyCohort])
+	require.Equal(t, 8*4, count[model.FamilyTrend], "eight types, four date props each")
+	types := map[string]bool{}
+	for _, p := range sel.Picked {
+		if p.Family == model.FamilyTrend {
+			types[KeyParts(p.Key)[1]] = true
+		}
+	}
+	require.Len(t, types, 8)
+	require.Equal(t, 10+4+4, count[model.FamilyLongTrend], "ten segmented, four sums, four days")
+}
+
+func TestBatch(t *testing.T) {
+	var ps []Planned
+	for i := 0; i < 25; i++ {
+		ps = append(ps, planned(fmt.Sprintf("count|T%d", i), model.FamilyVolume, 1, false, TerminalStore))
+	}
+	ps = append(ps[:12], append([]Planned{planned("holds|rec|T", model.FamilyFlags, 1, false, TerminalRust)}, ps[12:]...)...)
+	batches := Batch(ps)
+	sizes := []int{}
+	for _, b := range batches {
+		sizes = append(sizes, len(b))
+	}
+	require.Equal(t, []int{10, 2, 1, 10, 3}, sizes, "Store items ten a call; a Rust-terminal one alone")
+	require.Empty(t, Batch(nil))
+}
+
+func TestChooseGrainAndRollover(t *testing.T) {
+	require.Equal(t, GrainMonth, ChooseGrain(5, 12))
+	require.Equal(t, GrainYear, ChooseGrain(30, 12), "more history beats monthly detail")
+	require.Equal(t, GrainQuarter, ChooseGrain(5, 4))
+	require.True(t, RolloverOffset("x") >= 0 && RolloverOffset("x") < 7)
+	require.False(t, BucketRollover(GrainMonth, MustDay("2026-10-05"), MustDay("2026-10-27"), "x"))
+	require.True(t, BucketRollover(GrainMonth, MustDay("2026-10-05"), MustDay("2026-11-09"), "x"))
+	require.True(t, BucketRollover(GrainYear, MustDay("2025-12-30"), MustDay("2026-01-10"), "x"))
+	require.True(t, BucketRollover(GrainQuarter, MustDay("2026-09-30"), MustDay("2026-10-10"), "x"))
+}

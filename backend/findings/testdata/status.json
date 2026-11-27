@@ -1,0 +1,2209 @@
+{
+ "about": "The finding lifecycle (findings.Next) as a transition table shared with the site's Vitest (mock/routes/findings.ts). Statuses: s = new|acknowledged|accepted|dismissed|stale. Events: e = seen|lost|acknowledge|accept|dismiss|restore. `to` null is no finding; `error` is no such transition; `opened` is the finding_opened trigger.",
+ "cases": [
+  {
+   "name": "insight: none, seen that opens, is new",
+   "kind": "insight",
+   "from": null,
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "insight: none, seen that keeps, stays none",
+   "kind": "insight",
+   "from": null,
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": null,
+   "opened": false
+  },
+  {
+   "name": "insight: none, lost is no transition",
+   "kind": "insight",
+   "from": null,
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "error": true
+  },
+  {
+   "name": "insight: none, acknowledge is no transition",
+   "kind": "insight",
+   "from": null,
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "insight: new seen again stays new",
+   "kind": "insight",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "insight: acknowledged seen again stays",
+   "kind": "insight",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "insight: new, lost, is stale with was new",
+   "kind": "insight",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "insight: acknowledged, lost, remembers acknowledged",
+   "kind": "insight",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "data_changed"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "data_changed",
+    "was": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "insight: new, acknowledge",
+   "kind": "insight",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "insight: acknowledged, acknowledge again, is an error",
+   "kind": "insight",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "insight: stale seen that opens returns to what it was, silently",
+   "kind": "insight",
+   "from": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "acknowledged"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "insight: stale seen that only keeps stays stale",
+   "kind": "insight",
+   "from": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "new"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "insight: stale lost again stays",
+   "kind": "insight",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "insight: stale acknowledge is an error",
+   "kind": "insight",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "insight: stale restore is an error",
+   "kind": "insight",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "restore"
+   },
+   "error": true
+  },
+  {
+   "name": "insight: new restore is an error",
+   "kind": "insight",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "restore"
+   },
+   "error": true
+  },
+  {
+   "name": "insight: dismissed, acknowledge, is an error",
+   "kind": "insight",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "insight: dismissed, lost, is not re-read",
+   "kind": "insight",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "insight: dismissed, restore, is new and opens",
+   "kind": "insight",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "restore"
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "insight: accept outside a decision is an error",
+   "kind": "insight",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "accept",
+    "option": "o1"
+   },
+   "error": true
+  },
+  {
+   "name": "change: none, seen that opens, is new",
+   "kind": "change",
+   "from": null,
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "change: none, seen that keeps, stays none",
+   "kind": "change",
+   "from": null,
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": null,
+   "opened": false
+  },
+  {
+   "name": "change: none, lost is no transition",
+   "kind": "change",
+   "from": null,
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "error": true
+  },
+  {
+   "name": "change: none, acknowledge is no transition",
+   "kind": "change",
+   "from": null,
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "change: new seen again stays new",
+   "kind": "change",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "change: acknowledged seen again stays",
+   "kind": "change",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "change: new, lost, is stale with was new",
+   "kind": "change",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "change: acknowledged, lost, remembers acknowledged",
+   "kind": "change",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "data_changed"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "data_changed",
+    "was": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "change: new, acknowledge",
+   "kind": "change",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "change: acknowledged, acknowledge again, is an error",
+   "kind": "change",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "change: stale seen that opens returns to what it was, silently",
+   "kind": "change",
+   "from": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "acknowledged"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "change: stale seen that only keeps stays stale",
+   "kind": "change",
+   "from": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "new"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "change: stale lost again stays",
+   "kind": "change",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "change: stale acknowledge is an error",
+   "kind": "change",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "change: stale restore is an error",
+   "kind": "change",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "restore"
+   },
+   "error": true
+  },
+  {
+   "name": "change: new restore is an error",
+   "kind": "change",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "restore"
+   },
+   "error": true
+  },
+  {
+   "name": "change: dismissed, acknowledge, is an error",
+   "kind": "change",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "change: dismissed, lost, is not re-read",
+   "kind": "change",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "change: dismissed, restore, is new and opens",
+   "kind": "change",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "restore"
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "change: accept outside a decision is an error",
+   "kind": "change",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "accept",
+    "option": "o1"
+   },
+   "error": true
+  },
+  {
+   "name": "decision: none, seen that opens, is new",
+   "kind": "decision",
+   "from": null,
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "decision: none, seen that keeps, stays none",
+   "kind": "decision",
+   "from": null,
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": null,
+   "opened": false
+  },
+  {
+   "name": "decision: none, lost is no transition",
+   "kind": "decision",
+   "from": null,
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "error": true
+  },
+  {
+   "name": "decision: none, acknowledge is no transition",
+   "kind": "decision",
+   "from": null,
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "decision: new seen again stays new",
+   "kind": "decision",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "decision: acknowledged seen again stays",
+   "kind": "decision",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "decision: new, lost, is stale with was new",
+   "kind": "decision",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "decision: acknowledged, lost, remembers acknowledged",
+   "kind": "decision",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "data_changed"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "data_changed",
+    "was": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "decision: new, acknowledge",
+   "kind": "decision",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "decision: acknowledged, acknowledge again, is an error",
+   "kind": "decision",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "decision: stale seen that opens returns to what it was, silently",
+   "kind": "decision",
+   "from": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "acknowledged"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "decision: stale seen that only keeps stays stale",
+   "kind": "decision",
+   "from": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "new"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "decision: stale lost again stays",
+   "kind": "decision",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "decision: stale acknowledge is an error",
+   "kind": "decision",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "decision: stale restore is an error",
+   "kind": "decision",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "restore"
+   },
+   "error": true
+  },
+  {
+   "name": "decision: new restore is an error",
+   "kind": "decision",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "restore"
+   },
+   "error": true
+  },
+  {
+   "name": "decision: dismissed, acknowledge, is an error",
+   "kind": "decision",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "decision: dismissed, lost, is not re-read",
+   "kind": "decision",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "decision: dismissed, restore, is new and opens",
+   "kind": "decision",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "restore"
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "decision: accept from new",
+   "kind": "decision",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "accept",
+    "option": "o1",
+    "proof_hash": "h1"
+   },
+   "to": {
+    "s": "accepted",
+    "option": "o1",
+    "proof_hash": "h1"
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: none, seen that opens, is new",
+   "kind": "lead",
+   "from": null,
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "lead: none, seen that keeps, stays none",
+   "kind": "lead",
+   "from": null,
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": null,
+   "opened": false
+  },
+  {
+   "name": "lead: none, lost is no transition",
+   "kind": "lead",
+   "from": null,
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "error": true
+  },
+  {
+   "name": "lead: none, acknowledge is no transition",
+   "kind": "lead",
+   "from": null,
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "lead: new seen again stays new",
+   "kind": "lead",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: acknowledged seen again stays",
+   "kind": "lead",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: new, lost, is stale with was new",
+   "kind": "lead",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: acknowledged, lost, remembers acknowledged",
+   "kind": "lead",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "data_changed"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "data_changed",
+    "was": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: new, acknowledge",
+   "kind": "lead",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: acknowledged, acknowledge again, is an error",
+   "kind": "lead",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "lead: stale seen that opens returns to what it was, silently",
+   "kind": "lead",
+   "from": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "acknowledged"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: stale seen that only keeps stays stale",
+   "kind": "lead",
+   "from": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "new"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: stale lost again stays",
+   "kind": "lead",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: stale acknowledge is an error",
+   "kind": "lead",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "lead: stale restore is an error",
+   "kind": "lead",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "restore"
+   },
+   "error": true
+  },
+  {
+   "name": "lead: new restore is an error",
+   "kind": "lead",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "restore"
+   },
+   "error": true
+  },
+  {
+   "name": "lead: dismissed, acknowledge, is an error",
+   "kind": "lead",
+   "from": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "not_a_fit",
+     "success_on": null
+    }
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "lead: dismissed, lost, is not re-read",
+   "kind": "lead",
+   "from": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "not_a_fit",
+     "success_on": null
+    }
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "not_a_fit",
+     "success_on": null
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: dismissed, restore, is new and opens",
+   "kind": "lead",
+   "from": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "wrong_match",
+     "success_on": null
+    }
+   },
+   "event": {
+    "e": "restore"
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "lead: accept outside a decision is an error",
+   "kind": "lead",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "accept",
+    "option": "o1"
+   },
+   "error": true
+  },
+  {
+   "name": "emerging: none, seen that opens, is new",
+   "kind": "emerging",
+   "from": null,
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "emerging: none, seen that keeps, stays none",
+   "kind": "emerging",
+   "from": null,
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": null,
+   "opened": false
+  },
+  {
+   "name": "emerging: none, lost is no transition",
+   "kind": "emerging",
+   "from": null,
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "error": true
+  },
+  {
+   "name": "emerging: none, acknowledge is no transition",
+   "kind": "emerging",
+   "from": null,
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "emerging: new seen again stays new",
+   "kind": "emerging",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "emerging: acknowledged seen again stays",
+   "kind": "emerging",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "emerging: new, lost, is stale with was new",
+   "kind": "emerging",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "emerging: acknowledged, lost, remembers acknowledged",
+   "kind": "emerging",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "data_changed"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "data_changed",
+    "was": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "emerging: new, acknowledge",
+   "kind": "emerging",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "emerging: acknowledged, acknowledge again, is an error",
+   "kind": "emerging",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "emerging: stale seen that opens returns to what it was, silently",
+   "kind": "emerging",
+   "from": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "acknowledged"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "acknowledged"
+   },
+   "opened": false
+  },
+  {
+   "name": "emerging: stale seen that only keeps stays stale",
+   "kind": "emerging",
+   "from": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "new"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "stale",
+    "reason": "time_passed",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "emerging: stale lost again stays",
+   "kind": "emerging",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "opened": false
+  },
+  {
+   "name": "emerging: stale acknowledge is an error",
+   "kind": "emerging",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "emerging: stale restore is an error",
+   "kind": "emerging",
+   "from": {
+    "s": "stale",
+    "reason": "not_refound",
+    "was": "new"
+   },
+   "event": {
+    "e": "restore"
+   },
+   "error": true
+  },
+  {
+   "name": "emerging: new restore is an error",
+   "kind": "emerging",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "restore"
+   },
+   "error": true
+  },
+  {
+   "name": "emerging: dismissed, acknowledge, is an error",
+   "kind": "emerging",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "acknowledge"
+   },
+   "error": true
+  },
+  {
+   "name": "emerging: dismissed, lost, is not re-read",
+   "kind": "emerging",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "lost",
+    "reason": "not_refound"
+   },
+   "to": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "emerging: dismissed, restore, is new and opens",
+   "kind": "emerging",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 1,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "restore"
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "emerging: accept outside a decision is an error",
+   "kind": "emerging",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "accept",
+    "option": "o1"
+   },
+   "error": true
+  },
+  {
+   "name": "decision: accept from acknowledged",
+   "kind": "decision",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "accept",
+    "option": "o2"
+   },
+   "to": {
+    "s": "accepted",
+    "option": "o2",
+    "proof_hash": ""
+   },
+   "opened": false
+  },
+  {
+   "name": "decision: accept again is an error",
+   "kind": "decision",
+   "from": {
+    "s": "accepted",
+    "option": "o1",
+    "proof_hash": "h1"
+   },
+   "event": {
+    "e": "accept",
+    "option": "o2"
+   },
+   "error": true
+  },
+  {
+   "name": "decision: accept with no option is an error",
+   "kind": "decision",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "accept",
+    "option": ""
+   },
+   "error": true
+  },
+  {
+   "name": "decision: accepted, seen, stays accepted",
+   "kind": "decision",
+   "from": {
+    "s": "accepted",
+    "option": "o1",
+    "proof_hash": "h1"
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "accepted",
+    "option": "o1",
+    "proof_hash": "h1"
+   },
+   "opened": false
+  },
+  {
+   "name": "decision: accepted, lost, remembers accepted",
+   "kind": "decision",
+   "from": {
+    "s": "accepted",
+    "option": "o1",
+    "proof_hash": "h1"
+   },
+   "event": {
+    "e": "lost",
+    "reason": "flipped"
+   },
+   "to": {
+    "s": "stale",
+    "reason": "flipped",
+    "was": "accepted"
+   },
+   "opened": false
+  },
+  {
+   "name": "decision: stale is dismissable",
+   "kind": "decision",
+   "from": {
+    "s": "stale",
+    "reason": "flipped",
+    "was": "new"
+   },
+   "event": {
+    "e": "dismiss",
+    "magnitude": 0.4,
+    "targets": [
+     {
+      "id": "a",
+      "key": "entity_key"
+     }
+    ]
+   },
+   "to": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 0.4,
+     "targets_at": [
+      "a"
+     ]
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "insight: dismiss remembers magnitude and entity_key targets",
+   "kind": "insight",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "dismiss",
+    "magnitude": 0.3,
+    "targets": [
+     {
+      "id": "a",
+      "key": "entity_key"
+     },
+     {
+      "id": "n1",
+      "key": "norm_name"
+     }
+    ]
+   },
+   "to": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 0.3,
+     "targets_at": [
+      "a"
+     ]
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "insight: dismiss with a reason is an error",
+   "kind": "insight",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "dismiss",
+    "reason": "not_a_fit"
+   },
+   "error": true
+  },
+  {
+   "name": "insight: dismissed, seen at the same magnitude, stays",
+   "kind": "insight",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 0.4,
+     "targets_at": [
+      "a"
+     ]
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.4,
+    "targets": [
+     {
+      "id": "a",
+      "key": "entity_key"
+     }
+    ],
+    "success_on": null
+   },
+   "to": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 0.4,
+     "targets_at": [
+      "a"
+     ]
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "insight: dismissed, seen at 1.99x, stays",
+   "kind": "insight",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 0.4,
+     "targets_at": [
+      "a"
+     ]
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.79,
+    "targets": [
+     {
+      "id": "a",
+      "key": "entity_key"
+     }
+    ],
+    "success_on": null
+   },
+   "to": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 0.4,
+     "targets_at": [
+      "a"
+     ]
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "insight: dismissed, seen at twice the magnitude, is new again",
+   "kind": "insight",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 0.4,
+     "targets_at": [
+      "a"
+     ]
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.8,
+    "targets": [
+     {
+      "id": "a",
+      "key": "entity_key"
+     }
+    ],
+    "success_on": null
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "insight: dismissed, seen with a new entity_key target, is new again",
+   "kind": "insight",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 0.4,
+     "targets_at": [
+      "a"
+     ]
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.4,
+    "targets": [
+     {
+      "id": "a",
+      "key": "entity_key"
+     },
+     {
+      "id": "b",
+      "key": "entity_key"
+     }
+    ],
+    "success_on": null
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "insight: a new norm_name target never counts",
+   "kind": "insight",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 0.4,
+     "targets_at": [
+      "a"
+     ]
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.4,
+    "targets": [
+     {
+      "id": "a",
+      "key": "entity_key"
+     },
+     {
+      "id": "n9",
+      "key": "norm_name"
+     }
+    ],
+    "success_on": null
+   },
+   "to": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 0.4,
+     "targets_at": [
+      "a"
+     ]
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "change: dismissed at zero magnitude, seen with some, reopens",
+   "kind": "change",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 0,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0.1,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "change: dismissed at zero, seen at zero, stays",
+   "kind": "change",
+   "from": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 0,
+     "targets_at": []
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "keeps",
+    "magnitude": 0,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "dismissed",
+    "measured": {
+     "magnitude_at": 0,
+     "targets_at": []
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: dismiss needs a reason",
+   "kind": "lead",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "dismiss"
+   },
+   "error": true
+  },
+  {
+   "name": "lead: dismiss not a fit",
+   "kind": "lead",
+   "from": {
+    "s": "new"
+   },
+   "event": {
+    "e": "dismiss",
+    "reason": "not_a_fit",
+    "success_on": "2025-02-03"
+   },
+   "to": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "not_a_fit",
+     "success_on": "2025-02-03"
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: dismiss already handled with no success",
+   "kind": "lead",
+   "from": {
+    "s": "acknowledged"
+   },
+   "event": {
+    "e": "dismiss",
+    "reason": "already_handled"
+   },
+   "to": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "already_handled",
+     "success_on": null
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: dismiss wrong match from stale",
+   "kind": "lead",
+   "from": {
+    "s": "stale",
+    "reason": "acted",
+    "was": "new"
+   },
+   "event": {
+    "e": "dismiss",
+    "reason": "wrong_match"
+   },
+   "to": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "wrong_match",
+     "success_on": null
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: already handled, a later success, reopens",
+   "kind": "lead",
+   "from": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "already_handled",
+     "success_on": "2025-02-03"
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0,
+    "targets": [],
+    "success_on": "2026-01-10"
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "lead: already handled, the same success, stays",
+   "kind": "lead",
+   "from": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "already_handled",
+     "success_on": "2025-02-03"
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0,
+    "targets": [],
+    "success_on": "2025-02-03"
+   },
+   "to": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "already_handled",
+     "success_on": "2025-02-03"
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: already handled, an earlier success, stays",
+   "kind": "lead",
+   "from": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "already_handled",
+     "success_on": "2025-02-03"
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0,
+    "targets": [],
+    "success_on": "2024-01-01"
+   },
+   "to": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "already_handled",
+     "success_on": "2025-02-03"
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: already handled, no success now, stays",
+   "kind": "lead",
+   "from": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "already_handled",
+     "success_on": "2025-02-03"
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0.5,
+    "targets": [],
+    "success_on": null
+   },
+   "to": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "already_handled",
+     "success_on": "2025-02-03"
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: already handled with no success then, any success reopens",
+   "kind": "lead",
+   "from": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "already_handled",
+     "success_on": null
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 0,
+    "targets": [],
+    "success_on": "2025-02-03"
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  },
+  {
+   "name": "lead: not a fit never reopens, whatever the success",
+   "kind": "lead",
+   "from": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "not_a_fit",
+     "success_on": "2020-01-01"
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 5,
+    "targets": [
+     {
+      "id": "z",
+      "key": "entity_key"
+     }
+    ],
+    "success_on": "2026-05-05"
+   },
+   "to": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "not_a_fit",
+     "success_on": "2020-01-01"
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: wrong match never reopens, whatever the magnitude",
+   "kind": "lead",
+   "from": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "wrong_match",
+     "success_on": null
+    }
+   },
+   "event": {
+    "e": "seen",
+    "strength": "opens",
+    "magnitude": 99,
+    "targets": [
+     {
+      "id": "z",
+      "key": "entity_key"
+     }
+    ],
+    "success_on": "2026-05-05"
+   },
+   "to": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "wrong_match",
+     "success_on": null
+    }
+   },
+   "opened": false
+  },
+  {
+   "name": "lead: restore reopens a dismissed lead",
+   "kind": "lead",
+   "from": {
+    "s": "dismissed",
+    "lead": {
+     "reason": "not_a_fit",
+     "success_on": "2025-02-03"
+    }
+   },
+   "event": {
+    "e": "restore"
+   },
+   "to": {
+    "s": "new"
+   },
+   "opened": true
+  }
+ ]
+}

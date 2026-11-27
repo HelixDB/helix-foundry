@@ -1,0 +1,271 @@
+package findings
+
+import (
+	"hash/fnv"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// Bounds on what one run measures (§5 Selection).
+const (
+	MaxMeasuresPerRun = 200
+	// MaxStoreBatch is how many Store-terminal items go in one Read call; Rust-terminal ones go alone.
+	MaxStoreBatch = 10
+
+	maxWindowTypes   = 8
+	maxWindowProps   = 4
+	maxShares        = 10
+	maxFlags         = 20
+	maxSegmentTrends = 10
+	maxSeriesCount   = 8 * 4
+	maxSegmentSeries = 10
+	maxSeriesSum     = 4
+	maxSeriesDays    = 4
+	maxCohorts       = 3
+)
+
+// SelectIn is what selection chooses from.
+type SelectIn struct {
+	Plan  Plan
+	Goals []Goal
+	// Open are identities with an open finding: their keys are measured first.
+	Open map[string]bool
+	// RunSeq rotates which family starts, so a wide catalogue is covered over runs.
+	RunSeq int
+	// Last holds each key's newest stored measure (what Unchanged compares with).
+	Last  map[string]Measure
+	State LoadState
+	AsOf  Day
+	// OntologyID spreads bucket rollovers over the first week of a bucket.
+	OntologyID string
+	// Max overrides MaxMeasuresPerRun when positive.
+	Max int
+}
+
+// Selection is the keys to measure this run, in order and in calls, and the ones skipped and why.
+type Selection struct {
+	Picked  []Planned
+	Batches [][]Planned
+	Skipped map[string]model.FindingSkip
+}
+
+func windowed(p Planned) bool {
+	switch p.Family {
+	case model.FamilyTrend, model.FamilySegmentTrend, model.FamilyCycleTime:
+		return true
+	}
+	return false
+}
+
+func isSeriesKey(p Planned) bool {
+	k := KeyParts(p.Key)[0]
+	return k == "series" || k == "cohort" || (k == "segmented" && p.Family == model.FamilyLongTrend)
+}
+
+// RolloverOffset is the days into a bucket (0..6) before an ontology re-measures its series, a hash of
+// its id so the fleet does not all re-measure on the 1st.
+func RolloverOffset(ontologyID string) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(ontologyID))
+	return int(h.Sum32() % 7)
+}
+
+// BucketRollover reports whether the newest complete bucket of a series with grain g moved since last
+// was measured, and the ontology's offset into the new bucket has passed.
+func BucketRollover(g Grain, last, asOf Day, ontologyID string) bool {
+	cur := BucketT(g, OnDay(asOf))
+	if BucketT(g, OnDay(last)) >= cur {
+		return false
+	}
+	return asOf.Sub(BucketPeriod(g, cur).Start) >= RolloverOffset(ontologyID)
+}
+
+// Select picks at most Max measures. Order of priority: keys behind open findings, goal metrics, then
+// families in a rotation starting at RunSeq mod 17, the cheapest first within a family. Per-family
+// bounds hold; a measure whose load state is unchanged, and which is neither time-dependent nor
+// windowed, is Unchanged; series and cohorts re-measure only on a new load state or a bucket rollover.
+func Select(in SelectIn) Selection {
+	limit := in.Max
+	if limit <= 0 {
+		limit = MaxMeasuresPerRun
+	}
+	sel := Selection{Skipped: map[string]model.FindingSkip{}}
+	cands := slices.Clone(in.Plan.Measures)
+	for _, g := range in.Goals {
+		if p, ok := g.Planned(); ok {
+			cands = append(cands, p)
+		}
+	}
+	fam := slices.Clone(model.FindingFamilies)
+	rot := in.RunSeq % len(fam)
+	if rot < 0 {
+		rot += len(fam)
+	}
+	rank := map[model.FindingFamily]int{}
+	for i := range fam {
+		rank[fam[(i+rot)%len(fam)]] = i
+	}
+	priority := func(p Planned) int {
+		switch {
+		case in.Open[p.Identity]:
+			return 0
+		case p.Family == model.FamilyGoalProgress:
+			return 1
+		}
+		return 2 + rank[p.Family]
+	}
+	cost := func(p Planned) uint32 {
+		if p.Requests == nil {
+			return 1 << 20
+		}
+		return *p.Requests
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		a, b := cands[i], cands[j]
+		if pa, pb := priority(a), priority(b); pa != pb {
+			return pa < pb
+		}
+		if a.Family == b.Family {
+			return cost(a) < cost(b)
+		}
+		return false
+	})
+	counts := map[string]int{}
+	seenIdentity := map[string]bool{}
+	for _, p := range cands {
+		if seenIdentity[p.Identity] {
+			continue // one series per identity, whichever grain was planned first
+		}
+		if last, ok := in.Last[p.Key]; ok && last.State == in.State && !p.TimeDep && !windowed(p) {
+			if !isSeriesKey(p) {
+				sel.Skipped[p.Key] = model.SkipUnchanged{}
+				continue
+			}
+			g := GrainMonth
+			if parts := KeyParts(p.Key); len(parts) > 3 {
+				g = Grain(parts[3])
+			}
+			if !BucketRollover(g, last.AskedOn, in.AsOf, in.OntologyID) {
+				sel.Skipped[p.Key] = model.SkipUnchanged{}
+				continue
+			}
+		}
+		if !withinBound(p, counts) {
+			sel.Skipped[p.Key] = model.SkipBudget{}
+			continue
+		}
+		if len(sel.Picked) >= limit {
+			sel.Skipped[p.Key] = model.SkipBudget{}
+			continue
+		}
+		seenIdentity[p.Identity] = true
+		sel.Picked = append(sel.Picked, p)
+	}
+	sel.Batches = Batch(sel.Picked)
+	return sel
+}
+
+// withinBound counts p against its family's bound and says whether it fits.
+func withinBound(p Planned, counts map[string]int) bool {
+	parts := KeyParts(p.Key)
+	use := func(bucket string, max int) bool {
+		if counts[bucket] >= max {
+			return false
+		}
+		counts[bucket]++
+		return true
+	}
+	switch p.Family {
+	case model.FamilyTrend:
+		if len(parts) >= 3 {
+			return windowBound(parts, counts)
+		}
+	case model.FamilyMix:
+		return use("mix", maxShares)
+	case model.FamilyFlags:
+		return use("flags", maxFlags)
+	case model.FamilySegmentTrend:
+		return use("segtrend:"+strings.Join(parts[:min(3, len(parts))], "|"), maxSegmentTrends*5)
+	case model.FamilyLongTrend:
+		switch {
+		case parts[0] == "segmented":
+			return use("series:segmented", maxSegmentSeries)
+		case strings.HasSuffix(p.Key, "|count"):
+			return use("series:count", maxSeriesCount)
+		case strings.Contains(p.Key, "|sum:"):
+			return use("series:sum", maxSeriesSum)
+		case strings.Contains(p.Key, "|days:"):
+			return use("series:days", maxSeriesDays)
+		}
+	case model.FamilyCohort:
+		return use("cohort", maxCohorts)
+	}
+	return true
+}
+
+// windowBound allows a window of a (type, prop) while the type is among the first 8 and the prop among its first 4.
+func windowBound(parts []string, counts map[string]int) bool {
+	tkey, pkey := "wtype:"+parts[1], "wprop:"+parts[1]+"|"+parts[2]
+	if counts[pkey] > 0 {
+		return true // another window of an admitted (type, prop)
+	}
+	if counts[tkey] >= maxWindowProps {
+		return false
+	}
+	if counts[tkey] == 0 {
+		types := 0
+		for k := range counts {
+			if strings.HasPrefix(k, "wtype:") {
+				types++
+			}
+		}
+		if types >= maxWindowTypes {
+			return false
+		}
+	}
+	counts[tkey]++
+	counts[pkey]++
+	return true
+}
+
+// Batch groups picked measures into Read calls: Store-terminal ones ten at a time, in order;
+// a Rust-terminal one alone.
+func Batch(ps []Planned) [][]Planned {
+	var out [][]Planned
+	var cur []Planned
+	flush := func() {
+		if len(cur) > 0 {
+			out = append(out, cur)
+			cur = nil
+		}
+	}
+	for _, p := range ps {
+		if p.Terminal == TerminalRust {
+			flush()
+			out = append(out, []Planned{p})
+			continue
+		}
+		cur = append(cur, p)
+		if len(cur) == MaxStoreBatch {
+			flush()
+		}
+	}
+	flush()
+	return out
+}
+
+// ChooseGrain picks a series' grain, one per identity: Month first (60 buckets, five years); Year (20)
+// replaces it once Month's "before" bucket holds at least NMin (more history beats monthly
+// detail); Quarter (40) replaces Month when the median month bucket is under 5.
+func ChooseGrain(monthBefore uint64, medianMonthBucket float64) Grain {
+	switch {
+	case monthBefore >= NMin:
+		return GrainYear
+	case medianMonthBucket < 5:
+		return GrainQuarter
+	}
+	return GrainMonth
+}

@@ -1,0 +1,298 @@
+package findings
+
+import (
+	"fmt"
+	"math"
+	"strings"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// ---- 15 long trend ----
+
+// longSeries is one series to test: a Series measure, or a segment's share of one.
+type longSeries struct {
+	m       Measure // the series measure
+	total   *Measure
+	segment string
+	segProp string
+	values  *Measure // the segment prop's Values, for the label
+}
+
+func (d *dctx) longTrend() {
+	rawTrend := map[string]bool{} // at most one raw volume trend per type
+	for _, m := range d.measures(model.FamilyLongTrend) {
+		parts := KeyParts(m.Key)
+		switch parts[0] {
+		case "series":
+			if len(parts) < 5 {
+				continue
+			}
+			d.longOne(longSeries{m: m}, parts[1], parts[2], parts[4], rawTrend)
+		case "segmented":
+			// segmented|<segProp>|<value>|series|T|D|grain|of
+			if len(parts) < 8 || parts[3] != "series" {
+				continue
+			}
+			total, ok := d.in.Cur[strings.Join(append([]string{"series"}, parts[4:]...), "|")]
+			if !ok {
+				continue
+			}
+			values := d.in.Cur["values|"+parts[4]+"|"+parts[1]]
+			ls := longSeries{m: m, total: &total, segment: parts[2], segProp: parts[1], values: &values}
+			d.longOne(ls, parts[4], parts[5], parts[7], rawTrend)
+		}
+	}
+}
+
+func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]bool) {
+	m := ls.m
+	a, ok := m.Usable()
+	if !ok {
+		return
+	}
+	if ls.total != nil {
+		if _, ok := ls.total.Usable(); !ok {
+			return
+		}
+	}
+	g, _, _, err := bucketEcho(a.Answer)
+	if err != nil {
+		return
+	}
+	groups, err := a.Groups()
+	if err != nil {
+		return
+	}
+	var counted, nulls uint64
+	for _, x := range groups.Groups {
+		counted += x.Count
+		if x.Null {
+			nulls += x.Count
+		}
+	}
+	if counted < NMin {
+		return
+	}
+	if float64(nulls) > 0.5*float64(counted) {
+		d.note(model.FamilyLongTrend, m.Identity, "dates not to the day")
+		return
+	}
+	cad := cadenceOf(g)
+	if ls.segment != "" && ls.values != nil {
+		if _, ok := ls.values.Usable(); !ok {
+			return
+		}
+	}
+	// the date prop's own Values read finds import dates
+	datesValues, hasV := d.in.Cur["values|"+ty+"|"+prop]
+	typeCount, hasC := d.in.Cur["count|"+ty]
+	bulk := hasV && hasC && usable(datesValues) && usable(typeCount)
+
+	type verdict struct {
+		kind   LongKind
+		long   Long
+		an     LongAnalysis
+		suffix string
+	}
+	analyze := func(b *builder) (verdict, Series, bool) {
+		var s Series = b.fromAnswer(m, bulk, datesValues, typeCount)
+		if ls.total != nil {
+			s = FromShare{Part: s, Total: b.fromAnswer(*ls.total, bulk, datesValues, typeCount)}
+		}
+		if b.err != nil {
+			return verdict{}, nil, false
+		}
+		sd, err := newEnv(b.ev).seriesData(s, nil)
+		if err != nil {
+			return verdict{}, nil, false
+		}
+		an, err := AnalyzeLong(sd.obs, cad)
+		if an.Ramp {
+			return verdict{ExpectRamp, nil, an, "|ramp"}, s, true
+		}
+		if err != nil {
+			return verdict{}, s, false
+		}
+		var v Long
+		if _, keeps := b.th.Strength.(Keeps); keeps {
+			v = NoLong{}
+			for _, was := range []Long{Trending{Dir: 1}, Trending{Dir: -1}, Stepping{Dir: 1}, Stepping{Dir: -1}} {
+				if an.Keeps(was) {
+					v = was
+					break
+				}
+			}
+		} else {
+			v = an.Opens(uint16(b.th.M))
+		}
+		switch v.(type) {
+		case Trending:
+			return verdict{ExpectTrending, v, an, ""}, s, true
+		case Stepping:
+			return verdict{ExpectStepping, v, an, "|step"}, s, true
+		case DataStart:
+			return verdict{ExpectDataStart, v, an, "|start"}, s, true
+		}
+		return verdict{}, s, false
+	}
+	for _, suffix := range []string{"", "|step", "|start", "|ramp"} {
+		identity := m.Identity + suffix
+		d.try(identity, model.FamilyLongTrend, model.FindingInsight, func(b *builder) bool {
+			v, series, ok := analyze(b)
+			if !ok || v.suffix != suffix {
+				return false
+			}
+			dir := 1
+			switch l := v.long.(type) {
+			case Trending:
+				dir = l.Dir
+			case Stepping:
+				dir = l.Dir
+			}
+			modelDir := model.DirUp
+			if dir < 0 {
+				modelDir = model.DirDown
+			}
+			// the sample: every bucket's count behind the series
+			var counts []Operand
+			for _, x := range groups.Groups {
+				counts = append(counts, b.ref(m, false, fmt.Sprintf("/result/groups/%d/count", x.Index)))
+			}
+			b.minSupport(Sum{counts}, "n_min")
+			alpha := "alpha_open"
+			if v.kind == ExpectRamp {
+				alpha = "alpha_keep"
+			}
+			b.claim(Trend{Series: series, Test: LongTest{Cadence: cad, Expect: v.kind}, Dir: modelDir, Alpha: b.th.C(alpha)})
+			if ls.segment != "" {
+				i := groupIndex(mustAnswerOf(ls.values), ls.segment)
+				if i < 0 {
+					return false
+				}
+				label := b.ref(*ls.values, false, fmt.Sprintf("/result/groups/%d/value", i))
+				b.claim(NonEmpty{E: label.E}) // the segment is a group of the type's own values
+				b.slot("segment", label, UnitLabel{})
+			}
+			b.slotName("ty", NameType, "", ty)
+			b.slotName("prop", NameProp, ty, prop)
+			stat := func(s Stat) LongStat { return LongStat{Series: series, Cadence: cad, Stat: s} }
+			switch v.kind {
+			case ExpectTrending:
+				l := v.long.(Trending)
+				if of == "count" && ls.segment == "" {
+					if rawTrend[ty] {
+						return false
+					}
+				}
+				b.slot("years", stat(StatYears), UnitNumber{})
+				b.slot("slope", stat(StatAnnual), UnitPercent{})
+				b.sig.Text.Template = "long_trend.up"
+				if dir < 0 {
+					b.sig.Text.Template = "long_trend.down"
+				}
+				if ls.segment != "" {
+					b.sig.Text.Template = "long_trend.share_up"
+					if dir < 0 {
+						b.sig.Text.Template = "long_trend.share_down"
+					}
+				}
+				b.sig.Magnitude = MagLongTrend(l.RelAnnual)
+				b.sig.Unseasoned = l.Unseasoned
+			case ExpectStepping:
+				l := v.long.(Stepping)
+				b.slot("before", stat(StatBefore), UnitNumber{})
+				b.slot("after", stat(StatAfter), UnitNumber{})
+				b.slot("at", stat(StatAt), UnitDate{})
+				b.sig.Text.Template = "long_trend.step"
+				b.sig.Magnitude = MagRelChange((l.After - l.Before) / math.Max(math.Abs(l.Before), 1))
+			case ExpectDataStart:
+				b.sig.Tab = model.TabHealth
+				b.slot("bucket", stat(StatAt), UnitDate{})
+				b.sig.Text.Template = "history.starts"
+				b.sig.Magnitude = 0.1
+			case ExpectRamp:
+				b.sig.Tab = model.TabHealth
+				b.sig.Text.Template = "history.builds"
+				b.slot("bucket", stat(StatAt), UnitDate{})
+				b.sig.Magnitude = 0.1
+			}
+			b.sig.Dir = modelDir
+			return true
+		})
+	}
+	for _, s := range d.out.Signals {
+		if s.Family == model.FamilyLongTrend && len(s.Identities) == 1 && s.Identities[0] == m.Identity && ls.segment == "" && of == "count" {
+			rawTrend[ty] = true
+		}
+	}
+}
+
+func usable(m Measure) bool { _, ok := m.Usable(); return ok }
+
+func mustAnswerOf(m *Measure) Groups {
+	g, _ := mustAnswer(*m).Groups()
+	return g
+}
+
+// fromAnswer is the series of a measure, with the bulk-date reads when there are any.
+func (b *builder) fromAnswer(m Measure, bulk bool, values, count Measure) FromAnswer {
+	s := FromAnswer{E: b.ref(m, false, "/result/total_groups").E, Pointer: "/result/groups"}
+	if bulk {
+		s.Bulk = &BulkSource{Values: b.ref(values, false, "/result/total_groups").E, Count: b.ref(count, false, cnt).E}
+	}
+	return s
+}
+
+// ---- 14 goal progress, off track ----
+
+// GoalOffTrack reports a metric goal whose history, projected linearly (Sen), misses its target by its day.
+// It is a goal-progress insight resting on a History evidence and a projection claim.
+func (d *dctx) goalOffTrack() {
+	for _, g := range d.in.Goals {
+		m, ok := g.Kind.(Metric)
+		if !ok || g.Status != GoalActive || m.Target == nil || m.Target.By == nil || m.Target.Direction == model.GoalHold {
+			continue
+		}
+		key := goalKey(g.ID)
+		cur, ok := d.in.Cur[key]
+		if !ok || !usable(cur) {
+			continue
+		}
+		id := SeriesID(key, "value")
+		h, ok := d.in.Histories[id]
+		if !ok || h.Len() < MinProjectPoints {
+			continue
+		}
+		constName := "goal:" + string(g.ID) + ":target"
+		op := Lt // projected below the target of an increasing goal
+		if m.Target.Direction == model.GoalDecrease {
+			op = Gt
+		}
+		d.try(key+"|off_track", model.FamilyGoalProgress, model.FindingInsight, func(b *builder) bool {
+			first, _ := h.Last()
+			pts := h.Points()
+			ev, err := NewHistoryEvidence("h1", id, h, pts[0].Day, first.Day)
+			if err != nil {
+				b.err = err
+				return false
+			}
+			b.ev = append(b.ev, ev)
+			series := FromHistory{E: ev.ID}
+			b.minSupport(PointCount{series}, "project.min")
+			target := Const{Name: constName, V: NumFloat(m.Target.Value.InexactFloat64())}
+			projected := Project{Series: series, At: *m.Target.By}
+			b.claim(Compare{L: projected, Op: op, R: target})
+			now := b.ref(cur, false, ResultPointer(m.Pointer))
+			b.claim(Compare{L: now, Op: op, R: target}) // and it is short of the target now
+			b.slotName("goal", NameGoal, "", string(g.ID))
+			b.slot("now", now, UnitNumber{})
+			b.slot("projected", projected, UnitNumber{})
+			b.slot("target", target, UnitNumber{})
+			b.sig.Text.Template = "goal.off_track"
+			b.sig.TimeDep = cur.TimeDep
+			b.sig.Magnitude = clamp01(math.Abs(b.num(projected)-b.num(target)) / math.Max(math.Abs(b.num(target)), 1))
+			return true
+		})
+	}
+}

@@ -1,0 +1,253 @@
+package findings
+
+import (
+	"math"
+	"math/rand"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// longFixture is a Ticket series of n monthly buckets, value(i) a count each.
+func longFixture(n int, value func(i int) float64) (*detectFixture, string) {
+	from := "2021-10-01"
+	labels := monthLabels(from, n)
+	counts := make([]int, n)
+	for i := range counts {
+		counts[i] = int(math.Round(value(i)))
+	}
+	key := "series|Ticket|opened_on|month|count"
+	f := newFixture()
+	f.cur[key] = measure(key, model.FamilyLongTrend, []string{"Ticket"}, seriesAnswer(GrainMonth, from, monthEnd(from, n), labels, counts, 0), newState, today)
+	return f, key
+}
+
+func seasonal(i int) float64 { return 1 + 0.3*math.Sin(2*math.Pi*float64(i)/12) }
+
+func TestLongTrendRising(t *testing.T) {
+	// P14: +25% a year with yearly seasonality over five years
+	f, key := longFixture(60, func(i int) float64 { return 40 * (1 + 0.25*float64(i)/12) * seasonal(i) })
+	out := Detect(f.in())
+	s := signalByFamily(t, out, model.FamilyLongTrend, model.FindingInsight)
+	require.Equal(t, IdentityOf(key), s.Identities[0])
+	requireVerified(t, f, out, s)
+	require.Equal(t, "long_trend.up", string(s.Text.Template))
+	require.Contains(t, textOf(s), "has risen for 5 years")
+	require.False(t, s.Unseasoned)
+}
+
+func TestLongTrendFalling(t *testing.T) {
+	f, _ := longFixture(60, func(i int) float64 { return 120 * (1 - 0.18*float64(i)/12) * seasonal(i) })
+	out := Detect(f.in())
+	s := signalByFamily(t, out, model.FamilyLongTrend, model.FindingInsight)
+	require.Equal(t, "long_trend.down", string(s.Text.Template))
+	requireVerified(t, f, out, s)
+}
+
+func TestLongTrendStepAndDataStart(t *testing.T) {
+	t.Run("a step", func(t *testing.T) {
+		f, _ := longFixture(60, func(i int) float64 {
+			if i < 30 {
+				return 20 + float64(i%3)
+			}
+			return 35 + float64(i%3)
+		})
+		out := Detect(f.in())
+		s := signalByFamily(t, out, model.FamilyLongTrend, model.FindingInsight)
+		require.Equal(t, "long_trend.step", string(s.Text.Template))
+		requireVerified(t, f, out, s)
+		require.Contains(t, textOf(s), "around 2024-04")
+	})
+	t.Run("where history starts is Health, never a change", func(t *testing.T) {
+		f, _ := longFixture(60, func(i int) float64 {
+			if i < 30 {
+				return 1
+			}
+			return 30 + float64(i%3)
+		})
+		out := Detect(f.in())
+		s := signalByFamily(t, out, model.FamilyLongTrend, model.FindingInsight)
+		require.Equal(t, model.TabHealth, s.Tab)
+		require.Equal(t, "history.starts", string(s.Text.Template))
+		requireVerified(t, f, out, s)
+	})
+}
+
+func TestLongTrendNulls(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	cases := map[string]struct {
+		n     int
+		value func(i int) float64
+	}{
+		"flat and strongly seasonal":     {60, func(i int) float64 { return 40 * (1 + 0.6*math.Sin(2*math.Pi*float64(i)/12)) }},
+		"steady 5%/month over 18 months": {18, func(i int) float64 { return 20 * math.Pow(1.05, float64(i)) }},
+		"flat noise":                     {60, func(i int) float64 { return 40 + rng.Float64()*4 - 2 }},
+		"a weekly-cyclic series":         {60, func(i int) float64 { return 40 + float64(i%4)*2 }},
+		"too short":                      {20, func(i int) float64 { return 30 + float64(i) }},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f, _ := longFixture(c.n, c.value)
+			require.Empty(t, signalIDs(Detect(f.in())))
+		})
+	}
+	t.Run("most dates not to the day", func(t *testing.T) {
+		f, key := longFixture(60, func(i int) float64 { return 40 * (1 + 0.25*float64(i)/12) })
+		m := f.cur[key]
+		a := mustAnswer(m)
+		m.Outcome = Answered{Answer: seriesAnswer(GrainMonth, "2021-10-01", monthEnd("2021-10-01", 60), monthLabels("2021-10-01", 60), repeat(40, 60), 5000), Unfilled: a.Unfilled}
+		f.cur[key] = m
+		out := Detect(f.in())
+		require.Empty(t, out.Signals)
+		require.Equal(t, "dates not to the day", out.Notes[0].Why)
+	})
+}
+
+func repeat(v, n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = v
+	}
+	return out
+}
+
+func TestLongTrendBulkDate(t *testing.T) {
+	// 40% of the rows share one import day: its bucket is a gap, not a spike, so no step
+	n := 60
+	value := func(i int) float64 { return 40 + float64(i%3) }
+	f, key := longFixture(n, func(i int) float64 {
+		if i == 30 {
+			return 1500
+		}
+		return value(i)
+	})
+	// without the guard the import month is a spike and a step
+	_ = key
+	f.add("values|Ticket|opened_on", model.FamilyMix, "Ticket", groupsAnswer(60, "2024-04-01", 1500, "2024-05-03", 3), nil)
+	f.add("count|Ticket", model.FamilyVolume, "Ticket", countAnswer(3600), nil)
+	out := Detect(f.in())
+	for _, s := range out.Signals {
+		require.NotEqual(t, model.FamilyLongTrend, s.Family, "an import day is dropped from series tests")
+	}
+}
+
+func TestBulkDays(t *testing.T) {
+	g, err := Answered{Answer: groupsAnswer(60, "2023-06-01", 120, "2023-06-02", 10, "2023-06-03", 25)}.Groups()
+	require.NoError(t, err)
+	require.Equal(t, []Day{MustDay("2023-06-01")}, BulkDays(g, 1000), "5%% and at least 20 rows; 25 is under 5%% of 1000")
+	require.Equal(t, []Day{MustDay("2023-06-01"), MustDay("2023-06-03")}, BulkDays(g, 400))
+}
+
+func TestGoalOffTrack(t *testing.T) {
+	q := []byte(`{"start":{"type":"Invoice","where":[],"ids":null,"text":null},"return":{"count":{"distinct_at":null}}}`)
+	by := MustDay("2027-01-31")
+	g := Goal{ID: "g1", OntologyID: "o", Text: "Reach 1000", Status: GoalActive,
+		Kind: Metric{Query: q, Pointer: "/count", Target: &GoalTarget{Value: NumInt(1000).D, Direction: model.GoalIncrease, By: &by}}}
+	f := newFixture()
+	f.goals = []Goal{g}
+	f.add("goal|g1", model.FamilyGoalProgress, "Invoice", countAnswer(560), nil)
+	var pts []Point
+	for i := 0; i < 20; i++ {
+		pts = append(pts, Point{Day: today.Add(i - 19), N: 1, Mean: 500 + 3*float64(i)})
+	}
+	h, err := NewHistory(pts)
+	require.NoError(t, err)
+	id := SeriesID("goal|g1", "value")
+	f.histories = map[string]History{id: h}
+	in := f.in()
+	out := Detect(in)
+	s := signalByFamily(t, out, model.FamilyGoalProgress, model.FindingInsight)
+	require.Equal(t, "goal.off_track", string(s.Text.Template))
+	requireVerified(t, f, out, s)
+
+	t.Run("on track", func(t *testing.T) {
+		var pts []Point
+		for i := 0; i < 20; i++ {
+			pts = append(pts, Point{Day: today.Add(i - 19), N: 1, Mean: 500 + 20*float64(i)})
+		}
+		h, _ := NewHistory(pts)
+		f.histories = map[string]History{id: h}
+		for _, s := range Detect(f.in()).Signals {
+			require.NotEqual(t, "goal.off_track", string(s.Text.Template))
+		}
+	})
+	t.Run("too few points", func(t *testing.T) {
+		h, _ := NewHistory(pts[:8])
+		f.histories = map[string]History{id: h}
+		require.Empty(t, signalIDs(Detect(f.in())))
+	})
+}
+
+func TestLongTrendRampAndSegmentShare(t *testing.T) {
+	t.Run("an adoption ramp is Health, never a trend", func(t *testing.T) {
+		f, _ := longFixture(60, func(i int) float64 {
+			if i < 18 {
+				return 2 + 2.2*float64(i)
+			}
+			return 42 + float64(i%3)
+		})
+		out := Detect(f.in())
+		s := signalByFamily(t, out, model.FamilyLongTrend, model.FindingInsight)
+		require.Equal(t, "history.builds", string(s.Text.Template))
+		require.Equal(t, model.TabHealth, s.Tab)
+		requireVerified(t, f, out, s)
+		for _, o := range out.Signals {
+			require.NotEqual(t, "long_trend.up", string(o.Text.Template))
+		}
+	})
+	t.Run("a segment's share of the total, seasonal Kendall", func(t *testing.T) {
+		n := 60
+		from := "2021-10-01"
+		labels := monthLabels(from, n)
+		total, part := make([]int, n), make([]int, n)
+		for i := 0; i < n; i++ {
+			total[i] = int(math.Round(200 * seasonal(i)))
+			share := 0.5 - 0.1*float64(i)/12 // falls by ten points a year
+			part[i] = int(math.Round(float64(total[i]) * share))
+		}
+		f := newFixture()
+		mk := func(key string, counts []int) {
+			f.cur[key] = measure(key, model.FamilyLongTrend, []string{"Deal"}, seriesAnswer(GrainMonth, from, monthEnd(from, n), labels, counts, 0), newState, today)
+		}
+		mk("series|Deal|created_on|month|count", total)
+		mk("segmented|segment|devtools|series|Deal|created_on|month|count", part)
+		f.add("values|Deal|segment", model.FamilyMix, "Deal", groupsAnswer(2, "devtools", 900, "other", 800), nil)
+		out := Detect(f.in())
+		var share *Signal
+		for i, s := range out.Signals {
+			if s.Family == model.FamilyLongTrend && len(s.Identities[0]) > 9 && s.Identities[0][:9] == "segmented" {
+				share = &out.Signals[i]
+			}
+		}
+		require.NotNil(t, share, "%v", signalIDs(out))
+		require.Equal(t, "long_trend.share_down", string(share.Text.Template))
+		requireVerified(t, f, out, *share)
+		require.Contains(t, textOf(*share), "devtools's share of Deal by created_on has fallen for 5 years")
+	})
+	t.Run("only one raw volume trend per type", func(t *testing.T) {
+		f, _ := longFixture(60, func(i int) float64 { return 40 * (1 + 0.25*float64(i)/12) * seasonal(i) })
+		key2 := "series|Ticket|closed_on|month|count"
+		labels := monthLabels("2021-10-01", 60)
+		counts := make([]int, 60)
+		for i := range counts {
+			counts[i] = int(math.Round(40 * (1 + 0.25*float64(i)/12) * seasonal(i)))
+		}
+		f.cur[key2] = measure(key2, model.FamilyLongTrend, []string{"Ticket"}, seriesAnswer(GrainMonth, "2021-10-01", monthEnd("2021-10-01", 60), labels, counts, 0), newState, today)
+		n := 0
+		for _, s := range Detect(f.in()).Signals {
+			if s.Family == model.FamilyLongTrend {
+				n++
+			}
+		}
+		require.Equal(t, 1, n)
+	})
+	t.Run("an open finding is kept while it holds at the lower bar", func(t *testing.T) {
+		f, key := longFixture(60, func(i int) float64 { return 40 * (1 + 0.25*float64(i)/12) * seasonal(i) })
+		f.open[IdentityOf(key)] = true
+		out := Detect(f.in())
+		s := signalByFamily(t, out, model.FamilyLongTrend, model.FindingInsight)
+		requireVerified(t, f, out, s)
+	})
+}

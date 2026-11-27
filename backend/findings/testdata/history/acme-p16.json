@@ -1,0 +1,9 @@
+{
+  "note": "P16: Subscription started_on per month from 2022-10 (48 buckets, the last 3 +40% over season); later is 2026-10 to 2026-12, which hold",
+  "seed": 16,
+  "first": "2022-10",
+  "later": [571,664,656],
+  "series": [
+    {"name":"series|Subscription|started_on|count","unit":"count","start":"2022-10-01","values":[391,449,546,528,511,439,426,327,289,291,318,329,384,489,483,550,481,426,355,347,321,285,288,352,385,468,513,528,509,475,391,333,318,272,304,352,411,441,484,499,485,497,409,359,283,422,449,450]}
+  ]
+}

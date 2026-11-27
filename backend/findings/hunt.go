@@ -1,0 +1,659 @@
+package findings
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"sort"
+	"strconv"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// Bounds of a hunt's criteria pass (§6 H1).
+const (
+	// SeedPage is the rows of an anchor page; ScreenPage the subjects of a screen (MAX_GROUPS).
+	SeedPage   = 200
+	ScreenPage = 100
+	// MaxAnchorRowsPerPass bounds a pass; the cursor rotates until every anchor row was reached.
+	MaxAnchorRowsPerPass = 5000
+	// MaxSurvivorProofs is how many survivors a pass proves; NewLeadsPerRun how many new leads publish.
+	MaxSurvivorProofs = 25
+	NewLeadsPerRun    = 20
+	MaxOpenLeads      = 100
+	// MaxMissIDs is how many subjects a miss-pattern read names (MAX_IDS).
+	MaxMissIDs = 1000
+)
+
+// HuntMark is what the last hunter run saw: the hunter (H2) is skipped at $0 while the mark has not moved.
+type HuntMark struct {
+	Load        LoadState
+	CriteriaRev uint32
+	DismissSeq  uint64
+}
+
+// Unchanged says nothing the hunter reads has changed since last: the load state, the confirmed
+// criteria and the dismissals are the same.
+//
+//	HuntMark{Load: s, CriteriaRev: 2, DismissSeq: 5}.Unchanged(HuntMark{Load: s, CriteriaRev: 2, DismissSeq: 5}) // true
+func (m HuntMark) Unchanged(last HuntMark) bool { return m == last }
+
+// HuntOutcome is how a hunt's run ended, for coverage. Closed: HuntRan, HuntUnchanged, HuntNoAI,
+// HuntBudget, HuntPaused. NoAI and Budget still ran the criteria pass.
+type HuntOutcome interface{ huntOutcome() }
+
+type (
+	// HuntRan: the pass and the hunter ran; Counts are the leads' verdicts.
+	HuntRan struct{ Verified, Rejected, Published uint32 }
+	// HuntUnchanged: the hunter was skipped, its mark unchanged.
+	HuntUnchanged struct{}
+	// HuntNoAI: no usable AI provider; Reason says why (not configured, excluded server, Pro required).
+	HuntNoAI struct{ Reason string }
+	// HuntBudget: the month's cap has no room for the hunter.
+	HuntBudget struct{}
+	// HuntPaused: the pass was not run: Skip says why (busy, throttled, ...).
+	HuntPaused struct{ Skip model.FindingSkip }
+)
+
+func (HuntRan) huntOutcome()       {}
+func (HuntUnchanged) huntOutcome() {}
+func (HuntNoAI) huntOutcome()      {}
+func (HuntBudget) huntOutcome()    {}
+func (HuntPaused) huntOutcome()    {}
+
+// HuntCoverage is what a hunt's run reports.
+type HuntCoverage struct {
+	Goal    GoalID
+	Outcome HuntOutcome
+	// Reached of Of anchor rows were seeded; the pass is complete when they are equal.
+	Reached, Of uint32
+	// SuccessCoverage is the share of subjects passing Match and an anchor that have any success row.
+	SuccessCoverage float64
+	Rejected        map[Reason]uint32
+	Variants        uint32
+}
+
+// HuntShares are the two numbers a complete pass puts into history: the miss share (leads over the
+// subjects passing Match and an anchor) and the success coverage.
+func HuntShares(leads, anchored, withSuccess uint32) (missShare, successCoverage float64, ok bool) {
+	if anchored == 0 {
+		return 0, 0, false
+	}
+	return float64(leads) / float64(anchored), float64(withSuccess) / float64(anchored), true
+}
+
+// ---- seeding ----
+
+// SeedCursor is where the keyset pagination of one anchor query stands: the date of the last row
+// read, the ids seen at that date, and the offset within that date when a page lay entirely on it
+// (a bulk date). Typed `offset` stops at 10,000, so pages key on the date instead.
+type SeedCursor struct {
+	Date   *Day     `json:"date,omitempty"`
+	Seen   []string `json:"seen,omitempty"`
+	Offset int      `json:"offset,omitempty"`
+	Done   bool     `json:"done,omitempty"`
+}
+
+// dateColumn is where a criterion's date lives: its position and prop.
+func dateColumn(q tQuery, date uint8) (at uint, prop string, err error) {
+	if q.Return.Rows == nil || int(date) >= len(q.Return.Rows.Columns) {
+		return 0, "", errors.New("no such date column")
+	}
+	col := q.Return.Rows.Columns[date]
+	if col.Prop == nil {
+		return 0, "", errors.New("the date column is not a property")
+	}
+	return col.At, *col.Prop, nil
+}
+
+// SeedRead is the page of an anchor branch's rows after cur: the query as confirmed, `limit` 200 and
+// `where date <= last` on its date column (the offset within a bulk date). Dedup to subjects is
+// ApplySeedPage's.
+func (c Criteria) SeedRead(alt, branch int, cur SeedCursor) (json.RawMessage, error) {
+	if alt < 0 || alt >= len(c.Alts) {
+		return nil, fmt.Errorf("no alternative %d", alt)
+	}
+	a := c.Alts[alt].Anchor
+	cr := a.criterion()
+	if branch < 0 || branch >= len(cr.Any) {
+		return nil, fmt.Errorf("no query %d", branch)
+	}
+	q, err := parseQuery(cr.Any[branch])
+	if err != nil {
+		return nil, err
+	}
+	at, prop, err := dateColumn(q, a.date())
+	if err != nil {
+		return nil, err
+	}
+	raw := cr.Any[branch]
+	if cur.Date != nil {
+		step := int(at) - 1
+		raw, err = editWhere(raw, CondAt{Step: step}, func(w []map[string]json.RawMessage) ([]map[string]json.RawMessage, error) {
+			return append(w, map[string]json.RawMessage{
+				"prop": mustJSON(prop), "op": mustJSON("<="), "value": mustJSON(cur.Date.String()),
+			}), nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	var ret map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(m["return"], &ret); err != nil {
+		return nil, err
+	}
+	ret["rows"]["limit"] = mustJSON(SeedPage)
+	ret["rows"]["offset"] = mustJSON(cur.Offset)
+	if m["return"], err = json.Marshal(ret); err != nil {
+		return nil, err
+	}
+	enc, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]json.RawMessage{"query": enc})
+}
+
+func mustJSON(v any) json.RawMessage {
+	out, err := json.Marshal(v)
+	if err != nil {
+		panic(fmt.Sprintf("findings: %v", err)) // plain values always encode
+	}
+	return out
+}
+
+// ApplySeedPage reads a seed page's answer: the subjects it names (those not already in seen are new), the
+// anchor dates, and the cursor for the next page. A page of fewer than 200 rows, or whose dates run
+// out, ends the branch. A page that lies wholly on the cursor's date is a bulk date: the next
+// page pages by offset within it.
+func ApplySeedPage(cur SeedCursor, a Answered, date uint8) (next SeedCursor, subjects []string, err error) {
+	rows, _, err := a.Rows()
+	if err != nil {
+		return cur, nil, err
+	}
+	seen := map[string]bool{}
+	for _, id := range cur.Seen {
+		seen[id] = true
+	}
+	var lastDate *Day
+	sameDate := true
+	atLast := map[string]bool{}
+	for _, row := range rows {
+		var ref EntityRef
+		if len(row) == 0 || json.Unmarshal(row[0], &ref) != nil || ref.ID == "" {
+			return cur, nil, errors.New("a seed row without a subject")
+		}
+		var ds string
+		if int(date) >= len(row) || json.Unmarshal(row[date], &ds) != nil || ds == "" {
+			// dates run out: absent dates come last, and an undated row is no anchor
+			next = SeedCursor{Done: true}
+			return next, subjects, nil
+		}
+		p, err := ParsePeriod(ds)
+		if err != nil {
+			return cur, nil, err
+		}
+		if !seen[ref.ID] {
+			seen[ref.ID] = true
+			subjects = append(subjects, ref.ID)
+		}
+		d := p.End
+		if cur.Date == nil || d != *cur.Date {
+			sameDate = false
+		}
+		if lastDate == nil || d != *lastDate {
+			lastDate, atLast = &d, map[string]bool{}
+		}
+		atLast[ref.ID] = true
+	}
+	if len(rows) < SeedPage || lastDate == nil {
+		return SeedCursor{Done: true}, subjects, nil
+	}
+	if sameDate {
+		next = SeedCursor{Date: cur.Date, Seen: cur.Seen, Offset: cur.Offset + len(rows)}
+		for id := range atLast {
+			next.Seen = append(next.Seen, id)
+		}
+		next.Seen = slices.Compact(sortedStrings(next.Seen))
+		return next, subjects, nil
+	}
+	next = SeedCursor{Date: lastDate}
+	for id := range atLast {
+		next.Seen = append(next.Seen, id)
+	}
+	next.Seen = sortedStrings(next.Seen)
+	return next, subjects, nil
+}
+
+func sortedStrings(s []string) []string { sort.Strings(s); return s }
+
+// ---- screening ----
+
+// ScreenRead is one read of a screen: an entity-grouped count, or an entity-grouped latest date, of a
+// criterion query over a page of subjects.
+type ScreenRead struct {
+	ID        string
+	Role      Role
+	Criterion string
+	Branch    int
+	Alt       int
+	// Dates says this read folds the latest date of the criterion's date column; else it counts.
+	Dates bool
+	Read  json.RawMessage
+}
+
+// ScreenReads are the reads that screen a page of at most 100 subjects: per criterion query one
+// entity-grouped count with start.ids set, and for the anchor and every success branch an
+// entity-grouped `max` of its date column, so the "after" test is decided at the screen.
+func (c Criteria) ScreenReads(ids []string) ([]ScreenRead, error) {
+	if len(ids) == 0 || len(ids) > ScreenPage {
+		return nil, fmt.Errorf("a screen takes 1 to %d subjects, not %d", ScreenPage, len(ids))
+	}
+	var out []ScreenRead
+	for _, rc := range c.all() {
+		for i, raw := range rc.Any {
+			q, err := parseQuery(raw)
+			if err != nil {
+				return nil, err
+			}
+			base, err := WithIDs(raw, ids)
+			if err != nil {
+				return nil, err
+			}
+			make1 := func(ret any, dates bool) error {
+				var m map[string]json.RawMessage
+				if err := json.Unmarshal(base, &m); err != nil {
+					return err
+				}
+				m["return"] = mustJSON(ret)
+				enc, err := json.Marshal(m)
+				if err != nil {
+					return err
+				}
+				read, err := json.Marshal(map[string]json.RawMessage{"query": enc})
+				if err != nil {
+					return err
+				}
+				suffix := "count"
+				if dates {
+					suffix = "date"
+				}
+				out = append(out, ScreenRead{ID: fmt.Sprintf("%s.%d.%s", rc.Name, i, suffix), Role: rc.Role, Criterion: rc.Name, Branch: i, Alt: rc.Alt, Dates: dates, Read: read})
+				return nil
+			}
+			if err := make1(map[string]any{"group_count": map[string]any{"at": 0, "limit": ScreenPage}}, false); err != nil {
+				return nil, err
+			}
+			if rc.Date != nil {
+				at, prop, err := dateColumn(q, *rc.Date)
+				if err != nil {
+					return nil, err
+				}
+				agg := map[string]any{"fn": "max", "at": at, "prop": prop, "group_by": map[string]any{"at": 0}, "limit": ScreenPage}
+				if err := make1(map[string]any{"aggregate": agg}, true); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// Verdict of a screen on one subject.
+type ScreenVerdict uint8
+
+const (
+	// ScreenFail: the subject cannot be a lead.
+	ScreenFail ScreenVerdict = iota
+	// ScreenPass: it passes Match and an alternative at the screen.
+	ScreenPass
+	// ScreenUndecided: something it needs was not decided (a page past its groups, a date not to the
+	// day, a failed read): it goes to proof, never read as absent.
+	ScreenUndecided
+)
+
+// Screened is the screen's verdict on one subject.
+type Screened struct {
+	ID      string
+	Verdict ScreenVerdict
+	// Alt is the first alternative that passed (or the first undecided one).
+	Alt int
+	// Date is the latest success (else anchor) day: leads are proven in this order, newest first.
+	Date Day
+}
+
+type presence uint8
+
+const (
+	none presence = iota
+	some
+	unknown
+)
+
+// Screen decides a page of subjects from its reads' outcomes (by ScreenRead id). A read that failed, or
+// whose page holds fewer groups than its total, leaves a subject it does not name unknown, never none.
+func (c Criteria) Screen(ids []string, outcomes map[string]Outcome) ([]Screened, error) {
+	reads, err := c.ScreenReads(ids)
+	if err != nil {
+		return nil, err
+	}
+	type branchInfo struct {
+		complete bool
+		ok       bool
+		present  map[string]bool
+		dates    map[string]*Period
+	}
+	info := map[string]*branchInfo{}
+	for _, r := range reads {
+		key := fmt.Sprintf("%s.%d", r.Criterion, r.Branch)
+		bi := info[key]
+		if bi == nil {
+			bi = &branchInfo{present: map[string]bool{}, dates: map[string]*Period{}, complete: true, ok: true}
+			info[key] = bi
+		}
+		a, ok := outcomes[r.ID].(Answered)
+		if !ok || a.Unfilled {
+			bi.ok = false
+			continue
+		}
+		g, err := a.Groups()
+		if err != nil {
+			bi.ok = false
+			continue
+		}
+		if !r.Dates && g.TotalGroups > uint64(len(g.Groups)) {
+			bi.complete = false
+		}
+		for _, grp := range g.Groups {
+			if grp.Entity == nil {
+				continue
+			}
+			if r.Dates {
+				bi.dates[grp.Entity.ID] = grp.Date
+			} else {
+				bi.present[grp.Entity.ID] = true
+			}
+		}
+	}
+	pres := func(crit string, branches int, id string) presence {
+		p := none
+		for b := 0; b < branches; b++ {
+			bi := info[fmt.Sprintf("%s.%d", crit, b)]
+			switch {
+			case bi == nil || !bi.ok:
+				if p == none {
+					p = unknown
+				}
+			case bi.present[id]:
+				return some
+			case !bi.complete && p == none:
+				p = unknown
+			}
+		}
+		return p
+	}
+	// latest is the latest date across a criterion's branches for id; precise is false when a present
+	// branch had no day date (the aggregate skipped it).
+	latest := func(crit string, branches int, id string) (day Day, found, precise bool) {
+		precise = true
+		for b := 0; b < branches; b++ {
+			bi := info[fmt.Sprintf("%s.%d", crit, b)]
+			if bi == nil || !bi.present[id] {
+				continue
+			}
+			p := bi.dates[id]
+			if p == nil || !p.Precise() {
+				precise = false
+				continue
+			}
+			if !found || p.Start > day {
+				day, found = p.Start, true
+			}
+		}
+		return day, found, precise
+	}
+	branches := map[string]int{}
+	for _, rc := range c.all() {
+		branches[rc.Name] = len(rc.Any)
+	}
+	out := make([]Screened, 0, len(ids))
+	for _, id := range ids {
+		s := Screened{ID: id, Verdict: ScreenFail, Alt: -1}
+		matchUnknown, matchFail := false, false
+		for _, m := range c.Match {
+			switch pres(m.Name, branches[m.Name], id) {
+			case none:
+				matchFail = true
+			case unknown:
+				matchUnknown = true
+			}
+		}
+		if matchFail {
+			out = append(out, s)
+			continue
+		}
+		undecidedAlt := -1
+		for ai, alt := range c.Alts {
+			anchor := alt.Anchor.criterion()
+			ap := pres(anchor.Name, branches[anchor.Name], id)
+			if ap == none {
+				continue
+			}
+			altUnknown := ap == unknown
+			failed := false
+			for _, ab := range alt.Absent {
+				switch pres(ab.Name, branches[ab.Name], id) {
+				case some:
+					failed = true
+				case unknown:
+					altUnknown = true
+				}
+			}
+			if failed {
+				continue
+			}
+			aDay, aFound, aPrecise := latest(anchor.Name, branches[anchor.Name], id)
+			s.Date = aDay
+			if alt.Success != nil {
+				sp := pres(alt.Success.Name, branches[alt.Success.Name], id)
+				if sp == none {
+					continue
+				}
+				sDay, sFound, sPrecise := latest(alt.Success.Name, branches[alt.Success.Name], id)
+				switch {
+				case sp == unknown || ap == unknown || !aPrecise || !sPrecise || !aFound || !sFound:
+					altUnknown = true
+				case sDay <= aDay:
+					continue
+				default:
+					s.Date = sDay
+				}
+			}
+			if altUnknown {
+				if undecidedAlt < 0 {
+					undecidedAlt = ai
+				}
+				continue
+			}
+			if matchUnknown {
+				undecidedAlt = ai
+				break
+			}
+			s.Verdict, s.Alt = ScreenPass, ai
+			break
+		}
+		if s.Verdict != ScreenPass && undecidedAlt >= 0 {
+			s.Verdict, s.Alt = ScreenUndecided, undecidedAlt
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// Survivors are the screened subjects that pass or are undecided, newest first, at most n.
+func Survivors(screened []Screened, n int) []Screened {
+	var out []Screened
+	for _, s := range screened {
+		if s.Verdict != ScreenFail {
+			out = append(out, s)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Date != out[j].Date {
+			return out[i].Date > out[j].Date
+		}
+		return out[i].ID < out[j].ID
+	})
+	if len(out) > n {
+		out = out[:n]
+	}
+	return out
+}
+
+// ---- the miss pattern ----
+
+// MissColumns are the categorical columns of the anchor queries a miss pattern groups by: the
+// text props of an anchor's columns (not the date, not the subject), at most 3, by alternative.
+func (c Criteria) MissColumns(s Schema) []string {
+	var out []string
+	for _, alt := range c.Alts {
+		cr := alt.Anchor.criterion()
+		for _, raw := range cr.Any {
+			q, err := parseQuery(raw)
+			if err != nil || q.Return.Rows == nil {
+				continue
+			}
+			for i, col := range q.Return.Rows.Columns {
+				if col.Prop == nil || i == int(alt.Anchor.date()) {
+					continue
+				}
+				t, ok := q.typeAt(col.At)
+				if ok && s.Types[t].Props[*col.Prop] == PropText && !slices.Contains(out, *col.Prop) {
+					out = append(out, *col.Prop)
+				}
+			}
+		}
+	}
+	if len(out) > 3 {
+		out = out[:3]
+	}
+	return out
+}
+
+// MissRead is the group_count of prop over the first anchor branch of alt with start.ids set to subjects
+// (at most 1,000): run over those passing Match and an anchor, then over the leads.
+func (c Criteria) MissRead(alt int, prop string, subjects []string) (json.RawMessage, error) {
+	if len(subjects) == 0 || len(subjects) > MaxMissIDs {
+		return nil, fmt.Errorf("a miss-pattern read names 1 to %d subjects, not %d", MaxMissIDs, len(subjects))
+	}
+	raw := c.Alts[alt].Anchor.criterion().Any[0]
+	q, err := parseQuery(raw)
+	if err != nil || q.Return.Rows == nil {
+		return nil, errors.New("an anchor returns rows")
+	}
+	at := uint(0)
+	for _, col := range q.Return.Rows.Columns {
+		if col.Prop != nil && *col.Prop == prop {
+			at = col.At
+		}
+	}
+	base, err := WithIDs(raw, subjects)
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(base, &m); err != nil {
+		return nil, err
+	}
+	m["return"] = mustJSON(map[string]any{"group_count": map[string]any{"at": at, "prop": prop, "limit": 100}})
+	enc, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]json.RawMessage{"query": enc})
+}
+
+// MissIn is what a miss-pattern test works from: the two group reads of one prop.
+type MissIn struct {
+	Run  Run
+	Goal GoalID
+	Prop string
+	// Alt is the anchor's alternative; Matched is the read over subjects passing Match and an
+	// anchor, Leads the same read over the leads.
+	Matched, Leads Measure
+	// Groups is how many groups are tested (the Bonferroni divisor).
+	Groups int
+	Names  Names
+}
+
+// MissPattern is the insight "Passes owned by X became leads 4× as often as the fund's average": a two-proportion test
+// (z ≥ z_open at the Bonferroni level over groups, group n ≥ GroupMin, ≥ 5 leads) of each group's lead rate
+// against the rest, replayable from its two reads. It returns the groups that stand out.
+func MissPattern(in MissIn) []Signal {
+	ma, ok1 := in.Matched.Usable()
+	la, ok2 := in.Leads.Usable()
+	if !ok1 || !ok2 {
+		return nil
+	}
+	mg, err1 := ma.Groups()
+	lg, err2 := la.Groups()
+	if err1 != nil || err2 != nil {
+		return nil
+	}
+	var totalM, totalL uint64
+	for _, g := range mg.Groups {
+		totalM += g.Count
+	}
+	for _, g := range lg.Groups {
+		totalL += g.Count
+	}
+	d := &dctx{in: DetectIn{Run: in.Run}, m: max(in.Groups, 1)}
+	for _, g := range mg.Groups {
+		if g.Null {
+			continue
+		}
+		li := groupIndex(lg, g.Key)
+		if li < 0 {
+			continue
+		}
+		gi := g.Index
+		identity := "miss|" + string(in.Goal) + "|" + in.Prop + "|" + shortHash(g.Key)
+		d.try(identity, model.FamilyHunt, model.FindingInsight, func(b *builder) bool {
+			x1 := b.ref(in.Leads, false, "/result/groups/"+strconv.Itoa(li)+"/count")
+			n1 := b.ref(in.Matched, false, "/result/groups/"+strconv.Itoa(gi)+"/count")
+			sumL, sumM := b.sumCounts(in.Leads, lg), b.sumCounts(in.Matched, mg)
+			x2, n2 := Diff{sumL, x1}, Diff{sumM, n1}
+			b.minSupport(x1, "miss.leads")
+			b.minSupport(n1, "group_min")
+			b.minSupport(n2, "group_min")
+			b.claim(TwoProp{X1: x1, N1: n1, X2: x2, N2: n2, AtLeast: b.th.C("z_open"), MinDiff: b.th.C("zero")})
+			rate1, rate2 := Ratio{x1, n1}, Ratio{x2, n2}
+			b.slot("group", b.ref(in.Matched, false, "/result/groups/"+strconv.Itoa(gi)+"/value"), UnitLabel{})
+			b.slot("times", Ratio{rate1, rate2}, UnitTimes{})
+			b.slot("share", rate1, UnitPercent{})
+			b.slot("total", n1, UnitCount{Type: in.Matched.Types[0], Bare: true})
+			b.sig.Text.Template = "hunt.miss_pattern"
+			b.sig.Magnitude = clamp01(1 - math.Exp(-(b.num(rate1)-b.num(rate2))/0.25))
+			return true
+		})
+	}
+	for i := range d.out.Signals {
+		d.out.Signals[i].Goal = in.Goal
+	}
+	return d.out.Signals
+}
+
+// sumCounts is the total of a group read's counts, as an operand.
+func (b *builder) sumCounts(m Measure, g Groups) Operand {
+	refs := make([]Operand, 0, len(g.Groups))
+	for _, x := range g.Groups {
+		refs = append(refs, b.ref(m, false, "/result/groups/"+strconv.Itoa(x.Index)+"/count"))
+	}
+	return Sum{refs}
+}
