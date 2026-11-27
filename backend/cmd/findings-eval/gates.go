@@ -22,12 +22,13 @@ type paths struct {
 	root string
 	// testdata is backend/findings/testdata: acme/ and vc/ hold the recordings.
 	testdata    string
+	acmeEval    string
 	vcPlanted   string
 	vcPlanted5k string
 }
 
 func newPaths(root string) paths {
-	return paths{root: root, testdata: filepath.Join(root, "backend", "findings", "testdata"),
+	return paths{root: root, testdata: filepath.Join(root, "backend", "findings", "testdata"), acmeEval: filepath.Join(root, "local", "acme", "eval"),
 		vcPlanted: filepath.Join(root, "tests", "findings", "vc", "planted.json"), vcPlanted5k: filepath.Join(root, "tests", "findings", "vc", "5k", "planted.json")}
 }
 
@@ -185,14 +186,32 @@ func acmeRows(p paths) []score.Row {
 		return []score.Row{score.Waiting(recall, "100% (10/10)", recordHint), score.Waiting(handled, "both", recordHint),
 			score.Waiting(decisions, "2/2", recordHint), score.Waiting(churn, "≤ 5%", recordHint)}
 	}
+	planted, err := score.LoadAcmePlanted(p.acmeEval)
+	if err != nil {
+		return []score.Row{score.Verdict(recall, "100% (10/10)", err.Error(), false)}
+	}
+	plants, err := planted.Plants()
+	if err != nil {
+		return []score.Row{score.Verdict(recall, "100% (10/10)", err.Error(), false)}
+	}
 	anchor, err1 := recs["anchor"].Replay()
 	week, err2 := recs["anchor+7d"].Replay()
 	if err1 != nil || err2 != nil {
 		return []score.Row{score.Verdict(recall, "100% (10/10)", fmt.Sprint(err1, err2), false)}
 	}
-	ra, ua := score.ScorePlants("anchor", anchor)
-	rb, ub := score.ScorePlants("anchor+7d", week)
+	ra, ua := score.ScorePlants(plants, "anchor", anchor)
+	rb, ub := score.ScorePlants(plants, "anchor+7d", week)
 	results := append(ra, rb...)
+	// P6 is the week's data under the version that maps contacts_extra: its own recording
+	v2, haveV2 := recs["anchor+7d.v2"]
+	if haveV2 {
+		rep, err := v2.Replay()
+		if err != nil {
+			return []score.Row{score.Verdict(recall, "100% (10/10)", err.Error(), false)}
+		}
+		rc, _ := score.ScorePlants(plants, "anchor+7d.v2", rep)
+		results = append(results, rc...)
+	}
 	by := map[string]score.PlantResult{}
 	for _, r := range results {
 		by[r.ID] = r
@@ -217,12 +236,19 @@ func acmeRows(p paths) []score.Row {
 	var d2 []string
 	ok2 := true
 	for _, id := range []string{"P6", "P7"} {
+		if id == "P6" && !haveV2 {
+			continue
+		}
 		if !by[id].OK {
 			ok2 = false
 			d2 = append(d2, id+": "+by[id].Why)
 		}
 	}
-	rows = append(rows, score.Verdict(handled, "both", fmt.Sprintf("P6 %v, P7 %v", by["P6"].OK, by["P7"].OK), ok2, d2...))
+	if !haveV2 && ok2 {
+		rows = append(rows, score.Waiting(handled, "both", "P7 "+fmt.Sprint(by["P7"].OK)+"; P6 needs the anchor+7d.v2 recording"))
+	} else {
+		rows = append(rows, score.Verdict(handled, "both", fmt.Sprintf("P6 %v, P7 %v", by["P6"].OK, by["P7"].OK), ok2, d2...))
+	}
 
 	pub := append(slices.Clone(recs["anchor"].Published), recs["anchor+7d"].Published...)
 	var d3 []string

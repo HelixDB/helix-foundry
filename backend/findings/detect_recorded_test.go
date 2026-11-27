@@ -37,16 +37,22 @@ func TestDetectRecordedAcme(t *testing.T) {
 	recs := recordings(t, "acme")
 	require.Contains(t, recs, "anchor")
 	require.Contains(t, recs, "anchor+7d")
+	require.Contains(t, recs, "anchor+7d.v2", "P6 is scored on the week read under the version that maps contacts_extra")
+	planted, err := score.LoadAcmePlanted(filepath.Join("..", "..", "local", "acme", "eval"))
+	require.NoError(t, err)
+	plants, err := planted.Plants()
+	require.NoError(t, err)
 	reps := map[string]score.Replay{}
-	for _, name := range []string{"anchor", "anchor+7d"} {
+	names := []string{"anchor", "anchor+7d", "anchor+7d.v2"}
+	for _, name := range names {
 		rep, err := recs[name].Replay()
 		require.NoError(t, err)
 		requireGated(t, rep)
 		reps[name] = rep
 	}
 	recall := map[string]bool{"P1": true, "P2": true, "P3": true, "P4": true, "P5": true, "P9": true, "P10": true, "P11": true, "P12": true, "P13": true}
-	for _, snap := range []string{"anchor", "anchor+7d"} {
-		results, _ := score.ScorePlants(snap, reps[snap])
+	for _, snap := range names {
+		results, _ := score.ScorePlants(plants, snap, reps[snap])
 		for _, r := range results {
 			if recall[r.ID] || r.ID == "P6" || r.ID == "P7" || r.ID == "P14" {
 				require.True(t, r.OK, "%s (%s): %s", r.ID, r.Expect, r.Why)

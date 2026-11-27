@@ -9,6 +9,7 @@
 //	go run ./backend/cmd/findings-eval drafts [--scripted|--live]   score the hunt drafts (replay of the recording by default)
 //	go run ./backend/cmd/findings-eval precision [--findings f.json]   the swarm's precision@5 by an LLM judge, checked against hand labels
 //	go run ./backend/cmd/findings-eval record --dump <dir> [--check]   assemble the recordings of a stack run (scripts/findings-record.sh)
+//	go run ./backend/cmd/findings-eval replay --recording <file> [--only text]   every signal a recording makes, with its verdict
 //
 // It exits 1 when a gate fails and 2 when one is still pending (its recording does not exist yet).
 package main
@@ -30,7 +31,7 @@ func run(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: findings-eval gates|swarm|hunter|drafts|precision|record [flags]")
+		fmt.Fprintln(os.Stderr, "usage: findings-eval gates|swarm|hunter|drafts|precision|record|replay [flags]")
 		return 64
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -40,11 +41,12 @@ func run(args []string) int {
 	findingsFile := fs.String("findings", "", "precision: the file `swarm --out` wrote, whose first five verified findings are judged")
 	live := fs.Bool("live", false, "drafts: draft with the provider in the environment and record it, instead of replaying the recording")
 	fixture := fs.String("fixture", "", "swarm, hunter: acme (default for swarm) or vc (default for hunter)")
-	rec := fs.String("recording", "", "swarm: the recording to run on (default testdata/acme/anchor.json, or testdata/vc/vc.noai.json for vc)")
+	rec := fs.String("recording", "", "swarm, replay: the recording to run on (default testdata/acme/anchor.json, or testdata/vc/vc.noai.json for vc)")
 	runs := fs.Int("runs", 3, "hunter: runs allowed to propose the planted variants")
 	dump := fs.String("dump", "", "record: the directory the stack run dumped its phases to (index.json and <phase>.*.jsonl)")
 	check := fs.Bool("check", false, "record: compare with the recordings in testdata and write nothing; exit 1 when they differ")
 	prefix := fs.String("prefix", "", "record: name the vc recordings from this prefix (5k for the 5k fixture) instead of vc")
+	only := fs.String("only", "", "replay: print only the signals whose family, key or words hold this text")
 	out := fs.String("out", "", "swarm: write the verified findings' words here, for hand labelling")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 64
@@ -62,6 +64,8 @@ func run(args []string) int {
 		rows, err = swarmCommand(ctx, newPaths(r), *fixture, *rec, *scripted, *out)
 	case "record":
 		return recordCommand(newPaths(r), *dump, *check, *prefix)
+	case "replay":
+		return replayCommand(*rec, *only)
 	case "precision":
 		rows, err = precisionCommand(ctx, newPaths(r), *findingsFile)
 	case "drafts":

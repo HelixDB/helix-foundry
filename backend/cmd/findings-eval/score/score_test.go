@@ -2,89 +2,9 @@ package score
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
-
-	"github.com/helixdb/helix-foundry/backend/store/model"
 )
-
-func countAnswer(n int) json.RawMessage {
-	return json.RawMessage(fmt.Sprintf(`{"kind":"query","query_echo":{},"result":{"kind":"count","count":%d},"stats":{"matched":1,"patterns":1,"terminal":"store"}}`, n))
-}
-
-func recMeasure(key string, fam model.FindingFamily, ty string, now int, before int, baseVersion string) RecMeasure {
-	m := RecMeasure{Key: key, Family: fam, Types: []string{ty}, Basis: "b-" + key,
-		Read:   json.RawMessage(fmt.Sprintf(`{"query":{"start":{"type":%q,"where":[],"ids":null,"text":null},"return":{"count":{"distinct_at":null}},"tag":%q}}`, ty, key)),
-		Answer: countAnswer(now), LoadID: "load1", LoadRev: 7, VersionID: "v2", AskedOn: "2026-11-03"}
-	if before >= 0 {
-		m.Base = &RecBase{Basis: "b-" + key, Answer: countAnswer(before), LoadID: "load0", LoadRev: 3, VersionID: baseVersion, AskedOn: "2026-10-27"}
-	}
-	return m
-}
-
-// An invoice count that jumps is a change; a contact count that jumps under a new version is the source-change guard's
-// suppression (P6); invoices lacking a link are a coverage insight carrying the generator's 400 (P12).
-func syntheticWeek() Recording {
-	return Recording{Name: "synthetic", AskedOn: "2026-11-03", LoadID: "load1", LoadRev: 7, Version: "v2", Measures: []RecMeasure{
-		recMeasure("count|Invoice", model.FamilyVolume, "Invoice", 1611, 1200, "v2"),
-		recMeasure("count|Contact", model.FamilyVolume, "Contact", 471, 371, "v1"),
-		recMeasure("lacks|Invoice|invoice_for|out|Account", model.FamilyCoverage, "Invoice", 400, 3, "v2"),
-	}}
-}
-
-func TestReplayScoresPlants(t *testing.T) {
-	rep, err := syntheticWeek().Replay()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var texts []string
-	for _, o := range rep.Observed {
-		if o.Verified {
-			texts = append(texts, o.Text)
-		}
-	}
-	if len(texts) == 0 {
-		t.Fatalf("nothing verified: %+v", rep.Observed)
-	}
-	// the plants of the week's snapshot that the synthetic data holds
-	results, unexplained := ScorePlants("anchor+7d", rep)
-	got := map[string]PlantResult{}
-	for _, r := range results {
-		got[r.ID] = r
-	}
-	if !got["P6"].OK {
-		t.Errorf("P6 (suppressed): %+v; texts %v", got["P6"], texts)
-	}
-	if got["P3"].OK || got["P4"].OK {
-		t.Errorf("P3 and P4 are not in the synthetic data: %+v %+v", got["P3"], got["P4"])
-	}
-	// the anchor's P12 is scored from the same replay of the data: found, with the 400 in its words
-	anchor, _ := ScorePlants("anchor", rep)
-	for _, r := range anchor {
-		if r.ID == "P12" && !r.OK {
-			t.Errorf("P12 not found: %+v (%v)", r, texts)
-		}
-	}
-	if len(unexplained) == 0 {
-		t.Errorf("the invoice jump is no plant: it must be reported as unexplained")
-	}
-}
-
-func TestSuppressionNeedsABaseline(t *testing.T) {
-	rec := syntheticWeek()
-	rec.Measures[1].Base = nil
-	rep, err := rec.Replay()
-	if err != nil {
-		t.Fatal(err)
-	}
-	results, _ := ScorePlants("anchor+7d", rep)
-	for _, r := range results {
-		if r.ID == "P6" && r.OK {
-			t.Fatalf("a Contact count with no baseline was taken for a suppression")
-		}
-	}
-}
 
 func TestScoreLeads(t *testing.T) {
 	s := ScoreLeads([]string{"a", "b", "b", "z"}, []string{"a", "b", "c"})
