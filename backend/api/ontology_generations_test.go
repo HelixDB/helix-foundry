@@ -521,6 +521,34 @@ func TestFoundryOntologyGenerationRPCs(t *testing.T) {
 			t.Fatalf("GenerateOntology(own data) = %v, want FOUNDRY_AI_NOT_CONFIGURED", err)
 		}
 	})
+	// The VC fund of the findings evaluation drafts the same way, from its own tables.
+	t.Run("queues the VC sample from its database's tables", func(t *testing.T) {
+		s, store := generationService(t, 50)
+		store.sets = []*foundrymodel.FoundryDocumentSet{{ID: "set-k", WorkspaceID: "ws-1", Name: "Fund memos"}}
+		store.rows["conn-k"] = &foundrymodel.Connector{ID: "conn-k", WorkspaceID: "ws-1", Kind: "postgres", Name: "Fund", Config: []byte(`{}`)}
+		for _, name := range sample.VCTables {
+			store.tables = append(store.tables, &foundrymodel.ConnectorTable{WorkspaceID: "ws-1", ConnectorID: "conn-k", TableName: name, SyncID: "sync-k"})
+		}
+		req := sampleRequest()
+		req.Sample = sample.VC
+		gen, err := generate(s, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if store.generations[0].Input.Sample != sample.VC || len(gen.GetTables()) != len(sample.VCTables) {
+			t.Fatalf("generation = %+v", gen)
+		}
+	})
+	t.Run("waits for each of the VC sample's tables to be synced", func(t *testing.T) {
+		s, store := generationService(t, 50)
+		acme(store, "") // Acme's tables are not the fund's
+		req := sampleRequest()
+		req.Sample = sample.VC
+		_, err := generate(s, req)
+		if status.Code(err) != codes.FailedPrecondition || len(store.generations) != 0 {
+			t.Fatalf("GenerateOntology = %v, %d queued", err, len(store.generations))
+		}
+	})
 	t.Run("refuses another sample, or the sample beside other sources", func(t *testing.T) {
 		s, store := generationService(t, 50)
 		acme(store, "")

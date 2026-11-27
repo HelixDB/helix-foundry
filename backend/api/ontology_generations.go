@@ -80,9 +80,10 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 	if req.GetNoConnectors() && len(req.GetConnectorIds()) > 0 {
 		return nil, status.Error(codes.InvalidArgument, "connector_ids must be empty with no_connectors")
 	}
+	sampleTables, known := sample.TablesOf(req.GetSample())
 	switch name := req.GetSample(); {
 	case name == "":
-	case name != sample.Acme:
+	case !known:
 		return nil, status.Errorf(codes.InvalidArgument, "no sample is called %q", name)
 	case len(req.GetConnectorIds()) != 1 || len(req.GetDocumentSetIds()) != 1 || len(req.GetEventSources()) > 0:
 		return nil, status.Error(codes.InvalidArgument, "a sample is drafted from its database and its documents: name its one connector and its one document set, and no event source")
@@ -228,7 +229,7 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 		gen.Input.Documents = append(gen.Input.Documents, foundrymodel.OntologyGenerationDocument{ID: f.ID, SetID: f.SetID})
 	}
 	if name := req.GetSample(); name != "" {
-		for _, t := range sample.Tables {
+		for _, t := range sampleTables {
 			if !slices.ContainsFunc(gen.Input.Tables, func(g foundrymodel.OntologyGenerationTable) bool { return g.Table == t }) {
 				return nil, status.Errorf(codes.FailedPrecondition, "the sample's table %s isn't synced: wait for its database's first sync", t)
 			}
