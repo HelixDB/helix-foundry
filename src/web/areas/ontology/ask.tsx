@@ -53,21 +53,12 @@ import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { trackEvent } from "../../analytics";
 import { connectorsQuery } from "../data/data-api";
-import {
-  documentSetQueries,
-  useDocumentNames,
-} from "../documents/documents-api";
+import { documentSetQueries } from "../documents/documents-api";
 import { formatUsd } from "../documents/model";
 import { parseEntityId } from "../explore/model";
-import { readQueries } from "../explore/reads";
-import {
-  useGraphReader,
-  useReadAccess,
-  useReadsPart,
-} from "../explore/graph-reader";
+import { useReadAccess, useReadsPart } from "../explore/graph-reader";
 import { PartNote } from "../explore/part-note";
 import type { Naming } from "../explore/naming";
-import { useNaming } from "../explore/use-naming";
 import {
   AiRefusal,
   SettingsLinked,
@@ -131,10 +122,10 @@ import {
 import { PromptInput } from "../agent/dock";
 import { AskThreads } from "./ask-threads";
 import { AskVisual } from "./ask-visual";
+import { CitationChip, useCitations } from "./citations";
 import { drawable, placeVisuals, visualPlan } from "./ask-visuals";
 import { PinVisual } from "../dashboards/pin-visual";
 import { OntologyPicker, ontologyName, useOntology } from "./scope";
-import { useSources } from "./sources";
 import { recordQuestionAsked } from "../../shell/star-prompt";
 
 // /ask/:ontologyId: questions about a load, answered by the
@@ -625,61 +616,6 @@ function useStream(q: FoundryQuestion): AskStream {
     staleTime: (s) => (s.state.data?.complete ? Infinity : 0),
   });
   return stream.data ?? EMPTY_STREAM;
-}
-
-/**
- * What a page needs to name and open a question's citations, and `named`:
- * the names the pages of `cited` give them, by refKey, read in the
- * background with one lookup in the question's load. Entity names and
- * result labels come from its steps and `named` (knownOf: `name`,
- * `result`), which the caller adds. `naming` is the load's version's, which
- * heads its visuals' columns.
- */
-function useCitations(
-  q: FoundryQuestion,
-  cited: readonly EntityRef[],
-): Omit<CitationContext, "name" | "result"> & {
-  named: ReadonlyMap<string, string>;
-  naming: Naming;
-} {
-  const { id: ws } = useWorkspace(),
-    { id: o, ontology } = useOntology(),
-    { access, reader } = useGraphReader(true);
-  const loads = useQuery(ontologyQueries.loads(ws, o));
-  const loadId = q.loadId || "";
-  const versionId =
-    q.versionId ||
-    loads.data?.loads?.find((l) => l.id === loadId)?.versionId ||
-    "";
-  const { naming } = useNaming(versionId);
-  // Through grants, the names are typed reads of the one load they cover:
-  // a question asked of an earlier load names its entities as its steps do.
-  const named = readQueries.names(ws, o, reader, loadId, cited, naming);
-  const names = useQuery({
-    ...named,
-    enabled:
-      named.enabled &&
-      (access !== "grants" || loadId === ontology.currentLoad?.id),
-  });
-  // A citation names any document of the workspace, a connector's too.
-  const docName = useDocumentNames(ws, "a document");
-  const sources = useSources();
-  return {
-    named: names.data ?? new Map(),
-    naming,
-    ontologyId: o,
-    loadId,
-    ...(access === "grants" ? { shared: true as const } : {}),
-    keyed: (type) => {
-      const t = naming.types.get(type);
-      return t ? t.key.length > 0 : undefined;
-    },
-    docName,
-    table: (source) => {
-      const t = sources.byAgentId(source);
-      return t && { to: t.to, table: t.table, connector: t.connector };
-    },
-  };
 }
 
 /**
@@ -1385,35 +1321,20 @@ function Answer({
   const chip = (n: number, key: number) => {
     const c = byNumber.get(n)!,
       label = citationText(c.target, ctx),
-      href = citationHref(c.target, ctx),
-      name = `Source ${n}: ${label}`;
-    if (href)
-      return (
-        <Link
-          key={key}
-          className="ak-chip"
-          to={href}
-          aria-label={name}
-          title={label}
-        >
-          {n}
-        </Link>
-      );
+      href = citationHref(c.target, ctx);
     // With no page to open, a chip opens the step its target came from.
     const evidence =
       "result" in c.target ? c.target.result.evidence_id : c.evidence_id;
     return (
-      <button
+      <CitationChip
         key={key}
-        type="button"
-        className="ak-chip"
-        aria-label={name}
+        name={`Source ${n}: ${label}`}
         title={label}
-        disabled={!evidence}
-        onClick={() => showStep(evidence)}
+        to={href}
+        onShow={evidence ? () => showStep(evidence) : undefined}
       >
         {n}
-      </button>
+      </CitationChip>
     );
   };
   const run = (parts: AnswerPart[]): ReactNode[] =>
