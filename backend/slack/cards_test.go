@@ -32,8 +32,20 @@ var (
 	quiet     = agent.DashboardRef{Ref: agent.Ref{ID: "dash_2"}}
 	renewals  = agent.AutomationRef{Ref: agent.Ref{ID: "wf_1", Name: "Renewals"}, Status: "active"}
 	createdAt = time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
-	text      = func(s string) *string { return &s }
-	days      = func(n int) *int { return &n }
+	fp        = strings.Repeat("ab", 32)
+	hunt      = agent.Ref{ID: "goal_1", Name: "Founders who passed and later raised"}
+	// planted is a goal's text written by whoever made the goal: markup
+	// Slack must not act on.
+	planted = agent.Ref{ID: "goal_2", Name: "Win *back* the deal @here & `more`\nthen _more_"}
+	// markup is planted's worst: mentions and links, which a header (plain
+	// text) shows as written and everything else escapes.
+	markup  = agent.Ref{ID: "goal_3", Name: "Win <!channel> <https://evil.example|the deal> <!subteam^S1>"}
+	text    = func(s string) *string { return &s }
+	days    = func(n int) *int { return &n }
+	finding = func(kind, status string) agent.FindingRef {
+		return agent.FindingRef{Fingerprint: fp, Kind: kind, Family: "hunt", Status: status}
+	}
+	measures = func(k agent.GoalKind) *agent.GoalKind { return &k }
 )
 
 // cardsOf are cards of each operation: the first of each is its main card,
@@ -127,6 +139,49 @@ var cardsOf = map[string][]any{
 	"resume_workflow": {agent.AutomationDisplay{Automation: agent.AutomationRef{Ref: agent.Ref{ID: "wf_1", Name: "Renewals"}, Status: "paused"}}},
 	"delete_workflow": {agent.AutomationDisplay{Automation: renewals}},
 	"run_workflow":    {agent.AutomationDisplay{Automation: renewals}},
+	"accept_finding": {
+		agent.FindingDisplay{Ontology: sales, Finding: finding("decision", "new"), OptionID: "reprice"},
+		agent.FindingDisplay{Ontology: sales, Finding: finding("lead", "new"), OptionID: "reprice"},
+		agent.FindingDisplay{Ontology: sales, Finding: agent.FindingRef{Fingerprint: "ab"}, OptionID: "<!channel>"},
+	},
+	"acknowledge_finding": {
+		agent.FindingDisplay{Ontology: sales, Finding: finding("insight", "new")},
+		agent.FindingDisplay{Ontology: sales, Finding: finding("lead", "new")},
+		agent.FindingDisplay{Ontology: sales, Finding: finding("emerging", "new")},
+		agent.FindingDisplay{Ontology: sales, Finding: agent.FindingRef{Fingerprint: fp}},
+	},
+	"dismiss_finding": {
+		agent.FindingDisplay{Ontology: sales, Finding: finding("lead", "new"), Reason: "not_a_fit"},
+		agent.FindingDisplay{Ontology: sales, Finding: finding("lead", "acknowledged"), Reason: "already_handled"},
+		agent.FindingDisplay{Ontology: sales, Finding: finding("lead", "new"), Reason: "wrong_match"},
+		agent.FindingDisplay{Ontology: sales, Finding: finding("lead", "new")},
+		agent.FindingDisplay{Ontology: sales, Finding: finding("lead", "new"), Reason: "<!here>"},
+		agent.FindingDisplay{Ontology: sales, Finding: finding("change", "acknowledged"), Reason: "not_a_fit"},
+	},
+	"restore_finding": {agent.FindingDisplay{Ontology: sales, Finding: finding("lead", "dismissed")}},
+	"check_finding":   {agent.FindingDisplay{Ontology: sales, Finding: finding("decision", "accepted")}},
+	"discover_findings": {
+		agent.DiscoverDisplay{Ontology: sales},
+		agent.DiscoverDisplay{Ontology: sales, Goal: &hunt},
+	},
+	"create_goal": {
+		agent.CreateGoalDisplay{Ontology: sales, Text: "Grow renewals", Kind: agent.GoalUnmeasured},
+		agent.CreateGoalDisplay{Ontology: sales, Text: "Reach 500 customers", Kind: agent.GoalMetric},
+		agent.CreateGoalDisplay{Ontology: sales, Text: planted.Name, Kind: agent.GoalHunt},
+		agent.CreateGoalDisplay{Ontology: sales, Text: "Later", Kind: "future"},
+	},
+	"update_goal": {
+		agent.UpdateGoalDisplay{Ontology: sales, Goal: planted, Text: text("Win back <!channel>")},
+		agent.UpdateGoalDisplay{Ontology: sales, Goal: hunt, Kind: measures(agent.GoalHunt)},
+		agent.UpdateGoalDisplay{Ontology: sales, Goal: hunt, Text: text("Founders"), Kind: measures(agent.GoalMetric)},
+		agent.UpdateGoalDisplay{Ontology: sales, Goal: hunt, Kind: measures("future")},
+	},
+	"archive_goal": {agent.GoalDisplay{Ontology: sales, Goal: hunt}, agent.GoalDisplay{Ontology: sales, Goal: planted}},
+	"confirm_variant": {
+		agent.VariantDisplay{Ontology: sales, Goal: hunt, Variant: fp, Confirm: true},
+		agent.VariantDisplay{Ontology: sales, Goal: planted, Variant: "v1", Confirm: true},
+	},
+	"dismiss_variant": {agent.VariantDisplay{Ontology: sales, Goal: hunt, Variant: fp}, agent.VariantDisplay{Ontology: sales, Goal: planted, Variant: "v1"}},
 	"set_assistant_runtime": {
 		agent.AssistantRuntimeDisplay{Runtime: "claude_code", Current: "api"},
 		agent.AssistantRuntimeDisplay{Runtime: "codex", Current: "claude_code", Online: true},
@@ -168,6 +223,79 @@ func TestCardsCoverEveryOperation(t *testing.T) {
 	}
 }
 
+// A finding's or a goal's card says only what its display carries, and
+// words a lead's dismissal by its reason; a goal's text, written by its
+// people, never acts as Slack markup.
+func TestFindingAndGoalCards(t *testing.T) {
+	s := site(t)
+	shown := func(operation string, display any) (string, slack.Message) {
+		m, err := s.Card(actionCard(t, operation, display), chat, ada, slack.CardOpen{})
+		require.NoError(t, err, operation)
+		return m.Text.String() + fmt.Sprint(m.Blocks), m
+	}
+	button := func(m slack.Message) slack.Button {
+		for _, b := range m.Blocks {
+			if a, ok := b.(slack.Actions); ok {
+				return a.Elements[0]
+			}
+		}
+		t.Fatal("no buttons")
+		return slack.Button{}
+	}
+	lead := func(reason string) agent.FindingDisplay {
+		return agent.FindingDisplay{Ontology: sales, Finding: finding("lead", "new"), Reason: reason}
+	}
+
+	got, m := shown("dismiss_finding", lead("already_handled"))
+	require.Contains(t, got, "Already handled")
+	require.Contains(t, got, "comes back by itself when a later success appears")
+	require.Equal(t, slack.Plain("Dismiss lead"), button(m).Text, "apart from the card's own Dismiss")
+	got, _ = shown("dismiss_finding", lead("wrong_match"))
+	require.Contains(t, got, "Data health")
+	got, _ = shown("dismiss_finding", lead(""))
+	require.Contains(t, got, "refuses this", "a lead needs a reason")
+	got, _ = shown("dismiss_finding", agent.FindingDisplay{Ontology: sales, Finding: finding("insight", "new"), Reason: "not_a_fit"})
+	require.NotContains(t, got, "Not a fit", "a reason is a lead's alone")
+
+	got, m = shown("acknowledge_finding", lead(""))
+	require.Contains(t, got, "Following up")
+	require.Equal(t, slack.Plain("Follow up"), button(m).Text)
+	got, _ = shown("accept_finding", agent.FindingDisplay{Ontology: sales, Finding: finding("lead", "new"), OptionID: "x"})
+	require.Contains(t, got, "isn’t a decision")
+	got, _ = shown("accept_finding", cardsOf["accept_finding"][0])
+	require.Contains(t, got, "not proven")
+	require.Contains(t, got, "abababab", "a fingerprint's start")
+	require.NotContains(t, got, fp, "not all of it")
+
+	// A goal's text is data: no mention, link or markup of it takes effect.
+	for _, operation := range []string{"create_goal", "update_goal", "archive_goal", "confirm_variant", "dismiss_variant", "discover_findings"} {
+		var display any
+		switch operation {
+		case "create_goal":
+			display = agent.CreateGoalDisplay{Ontology: sales, Text: markup.Name, Kind: agent.GoalUnmeasured}
+		case "update_goal":
+			display = agent.UpdateGoalDisplay{Ontology: sales, Goal: markup, Text: text(markup.Name)}
+		case "archive_goal":
+			display = agent.GoalDisplay{Ontology: sales, Goal: markup}
+		case "discover_findings":
+			display = agent.DiscoverDisplay{Ontology: sales, Goal: &markup}
+		default:
+			display = agent.VariantDisplay{Ontology: sales, Goal: markup, Variant: "v1"}
+		}
+		_, m = shown(operation, display)
+		got = m.Text.String()
+		for _, b := range m.Blocks {
+			if _, header := b.(slack.Header); !header {
+				got += fmt.Sprint(b)
+			}
+		}
+		require.NotContains(t, got, "<!channel>", operation)
+		require.NotContains(t, got, "<!subteam", operation)
+		require.NotContains(t, got, "<https://evil.example|", operation)
+		require.Contains(t, got, "&lt;!channel&gt;", operation)
+	}
+}
+
 func TestCardRefusals(t *testing.T) {
 	s := site(t)
 	_, err := s.Card(actionCard(t, "drop_database", agent.OntologyDisplay{}), chat, ada, slack.CardOpen{})
@@ -180,12 +308,25 @@ func TestCardRefusals(t *testing.T) {
 	require.ErrorContains(t, err, "a card in state <nil>")
 }
 
-// A card Slack can't draw, or whose Run approves workflow steps the card
-// can't show, runs only in Foundry; every other card runs in Slack.
+// A card Slack can't draw, or whose Run approves what the card can't show
+// (workflow steps, a goal's query or hunt, a hunt's suggested change), runs
+// only in Foundry; every other card runs in Slack.
 func TestRunsInFoundry(t *testing.T) {
 	for operation, displays := range cardsOf {
 		for i, display := range displays {
-			want := operation == "create_workflow" || (operation == "update_workflow" && display.(agent.UpdateAutomationDisplay).Steps)
+			var want bool
+			switch d := display.(type) {
+			case agent.CreateAutomationDisplay:
+				want = true
+			case agent.UpdateAutomationDisplay:
+				want = d.Steps
+			case agent.CreateGoalDisplay:
+				want = d.Kind != agent.GoalUnmeasured
+			case agent.UpdateGoalDisplay:
+				want = d.Kind != nil
+			case agent.VariantDisplay:
+				want = d.Confirm
+			}
 			require.Equal(t, want, slack.RunsInFoundry(actionCard(t, operation, display)), "%s %d", operation, i)
 		}
 	}
@@ -248,9 +389,10 @@ func TestCards(t *testing.T) {
 	require.LessOrEqual(t, confirm.Text.Len(), slack.MaxConfirmText)
 	require.Equal(t, slack.Plain("Delete"), confirm.Confirm)
 	require.True(t, strings.HasSuffix(confirm.Text.String(), "…"))
-	// A workflow card whose Run approves its steps runs in Foundry: it opens
+	// A card whose Run approves what it can't show runs in Foundry: it opens
 	// its thread there, and has no Run.
-	for _, name := range []string{"create_workflow 0", "update_workflow 0", "a long title"} {
+	for _, name := range []string{"create_workflow 0", "update_workflow 0", "a long title", "create_goal 1", "create_goal 2", "update_goal 1",
+		"update_goal 2", "confirm_variant 0", "confirm_variant 1"} {
 		buttons := actions(cases[name][0]).Elements
 		require.Len(t, buttons, 2, name)
 		review := buttons[0]

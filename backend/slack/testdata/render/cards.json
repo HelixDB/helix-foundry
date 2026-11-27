@@ -175,6 +175,604 @@
       ]
     }
   ],
+  "accept_finding 0": [
+    {
+      "text": "Accept an option of a decision of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Accept an option of a decision of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nDecision · New",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Option*\nreprice",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Records the option and who accepted it, for everyone in the workspace, and keeps the proof it rests on. Only a decision can be accepted.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "A decision’s options are Founder’s judgement, not proven.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Accept",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "accept_finding 1": [
+    {
+      "text": "Accept an option of a decision of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Accept an option of a decision of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nLead · New",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Option*\nreprice",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Records the option and who accepted it, for everyone in the workspace, and keeps the proof it rests on. Only a decision can be accepted.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Lead isn’t a decision: Foundry refuses it.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Accept",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "accept_finding 2": [
+    {
+      "text": "Accept an option of a decision of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Accept an option of a decision of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nFinding · Unknown",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nab",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Option*\n\u0026lt;!channel\u0026gt;",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Records the option and who accepted it, for everyone in the workspace, and keeps the proof it rests on. Only a decision can be accepted.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "A decision’s options are Founder’s judgement, not proven.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Accept",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "acknowledge_finding 0": [
+    {
+      "text": "Acknowledge an insight of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Acknowledge an insight of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nInsight · New",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Marks it seen, for everyone in the workspace. Nothing else changes.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Acknowledge",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "acknowledge_finding 1": [
+    {
+      "text": "Follow up on a lead of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Follow up on a lead of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nLead · New",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Marks it Following up, for everyone in the workspace. Nothing else changes.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Follow up",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "acknowledge_finding 2": [
+    {
+      "text": "Acknowledge an emerging finding of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Acknowledge an emerging finding of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nEmerging finding · New",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Marks it seen, for everyone in the workspace. Nothing else changes.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Acknowledge",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "acknowledge_finding 3": [
+    {
+      "text": "Acknowledge a finding of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Acknowledge a finding of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nFinding · Unknown",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Marks it seen, for everyone in the workspace. Nothing else changes.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Acknowledge",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
   "add_sample_data 0": [
     {
       "text": "Add the sample company’s data for “Sales”",
@@ -237,6 +835,411 @@
             {
               "type": "mrkdwn",
               "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "archive_goal 0": [
+    {
+      "text": "Archive the goal “Founders who passed and later raised”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Archive the goal “Founders who passed and later raised”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\nFounders who passed and later raised",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Archives the goal for everyone in the workspace: the findings it made go stale, and a hunt stops.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Archive",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "archive_goal 1": [
+    {
+      "text": "Archive the goal “Win *back* the deal @here &amp; `more`\nthen _more_”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Archive the goal “Win *back* the deal @here \u0026 `more`\nthen _more_”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\nWin *back* the deal @here \u0026amp; `more`\nthen _more_",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Archives the goal for everyone in the workspace: the findings it made go stale, and a hunt stops.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Archive",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "check_finding 0": [
+    {
+      "text": "Re-check a decision of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Re-check a decision of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nDecision · Accepted",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Asks again, now, whether every claim of it still holds, and says what moved. One that no longer holds goes stale. At most once in 5 minutes per finding.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Re-check",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "confirm_variant 0": [
+    {
+      "text": "Confirm the suggested change to the hunt “Founders who passed and later raised”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Confirm the suggested change to the hunt “Founders who passed and later raised”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Hunt*\nFounders who passed and later raised",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Variant*\nabababab",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Changes the hunt’s criteria as its hunter suggested, from its next run. It is refused if the criteria moved since the change was read.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Its suggested change shows only on the goal in Foundry, so it runs there: review it there, then run it in this thread.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.open",
+              "text": {
+                "type": "plain_text",
+                "text": "Review in Foundry",
+                "emoji": true
+              },
+              "url": "https://foundry.helix-db.com/ask?workspace=01WS\u0026chat=01THREAD",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this, in Foundry.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "confirm_variant 1": [
+    {
+      "text": "Confirm the suggested change to the hunt “Win *back* the deal @here &amp; `more`\nthen _more_”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Confirm the suggested change to the hunt “Win *back* the deal @here \u0026 `more`\nthen _more_”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Hunt*\nWin *back* the deal @here \u0026amp; `more`\nthen _more_",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Variant*\nv1",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Changes the hunt’s criteria as its hunter suggested, from its next run. It is refused if the criteria moved since the change was read.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Its suggested change shows only on the goal in Foundry, so it runs there: review it there, then run it in this thread.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.open",
+              "text": {
+                "type": "plain_text",
+                "text": "Review in Foundry",
+                "emoji": true
+              },
+              "url": "https://foundry.helix-db.com/ask?workspace=01WS\u0026chat=01THREAD",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this, in Foundry.",
               "verbatim": true
             }
           ]
@@ -543,6 +1546,352 @@
             {
               "type": "mrkdwn",
               "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "create_goal 0": [
+    {
+      "text": "Add the goal “Grow renewals”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Add the goal “Grow renewals”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\n“Grow renewals” (as Founder wrote it)",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Measures*\nNothing: the text alone",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Adds a goal to the ontology for everyone in the workspace: its findings are ranked against its goals.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Add goal",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "create_goal 1": [
+    {
+      "text": "Add the goal “Reach 500 customers”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Add the goal “Reach 500 customers”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\n“Reach 500 customers” (as Founder wrote it)",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Measures*\nA metric",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Adds a goal to the ontology for everyone in the workspace: its findings are ranked against its goals.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Its query or criteria show only in Foundry, so it runs there: review them in this thread in Foundry, then run it.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.open",
+              "text": {
+                "type": "plain_text",
+                "text": "Review in Foundry",
+                "emoji": true
+              },
+              "url": "https://foundry.helix-db.com/ask?workspace=01WS\u0026chat=01THREAD",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this, in Foundry.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "create_goal 2": [
+    {
+      "text": "Add the goal “Win *back* the deal @here &amp; `more`\nthen _more_”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Add the goal “Win *back* the deal @here \u0026 `more`\nthen _more_”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\n“Win *back* the deal @here \u0026amp; `more`\nthen _more_” (as Founder wrote it)",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Measures*\nA hunt for leads",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Adds a goal to the ontology for everyone in the workspace: its findings are ranked against its goals.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Its query or criteria show only in Foundry, so it runs there: review them in this thread in Foundry, then run it.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.open",
+              "text": {
+                "type": "plain_text",
+                "text": "Review in Foundry",
+                "emoji": true
+              },
+              "url": "https://foundry.helix-db.com/ask?workspace=01WS\u0026chat=01THREAD",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this, in Foundry.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "create_goal 3": [
+    {
+      "text": "Add the goal “Later”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Add the goal “Later”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\n“Later” (as Founder wrote it)",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Measures*\n(future)",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Adds a goal to the ontology for everyone in the workspace: its findings are ranked against its goals.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Its query or criteria show only in Foundry, so it runs there: review them in this thread in Foundry, then run it.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.open",
+              "text": {
+                "type": "plain_text",
+                "text": "Review in Foundry",
+                "emoji": true
+              },
+              "url": "https://foundry.helix-db.com/ask?workspace=01WS\u0026chat=01THREAD",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this, in Foundry.",
               "verbatim": true
             }
           ]
@@ -1529,6 +2878,846 @@
                 },
                 "style": "danger"
               }
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "discover_findings 0": [
+    {
+      "text": "Look for new findings in “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Look for new findings in “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Asks for a run of the ontology’s findings, in the background: it may take minutes. At most once an hour.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Model work counts toward the workspace’s monthly AI budget.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Look now",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "discover_findings 1": [
+    {
+      "text": "Hunt “Founders who passed and later raised” now",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Hunt “Founders who passed and later raised” now",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\nFounders who passed and later raised",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Hunts this goal now, in the background: it may take minutes. At most once a day per goal.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Hunting counts toward the workspace’s read and AI budgets.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Hunt now",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "dismiss_finding 0": [
+    {
+      "text": "Dismiss a lead of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Dismiss a lead of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nLead · New",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Reason*\nNot a fit",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Dismisses it for everyone in the workspace and drops its proof. It comes back only if someone restores it.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss lead",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "dismiss_finding 1": [
+    {
+      "text": "Dismiss a lead of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Dismiss a lead of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nLead · Following up",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Reason*\nAlready handled",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Dismisses it for everyone in the workspace and drops its proof. It comes back by itself when a later success appears.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss lead",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "dismiss_finding 2": [
+    {
+      "text": "Dismiss a lead of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Dismiss a lead of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nLead · New",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Reason*\nWrong match",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Dismisses it for everyone in the workspace and drops its proof. It comes back only if someone restores it, and it counts toward a Data health insight on its type.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss lead",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "dismiss_finding 3": [
+    {
+      "text": "Dismiss a lead of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Dismiss a lead of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nLead · New",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Reason*\nNone given",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Dismisses it for everyone in the workspace and drops its proof. It comes back if its size doubles or a new target appears, or if someone restores it.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "A lead is dismissed with a reason: Foundry refuses this.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss lead",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "dismiss_finding 4": [
+    {
+      "text": "Dismiss a lead of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Dismiss a lead of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nLead · New",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Reason*\n(\u0026lt;!here\u0026gt;)",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Dismisses it for everyone in the workspace and drops its proof. It comes back if its size doubles or a new target appears, or if someone restores it.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Foundry doesn’t know this reason, and refuses it.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss lead",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "dismiss_finding 5": [
+    {
+      "text": "Dismiss a change of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Dismiss a change of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nChange · Acknowledged",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Dismisses it for everyone in the workspace and drops its proof. It comes back if its size doubles or a new target appears, or if someone restores it.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss finding",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "dismiss_variant 0": [
+    {
+      "text": "Dismiss the suggested change to the hunt “Founders who passed and later raised”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Dismiss the suggested change to the hunt “Founders who passed and later raised”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Hunt*\nFounders who passed and later raised",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Variant*\nabababab",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "The hunt’s criteria stay as they are, and the change isn’t suggested again.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss change",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "dismiss_variant 1": [
+    {
+      "text": "Dismiss the suggested change to the hunt “Win *back* the deal @here &amp; `more`\nthen _more_”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Dismiss the suggested change to the hunt “Win *back* the deal @here \u0026 `more`\nthen _more_”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Hunt*\nWin *back* the deal @here \u0026amp; `more`\nthen _more_",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Variant*\nv1",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "The hunt’s criteria stay as they are, and the change isn’t suggested again.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss change",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
             },
             {
               "type": "button",
@@ -2745,6 +4934,85 @@
               "text": {
                 "type": "plain_text",
                 "text": "Publish",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "restore_finding 0": [
+    {
+      "text": "Restore a lead of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Restore a lead of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Finding*\nLead · Dismissed",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Fingerprint*\nabababab",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Puts it back in Decisions as new, for everyone in the workspace.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Restore",
                 "emoji": true
               },
               "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
@@ -5293,6 +7561,357 @@
             {
               "type": "mrkdwn",
               "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "update_goal 0": [
+    {
+      "text": "Change the goal “Win *back* the deal @here &amp; `more`\nthen _more_”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Change the goal “Win *back* the deal @here \u0026 `more`\nthen _more_”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\nWin *back* the deal @here \u0026amp; `more`\nthen _more_",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*New text*\n“Win back \u0026lt;!channel\u0026gt;”",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Saves these changes to the goal, for everyone in the workspace.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Save",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "update_goal 1": [
+    {
+      "text": "Change the goal “Founders who passed and later raised”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Change the goal “Founders who passed and later raised”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\nFounders who passed and later raised",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Measures*\nA hunt for leads",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Saves these changes to the goal, for everyone in the workspace.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Its query or criteria show only in Foundry, so it runs there: review them in this thread in Foundry, then run it.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.open",
+              "text": {
+                "type": "plain_text",
+                "text": "Review in Foundry",
+                "emoji": true
+              },
+              "url": "https://foundry.helix-db.com/ask?workspace=01WS\u0026chat=01THREAD",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this, in Foundry.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "update_goal 2": [
+    {
+      "text": "Change the goal “Founders who passed and later raised”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Change the goal “Founders who passed and later raised”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\nFounders who passed and later raised",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*New text*\n“Founders”",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Measures*\nA metric",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Saves these changes to the goal, for everyone in the workspace.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Its query or criteria show only in Foundry, so it runs there: review them in this thread in Foundry, then run it.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.open",
+              "text": {
+                "type": "plain_text",
+                "text": "Review in Foundry",
+                "emoji": true
+              },
+              "url": "https://foundry.helix-db.com/ask?workspace=01WS\u0026chat=01THREAD",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this, in Foundry.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "update_goal 3": [
+    {
+      "text": "Change the goal “Founders who passed and later raised”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Change the goal “Founders who passed and later raised”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\nFounders who passed and later raised",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Measures*\n(future)",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "Saves these changes to the goal, for everyone in the workspace.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Its query or criteria show only in Foundry, so it runs there: review them in this thread in Foundry, then run it.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.open",
+              "text": {
+                "type": "plain_text",
+                "text": "Review in Foundry",
+                "emoji": true
+              },
+              "url": "https://foundry.helix-db.com/ask?workspace=01WS\u0026chat=01THREAD",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this, in Foundry.",
               "verbatim": true
             }
           ]

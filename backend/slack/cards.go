@@ -16,8 +16,9 @@ import (
 // operation, the facts of its display, which Foundry resolved from the
 // workspace (never the model's words), what running it does, and Run and
 // Dismiss for its person, a delete's Run asking first. A card whose Run
-// approves workflow steps the card can't show runs only in Foundry: it
-// links to its thread there instead. Once clicked, the card says how it
+// approves what the card can't show (workflow steps, a goal's query or hunt,
+// a hunt's suggested change) runs only in Foundry: it links to its thread
+// there instead. Once clicked, the card says how it
 // ended in place of its buttons.
 
 // CardState is where a card stands: a closed set.
@@ -186,6 +187,65 @@ func runtimeOf(id string) struct{ title, on, cli string } {
 	}
 	return struct{ title, on, cli string }{id, id, id}
 }
+
+// findingKinds are a finding's kinds as people name them, with the article
+// a title needs: the kind is the one fact a card carries of what it is.
+var findingKinds = map[string]struct{ name, a string }{
+	"insight":  {"Insight", "an insight"},
+	"change":   {"Change", "a change"},
+	"decision": {"Decision", "a decision"},
+	"lead":     {"Lead", "a lead"},
+	"emerging": {"Emerging finding", "an emerging finding"},
+}
+
+func findingKindOf(kind string) struct{ name, a string } {
+	if k, ok := findingKinds[kind]; ok {
+		return k
+	}
+	return struct{ name, a string }{"Finding", "a finding"}
+}
+
+// findingFacts are the facts of a finding's card: where it is, what kind
+// and status it has, and its fingerprint's start (its words are the model’s
+// and aren’t on the card).
+func findingFacts(d agent.FindingDisplay) []fact {
+	status := d.Finding.Status
+	switch {
+	case d.Finding.Kind == "lead" && status == "acknowledged":
+		status = "Following up"
+	case status != "":
+		status = strings.ToUpper(status[:1]) + status[1:]
+	default:
+		status = "Unknown"
+	}
+	fingerprint := d.Finding.Fingerprint
+	if len(fingerprint) > 8 {
+		fingerprint = fingerprint[:8]
+	}
+	return []fact{{"Ontology", nameOf(d.Ontology)}, {"Finding", findingKindOf(d.Finding.Kind).name + " · " + status}, {"Fingerprint", fingerprint}}
+}
+
+// leadReasons are why a lead is dismissed, and what follows from each.
+var leadReasons = map[string]struct{ title, then string }{
+	"not_a_fit":       {"Not a fit", "It comes back only if someone restores it."},
+	"already_handled": {"Already handled", "It comes back by itself when a later success appears."},
+	"wrong_match":     {"Wrong match", "It comes back only if someone restores it, and it counts toward a Data health insight on its type."},
+}
+
+// goalKinds are what a goal measures, as a card says it.
+var goalKinds = map[agent.GoalKind]string{
+	agent.GoalUnmeasured: "Nothing: the text alone",
+	agent.GoalMetric:     "A metric",
+	agent.GoalHunt:       "A hunt for leads",
+}
+
+// goalInFoundry says why a card whose Run makes or changes a goal's metric
+// or hunt runs only in Foundry.
+const goalInFoundry = "Its query or criteria show only in Foundry, so it runs there: review them in this thread in Foundry, then run it."
+
+// variantInFoundry says why confirming a hunt's suggested change runs only
+// in Foundry.
+const variantInFoundry = "Its suggested change shows only on the goal in Foundry, so it runs there: review it there, then run it in this thread."
 
 // stepsInFoundry says why a workflow card whose Run approves its steps
 // runs only in Foundry.
@@ -458,6 +518,115 @@ var cardViews = map[string]func(json.RawMessage) (cardView, error){
 			facts: []fact{{"Workflow", automationText(d.Automation)}},
 			does:  "Runs its approved steps once, now, as you."}
 	}),
+	// Findings and goals: owners' and admins' to decide, which the API
+	// checks when the person's click runs them.
+	"accept_finding": view(func(d agent.FindingDisplay) cardView {
+		out := cardView{title: "Accept an option of a decision of " + quoted(d.Ontology), run: "Accept",
+			facts:   append(findingFacts(d), fact{"Option", d.OptionID}),
+			does:    "Records the option and who accepted it, for everyone in the workspace, and keeps the proof it rests on. Only a decision can be accepted.",
+			caution: "A decision’s options are Founder’s judgement, not proven."}
+		if d.Finding.Kind != "" && d.Finding.Kind != "decision" {
+			out.caution = findingKindOf(d.Finding.Kind).name + " isn’t a decision: Foundry refuses it."
+		}
+		return out
+	}),
+	"acknowledge_finding": view(func(d agent.FindingDisplay) cardView {
+		kind := findingKindOf(d.Finding.Kind)
+		out := cardView{title: "Acknowledge " + kind.a + " of " + quoted(d.Ontology), run: "Acknowledge", facts: findingFacts(d),
+			does: "Marks it seen, for everyone in the workspace. Nothing else changes."}
+		if d.Finding.Kind == "lead" {
+			out.title, out.run = "Follow up on a lead of "+quoted(d.Ontology), "Follow up"
+			out.does = "Marks it Following up, for everyone in the workspace. Nothing else changes."
+		}
+		return out
+	}),
+	"dismiss_finding": view(func(d agent.FindingDisplay) cardView {
+		kind := findingKindOf(d.Finding.Kind)
+		out := cardView{title: "Dismiss " + kind.a + " of " + quoted(d.Ontology), run: "Dismiss finding", facts: findingFacts(d),
+			does: "Dismisses it for everyone in the workspace and drops its proof. It comes back if its size doubles or a new target appears, or if someone restores it."}
+		if d.Finding.Kind == "lead" {
+			reason, ok := leadReasons[d.Reason]
+			switch {
+			case ok:
+				out.facts = append(out.facts, fact{"Reason", reason.title})
+				out.does = "Dismisses it for everyone in the workspace and drops its proof. " + reason.then
+			case d.Reason == "":
+				out.facts = append(out.facts, fact{"Reason", "None given"})
+				out.caution = "A lead is dismissed with a reason: Foundry refuses this."
+			default:
+				out.facts = append(out.facts, fact{"Reason", "(" + d.Reason + ")"})
+				out.caution = "Foundry doesn’t know this reason, and refuses it."
+			}
+			out.run = "Dismiss lead"
+		}
+		return out
+	}),
+	"restore_finding": view(func(d agent.FindingDisplay) cardView {
+		return cardView{title: "Restore " + findingKindOf(d.Finding.Kind).a + " of " + quoted(d.Ontology), run: "Restore", facts: findingFacts(d),
+			does: "Puts it back in Decisions as new, for everyone in the workspace."}
+	}),
+	"check_finding": view(func(d agent.FindingDisplay) cardView {
+		return cardView{title: "Re-check " + findingKindOf(d.Finding.Kind).a + " of " + quoted(d.Ontology), run: "Re-check", facts: findingFacts(d),
+			does: "Asks again, now, whether every claim of it still holds, and says what moved. One that no longer holds goes stale. At most once in 5 minutes per finding."}
+	}),
+	"discover_findings": view(func(d agent.DiscoverDisplay) cardView {
+		out := cardView{title: "Look for new findings in " + quoted(d.Ontology), run: "Look now", facts: []fact{{"Ontology", nameOf(d.Ontology)}},
+			does: "Asks for a run of the ontology’s findings, in the background: it may take minutes. At most once an hour.",
+			cost: "Model work counts toward the workspace’s monthly AI budget."}
+		if d.Goal != nil {
+			out.title, out.run = "Hunt "+quoted(*d.Goal)+" now", "Hunt now"
+			out.facts = append(out.facts, fact{"Goal", nameOf(*d.Goal)})
+			out.does = "Hunts this goal now, in the background: it may take minutes. At most once a day per goal."
+			out.cost = "Hunting counts toward the workspace’s read and AI budgets."
+		}
+		return out
+	}),
+	"create_goal": view(func(d agent.CreateGoalDisplay) cardView {
+		kind, ok := goalKinds[d.Kind]
+		if !ok {
+			kind = "(" + string(d.Kind) + ")"
+		}
+		out := cardView{title: "Add the goal “" + d.Text + "”", run: "Add goal",
+			facts: []fact{{"Ontology", nameOf(d.Ontology)}, {"Goal", "“" + d.Text + "” (as Founder wrote it)"}, {"Measures", kind}},
+			does:  "Adds a goal to the ontology for everyone in the workspace: its findings are ranked against its goals."}
+		if d.Kind != agent.GoalUnmeasured {
+			out.caution, out.inFoundry = goalInFoundry, true
+		}
+		return out
+	}),
+	"update_goal": view(func(d agent.UpdateGoalDisplay) cardView {
+		out := cardView{title: "Change the goal " + quoted(d.Goal), run: "Save",
+			facts: []fact{{"Ontology", nameOf(d.Ontology)}, {"Goal", nameOf(d.Goal)}},
+			does:  "Saves these changes to the goal, for everyone in the workspace."}
+		if d.Text != nil {
+			out.facts = append(out.facts, fact{"New text", "“" + *d.Text + "”"})
+		}
+		if d.Kind != nil {
+			kind, ok := goalKinds[*d.Kind]
+			if !ok {
+				kind = "(" + string(*d.Kind) + ")"
+			}
+			out.facts = append(out.facts, fact{"Measures", kind})
+			out.caution, out.inFoundry = goalInFoundry, true
+		}
+		return out
+	}),
+	"archive_goal": view(func(d agent.GoalDisplay) cardView {
+		return cardView{title: "Archive the goal " + quoted(d.Goal), run: "Archive",
+			facts: []fact{{"Ontology", nameOf(d.Ontology)}, {"Goal", nameOf(d.Goal)}},
+			does:  "Archives the goal for everyone in the workspace: the findings it made go stale, and a hunt stops."}
+	}),
+	"confirm_variant": view(func(d agent.VariantDisplay) cardView {
+		return cardView{title: "Confirm the suggested change to the hunt " + quoted(d.Goal), run: "Confirm",
+			facts:   []fact{{"Ontology", nameOf(d.Ontology)}, {"Hunt", nameOf(d.Goal)}, {"Variant", variantStart(d.Variant)}},
+			does:    "Changes the hunt’s criteria as its hunter suggested, from its next run. It is refused if the criteria moved since the change was read.",
+			caution: variantInFoundry, inFoundry: true}
+	}),
+	"dismiss_variant": view(func(d agent.VariantDisplay) cardView {
+		return cardView{title: "Dismiss the suggested change to the hunt " + quoted(d.Goal), run: "Dismiss change",
+			facts: []fact{{"Ontology", nameOf(d.Ontology)}, {"Hunt", nameOf(d.Goal)}, {"Variant", variantStart(d.Variant)}},
+			does:  "The hunt’s criteria stay as they are, and the change isn’t suggested again."}
+	}),
 	"set_assistant_runtime": view(func(d agent.AssistantRuntimeDisplay) cardView {
 		to := runtimeOf(d.Runtime)
 		out := cardView{title: "Run new Founder threads on " + to.on, run: "Switch",
@@ -489,6 +658,14 @@ var cardViews = map[string]func(json.RawMessage) (cardView, error){
 			facts: []fact{{"Helper", nameOf(d.Host)}, {"Runs", runs}, {"Status", status}},
 			does:  "It stops running Founder’s turns at once, and a turn it is running ends. To run more, pair it again from Settings › AI models."}
 	}),
+}
+
+// variantStart is the start of a variant's hash, which names it.
+func variantStart(hash string) string {
+	if len(hash) > 8 {
+		return hash[:8]
+	}
+	return hash
 }
 
 // settleView is settle_review's card: the decision in words, the review's
