@@ -110,6 +110,9 @@ var toolTitles = map[string]string{
 	toolFoundryListWorkflowRuns:     "List a workflow's runs",
 	toolFoundryGetWorkflowRun:       "Get a workflow's run",
 	toolFoundryPreviewDashboardTile: "Preview a dashboard tile",
+	toolFoundryListFindings:         "List what Foundry found in an ontology",
+	toolFoundryGetFinding:           "Get a finding with its proof",
+	toolFoundryListGoals:            "List an ontology's goals",
 }
 
 const (
@@ -1050,6 +1053,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"An entity is named by its id as reads return it, its key's plain values (such as {\"type\": \"Site\", \"key\": \"app.example.com\"}) or a name.")
 		readGraph.InputSchema = withItems(schemaFor[ReadFoundryGraphInput](), "reads", 1, ontologyagent.MaxReads)
 		addFoundryTool(s, server, identity, readGraph, s.ReadFoundryGraph)
+		s.addFoundryFindingTools(server, identity)
 		no := false
 		addFoundryApps(server)
 		addFoundryTool(s, server, identity, &mcp.Tool{Name: toolFoundryAsk,

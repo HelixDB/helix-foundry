@@ -148,6 +148,18 @@ type FoundryActionAPI interface {
 	PauseFoundryAutomation(context.Context, *foundryv1.PauseFoundryAutomationRequest, ...grpc.CallOption) (*foundryv1.FoundryAutomationResponse, error)
 	ResumeFoundryAutomation(context.Context, *foundryv1.ResumeFoundryAutomationRequest, ...grpc.CallOption) (*foundryv1.FoundryAutomationResponse, error)
 	RunFoundryAutomation(context.Context, *foundryv1.RunFoundryAutomationRequest, ...grpc.CallOption) (*foundryv1.FoundryAutomationRunResponse, error)
+	// Findings and goals (foundry_findings_actions.go).
+	AcknowledgeFoundryFinding(context.Context, *foundryv1.AcknowledgeFoundryFindingRequest, ...grpc.CallOption) (*foundryv1.FoundryFindingResponse, error)
+	AcceptFoundryFinding(context.Context, *foundryv1.AcceptFoundryFindingRequest, ...grpc.CallOption) (*foundryv1.FoundryFindingResponse, error)
+	DismissFoundryFinding(context.Context, *foundryv1.DismissFoundryFindingRequest, ...grpc.CallOption) (*foundryv1.FoundryFindingResponse, error)
+	RestoreFoundryFinding(context.Context, *foundryv1.RestoreFoundryFindingRequest, ...grpc.CallOption) (*foundryv1.FoundryFindingResponse, error)
+	CheckFoundryFinding(context.Context, *foundryv1.CheckFoundryFindingRequest, ...grpc.CallOption) (*foundryv1.CheckFoundryFindingResponse, error)
+	DiscoverFoundryFindings(context.Context, *foundryv1.DiscoverFoundryFindingsRequest, ...grpc.CallOption) (*foundryv1.DiscoverFoundryFindingsResponse, error)
+	CreateFoundryGoal(context.Context, *foundryv1.CreateFoundryGoalRequest, ...grpc.CallOption) (*foundryv1.FoundryGoalResponse, error)
+	UpdateFoundryGoal(context.Context, *foundryv1.UpdateFoundryGoalRequest, ...grpc.CallOption) (*foundryv1.FoundryGoalResponse, error)
+	ArchiveFoundryGoal(context.Context, *foundryv1.ArchiveFoundryGoalRequest, ...grpc.CallOption) (*foundryv1.FoundryGoalResponse, error)
+	ConfirmFoundryHuntVariant(context.Context, *foundryv1.ConfirmFoundryHuntVariantRequest, ...grpc.CallOption) (*foundryv1.FoundryGoalResponse, error)
+	DismissFoundryHuntVariant(context.Context, *foundryv1.DismissFoundryHuntVariantRequest, ...grpc.CallOption) (*foundryv1.FoundryGoalResponse, error)
 }
 
 // FoundryOperationInput is described by foundryOperationSchema, which says an API source's parts
@@ -504,6 +516,9 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 		return s.validateDashboardOperation(ctx, identity, input, raw)
 	case "create_workflow", "update_workflow", "pause_workflow", "resume_workflow", "delete_workflow", "run_workflow":
 		return s.validateAutomationOperation(ctx, identity, input, raw)
+	case "accept_finding", "acknowledge_finding", "dismiss_finding", "restore_finding", "check_finding", "discover_findings", "create_goal", "update_goal",
+		"archive_goal", "confirm_variant", "dismiss_variant":
+		return s.validateFindingOperation(ctx, identity, input, raw)
 	case "sync_connector":
 		workspaceID, connectorID, ok := CutFoundryTarget(input.Target, "connector")
 		if !ok || len(input.Payload) != 0 {
