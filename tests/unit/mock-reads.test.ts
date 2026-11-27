@@ -613,6 +613,49 @@ describe("admit", () => {
     });
   });
 
+  it("judges an impact read by the facts it removes and the predicates it watches", async () => {
+    const load = await loaded(true);
+    await grantEve([customersTable]);
+    const impact = (watch: unknown) => ({
+      impact: {
+        change: {
+          remove: [
+            {
+              link: "billed_to",
+              subject: { type: "Invoice", id: "in_1039" },
+              object: { type: "Customer", id: "cus_ZEPHYR70" },
+            },
+          ],
+        },
+        watch,
+      },
+    });
+    const items = [
+      impact("constraints"),
+      impact({ preds: ["link:billed_to"] }),
+      impact({
+        preds: ["derived:invoiced", "violation:invoice_under_contract"],
+      }),
+      impact({ preds: ["derived:nope"] }),
+    ];
+    const whole = await verdicts(items, "usr_ada", load);
+    expect(whole.map((v) => v.verdict)).toEqual([
+      "whole",
+      "whole",
+      "whole",
+      "refused",
+    ]);
+    expect(whole[3]!.why).toEqual({ reason: "unseen", name: "derived:nope" });
+    // Her sources hold the customers alone: every premise and watched fact needs the invoices.
+    const eves = await verdicts(items, "usr_eve", load);
+    expect(eves.map((v) => v.verdict)).toEqual([
+      "refused",
+      "refused",
+      "refused",
+      "refused",
+    ]);
+  });
+
   it("holds an admit to its own bounds", async () => {
     const load = await loaded();
     expect((await refused(load, { admit: { items: [] } })).code).toBe(

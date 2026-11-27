@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_CONTRACT_VERSION,
@@ -143,5 +144,130 @@ describe("the questions the mock's ontology agent asks", () => {
     expect(questions.length).toBeGreaterThan(ENGINE_QUESTIONS.length + 3);
     for (const q of questions)
       expect(contractErrors("turn_result#/$defs/Question", q)).toEqual([]);
+  });
+});
+
+// What the findings goldens hold of the engine: the plan's queries, the reads
+// the hunt and decision need, the mock graph's answers to them and every
+// evidence a finding's proof rests on, each held to the schemas.
+describe("the findings goldens", () => {
+  const golden = <T>(name: string) =>
+    JSON.parse(
+      readFileSync(
+        new URL(
+          `../../backend/findings/testdata/mock/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    ) as T;
+  type Item = Record<string, unknown>;
+  const itemErrors = (read: unknown) =>
+    contractErrors("read_request#/$defs/ReadItem", read);
+
+  it("plans measures whose every read is one the engine takes, and answers it as it does", () => {
+    const plans = golden<{
+      days: Record<string, { measures: { query: unknown; more: unknown[] }[] }>;
+    }>("measures.json");
+    expect(Object.keys(plans.days)).toHaveLength(2);
+    for (const [day, plan] of Object.entries(plans.days)) {
+      expect(
+        contractErrors("read_result#/$defs/Answer", {
+          kind: "measures",
+          ...plan,
+        }),
+        day,
+      ).toEqual([]);
+      expect(plan.measures.length).toBeGreaterThan(30);
+      for (const m of plan.measures)
+        for (const q of [m.query, ...m.more])
+          expect(itemErrors({ query: q }), JSON.stringify(q)).toEqual([]);
+    }
+  });
+
+  it("holds every read the hunt and decision need to the schema", () => {
+    const { reads } = golden<{ reads: { id: string; read: Item }[] }>(
+      "reads.json",
+    );
+    expect(reads.length).toBeGreaterThan(40);
+    for (const r of reads) expect(itemErrors(r.read), r.id).toEqual([]);
+    expect(reads.at(-1)!.read).toHaveProperty("impact");
+  });
+
+  it("answers every read as the schema says, on both loads", () => {
+    const { states } = golden<{
+      states: Record<string, { reads: { read: Item; outcome: unknown }[] }>;
+    }>("answers.json");
+    for (const [name, state] of Object.entries(states)) {
+      expect(state.reads.length).toBeGreaterThan(90);
+      for (const { read, outcome } of state.reads) {
+        expect(itemErrors(read), name).toEqual([]);
+        expect(
+          contractErrors("read_result#/$defs/ReadOutcome", outcome),
+          JSON.stringify(read),
+        ).toEqual([]);
+        expect(outcome).toHaveProperty("ok");
+      }
+    }
+  });
+
+  it("rests each finding on evidence the engine would take and answer so", () => {
+    const g = golden<{
+      findings: { fingerprint: string; proof?: { json: string } }[];
+      goals: {
+        metric?: { queryJson: string };
+        hunt?: { criteriaJson: string };
+      }[];
+    }>("findings.json");
+    expect(g.findings.length).toBeGreaterThan(40);
+    let checked = 0;
+    for (const f of g.findings) {
+      const proof = JSON.parse(f.proof!.json) as {
+        evidence: {
+          id: string;
+          read: Item;
+          at: { k: string };
+          answer: unknown;
+        }[];
+      };
+      for (const e of proof.evidence) {
+        // A stored series' points are the notebook's, not a read of the load.
+        if (e.at.k === "history") continue;
+        expect(itemErrors(e.read), `${f.fingerprint} ${e.id}`).toEqual([]);
+        expect(
+          contractErrors("read_result#/$defs/Answer", e.answer),
+          `${f.fingerprint} ${e.id}`,
+        ).toEqual([]);
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(150);
+    // The goals' queries are typed queries the engine takes.
+    for (const goal of g.goals) {
+      if (goal.metric)
+        expect(
+          contractErrors(
+            "read_request#/$defs/Query",
+            JSON.parse(goal.metric.queryJson),
+          ),
+        ).toEqual([]);
+      if (goal.hunt) {
+        const c = JSON.parse(goal.hunt.criteriaJson) as {
+          match: { any: unknown[] }[];
+          alternatives: Record<string, any>[];
+        };
+        const queries = [
+          ...c.match.flatMap((m) => m.any),
+          ...c.alternatives.flatMap((a) => [
+            ...Object.values<any>(a.anchor).flatMap((x) => x.any),
+            ...(a.absent ?? []).flatMap((x: any) => x.any),
+            ...(a.success?.any ?? []),
+          ]),
+        ];
+        expect(queries.length).toBeGreaterThanOrEqual(5);
+        for (const q of queries)
+          expect(contractErrors("read_request#/$defs/Query", q)).toEqual([]);
+      }
+    }
   });
 });

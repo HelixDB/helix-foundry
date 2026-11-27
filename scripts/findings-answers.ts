@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { compileTemplate, matchTemplate } from "../src/shared/route-template";
 import type { HttpMethod } from "../src/shared/route-template";
 import { routes } from "../mock/routes";
@@ -74,8 +75,8 @@ async function answers(loadId: string, reads: Read[]) {
   return out;
 }
 
-async function main() {
-  const check = process.argv.includes("--check");
+/** The text of answers.json: the mock graph's answers, from measures.json and reads.json. */
+export async function answersText(): Promise<string> {
   const plans = JSON.parse(
     readFileSync(path(`${dir}measures.json`), "utf8"),
   ) as { days: Record<string, { measures: { query: Read; more: Read[] }[] }> };
@@ -102,7 +103,7 @@ async function main() {
     ];
     states[name] = { asked_on: day, reads: await answers(loadId, reads) };
   }
-  const text =
+  return (
     JSON.stringify(
       {
         about:
@@ -111,7 +112,13 @@ async function main() {
       },
       null,
       1,
-    ) + "\n";
+    ) + "\n"
+  );
+}
+
+async function main() {
+  const check = process.argv.includes("--check");
+  const text = await answersText();
   const file = path(`${dir}answers.json`);
   if (check) {
     if (!existsSync(file) || readFileSync(file, "utf8") !== text) {
@@ -125,10 +132,12 @@ async function main() {
   writeFileSync(file, text);
 }
 
-main().then(
-  () => process.exit(0),
-  (e) => {
-    console.error(e);
-    process.exit(1);
-  },
-);
+// Run as a script, not when a test imports answersText.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  main().then(
+    () => process.exit(0),
+    (e) => {
+      console.error(e);
+      process.exit(1);
+    },
+  );

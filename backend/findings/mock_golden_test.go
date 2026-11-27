@@ -175,7 +175,6 @@ func buildMockWorld(t *testing.T, name, load string, rev uint64, plans mockPlans
 type mockFinding struct {
 	v        Verified
 	strength Strength
-	lost     bool
 }
 
 func (f mockFinding) kind() model.FindingKind { return f.v.Candidate.Body.Kind() }

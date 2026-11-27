@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { fail, now, type MockReply, type MockRoute } from "../http";
+import { onReset } from "../state";
 import { wired } from "../findings/wire";
 import {
   GOALS_ACTIVE,
@@ -33,6 +34,7 @@ import type {
 import {
   findingsOn,
   isReplied,
+  type Admitter,
   managerOnly,
   scopeOf,
   whole,
@@ -69,15 +71,33 @@ const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /** A goal's id: 26 Crockford characters, a ULID's. */
 const ulid = () => [...randomBytes(26)].map((b) => CROCKFORD[b % 32]).join("");
 const drafts: { at: number; user: string; workspace: string }[] = [];
+onReset(() => {
+  drafts.length = 0;
+});
 
 /** The goal as a viewer is shown it. */
-function shownGoal(g: StoredGoal, v: Viewer): Goal {
+function shownGoal(
+  g: StoredGoal,
+  v: Viewer,
+  admitted: Admitter = () => true,
+): Goal {
   const { decided: _decided, huntedAt: _huntedAt, ...out } = g;
   const goal: Goal = structuredClone(out);
-  if (!whole(v)) {
-    delete goal.watching;
-    // A hunt whose criteria aren't whole for them is its text alone.
-    if (goal.hunt) delete goal.hunt;
+  if (!whole(v)) delete goal.watching;
+  // A partial grantee sees a metric only while its query is whole for them,
+  // and a hunt's criteria only while every criterion's query is: else the
+  // goal's text alone.
+  if (goal.metric && !admitted({ query: JSON.parse(goal.metric.queryJson) }))
+    delete goal.metric;
+  if (goal.hunt && !whole(v)) {
+    const criteria = parseCriteria(goal.hunt.criteriaJson ?? "");
+    if (
+      typeof criteria === "string" ||
+      !roles(criteria).every(({ c }) =>
+        c.any.every((q) => admitted({ query: q })),
+      )
+    )
+      delete goal.hunt;
   }
   if (goal.hunt) {
     if (!whole(v) && goal.hunt.last) {
@@ -115,6 +135,8 @@ function criterionCounts(
         "FAILED_PRECONDITION",
         "load the ontology before it is measured",
       );
+    if (typeof answers === "string")
+      return fail("INVALID_ARGUMENT", `the criteria don't read: ${answers}`);
     let count = 0,
       unfilled = false;
     const samples: HuntSample[] = [];
@@ -214,9 +236,9 @@ function checkedMetric(s: Scope, m: unknown): GoalMetric | MockReply {
       "FAILED_PRECONDITION",
       "load the ontology before it is measured",
     );
-  const answered = readCurrent(s.o.id, [{ query: q }])?.[0] as
-    | Record<string, any>
-    | undefined;
+  const read = readCurrent(s.o.id, [{ query: q }]);
+  if (typeof read === "string") return fail("INVALID_ARGUMENT", read);
+  const answered = read?.[0] as Record<string, any> | undefined;
   if (answered?.error)
     return fail(
       "INVALID_ARGUMENT",
@@ -323,7 +345,7 @@ export const goalsRoutes: MockRoute[] = [
       return wired("v1ListFoundryGoalsResponse", {
         goals: goalsOf(s.o.id, s.o.id === SEED_ONTOLOGY)
           .filter((g) => !!g.archived === archived)
-          .map((g) => shownGoal(g, s.v)),
+          .map((g) => shownGoal(g, s.v, s.admitted)),
       });
     },
   },
@@ -456,7 +478,7 @@ export const goalsRoutes: MockRoute[] = [
       return wired("v1DryRunFoundryHuntResponse", {
         words: huntWords(h.c),
         counts: h.counts,
-        warnings: dryRunWarnings(h.c),
+        warnings: [],
       });
     },
   },
@@ -541,7 +563,7 @@ export const goalsRoutes: MockRoute[] = [
           criteriaJson: h.json,
           words: huntWords(h.c),
           counts,
-          warnings: dryRunWarnings(h.c),
+          warnings: [],
           usdMicros: "18000",
         },
       });
@@ -629,17 +651,6 @@ export const goalsRoutes: MockRoute[] = [
     },
   },
 ];
-
-/** What Check warns of, for the criteria the dry run reads: a hunt whose anchors are creation dates. */
-function dryRunWarnings(c: Criteria): string[] {
-  const out: string[] = [];
-  for (const a of c.alternatives)
-    if (!a.success)
-      out.push(
-        `Alternative "${a.name}" has no success: its leads read "Not pursued".`,
-      );
-  return out;
-}
 
 const isReply = (x: unknown): x is MockReply =>
   !!x && typeof x === "object" && "status" in x && "body" in x;

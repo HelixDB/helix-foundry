@@ -256,8 +256,8 @@ function impactVerdict(p: Program, v: View | undefined, r: Rec): Verdict {
     return v?.kept.constraintsDropped
       ? worst(out, narrowed("constraints"))
       : out;
-  for (const p of r.watch.preds ?? [])
-    out = worst(out, predVerdict(p, v, p, false));
+  for (const watched of r.watch.preds ?? [])
+    out = worst(out, predVerdict(p, v, watched, false));
   return out;
 }
 
