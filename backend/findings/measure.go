@@ -404,6 +404,9 @@ func NewMeasureOf(p Planned, outcomes []Outcome, at Stamp, requests []uint32) (M
 		total += n
 	}
 	if len(reads) == 1 {
+		if a, ok := outcomes[0].(Answered); ok && StoredLen(a.Answer) > MaxMeasureAnswer {
+			return NewMeasure(p, Failed{Code: "too_large"}, at, total), nil
+		}
 		return NewMeasure(p, outcomes[0], at, total), nil
 	}
 	var parts []Part
@@ -423,14 +426,45 @@ func NewMeasureOf(p Planned, outcomes []Outcome, at Stamp, requests []uint32) (M
 	if err != nil {
 		return Measure{}, err
 	}
-	if len(raw) > MaxMeasureAnswer {
+	if StoredLen(raw) > MaxMeasureAnswer {
 		return NewMeasure(p, Failed{Code: "too_large"}, at, total), nil // more than a measure's row keeps
 	}
 	return NewMeasure(p, Answered{Answer: raw, Unfilled: unfilled}, at, total), nil
 }
 
-// MaxMeasureAnswer is the most bytes of answer a measure keeps (the store's row holds 8 KiB).
+// MaxMeasureAnswer is the most bytes of answer a measure keeps (the store's row holds 8 KiB, counted as MySQL counts
+// a JSON column: its text form, which puts a space after each comma and colon).
 const MaxMeasureAnswer = 8192
+
+// StoredLen is the length of the JSON as the store's JSON column counts it: its compact form and the space MySQL
+// writes after every comma and colon outside a string.
+func StoredLen(raw []byte) int {
+	n, inString, escaped := 0, false, false
+	for _, c := range raw {
+		switch {
+		case c == ' ' || c == '\n' || c == '\t' || c == '\r':
+			if inString {
+				n++
+			}
+			continue
+		case inString:
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+		case c == '"':
+			inString = true
+		case c == ',' || c == ':':
+			n++
+		}
+		n++
+	}
+	return n
+}
 
 // Parts are the reads of a measure that took several and their answers, in order; a measure of one read
 // is its own single part.

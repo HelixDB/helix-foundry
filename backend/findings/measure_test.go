@@ -319,3 +319,21 @@ func TestMeasureOfSeveralReads(t *testing.T) {
 		require.Error(t, err)
 	})
 }
+
+func TestStoredLenCountsTheSpaceAfterEachCommaAndColon(t *testing.T) {
+	require.Equal(t, len(`{"a": 1, "b": [1, 2]}`), StoredLen([]byte(`{"a":1,"b":[1,2]}`)))
+	require.Equal(t, len(`{"a": 1, "b": [1, 2]}`), StoredLen([]byte("{ \"a\" : 1,\n \"b\" : [1, 2] }")), "whitespace between tokens is not counted twice")
+	require.Equal(t, len(`{"k": "a, b: \" c,"}`), StoredLen([]byte(`{"k":"a, b: \" c,"}`)), "a string's own punctuation and escapes are left as they are")
+	require.Zero(t, StoredLen(nil))
+
+	t.Run("a single read's answer over a row's bytes fails the measure", func(t *testing.T) {
+		p := Planned{Key: "count|T", Identity: "count|T", Family: model.FamilyVolume, Query: json.RawMessage(`{"start":{"type":"T"}}`)}
+		// compact, 8,100 bytes: past 8,192 once the store writes its spaces
+		items := strings.Repeat(`{"a":1},`, 1000)
+		raw := json.RawMessage(`[` + items[:len(items)-1] + `]`)
+		require.LessOrEqual(t, len(raw), MaxMeasureAnswer)
+		m, err := NewMeasureOf(p, []Outcome{Answered{Answer: raw}}, Stamp{}, []uint32{1})
+		require.NoError(t, err)
+		require.Equal(t, Failed{Code: "too_large"}, m.Outcome)
+	})
+}

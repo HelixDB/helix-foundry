@@ -33,6 +33,8 @@ const reloads = Number(process.env.FINDINGS_RECORD_RELOADS || 5);
 const path = (...p: string[]) => join(process.cwd(), ...p);
 
 test.describe.configure({ mode: "serial" });
+// A hunt over the 400-company fund takes ~20 minutes a run on the box, and a recording is several.
+test.setTimeout(8 * 60 * 60_000);
 test.skip(!record, "FINDINGS_RECORD=acme|vc records the fixtures");
 
 const phases: string[] = [];

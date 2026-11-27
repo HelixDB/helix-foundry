@@ -19,6 +19,11 @@
 #                           FOUNDRY_STACK_GPU=1, which the suite chooses in
 #                           Settings › AI models. Its models stay in the volume
 #                           helix-foundry-stack-ollama between runs.
+# The upgrade of a Foundry volume to this build's HelixDB:
+#   FOUNDRY_STACK_UPGRADE_FROM=<image>  starts the stack on that HelixDB image (a release, as local/compose.yaml pins it
+#                               before a bump), runs tests/stack/upgrade.spec.ts before, stops the stack, starts the
+#                               same volumes on the HelixDB image of FOUNDRY_HELIX_IMAGE (or the compose file's) and
+#                               runs it after: the loaded sample must answer the same and its findings run.
 # For the findings recording (scripts/findings-record.sh), which runs only
 # its own spec and reads the stack's MySQL while it runs:
 #   FOUNDRY_STACK_SPEC=<file>   runs that spec of tests/stack alone;
@@ -40,6 +45,12 @@ export FOUNDRY_SITE_IMAGE="${FOUNDRY_SITE_IMAGE:-helix-foundry/site:local}"
 if [ -z "${FOUNDRY_IMAGE:-}" ]; then
   export FOUNDRY_IMAGE=helix-foundry/foundry:local
   docker build -t "$FOUNDRY_IMAGE" backend
+fi
+if [ -n "${FOUNDRY_STACK_UPGRADE_FROM:-}" ]; then
+  # the stack starts on the old image; the new one is the compose file's own or FOUNDRY_HELIX_IMAGE as given
+  upgrade_to="${FOUNDRY_HELIX_IMAGE:-}"
+  export FOUNDRY_HELIX_IMAGE="$FOUNDRY_STACK_UPGRADE_FROM"
+  export FOUNDRY_STACK_SPEC=upgrade.spec.ts
 fi
 compose="docker compose -p helix-foundry-stack -f local/compose.yaml -f tests/stack/compose.yaml"
 # Ollama's profile, overriding local/.env's.
@@ -110,14 +121,23 @@ pass=""
 for name in $(printf '%s' "${FOUNDRY_STACK_PASS:-}" | tr ',' ' '); do
   pass="$pass -e $name"
 done
-# shellcheck disable=SC2086
-docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
-  -v "$PWD":/src:ro -v "$PWD/test-results":/out \
-  -e FOUNDRY_STACK_OWNER_TOKEN -e FOUNDRY_INTEGRATION_URL=http://localhost:8081 \
-  -e FOUNDRY_URL=http://localhost:3000 -e FOUNDRY_STACK_MODELS="${FOUNDRY_STACK_MODELS:-}" \
-  -e FOUNDRY_STACK_OWN_KEY="${FOUNDRY_STACK_MODELS:+${ANTHROPIC_API_KEY:-}}" \
-  -e FOUNDRY_STACK_OLLAMA_MODEL="${FOUNDRY_STACK_OLLAMA:+$FOUNDRY_OLLAMA_MODEL}" $pass \
-  mcr.microsoft.com/playwright:v1.62.0-noble \
-  sh -c 'mkdir /tmp/site && tar -C /src --exclude=./node_modules --exclude="./.next*" --exclude=./test-results -cf - . | tar -C /tmp/site -xf - &&
-    cd /tmp/site && corepack pnpm install --frozen-lockfile --silent &&
-    corepack pnpm exec playwright test -c playwright.stack.config.ts --output /out/stack "$@"' sh ${FOUNDRY_STACK_SPEC:+"tests/stack/$FOUNDRY_STACK_SPEC"}
+suite() {
+  # shellcheck disable=SC2086
+docker run --rm -e FOUNDRY_STACK_UPGRADE_PHASE="${1:-}" --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$PWD":/src:ro -v "$PWD/test-results":/out \
+    -e FOUNDRY_STACK_OWNER_TOKEN -e FOUNDRY_INTEGRATION_URL=http://localhost:8081 \
+    -e FOUNDRY_URL=http://localhost:3000 -e FOUNDRY_STACK_MODELS="${FOUNDRY_STACK_MODELS:-}" \
+    -e FOUNDRY_STACK_OWN_KEY="${FOUNDRY_STACK_MODELS:+${ANTHROPIC_API_KEY:-}}" \
+    -e FOUNDRY_STACK_OLLAMA_MODEL="${FOUNDRY_STACK_OLLAMA:+$FOUNDRY_OLLAMA_MODEL}" $pass \
+    mcr.microsoft.com/playwright:v1.62.0-noble \
+    sh -c 'mkdir /tmp/site && tar -C /src --exclude=./node_modules --exclude="./.next*" --exclude=./test-results -cf - . | tar -C /tmp/site -xf - &&
+      cd /tmp/site && corepack pnpm install --frozen-lockfile --silent &&
+      corepack pnpm exec playwright test -c playwright.stack.config.ts --output /out/stack "$@"' sh ${FOUNDRY_STACK_SPEC:+"tests/stack/$FOUNDRY_STACK_SPEC"}
+}
+suite ${FOUNDRY_STACK_UPGRADE_FROM:+before}
+if [ -n "${FOUNDRY_STACK_UPGRADE_FROM:-}" ]; then
+  $compose stop
+  if [ -n "$upgrade_to" ]; then export FOUNDRY_HELIX_IMAGE="$upgrade_to"; else unset FOUNDRY_HELIX_IMAGE; fi
+  $compose up -d --wait
+  suite after
+fi
