@@ -98,17 +98,6 @@ func (rc *runCtx) checkAgent(ctx context.Context, st findings.Stored) (findings.
 	})
 }
 
-func readKindOf(read json.RawMessage) (string, error) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(read, &m); err != nil || len(m) != 1 {
-		return "", errors.New("a read is an object with one key")
-	}
-	for k := range m {
-		return k, nil
-	}
-	return "", nil
-}
-
 // replayOutcome is one read's outcome on the current load at a day. A call that failed for a reason a later
 // run can mend is a Failed outcome the check keeps the finding through; a paused or busy database ends the run.
 func (rc *runCtx) replayOutcome(ctx context.Context, read json.RawMessage, asked findings.Day) (findings.Outcome, error) {

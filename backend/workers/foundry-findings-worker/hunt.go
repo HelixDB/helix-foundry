@@ -777,16 +777,6 @@ func (rc *runCtx) sameState(p findings.Proof) bool {
 	return false
 }
 
-// originalDay is the day a proof was read.
-func (rc *runCtx) originalDay(p findings.Proof) findings.Day {
-	for _, ev := range p.Evidence {
-		if at, ok := ev.At.(findings.AtLive); ok {
-			return at.AskedOn
-		}
-	}
-	return rc.asked
-}
-
 func leadRev(st findings.Stored) uint32 {
 	if l, ok := st.Body.(findings.Lead); ok {
 		return l.CriteriaRev
