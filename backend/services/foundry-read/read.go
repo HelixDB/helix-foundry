@@ -90,7 +90,9 @@ type reader struct {
 //     the sample's anchor day for the sample company's ontology: sample.AskedAt),
 //     as of the request's valid_at when it has one (a day not after asked_at).
 //  6. Relay its result, at most MaxResultBytes, once it answers each read
-//     in order, with an answer of its kind or a failure.
+//     in order, with an answer of its kind or a failure, and counts the Helix
+//     requests the whole call and each read sent within the lane's cap (an
+//     admit or measures read sends none).
 func (r *reader) Read(ctx context.Context, req *foundryreadv1.ReadRequest) (*foundryreadv1.ReadResponse, error) {
 	if req.GetWorkspaceId() == "" || req.GetOntologyId() == "" || req.GetLoadId() == "" || req.GetOntologyVersion() == "" || req.GetOntologyToml() == "" {
 		return nil, status.Error(codes.InvalidArgument, "workspace_id, ontology_id, load_id, ontology_version and ontology_toml are required")
@@ -192,7 +194,7 @@ func (r *reader) Read(ctx context.Context, req *foundryreadv1.ReadRequest) (*fou
 		return nil, status.Errorf(codes.ResourceExhausted, "the reads' result is %d KiB, past the %d MiB a read returns; ask for fewer reads at once",
 			len(result)>>10, MaxResultBytes>>20)
 	}
-	if err := ontologyagent.CheckReadResult(result, reads); err != nil {
+	if _, err := ontologyagent.ParseReadResult(result, reads, budget.HelixRequests); err != nil {
 		log.From(ctx).Error("foundry-read: unreadable result from the ontology agent", "err", err)
 		return nil, status.Error(codes.Internal, "the graph reader returned a result Helix can't read")
 	}

@@ -74,8 +74,10 @@ func newLanes() map[foundryreadv1.ReadLane]*lane {
 		name: "interactive", slots: newWorkspaceLimit(MaxReadsPerWorkspace), budget: ontologyagent.DefaultReadBudget,
 		helixTimeoutSecs: helixTimeoutSecs, proxy: graphproxy.Interactive,
 	}
+	// An admit read reads nothing from Helix, and its proxy token is never
+	// registered; the engine takes no cap under 1.
 	admit := ontologyagent.DefaultReadBudget
-	admit.WallMS = admitWallMS
+	admit.WallMS, admit.HelixRequests = admitWallMS, 1
 	return map[foundryreadv1.ReadLane]*lane{
 		foundryreadv1.ReadLane_READ_LANE_UNSPECIFIED: interactive,
 		foundryreadv1.ReadLane_READ_LANE_INTERACTIVE: interactive,

@@ -132,13 +132,26 @@ func (a *fakeAgent) calls() ([]ontologyagent.ReadRequest, [][2]int) {
 	return append([]ontologyagent.ReadRequest(nil), a.requests...), append([][2]int(nil), a.statuses...)
 }
 
-// okResult answers each read with an empty answer of its kind.
+// okResult answers each read with an empty answer of its kind, and sends
+// Helix nothing.
 func okResult(kinds []string) string {
 	results := make([]string, 0, len(kinds))
 	for _, kind := range kinds {
-		results = append(results, `{"ok":{"kind":"`+kind+`"}}`)
+		switch kind {
+		case "measures":
+			results = append(results, `{"ok":{"kind":"measures","measures":[],"preds":[],"fills":{},"ends":{},"left_out":0,"refused":[]}}`)
+		case "impact":
+			results = append(results, `{"ok":{"kind":"impact","opened":[],"resolved":[],"gained":[],"lost":[]}}`)
+		case "admit":
+			results = append(results, `{"ok":{"kind":"admit","verdicts":[]}}`)
+		case "sections":
+			results = append(results, `{"ok":{"kind":"sections","hits":[],"read":{"documents":0,"sections":0,"too_long":0,"bytes":0}}}`)
+		default:
+			results = append(results, `{"ok":{"kind":"`+kind+`"}}`)
+		}
 	}
-	return `{"asked_at":"2026-10-20","results":[` + strings.Join(results, ",") + `],"stats":{"instances":0,"wall_ms":1}}`
+	return `{"asked_at":"2026-10-20","results":[` + strings.Join(results, ",") + `],"stats":{"instances":0,"wall_ms":1,"helix_requests":0,"requests":[` +
+		strings.TrimSuffix(strings.Repeat("0,", len(kinds)), ",") + `]}}`
 }
 
 // gateway records the queries the proxy forwards and answers each with 200.

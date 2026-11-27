@@ -227,11 +227,9 @@ func TestReadBackgroundLane(t *testing.T) {
 // reading Helix: admit items only, its own slots and permits, 2 s of budget.
 func TestReadAdmitLane(t *testing.T) {
 	ctx := context.Background()
-	t.Cleanup(func(kinds []string) func() { return func() { ontologyagent.ReadKinds = kinds } }(slices.Clone(ontologyagent.ReadKinds)))
-	ontologyagent.ReadKinds = append(ontologyagent.ReadKinds, "admit")
 	admitRequest := func() *foundryreadv1.ReadRequest {
 		req := inLane(admit, "ws-1", "ont-1")
-		req.ReadsJson = `[{"admit":{"reads":[]}}]`
+		req.ReadsJson = `[{"admit":{"items":[{"view":{}}]}}]`
 		return req
 	}
 
@@ -241,7 +239,7 @@ func TestReadAdmitLane(t *testing.T) {
 			t.Fatal(err)
 		}
 		requests, statuses := h.agent.calls()
-		if requests[0].Budget.WallMS != 2_000 || requests[0].Budget.HelixRequests != 0 {
+		if requests[0].Budget.WallMS != 2_000 || requests[0].Budget.HelixRequests != 1 {
 			t.Fatalf("budget %+v", requests[0].Budget)
 		}
 		// Whatever the agent sends, the proxy refuses it and the gateway never hears.
@@ -254,7 +252,7 @@ func TestReadAdmitLane(t *testing.T) {
 		h := newHarness(t)
 		for name, reads := range map[string]string{
 			"an entity read": `[{"entity":{"type":"Customer","id":"c-1"}}]`,
-			"a mixed pair":   `[{"admit":{"reads":[]}},{"entity":{"type":"Customer","id":"c-1"}}]`,
+			"a mixed pair":   `[{"admit":{"items":[{"view":{}}]}},{"entity":{"type":"Customer","id":"c-1"}}]`,
 			"not an array":   `{"admit":{}}`,
 		} {
 			req := admitRequest()
