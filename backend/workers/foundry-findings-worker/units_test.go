@@ -223,9 +223,10 @@ func TestTruncate(t *testing.T) {
 
 func TestStoredVariantsFingerprints(t *testing.T) {
 	var v storedVariants
-	require.NoError(t, json.Unmarshal([]byte(`{"pending":[{"fingerprint":"a"},{"nope":1},{"fingerprint":"b"}],"dismissed":["z"]}`), &v))
+	require.NoError(t, json.Unmarshal([]byte(`[{"fingerprint":"a"},{"nope":1},{"fingerprint":"b","state":{"k":"confirmed"}},{"fingerprint":"z","state":{"k":"dismissed"}}]`), &v))
 	assert.Equal(t, map[string]bool{"a": true, "b": true, "z": true}, v.fingerprints())
 	assert.Empty(t, storedVariants{}.fingerprints())
+	assert.Equal(t, 1, v.pendingCount(), "a variant with no state is pending; confirmed and dismissed ones are not")
 }
 
 func TestDateColumnOf(t *testing.T) {

@@ -169,7 +169,7 @@ func (rc *runCtx) env(resolved ai.Resolved) (Env, error) {
 	}
 	return Env{
 		Resolved: resolved, Reader: recordingReader{rc}, Ledger: rc.ledger, Notebook: &notebookAdapter{rc: rc}, Gate: gateFunc(rc.gateWith),
-		Scene: Scene{Stamp: rc.rd.stampAt(rc.asked), Tests: rc.tests, Plan: rc.plan, Names: rc.names, Syncs: rc.syncs, Goals: rc.goalMap(), Now: rc.now},
+		Scene: Scene{Stamp: rc.rd.stampAt(rc.asked), Schema: rc.schema, Tests: rc.tests, Plan: rc.plan, Names: rc.names, Syncs: rc.syncs, Goals: rc.goalMap(), Now: rc.now},
 		Dry:   &dryRunner{rc: rc},
 	}, nil
 }

@@ -805,12 +805,15 @@ func runProto(r *foundrymodel.FoundryFindingsRun, whole bool) *foundryv1.Foundry
 	if r.FinishedAt != nil {
 		out.FinishedAt = timestamppb.New(*r.FinishedAt)
 	}
+	// the worker's coverage counts what it skipped by code
 	var cov struct {
-		Skipped map[string]json.RawMessage `json:"skipped"`
+		SkipCounts map[string]int `json:"skip_counts"`
 	}
 	if json.Unmarshal(r.Coverage, &cov) == nil {
-		for code := range cov.Skipped {
-			out.Skipped = append(out.Skipped, code)
+		for code, n := range cov.SkipCounts {
+			if n > 0 {
+				out.Skipped = append(out.Skipped, code)
+			}
 		}
 		slices.Sort(out.Skipped)
 	}

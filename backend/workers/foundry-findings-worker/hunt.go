@@ -75,30 +75,54 @@ type huntLast struct {
 	At              string         `json:"at"`
 }
 
-// storedVariants is the goal's variants_json: the pending ones as the API serves them (each holds its
-// fingerprint, which is all the worker reads of it) and the fingerprints dismissed.
-type storedVariants struct {
-	Pending   []json.RawMessage `json:"pending"`
-	Dismissed []string          `json:"dismissed"`
+// storedVariants is the goal's variants_json, as the API keeps it: a list of variants, each {fingerprint, base, why,
+// words, new, samples, criteria, state{k: pending|confirmed|dismissed}}, whose fields the worker keeps as they are.
+type storedVariants []json.RawMessage
+
+// variantFields are what the worker reads of a stored variant.
+type variantFields struct {
+	Fingerprint string          `json:"fingerprint"`
+	Why         string          `json:"why"`
+	Words       json.RawMessage `json:"words"`
+	State       struct {
+		K string `json:"k"`
+	} `json:"state"`
+}
+
+func (f variantFields) pending() bool { return f.State.K == "" || f.State.K == "pending" }
+
+func (v storedVariants) fields() []variantFields {
+	var out []variantFields
+	for _, raw := range v {
+		var f variantFields
+		if json.Unmarshal(raw, &f) == nil && f.Fingerprint != "" {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // maxPendingVariants is how many variants a goal holds pending.
 const maxPendingVariants = 3
 
+// fingerprints are those of every variant the goal holds, in whatever state: none is proposed twice.
 func (v storedVariants) fingerprints() map[string]bool {
 	out := map[string]bool{}
-	for _, d := range v.Dismissed {
-		out[d] = true
-	}
-	for _, p := range v.Pending {
-		var f struct {
-			Fingerprint string `json:"fingerprint"`
-		}
-		if json.Unmarshal(p, &f) == nil && f.Fingerprint != "" {
-			out[f.Fingerprint] = true
-		}
+	for _, f := range v.fields() {
+		out[f.Fingerprint] = true
 	}
 	return out
+}
+
+// pendingCount is how many variants wait for a person.
+func (v storedVariants) pendingCount() int {
+	n := 0
+	for _, f := range v.fields() {
+		if f.pending() {
+			n++
+		}
+	}
+	return n
 }
 
 // hunts is phase H: the hunt goals due, one at a time, at most three. A run with no hunt permit free leaves

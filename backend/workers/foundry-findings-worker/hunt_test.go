@@ -258,7 +258,8 @@ func TestHunterCadence(t *testing.T) {
 		require.NotNil(t, done.Variants)
 		var held storedVariants
 		require.NoError(t, json.Unmarshal(*done.Variants, &held))
-		require.Len(t, held.Pending, 1)
+		require.Len(t, held, 1)
+		assert.Equal(t, 1, held.pendingCount())
 		assert.True(t, done.Weekly)
 		assert.Len(t, leadsOf(t, fx), 2, "the hunter publishes no lead of its own")
 	})
@@ -303,10 +304,12 @@ func TestHunterCadence(t *testing.T) {
 	t.Run("a variant already held is not kept again, and three are the most pending", func(t *testing.T) {
 		fx := huntFixture(t, plantedWorld())
 		week(fx)
-		fx.db.hunts[0].Goal.Variants = json.RawMessage(`{"pending":[{"fingerprint":"a"}],"dismissed":["z"]}`)
+		fx.db.hunts[0].Goal.Variants = json.RawMessage(`[{"fingerprint":"a","why":"synonym","words":[{"text":"Add "},{"value":"dev tools"}],"state":{"k":"pending"}},{"fingerprint":"z","state":{"k":"dismissed"}}]`)
 		s := allowedAI(fx)
 		s.hunt = func(_ context.Context, _ Env, in HuntIn) (HuntOut, error) {
-			assert.Equal(t, map[string]bool{"a": true, "z": true}, in.Known)
+			assert.Equal(t, []string{"a"}, in.Pending)
+			assert.Equal(t, []string{"z"}, in.DismissedVariants)
+			assert.Equal(t, []VariantNote{{State: "pending", Why: "synonym", Words: "Add dev tools"}, {State: "dismissed"}}, in.Variants)
 			var vs []StoredVariant
 			for _, fp := range []string{"a", "z", "b", "c", "d"} {
 				vs = append(vs, StoredVariant{Fingerprint: fp, Doc: json.RawMessage(fmt.Sprintf(`{"fingerprint":%q}`, fp))})
@@ -316,9 +319,10 @@ func TestHunterCadence(t *testing.T) {
 		fx.run(model.FoundryFindingsHunt)
 		var held storedVariants
 		require.NoError(t, json.Unmarshal(*fx.db.huntsDone[0].Variants, &held))
-		assert.Len(t, held.Pending, maxPendingVariants)
-		assert.Equal(t, []string{"z"}, held.Dismissed)
-		assert.Equal(t, json.RawMessage(`{"pending":[{"fingerprint":"a"}],"dismissed":["z"]}`), fx.db.huntsDone[0].VariantsWas, "a person's confirm meanwhile keeps theirs")
+		assert.Equal(t, maxPendingVariants, held.pendingCount())
+		assert.Len(t, held, maxPendingVariants+1, "the dismissed one stays beside the pending")
+		assert.Contains(t, string(*fx.db.huntsDone[0].Variants), `"dismissed"`, "a person's dismissal is kept as it was")
+		assert.JSONEq(t, `[{"fingerprint":"a","why":"synonym","words":[{"text":"Add "},{"value":"dev tools"}],"state":{"k":"pending"}},{"fingerprint":"z","state":{"k":"dismissed"}}]`, string(fx.db.huntsDone[0].VariantsWas), "what it replaces, so a person's confirm meanwhile keeps theirs")
 	})
 }
 

@@ -57,6 +57,8 @@ type Env struct {
 // Scene is read-only context.
 type Scene struct {
 	Stamp findings.Stamp
+	// Schema is the version's types, props and the sources that fill them.
+	Schema findings.Schema
 	// Tests is the run's test count (findings.Run.Tests).
 	Tests int
 	Plan  findings.Plan
@@ -150,9 +152,29 @@ type HuntIn struct {
 	Reached, Of     uint32
 	// Dismissed are the goal's dismissed leads (newest 200): their reasons and subject hashes.
 	Dismissed []model.FoundryLeadExclusion
-	// Known are the fingerprints of the variants the goal holds, pending or dismissed: never proposed twice.
-	Known map[string]bool
+	// Pending and DismissedVariants are the fingerprints of the variants the goal holds, which are never proposed twice;
+	// Variants says them in words.
+	Pending, DismissedVariants []string
+	Variants                   []VariantNote
+	// What the hunter is told before it reads anything (no read made them): the criteria in words and what the pass
+	// counted, the miss-pattern insights, the categorical props' common values, the types near the subject and a
+	// profile of them from stored measures. All of it came from data and is shown wrapped.
+	Words       []string
+	Counts      map[string]uint32
+	MissPattern []string
+	Categories  []Category
+	Reach       []string
+	Profile     []string
 }
+
+// Category is a categorical property's most common values.
+type Category struct {
+	Type, Prop string
+	Values     []string
+}
+
+// VariantNote is a variant the goal holds, in words.
+type VariantNote struct{ State, Why, Words string }
 
 // HuntOut is the hunter's result.
 type HuntOut struct {

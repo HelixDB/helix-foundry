@@ -55,10 +55,12 @@ func (rc *runCtx) hunter(ctx context.Context, d model.FoundryHuntDue, g findings
 	if len(d.Goal.Variants) > 0 {
 		_ = json.Unmarshal(d.Goal.Variants, &held)
 	}
-	res, err := rc.r.swarm.Hunt(ctx, env, HuntIn{
-		Goal: g, Anchors: p.anchors, Leads: p.leads, SuccessCoverage: out.SuccessCoverage, Reached: out.Reached, Of: out.Of,
-		Dismissed: exclusions, Known: held.fingerprints(),
-	})
+	in, err := rc.huntIn(ctx, g, h, p, out, held)
+	if err != nil {
+		return err
+	}
+	in.Dismissed = exclusions
+	res, err := rc.r.swarm.Hunt(ctx, env, in)
 	var re *ReadError
 	switch {
 	case errors.Is(err, ErrStale):
@@ -82,13 +84,13 @@ func (rc *runCtx) hunter(ctx context.Context, d model.FoundryHuntDue, g findings
 	m := jsonOf(markOf(mark))
 	end.finish.Mark = &m
 	for _, v := range res.Variants {
-		if len(held.Pending) >= maxPendingVariants {
+		if held.pendingCount() >= maxPendingVariants {
 			break
 		}
 		if known := held.fingerprints(); known[v.Fingerprint] {
 			continue
 		}
-		held.Pending = append(held.Pending, v.Doc)
+		held = append(held, v.Doc)
 		out.Variants++
 	}
 	if out.Variants > 0 {

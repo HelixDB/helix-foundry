@@ -139,6 +139,10 @@ func (s *mysqlDB) RequestFoundryFindingsRun(ctx context.Context, workspaceID, on
 		if err := tx.oweFoundryFindings(ctx, workspaceID, ontologyID, out.Reason, 0, time0); err != nil {
 			return err
 		}
+		// A person asking for a run is looking at the ontology: its hunter runs (it needs a look within 14 days).
+		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_finding_owed SET viewed_at=NOW(6) WHERE ontology_id=?`, ontologyID); err != nil {
+			return err
+		}
 		return tx.db.QueryRowContext(ctx, `SELECT due_at FROM foundry_finding_owed WHERE ontology_id=?`, ontologyID).Scan(&out.Due)
 	})
 	return out, err

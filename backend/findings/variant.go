@@ -390,3 +390,84 @@ func appendConds(query json.RawMessage, at CondAt, values []json.RawMessage) (js
 		return where, nil
 	})
 }
+
+// DeltaWords says a change to criteria in words, from the names of the version: "Add Developer Tools to the sector
+// condition of thesis". Values are shown as chips without evidence, like every word of a criterion's.
+func DeltaWords(c Criteria, d Delta, names Names) []Segment {
+	var out []Segment
+	text := func(s string) { out = append(out, Text{s}) }
+	values := func(vs []json.RawMessage) {
+		for i, v := range vs {
+			if i > 0 {
+				text(", ")
+			}
+			out = append(out, SegmentValue{Display: valueWords(v)})
+		}
+	}
+	condition := func(at CondAt) {
+		text(" the ")
+		if ty, prop, ok := condAt(c, at); ok {
+			out = append(out, SegmentValue{Display: names.Name(NameProp, ty, prop)})
+			text(" condition of ")
+		} else {
+			text("condition of ")
+		}
+		text(at.Criterion)
+	}
+	switch d := d.(type) {
+	case AddValues:
+		text("Add ")
+		values(d.Values)
+		text(" to")
+		condition(d.At)
+	case ExcludeValues:
+		text("Leave out ")
+		values(d.Values)
+		text(" from")
+		condition(d.At)
+	case DropCondition:
+		text("Drop")
+		condition(d.At)
+	case AddAny:
+		text("Also match " + d.Criterion + " by ")
+		if q, err := parseQuery(d.Query); err == nil {
+			out = append(out, queryWords(q, names)...)
+		} else {
+			text("another query")
+		}
+	case AddAlternative:
+		text("Add the way of missing " + d.Alternative.Name + ": ")
+		if cr, _ := anchorOfAlt(d.Alternative.Anchor); len(cr.Any) > 0 {
+			if q, err := parseQuery(cr.Any[0]); err == nil {
+				out = append(out, queryWords(q, names)...)
+			}
+		}
+	}
+	return out
+}
+
+// condAt is the type and prop of the condition a CondAt names in c.
+func condAt(c Criteria, at CondAt) (ty, prop string, ok bool) {
+	for _, rc := range c.all() {
+		if rc.Name != at.Criterion || at.Branch < 0 || at.Branch >= len(rc.Any) {
+			continue
+		}
+		q, err := parseQuery(rc.Any[at.Branch])
+		if err != nil {
+			return "", "", false
+		}
+		if at.Step < 0 {
+			if at.Cond >= 0 && at.Cond < len(q.Start.Where) {
+				return q.Start.Type, q.Start.Where[at.Cond].Prop, true
+			}
+			return "", "", false
+		}
+		if at.Step < len(q.Steps) && at.Cond >= 0 && at.Cond < len(q.Steps[at.Step].Where) {
+			return q.Steps[at.Step].To, q.Steps[at.Step].Where[at.Cond].Prop, true
+		}
+	}
+	return "", "", false
+}
+
+// anchorOfAlt is an alternative's anchor criterion and its date column.
+func anchorOfAlt(a Anchor) (Criterion, uint8) { return a.criterion(), a.date() }

@@ -452,6 +452,10 @@ func buildWorkers(cfg *foundryconfig.Config, logger *slog.Logger, probes *probes
 		constructors = append(constructors, slackWorker)
 	}
 	if cfg.Foundry.Findings.Enabled {
+		// the model half: with no provider set up, or one it is not asked on, the worker still runs every other phase
+		if err := c.Provide(foundryfindingsworker.NewSwarm); err != nil {
+			return nil, err
+		}
 		constructors = append(constructors, findingsWorker)
 	}
 	for _, constructor := range constructors {

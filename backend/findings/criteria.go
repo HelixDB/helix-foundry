@@ -747,6 +747,9 @@ func valueWords(raw json.RawMessage) string {
 	return strings.Trim(string(raw), `"`)
 }
 
+// SegmentsText is segments as one plain string, a value as its display.
+func SegmentsText(segs []Segment) string { return plainText(segs) }
+
 func plainText(segs []Segment) string {
 	var b strings.Builder
 	for _, s := range segs {

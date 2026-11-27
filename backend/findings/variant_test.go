@@ -112,3 +112,23 @@ func TestVariantFingerprint(t *testing.T) {
 	require.IsType(t, VariantPending{}, v.State)
 	require.Equal(t, VariantFingerprint(a), v.Fingerprint)
 }
+
+func TestDeltaWords(t *testing.T) {
+	c := vcCriteria(t)
+	str := func(s string) json.RawMessage { return mustJSON(s) }
+	say := func(d Delta) string { return plainText(DeltaWords(c, d, PlainNames{})) }
+	at := CondAt{"thesis", 0, -1, 0}
+	require.Equal(t, "Add Developer Tools, dev tools to the sector condition of thesis", say(AddValues{At: at, Values: []json.RawMessage{str("Developer Tools"), str("dev tools")}}))
+	require.Equal(t, "Leave out crypto from the sector condition of thesis", say(ExcludeValues{At: at, Values: []json.RawMessage{str("crypto")}}))
+	require.Equal(t, "Drop the sector condition of thesis", say(DropCondition{At: at}))
+	require.Equal(t, "Drop the condition of thesis", say(DropCondition{At: CondAt{"thesis", 0, 7, 0}}), "a condition the criteria do not hold has no name")
+	require.Equal(t, "Also match later_round by Company, raised FundingRound", say(AddAny{Criterion: "later_round", Query: mustJSON(map[string]any{
+		"start": map[string]any{"type": "Company"}, "steps": []any{map[string]any{"via": "raised", "dir": "out", "to": "FundingRound"}},
+		"return": map[string]any{"rows": map[string]any{"columns": []any{map[string]any{"at": 0}}}}})}))
+	require.Equal(t, "Also match later_round by another query", say(AddAny{Criterion: "later_round", Query: json.RawMessage(`{`)}))
+	alt := c.Alts[0]
+	alt.Name = "path"
+	require.Contains(t, say(AddAlternative{Alternative: alt}), "Add the way of missing path: ")
+	require.Equal(t, "", say(nil))
+	require.Equal(t, "a b", SegmentsText([]Segment{Text{"a "}, SegmentValue{Display: "b"}}))
+}

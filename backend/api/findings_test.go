@@ -713,7 +713,7 @@ func TestListFoundryFindings(t *testing.T) {
 	lead := store.add(leadFinding(t, "fp-l", "g1", "c-9"))
 	lead.Status = foundrymodel.FindingAcknowledged{}
 	store.run = &foundrymodel.FoundryFindingsRun{ID: "run-1", LoadID: "load-1", VersionID: "ver-1", AskedOn: findingsDay.Time(), Reason: foundrymodel.FoundryFindingsFull,
-		Status: foundrymodel.FoundryFindingsPublished, Counts: json.RawMessage(`{"measured":12}`), Coverage: json.RawMessage(`{"skipped":{"too_broad":2,"budget":1}}`),
+		Status: foundrymodel.FoundryFindingsPublished, Counts: json.RawMessage(`{"measured":12}`), Coverage: json.RawMessage(`{"skip_counts":{"too_broad":2,"budget":1,"idle":0}}`),
 		HelixRequests: 40, USDMicros: 1500, StartedAt: time.Now()}
 	c, ctx := client(t, s, fOwner)
 

@@ -124,6 +124,9 @@ func TestRequestFoundryFindingsRun(t *testing.T) {
 		assert.Equal(t, model.FoundryFindingsFull, owedReason(t, f), "the load's full run is wider, and earlier now")
 		assert.Equal(t, model.FoundryFindingsManual, got.Reason)
 		assert.WithinDuration(t, time.Now(), got.Due, 10*time.Second)
+		var viewed time.Time
+		require.NoError(t, testDB.QueryRow(`SELECT viewed_at FROM foundry_finding_owed WHERE ontology_id=?`, f.ontology.ID).Scan(&viewed))
+		assert.WithinDuration(t, time.Now(), viewed, 10*time.Second, "asking for a run is a look at the ontology: its hunter may run")
 		_, err = f.db.RequestFoundryFindingsRun(ctx, f.ontology.WorkspaceID, f.ontology.ID, "U2", "")
 		assert.ErrorIs(t, err, store.ErrLimitExceeded)
 		claim := f.claimDue(t, "w1", "R-RQ1")

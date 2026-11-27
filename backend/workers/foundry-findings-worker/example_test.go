@@ -55,7 +55,7 @@ func Example_monthOf() {
 // The variants a goal holds, pending or dismissed, are never proposed again.
 func Example_storedVariants() {
 	var v storedVariants
-	_ = json.Unmarshal([]byte(`{"pending":[{"fingerprint":"a1"}],"dismissed":["b2"]}`), &v)
+	_ = json.Unmarshal([]byte(`[{"fingerprint":"a1","state":{"k":"pending"}},{"fingerprint":"b2","state":{"k":"dismissed"}}]`), &v)
 	known := v.fingerprints()
 	fmt.Println(known["a1"], known["b2"], known["c3"])
 	// Output: true true false
