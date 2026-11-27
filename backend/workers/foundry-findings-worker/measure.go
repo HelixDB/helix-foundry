@@ -75,7 +75,11 @@ func (rc *runCtx) measure(ctx context.Context) error {
 	}
 	max := findings.MaxMeasuresPerRun
 	if rc.claim.Reason == model.FoundryFindingsRecheck {
-		max = min(max, r.recheckRoom(rc.ont, rc.now))
+		room, err := r.recheckRoom(ctx, rc.ont, rc.now)
+		if err != nil {
+			return err
+		}
+		max = min(max, room)
 	}
 	sel := findings.Select(findings.SelectIn{
 		Plan: candidates, Goals: rc.goals, Open: rc.open, RunSeq: int(rc.asked), Last: last, State: rc.state, AsOf: rc.asked, OntologyID: rc.ont, Max: max,
@@ -500,22 +504,14 @@ func monthShape(a findings.Answered) (before uint64, median float64) {
 	return before, counts[len(counts)/2]
 }
 
-// recheckRoom is how many more items a recheck run may read for the ontology today.
-func (r *runner) recheckRoom(ontologyID string, now time.Time) int {
-	r.recheckMu.Lock()
-	defer r.recheckMu.Unlock()
-	day := now.UTC().Format(time.DateOnly)
-	t := r.rechecks[ontologyID]
-	if t.day != day {
-		t = recheckTally{day: day}
+// recheckRoom is how many more items a recheck run may read for the ontology today: its allowance less the
+// requests of the day's recheck runs, which the store counts across replicas (an item is at least a request).
+func (r *runner) recheckRoom(ctx context.Context, ontologyID string, now time.Time) (int, error) {
+	used, err := r.db.FoundryFindingRecheckRequestsSince(ctx, ontologyID, now.UTC().Truncate(24*time.Hour))
+	if err != nil {
+		return 0, fmt.Errorf("count the day's recheck requests: %w", err)
 	}
-	room := max(recheckItemsPerDay-t.n, 0)
-	t.n += min(room, findings.MaxMeasuresPerRun)
-	if r.rechecks == nil {
-		r.rechecks = map[string]recheckTally{}
-	}
-	r.rechecks[ontologyID] = t
-	return room
+	return max(recheckItemsPerDay-int(min(used, recheckItemsPerDay)), 0), nil
 }
 
 // measuresBehindFindings are the shapes of the measures the open detector findings under re-check rest on.

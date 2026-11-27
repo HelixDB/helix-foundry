@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"time"
+	"sync/atomic"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -81,58 +81,22 @@ type loadRef struct {
 	OntologyTOML    string
 }
 
-// helixBudget counts a workspace's background Helix requests: a floor kept in
-// this process, and the day's total of earlier runs when the store knows it.
-type helixBudget struct {
-	mu   sync.Mutex
-	days map[string]*dayTally
-}
-
-type dayTally struct {
-	day string
-	n   uint64
-}
-
-func newHelixBudget() *helixBudget { return &helixBudget{days: map[string]*dayTally{}} }
-
-// used is the requests the workspace made today in this process.
-func (b *helixBudget) used(workspaceID string, now time.Time) uint64 {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	t := b.days[workspaceID]
-	if t == nil || t.day != now.UTC().Format(time.DateOnly) {
-		return 0
-	}
-	return t.n
-}
-
-func (b *helixBudget) add(workspaceID string, now time.Time, n uint64) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	day := now.UTC().Format(time.DateOnly)
-	t := b.days[workspaceID]
-	if t == nil || t.day != day {
-		t = &dayTally{day: day}
-		b.days[workspaceID] = t
-	}
-	t.n += n
-}
-
 // background is a run's Reader: foundry-read's background lane, with the
 // day's request bound, the boost check before each call and the load state
 // before and after it.
 type background struct {
 	client foundryreadv1.FoundryReadClient
 	db     findingsStore
-	budget *helixBudget
-	now    func() time.Time
 
 	load loadRef
 	// state is the load state the run started on; asked is its day.
 	state findings.LoadState
 	asked findings.Day
-	// base is what the workspace's earlier runs used today.
+	// base is what the workspace's earlier runs used today (the store's count, so it holds across
+	// restarts and replicas: a workspace has one run at a time).
 	base uint64
+	// progress is the requests so far, which the run's lease renewal records.
+	progress *atomic.Uint32
 
 	mu       sync.Mutex
 	requests uint64
@@ -146,12 +110,11 @@ func (b *background) Requests() uint32 {
 	return uint32(min(b.requests, 1<<32-1))
 }
 
-// Spent says the workspace's day bound is reached: by this run and the earlier ones the store counts, or by
-// what this process counted (the larger).
+// Spent says the workspace's day bound is reached, by this run and the earlier ones the store counts.
 func (b *background) Spent() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return max(b.base+b.requests, b.budget.used(b.load.WorkspaceID, b.now())) >= DailyHelixRequests
+	return b.base+b.requests >= DailyHelixRequests
 }
 
 func (b *background) stampAt(asked findings.Day) findings.Stamp {
@@ -229,8 +192,10 @@ func (b *background) count(n uint64) {
 	b.mu.Lock()
 	b.requests += n
 	b.calls++
+	if b.progress != nil {
+		b.progress.Store(uint32(min(b.requests, 1<<32-1)))
+	}
 	b.mu.Unlock()
-	b.budget.add(b.load.WorkspaceID, b.now(), n)
 }
 
 // classify is the failure a foundry-read status is.

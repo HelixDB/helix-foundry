@@ -27,10 +27,8 @@
 // Known limits:
 //   - Scale: a run reads at most 200 measures (≈ 300 to 600 Helix requests) and the
 //     bound for a workspace's scheduled work is 20,000 requests a day, counted from the
-//     store's runs where it can and in this process otherwise.
-//   - A detector finding's identity is not stored with it, so the worker finds it by
-//     fingerprint over the catalogue's identities (identity.go): a finding on an identity
-//     it cannot derive gets no hysteresis.
+//     store's runs (a running run's as of its last lease renewal), so it holds across
+//     restarts and replicas.
 package foundryfindingsworker
 
 import (
@@ -47,7 +45,6 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/config"
-	"github.com/helixdb/helix-foundry/backend/findings"
 	foundryreadv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundryread/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
@@ -127,11 +124,8 @@ func New(d Deps) (*Task, error) {
 	}
 	r := &runner{
 		db: d.DB, read: foundryreadv1.NewFoundryReadClient(conn), cfg: cfg, ai: resolver, swarm: d.Swarm, workerID: id.NewWorkerID(),
-		lease: leaseFor, now: time.Now, newID: id.New, budget: newHelixBudget(), slots: make(chan struct{}, runSlots), hunts: make(chan struct{}, huntPermits),
+		lease: leaseFor, now: time.Now, newID: id.New, slots: make(chan struct{}, runSlots), hunts: make(chan struct{}, huntPermits),
 		hostMonthlyMicros: cfg.Agent.MonthlyMicros(),
-	}
-	if rc, ok := d.DB.(requestCounter); ok {
-		r.requests = rc
 	}
 	return &Task{deps: d, runner: r, conn: conn}, nil
 }
@@ -167,8 +161,6 @@ type runner struct {
 	cfg      config.FindingsConfig
 	ai       aiResolver
 	swarm    Swarm
-	requests requestCounter
-	budget   *helixBudget
 	workerID string
 	lease    time.Duration
 	now      func() time.Time
@@ -179,16 +171,7 @@ type runner struct {
 	// hostMonthlyMicros is the month's cap when a workspace sets none.
 	hostMonthlyMicros int64
 
-	pruned    time.Time
-	swarmMu   sync.Mutex
-	swarmDay  map[string]findings.Day
-	recheckMu sync.Mutex
-	rechecks  map[string]recheckTally
-}
-
-type recheckTally struct {
-	day string
-	n   int
+	pruned time.Time
 }
 
 // aiResolver resolves a workspace's provider; *ai.Resolver is one.
@@ -234,20 +217,4 @@ func (r *runner) tick(ctx context.Context, running *sync.WaitGroup) {
 			r.run(ctx, claim)
 		}()
 	}
-}
-
-// ranToday says the ontology's swarm ran on asked already (on this replica: the month's cap bounds the rest).
-func (r *runner) ranToday(ontologyID string, asked findings.Day) bool {
-	r.swarmMu.Lock()
-	defer r.swarmMu.Unlock()
-	return r.swarmDay[ontologyID] == asked
-}
-
-func (r *runner) markRan(ontologyID string, asked findings.Day) {
-	r.swarmMu.Lock()
-	defer r.swarmMu.Unlock()
-	if r.swarmDay == nil {
-		r.swarmDay = map[string]findings.Day{}
-	}
-	r.swarmDay[ontologyID] = asked
 }

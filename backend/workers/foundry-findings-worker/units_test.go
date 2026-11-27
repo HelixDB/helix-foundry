@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -82,7 +83,7 @@ func TestParseResult(t *testing.T) {
 
 func TestReadCallLimits(t *testing.T) {
 	fx := breaksFixture(t)
-	rd := &background{client: fx.read, db: fx.db, budget: newHelixBudget(), now: fx.r.now, load: loadRef{WorkspaceID: wsID, OntologyID: ontID, LoadID: loadID}, state: findings.LoadState{LoadID: loadID, Rev: 7}}
+	rd := &background{client: fx.read, db: fx.db, load: loadRef{WorkspaceID: wsID, OntologyID: ontID, LoadID: loadID}, state: findings.LoadState{LoadID: loadID, Rev: 7}}
 	_, err := rd.Read(context.Background(), nil)
 	assert.Error(t, err, "a call carries at least one item")
 	_, err = rd.Read(context.Background(), make([]json.RawMessage, MaxItemsPerCall+1))
@@ -90,35 +91,22 @@ func TestReadCallLimits(t *testing.T) {
 	assert.Zero(t, fx.read.callCount())
 }
 
-func TestHelixBudgetIsPerWorkspaceAndPerDay(t *testing.T) {
-	b := newHelixBudget()
-	day := testNow
-	b.add("w1", day, 10)
-	b.add("w1", day, 5)
-	b.add("w2", day, 1)
-	assert.Equal(t, uint64(15), b.used("w1", day))
-	assert.Equal(t, uint64(1), b.used("w2", day))
-	assert.Equal(t, uint64(0), b.used("w3", day))
-	assert.Equal(t, uint64(0), b.used("w1", day.AddDate(0, 0, 1)), "tomorrow starts again")
-	b.add("w1", day.AddDate(0, 0, 1), 2)
-	assert.Equal(t, uint64(2), b.used("w1", day.AddDate(0, 0, 1)))
-}
-
-// The day's bound is the larger of what the store counts (plus this run) and what this process counted.
-func TestDayBoundTakesTheLarger(t *testing.T) {
+// The day's bound is the store's count of the workspace's earlier runs plus this run's own requests.
+func TestDayBoundIsTheStoresCountPlusTheRuns(t *testing.T) {
+	var progress atomic.Uint32
 	mk := func(base uint64) *background {
-		return &background{budget: newHelixBudget(), now: func() time.Time { return testNow }, load: loadRef{WorkspaceID: wsID}, base: base}
+		return &background{load: loadRef{WorkspaceID: wsID}, base: base, progress: &progress}
 	}
 	assert.False(t, mk(0).Spent())
 	assert.True(t, mk(DailyHelixRequests).Spent(), "the store says the day is spent")
-	b := mk(0)
-	b.budget.add(wsID, testNow, DailyHelixRequests)
-	assert.True(t, b.Spent(), "this process says so")
-	b = mk(DailyHelixRequests - 1)
+	b := mk(DailyHelixRequests - 1)
 	assert.False(t, b.Spent())
 	b.count(1)
 	assert.True(t, b.Spent(), "the run's own requests count on the store's total")
 	assert.Equal(t, uint32(1), b.Requests())
+	assert.Equal(t, uint32(1), progress.Load(), "and its lease renewal records them")
+	b.count(1 << 33)
+	assert.Equal(t, uint32(1<<32-1), progress.Load(), "never past what the store holds")
 }
 
 func TestSpendLedgerReservesAndSettles(t *testing.T) {
@@ -158,17 +146,19 @@ func TestShapeOfIgnoresDates(t *testing.T) {
 	assert.Equal(t, "not json", shapeOf(json.RawMessage(`not json`)))
 }
 
-func TestRecheckRoomIsPerOntologyAndDay(t *testing.T) {
-	r := &runner{}
-	var total int
-	for i := 0; i < 10; i++ {
-		room := r.recheckRoom("o1", testNow)
-		total += min(room, findings.MaxMeasuresPerRun)
+func TestRecheckRoomIsTheStoresCountForTheOntologyAndDay(t *testing.T) {
+	db := newFakeStore()
+	r := &runner{db: db}
+	room := func() int {
+		n, err := r.recheckRoom(context.Background(), ontID, testNow)
+		require.NoError(t, err)
+		return n
 	}
-	assert.Equal(t, recheckItemsPerDay, total, "at most 1,000 items an ontology a day")
-	assert.Zero(t, r.recheckRoom("o1", testNow))
-	assert.Equal(t, recheckItemsPerDay, r.recheckRoom("o2", testNow))
-	assert.Equal(t, recheckItemsPerDay, r.recheckRoom("o1", testNow.AddDate(0, 0, 1)))
+	assert.Equal(t, recheckItemsPerDay, room(), "at most 1,000 items an ontology a day")
+	db.recheckDay = 400
+	assert.Equal(t, recheckItemsPerDay-400, room(), "what the day's recheck runs spent, on any replica, is gone")
+	db.recheckDay = 5000
+	assert.Zero(t, room(), "never negative")
 }
 
 func TestPickGrainsKeepsOneGrainPerSeries(t *testing.T) {

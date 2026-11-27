@@ -14,7 +14,12 @@ import (
 // spend. store.Store satisfies it; tests use a DB or a fake.
 type findingsStore interface {
 	ClaimFoundryFindingRun(ctx context.Context, workerID, runID string, lease time.Duration) (*model.FoundryFindingsClaim, error)
-	RenewFoundryFindingRun(ctx context.Context, workerID, runID string, lease time.Duration) error
+	RenewFoundryFindingRun(ctx context.Context, workerID, runID string, lease time.Duration, helixRequests uint32) error
+	// FoundryFindingHelixRequestsSince is the day's bound's count (a workspace's); the recheck and swarm ones are an ontology's.
+	FoundryFindingHelixRequestsSince(ctx context.Context, workspaceID string, since time.Time) (uint64, error)
+	FoundryFindingRecheckRequestsSince(ctx context.Context, ontologyID string, since time.Time) (uint64, error)
+	FoundryFindingAgentRanSince(ctx context.Context, ontologyID string, since time.Time) (bool, error)
+	ListFoundryLoadInputs(ctx context.Context, workspaceID string, loadIDs []string) (map[string]model.FoundryLoadInputs, error)
 	FinishFoundryFindingRun(ctx context.Context, workerID, runID string, end model.FoundryFindingsRunEnd) (bool, error)
 	FoundryLoadState(ctx context.Context, ontologyID string) (model.FoundryFindingsLoadState, error)
 	FoundryDatabaseBoosted(ctx context.Context, ontologyID string) (bool, error)
@@ -50,11 +55,3 @@ type findingsStore interface {
 	SettleFoundryFindingSpend(ctx context.Context, workspaceID, ontologyID string, month time.Time, c model.FoundryFindingsComponent, reserved, used int64) error
 }
 
-// requestCounter says how many Helix requests a workspace's findings runs
-// made since a time: the day's bound on scheduled background work. The store
-// has no such method yet (ledger, "Needs from store"), so the worker asks for
-// it where the host's store has one and bounds a workspace per run alone
-// where not.
-type requestCounter interface {
-	FoundryFindingHelixRequestsSince(ctx context.Context, workspaceID string, since time.Time) (uint64, error)
-}

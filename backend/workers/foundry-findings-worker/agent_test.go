@@ -139,6 +139,23 @@ func TestSwarmRunsOnceADayAndOnlyForNewSignals(t *testing.T) {
 		assert.Equal(t, reasonRanToday, end.AgentReason)
 		assert.Equal(t, model.FoundryFindingsAgentSkipped, *end.Agent)
 	})
+	t.Run("another replica's run today counts: the store says so", func(t *testing.T) {
+		fx := breaksFixture(t)
+		s := withSwarm(fx, &scriptedSwarm{})
+		fx.db.agentRan = true
+		end := fx.run(model.FoundryFindingsFull)
+		assert.Zero(t, s.runs)
+		assert.Equal(t, reasonRanToday, end.AgentReason)
+	})
+	t.Run("a run that failed after the swarm began still spent the day's", func(t *testing.T) {
+		fx := breaksFixture(t)
+		s := withSwarm(fx, &scriptedSwarm{})
+		s.run = func(context.Context, Env, RunIn) (RunOut, error) { return RunOut{}, ErrStale }
+		end := fx.run(model.FoundryFindingsFull)
+		require.NotNil(t, end.Agent)
+		assert.Equal(t, model.FoundryFindingsAgentRan, *end.Agent, "the record says the swarm ran")
+		assert.True(t, fx.db.agentRan)
+	})
 	t.Run("a signal nothing moved is not new", func(t *testing.T) {
 		first := breaksFixture(t)
 		first.run(model.FoundryFindingsFull)

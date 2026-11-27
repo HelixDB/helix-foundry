@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/findings"
@@ -45,8 +46,13 @@ func (rc *runCtx) swarm(ctx context.Context) error {
 	case !r.cfg.Agent.Enabled || !rc.settings.AgentEnabled:
 		rc.agentState(model.FoundryFindingsAgentSkipped, reasonSwitchedOff)
 		return nil
-	case !r.ranToday(rc.ont, rc.asked):
-	default:
+	}
+	// At most one swarm run an ontology a day, whichever replica made it.
+	ran, err := r.db.FoundryFindingAgentRanSince(ctx, rc.ont, rc.now.UTC().Truncate(24*time.Hour))
+	if err != nil {
+		return fmt.Errorf("find the swarm's last run: %w", err)
+	}
+	if ran {
 		rc.agentState(model.FoundryFindingsAgentSkipped, reasonRanToday)
 		return nil
 	}
@@ -68,7 +74,9 @@ func (rc *runCtx) swarm(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	r.markRan(rc.ont, rc.asked)
+	// From here the day's swarm is spent, whatever the run's end: its record says so.
+	spent := model.FoundryFindingsAgentRan
+	rc.agent = &spent
 	existing := map[string]bool{}
 	for _, s := range rc.states {
 		existing[s.Fingerprint] = true

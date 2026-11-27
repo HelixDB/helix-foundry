@@ -125,7 +125,7 @@ func TestFindingBodies(t *testing.T) {
 	change := finding(t, "fp-c", foundrymodel.FindingChange, findings.Change{Before: "e1", After: "e2", Dir: foundrymodel.DirDown, Claims: []findings.ClaimID{"c1"}}, "Customer")
 	change.Challenge, change.Origin = foundrymodel.ChallengeChallenged, foundrymodel.OriginAgent
 	store.add(change)
-	emerging := finding(t, "fp-e", foundrymodel.FindingEmerging, findings.Emerging{Claims: []findings.ClaimID{"c1"}, Since: findings.MustDay("2026-09-01"), Loads: 4}, "Customer")
+	emerging := finding(t, "fp-e", foundrymodel.FindingEmerging, findings.Emerging{Claims: []findings.ClaimID{"c1"}, Since: findings.MustDay("2026-09-01"), Loads: 4, Dir: foundrymodel.DirUp}, "Customer")
 	emerging.Family = foundrymodel.FamilyLongTrend
 	store.add(emerging)
 	succeeded := leadFinding(t, "fp-l", "g1", "c-9")

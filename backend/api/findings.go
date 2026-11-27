@@ -32,17 +32,17 @@ import (
 
 const (
 	// findingsScanPages is how many store pages a list of a partial grantee
-	// reads to find one finding they may see.
-	findingsScanPages = 4
+	// reads to fill a page with findings they may see.
+	findingsScanPages = 6
 	// findingPageSize is a page's size when the request names none.
 	findingPageSize = 20
 )
 
 // ListFoundryFindings is a page of the ontology's findings the caller may see,
 // in the store's order (status, then score), with its latest run and whether
-// findings run at all. A partial grantee's page is the store's page filtered by
-// `admit`, so it may be short, even empty with a next page token, once a few
-// pages hold nothing they may see (findingsScanPages).
+// findings run at all. A partial grantee's page is the store's pages filtered by
+// `admit` until it is full, so it is short, even empty with a next page token,
+// only once findingsScanPages of them hold too little they may see.
 func (s *Service) ListFoundryFindings(ctx context.Context, req *foundryv1.ListFoundryFindingsRequest) (*foundryv1.ListFoundryFindingsResponse, error) {
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
@@ -82,7 +82,11 @@ func (s *Service) ListFoundryFindings(ctx context.Context, req *foundryv1.ListFo
 		}
 	}
 	out := &foundryv1.ListFoundryFindingsResponse{}
+	want := filter.PageSize
 	for pages := 0; pages < findingsScanPages; pages++ {
+		// A partial grantee's page is filled from as many store pages as it takes (up to findingsScanPages),
+		// each asked for only what is still missing, so the next token follows the last finding shown.
+		filter.PageSize = want - len(out.Findings)
 		stored, next, err := s.deps.DB.ListFoundryFindings(ctx, filter)
 		switch {
 		case errors.Is(err, foundrystore.ErrInvalidPageToken):
@@ -106,7 +110,7 @@ func (s *Service) ListFoundryFindings(ctx context.Context, req *foundryv1.ListFo
 			out.Findings = append(out.Findings, p)
 		}
 		out.NextPageToken, filter.PageToken = next, next
-		if len(out.Findings) > 0 || next == "" {
+		if len(out.Findings) >= want || next == "" {
 			break
 		}
 	}
@@ -378,18 +382,12 @@ func (s *Service) DiscoverFoundryFindings(ctx context.Context, req *foundryv1.Di
 	return &foundryv1.DiscoverFoundryFindingsResponse{DueAt: timestamppb.New(asked.Due)}, nil
 }
 
-// findingStaler is what a person's re-check needs of the store to end a finding
-// it found no longer holds.
-type findingStaler interface {
-	StaleFoundryFinding(ctx context.Context, ontologyID, fingerprint string, reason foundrymodel.FindingStaleReason) (*foundrymodel.FoundryFinding, error)
-}
-
 // CheckFoundryFinding re-reads a finding's claims now, on the interactive lane
 // as the caller, and says whether they still hold and what moved. The reads are
 // the finding's own: a live evidence is read again at today's day and its claims
 // evaluated on the fresh answers, a lead's from its goal's current criteria
-// (findings.AgentCheck, DecisionCheck and LeadCheck, as a run's re-check is). A
-// finding that no longer holds goes stale where the store can say so; a read the
+// (findings.CheckAgent and LeadCheck, the path a run's re-check takes). A
+// finding that no longer holds goes stale at once; a read the
 // engine refuses for now (too broad, over budget, throttled) is UNAVAILABLE and
 // counts nowhere. At most one an interval per finding and 12 an hour per ontology.
 func (s *Service) CheckFoundryFinding(ctx context.Context, req *foundryv1.CheckFoundryFindingRequest) (*foundryv1.CheckFoundryFindingResponse, error) {
@@ -443,10 +441,14 @@ func (s *Service) CheckFoundryFinding(ctx context.Context, req *foundryv1.CheckF
 	if lost, ok := re.Event.(findings.Lost); ok {
 		out.Holds = false
 		out.Changes = lostWords(lost.Reason)
-		if st, ok := s.deps.DB.(findingStaler); ok {
-			if stale, err := st.StaleFoundryFinding(ctx, o.ID, f.Fingerprint, lost.Reason); err == nil && stale != nil {
-				f = stale
-			}
+		// It ends at once, through the lifecycle, rather than at the next run. A finding a run decided
+		// meanwhile (or that is no longer open) is returned as it is.
+		stale, err := s.deps.DB.StaleFoundryFinding(ctx, o.ID, f.Fingerprint, lost.Reason)
+		switch {
+		case err == nil:
+			f = stale
+		case !errors.Is(err, foundrystore.ErrNotFound):
+			return nil, status.Errorf(codes.Internal, "end the finding: %v", err)
 		}
 	}
 	p, err := findingProto(f, findingView{hide: sf.view.hide, proof: false})
@@ -459,7 +461,16 @@ func (s *Service) CheckFoundryFinding(ctx context.Context, req *foundryv1.CheckF
 
 // readOutcomes reads items of load as the caller and keys the outcomes by ids.
 func (s *Service) readOutcomes(ctx context.Context, o *foundrymodel.FoundryOntology, load *foundrymodel.FoundryLoad, ids []findings.EvidenceID, items []json.RawMessage) (map[findings.EvidenceID]findings.Outcome, error) {
-	outcomes, err := s.readItems(ctx, o, load, items)
+	asked, err := s.askedDay(ctx, o)
+	if err != nil {
+		return nil, err
+	}
+	return s.readOutcomesAt(ctx, o, load, ids, items, asked)
+}
+
+// readOutcomesAt is readOutcomes as of a day.
+func (s *Service) readOutcomesAt(ctx context.Context, o *foundrymodel.FoundryOntology, load *foundrymodel.FoundryLoad, ids []findings.EvidenceID, items []json.RawMessage, asked findings.Day) (map[findings.EvidenceID]findings.Outcome, error) {
+	outcomes, err := s.readItemsAt(ctx, o, load, items, asked)
 	if err != nil {
 		return nil, err
 	}
@@ -471,8 +482,15 @@ func (s *Service) readOutcomes(ctx context.Context, o *foundrymodel.FoundryOntol
 }
 
 // checkProof re-checks a finding of a detector, the swarm or the notebook by
-// replaying its live reads; a decision's thresholds too.
+// replaying its live reads (findings.CheckAgent: a decision's thresholds and
+// verified flips too, a read first made on another day read again there). The
+// reads of today go in one call; a read of an earlier day, which only a claim
+// that failed on a time-dependent read needs, goes on its own.
 func (s *Service) checkProof(ctx context.Context, o *foundrymodel.FoundryOntology, load *foundrymodel.FoundryLoad, stored findings.Stored) (findings.Recheck, error) {
+	today, err := s.askedDay(ctx, o)
+	if err != nil {
+		return findings.Recheck{}, err
+	}
 	var ids []findings.EvidenceID
 	var items []json.RawMessage
 	for _, ev := range stored.Proof.Evidence {
@@ -480,21 +498,41 @@ func (s *Service) checkProof(ctx context.Context, o *foundrymodel.FoundryOntolog
 			ids, items = append(ids, ev.ID), append(items, ev.Read)
 		}
 	}
-	now, err := s.readOutcomes(ctx, o, load, ids, items)
+	outcomes, err := s.readItems(ctx, o, load, items)
 	if err != nil {
 		return findings.Recheck{}, err
 	}
-	re, _, err := findings.AgentCheck(stored, now, nil)
+	prefetched := map[string]findings.Outcome{}
+	for i := range ids {
+		key, err := findings.ReadKey(items[i])
+		if err != nil {
+			return findings.Recheck{}, status.Errorf(codes.Internal, "the finding's read does not key: %v", err)
+		}
+		prefetched[key] = outcomes[i]
+	}
+	re, err := findings.CheckAgent(stored, today, func(read json.RawMessage, asked findings.Day) (findings.Outcome, error) {
+		key, err := findings.ReadKey(read)
+		if err != nil {
+			return nil, err
+		}
+		if o, ok := prefetched[key]; ok && asked == today {
+			return o, nil
+		}
+		again, err := s.readItemsAt(ctx, o, load, []json.RawMessage{read}, asked)
+		if err != nil {
+			return nil, err
+		}
+		return again[0], nil
+	})
 	if err != nil {
+		var st interface{ GRPCStatus() *status.Status }
+		if errors.As(err, &st) {
+			return re, err
+		}
 		return re, status.Errorf(codes.Unavailable, "the finding's claims could not be read now: %v", err)
 	}
 	if re.Event == nil && re.Failures > 0 {
 		return re, status.Error(codes.Unavailable, "the finding's claims could not be read now: the engine refused a read for the moment")
-	}
-	if d, ok := stored.Body.(findings.Decision); ok && re.Proof != nil {
-		if lost, flipped := findings.DecisionCheck(d, *re.Proof, nil); flipped {
-			re.Event = lost
-		}
 	}
 	return re, nil
 }
@@ -551,11 +589,12 @@ func (s *Service) checkLead(ctx context.Context, o *foundrymodel.FoundryOntology
 	if err != nil {
 		return findings.Recheck{}, err
 	}
-	re, err := findings.LeadCheck(findings.LeadCheckIn{
-		Criteria: hunt.Criteria, Rev: hunt.Rev, Stored: stored, SubjectExists: present,
-		In: findings.LeadInput{Goal: lead.Goal, Rev: hunt.Rev, Subject: lead.Subject, Outcomes: outcomes, Names: findings.PlainNames{}, Fills: schema.Fills,
-			Stamp: findings.Stamp{LoadID: load.ID, VersionID: load.VersionID, State: findings.LoadState{LoadID: load.ID, Rev: state.Rev}, AskedOn: asked}},
-	})
+	in := findings.LeadInput{Goal: lead.Goal, Rev: hunt.Rev, Subject: lead.Subject, Outcomes: outcomes, Names: findings.PlainNames{}, Fills: schema.Fills,
+		Stamp: findings.Stamp{LoadID: load.ID, VersionID: load.VersionID, State: findings.LoadState{LoadID: load.ID, Rev: state.Rev}, AskedOn: asked}}
+	re, err := findings.CheckLead(findings.LeadCheckIn{Criteria: hunt.Criteria, Rev: hunt.Rev, Stored: stored, SubjectExists: present, In: in}, asked,
+		func(day findings.Day) (map[findings.EvidenceID]findings.Outcome, error) {
+			return s.readOutcomesAt(ctx, o, load, ids[1:], items[1:], day)
+		})
 	if err != nil {
 		return re, status.Errorf(codes.Unavailable, "the lead's claims could not be read now: %v", err)
 	}
@@ -687,9 +726,11 @@ func (s *Service) partialCounts(ctx context.Context, g access.Grantee, o *foundr
 	} else if !errors.Is(err, foundrystore.ErrNotFound) {
 		return nil, status.Errorf(codes.Internal, "read the cached counts: %v", err)
 	}
-	run, runErr := s.deps.DB.GetLatestFoundryFindingRun(ctx, o.ID)
+	// The counts are cached against the last run that published, whatever a run in flight is doing: a poll
+	// during a long run reads the cache rather than every finding's context again.
+	run, runErr := s.deps.DB.GetLastPublishedFoundryFindingRun(ctx, o.ID)
 	if runErr != nil && !errors.Is(runErr, foundrystore.ErrNotFound) {
-		return nil, status.Errorf(codes.Internal, "read the latest run: %v", runErr)
+		return nil, status.Errorf(codes.Internal, "read the last published run: %v", runErr)
 	}
 	type key struct {
 		kind foundrymodel.FindingKind
@@ -728,9 +769,8 @@ func (s *Service) partialCounts(ctx context.Context, g access.Grantee, o *foundr
 	slices.SortFunc(counts, func(a, b foundrymodel.FoundryFindingsOpenCount) int {
 		return strings.Compare(string(a.Kind)+string(a.Tab), string(b.Kind)+string(b.Tab))
 	})
-	// Counts are cached only on a published run: a finding a person decides
-	// meanwhile shows in them once the next run publishes.
-	if runErr == nil && run.Status == foundrymodel.FoundryFindingsPublished {
+	// A finding a person decides meanwhile shows in them once the next run publishes.
+	if runErr == nil {
 		if raw, err := json.Marshal(counts); err == nil {
 			err = s.deps.DB.PutFoundryFindingVisibility(ctx, foundrymodel.FoundryFindingsVisibility{
 				OntologyID: o.ID, VisibilityHash: scope.hash, WorkspaceID: o.WorkspaceID, RunID: run.ID, Counts: raw})

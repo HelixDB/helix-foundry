@@ -66,9 +66,8 @@ func (r *runner) run(ctx context.Context, claim *model.FoundryFindingsClaim) {
 	defer stopAfter()
 	workCtx, cancelWork := context.WithTimeout(ctx, maxRunTime)
 	defer cancelWork()
-	lost, stopRenewing := r.renew(endCtx, func() { cancelWork(); cancelEnd() }, run.ID)
-
 	rc := r.newRunCtx(claim)
+	lost, stopRenewing := r.renew(endCtx, func() { cancelWork(); cancelEnd() }, run.ID, &rc.progress)
 	out := rc.execute(workCtx)
 	cancelWork()
 
@@ -96,9 +95,10 @@ func (r *runner) run(ctx context.Context, claim *model.FoundryFindingsClaim) {
 	logger.Info("findings run ended", "outcome", label, "seconds", int(r.now().Sub(started).Seconds()), "requests", out.end.HelixRequests, "usd_micros", out.end.USDMicros)
 }
 
-// renew renews run id's lease every third of it until stop. A renewal refused (the run is no
-// longer running) marks it lost and cancels the run.
-func (r *runner) renew(ctx context.Context, cancel context.CancelFunc, id string) (lost *atomic.Bool, stop func()) {
+// renew renews run id's lease every third of it until stop, recording the Helix requests the run
+// has made (progress), which the workspace's day counts even if the run never ends. A renewal
+// refused (the run is no longer running) marks it lost and cancels the run.
+func (r *runner) renew(ctx context.Context, cancel context.CancelFunc, id string, progress *atomic.Uint32) (lost *atomic.Bool, stop func()) {
 	lost = &atomic.Bool{}
 	done := make(chan struct{})
 	stopped := make(chan struct{})
@@ -113,7 +113,7 @@ func (r *runner) renew(ctx context.Context, cancel context.CancelFunc, id string
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				switch err := r.db.RenewFoundryFindingRun(ctx, r.workerID, id, r.lease); {
+				switch err := r.db.RenewFoundryFindingRun(ctx, r.workerID, id, r.lease, progress.Load()); {
 				case errors.Is(err, store.ErrStale):
 					lost.Store(true)
 					cancel()
@@ -182,6 +182,9 @@ type runCtx struct {
 	candidates []model.FoundryFindingsCandidate
 	tests      int
 	names      *answerNames
+
+	// progress is the Helix requests the run has made, for its lease's renewal to record.
+	progress atomic.Uint32
 
 	agent       *model.FoundryFindingsAgent
 	agentReason string
@@ -321,14 +324,12 @@ func (rc *runCtx) prelude(ctx context.Context) error {
 		return fmt.Errorf("tell the day to ask: %w", err)
 	}
 	rc.asked = findings.DayOf(at)
-	var base uint64
-	if r.requests != nil {
-		if base, err = r.requests.FoundryFindingHelixRequestsSince(ctx, rc.ws, rc.now.UTC().Truncate(24*time.Hour)); err != nil {
-			return fmt.Errorf("count the day's Helix requests: %w", err)
-		}
-		// The run's own count is in the store's only once it ends.
+	// The run's own requests are in the store's count as of its last renewal, which is 0 at its claim.
+	base, err := r.db.FoundryFindingHelixRequestsSince(ctx, rc.ws, rc.now.UTC().Truncate(24*time.Hour))
+	if err != nil {
+		return fmt.Errorf("count the day's Helix requests: %w", err)
 	}
-	rc.rd = &background{client: r.read, db: r.db, budget: r.budget, now: r.now, load: rc.load, state: rc.state, asked: rc.asked, base: base}
+	rc.rd = &background{client: r.read, db: r.db, load: rc.load, state: rc.state, asked: rc.asked, base: base, progress: &rc.progress}
 	if err := rc.loadGoals(ctx); err != nil {
 		return err
 	}

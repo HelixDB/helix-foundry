@@ -227,14 +227,17 @@ func stampedAt(t *testing.T, w store.FoundryFindingWrite, day string) *model.Fou
 	return &model.FoundryFindingsProof{JSON: raw, Hash: "h", AskedOn: d.Time()}
 }
 
-// A decision whose removal flip's premise is gone is stale as flipped; one whose premise still holds is seen.
+// A decision whose removal flip's premise is gone (its impact read, replayed, no longer ends the predicate) is stale
+// as flipped; one whose premise still carries it is seen.
 func TestDecisionFlipRecheck(t *testing.T) {
 	w := firstBreaks(t)
 	proof, err := findings.ParseProof(w.Proof)
 	require.NoError(t, err)
-	explainRead := json.RawMessage(`{"explain":{"pred":"derived:late","args":[{"type":"Invoice","id":"i1"}]}}`)
-	explained := `{"kind":"explain","root":1,"steps":[{"pred":"link:invoice_for","args":[{"type":"Invoice","id":"i1"},{"type":"Account","id":"a1"}],"via":"stated"}]}`
-	ev, err := findings.NewEvidence("x1", explainRead, findings.AtLive{Stamp: findings.Stamp{LoadID: loadID, VersionID: verID, State: findings.LoadState{LoadID: loadID, Rev: 7}, AskedOn: findings.DayOf(testNow)}}, json.RawMessage(explained))
+	change := findings.RemoveFact{Link: "invoice_for", Subject: findings.EntityRef{Type: "Invoice", ID: "i1"}, Object: findings.EntityRef{Type: "Account", ID: "a1"}}
+	impactRead, err := findings.ImpactRead(change, "derived:late")
+	require.NoError(t, err)
+	lostLate := `{"kind":"impact","opened":[],"resolved":[],"gained":[],"lost":[{"pred":"derived:late","args":[{"type":"Invoice","id":"i1"}]}]}`
+	ev, err := findings.NewEvidence("i9", impactRead, findings.AtLive{Stamp: findings.Stamp{LoadID: loadID, VersionID: verID, State: findings.LoadState{LoadID: loadID, Rev: 7}, AskedOn: findings.DayOf(testNow)}}, json.RawMessage(lostLate))
 	require.NoError(t, err)
 	proof.Evidence = append(proof.Evidence, ev)
 	rawProof, err := findings.MarshalProof(proof)
@@ -242,27 +245,27 @@ func TestDecisionFlipRecheck(t *testing.T) {
 	decision := findings.Decision{
 		Action: findings.Action{Kind: findings.ActionFix}, Goal: "g1", RestsOn: []findings.ClaimID{proof.Claims[0].ID},
 		Options: []findings.Option{{ID: "o1", Label: "Fix it"}, {ID: "o2", DoNothing: true, Label: findings.DoNothingLabel}},
-		Flips:   []findings.Flip{findings.RemovalFlip{Change: findings.RemoveFact{Link: "invoice_for", Subject: findings.EntityRef{Type: "Invoice", ID: "i1"}, Object: findings.EntityRef{Type: "Account", ID: "a1"}}, Impact: "i9", Pred: "derived:late"}},
+		Flips:   []findings.Flip{findings.RemovalFlip{Change: change, Impact: "i9", Pred: "derived:late"}},
 	}
 	body, err := findings.MarshalBody(decision)
 	require.NoError(t, err)
 
 	wd := w
 	wd.Fingerprint = "decision-of-breaks" // a decision is another finding than the insight detection makes again
-	build := func(explainNow string) *fixture {
+	build := func(impactNow string) *fixture {
 		fx := breaksFixture(t)
-		fx.read.answers[compact(string(explainRead))] = explainNow
+		fx.read.answers[compact(string(impactRead))] = impactNow
 		f := fx.open(wd, model.OriginAgent, testNow, 0)
 		f.Kind, f.Body, f.Proof = model.FindingDecision, body, &model.FoundryFindingsProof{JSON: rawProof, Hash: "h", AskedOn: testNow}
 		fx.db.states[0].Kind = model.FindingDecision
 		return fx
 	}
-	fx := build(explained)
+	fx := build(lostLate)
 	fx.run(model.FoundryFindingsFull)
 	_, ok := fx.db.written()[wd.Fingerprint].Event.(findings.Seen)
-	assert.True(t, ok, "the premise is still stated")
+	assert.True(t, ok, "removing the premise still ends the predicate")
 
-	fx = build(`{"kind":"explain","root":null,"steps":[]}`)
+	fx = build(`{"kind":"impact","opened":[],"resolved":[],"gained":[],"lost":[]}`)
 	fx.run(model.FoundryFindingsFull)
-	assert.IsType(t, model.StaleFlipped{}, lostOf(t, fx, wd), "the premise no longer holds")
+	assert.IsType(t, model.StaleFlipped{}, lostOf(t, fx, wd), "the premise no longer carries it")
 }

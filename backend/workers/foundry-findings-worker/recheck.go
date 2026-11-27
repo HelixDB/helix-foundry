@@ -62,7 +62,7 @@ func (rc *runCtx) replays(ctx context.Context) error {
 		if !whole {
 			continue
 		}
-		rec, err := rc.checkAgent(ctx, f, st)
+		rec, err := rc.checkAgent(ctx, st)
 		switch {
 		case errors.Is(err, ErrStale):
 			return ErrStale
@@ -90,63 +90,12 @@ func isStop(err error) bool {
 	return errors.As(err, &s)
 }
 
-// checkAgent replays f's Live reads and checks its claims, and for a decision its flips.
-func (rc *runCtx) checkAgent(ctx context.Context, f *model.FoundryFinding, st findings.Stored) (findings.Recheck, error) {
-	for _, ev := range st.Proof.Evidence {
-		if at, live := ev.At.(findings.AtLive); live {
-			st.TimeDep[ev.ID] = at.AskedOn != rc.asked
-		}
-	}
-	now := map[findings.EvidenceID]findings.Outcome{}
-	for _, ev := range st.Proof.Evidence {
-		if _, live := ev.At.(findings.AtLive); !live {
-			continue
-		}
-		o, err := rc.replayOutcome(ctx, ev.Read, rc.asked)
-		if err != nil {
-			return findings.Recheck{}, err
-		}
-		now[ev.ID] = o
-	}
-	rec, need, err := findings.AgentCheck(st, now, nil)
-	if err != nil {
-		return rec, err
-	}
-	if len(need) > 0 {
-		original := map[findings.EvidenceID]findings.Outcome{}
-		for _, id := range need {
-			ev, _ := st.Proof.EvidenceByID(id)
-			at := ev.At.(findings.AtLive)
-			o, err := rc.replayOutcome(ctx, ev.Read, at.AskedOn)
-			if err != nil {
-				return rec, err
-			}
-			original[id] = o
-		}
-		if rec, _, err = findings.AgentCheck(st, now, original); err != nil {
-			return rec, err
-		}
-	}
-	if d, ok := st.Body.(findings.Decision); ok {
-		if _, held := rec.Event.(findings.Seen); held && rec.Proof != nil {
-			explains := map[int]findings.Outcome{}
-			for i, fl := range d.Flips {
-				if _, removal := fl.(findings.RemovalFlip); !removal {
-					continue
-				}
-				for _, ev := range st.Proof.Evidence {
-					if k, _ := readKindOf(ev.Read); k == "explain" {
-						explains[i] = now[ev.ID]
-						break
-					}
-				}
-			}
-			if lost, flipped := findings.DecisionCheck(d, *rec.Proof, explains); flipped {
-				rec.Event, rec.Proof = lost, nil
-			}
-		}
-	}
-	return rec, nil
+// checkAgent replays f's Live reads and checks its claims, and for a decision its flips (findings.CheckAgent,
+// the path a person's re-check takes too).
+func (rc *runCtx) checkAgent(ctx context.Context, st findings.Stored) (findings.Recheck, error) {
+	return findings.CheckAgent(st, rc.asked, func(read json.RawMessage, asked findings.Day) (findings.Outcome, error) {
+		return rc.replayOutcome(ctx, read, asked)
+	})
 }
 
 func readKindOf(read json.RawMessage) (string, error) {

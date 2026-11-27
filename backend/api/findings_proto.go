@@ -240,7 +240,7 @@ func bodyProto(raw json.RawMessage, v findingView, out *foundryv1.FoundryFinding
 			Before: string(b.Before), After: string(b.After), Dir: directionEnum(b.Dir), Claims: claimIDs(b.Claims)}}
 	case findings.Emerging:
 		out.Body = &foundryv1.FoundryFinding_Emerging{Emerging: &foundryv1.FoundryFindingEmerging{
-			Claims: claimIDs(b.Claims), Since: b.Since.String(), Loads: uint32(b.Loads)}}
+			Claims: claimIDs(b.Claims), Since: b.Since.String(), Loads: uint32(b.Loads), Dir: directionEnum(b.Dir)}}
 	case findings.Lead:
 		lead := &foundryv1.FoundryFindingLead{
 			GoalId: string(b.Goal), Subject: &foundryv1.FoundryFindingEntity{Type: b.Subject.Type, Id: b.Subject.ID},

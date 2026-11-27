@@ -38,13 +38,17 @@ type findingsCore struct {
 	order    []string
 	goals    map[string]*foundrymodel.FoundryGoal
 	run      *foundrymodel.FoundryFindingsRun
-	settings *foundrymodel.FoundryFindingsSettings
-	spend    []foundrymodel.FoundryFindingsSpend
-	owed     foundrymodel.FoundryFindingsOwed
-	hyps     []foundrymodel.FoundryFindingsHypothesis
-	sample   bool
-	loadID   string
-	aiConfig *foundrymodel.FoundryAIConfig
+	// published is the last run that published, which the visibility cache is made against.
+	published *foundrymodel.FoundryFindingsRun
+	staled    []string
+	staleErr  error
+	settings  *foundrymodel.FoundryFindingsSettings
+	spend     []foundrymodel.FoundryFindingsSpend
+	owed      foundrymodel.FoundryFindingsOwed
+	hyps      []foundrymodel.FoundryFindingsHypothesis
+	sample    bool
+	loadID    string
+	aiConfig  *foundrymodel.FoundryAIConfig
 
 	// what was asked of it
 	viewed     int
@@ -160,6 +164,37 @@ func (c *findingsCore) GetLatestFoundryFindingRun(context.Context, string) (*fou
 	return c.run, nil
 }
 
+// GetLastPublishedFoundryFindingRun is the run when it published: a run in flight is not one.
+func (c *findingsCore) GetLastPublishedFoundryFindingRun(context.Context, string) (*foundrymodel.FoundryFindingsRun, error) {
+	if c.published == nil {
+		return nil, foundrystore.ErrNotFound
+	}
+	return c.published, nil
+}
+
+// StaleFoundryFinding is the store's: an open finding goes stale as findings.Next says, in one step.
+func (c *findingsCore) StaleFoundryFinding(_ context.Context, _, fp string, reason foundrymodel.FindingStaleReason) (*foundrymodel.FoundryFinding, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.staled = append(c.staled, fp)
+	f, ok := c.findings[fp]
+	if !ok {
+		return nil, foundrystore.ErrNotFound
+	}
+	if c.staleErr != nil {
+		return nil, c.staleErr
+	}
+	if _, open := f.Status.(foundrymodel.FindingOpen); open {
+		tr, err := findings.Next(f.Kind, f.Status, findings.Lost{Reason: reason})
+		if err != nil {
+			return nil, err
+		}
+		f.Status = tr.To
+	}
+	out := *f
+	return &out, nil
+}
+
 func (c *findingsCore) ViewFoundryFindings(context.Context, string, string) error {
 	c.viewed++
 	return nil
@@ -215,6 +250,13 @@ func (c *findingsCore) GetFoundryFindingVisibility(_ context.Context, ont, hash 
 		return v, nil
 	}
 	return nil, foundrystore.ErrNotFound
+}
+
+func (c *findingsCore) lastVisibilityKey() string {
+	for k := range c.visibility {
+		return k
+	}
+	return ""
 }
 
 func (c *findingsCore) PutFoundryFindingVisibility(_ context.Context, v foundrymodel.FoundryFindingsVisibility) error {
@@ -1273,7 +1315,48 @@ func TestCheckFoundryFinding(t *testing.T) {
 		assert.False(t, got.GetHolds())
 		require.NotEmpty(t, got.GetChanges())
 		assert.Contains(t, got.GetChanges()[0].GetText(), "c1")
-		assert.Equal(t, foundryv1.FoundryFindingStatus_FOUNDRY_FINDING_STATUS_NEW, got.GetFinding().GetStatus(), "the store has no way yet to end it: the next run does")
+		assert.Equal(t, foundryv1.FoundryFindingStatus_FOUNDRY_FINDING_STATUS_STALE, got.GetFinding().GetStatus(), "it ends at once, not at the next run")
+		assert.Equal(t, []string{"fp-i"}, store.staled)
+		store.findings["fp-i"].Status = foundrymodel.FindingNew{}
+		store.staled = nil
+	})
+	t.Run("a finding already ended by a run is shown as it is", func(t *testing.T) {
+		reader.answer = func(item string) string { return `{"ok":` + string(countAnswer(0)) + `}` }
+		store.staleErr = foundrystore.ErrNotFound
+		got, err := check("fp-i")
+		require.NoError(t, err)
+		assert.False(t, got.GetHolds())
+		store.staleErr = nil
+		store.findings["fp-i"].Status = foundrymodel.FindingNew{}
+		store.staled = nil
+	})
+	t.Run("a verified flip whose premise no longer ends the predicate makes the decision stale", func(t *testing.T) {
+		reader.answer = func(item string) string {
+			if strings.Contains(item, "impact") {
+				return `{"ok":{"kind":"impact","opened":[],"resolved":[],"gained":[],"lost":[]}}`
+			}
+			return `{"ok":` + string(countAnswer(5)) + `}`
+		}
+		got, err := check("fp-d")
+		require.NoError(t, err)
+		assert.False(t, got.GetHolds())
+		require.NotEmpty(t, got.GetChanges())
+		assert.Contains(t, got.GetChanges()[0].GetText(), "premise of late")
+		assert.Equal(t, foundryv1.FoundryFindingStatus_FOUNDRY_FINDING_STATUS_STALE, got.GetFinding().GetStatus())
+		store.findings["fp-d"].Status = foundrymodel.FindingNew{}
+		store.staled = nil
+	})
+	t.Run("an answer that still holds leaves the decision open", func(t *testing.T) {
+		reader.answer = func(item string) string {
+			if strings.Contains(item, "impact") {
+				return `{"ok":{"kind":"impact","opened":[],"resolved":[],"gained":[],"lost":[{"pred":"late","args":[]}]}}`
+			}
+			return `{"ok":` + string(countAnswer(5)) + `}`
+		}
+		got, err := check("fp-d")
+		require.NoError(t, err)
+		assert.True(t, got.GetHolds())
+		assert.Empty(t, store.staled)
 	})
 	t.Run("a threshold flipped makes the decision stale", func(t *testing.T) {
 		reader.answer = func(item string) string {
@@ -1285,6 +1368,7 @@ func TestCheckFoundryFinding(t *testing.T) {
 		got, err := check("fp-d")
 		require.NoError(t, err)
 		assert.False(t, got.GetHolds())
+		store.findings["fp-d"].Status = foundrymodel.FindingNew{}
 	})
 	t.Run("a read the engine refuses for now is unavailable, and never zero", func(t *testing.T) {
 		for _, code := range []string{"too_broad", "budget", "throttled"} {
@@ -1389,6 +1473,7 @@ func TestGetFoundryFindingsSummary(t *testing.T) {
 	t.Run("a partial grantee's are of what they see, cached while the run is the last", func(t *testing.T) {
 		c, ctx := client(t, s, member)
 		store.run = &foundrymodel.FoundryFindingsRun{ID: "run-1", Status: foundrymodel.FoundryFindingsPublished, StartedAt: time.Now()}
+		store.published = store.run
 		got, err := c.GetFoundryFindingsSummary(ctx, &foundryv1.GetFoundryFindingsSummaryRequest{WorkspaceId: "ws-1"})
 		require.NoError(t, err)
 		assert.Equal(t, map[string][2]int64{"FOUNDRY_FINDING_KIND_INSIGHT/FOUNDRY_FINDING_TAB_DECISIONS": {2, 1}, "FOUNDRY_FINDING_KIND_LEAD/FOUNDRY_FINDING_TAB_LEADS": {1, 1}},
@@ -1401,7 +1486,24 @@ func TestGetFoundryFindingsSummary(t *testing.T) {
 		assert.Equal(t, asked, reader.admitted(), "a poll costs one read of MySQL")
 		assert.Equal(t, 1, store.puts)
 	})
-	t.Run("a run still running leaves it uncached", func(t *testing.T) {
+	t.Run("a run in flight does not stop the cache: it is against the last published run", func(t *testing.T) {
+		s2, store2, reader2 := findingsService(t)
+		store2.add(insight(t, "fp-i", "Customer"))
+		store2.published = &foundrymodel.FoundryFindingsRun{ID: "run-1", Status: foundrymodel.FoundryFindingsPublished, StartedAt: time.Now().Add(-time.Hour)}
+		store2.run = &foundrymodel.FoundryFindingsRun{ID: "run-2", Status: foundrymodel.FoundryFindingsRunning, StartedAt: time.Now()}
+		c, ctx := client(t, s2, member)
+		for range 3 {
+			_, err := c.GetFoundryFindingsSummary(ctx, &foundryv1.GetFoundryFindingsSummaryRequest{WorkspaceId: "ws-1"})
+			require.NoError(t, err)
+		}
+		assert.Equal(t, 1, store2.puts, "cached once, on run-1")
+		assert.Equal(t, "run-1", store2.visibility[store2.lastVisibilityKey()].RunID)
+		asked := reader2.admitted()
+		_, err := c.GetFoundryFindingsSummary(ctx, &foundryv1.GetFoundryFindingsSummaryRequest{WorkspaceId: "ws-1"})
+		require.NoError(t, err)
+		assert.Equal(t, asked, reader2.admitted(), "a poll during the run costs no admit")
+	})
+	t.Run("with no run published there is nothing to cache against", func(t *testing.T) {
 		s2, store2, reader2 := findingsService(t)
 		store2.add(insight(t, "fp-i", "Customer"))
 		store2.run = &foundrymodel.FoundryFindingsRun{ID: "run-2", Status: foundrymodel.FoundryFindingsRunning, StartedAt: time.Now()}

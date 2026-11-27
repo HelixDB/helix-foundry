@@ -79,6 +79,11 @@ type fakeStore struct {
 	calls       map[string]int
 	requestsDay uint64
 	requestsErr error
+	// recheckDay is the requests the day's recheck runs made; agentRan says the swarm ran today; inputs are the loads' inputs.
+	recheckDay uint64
+	agentRan   bool
+	inputs     map[string]model.FoundryLoadInputs
+	renewed    []uint32
 }
 
 func newFakeStore() *fakeStore {
@@ -96,10 +101,11 @@ func (f *fakeStore) ClaimFoundryFindingRun(context.Context, string, string, time
 	return nil, f.claimErr
 }
 
-func (f *fakeStore) RenewFoundryFindingRun(context.Context, string, string, time.Duration) error {
+func (f *fakeStore) RenewFoundryFindingRun(_ context.Context, _, _ string, _ time.Duration, requests uint32) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.called("renew")
+	f.renewed = append(f.renewed, requests)
 	return f.renewErr
 }
 
@@ -107,6 +113,9 @@ func (f *fakeStore) FinishFoundryFindingRun(_ context.Context, _, _ string, end 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.finished = append(f.finished, end)
+	if end.Agent != nil && *end.Agent == model.FoundryFindingsAgentRan {
+		f.agentRan = true // the store finds it in the run's record
+	}
 	if f.finishErr != nil {
 		err := f.finishErr
 		if f.finishErrOnce {
@@ -318,6 +327,24 @@ func (f *fakeStore) FoundryFindingHelixRequestsSince(context.Context, string, ti
 	return f.requestsDay, f.requestsErr
 }
 
+func (f *fakeStore) FoundryFindingRecheckRequestsSince(context.Context, string, time.Time) (uint64, error) {
+	return f.recheckDay, nil
+}
+
+func (f *fakeStore) FoundryFindingAgentRanSince(context.Context, string, time.Time) (bool, error) {
+	return f.agentRan, nil
+}
+
+func (f *fakeStore) ListFoundryLoadInputs(_ context.Context, _ string, ids []string) (map[string]model.FoundryLoadInputs, error) {
+	out := map[string]model.FoundryLoadInputs{}
+	for _, id := range ids {
+		if in, ok := f.inputs[id]; ok {
+			out[id] = in
+		}
+	}
+	return out, nil
+}
+
 // lastFinish is how the run ended.
 func (f *fakeStore) lastFinish(t *testing.T) model.FoundryFindingsRunEnd {
 	t.Helper()
@@ -502,9 +529,8 @@ func newFixture(t *testing.T) *fixture {
 	fx.r = &runner{
 		db: db, read: read, cfg: config.FindingsConfig{Enabled: true, Agent: config.FindingsAgentConfig{Enabled: true, MonthlyUSD: 10}},
 		ai: fakeAI{err: ai.ErrNotConfigured}, workerID: "w1", lease: time.Hour, now: func() time.Time { return testNow }, newID: func() string { return "01RUN" },
-		budget: newHelixBudget(), slots: make(chan struct{}, runSlots), hunts: make(chan struct{}, huntPermits), hostMonthlyMicros: 10_000_000,
+		slots: make(chan struct{}, runSlots), hunts: make(chan struct{}, huntPermits), hostMonthlyMicros: 10_000_000,
 	}
-	fx.r.requests = db
 	read.answerFn = fx.answer
 	return fx
 }

@@ -697,24 +697,12 @@ func (rc *runCtx) recheckLead(ctx context.Context, g findings.Goal, h findings.H
 	if err != nil {
 		return rc.leadReadErr(err)
 	}
-	check := findings.LeadCheckIn{Criteria: h.Criteria, Rev: h.Rev, Stored: l.stored, In: in, SubjectExists: exists}
-	rec, err := findings.LeadCheck(check)
+	rec, err := findings.CheckLead(findings.LeadCheckIn{Criteria: h.Criteria, Rev: h.Rev, Stored: l.stored, In: in, SubjectExists: exists}, rc.asked,
+		func(day findings.Day) (map[findings.EvidenceID]findings.Outcome, error) {
+			return rc.subjectReads(ctx, h.Criteria, l.subject, day)
+		})
 	if err != nil {
-		return fmt.Errorf("lead %s: %w", l.f.Fingerprint, err)
-	}
-	if lost, ok := rec.Event.(findings.Lost); ok {
-		if _, changed := lost.Reason.(model.StaleDataChanged); changed {
-			if day := rc.originalDay(l.stored.Proof); day != rc.asked {
-				orig, err := rc.subjectReads(ctx, h.Criteria, l.subject, day)
-				if err != nil {
-					return rc.leadReadErr(err)
-				}
-				check.Original = orig
-				if rec, err = findings.LeadCheck(check); err != nil {
-					return err
-				}
-			}
-		}
+		return rc.leadReadErr(err)
 	}
 	if lost, ok := rec.Event.(findings.Lost); ok {
 		rc.lose(l.f.Fingerprint, lost.Reason)

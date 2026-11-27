@@ -141,7 +141,6 @@ func newDBWorldOn(t *testing.T, tag, ontologyTOML string) *dbWorld {
 
 	fx := breaksFixture(t)
 	fx.r.db = db
-	fx.r.requests = nil
 	fx.r.workerID = "worker-" + tag
 	w.fx = fx
 	return w

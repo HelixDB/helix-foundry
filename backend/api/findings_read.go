@@ -44,6 +44,16 @@ func (s *Service) currentLoad(ctx context.Context, o *foundrymodel.FoundryOntolo
 // are: a database that is starting or whose queries are paused answers as foundry-read
 // says (UNAVAILABLE, FAILED_PRECONDITION).
 func (s *Service) readItems(ctx context.Context, o *foundrymodel.FoundryOntology, load *foundrymodel.FoundryLoad, items []json.RawMessage) ([]findings.Outcome, error) {
+	asked, err := sample.AskedAt(ctx, s.deps.DB, o.ID, time.Now())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read the day to ask on: %v", err)
+	}
+	return s.readItemsAt(ctx, o, load, items, findings.DayOf(asked))
+}
+
+// readItemsAt is readItems as of another day: a finding made on an earlier day is read again there to tell
+// the day's passing from a change in the data.
+func (s *Service) readItemsAt(ctx context.Context, o *foundrymodel.FoundryOntology, load *foundrymodel.FoundryLoad, items []json.RawMessage, asked findings.Day) ([]findings.Outcome, error) {
 	if s.deps.FoundryRead == nil {
 		return nil, status.Error(codes.Unavailable, "graph reads are not available here")
 	}
@@ -55,13 +65,9 @@ func (s *Service) readItems(ctx context.Context, o *foundrymodel.FoundryOntology
 	if err := json.Unmarshal(v.Definition, &def); err != nil || v.Format != foundrymodel.OntologyFormatAgentBundle {
 		return nil, status.Errorf(codes.Internal, "the load's version %s is not an ontology agent draft", v.ID)
 	}
-	asked, err := sample.AskedAt(ctx, s.deps.DB, o.ID, time.Now())
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "read the day to ask on: %v", err)
-	}
 	base := &foundryreadv1.ReadRequest{
 		WorkspaceId: o.WorkspaceID, OntologyId: o.ID, LoadId: load.ID, OntologyVersion: load.OntologyVersion(),
-		OntologyToml: def.OntologyTOML, AskedAt: asked.UTC().Format(time.DateOnly),
+		OntologyToml: def.OntologyTOML, AskedAt: asked.String(),
 	}
 	if l, ok := granteeLoad(ctx); ok && l.Partial {
 		g, _ := access.GranteeFrom(ctx)
