@@ -52,6 +52,22 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "sum review advice spend: %v", err)
 	}
+	findingsSpend, err := s.deps.DB.FoundryFindingMonthSpend(ctx, ws, month.Since)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "sum findings spend: %v", err)
+	}
+	findingsSet, err := s.deps.DB.GetFoundryFindingsSettings(ctx, ws)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read the findings settings: %v", err)
+	}
+	var findingsSpent, findingsReserved int64
+	for _, sp := range findingsSpend {
+		findingsSpent, findingsReserved = findingsSpent+sp.Settled, findingsReserved+sp.Reserved
+	}
+	findingsCap := cfg.Findings.Agent.MonthlyMicros()
+	if findingsSet.MonthlyUSDMicros != nil {
+		findingsCap = *findingsSet.MonthlyUSDMicros
+	}
 	assessCap := cfg.Workflows.Assess.MonthlyMicros()
 	adviceCap := cfg.Reviews.Advise.MonthlyMicros()
 	sourcesCap := cfg.SetAllowances()[foundrymodel.ConnectorKindEvents].WorkspaceMicros
@@ -60,7 +76,7 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 		MonthStart: timestamppb.New(month.Since),
 		ResetsAt:   timestamppb.New(month.Since.AddDate(0, 1, 0)),
 		// API sources' spend is part of the loads'.
-		TotalUsdMicros: loads + questions.SpentMicros + assessments + advice,
+		TotalUsdMicros: loads + questions.SpentMicros + assessments + advice + findingsSpent,
 		Tasks: []*foundryv1.FoundryUsageEntry{
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_LOADS, SpentUsdMicros: loads, CapUsdMicros: &month.CapMicros},
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_API_SOURCES, SpentUsdMicros: sources, CapUsdMicros: &sourcesCap},
@@ -70,6 +86,10 @@ func (s *Service) GetFoundryUsage(ctx context.Context, req *foundryv1.GetFoundry
 			},
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS, SpentUsdMicros: assessments, CapUsdMicros: &assessCap},
 			{Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_REVIEW_ADVICE, SpentUsdMicros: advice, CapUsdMicros: &adviceCap},
+			{
+				Task: foundryv1.FoundryUsageTask_FOUNDRY_USAGE_TASK_FINDINGS, SpentUsdMicros: findingsSpent,
+				ReservedUsdMicros: findingsReserved, CapUsdMicros: &findingsCap,
+			},
 		},
 	}}, nil
 }

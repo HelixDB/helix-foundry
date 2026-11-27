@@ -43,6 +43,8 @@ type Service struct {
 	slackFeed slackFeedIntake
 	// relay paces the calls linked installs make to Slack through it.
 	relay relayLimits
+	// admits are the engine's admit verdicts of findings' reads, by viewer.
+	admits verdictCache
 }
 
 var (
