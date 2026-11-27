@@ -905,13 +905,23 @@ func (s *Service) findingsAI(ctx context.Context, set *foundrymodel.FoundryFindi
 			return ai.Resolved{}, billingPrecondition(ws, "FOUNDRY_PRO_REQUIRED", "Finding decisions with AI is for workspaces on a Foundry plan: insights, changes and leads still work")
 		}
 	}
-	switch p := resolved.Settings.Provider.(type) {
-	case ai.Ollama:
+	if excludedServer(resolved.Settings.Provider) {
 		return ai.Resolved{}, foundryPrecondition(ws, "FOUNDRY_FINDINGS_AI_EXCLUDED", "Decisions need an AI provider that takes several calls at once; insights, changes and leads still appear")
-	case ai.Compatible:
-		if p.MaxCallsInFlight <= 2 {
-			return ai.Resolved{}, foundryPrecondition(ws, "FOUNDRY_FINDINGS_AI_EXCLUDED", "Decisions need an AI provider that takes several calls at once; insights, changes and leads still appear")
-		}
 	}
 	return resolved, nil
+}
+
+// excludedServer says a provider takes too few calls at once for findings' model
+// work to share with people's questions: Ollama, or an OpenAI-compatible
+// server taking 2 or fewer. Their calls are the engine sidecar's own, outside
+// this process's call gate, so no priority here can keep a person's question
+// ahead of a swarm call that takes minutes.
+func excludedServer(p ai.Provider) bool {
+	switch p := p.(type) {
+	case ai.Ollama:
+		return true
+	case ai.Compatible:
+		return p.MaxCallsInFlight <= 2
+	}
+	return false
 }
