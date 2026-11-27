@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -30,6 +31,9 @@ import (
 // must never show; a read's marker makes the engine's admit say "narrowed".
 
 const leakWord = "SENTINEL"
+
+// leakPrint is the cell's finding: a fingerprint, as the MCP tools take one.
+var leakPrint = strings.Repeat("c", 64)
 
 // leakEvidence are the reads a finding may rest on beyond a partial grantee's reach, one per kind of evidence;
 // admit narrows each by its marker.
@@ -109,66 +113,88 @@ func shown(t *testing.T, ms ...proto.Message) string {
 	return b.String()
 }
 
-func TestFindingsLeakMatrix(t *testing.T) {
-	type cell struct {
-		grantee, family, reach, evidence string
-	}
-	var cells []cell
+type leakCell struct {
+	grantee, family, reach, evidence string
+}
+
+func (c leakCell) name() string {
+	return fmt.Sprintf("%s grantee / %s / %s reach / %s", c.grantee, c.family, c.reach, c.evidence)
+}
+
+// hidden is whether the cell is beyond a partial grantee's reach: nothing of it may show to them.
+func (c leakCell) hidden() bool { return c.grantee == "partial" && c.reach == "beyond" }
+
+func leakCells() []leakCell {
+	var cells []leakCell
 	for _, grantee := range []string{"partial", "full", "host"} {
 		for _, fam := range leakFamilies {
-			cells = append(cells, cell{grantee, fam.name, "within", "plain"})
+			cells = append(cells, leakCell{grantee, fam.name, "within", "plain"})
 			for _, ev := range leakEvidence {
-				cells = append(cells, cell{grantee, fam.name, "beyond", ev.name})
+				cells = append(cells, leakCell{grantee, fam.name, "beyond", ev.name})
 			}
 		}
 	}
+	return cells
+}
+
+// leakWorld is the cell's ontology: one finding of the family carrying the word everywhere it may show, its reads
+// within or beyond a partial grantee's reach, a run and a hunt's last pass carrying it too, and the cell's viewer's
+// client; with forceWhole the engine's admit says every read is whole, which the negative control uses.
+func leakWorld(t *testing.T, c leakCell, forceWhole bool) (foundryv1.FoundryServiceClient, context.Context) {
+	t.Helper()
+	s, store, reader := findingsService(t)
+	reader.whole = func(_, item string) bool {
+		if forceWhole {
+			return true
+		}
+		for _, ev := range leakEvidence {
+			if strings.Contains(item, ev.marker) {
+				return false
+			}
+		}
+		return true
+	}
+	fam := leakFamilies[slices.IndexFunc(leakFamilies, func(f leakFamily) bool { return f.name == c.family })]
+	f := fam.build(t, leakPrint)
+	leaked(t, f, leakWord)
+	if c.reach == "beyond" {
+		beyond(t, f, leakEvidence[slices.IndexFunc(leakEvidence, func(e leakKind) bool { return e.name == c.evidence })].read)
+	}
+	store.add(f)
+	store.run = &foundrymodel.FoundryFindingsRun{ID: "run-1", WorkspaceID: "ws-1", OntologyID: "ont-1", LoadID: "load-1", VersionID: "ver-1", AskedOn: findingsDay.Time(),
+		Reason: foundrymodel.FoundryFindingsFull, Status: foundrymodel.FoundryFindingsPublished, StartedAt: time.Now(),
+		Counts:   json.RawMessage(`{"signals":7,"note":"` + leakWord + `"}`),
+		Coverage: json.RawMessage(`{"skipped":{"budget":2},"note":"` + leakWord + `"}`)}
+	store.goals["g-hunt"] = &foundrymodel.FoundryGoal{ID: "g-hunt", WorkspaceID: "ws-1", OntologyID: "ont-1", Text: "Find them",
+		Kind:     foundrymodel.GoalHunt{CriteriaJSON: json.RawMessage(huntCriteria("Customer", "devtools")), Rev: 1},
+		LastHunt: json.RawMessage(`{"outcome":"ran","reached":40,"of":50,"success_coverage":0.5,"at":"2026-10-27T00:00:00Z","note":"` + leakWord + `"}`)}
+	actor := map[string]ports.Actor{"partial": member, "full": agent, "host": fMember}[c.grantee]
+	return client(t, s, actor)
+}
+
+func TestFindingsLeakMatrix(t *testing.T) {
+	cells := leakCells()
 	require.Equal(t, 3*6*5, len(cells))
 	leaks := 0
 	for _, c := range cells {
-		t.Run(fmt.Sprintf("%s grantee / %s / %s reach / %s", c.grantee, c.family, c.reach, c.evidence), func(t *testing.T) {
-			s, store, reader := findingsService(t)
-			reader.whole = func(_, item string) bool {
-				for _, ev := range leakEvidence {
-					if strings.Contains(item, ev.marker) {
-						return false
-					}
-				}
-				return true
-			}
-			fam := leakFamilies[slices.IndexFunc(leakFamilies, func(f leakFamily) bool { return f.name == c.family })]
-			f := fam.build(t, "fp-cell")
-			leaked(t, f, leakWord)
-			if c.reach == "beyond" {
-				beyond(t, f, leakEvidence[slices.IndexFunc(leakEvidence, func(e leakKind) bool { return e.name == c.evidence })].read)
-			}
-			store.add(f)
-			// the counts around it: a run's coverage and a hunt's last pass carry the word too
-			store.run = &foundrymodel.FoundryFindingsRun{ID: "run-1", WorkspaceID: "ws-1", OntologyID: "ont-1", LoadID: "load-1", VersionID: "ver-1", AskedOn: findingsDay.Time(),
-				Reason: foundrymodel.FoundryFindingsFull, Status: foundrymodel.FoundryFindingsPublished, StartedAt: time.Now(),
-				Counts:   json.RawMessage(`{"signals":7,"note":"` + leakWord + `"}`),
-				Coverage: json.RawMessage(`{"skipped":{"budget":2},"note":"` + leakWord + `"}`)}
-			store.goals["g-hunt"] = &foundrymodel.FoundryGoal{ID: "g-hunt", WorkspaceID: "ws-1", OntologyID: "ont-1", Text: "Find them",
-				Kind:     foundrymodel.GoalHunt{CriteriaJSON: json.RawMessage(huntCriteria("Customer", "devtools")), Rev: 1},
-				LastHunt: json.RawMessage(`{"outcome":"ran","reached":40,"of":50,"success_coverage":0.5,"at":"2026-10-27T00:00:00Z","note":"` + leakWord + `"}`)}
-			actor := map[string]ports.Actor{"partial": member, "full": agent, "host": fMember}[c.grantee]
-			cl, ctx := client(t, s, actor)
+		t.Run(c.name(), func(t *testing.T) {
+			cl, ctx := leakWorld(t, c, false)
 			list, listErr := cl.ListFoundryFindings(ctx, &foundryv1.ListFoundryFindingsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
 			require.NoError(t, listErr)
-			get, getErr := cl.GetFoundryFinding(ctx, &foundryv1.GetFoundryFindingRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Fingerprint: "fp-cell"})
+			get, getErr := cl.GetFoundryFinding(ctx, &foundryv1.GetFoundryFindingRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Fingerprint: leakPrint})
 			sum, sumErr := cl.GetFoundryFindingsSummary(ctx, &foundryv1.GetFoundryFindingsSummaryRequest{WorkspaceId: "ws-1"})
 			require.NoError(t, sumErr)
 			goals, goalsErr := cl.ListFoundryGoals(ctx, &foundryv1.ListFoundryGoalsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
 			require.NoError(t, goalsErr)
-			_, checkErr := cl.CheckFoundryFinding(ctx, &foundryv1.CheckFoundryFindingRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Fingerprint: "fp-cell"})
+			_, checkErr := cl.CheckFoundryFinding(ctx, &foundryv1.CheckFoundryFindingRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Fingerprint: leakPrint})
 
 			out := shown(t, list, sum, goals)
 			if get != nil {
 				out += shown(t, get)
 			}
 			out += fmt.Sprint(getErr, checkErr)
-			hidden := c.grantee == "partial" && c.reach == "beyond"
 			switch {
-			case hidden:
+			case c.hidden():
 				if strings.Contains(out, leakWord) && !strings.Contains(shown(t, goals), leakWord) {
 					leaks++
 				}
@@ -198,4 +224,24 @@ func TestFindingsLeakMatrix(t *testing.T) {
 		})
 	}
 	assert.Zero(t, leaks)
+}
+
+// The negative control: with admit forced to say every read is whole, every cell beyond a partial grantee's reach
+// leaks, so the matrix above would fail on each of them. A matrix that passed here would prove nothing.
+func TestLeakMatrixNegativeControl(t *testing.T) {
+	forced := 0
+	for _, c := range leakCells() {
+		if !c.hidden() {
+			continue
+		}
+		t.Run(c.name(), func(t *testing.T) {
+			cl, ctx := leakWorld(t, c, true)
+			list, err := cl.ListFoundryFindings(ctx, &foundryv1.ListFoundryFindingsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+			require.NoError(t, err)
+			assert.Len(t, list.GetFindings(), 1, "forced whole, the finding beyond reach is listed")
+			assert.Contains(t, shown(t, list), leakWord)
+			forced++
+		})
+	}
+	assert.Equal(t, 6*4, forced)
 }
