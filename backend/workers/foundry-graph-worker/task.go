@@ -456,7 +456,7 @@ func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, jobID 
 // gets ontologyagent.InternalAttempts attempts at most.
 func (t *Task) outcome(ctx context.Context, job *model.FoundryGraphJob, a *attempt, err error, stopping bool) model.FoundryGraphJobOutcome {
 	outcome := model.FoundryGraphJobOutcome{IngestDone: a.ingestDone, Report: a.report(), Progress: a.progress, ReindexReviews: a.reindexReviews(),
-		MoveSent: a.moveSent}
+		MoveSent: a.moveSent, UncheckedTypes: a.uncheckedTypes}
 	if err == nil {
 		outcome.Status = model.FoundryGraphJobSucceeded
 		return outcome

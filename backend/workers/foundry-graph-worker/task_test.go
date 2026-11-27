@@ -1469,6 +1469,33 @@ func TestLoad(t *testing.T) {
 		}
 	})
 
+	// The types the sweep left an entity unchecked of (contract 4.36.0) are
+	// kept on the job, whole even where the report cuts its examples; a
+	// report that doesn't say leaves what an earlier attempt kept.
+	t.Run("keeps the types the sweep left unchecked", func(t *testing.T) {
+		unchecked := func(inner string) string {
+			return strings.Replace(ingestReport, `"unchecked":{"count":0,"examples":[]}`, `"unchecked":`+inner, 1)
+		}
+		for name, tc := range map[string]struct {
+			report string
+			want   []string
+		}{
+			"two types":        {unchecked(`{"count":40,"examples":[],"by_type":{"Place":true,"Person":true}}`), []string{"Person", "Place"}},
+			"none unchecked":   {unchecked(`{"count":0,"examples":[],"by_type":{}}`), []string{}},
+			"a report without": {ingestReport, nil},
+		} {
+			t.Run(name, func(t *testing.T) {
+				h := newHarness(t)
+				h.agent.ingest = ingestReporting(tc.report)
+				outcome := h.run(t, loadJob())
+				if outcome.Status != model.FoundryGraphJobSucceeded || (outcome.UncheckedTypes == nil) != (tc.want == nil) ||
+					!slices.Equal(outcome.UncheckedTypes, tc.want) {
+					t.Fatalf("outcome = %+v, want unchecked %#v", outcome, tc.want)
+				}
+			})
+		}
+	})
+
 	// A fresh empty load, or one that already reached its end, owes no sweep.
 	t.Run("calls no Extract without pending documents", func(t *testing.T) {
 		for _, phase := range []model.FoundryGraphJobPhase{model.FoundryGraphJobProvisioning, model.FoundryGraphJobIngest, model.FoundryGraphJobFinishing} {

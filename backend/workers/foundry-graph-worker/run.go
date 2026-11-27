@@ -200,7 +200,10 @@ type attempt struct {
 	// left open, once its report counted them: every update records it on
 	// the load (FoundryGraphJobUpdate.IngestViolations).
 	ingestViolations *uint64
-	progress         model.FoundryGraphJobProgress
+	// uncheckedTypes are the types the Ingest's sweep left an entity unchecked
+	// of (created.unchecked.by_type), nil when its report doesn't say.
+	uncheckedTypes []string
+	progress       model.FoundryGraphJobProgress
 	// rows are the table rows the attempt's chunks covered, for its finish log.
 	rows uint64
 	// results are the agent's results by call, kept as the job's report.
@@ -874,6 +877,7 @@ func (r *runner) ingest(ctx context.Context, job *model.FoundryGraphJob, version
 		}
 		// The next update records it with the phase past Ingest, which no retry runs again.
 		a.ingestViolations = ontologyagent.IngestViolations(result.Report)
+		a.uncheckedTypes = ontologyagent.IngestUncheckedTypes(result.Report)
 		if item == nil {
 			return nil
 		}
