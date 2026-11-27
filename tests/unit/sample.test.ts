@@ -845,10 +845,7 @@ describe("the planted golden set", () => {
     const loaded = (rows: Row[]) =>
       rows.filter((x) => x.segment === "Enterprise").length /
       (rows.length + 30);
-    expect(loaded(w("accounts")) - loaded(a("accounts"))).toBeCloseTo(
-      0.15,
-      2,
-    );
+    expect(loaded(w("accounts")) - loaded(a("accounts"))).toBeCloseTo(0.15, 2);
     expect(p.P3.enterprise_share).toBeCloseTo(share(a("accounts")), 4);
     expect(planted.plants["anchor+7d"].P3.enterprise_share).toBeCloseTo(
       share(w("accounts")),

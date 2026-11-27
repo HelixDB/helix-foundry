@@ -85,6 +85,8 @@ test("after: the same volumes on the new HelixDB answer the same and run finding
     o: (p: string) => f(`/ontologies/${was.ontologyId}${p}`),
   } as Sample;
   expect(await answers(s, was.loadId)).toEqual(was.answers);
+  // the released HelixDB refuses this fold; the new one answers it over the volume the old one wrote
+  expect(await answers(s, was.loadId, fold)).toHaveLength(1);
   const { findings, latestRun } = await findingsRun(s, was.loadId);
   expect(latestRun.status).toBe("FOUNDRY_FINDING_RUN_STATUS_PUBLISHED");
   expect(findings.length).toBeGreaterThan(0);
