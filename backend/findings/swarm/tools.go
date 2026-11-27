@@ -137,7 +137,7 @@ func (a *actor) find(ctx context.Context, input json.RawMessage) toolResult {
 			q, _ := json.Marshal(map[string]any{"start": map[string]any{"type": t, "text": in.Text}, "return": map[string]any{"rows": map[string]any{"limit": 10}}})
 			its[i] = mustItem("query", json.RawMessage(q))
 		}
-		r := a.read(ctx, its, chunk)
+		r := a.readBy(ctx, its, chunk, byCode)
 		if a.fatal != "" || r.isErr {
 			return r
 		}

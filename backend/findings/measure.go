@@ -299,7 +299,7 @@ func ParseBucket(label string) (Period, bool) {
 	return p, err == nil
 }
 
-// Outcome is what a measure's read came to. Closed: Answered and Failed.
+// Outcome is what a read came to. Closed: Answered, Failed and Refused. A measure holds only the first two.
 type Outcome interface{ outcome() }
 
 // Answered holds the `ok` answer of the read. Unfilled says a rule the answer
@@ -316,8 +316,14 @@ type Failed struct {
 	Count uint64
 }
 
+// Refused is a read the engine would not run at all because it is malformed or breaks the Read schema, which only a
+// read a model wrote can be. Why is the engine's own words, which hold text the model wrote. It is no answer and no
+// failure of the data: it is never a measure or evidence, and nothing is cited from it.
+type Refused struct{ Why string }
+
 func (Answered) outcome() {}
 func (Failed) outcome()   {}
+func (Refused) outcome()  {}
 
 // Skip is the skip a failed read is, in coverage terms.
 func (f Failed) Skip() model.FindingSkip {

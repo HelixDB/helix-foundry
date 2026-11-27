@@ -24,6 +24,8 @@ type RefuteReport struct {
 	// reached an answer: a cap, a failed read, its own limits).
 	Outcome string
 	Reads   int
+	// Invalid is how many of its reads the engine refused as malformed.
+	Invalid int
 	Spent   int64
 	Starve  *Starve
 }
@@ -111,7 +113,7 @@ func refuteCandidate(ctx context.Context, env Env, parent *Purse, run *runState,
 			if i < 0 {
 				return fail("replay: there is no read %q", in.Read)
 			}
-			return a.read(ctx, []json.RawMessage{c.Proof.Evidence[i].Read}, nil)
+			return a.readBy(ctx, []json.RawMessage{c.Proof.Evidence[i].Read}, nil, byCode)
 		case "concede":
 			outcome, report.Outcome = findings.Conceded{Reads: a.reads}, OutcomeConceded
 			return toolResult{content: `{"ok":true}`, end: true}
@@ -130,7 +132,7 @@ func refuteCandidate(ctx context.Context, env Env, parent *Purse, run *runState,
 		return fail("there is no tool %q", u.Name)
 	}
 	stop := a.converse(ctx, string(first))
-	report.Reads, report.Spent = a.reads, purse.Spent()
+	report.Reads, report.Invalid, report.Spent = a.reads, a.invalid, purse.Spent()
 	if stop == StopStarved {
 		report.Starve = &Starve{PartRefuter, a.starve}
 	}
@@ -321,7 +323,7 @@ func RefuteLeads(ctx context.Context, env Env, in LeadRefuteIn) (LeadRefuteResul
 				return fail("replay: lead %s has no read %q", p.Lead, p.Evidence)
 			}
 			before := a.log.Len()
-			r := a.read(ctx, []json.RawMessage{ev.Read}, nil)
+			r := a.readBy(ctx, []json.RawMessage{ev.Read}, nil, byCode)
 			if a.log.Len() > before {
 				replayed["r"+strconv.Itoa(a.log.Len())] = li
 				perLead[li]++

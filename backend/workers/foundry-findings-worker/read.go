@@ -41,6 +41,10 @@ const (
 	ReadContended ReadFailure = "contended"
 	// ReadBudget: the workspace's day or the run's request allowance is spent, or one call was too large or slow.
 	ReadBudget ReadFailure = "budget"
+	// ReadInvalid: foundry-read or the engine refused the call as malformed (InvalidArgument), before any Helix
+	// request. A read the code wrote that comes back so is a bug and fails loudly; one a model wrote is its
+	// mistake, which the swarm's reader (swarmReader) answers as findings.Refused.
+	ReadInvalid ReadFailure = "invalid"
 	// ReadUnavailable is anything else: the transport failed.
 	ReadUnavailable ReadFailure = "unavailable"
 	// ReadSlow: the hosted gateway gave up on a query that ran past its attempt budget and answered 503
@@ -180,10 +184,13 @@ func (b *background) ReadAt(ctx context.Context, items []json.RawMessage, asked 
 		Lane: foundryreadv1.ReadLane_READ_LANE_BACKGROUND,
 	}, grpcOptions...)
 	if err != nil {
-		// A call that failed may still have sent requests; count what it can have cost.
-		b.count(uint64(len(items)))
 		err = classify(err)
 		var re *ReadError
+		if errors.As(err, &re) && re.Why == ReadInvalid {
+			return Reply{}, err // refused before any request: it cost none
+		}
+		// A call that failed may still have sent requests; count what it can have cost.
+		b.count(uint64(len(items)))
 		if errors.As(err, &re) && re.Why == ReadSlow {
 			return b.slow(ctx, items, asked, re)
 		}
@@ -279,6 +286,10 @@ func classify(err error) error {
 		return &ReadError{Why: ReadThrottled, Err: err}
 	case codes.DeadlineExceeded:
 		return &ReadError{Why: ReadBudget, Err: err}
+	case codes.InvalidArgument:
+		// foundry-read parses the reads, the asked and valid days and the request's fields; the engine parses the whole
+		// request, reads included, with unknown fields refused: a malformed read fails the call, with no item named.
+		return &ReadError{Why: ReadInvalid, Err: err}
 	case codes.NotFound:
 		return ErrStale
 	case codes.FailedPrecondition:

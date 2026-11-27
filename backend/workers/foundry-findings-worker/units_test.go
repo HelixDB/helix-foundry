@@ -39,6 +39,7 @@ func TestClassifyStatuses(t *testing.T) {
 		"a load of another version":                 {status.Error(codes.FailedPrecondition, "load_mismatch: the load was created with ontology version foundry-v2"), "", true},
 		"a load being deleted":                      {status.Error(codes.FailedPrecondition, "the load is being deleted"), "", true},
 		"a database gone":                           {status.Error(codes.NotFound, "no database"), "", true},
+		"a malformed read":                          {status.Error(codes.InvalidArgument, "request_json is not a ReadRequest: unknown field `x`"), ReadInvalid, false},
 		"anything else":                             {status.Error(codes.Internal, "boom"), ReadUnavailable, false},
 		"no status":                                 {errors.New("connection reset"), ReadUnavailable, false},
 	} {

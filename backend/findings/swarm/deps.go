@@ -30,7 +30,8 @@ import (
 // foundry-read client. Every call is one `FoundryRead.Read` of 1 to MaxItems items.
 type Reader interface {
 	// Read answers items in order. A read the engine failed (too_broad, budget, a missing prop) is a
-	// findings.Failed outcome, never an error; an error is the call itself failing, a *ReadError.
+	// findings.Failed outcome, never an error; one the engine refused as malformed is a findings.Refused outcome
+	// (the reader finds which item of the call it was); an error is the call itself failing, a *ReadError.
 	Read(ctx context.Context, items []json.RawMessage) (Reply, error)
 }
 
@@ -59,6 +60,8 @@ const (
 	// ReadThrottled: the gateway refused. ReadContended: no background read permit was free in time.
 	ReadThrottled ReadFailure = "throttled"
 	ReadContended ReadFailure = "contended"
+	// ReadInvalid: a read the code wrote was refused as malformed, a bug (one a model wrote is a findings.Refused).
+	ReadInvalid ReadFailure = "invalid"
 	// ReadUnavailable is anything else: the load is gone, the transport failed.
 	ReadUnavailable ReadFailure = "unavailable"
 )

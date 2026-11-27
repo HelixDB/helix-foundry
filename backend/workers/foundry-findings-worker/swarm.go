@@ -154,6 +154,9 @@ type RunOut struct {
 	End string
 	// Starved names the part and the cap when End is starved.
 	Starved string
+	// Invalid is how many reads the models wrote that the engine refused as malformed, which counted against their
+	// read caps and were told to them.
+	Invalid int
 }
 
 // HuntIn is the hunter's input for one goal.

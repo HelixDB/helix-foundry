@@ -60,7 +60,7 @@ func (a *actor) addRemovalFlips(ctx context.Context, c *findings.Candidate) {
 			if err != nil {
 				continue
 			}
-			reply, sent, _ := a.send(ctx, []json.RawMessage{item})
+			reply, sent, _ := a.sendBy(ctx, []json.RawMessage{item}, byCode)
 			if !sent {
 				return
 			}

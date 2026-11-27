@@ -96,6 +96,9 @@ func (rc *runCtx) swarm(ctx context.Context) error {
 	}
 	rc.usd = env.Ledger.(*spendLedger).Spent()
 	rc.cov.Agent = &agentOut{State: string(model.FoundryFindingsAgentRan), Lenses: out.Lenses}
+	if out.Invalid > 0 {
+		rc.cov.Notes = append(rc.cov.Notes, noteOut{Family: "agent", Why: fmt.Sprintf("%d reads the model wrote were refused as invalid", out.Invalid)})
+	}
 	a := model.FoundryFindingsAgentRan
 	rc.agent = &a
 	switch out.End {

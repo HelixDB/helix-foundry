@@ -30,7 +30,9 @@ type AgentReport struct {
 	Lens         string
 	Stop         Stop
 	Calls, Reads int
-	Spent        int64
+	// Invalid is how many of its reads the engine refused as malformed.
+	Invalid int
+	Spent   int64
 	// Starve says which cap ran out for it, when one did.
 	Starve *Starve
 	// Refused are the reasons its proposals were refused (bad_proposal, or a gate reason).
@@ -229,7 +231,7 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 		return fail("there is no tool %q", u.Name)
 	}
 	stop := a.converse(ctx, agentFirst(a, l, sigs, sigReads, entries, dismissed))
-	rep.Stop, rep.Calls, rep.Reads, rep.Spent, rep.Sections = stop, a.calls, a.reads, purse.Spent(), a.sections
+	rep.Stop, rep.Calls, rep.Reads, rep.Invalid, rep.Spent, rep.Sections = stop, a.calls, a.reads, a.invalid, purse.Spent(), a.sections
 	if stop == StopStarved {
 		rep.Starve = &Starve{PartAgent, a.starve}
 	}

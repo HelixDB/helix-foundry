@@ -150,7 +150,7 @@ func TestModelHalfTranslatesReadsSpendAndNotebook(t *testing.T) {
 	t.Run("reads", func(t *testing.T) {
 		reply := Reply{Stamp: findings.Stamp{LoadID: "l"}, Outcomes: []findings.Outcome{findings.Answered{Answer: json.RawMessage(`{}`)}}}
 		var err error
-		r := swarmReader{readerFunc(func() (Reply, error) { return reply, err })}
+		r := swarmReader{r: readerFunc(func() (Reply, error) { return reply, err })}
 		got, e := r.Read(ctx, nil)
 		require.NoError(t, e)
 		assert.Equal(t, reply.Stamp, got.Stamp)

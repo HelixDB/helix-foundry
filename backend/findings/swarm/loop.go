@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/findings"
@@ -43,6 +44,8 @@ const (
 	attempts = 2
 	// maxInputString is the most bytes of any string in a tool's input.
 	maxInputString = 256
+	// maxRefusal is the most bytes of an engine refusal a model is shown.
+	maxRefusal = 300
 )
 
 // retryWait is the wait before a call is retried; a variable so tests need not wait.
@@ -116,7 +119,9 @@ type actor struct {
 	handler func(ctx context.Context, u llm.ToolUse) toolResult
 
 	calls, reads int
-	msgs         []llm.Message
+	// invalid is the reads of the model's the engine refused as malformed.
+	invalid int
+	msgs    []llm.Message
 	// starve is the cap that ran out; readErr the Read call that failed.
 	starve  Cap
 	readErr *ReadError
@@ -305,9 +310,24 @@ const (
 	MaxSectionDocs  = 200 * 6
 )
 
-// send is one Read call: counted against the conversation and the run, refused when the load moved or the call
-// failed (the actor's fatal says which, and ok is false).
+// author is who wrote the items of a Read call, which says what a read the engine refused as malformed means.
+type author int
+
+const (
+	// byModel: the refusal is the model's mistake, told to it like any refused item.
+	byModel author = iota
+	// byCode: the refusal is a bug, which ends the conversation as a failed Read does.
+	byCode
+)
+
+// send is a Read call of the model's items.
 func (a *actor) send(ctx context.Context, items []json.RawMessage) (Reply, bool, string) {
+	return a.sendBy(ctx, items, byModel)
+}
+
+// sendBy is one Read call: counted against the conversation and the run, refused when the load moved or the call
+// failed (the actor's fatal says which, and ok is false). A refused read counts like any other.
+func (a *actor) sendBy(ctx context.Context, items []json.RawMessage, by author) (Reply, bool, string) {
 	if len(items) == 0 || len(items) > MaxItems {
 		return Reply{}, false, fmt.Sprintf("a read takes 1 to %d items", MaxItems)
 	}
@@ -334,13 +354,27 @@ func (a *actor) send(ctx context.Context, items []json.RawMessage) (Reply, bool,
 		a.readErr, a.fatal = &ReadError{Why: ReadUnavailable, Err: fmt.Errorf("%d answers to %d items", len(reply.Outcomes), len(items))}, StopReadFailed
 		return Reply{}, false, ""
 	}
+	if by == byCode {
+		for _, o := range reply.Outcomes {
+			if r, refused := o.(findings.Refused); refused {
+				a.readErr, a.fatal = &ReadError{Why: ReadInvalid, Err: fmt.Errorf("a read the code wrote was refused as invalid: %s", r.Why)}, StopReadFailed
+				return Reply{}, false, ""
+			}
+		}
+	}
 	return reply, true, ""
 }
 
-// read sends items as one Read call and gives each outcome back as a result a model reads: an answer under a
-// handle, or the engine's refusal (too_broad, budget, a missing prop) as a result, never an error.
+// read sends the model's items as one Read call and gives each outcome back as a result a model reads: an answer
+// under a handle, or the engine's refusal (too_broad, budget, a missing prop, a malformed read) as a result, never
+// an error.
 func (a *actor) read(ctx context.Context, items []json.RawMessage, labels []string) toolResult {
-	reply, sent, why := a.send(ctx, items)
+	return a.readBy(ctx, items, labels, byModel)
+}
+
+// readBy is read for items written by by.
+func (a *actor) readBy(ctx context.Context, items []json.RawMessage, labels []string, by author) toolResult {
+	reply, sent, why := a.sendBy(ctx, items, by)
 	switch {
 	case a.fatal != "":
 		return toolResult{end: true}
@@ -386,6 +420,12 @@ func (a *actor) read(ctx context.Context, items []json.RawMessage, labels []stri
 			if o.Code == "too_broad" {
 				res["count"] = o.Count
 			}
+		case findings.Refused:
+			// the engine's words echo what the model wrote, and are data to it: no handle, no citing, no quoting
+			a.invalid++
+			a.forbidden.Add(o.Why)
+			res["outcome"] = "refused"
+			res["reason"] = untrusted(clip(o.Why, maxRefusal))
 		}
 		out[i] = res
 	}
@@ -449,4 +489,15 @@ func checkStrings(raw json.RawMessage) error {
 		return nil
 	}
 	return visit(doc)
+}
+
+// clip cuts s to at most n bytes, at a rune boundary.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

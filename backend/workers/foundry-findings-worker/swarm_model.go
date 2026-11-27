@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	"google.golang.org/grpc/status"
+
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/findings"
@@ -51,7 +53,7 @@ func (m *ModelHalf) bind(e Env, hunter bool) (swarm.Env, error) {
 		}
 	}
 	env := swarm.Env{
-		Ask: ask, Verify: verify, Reader: swarmReader{e.Reader}, Ledger: swarmLedger{e.Ledger}, Notebook: swarmNotebook{e.Notebook},
+		Ask: ask, Verify: verify, Reader: swarmReader{r: e.Reader, stamp: e.Scene.Stamp}, Ledger: swarmLedger{e.Ledger}, Notebook: swarmNotebook{e.Notebook},
 		Gate: swarm.GateFunc(e.Gate.Verify),
 		Scene: swarm.Scene{
 			Stamp: e.Scene.Stamp, Tests: e.Scene.Tests, Schema: e.Scene.Schema, Plan: e.Scene.Plan, Names: e.Scene.Names, Syncs: e.Scene.Syncs,
@@ -82,6 +84,9 @@ func (m *ModelHalf) Run(ctx context.Context, e Env, in RunIn) (RunOut, error) {
 		return RunOut{}, err
 	}
 	out := RunOut{USDMicros: res.Spent, Lenses: len(res.Agents), End: string(res.End)}
+	for _, a := range res.Agents {
+		out.Invalid += a.Invalid
+	}
 	if res.Starve != nil {
 		out.Starved = res.Starve.String()
 	}
@@ -97,6 +102,7 @@ func (m *ModelHalf) Run(ctx context.Context, e Env, in RunIn) (RunOut, error) {
 			cand.JSON = jsonOf(map[string]any{"reason": string(v.Reason), "detail": truncate(v.Detail, 300), "refuter": p.Refuter.Outcome})
 		}
 		out.Candidates = append(out.Candidates, cand)
+		out.Invalid += p.Refuter.Invalid
 	}
 	return out, nil
 }
@@ -238,9 +244,16 @@ func readStop(re *swarm.ReadError) error {
 	return nil
 }
 
-// swarmReader is the worker's Reader as the swarm reads it: failures in its own words, and a load that moved as a write
-// that overlapped the call (which ends the swarm's work as stale).
-type swarmReader struct{ r Reader }
+// swarmReader is the worker's Reader as the swarm reads it: failures in its own words, a load that moved as a write
+// that overlapped the call (which ends the swarm's work as stale), and a call refused as malformed split to find the
+// items at fault, which come back as findings.Refused with the refusal's words. foundry-read and the engine refuse the
+// whole call and name no item, and what a model writes can be malformed where the code's own reads cannot, so the swarm
+// tells the model of it and goes on.
+type swarmReader struct {
+	r Reader
+	// stamp is the run's load, which a reply of refusals alone is made on: nothing was read.
+	stamp findings.Stamp
+}
 
 func (s swarmReader) Read(ctx context.Context, items []json.RawMessage) (swarm.Reply, error) {
 	reply, err := s.r.Read(ctx, items)
@@ -248,12 +261,35 @@ func (s swarmReader) Read(ctx context.Context, items []json.RawMessage) (swarm.R
 	switch {
 	case errors.Is(err, ErrStale):
 		return swarm.Reply{Overlapped: true}, nil
+	case errors.As(err, &re) && re.Why == ReadInvalid:
+		return s.refuse(ctx, items, re)
 	case errors.As(err, &re):
 		return swarm.Reply{}, swarmReadError(re)
 	case err != nil:
 		return swarm.Reply{}, &swarm.ReadError{Why: swarm.ReadUnavailable, Err: err}
 	}
 	return swarm.Reply{Stamp: reply.Stamp, Outcomes: reply.Outcomes, Overlapped: reply.Overlapped}, nil
+}
+
+// refuse finds the items a refused call is refused for by reading its halves, down to one item. Each refused call
+// reaches no Helix request, so the search costs none.
+func (s swarmReader) refuse(ctx context.Context, items []json.RawMessage, re *ReadError) (swarm.Reply, error) {
+	if len(items) == 1 {
+		return swarm.Reply{Stamp: s.stamp, Outcomes: []findings.Outcome{findings.Refused{Why: status.Convert(re.Err).Message()}}}, nil
+	}
+	first, err := s.Read(ctx, items[:len(items)/2])
+	if err != nil {
+		return swarm.Reply{}, err
+	}
+	second, err := s.Read(ctx, items[len(items)/2:])
+	if err != nil {
+		return swarm.Reply{}, err
+	}
+	stamp := first.Stamp
+	if stamp == s.stamp {
+		stamp = second.Stamp
+	}
+	return swarm.Reply{Stamp: stamp, Outcomes: append(first.Outcomes, second.Outcomes...), Overlapped: first.Overlapped || second.Overlapped}, nil
 }
 
 func swarmReadError(re *ReadError) *swarm.ReadError {
@@ -267,6 +303,8 @@ func swarmReadError(re *ReadError) *swarm.ReadError {
 		why = swarm.ReadThrottled
 	case ReadContended:
 		why = swarm.ReadContended
+	case ReadInvalid:
+		why = swarm.ReadInvalid
 	}
 	return &swarm.ReadError{Why: why, Err: re.Err}
 }
