@@ -498,7 +498,7 @@ test("keeps Connectors at the sidebar's foot, above Feedback, on a desk and in a
     drawer
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("link"),
-  ).toHaveCount(4);
+  ).toHaveCount(5);
   await drawer
     .getByRole("navigation", { name: "Data" })
     .getByRole("link", { name: "Connectors" })
