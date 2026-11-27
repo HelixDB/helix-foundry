@@ -106,7 +106,7 @@ CREATE TABLE foundry_finding_runs (
   reason         VARCHAR(8)   CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   status         VARCHAR(10)  CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
   agent          VARCHAR(8)   CHARACTER SET ascii COLLATE ascii_bin NULL,
-  agent_reason   VARCHAR(64)  NULL,
+  agent_reason   VARCHAR(128) NULL,
   -- 1 while running, NULL after.
   active_key     TINYINT      NULL,
   lease_owner    VARCHAR(64)  NULL,

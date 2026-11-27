@@ -18,6 +18,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/findings/swarm"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/migrations"
@@ -232,6 +233,23 @@ func TestRunOnTheRealStore(t *testing.T) {
 	assert.Equal(t, "published", status)
 	assert.Equal(t, "skipped", agent)
 	assert.Equal(t, reasonNoSignals, reason, "nothing new to ask a model about")
+}
+
+// Every reason a provider is excluded is a sentence the page shows: the run's row holds each whole.
+func TestExcludedReasonsOnTheRealStore(t *testing.T) {
+	paused := model.FoundryFindingsAgentPaused
+	for tag, excluded := range map[string]swarm.Excluded{"EXA": swarm.ExcludedAssistant, "EXO": swarm.ExcludedOllama, "EXS": swarm.ExcludedSlots} {
+		w := newDBWorld(t, tag)
+		w.point()
+		claim := w.claim(model.FoundryFindingsFull)
+		want := reasonExcluded + excluded.Error()
+		_, err := w.db.FinishFoundryFindingRun(context.Background(), w.fx.r.workerID, claim.Run.ID,
+			model.FoundryFindingsRunEnd{Status: model.FoundryFindingsPublished, Agent: &paused, AgentReason: want})
+		require.NoError(t, err, want)
+		var reason string
+		require.NoError(t, testDB.QueryRow(`SELECT agent_reason FROM foundry_finding_runs WHERE id=?`, claim.Run.ID).Scan(&reason))
+		assert.Equal(t, want, reason)
+	}
 }
 
 // A new load becoming current while a run reads it ends the run and publishes nothing of the old one.
