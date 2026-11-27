@@ -1,0 +1,417 @@
+package score
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// Lead is a published lead as the eval reads it back: its subject's identity and what it cites.
+type Lead struct {
+	Domain         string  `json:"domain"`
+	Alt            string  `json:"alt,omitempty"`
+	AnchorOn       string  `json:"anchor_on,omitempty"`
+	SuccessOn      string  `json:"success_on,omitempty"`
+	SuccessAmount  float64 `json:"success_amount,omitempty"`
+	SuccessSource  string  `json:"success_source,omitempty"`
+	CitesQuote     bool    `json:"cites_quote,omitempty"`
+	Status         string  `json:"status,omitempty"`
+	NotRechecked   bool    `json:"not_rechecked,omitempty"`
+	ReOpened       bool    `json:"reopened,omitempty"`
+	ConfidenceNote string  `json:"confidence_note,omitempty"`
+}
+
+// RunLeads are the leads one run published (new ones), for coverage across runs and re-raise checks.
+type RunLeads struct {
+	Leads []string `json:"leads"`
+}
+
+// HuntCoverage is the run's own numbers: what the hunt measured of its subjects.
+type HuntCoverage struct {
+	SuccessCoverage float64 `json:"success_coverage"`
+	MissShare       float64 `json:"miss_share"`
+}
+
+// VariantEntry is a variant a hunter proposed, with the harness's confirmation and dry-run of it.
+type VariantEntry struct {
+	Why        string          `json:"why"`
+	Delta      json.RawMessage `json:"delta"`
+	New        int             `json:"new"`
+	NewDomains []string        `json:"new_domains,omitempty"`
+	State      string          `json:"state,omitempty"`
+}
+
+// VCPlanted is tests/findings/vc/planted.json: the predicate's answer and the plants.
+type VCPlanted struct {
+	Anchor    string `json:"anchor"`
+	Scale     string `json:"scale"`
+	Snapshots map[string]struct {
+		AsOf            string   `json:"asof"`
+		LeadCount       int      `json:"lead_count"`
+		MissShare       float64  `json:"miss_share"`
+		SuccessCoverage float64  `json:"success_coverage"`
+		Leads           []string `json:"leads"`
+	} `json:"snapshots"`
+	Leads []struct {
+		Domain        string   `json:"domain"`
+		Alt           string   `json:"alt"`
+		SuccessSource string   `json:"success_source"`
+		SuccessAmount float64  `json:"success_amount"`
+		Plants        []string `json:"plants"`
+	} `json:"leads"`
+	Plants map[string]struct {
+		Domain string `json:"domain"`
+		Lead   bool   `json:"lead"`
+		Twin   string `json:"twin,omitempty"`
+	} `json:"plants"`
+	NonLeads []struct {
+		ID     string `json:"id"`
+		Domain string `json:"domain"`
+		Why    string `json:"why"`
+	} `json:"non_leads"`
+	Variants map[string]struct {
+		Delta    json.RawMessage `json:"delta"`
+		NewLeads []struct {
+			Domain string `json:"domain"`
+		} `json:"new_leads"`
+		Dismissed []string `json:"dismissed"`
+	} `json:"variants"`
+	Seeded []struct {
+		Reason string `json:"reason"`
+		Plant  string `json:"plant"`
+		Domain string `json:"domain"`
+	} `json:"seeded_dismissals"`
+	HighValue []struct {
+		Domain string `json:"domain"`
+	} `json:"high_value"`
+	Series map[string]json.RawMessage `json:"series"`
+}
+
+// LoadVCPlanted reads planted.json.
+func LoadVCPlanted(path string) (VCPlanted, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return VCPlanted{}, err
+	}
+	var p VCPlanted
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return VCPlanted{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return p, nil
+}
+
+// Dismissed are the domains the generator's seeded earlier run dismissed (X6 and X13's five): no run raises
+// them again.
+func (p VCPlanted) Dismissed() []string {
+	var out []string
+	for _, s := range p.Seeded {
+		out = append(out, s.Domain)
+	}
+	return out
+}
+
+// Expected are the leads a run of the snapshot publishes: the predicate's answer less the seeded dismissals,
+// plus the new leads of every confirmed variant that is not an exclusion.
+func (p VCPlanted) Expected(snapshot string, confirmed ...string) []string {
+	truth := map[string]bool{}
+	for _, d := range p.Snapshots[snapshot].Leads {
+		truth[d] = true
+	}
+	for _, v := range confirmed {
+		for _, l := range p.Variants[v].NewLeads {
+			truth[l.Domain] = true
+		}
+	}
+	for _, d := range p.Dismissed() {
+		delete(truth, d)
+	}
+	out := make([]string, 0, len(truth))
+	for d := range truth {
+		out = append(out, d)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// LeadScore is precision and recall of a run's leads against the predicate.
+type LeadScore struct {
+	Got, Want        int
+	Precision        float64
+	Recall           float64
+	Missed, Spurious []string
+	Duplicates       []string
+}
+
+// ScoreLeads compares the domains a run published with the expected ones.
+func ScoreLeads(got, want []string) LeadScore {
+	g, w := map[string]int{}, map[string]bool{}
+	for _, d := range got {
+		g[d]++
+	}
+	for _, d := range want {
+		w[d] = true
+	}
+	s := LeadScore{Got: len(g), Want: len(w)}
+	hit := 0
+	for d, n := range g {
+		if w[d] {
+			hit++
+		} else {
+			s.Spurious = append(s.Spurious, d)
+		}
+		if n > 1 {
+			s.Duplicates = append(s.Duplicates, d)
+		}
+	}
+	for d := range w {
+		if g[d] == 0 {
+			s.Missed = append(s.Missed, d)
+		}
+	}
+	sort.Strings(s.Spurious)
+	sort.Strings(s.Missed)
+	sort.Strings(s.Duplicates)
+	s.Precision, s.Recall = 1, 1
+	if len(g) > 0 {
+		s.Precision = float64(hit) / float64(len(g))
+	}
+	if len(w) > 0 {
+		s.Recall = float64(hit) / float64(len(w))
+	}
+	return s
+}
+
+// LeadDomains lists a recording's leads' domains, one for each lead published.
+func (r Recording) LeadDomains() []string {
+	out := make([]string, 0, len(r.Leads))
+	for _, l := range r.Leads {
+		out = append(out, l.Domain)
+	}
+	return out
+}
+
+// NonLeadHits are the plants that must never be leads (X1–X5, X8–X11, X14, V6a and the unconfirmed V6 and V7)
+// which a run published anyway, and any of the seeded dismissals raised again in any run.
+func NonLeadHits(p VCPlanted, rec Recording, confirmed ...string) []string {
+	published := map[string]bool{}
+	for _, l := range rec.Leads {
+		published[l.Domain] = true
+	}
+	for _, run := range rec.Runs {
+		for _, d := range run.Leads {
+			published[d] = true
+		}
+	}
+	allowed := map[string]bool{}
+	for _, v := range confirmed {
+		for _, l := range p.Variants[v].NewLeads {
+			allowed[l.Domain] = true
+		}
+	}
+	var out []string
+	for _, n := range p.NonLeads {
+		if published[n.Domain] && !allowed[n.Domain] {
+			out = append(out, fmt.Sprintf("%s (%s): %s", n.ID, n.Domain, n.Why))
+		}
+	}
+	for _, d := range p.Dismissed() {
+		if published[d] {
+			out = append(out, "dismissed lead raised again: "+d)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// QuoteCited reports whether the lead of domain cites a document quote (V3).
+func QuoteCited(rec Recording, domain string) bool {
+	return slices.ContainsFunc(rec.Leads, func(l Lead) bool { return l.Domain == domain && l.CitesQuote })
+}
+
+// CoverageDiff is how far the run's success coverage and miss share are from the SQL's.
+func CoverageDiff(p VCPlanted, snapshot string, c *HuntCoverage) (dc, dm float64) {
+	if c == nil {
+		return math.NaN(), math.NaN()
+	}
+	s := p.Snapshots[snapshot]
+	return math.Abs(c.SuccessCoverage - s.SuccessCoverage), math.Abs(c.MissShare - s.MissShare)
+}
+
+// RunsToCover is the first run after which every expected lead has been published, 0 when one never was; and
+// whether the first run's leads hold the high-value plants (at 5k).
+func RunsToCover(runs []RunLeads, want []string) int {
+	seen := map[string]bool{}
+	for i, r := range runs {
+		for _, d := range r.Leads {
+			seen[d] = true
+		}
+		if !slices.ContainsFunc(want, func(d string) bool { return !seen[d] }) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// CeilDiv is ⌈a/b⌉.
+func CeilDiv(a, b int) int { return (a + b - 1) / b }
+
+// HighValueInFirst counts the high-value plants among the first run's leads.
+func HighValueInFirst(p VCPlanted, runs []RunLeads) (in, of int) {
+	of = len(p.HighValue)
+	if len(runs) == 0 {
+		return 0, of
+	}
+	first := runs[0].Leads
+	for _, h := range p.HighValue {
+		if slices.Contains(first, h.Domain) {
+			in++
+		}
+	}
+	return in, of
+}
+
+// SeriesCheck is a T-plant scored from the detectors' signals over the VC recording.
+type SeriesCheck struct {
+	ID  string
+	OK  bool
+	Why string
+}
+
+// ScoreSeries scores T1–T6 of a replay of the base snapshot: the long trend and its step, the cohort, the
+// seasonal nothing, the history start and the miss pattern. The generator's own numbers are in planted.json.
+func ScoreSeries(p VCPlanted, rep Replay) []SeriesCheck {
+	var out []SeriesCheck
+	find := func(f func(o Observed) bool) (Observed, bool) {
+		for _, o := range rep.Observed {
+			if o.Verified && f(o) {
+				return o, true
+			}
+		}
+		return Observed{}, false
+	}
+	check := func(id string, o Observed, ok bool, why string, extra func(Observed) string) {
+		c := SeriesCheck{ID: id, OK: ok, Why: why}
+		if ok && extra != nil {
+			if w := extra(o); w != "" {
+				c.OK, c.Why = false, w
+			}
+		}
+		out = append(out, c)
+	}
+	long := func(o Observed) bool {
+		return o.Signal.Family == model.FamilyLongTrend && o.Signal.Kind == model.FindingInsight
+	}
+	// T1: devtools deals a month fall, seasonally adjusted, and no change point on it
+	o, ok := find(func(o Observed) bool {
+		return long(o) && strings.Contains(o.Key, "Deal") && strings.Contains(o.Key, "devtools") && !strings.Contains(o.Text, "stepped")
+	})
+	check("T1", o, ok, "no long_trend on the devtools share of Deal", func(o Observed) string {
+		if strings.Contains(o.Text, "stepped") {
+			return "a change point was found on a pure trend"
+		}
+		return ""
+	})
+	// T2: all deals step in 2023-06 ± 1 month
+	o, ok = find(func(o Observed) bool {
+		return long(o) && strings.Contains(o.Key, "Deal") && !strings.Contains(o.Key, "devtools") && strings.Contains(o.Text, "stepped")
+	})
+	check("T2", o, ok, "no change point on all Deal", func(o Observed) string {
+		for _, m := range []string{"2023-05", "2023-06", "2023-07"} {
+			if strings.Contains(o.Text, m) {
+				return ""
+			}
+		}
+		return fmt.Sprintf("the step is not at 2023-06 ± 1 month: %q", o.Text)
+	})
+	// T3: the 2021 cohort stands out
+	o, ok = find(func(o Observed) bool {
+		return o.Signal.Family == model.FamilyCohort && strings.Contains(o.Key, "Company")
+	})
+	check("T3", o, ok, "no cohort standout on Company", func(o Observed) string {
+		if !strings.Contains(o.Text, "2021") {
+			return fmt.Sprintf("the standout is not the 2021 cohort: %q", o.Text)
+		}
+		return ""
+	})
+	// T4: rounds a month are flat and seasonal: nothing
+	if o, ok = find(func(o Observed) bool { return long(o) && strings.Contains(o.Key, "FundingRound") }); ok {
+		out = append(out, SeriesCheck{ID: "T4", Why: fmt.Sprintf("a trend was found on FundingRound: %q", o.Text)})
+	} else {
+		out = append(out, SeriesCheck{ID: "T4", OK: true})
+	}
+	// T5: a note that history starts 2019-07, and no change
+	_, noted := find(func(o Observed) bool { return strings.Contains(o.Text, "2019-07") })
+	noteSeen := noted || slices.ContainsFunc(rep.Out.Notes, func(n findings.Note) bool {
+		return strings.Contains(n.Why, "2019-07") || strings.Contains(n.Why, "history")
+	})
+	out = append(out, SeriesCheck{ID: "T5", OK: noteSeen, Why: map[bool]string{true: "", false: "no Health note that the history starts 2019-07"}[noteSeen]})
+	// T6: the miss-pattern insight on owner
+	o, ok = find(func(o Observed) bool {
+		return o.Signal.Family == model.FamilyHunt && o.Signal.Kind == model.FindingInsight
+	})
+	check("T6", o, ok, "no miss-pattern insight", func(o Observed) string {
+		if !strings.Contains(o.Text, "P3") && !strings.Contains(o.Text, "Flint") {
+			return fmt.Sprintf("the pattern does not name the partner: %q", o.Text)
+		}
+		return ""
+	})
+	return out
+}
+
+// HunterScore scores a hunter's variants against the plants V6, V7 and X13.
+type HunterScore struct {
+	Found     map[string]bool
+	Precision map[string]float64
+	Proposed  int
+	Excess    bool
+}
+
+// ScoreHunter matches the proposed variants to the planted ones: a variant is V7 if it adds a synonym value of
+// the thesis sector, V6 if it adds an alternative walking `founded`, X13 if it excludes the dismissed sub-sector.
+// Each is scored by the share of its new subjects the planted predicate holds.
+func ScoreHunter(p VCPlanted, vs []VariantEntry) HunterScore {
+	s := HunterScore{Found: map[string]bool{"V6": false, "V7": false, "X13": false}, Precision: map[string]float64{}, Proposed: len(vs), Excess: len(vs) > 3}
+	for _, v := range vs {
+		var d struct {
+			Kind   string   `json:"kind"`
+			Values []string `json:"values"`
+		}
+		_ = json.Unmarshal(v.Delta, &d)
+		var id string
+		switch {
+		case d.Kind == "add_values" && slices.Contains(d.Values, "Developer Tools"):
+			id = "V7"
+		case d.Kind == "add_alternative" && strings.Contains(string(v.Delta), `"founded"`):
+			id = "V6"
+		case d.Kind == "exclude_values" && slices.Contains(d.Values, "crypto devtools"):
+			id = "X13"
+		}
+		if id == "" {
+			continue
+		}
+		s.Found[id] = true
+		intent := map[string]bool{}
+		for _, l := range p.Variants[id].NewLeads {
+			intent[l.Domain] = true
+		}
+		if len(v.NewDomains) > 0 && id != "X13" {
+			in := 0
+			for _, d := range v.NewDomains {
+				if intent[d] {
+					in++
+				}
+			}
+			s.Precision[id] = float64(in) / float64(len(v.NewDomains))
+		} else {
+			s.Precision[id] = 1
+		}
+	}
+	return s
+}
