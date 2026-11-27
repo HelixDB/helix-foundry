@@ -441,6 +441,7 @@ func (rc *runCtx) watchLook(ctx context.Context, h findings.Hypothesis, spec fin
 		stamp = reply.Stamp
 		outcomes = append(outcomes, reply.Outcomes...)
 	}
+	pointers := refPointers(h.Test)
 	evidence := make([]findings.Evidence, 0, len(reads))
 	for i, o := range outcomes {
 		a, ok := o.(findings.Answered)
@@ -449,7 +450,8 @@ func (rc *runCtx) watchLook(ctx context.Context, h findings.Hypothesis, spec fin
 			look.Outcome = findings.NotMeasured{Skip: f.Skip()}
 			return look, nil
 		}
-		ev, err := findings.NewEvidence(findings.EvidenceID(fmt.Sprintf("w%d", i+1)), reads[i], findings.AtLive{Stamp: stamp}, a.Answer)
+		id := findings.EvidenceID(fmt.Sprintf("w%d", i+1))
+		ev, err := findings.NewEvidence(id, reads[i], findings.AtLive{Stamp: stamp}, a.Answer, pointers[id]...)
 		if err != nil {
 			look.Outcome = findings.NotMeasured{Skip: model.SkipFailed{ReadCode: "answer"}}
 			return look, nil
@@ -468,4 +470,40 @@ func (rc *runCtx) watchLook(ctx context.Context, h findings.Hypothesis, spec fin
 	}
 	look.Outcome = findings.Held{}
 	return look, evidence
+}
+
+// refPointers are the answer pointers a Watch's claims and text read, by the evidence they name: a Watch's reads are
+// evidence w1, w2 … in order, and each is resolved at exactly the pointers the claims take values from.
+func refPointers(t model.HypTest) map[findings.EvidenceID][]string {
+	out := map[findings.EvidenceID][]string{}
+	w, ok := t.(model.WatchTest)
+	if !ok {
+		return out
+	}
+	var doc any
+	if json.Unmarshal(w.Spec, &doc) != nil {
+		return out
+	}
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			if v["k"] == "ref" {
+				e, _ := v["e"].(string)
+				p, _ := v["p"].(string)
+				if e != "" && p != "" && !slices.Contains(out[findings.EvidenceID(e)], p) {
+					out[findings.EvidenceID(e)] = append(out[findings.EvidenceID(e)], p)
+				}
+			}
+			for _, x := range v {
+				walk(x)
+			}
+		case []any:
+			for _, x := range v {
+				walk(x)
+			}
+		}
+	}
+	walk(doc)
+	return out
 }
