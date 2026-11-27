@@ -23,7 +23,7 @@ import (
 //     year, apart from those 500.
 //   - The notebook keeps at most 70 watching hypotheses, 500 dismissed ones,
 //     and a dropped one for 90 days.
-//   - Runs are kept to the newest 50; unplanned series for 90 days.
+//   - Runs are kept to the newest 50, and those of the last two days (the day's requests are summed from them); unplanned series for 90 days.
 //
 // An ontology's own are pruned as one of its runs ends
 // (pruneFoundryFindingsOntology), so a pass never reads another's rows.
@@ -54,8 +54,8 @@ func (s *mysqlDB) pruneFoundryFindingsOntology(ctx context.Context, ontologyID s
 		// A run's candidates go with it.
 		for _, q := range []string{
 			`DELETE c FROM foundry_finding_candidates c JOIN foundry_finding_runs r ON r.id=c.run_id
-WHERE r.ontology_id=? AND r.active_key IS NULL AND (r.started_at < ? OR (r.started_at = ? AND r.id < ?))`,
-			`DELETE FROM foundry_finding_runs WHERE ontology_id=? AND active_key IS NULL AND (started_at < ? OR (started_at = ? AND id < ?))`,
+WHERE r.ontology_id=? AND r.active_key IS NULL AND (r.started_at < ? OR (r.started_at = ? AND r.id < ?)) AND r.started_at < NOW(6) - INTERVAL 2 DAY`,
+			`DELETE FROM foundry_finding_runs WHERE ontology_id=? AND active_key IS NULL AND (started_at < ? OR (started_at = ? AND id < ?)) AND started_at < NOW(6) - INTERVAL 2 DAY`,
 		} {
 			if _, err := s.db.ExecContext(ctx, q, ontologyID, at.Time, at.Time, id.String); err != nil {
 				return fmt.Errorf("prune findings runs: %w", err)

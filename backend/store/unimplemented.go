@@ -2540,7 +2540,7 @@ func (u Unimplemented) ClaimFoundryFindingRun(context.Context, string, string, t
 	u.unimplemented("ClaimFoundryFindingRun")
 	return nil, nil
 }
-func (u Unimplemented) RenewFoundryFindingRun(context.Context, string, string, time.Duration) error {
+func (u Unimplemented) RenewFoundryFindingRun(context.Context, string, string, time.Duration, uint32) error {
 	u.unimplemented("RenewFoundryFindingRun")
 	return nil
 }
@@ -2550,6 +2550,26 @@ func (u Unimplemented) FinishFoundryFindingRun(context.Context, string, string, 
 }
 func (u Unimplemented) GetFoundryFindingRun(context.Context, string, string) (*model.FoundryFindingsRun, error) {
 	u.unimplemented("GetFoundryFindingRun")
+	return nil, nil
+}
+func (u Unimplemented) GetLastPublishedFoundryFindingRun(context.Context, string) (*model.FoundryFindingsRun, error) {
+	u.unimplemented("GetLastPublishedFoundryFindingRun")
+	return nil, nil
+}
+func (u Unimplemented) FoundryFindingHelixRequestsSince(context.Context, string, time.Time) (uint64, error) {
+	u.unimplemented("FoundryFindingHelixRequestsSince")
+	return 0, nil
+}
+func (u Unimplemented) FoundryFindingRecheckRequestsSince(context.Context, string, time.Time) (uint64, error) {
+	u.unimplemented("FoundryFindingRecheckRequestsSince")
+	return 0, nil
+}
+func (u Unimplemented) FoundryFindingAgentRanSince(context.Context, string, time.Time) (bool, error) {
+	u.unimplemented("FoundryFindingAgentRanSince")
+	return false, nil
+}
+func (u Unimplemented) StaleFoundryFinding(context.Context, string, string, model.FindingStaleReason) (*model.FoundryFinding, error) {
+	u.unimplemented("StaleFoundryFinding")
 	return nil, nil
 }
 func (u Unimplemented) GetLatestFoundryFindingRun(context.Context, string) (*model.FoundryFindingsRun, error) {

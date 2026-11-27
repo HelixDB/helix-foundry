@@ -111,7 +111,7 @@ func TestFoundryFindingRunClaim(t *testing.T) {
 		old, err := f.db.GetFoundryFindingRun(ctx, f.ontology.ID, first.Run.ID)
 		require.NoError(t, err)
 		assert.Equal(t, model.FoundryFindingsStale, old.Status)
-		assert.ErrorIs(t, f.db.RenewFoundryFindingRun(ctx, "w1", first.Run.ID, time.Minute), store.ErrStale, "the first worker lost it")
+		assert.ErrorIs(t, f.db.RenewFoundryFindingRun(ctx, "w1", first.Run.ID, time.Minute, 0), store.ErrStale, "the first worker lost it")
 		_, err = f.db.FinishFoundryFindingRun(ctx, "w1", first.Run.ID, model.FoundryFindingsRunEnd{Status: model.FoundryFindingsPublished})
 		assert.ErrorIs(t, err, store.ErrStale)
 	})
@@ -292,14 +292,14 @@ func TestFoundryFindingRunFinish(t *testing.T) {
 	t.Run("a renewal moves the lease and the claim with it", func(t *testing.T) {
 		f := newFindingsFixture(t, "FF6")
 		claim := f.claim(t, "w1", "R-FF6")
-		require.NoError(t, f.db.RenewFoundryFindingRun(ctx, "w1", claim.Run.ID, time.Hour))
+		require.NoError(t, f.db.RenewFoundryFindingRun(ctx, "w1", claim.Run.ID, time.Hour, 0))
 		var lease, owedLease time.Time
 		require.NoError(t, testDB.QueryRow(`SELECT r.lease_until, o.lease_until FROM foundry_finding_runs r JOIN foundry_finding_owed o ON o.ontology_id=r.ontology_id WHERE r.id=?`,
 			claim.Run.ID).Scan(&lease, &owedLease))
 		assert.True(t, lease.After(time.Now().Add(59*time.Minute)))
 		assert.True(t, owedLease.After(time.Now().Add(59*time.Minute)))
-		assert.ErrorIs(t, f.db.RenewFoundryFindingRun(ctx, "someone else", claim.Run.ID, time.Minute), store.ErrStale)
-		assert.ErrorIs(t, f.db.RenewFoundryFindingRun(ctx, "w1", id26("R-none"), time.Minute), store.ErrStale)
+		assert.ErrorIs(t, f.db.RenewFoundryFindingRun(ctx, "someone else", claim.Run.ID, time.Minute, 0), store.ErrStale)
+		assert.ErrorIs(t, f.db.RenewFoundryFindingRun(ctx, "w1", id26("R-none"), time.Minute, 0), store.ErrStale)
 	})
 
 	t.Run("only the newest 50 runs are kept", func(t *testing.T) {
@@ -309,7 +309,7 @@ func TestFoundryFindingRunFinish(t *testing.T) {
 			run := "R-FF7-" + string(rune('A'+i/26)) + string(rune('a'+i%26))
 			f.claim(t, "w1", run)
 			f.finishRun(t, "w1", run)
-			_, err := testDB.Exec(`UPDATE foundry_finding_runs SET started_at=NOW(6) - INTERVAL ? SECOND WHERE id=?`, 1000-i, id26(run))
+			_, err := testDB.Exec(`UPDATE foundry_finding_runs SET started_at=NOW(6) - INTERVAL ? SECOND WHERE id=?`, 3*86400+1000-i, id26(run))
 			require.NoError(t, err)
 		}
 		assert.LessOrEqual(t, count(t, `SELECT COUNT(*) FROM foundry_finding_runs WHERE ontology_id=?`, f.ontology.ID), 51, "kept to 50, plus the newest")

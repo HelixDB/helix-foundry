@@ -208,7 +208,9 @@ type FoundryFinding struct {
 	FirstRunID, LastRunID, LastLoadID                      string
 	FirstSeenAt, LastSeenAt, LastMeasuredAt, LastCheckedAt time.Time
 	CheckFailures                                          uint8
-	Proof                                                  *FoundryFindingsProof
+	// Identities are the identities of the signals a detector finding rests on.
+	Identities []string
+	Proof      *FoundryFindingsProof
 }
 
 // FoundryFindingsState is what the gate and the detectors need to know of a
@@ -225,6 +227,8 @@ type FoundryFindingsState struct {
 	LastMeasuredAt time.Time
 	LastCheckedAt  time.Time
 	CheckFailures  uint8
+	// Identities are the identities of the signals a detector finding rests on.
+	Identities []string
 }
 
 // FoundryFindingsFilter selects the findings of one ontology. Zero fields
@@ -237,7 +241,7 @@ type FoundryFindingsFilter struct {
 	Kind     FindingKind
 	Tab      FindingTab
 	GoalID   string
-	// SubjectType and SubjectID select a lead by its subject (by hash).
+	// SubjectType and SubjectID select a lead by its subject: by its identity's hash, or by its entity id while it is open.
 	SubjectType, SubjectID string
 	// PageSize is at most 50.
 	PageSize  int

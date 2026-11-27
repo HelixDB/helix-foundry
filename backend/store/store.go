@@ -784,10 +784,15 @@ type Store interface {
 
 	// Decision discovery (foundry_findings*.go)
 	ClaimFoundryFindingRun(ctx context.Context, workerID, runID string, lease time.Duration) (*model.FoundryFindingsClaim, error)
-	RenewFoundryFindingRun(ctx context.Context, workerID, runID string, lease time.Duration) error
+	RenewFoundryFindingRun(ctx context.Context, workerID, runID string, lease time.Duration, helixRequests uint32) error
 	FinishFoundryFindingRun(ctx context.Context, workerID, runID string, end model.FoundryFindingsRunEnd) (bool, error)
 	GetFoundryFindingRun(ctx context.Context, ontologyID, runID string) (*model.FoundryFindingsRun, error)
 	GetLatestFoundryFindingRun(ctx context.Context, ontologyID string) (*model.FoundryFindingsRun, error)
+	GetLastPublishedFoundryFindingRun(ctx context.Context, ontologyID string) (*model.FoundryFindingsRun, error)
+	FoundryFindingHelixRequestsSince(ctx context.Context, workspaceID string, since time.Time) (uint64, error)
+	FoundryFindingRecheckRequestsSince(ctx context.Context, ontologyID string, since time.Time) (uint64, error)
+	FoundryFindingAgentRanSince(ctx context.Context, ontologyID string, since time.Time) (bool, error)
+	StaleFoundryFinding(ctx context.Context, ontologyID, fingerprint string, reason model.FindingStaleReason) (*model.FoundryFinding, error)
 	FoundryLoadState(ctx context.Context, ontologyID string) (model.FoundryFindingsLoadState, error)
 	FoundryLoadUnchecked(ctx context.Context, loadID string) ([]string, error)
 	FoundryDatabaseBoosted(ctx context.Context, ontologyID string) (bool, error)

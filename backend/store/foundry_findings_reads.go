@@ -78,7 +78,10 @@ func (s *mysqlDB) ListFoundryFindings(ctx context.Context, f model.FoundryFindin
 		cond, base = append(cond, "goal_id=?"), append(base, f.GoalID)
 	}
 	if f.SubjectType != "" {
-		cond, base = append(cond, "subject_hash=?"), append(base, FoundrySubjectHash(f.SubjectType, f.SubjectID))
+		// A lead's hash is of its identity, which is not its entity's id when its goal's criteria name an identifier;
+		// an open lead keeps its entity id as well.
+		cond = append(cond, "(subject_hash=? OR (subject_type=? AND subject_id=?))")
+		base = append(base, FoundrySubjectHash(f.SubjectType, f.SubjectID), f.SubjectType, f.SubjectID)
 	}
 	columns := foundryFindingColumns
 	if f.WithContext {
@@ -185,7 +188,7 @@ func (s *mysqlDB) ListFoundryFindingStates(ctx context.Context, ontologyID strin
 			return model.FoundryFindingsState{}, err
 		}
 		st := model.FoundryFindingsState{Fingerprint: f.Fingerprint, Kind: f.Kind, Family: f.Family, Status: f.Status, GoalID: f.GoalID, Magnitude: f.Magnitude,
-			Score: f.Score, LastMeasuredAt: f.LastMeasuredAt, LastCheckedAt: f.LastCheckedAt, CheckFailures: f.CheckFailures}
+			Score: f.Score, LastMeasuredAt: f.LastMeasuredAt, LastCheckedAt: f.LastCheckedAt, CheckFailures: f.CheckFailures, Identities: f.Identities}
 		if f.Subject != nil {
 			st.SubjectHash = f.Subject.Hash
 		}

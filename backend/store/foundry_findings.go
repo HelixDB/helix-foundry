@@ -378,9 +378,10 @@ func (s *mysqlDB) withFoundryFindingRun(ctx context.Context, workerID, runID str
 }
 
 // RenewFoundryFindingRun extends workerID's lease of run runID to lease from
-// now, and its ontology's claim with it; ErrStale once the run is no longer
-// running under workerID.
-func (s *mysqlDB) RenewFoundryFindingRun(ctx context.Context, workerID, runID string, lease time.Duration) error {
+// now, and its ontology's claim with it, and records the Helix requests the run
+// has made so far (what the workspace's day counts even if the run never ends);
+// ErrStale once the run is no longer running under workerID.
+func (s *mysqlDB) RenewFoundryFindingRun(ctx context.Context, workerID, runID string, lease time.Duration, helixRequests uint32) error {
 	return s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
 		var ontologyID string
@@ -397,7 +398,8 @@ func (s *mysqlDB) RenewFoundryFindingRun(ctx context.Context, workerID, runID st
 		if _, err := tx.lockFoundryFindingRun(ctx, workerID, runID); err != nil {
 			return err
 		}
-		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_finding_runs SET lease_until=NOW(6) + INTERVAL ? MICROSECOND WHERE id=?`, lease.Microseconds(), runID); err != nil {
+		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_finding_runs SET lease_until=NOW(6) + INTERVAL ? MICROSECOND, helix_requests=GREATEST(helix_requests, ?) WHERE id=?`,
+			lease.Microseconds(), helixRequests, runID); err != nil {
 			return err
 		}
 		_, err := tx.db.ExecContext(ctx, `UPDATE foundry_finding_owed SET lease_until=NOW(6) + INTERVAL ? MICROSECOND WHERE ontology_id=? AND lease_owner=?`,

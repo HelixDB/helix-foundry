@@ -50,6 +50,8 @@ type FoundryFindingWrite struct {
 	// every read that shaped the finding (≤ 64 KiB) with ReadKeys their sorted
 	// SHA-256s, QuotedDocs the documents its proof quotes.
 	Text, Body, Targets, Context, ReadKeys, QuotedDocs json.RawMessage
+	// Identities are the identities of the signals a detector finding rests on (a JSON array; none for the rest).
+	Identities json.RawMessage
 	// Proof is the proof (≤ 256 KiB), ProofHash its hash, AskedOn the day it was read as of.
 	Proof     json.RawMessage
 	ProofHash string
@@ -296,9 +298,9 @@ func (s *mysqlDB) writeFoundryFindingContent(ctx context.Context, run *model.Fou
 		}
 	}
 	const cols = `kind, family, tab, origin, challenge, score, relevance, magnitude, confidence, novelty, template, text_json, body_json, targets_json,
-  context_json, read_keys, quoted_docs, goal_id, subject_hash, subject_type, subject_id, criteria_rev, rank_value`
+  context_json, read_keys, quoted_docs, identities, goal_id, subject_hash, subject_type, subject_id, criteria_rev, rank_value`
 	content := []any{string(w.Kind), string(w.Family), string(w.Tab), string(w.Origin), string(w.Challenge), w.Score, w.Relevance, w.Magnitude, w.Confidence,
-		w.Novelty, w.Template, string(w.Text), string(w.Body), string(w.Targets), string(w.Context), string(w.ReadKeys), string(w.QuotedDocs), goalID,
+		w.Novelty, w.Template, string(w.Text), string(w.Body), string(w.Targets), string(w.Context), string(w.ReadKeys), string(w.QuotedDocs), nullJSON(w.Identities), goalID,
 		subjectHash, subjectType, subjectID, criteriaRev, rank}
 	assign := make([]string, 0, 32)
 	for _, c := range strings.Split(strings.ReplaceAll(cols, "\n  ", " "), ", ") {

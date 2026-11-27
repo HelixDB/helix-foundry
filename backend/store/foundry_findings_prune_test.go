@@ -227,7 +227,7 @@ func TestFoundryFindingsEnrichmentPurge(t *testing.T) {
 	// The run in flight can publish nothing more, and the lease is gone.
 	_, err = f.db.PublishFoundryFindingRun(ctx, store.FoundryFindingPublish{WorkerID: "w1", RunID: id26("R-EP9"), Findings: []store.FoundryFindingWrite{insight(t, "b")}})
 	assert.ErrorIs(t, err, store.ErrStale)
-	assert.ErrorIs(t, f.db.RenewFoundryFindingRun(ctx, "w1", id26("R-EP9"), time.Minute), store.ErrStale)
+	assert.ErrorIs(t, f.db.RenewFoundryFindingRun(ctx, "w1", id26("R-EP9"), time.Minute, 0), store.ErrStale)
 	_, err = f.db.FinishFoundryFindingRun(ctx, "w1", id26("R-EP9"), model.FoundryFindingsRunEnd{Status: model.FoundryFindingsPublished})
 	assert.ErrorIs(t, err, store.ErrStale)
 	run, err := f.db.GetFoundryFindingRun(ctx, f.ontology.ID, id26("R-EP9"))

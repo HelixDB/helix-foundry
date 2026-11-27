@@ -27,7 +27,7 @@ const foundryFindingColumns = `ontology_id, workspace_id, fingerprint, kind, fam
   stale_at, decided_by, decided_at, accepted_option, accepted_proof_hash, magnitude_at_dismissal, targets_at_dismissal, dismiss_reason,
   success_on_at_dismissal, score, relevance, magnitude, confidence, novelty, template, text_json, body_json, targets_json, read_keys, quoted_docs,
   goal_id, subject_hash, subject_type, subject_id, criteria_rev, rank_value, first_run_id, last_run_id, last_load_id, first_seen_at, last_seen_at,
-  last_measured_at, last_checked_at, check_failures`
+  last_measured_at, last_checked_at, check_failures, identities`
 
 // scanFoundryFinding reads foundryFindingColumns, then context_json when withContext.
 func scanFoundryFinding(row rowScanner, withContext bool) (*model.FoundryFinding, error) {
@@ -44,11 +44,11 @@ func scanFoundryFindingWith(row rowScanner, withContext bool, extra ...any) (*mo
 	var staleAt, decidedAt, successOn sql.NullTime
 	var magnitudeAt, rank sql.NullFloat64
 	var criteriaRev sql.NullInt64
-	var text, body, targets, readKeys, quoted, context []byte
+	var text, body, targets, readKeys, quoted, context, identities []byte
 	dest := []any{&f.OntologyID, &f.WorkspaceID, &f.Fingerprint, &kind, &family, &tab, &origin, &challenge, &status, &was, &staleReason, &staleDetail,
 		&staleAt, &decidedBy, &decidedAt, &option, &proofHash, &magnitudeAt, &targetsAt, &dismissReason, &successOn, &f.Score, &f.Relevance, &f.Magnitude,
 		&f.Confidence, &f.Novelty, &f.Template, &text, &body, &targets, &readKeys, &quoted, &goalID, &subjectHash, &subjectType, &subjectID, &criteriaRev,
-		&rank, &f.FirstRunID, &f.LastRunID, &f.LastLoadID, &f.FirstSeenAt, &f.LastSeenAt, &f.LastMeasuredAt, &f.LastCheckedAt, &f.CheckFailures}
+		&rank, &f.FirstRunID, &f.LastRunID, &f.LastLoadID, &f.FirstSeenAt, &f.LastSeenAt, &f.LastMeasuredAt, &f.LastCheckedAt, &f.CheckFailures, &identities}
 	if withContext {
 		dest = append(dest, &context)
 	}
@@ -65,6 +65,11 @@ func scanFoundryFindingWith(row rowScanner, withContext bool, extra ...any) (*mo
 	}
 	f.DecidedBy, f.DecidedAt, f.StaleAt = decidedBy.String, timePtr(decidedAt), timePtr(staleAt)
 	f.Text, f.Body, f.Targets, f.ReadKeys, f.QuotedDocs, f.Context = text, body, targets, readKeys, quoted, context
+	if len(identities) > 0 {
+		if err := json.Unmarshal(identities, &f.Identities); err != nil {
+			return nil, fmt.Errorf("finding %s: identities: %w", f.Fingerprint, err)
+		}
+	}
 	f.GoalID = stringPtr(goalID)
 	if subjectHash != nil {
 		f.Subject = &model.FoundryFindingsSubject{Type: subjectType.String, ID: subjectID.String, Hash: subjectHash}
