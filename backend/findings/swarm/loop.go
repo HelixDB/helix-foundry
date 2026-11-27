@@ -320,14 +320,10 @@ const (
 	byCode
 )
 
-// send is a Read call of the model's items.
-func (a *actor) send(ctx context.Context, items []json.RawMessage) (Reply, bool, string) {
-	return a.sendBy(ctx, items, byModel)
-}
-
-// sendBy is one Read call: counted against the conversation and the run, refused when the load moved or the call
-// failed (the actor's fatal says which, and ok is false). A refused read counts like any other.
-func (a *actor) sendBy(ctx context.Context, items []json.RawMessage, by author) (Reply, bool, string) {
+// send is one Read call of items written by by: counted against the conversation and the run, refused when the load
+// moved or the call failed (the actor's fatal says which, and ok is false). A read the engine refuses as malformed
+// counts like any other.
+func (a *actor) send(ctx context.Context, items []json.RawMessage, by author) (Reply, bool, string) {
 	if len(items) == 0 || len(items) > MaxItems {
 		return Reply{}, false, fmt.Sprintf("a read takes 1 to %d items", MaxItems)
 	}
@@ -374,7 +370,7 @@ func (a *actor) read(ctx context.Context, items []json.RawMessage, labels []stri
 
 // readBy is read for items written by by.
 func (a *actor) readBy(ctx context.Context, items []json.RawMessage, labels []string, by author) toolResult {
-	reply, sent, why := a.sendBy(ctx, items, by)
+	reply, sent, why := a.send(ctx, items, by)
 	switch {
 	case a.fatal != "":
 		return toolResult{end: true}
