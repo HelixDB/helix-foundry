@@ -1,6 +1,7 @@
 package findings
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -150,6 +151,22 @@ func TestBatch(t *testing.T) {
 	}
 	require.Equal(t, []int{10, 2, 1, 10, 3}, sizes, "Store items ten a call; a Rust-terminal one alone")
 	require.Empty(t, Batch(nil))
+
+	// a cohort is several reads: a call never carries more than the contract allows
+	cohort := planned("cohort|T|p", model.FamilyCohort, 1, false, TerminalStore)
+	cohort.More = make([]json.RawMessage, 4)
+	var cs []Planned
+	for i := 0; i < 8; i++ {
+		cs = append(cs, cohort)
+	}
+	for _, b := range Batch(cs) {
+		n := 0
+		for _, p := range b {
+			n += len(p.Reads())
+		}
+		require.LessOrEqual(t, n, MaxCallReads)
+	}
+	require.Len(t, Batch(cs), 2, "eight five-read cohorts: four a call")
 }
 
 func TestChooseGrainAndRollover(t *testing.T) {

@@ -14,6 +14,8 @@ const (
 	MaxMeasuresPerRun = 200
 	// MaxStoreBatch is how many Store-terminal items go in one Read call; Rust-terminal ones go alone.
 	MaxStoreBatch = 10
+	// MaxCallReads is how many reads one Read call carries (the contract's limit): a cohort is several.
+	MaxCallReads = 20
 
 	maxWindowTypes   = 8
 	maxWindowProps   = 4
@@ -231,12 +233,14 @@ func windowBound(parts []string, counts map[string]int) bool {
 	return true
 }
 
-// Batch groups picked measures into Read calls: Store-terminal ones ten at a time, in order;
-// a Rust-terminal one alone.
+// Batch groups picked measures into Read calls: Store-terminal ones ten at a time and MaxCallReads reads at most, in
+// order; a Rust-terminal one alone.
 func Batch(ps []Planned) [][]Planned {
 	var out [][]Planned
 	var cur []Planned
+	reads := 0
 	flush := func() {
+		reads = 0
 		if len(cur) > 0 {
 			out = append(out, cur)
 			cur = nil
@@ -248,7 +252,10 @@ func Batch(ps []Planned) [][]Planned {
 			out = append(out, []Planned{p})
 			continue
 		}
-		cur = append(cur, p)
+		if n := 1 + len(p.More); reads+n > MaxCallReads {
+			flush()
+		}
+		cur, reads = append(cur, p), reads+1+len(p.More)
 		if len(cur) == MaxStoreBatch {
 			flush()
 		}
