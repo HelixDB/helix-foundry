@@ -1,0 +1,1053 @@
+package foundryfindingsworker
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/store"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// Bounds of phase H.
+const (
+	// maxHuntsPerRun is how many hunt goals a run works, one at a time.
+	maxHuntsPerRun = 3
+	// proofRound is how many survivors a round proves; maxProofRounds how many rounds a pass makes while
+	// fewer than a run's cap of new leads verified (dismissed and excluded survivors fill a round).
+	proofRound     = findings.MaxSurvivorProofs
+	maxProofRounds = 2
+	// hunterViewedWithin is how recently a person must have looked at the ontology for the weekly hunter to run.
+	hunterViewedWithin = 14 * 24 * time.Hour
+	// maxOpenLeadRows bounds the open leads one list reads: 100 for each of the 3 hunts.
+	maxOpenLeadRows = findings.MaxOpenLeads * findings.MaxHuntsPerWorkspace
+)
+
+// huntEnd is a hunt pass to record once the findings it made are published.
+type huntEnd struct {
+	finish model.FoundryHuntFinish
+	// series are the hunt's history points (miss share, success coverage), recorded with it.
+	series []store.FoundryFindingSeriesSample
+}
+
+// huntCursor is where a goal's criteria pass stands: the keyset cursor of each anchor query, and how far
+// the cycle through the anchor rows has got.
+type huntCursor struct {
+	Rev     uint32                         `json:"rev"`
+	Seeds   map[string]findings.SeedCursor `json:"seeds"`
+	Reached uint32                         `json:"reached"`
+	Of      uint32                         `json:"of"`
+}
+
+// huntMarkJSON is findings.HuntMark as the goal row keeps it.
+type huntMarkJSON struct {
+	LoadID      string `json:"load_id"`
+	LoadRev     uint64 `json:"load_rev"`
+	CriteriaRev uint32 `json:"criteria_rev"`
+	DismissSeq  uint64 `json:"dismiss_seq"`
+}
+
+func markOf(m findings.HuntMark) huntMarkJSON {
+	return huntMarkJSON{LoadID: m.Load.LoadID, LoadRev: m.Load.Rev, CriteriaRev: m.CriteriaRev, DismissSeq: m.DismissSeq}
+}
+
+func (j huntMarkJSON) mark() findings.HuntMark {
+	return findings.HuntMark{Load: findings.LoadState{LoadID: j.LoadID, Rev: j.LoadRev}, CriteriaRev: j.CriteriaRev, DismissSeq: j.DismissSeq}
+}
+
+// huntLast is a hunt's last pass as the goal row keeps it (what `FoundryGoal.last` shows).
+type huntLast struct {
+	Outcome         string         `json:"outcome"`
+	Reason          string         `json:"reason,omitempty"`
+	Reached         uint32         `json:"reached"`
+	Of              uint32         `json:"of"`
+	SuccessCoverage float64        `json:"success_coverage"`
+	Verified        uint32         `json:"verified"`
+	Published       uint32         `json:"published"`
+	Rejected        map[string]int `json:"rejected,omitempty"`
+	Variants        uint32         `json:"variants,omitempty"`
+	At              string         `json:"at"`
+}
+
+// storedVariants is the goal's variants_json: the pending ones as the API serves them (each holds its
+// fingerprint, which is all the worker reads of it) and the fingerprints dismissed.
+type storedVariants struct {
+	Pending   []json.RawMessage `json:"pending"`
+	Dismissed []string          `json:"dismissed"`
+}
+
+// maxPendingVariants is how many variants a goal holds pending.
+const maxPendingVariants = 3
+
+func (v storedVariants) fingerprints() map[string]bool {
+	out := map[string]bool{}
+	for _, d := range v.Dismissed {
+		out[d] = true
+	}
+	for _, p := range v.Pending {
+		var f struct {
+			Fingerprint string `json:"fingerprint"`
+		}
+		if json.Unmarshal(p, &f) == nil && f.Fingerprint != "" {
+			out[f.Fingerprint] = true
+		}
+	}
+	return out
+}
+
+// hunts is phase H: the hunt goals due, one at a time, at most three. A run with no hunt permit free leaves
+// its hunts due and ends incomplete, so full runs keep two of a replica's four slots.
+func (rc *runCtx) hunts(ctx context.Context) error {
+	due, err := rc.r.db.DueFoundryHunts(ctx, rc.ont, maxHuntsPerRun)
+	if err != nil {
+		return fmt.Errorf("find the hunts due: %w", err)
+	}
+	if len(due) == 0 {
+		return nil
+	}
+	select {
+	case rc.r.hunts <- struct{}{}:
+		defer func() { <-rc.r.hunts }()
+	default:
+		rc.incomplete = true
+		for _, d := range due {
+			huntsTotal.WithLabelValues("paused").Inc()
+			rc.cov.Hunts = append(rc.cov.Hunts, huntOut{Goal: d.Goal.ID, Outcome: "paused", Reason: "busy"})
+		}
+		return nil
+	}
+	if rc.rd.Spent() {
+		return &stopErr{model.FoundryFindingsDeferred, retryPaused, "the workspace's background Helix requests for today are spent"}
+	}
+	if err := rc.huntBase(ctx); err != nil {
+		return err
+	}
+	for _, d := range due {
+		g, ok := rc.goalOf(d.Goal.ID)
+		if !ok {
+			continue
+		}
+		if err := rc.hunt(ctx, d, g); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (rc *runCtx) goalOf(id string) (findings.Goal, bool) {
+	i := slices.IndexFunc(rc.goals, func(g findings.Goal) bool { return string(g.ID) == id })
+	if i < 0 {
+		return findings.Goal{}, false
+	}
+	_, hunt := rc.goals[i].Kind.(findings.Hunt)
+	return rc.goals[i], hunt
+}
+
+// huntBase reads what a hunt-only run lacks of the measure phase: the catalogue (which sources fill
+// each type), the version's types and the notebook.
+func (rc *runCtx) huntBase(ctx context.Context) error {
+	if err := rc.loadPlan(ctx); err != nil {
+		return err
+	}
+	var err error
+	if rc.schema.Types == nil {
+		if rc.schema, err = schemaOf(rc.load.OntologyTOML, rc.plan.Fills); err != nil {
+			return err
+		}
+	}
+	if rc.notebook == nil {
+		if rc.notebook, err = rc.loadNotebook(ctx); err != nil {
+			return err
+		}
+	}
+	if rc.histories == nil {
+		if err := rc.loadHistories(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// hunt works one goal: the criteria pass (H1, code, $0, always), then the hunter (H2) when the model half
+// may run and its mark moved.
+func (rc *runCtx) hunt(ctx context.Context, d model.FoundryHuntDue, g findings.Goal) error {
+	h := g.Kind.(findings.Hunt)
+	end := huntEnd{finish: model.FoundryHuntFinish{GoalID: d.Goal.ID, Weekly: d.Weekly}}
+	out := huntOut{Goal: d.Goal.ID, Outcome: "ran"}
+	pass, err := rc.criteriaPass(ctx, g, h, d.Goal, &out)
+	var stop *stopErr
+	switch {
+	case errors.Is(err, ErrStale):
+		return err
+	case errors.As(err, &stop):
+		huntsTotal.WithLabelValues("paused").Inc()
+		return err
+	case err != nil:
+		return fmt.Errorf("hunt %s: %w", d.Goal.ID, err)
+	}
+	cursor := jsonOf(pass.cursor)
+	end.finish.Cursor = &cursor
+	end.series = pass.series
+	if pass.skip != nil {
+		out.Outcome, out.Reason = "paused", pass.skip.Code()
+	}
+	if d.Weekly && pass.skip == nil {
+		if err := rc.hunter(ctx, d, g, h, pass, &out, &end); err != nil {
+			return err
+		}
+	}
+	huntsTotal.WithLabelValues(out.Outcome).Inc()
+	last := huntLast{Outcome: out.Outcome, Reason: out.Reason, Reached: out.Reached, Of: out.Of, SuccessCoverage: out.SuccessCoverage,
+		Verified: out.Verified, Published: out.Published, Rejected: out.Rejected, Variants: out.Variants, At: rc.now.UTC().Format(time.RFC3339)}
+	end.finish.Last = jsonOf(last)
+	rc.cov.Hunts = append(rc.cov.Hunts, out)
+	rc.huntEnds = append(rc.huntEnds, end)
+	return nil
+}
+
+// finishHunts records each pass once the findings of the run are published: its cursor, its mark and
+// variants, and its history points. A pass whose run failed to publish is not recorded, and is due again.
+func (rc *runCtx) finishHunts(ctx context.Context) error {
+	for _, e := range rc.huntEnds {
+		if _, err := rc.r.db.FinishFoundryHunt(ctx, rc.r.workerID, rc.run.ID, e.finish); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				continue // the goal was archived meanwhile
+			}
+			return rc.mapStale(err)
+		}
+		if len(e.series) > 0 {
+			if _, err := rc.r.db.AppendFoundryFindingSeries(ctx, rc.r.workerID, rc.run.ID, e.series, rc.asked); err != nil {
+				return rc.mapStale(err)
+			}
+		}
+	}
+	return nil
+}
+
+// ---- the criteria pass (H1) ----
+
+// pass is what a criteria pass leaves for the hunter and the record.
+type pass struct {
+	cursor  huntCursor
+	skip    model.FindingSkip
+	series  []store.FoundryFindingSeriesSample
+	leads   int
+	anchors int
+	// published are the new leads of the pass (verified, not yet open), by fingerprint.
+	published map[string]findings.Candidate
+	complete  bool
+}
+
+// roleQuery is one criterion of a hunt with the role it plays.
+type roleQuery struct {
+	findings.Criterion
+	role findings.Role
+	alt  int
+	date *uint8
+}
+
+// anchorOf is an alternative's anchor criterion and date column.
+func anchorOf(a findings.Anchor) (findings.Criterion, uint8) {
+	switch a := a.(type) {
+	case findings.Decided:
+		return a.Criterion, a.Date
+	case findings.Known:
+		return a.Criterion, a.Date
+	}
+	return findings.Criterion{}, 0
+}
+
+// rolesOf lists a hunt's criteria with their roles, as its reads are made.
+func rolesOf(c findings.Criteria) []roleQuery {
+	var out []roleQuery
+	for _, m := range c.Match {
+		out = append(out, roleQuery{Criterion: m, role: findings.RoleMatch, alt: -1})
+	}
+	for i, a := range c.Alts {
+		cr, d := anchorOf(a.Anchor)
+		out = append(out, roleQuery{Criterion: cr, role: findings.RoleAnchor, alt: i, date: &d})
+		for _, ab := range a.Absent {
+			out = append(out, roleQuery{Criterion: ab, role: findings.RoleAbsent, alt: i})
+		}
+		if a.Success != nil {
+			sd := a.Success.Date
+			out = append(out, roleQuery{Criterion: a.Success.Criterion, role: findings.RoleSuccess, alt: i, date: &sd})
+		}
+	}
+	return out
+}
+
+// readAll reads items on the background lane in calls of at most ten (the Store terminal's batch), recording
+// each answer. A load that moved or a call that failed is an error; the outcomes are one per item.
+func (rc *runCtx) readAll(ctx context.Context, items []json.RawMessage) ([]findings.Outcome, error) {
+	out := make([]findings.Outcome, 0, len(items))
+	for batch := range slices.Chunk(items, findings.MaxStoreBatch) {
+		reply, err := rc.rd.Read(ctx, batch)
+		if err != nil {
+			return nil, err
+		}
+		if reply.Overlapped {
+			return nil, ErrStale
+		}
+		for i, o := range reply.Outcomes {
+			if a, ok := o.(findings.Answered); ok {
+				rc.remember(batch[i], a.Answer)
+				rc.names.learn(a.Answer)
+			}
+		}
+		out = append(out, reply.Outcomes...)
+	}
+	return out, nil
+}
+
+// huntErr reads a failed call of a hunt: a stale load, a pause or a boost end the run; a refusal
+// that may pass (throttled, contended) leaves the pass for a later run; anything else is a skip the
+// pass records and ends on.
+func (rc *runCtx) huntErr(err error, p *pass) (stop error) {
+	var re *ReadError
+	switch {
+	case errors.Is(err, ErrStale):
+		return ErrStale
+	case !errors.As(err, &re):
+		return err
+	}
+	switch re.Why {
+	case ReadPaused, ReadBusy:
+		return rc.stopFor(err)
+	case ReadThrottled, ReadContended:
+		rc.incomplete = true
+		p.skip = skipOf(re.Why)
+		return nil
+	case ReadBudget:
+		p.skip = model.SkipBudget{}
+		return nil
+	}
+	p.skip = skipOf(re.Why)
+	return nil
+}
+
+// criteriaPass is H1. It seeds subjects from the anchor queries by keyset pages (at most 5,000 anchor
+// rows a pass, resuming where the last pass stopped), screens them and every open lead of the goal in pages
+// of 100, re-checks the open leads, proves the survivors that are not open or excluded, gates them,
+// and, when the pass reached every anchor row, puts the miss share and success coverage in history and
+// tests the miss pattern. The queries are the confirmed criteria's, byte for byte; no model is asked.
+func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.Hunt, row model.FoundryGoal, out *huntOut) (pass, error) {
+	crit := h.Criteria
+	p := pass{published: map[string]findings.Candidate{}}
+	var cursor huntCursor
+	if len(row.HuntCursor) > 0 {
+		_ = json.Unmarshal(row.HuntCursor, &cursor)
+	}
+	fresh := cursor.Rev != h.Rev || cursor.Seeds == nil || allDone(cursor.Seeds, crit)
+	if fresh {
+		cursor = huntCursor{Rev: h.Rev, Seeds: map[string]findings.SeedCursor{}}
+	}
+	p.cursor = cursor
+	exclusions, err := rc.r.db.ListFoundryLeadExclusions(ctx, rc.ont, string(g.ID))
+	if err != nil {
+		return p, fmt.Errorf("list the dismissed leads: %w", err)
+	}
+	excluded := map[string]model.FoundryLeadExclusion{}
+	for _, e := range exclusions {
+		excluded[hex.EncodeToString(e.SubjectHash)] = e
+	}
+	open, err := rc.openLeads(ctx, g.ID)
+	if err != nil {
+		return p, err
+	}
+
+	// seed
+	seeded, seedAlt, err := rc.seed(ctx, crit, &p)
+	if err != nil {
+		if stop := rc.huntErr(err, &p); stop != nil {
+			return p, stop
+		}
+		if p.skip != nil {
+			p.cursor = cursor
+			return p, nil
+		}
+	}
+	p.complete = fresh && allDone(p.cursor.Seeds, crit) && p.skip == nil
+	subjects := slices.Clone(seeded)
+	for _, l := range open {
+		if !slices.Contains(subjects, l.subject) {
+			subjects = append(subjects, l.subject)
+		}
+	}
+	out.Reached, out.Of = p.cursor.Reached, p.cursor.Of
+
+	// screen
+	screened := map[string]findings.Screened{}
+	outcomes := map[string]findings.Outcome{}
+	for page := range slices.Chunk(subjects, findings.ScreenPage) {
+		reads, err := crit.ScreenReads(page)
+		if err != nil {
+			return p, err
+		}
+		items := make([]json.RawMessage, len(reads))
+		for i, r := range reads {
+			items[i] = r.Read
+		}
+		res, err := rc.readAll(ctx, items)
+		if err != nil {
+			if stop := rc.huntErr(err, &p); stop != nil {
+				return p, stop
+			}
+			return p, nil
+		}
+		pageOutcomes := map[string]findings.Outcome{}
+		for i, r := range reads {
+			pageOutcomes[r.ID] = res[i]
+			outcomes[r.ID] = res[i]
+		}
+		verdicts, err := crit.Screen(page, pageOutcomes)
+		if err != nil {
+			return p, err
+		}
+		for _, v := range verdicts {
+			screened[v.ID] = v
+		}
+	}
+	anchored := rc.anchored(crit, subjects, outcomes)
+	p.anchors = len(anchored)
+	for _, id := range anchored {
+		if screened[id].Verdict == findings.ScreenPass {
+			p.leads++
+		}
+	}
+
+	// open leads
+	for _, l := range open {
+		if err := rc.recheckLead(ctx, g, h, l, screened[l.subject], out); err != nil {
+			return p, err
+		}
+	}
+
+	// survivors: new leads
+	openSubjects := map[string]bool{}
+	for _, l := range open {
+		openSubjects[l.subject] = true
+	}
+	var ordered []findings.Screened
+	for _, id := range seeded {
+		if s, ok := screened[id]; ok {
+			ordered = append(ordered, s)
+		}
+	}
+	survivors := findings.Survivors(ordered, len(ordered))
+	survivors = slices.DeleteFunc(survivors, func(s findings.Screened) bool {
+		if openSubjects[s.ID] {
+			return true
+		}
+		// with no identity column the lead's identity is the subject id, which an exclusion names by hash
+		if crit.Identity == nil {
+			e, ok := excluded[hex.EncodeToString(store.FoundrySubjectHash(crit.Subject, s.ID))]
+			return ok && !(e.Reason == model.DismissAlreadyHandled)
+		}
+		return false
+	})
+	if err := rc.proveLeads(ctx, g, h, survivors, seedAlt, &p, out); err != nil {
+		return p, err
+	}
+	if err := rc.refuteLeads(ctx, g, &p); err != nil {
+		return p, err
+	}
+	if p.complete {
+		if err := rc.aggregates(ctx, g, h, anchored, screened, outcomes, seedAlt, &p, out); err != nil {
+			return p, err
+		}
+	}
+	return p, nil
+}
+
+func allDone(seeds map[string]findings.SeedCursor, crit findings.Criteria) bool {
+	for ai, alt := range crit.Alts {
+		cr, _ := anchorOf(alt.Anchor)
+		for bi := range cr.Any {
+			if !seeds[fmt.Sprintf("%d.%d", ai, bi)].Done {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// seed reads the anchor pages of each alternative and branch past their cursors, up to the pass's row bound: the
+// subjects they name in the order seen, and for each the alternative that seeded it.
+func (rc *runCtx) seed(ctx context.Context, crit findings.Criteria, p *pass) (subjects []string, alt map[string]int, err error) {
+	alt = map[string]int{}
+	seen := map[string]bool{}
+	rows := 0
+	for ai, a := range crit.Alts {
+		cr, date := anchorOf(a.Anchor)
+		for bi := range cr.Any {
+			key := fmt.Sprintf("%d.%d", ai, bi)
+			cur := p.cursor.Seeds[key]
+			for !cur.Done && rows < findings.MaxAnchorRowsPerPass {
+				read, rerr := crit.SeedRead(ai, bi, cur)
+				if rerr != nil {
+					return subjects, alt, rerr
+				}
+				res, rerr := rc.readAll(ctx, []json.RawMessage{read})
+				if rerr != nil {
+					return subjects, alt, rerr
+				}
+				a, ok := res[0].(findings.Answered)
+				if !ok {
+					f := res[0].(findings.Failed)
+					p.skip = f.Skip()
+					return subjects, alt, nil
+				}
+				page, total, rerr := a.Rows()
+				if rerr != nil {
+					return subjects, alt, rerr
+				}
+				next, subs, rerr := findings.ApplySeedPage(cur, a, date)
+				if rerr != nil {
+					return subjects, alt, rerr
+				}
+				if cur.Date == nil && cur.Offset == 0 && !p.cursorCounted(key) {
+					p.cursor.Of += uint32(total)
+				}
+				rows += len(page)
+				p.cursor.Reached += uint32(len(page))
+				for _, s := range subs {
+					if !seen[s] {
+						seen[s] = true
+						subjects = append(subjects, s)
+						alt[s] = ai
+					}
+				}
+				cur = next
+				p.cursor.Seeds[key] = cur
+			}
+			p.cursor.Seeds[key] = cur
+		}
+	}
+	return subjects, alt, nil
+}
+
+// cursorCounted says a branch's total was counted into Of already this cycle: a first page has no date and no offset,
+// so it is counted once, when the branch has no cursor yet.
+func (p *pass) cursorCounted(key string) bool {
+	_, started := p.cursor.Seeds[key]
+	return started
+}
+
+// lead is an open lead of a goal.
+type openLead struct {
+	subject string
+	f       *model.FoundryFinding
+	stored  findings.Stored
+	whole   bool
+}
+
+// openLeads are the goal's open leads, with what their re-check needs.
+func (rc *runCtx) openLeads(ctx context.Context, goal findings.GoalID) ([]openLead, error) {
+	rows, err := rc.r.db.ListFoundryFindingsToCheck(ctx, rc.ont, []model.FindingKind{model.FindingLead}, maxOpenLeadRows)
+	if err != nil {
+		return nil, fmt.Errorf("list the open leads: %w", err)
+	}
+	var out []openLead
+	for _, f := range rows {
+		if f.GoalID == nil || *f.GoalID != string(goal) {
+			continue
+		}
+		st, whole, err := storedOf(f)
+		if err != nil {
+			continue
+		}
+		lead, ok := st.Body.(findings.Lead)
+		if !ok {
+			continue
+		}
+		out = append(out, openLead{subject: lead.Subject.ID, f: f, stored: st, whole: whole})
+	}
+	return out, nil
+}
+
+// anchored are the subjects that pass Match and have an anchor, whose count and whose leads (those that pass
+// the screen whole) are the miss share's numbers. A subject is anchored when every Match criterion reads it;
+// the seed made sure it has an anchor.
+func (rc *runCtx) anchored(crit findings.Criteria, subjects []string, outcomes map[string]findings.Outcome) []string {
+	present := map[string]map[string]bool{}
+	for _, rq := range rolesOf(crit) {
+		if rq.role != findings.RoleMatch {
+			continue
+		}
+		present[rq.Name] = map[string]bool{}
+		for bi := range rq.Any {
+			for id := range entitiesOf(outcomes[fmt.Sprintf("%s.%d.count", rq.Name, bi)]) {
+				present[rq.Name][id] = true
+			}
+		}
+	}
+	var out []string
+	for _, id := range subjects {
+		all := true
+		for _, set := range present {
+			all = all && set[id]
+		}
+		if all {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// entitiesOf are the entities an entity-grouped answer names.
+func entitiesOf(o findings.Outcome) map[string]bool {
+	out := map[string]bool{}
+	a, ok := o.(findings.Answered)
+	if !ok {
+		return out
+	}
+	if g, err := a.Groups(); err == nil {
+		for _, grp := range g.Groups {
+			if grp.Entity != nil {
+				out[grp.Entity.ID] = true
+			}
+		}
+	}
+	return out
+}
+
+// leadInput is what Derive works from for a subject: the reads' outcomes, recorded by id.
+func (rc *runCtx) leadInput(g findings.Goal, h findings.Hunt, subject string, outcomes map[findings.EvidenceID]findings.Outcome) findings.LeadInput {
+	return findings.LeadInput{
+		Goal: g.ID, Rev: h.Rev, Subject: findings.EntityRef{Type: h.Criteria.Subject, ID: subject}, Stamp: rc.rd.stampAt(rc.asked),
+		Outcomes: outcomes, Names: rc.names, Fills: rc.plan.Fills,
+	}
+}
+
+// subjectReads reads every criterion query of a subject (at most 16) at a day, by evidence id.
+func (rc *runCtx) subjectReads(ctx context.Context, crit findings.Criteria, subject string, asked findings.Day) (map[findings.EvidenceID]findings.Outcome, error) {
+	reads, err := crit.SubjectReads(subject)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]json.RawMessage, len(reads))
+	for i, r := range reads {
+		items[i] = r.Read
+	}
+	out := map[findings.EvidenceID]findings.Outcome{}
+	if asked == rc.asked {
+		res, err := rc.readAll(ctx, items)
+		if err != nil {
+			return nil, err
+		}
+		for i, r := range reads {
+			out[r.ID] = res[i]
+		}
+		return out, nil
+	}
+	for i, r := range reads {
+		o, err := rc.replayOutcome(ctx, items[i], asked)
+		if err != nil {
+			return nil, err
+		}
+		out[r.ID] = o
+	}
+	return out, nil
+}
+
+// recheckLead is the re-check of one open lead (§7): passing the screen on the state and revision its proof was made
+// on, it is seen again with its proof kept; otherwise the current criteria's reads for it are made again, and
+// the lead is seen again with a new proof, or stale for the reason code finds.
+func (rc *runCtx) recheckLead(ctx context.Context, g findings.Goal, h findings.Hunt, l openLead, s findings.Screened, out *huntOut) error {
+	if l.whole && s.Verdict == findings.ScreenPass && rc.sameState(l.stored.Proof) && leadRev(l.stored) == h.Rev {
+		if w, err := rc.touch(l.f, l.stored.Proof, findings.Seen{Strength: findings.Opens{}, SuccessOn: successOnOf(l.stored)}); err == nil {
+			rc.put(w)
+		}
+		return nil
+	}
+	outcomes, err := rc.subjectReads(ctx, h.Criteria, l.subject, rc.asked)
+	if err != nil {
+		return rc.leadReadErr(err)
+	}
+	in := rc.leadInput(g, h, l.subject, outcomes)
+	d, err := h.Criteria.Derive(in)
+	if err != nil {
+		return fmt.Errorf("lead %s: %w", l.f.Fingerprint, err)
+	}
+	switch {
+	case len(d.Undecided) > 0:
+		return nil
+	case d.Candidate != nil:
+		c := *d.Candidate
+		c.Sources = rc.sourcesFor(c)
+		rc.gated(c, findings.Opens{}, rc.gateRun(), "hunt:"+string(g.ID))
+		return nil
+	}
+	exists, err := rc.subjectExists(ctx, h.Criteria, l.subject)
+	if err != nil {
+		return rc.leadReadErr(err)
+	}
+	check := findings.LeadCheckIn{Criteria: h.Criteria, Rev: h.Rev, Stored: l.stored, In: in, SubjectExists: exists}
+	rec, err := findings.LeadCheck(check)
+	if err != nil {
+		return fmt.Errorf("lead %s: %w", l.f.Fingerprint, err)
+	}
+	if lost, ok := rec.Event.(findings.Lost); ok {
+		if _, changed := lost.Reason.(model.StaleDataChanged); changed {
+			if day := rc.originalDay(l.stored.Proof); day != rc.asked {
+				orig, err := rc.subjectReads(ctx, h.Criteria, l.subject, day)
+				if err != nil {
+					return rc.leadReadErr(err)
+				}
+				check.Original = orig
+				if rec, err = findings.LeadCheck(check); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if lost, ok := rec.Event.(findings.Lost); ok {
+		rc.lose(l.f.Fingerprint, lost.Reason)
+	}
+	return nil
+}
+
+// leadReadErr is a lead's failed read: a stale load or a pause ends the run, anything else leaves the lead as it is
+// (its criteria pass runs again).
+func (rc *runCtx) leadReadErr(err error) error {
+	var re *ReadError
+	switch {
+	case errors.Is(err, ErrStale), isStop(err):
+		return err
+	case errors.As(err, &re) && (re.Why == ReadPaused || re.Why == ReadBusy):
+		return rc.stopFor(err)
+	case errors.As(err, &re):
+		rc.incomplete = rc.incomplete || re.Why == ReadThrottled || re.Why == ReadContended
+		return nil
+	}
+	return err
+}
+
+// subjectExists asks whether the subject's id is still in the load: the first Match read of a lead that
+// returned nothing may be an entity that went.
+func (rc *runCtx) subjectExists(ctx context.Context, crit findings.Criteria, subject string) (bool, error) {
+	read := jsonOf(map[string]any{"query": map[string]any{
+		"start": map[string]any{"type": crit.Subject, "ids": []string{subject}}, "return": map[string]any{"count": map[string]any{"distinct_at": 0}},
+	}})
+	res, err := rc.readAll(ctx, []json.RawMessage{read})
+	if err != nil {
+		return false, err
+	}
+	a, ok := res[0].(findings.Answered)
+	if !ok {
+		return true, nil // not told: the lead is not called gone
+	}
+	n, err := a.Count()
+	return err != nil || n > 0, nil
+}
+
+func (rc *runCtx) sameState(p findings.Proof) bool {
+	for _, ev := range p.Evidence {
+		if at, ok := ev.At.(findings.AtLive); ok {
+			return at.State == rc.state
+		}
+	}
+	return false
+}
+
+// originalDay is the day a proof was read.
+func (rc *runCtx) originalDay(p findings.Proof) findings.Day {
+	for _, ev := range p.Evidence {
+		if at, ok := ev.At.(findings.AtLive); ok {
+			return at.AskedOn
+		}
+	}
+	return rc.asked
+}
+
+func leadRev(st findings.Stored) uint32 {
+	if l, ok := st.Body.(findings.Lead); ok {
+		return l.CriteriaRev
+	}
+	return 0
+}
+
+func successOnOf(st findings.Stored) *findings.Day {
+	return leadSuccessOn(findings.Candidate{Body: st.Body, Proof: st.Proof})
+}
+
+// proveLeads makes the per-subject reads of the survivors in rounds, derives each lead's claims from the criteria,
+// and gates them. A pass verifies at most a run's cap of new leads; more wait for the next run's slots.
+func (rc *runCtx) proveLeads(ctx context.Context, g findings.Goal, h findings.Hunt, survivors []findings.Screened, seedAlt map[string]int, p *pass, out *huntOut) error {
+	run := rc.gateRun()
+	bulk, err := rc.bulkDays(ctx, h.Criteria)
+	if err != nil {
+		return err
+	}
+	run.Bulk = bulk
+	verified := 0
+	for round := 0; round < maxProofRounds && verified < findings.NewLeadsPerRun && len(survivors) > 0; round++ {
+		n := min(proofRound, len(survivors))
+		batch := survivors[:n]
+		survivors = survivors[n:]
+		for _, s := range batch {
+			if verified >= findings.NewLeadsPerRun {
+				break
+			}
+			outcomes, err := rc.subjectReads(ctx, h.Criteria, s.ID, rc.asked)
+			if err != nil {
+				if e := rc.leadReadErr(err); e != nil {
+					return e
+				}
+				continue
+			}
+			in := rc.leadInput(g, h, s.ID, outcomes)
+			d, err := h.Criteria.Derive(in)
+			if err != nil {
+				return fmt.Errorf("subject %s: %w", s.ID, err)
+			}
+			if d.Candidate == nil {
+				continue
+			}
+			c := *d.Candidate
+			c.Sources = rc.sourcesFor(c)
+			v, ok := rc.gatedLead(c, run, g)
+			out.Verified++
+			if ok {
+				verified++
+				p.published[v.Fingerprint] = c
+				out.Published++
+			}
+		}
+	}
+	return nil
+}
+
+// gatedLead gates a lead's candidate on the run (with the goal's bulk dates) and records it, counting the verdict.
+func (rc *runCtx) gatedLead(c findings.Candidate, run findings.Run, g findings.Goal) (findings.Verified, bool) {
+	v, ok := rc.gated(c, findings.Opens{}, run, "hunt:"+string(g.ID))
+	if ok {
+		leadsTotal.WithLabelValues("verified").Inc()
+		return v, true
+	}
+	leadsTotal.WithLabelValues(rc.lastReason).Inc()
+	return v, false
+}
+
+// bulkDays are the import days of each date column of the criteria: a day that ≥ 5% (and ≥ 20) of its
+// column's rows hold, from the stored `values` measure of its date prop; a lead date claim never rests on one.
+func (rc *runCtx) bulkDays(ctx context.Context, crit findings.Criteria) (map[string][]findings.Day, error) {
+	out := map[string][]findings.Day{}
+	var need []string
+	for _, rq := range rolesOf(crit) {
+		if rq.date == nil || len(rq.Any) == 0 {
+			continue
+		}
+		if ty, prop, ok := dateColumnOf(rq.Any[0], *rq.date); ok {
+			if _, have := rc.cur["values|"+ty+"|"+prop]; !have {
+				need = append(need, "values|"+ty+"|"+prop)
+			}
+		}
+	}
+	if len(need) > 0 {
+		pairs, err := rc.r.db.ListFoundryFindingMeasures(ctx, rc.ont, need...)
+		if err != nil {
+			return nil, fmt.Errorf("list the stored value measures: %w", err)
+		}
+		rc.storedValues = map[string]findings.Measure{}
+		for key, pair := range pairs {
+			if m := fromRow(pair.Current, nil); m.Outcome != nil {
+				rc.storedValues[key] = m
+			}
+		}
+	}
+	for _, rq := range rolesOf(crit) {
+		if rq.date == nil || len(rq.Any) == 0 {
+			continue
+		}
+		ty, prop, ok := dateColumnOf(rq.Any[0], *rq.date)
+		if !ok {
+			continue
+		}
+		m, ok := rc.valuesMeasure(ty, prop)
+		if !ok {
+			continue
+		}
+		a, ok := m.Usable()
+		if !ok {
+			continue
+		}
+		g, err := a.Groups()
+		if err != nil {
+			continue
+		}
+		var total uint64
+		for _, grp := range g.Groups {
+			total += grp.Count
+		}
+		if g.Total != nil && g.Total.Count > total {
+			total = g.Total.Count
+		}
+		for _, grp := range g.Groups {
+			if grp.Count >= 20 && float64(grp.Count) >= 0.05*float64(total) {
+				if d, err := findings.ParseDay(grp.Key); err == nil {
+					out[rq.Name] = append(out[rq.Name], d)
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+// valuesMeasure is the `values|T|P` measure of a prop: this run's, else the stored one.
+func (rc *runCtx) valuesMeasure(ty, prop string) (findings.Measure, bool) {
+	key := "values|" + ty + "|" + prop
+	if m, ok := rc.cur[key]; ok {
+		return m, true
+	}
+	if m, ok := rc.storedValues[key]; ok {
+		return m, true
+	}
+	return findings.Measure{}, false
+}
+
+// dateColumnOf is the type and prop at a criterion query's date column.
+func dateColumnOf(query json.RawMessage, date uint8) (ty, prop string, ok bool) {
+	var q struct {
+		Start struct {
+			Type string `json:"type"`
+		} `json:"start"`
+		Steps []struct {
+			To string `json:"to"`
+		} `json:"steps"`
+		Return struct {
+			Rows struct {
+				Columns []struct {
+					At   uint    `json:"at"`
+					Prop *string `json:"prop"`
+				} `json:"columns"`
+			} `json:"rows"`
+		} `json:"return"`
+	}
+	if json.Unmarshal(query, &q) != nil || int(date) >= len(q.Return.Rows.Columns) {
+		return "", "", false
+	}
+	col := q.Return.Rows.Columns[date]
+	if col.Prop == nil || int(col.At) > len(q.Steps) {
+		return "", "", false
+	}
+	if col.At == 0 {
+		return q.Start.Type, *col.Prop, true
+	}
+	return q.Steps[col.At-1].To, *col.Prop, true
+}
+
+// aggregates are the lead-set numbers of a pass that reached every anchor row: the miss share and success
+// coverage go to history, and the miss pattern is tested over the first categorical columns of the anchor.
+func (rc *runCtx) aggregates(ctx context.Context, g findings.Goal, h findings.Hunt, anchored []string, screened map[string]findings.Screened,
+	outcomes map[string]findings.Outcome, seedAlt map[string]int, p *pass, out *huntOut) error {
+	crit := h.Criteria
+	successPresent := map[string]bool{}
+	for _, rq := range rolesOf(crit) {
+		if rq.role != findings.RoleSuccess {
+			continue
+		}
+		for bi := range rq.Any {
+			for id := range entitiesOf(outcomes[fmt.Sprintf("%s.%d.count", rq.Name, bi)]) {
+				successPresent[id] = true
+			}
+		}
+	}
+	byAlt := map[int][]string{}
+	leadsByAlt := map[int][]string{}
+	withSuccess := 0
+	for _, id := range anchored {
+		if successPresent[id] {
+			withSuccess++
+		}
+		a, seeded := seedAlt[id]
+		if !seeded {
+			continue
+		}
+		byAlt[a] = append(byAlt[a], id)
+		if screened[id].Verdict == findings.ScreenPass {
+			leadsByAlt[a] = append(leadsByAlt[a], id)
+		}
+	}
+	miss, coverage, ok := findings.HuntShares(uint32(p.leads), uint32(p.anchors), uint32(withSuccess))
+	if ok {
+		basis := fmt.Sprintf("criteria-rev-%d", h.Rev)
+		id := "hunt|" + string(g.ID)
+		for _, pt := range []struct {
+			point string
+			v     float64
+		}{{"miss_share", miss}, {"success_coverage", coverage}} {
+			p.series = append(p.series, store.FoundryFindingSeriesSample{
+				Identity: id, Point: pt.point, Family: model.FamilyHunt, Unit: unitPercent, KeepRank: rankHunt,
+				Sample: findings.Sample{Day: rc.asked, Value: pt.v, Load: rc.state, Basis: basis},
+			})
+		}
+		out.SuccessCoverage = coverage
+	}
+	return rc.missPattern(ctx, g, h, byAlt, leadsByAlt)
+}
+
+// missPattern tests, per alternative with at least five leads and at most 1,000 subjects passing Match, each
+// categorical column of the anchor: a group's lead rate against the rest by a two-proportion test, from two
+// recorded reads.
+func (rc *runCtx) missPattern(ctx context.Context, g findings.Goal, h findings.Hunt, byAlt, leadsByAlt map[int][]string) error {
+	crit := h.Criteria
+	cols := crit.MissColumns(rc.schema)
+	alts := make([]int, 0, len(byAlt))
+	for a := range byAlt {
+		alts = append(alts, a)
+	}
+	sort.Ints(alts)
+	run := rc.gateRun()
+	for _, a := range alts {
+		matched, leads := byAlt[a], leadsByAlt[a]
+		if len(leads) < 5 || len(matched) > findings.MaxMissIDs || len(matched) == 0 {
+			continue
+		}
+		for _, prop := range cols {
+			mr, err1 := crit.MissRead(a, prop, matched)
+			lr, err2 := crit.MissRead(a, prop, leads)
+			if err1 != nil || err2 != nil {
+				continue
+			}
+			res, err := rc.readAll(ctx, []json.RawMessage{mr, lr})
+			if err != nil {
+				return rc.leadReadErr(err)
+			}
+			measure := func(read json.RawMessage, o findings.Outcome) findings.Measure {
+				p := findings.Planned{Key: "miss|" + string(g.ID) + "|" + prop, Identity: "miss|" + string(g.ID) + "|" + prop, Family: model.FamilyHunt,
+					Types: []string{crit.Subject}, Query: queryOf(read), Terminal: findings.TerminalStore}
+				return findings.NewMeasure(p, o, rc.rd.stampAt(rc.asked), 0)
+			}
+			matchedM, leadsM := measure(mr, res[0]), measure(lr, res[1])
+			groups := 1
+			if a, ok := matchedM.Usable(); ok {
+				if gr, err := a.Groups(); err == nil {
+					groups = max(len(gr.Groups), 1)
+				}
+			}
+			for _, sig := range findings.MissPattern(findings.MissIn{Run: run, Goal: g.ID, Prop: prop, Matched: matchedM, Leads: leadsM, Groups: groups, Names: rc.names}) {
+				c := sig.Candidate()
+				c.Sources = rc.sourcesFor(c)
+				rc.gated(c, sig.Strength, run, "hunt:"+string(g.ID)+":miss")
+			}
+		}
+	}
+	return nil
+}
+
+// queryOf is the query of a {"query": …} read.
+func queryOf(read json.RawMessage) json.RawMessage {
+	var r struct {
+		Query json.RawMessage `json:"query"`
+	}
+	_ = json.Unmarshal(read, &r)
+	return r.Query
+}

@@ -1,0 +1,264 @@
+package foundryfindingsworker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/helixdb/helix-foundry/backend/ai"
+	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// Reasons the model half is paused or skipped, as the page and `agent_reason` say them.
+const (
+	reasonSwitchedOff   = "switched_off"
+	reasonNoSignals     = "no_new_signals"
+	reasonRanToday      = "ran_today"
+	reasonNotConfigured = "not_configured"
+	reasonProRequired   = "pro_required"
+	reasonNoSwarm       = "not_in_this_build"
+	reasonUnavailable   = "unavailable"
+	reasonBudget        = "budget"
+	reasonExcluded      = "excluded: "
+	reasonReads         = "reads_stopped"
+)
+
+// agentState records what the model half did.
+func (rc *runCtx) agentState(a model.FoundryFindingsAgent, reason string) {
+	rc.agent, rc.agentReason = &a, reason
+	rc.cov.Agent = &agentOut{State: string(a), Reason: reason}
+}
+
+// triggerNovelty is the novelty a signal needs to wake the swarm.
+const triggerNovelty = 0.6
+
+// swarm is phase D: the lens agents over the run's new signals and the model refuter over their
+// candidates, once an ontology a day, while an AI provider that takes several calls at once is usable
+// and the month's cap has room. With none, the phase is a clean skip: the insights, changes and leads
+// of the run publish all the same.
+func (rc *runCtx) swarm(ctx context.Context) error {
+	r := rc.r
+	switch {
+	case !r.cfg.Agent.Enabled || !rc.settings.AgentEnabled:
+		rc.agentState(model.FoundryFindingsAgentSkipped, reasonSwitchedOff)
+		return nil
+	case !r.ranToday(rc.ont, rc.asked):
+	default:
+		rc.agentState(model.FoundryFindingsAgentSkipped, reasonRanToday)
+		return nil
+	}
+	var scored []Scored
+	for _, it := range rc.verified {
+		if it.signal != nil && it.v.Scores.Novelty >= triggerNovelty {
+			scored = append(scored, Scored{Signal: *it.signal, Verdict: it.v})
+		}
+	}
+	if len(scored) == 0 {
+		rc.agentState(model.FoundryFindingsAgentSkipped, reasonNoSignals)
+		return nil
+	}
+	resolved, ok := rc.resolveAI(ctx)
+	if !ok {
+		return nil
+	}
+	env, err := rc.env(resolved)
+	if err != nil {
+		return err
+	}
+	r.markRan(rc.ont, rc.asked)
+	existing := map[string]bool{}
+	for _, s := range rc.states {
+		existing[s.Fingerprint] = true
+	}
+	out, err := r.swarm.Run(ctx, env, RunIn{Scored: scored, Goals: rc.goals, Existing: existing})
+	switch {
+	case errors.Is(err, ErrStale):
+		return ErrStale
+	case err != nil:
+		var re *ReadError
+		if errors.As(err, &re) && (re.Why == ReadPaused || re.Why == ReadBusy) {
+			return rc.stopFor(err)
+		}
+		rc.agentState(model.FoundryFindingsAgentPaused, reasonUnavailable)
+		rc.cov.Notes = append(rc.cov.Notes, noteOut{Family: "agent", Why: "the model half failed: " + truncate(err.Error(), 120)})
+		return nil
+	}
+	rc.usd = env.Ledger.(*spendLedger).Spent()
+	rc.cov.Agent = &agentOut{State: string(model.FoundryFindingsAgentRan), Lenses: out.Lenses}
+	a := model.FoundryFindingsAgentRan
+	rc.agent = &a
+	switch out.End {
+	case "starved":
+		rc.cov.Agent.Starved = out.Starved
+		rc.agentReason = reasonBudget
+	case "reads":
+		rc.agentReason = reasonReads
+	case "stale":
+		return ErrStale
+	}
+	rc.cov.Agent.Reason = rc.agentReason
+	for _, c := range out.Candidates {
+		rc.addAudit(c)
+	}
+	for _, v := range out.Verified {
+		w, err := rc.writeOf(v, findings.Seen{Strength: findings.Opens{}, Magnitude: v.Candidate.Magnitude, Targets: v.Candidate.Targets})
+		if err != nil {
+			rc.cov.reject("too_large")
+			continue
+		}
+		rc.put(w)
+		rc.emitted[v.Fingerprint] = true
+		rc.cnt.Verified++
+	}
+	return nil
+}
+
+// resolveAI is the workspace's usable provider; ok is false, with the model half paused for the reason, when
+// there is none: not set up, a hosted workspace's own key off a plan that allows it, a server the swarm
+// is not asked on, or a build without the model half.
+func (rc *runCtx) resolveAI(ctx context.Context) (ai.Resolved, bool) {
+	resolved, reason := rc.resolve(ctx)
+	if reason != "" {
+		rc.agentState(model.FoundryFindingsAgentPaused, reason)
+		return resolved, false
+	}
+	return resolved, true
+}
+
+// resolve is the workspace's provider, or the reason there is none to ask.
+func (rc *runCtx) resolve(ctx context.Context) (ai.Resolved, string) {
+	resolved, err := rc.r.ai.Resolve(ctx, rc.ws)
+	switch {
+	case errors.Is(err, ai.ErrNotConfigured):
+		return resolved, reasonNotConfigured
+	case errors.Is(err, ai.ErrProRequired):
+		return resolved, reasonProRequired
+	case err != nil:
+		return resolved, reasonUnavailable
+	case rc.r.swarm == nil:
+		return resolved, reasonNoSwarm
+	}
+	if err := rc.r.swarm.Allowed(resolved); err != nil {
+		return resolved, reasonExcluded + err.Error()
+	}
+	return resolved, ""
+}
+
+// env is what the model half reaches the run through.
+func (rc *runCtx) env(resolved ai.Resolved) (Env, error) {
+	cap := rc.r.hostMonthlyMicros
+	if rc.settings.MonthlyUSDMicros != nil {
+		cap = *rc.settings.MonthlyUSDMicros
+	}
+	if rc.ledger == nil {
+		rc.ledger = &spendLedger{db: rc.r.db, ws: rc.ws, ont: rc.ont, month: monthOf(rc.now), cap: cap}
+	}
+	if rc.notebook == nil {
+		return Env{}, fmt.Errorf("the notebook is not loaded")
+	}
+	return Env{
+		Resolved: resolved, Reader: rc.rd, Ledger: rc.ledger, Notebook: &notebookAdapter{rc: rc}, Gate: gateFunc(rc.gateWith),
+		Scene: Scene{Stamp: rc.rd.stampAt(rc.asked), Tests: rc.tests, Plan: rc.plan, Names: rc.names, Syncs: rc.syncs, Goals: rc.goalMap(), Now: rc.now},
+		Dry:   &dryRunner{rc: rc},
+	}, nil
+}
+
+func (rc *runCtx) goalMap() map[findings.GoalID]findings.Goal {
+	m := make(map[findings.GoalID]findings.Goal, len(rc.goals))
+	for _, g := range rc.goals {
+		m[g.ID] = g
+	}
+	return m
+}
+
+// gateFunc is a Gate of one function.
+type gateFunc func(c findings.Candidate, forbidden findings.Forbidden) findings.Verdict
+
+func (f gateFunc) Verify(c findings.Candidate, forbidden findings.Forbidden) findings.Verdict {
+	return f(c, forbidden)
+}
+
+// gateWith gates c on the run with the tokens of every string the model was shown.
+func (rc *runCtx) gateWith(c findings.Candidate, forbidden findings.Forbidden) findings.Verdict {
+	run := rc.gateRun()
+	run.Forbidden = forbidden
+	c.Sources = rc.sourcesFor(c)
+	return findings.Gate(c, run)
+}
+
+// notebookAdapter is the Notebook the model half sees: the run's notebook, so a registration counts against
+// the same caps as the history tests'.
+type notebookAdapter struct{ rc *runCtx }
+
+func (a *notebookAdapter) Entries(ctx context.Context, goal *findings.GoalID) ([]NotebookEntry, error) {
+	var out []NotebookEntry
+	for _, h := range a.rc.notebook.nb.Hyps {
+		if (h.GoalID == nil) != (goal == nil) || (goal != nil && *h.GoalID != *goal) {
+			continue
+		}
+		e := NotebookEntry{Words: a.rc.hypWords(h)}
+		switch h.State.(type) {
+		case model.HypWatching:
+			e.State = "watching"
+		case model.HypEmerging:
+			e.State = "emerging"
+		case model.HypDropped:
+			e.State = "dropped"
+		default:
+			continue
+		}
+		for _, l := range h.Evals {
+			switch l.Outcome.(type) {
+			case findings.Held:
+				e.Held++
+			case findings.FailedEval:
+				e.Failed++
+			}
+		}
+		out = append(out, e)
+		if len(out) == 20 {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (a *notebookAdapter) Register(ctx context.Context, h findings.Hypothesis) error {
+	if h.Registered.At.IsZero() {
+		h.Registered = findings.Registered{At: a.rc.now, Load: a.rc.state, Point: a.rc.asked}
+	}
+	return a.rc.register(a.rc.notebook, h)
+}
+
+// hypWords says a hypothesis in one sentence from what the store holds: names of the version, never a model's.
+func (rc *runCtx) hypWords(h findings.Hypothesis) string {
+	dir := func(d model.FindingDir) string {
+		if d == model.DirUp {
+			return "up"
+		}
+		return "down"
+	}
+	switch t := h.Test.(type) {
+	case model.SeriesTrend:
+		return fmt.Sprintf("%s keeps moving %s", rc.seriesLabel(t.Series), dir(t.Dir))
+	case model.SeriesShift:
+		return fmt.Sprintf("%s stays %s of its earlier level", rc.seriesLabel(t.Series), dir(t.Dir))
+	case model.WatchTest:
+		if spec, err := findings.ParseWatch(t); err == nil {
+			return fmt.Sprintf("a pattern in %s.%s on records dated after %s", spec.Dated.Type, spec.Dated.Prop, h.Registered.Point)
+		}
+	}
+	return "a pattern"
+}
+
+func (rc *runCtx) seriesLabel(id string) string {
+	if row, ok := rc.seriesRow(id); ok {
+		if row.Point != "" {
+			return strings.TrimSpace(row.Identity + " (" + row.Point + ")")
+		}
+		return row.Identity
+	}
+	return "a series"
+}

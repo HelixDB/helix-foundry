@@ -1,0 +1,251 @@
+package foundryfindingsworker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// maxDismissedShown is how many dismissed leads the hunter is shown.
+const maxDismissedShown = 200
+
+// hunter is H2: the weekly hunter of a goal, which proposes criteria variants a person confirms and
+// registers hypotheses, and publishes no lead. It runs only while the ontology was looked at within 14 days,
+// only with a usable provider and room in the month, and is skipped at $0 while its mark (load state, criteria
+// revision, dismissals) is the last hunter's. The criteria pass has run either way.
+func (rc *runCtx) hunter(ctx context.Context, d model.FoundryHuntDue, g findings.Goal, h findings.Hunt, p pass, out *huntOut, end *huntEnd) error {
+	mark := findings.HuntMark{Load: rc.state, CriteriaRev: h.Rev, DismissSeq: d.Goal.DismissSeq}
+	if len(d.Goal.HuntMark) > 0 {
+		var last huntMarkJSON
+		if json.Unmarshal(d.Goal.HuntMark, &last) == nil && mark.Unchanged(last.mark()) {
+			out.Outcome, out.Reason = "unchanged", "nothing it reads has changed"
+			return nil
+		}
+	}
+	if v := rc.claim.ViewedAt; v == nil || rc.now.Sub(*v) > hunterViewedWithin {
+		out.Outcome, out.Reason = "unchanged", "nobody looked at the ontology in 14 days"
+		return nil
+	}
+	if !rc.r.cfg.Agent.Enabled || !rc.settings.AgentEnabled {
+		out.Outcome, out.Reason = "no_ai", reasonSwitchedOff
+		return nil
+	}
+	resolved, reason := rc.resolve(ctx)
+	if reason != "" {
+		out.Outcome, out.Reason = "no_ai", reason
+		return nil
+	}
+	env, err := rc.env(resolved)
+	if err != nil {
+		return err
+	}
+	exclusions, err := rc.r.db.ListFoundryLeadExclusions(ctx, rc.ont, string(g.ID))
+	if err != nil {
+		return fmt.Errorf("list the dismissed leads: %w", err)
+	}
+	if len(exclusions) > maxDismissedShown {
+		exclusions = exclusions[:maxDismissedShown]
+	}
+	var held storedVariants
+	if len(d.Goal.Variants) > 0 {
+		_ = json.Unmarshal(d.Goal.Variants, &held)
+	}
+	res, err := rc.r.swarm.Hunt(ctx, env, HuntIn{
+		Goal: g, Anchors: p.anchors, Leads: p.leads, SuccessCoverage: out.SuccessCoverage, Reached: out.Reached, Of: out.Of,
+		Dismissed: exclusions, Known: held.fingerprints(),
+	})
+	var re *ReadError
+	switch {
+	case errors.Is(err, ErrStale):
+		return ErrStale
+	case errors.As(err, &re) && (re.Why == ReadPaused || re.Why == ReadBusy):
+		return rc.stopFor(err)
+	case err != nil:
+		out.Outcome, out.Reason = "paused", reasonUnavailable
+		rc.cov.Notes = append(rc.cov.Notes, noteOut{Family: string(model.FamilyHunt), Identity: string(g.ID), Why: "the hunter failed: " + truncate(err.Error(), 120)})
+		return nil
+	}
+	rc.usd = env.Ledger.(*spendLedger).Spent()
+	switch res.End {
+	case "stale":
+		return ErrStale
+	case "starved":
+		out.Outcome, out.Reason = "budget", res.Starved
+		return nil
+	}
+	// The hunter ran: remember what it saw, and keep its best variants pending beside those a person has yet to decide.
+	m := jsonOf(markOf(mark))
+	end.finish.Mark = &m
+	for _, v := range res.Variants {
+		if len(held.Pending) >= maxPendingVariants {
+			break
+		}
+		if known := held.fingerprints(); known[v.Fingerprint] {
+			continue
+		}
+		held.Pending = append(held.Pending, v.Doc)
+		out.Variants++
+	}
+	if out.Variants > 0 {
+		doc := jsonOf(held)
+		end.finish.Variants, end.finish.VariantsWas = &doc, d.Goal.Variants
+	}
+	return nil
+}
+
+// refuteLeads is H3's lead refuter over a pass's new leads: a refutation code verifies marks a lead
+// challenged (confidence halved); nothing a model says drops or orders a lead. With no usable provider or no
+// room in the month the leads publish unchallenged.
+func (rc *runCtx) refuteLeads(ctx context.Context, g findings.Goal, p *pass) error {
+	if len(p.published) == 0 || !rc.r.cfg.Agent.Enabled || !rc.settings.AgentEnabled {
+		return nil
+	}
+	resolved, reason := rc.resolve(ctx)
+	if reason != "" {
+		return nil
+	}
+	env, err := rc.env(resolved)
+	if err != nil {
+		return err
+	}
+	var leads []findings.Verified
+	for _, it := range rc.verified {
+		if _, ok := p.published[it.v.Fingerprint]; ok {
+			leads = append(leads, it.v)
+		}
+	}
+	res, err := rc.r.swarm.RefuteLeads(ctx, env, RefuteIn{Goal: g.ID, Leads: leads})
+	var re *ReadError
+	switch {
+	case errors.Is(err, ErrStale):
+		return ErrStale
+	case errors.As(err, &re) && (re.Why == ReadPaused || re.Why == ReadBusy):
+		return rc.stopFor(err)
+	case err != nil:
+		return nil
+	}
+	rc.usd = env.Ledger.(*spendLedger).Spent()
+	run := rc.gateRun()
+	fps := make([]string, 0, len(res.Challenged))
+	for fp := range res.Challenged {
+		fps = append(fps, fp)
+	}
+	slices.Sort(fps)
+	for _, fp := range fps {
+		c, ok := p.published[fp]
+		if !ok {
+			continue
+		}
+		c.Refute = res.Challenged[fp]
+		v, ok := findings.Gate(c, run).(findings.Verified)
+		if !ok || v.Candidate.Challenge != model.ChallengeChallenged {
+			continue // a refutation the gate did not verify is a bluff, ignored
+		}
+		w, err := rc.writeOf(v, findings.Seen{Strength: findings.Opens{}, Magnitude: c.Magnitude, Targets: c.Targets, SuccessOn: leadSuccessOn(c)})
+		if err == nil {
+			rc.writes[fp] = w
+		}
+	}
+	return nil
+}
+
+// DryRun is the hunter's dry run of a criteria variant: H1's screen on the variant's first anchor pages, against
+// the confirmed criteria's on the same subjects. New are the subjects the variant finds that the confirmed
+// criteria do not; at most five are named.
+func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant findings.Criteria) (findings.DryRun, error) {
+	rc := d.rc
+	g, ok := rc.goalOf(string(goal))
+	if !ok {
+		return findings.DryRun{}, fmt.Errorf("goal %s is not an active hunt", goal)
+	}
+	confirmed := g.Kind.(findings.Hunt).Criteria
+	var subjects []string
+	seen := map[string]bool{}
+	for ai, alt := range variant.Alts {
+		cr, date := anchorOf(alt.Anchor)
+		for bi := range cr.Any {
+			read, err := variant.SeedRead(ai, bi, findings.SeedCursor{})
+			if err != nil {
+				return findings.DryRun{}, err
+			}
+			res, err := rc.readAll(ctx, []json.RawMessage{read})
+			if err != nil {
+				return findings.DryRun{}, err
+			}
+			a, ok := res[0].(findings.Answered)
+			if !ok {
+				continue
+			}
+			_, subs, err := findings.ApplySeedPage(findings.SeedCursor{}, a, date)
+			if err != nil {
+				return findings.DryRun{}, err
+			}
+			for _, s := range subs {
+				if !seen[s] && len(subjects) < 2*findings.ScreenPage {
+					seen[s] = true
+					subjects = append(subjects, s)
+				}
+			}
+		}
+	}
+	passing := func(c findings.Criteria) (map[string]bool, error) {
+		out := map[string]bool{}
+		for page := range slices.Chunk(subjects, findings.ScreenPage) {
+			reads, err := c.ScreenReads(page)
+			if err != nil {
+				return nil, err
+			}
+			items := make([]json.RawMessage, len(reads))
+			for i, r := range reads {
+				items[i] = r.Read
+			}
+			res, err := rc.readAll(ctx, items)
+			if err != nil {
+				return nil, err
+			}
+			outcomes := map[string]findings.Outcome{}
+			for i, r := range reads {
+				outcomes[r.ID] = res[i]
+			}
+			verdicts, err := c.Screen(page, outcomes)
+			if err != nil {
+				return nil, err
+			}
+			for _, v := range verdicts {
+				if v.Verdict == findings.ScreenPass {
+					out[v.ID] = true
+				}
+			}
+		}
+		return out, nil
+	}
+	if len(subjects) == 0 {
+		return findings.DryRun{Counts: map[string]uint32{"variant": 0, "confirmed": 0}}, nil
+	}
+	withVariant, err := passing(variant)
+	if err != nil {
+		return findings.DryRun{}, err
+	}
+	withConfirmed, err := passing(confirmed)
+	if err != nil {
+		return findings.DryRun{}, err
+	}
+	dry := findings.DryRun{Counts: map[string]uint32{"variant": uint32(len(withVariant)), "confirmed": uint32(len(withConfirmed))}}
+	for _, id := range subjects {
+		if withVariant[id] && !withConfirmed[id] {
+			dry.New++
+			if len(dry.Samples) < findings.MaxVariantSamples {
+				dry.Samples = append(dry.Samples, findings.EntityRef{Type: variant.Subject, ID: id})
+			}
+		}
+	}
+	return dry, nil
+}
+
+// dryRunner is the Env's DryRunner.
+type dryRunner struct{ rc *runCtx }

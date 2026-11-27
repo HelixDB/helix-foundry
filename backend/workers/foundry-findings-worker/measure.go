@@ -1,0 +1,513 @@
+package foundryfindingsworker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/store"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// recheckItemsPerDay bounds the items a recheck run reads for an ontology in a day.
+const recheckItemsPerDay = 1000
+
+// measure is phase B: the catalogue, the keys selected, their reads in batches on the background
+// lane, and what they came to saved with the history points they add.
+func (rc *runCtx) measure(ctx context.Context) error {
+	r := rc.r
+	if err := rc.loadPlan(ctx); err != nil {
+		return err
+	}
+	pairs, err := r.db.ListFoundryFindingMeasures(ctx, rc.ont)
+	if err != nil {
+		return fmt.Errorf("list the stored measures: %w", err)
+	}
+	types := map[string][]string{}
+	var identities []string
+	for _, p := range rc.plan.Measures {
+		types[p.Key] = p.Types
+		identities = append(identities, p.Identity)
+	}
+	var goalIDs []findings.GoalID
+	for _, g := range rc.goals {
+		goalIDs = append(goalIDs, g.ID)
+		if p, ok := g.Planned(); ok {
+			identities = append(identities, p.Identity)
+		}
+	}
+	rc.openFingerprints = openIdentities(rc.states, identities, goalIDs)
+	rc.open = map[string]bool{}
+	for _, ident := range rc.openFingerprints {
+		rc.open[ident] = true
+	}
+
+	last := map[string]findings.Measure{}
+	rc.base = map[string]findings.Measure{}
+	rc.stored = map[string]findings.Measure{}
+	fresh := map[string]findings.Measure{}
+	for key, pair := range pairs {
+		cur := fromRow(pair.Current, types[key])
+		if _, ok := cur.Answer(); ok {
+			last[key] = cur
+		}
+		if b, ok := baseline(pair, rc.state, types[key]); ok {
+			rc.base[key] = b
+			if k, err := findings.ReadKey(b.Read); err == nil {
+				rc.stored[k] = b
+			}
+		}
+	}
+	candidates := rc.plan
+	candidates.Measures = pickGrains(rc.plan.Measures, last)
+	if rc.claim.Reason == model.FoundryFindingsRecheck {
+		keep := slices.DeleteFunc(slices.Clone(candidates.Measures), func(p findings.Planned) bool { return !rc.open[p.Identity] })
+		candidates.Measures = keep
+	}
+	max := findings.MaxMeasuresPerRun
+	if rc.claim.Reason == model.FoundryFindingsRecheck {
+		max = min(max, r.recheckRoom(rc.ont, rc.now))
+	}
+	sel := findings.Select(findings.SelectIn{
+		Plan: candidates, Goals: rc.goals, Open: rc.open, RunSeq: int(rc.asked), Last: last, State: rc.state, AsOf: rc.asked, OntologyID: rc.ont, Max: max,
+	})
+	rc.cnt.Selected = len(sel.Picked)
+	byKey := map[string]findings.Planned{}
+	for _, p := range rc.plan.Measures {
+		byKey[p.Key] = p
+	}
+	for _, g := range rc.goals {
+		if p, ok := g.Planned(); ok {
+			byKey[p.Key] = p
+		}
+	}
+	for key, s := range sel.Skipped {
+		p := byKey[key]
+		rc.cov.skip(p, s)
+		// A measure read on this very state needs no read: detection takes it from the store.
+		if _, unchanged := s.(model.SkipUnchanged); unchanged {
+			if m, ok := last[key]; ok && m.State == rc.state {
+				fresh[key] = m
+			}
+		}
+	}
+	for _, p := range rc.plan.Measures {
+		if !slices.ContainsFunc(candidates.Measures, func(c findings.Planned) bool { return c.Key == p.Key }) {
+			if _, skipped := sel.Skipped[p.Key]; !skipped {
+				rc.cov.skip(p, model.SkipIdle{})
+			}
+		}
+	}
+
+	stopped := rc.read(ctx, sel.Batches, fresh)
+	rc.cur = fresh
+	for _, m := range fresh {
+		if a, ok := m.Answer(); ok {
+			if k, err := findings.ReadKey(m.Read); err == nil {
+				rc.answers[k] = a.Answer
+			}
+			rc.names.learn(a.Answer)
+		}
+	}
+	if err := rc.save(ctx, sel, fresh, byKey, identities); err != nil {
+		return err
+	}
+	rc.markChanged()
+	if stopped != nil && !errors.Is(stopped, errReadsDone) {
+		return stopped
+	}
+	return nil
+}
+
+// loadPlan reads the catalogue (`measures`) once a run, with the day each table source last synced, and
+// the types the load left unchecked.
+func (rc *runCtx) loadPlan(ctx context.Context) error {
+	r := rc.r
+	if rc.planRead != nil {
+		return nil
+	}
+	syncs, err := rc.loadSyncs(ctx)
+	if err != nil {
+		return err
+	}
+	rc.syncs = syncs
+	syncDays := make(map[string]string, len(syncs))
+	for src, d := range syncs {
+		syncDays[src] = d.String()
+	}
+	planItem, err := json.Marshal(map[string]any{"measures": map[string]any{"syncs": syncDays}})
+	if err != nil {
+		return err
+	}
+	reply, err := rc.rd.Read(ctx, []json.RawMessage{planItem})
+	if err != nil {
+		return rc.stopFor(err)
+	}
+	planned, ok := reply.Outcomes[0].(findings.Answered)
+	switch {
+	case reply.Overlapped:
+		return ErrStale
+	case !ok:
+		return fmt.Errorf("the engine could not plan the measures: %v", reply.Outcomes[0])
+	}
+	if rc.plan, err = findings.ParsePlan(planned.Answer); err != nil {
+		return err
+	}
+	rc.planRead, rc.planAnswer = planItem, planned.Answer
+	rc.remember(planItem, planned.Answer)
+	rc.cov.LeftOut = rc.plan.LeftOut
+	rc.cnt.Planned = len(rc.plan.Measures)
+	rc.unchecked = map[string]bool{}
+	if types, err := r.db.FoundryLoadUnchecked(ctx, rc.state.LoadID); err != nil {
+		return fmt.Errorf("read the types the load left unchecked: %w", err)
+	} else {
+		for _, t := range types {
+			rc.unchecked[t] = true
+		}
+	}
+	return nil
+}
+
+// errReadsDone ends the batches without ending the run: what could not be read is skipped.
+var errReadsDone = errors.New("reads done")
+
+// stopFor is the end of a run a failed call makes: ErrStale as it is, a starting or paused
+// database a pause, a boost a deferral, anything else a retry.
+func (rc *runCtx) stopFor(err error) error {
+	var re *ReadError
+	switch {
+	case errors.Is(err, ErrStale):
+		return ErrStale
+	case !errors.As(err, &re):
+		return err
+	}
+	switch re.Why {
+	case ReadPaused:
+		return &stopErr{model.FoundryFindingsPaused, retryPaused, "the database is starting or its queries are paused"}
+	case ReadBusy:
+		return &stopErr{model.FoundryFindingsDeferred, retryDeferred, "people are using the database"}
+	case ReadThrottled, ReadContended:
+		return &stopErr{model.FoundryFindingsDeferred, retryThrottled, "the database's background reads were refused: " + string(re.Why)}
+	case ReadBudget:
+		return &stopErr{model.FoundryFindingsDeferred, retryPaused, "the workspace's background Helix requests for today are spent"}
+	}
+	return err
+}
+
+// remember records a code-made read's answer, which the gate checks a detector's evidence against.
+func (rc *runCtx) remember(read, answer json.RawMessage) {
+	if k, err := findings.ReadKey(read); err == nil {
+		rc.answers[k] = answer
+	}
+}
+
+// read sends the batches, adding what they measured to fresh. It returns the error that ended the
+// run (a pause, a deferral, a stale load), errReadsDone once reads stopped for want of budget or
+// after repeated refusals, or nil when every batch was read or skipped for its own reason.
+func (rc *runCtx) read(ctx context.Context, batches [][]findings.Planned, fresh map[string]findings.Measure) error {
+	refused := 0
+	for i, batch := range batches {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		err := rc.readBatch(ctx, batch, fresh)
+		var re *ReadError
+		switch {
+		case err == nil:
+			refused = 0
+			continue
+		case errors.Is(err, ErrStale):
+			return ErrStale
+		case errors.As(err, &re) && (re.Why == ReadPaused || re.Why == ReadBusy):
+			rc.skipRest(batches[i:], re.Why)
+			return rc.stopFor(err)
+		case errors.As(err, &re) && re.Why == ReadBudget && rc.rd.Spent():
+			rc.skipRest(batches[i:], re.Why)
+			return errReadsDone
+		case errors.As(err, &re):
+			rc.incomplete = rc.incomplete || re.Why == ReadThrottled || re.Why == ReadContended
+			rc.skipBatch(batch, re.Why)
+			if refused++; refused >= 2 {
+				rc.skipRest(batches[i+1:], re.Why)
+				return errReadsDone
+			}
+		default:
+			return err
+		}
+	}
+	return nil
+}
+
+func (rc *runCtx) skipBatch(batch []findings.Planned, why ReadFailure) {
+	for _, p := range batch {
+		rc.cov.skip(p, skipOf(why))
+	}
+}
+
+func (rc *runCtx) skipRest(batches [][]findings.Planned, why ReadFailure) {
+	for _, b := range batches {
+		rc.skipBatch(b, why)
+	}
+}
+
+// skipOf is the coverage skip a failed call is.
+func skipOf(why ReadFailure) model.FindingSkip {
+	switch why {
+	case ReadBusy:
+		return model.SkipBusy{}
+	case ReadThrottled:
+		return model.SkipThrottled{}
+	case ReadContended:
+		return model.SkipContended{}
+	case ReadBudget:
+		return model.SkipBudget{}
+	}
+	return model.SkipFailed{ReadCode: string(why)}
+}
+
+// readBatch reads one batch. A call too large or too slow is read again as two halves, down to one
+// read, which is then a budget skip.
+func (rc *runCtx) readBatch(ctx context.Context, batch []findings.Planned, fresh map[string]findings.Measure) error {
+	items := make([]json.RawMessage, len(batch))
+	for i, p := range batch {
+		items[i] = p.Read()
+	}
+	reply, err := rc.rd.Read(ctx, items)
+	var re *ReadError
+	if errors.As(err, &re) && re.Why == ReadBudget && len(batch) > 1 && !rc.rd.Spent() {
+		half := len(batch) / 2
+		if err := rc.readBatch(ctx, batch[:half], fresh); err != nil {
+			return err
+		}
+		return rc.readBatch(ctx, batch[half:], fresh)
+	}
+	if err != nil {
+		return err
+	}
+	for i, p := range batch {
+		switch {
+		case reply.Overlapped:
+			rc.cov.skip(p, model.SkipOverlapped{})
+			continue
+		}
+		m := findings.NewMeasure(p, reply.Outcomes[i], reply.Stamp, reply.Requests[i])
+		switch o := reply.Outcomes[i].(type) {
+		case findings.Failed:
+			rc.cov.skip(p, o.Skip())
+		case findings.Answered:
+			rc.cnt.Answered++
+			measuresTotal.Inc()
+		}
+		fresh[p.Key] = m
+	}
+	return nil
+}
+
+// markChanged is the source-change guard: a type is changed when a measure of it was last measured
+// under another version of the ontology (its mapping may have moved with it).
+func (rc *runCtx) markChanged() {
+	rc.changed = map[string]bool{}
+	for key, m := range rc.cur {
+		b, ok := rc.base[key]
+		if ok && b.VersionID != m.VersionID {
+			for _, t := range m.Types {
+				rc.changed[t] = true
+			}
+		}
+	}
+}
+
+// save stores the run's measures and the history points they add, and reads the series back for
+// the notebook's tests.
+func (rc *runCtx) save(ctx context.Context, sel findings.Selection, fresh map[string]findings.Measure, byKey map[string]findings.Planned, identities []string) error {
+	r := rc.r
+	keys := make([]string, 0, len(byKey))
+	for k := range byKey {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var rows []model.FoundryFindingsMeasure
+	for _, p := range sel.Picked {
+		m, ok := fresh[p.Key]
+		if !ok {
+			continue
+		}
+		row, err := toRow(m, rc.now)
+		if err != nil {
+			return err
+		}
+		rows = append(rows, row)
+	}
+	hyps, err := r.db.ListFoundryFindingHypotheses(ctx, rc.ont, "watching")
+	if err != nil {
+		return fmt.Errorf("list the notebook: %w", err)
+	}
+	splits := map[string][]findings.Day{}
+	for _, h := range hyps {
+		if h.SeriesID != "" {
+			splits[h.SeriesID] = append(splits[h.SeriesID], findings.DayOf(h.RegisteredPoint))
+		}
+	}
+	samples := samplesOf(rc.cur, rc.plan, rc.goals, rc.open, rc.asked)
+	for i, s := range samples {
+		samples[i].Splits = splits[findings.SeriesID(s.Identity, s.Point)]
+	}
+	// Samples of keys read on an earlier day add nothing today: a measure that was not read is no point.
+	samples = slices.DeleteFunc(samples, func(s store.FoundryFindingSeriesSample) bool {
+		k := s.Identity
+		for _, p := range sel.Picked {
+			if p.Identity == k {
+				return false
+			}
+		}
+		return true
+	})
+	results, err := r.db.SaveFoundryFindingMeasures(ctx, store.FoundryFindingMeasuresSave{
+		WorkerID: r.workerID, RunID: rc.run.ID, Measures: rows, Planned: keys, PlannedIdentities: identities, Series: samples, AsOf: rc.asked,
+	})
+	if err != nil {
+		return rc.mapStale(err)
+	}
+	rc.seriesReset = map[string]bool{}
+	for _, res := range results {
+		if res.Recorded == findings.Reset {
+			rc.seriesReset[res.SeriesID] = true
+		}
+	}
+	rc.cnt.Skipped = 0
+	for _, n := range rc.cov.SkipCounts {
+		rc.cnt.Skipped += n
+	}
+	return rc.loadHistories(ctx)
+}
+
+// mapStale is ErrStale for the store's: the run's lease was taken or the load is no longer current.
+func (rc *runCtx) mapStale(err error) error {
+	if errors.Is(err, store.ErrStale) {
+		return ErrStale
+	}
+	return err
+}
+
+// loadHistories reads the ontology's series for the goals' projections and the history tests.
+func (rc *runCtx) loadHistories(ctx context.Context) error {
+	rows, err := rc.r.db.ListFoundryFindingSeries(ctx, rc.ont)
+	if err != nil {
+		return fmt.Errorf("list the series: %w", err)
+	}
+	rc.series = rows
+	rc.histories = map[string]findings.History{}
+	for _, row := range rows {
+		h, err := findings.Decode(row.Points)
+		if err != nil {
+			return fmt.Errorf("series %s: %w", row.ID, err)
+		}
+		rc.histories[row.ID] = h
+	}
+	return nil
+}
+
+// loadSyncs are the days each table source of the load last synced, from the snapshots the load pinned.
+func (rc *runCtx) loadSyncs(ctx context.Context) (map[string]findings.Day, error) {
+	sources, err := rc.r.db.ListFoundryLoadSources(ctx, []string{rc.state.LoadID})
+	if err != nil {
+		return nil, fmt.Errorf("list the load's sources: %w", err)
+	}
+	out := map[string]findings.Day{}
+	for _, s := range sources[rc.state.LoadID] {
+		if s.SyncedAt.IsZero() {
+			continue
+		}
+		id := ontologyagent.TableSourceID(s.ConnectorID, s.Table)
+		if d := findings.DayOf(s.SyncedAt); d > out[id] {
+			out[id] = d
+		}
+	}
+	return out, nil
+}
+
+// pickGrains keeps one grain of each series identity: Month first; Year once the stored month
+// answer's "before" bucket holds at least NMin; Quarter when its median month bucket is under 5.
+// Identities with one planned grain are as planned.
+func pickGrains(planned []findings.Planned, last map[string]findings.Measure) []findings.Planned {
+	byIdentity := map[string][]findings.Planned{}
+	for _, p := range planned {
+		if findings.KeyParts(p.Key)[0] == "series" {
+			byIdentity[p.Identity] = append(byIdentity[p.Identity], p)
+		}
+	}
+	chosen := map[string]string{}
+	for ident, ps := range byIdentity {
+		if len(ps) < 2 {
+			continue
+		}
+		grain := findings.GrainMonth
+		for _, p := range ps {
+			if findings.KeyParts(p.Key)[3] != string(findings.GrainMonth) {
+				continue
+			}
+			if m, ok := last[p.Key]; ok {
+				if a, ok := m.Usable(); ok {
+					before, median := monthShape(a)
+					grain = findings.ChooseGrain(before, median)
+				}
+			}
+		}
+		for _, p := range ps {
+			if findings.KeyParts(p.Key)[3] == string(grain) {
+				chosen[ident] = p.Key
+			}
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(planned), func(p findings.Planned) bool {
+		k, ok := chosen[p.Identity]
+		return ok && p.Key != k && findings.KeyParts(p.Key)[0] == "series"
+	})
+}
+
+// monthShape is a monthly series answer's "before" bucket and the median of its month buckets.
+func monthShape(a findings.Answered) (before uint64, median float64) {
+	g, err := a.Groups()
+	if err != nil {
+		return 0, 100
+	}
+	var counts []float64
+	for _, grp := range g.Groups {
+		if grp.Key == "before" {
+			before = grp.Count
+			continue
+		}
+		if _, ok := findings.ParseBucket(grp.Key); ok {
+			counts = append(counts, float64(grp.Count))
+		}
+	}
+	if len(counts) == 0 {
+		return before, 100
+	}
+	sort.Float64s(counts)
+	return before, counts[len(counts)/2]
+}
+
+// recheckRoom is how many more items a recheck run may read for the ontology today.
+func (r *runner) recheckRoom(ontologyID string, now time.Time) int {
+	r.recheckMu.Lock()
+	defer r.recheckMu.Unlock()
+	day := now.UTC().Format(time.DateOnly)
+	t := r.rechecks[ontologyID]
+	if t.day != day {
+		t = recheckTally{day: day}
+	}
+	room := max(recheckItemsPerDay-t.n, 0)
+	t.n += min(room, findings.MaxMeasuresPerRun)
+	if r.rechecks == nil {
+		r.rechecks = map[string]recheckTally{}
+	}
+	r.rechecks[ontologyID] = t
+	return room
+}

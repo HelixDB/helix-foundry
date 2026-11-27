@@ -1,0 +1,187 @@
+package foundryfindingsworker
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/helixdb/helix-foundry/backend/ai"
+	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// Swarm is the model half of findings, behind one interface so the worker owns
+// when it runs and what it may spend, and tests script it. An implementation
+// wraps backend/findings/swarm (RunSwarm, RunHunter, RefuteLeads), which builds
+// its models from In.Resolved, and reads, gates, spends and registers
+// through the handles it is given.
+//
+// Nothing a model writes becomes a number, a noun or an entity name of a
+// published finding: every candidate returned is gated by Env.Gate, and a
+// refutation counts only when code verified it.
+type Swarm interface {
+	// Allowed says whether a resolved AI setting may be asked at all: nil, or an error naming why not (Ollama,
+	// an OpenAI-compatible server taking two calls or fewer at once, a model without tool calls). The
+	// worker shows its text as the reason the model half is paused.
+	Allowed(r ai.Resolved) error
+	// Run is phase D: the lens agents over the routed signals and the model
+	// refuter over their candidates.
+	Run(ctx context.Context, env Env, in RunIn) (RunOut, error)
+	// Hunt is the weekly hunter (H2) of one goal. It proposes variants and
+	// registers hypotheses; it publishes no lead.
+	Hunt(ctx context.Context, env Env, in HuntIn) (HuntOut, error)
+	// RefuteLeads is H3's lead refuter over a hunt's new leads: a refutation code
+	// verified marks a lead challenged; nothing else changes.
+	RefuteLeads(ctx context.Context, env Env, in RefuteIn) (RefuteOut, error)
+}
+
+// Env is what every entry point reaches the run through.
+type Env struct {
+	// Resolved is the workspace's provider, model and key (ai.Resolver.Resolve).
+	Resolved ai.Resolved
+	// Reader reads on the background lane of the run's load at its asked_at.
+	Reader Reader
+	// Ledger reserves the month's money before each model call and settles it after.
+	Ledger Ledger
+	// Notebook is the ontology's hypothesis notebook.
+	Notebook Notebook
+	// Gate verifies a candidate like any other, with the tokens of every string the
+	// model was shown as the run's Forbidden.
+	Gate Gate
+	// Scene is what the run knows of its load, goals and day.
+	Scene Scene
+	// Dry dry-runs a criteria variant with H1's screen on the variant's seed (the hunter's).
+	Dry DryRunner
+}
+
+// Scene is read-only context.
+type Scene struct {
+	Stamp findings.Stamp
+	// Tests is the run's test count (findings.Run.Tests).
+	Tests int
+	Plan  findings.Plan
+	Names findings.Names
+	Syncs map[string]findings.Day
+	Goals map[findings.GoalID]findings.Goal
+	Now   time.Time
+}
+
+// Gate is the verify gate bound to the run.
+type Gate interface {
+	Verify(c findings.Candidate, forbidden findings.Forbidden) findings.Verdict
+}
+
+// Ledger reserves model spend against the workspace's month.
+type Ledger interface {
+	// Reserve takes micros for component, or refuses with *CapError; Settle returns the unused part.
+	Reserve(ctx context.Context, component model.FoundryFindingsComponent, micros int64) (Reservation, error)
+}
+
+// Reservation is spend held for one call.
+type Reservation interface {
+	Settle(ctx context.Context, actualMicros int64) error
+}
+
+// CapError is a reservation the month's caps refused.
+type CapError struct {
+	Stop model.FoundryFindingsSpendStop
+}
+
+func (e *CapError) Error() string { return "the month's model spend has no room: " + string(e.Stop) }
+
+// Notebook is the ontology's hypothesis notebook, in the store.
+type Notebook interface {
+	// Entries are the goal's hypotheses as a prompt shows them (nil: the ontology-wide ones).
+	Entries(ctx context.Context, goal *findings.GoalID) ([]NotebookEntry, error)
+	// Register stores h by findings.Notebook.Register's rules (ErrDismissed, ErrExists, ErrFull, ErrUnpowered
+	// come back as they are).
+	Register(ctx context.Context, h findings.Hypothesis) error
+}
+
+// NotebookEntry is one notebook line a prompt shows; every field came from MySQL and reaches a model wrapped as untrusted.
+type NotebookEntry struct {
+	State             string
+	Words             string
+	Held, Failed, New int
+}
+
+// DryRunner dry-runs a variant: how many subjects the changed criteria find that the confirmed ones do not.
+type DryRunner interface {
+	DryRun(ctx context.Context, goal findings.GoalID, variant findings.Criteria) (findings.DryRun, error)
+}
+
+// RunIn is phase D's input: the signals this run's detection made, after the gate had them, and the
+// goals' notebooks the lenses read.
+type RunIn struct {
+	Scored []Scored
+	Goals  []findings.Goal
+	// Existing are the fingerprints of findings stored already, which a candidate attaches to.
+	Existing map[string]bool
+}
+
+// Scored is a verified signal's candidate with its score, which routing reads (novelty ≥ 0.6 triggers).
+type Scored struct {
+	Signal  findings.Signal
+	Verdict findings.Verified
+}
+
+// RunOut is what phase D made.
+type RunOut struct {
+	// Verified are the candidates that passed the gate (with a refutation verified by code applied).
+	Verified []findings.Verified
+	// Candidates are every candidate with its verdict, for audit.
+	Candidates []model.FoundryFindingsCandidate
+	// USDMicros is what the run settled; Lenses how many agents ran.
+	USDMicros int64
+	Lenses    int
+	// End is why model work stopped: done, starved, reads, stale, canceled.
+	End string
+	// Starved names the part and the cap when End is starved.
+	Starved string
+}
+
+// HuntIn is the hunter's input for one goal.
+type HuntIn struct {
+	Goal findings.Goal
+	// Anchors are the subjects the criteria pass found passing Match and an anchor, Leads those that are leads,
+	// SuccessCoverage the share with any success row, Reached of Of the anchor rows seeded.
+	Anchors, Leads  int
+	SuccessCoverage float64
+	Reached, Of     uint32
+	// Dismissed are the goal's dismissed leads (newest 200): their reasons and subject hashes.
+	Dismissed []model.FoundryLeadExclusion
+	// Known are the fingerprints of the variants the goal holds, pending or dismissed: never proposed twice.
+	Known map[string]bool
+}
+
+// HuntOut is the hunter's result.
+type HuntOut struct {
+	// Variants are the typed deltas it proposed, dry-run by code, at most three kept, best first.
+	Variants []StoredVariant
+	// Registered counts the hypotheses it put in the notebook.
+	Registered int
+	End        string
+	Starved    string
+}
+
+// StoredVariant is a variant as the goal keeps it pending: its fingerprint, and Doc, the JSON the API serves
+// (the delta, why, base revision and its dry run's counts and samples), which the worker keeps as it is.
+type StoredVariant struct {
+	Fingerprint string
+	Doc         json.RawMessage
+}
+
+// RefuteIn is the lead refuter's input: a goal's new leads, verified and not yet published.
+type RefuteIn struct {
+	Goal  findings.GoalID
+	Leads []findings.Verified
+}
+
+// RefuteOut is what the lead refuter found: the leads whose refutation code verified, by fingerprint.
+type RefuteOut struct {
+	// Challenged are the refutations code verified, by lead fingerprint.
+	Challenged map[string]findings.Refuted
+	Reads      int
+	End        string
+	Starved    string
+}
