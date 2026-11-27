@@ -183,8 +183,8 @@ type PromoteIn struct {
 	Hyp      Hypothesis
 	SeriesID string
 	// Point is the stored series' point (a mix group's, a long series' buckets), which its name says.
-	Point string
-	History  History
+	Point   string
+	History History
 	// Measure is the live replay of the measure behind the series, which the finding's context holds.
 	Measure Measure
 	Names   Names

@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/helixdb/helix-foundry/backend/ai"
+	"github.com/helixdb/helix-foundry/backend/findings"
 )
 
 func errNotConfigured() error { return ai.ErrNotConfigured }
@@ -17,6 +18,9 @@ type scriptedSwarm struct {
 	run     func(ctx context.Context, env Env, in RunIn) (RunOut, error)
 	hunt    func(ctx context.Context, env Env, in HuntIn) (HuntOut, error)
 	refute  func(ctx context.Context, env Env, in RefuteIn) (RefuteOut, error)
+	// candidate scripts the refuter of one agent candidate (a Watch that promoted); nil concedes.
+	candidate  func(ctx context.Context, env Env, in RefuteCandidateIn) (RefuteCandidateOut, error)
+	candidates int
 
 	runs, hunts, refutes int
 	lastRun              RunIn
@@ -45,6 +49,16 @@ func (s *scriptedSwarm) Hunt(ctx context.Context, env Env, in HuntIn) (HuntOut, 
 		return HuntOut{End: "done"}, nil
 	}
 	return s.hunt(ctx, env, in)
+}
+
+func (s *scriptedSwarm) RefuteCandidate(ctx context.Context, env Env, in RefuteCandidateIn) (RefuteCandidateOut, error) {
+	s.mu.Lock()
+	s.candidates++
+	s.mu.Unlock()
+	if s.candidate == nil {
+		return RefuteCandidateOut{Outcome: findings.Conceded{}, End: "done"}, nil
+	}
+	return s.candidate(ctx, env, in)
 }
 
 func (s *scriptedSwarm) RefuteLeads(ctx context.Context, env Env, in RefuteIn) (RefuteOut, error) {

@@ -210,6 +210,22 @@ func (m *ModelHalf) RefuteLeads(ctx context.Context, e Env, in RefuteIn) (Refute
 	return out, nil
 }
 
+// RefuteCandidate is the model refuter on one agent candidate.
+func (m *ModelHalf) RefuteCandidate(ctx context.Context, e Env, in RefuteCandidateIn) (RefuteCandidateOut, error) {
+	env, err := m.bind(e, false)
+	if err != nil {
+		return RefuteCandidateOut{}, err
+	}
+	res, err := swarm.RefuteCandidate(ctx, env, in.Candidate)
+	if err != nil {
+		return RefuteCandidateOut{}, err
+	}
+	if err := readStop(res.ReadErr); err != nil {
+		return RefuteCandidateOut{}, err
+	}
+	return RefuteCandidateOut{Outcome: res.Outcome, Items: res.Items, End: string(res.End)}, nil
+}
+
 // readStop is the error a failed read of the swarm's makes of the run: a paused or busy database ends the whole run
 // (as it does anywhere in it), any other failure only ends model work, which its End already says.
 func readStop(re *swarm.ReadError) error {

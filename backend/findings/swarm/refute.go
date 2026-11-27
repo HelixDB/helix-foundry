@@ -143,6 +143,37 @@ func refuteCandidate(ctx context.Context, env Env, parent *Purse, run *runState,
 	return refuteRun{Outcome: outcome, Items: a.log.Items(), Report: report, actor: a, stop: stop}
 }
 
+// CandidateRefutation is what the model refuter made of one agent candidate: Outcome is what to hand the gate as its
+// Refute (NotRefuted unless it reached an answer, Refuted only when code verified it), Items the reads it made, which
+// join the candidate's context, and End why it stopped.
+type CandidateRefutation struct {
+	Outcome findings.RefuteOutcome
+	Items   []json.RawMessage
+	Report  RefuteReport
+	End     End
+	Starve  *Starve
+	ReadErr *ReadError
+}
+
+// RefuteCandidate runs the model refuter (RoleVerify, $0.15, six steps) on one agent candidate that passed the gate's
+// early steps, as phase D does on each of a lens's: a Watch that promoted has no lens run to be refuted in. It
+// may only reject: a refutation code did not verify, a cap that ran out and a failed read leave the candidate as it was.
+//
+//	ref, err := swarm.RefuteCandidate(ctx, env, c)
+//	c.Refute, c.Context = ref.Outcome, append(c.Context, ref.Items...)
+func RefuteCandidate(ctx context.Context, env Env, c findings.Candidate) (CandidateRefutation, error) {
+	if env.Verify.Model == nil || env.Reader == nil || env.Ledger == nil {
+		return CandidateRefutation{}, ErrNoModel
+	}
+	purse := NewPurse(env.Ledger, Swarm, CapRun, env.caps().Run)
+	ref := refuteCandidate(ctx, env, purse, &runState{}, c)
+	out := CandidateRefutation{Outcome: ref.Outcome, Items: ref.Items, Report: ref.Report, End: ref.actor.end(ref.stop), Starve: ref.Report.Starve, ReadErr: ref.actor.readErr}
+	if out.End == EndReads || out.End == EndStale || out.End == EndCanceled {
+		out.Outcome, out.Items = findings.NotRefuted{}, nil // the load it read may be gone
+	}
+	return out, nil
+}
+
 // parseRefutation reads a `refute` input into a typed Refutation and the reads it names, as evidence.
 func parseRefutation(raw json.RawMessage, c findings.Candidate, byID func(string) (findings.Evidence, bool)) (findings.Refutation, []findings.Evidence, error) {
 	var in struct {

@@ -133,13 +133,13 @@ func (rc *runCtx) detect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	rc.notebook = n
 	if err := rc.notebookStep(ctx, n, run); err != nil {
 		return err
 	}
 	if err := rc.detectorChecks(ctx); err != nil {
 		return err
 	}
-	rc.notebook = n
 	return nil
 }
 
@@ -304,6 +304,29 @@ func (rc *runCtx) promoteSeries(n *notebook, h findings.Hypothesis, run findings
 	n.nb = n.nb.Replace(n.changed[h.Fingerprint])
 }
 
+// refuteWatch hands an agent's emerging candidate to the model refuter: its Refute and the reads it made. A failure of
+// any kind leaves the candidate as it was, since a model may only reject.
+func (rc *runCtx) refuteWatch(ctx context.Context, c findings.Candidate) findings.Candidate {
+	if !rc.r.cfg.Agent.Enabled || !rc.settings.AgentEnabled || rc.notebook == nil {
+		return c
+	}
+	resolved, reason := rc.resolve(ctx)
+	if reason != "" {
+		return c
+	}
+	env, err := rc.env(resolved)
+	if err != nil {
+		return c
+	}
+	out, err := rc.r.swarm.RefuteCandidate(ctx, env, RefuteCandidateIn{Candidate: c})
+	rc.usd = env.Ledger.(*spendLedger).Spent()
+	if err != nil || out.Outcome == nil {
+		return c
+	}
+	c.Refute, c.Context = out.Outcome, append(slices.Clone(c.Context), out.Items...)
+	return c
+}
+
 // keepWatching puts a hypothesis back to watching after a promotion that could not be made: the next
 // run looks again (its look stays in its ring).
 func (n *notebook) keepWatching(h findings.Hypothesis) {
@@ -351,6 +374,11 @@ func (rc *runCtx) promoteWatch(ctx context.Context, n *notebook, w promotedWatch
 		return
 	}
 	c.Sources = rc.sourcesFor(c)
+	// "then the full gate, refuter included": the model refuter looks at it once the gate's other steps pass, and a
+	// refutation code verifies drops it; with no usable model, or no room for it, it publishes as it is.
+	if _, passes := findings.Gate(c, run).(findings.Verified); passes {
+		c = rc.refuteWatch(ctx, c)
+	}
 	v, ok := rc.gated(c, findings.Opens{}, run, "emerging:watch")
 	if !ok {
 		n.keepWatching(w.h)

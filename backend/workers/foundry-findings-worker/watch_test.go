@@ -1,7 +1,9 @@
 package foundryfindingsworker
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -156,4 +158,57 @@ func TestWatchEvaluationsAreBoundedPerRun(t *testing.T) {
 		}
 	}
 	assert.Equal(t, MaxWatchEvals, looked)
+}
+
+// A Watch that promoted is looked at by the model refuter, which may only reject: the candidate keeps what the refuter
+// made its Refute and its reads join the context; a refuter that fails, a month with no room, or no model leave it as it was.
+func TestWatchPromotionIsRefutedByTheModel(t *testing.T) {
+	candidate := func() findings.Candidate {
+		return findings.Candidate{Context: []json.RawMessage{json.RawMessage(`{"query":{"own":1}}`)}}
+	}
+	prepared := func(t *testing.T) (*fixture, *scriptedSwarm, *runCtx) {
+		fx := breaksFixture(t)
+		s := withSwarm(fx, &scriptedSwarm{})
+		rc := fx.r.newRunCtx(fx.claim(model.FoundryFindingsFull))
+		require.NoError(t, rc.prelude(context.Background()))
+		rc.notebook = &notebook{}
+		return fx, s, rc
+	}
+	t.Run("what it concedes is carried, with its reads", func(t *testing.T) {
+		_, s, rc := prepared(t)
+		s.candidate = func(_ context.Context, _ Env, in RefuteCandidateIn) (RefuteCandidateOut, error) {
+			assert.Len(t, in.Candidate.Context, 1)
+			return RefuteCandidateOut{Outcome: findings.Conceded{Reads: 2}, Items: []json.RawMessage{json.RawMessage(`{"query":{"theirs":1}}`)}, End: "done"}, nil
+		}
+		got := rc.refuteWatch(context.Background(), candidate())
+		assert.Equal(t, findings.Conceded{Reads: 2}, got.Refute)
+		assert.Len(t, got.Context, 2, "its reads are part of what a viewer's access is asked about")
+		assert.Equal(t, 1, s.candidates)
+	})
+	t.Run("a refuter that fails leaves the candidate as it was", func(t *testing.T) {
+		_, s, rc := prepared(t)
+		s.candidate = func(context.Context, Env, RefuteCandidateIn) (RefuteCandidateOut, error) {
+			return RefuteCandidateOut{}, errors.New("the model is down")
+		}
+		got := rc.refuteWatch(context.Background(), candidate())
+		assert.Nil(t, got.Refute)
+		assert.Len(t, got.Context, 1)
+	})
+	t.Run("no model, or the swarm switched off, is no refutation", func(t *testing.T) {
+		for name, set := range map[string]func(*fixture, *runCtx){
+			"no provider":      func(fx *fixture, _ *runCtx) { fx.r.ai = fakeAI{err: errNotConfigured()} },
+			"the workspace":    func(_ *fixture, rc *runCtx) { rc.settings.AgentEnabled = false },
+			"the deployment":   func(fx *fixture, _ *runCtx) { fx.r.cfg.Agent.Enabled = false },
+			"a server refused": func(_ *fixture, _ *runCtx) {},
+		} {
+			fx, s, rc := prepared(t)
+			set(fx, rc)
+			if name == "a server refused" {
+				s.allowed = errors.New("Ollama serves one call at a time")
+			}
+			got := rc.refuteWatch(context.Background(), candidate())
+			assert.Nil(t, got.Refute, name)
+			assert.Zero(t, s.candidates, name)
+		}
+	})
 }

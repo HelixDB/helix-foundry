@@ -730,3 +730,57 @@ func TestToolInputsAreChecked(t *testing.T) {
 		t.Fatalf("%s", got)
 	}
 }
+
+// The model refuter on one agent candidate outside a lens's run (a Watch that promoted): it concedes, bluffs or stops.
+func TestRefuteCandidate(t *testing.T) {
+	w := newWorld()
+	env, _, _ := testEnv(w, goodAgent(t), &scripted{steps: []step{turn(1000, 50, use("concede", `{}`))}})
+	res, err := RunSwarm(context.Background(), env, Input{Signals: scored(flagSignal(t))})
+	if err != nil || len(res.Proposals) == 0 {
+		t.Fatalf("a candidate to refute: %v %+v", err, res)
+	}
+	c := res.Proposals[0].Candidate
+	refute := func(verify *scripted, mutate func(*Env)) (CandidateRefutation, error) {
+		env, _, _ := testEnv(w, nil, verify)
+		if mutate != nil {
+			mutate(&env)
+		}
+		return RefuteCandidate(context.Background(), env, c)
+	}
+	t.Run("a refuter that concedes", func(t *testing.T) {
+		out, err := refute(&scripted{steps: []step{turn(1000, 50, use("query", queryCall())), turn(1000, 50, use("concede", `{}`))}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := out.Outcome.(findings.Conceded); !ok || out.End != EndDone || len(out.Items) != 1 || out.Report.Outcome != OutcomeConceded {
+			t.Fatalf("%+v", out)
+		}
+	})
+	t.Run("a contradiction code cannot verify is a bluff and changes nothing", func(t *testing.T) {
+		out, err := refute(&scripted{steps: []step{turn(1000, 50, use("replay", `{"read":"p1"}`)), turn(1000, 50, use("refute", `{"by":"contradicts","claim":"c2","replay":"r1"}`))}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, none := out.Outcome.(findings.NotRefuted); !none || out.Report.Outcome != OutcomeBluffed {
+			t.Fatalf("%+v", out)
+		}
+	})
+	t.Run("a read that fails ends it, and nothing it read is kept", func(t *testing.T) {
+		out, err := refute(&scripted{steps: []step{turn(1000, 50, use("query", queryCall()))}}, func(e *Env) {
+			e.Reader = readerFunc(func(context.Context, []json.RawMessage) (Reply, error) {
+				return Reply{}, &ReadError{Why: ReadPaused, Err: errors.New("starting")}
+			})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, none := out.Outcome.(findings.NotRefuted); !none || out.End != EndReads || out.ReadErr == nil || out.ReadErr.Why != ReadPaused || len(out.Items) != 0 {
+			t.Fatalf("%+v", out)
+		}
+	})
+	t.Run("no model, no refuter", func(t *testing.T) {
+		if _, err := refute(nil, nil); !errors.Is(err, ErrNoModel) {
+			t.Fatalf("%v", err)
+		}
+	})
+}

@@ -33,6 +33,20 @@ type Swarm interface {
 	// RefuteLeads is H3's lead refuter over a hunt's new leads: a refutation code
 	// verified marks a lead challenged; nothing else changes.
 	RefuteLeads(ctx context.Context, env Env, in RefuteIn) (RefuteOut, error)
+	// RefuteCandidate is the model refuter on one agent candidate that passed the gate's early steps (a Watch that
+	// promoted): it may only reject, by a refutation code verifies.
+	RefuteCandidate(ctx context.Context, env Env, in RefuteCandidateIn) (RefuteCandidateOut, error)
+}
+
+// RefuteCandidateIn is the candidate to refute.
+type RefuteCandidateIn struct{ Candidate findings.Candidate }
+
+// RefuteCandidateOut is what the refuter made of it: Outcome is its Refute (NotRefuted unless it reached an answer),
+// Items the reads it made, which join the candidate's context, and End why it stopped.
+type RefuteCandidateOut struct {
+	Outcome findings.RefuteOutcome
+	Items   []json.RawMessage
+	End     string
 }
 
 // Env is what every entry point reaches the run through.
