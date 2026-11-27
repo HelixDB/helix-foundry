@@ -72,7 +72,13 @@ type Hunt = Extract<Goal, { kind: "hunt" }>;
  * variants. `quiet` shows nothing until the goals have been read (a page
  * that offers them as a side note).
  */
-export function GoalsPanel({ compact, quiet }: { compact?: boolean; quiet?: boolean }) {
+export function GoalsPanel({
+  compact,
+  quiet,
+}: {
+  compact?: boolean;
+  quiet?: boolean;
+}) {
   const { id: ws, role, grantee } = useWorkspace(),
     { id: o } = useOntology();
   const goals = useQuery(goalQueries.list(ws, o));
@@ -82,66 +88,68 @@ export function GoalsPanel({ compact, quiet }: { compact?: boolean; quiet?: bool
   if (quiet && !goals.data) return null;
   const limits = goalLimits(list);
   return (
-    <Panel
-      title="Goals"
-      subtitle="What you want to understand or find. Decisions and leads are looked for against them."
-      actions={
-        author ? (
-          <Button
-            size="sm"
-            icon={Plus}
-            disabled={!limits.canAdd}
-            onClick={() => setEditing("new")}
-          >
-            New goal
-          </Button>
-        ) : undefined
-      }
-    >
-      <div className="dg-panel">
-        {goals.isPending ? (
-          <SkeletonText lines={3} />
-        ) : goals.isError ? (
-          <p role="alert" className="hf-form-error">
-            Couldn’t read the goals. {goals.error.message}
-          </p>
-        ) : list.length === 0 ? (
-          <EmptyState
-            icon={Target}
-            title="No goals yet"
-            text={
-              author
-                ? "A goal can be a number to watch, or a search for what you missed. Start with a few words."
-                : "An owner or admin writes the goals this ontology is read against."
-            }
-          />
-        ) : (
-          list.map((g) => (
-            <GoalCard
-              key={g.id}
-              goal={g}
-              author={author}
-              compact={!!compact}
-              onEdit={() => setEditing(g)}
+    <section aria-label="Goals">
+      <Panel
+        title="Goals"
+        subtitle="What you want to understand or find. Decisions and leads are looked for against them."
+        actions={
+          author ? (
+            <Button
+              size="sm"
+              icon={Plus}
+              disabled={!limits.canAdd}
+              onClick={() => setEditing("new")}
+            >
+              New goal
+            </Button>
+          ) : undefined
+        }
+      >
+        <div className="dg-panel">
+          {goals.isPending ? (
+            <SkeletonText lines={3} />
+          ) : goals.isError ? (
+            <p role="alert" className="hf-form-error">
+              Couldn’t read the goals. {goals.error.message}
+            </p>
+          ) : list.length === 0 ? (
+            <EmptyState
+              icon={Target}
+              title="No goals yet"
+              text={
+                author
+                  ? "A goal can be a number to watch, or a search for what you missed. Start with a few words."
+                  : "An owner or admin writes the goals this ontology is read against."
+              }
             />
-          ))
+          ) : (
+            list.map((g) => (
+              <GoalCard
+                key={g.id}
+                goal={g}
+                author={author}
+                compact={!!compact}
+                onEdit={() => setEditing(g)}
+              />
+            ))
+          )}
+          {author && (
+            <p className="dg-limits">
+              <span>
+                {limits.active} of {GOAL_LIMITS.active} goals in use
+              </span>
+              <span>At most {GOAL_LIMITS.hunts} hunts in the workspace</span>
+            </p>
+          )}
+        </div>
+        {editing && (
+          <GoalEditor
+            goal={editing === "new" ? undefined : editing}
+            onClose={() => setEditing(null)}
+          />
         )}
-        {author && (
-          <p className="dg-limits">
-            <span>
-              {limits.active} of {GOAL_LIMITS.active} goals in use
-            </span>
-            <span>At most {GOAL_LIMITS.hunts} hunts in the workspace</span>
-          </p>
-        )}
-      </div>
-      {editing && (
-        <GoalEditor
-          goal={editing === "new" ? undefined : editing}
-          onClose={() => setEditing(null)}
-        />
-      )}
-    </Panel>
+      </Panel>
+    </section>
   );
 }
 

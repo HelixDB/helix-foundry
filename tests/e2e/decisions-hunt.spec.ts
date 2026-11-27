@@ -1,0 +1,245 @@
+import type { Page } from "@playwright/test";
+import {
+  choose,
+  expect,
+  loadContracts,
+  mock,
+  postToWfe,
+  signIn,
+  test,
+} from "./support/mock";
+
+// Hunts: goals and hunts written on the ontology's overview, with the model's
+// draft (AI builds) or the criteria builder (every build), confirmed only
+// after what they would find is counted; suggested variants applied only on
+// Confirm; Hunt now; and what a person who can't write goals sees.
+
+const O = "/ontology/ont_acme_contracts";
+const API = "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_contracts";
+const goals = (page: Page) => page.getByRole("region", { name: "Goals" });
+const dialog = (page: Page) => page.getByRole("dialog", { name: /goal/i });
+
+/** Owner turns on "Find decisions with AI" in Settings › Decisions. */
+async function allowAi(page: Page) {
+  await page.goto("/settings/decisions");
+  const sw = page.getByRole("switch", { name: "Find decisions with AI" });
+  await expect(sw).toBeEnabled();
+  await sw.check();
+  await expect(sw).toBeChecked();
+}
+
+async function startHunt(page: Page, text: string) {
+  await page.goto(O);
+  await goals(page).getByRole("button", { name: "New goal" }).click();
+  await dialog(page).getByLabel("What are you looking for?").fill(text);
+}
+
+test.beforeEach(async ({ page }) => {
+  await signIn(page);
+  await loadContracts(page);
+});
+
+test("drafts a hunt from words, edits a value and confirms it", async ({
+  page,
+}) => {
+  await allowAi(page);
+  await startHunt(page, "Customers who went cold and came back");
+  const d = dialog(page);
+  await d.getByRole("button", { name: "Draft criteria" }).click();
+  // The criteria in words, each with how many it finds and who.
+  const words = d.getByRole("region", { name: "What these criteria find" });
+  await expect(words).toContainText("Customer");
+  await expect(words.locator(".dg-count").first()).toContainText(
+    /\d+ customers?/,
+  );
+  // Only values can be edited: a changed one is counted again.
+  const value = d.getByRole("textbox", { name: "fits currency" });
+  await value.fill("eur");
+  await value.blur();
+  await expect(words).toContainText("eur");
+  await d.getByRole("button", { name: "Confirm criteria" }).click();
+  await expect(dialog(page)).toBeHidden();
+  await expect(goals(page)).toContainText(
+    "Customers who went cold and came back",
+  );
+  await expect(
+    goals(page).getByText("Hunt", { exact: true }).first(),
+  ).toBeVisible();
+});
+
+test("a draft the model could not make says why, and the builder is still there", async ({
+  page,
+}) => {
+  await allowAi(page);
+  await mock.configure({ findingsDraft: "cannot" });
+  await startHunt(page, "Companies that raised after we passed");
+  const d = dialog(page);
+  await d.getByRole("button", { name: "Draft criteria" }).click();
+  await expect(
+    d.getByRole("status").filter({ hasText: "later-success data" }),
+  ).toBeVisible();
+  await expect(d.getByRole("note")).toHaveCount(0);
+  await d.getByRole("button", { name: "Build it myself" }).click();
+  await expect(d.getByRole("group", { name: "Match 1" })).toBeVisible();
+});
+
+test("a success with nothing in it shows the data caveat", async ({ page }) => {
+  await allowAi(page);
+  await mock.configure({ findingsDraft: "unfilled" });
+  await startHunt(page, "Customers who went cold");
+  const d = dialog(page);
+  await d.getByRole("button", { name: "Draft criteria" }).click();
+  await expect(
+    d.getByRole("note").filter({ hasText: "later-success" }),
+  ).toBeVisible();
+  await expect(d.getByText("No source fills this yet").first()).toBeVisible();
+});
+
+test("says when the month's budget is spent", async ({ page }) => {
+  await allowAi(page);
+  await mock.configure({ findingsSpent: true });
+  await startHunt(page, "Customers who went cold");
+  const d = dialog(page);
+  await d.getByRole("button", { name: "Draft criteria" }).click();
+  await expect(d.getByRole("alert")).toContainText(
+    "budget for finding decisions is spent",
+  );
+  // The builder is still the way.
+  await expect(
+    d.getByRole("button", { name: "Build it myself" }),
+  ).toBeVisible();
+});
+
+test("says when a person's drafts for the hour are used", async ({ page }) => {
+  await allowAi(page);
+  for (let i = 0; i < 5; i++)
+    await postToWfe(page, `${API}/goals:draft-hunt`, {
+      text: "Customers who went cold",
+    });
+  await startHunt(page, "Customers who went cold");
+  const d = dialog(page);
+  await d.getByRole("button", { name: "Draft criteria" }).click();
+  await expect(d.getByRole("alert")).toContainText("5 an hour");
+  await expect(d.getByRole("alert")).toContainText("20 a day");
+});
+
+test("builds a hunt by hand, counted as it grows, and confirms it", async ({
+  page,
+}) => {
+  await startHunt(page, "Customers whose contracts ended");
+  const d = dialog(page);
+  // No AI is set up for this workspace: the builder is the way.
+  await expect(d.getByText("Drafting from your words needs")).toBeVisible();
+  await choose(d.getByRole("combobox", { name: "Looking for" }), "Customer");
+  const match = d.getByRole("group", { name: "Match 1" });
+  await choose(
+    match.getByRole("combobox", { name: "Customer property" }),
+    "currency",
+  );
+  await match.getByLabel("currency value").fill("usd");
+  await match.getByRole("button", { name: "Add condition" }).click();
+  await expect(match).toContainText("Customer.currency is usd");
+  await expect(match.locator(".dg-count")).toContainText(/\d+ customers?/);
+  // "Passed on": a customer's contract, dated by when it was signed.
+  const anchor = d.getByRole("group", { name: "Passed on" });
+  await choose(
+    anchor.getByRole("combobox", { name: "Follow a link" }),
+    "← signed_with Contract",
+  );
+  await choose(
+    anchor.getByRole("combobox", { name: "Date column" }),
+    "Contract.signed_on",
+  );
+  await expect(anchor.locator(".dg-count")).toContainText(/\d+ customers?/);
+  await d
+    .getByRole("textbox", { name: "What are you looking for?" })
+    .fill("Customers whose contracts ended");
+  await d.getByRole("button", { name: "Confirm criteria" }).click();
+  await expect(dialog(page)).toBeHidden();
+  await expect(goals(page)).toContainText("Customers whose contracts ended");
+});
+
+test("Hunt now runs once a day and says how the last hunt went", async ({
+  page,
+}) => {
+  await mock.configure({ findingsHunt: "no_ai" });
+  await page.goto(O);
+  const hunt = goals(page)
+    .getByRole("article")
+    .filter({ hasText: "went cold and came back" });
+  await expect(hunt).toContainText("Reached 11 of 11");
+  await hunt.getByRole("button", { name: "Hunt now" }).click();
+  await expect(hunt).toContainText("the AI hunter was off");
+  await hunt.getByRole("button", { name: "Hunt now" }).click();
+  await expect(page.getByText("last day")).toBeVisible();
+});
+
+test("a suggested variant waits for Confirm, which bumps the criteria's revision", async ({
+  page,
+}) => {
+  await mock.configure({ findingsVariant: true });
+  await page.goto(O);
+  const hunt = goals(page)
+    .getByRole("article")
+    .filter({ hasText: "went cold and came back" });
+  const variant = hunt.getByRole("group", { name: "Suggested change" });
+  await expect(variant).toContainText("Suggested: +3 customers");
+  // Nothing changed yet: the criteria still read as before.
+  await expect(hunt).toContainText("usd");
+  await variant.getByRole("button", { name: "Confirm" }).click();
+  await expect(variant).toBeHidden();
+  await expect(hunt).not.toContainText("usd");
+});
+
+test("a dismissed variant is gone", async ({ page }) => {
+  await mock.configure({ findingsVariant: true });
+  await page.goto(O);
+  const variant = goals(page).getByRole("group", { name: "Suggested change" });
+  await variant.getByRole("button", { name: "Dismiss" }).click();
+  await expect(variant).toBeHidden();
+});
+
+test("a metric is written with its target, and a goal can be archived", async ({
+  page,
+}) => {
+  await page.goto(O);
+  await goals(page).getByRole("button", { name: "New goal" }).click();
+  const d = dialog(page);
+  await d.getByRole("radio", { name: "Metric" }).click();
+  await d.getByLabel("What do you want to watch?").fill("Open invoices");
+  await choose(d.getByRole("combobox", { name: "Type" }), "Invoice");
+  await choose(d.getByRole("combobox", { name: "Invoice property" }), "status");
+  await d.getByLabel("status value").fill("open");
+  await d.getByRole("button", { name: "Add condition" }).click();
+  await d.getByRole("checkbox", { name: "Set a target" }).check();
+  await choose(d.getByRole("combobox", { name: "Direction" }), "Decrease to");
+  await d.getByLabel("Target value").fill("5");
+  await d.getByRole("button", { name: "Add goal" }).click();
+  const card = goals(page)
+    .getByRole("article")
+    .filter({ hasText: "Open invoices" });
+  await expect(card).toContainText("Decrease to 5");
+  await card.getByRole("button", { name: "Archive" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Archive" })
+    .click();
+  await expect(card).toBeHidden();
+});
+
+test("an owner or admin writes goals; limits are shown", async ({ page }) => {
+  await page.goto(O);
+  await expect(goals(page)).toContainText("2 of 10 goals in use");
+  await expect(goals(page)).toContainText("At most 3 hunts in the workspace");
+});
+
+test("goal text from the server is shown as text", async ({ page }) => {
+  await postToWfe(page, `${API}/goals`, {
+    text: "<img src=x onerror=alert(1)> and <b>bold</b>",
+  });
+  await page.goto(O);
+  await expect(goals(page)).toContainText(
+    "<img src=x onerror=alert(1)> and <b>bold</b>",
+  );
+  await expect(goals(page).locator("img, b")).toHaveCount(0);
+});
