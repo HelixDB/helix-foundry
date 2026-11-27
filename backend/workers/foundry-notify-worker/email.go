@@ -51,6 +51,11 @@ func (s site) review(workspaceID, ontologyID string) string {
 	return string(s) + "/ontology/" + url.PathEscape(ontologyID) + "/review?workspace=" + url.QueryEscape(workspaceID)
 }
 
+// decisions is the Decisions section of an ontology.
+func (s site) decisions(workspaceID, ontologyID string) string {
+	return string(s) + "/decisions/" + url.PathEscape(ontologyID) + "?workspace=" + url.QueryEscape(workspaceID)
+}
+
 // home is the site's front page, marked as reached from a reminder
 // (?via=email), which the page welcomes back.
 func (s site) home() string {

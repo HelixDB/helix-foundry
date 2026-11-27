@@ -524,6 +524,13 @@ func (t *Task) automationNotice(ctx context.Context, n *model.FoundryNotificatio
 	if reviews != nil {
 		m.paragraphs = append([]paragraph{*reviews}, m.paragraphs...)
 	}
+	opened, err := t.findingOpened(ctx, a.WorkspaceID, spec, notice.Earlier)
+	if err != nil {
+		return message{}, "", err
+	}
+	if opened != nil {
+		m.paragraphs = append([]paragraph{*opened}, m.paragraphs...)
+	}
 	return m, "", nil
 }
 
@@ -556,4 +563,35 @@ func (t *Task) reviewsWaiting(ctx context.Context, workspaceID string, spec auto
 	name, _ := ontologyName(o.Name)
 	return &paragraph{Text: automation.CardsToReview(*out.Count) + " to review in “" + name + "”. Start reviewing:",
 		Link: t.site.review(workspaceID, o.ID)}, nil
+}
+
+// findingOpened is the paragraph a finding_opened run's email opens with: a
+// new finding opened in the ontology, by its kind, and a link to the
+// Decisions page. It names nothing of the finding (no text, no number), so
+// whatever it said stays in Foundry, where its viewers' access applies. nil
+// for any other trigger, a run by hand, and an ontology since deleted.
+func (t *Task) findingOpened(ctx context.Context, workspaceID string, spec automation.Spec, earlier []*model.FoundryAutomationRunNode) (*paragraph, error) {
+	trigger, ok := spec.Trigger().(automation.FindingOpened)
+	if !ok {
+		return nil, nil
+	}
+	i := slices.IndexFunc(earlier, func(n *model.FoundryAutomationRunNode) bool {
+		return n.NodeID == spec.TriggerID() && n.Status == model.FoundryAutomationNodeSucceeded
+	})
+	if i < 0 {
+		return nil, nil
+	}
+	var out automation.Output
+	if json.Unmarshal(earlier[i].Output, &out) != nil || out.Summary == "" {
+		return nil, nil
+	}
+	o, err := t.box.GetFoundryOntology(ctx, workspaceID, trigger.OntologyID)
+	switch {
+	case errors.Is(err, store.ErrNotFound) || err == nil && o.DeletedAt != nil:
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("read the ontology: %w", err)
+	}
+	name, _ := ontologyName(o.Name)
+	return &paragraph{Text: "New decisions opened in “" + name + "”. See them:", Link: t.site.decisions(workspaceID, o.ID)}, nil
 }

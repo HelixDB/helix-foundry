@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ const (
 	TriggerDocumentArrived    TriggerKind = "document_arrived"
 	TriggerGenerationFinished TriggerKind = "generation_finished"
 	TriggerReviewsWaiting     TriggerKind = "reviews_waiting"
+	TriggerFindingOpened      TriggerKind = "finding_opened"
 	TriggerManual             TriggerKind = "manual"
 )
 
@@ -101,6 +103,28 @@ type ReviewsWaiting struct {
 	AtLeast    int
 }
 
+// FindingOpened fires when a finding of the ontology opens (a new one, or a
+// dismissed one that reopened), and only for a finding its owner may see: one
+// they can't is passed over, never told. Kind, Family and GoalID narrow it to
+// those of that kind (insight, change, decision, lead, emerging), family and
+// hunt goal; "" matches any. Its event and output carry ids and enums only,
+// never a finding's words, so a Founder step after it reads nothing untrusted
+// from them.
+type FindingOpened struct {
+	OntologyID string
+	Kind       string
+	Family     string
+	GoalID     string
+}
+
+// FindingKinds and FindingFamilies are the kinds and families a FindingOpened
+// filter names (the store's model.FindingKinds and FindingFamilies).
+var (
+	FindingKinds    = []string{"insight", "change", "decision", "lead", "emerging"}
+	FindingFamilies = []string{"volume", "breaks", "mix", "trend", "freshness", "coverage", "flags", "concentration", "outlier",
+		"cycle_time", "segment_trend", "hub", "source_gap", "goal_progress", "long_trend", "cohort", "hunt"}
+)
+
 // MaxReviewsWaiting is the most a ReviewsWaiting trigger waits for: the
 // review index counts open cards up to it.
 const MaxReviewsWaiting = 10000
@@ -126,6 +150,7 @@ func (LoadReady) triggerKind() TriggerKind          { return TriggerLoadReady }
 func (DocumentArrived) triggerKind() TriggerKind    { return TriggerDocumentArrived }
 func (GenerationFinished) triggerKind() TriggerKind { return TriggerGenerationFinished }
 func (ReviewsWaiting) triggerKind() TriggerKind     { return TriggerReviewsWaiting }
+func (FindingOpened) triggerKind() TriggerKind      { return TriggerFindingOpened }
 func (Manual) triggerKind() TriggerKind             { return TriggerManual }
 
 // KindOf is t's kind.
@@ -143,6 +168,8 @@ func Target(t Trigger) string {
 	case GenerationFinished:
 		return t.OntologyID
 	case ReviewsWaiting:
+		return t.OntologyID
+	case FindingOpened:
 		return t.OntologyID
 	}
 	return ""
@@ -168,6 +195,9 @@ type wireTrigger struct {
 	SetID       string      `json:"set_id,omitempty"`
 	Outcome     Outcome     `json:"outcome,omitempty"`
 	AtLeast     *int        `json:"at_least,omitempty"`
+	FindingKind string      `json:"finding_kind,omitempty"`
+	Family      string      `json:"family,omitempty"`
+	GoalID      string      `json:"goal_id,omitempty"`
 }
 
 // fields lists what a trigger of each kind holds, for its errors.
@@ -178,6 +208,7 @@ var triggerFields = map[TriggerKind]string{
 	TriggerDocumentArrived:    `{kind: "document_arrived", set_id}`,
 	TriggerGenerationFinished: `{kind: "generation_finished", ontology_id, outcome: "succeeded" | "failed" | "any"}`,
 	TriggerReviewsWaiting:     `{kind: "reviews_waiting", ontology_id, at_least: 1 to 10000}`,
+	TriggerFindingOpened:      `{kind: "finding_opened", ontology_id, finding_kind (optional): "insight" | "change" | "decision" | "lead" | "emerging", family (optional): one of the finding families, goal_id (optional)}`,
 	TriggerManual:             `{kind: "manual"}`,
 }
 
@@ -188,7 +219,7 @@ func parseTrigger(raw json.RawMessage) (Trigger, error) {
 	}
 	shape, known := triggerFields[TriggerKind(kind)]
 	if !known {
-		return nil, fmt.Errorf("a trigger's kind is %q; it is schedule, sync_finished, load_ready, document_arrived, generation_finished, reviews_waiting or manual", kind)
+		return nil, fmt.Errorf("a trigger's kind is %q; it is schedule, sync_finished, load_ready, document_arrived, generation_finished, reviews_waiting, finding_opened or manual", kind)
 	}
 	var w wireTrigger
 	if err := decodeStrict(raw, &w); err != nil {
@@ -226,6 +257,13 @@ func parseTrigger(raw json.RawMessage) (Trigger, error) {
 			return nil, wrong
 		}
 		return ReviewsWaiting{OntologyID: w.OntologyID, AtLeast: *w.AtLeast}, nil
+	case TriggerFindingOpened:
+		if got != (wireTrigger{OntologyID: w.OntologyID, FindingKind: w.FindingKind, Family: w.Family, GoalID: w.GoalID}) || !idPattern.MatchString(w.OntologyID) ||
+			w.FindingKind != "" && !slices.Contains(FindingKinds, w.FindingKind) || w.Family != "" && !slices.Contains(FindingFamilies, w.Family) ||
+			w.GoalID != "" && !idPattern.MatchString(w.GoalID) {
+			return nil, wrong
+		}
+		return FindingOpened{OntologyID: w.OntologyID, Kind: w.FindingKind, Family: w.Family, GoalID: w.GoalID}, nil
 	default:
 		if got != (wireTrigger{}) {
 			return nil, wrong
@@ -239,7 +277,7 @@ func validOutcome(o Outcome) bool {
 }
 
 func parseSchedule(w wireTrigger, wrong error) (Schedule, error) {
-	if w.ConnectorID != "" || w.OntologyID != "" || w.SetID != "" || w.Outcome != "" || w.AtLeast != nil {
+	if w.ConnectorID != "" || w.OntologyID != "" || w.SetID != "" || w.Outcome != "" || w.AtLeast != nil || w.FindingKind != "" || w.Family != "" || w.GoalID != "" {
 		return Schedule{}, wrong
 	}
 	zone, err := Zone(w.TimeZone)
@@ -346,6 +384,8 @@ func wireTriggerOf(t Trigger) wireTrigger {
 	case ReviewsWaiting:
 		atLeast := t.AtLeast
 		return wireTrigger{Kind: TriggerReviewsWaiting, OntologyID: t.OntologyID, AtLeast: &atLeast}
+	case FindingOpened:
+		return wireTrigger{Kind: TriggerFindingOpened, OntologyID: t.OntologyID, FindingKind: t.Kind, Family: t.Family, GoalID: t.GoalID}
 	}
 	return wireTrigger{Kind: TriggerManual}
 }

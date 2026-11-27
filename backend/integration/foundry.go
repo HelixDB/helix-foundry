@@ -177,6 +177,10 @@ type FoundryBackendAPI interface {
 	ListFoundryAutomationRuns(context.Context, *foundryv1.ListFoundryAutomationRunsRequest, ...grpc.CallOption) (
 		*foundryv1.ListFoundryAutomationRunsResponse, error)
 	GetFoundryAutomationRun(context.Context, *foundryv1.GetFoundryAutomationRunRequest, ...grpc.CallOption) (*foundryv1.FoundryAutomationRunResponse, error)
+	// Findings (decision discovery): what the API shows the caller of them and of the goals they rank against.
+	ListFoundryFindings(context.Context, *foundryv1.ListFoundryFindingsRequest, ...grpc.CallOption) (*foundryv1.ListFoundryFindingsResponse, error)
+	GetFoundryFinding(context.Context, *foundryv1.GetFoundryFindingRequest, ...grpc.CallOption) (*foundryv1.FoundryFindingResponse, error)
+	ListFoundryGoals(context.Context, *foundryv1.ListFoundryGoalsRequest, ...grpc.CallOption) (*foundryv1.ListFoundryGoalsResponse, error)
 }
 
 type ListFoundryOntologiesInput struct {

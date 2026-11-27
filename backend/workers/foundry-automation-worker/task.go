@@ -14,6 +14,12 @@
 // already writes, so no code path that ends work can forget to tell
 // automations, and nothing is added to those transactions.
 //
+// A finding_opened trigger reads the ontology's findings by (first_seen_at,
+// fingerprint) and fires only for a finding its owner may see: it asks as the
+// owner, through their session, the same call the site's finding page makes
+// (the API's `admit` filter), so a finding they can't see never fires, and
+// the cursor moves past it all the same (findingsOpened).
+//
 // A reviews_waiting trigger polls state instead: its ontology's current load
 // and its open review cards, once the review index is whole and its count
 // fresh; it fires once per arming (reviewsWaiting).
@@ -57,6 +63,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/automation"
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/integration"
+	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/ports"
@@ -294,6 +301,10 @@ func (t *Task) watch(ctx context.Context) {
 			t.reviewsWaiting(ctx, a, spec, ended[0])
 			continue
 		}
+		if _, ok := spec.Trigger().(automation.FindingOpened); ok {
+			t.findingsOpened(ctx, a, spec, ended)
+			continue
+		}
 		advance := model.FoundryCursorAdvance{From: *a.Cursor, To: ended[len(ended)-1].Cursor}
 		var fired, looped []model.FoundryAutomationEnded
 		why := ""
@@ -351,6 +362,63 @@ func (t *Task) reviewsWaiting(ctx context.Context, a *model.FoundryAutomation, s
 	}
 }
 
+// findingsExamined is the most findings one look at a finding_opened trigger
+// asks its owner's access to: each is a call of the API, and the cursor stops
+// after the last one examined, so the rest are read on the next tick.
+const findingsExamined = 25
+
+// findingsOpened fires a's finding_opened trigger for the findings in ended
+// that are open, are the kind, family and goal its filters name, and that its
+// owner may see, one run naming the newest. A finding its owner may not see
+// (the API answers NOT_FOUND) is passed over: it fires nothing and tells
+// nothing, and the cursor moves past it with the rest. A call that fails some
+// other way stops the look at that finding, which is asked again next tick;
+// an owner whose session is refused fires nothing and keeps their cursor.
+func (t *Task) findingsOpened(ctx context.Context, a *model.FoundryAutomation, spec automation.Spec, ended []model.FoundryAutomationEnded) {
+	ended = ended[:min(len(ended), findingsExamined)]
+	session, err := t.sessions.Session(ctx, ports.Actor{Source: ports.SourceUser, UserID: a.OwnerUserID, WorkspaceID: a.WorkspaceID}, integration.ConfirmByCaller{})
+	if err != nil {
+		if status.Code(err) != codes.PermissionDenied && status.Code(err) != codes.NotFound && status.Code(err) != codes.Unauthenticated {
+			log.From(ctx).Warn("open an automation owner's session failed", "automation", a.ID, "err", err)
+		}
+		if err := t.db.TouchFoundryAutomation(ctx, a.ID); err != nil {
+			log.From(ctx).Warn("record an automation's look failed", "automation", a.ID, "err", err)
+		}
+		return
+	}
+	var seen []model.FoundryAutomationEnded
+	examined := 0
+asking:
+	for _, e := range ended {
+		if len(matching(spec.Trigger(), []model.FoundryAutomationEnded{e})) == 1 {
+			_, err := session.Service.Foundry.GetFoundryFinding(session.Ctx, &foundryv1.GetFoundryFindingRequest{
+				WorkspaceId: a.WorkspaceID, OntologyId: e.Finding.OntologyID, Fingerprint: e.Finding.Fingerprint})
+			switch status.Code(err) {
+			case codes.OK:
+				seen = append(seen, e)
+			case codes.NotFound, codes.PermissionDenied:
+			default:
+				log.From(ctx).Warn("ask an automation owner's access to a finding failed", "automation", a.ID, "err", err)
+				break asking
+			}
+		}
+		examined++
+	}
+	if examined == 0 {
+		if err := t.db.TouchFoundryAutomation(ctx, a.ID); err != nil {
+			log.From(ctx).Warn("record an automation's look failed", "automation", a.ID, "err", err)
+		}
+		return
+	}
+	advance := model.FoundryCursorAdvance{From: *a.Cursor, To: ended[examined-1].Cursor}
+	if len(seen) == 0 {
+		t.fire(ctx, a, spec, advance, "", model.FoundryAutomationEvent{}, nil, "")
+		return
+	}
+	event, output := eventOf(spec.Trigger(), seen)
+	t.fire(ctx, a, spec, advance, event.Kind+":"+seen[len(seen)-1].Cursor.ID, event, &output, "")
+}
+
 // loops says why automationID's trigger passes over ended work that would
 // loop: a sync or a load its own run started, or a document a sync it
 // started wrote, or such work of a run of an automation that one of its runs
@@ -398,6 +466,11 @@ func matching(trigger automation.Trigger, ended []model.FoundryAutomationEnded) 
 			ok = true
 		case automation.ReviewsWaiting:
 			ok = e.Rows != nil && *e.Rows >= int64(tr.AtLeast)
+		case automation.FindingOpened:
+			// Still open, not dismissed or gone stale since it was found.
+			ok = e.Finding != nil && slices.Contains([]string{"new", "acknowledged", "accepted"}, e.Outcome) &&
+				(tr.Kind == "" || tr.Kind == e.Finding.Kind) && (tr.Family == "" || tr.Family == e.Finding.Family) &&
+				(tr.GoalID == "" || tr.GoalID == e.Finding.GoalID)
 		}
 		if ok {
 			out = append(out, e)
@@ -442,6 +515,10 @@ func eventOf(trigger automation.Trigger, matched []model.FoundryAutomationEnded)
 	case automation.ReviewsWaiting:
 		event.LoadID, event.Count, out.Count = newest.Cursor.ID, *newest.Rows, newest.Rows
 		out.Summary = automation.CardsToReview(*newest.Rows) + " to review in its ontology's current load."
+	case automation.FindingOpened:
+		// Ids and enums only: no count, no name, no word of a finding.
+		event.Count, event.Finding = 0, newest.Finding
+		out.Summary = "A new " + newest.Finding.Kind + " finding opened in its ontology."
 	case automation.DocumentArrived:
 		for _, e := range matched {
 			event.DocumentIDs = append(event.DocumentIDs, e.Cursor.ID)

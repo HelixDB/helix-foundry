@@ -468,6 +468,34 @@ func TestFoundryNotifyWorkerEmails(t *testing.T) {
 			text:    []string{"Hi Ada,\n\nOverdue invoices this week"},
 			links:   []string{siteURL + "/workflows/auto-1/runs/run-1?workspace=ws-1"},
 		},
+		"a run of a finding opened": {
+			setup: func() (*outboxStore, *model.FoundryNotification) {
+				return findingsNotice(`{"summary":"A new decision finding opened in its ontology."}`)
+			},
+			subject: "Weekly invoices: Overdue invoices this week",
+			text: []string{
+				"Hi Ada,\n\nNew decisions opened in “Sales graph”. See them: " + siteURL + "/decisions/ont-1?workspace=ws-1\n\nOverdue invoices this week",
+			},
+			links: []string{siteURL + "/decisions/ont-1?workspace=ws-1", siteURL + "/workflows/auto-1/runs/run-1?workspace=ws-1"},
+		},
+		"a run of a finding opened by hand": {
+			setup: func() (*outboxStore, *model.FoundryNotification) {
+				return findingsNotice(`{"summary":""}`)
+			},
+			subject: "Weekly invoices: Overdue invoices this week",
+			text:    []string{"Hi Ada,\n\nOverdue invoices this week"},
+			links:   []string{siteURL + "/workflows/auto-1/runs/run-1?workspace=ws-1"},
+		},
+		"a run of a finding opened on an ontology since deleted": {
+			setup: func() (*outboxStore, *model.FoundryNotification) {
+				box, n := findingsNotice(`{"summary":"A new lead finding opened in its ontology."}`)
+				delete(box.ontologies, "ont-1")
+				return box, n
+			},
+			subject: "Weekly invoices: Overdue invoices this week",
+			text:    []string{"Hi Ada,\n\nOverdue invoices this week"},
+			links:   []string{siteURL + "/workflows/auto-1/runs/run-1?workspace=ws-1"},
+		},
 		"an automation that paused itself": {
 			setup: func() (*outboxStore, *model.FoundryNotification) {
 				return automationNotice(model.FoundryNotifyAutomationPaused)
@@ -941,6 +969,18 @@ func reviewsNotice(output string) (*outboxStore, *model.FoundryNotification) {
 	notice := box.notices["subject-1"]
 	notice.Run.Spec = []byte(strings.Replace(string(notice.Run.Spec), `{"kind":"manual"}`,
 		`{"kind":"reviews_waiting","ontology_id":"ont-1","at_least":50}`, 1))
+	notice.Earlier[0].Output = []byte(output)
+	box.ontologies["ont-1"] = &model.FoundryOntology{ID: "ont-1", WorkspaceID: "ws-1", Name: "Sales graph"}
+	return box, n
+}
+
+// findingsNotice is automationNotice's run, its trigger finding_opened on the
+// Sales graph, which gave output.
+func findingsNotice(output string) (*outboxStore, *model.FoundryNotification) {
+	box, n := automationNotice(model.FoundryNotifyAutomationRun)
+	notice := box.notices["subject-1"]
+	notice.Run.Spec = []byte(strings.Replace(string(notice.Run.Spec), `{"kind":"manual"}`,
+		`{"kind":"finding_opened","ontology_id":"ont-1","finding_kind":"decision"}`, 1))
 	notice.Earlier[0].Output = []byte(output)
 	box.ontologies["ont-1"] = &model.FoundryOntology{ID: "ont-1", WorkspaceID: "ws-1", Name: "Sales graph"}
 	return box, n

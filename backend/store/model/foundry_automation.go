@@ -300,12 +300,27 @@ type FoundryAutomationEvent struct {
 	Rows *int64 `json:"rows,omitempty"`
 	// ByUserID is who ran it by hand.
 	ByUserID string `json:"by_user_id,omitempty"`
+	// Finding is the finding that fired a finding_opened run: ids and enums only.
+	Finding *FoundryAutomationFinding `json:"finding,omitempty"`
 	// CausedBy are the automations whose runs started the work that fired it,
 	// and the automations that set those off in turn; ChainDepth is how many
 	// automation runs led to that work (0: a person, a schedule or Foundry).
 	// A sync or load the run starts is one deeper.
 	CausedBy   []string `json:"caused_by_automations,omitempty"`
 	ChainDepth int      `json:"chain_depth,omitempty"`
+}
+
+// FoundryAutomationFinding is a finding a finding_opened trigger found, as an
+// event keeps it: its ontology, fingerprint, kind, family, and the goal and the
+// action kind it has (a lead's or decision's goal, a decision's action), never
+// a word of it.
+type FoundryAutomationFinding struct {
+	OntologyID  string `json:"ontology_id"`
+	Fingerprint string `json:"fingerprint"`
+	Kind        string `json:"kind"`
+	Family      string `json:"family"`
+	ActionKind  string `json:"action_kind,omitempty"`
+	GoalID      string `json:"goal_id,omitempty"`
 }
 
 // FoundryAutomationEnded is one row of work an event trigger found ended: a
@@ -317,6 +332,9 @@ type FoundryAutomationEnded struct {
 	Outcome string
 	// Rows is what a sync wrote, or the cards a load has to review.
 	Rows *int64
+	// Finding is the finding of a finding_opened row, whose Outcome is its
+	// status (new, acknowledged, accepted, dismissed or stale).
+	Finding *FoundryAutomationFinding
 	// Cause is the automation run that started a sync or a load, or the
 	// sync that wrote a document; nil for work a person or Foundry itself
 	// started, and for drafts.

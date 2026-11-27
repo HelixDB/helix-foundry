@@ -71,6 +71,8 @@ func TestParseSpecRoundTripsEveryKind(t *testing.T) {
 		`{"kind":"document_arrived","set_id":"01S"}`,
 		`{"kind":"generation_finished","ontology_id":"01O","outcome":"failed"}`,
 		`{"kind":"reviews_waiting","ontology_id":"01O","at_least":50}`,
+		`{"kind":"finding_opened","ontology_id":"01O"}`,
+		`{"kind":"finding_opened","ontology_id":"01O","finding_kind":"lead","family":"hunt","goal_id":"01G"}`,
 		`{"kind":"manual"}`,
 	}
 	for _, trigger := range triggers {
@@ -163,6 +165,12 @@ func TestParseSpecRefuses(t *testing.T) {
 		{"load on its own load", spec([]string{node("start", "trigger", `{"kind":"load_ready","ontology_id":"O"}`),
 			node("ai", "assistant", `{"instruction":"x","allow":[{"operation":"create_load","ontology_id":"O"}]}`)}, `[{"from":"start","to":"ai"}]`),
 			"ai loads the ontology its trigger waits on"},
+		{"load on its own findings", spec([]string{node("start", "trigger", `{"kind":"finding_opened","ontology_id":"O"}`),
+			node("load", "action", `{"operation":"create_load","ontology_id":"O"}`)}, `[{"from":"start","to":"load"}]`),
+			"load loads the ontology its trigger waits on"},
+		{"count of findings", spec([]string{node("start", "trigger", `{"kind":"finding_opened","ontology_id":"O"}`),
+			node("if", "condition", `{"check":"count","op":"at_least","value":1}`), node("n", "notify", `{"message":""}`)},
+			`[{"from":"start","to":"if"},{"from":"if","to":"n","branch":"true"}]`), "a count is"},
 		{"load on its own reviews", spec([]string{node("start", "trigger", `{"kind":"reviews_waiting","ontology_id":"O","at_least":5}`),
 			node("load", "action", `{"operation":"create_load","ontology_id":"O"}`)}, `[{"from":"start","to":"load"}]`),
 			"load loads the ontology its trigger waits on"},
@@ -203,7 +211,14 @@ func TestParseTriggerRefuses(t *testing.T) {
 		{`{"kind":"reviews_waiting","at_least":5}`, "at_least: 1 to 10000"},
 		{`{"kind":"load_ready","ontology_id":"O","at_least":5}`, `{kind: "load_ready", ontology_id}`},
 		{`{"kind":"schedule","every":"day","at":"09:00","time_zone":"UTC","at_least":5}`, `"HH:MM"`},
-		{`{"kind":"reviews_piling"}`, "reviews_waiting or manual"},
+		{`{"kind":"finding_opened"}`, `{kind: "finding_opened", ontology_id`},
+		{`{"kind":"finding_opened","ontology_id":"O","finding_kind":"hunch"}`, `finding_kind (optional)`},
+		{`{"kind":"finding_opened","ontology_id":"O","family":"vibes"}`, `finding_kind (optional)`},
+		{`{"kind":"finding_opened","ontology_id":"O","goal_id":"a b"}`, `finding_kind (optional)`},
+		{`{"kind":"finding_opened","ontology_id":"O","at_least":5}`, `finding_kind (optional)`},
+		{`{"kind":"manual","goal_id":"G"}`, `{kind: "manual"}`},
+		{`{"kind":"schedule","every":"day","at":"09:00","time_zone":"UTC","family":"hunt"}`, `"HH:MM"`},
+		{`{"kind":"reviews_piling"}`, "reviews_waiting, finding_opened or manual"},
 		{`{"kind":"manual","time_zone":"UTC"}`, `{kind: "manual"}`},
 		{`{"kind":"manual","other":1}`, `{kind: "manual"}`},
 		{`{"kind":3}`, "names its kind"},
@@ -409,6 +424,7 @@ func TestTargetAndKind(t *testing.T) {
 		automation.DocumentArrived{SetID: "S"}:         "S",
 		automation.GenerationFinished{OntologyID: "G"}: "G",
 		automation.ReviewsWaiting{OntologyID: "R"}:     "R",
+		automation.FindingOpened{OntologyID: "F"}:      "F",
 		automation.Manual{}:                            "",
 	} {
 		require.Equal(t, want, automation.Target(trigger))
@@ -453,4 +469,42 @@ func TestReviewsWaiting(t *testing.T) {
 	out, err := json.Marshal(s)
 	require.NoError(t, err)
 	require.Contains(t, string(out), `{"kind":"reviews_waiting","ontology_id":"01ONT","at_least":10000}`)
+}
+
+// A finding_opened trigger reads back with its filters, listens to its
+// ontology, lets a step load another ontology (only its own would loop: a
+// load makes findings), and gives a condition no count to check.
+func TestFindingOpened(t *testing.T) {
+	raw := spec([]string{
+		node("start", "trigger", `{"kind":"finding_opened","ontology_id":"01ONT","finding_kind":"lead","goal_id":"01GOAL"}`),
+		node("load", "action", `{"operation":"create_load","ontology_id":"01OTHER"}`),
+		node("mail", "notify", `{"message":"New leads"}`),
+	}, `[{"from":"start","to":"mail"},{"from":"start","to":"load"}]`)
+	s, err := automation.ParseSpec([]byte(raw))
+	require.NoError(t, err)
+	require.Equal(t, automation.FindingOpened{OntologyID: "01ONT", Kind: "lead", GoalID: "01GOAL"}, s.Trigger())
+	require.Equal(t, "01ONT", automation.Target(s.Trigger()))
+	require.Equal(t, automation.TriggerFindingOpened, automation.KindOf(s.Trigger()))
+	require.Equal(t, automation.Targets{Ontologies: []string{"01ONT", "01OTHER"}}, s.Targets())
+	require.Equal(t, automation.Targets{Ontologies: []string{"01OTHER"}}, s.StepTargets())
+	out, err := json.Marshal(s)
+	require.NoError(t, err)
+	require.Contains(t, string(out), `{"kind":"finding_opened","ontology_id":"01ONT","finding_kind":"lead","goal_id":"01GOAL"}`)
+}
+
+// Every kind and family a finding_opened trigger may name is one the store's
+// findings have.
+func TestFindingOpenedFiltersAreTheStoresKinds(t *testing.T) {
+	for _, k := range automation.FindingKinds {
+		raw := spec([]string{node("start", "trigger", `{"kind":"finding_opened","ontology_id":"O","finding_kind":"`+k+`"}`), node("n", "notify", `{"message":""}`)},
+			`[{"from":"start","to":"n"}]`)
+		_, err := automation.ParseSpec([]byte(raw))
+		require.NoError(t, err, k)
+	}
+	for _, f := range automation.FindingFamilies {
+		raw := spec([]string{node("start", "trigger", `{"kind":"finding_opened","ontology_id":"O","family":"`+f+`"}`), node("n", "notify", `{"message":""}`)},
+			`[{"from":"start","to":"n"}]`)
+		_, err := automation.ParseSpec([]byte(raw))
+		require.NoError(t, err, f)
+	}
 }

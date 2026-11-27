@@ -38,7 +38,7 @@ const foundryAutomationRunColumns = `id, automation_id, workspace_id, owner_user
 const foundryAutomationNodeColumns = `run_id, node_id, status, output, error, turn_id, notification_id, job_id, usd_micros, started_at, finished_at`
 
 // foundryAutomationEventKinds are the triggers that find ended work.
-const foundryAutomationEventKinds = `('sync_finished', 'load_ready', 'document_arrived', 'generation_finished', 'reviews_waiting')`
+const foundryAutomationEventKinds = `('sync_finished', 'load_ready', 'document_arrived', 'generation_finished', 'reviews_waiting', 'finding_opened')`
 
 // foundryAutomationLookBack bounds how long before an event trigger's cursor
 // the work it looks for was created: no sync, load or generation runs longer,
@@ -820,6 +820,12 @@ ORDER BY checked_at IS NOT NULL, checked_at, id LIMIT ?`, every.Microseconds(), 
 // its dirty_at and the cursor, so the cursor never moves back. It ignores
 // settle and limit, and returns the row whatever the cursor names: the worker
 // decides whether it fires.
+//
+// finding_opened reads the ontology's findings by (first_seen_at, fingerprint),
+// the cursor's time and id, once a finding is settle old, whatever its status
+// now (Outcome): a new finding is found once, and the worker fires for it only
+// while it is open and its owner sees it (the owner's visibility is `admit`'s,
+// which the store has no engine to ask); every row it passes moves the cursor.
 func (s *mysqlDB) FindFoundryAutomationEnded(ctx context.Context, a *model.FoundryAutomation, settle time.Duration, limit int) ([]model.FoundryAutomationEnded, error) {
 	if a.Status != model.FoundryAutomationActive || a.Cursor == nil || a.TriggerTarget == nil {
 		return nil, fmt.Errorf("foundry automation %s watches nothing", a.ID)
@@ -853,6 +859,27 @@ func (s *mysqlDB) FindFoundryAutomationEnded(ctx context.Context, a *model.Found
 	}
 	var q string
 	switch a.TriggerKind {
+	case "finding_opened":
+		rows, err := s.db.QueryContext(ctx, `SELECT first_seen_at, fingerprint, status, kind, family,
+  COALESCE(JSON_UNQUOTE(JSON_EXTRACT(body_json, '$.action.kind')), ''), COALESCE(goal_id, '')
+FROM foundry_findings
+WHERE ontology_id=? AND workspace_id=? AND first_seen_at <= NOW(6) - INTERVAL ? MICROSECOND
+  AND (first_seen_at > ? OR (first_seen_at = ? AND fingerprint > ?))
+ORDER BY first_seen_at, fingerprint LIMIT ?`,
+			*a.TriggerTarget, a.WorkspaceID, settle.Microseconds(), a.Cursor.At.UTC(), a.Cursor.At.UTC(), a.Cursor.ID, limit)
+		if err != nil {
+			return nil, err
+		}
+		return scanAll(rows, func(r rowScanner) (model.FoundryAutomationEnded, error) {
+			var e model.FoundryAutomationEnded
+			f := model.FoundryAutomationFinding{OntologyID: *a.TriggerTarget}
+			if err := r.Scan(&e.Cursor.At, &e.Cursor.ID, &e.Outcome, &f.Kind, &f.Family, &f.ActionKind, &f.GoalID); err != nil {
+				return e, err
+			}
+			f.Fingerprint = e.Cursor.ID
+			e.Finding = &f
+			return e, nil
+		})
 	case "reviews_waiting":
 		// The review row is rl: byRun's r is the automation run.
 		rows, err := s.db.QueryContext(ctx, `SELECT GREATEST(rl.dirty_at, CAST(? AS DATETIME(6))), rl.load_id, '', rl.open_cards, `+caused+`
