@@ -48,12 +48,15 @@ import type { CriterionCount, HuntWords, Segment } from "./model";
 // Confirm. Samples, subject names and goal text are the server's data and
 // shown as text.
 
-const ROLE_LABEL = {
+// FoundryHuntWords.role: the backend writes "absent" (the proto's words say
+// "absence").
+const ROLE_LABEL: Record<string, string> = {
   match: "Match",
   anchor: "Anchor",
+  absent: "Absent",
   absence: "Absent",
   success: "Success",
-} as const;
+};
 
 /** What a dry run is of: the criteria's JSON once it has stopped changing. */
 function useDebounced<T>(value: T, ms: number): T {
