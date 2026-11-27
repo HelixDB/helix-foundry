@@ -106,3 +106,19 @@ func ExampleCardsToReview() {
 	// 1,214
 	// 10,000 or more
 }
+
+// A finding_opened trigger listens to one ontology's new findings, narrowed by
+// kind, family and hunt goal.
+func ExampleFindingOpened() {
+	spec, err := automation.ParseSpec([]byte(`{"v": 1,
+	  "nodes": [
+	    {"id": "start", "kind": "trigger", "config": {"kind": "finding_opened", "ontology_id": "01SALES", "finding_kind": "lead", "goal_id": "01GOAL"}, "position": {"x": 0, "y": 0}},
+	    {"id": "mail", "kind": "notify", "config": {"message": "New leads"}, "position": {"x": 240, "y": 0}}],
+	  "edges": [{"from": "start", "to": "mail"}]}`))
+	if err != nil {
+		panic(err)
+	}
+	trigger := spec.Trigger().(automation.FindingOpened)
+	fmt.Println(trigger.OntologyID, trigger.Kind, trigger.GoalID, automation.Target(trigger))
+	// Output: 01SALES lead 01GOAL 01SALES
+}

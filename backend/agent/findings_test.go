@@ -36,11 +36,6 @@ func findingOn(fingerprint, load string, kind foundryv1.FoundryFindingKind) *fou
 	return f
 }
 
-func toolResult(h *harness) llm.ToolResult {
-	told := h.model.requests[len(h.model.requests)-1].Messages
-	return told[len(told)-1].Content[0].(llm.ToolResult)
-}
-
 // Founder offers the findings tools to members, restricted members and the Slack
 // bot, and the decisions on findings and goals to a member's cards, never a bot's.
 func TestFindingToolsAndOperationsAreOffered(t *testing.T) {
