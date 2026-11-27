@@ -105,12 +105,12 @@ test("the hunter proposes variants on the fund's hunt goal and publishes no lead
     "utf8",
   );
   const fund = await sampleOntology("Fund hunter", "vc-db", "vc");
+  const before = await spentMicros();
+  const loadId = await loadVersion(fund);
   const { goal } = await call("POST", fund.o("/goals"), {
     text: "Devtools seed and Series A companies in the EU we passed on, let go cold or knew of and never met, that later raised",
     hunt: { criteriaJson: hunt },
   });
-  const before = await spentMicros();
-  const loadId = await loadVersion(fund);
   const first = await findingsRun(fund, loadId);
   const leadsOf = async () =>
     (

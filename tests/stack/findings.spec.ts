@@ -148,39 +148,56 @@ test.describe("the fund's hunt goal", () => {
       "utf8",
     );
     const fund = await sampleOntology("Fund hunt", "vc-db", "vc");
+    const loadId = await loadVersion(fund);
+    // a hunt's criteria are checked against the loaded ontology
     const { goal } = await call("POST", fund.o("/goals"), {
       text: "Devtools seed and Series A companies in the EU we passed on, let go cold or knew of and never met, that later raised",
       hunt: { criteriaJson: hunt },
     });
-    const loadId = await loadVersion(fund);
     await findingsRun(fund, loadId);
     // the goal's own pass runs with the load's, once its hunt is due: ask for it as an owner does
     await call("POST", fund.o("/findings:discover"), { goalId: goal.id }).catch(
       () => undefined,
     );
-    const leads = await until("the leads", 45, async () => {
-      const r = await call(
-        "GET",
-        fund.o("/findings?kind=FOUNDRY_FINDING_KIND_LEAD&pageSize=200"),
-      );
-      return r.findings?.length ? (r.findings as Json[]) : undefined;
-    });
     // no document is read with no AI provider: a round only a press release states is no lead
     const expected = (planted.leads as Json[]).filter(
       (l) => l.success_source === "table",
     );
     const label = (x: Json) =>
       `${x.lead?.subject?.id} ${x.lead?.subject?.label}`;
-    const found = expected.filter((l) =>
-      leads.some(
-        (x) =>
-          (l.company_ids as string[]).some((id) => label(x).includes(id)) ||
-          label(x).includes(l.name),
-      ),
-    );
-    expect(found.map((l) => l.domain).sort()).toEqual(
-      expected.map((l) => l.domain).sort(),
-    );
+    const foundIn = (leads: Json[]) =>
+      expected
+        .filter((l) =>
+          leads.some(
+            (x) =>
+              (l.company_ids as string[]).some((id) => label(x).includes(id)) ||
+              label(x).includes(l.name),
+          ),
+        )
+        .map((l) => l.domain)
+        .sort();
+    const want = expected.map((l) => l.domain).sort();
+    // a pass publishes at most a run's cap of leads and carries on where it stopped: wait for the whole answer
+    let leads: Json[] = [];
+    await until("every lead", 40, async () => {
+      leads =
+        (
+          await call(
+            "GET",
+            fund.o("/findings?kind=FOUNDRY_FINDING_KIND_LEAD&pageSize=200"),
+          )
+        ).findings ?? [];
+      return foundIn(leads).length === want.length ? true : undefined;
+    }).catch(async (e) => {
+      const g = (await call("GET", fund.o("/goals"))).goals.find(
+        (x: Json) => x.id === goal.id,
+      );
+      expect(
+        foundIn(leads),
+        `${e}; the pass: ${JSON.stringify(g?.hunt?.last)}`,
+      ).toEqual(want);
+    });
+    expect(foundIn(leads)).toEqual(want);
     const goals = (await call("GET", fund.o("/goals"))).goals as Json[];
     expect(goals.find((g) => g.id === goal.id)?.hunt?.variants ?? []).toEqual(
       [],

@@ -20,9 +20,15 @@ test.skip(!hasOwnerToken() || !phase, "run through FOUNDRY_STACK_UPGRADE_FROM");
 test.use({ trace: "off" });
 
 const state = "/out/upgrade-state.json";
+// What the released HelixDB answers through the agent: counts. The folds findings measure with
+// (aggregate_fold) are new in this build, so they are asked in the "after" phase only.
 const reads = JSON.stringify([
   { query: { start: { type: "Account" }, return: { count: {} } } },
   { query: { start: { type: "Invoice" }, return: { count: {} } } },
+  { query: { start: { type: "Subscription" }, return: { count: {} } } },
+  { query: { start: { type: "Ticket" }, return: { count: {} } } },
+]);
+const fold = JSON.stringify([
   {
     query: {
       start: { type: "Account" },
@@ -39,10 +45,12 @@ const reads = JSON.stringify([
   },
 ]);
 
-async function answers(s: Sample, loadId: string): Promise<Json> {
-  const r = await call("POST", s.o(`/loads/${loadId}:read`), {
-    readsJson: reads,
-  });
+async function answers(
+  s: Sample,
+  loadId: string,
+  readsJson = reads,
+): Promise<Json> {
+  const r = await call("POST", s.o(`/loads/${loadId}:read`), { readsJson });
   const { results } = JSON.parse(r.resultJson);
   for (const x of results) expect(x.error, JSON.stringify(x)).toBeUndefined();
   return results.map((x: Json) => x.ok.result);

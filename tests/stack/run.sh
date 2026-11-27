@@ -26,7 +26,9 @@
 #                               runs it after: the loaded sample must answer the same and its findings run.
 # For the findings recording (scripts/findings-record.sh), which runs only
 # its own spec and reads the stack's MySQL while it runs:
-#   FOUNDRY_STACK_SPEC=<file>   runs that spec of tests/stack alone;
+#   FOUNDRY_STACK_SPEC=<file>   runs that spec of tests/stack alone, with no other project (stack.spec.ts, which the
+#                               whole suite runs first, is left out);
+#   FOUNDRY_STACK_GREP=<title>  with it, only the tests whose title matches;
 #   FOUNDRY_STACK_PROFILES=...  the compose profiles it starts: eval, the planted Acme and VC databases the findings
 #                               specs read (acme-eval-db, vc-db), unless set, even to nothing;
 #   FOUNDRY_STACK_PASS=A,B      passes those environment variables to the suite
@@ -132,7 +134,7 @@ docker run --rm -e FOUNDRY_STACK_UPGRADE_PHASE="${1:-}" --network host --user "$
     mcr.microsoft.com/playwright:v1.62.0-noble \
     sh -c 'mkdir /tmp/site && tar -C /src --exclude=./node_modules --exclude="./.next*" --exclude=./test-results -cf - . | tar -C /tmp/site -xf - &&
       cd /tmp/site && corepack pnpm install --frozen-lockfile --silent &&
-      corepack pnpm exec playwright test -c playwright.stack.config.ts --output /out/stack "$@"' sh ${FOUNDRY_STACK_SPEC:+"tests/stack/$FOUNDRY_STACK_SPEC"}
+      corepack pnpm exec playwright test -c playwright.stack.config.ts --output /out/stack "$@"' sh ${FOUNDRY_STACK_SPEC:+--no-deps "tests/stack/$FOUNDRY_STACK_SPEC"} ${FOUNDRY_STACK_GREP:+-g "$FOUNDRY_STACK_GREP"}
 }
 suite ${FOUNDRY_STACK_UPGRADE_FROM:+before}
 if [ -n "${FOUNDRY_STACK_UPGRADE_FROM:-}" ]; then
