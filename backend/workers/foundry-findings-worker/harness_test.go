@@ -59,6 +59,7 @@ type fakeStore struct {
 	exclusions []model.FoundryLeadExclusion
 	sources    []model.FoundryLoadSource
 	unchecked  []string
+	toml       string
 
 	saveErr, publishErr, renewErr, finishErr, claimErr error
 	reserveStop                                        model.FoundryFindingsSpendStop
@@ -148,7 +149,11 @@ func (f *fakeStore) GetFoundryLoad(context.Context, string, string) (*model.Foun
 }
 
 func (f *fakeStore) GetOntologyVersion(context.Context, string, string) (*model.OntologyVersion, error) {
-	def, _ := json.Marshal(map[string]any{"format": "agent_bundle", "ontology_toml": testTOML})
+	toml := testTOML
+	if f.toml != "" {
+		toml = f.toml
+	}
+	def, _ := json.Marshal(map[string]any{"format": "agent_bundle", "ontology_toml": toml})
 	return &model.OntologyVersion{ID: verID, OntologyID: ontID, Format: model.OntologyFormatAgentBundle, Definition: def}, nil
 }
 
@@ -470,6 +475,8 @@ type fixture struct {
 	r     *runner
 	plan  []planEntry
 	reads map[string]string
+	// planOverride is the catalogue's answer when a test writes its own.
+	planOverride string
 }
 
 type planEntry struct {
@@ -523,6 +530,9 @@ func (fx *fixture) setAnswer(key, answer string) {
 }
 
 func (fx *fixture) planAnswer() string {
+	if fx.planOverride != "" {
+		return fx.planOverride
+	}
 	var ms []string
 	fills := map[string][]string{}
 	for _, e := range fx.plan {

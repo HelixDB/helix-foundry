@@ -194,7 +194,7 @@ type runCtx struct {
 func (r *runner) newRunCtx(claim *model.FoundryFindingsClaim) *runCtx {
 	return &runCtx{
 		r: r, claim: claim, run: claim.Run, ws: claim.Run.WorkspaceID, ont: claim.Run.OntologyID, now: r.now(),
-		answers: map[string]json.RawMessage{}, writes: map[string]store.FoundryFindingWrite{}, names: newAnswerNames(),
+		answers: map[string]json.RawMessage{}, emitted: map[string]bool{}, writes: map[string]store.FoundryFindingWrite{}, names: newAnswerNames(),
 	}
 }
 

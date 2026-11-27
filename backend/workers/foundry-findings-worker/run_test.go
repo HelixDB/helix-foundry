@@ -60,4 +60,3 @@ func TestRunRecordsTheCounts(t *testing.T) {
 	assert.Equal(t, 1, c.Verified)
 	assert.Equal(t, 1, c.Opened)
 }
-

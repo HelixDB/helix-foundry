@@ -515,8 +515,16 @@ func (rc *runCtx) seed(ctx context.Context, crit findings.Criteria, p *pass) (su
 				if cur.Date == nil && cur.Offset == 0 && !p.cursorCounted(key) {
 					p.cursor.Of += uint32(total)
 				}
+				// The keyset repeats the rows of the cursor's own date: those are not reached again.
+				fresh := 0
+				for _, r := range page {
+					var ref findings.EntityRef
+					if len(r) == 0 || json.Unmarshal(r[0], &ref) != nil || !slices.Contains(cur.Seen, ref.ID) {
+						fresh++
+					}
+				}
 				rows += len(page)
-				p.cursor.Reached += uint32(len(page))
+				p.cursor.Reached += uint32(fresh)
 				for _, s := range subs {
 					if !seen[s] {
 						seen[s] = true

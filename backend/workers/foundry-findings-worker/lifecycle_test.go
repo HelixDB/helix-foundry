@@ -254,4 +254,3 @@ func TestModelHalfPausesWithAReason(t *testing.T) {
 		})
 	}
 }
-

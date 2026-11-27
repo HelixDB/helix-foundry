@@ -113,7 +113,6 @@ func (rc *runCtx) detect(ctx context.Context) error {
 	}
 	run := rc.gateRun()
 	enriched := 0
-	rc.emitted = map[string]bool{}
 	for i := range out.Signals {
 		s := out.Signals[i]
 		c := s.Candidate()
