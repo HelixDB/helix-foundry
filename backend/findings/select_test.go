@@ -95,6 +95,28 @@ func TestSelectPriority(t *testing.T) {
 	})
 }
 
+func TestSelectGoesOnWhereTheLastRunStopped(t *testing.T) {
+	var plan Plan
+	for i := 0; i < 6; i++ {
+		plan.Measures = append(plan.Measures,
+			planned(fmt.Sprintf("count|T%d", i), model.FamilyVolume, 1, false, TerminalStore),
+			planned(fmt.Sprintf("newest|T%d|p", i), model.FamilyFreshness, 1, false, TerminalStore))
+	}
+	// the asked day is the same every run (the sample company's anchor), so the rotation does not move: a cap of
+	// four keys still reaches every key over runs, one load state after another
+	last := map[string]Measure{}
+	seen := map[string]bool{}
+	for run := 0; run < 3; run++ {
+		sel := Select(SelectIn{Plan: plan, Last: last, State: LoadState{testLoad, uint64(run + 1)}, AsOf: today, Max: 4})
+		for _, p := range sel.Picked {
+			require.False(t, seen[p.Key], "run %d measured %s again before every key was measured", run, p.Key)
+			seen[p.Key] = true
+			last[p.Key] = Measure{Key: p.Key, State: LoadState{testLoad, uint64(run + 1)}, AskedOn: today}
+		}
+	}
+	require.Len(t, seen, 12)
+}
+
 func TestSelectBounds(t *testing.T) {
 	var ms []Planned
 	for i := 0; i < 12; i++ {
