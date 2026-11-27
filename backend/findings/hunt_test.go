@@ -50,6 +50,7 @@ func TestSeedReadAndPages(t *testing.T) {
 	_, err = c.SeedRead(0, 9, SeedCursor{})
 	require.Error(t, err)
 
+	c0 := c
 	t.Run("a short page ends the branch", func(t *testing.T) {
 		next, subjects, err := ApplySeedPage(SeedCursor{}, Answered{Answer: seedRows(3, func(i int) string { return "2023-04-1" + fmt.Sprint(3-i) }, "c")}, 1)
 		require.NoError(t, err)
@@ -79,6 +80,22 @@ func TestSeedReadAndPages(t *testing.T) {
 		require.Equal(t, 200, next.Offset)
 		require.Equal(t, &d, next.Date)
 		require.Len(t, subjects, 200)
+	})
+	t.Run("a year or a month keys on its first day, whatever follows it", func(t *testing.T) {
+		for _, c := range []struct{ date, cursor string }{{"2022", "2022-01-01"}, {"2022-06", "2022-06-01"}, {"2022-06-15", "2022-06-15"}} {
+			page := seedRows(SeedPage, func(i int) string {
+				if i < SeedPage-2 {
+					return "2023-04-30"
+				}
+				return c.date
+			}, "y")
+			next, _, err := ApplySeedPage(SeedCursor{}, Answered{Answer: page}, 1)
+			require.NoError(t, err, c.date)
+			require.Equal(t, MustDay(c.cursor), *next.Date, c.date)
+			read, err := c0.SeedRead(0, 0, next)
+			require.NoError(t, err)
+			require.Contains(t, string(read), `"value":"`+c.cursor+`"`, "the next page reads where date <= its first day")
+		}
 	})
 	t.Run("dates run out", func(t *testing.T) {
 		rows := rowsAnswer(1, row(entityCell("Company", "x"), `null`))

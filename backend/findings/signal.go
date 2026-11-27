@@ -160,11 +160,13 @@ type (
 		// Success is nil when the alternative has none: "Not pursued", never "Missed".
 		Success *ClaimID
 	}
-	// Emerging says a pattern held out of sample: since Since, over Loads loads.
+	// Emerging says a pattern held out of sample: since Since, over Loads loads, moving in
+	// Dir (none for a Watch, whose claims are the model's and have no single direction).
 	Emerging struct {
 		Claims []ClaimID
 		Since  Day
 		Loads  uint16
+		Dir    model.FindingDir
 	}
 )
 

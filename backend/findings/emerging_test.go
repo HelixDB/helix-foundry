@@ -73,6 +73,7 @@ func TestPromoteAndEmergingCheck(t *testing.T) {
 	c, r := emergingCase(t)
 	require.IsType(t, Emerging{}, c.Body)
 	require.Equal(t, model.DirUp, c.Dir)
+	require.Equal(t, model.DirUp, c.Body.(Emerging).Dir, "the finding says which way it moves")
 	require.Equal(t, model.FamilyFlags, c.Family)
 	require.Equal(t, "emerging.trend", string(c.Proof.Text.Template))
 	require.Contains(t, textOf(Signal{Text: c.Proof.Text}), "has been moving for 40 loads")

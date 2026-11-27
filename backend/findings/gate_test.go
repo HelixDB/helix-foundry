@@ -595,6 +595,22 @@ func TestRefuters(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a contradiction the engine gives again marks a detector finding challenged", func(t *testing.T) {
+		c, r := volumeCase(t)
+		i := liveIndex(c)
+		again := c.Proof.Evidence[i]
+		again.ID = "r1"
+		setAnswer(t, &again, countAnswer(415))
+		r.Replay = func(read json.RawMessage, _ Day) (json.RawMessage, error) { return countAnswer(415), nil }
+		c.Refute = Refuted{By: Contradicts{Claim: "c3", Replay: "r1"}, Evidence: []Evidence{again}}
+		v := Gate(c, r)
+		require.IsType(t, Verified{}, v, "%+v", v)
+		require.Equal(t, model.ChallengeChallenged, v.(Verified).Candidate.Challenge, "the earlier answer of the same read does not make it a bluff")
+		r.Replay = func(json.RawMessage, Day) (json.RawMessage, error) { return countAnswer(560), nil }
+		require.NotEqual(t, model.ChallengeChallenged, Gate(c, r).(Verified).Candidate.Challenge, "a replay the engine does not reproduce is a bluff")
+		r.Replay = nil
+		require.NotEqual(t, model.ChallengeChallenged, Gate(c, r).(Verified).Candidate.Challenge, "with no replay it cannot be checked")
+	})
 	t.Run("a base rate within the season", func(t *testing.T) {
 		c, r := volumeCase(t)
 		c.Refute = Refuted{By: BaseRate{Claim: "c3", YearAgo: "r1"}, Evidence: []Evidence{confoundEvidence(t, "r1", countAnswer(555), &r)}}
@@ -857,11 +873,26 @@ func TestGateMutationsEmerging(t *testing.T) {
 		}, SmallSample},
 		{"a body with no claims", func(t *testing.T, c *Candidate, r *Run) { c.Body = Emerging{Since: c.Body.(Emerging).Since} }, BadShape},
 		{"an emerging pattern with no direction", func(t *testing.T, c *Candidate, r *Run) { c.Dir = "" }, BadShape},
+		{"a body that moves the other way", func(t *testing.T, c *Candidate, r *Run) {
+			b := c.Body.(Emerging)
+			b.Dir = model.DirDown
+			c.Body = b
+		}, BadShape},
+		{"a body with no direction", func(t *testing.T, c *Candidate, r *Run) {
+			b := c.Body.(Emerging)
+			b.Dir = ""
+			c.Body = b
+		}, BadShape},
 	})
 }
 
 func TestGateMutationsWatch(t *testing.T) {
 	runMutations(t, watchCase, []mutation{
+		{"a watch that claims a direction", func(t *testing.T, c *Candidate, r *Run) {
+			b := c.Body.(Emerging)
+			b.Dir = model.DirUp
+			c.Body = b
+		}, BadShape},
 		{"an eval without its date restriction", func(t *testing.T, c *Candidate, r *Run) {
 			i := liveIndex(*c)
 			read := json.RawMessage(`{"query":{"start":{"type":"Deal","where":[],"ids":null,"text":null},"return":{"count":{"distinct_at":null}}}}`)

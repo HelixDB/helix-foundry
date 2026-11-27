@@ -268,7 +268,7 @@ func Promote(in PromoteIn) (Candidate, error) {
 	}
 	c := Candidate{
 		Origin: origin, Family: in.Measure.Family, Tab: FamilyTab(in.Measure.Family),
-		Signals: []SignalID{SignalID(in.SeriesID)}, Body: Emerging{Claims: []ClaimID{"c1", "c2"}, Since: since, Loads: uint16(n.IntPart())},
+		Signals: []SignalID{SignalID(in.SeriesID)}, Body: Emerging{Claims: []ClaimID{"c1", "c2"}, Since: since, Loads: uint16(n.IntPart()), Dir: dir},
 		Proof:   Proof{Evidence: ev, Claims: claims, Text: Rendered{Template: tpl, Slots: slots}},
 		Context: []json.RawMessage{in.Measure.Read}, Dir: dir, Magnitude: magnitude, NewPoints: int(n.IntPart()), TimeDep: in.Measure.TimeDep,
 	}

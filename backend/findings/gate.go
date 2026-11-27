@@ -207,6 +207,9 @@ func shape(c *Candidate, run Run) *Rejected {
 		if _, agent := c.Origin.(FromAgent); agent && c.Restrict == nil {
 			return reject(BadShape, "an agent's emerging finding rests on reads limited to records after registration")
 		}
+		if _, series := c.Origin.(FromDetector); series != (b.Dir == model.DirUp || b.Dir == model.DirDown) || (series && b.Dir != c.Dir) {
+			return reject(BadShape, "direction %q: a series pattern moves up or down, a watch has none", b.Dir)
+		}
 		for _, cl := range c.Proof.Claims {
 			if t, ok := cl.V.(Trend); ok {
 				if _, hist := t.Series.(FromHistory); hist && (t.Since == nil || *t.Since != b.Since) {
@@ -408,6 +411,28 @@ func replay(c *Candidate, run Run) *Rejected {
 		if r := replayEvidence(ev, run, agent); r != nil {
 			return r
 		}
+	}
+	return nil
+}
+
+// replayContradiction is replayEvidence for the read a contradiction cites: the engine must give the answer
+// the refuter recorded (run.Replay, when the run has one), whatever the run's code-made read answered before.
+// Its stamp is the run's (checked at admit), and its answer is the engine's (Evidence.Verify): a refuter that
+// forges it fails the replay, and a model has no way to write an answer.
+func replayContradiction(ev Evidence, run Run, _ bool) *Rejected {
+	at, live := ev.At.(AtLive)
+	if !live {
+		return nil
+	}
+	if run.Replay == nil {
+		return reject(NotReproducible, "evidence %s: no replay available", ev.ID)
+	}
+	got, err := run.Replay(ev.Read, at.AskedOn)
+	if err != nil {
+		return reject(NotReproducible, "evidence %s: %v", ev.ID, err)
+	}
+	if !Same(got, ev.Answer) {
+		return reject(NotReproducible, "evidence %s: the read no longer gives the recorded answer", ev.ID)
 	}
 	return nil
 }
@@ -860,7 +885,14 @@ func refute(c *Candidate, run Run, fingerprint string) *Rejected {
 	return nil
 }
 
+// verifyRefuted checks a refutation by code: its evidence is whole, admitted and the engine's, and it
+// refutes. A contradiction's replay is the very read the claim rests on, answered differently, so it is
+// not compared with the run's earlier answer to it (replayContradiction).
 func verifyRefuted(c Candidate, r Refuted, run Run, agent bool) error {
+	contradiction := EvidenceID("")
+	if by, ok := r.By.(Contradicts); ok {
+		contradiction = by.Replay
+	}
 	for _, ev := range r.Evidence {
 		if err := ev.Verify(); err != nil {
 			return fmt.Errorf("%w: %v", ErrBluff, err)
@@ -868,7 +900,11 @@ func verifyRefuted(c Candidate, r Refuted, run Run, agent bool) error {
 		if rej := admitEvidence(&c, ev, run); rej != nil {
 			return fmt.Errorf("%w: %s", ErrBluff, rej.Detail)
 		}
-		if rej := replayEvidence(ev, run, agent); rej != nil {
+		check := replayEvidence
+		if ev.ID == contradiction {
+			check = replayContradiction
+		}
+		if rej := check(ev, run, agent); rej != nil {
 			return fmt.Errorf("%w: %s", ErrBluff, rej.Detail)
 		}
 	}

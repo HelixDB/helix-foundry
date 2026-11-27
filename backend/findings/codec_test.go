@@ -104,7 +104,7 @@ func TestProofAndBodyRoundTrip(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, r, back)
 	}
-	for _, b := range []Body{Insight{[]ClaimID{"c1"}}, Change{"e1", "e2", model.DirUp, []ClaimID{"c1"}}, Emerging{[]ClaimID{"c1"}, today, 9}} {
+	for _, b := range []Body{Insight{[]ClaimID{"c1"}}, Change{"e1", "e2", model.DirUp, []ClaimID{"c1"}}, Emerging{[]ClaimID{"c1"}, today, 9, model.DirDown}} {
 		raw, err := MarshalBody(b)
 		require.NoError(t, err)
 		back, err := ParseBody(raw)

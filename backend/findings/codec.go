@@ -801,7 +801,7 @@ func MarshalBody(b Body) ([]byte, error) {
 	case Change:
 		return json.Marshal(tagged("change", "before", b.Before, "after", b.After, "dir", string(b.Dir), "claims", b.Claims))
 	case Emerging:
-		return json.Marshal(tagged("emerging", "claims", b.Claims, "since", int32(b.Since), "loads", b.Loads))
+		return json.Marshal(tagged("emerging", "claims", b.Claims, "since", int32(b.Since), "loads", b.Loads, "dir", string(b.Dir)))
 	case Lead:
 		return json.Marshal(tagged("lead", "goal", b.Goal, "subject", b.Subject, "identity", b.Identity, "rev", b.CriteriaRev,
 			"alt", b.Alt, "match", b.Match, "gap", b.Gap, "success", b.Success))
@@ -845,7 +845,8 @@ func ParseBody(raw []byte) (Body, error) {
 		c, err1 := get[[]ClaimID](m, "claims")
 		s, err2 := get[int32](m, "since")
 		l, err3 := get[uint16](m, "loads")
-		return Emerging{c, Day(s), l}, errors.Join(err1, err2, err3)
+		d, err4 := get[model.FindingDir](m, "dir")
+		return Emerging{c, Day(s), l, d}, errors.Join(err1, err2, err3, err4)
 	case "lead":
 		g, err1 := get[GoalID](m, "goal")
 		s, err2 := get[EntityRef](m, "subject")

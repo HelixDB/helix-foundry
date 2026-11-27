@@ -203,7 +203,9 @@ func ApplySeedPage(cur SeedCursor, a Answered, date uint8) (next SeedCursor, sub
 			seen[ref.ID] = true
 			subjects = append(subjects, ref.ID)
 		}
-		d := p.End
+		// A month or a year (2022) sorts before its first day, as the engine orders dates: the cursor is
+		// that first day, so `date <= last` reads the rest of it and no row already read again.
+		d := p.Start
 		if cur.Date == nil || d != *cur.Date {
 			sameDate = false
 		}

@@ -1,8 +1,10 @@
 package findings
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -208,6 +210,61 @@ func AgentCheck(f Stored, now, original map[EvidenceID]Outcome) (r Recheck, need
 	return r, nil, nil
 }
 
+// OutcomeReplayer reads one item on the current load and version as of a day: the caller's, whose lane, limits and
+// failures are its own. An error ends the check (a paused database, a changed load); a read the engine refused
+// for now is a Failed outcome, which AgentCheck keeps the finding through.
+type OutcomeReplayer func(read json.RawMessage, asked Day) (Outcome, error)
+
+// CheckAgent is AgentCheck with its reads made: every Live read of an agent finding or decision is replayed at
+// today; when a claim is false and a read was first made on another day, the reads of that day say whether it
+// held then (TimePassed) or the data changed (DataChanged); a decision's flips are checked on the fresh proof
+// (DecisionCheck). The worker's phase A and a person's `:check` take this one path.
+func CheckAgent(st Stored, today Day, replay OutcomeReplayer) (Recheck, error) {
+	st.TimeDep = maps.Clone(st.TimeDep)
+	if st.TimeDep == nil {
+		st.TimeDep = map[EvidenceID]bool{}
+	}
+	now := map[EvidenceID]Outcome{}
+	for _, ev := range st.Proof.Evidence {
+		at, live := ev.At.(AtLive)
+		if !live {
+			continue
+		}
+		st.TimeDep[ev.ID] = at.AskedOn != today
+		o, err := replay(ev.Read, today)
+		if err != nil {
+			return Recheck{}, err
+		}
+		now[ev.ID] = o
+	}
+	rec, need, err := AgentCheck(st, now, nil)
+	if err != nil {
+		return rec, err
+	}
+	if len(need) > 0 {
+		original := map[EvidenceID]Outcome{}
+		for _, id := range need {
+			ev, _ := st.Proof.EvidenceByID(id)
+			o, err := replay(ev.Read, ev.At.(AtLive).AskedOn)
+			if err != nil {
+				return rec, err
+			}
+			original[id] = o
+		}
+		if rec, _, err = AgentCheck(st, now, original); err != nil {
+			return rec, err
+		}
+	}
+	if d, ok := st.Body.(Decision); ok {
+		if _, held := rec.Event.(Seen); held && rec.Proof != nil {
+			if lost, flipped := DecisionCheck(d, *rec.Proof); flipped {
+				rec.Event, rec.Proof = lost, nil
+			}
+		}
+	}
+	return rec, nil
+}
+
 // reevidence is an evidence with a new answer, its resolved pointers read again from it.
 func reevidence(ev Evidence, o Answered) (Evidence, error) {
 	ptrs := make([]string, 0, len(ev.Resolved))
@@ -228,11 +285,12 @@ func reevidence(ev Evidence, o Answered) (Evidence, error) {
 }
 
 // DecisionCheck says whether a decision's flips have happened, on the fresh evidence of its proof
-// (AgentCheck's replaced proof): a threshold margin that changed sign (its claim no longer holds), or a
-// verified removal that now holds (the premise it would remove is already absent, by replaying
-// the explain behind it: explains by flip index). A flipped decision is stale.
-func DecisionCheck(d Decision, fresh Proof, explains map[int]Outcome) (Lost, bool) {
-	for i, f := range d.Flips {
+// (AgentCheck's replaced proof, whose impact reads were replayed with the rest): a threshold margin that
+// changed sign (its claim no longer holds), or a verified removal whose impact read no longer shows the
+// predicate lost (the premise it would remove is already gone, or no longer carries it). A flipped decision
+// is stale.
+func DecisionCheck(d Decision, fresh Proof) (Lost, bool) {
+	for _, f := range d.Flips {
 		switch f := f.(type) {
 		case ThresholdFlip:
 			_, holds, err := f.Eval(fresh)
@@ -240,30 +298,12 @@ func DecisionCheck(d Decision, fresh Proof, explains map[int]Outcome) (Lost, boo
 				return Lost{model.StaleFlipped{Flip: fmt.Sprintf("margin of %s", f.Claim)}}, true
 			}
 		case RemovalFlip:
-			a, ok := explains[i].(Answered)
-			if !ok {
-				continue
-			}
-			leaves, err := Leaves(a.Answer)
-			holds, err2 := ExplainHolds(a.Answer)
-			if err != nil || err2 != nil || !holds || !slices.ContainsFunc(leaves, func(r Removal) bool { return removalEqual(r, f.Change) }) {
+			if VerifyFlip(f, fresh) != nil {
 				return Lost{model.StaleFlipped{Flip: "premise of " + f.Pred}}, true
 			}
 		}
 	}
 	return Lost{}, false
-}
-
-func removalEqual(a, b Removal) bool {
-	switch a := a.(type) {
-	case RemoveFact:
-		b, ok := b.(RemoveFact)
-		return ok && a == b
-	case UnsetProp:
-		b, ok := b.(UnsetProp)
-		return ok && a == b
-	}
-	return false
 }
 
 // LeadCheckIn is what a lead's re-check needs.
@@ -331,6 +371,38 @@ func LeadCheck(in LeadCheckIn) (Recheck, error) {
 		r.Event = Lost{model.StaleDataChanged{Claim: what}}
 	}
 	return r, nil
+}
+
+// CheckLead is LeadCheck with its second look made: a lead that no longer holds only because its data moved
+// is read again at the day its proof was made (today is the day of in's reads), and it is TimePassed when it
+// held then. original reads the lead's per-subject reads at a day; it is not asked for a lead that still
+// holds or went for another reason, nor when the lead was made today.
+func CheckLead(in LeadCheckIn, today Day, original func(Day) (map[EvidenceID]Outcome, error)) (Recheck, error) {
+	rec, err := LeadCheck(in)
+	if err != nil {
+		return rec, err
+	}
+	lost, ok := rec.Event.(Lost)
+	if !ok {
+		return rec, nil
+	}
+	if _, changed := lost.Reason.(model.StaleDataChanged); !changed {
+		return rec, nil
+	}
+	day := today
+	for _, ev := range in.Stored.Proof.Evidence {
+		if at, live := ev.At.(AtLive); live {
+			day = at.AskedOn
+			break
+		}
+	}
+	if day == today {
+		return rec, nil
+	}
+	if in.Original, err = original(day); err != nil {
+		return rec, err
+	}
+	return LeadCheck(in)
 }
 
 // actedOn says a lead's success still holds while its gap has stopped: some alternative with a success

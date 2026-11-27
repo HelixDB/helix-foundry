@@ -2,6 +2,7 @@ package findings
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -135,32 +136,34 @@ func TestAgentCheck(t *testing.T) {
 func TestDecisionCheck(t *testing.T) {
 	c, _ := decisionCase(t)
 	d := c.Body.(Decision)
-	explain := func(root string, extra string) Outcome {
-		return Answered{Answer: json.RawMessage(`{"kind":"explain","root":` + root + `,"steps":[` + extra + `]}`)}
-	}
-	step := `{"pred":"link:invoice_for","args":[{"type":"Invoice","id":"i1"},{"type":"Account","id":"a1"}],"via":"stated","premises":[]}`
-	idx := -1
-	for i, f := range d.Flips {
-		if _, ok := f.(RemovalFlip); ok {
-			idx = i
+	_, flipped := DecisionCheck(d, c.Proof)
+	require.False(t, flipped, "its premise still carries the predicate and its margin holds")
+
+	// the impact read, replayed, no longer shows the predicate lost: the premise is gone
+	gone := c.Proof
+	gone.Evidence = slices.Clone(c.Proof.Evidence)
+	for i, ev := range gone.Evidence {
+		if ev.ID == "i1" {
+			setAnswer(t, &ev, json.RawMessage(`{"kind":"impact","opened":[],"resolved":[],"gained":[],"lost":[]}`))
+			gone.Evidence[i] = ev
 		}
 	}
-	_, flipped := DecisionCheck(d, c.Proof, map[int]Outcome{idx: explain("0", step)})
-	require.False(t, flipped, "its premise is still stated")
-	lost, flipped := DecisionCheck(d, c.Proof, map[int]Outcome{idx: explain("0", "")})
-	require.True(t, flipped, "the premise fact is gone")
-	require.IsType(t, model.StaleFlipped{}, lost.Reason)
-	_, flipped = DecisionCheck(d, c.Proof, map[int]Outcome{idx: explain("null", step)})
-	require.True(t, flipped, "the fact no longer holds at all")
-	_, flipped = DecisionCheck(d, c.Proof, nil)
-	require.False(t, flipped, "no replay, no verdict")
+	lost, flipped := DecisionCheck(d, gone)
+	require.True(t, flipped, "removing the premise ends nothing now")
+	require.Equal(t, model.StaleFlipped{Flip: "premise of late_payer"}, lost.Reason)
+
+	// an impact read that is no longer in the proof, or is another change's, is no verification either
+	missing := c.Proof
+	missing.Evidence = slices.DeleteFunc(slices.Clone(c.Proof.Evidence), func(e Evidence) bool { return e.ID == "i1" })
+	_, flipped = DecisionCheck(d, missing)
+	require.True(t, flipped)
 
 	// a threshold margin that changed sign: the claim it rests on no longer holds
 	moved := c.Proof
 	moved.Evidence = append([]Evidence{}, c.Proof.Evidence...)
 	i := liveIndex(c)
 	moved.Evidence[i] = func() Evidence { e := moved.Evidence[i]; setAnswer(t, &e, countAnswer(420)); return e }()
-	lost, flipped = DecisionCheck(d, moved, nil)
+	lost, flipped = DecisionCheck(d, moved)
 	require.True(t, flipped)
 	require.Contains(t, lost.Reason.(model.StaleFlipped).Flip, "margin")
 }
