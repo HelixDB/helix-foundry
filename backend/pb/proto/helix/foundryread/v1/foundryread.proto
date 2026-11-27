@@ -15,7 +15,9 @@ option go_package = "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/fo
 // cluster reaches it.
 service FoundryRead {
   // Reads a load. RESOURCE_EXHAUSTED while the workspace has as many reads
-  // running as it may (4 on each replica); NOT_FOUND for a deleted ontology or
+  // running as it may in the request's lane (4 interactive, 1 background, 2
+  // admit, on each replica), or, in the background lane, while the pod's
+  // background permits stay taken for 30 s; NOT_FOUND for a deleted ontology or
   // database; FAILED_PRECONDITION for a paused database, or a load the
   // database doesn't hold for this version; INVALID_ARGUMENT for reads the
   // agent's contract refuses.
@@ -46,6 +48,37 @@ message ReadRequest {
   // The day to read as of, YYYY-MM-DD, not after today (UTC); empty for now
   // (the agent's read_request.json `valid_at`).
   string valid_at = 9;
+  // The day the read is asked, YYYY-MM-DD (UTC), which rules compare `today`
+  // with (the agent's read_request.json `asked_at`). Empty for today, except
+  // for the sample company's ontology, which is always asked on its anchor
+  // day (sample.AskedAt). Not after today, and the same day valid_at is
+  // checked against: INVALID_ARGUMENT otherwise. A caller that replays a
+  // read sends the day it was recorded at.
+  string asked_at = 10;
+  // Whose work the read is, which decides the slots, permits, budget and
+  // Helix timeout it gets.
+  ReadLane lane = 11;
+}
+
+// ReadLane is the class of a read. A lane's reads never take another's
+// workspace slots or pod permits.
+enum ReadLane {
+  // Read as READ_LANE_INTERACTIVE.
+  READ_LANE_UNSPECIFIED = 0;
+  // A person waits for the answer: 4 reads a workspace on each replica, the
+  // default budget (5 s of wall time) and a 10 s timeout for each Helix
+  // request. Sent to Helix as a person's query.
+  READ_LANE_INTERACTIVE = 1;
+  // Foundry's own scheduled work (findings): 1 read a workspace on each
+  // replica and 2 on a pod, waiting up to 30 s for a pod's permit, with a
+  // budget of 120 s of wall time, 100,000 scanned entities and 2,000 Helix
+  // requests, and a 30 s timeout for each. Sent to Helix as background work:
+  // it gives way to people and is not metered.
+  READ_LANE_BACKGROUND = 2;
+  // Whether a viewer would get the same answer to a read (the engine's `admit`
+  // items, and only those): 2 reads a workspace on each replica and 4 on a pod
+  // of their own, 2 s of wall time and no Helix request at all.
+  READ_LANE_ADMIT = 3;
 }
 
 message ReadResponse {

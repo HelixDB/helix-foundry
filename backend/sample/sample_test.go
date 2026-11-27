@@ -2,9 +2,11 @@ package sample
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
@@ -204,4 +207,76 @@ func TestExtractions(t *testing.T) {
 	if _, ok := Extraction(strings.Repeat("0", 64)); ok {
 		t.Error("an extraction is shipped for a document that isn't the sample's")
 	}
+}
+
+// The anchor day is the day the generator makes the data as of, and the one
+// the description says.
+func TestAnchorDate(t *testing.T) {
+	script, err := os.ReadFile("../../scripts/sample-company.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`const TODAY = "(\d{4}-\d{2}-\d{2})";`).FindSubmatch(script)
+	if m == nil || string(m[1]) != AnchorDate {
+		t.Fatalf("scripts/sample-company.mjs TODAY = %q, AnchorDate = %s", m, AnchorDate)
+	}
+	day, err := time.Parse(time.DateOnly, AnchorDate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := day.Format("2 January 2006"); !strings.Contains(SetDescription, "as of "+want) {
+		t.Fatalf("SetDescription does not say it is as of %s: %s", want, SetDescription)
+	}
+}
+
+type generations struct {
+	list []*model.OntologyGeneration
+	err  error
+}
+
+func (g generations) ListOntologyGenerations(context.Context, string, int) ([]*model.OntologyGeneration, error) {
+	return g.list, g.err
+}
+
+func TestAskedAt(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 3, 14, 5, 0, 0, time.UTC)
+	anchor := time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC)
+	drafted := func(status model.OntologyGenerationStatus, sample string) *model.OntologyGeneration {
+		return &model.OntologyGeneration{Status: status, Input: model.OntologyGenerationInput{Sample: sample}}
+	}
+	for name, tc := range map[string]struct {
+		list []*model.OntologyGeneration
+		want time.Time
+	}{
+		"no generations":               {nil, now},
+		"an AI draft":                  {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, "")}, now},
+		"the sample's, stored":         {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, Acme)}, anchor},
+		"the sample's under revisions": {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, ""), drafted(model.OntologyGenerationSucceeded, Acme)}, anchor},
+		"the sample's, never stored":   {[]*model.OntologyGeneration{drafted(model.OntologyGenerationFailed, Acme), drafted(model.OntologyGenerationCancelled, Acme)}, now},
+		"another sample's name":        {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, "globex")}, now},
+	} {
+		got, err := AskedAt(ctx, generations{list: tc.list}, "ont-1", now)
+		if err != nil || !got.Equal(tc.want) {
+			t.Errorf("%s: %v, %v; want %v", name, got, err, tc.want)
+		}
+	}
+	if _, err := AskedAt(ctx, generations{err: errors.New("db down")}, "ont-1", now); err == nil {
+		t.Error("a list that failed was taken for no sample")
+	}
+}
+
+// A sample ontology is asked on its anchor day, any other as it is asked.
+func ExampleAskedAt() {
+	now := time.Date(2026, 12, 3, 14, 5, 0, 0, time.UTC)
+	stored := generations{list: []*model.OntologyGeneration{{
+		Status: model.OntologyGenerationSucceeded, Input: model.OntologyGenerationInput{Sample: Acme},
+	}}}
+	at, _ := AskedAt(context.Background(), stored, "ont-sample", now)
+	fmt.Println(at.Format(time.DateOnly))
+	at, _ = AskedAt(context.Background(), generations{}, "ont-own", now)
+	fmt.Println(at.Format(time.DateOnly))
+	// Output:
+	// 2026-10-27
+	// 2026-12-03
 }

@@ -23,6 +23,7 @@ import (
 	agentv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/ports"
+	"github.com/helixdb/helix-foundry/backend/sample"
 	"github.com/helixdb/helix-foundry/backend/sourceaccess"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -37,6 +38,7 @@ type store interface {
 	GetFoundryLoad(ctx context.Context, ontologyID, id string) (*model.FoundryLoad, error)
 	GetOntologyVersion(ctx context.Context, ontologyID, id string) (*model.OntologyVersion, error)
 	GetOntologyGeneration(ctx context.Context, ontologyID, id string) (*model.OntologyGeneration, error)
+	ListOntologyGenerations(ctx context.Context, ontologyID string, limit int) ([]*model.OntologyGeneration, error)
 	ListConnectors(ctx context.Context, workspaceID string) ([]*model.Connector, error)
 	ListFoundryDocumentSets(ctx context.Context, workspaceID string) ([]*model.FoundryDocumentSet, error)
 	ListFoundryDocumentsByID(ctx context.Context, workspaceID string, ids []string) (map[string]*model.FoundryDocument, error)
@@ -195,7 +197,7 @@ func (r *runner) run(ctx context.Context, q *model.FoundryQuestion, lost func())
 	// again: a database paused or deleted meanwhile takes no more of its reads.
 	callCtx, endCall := context.WithCancel(ctx)
 	defer endCall()
-	token, err := r.proxy.Register(callCtx, binding, func(ctx context.Context) error {
+	token, err := r.proxy.Register(callCtx, binding, graphproxy.Interactive, func(ctx context.Context) error {
 		_, err := bind(ctx)
 		return err
 	})
@@ -332,12 +334,17 @@ func (r *runner) request(ctx context.Context, q *model.FoundryQuestion, held hel
 	if err := json.Unmarshal(version.Definition, &def); err != nil || version.Format != model.OntologyFormatAgentBundle {
 		return nil, permanent("the load's version is not an ontology agent draft", err)
 	}
+	// The sample company's ontology is asked on its anchor day, as foundry-read reads it.
+	askedAt, err := sample.AskedAt(ctx, r.db, q.OntologyID, q.CreatedAt)
+	if err != nil {
+		return nil, retry("could not tell whether the ontology is the sample's; Helix will retry", err)
+	}
 	cfg := r.cfg.Foundry.Ask
 	req := &ontologyagent.AskRequest{
 		RequestID: q.ID, Load: load.ID, OntologyVersion: load.OntologyVersion(),
 		OntologyTOML: def.OntologyTOML, MappingsTOML: def.MappingsTOML, DraftJSON: rawText(def.Draft, "{}"),
 		QuestionsJSON: rawText(def.Questions, "[]"), Catalog: []ontologyagent.CatalogEntry{}, Question: q.Question,
-		History: []ontologyagent.AskTurn{}, AskedAt: q.CreatedAt.UTC().Format(time.RFC3339),
+		History: []ontologyagent.AskTurn{}, AskedAt: askedAt.UTC().Format(time.RFC3339),
 		// The cap is the question's own, reserved and charged by it: config may have moved since it was asked.
 		Limits: ontologyagent.AskLimits{
 			MaxUSD: float64(q.MaxUSDMicros) / 1e6, MaxSteps: uint32(cfg.MaxSteps), MaxWallSecs: uint64(cfg.MaxWallSecs),
@@ -350,7 +357,7 @@ func (r *runner) request(ctx context.Context, q *model.FoundryQuestion, held hel
 		// clock, which may run ahead of the database's created_at at midnight,
 		// so it is asked no earlier than that day.
 		req.ValidAt = q.ValidAt.UTC().Format(time.DateOnly)
-		if q.ValidAt.After(q.CreatedAt) {
+		if q.ValidAt.After(askedAt) {
 			req.AskedAt = q.ValidAt.UTC().Format(time.RFC3339)
 		}
 	}

@@ -243,11 +243,22 @@ type ReadBudget struct {
 	ScanEntities uint64 `json:"scan_entities"`
 	// WallMS is the whole call's time, enforced inside evaluation.
 	WallMS uint64 `json:"wall_ms"`
+	// HelixRequests is the most requests the call sends Helix (contract
+	// 4.36.0); zero sends none and the agent's default, 10,000, applies.
+	HelixRequests uint64 `json:"helix_requests,omitempty"`
 }
 
-// DefaultReadBudget is the budget every Foundry read call sends: the agent's
-// own defaults.
+// DefaultReadBudget is the budget every interactive Foundry read call sends:
+// the agent's own defaults.
 var DefaultReadBudget = ReadBudget{Rounds: 64, Facts: 200_000, PerList: 10_000, Instances: 2_000_000, ScanEntities: 20_000, WallMS: 5_000}
+
+// BackgroundReadBudget is the budget of Foundry's own scheduled reads
+// (foundry-read's background lane), which no person waits on: 2 minutes of
+// wall time, 100,000 entities scanned and 2,000 Helix requests, the rest the
+// agent's defaults. Sent only at contract 4.36.0, which adds the request cap.
+var BackgroundReadBudget = ReadBudget{
+	Rounds: 64, Facts: 200_000, PerList: 10_000, Instances: 2_000_000, ScanEntities: 100_000, WallMS: 120_000, HelixRequests: 2_000,
+}
 
 // Reads are 1 to MaxReads reads, each a JSON object with exactly one key, a
 // kind of ReadKinds, whose value is an object. Only ParseReads makes one.

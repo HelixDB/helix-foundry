@@ -70,12 +70,12 @@ func New(d Deps) (*Service, error) {
 		return nil, err
 	}
 	gateway := &helixgateway.Client{
-		HTTP:             helixgateway.NewHTTPClient(helixTimeoutSecs*time.Second + 5*time.Second),
+		HTTP:             helixgateway.NewHTTPClient(maxHelixTimeoutSecs*time.Second + 5*time.Second),
 		ProvisionerKey:   d.Cfg.Host.GatewayKey,
 		Keyless:          d.Cfg.Host.Local,
 		MaxResponseBytes: graphproxy.MaxResponseBytes,
 	}
-	proxy, err := graphproxy.ServeReadOnly(gateway, admissionWait)
+	proxy, err := graphproxy.ServeReadOnly(counted{gateway}, admissionWait)
 	if err != nil {
 		_ = agent.Close()
 		return nil, fmt.Errorf("foundry-read: %w", err)
@@ -90,7 +90,7 @@ func New(d Deps) (*Service, error) {
 		return nil, err
 	}
 	foundryreadv1.RegisterFoundryReadServer(ep.GRPC, &reader{
-		db: d.DB, dbs: d.Databases, cfg: d.Cfg, agent: agent, ai: resolver, proxy: proxy, limit: newWorkspaceLimit(MaxReadsPerWorkspace),
+		db: d.DB, dbs: d.Databases, cfg: d.Cfg, agent: agent, ai: resolver, proxy: proxy, lanes: newLanes(),
 		titles: newWorkspaceLimit(MaxTitlesPerWorkspace), now: time.Now,
 	})
 	return &Service{ep: ep, proxy: proxy, agent: agent}, nil

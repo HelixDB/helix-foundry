@@ -16,6 +16,7 @@ package sample
 
 import (
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -26,6 +27,9 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // Acme is the one sample.
@@ -41,6 +45,13 @@ const (
 	SetDescription = "Acme Corp, a made-up field-service scheduling software company, as of 27 October 2026: its customer accounts, contacts, subscriptions, invoices, support tickets and monthly product usage as tables, with three customer contracts, call notes, a support escalation, an incident report and its price list."
 	Goal           = "Understand Acme Corp's customers: each account with its people, plan and subscription, contract terms, invoices, support tickets, usage and what was said on calls, so we can see which renewals are at risk, what we have promised, and what we owe."
 )
+
+// AnchorDate is the day the sample company's data is as of (YYYY-MM-DD, UTC):
+// scripts/sample-company.mjs generates its dates relative to it (its TODAY,
+// which sample_test.go keeps equal), and SetDescription names it. Every read
+// and question of the sample ontology is asked on it (AskedAt), so its
+// answers do not drift as the calendar moves past the data.
+const AnchorDate = "2026-10-27"
 
 // The sample database's login, a read-only user of its one database, the same wherever it is
 // served: the stamp's sample RDS (helix-hyperscale infra/sample-db) or a local install's acme-db.
@@ -166,4 +177,41 @@ func Draft(name string, sources map[string]string, set string) (json.RawMessage,
 		return nil, fmt.Errorf("the sample's draft names %s, which nothing fills", left)
 	}
 	return json.RawMessage(def), nil
+}
+
+// maxGenerationsLooked is how many of an ontology's newest generations
+// AskedAt looks through for the sample's.
+const maxGenerationsLooked = 1000
+
+// Generations lists an ontology's generations, newest first
+// (store.Store.ListOntologyGenerations).
+type Generations interface {
+	ListOntologyGenerations(ctx context.Context, ontologyID string, limit int) ([]*model.OntologyGeneration, error)
+}
+
+// AskedAt is when a read or question of an ontology is asked, which its
+// rules' `today` is: now, except for the sample company's ontology, which is
+// always asked at the start of AnchorDate, so Analyst, Explorer and Decisions
+// agree on today. An ontology is the sample's when a generation of it stored
+// the sample draft (Input.Sample is Acme, succeeded), which a name or a
+// connector can't fake. It costs one list of the ontology's generations: a
+// caller asking many reads sends AskedAt's day with each (foundry-read's
+// asked_at) rather than asking again.
+//
+//	at, err := sample.AskedAt(ctx, db, ontologyID, time.Now())
+func AskedAt(ctx context.Context, db Generations, ontologyID string, now time.Time) (time.Time, error) {
+	generations, err := db.ListOntologyGenerations(ctx, ontologyID, maxGenerationsLooked)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("sample: list generations: %w", err)
+	}
+	for _, g := range generations {
+		if g.Input.Sample == Acme && g.Status == model.OntologyGenerationSucceeded {
+			anchor, err := time.Parse(time.DateOnly, AnchorDate)
+			if err != nil {
+				panic(err) // a constant
+			}
+			return anchor, nil
+		}
+	}
+	return now.UTC(), nil
 }

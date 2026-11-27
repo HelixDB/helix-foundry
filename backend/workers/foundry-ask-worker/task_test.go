@@ -35,6 +35,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
 	foundryplan "github.com/helixdb/helix-foundry/backend/plan"
 	"github.com/helixdb/helix-foundry/backend/ports"
+	"github.com/helixdb/helix-foundry/backend/sample"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -131,7 +132,9 @@ type memStore struct {
 	load       *model.FoundryLoad
 	version    *model.OntologyVersion
 	generation *model.OntologyGeneration
-	history    []*model.FoundryQuestion
+	// generationsErr fails the list of the ontology's generations.
+	generationsErr error
+	history        []*model.FoundryQuestion
 	// holdings are what each load holds, document by document, and seen what
 	// each question that read part of its load read, and seenItems the
 	// channels its documents were of.
@@ -251,6 +254,16 @@ func (s *memStore) GetOntologyGeneration(_ context.Context, _, id string) (*mode
 		return nil, foundrystore.ErrNotFound
 	}
 	return s.generation, nil
+}
+
+func (s *memStore) ListOntologyGenerations(context.Context, string, int) ([]*model.OntologyGeneration, error) {
+	if s.generationsErr != nil {
+		return nil, s.generationsErr
+	}
+	if s.generation == nil {
+		return nil, nil
+	}
+	return []*model.OntologyGeneration{s.generation}, nil
 }
 
 func (s *memStore) ListConnectors(context.Context, string) ([]*model.Connector, error) {
@@ -445,7 +458,7 @@ type gateway struct {
 	bodies []string
 }
 
-func (g *gateway) Query(_ context.Context, _, tenantID string, body []byte, _ http.Header) (helixgateway.Response, error) {
+func (g *gateway) Query(_ context.Context, _, tenantID string, body []byte, _ http.Header, _ helixgateway.Priority) (helixgateway.Response, error) {
 	g.store.record("read")
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -753,6 +766,49 @@ func TestAnswer(t *testing.T) {
 		plain.run(t, question(1))
 		if body := plain.agent.calls()[0]; strings.Contains(body, "valid_at") || !strings.Contains(body, `"asked_at":"2026-10-19T11:59:00Z"`) {
 			t.Fatalf("a question as of now sent %s", body)
+		}
+	})
+
+	// The sample company's ontology is asked on its anchor day whenever the
+	// question was asked, as foundry-read reads it; any other ontology is
+	// asked when its question was.
+	t.Run("asks the sample company on its anchor day", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.generation.Status = model.OntologyGenerationSucceeded
+		h.store.generation.Input.Sample = sample.Acme
+		if settled := h.run(t, question(1)); len(settled) != 1 || settled[0].Status != model.FoundryQuestionAnswered {
+			t.Fatalf("settled %+v", settled)
+		}
+		body := h.agent.calls()[0]
+		if err := contracttest.Validate(t, contracttest.Schema(t, "ask_request.json"), []byte(body)); err != nil {
+			t.Fatalf("the request does not match ask_request.json: %v", err)
+		}
+		if req, _ := decodeAsk(t, body); req.AskedAt != sample.AnchorDate+"T00:00:00Z" || req.ValidAt != "" {
+			t.Fatalf("asked_at %q, valid_at %q", req.AskedAt, req.ValidAt)
+		}
+		// A question as of a later day than the data is asked no earlier than that day.
+		later := newHarness(t)
+		later.store.generation.Status = model.OntologyGenerationSucceeded
+		later.store.generation.Input.Sample = sample.Acme
+		q := question(1)
+		day := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+		q.ValidAt = &day
+		later.run(t, q)
+		if req, _ := decodeAsk(t, later.agent.calls()[0]); req.AskedAt != "2026-11-02T00:00:00Z" || req.ValidAt != "2026-11-02" {
+			t.Fatalf("asked_at %q, valid_at %q", req.AskedAt, req.ValidAt)
+		}
+	})
+
+	// A store that can't say is retried, not asked on the wrong day.
+	t.Run("retries when the ontology's generations can't be listed", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.generationsErr = errors.New("db down")
+		settled := h.run(t, question(1))
+		if len(settled) != 0 && settled[0].Status == model.FoundryQuestionAnswered {
+			t.Fatalf("answered with the day unknown: %+v", settled)
+		}
+		if len(h.agent.calls()) != 0 {
+			t.Fatal("the agent was asked")
 		}
 	})
 

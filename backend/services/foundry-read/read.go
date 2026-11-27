@@ -18,11 +18,13 @@ import (
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/ports"
+	"github.com/helixdb/helix-foundry/backend/sample"
 )
 
 const (
-	// MaxReadsPerWorkspace is how many reads one workspace runs at once on a
-	// replica; past it a read is RESOURCE_EXHAUSTED, not queued.
+	// MaxReadsPerWorkspace is how many interactive reads one workspace runs at
+	// once on a replica; past it a read is RESOURCE_EXHAUSTED, not queued. The
+	// background and admit lanes have their own (lanes.go).
 	MaxReadsPerWorkspace = 4
 	// MaxTitlesPerWorkspace is how many titles one workspace writes at once on
 	// a replica, apart from its reads: each spends its AI setting's key. Past
@@ -32,8 +34,6 @@ const (
 	// at 4 MiB, but the backend's and the website front end's gRPC clients keep
 	// gRPC's 4 MiB default, envelope included.
 	MaxResultBytes = 3 << 20
-	// helixTimeoutSecs bounds one Helix request of a read.
-	helixTimeoutSecs = 10
 	// admissionWait is how long the proxy sends a read the gateway turned
 	// away (rate limited) again: within the budget's wall time.
 	admissionWait = 2 * time.Second
@@ -51,9 +51,16 @@ type agent interface {
 	Title(ctx context.Context, request []byte, key ontologyagent.ModelKey) (json.RawMessage, error)
 }
 
+// readStore is what a read asks of Foundry's store: the ontology to bind and
+// its generations, which say whether it is the sample's.
+type readStore interface {
+	graphproxy.Store
+	sample.Generations
+}
+
 // reader serves FoundryRead.
 type reader struct {
-	db graphproxy.Store
+	db readStore
 	// dbs are the host's databases, which a load's is.
 	dbs   ports.Databases
 	cfg   *config.Config
@@ -61,42 +68,68 @@ type reader struct {
 	// ai resolves the model and key each title runs on.
 	ai    resolver
 	proxy *graphproxy.ReadProxy
-	limit *workspaceLimit
+	// lanes serve each ReadLane: their slots, permits, budgets and timeouts.
+	lanes map[foundryreadv1.ReadLane]*lane
 	// titles holds each workspace's titles in flight, apart from its reads.
 	titles *workspaceLimit
 	now    func() time.Time
 }
 
 // Read reads one load.
-//  1. Check the request and parse its reads.
-//  2. Take one of the workspace's MaxReadsPerWorkspace slots, or refuse.
+//  1. Check the request and parse its reads. An admit read carries admit
+//     items only.
+//  2. Take one of the workspace's slots in the request's lane, or refuse,
+//     then one of the lane's pod permits (a background read waits up to
+//     BackgroundPermitWait for one).
 //  3. Check the sidecar speaks the vendored contract.
 //  4. Bind the ontology's live database and register the binding on the
-//     read-only proxy for the call's life: the budget's wall time plus
-//     readTail.
-//  5. Call the sidecar's Read with the default budget, asked today (UTC), as
-//     of the request's valid_at when it has one (a day not after today).
+//     read-only proxy for the call's life: the lane's wall time plus
+//     readTail. An admit read registers nothing: it can send Helix nothing.
+//  5. Call the sidecar's Read with the lane's budget and Helix timeout,
+//     asked on the request's asked_at (today, UTC, when it names none, and
+//     the sample's anchor day for the sample company's ontology: sample.AskedAt),
+//     as of the request's valid_at when it has one (a day not after asked_at).
 //  6. Relay its result, at most MaxResultBytes, once it answers each read
 //     in order, with an answer of its kind or a failure.
 func (r *reader) Read(ctx context.Context, req *foundryreadv1.ReadRequest) (*foundryreadv1.ReadResponse, error) {
 	if req.GetWorkspaceId() == "" || req.GetOntologyId() == "" || req.GetLoadId() == "" || req.GetOntologyVersion() == "" || req.GetOntologyToml() == "" {
 		return nil, status.Error(codes.InvalidArgument, "workspace_id, ontology_id, load_id, ontology_version and ontology_toml are required")
 	}
+	lane, ok := r.lanes[req.GetLane()]
+	if !ok {
+		return nil, status.Errorf(codes.InvalidArgument, "lane %d is not a read lane", req.GetLane())
+	}
+	if req.GetLane() == foundryreadv1.ReadLane_READ_LANE_ADMIT {
+		if err := onlyAdmit(req.GetReadsJson()); err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+	}
 	reads, err := ontologyagent.ParseReads(req.GetReadsJson())
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	now := r.now()
-	if day := req.GetValidAt(); day != "" {
-		if _, err := ontologyagent.ParseValidAt(day, now); err != nil {
+	askedAt, named := now.UTC(), req.GetAskedAt() != ""
+	if named {
+		if askedAt, err = ParseAskedAt(req.GetAskedAt(), now); err != nil {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
 	}
-	release, ok := r.limit.acquire(req.GetWorkspaceId())
+	if day := req.GetValidAt(); day != "" {
+		if _, err := ontologyagent.ParseValidAt(day, askedAt); err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+	}
+	release, ok := lane.slots.acquire(req.GetWorkspaceId())
 	if !ok {
-		return nil, status.Errorf(codes.ResourceExhausted, "the workspace already runs %d graph reads; try again when one ends", r.limit.max)
+		return nil, status.Errorf(codes.ResourceExhausted, "the workspace already runs %d %s graph reads; try again when one ends", lane.slots.max, lane.name)
 	}
 	defer release()
+	releasePermit, err := lane.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer releasePermit()
 	infoCtx, cancelInfo := context.WithTimeout(ctx, agentReadyWait)
 	info, err := r.agent.Info(infoCtx)
 	cancelInfo()
@@ -111,13 +144,26 @@ func (r *reader) Read(ctx context.Context, req *foundryreadv1.ReadRequest) (*fou
 	if err != nil {
 		return nil, err // gRPC statuses: NotFound, FailedPrecondition, Unavailable
 	}
-	budget := ontologyagent.DefaultReadBudget
+	if !named {
+		if askedAt, err = sample.AskedAt(ctx, r.db, req.GetOntologyId(), now); err != nil {
+			log.From(ctx).Warn("foundry-read: could not tell whether the ontology is the sample's", "err", err)
+			return nil, status.Error(codes.Unavailable, "the ontology's day could not be read; try again")
+		}
+		if day := req.GetValidAt(); day != "" {
+			if _, err := ontologyagent.ParseValidAt(day, askedAt); err != nil {
+				return nil, status.Error(codes.InvalidArgument, err.Error())
+			}
+		}
+	}
+	budget := lane.budget
 	callCtx, cancel := context.WithTimeout(ctx, time.Duration(budget.WallMS)*time.Millisecond+readTail)
 	defer cancel() // ends the token and any of the call's reads still in flight
 	// The call ends well within graphproxy.RecheckEvery, so its binding is not checked again.
-	token, err := r.proxy.Register(callCtx, binding, nil)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "register read: %v", err)
+	token := id.New() // never registered: an admit read's every request is refused
+	if lane.proxy != nil {
+		if token, err = r.proxy.Register(callCtx, binding, lane.proxy, nil); err != nil {
+			return nil, status.Errorf(codes.Internal, "register read: %v", err)
+		}
 	}
 	var visibility *ontologyagent.Visibility
 	if raw := req.GetVisibilityJson(); raw != "" {
@@ -130,9 +176,9 @@ func (r *reader) Read(ctx context.Context, req *foundryreadv1.ReadRequest) (*fou
 		RequestID: id.New(), Database: binding.TenantID, Load: req.GetLoadId(), OntologyTOML: req.GetOntologyToml(),
 		OntologyVersion: req.GetOntologyVersion(),
 		Helix: ontologyagent.HelixTarget{
-			URL: r.proxy.URL(), Token: token, MaxRequestBytes: graphproxy.MaxRequestBytes, TimeoutSecs: helixTimeoutSecs,
+			URL: r.proxy.URL(), Token: token, MaxRequestBytes: graphproxy.MaxRequestBytes, TimeoutSecs: lane.helixTimeoutSecs,
 		},
-		AskedAt: now.UTC().Format(time.DateOnly), ValidAt: req.GetValidAt(), Budget: budget, Reads: reads,
+		AskedAt: askedAt.UTC().Format(time.DateOnly), ValidAt: req.GetValidAt(), Budget: budget, Reads: reads,
 		Visibility: visibility, MappingsTOML: req.GetMappingsToml(),
 	})
 	if err != nil {
@@ -151,6 +197,38 @@ func (r *reader) Read(ctx context.Context, req *foundryreadv1.ReadRequest) (*fou
 		return nil, status.Error(codes.Internal, "the graph reader returned a result Helix can't read")
 	}
 	return &foundryreadv1.ReadResponse{ResultJson: string(result)}, nil
+}
+
+// ParseAskedAt reads a request's asked_at: a calendar date, YYYY-MM-DD, not
+// after now's day in UTC (no load records the future). The day is its
+// midnight UTC.
+//
+//	ParseAskedAt("2026-10-27", now) // 2026-10-27 00:00 UTC
+//	ParseAskedAt("2026-10-7", now)  // error: not YYYY-MM-DD
+//	ParseAskedAt("2999-01-01", now) // error: after today
+func ParseAskedAt(day string, now time.Time) (time.Time, error) {
+	at, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("asked_at %q is not a date, YYYY-MM-DD", day)
+	}
+	if today := now.UTC().Format(time.DateOnly); day > today {
+		return time.Time{}, fmt.Errorf("asked_at %s is after today (%s, UTC): no load records the future", day, today)
+	}
+	return at, nil
+}
+
+// onlyAdmit checks every read of an admit-lane request is an admit item.
+func onlyAdmit(readsJSON string) error {
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(readsJSON), &items); err != nil {
+		return fmt.Errorf("reads_json is not an array of reads: %w", err)
+	}
+	for i, item := range items {
+		if _, only := item["admit"]; !only || len(item) != 1 {
+			return fmt.Errorf("read %d is not an admit read: the admit lane serves admit reads only", i)
+		}
+	}
+	return nil
 }
 
 // agentError is the caller's status for a failed Read call. The agent's own

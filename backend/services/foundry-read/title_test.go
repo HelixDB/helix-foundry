@@ -175,7 +175,7 @@ func TestTitle(t *testing.T) {
 	t.Run("titles while the workspace's reads are full", func(t *testing.T) {
 		h := newHarness(t)
 		for range MaxReadsPerWorkspace {
-			if _, ok := h.reader.limit.acquire("ws-1"); !ok {
+			if _, ok := h.interactive().slots.acquire("ws-1"); !ok {
 				t.Fatal("no slot")
 			}
 		}

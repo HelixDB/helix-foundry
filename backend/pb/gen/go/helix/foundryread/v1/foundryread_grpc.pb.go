@@ -38,7 +38,9 @@ const (
 // cluster reaches it.
 type FoundryReadClient interface {
 	// Reads a load. RESOURCE_EXHAUSTED while the workspace has as many reads
-	// running as it may (4 on each replica); NOT_FOUND for a deleted ontology or
+	// running as it may in the request's lane (4 interactive, 1 background, 2
+	// admit, on each replica), or, in the background lane, while the pod's
+	// background permits stay taken for 30 s; NOT_FOUND for a deleted ontology or
 	// database; FAILED_PRECONDITION for a paused database, or a load the
 	// database doesn't hold for this version; INVALID_ARGUMENT for reads the
 	// agent's contract refuses.
@@ -94,7 +96,9 @@ func (c *foundryReadClient) Title(ctx context.Context, in *TitleRequest, opts ..
 // cluster reaches it.
 type FoundryReadServer interface {
 	// Reads a load. RESOURCE_EXHAUSTED while the workspace has as many reads
-	// running as it may (4 on each replica); NOT_FOUND for a deleted ontology or
+	// running as it may in the request's lane (4 interactive, 1 background, 2
+	// admit, on each replica), or, in the background lane, while the pod's
+	// background permits stay taken for 30 s; NOT_FOUND for a deleted ontology or
 	// database; FAILED_PRECONDITION for a paused database, or a load the
 	// database doesn't hold for this version; INVALID_ARGUMENT for reads the
 	// agent's contract refuses.

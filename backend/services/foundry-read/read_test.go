@@ -143,15 +143,24 @@ func okResult(kinds []string) string {
 
 // gateway records the queries the proxy forwards and answers each with 200.
 type gateway struct {
-	mu      sync.Mutex
-	tenants []string
-	bodies  []string
+	mu         sync.Mutex
+	tenants    []string
+	bodies     []string
+	priorities []helixgateway.Priority
+	// answers are the next queries' answers, before every other is a 200.
+	answers []helixgateway.Response
 }
 
-func (g *gateway) Query(_ context.Context, _, tenantID string, body []byte, _ http.Header) (helixgateway.Response, error) {
+func (g *gateway) Query(_ context.Context, _, tenantID string, body []byte, _ http.Header, priority helixgateway.Priority) (helixgateway.Response, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.tenants, g.bodies = append(g.tenants, tenantID), append(g.bodies, string(body))
+	g.priorities = append(g.priorities, priority)
+	if len(g.answers) > 0 {
+		next := g.answers[0]
+		g.answers = g.answers[1:]
+		return next, nil
+	}
 	return helixgateway.Response{StatusCode: 200, ContentType: "application/json", Body: []byte(`{}`)}, nil
 }
 
@@ -177,6 +186,13 @@ type store struct {
 	// paused are the databases whose queries are paused.
 	paused map[string]bool
 	ai     map[string]*model.FoundryAIConfig
+	// generations are each ontology's, newest first; generationsErr fails the list.
+	generations    map[string][]*model.OntologyGeneration
+	generationsErr error
+}
+
+func (s *store) ListOntologyGenerations(_ context.Context, ontologyID string, _ int) ([]*model.OntologyGeneration, error) {
+	return s.generations[ontologyID], s.generationsErr
 }
 
 func (s *store) GetActiveFoundryAIConfig(_ context.Context, workspaceID string) (*model.FoundryAIConfig, error) {
@@ -210,6 +226,24 @@ func (s *store) Endpoint(_ context.Context, id, path string) (string, error) {
 	return "https://abc.cluster.example.com" + path, nil
 }
 
+// noneHeld fails the test while any lane holds a workspace slot or a pod permit.
+func (h *harness) noneHeld(t *testing.T) {
+	t.Helper()
+	for _, l := range h.reader.lanes {
+		l.slots.mu.Lock()
+		held := len(l.slots.running)
+		l.slots.mu.Unlock()
+		if held != 0 || len(l.permits) != 0 {
+			t.Fatalf("the %s lane still holds %d slots and %d permits", l.name, held, len(l.permits))
+		}
+	}
+}
+
+// interactive is the interactive lane's.
+func (h *harness) interactive() *lane {
+	return h.reader.lanes[foundryreadv1.ReadLane_READ_LANE_INTERACTIVE]
+}
+
 type harness struct {
 	reader  *reader
 	agent   *fakeAgent
@@ -236,7 +270,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	g := &gateway{}
-	proxy, err := graphproxy.ServeReadOnly(g, 0)
+	proxy, err := graphproxy.ServeReadOnly(counted{g}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +297,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	return &harness{
-		reader: &reader{db: s, dbs: s, cfg: cfg, agent: client, ai: resolver, proxy: proxy, limit: newWorkspaceLimit(MaxReadsPerWorkspace),
+		reader: &reader{db: s, dbs: s, cfg: cfg, agent: client, ai: resolver, proxy: proxy, lanes: newLanes(),
 			titles: newWorkspaceLimit(MaxTitlesPerWorkspace), now: func() time.Time { return testNow }},
 		agent: agent, gateway: g, store: s, ai: resolver,
 	}
@@ -302,7 +336,7 @@ func TestRead(t *testing.T) {
 			got.OntologyTOML != "version = \"x\"\n" || got.AskedAt != "2026-10-20" || got.Budget != ontologyagent.DefaultReadBudget {
 			t.Fatalf("request = %+v (asked_at is the UTC date)", got)
 		}
-		if got.Helix.URL != h.reader.proxy.URL() || got.Helix.Token == "" || got.Helix.TimeoutSecs != helixTimeoutSecs ||
+		if got.Helix.URL != h.reader.proxy.URL() || got.Helix.Token == "" || got.Helix.TimeoutSecs != 10 ||
 			got.Helix.MaxRequestBytes != graphproxy.MaxRequestBytes {
 			t.Fatalf("helix target = %+v", got.Helix)
 		}
@@ -374,11 +408,7 @@ func TestRead(t *testing.T) {
 		if _, err := h.reader.Read(ctx, request("ws-1", "ont-1")); err != nil {
 			t.Fatalf("a read once the slots freed: %v", err)
 		}
-		h.reader.limit.mu.Lock()
-		defer h.reader.limit.mu.Unlock()
-		if len(h.reader.limit.running) != 0 {
-			t.Fatalf("slots still taken: %v", h.reader.limit.running)
-		}
+		h.noneHeld(t)
 	})
 
 	// What can't be read never reaches the sidecar.
@@ -408,9 +438,7 @@ func TestRead(t *testing.T) {
 			if requests, _ := h.agent.calls(); len(requests) != 0 {
 				t.Fatalf("%s: agent read %d times", name, len(requests))
 			}
-			if len(h.reader.limit.running) != 0 {
-				t.Fatalf("%s: slots still taken: %v", name, h.reader.limit.running)
-			}
+			h.noneHeld(t)
 		}
 	})
 
