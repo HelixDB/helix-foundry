@@ -107,6 +107,19 @@ export function listQuery(f: FindingsFilter, pageToken = ""): string {
   return q.toString();
 }
 
+/** One page of a list, read without trust. */
+export const findingsPage = async (
+  ws: string,
+  o: string,
+  filter: FindingsFilter,
+  token = "",
+): Promise<FindingsPage> =>
+  read(
+    parseFindingsPage(
+      await api<unknown>(`${at(ws, o)}/findings?${listQuery(filter, token)}`),
+    ),
+  );
+
 export const findingsKey = (ws: string, o: string) =>
   [ws, "ontology", o, "findings"] as const;
 
@@ -123,13 +136,7 @@ export const findingQueries = {
         token = "";
       const findings: Finding[] = [];
       for (let i = 0; i < MAX_PAGES; i++) {
-        page = read(
-          parseFindingsPage(
-            await api<unknown>(
-              `${at(ws, o)}/findings?${listQuery(filter, token)}`,
-            ),
-          ),
-        );
+        page = await findingsPage(ws, o, filter, token);
         findings.push(...page.findings);
         token = page.nextPageToken;
         // A token is a position, so one never comes back.

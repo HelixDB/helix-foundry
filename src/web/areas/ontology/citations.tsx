@@ -1,3 +1,4 @@
+import "./ask.css";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -28,7 +29,7 @@ import { useSources } from "./sources";
  * heads its visuals' columns.
  */
 export function useCitations(
-  q: FoundryQuestion,
+  q: Pick<FoundryQuestion, "loadId" | "versionId">,
   cited: readonly EntityRef[],
 ): Omit<CitationContext, "name" | "result"> & {
   named: ReadonlyMap<string, string>;

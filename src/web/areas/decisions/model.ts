@@ -4,7 +4,12 @@ import type {
   FoundryFindingFamilyName,
   FoundryFindingKindName,
   FoundryFindingTabName,
+  OntologyQuery,
+  QueryOutput,
 } from "../../../shared/wfe";
+import { parseOutput, parseQuery } from "../ontology/ask-model";
+import { MAX_TILES, tileTitle } from "../dashboards/model";
+import type { DashboardSpec } from "../../../shared/wfe";
 
 // The Decisions area's logic: what the findings routes answer
 // (backend/findings, the REST contract's FoundryFinding and FoundryGoal),
@@ -1703,4 +1708,642 @@ export function parseSettings(x: unknown): Parsed<Settings> {
       agentUnavailableReason: text(o, "agentUnavailableReason", "settings"),
     };
   });
+}
+
+// ---------------------------------------------------------------- reading a proof
+
+/** The numbers a proof's answers hold, for the arithmetic the site shows (a margin). */
+const numberAt = (proof: Proof, e: string, p: string): number | undefined => {
+  const v = proof.evidence.find((x) => x.id === e)?.resolved.get(p);
+  return v?.k === "num" ? Number(v.v) : undefined;
+};
+
+/**
+ * An operand's number from the proof's recorded answers, for the arithmetic
+ * kinds; undefined for a date, a series statistic or anything it can't
+ * compute (the engine's evaluation is the check, this only shows).
+ *
+ * @example
+ * // A margin of 412 over a bar of 100:
+ * evalOperand({ k: "diff", a: { k: "ref", e: "e1", p: "/n" }, b: { k: "const", name: "bar", v: { k: "num", v: "100" } } }, proof); // 312
+ */
+export function evalOperand(o: Operand, proof: Proof): number | undefined {
+  const two = (a: Operand, b: Operand) =>
+    [evalOperand(a, proof), evalOperand(b, proof)] as const;
+  let n: number | undefined;
+  switch (o.k) {
+    case "ref":
+      n = numberAt(proof, o.e, o.p);
+      break;
+    case "const":
+      n = o.v?.k === "num" ? Number(o.v.v) : undefined;
+      break;
+    case "ratio": {
+      const [a, b] = two(o.a, o.b);
+      n = a !== undefined && b ? a / b : undefined;
+      break;
+    }
+    case "diff": {
+      const [a, b] = two(o.a, o.b);
+      n = a !== undefined && b !== undefined ? a - b : undefined;
+      break;
+    }
+    case "mul": {
+      const [a, b] = two(o.a, o.b);
+      n = a !== undefined && b !== undefined ? a * b : undefined;
+      break;
+    }
+    case "max": {
+      const [a, b] = two(o.a, o.b);
+      n = a !== undefined && b !== undefined ? Math.max(a, b) : undefined;
+      break;
+    }
+    case "abs": {
+      const a = evalOperand(o.a, proof);
+      n = a === undefined ? undefined : Math.abs(a);
+      break;
+    }
+    case "sqrt": {
+      const a = evalOperand(o.a, proof);
+      n = a === undefined || a < 0 ? undefined : Math.sqrt(a);
+      break;
+    }
+    case "sum": {
+      const parts = o.of.map((x) => evalOperand(x, proof));
+      n = parts.every((x) => x !== undefined)
+        ? parts.reduce<number>((t, x) => t + x!, 0)
+        : undefined;
+      break;
+    }
+    default:
+      n = undefined;
+  }
+  return n !== undefined && Number.isFinite(n) ? n : undefined;
+}
+
+/** What an impact read answers: the constraints a removal opens or resolves, and the predicates it gains or loses. */
+export type Impact = {
+  opened: string[];
+  resolved: string[];
+  gained: string[];
+  lost: string[];
+};
+/**
+ * An `impact` read's answer, or undefined when it isn't one.
+ *
+ * @example
+ * parseImpact({ kind: "impact", lost: [{ pred: "derived:exposed" }] })?.lost; // ["derived:exposed"]
+ * parseImpact({ kind: "query" }); // undefined
+ */
+export function parseImpact(answer: unknown): Impact | undefined {
+  if (!isRecord(answer) || answer.kind !== "impact") return undefined;
+  const names = (x: unknown): string[] | undefined =>
+    x === undefined
+      ? []
+      : Array.isArray(x) &&
+          x.every((v) => typeof v === "string" && v.length > 0)
+        ? (x as string[])
+        : undefined;
+  const preds = (x: unknown): string[] | undefined =>
+    x === undefined
+      ? []
+      : Array.isArray(x) &&
+          x.every((v) => isRecord(v) && typeof v.pred === "string")
+        ? x.map((v: { pred: string }) => v.pred)
+        : undefined;
+  const opened = names(answer.opened),
+    resolved = names(answer.resolved),
+    gained = preds(answer.gained),
+    lost = preds(answer.lost);
+  return opened && resolved && gained && lost
+    ? { opened, resolved, gained, lost }
+    : undefined;
+}
+
+/** Evidence of the claims `ids` read, each once, in the proof's order. */
+export function claimEvidence(
+  proof: Proof,
+  ids: readonly string[],
+): Evidence[] {
+  const refs = new Set(
+    proof.claims.filter((c) => ids.includes(c.id)).flatMap((c) => c.refs),
+  );
+  return proof.evidence.filter((e) => refs.has(e.id));
+}
+
+/** A read's answer as Ask draws it: the query and its output. */
+export type ReadVisual = {
+  query: OntologyQuery;
+  output: QueryOutput;
+  title: string;
+  // The `kind` hint of the drawing, left to the output's shape unless it is a line.
+  kind?: "line";
+};
+
+/**
+ * A recorded query read as AskVisual draws an answer (`query` and `output`):
+ * undefined when the read isn't a typed query or its answer isn't a query's.
+ *
+ * @example
+ * fromReadAnswer({ read: { query: { start: { type: "Invoice" }, return: { count: {} } } }, answer: { kind: "query", result: { kind: "count", count: 3 } } }).output; // { kind: "count", count: 3 }
+ */
+export function fromReadAnswer(
+  ev: Pick<Evidence, "read" | "answer">,
+): ReadVisual | undefined {
+  const query = parseQuery(ev.read.query),
+    a = ev.answer;
+  const output =
+    isRecord(a) && a.kind === "query" ? parseOutput(a.result) : undefined;
+  return query && output ? { query, output, title: "" } : undefined;
+}
+
+const DAY_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+/**
+ * A History evidence (a stored series' points, day by day) as a line: the
+ * series' mean per day, drawn as Ask draws a dated aggregate. Undefined when
+ * the answer isn't a series' with at least one point.
+ *
+ * @example
+ * fromHistory({ answer: { kind: "history", series: "s", points: [{ day: "2026-09-01", n: 40, mean: 12 }] } })?.kind; // "line"
+ */
+export function fromHistory(
+  ev: Pick<Evidence, "answer">,
+): ReadVisual | undefined {
+  const a = ev.answer;
+  if (!isRecord(a) || a.kind !== "history" || !Array.isArray(a.points))
+    return undefined;
+  const points: { day: string; n: number; mean: number }[] = [];
+  for (const p of a.points) {
+    if (
+      !isRecord(p) ||
+      typeof p.day !== "string" ||
+      !DAY_ONLY.test(p.day) ||
+      typeof p.mean !== "number" ||
+      !Number.isFinite(p.mean) ||
+      typeof p.n !== "number"
+    )
+      return undefined;
+    points.push({ day: p.day, n: p.n, mean: p.mean });
+  }
+  if (!points.length) return undefined;
+  return {
+    query: {
+      start: { type: "Series" },
+      return: {
+        aggregate: {
+          fn: "avg",
+          at: 0,
+          prop: "mean",
+          group_by: { at: 0, prop: "day" },
+        },
+      },
+    },
+    output: {
+      kind: "grouped_aggregate",
+      groups: points.map((p) => ({
+        value: p.day,
+        aggregate: p.mean,
+        values: p.n,
+      })),
+      total_groups: points.length,
+    },
+    title: "Over the loads",
+    kind: "line",
+  };
+}
+
+/** Where an evidence's answer was read, in words. */
+export function readAtText(at: ReadAt): string {
+  switch (at.k) {
+    case "live":
+      return `Read on ${at.askedOn}`;
+    case "recorded":
+      return `As recorded ${at.askedOn}`;
+    case "history":
+      return `History from ${at.from} to ${at.to}`;
+  }
+}
+
+/** A number as a page writes it: in full to two places, no trailing zeros. */
+export const numberText = (n: number) =>
+  new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(n);
+
+/** A comparison claim in numbers from the recorded answers, when they compute: "412 > 100". */
+export function compareText(c: Claim & { kind: "compare" }, proof: Proof) {
+  const l = evalOperand(c.l, proof),
+    r = evalOperand(c.r, proof);
+  return l !== undefined && r !== undefined
+    ? `${numberText(l)} ${c.op} ${numberText(r)}`
+    : undefined;
+}
+
+// ---------------------------------------------------------------- words and labels
+
+/** Words as plain text: each value as it displays. */
+export const segmentsText = (segs: readonly Segment[]) =>
+  segs.map((s) => ("text" in s ? s.text : s.value)).join("");
+/** A finding in a line, for lists and the palette. */
+export const findingTitle = (f: Finding) => segmentsText(f.base.segments);
+
+export const KIND_LABELS: Record<FindingKind, string> = {
+  insight: "Insight",
+  change: "Change",
+  decision: "Decision",
+  lead: "Lead",
+  emerging: "Emerging",
+};
+export const TAB_LABELS: Record<FindingTab, string> = {
+  decisions: "Decisions",
+  health: "Data health",
+  leads: "Leads",
+};
+export const ACTION_LABELS: Record<ActionKind, string> = {
+  investigate: "Investigate",
+  contact: "Contact",
+  prioritize: "Prioritize",
+  fix: "Fix",
+  stop: "Stop",
+};
+
+/** Where the sidebar lists a finding. */
+export type Group = "new" | "kept" | "stale" | "dismissed";
+export const GROUPS: readonly Group[] = ["new", "kept", "stale", "dismissed"];
+export const GROUP_LABELS: Record<Group, string> = {
+  new: "New",
+  kept: "Kept",
+  stale: "No longer holds",
+  dismissed: "Dismissed",
+};
+export const groupOf = (s: Status): Group =>
+  s.kind === "new"
+    ? "new"
+    : s.kind === "stale"
+      ? "stale"
+      : s.kind === "dismissed"
+        ? "dismissed"
+        : "kept";
+/** The findings by group, each in the order the API gave (best first). */
+export function groupFindings(
+  findings: readonly Finding[],
+): Record<Group, Finding[]> {
+  const out: Record<Group, Finding[]> = {
+    new: [],
+    kept: [],
+    stale: [],
+    dismissed: [],
+  };
+  for (const f of findings) out[groupOf(f.base.status)].push(f);
+  return out;
+}
+
+/** The statuses a list reads: Dismissed ones only when asked for. */
+export const OPEN_STATUSES: readonly StatusKind[] = [
+  "new",
+  "acknowledged",
+  "accepted",
+  "stale",
+];
+export const ALL_STATUSES: readonly StatusKind[] = [
+  ...OPEN_STATUSES,
+  "dismissed",
+];
+
+/** Where a finding stands, in a word: a lead acknowledged is "Following up", one that went stale as acted on, "Acted on". */
+export function statusLabel(f: Finding): string {
+  const s = f.base.status;
+  switch (s.kind) {
+    case "new":
+      return "New";
+    case "acknowledged":
+      return f.kind === "lead" ? "Following up" : "Acknowledged";
+    case "accepted":
+      return "Accepted";
+    case "dismissed":
+      return "Dismissed";
+    case "stale":
+      return s.reason === "acted" ? "Acted on" : "No longer holds";
+  }
+}
+
+export const STALE_TEXT: Record<StaleReason, string> = {
+  not_refound: "It wasn’t found again when its data was measured.",
+  not_measurable: "Its measure is no longer available in this version.",
+  not_rechecked: "It hasn’t been measured for a week.",
+  data_changed: "A claim it rests on stopped holding.",
+  time_passed: "It held as of a day that has passed.",
+  schema_gone: "Data it reads was removed from the ontology.",
+  unreadable: "It couldn’t be read three times in a row.",
+  flipped: "Something its decision rests on flipped.",
+  crowded_out: "Findings that rank higher took its place.",
+  goal_changed: "Its goal’s criteria changed.",
+  goal_archived: "Its goal was archived.",
+  subject_gone: "Its subject left the load.",
+  acted: "Its gap stopped holding while it still fits: it was acted on.",
+};
+
+/** The tags a finding wears (the model's words are tagged as the model's). */
+export function findingTags(f: Finding): { id: string; label: string }[] {
+  const b = f.base;
+  return [
+    ...(b.origin === "agent"
+      ? [{ id: "model", label: "Written by the model" }]
+      : []),
+    ...(b.challenge === "survived"
+      ? [{ id: "survived", label: "Survived a challenge" }]
+      : b.challenge === "unchallenged"
+        ? [{ id: "unchallenged", label: "Not challenged" }]
+        : b.challenge === "challenged"
+          ? [{ id: "challenged", label: "Challenged" }]
+          : []),
+  ];
+}
+export const MODEL_JUDGEMENT = "Model’s judgement, not proven";
+
+/** The reasons a lead may be dismissed with, as the picker lists them. */
+export const LEAD_DISMISSALS: readonly {
+  reason: DismissReason;
+  label: string;
+  hint: string;
+}[] = [
+  {
+    reason: "not_a_fit",
+    label: "Not a fit",
+    hint: "It comes back only if you restore it.",
+  },
+  {
+    reason: "already_handled",
+    label: "Already handled",
+    hint: "It comes back if a later success appears, such as a new round.",
+  },
+  {
+    reason: "wrong_match",
+    label: "Wrong match",
+    hint: "The criteria matched what they shouldn’t. It counts into Data health.",
+  },
+];
+
+// ---------------------------------------------------------------- what a page says
+
+/** Why a list is empty, or what is wrong with the run behind it. */
+export type Emptiness =
+  | { kind: "off" }
+  | { kind: "no_load" }
+  | { kind: "before_first_run" }
+  | { kind: "pending" }
+  | { kind: "paused" }
+  | { kind: "busy" }
+  | { kind: "failed" }
+  | { kind: "incomplete" }
+  | { kind: "all_skipped" }
+  | { kind: "nothing" };
+
+/**
+ * What an empty list says: the workspace's switch off, no current load, no
+ * run yet, a run in each state, every measure skipped, or nothing to decide.
+ * Undefined while the list holds findings.
+ *
+ * @example
+ * emptiness({ enabled: true, hasLoad: true, shown: 0 }); // { kind: "before_first_run" }
+ * emptiness({ enabled: false, hasLoad: true, shown: 3 }); // { kind: "off" }
+ */
+export function emptiness(p: {
+  enabled: boolean;
+  hasLoad: boolean;
+  run?: Run;
+  shown: number;
+}): Emptiness | undefined {
+  if (!p.enabled) return { kind: "off" };
+  if (!p.hasLoad) return { kind: "no_load" };
+  if (p.shown > 0) return undefined;
+  const run = p.run;
+  if (!run) return { kind: "before_first_run" };
+  switch (run.status) {
+    case "running":
+      return { kind: "pending" };
+    case "paused":
+      return { kind: "paused" };
+    case "deferred":
+      return { kind: "busy" };
+    case "failed":
+    case "stale":
+      return { kind: "failed" };
+    case "incomplete":
+      return { kind: "incomplete" };
+    case "published":
+      return run.skipped.length ? { kind: "all_skipped" } : { kind: "nothing" };
+  }
+}
+
+export const EMPTY_TEXT: Record<
+  Emptiness["kind"],
+  { title: string; text: string }
+> = {
+  off: {
+    title: "Decisions are off",
+    text: "Findings aren’t found for this workspace. An owner turns them on in Settings › Decisions.",
+  },
+  no_load: {
+    title: "No current load yet",
+    text: "Findings are found in a load of this ontology. Load its data and the first run follows.",
+  },
+  before_first_run: {
+    title: "Nothing has run yet",
+    text: "The first run starts after a load is made current. What it finds shows here.",
+  },
+  pending: {
+    title: "A run is in progress",
+    text: "Findings show here as soon as it publishes.",
+  },
+  paused: {
+    title: "Runs are paused",
+    text: "The database is starting or its queries are paused. Runs resume on their own.",
+  },
+  busy: {
+    title: "Waiting for the database",
+    text: "A load or a question is using it. The run starts when it is free.",
+  },
+  failed: {
+    title: "The last run failed",
+    text: "Nothing was published. The next run tries again.",
+  },
+  incomplete: {
+    title: "The last run stopped at a limit",
+    text: "The next run carries on from where it stopped.",
+  },
+  all_skipped: {
+    title: "Every measure was skipped",
+    text: "The last run skipped what it would have measured: types too broad for it, a spent budget, or a busy database.",
+  },
+  nothing: {
+    title: "Nothing to decide right now",
+    text: "The last run found nothing new. Findings that hold stay under Kept.",
+  },
+};
+
+/** A note over a list that has findings, when the last run didn't finish or the model was left out. */
+export function runNote(
+  run: Run | undefined,
+  agentAvailable: boolean | undefined,
+): { id: string; text: string }[] {
+  if (!run) return [];
+  const notes: { id: string; text: string }[] = [];
+  if (run.status === "running")
+    notes.push({ id: "pending", text: "A run is in progress." });
+  else if (run.status === "failed" || run.status === "stale")
+    notes.push({
+      id: "failed",
+      text: "The last run failed. These are from earlier runs.",
+    });
+  else if (run.status === "incomplete")
+    notes.push({
+      id: "incomplete",
+      text: "The last run stopped at a limit and carries on next time.",
+    });
+  else if (run.status === "paused")
+    notes.push({
+      id: "paused",
+      text: "Runs are paused: the database is starting or its queries are paused.",
+    });
+  else if (run.status === "deferred")
+    notes.push({
+      id: "busy",
+      text: "The last run waited for the database, which a load or a question was using.",
+    });
+  if (run.skipped.includes("budget"))
+    notes.push({
+      id: "budget",
+      text: "Some measures were skipped because this month’s budget is spent.",
+    });
+  if (run.agent === "paused")
+    notes.push({
+      id: "agent",
+      text:
+        agentAvailable === false
+          ? EXCLUDED_AGENT_TEXT
+          : `The model’s part is paused${run.agentReason ? `: ${run.agentReason}` : "."}`,
+    });
+  return notes;
+}
+export const EXCLUDED_AGENT_TEXT =
+  "Decisions need an AI provider that takes several calls at once; insights still appear.";
+
+// ---------------------------------------------------------------- the address
+
+/**
+ * What a /decisions address names: the ontology and the finding open, and the
+ * view (`?tab=`, `?goal=`, `?dismissed=1`) around it.
+ *
+ * @example
+ * decisionsLocation("/decisions/o1/ab12", "?tab=leads&goal=g1"); // { ontologyId: "o1", fingerprint: "ab12", tab: "leads", goalId: "g1", dismissed: false }
+ * decisionsLocation("/ask/o1", ""); // undefined
+ */
+export function decisionsLocation(pathname: string, search: string) {
+  const [, section, ontologyId, fingerprint] = pathname.split("/");
+  if (section !== "decisions" || !ontologyId) return undefined;
+  const q = new URLSearchParams(search);
+  return {
+    ontologyId: decodeURIComponent(ontologyId),
+    fingerprint: fingerprint ? decodeURIComponent(fingerprint) : undefined,
+    tab: tabOf(q.get("tab")),
+    goalId: q.get("goal") || undefined,
+    dismissed: q.get("dismissed") === "1",
+  };
+}
+
+/** The open counts of one tab, from the summary of its ontology. */
+export function tabCounts(
+  summary: Summary | undefined,
+  tab: FindingTab,
+): { open: number; new: number } {
+  return (summary?.counts ?? [])
+    .filter((c) => c.tab === tab)
+    .reduce((t, c) => ({ open: t.open + c.open, new: t.new + c.new }), {
+      open: 0,
+      new: 0,
+    });
+}
+
+// ---------------------------------------------------------------- dashboards
+
+/**
+ * A spec with a tile of an evidence's typed query added, in a row of its own,
+ * last, reading whichever load is current when the dashboard is opened.
+ * Undefined when the dashboard holds as many tiles as it may, the title
+ * isn't one the backend takes or the evidence isn't a typed query.
+ *
+ * @example
+ * withTile({ v: 1, tiles: [], layout: { rows: [] } }, { ontologyId: "o1", evidenceId: "e1", title: "Rule breaks", query }).layout.rows; // [["f-e1"]]
+ */
+export function withTile(
+  spec: DashboardSpec,
+  t: {
+    ontologyId: string;
+    evidenceId: string;
+    title: string;
+    query: OntologyQuery;
+  },
+): DashboardSpec | undefined {
+  const title = tileTitle(t.title);
+  if (!title || spec.tiles.length >= MAX_TILES) return undefined;
+  const taken = new Set(spec.tiles.map((x) => x.id));
+  const stem =
+    `f-${t.evidenceId.toLowerCase().replace(/[^a-z0-9_-]/g, "")}`.slice(0, 28);
+  let id = stem,
+    n = 2;
+  while (taken.has(id)) id = `${stem}-${n++}`;
+  return {
+    v: 1,
+    tiles: [
+      ...spec.tiles,
+      {
+        id,
+        title,
+        ontology_id: t.ontologyId,
+        load: { kind: "current" },
+        query: t.query,
+        visual: {},
+      },
+    ],
+    layout: { rows: [...spec.layout.rows, [id]] },
+  };
+}
+
+// ---------------------------------------------------------------- hunts
+
+const OUTCOME_TEXT: Record<HuntOutcome, string> = {
+  ran: "The last pass ran",
+  unchanged: "Nothing had changed since the last pass, so it didn’t run again",
+  no_ai:
+    "The last pass ran without the model (no AI provider); the criteria still found leads",
+  budget: "The model’s part stopped: this month’s budget is spent",
+  paused: "The last pass was paused while the database was busy or starting",
+};
+/**
+ * What a hunt's last pass did, in words: its outcome and, for owners, admins
+ * and full-grant viewers, how many of its anchor rows it reached.
+ *
+ * @example
+ * huntLastText({ outcome: "ran", reached: 40, of: 50 }); // "The last pass ran · reached 40 of 50"
+ * huntLastText(undefined); // "It hasn’t hunted yet"
+ */
+export function huntLastText(last: HuntLast | undefined): string {
+  if (!last) return "It hasn’t hunted yet";
+  return `${OUTCOME_TEXT[last.outcome]}${
+    last.reached !== undefined && last.of !== undefined
+      ? ` · reached ${last.reached} of ${last.of}`
+      : ""
+  }`;
+}
+/**
+ * The share of subjects that match and were reached which have any success
+ * recorded, as a sentence; undefined when the pass says nothing of it (a
+ * partial grantee's, or before the first).
+ *
+ * @example
+ * coverageText({ outcome: "ran", successCoverage: 0.8 }); // "Success is recorded for 80% of the subjects that match and were reached."
+ */
+export function coverageText(last: HuntLast | undefined): string | undefined {
+  return last?.successCoverage === undefined
+    ? undefined
+    : `Success is recorded for ${Math.round(last.successCoverage * 100)}% of the subjects that match and were reached.`;
 }

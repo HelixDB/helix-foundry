@@ -22,7 +22,29 @@ import {
   updateSettings,
 } from "@/web/areas/decisions/api";
 import {
+  claimEvidence,
+  compareText,
+  coverageText,
   dayText,
+  decisionsLocation,
+  emptiness,
+  evalOperand,
+  findingTags,
+  findingTitle,
+  fromHistory,
+  fromReadAnswer,
+  groupFindings,
+  huntLastText,
+  numberText,
+  parseImpact,
+  readAtText,
+  runNote,
+  segmentsText,
+  statusLabel,
+  tabCounts,
+  withTile,
+  type Finding,
+  type Run,
   dismissParam,
   failureText,
   familyParam,
@@ -2064,9 +2086,19 @@ describe("names and paths", () => {
     expect(tabOf("<script>")).toBe("decisions");
     expect(tabOf(null)).toBe("decisions");
   });
-  it("builds the area's links", () => {
+  it("builds the area's links, carrying the view", () => {
     expect(decisionsPaths.decisions()).toBe("/decisions");
     expect(decisionsPaths.ontologyDecisions("o 1")).toBe("/decisions/o%201");
+    expect(decisionsPaths.ontologyDecisions("o", { dismissed: true })).toBe(
+      "/decisions/o?dismissed=1",
+    );
+    expect(
+      decisionsPaths.finding("o", "fp", {
+        tab: "health",
+        goalId: "g",
+        dismissed: true,
+      }),
+    ).toBe("/decisions/o/fp?tab=health&goal=g&dismissed=1");
     expect(decisionsPaths.ontologyDecisions("o", { tab: "decisions" })).toBe(
       "/decisions/o",
     );
@@ -2386,5 +2418,569 @@ describe("updateSettings", () => {
     expect(track).toHaveBeenLastCalledWith("findings_settings_changed", {
       field: "muted_families",
     });
+  });
+});
+
+// ---------------------------------------------------------------- what pages show
+
+describe("evalOperand", () => {
+  const proof = ok(
+    parseProof(
+      proofJson({
+        evidence: [
+          evidence("e1", {
+            resolved: {
+              "/n": { k: "num", v: "412" },
+              "/m": { k: "num", v: "100" },
+              "/z": { k: "num", v: "0" },
+              "/p": { k: "period", start: 1, end: 2 },
+              "/l": { k: "label", v: "x" },
+            },
+          }),
+          evidence("e2"),
+        ],
+      }),
+      false,
+    ),
+  );
+  const ref = (p: string) => ({ k: "ref" as const, e: "e1", p });
+  const num = (v: string) => ({
+    k: "const" as const,
+    name: "c",
+    v: { k: "num" as const, v },
+  });
+  it("computes the arithmetic from the recorded answers", () => {
+    expect(evalOperand(ref("/n"), proof)).toBe(412);
+    expect(evalOperand({ k: "diff", a: ref("/n"), b: ref("/m") }, proof)).toBe(
+      312,
+    );
+    expect(
+      evalOperand({ k: "ratio", a: ref("/n"), b: ref("/m") }, proof),
+    ).toBeCloseTo(4.12);
+    expect(evalOperand({ k: "mul", a: ref("/m"), b: num("3") }, proof)).toBe(
+      300,
+    );
+    expect(evalOperand({ k: "max", a: ref("/m"), b: ref("/n") }, proof)).toBe(
+      412,
+    );
+    expect(
+      evalOperand(
+        { k: "abs", a: { k: "diff", a: ref("/m"), b: ref("/n") } },
+        proof,
+      ),
+    ).toBe(312);
+    expect(evalOperand({ k: "sqrt", a: num("9") }, proof)).toBe(3);
+    expect(evalOperand({ k: "sum", of: [ref("/n"), ref("/m")] }, proof)).toBe(
+      512,
+    );
+  });
+  it("computes nothing it can't: a date, a label, a missing value, a division by zero, a negative root, a series", () => {
+    expect(evalOperand(ref("/p"), proof)).toBeUndefined();
+    expect(evalOperand(ref("/l"), proof)).toBeUndefined();
+    expect(evalOperand(ref("/missing"), proof)).toBeUndefined();
+    expect(
+      evalOperand({ k: "ratio", a: ref("/n"), b: ref("/z") }, proof),
+    ).toBeUndefined();
+    expect(evalOperand({ k: "sqrt", a: num("-4") }, proof)).toBeUndefined();
+    expect(
+      evalOperand({ k: "sum", of: [ref("/n"), ref("/missing")] }, proof),
+    ).toBeUndefined();
+    expect(
+      evalOperand({ k: "abs", a: ref("/missing") }, proof),
+    ).toBeUndefined();
+    expect(
+      evalOperand({ k: "sqrt", a: ref("/missing") }, proof),
+    ).toBeUndefined();
+    expect(
+      evalOperand({ k: "const", name: "c", v: null }, proof),
+    ).toBeUndefined();
+    expect(
+      evalOperand({ k: "const", name: "c", v: { k: "label", v: "x" } }, proof),
+    ).toBeUndefined();
+    expect(
+      evalOperand({ k: "series", of: "points", refs: ["e1"] }, proof),
+    ).toBeUndefined();
+    expect(
+      evalOperand({ k: "days", a: ref("/n"), b: ref("/m") }, proof),
+    ).toBeUndefined();
+  });
+  it("words a comparison with its numbers when they compute", () => {
+    expect(
+      compareText(
+        {
+          id: "x",
+          refs: [],
+          kind: "compare",
+          l: ref("/n"),
+          op: ">",
+          r: num("0"),
+        },
+        proof,
+      ),
+    ).toBe("412 > 0");
+    expect(
+      compareText(
+        {
+          id: "x",
+          refs: [],
+          kind: "compare",
+          l: ref("/p"),
+          op: "<",
+          r: num("1"),
+        },
+        proof,
+      ),
+    ).toBeUndefined();
+    expect(numberText(1234.5678)).toBe("1,234.57");
+  });
+  it("finds the evidence a claim reads, once, in the proof's order", () => {
+    expect(claimEvidence(proof, ["c1", "c2"]).map((e) => e.id)).toEqual(["e1"]);
+    expect(claimEvidence(proof, []).map((e) => e.id)).toEqual([]);
+  });
+});
+
+describe("parseImpact", () => {
+  it("reads what a removal opens, resolves, gains and loses", () => {
+    expect(
+      parseImpact({
+        kind: "impact",
+        opened: ["c1"],
+        resolved: ["c2"],
+        gained: [{ pred: "derived:a", args: [] }],
+        lost: [{ pred: "derived:b" }],
+      }),
+    ).toEqual({
+      opened: ["c1"],
+      resolved: ["c2"],
+      gained: ["derived:a"],
+      lost: ["derived:b"],
+    });
+    expect(parseImpact({ kind: "impact" })).toEqual({
+      opened: [],
+      resolved: [],
+      gained: [],
+      lost: [],
+    });
+  });
+  it("refuses another answer and malformed lists", () => {
+    expect(parseImpact({ kind: "query" })).toBeUndefined();
+    expect(parseImpact(null)).toBeUndefined();
+    expect(parseImpact({ kind: "impact", opened: [1] })).toBeUndefined();
+    expect(parseImpact({ kind: "impact", opened: [""] })).toBeUndefined();
+    expect(parseImpact({ kind: "impact", lost: ["x"] })).toBeUndefined();
+    expect(parseImpact({ kind: "impact", gained: "x" })).toBeUndefined();
+  });
+});
+
+describe("fromReadAnswer and fromHistory", () => {
+  it("adapts a typed query's answer to what the Analyst draws", () => {
+    const v = fromReadAnswer({
+      read: { query: { start: { type: "Invoice" }, return: { count: {} } } },
+      answer: { kind: "query", result: { kind: "count", count: 3 } },
+    });
+    expect(v?.output).toEqual({ kind: "count", count: 3 });
+    expect(v?.query.start.type).toBe("Invoice");
+  });
+  it("refuses a read that isn't a query, a malformed query, or another answer", () => {
+    const q = { start: { type: "Invoice" }, return: { count: {} } };
+    expect(
+      fromReadAnswer({ read: { entity: {} }, answer: { kind: "query" } }),
+    ).toBeUndefined();
+    expect(
+      fromReadAnswer({
+        read: { query: { nope: 1 } },
+        answer: { kind: "query", result: { kind: "count", count: 1 } },
+      }),
+    ).toBeUndefined();
+    expect(
+      fromReadAnswer({ read: { query: q }, answer: { kind: "entity" } }),
+    ).toBeUndefined();
+    expect(
+      fromReadAnswer({ read: { query: q }, answer: undefined }),
+    ).toBeUndefined();
+    expect(
+      fromReadAnswer({
+        read: { query: q },
+        answer: { kind: "query", result: { kind: "nope" } },
+      }),
+    ).toBeUndefined();
+  });
+  it("draws a stored series as a line, one point a day", () => {
+    const v = fromHistory({
+      answer: {
+        kind: "history",
+        series: "s1",
+        points: [
+          { day: "2026-09-01", n: 40, mean: 12 },
+          { day: "2026-10-01", n: 41, mean: 14.5 },
+        ],
+      },
+    });
+    expect(v?.kind).toBe("line");
+    expect(v?.output).toMatchObject({
+      kind: "grouped_aggregate",
+      total_groups: 2,
+      groups: [
+        { value: "2026-09-01", aggregate: 12, values: 40 },
+        { value: "2026-10-01", aggregate: 14.5, values: 41 },
+      ],
+    });
+  });
+  it("refuses a history that isn't one", () => {
+    expect(fromHistory({ answer: { kind: "query" } })).toBeUndefined();
+    expect(
+      fromHistory({ answer: { kind: "history", points: [] } }),
+    ).toBeUndefined();
+    expect(
+      fromHistory({ answer: { kind: "history", points: "x" } }),
+    ).toBeUndefined();
+    expect(
+      fromHistory({
+        answer: { kind: "history", points: [{ day: "soon", n: 1, mean: 1 }] },
+      }),
+    ).toBeUndefined();
+    expect(
+      fromHistory({
+        answer: {
+          kind: "history",
+          points: [{ day: "2026-09-01", n: "1", mean: 1 }],
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      fromHistory({
+        answer: {
+          kind: "history",
+          points: [{ day: "2026-09-01", n: 1, mean: NaN }],
+        },
+      }),
+    ).toBeUndefined();
+    expect(fromHistory({ answer: undefined })).toBeUndefined();
+  });
+  it("says where each read was asked", () => {
+    expect(
+      readAtText({
+        k: "live",
+        loadId: "l",
+        versionId: "v",
+        askedOn: "2026-11-01",
+      }),
+    ).toBe("Read on 2026-11-01");
+    expect(
+      readAtText({
+        k: "recorded",
+        loadId: "l",
+        versionId: "v",
+        askedOn: "2026-10-01",
+      }),
+    ).toBe("As recorded 2026-10-01");
+    expect(
+      readAtText({
+        k: "history",
+        series: "s",
+        from: "2026-09-01",
+        to: "2026-10-01",
+      }),
+    ).toBe("History from 2026-09-01 to 2026-10-01");
+  });
+});
+
+describe("words, groups and labels", () => {
+  const f = (over: Record<string, unknown> = {}): Finding =>
+    finding(base(over));
+  it("writes words as plain text, each value as it displays", () => {
+    expect(
+      segmentsText([
+        { text: "a " },
+        { value: "1", slot: "n", evidence: "e", pointer: "/p" },
+      ]),
+    ).toBe("a 1");
+    expect(findingTitle(f())).toBe("There are 412 rule breaks.");
+  });
+  it("groups findings as the sidebar lists them, keeping their order", () => {
+    const status = (s: string, fp: string, extra = {}) =>
+      f({ fingerprint: fp, status: `FOUNDRY_FINDING_STATUS_${s}`, ...extra });
+    const groups = groupFindings([
+      status("NEW", "a"),
+      status("ACKNOWLEDGED", "b"),
+      status("ACCEPTED", "c", { accepted: { optionId: "o" } }),
+      status("STALE", "d", {
+        stale: {
+          reason: "FOUNDRY_FINDING_STALE_REASON_ACTED",
+          was: "FOUNDRY_FINDING_STATUS_NEW",
+        },
+      }),
+      status("DISMISSED", "e"),
+      status("NEW", "g"),
+    ]);
+    expect(
+      Object.fromEntries(
+        Object.entries(groups).map(([k, v]) => [
+          k,
+          v.map((x) => x.base.fingerprint),
+        ]),
+      ),
+    ).toEqual({
+      new: ["a", "g"],
+      kept: ["b", "c"],
+      stale: ["d"],
+      dismissed: ["e"],
+    });
+  });
+  it("names where a finding stands: a lead is Following up, one acted on says so", () => {
+    expect(statusLabel(f())).toBe("New");
+    expect(
+      statusLabel(f({ status: "FOUNDRY_FINDING_STATUS_ACKNOWLEDGED" })),
+    ).toBe("Acknowledged");
+    expect(
+      statusLabel(
+        finding(lead({}, { status: "FOUNDRY_FINDING_STATUS_ACKNOWLEDGED" })),
+      ),
+    ).toBe("Following up");
+    expect(statusLabel(f({ status: "FOUNDRY_FINDING_STATUS_DISMISSED" }))).toBe(
+      "Dismissed",
+    );
+    const stale = (reason: string) =>
+      f({
+        status: "FOUNDRY_FINDING_STATUS_STALE",
+        stale: {
+          reason: `FOUNDRY_FINDING_STALE_REASON_${reason}`,
+          was: "FOUNDRY_FINDING_STATUS_NEW",
+        },
+      });
+    expect(statusLabel(stale("ACTED"))).toBe("Acted on");
+    expect(statusLabel(stale("NOT_REFOUND"))).toBe("No longer holds");
+    expect(
+      statusLabel(
+        f({
+          status: "FOUNDRY_FINDING_STATUS_ACCEPTED",
+          accepted: { optionId: "o" },
+        }),
+      ),
+    ).toBe("Accepted");
+  });
+  it("tags what the model wrote and how the refuter treated it", () => {
+    expect(findingTags(f())).toEqual([]);
+    expect(
+      findingTags(
+        f({
+          origin: "FOUNDRY_FINDING_ORIGIN_AGENT",
+          challenge: "FOUNDRY_FINDING_CHALLENGE_SURVIVED",
+        }),
+      ).map((t) => t.label),
+    ).toEqual(["Written by the model", "Survived a challenge"]);
+    expect(
+      findingTags(
+        f({ challenge: "FOUNDRY_FINDING_CHALLENGE_UNCHALLENGED" }),
+      ).map((t) => t.label),
+    ).toEqual(["Not challenged"]);
+    expect(
+      findingTags(f({ challenge: "FOUNDRY_FINDING_CHALLENGE_CHALLENGED" })).map(
+        (t) => t.label,
+      ),
+    ).toEqual(["Challenged"]);
+  });
+  it("counts a tab's open findings from the summary", () => {
+    const summary = {
+      ontologyId: "o",
+      running: false,
+      counts: [
+        { kind: "insight" as const, tab: "health" as const, open: 5, new: 2 },
+        { kind: "lead" as const, tab: "leads" as const, open: 3, new: 1 },
+        { kind: "emerging" as const, tab: "health" as const, open: 1, new: 0 },
+      ],
+    };
+    expect(tabCounts(summary, "health")).toEqual({ open: 6, new: 2 });
+    expect(tabCounts(summary, "decisions")).toEqual({ open: 0, new: 0 });
+    expect(tabCounts(undefined, "leads")).toEqual({ open: 0, new: 0 });
+  });
+});
+
+describe("decisionsLocation", () => {
+  it("reads the ontology, finding and view an address names", () => {
+    expect(
+      decisionsLocation(
+        "/decisions/o%201/ab",
+        "?tab=leads&goal=g1&dismissed=1",
+      ),
+    ).toEqual({
+      ontologyId: "o 1",
+      fingerprint: "ab",
+      tab: "leads",
+      goalId: "g1",
+      dismissed: true,
+    });
+    expect(decisionsLocation("/decisions/o", "")).toEqual({
+      ontologyId: "o",
+      fingerprint: undefined,
+      tab: "decisions",
+      goalId: undefined,
+      dismissed: false,
+    });
+    expect(decisionsLocation("/decisions", "")).toBeUndefined();
+    expect(decisionsLocation("/ask/o", "")).toBeUndefined();
+  });
+});
+
+describe("what an empty list says", () => {
+  const runOf = (over: Record<string, unknown> = {}): Run =>
+    ok(parseFindingsPage({ latestRun: run(over) })).latestRun!;
+  const state = (status: string, extra: Record<string, unknown> = {}) =>
+    runOf({
+      status: `FOUNDRY_FINDING_RUN_STATUS_${status}`,
+      skipped: [],
+      ...extra,
+    });
+  it("says the switch is off, or there is no load, before anything else", () => {
+    expect(emptiness({ enabled: false, hasLoad: true, shown: 3 })).toEqual({
+      kind: "off",
+    });
+    expect(emptiness({ enabled: true, hasLoad: false, shown: 3 })).toEqual({
+      kind: "no_load",
+    });
+  });
+  it("says nothing of a list that has findings", () => {
+    expect(
+      emptiness({
+        enabled: true,
+        hasLoad: true,
+        shown: 1,
+        run: state("FAILED"),
+      }),
+    ).toBeUndefined();
+  });
+  it("names the run's state behind an empty list", () => {
+    const e = (run?: Run) =>
+      emptiness({ enabled: true, hasLoad: true, shown: 0, run })?.kind;
+    expect(e(undefined)).toBe("before_first_run");
+    expect(e(state("RUNNING"))).toBe("pending");
+    expect(e(state("PAUSED"))).toBe("paused");
+    expect(e(state("DEFERRED"))).toBe("busy");
+    expect(e(state("FAILED"))).toBe("failed");
+    expect(e(state("STALE"))).toBe("failed");
+    expect(e(state("INCOMPLETE"))).toBe("incomplete");
+    expect(e(state("PUBLISHED", { skipped: ["too_broad"] }))).toBe(
+      "all_skipped",
+    );
+    expect(e(state("PUBLISHED"))).toBe("nothing");
+  });
+  it("notes a run that didn't finish, a spent budget and a model left out", () => {
+    const ids = (r: Run | undefined, available?: boolean) =>
+      runNote(r, available).map((n) => n.id);
+    expect(ids(undefined)).toEqual([]);
+    expect(
+      ids(state("PUBLISHED", { agent: "FOUNDRY_FINDING_AGENT_STATE_RAN" })),
+    ).toEqual([]);
+    expect(
+      ids(state("RUNNING", { agent: "FOUNDRY_FINDING_AGENT_STATE_RAN" })),
+    ).toEqual(["pending"]);
+    expect(
+      ids(state("FAILED", { agent: "FOUNDRY_FINDING_AGENT_STATE_RAN" })),
+    ).toEqual(["failed"]);
+    expect(
+      ids(state("STALE", { agent: "FOUNDRY_FINDING_AGENT_STATE_RAN" })),
+    ).toEqual(["failed"]);
+    expect(
+      ids(state("INCOMPLETE", { agent: "FOUNDRY_FINDING_AGENT_STATE_RAN" })),
+    ).toEqual(["incomplete"]);
+    expect(
+      ids(state("PAUSED", { agent: "FOUNDRY_FINDING_AGENT_STATE_RAN" })),
+    ).toEqual(["paused"]);
+    expect(
+      ids(state("DEFERRED", { agent: "FOUNDRY_FINDING_AGENT_STATE_RAN" })),
+    ).toEqual(["busy"]);
+    expect(
+      ids(
+        state("PUBLISHED", {
+          skipped: ["budget"],
+          agent: "FOUNDRY_FINDING_AGENT_STATE_RAN",
+        }),
+      ),
+    ).toEqual(["budget"]);
+    expect(
+      runNote(state("PUBLISHED", { agentReason: "No AI provider" }), true)[0]!
+        .text,
+    ).toBe("The model’s part is paused: No AI provider");
+    expect(
+      runNote(state("PUBLISHED", { agentReason: "" }), undefined)[0]!.text,
+    ).toBe("The model’s part is paused.");
+    expect(runNote(state("PUBLISHED"), false)[0]!.text).toBe(
+      "Decisions need an AI provider that takes several calls at once; insights still appear.",
+    );
+  });
+});
+
+describe("hunts", () => {
+  it("words the last pass and its success coverage", () => {
+    expect(huntLastText(undefined)).toBe("It hasn’t hunted yet");
+    expect(huntLastText({ outcome: "ran", reached: 40, of: 50 })).toBe(
+      "The last pass ran · reached 40 of 50",
+    );
+    expect(huntLastText({ outcome: "no_ai" })).toContain("without the model");
+    expect(huntLastText({ outcome: "unchanged" })).toContain(
+      "didn’t run again",
+    );
+    expect(huntLastText({ outcome: "budget" })).toContain("budget");
+    expect(huntLastText({ outcome: "paused" })).toContain("paused");
+    expect(coverageText({ outcome: "ran", successCoverage: 0.8 })).toContain(
+      "80%",
+    );
+    expect(coverageText({ outcome: "ran" })).toBeUndefined();
+    expect(coverageText(undefined)).toBeUndefined();
+  });
+});
+
+describe("withTile", () => {
+  const query = { start: { type: "Invoice" }, return: { count: {} } };
+  const empty = { v: 1 as const, tiles: [], layout: { rows: [] } };
+  it("adds a tile in a row of its own, last, reading the current load", () => {
+    const next = withTile(empty, {
+      ontologyId: "o1",
+      evidenceId: "e1",
+      title: " Rule breaks ",
+      query,
+    })!;
+    expect(next.layout.rows).toEqual([["f-e1"]]);
+    expect(next.tiles[0]).toEqual({
+      id: "f-e1",
+      title: "Rule breaks",
+      ontology_id: "o1",
+      load: { kind: "current" },
+      query,
+      visual: {},
+    });
+    const again = withTile(next, {
+      ontologyId: "o1",
+      evidenceId: "E1",
+      title: "Again",
+      query,
+    })!;
+    expect(again.tiles.map((t) => t.id)).toEqual(["f-e1", "f-e1-2"]);
+    expect(again.layout.rows).toEqual([["f-e1"], ["f-e1-2"]]);
+  });
+  it("refuses a title the backend wouldn't take and a dashboard that is full", () => {
+    expect(
+      withTile(empty, {
+        ontologyId: "o1",
+        evidenceId: "e1",
+        title: "  ",
+        query,
+      }),
+    ).toBeUndefined();
+    const full = {
+      v: 1 as const,
+      tiles: Array.from({ length: 20 }, (_, i) => ({
+        id: `t${i}`,
+        title: "t",
+        ontology_id: "o",
+        load: { kind: "current" as const },
+        query,
+        visual: {},
+      })),
+      layout: { rows: Array.from({ length: 20 }, (_, i) => [`t${i}`]) },
+    };
+    expect(
+      withTile(full, { ontologyId: "o1", evidenceId: "e1", title: "x", query }),
+    ).toBeUndefined();
   });
 });

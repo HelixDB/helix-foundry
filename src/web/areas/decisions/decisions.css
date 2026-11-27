@@ -1,0 +1,304 @@
+/* Decisions (prefix dd-): the findings page's list, a finding's words with
+   their value chips, its evidence (each an Analyst visual, ask-visual.css),
+   what would flip a decision, and what a person may do. The sidebar's list
+   reuses the dashboards' (db-*). */
+
+.dd-intro {
+  display: grid;
+  gap: var(--hf-space-2);
+  margin-bottom: var(--hf-space-3);
+}
+.dd-notes-top {
+  display: grid;
+  gap: var(--hf-space-15);
+  margin-bottom: var(--hf-space-3);
+}
+
+/* The list: groups of rows, each row a link to its finding. */
+.dd-group {
+  display: grid;
+  gap: var(--hf-space-2);
+  margin-bottom: var(--hf-space-4);
+}
+.dd-group > h2 {
+  margin: 0;
+  color: var(--hf-muted);
+  font-family: var(--hf-font-mono);
+  font-size: var(--hf-text-xs);
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.dd-rows {
+  display: grid;
+  gap: var(--hf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dd-row {
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius);
+  background: var(--hf-surface);
+  color: var(--hf-text);
+  text-decoration: none;
+}
+.dd-row:hover,
+.dd-row:focus-visible {
+  border-color: var(--hf-border-strong);
+  background: var(--hf-hover);
+}
+.dd-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+}
+.dd-row-words {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--hf-text-base);
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.dd-row-subject {
+  font-weight: 600;
+}
+.dd-more {
+  margin: var(--hf-space-2) 0;
+}
+
+/* A finding's words: larger than the page's text, every value a chip. */
+.dd-words {
+  margin: 0 0 var(--hf-space-2);
+  max-width: 72ch;
+  font-size: var(--hf-text-lg);
+  line-height: 1.55;
+}
+.dd-words .dd-chip {
+  margin: 0 2px;
+  font-size: inherit;
+  line-height: 1.3;
+  vertical-align: baseline;
+}
+.dd-value,
+.dd-name {
+  font-weight: 600;
+}
+.dd-targets {
+  margin: 0 0 var(--hf-space-3);
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+}
+.dd-entity {
+  font-weight: 550;
+}
+.dd-since {
+  margin: 0 0 var(--hf-space-2);
+  color: var(--hf-text-2);
+}
+.dd-detail {
+  color: var(--hf-muted);
+}
+
+.dd-section {
+  display: grid;
+  gap: var(--hf-space-2);
+  margin: var(--hf-space-4) 0;
+}
+.dd-section > h3 {
+  margin: 0;
+  font-family: inherit;
+  font-size: var(--hf-text-md);
+  font-weight: 600;
+}
+
+/* An evidence: when it was read, then its visual. */
+.dd-evidence {
+  display: grid;
+  gap: var(--hf-space-2);
+  min-width: 0;
+  padding: 2px;
+  border-radius: var(--hf-radius-lg);
+}
+.dd-evidence.is-focused {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 2px;
+}
+.dd-evidence-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hf-space-15);
+}
+.dd-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: var(--hf-space-3);
+}
+.dd-query {
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+}
+.dd-query summary {
+  cursor: pointer;
+}
+.dd-query p,
+.dd-query ul {
+  margin: 4px 0;
+}
+.dd-impact {
+  margin: 0;
+  padding-left: 1.2em;
+  font-size: var(--hf-text-sm);
+}
+.dd-why {
+  display: grid;
+  gap: var(--hf-space-2);
+}
+.dd-provenance {
+  display: grid;
+  gap: var(--hf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A decision's options and what would flip it. */
+.dd-options {
+  display: grid;
+  gap: var(--hf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dd-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hf-space-2);
+  padding: 10px 14px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius);
+  background: var(--hf-surface);
+}
+.dd-option.is-accepted {
+  border-color: var(--hf-success);
+  background: var(--hf-success-soft);
+}
+.dd-option > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dd-option p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.dd-tradeoff {
+  margin: 0;
+  color: var(--hf-text-2);
+}
+.dd-flips {
+  display: grid;
+  gap: var(--hf-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dd-flip {
+  padding: 10px 14px;
+  border: 1px solid var(--hf-border);
+  border-left: 3px solid var(--hf-accent);
+  border-radius: var(--hf-radius);
+  background: var(--hf-surface);
+}
+.dd-flip p {
+  margin: 0;
+}
+.dd-flip-links {
+  margin-top: 4px !important;
+  font-size: var(--hf-text-sm);
+}
+
+/* A re-check: what was stored against what it reads now. */
+.dd-check {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px var(--hf-space-3);
+  margin: var(--hf-space-2) 0 0;
+}
+.dd-check dt {
+  color: var(--hf-muted);
+}
+.dd-check dd {
+  margin: 0;
+}
+
+.dd-notes {
+  margin: 0;
+  padding-left: 1.2em;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+}
+.dd-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hf-space-2);
+  margin-top: var(--hf-space-4);
+  padding: var(--hf-space-3) 0;
+  border-top: 1px solid var(--hf-border);
+  background: var(--hf-bg);
+}
+
+/* The reason a lead is dismissed with. */
+.dd-reasons {
+  display: grid;
+  gap: var(--hf-space-2);
+  margin: 0 0 var(--hf-space-3);
+  padding: 0;
+  border: 0;
+}
+.dd-reason {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--hf-space-2);
+  cursor: pointer;
+}
+.dd-reason small {
+  display: block;
+  color: var(--hf-muted);
+}
+
+/* Leads: the hunt's goal, its miss pattern and its success coverage. */
+.dd-hunt {
+  display: grid;
+  gap: var(--hf-space-2);
+  margin-bottom: var(--hf-space-3);
+  padding: 12px 14px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-raised);
+}
+.dd-hunt p {
+  margin: 0;
+}
+.dd-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 10px;
+  font-size: var(--hf-text-sm);
+}
