@@ -25,6 +25,16 @@ test.use({ trace: "off" });
 test.setTimeout(90 * 60_000);
 
 const SWARM_CAP_MICROS = 2_000_000;
+// The at-risk renewals goal's measure: the subscriptions the rule renewal_due flags. A goal lens runs only for a metric
+// goal whose query names a routed signal's types, so a goal of words alone never reaches one.
+const RENEWALS_METRIC = {
+  queryJson: JSON.stringify({
+    start: { type: "Subscription" },
+    filters: [{ at: 0, holds: "renewal_due" }],
+    return: { count: { distinct_at: 0 } },
+  }),
+  pointer: "/count",
+};
 const HUNT_CAP_MICROS = 1_250_000;
 
 let workspaceId = "";
@@ -51,9 +61,14 @@ test.beforeAll(async () => {
 
 test("the swarm's lenses and refuter run on the sample company, and its decisions come through the gate", async () => {
   const s = await sampleOntology("Acme swarm", "acme-eval-db");
-  await call("POST", s.o("/goals"), { text: "Contact at-risk renewals" });
+  const loadId = await loadVersion(s);
+  // a metric is read once when the goal is made, so it needs the load
+  await call("POST", s.o("/goals"), {
+    text: "Contact at-risk renewals",
+    metric: RENEWALS_METRIC,
+  });
   const before = await spentMicros();
-  const { findings, latestRun } = await findingsRun(s, await loadVersion(s));
+  const { findings, latestRun } = await findingsRun(s, loadId);
   const spent = (await spentMicros()) - before;
   const counts = JSON.parse(latestRun.countsJson);
   const coverage = JSON.parse(latestRun.coverageJson);
@@ -71,13 +86,24 @@ test("the swarm's lenses and refuter run on the sample company, and its decision
     "FOUNDRY_FINDING_AGENT_STATE_RAN",
   );
   expect(coverage.agent.lenses).toBeGreaterThan(0);
+  const lenses = (coverage.agent.ended ?? []).map((l: Json) => l.lens);
+  expect(lenses.some((l: string) => l.startsWith("goal:"))).toBe(true);
   const written = (findings as Json[]).filter(
     (x) => x.origin === "FOUNDRY_FINDING_ORIGIN_AGENT",
   );
+  // whether a model proposes a decision on a given run is not asserted: the notes carry the counts
+  const decisions = written.filter(
+    (x) => x.kind === "FOUNDRY_FINDING_KIND_DECISION",
+  );
   note("acme.agentFindings", {
     findings: written.length,
-    decisions: written.filter((x) => x.kind === "FOUNDRY_FINDING_KIND_DECISION")
-      .length,
+    lenses: coverage.agent.ended,
+    decisions: decisions.length,
+    verifiedFlips: decisions.map(
+      (d) =>
+        ((d.decision?.flips ?? []) as Json[]).filter((fl) => fl.verified)
+          .length,
+    ),
   });
   // nothing the model wrote is published but through the gate: each carries the refuter's verdict, and the run's own
   // count of verified candidates covers every one of them

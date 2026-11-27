@@ -362,6 +362,21 @@ test("acme: the anchor, the week, the re-loads", async () => {
     "eval-v1",
     tables,
   );
+  // The model path also records a goal lens: a metric goal on the subscriptions the rule renewal_due flags, made once a
+  // load is current (its query is read when it is made). The no-AI path has no goal, so its plants stay as scored.
+  if (model) {
+    await call("POST", o("/goals"), {
+      text: "Contact at-risk renewals",
+      metric: {
+        queryJson: JSON.stringify({
+          start: { type: "Subscription" },
+          filters: [{ at: 0, holds: "renewal_due" }],
+          return: { count: { distinct_at: 0 } },
+        }),
+        pointer: "/count",
+      },
+    });
+  }
   // A run measures at most 200 of the catalogue's keys and the next takes up where it stopped, so a snapshot is
   // recorded after `runs` loads of its data: the state a recording holds is the last, with the earlier loads' measures.
   let last = {

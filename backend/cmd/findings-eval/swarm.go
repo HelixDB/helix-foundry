@@ -30,6 +30,11 @@ func worldOf(rec score.Recording) *world {
 	return w
 }
 
+// acmeRenewalsGoal is the Acme run's metric goal, as the stack's models spec makes it: a count of the subscriptions the
+// rule renewal_due flags, whose query is the recording's own measure of that rule.
+var acmeRenewalsGoal = findings.Goal{ID: "at-risk-renewals", OntologyID: "acme", Text: "Contact at-risk renewals", Status: findings.GoalActive,
+	Kind: findings.Metric{Query: json.RawMessage(`{"start":{"type":"Subscription"},"filters":[{"at":0,"holds":"renewal_due"}],"return":{"count":{"distinct_at":0}}}`), Pointer: "/count"}}
+
 func recordingPath(p paths, fixture, rec string) string {
 	if rec != "" {
 		return rec
@@ -78,6 +83,9 @@ func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScri
 	sc := selfScene()
 	sc.Stamp, sc.Schema, sc.Plan.Fills, sc.Tests = w.stamp, schema, schema.Fills, max(rep.Out.Tests, 1)
 	sc.Now = w.stamp.AskedOn.Time()
+	if fixture == "acme" {
+		sc.Goals = map[findings.GoalID]findings.Goal{acmeRenewalsGoal.ID: acmeRenewalsGoal}
+	}
 	var reader swarm.Reader = w
 	if engine != "" {
 		client, helix, stop, err := startEngine(engine)
