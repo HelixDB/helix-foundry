@@ -593,6 +593,13 @@ func TestSendFoundryAgentMessage(t *testing.T) {
 				r.PageContext.ReviewCardId = strings.Repeat("AB", 32)
 			},
 			"a short card": func(r *foundryv1.SendFoundryAgentMessageRequest) { r.PageContext.ReviewCardId = "ab" },
+			"a finding in capitals": func(r *foundryv1.SendFoundryAgentMessageRequest) {
+				r.PageContext.FindingId = strings.Repeat("AB", 32)
+			},
+			"a short finding": func(r *foundryv1.SendFoundryAgentMessageRequest) { r.PageContext.FindingId = "ab" },
+			"a finding, no ontology": func(r *foundryv1.SendFoundryAgentMessageRequest) {
+				r.PageContext = &foundryv1.FoundryAgentPageContext{FindingId: strings.Repeat("ab", 32)}
+			},
 			"a card, no ontology": func(r *foundryv1.SendFoundryAgentMessageRequest) {
 				r.PageContext = &foundryv1.FoundryAgentPageContext{ReviewCardId: strings.Repeat("ab", 32)}
 			},
@@ -610,6 +617,16 @@ func TestSendFoundryAgentMessage(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, card, resp.GetTurn().GetPageContext().GetReviewCardId(), "the thread echoes it")
 		assert.JSONEq(t, `{"ontology_id":"ont-1","review_card_id":"`+card+`"}`, string(f.store.turns[resp.GetTurn().GetId()].PageContext))
+	})
+	t.Run("a finding the person discusses", func(t *testing.T) {
+		f := newAgentFixture(t)
+		finding := strings.Repeat("cd", 32)
+		resp, err := send(f, func(r *foundryv1.SendFoundryAgentMessageRequest) {
+			r.PageContext = &foundryv1.FoundryAgentPageContext{OntologyId: "ont-1", FindingId: finding}
+		})
+		require.NoError(t, err)
+		assert.Equal(t, finding, resp.GetTurn().GetPageContext().GetFindingId(), "the thread echoes it")
+		assert.JSONEq(t, `{"ontology_id":"ont-1","finding_id":"`+finding+`"}`, string(f.store.turns[resp.GetTurn().GetId()].PageContext))
 	})
 	t.Run("a dashboard the person looks at", func(t *testing.T) {
 		f := newAgentFixture(t)

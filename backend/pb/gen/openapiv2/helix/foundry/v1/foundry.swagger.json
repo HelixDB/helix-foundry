@@ -11250,6 +11250,10 @@
         "reviewCardId": {
           "type": "string",
           "description": "The review card open in the review walk (64 lowercase hexadecimal\ncharacters), of the current load of ontology_id, which it requires.\nFounder is told the card's review, so it can recommend a choice."
+        },
+        "findingId": {
+          "type": "string",
+          "description": "The finding the person is discussing (its fingerprint, 64 lowercase\nhexadecimal characters), of the current findings of ontology_id, which\nit requires. Founder is told it, reads it with its tools and shows only\nwhat the person may see; a restricted member's is dropped."
         }
       },
       "description": "FoundryAgentPageContext is what the person was looking at as they sent a\nmessage: ids only, each checked to be the workspace's before the agent is\ntold of it."

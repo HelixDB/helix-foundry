@@ -3118,6 +3118,11 @@ message FoundryAgentPageContext {
   // characters), of the current load of ontology_id, which it requires.
   // Founder is told the card's review, so it can recommend a choice.
   string review_card_id = 6;
+  // The finding the person is discussing (its fingerprint, 64 lowercase
+  // hexadecimal characters), of the current findings of ontology_id, which
+  // it requires. Founder is told it, reads it with its tools and shows only
+  // what the person may see; a restricted member's is dropped.
+  string finding_id = 7;
 }
 
 // FoundryAgentThread is a conversation with the Assistant, private to its user.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -161,9 +162,10 @@ func TestRestrictedMembersTalkToFounder(t *testing.T) {
 		sent, err := send("eve-2", &foundryv1.FoundryAgentPageContext{OntologyId: "ont-3", DashboardId: "dash-draft", NewAutomation: true})
 		require.NoError(t, err)
 		assert.Nil(t, sent.GetTurn().GetPageContext(), "an ungranted ontology, an unpinned dashboard and a new automation")
-		sent, err = send("eve-3", &foundryv1.FoundryAgentPageContext{OntologyId: "ont-1", LoadId: "load-0"})
+		sent, err = send("eve-3", &foundryv1.FoundryAgentPageContext{OntologyId: "ont-1", LoadId: "load-0", FindingId: strings.Repeat("ab", 32)})
 		require.NoError(t, err)
 		assert.Equal(t, "ont-1", sent.GetTurn().GetPageContext().GetOntologyId())
+		assert.Empty(t, sent.GetTurn().GetPageContext().GetFindingId(), "a finding: whether it may see it is admit's to say, on every read")
 		assert.Empty(t, sent.GetTurn().GetPageContext().GetLoadId(), "a load its grants don't cover")
 	})
 

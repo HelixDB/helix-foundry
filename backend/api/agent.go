@@ -47,7 +47,8 @@ const (
 // agentIDPattern is an id a page context may name.
 var agentIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
-// reviewCardIDPattern is a review card's id as the API writes it.
+// reviewCardIDPattern is a review card's id as the API writes it, and a
+// finding's fingerprint: a SHA-256 in lowercase hexadecimal.
 var reviewCardIDPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // agentPrincipal is whom the call is for: a person signed in
@@ -143,7 +144,7 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 	token := req.GetClientToken()
 	page := foundryagent.PageContext{OntologyID: req.GetPageContext().GetOntologyId(), LoadID: req.GetPageContext().GetLoadId(),
 		DashboardID: req.GetPageContext().GetDashboardId(), NewAutomation: req.GetPageContext().GetNewAutomation(),
-		ReviewCardID: req.GetPageContext().GetReviewCardId()}
+		ReviewCardID: req.GetPageContext().GetReviewCardId(), FindingID: req.GetPageContext().GetFindingId()}
 	// A browser's zone Go's database lacks is dropped: the Assistant asks then.
 	if _, err := automation.Zone(req.GetPageContext().GetTimeZone()); err == nil {
 		page.TimeZone = req.GetPageContext().GetTimeZone()
@@ -158,6 +159,8 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		return nil, status.Error(codes.InvalidArgument, "page_context names a load of an ontology, or a dashboard, by their ids")
 	case page.ReviewCardID != "" && (page.OntologyID == "" || !reviewCardIDPattern.MatchString(page.ReviewCardID)):
 		return nil, status.Error(codes.InvalidArgument, "page_context names a review card by its 64 lowercase hexadecimal characters, with its ontology")
+	case page.FindingID != "" && (page.OntologyID == "" || !reviewCardIDPattern.MatchString(page.FindingID)):
+		return nil, status.Error(codes.InvalidArgument, "page_context names a finding by its 64 lowercase hexadecimal characters, with its ontology")
 	}
 	if grantee {
 		if page, err = s.granteePage(ctx, g, page); err != nil {
@@ -325,8 +328,8 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 
 // granteePage is page as g may name it to Founder: an ontology whose current
 // load its grants cover, that load, and a pinned dashboard; anything else,
-// a new automation and a review card (the walk is an owner's or admin's),
-// is dropped, so Founder never reads a name the
+// a new automation, a review card (the walk is an owner's or admin's) and a
+// finding (whether it may see it is `admit`'s to say, on every read), is dropped, so Founder never reads a name the
 // grantee can't see. The time zone, the person's own, stays.
 func (s *Service) granteePage(ctx context.Context, g access.Grantee, page foundryagent.PageContext) (foundryagent.PageContext, error) {
 	out := foundryagent.PageContext{TimeZone: page.TimeZone}
@@ -883,7 +886,7 @@ func agentTurnToProto(t *foundrymodel.FoundryAgentTurn) *foundryv1.FoundryAgentT
 	var page foundryagent.PageContext
 	if len(t.PageContext) > 0 && json.Unmarshal(t.PageContext, &page) == nil {
 		out.PageContext = &foundryv1.FoundryAgentPageContext{OntologyId: page.OntologyID, LoadId: page.LoadID, DashboardId: page.DashboardID,
-			NewAutomation: page.NewAutomation, TimeZone: page.TimeZone, ReviewCardId: page.ReviewCardID}
+			NewAutomation: page.NewAutomation, TimeZone: page.TimeZone, ReviewCardId: page.ReviewCardID, FindingId: page.FindingID}
 	}
 	if t.Error != nil {
 		out.Error = *t.Error
