@@ -87,13 +87,7 @@ export type Seen = {
   targets: Target[];
   successOn: string | null;
 };
-export type GoldenFinding = {
-  finding: number;
-  seen: Seen;
-  // Whether a partial grantee's reads of it are whole (the hand-written seed's
-  // stand-in for `admit` over its reads).
-  seedAdmit: "whole" | "narrowed";
-};
+export type GoldenFinding = { finding: number; seen: Seen };
 export type GoldenState = {
   run: FindingRun;
   lost: { fingerprint: string; reason: string }[];
@@ -151,7 +145,8 @@ export function stateKey(agentOn = true): string {
 export type Item = {
   finding: Finding;
   seen: Seen;
-  seedAdmit: "whole" | "narrowed";
+  // The reads its proof rests on, by evidence id: what `admit` is asked about.
+  reads: Map<string, object>;
   status: Status;
   decidedByUserId?: string;
   decidedAt?: string;
@@ -226,10 +221,19 @@ function localized<T>(f: T, loadId: string, versionId: string, run: string): T {
   return JSON.parse(
     JSON.stringify(f)
       .replaceAll(g.load, loadId)
+      .replaceAll(`${g.load}-prev`, `${loadId}_prev`)
       .replaceAll(g.version, versionId)
       .replaceAll("run-golden-2", `${run}_2`)
       .replaceAll("run-golden", `${run}_1`),
   ) as T;
+}
+
+/** The reads a finding's proof holds, by evidence id. */
+function readsOf(f: Finding): Map<string, object> {
+  const proof = JSON.parse(f.proof?.json ?? "{}") as {
+    evidence?: { id: string; read: object }[];
+  };
+  return new Map((proof.evidence ?? []).map((e) => [e.id, e.read]));
 }
 
 const KIND: Record<string, FindingKindName> = {
@@ -288,7 +292,7 @@ export function run(
       ...kept,
       finding: f,
       seen: gf.seen,
-      seedAdmit: gf.seedAdmit,
+      reads: readsOf(f),
       status: moved.to,
       firstSeenAt: item?.firstSeenAt ?? at,
       lastSeenAt: at,
@@ -363,7 +367,11 @@ export const DISMISS_REASONS: Record<string, DismissReasonName> =
 const DETAILED = ["data_changed", "flipped", "not_rechecked"];
 
 /** The finding as the API sends it: its status as the lifecycle holds it. */
-export function toFinding(item: Item, withProof: boolean): Finding {
+export function toFinding(
+  item: Item,
+  withProof: boolean,
+  admitted: (read: object) => boolean = () => true,
+): Finding {
   const f: Finding = JSON.parse(JSON.stringify(item.finding));
   const s = item.status;
   f.status = STATUS_ENUM[s.s] as Finding["status"];
@@ -399,8 +407,20 @@ export function toFinding(item: Item, withProof: boolean): Finding {
       was: STATUS_ENUM[s.was.s] as Finding["status"],
       at: item.staleAt ?? item.lastSeenAt,
     };
+  // A verified flip whose impact read isn't whole for the viewer is left out,
+  // with its evidence.
+  const hidden = hiddenImpacts(item, admitted);
+  if (hidden.size && f.decision)
+    f.decision.flips = f.decision.flips.filter(
+      (x) => !("verified" in x) || !hidden.has(x.verified.impact),
+    );
   // A dismissed finding keeps no proof; the list never carries one.
   if (!withProof || s.s === "dismissed") delete f.proof;
+  else if (hidden.size && f.proof) {
+    const proof = JSON.parse(f.proof.json) as { evidence: { id: string }[] };
+    proof.evidence = proof.evidence.filter((e) => !hidden.has(e.id));
+    f.proof = { ...f.proof, json: JSON.stringify(proof) };
+  }
   return f;
 }
 
@@ -452,4 +472,18 @@ export function archiveGoalFindings(ontologyId: string, goalId: string) {
     if (moved.to?.s === "stale" && item.status.s !== "stale") item.staleAt = at;
     if (moved.to) item.status = moved.to;
   }
+}
+
+/** The evidence ids of a decision's verified flips whose impact read isn't whole for the viewer. */
+export function hiddenImpacts(
+  item: Item,
+  admitted: (read: object) => boolean,
+): Set<string> {
+  const out = new Set<string>();
+  for (const flip of item.finding.decision?.flips ?? [])
+    if ("verified" in flip) {
+      const read = item.reads.get(flip.verified.impact);
+      if (read && !admitted(read)) out.add(flip.verified.impact);
+    }
+  return out;
 }

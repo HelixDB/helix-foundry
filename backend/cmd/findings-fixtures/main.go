@@ -2,6 +2,7 @@
 // the engine: the plan of what each mock version can be measured by.
 //
 //	go run ./cmd/findings-fixtures measures [--check] [--engine PATH]
+//	go run ./cmd/findings-fixtures reads [--check]
 //
 // `measures` starts the ontology agent (its path from --engine, else
 // $ONTOLOGY_AGENT_BIN, else ontology-agent on PATH), sends it a `measures`
@@ -9,7 +10,8 @@
 // the version alone) and writes the answers to
 // backend/findings/testdata/mock/measures.json. With --check it writes
 // nothing and fails when the file is not what the engine says now, as CI does
-// for every generated fixture.
+// for every generated fixture. `reads` writes testdata/mock/reads.json, the
+// reads of the mock's hunt and decision, from hunt.json.
 package main
 
 import (
@@ -29,7 +31,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: findings-fixtures measures [--check] [--engine PATH]")
+		return fmt.Errorf("usage: findings-fixtures measures|reads [--check]")
 	}
 	switch args[0] {
 	case "measures":
@@ -47,6 +49,17 @@ func run(args []string) error {
 			return err
 		}
 		return writeOrCheck(filepath.Join("backend", "findings", "testdata", "mock", "measures.json"), out, *check)
+	case "reads":
+		fs := flag.NewFlagSet("reads", flag.ContinueOnError)
+		check := fs.Bool("check", false, "fail when the file is stale instead of writing it")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		out, err := reads()
+		if err != nil {
+			return err
+		}
+		return writeOrCheck(filepath.Join("backend", "findings", "testdata", "mock", "reads.json"), out, *check)
 	}
 	return fmt.Errorf("unknown command %q", args[0])
 }
@@ -80,7 +93,7 @@ func writeOrCheck(path string, data []byte, check bool) error {
 	if check {
 		have, err := os.ReadFile(full)
 		if err != nil || !bytes.Equal(have, data) {
-			return fmt.Errorf("%s is stale: run `go run ./cmd/findings-fixtures measures` in backend/", path)
+			return fmt.Errorf("%s is stale: run `go run ./cmd/findings-fixtures measures` or `reads` in backend/", path)
 		}
 		return nil
 	}

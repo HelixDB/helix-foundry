@@ -1,0 +1,3296 @@
+{
+ "about": "The reads the mock's hunt and decision need answered besides the measures (go run ./cmd/findings-fixtures reads): each lead subject's criteria reads and the impact read of the decision's removal flip. pnpm tsx scripts/findings-answers.ts answers them.",
+ "reads": [
+  {
+   "id": "cus_JESSOP31/billed.0",
+   "read": {
+    "query": {
+     "filters": [
+      {
+       "at": 0,
+       "has": {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice"
+       }
+      }
+     ],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 0,
+         "prop": "customer_id"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 0,
+        "prop": "customer_id",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_JESSOP31"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": []
+    }
+   }
+  },
+  {
+   "id": "cus_JESSOP31/written_off.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_JESSOP31"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_JESSOP31/paid_later.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_JESSOP31"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_JESSOP31/written_off_open.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_JESSOP31"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_JESSOP31/paid_since_march.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_JESSOP31"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-01"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_VANTOR63/billed.0",
+   "read": {
+    "query": {
+     "filters": [
+      {
+       "at": 0,
+       "has": {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice"
+       }
+      }
+     ],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 0,
+         "prop": "customer_id"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 0,
+        "prop": "customer_id",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_VANTOR63"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": []
+    }
+   }
+  },
+  {
+   "id": "cus_VANTOR63/written_off.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_VANTOR63"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_VANTOR63/paid_later.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_VANTOR63"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_VANTOR63/written_off_open.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_VANTOR63"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_VANTOR63/paid_since_march.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_VANTOR63"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-01"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_SILVER55/billed.0",
+   "read": {
+    "query": {
+     "filters": [
+      {
+       "at": 0,
+       "has": {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice"
+       }
+      }
+     ],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 0,
+         "prop": "customer_id"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 0,
+        "prop": "customer_id",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_SILVER55"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": []
+    }
+   }
+  },
+  {
+   "id": "cus_SILVER55/written_off.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_SILVER55"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_SILVER55/paid_later.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_SILVER55"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_SILVER55/written_off_open.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_SILVER55"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_SILVER55/paid_since_march.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_SILVER55"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-01"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_MERRIW39/billed.0",
+   "read": {
+    "query": {
+     "filters": [
+      {
+       "at": 0,
+       "has": {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice"
+       }
+      }
+     ],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 0,
+         "prop": "customer_id"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 0,
+        "prop": "customer_id",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_MERRIW39"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": []
+    }
+   }
+  },
+  {
+   "id": "cus_MERRIW39/written_off.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_MERRIW39"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_MERRIW39/paid_later.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_MERRIW39"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_MERRIW39/written_off_open.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_MERRIW39"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_MERRIW39/paid_since_march.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_MERRIW39"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-01"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_FENNIM23/billed.0",
+   "read": {
+    "query": {
+     "filters": [
+      {
+       "at": 0,
+       "has": {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice"
+       }
+      }
+     ],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 0,
+         "prop": "customer_id"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 0,
+        "prop": "customer_id",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_FENNIM23"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": []
+    }
+   }
+  },
+  {
+   "id": "cus_FENNIM23/written_off.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_FENNIM23"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_FENNIM23/paid_later.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_FENNIM23"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_FENNIM23/written_off_open.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_FENNIM23"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_FENNIM23/paid_since_march.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_FENNIM23"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-01"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_BRIGHT15/billed.0",
+   "read": {
+    "query": {
+     "filters": [
+      {
+       "at": 0,
+       "has": {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice"
+       }
+      }
+     ],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 0,
+         "prop": "customer_id"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 0,
+        "prop": "customer_id",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_BRIGHT15"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": []
+    }
+   }
+  },
+  {
+   "id": "cus_BRIGHT15/written_off.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_BRIGHT15"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_BRIGHT15/paid_later.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_BRIGHT15"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_BRIGHT15/written_off_open.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_BRIGHT15"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_BRIGHT15/paid_since_march.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_BRIGHT15"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-01"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_PEMBER47/billed.0",
+   "read": {
+    "query": {
+     "filters": [
+      {
+       "at": 0,
+       "has": {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice"
+       }
+      }
+     ],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 0,
+         "prop": "customer_id"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 0,
+        "prop": "customer_id",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_PEMBER47"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": []
+    }
+   }
+  },
+  {
+   "id": "cus_PEMBER47/written_off.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_PEMBER47"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_PEMBER47/paid_later.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_PEMBER47"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_PEMBER47/written_off_open.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_PEMBER47"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_PEMBER47/paid_since_march.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_PEMBER47"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-01"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_HOOLI003/billed.0",
+   "read": {
+    "query": {
+     "filters": [
+      {
+       "at": 0,
+       "has": {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice"
+       }
+      }
+     ],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 0,
+         "prop": "customer_id"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 0,
+        "prop": "customer_id",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_HOOLI003"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": []
+    }
+   }
+  },
+  {
+   "id": "cus_HOOLI003/written_off.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_HOOLI003"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_HOOLI003/paid_later.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_HOOLI003"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_HOOLI003/written_off_open.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_HOOLI003"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_HOOLI003/paid_since_march.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_HOOLI003"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-01"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_ELSTRE22/billed.0",
+   "read": {
+    "query": {
+     "filters": [
+      {
+       "at": 0,
+       "has": {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice"
+       }
+      }
+     ],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 0,
+         "prop": "customer_id"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 0,
+        "prop": "customer_id",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_ELSTRE22"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": []
+    }
+   }
+  },
+  {
+   "id": "cus_ELSTRE22/written_off.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_ELSTRE22"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_ELSTRE22/paid_later.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_ELSTRE22"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_ELSTRE22/written_off_open.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_ELSTRE22"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_ELSTRE22/paid_since_march.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_ELSTRE22"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-01"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_BELLHA13/billed.0",
+   "read": {
+    "query": {
+     "filters": [
+      {
+       "at": 0,
+       "has": {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice"
+       }
+      }
+     ],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 0,
+         "prop": "customer_id"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 0,
+        "prop": "customer_id",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_BELLHA13"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": []
+    }
+   }
+  },
+  {
+   "id": "cus_BELLHA13/written_off.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_BELLHA13"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_BELLHA13/paid_later.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_BELLHA13"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_BELLHA13/written_off_open.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_BELLHA13"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_BELLHA13/paid_since_march.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_BELLHA13"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-01"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_INGLEB29/billed.0",
+   "read": {
+    "query": {
+     "filters": [
+      {
+       "at": 0,
+       "has": {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice"
+       }
+      }
+     ],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 0,
+         "prop": "customer_id"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 0,
+        "prop": "customer_id",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_INGLEB29"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": []
+    }
+   }
+  },
+  {
+   "id": "cus_INGLEB29/written_off.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_INGLEB29"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_INGLEB29/paid_later.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_INGLEB29"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_INGLEB29/written_off_open.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_INGLEB29"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_INGLEB29/paid_since_march.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_INGLEB29"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-01"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_YARDLE67/billed.0",
+   "read": {
+    "query": {
+     "filters": [
+      {
+       "at": 0,
+       "has": {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice"
+       }
+      }
+     ],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 0,
+         "prop": "customer_id"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 0,
+        "prop": "customer_id",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_YARDLE67"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": []
+    }
+   }
+  },
+  {
+   "id": "cus_YARDLE67/written_off.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_YARDLE67"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_YARDLE67/paid_later.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_YARDLE67"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_YARDLE67/written_off_open.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_YARDLE67"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_YARDLE67/paid_since_march.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_YARDLE67"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-01"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_KITTER35/billed.0",
+   "read": {
+    "query": {
+     "filters": [
+      {
+       "at": 0,
+       "has": {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice"
+       }
+      }
+     ],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 0,
+         "prop": "customer_id"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 0,
+        "prop": "customer_id",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_KITTER35"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": []
+    }
+   }
+  },
+  {
+   "id": "cus_KITTER35/written_off.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_KITTER35"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_KITTER35/paid_later.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_KITTER35"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_KITTER35/written_off_open.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_KITTER35"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "uncollectible"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "cus_KITTER35/paid_since_march.0",
+   "read": {
+    "query": {
+     "filters": [],
+     "return": {
+      "rows": {
+       "columns": [
+        {
+         "at": 0,
+         "prop": null
+        },
+        {
+         "at": 1,
+         "prop": "created_at"
+        }
+       ],
+       "limit": 3,
+       "order_by": {
+        "at": 1,
+        "prop": "created_at",
+        "desc": true
+       }
+      }
+     },
+     "start": {
+      "ids": [
+       "cus_KITTER35"
+      ],
+      "text": null,
+      "type": "Customer",
+      "where": []
+     },
+     "steps": [
+      {
+       "via": "billed_to",
+       "dir": "in",
+       "to": "Invoice",
+       "where": [
+        {
+         "prop": "status",
+         "op": "=",
+         "value": "paid"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-01"
+        }
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "decision/impact",
+   "read": {
+    "impact": {
+     "change": {
+      "remove": [
+       {
+        "link": "billed_to",
+        "object": {
+         "id": "cus_ZEPHYR70",
+         "type": "Customer"
+        },
+        "subject": {
+         "id": "in_1039",
+         "type": "Invoice"
+        }
+       }
+      ],
+      "unset": []
+     },
+     "watch": {
+      "preds": [
+       "violation:invoice_under_contract"
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

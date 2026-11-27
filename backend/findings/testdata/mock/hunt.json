@@ -1,0 +1,369 @@
+{
+ "about": "The mock's hunt (testdata/mock/hunt.json): a metric goal and a hunt goal over Customer contracts' Stripe rows, and the customers the leads are made for. findings-fixtures reads writes the reads they need, TestMockGolden the leads.",
+ "metric": {
+  "id": "01KB6X2R9E4M8T3Q7W5N0V1CAA",
+  "text": "Bring invoices under contract",
+  "query": {
+   "start": {
+    "type": "Invoice",
+    "where": [],
+    "ids": null,
+    "text": null
+   },
+   "steps": [],
+   "filters": [
+    {
+     "at": 0,
+     "violates": "invoice_under_contract"
+    }
+   ],
+   "return": {
+    "count": {
+     "distinct_at": null
+    }
+   }
+  },
+  "pointer": "/count",
+  "target": {
+   "value": "0",
+   "direction": "decrease"
+  }
+ },
+ "hunt": {
+  "id": "01KB6X2R9E4M8T3Q7W5N0V1CAB",
+  "text": "Find customers whose invoices were written off and never chased",
+  "criteria": {
+   "subject": "Customer",
+   "identity": "customer_id",
+   "match": [
+    {
+     "name": "billed",
+     "any": [
+      {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "in",
+          "to": "Invoice"
+         }
+        }
+       ],
+       "return": {
+        "rows": {
+         "columns": [
+          {
+           "at": 0,
+           "prop": null
+          },
+          {
+           "at": 0,
+           "prop": "customer_id"
+          }
+         ],
+         "limit": 3,
+         "order_by": {
+          "at": 0,
+          "prop": "customer_id",
+          "desc": true
+         }
+        }
+       }
+      }
+     ]
+    }
+   ],
+   "alternatives": [
+    {
+     "name": "recovered",
+     "anchor": {
+      "known": {
+       "name": "written_off",
+       "any": [
+        {
+         "start": {
+          "type": "Customer",
+          "where": [],
+          "ids": null,
+          "text": null
+         },
+         "steps": [
+          {
+           "via": "billed_to",
+           "dir": "in",
+           "to": "Invoice",
+           "where": [
+            {
+             "prop": "status",
+             "op": "=",
+             "value": "uncollectible"
+            }
+           ]
+          }
+         ],
+         "filters": [],
+         "return": {
+          "rows": {
+           "columns": [
+            {
+             "at": 0,
+             "prop": null
+            },
+            {
+             "at": 1,
+             "prop": "created_at"
+            }
+           ],
+           "limit": 3,
+           "order_by": {
+            "at": 1,
+            "prop": "created_at",
+            "desc": true
+           }
+          }
+         }
+        }
+       ],
+       "date": 1
+      }
+     },
+     "absent": [],
+     "success": {
+      "name": "paid_later",
+      "any": [
+       {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "billed_to",
+          "dir": "in",
+          "to": "Invoice",
+          "where": [
+           {
+            "prop": "status",
+            "op": "=",
+            "value": "paid"
+           }
+          ]
+         }
+        ],
+        "filters": [],
+        "return": {
+         "rows": {
+          "columns": [
+           {
+            "at": 0,
+            "prop": null
+           },
+           {
+            "at": 1,
+            "prop": "created_at"
+           }
+          ],
+          "limit": 3,
+          "order_by": {
+           "at": 1,
+           "prop": "created_at",
+           "desc": true
+          }
+         }
+        }
+       }
+      ],
+      "date": 1
+     }
+    },
+    {
+     "name": "not_chased",
+     "anchor": {
+      "known": {
+       "name": "written_off_open",
+       "any": [
+        {
+         "start": {
+          "type": "Customer",
+          "where": [],
+          "ids": null,
+          "text": null
+         },
+         "steps": [
+          {
+           "via": "billed_to",
+           "dir": "in",
+           "to": "Invoice",
+           "where": [
+            {
+             "prop": "status",
+             "op": "=",
+             "value": "uncollectible"
+            }
+           ]
+          }
+         ],
+         "filters": [],
+         "return": {
+          "rows": {
+           "columns": [
+            {
+             "at": 0,
+             "prop": null
+            },
+            {
+             "at": 1,
+             "prop": "created_at"
+            }
+           ],
+           "limit": 3,
+           "order_by": {
+            "at": 1,
+            "prop": "created_at",
+            "desc": true
+           }
+          }
+         }
+        }
+       ],
+       "date": 1
+      }
+     },
+     "absent": [
+      {
+       "name": "paid_since_march",
+       "any": [
+        {
+         "start": {
+          "type": "Customer",
+          "where": [],
+          "ids": null,
+          "text": null
+         },
+         "steps": [
+          {
+           "via": "billed_to",
+           "dir": "in",
+           "to": "Invoice",
+           "where": [
+            {
+             "prop": "status",
+             "op": "=",
+             "value": "paid"
+            },
+            {
+             "prop": "created_at",
+             "op": ">=",
+             "value": "2026-03-01"
+            }
+           ]
+          }
+         ],
+         "filters": [],
+         "return": {
+          "rows": {
+           "columns": [
+            {
+             "at": 0,
+             "prop": null
+            },
+            {
+             "at": 1,
+             "prop": "created_at"
+            }
+           ],
+           "limit": 3,
+           "order_by": {
+            "at": 1,
+            "prop": "created_at",
+            "desc": true
+           }
+          }
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "subjects": [
+  {
+   "type": "Customer",
+   "id": "cus_JESSOP31"
+  },
+  {
+   "type": "Customer",
+   "id": "cus_VANTOR63"
+  },
+  {
+   "type": "Customer",
+   "id": "cus_SILVER55"
+  },
+  {
+   "type": "Customer",
+   "id": "cus_MERRIW39"
+  },
+  {
+   "type": "Customer",
+   "id": "cus_FENNIM23"
+  },
+  {
+   "type": "Customer",
+   "id": "cus_BRIGHT15"
+  },
+  {
+   "type": "Customer",
+   "id": "cus_PEMBER47"
+  },
+  {
+   "type": "Customer",
+   "id": "cus_HOOLI003"
+  },
+  {
+   "type": "Customer",
+   "id": "cus_ELSTRE22"
+  },
+  {
+   "type": "Customer",
+   "id": "cus_BELLHA13"
+  },
+  {
+   "type": "Customer",
+   "id": "cus_INGLEB29"
+  },
+  {
+   "type": "Customer",
+   "id": "cus_YARDLE67"
+  },
+  {
+   "type": "Customer",
+   "id": "cus_KITTER35"
+  }
+ ],
+ "decision": {
+  "removal": {
+   "link": "billed_to",
+   "subject": {
+    "type": "Invoice",
+    "id": "in_1039"
+   },
+   "object": {
+    "type": "Customer",
+    "id": "cus_ZEPHYR70"
+   }
+  },
+  "pred": "violation:invoice_under_contract"
+ }
+}

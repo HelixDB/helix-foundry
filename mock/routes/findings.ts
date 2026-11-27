@@ -29,6 +29,7 @@ import type {
   Segment,
 } from "../findings/types";
 import {
+  admitterOf,
   findingsOn,
   isReplied,
   managerOnly,
@@ -130,7 +131,9 @@ function runOf(st: { run?: FindingRun }, v: Viewer): FindingRun | undefined {
 function shown(s: Scope): Item[] {
   if (!s.st || knobs.findingsRun === "pending") return [];
   const muted = settingsOf(s.o.workspaceId).mutedFamilies;
-  return [...s.st.items.values()].filter((i) => visible(s.v, i, muted));
+  return [...s.st.items.values()].filter((i) =>
+    visible(s.v, i, muted, s.admitted),
+  );
 }
 
 const retryIn = (ms: number) => {
@@ -226,7 +229,8 @@ export const findingsRoutes: MockRoute[] = [
       const all = ordered(shown(s)).filter((i) => {
         const f = i.finding;
         return (
-          (!statuses.length || statuses.includes(toFinding(i, false).status)) &&
+          (!statuses.length ||
+            statuses.includes(toFinding(i, false, s.admitted).status)) &&
           (!kind ||
             kind === "FOUNDRY_FINDING_KIND_UNSPECIFIED" ||
             f.kind === kind) &&
@@ -243,7 +247,7 @@ export const findingsRoutes: MockRoute[] = [
       const page = all.slice(from, from + n);
       const nextFrom = from + n;
       return wired("v1ListFoundryFindingsResponse", {
-        findings: page.map((i) => toFinding(i, false)),
+        findings: page.map((i) => toFinding(i, false, s.admitted)),
         nextPageToken:
           nextFrom < all.length
             ? Buffer.from(JSON.stringify({ from: nextFrom })).toString(
@@ -266,7 +270,7 @@ export const findingsRoutes: MockRoute[] = [
       );
       if (!item) return fail("NOT_FOUND", "finding not found");
       return wired("v1FoundryFindingResponse", {
-        finding: toFinding(item, true),
+        finding: toFinding(item, true, s.admitted),
       });
     },
   },
@@ -395,7 +399,7 @@ export const findingsRoutes: MockRoute[] = [
       // A finding the run ended no longer holds; the next run settles it.
       const holds = item.status.s !== "stale";
       return wired("v1CheckFoundryFindingResponse", {
-        finding: toFinding(item, false),
+        finding: toFinding(item, false, s.admitted),
         holds,
         changes: holds ? [] : lostWords(item),
       });
@@ -421,10 +425,12 @@ export const findingsRoutes: MockRoute[] = [
           ? current(o.id, loadId, versionId, set.agentEnabled)
           : undefined;
         const v = viewerOf(req, m, o.id);
+        const admitted = admitterOf(req, v, o.id, versionId);
         const counts = new Map<string, FindingsCount>();
         if (st && knobs.findingsRun !== "pending")
           for (const i of st.items.values()) {
-            if (!isOpen(i) || !visible(v, i, set.mutedFamilies)) continue;
+            if (!isOpen(i) || !visible(v, i, set.mutedFamilies, admitted))
+              continue;
             const k = `${i.finding.kind}|${i.finding.tab}`;
             const c = counts.get(k) ?? {
               kind: i.finding.kind,
