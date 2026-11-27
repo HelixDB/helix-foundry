@@ -188,7 +188,7 @@ function GoalCard({
     }
   };
   return (
-    <article className="dg-goal" aria-label="Goal">
+    <article className="dg-goal">
       <div className="dg-goal-head">
         <p className="dg-goal-text">{g.text}</p>
         <Tag>
