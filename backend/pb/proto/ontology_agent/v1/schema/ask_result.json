@@ -115,7 +115,7 @@
   ],
   "$defs": {
     "Aggregate": {
-      "description": "An aggregate of a number of each entity, over all of a position's entities or by groups.",
+      "description": "An aggregate of a number of each entity, over all of a position's entities or by groups.\n`fn` names one function and `fns` several (at most 4, each once): every one is computed in\none pass, and answers as [`Answer::Fold`] where it isn't one function of a number.",
       "type": "object",
       "properties": {
         "at": {
@@ -125,11 +125,26 @@
           "minimum": 0
         },
         "fn": {
-          "description": "The function.",
-          "$ref": "#/$defs/Function"
+          "description": "The function: `sum`, `avg`, `min`, `max`, `count` or `var_samp`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Function"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fns": {
+          "description": "Several functions, instead of `fn`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Function"
+          },
+          "maxItems": 4
         },
         "group_by": {
-          "description": "Groups by a property (or `name`) at a position, greatest aggregate first.",
+          "description": "Groups by a property (or `name`, or the entity) at a position.",
           "anyOf": [
             {
               "$ref": "#/$defs/GroupBy"
@@ -175,7 +190,6 @@
         }
       ],
       "required": [
-        "fn",
         "at",
         "group_by",
         "limit"
@@ -307,6 +321,12 @@
               "type": "string",
               "const": "group_count"
             },
+            "skipped": {
+              "description": "For counts by bucket: how many entities are in none, their date not being to the\nday, or absent; 0 (and absent) otherwise.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
             "total_groups": {
               "description": "How many groups there are in all.",
               "type": "integer",
@@ -370,6 +390,12 @@
               "type": "string",
               "const": "grouped_aggregate"
             },
+            "skipped": {
+              "description": "For groups by bucket: how many entities are in no bucket; 0 (and absent) otherwise.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
             "total_groups": {
               "description": "How many groups there are in all.",
               "type": "integer",
@@ -381,6 +407,45 @@
             "kind",
             "groups",
             "total_groups"
+          ]
+        },
+        {
+          "description": "Several functions of a number, a function of a date (its least or greatest day), or\ngroups by entity: each function's result for all the entities and for each group, the\ngroups ranked by the first function.",
+          "type": "object",
+          "properties": {
+            "groups": {
+              "description": "The groups, at most the limit; none for an ungrouped aggregate.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/FoldOut"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "fold"
+            },
+            "skipped": {
+              "description": "For groups by bucket: how many entities are in no bucket; 0 (and absent) otherwise.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "total": {
+              "description": "The results over every entity at the position, those in no group too.",
+              "$ref": "#/$defs/FoldValues"
+            },
+            "total_groups": {
+              "description": "How many groups there are in all.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "groups",
+            "total_groups",
+            "total"
           ]
         }
       ]
@@ -417,6 +482,29 @@
             "list"
           ]
         }
+      ]
+    },
+    "Bucket": {
+      "description": "The calendar buckets of a date property's values: `from` (inclusive) to `to` (exclusive),\neach a whole month, quarter or year of the UTC calendar. A value before `from` is in the\nbucket `before`; one at or after `to`, one that isn't to the day (a date to the month or the\nyear, or any text but `YYYY-MM-DD`) or an absent one is in none, and counted as skipped.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date"
+        },
+        "grain": {
+          "$ref": "#/$defs/Grain"
+        },
+        "to": {
+          "type": "string",
+          "format": "date"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "grain",
+        "from",
+        "to"
       ]
     },
     "Cell": {
@@ -851,12 +939,150 @@
           "required": [
             "violates"
           ]
+        },
+        {
+          "description": "The entity has a fact of a link, relation or rule-defined predicate of two places, in a\ndirection, to an entity of a type: a stated link runs in the store, any other in the\n[`Reader`].",
+          "type": "object",
+          "properties": {
+            "has": {
+              "$ref": "#/$defs/Linked"
+            }
+          },
+          "required": [
+            "has"
+          ]
+        },
+        {
+          "description": "The entity has no such fact.",
+          "type": "object",
+          "properties": {
+            "lacks": {
+              "$ref": "#/$defs/Linked"
+            }
+          },
+          "required": [
+            "lacks"
+          ]
+        },
+        {
+          "description": "A row of this source (a table or table file, by its id) states the entity: creates it, or\nsets a property of it. Rows only: documents never count.",
+          "type": "object",
+          "properties": {
+            "stated_by": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "stated_by"
+          ]
+        },
+        {
+          "description": "No row of this source states the entity.",
+          "type": "object",
+          "properties": {
+            "not_stated_by": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "not_stated_by"
+          ]
         }
       ],
       "required": [
         "at"
       ],
       "unevaluatedProperties": false
+    },
+    "FoldOut": {
+      "description": "One group of a fold.",
+      "type": "object",
+      "properties": {
+        "key": {
+          "description": "The group: a property's value, a bucket's label, or the entity as `{type, id}`; `null`\nfor the entities without a value."
+        },
+        "results": {
+          "description": "Each function's result.",
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Folded"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "skipped": {
+          "description": "How many of the entities a computed measure or a date had no value for (a date not to\nthe day, or absent), so the functions leave them out; 0 (and absent) for a property.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "values": {
+          "description": "How many values the functions are over.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "key",
+        "results",
+        "values"
+      ]
+    },
+    "FoldValues": {
+      "description": "What a fold gave for some entities: each function's result by its name, `null` where it has\nnone (a variance of one value, the least of none). A date's least or greatest is an ISO\nday.",
+      "type": "object",
+      "properties": {
+        "results": {
+          "description": "Each function's result.",
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Folded"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "skipped": {
+          "description": "How many of the entities a computed measure or a date had no value for (a date not to\nthe day, or absent), so the functions leave them out; 0 (and absent) for a property.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "values": {
+          "description": "How many values the functions are over.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "results",
+        "values"
+      ]
+    },
+    "Folded": {
+      "description": "One function's result.",
+      "anyOf": [
+        {
+          "description": "A number.",
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "description": "An ISO day: the least or greatest of a date property's.",
+          "type": "string"
+        }
+      ]
     },
     "Function": {
       "description": "An aggregate's function.",
@@ -880,6 +1106,16 @@
           "description": "The greatest.",
           "type": "string",
           "const": "max"
+        },
+        {
+          "description": "How many values there are.",
+          "type": "string",
+          "const": "count"
+        },
+        {
+          "description": "The sample variance (over n − 1); none over fewer than two values.",
+          "type": "string",
+          "const": "var_samp"
         }
       ]
     },
@@ -913,6 +1149,15 @@
         }
       ]
     },
+    "Grain": {
+      "description": "A calendar grain of buckets: UTC months, quarters or years.",
+      "type": "string",
+      "enum": [
+        "month",
+        "quarter",
+        "year"
+      ]
+    },
     "GroupBy": {
       "description": "What an aggregate groups by.",
       "type": "object",
@@ -923,15 +1168,28 @@
           "format": "uint",
           "minimum": 0
         },
+        "bucket": {
+          "description": "Groups by the calendar bucket of a date or datetime `prop` (see [`GroupCount::bucket`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bucket"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "prop": {
-          "description": "The property, or `name`.",
-          "type": "string"
+          "description": "The property, or `name`; the entity itself (groups of one entity each, named by its\ntype and id) if omitted.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
-        "at",
-        "prop"
+        "at"
       ]
     },
     "GroupCount": {
@@ -943,6 +1201,17 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0
+        },
+        "bucket": {
+          "description": "Counts by the calendar bucket of a date or datetime property's value instead of its\nvalue: labelled `2026-03`, `2026-Q1` or `2026`, `before` for values before `from`;\nentities whose value isn't to the day, or is at or after `to`, are in none and counted\nin the answer's `skipped`. The limit must be at least the buckets and one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bucket"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "limit": {
           "description": "The most groups, 1 to 100.",
@@ -1001,6 +1270,32 @@
           },
           "minProperties": 1
         }
+      ]
+    },
+    "Linked": {
+      "description": "A step an entity may or may not take: what [`Test::Has`] and [`Test::Lacks`] test.",
+      "type": "object",
+      "properties": {
+        "dir": {
+          "description": "`out` from the entity as subject, `in` as object.",
+          "$ref": "#/$defs/Direction"
+        },
+        "to": {
+          "description": "The type at the other end; any the link allows if `null`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "description": "A link, a relation, or a rule-defined predicate of two places.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "via",
+        "dir"
       ]
     },
     "Op": {

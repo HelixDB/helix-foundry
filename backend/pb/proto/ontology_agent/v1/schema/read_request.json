@@ -13,6 +13,7 @@
       "$ref": "#/$defs/ReadLimits",
       "default": {
         "facts": 200000,
+        "helix_requests": 10000,
         "instances": 2000000,
         "per_list": 10000,
         "rounds": 64,
@@ -93,8 +94,25 @@
     "reads"
   ],
   "$defs": {
+    "AdmitRead": {
+      "description": "Reads to ask a verdict of, 1 to [`MAX_ADMITTED`], none of them an `admit`.",
+      "type": "object",
+      "properties": {
+        "items": {
+          "description": "The reads.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadItem"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ]
+    },
     "Aggregate": {
-      "description": "An aggregate of a number of each entity, over all of a position's entities or by groups.",
+      "description": "An aggregate of a number of each entity, over all of a position's entities or by groups.\n`fn` names one function and `fns` several (at most 4, each once): every one is computed in\none pass, and answers as [`Answer::Fold`] where it isn't one function of a number.",
       "type": "object",
       "properties": {
         "at": {
@@ -104,11 +122,26 @@
           "minimum": 0
         },
         "fn": {
-          "description": "The function.",
-          "$ref": "#/$defs/Function"
+          "description": "The function: `sum`, `avg`, `min`, `max`, `count` or `var_samp`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Function"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fns": {
+          "description": "Several functions, instead of `fn`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Function"
+          },
+          "maxItems": 4
         },
         "group_by": {
-          "description": "Groups by a property (or `name`) at a position, greatest aggregate first.",
+          "description": "Groups by a property (or `name`, or the entity) at a position.",
           "anyOf": [
             {
               "$ref": "#/$defs/GroupBy"
@@ -154,10 +187,32 @@
         }
       ],
       "required": [
-        "fn",
         "at"
       ],
       "unevaluatedProperties": false
+    },
+    "Bucket": {
+      "description": "The calendar buckets of a date property's values: `from` (inclusive) to `to` (exclusive),\neach a whole month, quarter or year of the UTC calendar. A value before `from` is in the\nbucket `before`; one at or after `to`, one that isn't to the day (a date to the month or the\nyear, or any text but `YYYY-MM-DD`) or an absent one is in none, and counted as skipped.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date"
+        },
+        "grain": {
+          "$ref": "#/$defs/Grain"
+        },
+        "to": {
+          "type": "string",
+          "format": "date"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "grain",
+        "from",
+        "to"
+      ]
     },
     "Column": {
       "description": "One column of rows: a position's entity, a property of it (`prop`), or a number from two\n(`expr`).",
@@ -566,6 +621,54 @@
           "required": [
             "violates"
           ]
+        },
+        {
+          "description": "The entity has a fact of a link, relation or rule-defined predicate of two places, in a\ndirection, to an entity of a type: a stated link runs in the store, any other in the\n[`Reader`].",
+          "type": "object",
+          "properties": {
+            "has": {
+              "$ref": "#/$defs/Linked"
+            }
+          },
+          "required": [
+            "has"
+          ]
+        },
+        {
+          "description": "The entity has no such fact.",
+          "type": "object",
+          "properties": {
+            "lacks": {
+              "$ref": "#/$defs/Linked"
+            }
+          },
+          "required": [
+            "lacks"
+          ]
+        },
+        {
+          "description": "A row of this source (a table or table file, by its id) states the entity: creates it, or\nsets a property of it. Rows only: documents never count.",
+          "type": "object",
+          "properties": {
+            "stated_by": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "stated_by"
+          ]
+        },
+        {
+          "description": "No row of this source states the entity.",
+          "type": "object",
+          "properties": {
+            "not_stated_by": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "not_stated_by"
+          ]
         }
       ],
       "required": [
@@ -595,7 +698,26 @@
           "description": "The greatest.",
           "type": "string",
           "const": "max"
+        },
+        {
+          "description": "How many values there are.",
+          "type": "string",
+          "const": "count"
+        },
+        {
+          "description": "The sample variance (over n − 1); none over fewer than two values.",
+          "type": "string",
+          "const": "var_samp"
         }
+      ]
+    },
+    "Grain": {
+      "description": "A calendar grain of buckets: UTC months, quarters or years.",
+      "type": "string",
+      "enum": [
+        "month",
+        "quarter",
+        "year"
       ]
     },
     "GroupBy": {
@@ -608,15 +730,28 @@
           "format": "uint",
           "minimum": 0
         },
+        "bucket": {
+          "description": "Groups by the calendar bucket of a date or datetime `prop` (see [`GroupCount::bucket`]).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bucket"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "prop": {
-          "description": "The property, or `name`.",
-          "type": "string"
+          "description": "The property, or `name`; the entity itself (groups of one entity each, named by its\ntype and id) if omitted.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
-        "at",
-        "prop"
+        "at"
       ]
     },
     "GroupCount": {
@@ -628,6 +763,17 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0
+        },
+        "bucket": {
+          "description": "Counts by the calendar bucket of a date or datetime property's value instead of its\nvalue: labelled `2026-03`, `2026-Q1` or `2026`, `before` for values before `from`;\nentities whose value isn't to the day, or is at or after `to`, are in none and counted\nin the answer's `skipped`. The limit must be at least the buckets and one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bucket"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "limit": {
           "description": "The most groups, 1 to 100.",
@@ -728,6 +874,48 @@
         "timeout_secs"
       ]
     },
+    "ImpactChange": {
+      "description": "The facts and values an [`ImpactRead`] takes away, [`MAX_REMOVALS`] at most in all, one at\nleast.",
+      "type": "object",
+      "properties": {
+        "remove": {
+          "description": "Stated facts the load holds, by their link and ends.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FactRef"
+          }
+        },
+        "unset": {
+          "description": "Properties of entities the load holds, whose values go.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/UnsetRead"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ImpactRead": {
+      "description": "What would change if stored facts and property values were taken away: a change that can\nonly remove, so nothing a read of it holds adds a fact or a value.",
+      "type": "object",
+      "properties": {
+        "change": {
+          "description": "What goes.",
+          "$ref": "#/$defs/ImpactChange"
+        },
+        "watch": {
+          "description": "What is compared before and after it.",
+          "$ref": "#/$defs/WatchRead"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "change",
+        "watch"
+      ]
+    },
     "KeyValues": {
       "description": "A key's plain values: the value, or an object of each key property's value.",
       "anyOf": [
@@ -749,11 +937,63 @@
         }
       ]
     },
+    "Linked": {
+      "description": "A step an entity may or may not take: what [`Test::Has`] and [`Test::Lacks`] test.",
+      "type": "object",
+      "properties": {
+        "dir": {
+          "description": "`out` from the entity as subject, `in` as object.",
+          "$ref": "#/$defs/Direction"
+        },
+        "to": {
+          "description": "The type at the other end; any the link allows if `null`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "via": {
+          "description": "A link, a relation, or a rule-defined predicate of two places.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "via",
+        "dir"
+      ]
+    },
     "LoadId": {
       "description": "One load of an approved version into a graph: the id of the backend job that creates it, such as a ULID. One or more printable ASCII characters, no space.",
       "type": "string",
       "minLength": 1,
       "pattern": "^[!-~]+$"
+    },
+    "MeasuresRead": {
+      "description": "A request for the catalogue.",
+      "type": "object",
+      "properties": {
+        "keys": {
+          "description": "The keys to plan, 1 to [`MAX_MEASURE_KEYS`], as [`measure::Key`] writes them (a measure's `measure_key`); the whole\ncatalogue if left out.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "default": null,
+          "items": {
+            "type": "string"
+          }
+        },
+        "syncs": {
+          "description": "The day each table or table file last synced, by the id its mappings read it by: what a\ntype's data ends at, if earlier than the day asked. A source left out limits nothing.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Day"
+          },
+          "default": {}
+        }
+      },
+      "additionalProperties": false
     },
     "Op": {
       "description": "How a condition tests.",
@@ -997,6 +1237,58 @@
           "required": [
             "query"
           ]
+        },
+        {
+          "description": "What taking some stored facts and property values away would change, at the day the\nread was asked: the violations it opens and resolves, or the facts of some predicates\nit gains and loses.",
+          "type": "object",
+          "properties": {
+            "impact": {
+              "$ref": "#/$defs/ImpactRead"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "impact"
+          ]
+        },
+        {
+          "description": "Whether the reader would get the answer a reader of everything gets to each of these\nreads: one verdict each, in order, with no read of the load.",
+          "type": "object",
+          "properties": {
+            "admit": {
+              "$ref": "#/$defs/AdmitRead"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "admit"
+          ]
+        },
+        {
+          "description": "The sections of documents whose text has some words, or the same sections again by\nwhere they were found.",
+          "type": "object",
+          "properties": {
+            "sections": {
+              "$ref": "#/$defs/SectionsRead"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "sections"
+          ]
+        },
+        {
+          "description": "The catalogue of what the load can be measured by, planned from its version: each\nmeasure's typed query to send back as a `query` read, with no read of the graph.",
+          "type": "object",
+          "properties": {
+            "measures": {
+              "$ref": "#/$defs/MeasuresRead"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "measures"
+          ]
         }
       ]
     },
@@ -1009,6 +1301,13 @@
           "type": "integer",
           "format": "uint",
           "default": 200000,
+          "minimum": 1
+        },
+        "helix_requests": {
+          "description": "Requests the whole request may send to Helix: a store that has sent this many refuses\nthe next ([`StoreRead::requests`]).",
+          "type": "integer",
+          "format": "uint64",
+          "default": 10000,
           "minimum": 1
         },
         "instances": {
@@ -1149,6 +1448,184 @@
         "columns"
       ]
     },
+    "SectionRef": {
+      "description": "A section of a document.",
+      "type": "object",
+      "properties": {
+        "document": {
+          "description": "The document.",
+          "type": "string"
+        },
+        "section": {
+          "description": "The section, from 0.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "document",
+        "section"
+      ]
+    },
+    "SectionsRead": {
+      "description": "A read of sections of documents: a search for words, or the sections a search found.\n\nA hit's span, read again, gives the text the search quoted: how a cite replays.",
+      "anyOf": [
+        {
+          "description": "Finds the sections whose text has the words.",
+          "$ref": "#/$defs/SectionsSearch"
+        },
+        {
+          "description": "Reads these sections again, each at the place it was found: what a cite replays as,\nsince a search stops where its time runs out, and a span doesn't.",
+          "type": "object",
+          "properties": {
+            "spans": {
+              "description": "The places, 1 to [`MAX_SECTIONS_SCOPE`].",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SpanRead"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "spans"
+          ]
+        }
+      ]
+    },
+    "SectionsScope": {
+      "description": "The documents a search reads, only those the reader holds.",
+      "oneOf": [
+        {
+          "description": "The documents naming any of these entities, 1 to [`MAX_SECTIONS_SCOPE`], at most\n[`ask::backend::SEARCHES`]'s entities a search.",
+          "type": "object",
+          "properties": {
+            "entities": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EntityLookup"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "entities"
+          ]
+        },
+        {
+          "description": "A document set, by its catalog id.",
+          "type": "object",
+          "properties": {
+            "set": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "set"
+          ]
+        },
+        {
+          "description": "These documents, by id, 1 to [`MAX_SECTIONS_SCOPE`].",
+          "type": "object",
+          "properties": {
+            "documents": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "documents"
+          ]
+        }
+      ]
+    },
+    "SectionsSearch": {
+      "description": "A search of documents' sections for words.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "description": "Where to read from, inclusive: a search's `next`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SectionRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "description": "The most sections to list, 1 to 10.",
+          "type": "integer",
+          "format": "uint32",
+          "default": 10,
+          "minimum": 0
+        },
+        "or": {
+          "description": "More texts to find in the same read: a section with any of them is found. At most 9.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "scope": {
+          "description": "Where to look.",
+          "$ref": "#/$defs/SectionsScope"
+        },
+        "text": {
+          "description": "The words, in order, whatever their case: at most 32, 256 bytes.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "scope"
+      ]
+    },
+    "SpanRead": {
+      "description": "Where a search found its words: byte offsets of a section's text.",
+      "type": "object",
+      "properties": {
+        "document": {
+          "description": "The document.",
+          "type": "string"
+        },
+        "end": {
+          "description": "The end, exclusive.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "section": {
+          "description": "The section, from 0.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "start": {
+          "description": "The first byte.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "document",
+        "section",
+        "start",
+        "end"
+      ]
+    },
     "Start": {
       "description": "Where a query starts.",
       "type": "object",
@@ -1233,6 +1710,25 @@
         "via",
         "dir",
         "to"
+      ]
+    },
+    "UnsetRead": {
+      "description": "One property whose value an [`ImpactRead`] takes away.",
+      "type": "object",
+      "properties": {
+        "entity": {
+          "description": "The entity.",
+          "$ref": "#/$defs/EntityLookup"
+        },
+        "prop": {
+          "description": "The property.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "entity",
+        "prop"
       ]
     },
     "ViewRead": {
@@ -1332,6 +1828,32 @@
         }
       },
       "additionalProperties": false
+    },
+    "WatchRead": {
+      "description": "What an [`ImpactRead`] reports on.",
+      "oneOf": [
+        {
+          "description": "The declared constraints' violations: `opened` and `resolved`.",
+          "type": "string",
+          "const": "constraints"
+        },
+        {
+          "description": "The facts of these predicates (`link:<l>`, `relation:<r>`, `derived:<d>` or\n`violation:<constraint>`), 1 to [`MAX_WATCHED`]: `gained` and `lost`.",
+          "type": "object",
+          "properties": {
+            "preds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "preds"
+          ]
+        }
+      ]
     },
     "WithheldProp": {
       "description": "A property a reader doesn't see at all.",
