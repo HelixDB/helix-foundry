@@ -254,7 +254,7 @@ func (h Hypothesis) NextLook(hist History, asOf Day) (newPoints int, ok bool) {
 }
 
 // SeriesLook runs a series hypothesis' next checkpoint look on its history, nothing else. A trend is
-// a one-sided Mann–Kendall (Yue–Wang) of the points after registration, held when p < AlphaCheckpoint and the Sen
+// a one-sided Mann–Kendall (Yue–Wang, for the series' persistence too) of the points after registration, held when p < AlphaCheckpoint and the Sen
 // sign is the hypothesis' direction; a shift is a one-sided Mann–Whitney of those points against the ones at or
 // before registration. The first look is futile when the Sen sign is opposite or p > 0.3.
 func (h Hypothesis) SeriesLook(hist History, asOf Day, load LoadState) (Look, error) {
@@ -277,13 +277,12 @@ func (h Hypothesis) SeriesLook(hist History, asOf Day, load LoadState) (Look, er
 	}
 	switch t := h.Test.(type) {
 	case model.SeriesTrend:
-		r, err := MannKendall(oa, SerialAR1)
+		up := t.Dir == model.DirUp
+		p, slope, err := trendLook(oa, up, hist.Points())
 		if err != nil {
 			return Look{}, err
 		}
-		up := t.Dir == model.DirUp
-		p := r.OneSided(up)
-		wrongWay := sign(r.Line.Slope) == map[bool]int{true: -1, false: 1}[up]
+		wrongWay := slope == map[bool]int{true: -1, false: 1}[up]
 		if p < AlphaCheckpoint && !wrongWay {
 			ev.Outcome = Held{P: p}
 		} else {
@@ -305,10 +304,11 @@ func (h Hypothesis) SeriesLook(hist History, asOf Day, load LoadState) (Look, er
 		if err != nil {
 			return Look{}, err
 		}
-		if r.P < AlphaCheckpoint {
-			ev.Outcome = Held{P: r.P}
+		p := shiftP(r.P, oa.Len(), hist.Points())
+		if p < AlphaCheckpoint {
+			ev.Outcome = Held{P: p}
 		} else {
-			ev.Outcome = FailedEval{P: r.P, Futile: r.P > FutilityP}
+			ev.Outcome = FailedEval{P: p, Futile: p > FutilityP}
 		}
 	default:
 		return Look{}, fmt.Errorf("%T is no series test", h.Test)

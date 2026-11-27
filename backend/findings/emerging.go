@@ -304,9 +304,9 @@ func EmergingCheck(h Hypothesis, hist History, reset bool) (Recheck, *model.HypD
 	limit := 2 * AlphaPromote
 	switch t := h.Test.(type) {
 	case model.SeriesTrend:
-		r, err := MannKendall(oa, SerialAR1)
 		up := t.Dir == model.DirUp
-		if err == nil && r.OneSided(up) < limit && sign(r.Line.Slope) == map[bool]int{true: 1, false: -1}[up] {
+		p, slope, err := trendLook(oa, up, hist.Points())
+		if err == nil && p < limit && slope == map[bool]int{true: 1, false: -1}[up] {
 			return Recheck{Event: Seen{Strength: Opens{}}}, nil
 		}
 	case model.SeriesShift:
@@ -318,7 +318,7 @@ func EmergingCheck(h Hypothesis, hist History, reset bool) (Recheck, *model.HypD
 		for i, o := range before {
 			bv[i] = o.V
 		}
-		if r, err := MannWhitney(oa.Values(), bv, side); err == nil && r.P < limit {
+		if r, err := MannWhitney(oa.Values(), bv, side); err == nil && shiftP(r.P, oa.Len(), hist.Points()) < limit {
 			return Recheck{Event: Seen{Strength: Opens{}}}, nil
 		}
 	}

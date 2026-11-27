@@ -120,31 +120,101 @@ func TestNotebookPromotesPlantedDrifts(t *testing.T) {
 	}
 }
 
+// familyResult is what a whole ontology's histories did in one notebook.
+type familyResult struct {
+	registered map[string]int       // series -> day index of registration
+	promoted   map[string]int       // series -> day index of promotion
+	looks      map[string][]float64 // series -> p of each checkpoint look
+}
+
+// driveFamily replays a real run's flow over a whole ontology: each day every series is tested together
+// (Benjamini–Hochberg over the family, at most DriftMaxRegistered a run, none for a series already watched),
+// registrations enter one notebook, and every watching hypothesis takes its checkpoint looks. from is the
+// first day a series may register on.
+func driveFamily(t *testing.T, series []goldenSeries, from int) familyResult {
+	t.Helper()
+	res := familyResult{registered: map[string]int{}, promoted: map[string]int{}, looks: map[string][]float64{}}
+	tracks := make([]Track, len(series))
+	byID := map[string]int{}
+	for i, s := range series {
+		tracks[i] = Track{Identity: s.Name, Point: "value", Unit: UnitPercent{}}
+		byID[tracks[i].ID()] = i
+	}
+	var nb Notebook
+	for i := range series[0].Values {
+		d := dayOf(series[0].Start) + Day(i)
+		now := d.Time()
+		var tested []Tested
+		for k, s := range series {
+			var splits []Day
+			if r, ok := res.registered[s.Name]; ok {
+				splits = []Day{dayOf(s.Start) + Day(r)}
+			}
+			var err error
+			tracks[k], _, err = tracks[k].Record(Sample{Day: d, Value: s.Values[i], Load: LoadState{LoadID: "l", Rev: uint64(i + 1)}, Basis: "b"}, d, splits)
+			require.NoError(t, err)
+			if _, watched := res.registered[s.Name]; watched || i < from {
+				continue
+			}
+			if tt, err := tracks[k].Tested(d); err == nil {
+				tested = append(tested, tt)
+			}
+		}
+		if len(tested) > 0 {
+			regs, err := Register(tested, nil)
+			require.NoError(t, err)
+			for _, r := range regs {
+				k := byID[r.Series]
+				h := Hypothesis{Fingerprint: r.Series, Origin: HypDetector{}, Test: r.Test, Registered: Registered{At: now, Load: LoadState{LoadID: "l", Rev: uint64(i + 1)}, Point: d}}
+				if nb2, err := nb.Register(h, now); err == nil {
+					nb, res.registered[series[k].Name] = nb2, i
+				}
+			}
+		}
+		for _, h := range nb.Watching() {
+			k := byID[h.Fingerprint]
+			if _, ok := h.NextLook(tracks[k].History, d); !ok {
+				continue
+			}
+			look, err := h.SeriesLook(tracks[k].History, d, LoadState{LoadID: "l", Rev: uint64(i + 1)})
+			require.NoError(t, err)
+			switch o := look.Outcome.(type) {
+			case Held:
+				res.looks[series[k].Name] = append(res.looks[series[k].Name], o.P)
+			case FailedEval:
+				res.looks[series[k].Name] = append(res.looks[series[k].Name], o.P)
+			}
+			h2, ev := Step(h, look, now)
+			nb = nb.Replace(h2)
+			if _, ok := ev.(StepPromote); ok {
+				res.promoted[series[k].Name] = i
+				nb = nb.Replace(h2.Promoted("fp", now))
+			}
+		}
+	}
+	return res
+}
+
+// The plan's null gate (§14): at most one promotion in 200 null histories, over 180 days of sequential
+// checkpoints. It is run as a real run is (driveFamily), and a series may register on any day, not only the
+// first it can be tested. Persistence is read off the whole stored series (persist.go): the window of the
+// looks alone is too short to see that a random walk is one. The evidence is in ledger/foundry-core.md,
+// "Null gate".
 func TestNotebookNullsPromoteAtMostOnceInTwoHundred(t *testing.T) {
-	// the plan's null fixture: registration is looked at in the first run that can test (day 28); the
-	// hundred random walks are real drifts now and then, which is what the one in 200 allows for
 	percent := loadGolden(t, "null/percent.json")
-	promoted, registered, promotedLate := 0, 0, 0
-	for _, s := range percent.Series {
-		if r := driveNotebook(t, s, false, DriftMinDays); r.promoted >= 0 {
-			promoted++
-		}
-		r := driveNotebook(t, s, false) // registering on any later day too: every extra run is another look
-		if r.registered >= 0 {
-			registered++
-		}
-		if r.promoted >= 0 {
-			promotedLate++
-		}
+	first := driveFamily(t, percent.Series, DriftMinDays)
+	anyDay := driveFamily(t, percent.Series, 0)
+	t.Logf("nulls: registering from day 28: %d registered, %d promoted %v; from any day: %d registered, %d promoted %v",
+		len(first.registered), len(first.promoted), first.promoted, len(anyDay.registered), len(anyDay.promoted), anyDay.promoted)
+	require.LessOrEqual(t, len(first.promoted), 1)
+	require.LessOrEqual(t, len(anyDay.promoted), 1)
+	for name := range anyDay.promoted {
+		require.Contains(t, name, "walk", "a flat series never promotes")
 	}
-	t.Logf("nulls: %d promoted registering on day 28; %d of %d registered and %d promoted registering on any day", promoted, registered, len(percent.Series), promotedLate)
-	require.LessOrEqual(t, promoted, 1)
-	require.LessOrEqual(t, promotedLate, 2, "a flat series never promotes; only a random walk that really drifted does")
+
+	// 20 flat sequences over 180 days, all tested together from day 28
 	seq := loadGolden(t, "null/sequential.json")
-	for _, s := range seq.Series {
-		r := driveNotebook(t, s, false)
-		require.Equal(t, -1, r.promoted, "%s: 180 days of checkpoints on a flat series", s.Name)
-	}
+	require.Empty(t, driveFamily(t, seq.Series, DriftMinDays).promoted)
 	e1 := loadGolden(t, "vc-e1.json").Series[1]
 	require.Equal(t, -1, driveNotebook(t, e1, false).promoted, "E1-null never")
 }

@@ -387,6 +387,18 @@ func (e env) evalTrend(c Trend) (Result, error) {
 	fail := func(f string, a ...any) (Result, error) { return Result{false, fmt.Sprintf(f, a...)}, nil }
 	switch t := c.Test.(type) {
 	case KendallTest:
+		if _, hist := c.Series.(FromHistory); hist && !t.Seasonal {
+			// a stored series: the dependence is read off all of its points, as the notebook's looks do
+			all, err := e.seriesData(c.Series, nil)
+			if err != nil {
+				return Result{}, err
+			}
+			p, slope, err := trendLook(sd.obs, up, obsPoints(all.obs))
+			if err != nil {
+				return fail("%v", err)
+			}
+			return Result{p < alpha && slope == dirNum, fmt.Sprintf("p %.2g, slope sign %d", p, slope)}, nil
+		}
 		var r TrendResult
 		if t.Seasonal {
 			r, err = SeasonalKendall(sd.obs, MonthsPerYear, CovDetrended)
@@ -430,7 +442,8 @@ func (e env) evalTrend(c Trend) (Result, error) {
 		if err != nil {
 			return fail("%v", err)
 		}
-		return Result{r.P < alpha, fmt.Sprintf("p %.2g", r.P)}, nil
+		p := shiftP(r.P, len(after), obsPoints(all.obs))
+		return Result{p < alpha, fmt.Sprintf("p %.2g", p)}, nil
 	case LongTest:
 		a, err := AnalyzeLong(sd.obs, t.Cadence)
 		var tooShort *TooShortError
