@@ -174,8 +174,6 @@ type runCtx struct {
 	lastReason   string
 	storedValues map[string]findings.Measure
 	replayCtx    context.Context
-	// openFingerprints name the identity of each open detector finding found in the catalogue.
-	openFingerprints map[string]string
 
 	// Phases C, D, H: what is to be published.
 	writes     map[string]store.FoundryFindingWrite

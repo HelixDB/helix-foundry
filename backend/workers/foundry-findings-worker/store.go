@@ -54,4 +54,3 @@ type findingsStore interface {
 	ReserveFoundryFindingSpend(ctx context.Context, r model.FoundryFindingsSpendRequest) (model.FoundryFindingsSpendStop, error)
 	SettleFoundryFindingSpend(ctx context.Context, workspaceID, ontologyID string, month time.Time, c model.FoundryFindingsComponent, reserved, used int64) error
 }
-

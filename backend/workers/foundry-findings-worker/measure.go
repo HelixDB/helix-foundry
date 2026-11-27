@@ -35,18 +35,12 @@ func (rc *runCtx) measure(ctx context.Context) error {
 		types[p.Key] = p.Types
 		identities = append(identities, p.Identity)
 	}
-	var goalIDs []findings.GoalID
 	for _, g := range rc.goals {
-		goalIDs = append(goalIDs, g.ID)
 		if p, ok := g.Planned(); ok {
 			identities = append(identities, p.Identity)
 		}
 	}
-	rc.openFingerprints = openIdentities(rc.states, identities, goalIDs)
-	rc.open = map[string]bool{}
-	for _, ident := range rc.openFingerprints {
-		rc.open[ident] = true
-	}
+	rc.open = openIdentities(rc.states, identities)
 
 	last := map[string]findings.Measure{}
 	rc.base = map[string]findings.Measure{}
@@ -128,7 +122,9 @@ func (rc *runCtx) measure(ctx context.Context) error {
 	if err := rc.save(ctx, sel, fresh, byKey, identities); err != nil {
 		return err
 	}
-	rc.markChanged()
+	if err := rc.guardTypes(ctx); err != nil {
+		return err
+	}
 	if stopped != nil && !errors.Is(stopped, errReadsDone) {
 		return stopped
 	}
@@ -317,20 +313,6 @@ func (rc *runCtx) readBatch(ctx context.Context, batch []findings.Planned, fresh
 		fresh[p.Key] = m
 	}
 	return nil
-}
-
-// markChanged is the source-change guard: a type is changed when a measure of it was last measured
-// under another version of the ontology (its mapping may have moved with it).
-func (rc *runCtx) markChanged() {
-	rc.changed = map[string]bool{}
-	for key, m := range rc.cur {
-		b, ok := rc.base[key]
-		if ok && b.VersionID != m.VersionID {
-			for _, t := range m.Types {
-				rc.changed[t] = true
-			}
-		}
-	}
 }
 
 // save stores the run's measures and the history points they add, and reads the series back for

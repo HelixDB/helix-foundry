@@ -396,3 +396,23 @@ func TestNewIsInertWhenOffAndRefusesWhatItNeeds(t *testing.T) {
 	_, err = New(Deps{Cfg: cfg, DB: store.Unimplemented{}})
 	assert.ErrorContains(t, err, "http.listen")
 }
+
+// The identities of the open detector findings are the ones they store, and a planned identity too when a stored
+// one is a variant of it.
+func TestOpenIdentitiesAreTheStoredOnes(t *testing.T) {
+	open := func(kind model.FindingKind, ids ...string) model.FoundryFindingsState {
+		return model.FoundryFindingsState{Kind: kind, Status: model.FindingNew{}, Identities: ids}
+	}
+	got := openIdentities([]model.FoundryFindingsState{
+		open(model.FindingInsight, "count|Invoice"),
+		open(model.FindingChange, "share|Deal|stage|top5", "values|Deal|stage"),
+		open(model.FindingLead, "count|Lead"),
+		open(model.FindingEmerging, "count|Emerging"),
+		{Kind: model.FindingInsight, Status: model.FindingDismissed{}, Identities: []string{"count|Dismissed"}},
+		{Kind: model.FindingInsight, Status: model.FindingStale{Reason: model.StaleNotRefound{}, Was: model.FindingNew{}}, Identities: []string{"count|Stale"}},
+		open(model.FindingInsight),
+	}, []string{"count|Invoice", "share|Deal|stage", "share|Deal", "count|Inv"})
+	assert.Equal(t, map[string]bool{
+		"count|Invoice": true, "share|Deal|stage|top5": true, "values|Deal|stage": true, "share|Deal|stage": true, "share|Deal": true,
+	}, got, "only open insights and changes; a prefix must end at a separator, so count|Inv is not count|Invoice")
+}

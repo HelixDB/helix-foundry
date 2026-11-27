@@ -41,13 +41,14 @@ func asStored(w store.FoundryFindingWrite, status model.FindingStatus, measured 
 		Status: status, Score: w.Score, Relevance: w.Relevance, Magnitude: w.Magnitude, Confidence: w.Confidence, Novelty: w.Novelty, Template: w.Template,
 		Text: w.Text, Body: w.Body, Targets: w.Targets, ReadKeys: w.ReadKeys, QuotedDocs: w.QuotedDocs, Context: w.Context,
 		LastMeasuredAt: measured, LastCheckedAt: measured, FirstSeenAt: measured, LastSeenAt: measured,
-		Proof: &model.FoundryFindingsProof{JSON: w.Proof, Hash: w.ProofHash, AskedOn: w.AskedOn},
+		Identities: identitiesOf(w),
+		Proof:      &model.FoundryFindingsProof{JSON: w.Proof, Hash: w.ProofHash, AskedOn: w.AskedOn},
 	}
 }
 
 func stateOfFinding(f *model.FoundryFinding) model.FoundryFindingsState {
 	return model.FoundryFindingsState{Fingerprint: f.Fingerprint, Kind: f.Kind, Family: f.Family, Status: f.Status, Magnitude: f.Magnitude, Score: f.Score,
-		LastMeasuredAt: f.LastMeasuredAt, LastCheckedAt: f.LastCheckedAt, CheckFailures: f.CheckFailures}
+		LastMeasuredAt: f.LastMeasuredAt, LastCheckedAt: f.LastCheckedAt, CheckFailures: f.CheckFailures, Identities: f.Identities}
 }
 
 var oldState = findings.LoadState{LoadID: "01OLDLOAD00000000000000AAA", Rev: 3}
@@ -185,4 +186,13 @@ func TestSaveListsEveryPlannedKey(t *testing.T) {
 	fx.run(model.FoundryFindingsFull)
 	assert.ElementsMatch(t, []string{"count|Invoice", "breaks|Invoice|paid_after_issued"}, fx.db.saved[0].Planned)
 	assert.Equal(t, findings.MustDay("2026-10-27"), fx.db.saved[0].AsOf)
+}
+
+// identitiesOf are the identities a write stores.
+func identitiesOf(w store.FoundryFindingWrite) []string {
+	var out []string
+	if len(w.Identities) > 0 {
+		_ = json.Unmarshal(w.Identities, &out)
+	}
+	return out
 }

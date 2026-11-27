@@ -67,38 +67,20 @@ func (n *answerNames) Entity(ty, id string) string {
 
 func (n *answerNames) Type(ty string, c decimal.Decimal) string { return n.PlainNames.Type(ty, c) }
 
-// openIdentities are the identities with an open detector finding, found by fingerprint: a
-// finding does not store the identity its signal had, so each catalogue identity is fingerprinted
-// as the kinds, directions and goals a stored finding has (and the suffixes the detectors add),
-// and a stored finding's fingerprint names the identity it matches. A finding whose identity is
-// not in the catalogue is not found (it is unplanned, which the re-check says).
-func openIdentities(states []model.FoundryFindingsState, identities []string, goals []findings.GoalID) map[string]string {
-	open := map[string]model.FoundryFindingsState{}
+// openIdentities are the identities with an open detector finding, from those it stores (the signals it
+// rests on), and each planned identity such an identity is a variant of (a suffixed one: "|seasonal",
+// "|top5"), which selection puts first and hysteresis keeps.
+func openIdentities(states []model.FoundryFindingsState, planned []string) map[string]bool {
+	out := map[string]bool{}
 	for _, s := range states {
-		if _, ok := s.Status.(model.FindingOpen); ok && (s.Kind == model.FindingInsight || s.Kind == model.FindingChange) {
-			open[s.Fingerprint] = s
+		if _, ok := s.Status.(model.FindingOpen); !ok || (s.Kind != model.FindingInsight && s.Kind != model.FindingChange) {
+			continue
 		}
-	}
-	out := map[string]string{}
-	if len(open) == 0 {
-		return out
-	}
-	suffixes := []string{"", "|seasonal", "|top5", "|off_track"}
-	goalSet := append([]findings.GoalID{""}, goals...)
-	for _, id := range identities {
-		for _, suffix := range suffixes {
-			ident := id + suffix
-			for _, goal := range goalSet {
-				for _, probe := range []findings.Candidate{
-					{Body: findings.Insight{}, Signals: []findings.SignalID{findings.SignalID(ident)}, Goal: goal},
-					{Body: findings.Change{Dir: model.DirUp}, Signals: []findings.SignalID{findings.SignalID(ident)}, Dir: model.DirUp, Goal: goal},
-					{Body: findings.Change{Dir: model.DirDown}, Signals: []findings.SignalID{findings.SignalID(ident)}, Dir: model.DirDown, Goal: goal},
-				} {
-					if fp, err := findings.Fingerprint(probe); err == nil {
-						if _, ok := open[fp]; ok {
-							out[fp] = ident
-						}
-					}
+		for _, id := range s.Identities {
+			out[id] = true
+			for _, p := range planned {
+				if id == p || strings.HasPrefix(id, p+"|") {
+					out[p] = true
 				}
 			}
 		}

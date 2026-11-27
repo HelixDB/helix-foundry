@@ -87,6 +87,9 @@ func (rc *runCtx) writeOf(v findings.Verified, event findings.Event) (store.Foun
 	case len(w.Proof) > maxProofBytes:
 		return w, fmt.Errorf("proof is %d bytes", len(w.Proof))
 	}
+	if _, detector := c.Origin.(findings.FromDetector); detector && len(c.Signals) > 0 {
+		w.Identities = jsonOf(c.Signals)
+	}
 	if lead, ok := c.Body.(findings.Lead); ok {
 		identity := lead.Identity
 		if identity == "" {

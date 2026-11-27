@@ -512,6 +512,8 @@ type fixture struct {
 	reads map[string]string
 	// planOverride is the catalogue's answer when a test writes its own.
 	planOverride string
+	// source is the id of the source the plan says fills each type ("src" unless a test names a table's).
+	source string
 }
 
 type planEntry struct {
@@ -563,6 +565,13 @@ func (fx *fixture) setAnswer(key, answer string) {
 	fx.t.Fatalf("no measure %s", key)
 }
 
+func (fx *fixture) sourceID() string {
+	if fx.source == "" {
+		return "src"
+	}
+	return fx.source
+}
+
 func (fx *fixture) planAnswer() string {
 	if fx.planOverride != "" {
 		return fx.planOverride
@@ -571,10 +580,10 @@ func (fx *fixture) planAnswer() string {
 	fills := map[string][]string{}
 	for _, e := range fx.plan {
 		types, _ := json.Marshal(e.types)
-		ms = append(ms, fmt.Sprintf(`{"key":%q,"family":%q,"types":%s,"query":%s,"terminal":"store","time_dependent":%t,"sources":["src"],"requests":1,"basis":%q}`,
-			e.key, e.family, types, e.query, e.timeDep, "basis-"+e.key))
+		ms = append(ms, fmt.Sprintf(`{"key":%q,"family":%q,"types":%s,"query":%s,"terminal":"store","time_dependent":%t,"sources":[%q],"requests":1,"basis":%q}`,
+			e.key, e.family, types, e.query, e.timeDep, fx.sourceID(), "basis-"+e.key))
 		for _, ty := range e.types {
-			fills[ty] = []string{"src"}
+			fills[ty] = []string{fx.sourceID()}
 		}
 	}
 	f, _ := json.Marshal(fills)

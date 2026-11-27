@@ -173,6 +173,9 @@ func (rc *runCtx) touch(f *model.FoundryFinding, proof findings.Proof, ev findin
 		Text: segmentsJSON(proof.Text.Segments(rc.names)), Body: f.Body, Targets: f.Targets, Context: f.Context, ReadKeys: f.ReadKeys, QuotedDocs: f.QuotedDocs,
 		Proof: raw, ProofHash: hashOf(raw), AskedOn: rc.asked.Time(),
 	}
+	if len(f.Identities) > 0 {
+		w.Identities = jsonOf(f.Identities)
+	}
 	if len(w.Proof) > maxProofBytes || len(w.Text) > maxTextBytes {
 		return w, errors.New("too large")
 	}

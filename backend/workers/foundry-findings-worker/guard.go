@@ -1,0 +1,143 @@
+package foundryfindingsworker
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+)
+
+// changedTypes are the types whose change signals the source-change guard holds back, between a baseline
+// load's inputs and the current load's: a source added to or taken from those that fill the type (its
+// tables, or the document sets of one filled by documents), People enrichment applied or not. fills are the
+// sources that fill each type, as the engine plans them. Inputs that cannot be told on one side only change
+// every type; on both sides there is nothing to compare.
+func changedTypes(fills map[string][]string, cur, base access.Inputs) map[string]bool {
+	out := map[string]bool{}
+	if cur.Unknown && base.Unknown {
+		return out
+	}
+	all := cur.Unknown != base.Unknown || cur.Enrichment != base.Enrichment
+	tables := func(in access.Inputs) map[string]bool {
+		m := map[string]bool{}
+		for _, t := range in.Tables {
+			m[ontologyagent.TableSourceID(t.ConnectorID, t.Table)] = true
+		}
+		return m
+	}
+	curT, baseT := tables(cur), tables(base)
+	sameSets := slices.EqualFunc(sortedSets(cur.Sets), sortedSets(base.Sets), func(a, b access.SetRef) bool { return a == b })
+	for ty, sources := range fills {
+		for _, src := range sources {
+			switch {
+			case !curT[src] && !baseT[src]:
+				// not a table: a document set fills it, and the sets are compared as a whole
+				if !sameSets {
+					out[ty] = true
+				}
+			case curT[src] != baseT[src]:
+				out[ty] = true
+			}
+		}
+		if all {
+			out[ty] = true
+		}
+	}
+	return out
+}
+
+func sortedSets(s []access.SetRef) []access.SetRef {
+	out := slices.Clone(s)
+	slices.SortFunc(out, func(a, b access.SetRef) int {
+		if a.SetID != b.SetID {
+			return compareStrings(a.SetID, b.SetID)
+		}
+		return compareStrings(a.ConnectorID, b.ConnectorID)
+	})
+	return out
+}
+
+// unfinishedTypes are the types a table source that has not synced fills: what it holds is not all of it yet.
+func unfinishedTypes(fills map[string][]string, cur access.Inputs, synced map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	pending := map[string]bool{}
+	for _, t := range cur.Tables {
+		if id := ontologyagent.TableSourceID(t.ConnectorID, t.Table); !synced[id] {
+			pending[id] = true
+		}
+	}
+	for ty, sources := range fills {
+		for _, src := range sources {
+			if pending[src] {
+				out[ty] = true
+			}
+		}
+	}
+	return out
+}
+
+// guardTypes marks the types of this run's measures whose change signals the source-change guard holds back:
+// a baseline measured under another version (its mapping may have moved with it), on a load whose inputs for
+// the type differ, or filled by a source that has not finished its first sync.
+func (rc *runCtx) guardTypes(ctx context.Context) error {
+	rc.changed = map[string]bool{}
+	loads := map[string]bool{}
+	for key, m := range rc.cur {
+		b, ok := rc.base[key]
+		if !ok {
+			continue
+		}
+		if b.VersionID != m.VersionID {
+			for _, t := range m.Types {
+				rc.changed[t] = true
+			}
+		}
+		if b.State.LoadID != "" && b.State.LoadID != rc.state.LoadID {
+			loads[b.State.LoadID] = true
+		}
+	}
+	ids := append([]string{rc.state.LoadID}, sortedKeys(loads)...)
+	inputs, err := rc.r.db.ListFoundryLoadInputs(ctx, rc.ws, ids)
+	if err != nil {
+		return fmt.Errorf("read the loads' inputs: %w", err)
+	}
+	cur, haveCur := inputs[rc.state.LoadID]
+	if !haveCur {
+		return nil
+	}
+	synced := map[string]bool{}
+	for src := range rc.syncs {
+		synced[src] = true
+	}
+	for t := range unfinishedTypes(rc.plan.Fills, cur.Inputs, synced) {
+		rc.changed[t] = true
+	}
+	for id := range loads {
+		base, ok := inputs[id]
+		if !ok {
+			continue // a load that is gone: there is nothing to compare with, and no reason to hold a signal back
+		}
+		for t := range changedTypes(rc.plan.Fills, cur.Inputs, base.Inputs) {
+			for key, b := range rc.base {
+				if b.State.LoadID != id {
+					continue
+				}
+				if m, ok := rc.cur[key]; ok && slices.Contains(m.Types, t) {
+					rc.changed[t] = true
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
