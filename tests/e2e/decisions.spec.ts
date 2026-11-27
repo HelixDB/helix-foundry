@@ -248,7 +248,8 @@ test("a lead: why it fits and why it was missed, Following up, a dismissal that 
     main(page)
       .getByText("About")
       .locator("..")
-      .getByRole("link", { name: "Merriweather Pharmacy Ltd" }),
+      .getByRole("link", { name: "Merriweather Pharmacy Ltd" })
+      .first(),
   ).toHaveAttribute("href", /\/explore\/ont_acme_contracts\/entities\//);
   await expect(
     main(page).getByRole("region", { name: "Why it fits" }),
