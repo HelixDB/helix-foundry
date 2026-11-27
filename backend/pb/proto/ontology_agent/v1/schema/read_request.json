@@ -1304,7 +1304,7 @@
           "minimum": 1
         },
         "helix_requests": {
-          "description": "Requests the whole request may send to Helix: a store that has sent this many refuses\nthe next ([`StoreRead::requests`]).",
+          "description": "Requests the reads of the whole request may send to Helix: a store that has sent this many\nfor them refuses the next ([`StoreRead::requests`], less what a read path's own checks\nsent unmetered, [`StoreRead::meter`]).",
           "type": "integer",
           "format": "uint64",
           "default": 10000,

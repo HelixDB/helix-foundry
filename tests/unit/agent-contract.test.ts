@@ -23,7 +23,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("the vendored agent contract", () => {
   it("is 4.36.0, the engine whose Read plans measures and judges what a reader may see", () => {
-    expect(AGENT_CONTRACT_VERSION).toBe("4.36.0 sha256:a5cf1e55e71c016f");
+    expect(AGENT_CONTRACT_VERSION).toBe("4.36.0 sha256:99b6bfb4881593e2");
   });
 
   it("takes asked_at for as_of, and refuses as_of", () => {

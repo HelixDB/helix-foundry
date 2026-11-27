@@ -1913,7 +1913,7 @@
           "$ref": "#/$defs/Query"
         },
         "requests": {
-          "description": "How many Helix requests it takes, when it runs in the store.",
+          "description": "How many Helix requests it takes, when it runs in the store: the most, as a newest value\nsends one fewer where its date's index isn't active yet.",
           "type": [
             "integer",
             "null"
@@ -2437,7 +2437,7 @@
       "type": "object",
       "properties": {
         "helix_requests": {
-          "description": "Requests sent to Helix, each attempt counted, of which the request may send\n`budget.helix_requests`: one past that is refused unsent, as `budget` for the read that\nneeded it.",
+          "description": "Requests sent to Helix, each attempt counted: those of the reads (`requests`, which\n`budget.helix_requests` limits, one past it refused unsent as `budget` for the read that\nneeded it) and the call's own checks of the load and lookups of the entities its reads\nname, which the budget doesn't meter.",
           "type": "integer",
           "format": "uint64",
           "minimum": 0
