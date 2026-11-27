@@ -19,6 +19,9 @@
 #                           FOUNDRY_STACK_GPU=1, which the suite chooses in
 #                           Settings › AI models. Its models stay in the volume
 #                           helix-foundry-stack-ollama between runs.
+#   FOUNDRY_STACK_EXCLUDED=1    the install's provider is an Ollama that nothing serves (the server is never called:
+#                               findings leaves such a provider out from its kind alone): runs
+#                               tests/stack/findings-excluded.spec.ts alone.
 # The upgrade of a Foundry volume to this build's HelixDB:
 #   FOUNDRY_STACK_UPGRADE_FROM=<image>  starts the stack on that HelixDB image (a release, as local/compose.yaml pins it
 #                               before a bump), runs tests/stack/upgrade.spec.ts before, stops the stack, starts the
@@ -74,7 +77,12 @@ fi
 # with FOUNDRY_STACK_MODELS=1, Claude with the ANTHROPIC_API_KEY of this
 # shell. Either way none of another kind's fields from local/.env, which
 # Foundry refuses for Claude.
-if [ -n "${FOUNDRY_STACK_MODELS:-}" ]; then
+if [ -n "${FOUNDRY_STACK_EXCLUDED:-}" ]; then
+  export FOUNDRY_AI_PROVIDER=ollama FOUNDRY_AI_BASE_URL=http://127.0.0.1:11434 FOUNDRY_AI_MODEL=excluded-server \
+    FOUNDRY_AI_API_KEY= FOUNDRY_AI_DRAFT_MODEL= FOUNDRY_AI_ASK_MODEL= FOUNDRY_AI_EXTRACT_MODEL= FOUNDRY_AI_VERIFY_MODEL= \
+    FOUNDRY_AI_REGION= FOUNDRY_AI_ENDPOINT= FOUNDRY_AI_API= FOUNDRY_AI_CONTEXT_TOKENS=
+  FOUNDRY_STACK_SPEC=findings-excluded.spec.ts
+elif [ -n "${FOUNDRY_STACK_MODELS:-}" ]; then
   export FOUNDRY_AI_PROVIDER=anthropic \
     FOUNDRY_AI_API_KEY="${ANTHROPIC_API_KEY:?FOUNDRY_STACK_MODELS needs ANTHROPIC_API_KEY}" \
     FOUNDRY_AI_DRAFT_MODEL=claude-opus-5-5 FOUNDRY_AI_ASK_MODEL=claude-sonnet-5-5 \
@@ -128,7 +136,7 @@ suite() {
 docker run --rm -e FOUNDRY_STACK_UPGRADE_PHASE="${1:-}" --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$PWD":/src:ro -v "$PWD/test-results":/out \
     -e FOUNDRY_STACK_OWNER_TOKEN -e FOUNDRY_INTEGRATION_URL=http://localhost:8081 \
-    -e FOUNDRY_URL=http://localhost:3000 -e FOUNDRY_STACK_MODELS="${FOUNDRY_STACK_MODELS:-}" \
+    -e FOUNDRY_URL=http://localhost:3000 -e FOUNDRY_STACK_MODELS="${FOUNDRY_STACK_MODELS:-}" -e FOUNDRY_STACK_EXCLUDED="${FOUNDRY_STACK_EXCLUDED:-}" \
     -e FOUNDRY_STACK_OWN_KEY="${FOUNDRY_STACK_MODELS:+${ANTHROPIC_API_KEY:-}}" \
     -e FOUNDRY_STACK_OLLAMA_MODEL="${FOUNDRY_STACK_OLLAMA:+$FOUNDRY_OLLAMA_MODEL}" $pass \
     mcr.microsoft.com/playwright:v1.62.0-noble \
