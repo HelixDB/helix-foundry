@@ -51,6 +51,7 @@ func run(args []string) int {
 	only := fs.String("only", "", "replay: print only the signals whose family, key or words hold this text")
 	engine := fs.String("engine", cmp.Or(os.Getenv("FINDINGS_RECORD_ENGINE"), "ontology-agent"), "record: the ontology agent binary that plans each recording's catalogue (the build the stack ran)")
 	out := fs.String("out", "", "swarm: write the verified findings' words here, for hand labelling")
+	trace := fs.String("trace", "", "swarm: write every model call (what it was shown, what it wrote, why it stopped) to this file, one JSON line each")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 64
 	}
@@ -64,7 +65,7 @@ func run(args []string) int {
 	case "gates":
 		rows = Gates(ctx, newPaths(r), *noGo)
 	case "swarm":
-		rows, err = swarmCommand(ctx, newPaths(r), *fixture, *rec, *scripted, *out)
+		rows, err = swarmCommand(ctx, newPaths(r), *fixture, *rec, *scripted, *out, *trace)
 	case "record":
 		return recordCommand(newPaths(r), *dump, *check, *prefix, *engine)
 	case "labels":

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/provider"
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
@@ -40,7 +41,7 @@ func recordingPath(p paths, fixture, rec string) string {
 }
 
 // swarmCommand runs the swarm on a recording with the provider in the environment (or the scripted harness).
-func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScript bool, out string) ([]score.Row, error) {
+func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScript bool, out, trace string) ([]score.Row, error) {
 	if useScript {
 		return []score.Row{SelfTest(ctx)}, nil
 	}
@@ -50,6 +51,15 @@ func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScri
 	set, err := provider.Bindings()
 	if err != nil {
 		return nil, err
+	}
+	if trace != "" {
+		f, err := os.Create(trace)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		var mu sync.Mutex
+		set.Ask, set.Verify = traceBinding(set.Ask, "ask", f, &mu), traceBinding(set.Verify, "verify", f, &mu)
 	}
 	path := recordingPath(p, fixture, recPath)
 	rec, err := score.LoadRecording(path)
@@ -107,7 +117,12 @@ func swarmRows(name string, r SwarmReport, res swarm.Result) []score.Row {
 			decisions++
 		}
 	}
+	var agents []string
+	for _, a := range res.Agents {
+		agents = append(agents, fmt.Sprintf("%s: stopped %s after %d calls, %d reads (%d refused as invalid), $%.4f, %d refused proposals", a.Lens, a.Stop, a.Calls, a.Reads, a.Invalid, float64(a.Spent)/1e6, len(a.Refused)))
+	}
 	rows = append(rows,
+		score.Verdict(name+": lenses", "reported", fmt.Sprintf("%d", len(res.Agents)), true, agents...),
 		score.Verdict(name+": decisions proven", "reported", fmt.Sprintf("%d verified (%d decisions) of %d proposals by %d agents; ended %s", r.Verified, decisions, r.Proposals, r.Agents, r.End), true),
 		score.Verdict(name+": refuters", "reported", fmt.Sprint(r.Refuters), true),
 		score.Verdict(name+": gate drops by reason", "reported", strings.Join(reasons, ", "), true),
