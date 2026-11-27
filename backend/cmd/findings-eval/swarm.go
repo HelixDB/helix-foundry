@@ -135,7 +135,7 @@ func swarmRows(name string, r SwarmReport, res swarm.Result) []score.Row {
 		agents = append(agents, fmt.Sprintf("%s: stopped %s after %d calls, %d reads (%d refused as invalid), $%.4f, %d refused proposals", a.Lens, a.Stop, a.Calls, a.Reads, a.Invalid, float64(a.Spent)/1e6, len(a.Refused)))
 	}
 	rows = append(rows,
-		score.Verdict(name+": lenses", "reported", fmt.Sprintf("%d", len(res.Agents)), true, agents...),
+		score.Verdict(name+": lenses", "reported", strings.Join(agents, "; "), true),
 		score.Verdict(name+": decisions proven", "reported", fmt.Sprintf("%d verified (%d decisions) of %d proposals by %d agents; ended %s", r.Verified, decisions, r.Proposals, r.Agents, r.End), true),
 		score.Verdict(name+": refuters", "reported", fmt.Sprint(r.Refuters), true),
 		score.Verdict(name+": gate drops by reason", "reported", strings.Join(reasons, ", "), true),
