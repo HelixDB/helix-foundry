@@ -97,15 +97,16 @@ func TestDraftToolSchemaShapesEachRole(t *testing.T) {
 			q := anchored(c)["any"].([]any)
 			anchored(c)["any"] = append(q, q[0], q[0], q[0], q[0])
 		},
-		"a criterion with no query":        func(c map[string]any) { anchored(c)["any"] = []any{} },
-		"a name that is no name":           func(c map[string]any) { anchored(c)["name"] = "Passed Deals" },
-		"a field of no grammar":            func(c map[string]any) { c["rank"] = "recency" },
-		"the hunt inside criteria":         func(c map[string]any) { delete(c, "match"); c["criteria"] = map[string]any{} },
-		"a subject that is no type":        func(c map[string]any) { c["subject"] = "Planet" },
-		"a start at a type that is none":   func(c map[string]any) { firstQuery(anchored(c))["start"].(map[string]any)["type"] = "Planet" },
-		"a step along a link that is none": func(c map[string]any) { firstQuery(anchored(c))["steps"].([]any)[0].(map[string]any)["via"] = "knows" },
-		"a step in no direction":           func(c map[string]any) { firstQuery(anchored(c))["steps"].([]any)[0].(map[string]any)["dir"] = "up" },
-		"ids in a start":                   func(c map[string]any) { firstQuery(anchored(c))["start"].(map[string]any)["ids"] = []any{"x"} },
+		"an alternative with no absent list": func(c map[string]any) { delete(alt(c), "absent") },
+		"a criterion with no query":          func(c map[string]any) { anchored(c)["any"] = []any{} },
+		"a name that is no name":             func(c map[string]any) { anchored(c)["name"] = "Passed Deals" },
+		"a field of no grammar":              func(c map[string]any) { c["rank"] = "recency" },
+		"the hunt inside criteria":           func(c map[string]any) { delete(c, "match"); c["criteria"] = map[string]any{} },
+		"a subject that is no type":          func(c map[string]any) { c["subject"] = "Planet" },
+		"a start at a type that is none":     func(c map[string]any) { firstQuery(anchored(c))["start"].(map[string]any)["type"] = "Planet" },
+		"a step along a link that is none":   func(c map[string]any) { firstQuery(anchored(c))["steps"].([]any)[0].(map[string]any)["via"] = "knows" },
+		"a step in no direction":             func(c map[string]any) { firstQuery(anchored(c))["steps"].([]any)[0].(map[string]any)["dir"] = "up" },
+		"ids in a start":                     func(c map[string]any) { firstQuery(anchored(c))["start"].(map[string]any)["ids"] = []any{"x"} },
 		"rows, columns and a limit": func(c map[string]any) {
 			firstQuery(anchored(c))["return"] = map[string]any{"rows": map[string]any{"limit": 3}}
 		},

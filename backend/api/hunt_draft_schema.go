@@ -85,7 +85,7 @@ func draftToolSchema(schema findings.Schema, links []draftLink) json.RawMessage 
 			"identity": names(identifiers),
 			"match":    obj{"type": "array", "minItems": 1, "maxItems": findings.MaxMatch, "items": criterion(false)},
 			"alternatives": obj{"type": "array", "minItems": 1, "maxItems": findings.MaxAlternatives, "items": obj{
-				"type": "object", "additionalProperties": false, "required": []string{"name", "anchor"}, "properties": obj{
+				"type": "object", "additionalProperties": false, "required": []string{"name", "anchor", "absent"}, "properties": obj{
 					"name": name,
 					"anchor": obj{"type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1,
 						"description": "exactly one of decided and known",
