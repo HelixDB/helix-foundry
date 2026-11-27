@@ -86,3 +86,10 @@ func TestSegmentedWindowsArePlannedFromTheValuesMeasured(t *testing.T) {
 	assert.Len(t, keys, 11, "the six measured of the catalogue and the five segmented windows")
 	assert.Contains(t, fx.db.saved[0].Planned, "segmented|window%7CInvoice%7Cissued_on%7C0|status|overdue")
 }
+
+// Keys no run has measured come first: the same first keys every run would never reach the others.
+func TestSegmentedWindowsGoToTheKeysNeverMeasured(t *testing.T) {
+	last := map[string]findings.Measure{"a": {}, "c": {}}
+	assert.Equal(t, []string{"b", "d", "a", "c"}, unmeasuredFirst([]string{"a", "b", "c", "d"}, last), "each part in its order")
+	assert.Equal(t, []string{"x"}, unmeasuredFirst([]string{"x"}, nil))
+}

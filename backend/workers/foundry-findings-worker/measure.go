@@ -140,7 +140,7 @@ func (rc *runCtx) measure(ctx context.Context) error {
 }
 
 // maxSegmentKeys bounds the segmented windows a run plans: five windows of each of five values of a categorical
-// prop, so eight (type, date prop, prop) triples.
+// prop, so eight (type, date prop, prop) triples. A run adds these to its 200 measures.
 const maxSegmentKeys = 200
 
 // segments plans and reads the segmented windows (segment_trend) of what the run measured: the engine's
@@ -155,6 +155,7 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 	if len(keys) == 0 {
 		return nil
 	}
+	keys = unmeasuredFirst(keys, last)
 	keys = keys[:min(len(keys), maxSegmentKeys)]
 	item, err := ontologyagent.NewReads(ontologyagent.MeasuresRead{Keys: keys})
 	if err != nil {
@@ -203,6 +204,20 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 	sel.Picked = append(sel.Picked, planned...)
 	rc.cnt.Selected = len(sel.Picked)
 	return rc.read(ctx, findings.Batch(planned), fresh)
+}
+
+// unmeasuredFirst orders keys so those no run has measured (not in last) come before the rest, each part in its
+// order: the same first keys every run would never reach the others.
+func unmeasuredFirst(keys []string, last map[string]findings.Measure) []string {
+	var fresh, again []string
+	for _, k := range keys {
+		if _, ok := last[k]; ok {
+			again = append(again, k)
+		} else {
+			fresh = append(fresh, k)
+		}
+	}
+	return append(fresh, again...)
 }
 
 // loadPlan reads the catalogue (`measures`) once a run, with the day each table source last synced, and
