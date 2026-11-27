@@ -1338,6 +1338,36 @@
         }
       ]
     },
+    "Family": {
+      "description": "The kind of read a key is, for choosing what to measure.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "volume",
+            "breaks",
+            "mix",
+            "trend",
+            "freshness",
+            "coverage",
+            "flags",
+            "concentration",
+            "outlier",
+            "cycle_time",
+            "segment_trend",
+            "hub",
+            "source_gap",
+            "long_trend",
+            "cohort"
+          ]
+        },
+        {
+          "description": "A goal's own query: no key of the catalogue.",
+          "type": "string",
+          "const": "goal_progress"
+        }
+      ]
+    },
     "Filter": {
       "description": "A test of the entities at a position: `at` and exactly one test.",
       "type": "object",
@@ -1860,8 +1890,8 @@
           "type": "string"
         },
         "family": {
-          "description": "`volume`, `breaks`, `mix`, `trend`, `freshness`, `coverage`, `flags`, `concentration`,\n`outlier`, `cycle_time`, `segment_trend`, `hub`, `source_gap`, `goal_progress`,\n`long_trend` or `cohort`.",
-          "type": "string"
+          "description": "The kind of read it is.",
+          "$ref": "#/$defs/Family"
         },
         "identity": {
           "description": "What a finding's fingerprint uses of it: the key without the grain of a series or a cohort.",
@@ -2221,6 +2251,16 @@
         "rules"
       ]
     },
+    "PredKind": {
+      "description": "What a predicate is.",
+      "type": "string",
+      "enum": [
+        "link",
+        "relation",
+        "derived",
+        "violation"
+      ]
+    },
     "PredOut": {
       "description": "A predicate of the version, as the catalogue shows it.",
       "type": "object",
@@ -2236,8 +2276,8 @@
           "type": "boolean"
         },
         "kind": {
-          "description": "`link`, `relation`, `derived` or `violation`.",
-          "type": "string"
+          "description": "Whether it is a link, a relation, a derived predicate or a violation.",
+          "$ref": "#/$defs/PredKind"
         },
         "name": {
           "description": "`link:<l>`, `relation:<r>`, `derived:<d>` or `violation:<c>`.",
