@@ -160,13 +160,16 @@ export function HuntAuthoring({
     retry: false,
     staleTime: 60_000,
   });
-  const fromDraft =
-    review?.kind === "draft" &&
+  // The draft's own counts stand for criteria still as it drafted them (its
+  // text, read and written again); once a value changes, the dry run's do.
+  const drafted =
     drafting.data?.kind === "draft" &&
-    drafting.data.criteriaJson === json;
+    review?.kind === "draft" &&
+    review.criteria.ok
+      ? { data: drafting.data, json: criteriaJson(review.criteria.value) }
+      : undefined;
   const shown: Shown | undefined =
-    dry.data ??
-    (fromDraft && drafting.data?.kind === "draft" ? drafting.data : undefined);
+    drafted && drafted.json === json ? drafted.data : dry.data;
   const refused = dry.error ? refusal(dry.error, "save") : confirmError;
   const subject = live?.subject ?? builder?.subject ?? "";
   const noun = nounOf(subject);

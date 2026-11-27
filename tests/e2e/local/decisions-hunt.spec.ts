@@ -28,8 +28,10 @@ const test = base.extend<{ fresh: void }>({
 const goals = (page: Page) => page.getByRole("region", { name: "Goals" });
 
 test("builds a hunt by hand with no AI provider", async ({ page }) => {
-  await configure({ loadStepMs: 200, aiDefault: false, findingsAgent: false });
+  await configure({ loadStepMs: 200 });
   await uploadAndLoadContract(page);
+  // The install's provider goes after the load (uploads need one).
+  await configure({ aiDefault: false, findingsAgent: false });
   await page.goto("/ontology/ont_acme_contracts");
   await goals(page).getByRole("button", { name: "New goal" }).click();
   const d = page.getByRole("dialog", { name: "New goal" });
