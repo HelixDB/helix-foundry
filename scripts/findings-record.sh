@@ -166,7 +166,10 @@ serve() {
 
 record_one() {
   f=$1
+  # a run measures at most 200 keys and the catalogue and its segmented windows are ~500, so a snapshot is recorded
+  # as the state after several loads of it: four for Acme, three for the fund
   runs=3
+  [ "$f" = acme ] && runs=4
   snapshots=vc,vc+7d,vc+14d
   vcsql=
   if [ "$f" = vc ] && [ "$scale" = 5k ]; then runs=8; snapshots=vc; vcsql=../tests/findings/vc/5k/vc.sql; fi
