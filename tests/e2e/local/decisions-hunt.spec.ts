@@ -43,7 +43,6 @@ test("builds a hunt by hand with no AI provider", async ({ page }) => {
   await expect(d.getByText("Drafting from your words needs")).toBeVisible();
   await choose(d.getByRole("combobox", { name: "Looking for" }), "Customer");
   const match = d.getByRole("group", { name: "Match 1" });
-  await expect(match.locator(".dg-count")).toContainText(/\d+ customers?/);
   const anchor = d.getByRole("group", { name: "Passed on" });
   await choose(
     anchor.getByRole("combobox", { name: "Follow a link" }),
@@ -53,6 +52,7 @@ test("builds a hunt by hand with no AI provider", async ({ page }) => {
     anchor.getByRole("combobox", { name: "Date column" }),
     "Contract.signed_on",
   );
+  await expect(match.locator(".dg-count")).toContainText(/\d+ customers?/);
   await expect(anchor.locator(".dg-count")).toContainText(/\d+ customers?/);
   await d.getByRole("button", { name: "Confirm criteria" }).click();
   await expect(d).toBeHidden();

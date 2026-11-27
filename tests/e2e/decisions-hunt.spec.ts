@@ -3,6 +3,7 @@ import {
   choose,
   expect,
   loadContracts,
+  csrfToken,
   mock,
   postToWfe,
   signIn,
@@ -77,7 +78,10 @@ test("a draft the model could not make says why, and the builder is still there"
   await expect(
     d.getByRole("status").filter({ hasText: "later-success data" }),
   ).toBeVisible();
-  await expect(d.getByRole("note")).toHaveCount(0);
+  // The caveat that "Missed" needs dated later-success data.
+  await expect(
+    d.getByRole("note").filter({ hasText: "never “Missed”" }),
+  ).toBeVisible();
   await d.getByRole("button", { name: "Build it myself" }).click();
   await expect(d.getByRole("group", { name: "Match 1" })).toBeVisible();
 });
@@ -88,7 +92,7 @@ test("a success with nothing in it shows the data caveat", async ({ page }) => {
   const d = dialog(page);
   await d.getByRole("button", { name: "Draft criteria" }).click();
   await expect(
-    d.getByRole("note").filter({ hasText: "later-success" }),
+    d.getByRole("note").filter({ hasText: "finds no dated rows" }),
   ).toBeVisible();
   await expect(d.getByText("No source fills this yet").first()).toBeVisible();
 });
@@ -108,10 +112,18 @@ test("says when the month's budget is spent", async ({ page }) => {
 });
 
 test("says when a person's drafts for the hour are used", async ({ page }) => {
-  for (let i = 0; i < 5; i++)
-    await postToWfe(page, `${API}/goals:draft-hunt`, {
-      text: "Customers who went cold",
+  // Drafts already made count (the mock keeps them across tests): draft
+  // until the hour's are used.
+  for (let i = 0; i < 7; i++) {
+    const res = await page.request.post(`/papi${API}/goals:draft-hunt`, {
+      data: { text: "Customers who went cold" },
+      headers: {
+        origin: new URL(page.url()).origin,
+        "x-helix-csrf": await csrfToken(page),
+      },
     });
+    if (res.status() === 429) break;
+  }
   await startHunt(page, "Customers who went cold");
   const d = dialog(page);
   await d.getByRole("button", { name: "Draft criteria" }).click();
@@ -136,7 +148,8 @@ test("builds a hunt by hand, counted as it grows, and confirms it", async ({
   await match.getByLabel("currency value").fill("usd");
   await match.getByRole("button", { name: "Add condition" }).click();
   await expect(match).toContainText("Customer.currency is usd");
-  await expect(match.locator(".dg-count")).toContainText(/\d+ customers?/);
+  // Nothing is counted until every criterion can be read.
+  await expect(d).toContainText("Choose a date column for anchor_1");
   // "Passed on": a customer's contract, dated by when it was signed.
   const anchor = d.getByRole("group", { name: "Passed on" });
   await choose(
@@ -147,6 +160,7 @@ test("builds a hunt by hand, counted as it grows, and confirms it", async ({
     anchor.getByRole("combobox", { name: "Date column" }),
     "Contract.signed_on",
   );
+  await expect(match.locator(".dg-count")).toContainText(/\d+ customers?/);
   await expect(anchor.locator(".dg-count")).toContainText(/\d+ customers?/);
   await d
     .getByRole("textbox", { name: "What are you looking for?" })
