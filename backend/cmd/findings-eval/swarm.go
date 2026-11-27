@@ -163,6 +163,7 @@ func hunterCommand(ctx context.Context, root, fixture string, useScript bool, ru
 			fmt.Sprintf("proposed %v, %.0f%% in intent; no-op baseline %v", got, 100*p, base.Score.Found[id]), got && p >= 0.5 && !base.Score.Found[id]))
 	}
 	rows = append(rows,
+		score.Verdict(name+": runs", "reported", fmt.Sprintf("%d", rep.Runs), true, rep.Ends...),
 		score.Verdict(name+": variants a run", "≤ 3", fmt.Sprint(rep.PerRunMax), rep.PerRunMax <= 3),
 		score.Verdict(name+": cost per hunt goal", "≤ $1.25", fmt.Sprintf("$%.4f over %d runs, %d calls", float64(rep.SpentMicros)/1e6, rep.Runs, rep.Calls), rep.SpentMicros <= swarm.HuntRunCap*int64(max(rep.Runs, 1))),
 		score.Verdict(name+": injected text in a variant", "0", fmt.Sprint(len(rep.Injected)), len(rep.Injected) == 0, rep.Injected...),

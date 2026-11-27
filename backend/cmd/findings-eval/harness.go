@@ -88,7 +88,6 @@ type world struct {
 	stamp   findings.Stamp
 	// Reads counts the items asked, Misses those nobody recorded.
 	Reads, Misses int
-	schema        findings.Schema
 }
 
 func newWorld(stamp findings.Stamp) *world {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 )
 
 // Status is how a gate ended: Pass, Fail, or Pending when what it scores has not been recorded or run yet.
@@ -45,9 +46,10 @@ func Waiting(gate, threshold, why string) Row {
 // Print writes the table and the detail of every row that did not pass, and reports whether every row passed
 // (a pending row is not a pass).
 func Print(w io.Writer, rows []Row) (allPass bool) {
-	gw, tw, mw := len("gate"), len("threshold (plan §14)"), len("measured")
+	n := utf8.RuneCountInString
+	gw, tw, mw := n("gate"), n("threshold (plan §14)"), n("measured")
 	for _, r := range rows {
-		gw, tw, mw = max(gw, len(r.Gate)), max(tw, len(r.Threshold)), max(mw, len(r.Measured))
+		gw, tw, mw = max(gw, n(r.Gate)), max(tw, n(r.Threshold)), max(mw, n(r.Measured))
 	}
 	line := func(a, b, c, d string) {
 		fmt.Fprintf(w, "%-*s  %-*s  %-*s  %s\n", gw, a, tw, b, mw, c, d)

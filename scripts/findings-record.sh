@@ -1,0 +1,156 @@
+#!/bin/sh
+# Records the findings fixtures' answers into backend/findings/testdata/{acme,vc}: runs tests/stack/findings-record.spec.ts
+# on a fresh local stack (tests/stack/run.sh, whose images must exist: it builds foundry's from backend/ and takes the
+# site's and the agent's as they are), dumps what the worker measured and published from the stack's MySQL at each phase
+# the spec signals, and assembles the recordings with `findings-eval record`. The detectors and the gate replay them in
+# `go test ./findings` (detect_recorded_test.go) and `findings-eval gates`.
+#
+#   scripts/findings-record.sh                    acme and vc, the no-AI path
+#   scripts/findings-record.sh --ai model         the model path: needs ANTHROPIC_API_KEY in this shell (never printed)
+#   scripts/findings-record.sh --fixture vc --scale 5k
+#                                                 the 5k fund (node scripts/vc-fund.mjs --scale 5k first), 8 runs
+#   scripts/findings-record.sh --check            records again and writes nothing: exit 1 when a recording differs
+#   scripts/findings-record.sh --dry-run          checks the inputs and prints what it would run, starting nothing
+#
+# Idempotent: it wipes the stack's volumes as run.sh does, rewrites every recording it makes from scratch, and a run on the
+# same data makes the same files (loads and versions are named by their order, not their ids). The Acme ontology is pinned
+# to the anchor day (an ontology with a sample generation is asked as of 2026-10-27); the VC one is asked on the day of the
+# run until the worker takes a pinned day, so a VC recording carries that day and --check compares it too.
+set -eu
+cd "$(dirname "$0")/.."
+
+fixture=all
+ai=none
+scale=400
+check=
+dry=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --fixture) fixture=$2; shift ;;
+    --ai) ai=$2; shift ;;
+    --scale) scale=$2; shift ;;
+    --check) check=--check ;;
+    --dry-run) dry=1 ;;
+    -h|--help) sed -n '2,/^set -eu/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 64 ;;
+  esac
+  shift
+done
+case "$fixture" in acme|vc|all) ;; *) echo "--fixture is acme, vc or all" >&2; exit 64 ;; esac
+case "$ai" in none|model) ;; *) echo "--ai is none or model" >&2; exit 64 ;; esac
+case "$scale" in 400|5k) ;; *) echo "--scale is 400 or 5k" >&2; exit 64 ;; esac
+[ "$scale" = 5k ] && [ "$fixture" = all ] && fixture=vc
+fixtures=$fixture
+[ "$fixture" = all ] && fixtures="acme vc"
+
+# What a run needs. A dry run says what is missing and goes on; a real one stops.
+missing=
+need() { [ -e "$1" ] || { echo "missing: $1 ($2)" >&2; missing=1; }; }
+need local/acme/eval/anchor.sql "node scripts/sample-company.mjs --plant"
+need local/acme/eval/anchor+7d.sql "node scripts/sample-company.mjs --plant"
+need local/acme/eval/eval-v1.json "node scripts/sample-company.mjs --plant"
+need tests/findings/vc/vc.sql "node scripts/vc-fund.mjs"
+need tests/findings/vc/planted.json "node scripts/vc-fund.mjs"
+need backend/sample/vc.json "node scripts/vc-fund.mjs"
+if [ "$scale" = 5k ]; then need tests/findings/vc/5k/vc.sql "node scripts/vc-fund.mjs --scale 5k"; fi
+if [ "$ai" = model ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
+  echo "missing: ANTHROPIC_API_KEY in this shell, which --ai model gives the stack as its provider" >&2
+  missing=1
+fi
+[ -z "$dry" ] && for tool in docker go; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "missing: $tool" >&2; missing=1; }
+done
+if [ -n "$missing" ] && [ -z "$dry" ]; then exit 1; fi
+
+# The directory the spec and this script meet in: run.sh mounts test-results as the container's /out.
+dump=test-results/findings-record
+
+# dump_phase writes the measures, findings, runs and goals of an ontology, as JSON lines, at the state the spec waits in.
+dump_phase() {
+  phase=$1
+  ont=$(sed -n 's/.*"ontologyId":"\([^"]*\)".*/\1/p' "$dump/$phase.ready")
+  # FINDINGS_RECORD_MYSQL is a command that reads SQL on stdin and writes its rows as `mysql -N -B --raw` does: a test
+  # points it at another MySQL; the stack's is the default.
+  if [ -z "${FINDINGS_RECORD_MYSQL:-}" ]; then
+    mysql_container=$(docker ps -q -f label=com.docker.compose.project=helix-foundry-stack -f label=com.docker.compose.service=mysql)
+    [ -n "$mysql_container" ] || { echo "the stack's MySQL is not running" >&2; return 1; }
+  fi
+  query() { # name, SQL on stdin
+    if [ -n "${FINDINGS_RECORD_MYSQL:-}" ]; then
+      sh -c "$FINDINGS_RECORD_MYSQL" >"$dump/$phase.$1.jsonl"
+    else
+      docker exec -i "$mysql_container" sh -c 'mysql -uhelix -p"$(cat /secrets/mysql-password)" helix -N -B --raw 2>/dev/null' >"$dump/$phase.$1.jsonl"
+    fi
+  }
+  echo "SELECT JSON_OBJECT('key', key_text, 'identity', identity, 'family', family, 'basis', basis, 'read', read_json, 'answer', answer_json,
+    'failure', failure, 'unfilled', unfilled = 1, 'time_dependent', time_dependent = 1, 'load_id', load_id, 'load_rev', load_rev,
+    'version_id', version_id, 'asked_on', CAST(asked_on AS CHAR), 'prev_basis', prev_basis, 'prev_answer', prev_answer_json,
+    'prev_unfilled', prev_unfilled = 1, 'prev_time_dependent', prev_time_dependent = 1, 'prev_load_id', prev_load_id,
+    'prev_load_rev', prev_load_rev, 'prev_version_id', prev_version_id, 'prev_asked_on', CAST(prev_asked_on AS CHAR))
+    FROM foundry_finding_measures WHERE ontology_id = '$ont' ORDER BY key_text" | query measures
+  echo "SELECT JSON_OBJECT('fingerprint', fingerprint, 'kind', kind, 'family', family, 'origin', origin, 'challenge', challenge,
+    'status', status, 'goal_id', goal_id, 'subject_id', subject_id, 'text_json', text_json, 'body_json', body_json,
+    'targets_json', targets_json, 'quoted_docs', quoted_docs) FROM foundry_findings WHERE ontology_id = '$ont' ORDER BY fingerprint" | query findings
+  echo "SELECT JSON_OBJECT('id', id, 'load_id', load_id, 'load_rev', load_rev, 'version_id', version_id, 'asked_on', CAST(asked_on AS CHAR),
+    'status', status, 'coverage', coverage) FROM foundry_finding_runs WHERE ontology_id = '$ont' ORDER BY started_at" | query runs
+  echo "SELECT JSON_OBJECT('id', id, 'last_hunt', last_hunt, 'variants_json', variants_json) FROM foundry_goals
+    WHERE ontology_id = '$ont' AND kind = 'hunt'" | query goals
+  touch "$dump/$phase.done"
+  echo "dumped $phase ($(wc -l <"$dump/$phase.measures.jsonl") measures, $(wc -l <"$dump/$phase.findings.jsonl") findings)"
+}
+
+record_one() {
+  f=$1
+  runs=3
+  snapshots=vc,vc+7d,vc+14d
+  vcsql=
+  if [ "$f" = vc ] && [ "$scale" = 5k ]; then runs=8; snapshots=vc; vcsql=../tests/findings/vc/5k/vc.sql; fi
+  prefix=
+  [ "$scale" = 5k ] && prefix=--prefix=5k
+  if [ -n "$dry" ]; then
+    echo "would run: FINDINGS_RECORD=$f FINDINGS_RECORD_AI=$ai FINDINGS_RECORD_RUNS=$runs FINDINGS_RECORD_SNAPSHOTS=$snapshots ${vcsql:+FINDINGS_EVAL_VC_SQL=$vcsql }\\"
+    echo "  FOUNDRY_STACK_SPEC=findings-record.spec.ts FOUNDRY_STACK_PROFILES=eval ${ai:+$( [ "$ai" = model ] && echo FOUNDRY_STACK_MODELS=1 )} sh tests/stack/run.sh"
+    echo "would dump the MySQL of each phase the spec signals into $dump, then:"
+    echo "  (cd backend && go run ./cmd/findings-eval record --dump ../$dump ${check:+$check }$prefix)"
+    return 0
+  fi
+  rm -rf "$dump"
+  mkdir -p "$dump"
+  export FINDINGS_RECORD=$f FINDINGS_RECORD_AI=$ai FINDINGS_RECORD_RUNS=$runs FINDINGS_RECORD_SNAPSHOTS=$snapshots
+  export FOUNDRY_STACK_SPEC=findings-record.spec.ts FOUNDRY_STACK_PROFILES=eval
+  export FOUNDRY_STACK_PASS=FINDINGS_RECORD,FINDINGS_RECORD_AI,FINDINGS_RECORD_RUNS,FINDINGS_RECORD_SNAPSHOTS
+  [ "$ai" = model ] && export FOUNDRY_STACK_MODELS=1
+  [ -n "$vcsql" ] && export FINDINGS_EVAL_VC_SQL=$vcsql
+  sh tests/stack/run.sh &
+  stack=$!
+  trap 'kill $stack 2>/dev/null || true' INT TERM
+  # Serve the spec's phases until the run ends.
+  while kill -0 "$stack" 2>/dev/null; do
+    for ready in "$dump"/*.ready; do
+      [ -e "$ready" ] || continue
+      phase=$(basename "$ready" .ready)
+      [ -e "$dump/$phase.done" ] || dump_phase "$phase" || { kill "$stack" 2>/dev/null || true; wait "$stack" 2>/dev/null || true; exit 1; }
+    done
+    sleep 2
+  done
+  status=0
+  wait "$stack" || status=$?
+  trap - INT TERM
+  if [ "$status" -ne 0 ]; then echo "the stack run failed ($status): test-results/stack has its trace" >&2; return "$status"; fi
+  [ -e "$dump/index.json" ] || { echo "the spec wrote no index.json: it did not finish" >&2; return 1; }
+  # shellcheck disable=SC2086
+  (cd backend && go run ./cmd/findings-eval record --dump "../$dump" $check $prefix)
+}
+
+if [ -n "${FINDINGS_RECORD_DUMP_ONLY:-}" ]; then
+  # test hook: dump the phase of this name (its <phase>.ready is in $dump) and stop
+  dump_phase "$FINDINGS_RECORD_DUMP_ONLY"
+  exit 0
+fi
+for f in $fixtures; do record_one "$f"; done
+if [ -n "$dry" ]; then
+  [ -n "$missing" ] && echo "(dry run: the inputs above are missing)"
+  echo "then: (cd backend && go run ./cmd/findings-eval gates)"
+  exit 0
+fi
+echo "recorded. Now: (cd backend && go test ./findings -run TestDetectRecorded -v && go run ./cmd/findings-eval gates)"

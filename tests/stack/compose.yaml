@@ -25,9 +25,67 @@ services:
       POSTGRES_USER: vc
       POSTGRES_PASSWORD: vc
     volumes:
-      ["../tests/findings/vc/vc.sql:/docker-entrypoint-initdb.d/vc.sql:ro"]
+      [
+        "${FINDINGS_EVAL_VC_SQL:-../tests/findings/vc/vc.sql}:/docker-entrypoint-initdb.d/vc.sql:ro",
+      ]
     tmpfs: ["/var/lib/postgresql/data"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U vc -d vc"]
+      interval: 2s
+      retries: 30
+  # The same fund a week and two weeks on, and Acme's planted eval snapshots
+  # (scripts/sample-company.mjs --plant) at the anchor and a week later: the
+  # findings recording points its connector at them in turn
+  # (scripts/findings-record.sh). crm_accounts.csv, the eval-only table file,
+  # is one more table of the Acme database ({{table:crm_accounts}}), so the
+  # source gap (P11) is a gap between two sources of Account.
+  vc-db-7d:
+    profiles: [eval]
+    image: postgres:16
+    environment: { POSTGRES_DB: vc, POSTGRES_USER: vc, POSTGRES_PASSWORD: vc }
+    volumes:
+      - "../tests/findings/vc/vc+7d.sql:/docker-entrypoint-initdb.d/vc.sql:ro"
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vc -d vc"]
+      interval: 2s
+      retries: 30
+  vc-db-14d:
+    profiles: [eval]
+    image: postgres:16
+    environment: { POSTGRES_DB: vc, POSTGRES_USER: vc, POSTGRES_PASSWORD: vc }
+    volumes:
+      - "../tests/findings/vc/vc+14d.sql:/docker-entrypoint-initdb.d/vc.sql:ro"
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vc -d vc"]
+      interval: 2s
+      retries: 30
+  acme-eval-db:
+    profiles: [eval]
+    image: postgres:16
+    environment:
+      { POSTGRES_DB: acme, POSTGRES_USER: acme, POSTGRES_PASSWORD: acme }
+    volumes:
+      - "../local/acme/eval/anchor.sql:/docker-entrypoint-initdb.d/10-acme.sql:ro"
+      - "../tests/stack/eval-crm-accounts.sql:/docker-entrypoint-initdb.d/20-crm.sql:ro"
+      - "../local/acme/eval/crm_accounts.csv:/eval/crm_accounts.csv:ro"
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U acme -d acme"]
+      interval: 2s
+      retries: 30
+  acme-eval-db-7d:
+    profiles: [eval]
+    image: postgres:16
+    environment:
+      { POSTGRES_DB: acme, POSTGRES_USER: acme, POSTGRES_PASSWORD: acme }
+    volumes:
+      - "../local/acme/eval/anchor+7d.sql:/docker-entrypoint-initdb.d/10-acme.sql:ro"
+      - "../tests/stack/eval-crm-accounts.sql:/docker-entrypoint-initdb.d/20-crm.sql:ro"
+      - "../local/acme/eval/crm_accounts.csv:/eval/crm_accounts.csv:ro"
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U acme -d acme"]
       interval: 2s
       retries: 30

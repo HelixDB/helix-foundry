@@ -261,3 +261,30 @@ HTTP clients POST `/v1/ontologies/{ontologyId}/ask` with a bearer, `Idempotency-
 The standalone install's confirmation table uses the directory's separate migration sequence. Hosted continues using its existing confirmation RPCs. Local setup supports connectors and documents, with API sources still disabled. `local/compose.yaml` publishes the install's listener on the host's loopback (`FOUNDRY_MCP_PORT` moves it): the Assistant's helper on the owner's computer reaches Foundry there, outside Docker. MCP, HTTP Ask and the helper's routes on it answer only for loopback, `host.docker.internal` and the host of `local.site_origin`, and refuse cross-origin requests; the site's routes are limited by the token, the helper's by tokens of their own.
 
 Release the shared module first, then pin that commit in hosted Helix's Go/Bazel dependencies. For development across both checkouts, an untracked Go workspace can include each backend module; this does not replace the published module pin for CI. Hosted HTTP exposure uses `foundryAskHTTP.enabled` on the existing MCP ingress, enabled in development and disabled by default. No new DNS, TLS certificate, worker or ontology-agent release is needed. Publish immutable backend/site images and update the local Compose pins after testing. Roll back image pins or disable the HTTP ingress flag; retain existing volumes and the additive local confirmation table.
+
+## Findings eval
+
+`cmd/findings-eval` is what decides whether decision discovery is done (plan §14). One table of every deterministic gate, with the plan's threshold, what was measured and pass, fail or pending (its recording does not exist yet); it exits 0, 1 on a failure, 2 when only pending rows remain.
+
+```sh
+cd backend
+go run ./cmd/findings-eval gates            # every gate; add --no-go to skip the Go tests that are gates
+go run ./cmd/findings-eval swarm --scripted # the swarm harness on a scripted model: no key, runs in CI
+go run ./cmd/findings-eval hunter --fixture vc --scripted
+```
+
+| Gate | Where it runs | Pass means |
+|---|---|---|
+| Planted Acme (P1–P5, P9–P13 recall; P6 suppressed, P7 retargeted; P8, P14; fingerprint churn) | `gates`, `go test ./findings -run TestDetectRecorded` on `findings/testdata/acme` | the numbers equal the generator's SQL (`local/acme/eval/planted.json`) |
+| VC missed deals (leads = the predicate on the base, +7d and +14d snapshots, no-AI and model paths; X-plants never leads; X6 never re-raised; V3 cites a Press span; success coverage; T1–T6; 5k) | `gates` on `findings/testdata/vc` | precision and recall 100% against `tests/findings/vc/planted.json` |
+| Gate mutation | `go test ./findings -run TestGateMutationSweep -v` (`gate_mutation_test.go`) | every mutation of every gold finding is rejected: `GATE-MUTATION-TOTAL n/n` |
+| Leak matrix | `go test ./api -run TestFindingsLeakMatrix` (`findings_leak_test.go`) | 90 cells (grantee × family × reach × evidence kind × free text, with the counts around them) leak nothing through the API's `admit` path |
+| Null fixtures, history goldens (P15, P16, E1) | core's tests, run by `gates` | the goldens equal; at most 1 null promotion in 200 |
+| Swarm and hunter harness | `gates`, `swarm --scripted`, `hunter --scripted` | the real gate rejects forged proposals, a bluff changes nothing, caps stop only model work, a no-op model scores 0 |
+| Swarm and hunters with a model | `swarm`, `hunter --fixture vc` | decisions proven, refuter outcomes, gate drops by reason, cost per run against the caps, no number or noun from model text, injected text (X9, X14) produces no finding; V6, V7 and X13 proposed within 3 runs against a no-op baseline of 0 |
+
+A model-backed run takes its provider from the environment the worker takes it from (`HELIX_FOUNDRY__AI__DEFAULT__PROVIDER`, `…__API_KEY`, `…__MODELS__ASK` and `…__VERIFY`, or the stack's `FOUNDRY_AI_PROVIDER`, `FOUNDRY_AI_API_KEY`, `FOUNDRY_AI_ASK_MODEL`, `FOUNDRY_AI_VERIFY_MODEL`); the key is handed to the client and never printed. `swarm` reads from a recording (`--recording`, default `findings/testdata/acme/anchor.json`): a read the recording does not hold comes back `not_recorded`, as a read the engine could not answer does.
+
+### Recordings
+
+`scripts/findings-record.sh` (on the EC2 box, once `pnpm e2e:stack`'s images build) runs `tests/stack/findings-record.spec.ts` on a fresh stack, dumps what the worker measured and published from the stack's MySQL at each phase the spec signals, and `findings-eval record` assembles the files in `findings/testdata/{acme,vc}`. `--check` records again and writes nothing (exit 1 when a recording differs), `--dry-run` checks the inputs, `--ai model` records the model path (needs `ANTHROPIC_API_KEY` in the shell), `--scale 5k` the 5k fund. Loads and versions are named by their order, not their ids, so the same data makes the same files.

@@ -226,6 +226,8 @@ type HunterReport struct {
 	Calls       int
 	// Injected lists variants whose delta carries the text of an injected memo or entity name.
 	Injected []string
+	// Ends are how each run ended (its stop and end reasons, and what it refused).
+	Ends []string
 }
 
 // RunHunter runs the hunter up to `runs` times over the fixture (each run refuses what the earlier ones proposed,
@@ -241,6 +243,7 @@ func (fx *vcFixture) RunHunter(ctx context.Context, ask llm.Binding, runs int) (
 			return rep, err
 		}
 		rep.Runs++
+		rep.Ends = append(rep.Ends, fmt.Sprintf("run %d: stop %v, end %v, done %v, refused %v", i+1, res.Stop, res.End, res.Done, res.Refused))
 		rep.SpentMicros += res.Spent
 		rep.Calls += res.Calls
 		rep.PerRunMax = max(rep.PerRunMax, len(res.Variants))

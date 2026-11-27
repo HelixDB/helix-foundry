@@ -40,6 +40,7 @@ func run(args []string) int {
 	runs := fs.Int("runs", 3, "hunter: runs allowed to propose the planted variants")
 	dump := fs.String("dump", "", "record: the directory the stack run dumped its phases to (index.json and <phase>.*.jsonl)")
 	check := fs.Bool("check", false, "record: compare with the recordings in testdata and write nothing; exit 1 when they differ")
+	prefix := fs.String("prefix", "", "record: name the vc recordings from this prefix (5k for the 5k fixture) instead of vc")
 	out := fs.String("out", "", "swarm: write the verified findings' words here, for hand labelling")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 64
@@ -56,7 +57,7 @@ func run(args []string) int {
 	case "swarm":
 		rows, err = swarmCommand(ctx, newPaths(r), *fixture, *rec, *scripted, *out)
 	case "record":
-		return recordCommand(newPaths(r), *dump, *check)
+		return recordCommand(newPaths(r), *dump, *check, *prefix)
 	case "hunter":
 		rows, err = hunterCommand(ctx, r, *fixture, *scripted, *runs)
 	default:

@@ -19,6 +19,12 @@
 #                           FOUNDRY_STACK_GPU=1, which the suite chooses in
 #                           Settings › AI models. Its models stay in the volume
 #                           helix-foundry-stack-ollama between runs.
+# For the findings recording (scripts/findings-record.sh), which runs only
+# its own spec and reads the stack's MySQL while it runs:
+#   FOUNDRY_STACK_SPEC=<file>   runs that spec of tests/stack alone;
+#   FOUNDRY_STACK_PROFILES=eval starts the eval databases (acme-eval-db, vc-db);
+#   FOUNDRY_STACK_PASS=A,B      passes those environment variables to the suite
+#                               (FINDINGS_RECORD, FINDINGS_RECORD_RUNS, ...).
 set -eu
 cd "$(dirname "$0")/../.."
 # Its own project, so wiping its volumes never touches an installation. The
@@ -36,9 +42,9 @@ if [ -z "${FOUNDRY_IMAGE:-}" ]; then
 fi
 compose="docker compose -p helix-foundry-stack -f local/compose.yaml -f tests/stack/compose.yaml"
 # Ollama's profile, overriding local/.env's.
-export COMPOSE_PROFILES=
+export COMPOSE_PROFILES="${FOUNDRY_STACK_PROFILES:-}"
 if [ -n "${FOUNDRY_STACK_OLLAMA:-}" ]; then
-  export COMPOSE_PROFILES=ollama \
+  export COMPOSE_PROFILES="ollama${FOUNDRY_STACK_PROFILES:+,$FOUNDRY_STACK_PROFILES}" \
     FOUNDRY_OLLAMA_MODEL="${FOUNDRY_STACK_OLLAMA_MODEL:-qwen3.5:4b}" \
     FOUNDRY_OLLAMA_DIGEST=
   compose="$compose -f tests/stack/ollama.yaml"
@@ -74,11 +80,11 @@ export FOUNDRY_LOCAL_TOKEN= FOUNDRY_S3_SECRET= FOUNDRY_MYSQL_PASSWORD= FOUNDRY_C
   FOUNDRY_MCP_PORT=
 # With the profile on, so a last run's Ollama goes too. This also takes back
 # the ports of a run that was killed before it could stop.
-COMPOSE_PROFILES=ollama $compose down -v --remove-orphans
+COMPOSE_PROFILES=ollama,eval $compose down -v --remove-orphans
 # Stop this run's containers however it ends, keeping its volumes and its exit
 # status. A shell runs its EXIT trap on a signal only if a trap for that signal
 # exits (dash, /bin/sh on Linux).
-trap 'status=$?; trap - EXIT; COMPOSE_PROFILES=ollama $compose down --remove-orphans || true; exit $status' EXIT
+trap 'status=$?; trap - EXIT; COMPOSE_PROFILES=ollama,eval $compose down --remove-orphans || true; exit $status' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 $compose up -d --wait
@@ -97,13 +103,19 @@ fi
 # Playwright clears its output directory first, which it can't do to a mount
 # point it doesn't own the parent of: the mount is the parent.
 mkdir -p test-results
+# Environment variables named by FOUNDRY_STACK_PASS reach the suite as they are.
+pass=""
+for name in $(printf '%s' "${FOUNDRY_STACK_PASS:-}" | tr ',' ' '); do
+  pass="$pass -e $name"
+done
+# shellcheck disable=SC2086
 docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
   -v "$PWD":/src:ro -v "$PWD/test-results":/out \
   -e FOUNDRY_STACK_OWNER_TOKEN -e FOUNDRY_INTEGRATION_URL=http://localhost:8081 \
   -e FOUNDRY_URL=http://localhost:3000 -e FOUNDRY_STACK_MODELS="${FOUNDRY_STACK_MODELS:-}" \
   -e FOUNDRY_STACK_OWN_KEY="${FOUNDRY_STACK_MODELS:+${ANTHROPIC_API_KEY:-}}" \
-  -e FOUNDRY_STACK_OLLAMA_MODEL="${FOUNDRY_STACK_OLLAMA:+$FOUNDRY_OLLAMA_MODEL}" \
+  -e FOUNDRY_STACK_OLLAMA_MODEL="${FOUNDRY_STACK_OLLAMA:+$FOUNDRY_OLLAMA_MODEL}" $pass \
   mcr.microsoft.com/playwright:v1.62.0-noble \
   sh -c 'mkdir /tmp/site && tar -C /src --exclude=./node_modules --exclude="./.next*" --exclude=./test-results -cf - . | tar -C /tmp/site -xf - &&
     cd /tmp/site && corepack pnpm install --frozen-lockfile --silent &&
-    corepack pnpm exec playwright test -c playwright.stack.config.ts --output /out/stack'
+    corepack pnpm exec playwright test -c playwright.stack.config.ts --output /out/stack "$@"' sh ${FOUNDRY_STACK_SPEC:+"tests/stack/$FOUNDRY_STACK_SPEC"}

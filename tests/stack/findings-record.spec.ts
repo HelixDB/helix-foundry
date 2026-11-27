@@ -1,0 +1,438 @@
+import { expect, test, type Page } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+// Records the findings fixtures for backend/findings/testdata (scripts/findings-record.sh runs it, and dumps the
+// stack's MySQL while it waits at each phase). FINDINGS_RECORD is acme or vc; without it every test skips.
+//
+// It drives the real stack through its REST API as an owner does: a PostgreSQL connector to the eval database, an
+// ontology on a new database, the fixture's ready-made version, a load, and the findings run that follows. At each
+// phase it writes <phase>.ready beside its index.json and waits for scripts/findings-record.sh to write <phase>.done
+// once it has dumped the measures, findings, runs and goals of that moment. FINDINGS_RECORD_AI=model turns the
+// workspace's "Find decisions with AI" on (the stack must run FOUNDRY_STACK_MODELS=1); anything else records the
+// no-AI path.
+//   acme: anchor (eval-v1), anchor+7d (eval-v2, the connector pointed at the week's database), reload-1..5 (the
+//         same version loaded again);
+//   vc:   the hunt goal confirmed, the seeded dismissals (X6, X13) made, then three runs of each snapshot (the fund
+//         as it was, a week on, two weeks on); with the model, the hunter's variants confirmed (V6, V7) and a run.
+
+const record = process.env.FINDINGS_RECORD || "";
+const model = process.env.FINDINGS_RECORD_AI === "model";
+const out = process.env.FINDINGS_RECORD_DIR || "/out/findings-record";
+const runs = Number(process.env.FINDINGS_RECORD_RUNS || 3);
+const reloads = Number(process.env.FINDINGS_RECORD_RELOADS || 5);
+const path = (...p: string[]) => join(process.cwd(), ...p);
+
+test.describe.configure({ mode: "serial" });
+test.skip(!record, "FINDINGS_RECORD=acme|vc records the fixtures");
+
+type Json = any;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const phases: string[] = [];
+const recordings: {
+  name: string;
+  phases: string[];
+  variants_phase?: string;
+  confirmed?: string[];
+}[] = [];
+
+let page: Page;
+let origin = "";
+let csrf = "";
+let ws = "";
+let ontologyId = "";
+let connectorId = "";
+
+async function call(method: string, p: string, body?: Json): Promise<Json> {
+  const res = await page.request.fetch(`${origin}/papi${p}`, {
+    method,
+    headers: {
+      origin,
+      "x-helix-csrf": csrf,
+      "content-type": "application/json",
+    },
+    data: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  expect(res.status(), `${method} ${p}: ${text}`).toBeLessThan(300);
+  return text ? JSON.parse(text) : {};
+}
+const f = (p: string) => `/v1/workspaces/${ws}/foundry${p}`;
+const o = (p: string) => f(`/ontologies/${ontologyId}${p}`);
+
+// until polls fn every 3 s until it returns a value, for at most `minutes`.
+async function until<T>(
+  what: string,
+  minutes: number,
+  fn: () => Promise<T | undefined>,
+): Promise<T> {
+  const end = Date.now() + minutes * 60_000;
+  for (;;) {
+    const v = await fn();
+    if (v !== undefined) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(3000);
+  }
+}
+
+// phase tells scripts/findings-record.sh to dump the ontology now and waits for it to have.
+async function phase(name: string) {
+  mkdirSync(out, { recursive: true });
+  writeFileSync(
+    join(out, `${name}.ready`),
+    JSON.stringify({ ontologyId, workspaceId: ws }),
+  );
+  await until(`the dump of ${name}`, 10, async () =>
+    existsSync(join(out, `${name}.done`)) ? true : undefined,
+  );
+  phases.push(name);
+}
+function saveIndex() {
+  writeFileSync(
+    join(out, "index.json"),
+    JSON.stringify({ fixture: record, recordings }, null, 1),
+  );
+}
+
+// tableSource is the id the engine knows a connector table by (ontologyagent.TableSourceID).
+const tableSource = (table: string) =>
+  "src_" +
+  createHash("sha256")
+    .update(`${connectorId}\0${table}`)
+    .digest("hex")
+    .slice(0, 16);
+
+function bundle(file: string, tables: string[]): Json {
+  let text = readFileSync(path(file), "utf8");
+  for (const t of tables)
+    text = text.split(`{{table:${t}}}`).join(tableSource(t));
+  const left = text.match(/\{\{[^}]*\}\}/);
+  if (left) throw new Error(`${file} names ${left[0]}, which nothing fills`);
+  return JSON.parse(text);
+}
+
+const postgres = (host: string, db: string) => ({
+  postgres: {
+    host,
+    port: 5432,
+    database: db,
+    user: db,
+    password: db,
+    disableTls: true,
+  },
+});
+
+async function sync() {
+  const { sync: s } = await call(
+    "POST",
+    f(`/connectors/${connectorId}:sync`),
+    {},
+  );
+  await until("the connector's sync", 10, async () => {
+    const { sync: now } = await call("GET", f(`/connector-syncs/${s.id}`));
+    if (now.status === "CONNECTOR_SYNC_STATUS_FAILED")
+      throw new Error(`sync failed: ${now.error}`);
+    return now.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED" ? true : undefined;
+  });
+}
+
+// load makes a version current and loads it, and returns the load's id once it is ready.
+async function load(
+  definition: Json | null,
+  versionId = "",
+): Promise<{ versionId: string; loadId: string }> {
+  if (definition) {
+    const v = await call("POST", o("/versions"), { definition });
+    versionId = (v.version ?? v).id;
+    await call("POST", o(":set-current"), { versionId });
+  }
+  const l = await call("POST", o("/loads"), {
+    versionId,
+    clientToken: `rec-${Date.now()}-${Math.random()}`,
+  });
+  const loadId = (l.load ?? l).id;
+  await until("the load", 30, async () => {
+    const { load: now } = await call("GET", o(`/loads/${loadId}`));
+    if (["failed", "delete_failed"].includes(now.status))
+      throw new Error(`the load ${now.status}`);
+    return now.status === "ready" || now.status === "partial"
+      ? true
+      : undefined;
+  });
+  await call("POST", o(`/loads/${loadId}:set-current`), {}).catch(
+    () => undefined,
+  );
+  return { versionId, loadId };
+}
+
+// published waits for the findings run of a load to be published and returns its findings.
+async function published(loadId: string, minutes = 30): Promise<Json> {
+  return until("the findings run of the load", minutes, async () => {
+    const r = await call("GET", o("/findings?pageSize=200"));
+    const run = r.latestRun;
+    if (
+      run?.loadId === loadId &&
+      run.status === "FOUNDRY_FINDING_RUN_STATUS_PUBLISHED"
+    )
+      return r;
+    if (
+      run?.loadId === loadId &&
+      [
+        "FOUNDRY_FINDING_RUN_STATUS_FAILED",
+        "FOUNDRY_FINDING_RUN_STATUS_STALE",
+      ].includes(run.status)
+    )
+      throw new Error(`the findings run ${run.status}`);
+    return undefined;
+  });
+}
+
+test.beforeAll(async ({ browser }) => {
+  page = await (await browser.newContext()).newPage();
+  await page.goto("/");
+  origin = new URL(page.url()).origin;
+  csrf = (await (await page.request.get(`${origin}/papi/csrf`)).json()).token;
+  ws = (await call("GET", "/v1/workspaces")).workspaces[0].id;
+});
+
+test("connects the eval database and makes an ontology on a new database", async () => {
+  const db = record === "acme" ? ["acme-eval-db", "acme"] : ["vc-db", "vc"];
+  const c = await call("POST", f("/connectors"), {
+    name: `${record} eval`,
+    config: postgres(db[0], db[1]),
+  });
+  connectorId = (c.connector ?? c).id;
+  await sync();
+  const projects =
+    (await call("GET", `/v1/projects?workspaceId=${ws}`)).projects ?? [];
+  const project =
+    projects[0] ??
+    (await call("POST", "/v1/projects", {
+      workspaceId: ws,
+      slug: "eval",
+      displayName: "Eval",
+    }));
+  const slug = `eval-${Math.random().toString(36).slice(2, 8)}`;
+  const tenant = (
+    await call("POST", "/v1/tenants", {
+      projectId: project.id,
+      name: slug,
+      slug,
+    })
+  ).tenant;
+  const ont = await call("POST", f("/ontologies"), {
+    name: `${record} eval`,
+    tenantId: tenant.id,
+  });
+  ontologyId = (ont.ontology ?? ont).id;
+  if (model)
+    await call("PATCH", f("/findings-settings"), { agentEnabled: true });
+});
+
+// pinToAnchor makes the ontology the sample's: an ontology that has a succeeded generation of the sample (Acme) is
+// asked as of 2026-10-27 (sample.AskedAt), which the planted data's dates are relative to. The sample's own draft is
+// stored and then replaced by the eval versions, which are what is loaded.
+async function pinToAnchor() {
+  const set = (
+    await call("POST", o("/document-sets"), {
+      name: "Eval pin",
+      description: "empty: pins the day",
+    })
+  ).set;
+  const gen = (
+    await call("POST", o(":generate"), {
+      sample: "acme",
+      connectorIds: [connectorId],
+      documentSetIds: [(set ?? {}).id],
+      goal: "pin the asked day to the anchor",
+    })
+  ).generation;
+  await until("the sample's draft", 10, async () => {
+    const now = (await call("GET", o(`/generations/${gen.id}`))).generation;
+    if (now.status === "ONTOLOGY_GENERATION_STATUS_FAILED")
+      throw new Error(`the sample's draft failed: ${now.error}`);
+    return now.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED"
+      ? true
+      : undefined;
+  });
+}
+
+test("acme: the anchor, the week, the re-loads", async () => {
+  test.skip(record !== "acme");
+  await pinToAnchor();
+  const tables = [
+    "accounts",
+    "contacts",
+    "invoices",
+    "subscriptions",
+    "support_tickets",
+    "product_usage",
+    "crm_accounts",
+  ];
+  const v1 = await load(bundle("local/acme/eval/eval-v1.json", tables));
+  await published(v1.loadId);
+  await phase("anchor");
+  recordings.push({ name: "anchor", phases: ["anchor"] });
+
+  // a week on: the same connector reads the week's database, and the ontology's version maps contacts_extra (P6)
+  await call("PATCH", f(`/connectors/${connectorId}`), {
+    config: postgres("acme-eval-db-7d", "acme"),
+  });
+  await sync();
+  const v2 = await load(
+    bundle("local/acme/eval/eval-v2.json", [...tables, "contacts_extra"]),
+  );
+  await published(v2.loadId);
+  await phase("anchor+7d");
+  recordings.push({ name: "anchor+7d", phases: ["anchor+7d"] });
+
+  for (let i = 1; i <= reloads; i++) {
+    const again = await load(null, v2.versionId);
+    await published(again.loadId);
+    await phase(`reload-${i}`);
+    recordings.push({ name: `reload-${i}`, phases: [`reload-${i}`] });
+  }
+  saveIndex();
+});
+
+test("vc: the hunt, the dismissals, the snapshots", async () => {
+  test.skip(record !== "vc");
+  const tables = [
+    "companies",
+    "crm_companies",
+    "partners",
+    "deals",
+    "funding_rounds",
+    "people",
+    "founders",
+  ];
+  const planted = JSON.parse(
+    readFileSync(path("tests/findings/vc/planted.json"), "utf8"),
+  );
+  const hunt = readFileSync(path("tests/findings/vc/hunt.json"), "utf8");
+  const suffix = model ? "model" : "noai";
+  const v = await load(bundle("backend/sample/vc.json", tables));
+  const goal = (
+    await call("POST", o("/goals"), {
+      text: "Devtools seed and Series A companies in the EU we passed on, let go cold or knew of and never met, that later raised",
+      hunt: { criteriaJson: hunt },
+    })
+  ).goal;
+  const goalId = goal.id;
+  await published(v.loadId);
+  await discover(goalId);
+
+  // the seeded earlier run: X6 and X13's five are dismissed as not a fit, so no later run raises them
+  const dismissed = new Set<string>(
+    (planted.seeded_dismissals as { domain: string }[]).map((d) => d.domain),
+  );
+  const open = await call(
+    "GET",
+    o("/findings?kind=FOUNDRY_FINDING_KIND_LEAD&pageSize=200"),
+  );
+  for (const finding of open.findings ?? []) {
+    const label = `${finding.lead?.subject?.id} ${finding.lead?.subject?.label}`;
+    if (dismissed.has(domainOf(planted, label)))
+      await call("POST", o(`/findings/${finding.fingerprint}:dismiss`), {
+        reason: "FOUNDRY_DISMISS_REASON_NOT_A_FIT",
+      });
+  }
+
+  const snapshots: [string, string][] = [
+    ["vc", "vc-db"],
+    ["vc+7d", "vc-db-7d"],
+    ["vc+14d", "vc-db-14d"],
+  ];
+  for (const [name, host] of snapshots) {
+    if (name !== "vc") {
+      await call("PATCH", f(`/connectors/${connectorId}`), {
+        config: postgres(host, "vc"),
+      });
+      await sync();
+    }
+    const mine: string[] = [];
+    for (let i = 1; i <= runs; i++) {
+      const again = await load(null, v.versionId);
+      await published(again.loadId);
+      await discover(goalId);
+      const p = `${name}.${suffix}.run${i}`;
+      await phase(p);
+      mine.push(p);
+    }
+    const entry: (typeof recordings)[number] = {
+      name: `${name}.${suffix}`,
+      phases: mine,
+    };
+    if (model && name === "vc") {
+      // the hunter's weekly pass, then the variants the generator planted confirmed, and a run with them
+      await discover(goalId, true);
+      const pending = await until("the hunter's variants", 20, async () => {
+        const g = (await call("GET", o("/goals"))).goals.find(
+          (x: Json) => x.id === goalId,
+        );
+        return g?.hunt?.variants?.length ? g.hunt.variants : undefined;
+      });
+      await phase("vc.variants");
+      const confirmed: string[] = [];
+      for (const variant of pending) {
+        const id = variant.criteriaJson?.includes("Developer Tools")
+          ? "V7"
+          : variant.criteriaJson?.includes('"founded"')
+            ? "V6"
+            : "";
+        if (!id) continue;
+        await call(
+          "POST",
+          o(`/goals/${goalId}/variants/${variant.variant}:confirm`),
+          { rev: variant.baseRev },
+        );
+        confirmed.push(id);
+      }
+      const after = await load(null, v.versionId);
+      await published(after.loadId);
+      await discover(goalId);
+      await phase("vc.confirmed");
+      entry.phases = [...mine, "vc.confirmed"];
+      entry.variants_phase = "vc.variants";
+      entry.confirmed = confirmed;
+    }
+    recordings.push(entry);
+  }
+  saveIndex();
+});
+
+// discover asks for the goal's pass now (Hunt now) and waits for the goal to say it ran.
+async function discover(goalId: string, _weekly = false) {
+  const before = (await call("GET", o("/goals"))).goals.find(
+    (g: Json) => g.id === goalId,
+  )?.hunt?.last?.at;
+  await call("POST", o("/findings:discover"), { goalId });
+  await until("the hunt's pass", 30, async () => {
+    const g = (await call("GET", o("/goals"))).goals.find(
+      (x: Json) => x.id === goalId,
+    );
+    const at = g?.hunt?.last?.at;
+    return at && at !== before ? true : undefined;
+  });
+}
+
+// domainOf names a lead's company by the generator's table: a company id or a twin's, or its name.
+function domainOf(planted: Json, label: string): string {
+  for (const p of Object.values<Json>(planted.plants)) {
+    if (
+      label.includes(p.company_id) ||
+      (p.twin && label.includes(p.twin)) ||
+      label.includes(p.name)
+    )
+      return p.domain;
+  }
+  for (const l of planted.leads as Json[]) {
+    if (
+      (l.company_ids as string[]).some((id) => label.includes(id)) ||
+      label.includes(l.name)
+    )
+      return l.domain;
+  }
+  return "";
+}

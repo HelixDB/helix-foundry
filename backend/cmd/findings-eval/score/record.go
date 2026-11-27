@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/findings"
@@ -43,20 +44,35 @@ type dumpMeasure struct {
 	Read          json.RawMessage `json:"read"`
 	Answer        json.RawMessage `json:"answer"`
 	Failure       *string         `json:"failure"`
-	Unfilled      bool            `json:"unfilled"`
-	TimeDep       bool            `json:"time_dependent"`
+	Unfilled      sqlBool         `json:"unfilled"`
+	TimeDep       sqlBool         `json:"time_dependent"`
 	LoadID        string          `json:"load_id"`
 	LoadRev       uint64          `json:"load_rev"`
 	VersionID     string          `json:"version_id"`
 	AskedOn       string          `json:"asked_on"`
 	PrevBasis     *string         `json:"prev_basis"`
 	PrevAnswer    json.RawMessage `json:"prev_answer"`
-	PrevUnfilled  *bool           `json:"prev_unfilled"`
-	PrevTimeDep   *bool           `json:"prev_time_dependent"`
+	PrevUnfilled  *sqlBool        `json:"prev_unfilled"`
+	PrevTimeDep   *sqlBool        `json:"prev_time_dependent"`
 	PrevLoadID    *string         `json:"prev_load_id"`
 	PrevLoadRev   *uint64         `json:"prev_load_rev"`
 	PrevVersionID *string         `json:"prev_version_id"`
 	PrevAskedOn   *string         `json:"prev_asked_on"`
+}
+
+// sqlBool is a boolean as MySQL writes one into JSON_OBJECT: true, false, or the integer 1 or 0.
+type sqlBool bool
+
+func (b *sqlBool) UnmarshalJSON(raw []byte) error {
+	switch string(raw) {
+	case "true", "1":
+		*b = true
+	case "false", "0", "null":
+		*b = false
+	default:
+		return fmt.Errorf("%s is not a boolean", raw)
+	}
+	return nil
 }
 
 type dumpFinding struct {
@@ -297,17 +313,17 @@ func Assemble(dir string, idx Index) (map[string]Recording, error) {
 		}
 		for _, m := range last.Measures {
 			rm := RecMeasure{Key: m.Key, Family: model.FindingFamily(m.Family), Types: readTypes(m.Read), Basis: m.Basis, Read: m.Read, Answer: m.Answer,
-				Unfilled: m.Unfilled, TimeDep: m.TimeDep, LoadID: m.LoadID, LoadRev: m.LoadRev, VersionID: m.VersionID, AskedOn: m.AskedOn}
+				Unfilled: bool(m.Unfilled), TimeDep: bool(m.TimeDep), LoadID: m.LoadID, LoadRev: m.LoadRev, VersionID: m.VersionID, AskedOn: m.AskedOn}
 			if m.Failure != nil {
 				rm.Failure, rm.Answer = *m.Failure, nil
 			}
 			if m.PrevLoadID != nil && m.PrevBasis != nil && m.PrevAskedOn != nil && m.PrevLoadRev != nil && m.PrevVersionID != nil {
 				rm.Base = &RecBase{Basis: *m.PrevBasis, Answer: m.PrevAnswer, LoadID: *m.PrevLoadID, LoadRev: *m.PrevLoadRev, VersionID: *m.PrevVersionID, AskedOn: *m.PrevAskedOn}
 				if m.PrevUnfilled != nil {
-					rm.Base.Unfilled = *m.PrevUnfilled
+					rm.Base.Unfilled = bool(*m.PrevUnfilled)
 				}
 				if m.PrevTimeDep != nil {
-					rm.Base.TimeDep = *m.PrevTimeDep
+					rm.Base.TimeDep = bool(*m.PrevTimeDep)
 				}
 			}
 			rec.Measures = append(rec.Measures, rm)
@@ -350,9 +366,68 @@ func Assemble(dir string, idx Index) (map[string]Recording, error) {
 				}
 			}
 		}
-		out[e.Name] = rec
+		out[e.Name] = canon(rec)
 	}
 	return out, nil
+}
+
+// canon gives a recording's loads and versions stable names (ids and revs differ on every stack run), by the order
+// the loads were made in, so a recording made again from the same data is the same file. Nothing else is touched.
+func canon(r Recording) Recording {
+	type load struct {
+		id  string
+		rev uint64
+	}
+	var loads []load
+	seen := map[string]bool{}
+	add := func(id string, rev uint64) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			loads = append(loads, load{id, rev})
+		}
+	}
+	add(r.LoadID, r.LoadRev)
+	for _, m := range r.Measures {
+		add(m.LoadID, m.LoadRev)
+		if m.Base != nil {
+			add(m.Base.LoadID, m.Base.LoadRev)
+		}
+	}
+	sort.SliceStable(loads, func(i, j int) bool { return loads[i].rev < loads[j].rev })
+	loadName := map[string]string{}
+	for i, l := range loads {
+		loadName[l.id] = fmt.Sprintf("load-%d", i+1)
+	}
+	versions := map[string]string{}
+	version := func(id string) string {
+		if id == "" {
+			return ""
+		}
+		if _, ok := versions[id]; !ok {
+			versions[id] = fmt.Sprintf("version-%d", len(versions)+1)
+		}
+		return versions[id]
+	}
+	// versions are named by the first load that used them
+	for _, m := range r.Measures {
+		if m.Base != nil && m.Base.LoadRev < m.LoadRev {
+			version(m.Base.VersionID)
+		}
+	}
+	version(r.Version)
+	rev := func(id string) uint64 {
+		n, _ := strconv.ParseUint(strings.TrimPrefix(loadName[id], "load-"), 10, 64)
+		return n
+	}
+	r.LoadRev, r.LoadID, r.Version = rev(r.LoadID), loadName[r.LoadID], version(r.Version)
+	for i := range r.Measures {
+		m := &r.Measures[i]
+		m.LoadRev, m.LoadID, m.VersionID = rev(m.LoadID), loadName[m.LoadID], version(m.VersionID)
+		if m.Base != nil {
+			m.Base.LoadRev, m.Base.LoadID, m.Base.VersionID = rev(m.Base.LoadID), loadName[m.Base.LoadID], version(m.Base.VersionID)
+		}
+	}
+	return r
 }
 
 // Write writes the recordings of a fixture to dir as indented JSON, one file each, and reports the names whose

@@ -1,6 +1,7 @@
 package score
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,5 +65,30 @@ func TestAssembleAndRecordAgain(t *testing.T) {
 	back, err := LoadDir(out)
 	if err != nil || back["vc.noai"].AskedOn != "2026-11-03" {
 		t.Fatalf("%v", err)
+	}
+}
+
+// Ids and revs of loads differ on every stack run: a recording made of the same data is the same file.
+func TestRecordingsAreStableAcrossRuns(t *testing.T) {
+	make := func(cur, prev, v1, v2 string, rev uint64) Recording {
+		var m dumpMeasure
+		line := strings.NewReplacer(`"load1"`, `"`+cur+`"`, `"load0"`, `"`+prev+`"`, `"version_id":"v1"`, `"version_id":"`+v2+`"`, `"prev_version_id":"v1"`, `"prev_version_id":"`+v1+`"`).Replace(dumpMeasureLine)
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatal(err)
+		}
+		m.LoadRev, *m.PrevLoadRev = rev, rev-4
+		rec := Recording{Name: "x", AskedOn: "2026-11-03", LoadID: cur, LoadRev: rev, Version: v2}
+		rec.Measures = []RecMeasure{{Key: m.Key, Read: m.Read, Answer: m.Answer, LoadID: m.LoadID, LoadRev: m.LoadRev, VersionID: m.VersionID, AskedOn: m.AskedOn,
+			Base: &RecBase{Basis: "b", Answer: m.PrevAnswer, LoadID: *m.PrevLoadID, LoadRev: *m.PrevLoadRev, VersionID: *m.PrevVersionID, AskedOn: *m.PrevAskedOn}}}
+		return canon(rec)
+	}
+	a, b := make("01ARZ-A", "01ARZ-B", "vA", "vB", 7), make("01XYZ-A", "01XYZ-B", "vC", "vD", 19)
+	ja, _ := json.Marshal(a)
+	jb, _ := json.Marshal(b)
+	if string(ja) != string(jb) {
+		t.Fatalf("%s\n%s", ja, jb)
+	}
+	if a.LoadID != "load-2" || a.Measures[0].Base.LoadID != "load-1" || a.Version == a.Measures[0].Base.VersionID {
+		t.Fatalf("%+v", a)
 	}
 }

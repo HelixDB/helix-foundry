@@ -24,11 +24,15 @@ func providerBindings() (ask, verify llm.Binding, label string, err error) {
 	model := func(role string) string {
 		return get("HELIX_FOUNDRY__AI__DEFAULT__MODELS__"+role, "FOUNDRY_AI_"+role+"_MODEL")
 	}
+	// A role with no model of its own takes the one model, else the ask model: the swarm calls only ask and verify,
+	// but a setting names all four.
 	pick := func(role string) string {
-		if m := model(role); m != "" {
-			return m
+		for _, m := range []string{model(role), os.Getenv("FOUNDRY_AI_MODEL"), model("ASK"), model("VERIFY")} {
+			if m != "" {
+				return m
+			}
 		}
-		return os.Getenv("FOUNDRY_AI_MODEL")
+		return ""
 	}
 	def := config.AIDefault{
 		Provider: get("HELIX_FOUNDRY__AI__DEFAULT__PROVIDER", "FOUNDRY_AI_PROVIDER"),

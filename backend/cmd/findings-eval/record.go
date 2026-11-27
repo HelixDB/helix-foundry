@@ -4,13 +4,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
 )
 
 // recordCommand assembles the recordings of a stack run's dump into backend/findings/testdata/<fixture>, or with
 // check compares them with what is there. It returns the process exit code.
-func recordCommand(p paths, dump string, check bool) int {
+func recordCommand(p paths, dump string, check bool, prefix string) int {
 	if dump == "" {
 		fmt.Fprintln(os.Stderr, "record needs --dump <directory>")
 		return 64
@@ -24,6 +25,17 @@ func recordCommand(p paths, dump string, check bool) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
+	}
+	if prefix != "" {
+		renamed := map[string]score.Recording{}
+		for name, r := range recs {
+			if rest, ok := strings.CutPrefix(name, "vc"); ok && !strings.HasPrefix(rest, "+") {
+				name = prefix + rest
+				r.Name = name
+			}
+			renamed[name] = r
+		}
+		recs = renamed
 	}
 	changed, err := score.Write(filepath.Join(p.testdata, idx.Fixture), recs, check)
 	if err != nil {
