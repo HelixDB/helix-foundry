@@ -143,6 +143,9 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 		}
 		return verdict{}, s, false
 	}
+	if ls.segment == "" {
+		d.buckets(m, bulk, datesValues, typeCount, fn, cad, g)
+	}
 	for _, suffix := range []string{"", "|step", "|start", "|ramp"} {
 		identity := m.Identity + suffix
 		d.try(identity, model.FamilyLongTrend, model.FindingInsight, func(b *builder) bool {
@@ -234,6 +237,65 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 			rawTrend[ty] = true
 		}
 	}
+}
+
+// BucketSeriesPoint is the point of a long series' stored history that holds its complete buckets.
+const BucketSeriesPoint = "bucket"
+
+// BucketSeries are the complete buckets of one long series, oldest first, each a point on the day its bucket
+// starts: what a recent departure's `SeriesShift{Buckets}` reads its before and its next completed buckets from.
+type BucketSeries struct {
+	Identity, Point string
+	Family          model.FindingFamily
+	Basis           string
+	Load            LoadState
+	Points          []Point
+}
+
+// DepartureEffectFloor is how far, as a fraction of its season's median, the newest buckets must sit from it
+// for a departure to be registered at all.
+const DepartureEffectFloor = 0.2
+
+// buckets records a long series' complete buckets and tests its newest ones against their seasons (DetectDeparture).
+// Neither publishes: the points go to history, and the test registers a hypothesis at Benjamini–Hochberg q < 0.1 whose
+// out-of-sample data are the next buckets to complete.
+func (d *dctx) buckets(m Measure, bulk bool, values, count Measure, fn string, cad Cadence, g Grain) {
+	b := d.newBuilder(Opens{})
+	series := b.fromAnswer(m, bulk, values, count, fn)
+	if b.err != nil {
+		return
+	}
+	sd, err := newEnv(b.ev).seriesData(series, nil)
+	if err != nil || sd.obs.Len() == 0 {
+		return
+	}
+	if an, err := AnalyzeLong(sd.obs, cad); an.Ramp || err != nil {
+		return // history that is still building up, or too short, is no baseline
+	}
+	pts := make([]Point, sd.obs.Len())
+	for i := range pts {
+		o := sd.obs.At(i)
+		pts[i] = Point{Day: BucketPeriod(g, o.T).Start, N: 1, Mean: o.V}
+	}
+	d.out.Buckets = append(d.out.Buckets, BucketSeries{Identity: m.Identity, Point: BucketSeriesPoint, Family: m.Family, Basis: m.Basis, Load: m.State, Points: pts})
+	dep, err := DetectDeparture(sd.obs, cad)
+	if err != nil || dep.Dir == 0 {
+		return
+	}
+	before := sd.obs.Values()[:sd.obs.Len()-DepartureBuckets]
+	dir := model.DirUp
+	if dep.Dir < 0 {
+		dir = model.DirDown
+	}
+	id := SeriesID(m.Identity, BucketSeriesPoint)
+	effect := math.Abs(dep.Shift)
+	if !dep.Relative {
+		effect /= math.Max(math.Abs(median(before)), 1e-9) // a difference, as a fraction of the level it left
+	}
+	d.out.Departures = append(d.out.Departures, Tested{
+		Series: id, Identity: m.Identity, P: dep.P, Effect: effect, Eligible: effect >= DepartureEffectFloor,
+		Test: model.SeriesShift{Series: id, Dir: dir, Before: model.HypLevel{Median: median(before), N: uint16(min(len(before), 1<<16-1))}, Buckets: true},
+	})
 }
 
 func usable(m Measure) bool { _, ok := m.Usable(); return ok }

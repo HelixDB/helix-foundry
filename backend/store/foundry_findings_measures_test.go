@@ -139,6 +139,39 @@ func TestFoundryFindingSeries(t *testing.T) {
 		assert.Equal(t, 1+16*3, count(t, `SELECT LENGTH(points) FROM foundry_finding_series WHERE ontology_id=?`, f.ontology.ID))
 	})
 
+	t.Run("a sample's further samples are recorded in order, each a point of its own day", func(t *testing.T) {
+		f := newFindingsFixture(t, "FS9")
+		f.claim(t, "w1", "R-FS9")
+		asOf := findings.MustDay("2026-10-27")
+		bucket := func(day string, v float64) findings.Sample {
+			return findings.Sample{Day: findings.MustDay(day), Value: v, Load: findings.LoadState{LoadID: "L", Rev: 1}, Basis: "b", TimeDep: true}
+		}
+		first := store.FoundryFindingSeriesSample{Identity: "series|T|d|count", Point: "bucket", Family: model.FamilyLongTrend, Unit: "number", KeepRank: 4,
+			Sample: bucket("2026-07-01", 10), More: []findings.Sample{bucket("2026-08-01", 11), bucket("2026-09-01", 12)}}
+		res, err := f.db.AppendFoundryFindingSeries(ctx, "w1", id26("R-FS9"), []store.FoundryFindingSeriesSample{first}, asOf)
+		require.NoError(t, err)
+		assert.Equal(t, findings.Appended, res[0].Recorded)
+		id := findings.SeriesID("series|T|d|count", "bucket")
+		rows, err := f.db.ListFoundryFindingSeries(ctx, f.ontology.ID, id)
+		require.NoError(t, err)
+		h, err := findings.Decode(rows[0].Points)
+		require.NoError(t, err)
+		assert.Equal(t, 3, h.Len())
+		last, _ := h.Last()
+		assert.Equal(t, findings.MustDay("2026-09-01"), last.Day)
+
+		// a later run adds only a newer bucket; the same days again are skipped
+		next := first
+		next.Sample, next.More = bucket("2026-09-01", 99), nil
+		res, err = f.db.AppendFoundryFindingSeries(ctx, "w1", id26("R-FS9"), []store.FoundryFindingSeriesSample{next}, asOf)
+		require.NoError(t, err)
+		assert.Equal(t, findings.Skipped, res[0].Recorded)
+		next.Sample = bucket("2026-10-01", 13)
+		res, err = f.db.AppendFoundryFindingSeries(ctx, "w1", id26("R-FS9"), []store.FoundryFindingSeriesSample{next}, asOf)
+		require.NoError(t, err)
+		assert.Equal(t, findings.Appended, res[0].Recorded)
+	})
+
 	t.Run("a new basis restarts the series: its hypotheses drop, its emerging finding goes stale", func(t *testing.T) {
 		f := newFindingsFixture(t, "FS2")
 		f.claim(t, "w1", "R-FS2")

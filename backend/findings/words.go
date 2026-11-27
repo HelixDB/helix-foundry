@@ -478,6 +478,7 @@ var templates = map[TemplateID]template{
 	"hunt.miss_pattern":     tpl("insight", "{group:label} became leads {times:times} as often as the fund's average ({share:percent} of {total:count})."),
 	"emerging.trend":        tpl("emerging", "{what:name} has been moving for {points:count} loads: {slope:points} a week, since {since:date}."),
 	"emerging.shift":        tpl("emerging", "{what:name} sits {pp:points} off where it was before {since:date}, over {points:count} loads."),
+	"emerging.departure":    tpl("emerging", "{what:name} is running at {after:number} a bucket, against {before:number} before {since:date}, over {points:count} new buckets."),
 	// agents' insights and decisions: slots bound to claims of their evidence
 	"agent.count":  tpl("insight change decision emerging", "{n:count} {what:name}."),
 	"agent.share":  tpl("insight change decision emerging", "{part:count} of {total:count}, {share:percent}."),

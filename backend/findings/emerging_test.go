@@ -106,6 +106,31 @@ func TestPromoteAndEmergingCheck(t *testing.T) {
 		require.IsType(t, Seen{}, rc.Event)
 		require.Nil(t, drop)
 	})
+	t.Run("a departure of buckets is named for what it measures, in numbers", func(t *testing.T) {
+		var ps []Point
+		for i := 0; i < 33; i++ {
+			v := 100.0 + float64(i%4)
+			if i >= 30 {
+				v = 230 + float64(i%4)
+			}
+			ps = append(ps, Point{Day: MustDay("2024-01-01").Add(31 * i), N: 1, Mean: v})
+		}
+		h, err := NewHistory(ps)
+		require.NoError(t, err)
+		key := "series|Ticket|opened_on|month|count"
+		id := SeriesID(IdentityOf(key), BucketSeriesPoint)
+		hyp := Hypothesis{Fingerprint: id, Origin: HypDetector{}, Test: model.SeriesShift{Series: id, Dir: model.DirUp, Before: model.HypLevel{Median: 101, N: 30}, Buckets: true},
+			Registered: Registered{At: today.Add(-100).Time(), Point: ps[29].Day}, State: model.HypWatching{}}
+		m := measure(key, model.FamilyLongTrend, []string{"Ticket"}, countAnswer(60), newState, today)
+		f := newFixture()
+		f.cur[m.Key] = m
+		f.histories = map[string]History{id: h}
+		cand, err := Promote(PromoteIn{Hyp: hyp, SeriesID: id, Point: BucketSeriesPoint, History: h, Measure: m, Names: PlainNames{}, Run: f.run()})
+		require.NoError(t, err)
+		require.Equal(t, "emerging.departure", string(cand.Proof.Text.Template))
+		require.Contains(t, textOf(Signal{Text: cand.Proof.Text}), "opened_on on Ticket by month is running at")
+		require.IsType(t, Verified{}, Gate(cand, f.run()))
+	})
 	t.Run("errors", func(t *testing.T) {
 		m := measure("k", model.FamilyFlags, []string{"Invoice"}, countAnswer(60), newState, today)
 		_, err := Promote(PromoteIn{Hyp: seriesHyp("s"), SeriesID: "s", History: History{}, Measure: m})
@@ -139,4 +164,23 @@ func TestPromoteAndEmergingCheck(t *testing.T) {
 	rc, drop = EmergingCheck(Hypothesis{Test: model.SeriesTrend{Dir: model.DirUp}, Registered: Registered{Point: today.Add(-1)}}, pts, false)
 	require.Equal(t, Lost{model.StaleNotRefound{}}, rc.Event, "too few points after registration")
 	require.NotNil(t, drop)
+}
+
+func TestSeriesLabelsSayWhatIsMeasured(t *testing.T) {
+	say := func(key, point string) string {
+		return seriesLabel(Measure{Key: key, Identity: IdentityOf(key)}, point, PlainNames{})
+	}
+	require.Equal(t, "late breaks on Invoice", say("breaks|Invoice|late", ""))
+	require.Equal(t, "flag late_payer on Invoice", say("holds|late_payer|Invoice", ""))
+	require.Equal(t, "Invoice with no invoice_for", say("lacks|Invoice|invoice_for|out|Account", ""))
+	require.Equal(t, "how old the newest Ticket is by opened_on", say("newest|Ticket|opened_on", ""))
+	require.Equal(t, "Account stated by crm but not billing", say("stated|Account|crm|billing", ""))
+	require.Equal(t, "amount_usd of Invoice held by its top one", say("share|Invoice|amount_usd|-|entity", "top1"))
+	require.Equal(t, "amount_usd of Invoice held by its top five", say("share|Invoice|amount_usd|-|entity", "top5"))
+	require.Equal(t, "how many contact_at the busiest Account has", say("degree|Account|contact_at|in|Contact", ""))
+	require.Equal(t, "status of Invoice, its most common values", say("values|Invoice|status", "g:ab"))
+	require.Equal(t, "opened_on on Ticket by month", say("series|Ticket|opened_on|month|count", "bucket"))
+	require.Equal(t, "a goal's value", say("goal|g1", ""))
+	require.Equal(t, "count|Invoice", say("count|Invoice", ""))
+	require.Equal(t, "late breaks on Invoice", seriesLabel(Measure{Key: "breaks|Invoice|late"}, "", nil), "no names: the plain ones")
 }

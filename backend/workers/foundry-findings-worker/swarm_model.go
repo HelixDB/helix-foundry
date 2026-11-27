@@ -289,7 +289,9 @@ func (s swarmNotebook) Entries(ctx context.Context, goal *findings.GoalID) ([]sw
 	return out, err
 }
 
-func (s swarmNotebook) Register(ctx context.Context, h findings.Hypothesis) error { return s.n.Register(ctx, h) }
+func (s swarmNotebook) Register(ctx context.Context, h findings.Hypothesis) error {
+	return s.n.Register(ctx, h)
+}
 
 // swarmDry is the worker's dry run as the hunter calls it: a failed read in the swarm's words.
 type swarmDry struct{ d DryRunner }

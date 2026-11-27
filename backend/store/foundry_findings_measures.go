@@ -38,7 +38,10 @@ type FoundryFindingSeriesSample struct {
 	Unit            string
 	KeepRank        uint8
 	Sample          findings.Sample
-	Splits          []findings.Day
+	// More are further samples of the same series, recorded after Sample in order (a long series' newly completed
+	// buckets, each a point on its own day).
+	More   []findings.Sample
+	Splits []findings.Day
 }
 
 // FoundryFindingSeriesResult says what recording a sample did to its series.
@@ -333,6 +336,16 @@ func (s *mysqlDB) appendFoundryFindingSeries(ctx context.Context, run *model.Fou
 		out, rec, err := track.Record(sm.Sample, asOf, sm.Splits)
 		if err != nil {
 			return nil, fmt.Errorf("series %s: %w", id, err)
+		}
+		for _, more := range sm.More {
+			next, again, err := out.Record(more, asOf, sm.Splits)
+			if err != nil {
+				return nil, fmt.Errorf("series %s: %w", id, err)
+			}
+			out = next
+			if rec == findings.Skipped && again == findings.Appended {
+				rec = findings.Appended
+			}
 		}
 		results = append(results, FoundryFindingSeriesResult{SeriesID: id, Recorded: rec})
 		if rec == findings.Skipped {

@@ -291,8 +291,8 @@ func (rc *runCtx) registerDrifts(n *notebook) error {
 	var tested []findings.Tested
 	last := map[string]findings.Day{}
 	for _, t := range rc.tracks() {
-		if t.UnplannedSince != nil || rc.seriesReset[t.ID()] {
-			continue
+		if t.UnplannedSince != nil || rc.seriesReset[t.ID()] || t.Point == findings.BucketSeriesPoint {
+			continue // a long series' buckets are tested for a departure, not for drift
 		}
 		tt, err := t.Tested(rc.asked)
 		if err != nil {
@@ -301,6 +301,18 @@ func (rc *runCtx) registerDrifts(n *notebook) error {
 		tested = append(tested, tt)
 		if p, ok := t.History.Last(); ok {
 			last[tt.Series] = p.Day
+		}
+	}
+	// A long series' newest buckets that left their season join the same family: one Benjamini–Hochberg over
+	// everything the run tested, at most two registered.
+	for _, dep := range rc.departures {
+		h, ok := rc.histories[dep.Series]
+		if !ok {
+			continue
+		}
+		if p, ok := h.Last(); ok {
+			last[dep.Series] = p.Day
+			tested = append(tested, dep)
 		}
 	}
 	regs, err := findings.Register(tested, rc.open)

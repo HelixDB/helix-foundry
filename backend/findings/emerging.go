@@ -182,6 +182,8 @@ func WatchCandidate(h Hypothesis, spec WatchSpec, evidence []Evidence, family mo
 type PromoteIn struct {
 	Hyp      Hypothesis
 	SeriesID string
+	// Point is the stored series' point (a mix group's, a long series' buckets), which its name says.
+	Point string
 	History  History
 	// Measure is the live replay of the measure behind the series, which the finding's context holds.
 	Measure Measure
@@ -220,8 +222,12 @@ func Promote(in PromoteIn) (Candidate, error) {
 	default:
 		return Candidate{}, fmt.Errorf("%T is no series test", h.Test)
 	}
+	floor := "emerging.min"
+	if s, ok := h.Test.(model.SeriesShift); ok && s.Buckets {
+		floor = "emerging.buckets"
+	}
 	claims := []Named[Claim]{
-		{"c1", MinSupport{N: count, AtLeast: th.C("emerging.min")}},
+		{"c1", MinSupport{N: count, AtLeast: th.C(floor)}},
 		{"c2", Trend{Series: series, Test: test, Dir: dir, Alpha: th.C("alpha_checkpoint"), Since: &since}},
 	}
 	ev := []Evidence{hev, mev}
@@ -236,7 +242,7 @@ func Promote(in PromoteIn) (Candidate, error) {
 		return Slot{Operand: o, Unit: u, V: v}
 	}
 	slots := map[string]Slot{
-		"what":   {Unit: UnitName{Kind: NameSeries, Name: h.Fingerprint[:min(8, len(h.Fingerprint))]}},
+		"what":   {Unit: UnitName{Kind: NameSeries, Name: seriesLabel(in.Measure, in.Point, in.Names)}},
 		"points": slot(count, UnitCount{Bare: true}),
 		"since":  slot(HistStat{E: hev.ID, Since: &since, Stat: HSFirst}, UnitDate{}),
 	}
@@ -254,6 +260,12 @@ func Promote(in PromoteIn) (Candidate, error) {
 	case Shift:
 		tpl = "emerging.shift"
 		slots["pp"] = slot(Diff{mean, meanBefore}, UnitPoints{})
+		if s, ok := h.Test.(model.SeriesShift); ok && s.Buckets {
+			// a long series' buckets are counts or sums, not percent points
+			tpl = "emerging.departure"
+			delete(slots, "pp")
+			slots["before"], slots["after"] = slot(meanBefore, UnitNumber{}), slot(mean, UnitNumber{})
+		}
 		a, _ := e.num(mean)
 		b, _ := e.num(meanBefore)
 		magnitude = clamp01(math.Abs(a.InexactFloat64()-b.InexactFloat64()) / math.Max(math.Abs(b.InexactFloat64()), 1e-9))
@@ -323,4 +335,43 @@ func EmergingCheck(h Hypothesis, hist History, reset bool) (Recheck, *model.HypD
 		}
 	}
 	return lost, &faded
+}
+
+// seriesLabel names a stored series in words from the version's own names (a key's type, prop, link, rule or flag):
+// what it measures, never a value of the data.
+func seriesLabel(m Measure, point string, names Names) string {
+	if names == nil {
+		names = PlainNames{}
+	}
+	p := KeyParts(m.Key)
+	at := func(i int) string {
+		if i < len(p) {
+			return p[i]
+		}
+		return ""
+	}
+	ty := names.Name(NameType, "", at(1))
+	switch p[0] {
+	case "breaks":
+		return names.Name(NameRule, at(1), at(2)) + " breaks on " + ty
+	case "holds":
+		return "flag " + names.Name(NameRule, at(2), at(1)) + " on " + names.Name(NameType, "", at(2))
+	case "lacks":
+		return ty + " with no " + names.Name(NameLink, at(1), at(2))
+	case "newest":
+		return "how old the newest " + ty + " is by " + names.Name(NameProp, at(1), at(2))
+	case "stated":
+		return ty + " stated by " + at(2) + " but not " + at(3)
+	case "share":
+		return names.Name(NameProp, at(1), at(2)) + " of " + ty + " held by its top " + map[bool]string{true: "five", false: "one"}[point == "top5"]
+	case "degree":
+		return "how many " + names.Name(NameLink, at(1), at(2)) + " the busiest " + ty + " has"
+	case "values":
+		return names.Name(NameProp, at(1), at(2)) + " of " + ty + ", its most common values"
+	case "series":
+		return names.Name(NameProp, at(1), at(2)) + " on " + ty + " by " + at(3)
+	case "goal":
+		return "a goal's value"
+	}
+	return m.Identity
 }

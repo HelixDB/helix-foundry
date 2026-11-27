@@ -175,6 +175,9 @@ type runCtx struct {
 	storedValues map[string]findings.Measure
 	replayCtx    context.Context
 
+	// departures are the long series' newest buckets tested against their seasons, which the notebook may register.
+	departures []findings.Tested
+
 	// Phases C, D, H: what is to be published.
 	writes     map[string]store.FoundryFindingWrite
 	candidates []model.FoundryFindingsCandidate

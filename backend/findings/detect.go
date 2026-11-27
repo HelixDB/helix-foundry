@@ -57,6 +57,11 @@ type Note struct {
 type DetectOut struct {
 	Signals []Signal
 	Notes   []Note
+	// Buckets are the complete buckets of each long series measured, as points of a stored series a recent
+	// departure's out-of-sample test reads later; Departures are the tests of those series' newest buckets
+	// against their seasons, for the notebook's registration (they never publish).
+	Buckets    []BucketSeries
+	Departures []Tested
 	// Tests is how many tests the run made: the m of the family-wise z and alpha, which
 	// Gate needs in its Run.
 	Tests int

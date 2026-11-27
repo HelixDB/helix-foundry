@@ -108,6 +108,10 @@ func (rc *runCtx) detect(ctx context.Context) error {
 	out := findings.Detect(in)
 	rc.tests = out.Tests
 	rc.cnt.Signals = len(out.Signals)
+	rc.departures = out.Departures
+	if err := rc.recordBuckets(ctx, out.Buckets); err != nil {
+		return err
+	}
 	for _, n := range out.Notes {
 		rc.cov.Notes = append(rc.cov.Notes, noteOut{Family: string(n.Family), Identity: n.Identity, Why: n.Why})
 	}
@@ -280,7 +284,7 @@ func (rc *runCtx) promoteSeries(n *notebook, h findings.Hypothesis, run findings
 		n.keepWatching(h)
 		return
 	}
-	c, err := findings.Promote(findings.PromoteIn{Hyp: h, SeriesID: id, History: hist, Measure: m, Names: rc.names, Run: run})
+	c, err := findings.Promote(findings.PromoteIn{Hyp: h, SeriesID: id, Point: row.Point, History: hist, Measure: m, Names: rc.names, Run: run})
 	if err != nil {
 		rc.cov.Notes = append(rc.cov.Notes, noteOut{Family: string(row.Family), Identity: row.Identity, Why: "the pattern holds, but it can't be shown: " + err.Error()})
 		n.keepWatching(h)
@@ -392,7 +396,7 @@ func (rc *runCtx) emergingChecks(n *notebook, run findings.Run) {
 		if !ok {
 			continue // not measured this run: no event, the finding is not re-published
 		}
-		c, err := findings.Promote(findings.PromoteIn{Hyp: h, SeriesID: id, History: hist, Measure: m, Names: rc.names, Run: run})
+		c, err := findings.Promote(findings.PromoteIn{Hyp: h, SeriesID: id, Point: row.Point, History: hist, Measure: m, Names: rc.names, Run: run})
 		if err != nil {
 			continue
 		}

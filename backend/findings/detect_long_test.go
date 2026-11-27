@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -253,5 +254,62 @@ func TestLongTrendRampAndSegmentShare(t *testing.T) {
 		out := Detect(f.in())
 		s := signalByFamily(t, out, model.FamilyLongTrend, model.FindingInsight)
 		requireVerified(t, f, out, s)
+	})
+}
+
+// A series' complete buckets are kept as points, and its newest three, far from their season's, are a departure the
+// notebook may register: out-of-sample buckets confirm it. Neither publishes.
+func TestLongSeriesBucketsAndDeparture(t *testing.T) {
+	flat := func(i int) float64 { return 100 * seasonal(i) }
+	t.Run("a departure from the season", func(t *testing.T) {
+		f, key := longFixture(60, func(i int) float64 {
+			if i >= 57 {
+				return 2.2 * flat(i)
+			}
+			return flat(i)
+		})
+		out := Detect(f.in())
+		require.Len(t, out.Buckets, 1)
+		b := out.Buckets[0]
+		require.Equal(t, IdentityOf(key), b.Identity)
+		require.Equal(t, BucketSeriesPoint, b.Point)
+		require.Len(t, b.Points, 60)
+		require.Equal(t, MustDay("2021-10-01"), b.Points[0].Day, "a bucket's point is the day it starts")
+		require.Equal(t, MustDay("2026-09-01"), b.Points[59].Day)
+		require.Len(t, out.Departures, 1)
+		dep := out.Departures[0]
+		require.Equal(t, SeriesID(IdentityOf(key), BucketSeriesPoint), dep.Series)
+		require.True(t, dep.Eligible)
+		require.Less(t, dep.P, 0.1)
+		require.Greater(t, dep.Effect, DepartureEffectFloor)
+		shift, ok := dep.Test.(model.SeriesShift)
+		require.True(t, ok)
+		require.True(t, shift.Buckets)
+		require.Equal(t, model.DirUp, shift.Dir)
+		require.EqualValues(t, 57, shift.Before.N)
+		require.Empty(t, signalIDs(out), "a departure is not a finding")
+		regs, err := Register(out.Departures, nil)
+		require.NoError(t, err)
+		require.Len(t, regs, 1, "it clears Benjamini–Hochberg alone")
+		nb := Notebook{}
+		_, err = nb.Register(Hypothesis{Fingerprint: "dep", Origin: HypDetector{}, Test: regs[0].Test}, time.Now())
+		require.NoError(t, err, "its shift can reach the promotion level on three new buckets")
+	})
+	t.Run("a series in its season is no departure", func(t *testing.T) {
+		f, _ := longFixture(60, flat)
+		out := Detect(f.in())
+		require.Len(t, out.Buckets, 1, "its buckets are kept all the same")
+		require.Empty(t, out.Departures, "no deviation from the season at all")
+	})
+	t.Run("too short a record has neither", func(t *testing.T) {
+		f, _ := longFixture(20, flat)
+		out := Detect(f.in())
+		require.Empty(t, out.Departures)
+	})
+	t.Run("history that is still building up is no baseline", func(t *testing.T) {
+		f, _ := longFixture(60, func(i int) float64 { return 100 * seasonal(i) * math.Min(1, float64(i+1)/20) })
+		out := Detect(f.in())
+		require.Empty(t, out.Buckets)
+		require.Empty(t, out.Departures)
 	})
 }

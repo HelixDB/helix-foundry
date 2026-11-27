@@ -535,3 +535,73 @@ func (rc *runCtx) measuresBehindFindings() map[string]bool {
 	}
 	return out
 }
+
+// recordBuckets stores the complete buckets of the long series this run measured as the points of a series of their own
+// (one point a bucket, on the day it starts), only those newer than the last one stored: a recent departure registered
+// from them is confirmed by buckets that completed after it. The histories are read again for the notebook.
+func (rc *runCtx) recordBuckets(ctx context.Context, buckets []findings.BucketSeries) error {
+	if len(buckets) == 0 {
+		return nil
+	}
+	ids := make([]string, len(buckets))
+	for i, b := range buckets {
+		ids[i] = findings.SeriesID(b.Identity, b.Point)
+	}
+	rows, err := rc.r.db.ListFoundryFindingSeries(ctx, rc.ont, ids...)
+	if err != nil {
+		return fmt.Errorf("list the bucket series: %w", err)
+	}
+	lastDay := map[string]findings.Day{}
+	for _, row := range rows {
+		h, err := findings.Decode(row.Points)
+		if err != nil {
+			return fmt.Errorf("series %s: %w", row.ID, err)
+		}
+		if p, ok := h.Last(); ok {
+			lastDay[row.ID] = p.Day
+		}
+	}
+	hyps, err := rc.r.db.ListFoundryFindingHypotheses(ctx, rc.ont, "watching")
+	if err != nil {
+		return fmt.Errorf("list the notebook: %w", err)
+	}
+	var samples []store.FoundryFindingSeriesSample
+	for i, b := range buckets {
+		var fresh []findings.Sample
+		for _, p := range b.Points {
+			if last, have := lastDay[ids[i]]; !have || p.Day > last {
+				fresh = append(fresh, findings.Sample{Day: p.Day, Value: p.Mean, Load: b.Load, Basis: b.Basis, TimeDep: true})
+			}
+		}
+		if len(fresh) == 0 {
+			continue
+		}
+		rank := uint8(rankRest)
+		if rc.open[b.Identity] {
+			rank = rankOpen
+		}
+		s := store.FoundryFindingSeriesSample{Identity: b.Identity, Point: b.Point, Family: b.Family, Unit: unitNumber, KeepRank: rank, Sample: fresh[0], More: fresh[1:]}
+		for _, h := range hyps {
+			if h.SeriesID == ids[i] {
+				s.Splits = append(s.Splits, findings.DayOf(h.RegisteredPoint))
+			}
+		}
+		samples = append(samples, s)
+	}
+	if len(samples) == 0 {
+		return nil
+	}
+	results, err := rc.r.db.AppendFoundryFindingSeries(ctx, rc.r.workerID, rc.run.ID, samples, rc.asked)
+	if err != nil {
+		return rc.mapStale(err)
+	}
+	if rc.seriesReset == nil {
+		rc.seriesReset = map[string]bool{}
+	}
+	for _, res := range results {
+		if res.Recorded == findings.Reset {
+			rc.seriesReset[res.SeriesID] = true
+		}
+	}
+	return rc.loadHistories(ctx)
+}

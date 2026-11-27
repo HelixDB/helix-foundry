@@ -985,7 +985,7 @@ func assemble(c *Candidate, run Run) *Rejected {
 // supportFloors are the thresholds a MinSupport may name: a sample size that is at least one.
 var supportFloors = map[string]bool{
 	"n_min": true, "group_min": true, "mix.n": true, "breaks.count": true, "conc.groups": true, "outlier.groups": true,
-	"hub.groups": true, "miss.leads": true, "bulk.count": true, "emerging.min": true, "project.min": true,
+	"hub.groups": true, "miss.leads": true, "bulk.count": true, "emerging.min": true, "emerging.buckets": true, "project.min": true,
 }
 
 // familyConsts are the thresholds each family of detector may use (besides the shared ones); an agent's claims
@@ -1017,7 +1017,7 @@ func constAllowed(c Candidate, name string) bool {
 	switch base {
 	case "n_min", "group_min":
 		return true
-	case "alpha_checkpoint", "alpha_recheck", "emerging.min":
+	case "alpha_checkpoint", "alpha_recheck", "emerging.min", "emerging.buckets":
 		_, emerging := c.Body.(Emerging)
 		return emerging
 	}

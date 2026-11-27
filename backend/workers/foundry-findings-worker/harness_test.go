@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -218,15 +219,53 @@ func (f *fakeStore) ListFoundryFindingMeasures(_ context.Context, _ string, keys
 	return out, nil
 }
 
-func (f *fakeStore) AppendFoundryFindingSeries(_ context.Context, _, _ string, s []store.FoundryFindingSeriesSample, _ findings.Day) ([]store.FoundryFindingSeriesResult, error) {
+func (f *fakeStore) AppendFoundryFindingSeries(_ context.Context, _, _ string, s []store.FoundryFindingSeriesSample, asOf findings.Day) ([]store.FoundryFindingSeriesResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.seriesAdded = append(f.seriesAdded, s...)
-	return nil, nil
+	// as the store records them: each sample through its series' track, so a later read sees the points
+	var results []store.FoundryFindingSeriesResult
+	for _, sm := range s {
+		id := findings.SeriesID(sm.Identity, sm.Point)
+		i := slices.IndexFunc(f.series, func(r model.FoundryFindingsSeries) bool { return r.ID == id })
+		track := findings.Track{Identity: sm.Identity, Point: sm.Point, Family: sm.Family}
+		if i >= 0 {
+			h, _ := findings.Decode(f.series[i].Points)
+			track.History, track.Basis = h, f.series[i].Basis
+			track.LastLoad = findings.LoadState{LoadID: f.series[i].LastLoadID, Rev: f.series[i].LastLoadRev}
+		}
+		out, rec, err := track.Record(sm.Sample, asOf, sm.Splits)
+		for _, more := range sm.More {
+			if err == nil {
+				out, _, err = out.Record(more, asOf, sm.Splits)
+			}
+		}
+		if err != nil {
+			continue
+		}
+		results = append(results, store.FoundryFindingSeriesResult{SeriesID: id, Recorded: rec})
+		row := model.FoundryFindingsSeries{ID: id, Identity: sm.Identity, Point: sm.Point, Family: sm.Family, Unit: sm.Unit, Basis: out.Basis, Points: out.History.Encode(),
+			LastLoadID: out.LastLoad.LoadID, LastLoadRev: out.LastLoad.Rev, KeepRank: sm.KeepRank}
+		if i >= 0 {
+			f.series[i] = row
+		} else {
+			f.series = append(f.series, row)
+		}
+	}
+	return results, nil
 }
 
-func (f *fakeStore) ListFoundryFindingSeries(context.Context, string, ...string) ([]model.FoundryFindingsSeries, error) {
-	return f.series, nil
+func (f *fakeStore) ListFoundryFindingSeries(_ context.Context, _ string, ids ...string) ([]model.FoundryFindingsSeries, error) {
+	if len(ids) == 0 {
+		return f.series, nil
+	}
+	var out []model.FoundryFindingsSeries
+	for _, r := range f.series {
+		if slices.Contains(ids, r.ID) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeStore) PublishFoundryFindingRun(_ context.Context, p store.FoundryFindingPublish) (store.FoundryFindingPublished, error) {

@@ -66,8 +66,10 @@ var thresholds = map[string]threshold{
 	"miss.leads":     {5, false},
 	"miss.ratio":     {1, false},
 	"emerging.min":   {14, false},
-	"season.band":    {0.10, false},
-	"confound.share": {0.80, false},
+	// a recent departure is confirmed by three buckets that completed after it
+	"emerging.buckets": {3, false},
+	"season.band":      {0.10, false},
+	"confound.share":   {0.80, false},
 }
 
 // ConstValue is the value a named constant must hold in a run that made m tests (the
