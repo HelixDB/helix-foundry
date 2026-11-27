@@ -35,15 +35,15 @@ func vcDraftSchema(t *testing.T) (*jsonschema.Resolved, json.RawMessage) {
 	return r, tool
 }
 
-// answer is a tool call as a model would write it, edited by change.
+// answerWith is a tool call as a model would write the confirmed hunt, edited by change.
 func answerWith(t *testing.T, criteria string, change func(c map[string]any)) any {
 	t.Helper()
 	var c map[string]any
-	require.NoError(t, json.Unmarshal([]byte(criteria), &c))
+	require.NoError(t, json.Unmarshal([]byte(sketchOf(criteria)), &c))
 	if change != nil {
 		change(c)
 	}
-	return map[string]any{"criteria": c}
+	return c
 }
 
 func TestDraftToolSchemaShapesEachRole(t *testing.T) {
@@ -67,13 +67,19 @@ func TestDraftToolSchemaShapesEachRole(t *testing.T) {
 		return nil
 	}
 	firstQuery := func(cr any) map[string]any { return cr.(map[string]any)["any"].([]any)[0].(map[string]any) }
-	// each is something ParseCriteria or Check refuses, and the schema doesn't let a model write
+	// each is something the compile, ParseCriteria or Check refuses, and the schema doesn't let a model write
 	for name, change := range map[string]func(c map[string]any){
-		"a date column on a match criterion": func(c map[string]any) { c["match"].([]any)[0].(map[string]any)["date"] = 1 },
-		"a date column on an absence":        func(c map[string]any) { alt(c)["absent"].([]any)[0].(map[string]any)["date"] = 1 },
-		"an anchor with no date column":      func(c map[string]any) { delete(anchored(c), "date") },
-		"a success with no date column":      func(c map[string]any) { delete(alt(c)["success"].(map[string]any), "date") },
-		"a date column that is no column":    func(c map[string]any) { anchored(c)["date"] = 0 },
+		"a date on a match query": func(c map[string]any) {
+			firstQuery(c["match"].([]any)[0])["date"] = map[string]any{"at": 0, "prop": "x"}
+		},
+		"a date on an absence query": func(c map[string]any) {
+			firstQuery(alt(c)["absent"].([]any)[0])["date"] = map[string]any{"at": 0, "prop": "x"}
+		},
+		"an anchor with no date":          func(c map[string]any) { delete(firstQuery(anchored(c)), "date") },
+		"a success with no date":          func(c map[string]any) { delete(firstQuery(alt(c)["success"]), "date") },
+		"a date that is a number":         func(c map[string]any) { firstQuery(anchored(c))["date"] = 1 },
+		"a date with no position":         func(c map[string]any) { firstQuery(anchored(c))["date"] = map[string]any{"prop": "x"} },
+		"a date at a position below zero": func(c map[string]any) { firstQuery(anchored(c))["date"] = map[string]any{"at": -1, "prop": "x"} },
 		"an anchor that is decided and known": func(c map[string]any) {
 			alt(c)["anchor"].(map[string]any)["known"] = alt(c)["anchor"].(map[string]any)["decided"]
 		},
@@ -94,32 +100,26 @@ func TestDraftToolSchemaShapesEachRole(t *testing.T) {
 		"a criterion with no query":        func(c map[string]any) { anchored(c)["any"] = []any{} },
 		"a name that is no name":           func(c map[string]any) { anchored(c)["name"] = "Passed Deals" },
 		"a field of no grammar":            func(c map[string]any) { c["rank"] = "recency" },
+		"the hunt inside criteria":         func(c map[string]any) { delete(c, "match"); c["criteria"] = map[string]any{} },
 		"a subject that is no type":        func(c map[string]any) { c["subject"] = "Planet" },
 		"a start at a type that is none":   func(c map[string]any) { firstQuery(anchored(c))["start"].(map[string]any)["type"] = "Planet" },
 		"a step along a link that is none": func(c map[string]any) { firstQuery(anchored(c))["steps"].([]any)[0].(map[string]any)["via"] = "knows" },
 		"a step in no direction":           func(c map[string]any) { firstQuery(anchored(c))["steps"].([]any)[0].(map[string]any)["dir"] = "up" },
 		"ids in a start":                   func(c map[string]any) { firstQuery(anchored(c))["start"].(map[string]any)["ids"] = []any{"x"} },
-		"a count where rows go":            func(c map[string]any) { firstQuery(anchored(c))["return"] = map[string]any{"count": map[string]any{}} },
-		"four rows":                        func(c map[string]any) { rows(firstQuery(anchored(c)))["limit"] = 4 },
-		"oldest first":                     func(c map[string]any) { rows(firstQuery(anchored(c)))["order_by"].(map[string]any)["desc"] = false },
-		"an offset":                        func(c map[string]any) { rows(firstQuery(anchored(c)))["offset"] = 3 },
-		"an operator of none":              func(c map[string]any) { where(firstQuery(anchored(c)))[0]["op"] = "like" },
+		"rows, columns and a limit": func(c map[string]any) {
+			firstQuery(anchored(c))["return"] = map[string]any{"rows": map[string]any{"limit": 3}}
+		},
+		"an operator of none": func(c map[string]any) { where(firstQuery(anchored(c)))[0]["op"] = "like" },
 		"a condition that is a bare string": func(c map[string]any) {
 			firstQuery(anchored(c))["steps"].([]any)[0].(map[string]any)["where"] = []any{"status = passed"}
 		},
-		"criteria that are a string": func(c map[string]any) { c["match"] = "the thesis" },
-		"a column of no position":    func(c map[string]any) { rows(firstQuery(anchored(c)))["columns"] = []any{map[string]any{"prop": "x"}} },
-		"more than twenty columns":   func(c map[string]any) { rows(firstQuery(anchored(c)))["columns"] = make([]any, 21) },
+		"a match that is a string": func(c map[string]any) { c["match"] = "the thesis" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := answerWith(t, string(hunt), change)
 			assert.Error(t, r.Validate(got), "a draft the schema should not let through")
 		})
 	}
-}
-
-func rows(q map[string]any) map[string]any {
-	return q["return"].(map[string]any)["rows"].(map[string]any)
 }
 
 func where(q map[string]any) []map[string]any {

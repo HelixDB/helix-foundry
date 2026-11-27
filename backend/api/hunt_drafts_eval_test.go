@@ -115,13 +115,12 @@ func (m *recorder) Stream(ctx context.Context, r llm.Request) iter.Seq2[llm.Chun
 	}
 }
 
-// huntModel is the scripted drafter: the confirmed hunt, for any text.
+// huntModel is the scripted drafter: the confirmed hunt, as a draft says it, for any text.
 type huntModel struct{ criteria json.RawMessage }
 
 func (m huntModel) Stream(context.Context, llm.Request) iter.Seq2[llm.Chunk, error] {
 	return func(yield func(llm.Chunk, error) bool) {
-		input, _ := json.Marshal(map[string]json.RawMessage{"criteria": m.criteria})
-		_ = yield(llm.ToolUse{ID: "t", Name: draftTool, Input: input}, nil) && yield(llm.Usage{In: 3000, Out: 900}, nil) && yield(llm.Stop{Reason: llm.StopToolUse}, nil)
+		_ = yield(llm.ToolUse{ID: "t", Name: draftTool, Input: json.RawMessage(sketchOf(string(m.criteria)))}, nil) && yield(llm.Usage{In: 3000, Out: 900}, nil) && yield(llm.Stop{Reason: llm.StopToolUse}, nil)
 	}
 }
 

@@ -84,7 +84,7 @@ func (m *cutModel) Stream(_ context.Context, r llm.Request) iter.Seq2[llm.Chunk,
 }
 
 func TestDraftCutShortIsAFailureNotADraft(t *testing.T) {
-	good := `{"criteria":` + huntCriteria("Company", "devtools") + `}`
+	good := sketchOf(huntCriteria("Company", "devtools"))
 	for name, input := range map[string]string{
 		"no tool call":         "",
 		"half a tool call":     good[:len(good)/2],
@@ -112,8 +112,8 @@ func TestDraftCutShortIsAFailureNotADraft(t *testing.T) {
 }
 
 func TestDraftRequestKeepsTheCap(t *testing.T) {
-	good := `{"criteria":` + huntCriteria("Company", "devtools") + `}`
-	refusedFirst := `{"criteria":` + huntCriteria("Planet", "devtools") + `}`
+	good := sketchOf(huntCriteria("Company", "devtools"))
+	refusedFirst := sketchOf(huntCriteria("Planet", "devtools"))
 	for name, p := range draftPricers {
 		s, store, model := draftService(t, researchAnswer{tool: draftTool, input: refusedFirst}, researchAnswer{tool: draftTool, input: good})
 		s.deps.ResearchModels = func(ai.Resolved, *ai.Catalog, ai.Role) (llm.Binding, error) {
@@ -142,8 +142,8 @@ func TestDraftRequestKeepsTheCap(t *testing.T) {
 }
 
 func TestDraftRepairCarriesTheRefusal(t *testing.T) {
-	good := `{"criteria":` + huntCriteria("Company", "devtools") + `}`
-	bad := `{"criteria":` + huntCriteria("Planet", "devtools") + `}`
+	good := sketchOf(huntCriteria("Company", "devtools"))
+	bad := sketchOf(huntCriteria("Planet", "devtools"))
 
 	t.Run("the second call holds the refused answer and why, as data", func(t *testing.T) {
 		s, store, model := draftService(t, researchAnswer{tool: draftTool, input: bad}, researchAnswer{tool: draftTool, input: good})
@@ -159,7 +159,7 @@ func TestDraftRepairCarriesTheRefusal(t *testing.T) {
 		repair := second[len(first):]
 		assert.Contains(t, repair, `\"Planet\"`+"")
 		assert.Contains(t, repair, "is not a type of the version", "Check's own words")
-		assert.Contains(t, repair, `{"untrusted":{"answer":{"criteria":{`, "the answer, wrapped")
+		assert.Contains(t, repair, `{"untrusted":{"answer":{"alternatives":[`, "the answer, wrapped")
 		assert.EqualValues(t, 4000, got.GetDraft().GetUsdMicros(), "both calls")
 		require.Len(t, store.settled, 1)
 		assert.EqualValues(t, 4000, store.settled[0][1])
@@ -298,17 +298,14 @@ func TestDryRunNeedsNoModel(t *testing.T) {
 	assert.Len(t, got.GetCounts(), 3)
 }
 
-func TestDraftAcceptsCriteriaWrittenAsAString(t *testing.T) {
+func TestDraftRefusesTheHuntWrittenAsAString(t *testing.T) {
 	quoted, err := json.Marshal(huntCriteria("Company", "devtools"))
 	require.NoError(t, err)
-	s, _, _ := draftService(t, researchAnswer{tool: draftTool, input: `{"criteria":` + string(quoted) + `}`})
+	s, _, model := draftService(t, researchAnswer{tool: draftTool, input: `{"criteria":` + string(quoted) + `}`})
 	c, ctx := client(t, s, fOwner)
 	got, err := draftHunt(c, ctx, "x")
-	require.NoError(t, err)
-	assert.NotNil(t, got.GetDraft(), "read and checked as any criteria are")
-
-	s, _, _ = draftService(t, researchAnswer{tool: draftTool, input: `{"criteria":"{\"subject\":\"Planet\"}"}`})
-	c, ctx = client(t, s, fOwner)
-	_, err = draftHunt(c, ctx, "x")
-	assert.Equal(t, "FOUNDRY_RESEARCH_FAILED", reasonOf(err), "a string that is not criteria that fit is no draft")
+	assert.Nil(t, got.GetDraft(), "a string is not a hunt, however well it reads")
+	assert.Equal(t, "FOUNDRY_RESEARCH_FAILED", reasonOf(err))
+	require.Len(t, model.requests, 2, "it is repaired once")
+	assert.Contains(t, model.requests[1].Messages[0].Content[0].(llm.Text).Text, `unknown field`)
 }

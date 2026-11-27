@@ -1,0 +1,246 @@
+package api
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/helixdb/helix-foundry/backend/findings"
+)
+
+// What a draft's model writes is a hunt of paths and conditions, not of rows: it names no column, ordering, limit or
+// date index. Those are derived here, so the mistakes they invite (a date column that is no date, a column at a
+// position the path doesn't reach, an identity column left out) can't be made. compile turns the draft into the
+// criteria JSON that a person's builder writes, which ParseCriteria and Check then read as they read any.
+
+// draftAnswer is a draft's tool call: a hunt, or why none can be written.
+type draftAnswer struct {
+	Subject      string           `json:"subject"`
+	Identity     *string          `json:"identity"`
+	Match        []draftCriterion `json:"match"`
+	Alternatives []draftAlt       `json:"alternatives"`
+	Cannot       string           `json:"cannot"`
+}
+
+type draftAlt struct {
+	Name    string                    `json:"name"`
+	Anchor  map[string]draftCriterion `json:"anchor"`
+	Absent  []draftCriterion          `json:"absent"`
+	Success *draftCriterion           `json:"success"`
+}
+
+type draftCriterion struct {
+	Name string       `json:"name"`
+	Any  []draftQuery `json:"any"`
+}
+
+type draftQuery struct {
+	Start struct {
+		Type  string           `json:"type"`
+		Where []draftCondition `json:"where"`
+	} `json:"start"`
+	Steps []draftStep `json:"steps"`
+	// Date is the record's date, on the queries of an anchor and of a success only.
+	Date *struct {
+		At   uint   `json:"at"`
+		Prop string `json:"prop"`
+	} `json:"date"`
+}
+
+type draftStep struct {
+	Via   string           `json:"via"`
+	Dir   string           `json:"dir"`
+	To    string           `json:"to"`
+	Where []draftCondition `json:"where"`
+}
+
+type draftCondition struct {
+	Prop  string          `json:"prop"`
+	Op    string          `json:"op"`
+	Value json.RawMessage `json:"value,omitempty"`
+}
+
+// decodeDraft reads a tool call's input, closed: a field of no grammar is refused.
+func decodeDraft(raw json.RawMessage) (draftAnswer, error) {
+	var h draftAnswer
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&h); err != nil {
+		return draftAnswer{}, fmt.Errorf("the answer is not a hunt or a cannot: %w", err)
+	}
+	if dec.More() {
+		return draftAnswer{}, errors.New("the answer is more than one JSON value")
+	}
+	return h, nil
+}
+
+// written says whether the call writes a hunt, as against saying why it can't.
+func (h draftAnswer) written() bool {
+	return h.Subject != "" || h.Identity != nil || len(h.Match) > 0 || len(h.Alternatives) > 0
+}
+
+// criteriaJSON compiles the hunt into criteria JSON. Each query returns the subject's entity (column 0), the identity
+// when the criterion is the first match, and its date; it is ordered latest first over three rows. An anchor's and a
+// success's query is ordered by the date it names; any other by a date property of its path (orderedBy).
+func (h draftAnswer) criteriaJSON(schema findings.Schema) (json.RawMessage, error) {
+	type obj = map[string]any
+	// criterion compiles one criterion: dated for an anchor or a success, role-ordered otherwise.
+	criterion := func(c draftCriterion, dated, match, first bool) (obj, error) {
+		queries := make([]any, len(c.Any))
+		for i, q := range c.Any {
+			at, prop, err := q.orderedBy(schema, dated, match)
+			if err != nil {
+				return nil, fmt.Errorf("criterion %q query %d: %w", c.Name, i+1, err)
+			}
+			columns := []obj{{"at": 0, "prop": nil}}
+			if first && h.Identity != nil {
+				columns = append(columns, obj{"at": 0, "prop": *h.Identity})
+			}
+			if dated {
+				columns = append(columns, obj{"at": at, "prop": prop})
+			}
+			steps := make([]obj, len(q.Steps))
+			for j, st := range q.Steps {
+				steps[j] = obj{"via": st.Via, "dir": st.Dir, "to": st.To, "where": conditions(st.Where)}
+			}
+			queries[i] = obj{
+				"start": obj{"type": q.Start.Type, "where": conditions(q.Start.Where), "ids": nil, "text": nil},
+				"steps": steps,
+				"return": obj{"rows": obj{"columns": columns, "limit": findings.MaxCriterionRows,
+					"order_by": obj{"at": at, "prop": prop, "desc": true}}},
+			}
+		}
+		out := obj{"name": c.Name, "any": queries}
+		if dated {
+			out["date"] = 1
+		}
+		return out, nil
+	}
+	var wire struct {
+		Subject      string  `json:"subject"`
+		Identity     *string `json:"identity,omitempty"`
+		Match        []obj   `json:"match"`
+		Alternatives []obj   `json:"alternatives"`
+	}
+	wire.Subject, wire.Identity = h.Subject, h.Identity
+	for i, m := range h.Match {
+		c, err := criterion(m, false, true, i == 0)
+		if err != nil {
+			return nil, err
+		}
+		wire.Match = append(wire.Match, c)
+	}
+	for _, a := range h.Alternatives {
+		if len(a.Anchor) != 1 {
+			return nil, fmt.Errorf("alternative %q: an anchor is exactly one of decided and known", a.Name)
+		}
+		alt := obj{"name": a.Name, "absent": []obj{}}
+		for kind, anchor := range a.Anchor {
+			if kind != "decided" && kind != "known" {
+				return nil, fmt.Errorf("alternative %q: anchor %q is not decided or known", a.Name, kind)
+			}
+			c, err := criterion(anchor, true, false, false)
+			if err != nil {
+				return nil, err
+			}
+			alt["anchor"] = obj{kind: c}
+		}
+		absent := []obj{}
+		for _, ab := range a.Absent {
+			c, err := criterion(ab, false, false, false)
+			if err != nil {
+				return nil, err
+			}
+			absent = append(absent, c)
+		}
+		alt["absent"] = absent
+		if a.Success != nil {
+			c, err := criterion(*a.Success, true, false, false)
+			if err != nil {
+				return nil, err
+			}
+			alt["success"] = c
+		}
+		wire.Alternatives = append(wire.Alternatives, alt)
+	}
+	return json.Marshal(wire)
+}
+
+func conditions(in []draftCondition) []draftCondition {
+	if in == nil {
+		return []draftCondition{}
+	}
+	return in
+}
+
+// types are the types along the query's path, by position.
+func (q draftQuery) types() []string {
+	out := []string{q.Start.Type}
+	for _, st := range q.Steps {
+		out = append(out, st.To)
+	}
+	return out
+}
+
+// orderedBy is the position and the date property a query is ordered by. A dated query (an anchor's or a success's)
+// names it: a date of its path, as a column's would be. Any other is ordered by a date property of its path, so
+// the rows exist whatever the model chose: a match, which reads a subject, by the subject's own; an absence by the
+// deepest record's. At a position, a date property a condition tests comes first (a row it tests is a row that
+// has it), then a day (before a timestamp, which a record's creation is), then the name's order.
+func (q draftQuery) orderedBy(schema findings.Schema, dated, match bool) (uint, string, error) {
+	types := q.types()
+	for _, t := range types {
+		if _, ok := schema.Types[t]; !ok {
+			return 0, "", fmt.Errorf("%q is not a type of the version", t)
+		}
+	}
+	if dated {
+		if q.Date == nil {
+			return 0, "", errors.New("it names no date: an anchor and a success are dated by a date property of a record on their path")
+		}
+		d := q.Date
+		if int(d.At) >= len(types) {
+			return 0, "", fmt.Errorf("its date is at position %d, but its path has positions 0 to %d", d.At, len(types)-1)
+		}
+		if pt := schema.Types[types[d.At]].Props[d.Prop]; pt != findings.PropDate && pt != findings.PropDateTime {
+			return 0, "", fmt.Errorf("its date %s.%s is not a date property", types[d.At], d.Prop)
+		}
+		return d.At, d.Prop, nil
+	}
+	positions := make([]int, len(types))
+	for i := range positions {
+		positions[i] = i
+	}
+	if !match {
+		slices.Reverse(positions)
+	}
+	for _, pos := range positions {
+		props := schema.Types[types[pos]].Props
+		isDate := func(p string) bool { return props[p] == findings.PropDate || props[p] == findings.PropDateTime }
+		where := q.Start.Where
+		if pos > 0 {
+			where = q.Steps[pos-1].Where
+		}
+		for _, w := range where {
+			if isDate(w.Prop) {
+				return uint(pos), w.Prop, nil
+			}
+		}
+		var dates []string
+		for p := range props {
+			if isDate(p) {
+				dates = append(dates, p)
+			}
+		}
+		if len(dates) > 0 {
+			// a day before a timestamp (a record's creation is one), then by name
+			return uint(pos), slices.MinFunc(dates, func(a, b string) int {
+				return cmp.Or(cmp.Compare(props[a], props[b]), cmp.Compare(a, b))
+			}), nil
+		}
+	}
+	return 0, "", errors.New("no type on its path has a date property to order its rows by: follow a link to a type that has one")
+}

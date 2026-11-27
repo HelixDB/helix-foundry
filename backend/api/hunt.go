@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -339,42 +338,31 @@ type draftResult struct {
 	cannot   foundryv1.FoundryHuntCannot
 }
 
-// parseDraft reads a draft's one tool call: {"criteria": {...}} or
-// {"cannot": "no_subject_type" | "no_decision_data" | "no_success_data"},
-// and nothing else. Criteria are parsed (closed, bounded) and checked against
-// the version as a person's are, and their text conditions against the values
-// the data holds: ones that don't fit are an answer that doesn't read, which the
-// model gets to try again. Reading them is the caller's.
+// parseDraft reads a draft's one tool call: the hunt's fields, or alone
+// {"cannot": "no_subject_type" | "no_decision_data" | "no_success_data"}, and
+// nothing else. The hunt is compiled to criteria (draftAnswer.criteriaJSON), which
+// are parsed (closed, bounded) and checked against the version as a person's are,
+// and their text conditions against the values the data holds.
 func parseDraft(schema findings.Schema, values draftValues, raw json.RawMessage) (draftResult, error) {
-	var call struct {
-		Criteria json.RawMessage `json:"criteria"`
-		Cannot   string          `json:"cannot"`
+	h, err := decodeDraft(raw)
+	if err != nil {
+		return draftResult{}, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&call); err != nil {
-		return draftResult{}, fmt.Errorf("the answer is not {criteria} or {cannot}: %w", err)
+	if h.written() == (h.Cannot != "") {
+		return draftResult{}, errors.New("the answer is exactly one of a hunt (subject, match and alternatives) and cannot")
 	}
-	if len(call.Criteria) > 0 && call.Criteria[0] == '"' {
-		// criteria written as a JSON string of the object: the same text, still parsed and checked below
-		var text string
-		if err := json.Unmarshal(call.Criteria, &text); err != nil {
-			return draftResult{}, fmt.Errorf("the answer is not {criteria} or {cannot}: %w", err)
-		}
-		call.Criteria = json.RawMessage(text)
-	}
-	call.Criteria = withoutStrayDates(call.Criteria)
-	if (len(call.Criteria) == 0) == (call.Cannot == "") {
-		return draftResult{}, errors.New("the answer has exactly one of criteria and cannot")
-	}
-	if call.Cannot != "" {
-		cannot := enumOf[foundryv1.FoundryHuntCannot](foundryv1.FoundryHuntCannot_value, "FOUNDRY_HUNT_CANNOT_", call.Cannot)
+	if h.Cannot != "" {
+		cannot := enumOf[foundryv1.FoundryHuntCannot](foundryv1.FoundryHuntCannot_value, "FOUNDRY_HUNT_CANNOT_", h.Cannot)
 		if cannot == foundryv1.FoundryHuntCannot_FOUNDRY_HUNT_CANNOT_UNSPECIFIED {
-			return draftResult{}, fmt.Errorf("cannot is no_subject_type, no_decision_data or no_success_data, not %q", call.Cannot)
+			return draftResult{}, fmt.Errorf("cannot is no_subject_type, no_decision_data or no_success_data, not %q", h.Cannot)
 		}
 		return draftResult{cannot: cannot}, nil
 	}
-	c, err := findings.ParseCriteria(call.Criteria)
+	compiled, err := h.criteriaJSON(schema)
+	if err != nil {
+		return draftResult{}, fmt.Errorf("the hunt doesn't compile: %w", err)
+	}
+	c, err := findings.ParseCriteria(compiled)
 	if err != nil {
 		return draftResult{}, fmt.Errorf("the criteria don't read: %w", err)
 	}
@@ -390,35 +378,4 @@ func parseDraft(schema findings.Schema, values draftValues, raw json.RawMessage)
 		out.warnings = append(out.warnings, w.Message)
 	}
 	return out, nil
-}
-
-// withoutStrayDates drops the date column a model wrote on a match or an absence, which take none and which
-// ParseCriteria refuses: it says nothing there, so the draft is not worth a repair. Anything else is left as it came.
-func withoutStrayDates(raw json.RawMessage) json.RawMessage {
-	var c map[string]any
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if len(raw) == 0 || dec.Decode(&c) != nil {
-		return raw
-	}
-	undated := func(list any) {
-		items, _ := list.([]any)
-		for _, item := range items {
-			if m, ok := item.(map[string]any); ok {
-				delete(m, "date")
-			}
-		}
-	}
-	undated(c["match"])
-	alts, _ := c["alternatives"].([]any)
-	for _, a := range alts {
-		if m, ok := a.(map[string]any); ok {
-			undated(m["absent"])
-		}
-	}
-	out, err := json.Marshal(c)
-	if err != nil {
-		return raw
-	}
-	return out
 }

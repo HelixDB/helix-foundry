@@ -45,25 +45,24 @@ Finding the anchor and the success in the ontology:
 - A number property with a sibling <prop>_currency: a floor ">=" on it must also fix the currency with "=", so write one alternative per listed currency.
 - Facts that change over time and that the person ties to the moment of a decision (a stage, a place) are read from the property recorded with the decision ("..._at_decision", "..._at_first_seen") rather than the subject's current one. What the subject is (its kind of business, its name) is the subject's own property, and the data spells it in several ways: see the spellings rule.
 
-Answer with the tool: {"criteria": ...} or {"cannot": "no_subject_type" | "no_decision_data" | "no_success_data"}. Write the JSON compactly, with no indentation or line breaks, and no condition twice.
+Answer with the tool: the hunt's fields themselves (never inside another field, never as a string), or {"cannot": "no_subject_type" | "no_decision_data" | "no_success_data"} alone. No condition twice.
 
-Criteria grammar (closed: any other field is refused):
-{"subject": "<Type>", "identity": "<an identifier property of the subject type, optional>",
+Grammar (closed: any other field is refused):
+{"subject": "<Type>", "identity": "<an identifier property of the subject type, when it has one>",
  "match": [<criterion>, ... 1 to 6],
- "alternatives": [{"name": "<a-z0-9_>", "anchor": {"decided"|"known": <criterion with "date": N>},
-                   "absent": [<criterion>, ... 0 to 2], "success": <criterion with "date": N, left out when the person said nothing of one>}, ... 1 to 3]}
-criterion: {"name": "<a-z0-9_, at most 32; every criterion of the whole hunt, in every alternative, has its own name>", "any": [<typed query>, ... 1 to 4 alternatives, OR], "date": <column number, anchors and successes only>}
+ "alternatives": [{"name": "<a-z0-9_>", "anchor": {"decided"|"known": <criterion>},
+                   "absent": [<criterion>, ... 0 to 2], "success": <criterion, left out when the person said nothing of one>}, ... 1 to 3]}
+criterion: {"name": "<a-z0-9_, at most 32; every criterion of the whole hunt, in every alternative, has its own name>", "any": [<query>, ... 1 to 4 alternatives, OR]}
+query: {"start": {"type": "<Subject>", "where": [<condition>, ...]},
+        "steps": [{"via": "<link>", "dir": "in"|"out", "to": "<Type>", "where": [<condition>, ...]}, ...],
+        "date": {"at": <position>, "prop": "<date property>"}}
+condition: {"prop": "<property>", "op": "=", "value": "<a listed value>"}
 
 Every match criterion must hold of a subject (AND), and the alternatives of one criterion are ORed: several accepted values of one property go in one criterion's alternatives, never in separate match criteria. Conditions on one record (a decision and what was true when it was made) go in the same step's where, so they hold of the one record.
 
 All the criteria of a hunt together hold at most 16 typed queries (every alternative of every criterion counts): when the spellings and branches add up to more, share them with "contains" and write fewer.
 
-Every typed query starts at the subject type (start.type; no ids, no text), follows steps along links to other types, filters with where conditions on properties, and returns rows whose column 0 is the subject entity, ordered by a date property descending with limit 3:
-{"start": {"type": "<Subject>", "where": [{"prop": "<property>", "op": "=", "value": "<a listed value>"}], "ids": null, "text": null},
- "steps": [{"via": "<link>", "dir": "in"|"out", "to": "<Type>", "where": [{"prop": "<property>", "op": "=", "value": "<a listed value>"}]}],
- "return": {"rows": {"columns": [{"at": 0, "prop": null}, {"at": 1, "prop": "<date property>"}], "limit": 3, "order_by": {"at": 1, "prop": "<date property>", "desc": true}}}}
-A step follows a link named below: "out" from the link's first type to its second, "in" from its second to its first. "at" counts positions along the path: 0 is the subject, 1 the first step's type, 2 the second's; a path of n steps has positions 0 to n, so a column of a record the path doesn't reach needs the step that reaches it. A criterion's date column is the index of a date column in "columns", ordered by that same column. Operators: = != < <= > >= contains starts_with is_null not_null. A match criterion's query is ordered by one of the subject's own date properties (position 0). A criterion with no step and no condition (just the subject, ordered by one of its own dates) is the subject's own dated record.
-If the subject type has an identifier property, set "identity" to it, and make every query of the FIRST match criterion return that property of position 0 as a column right after the entity, e.g. {"at": 0, "prop": "<identifier>"}. "criteria" is a JSON object, never a string.
+A query is a path: it starts at the subject type and follows steps along links to other types, filtering each place with conditions on its properties. A step follows a link named below: "out" from the link's first type to its second, "in" from its second to its first. "at" counts positions along the path: 0 is the subject, 1 the first step's type, 2 the second's; a path of n steps has positions 0 to n. A criterion holds of a subject when some query of it finds a record there. The "date" is the date of the record the query found, and only the queries of an anchor and of a success have one: a date property of the type at position "at", which dates what the record says (when it was decided, when it happened). A criterion with no step and no condition is the subject's own dated record. Operators: = != < <= > >= contains starts_with is_null not_null. The code reads each query as the subject and its date, ordered latest first: you write no columns, ordering or limit.
 
 Rules the code enforces: use only the types, properties and links below; dates come from date properties; a decision date may not be a record-creation column (created_at and the like; those may anchor only "known"); prefer properties that record a value at the time of the decision over the subject's current ones; do not invent values; copy values the person gave.`
 
@@ -206,6 +205,8 @@ const (
 	draftMinOutput = 4_000
 	// draftCut is why a draft failed when the model's answer ended at its limit.
 	draftCut = "the hunt was too long for the model to write in one answer"
+	// draftOverCap is why a draft failed when what it had cost left no room under the cap for another call.
+	draftOverCap = "the draft's cost cap was reached before the model's answer could be fixed"
 )
 
 // draftTokens estimates a prompt's tokens from its bytes, on the generous side.
@@ -281,7 +282,8 @@ func draftRepair(answer json.RawMessage, why string, cut bool) string {
 // draftCalls calls of at most maxOut tokens, each answer read and checked by
 // parseDraft. The second call is a repair: it carries the first answer's
 // refusal. An answer that ended at its limit never reads, whatever of the tool
-// call arrived: a partial hunt is not a draft, and the failure says so. It
+// call arrived: a partial hunt is not a draft, and the failure says so. A
+// second call that the first's cost would carry past the cap is not made. It
 // returns what every call cost, why none read ("" when one did) and the last
 // answer's refusal by parseDraft, for logs and the eval, never for a person.
 //
@@ -295,7 +297,11 @@ func draftCriteria(ctx context.Context, b llm.Binding, schema findings.Schema, v
 	}
 	next, pause := wait, time.Duration(0)
 	call := req(ask.User)
-	for range draftCalls {
+	for n := range draftCalls {
+		// the reservation holds both calls at their limits; usage the estimate missed must not carry a call past the cap
+		if n > 0 && cost+draftCall(b.Pricer, draftTokens(ask)+draftRepairTokens, maxOut) > draftCapMicros {
+			return res, cost, draftOverCap, refused
+		}
 		if pause > 0 {
 			timer := time.NewTimer(pause)
 			select {
