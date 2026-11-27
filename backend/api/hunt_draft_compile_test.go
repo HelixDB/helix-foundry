@@ -184,6 +184,17 @@ func TestDraftCompileRefusesWhatItCannotMakeSenseOf(t *testing.T) {
 	})
 }
 
+func TestDraftToleratesALabelOnTheHunt(t *testing.T) {
+	good := sketchOf(huntCriteria("Company", "devtools"))
+	got, err := parseDraft(groundSchema(), nil, json.RawMessage(`{"name":"my_hunt",`+good[1:]))
+	require.NoError(t, err)
+	out, err := got.criteria.JSON()
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), "my_hunt", "the label reaches no criteria")
+	_, err = parseDraft(groundSchema(), nil, json.RawMessage(`{"name":"x","cannot":"no_subject_type"}`))
+	require.NoError(t, err, "nor does it make a cannot a hunt")
+}
+
 func TestDraftAnswerIsClosed(t *testing.T) {
 	good := sketchOf(huntCriteria("Company", "devtools"))
 	for name, c := range map[string]struct{ input, want string }{

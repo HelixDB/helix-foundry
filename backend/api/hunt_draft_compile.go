@@ -23,6 +23,8 @@ type draftAnswer struct {
 	Match        []draftCriterion `json:"match"`
 	Alternatives []draftAlt       `json:"alternatives"`
 	Cannot       string           `json:"cannot"`
+	// Name is a label models give their hunt, though the grammar has no place for one: read, and not used.
+	Name string `json:"name"`
 }
 
 type draftAlt struct {
