@@ -29,7 +29,7 @@ func serveReadOnly(t *testing.T, g Querier, admissionWait time.Duration) *ReadPr
 
 func register(t *testing.T, p *ReadProxy, ctx context.Context, tenant string) string {
 	t.Helper()
-	token, err := p.Register(ctx, Binding{OntologyID: "ont-" + tenant, TenantID: tenant, Endpoint: "https://gw.example/v2/query"}, nil)
+	token, err := p.Register(ctx, Binding{OntologyID: "ont-" + tenant, TenantID: tenant, Endpoint: "https://gw.example/v2/query"}, Interactive, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestReadProxy(t *testing.T) {
 		var verdict error
 		var checks int
 		rechecked, err := p.Register(ctx, Binding{OntologyID: "ont-1", TenantID: "tenant-1", Endpoint: "https://gw.example/v2/query"},
-			func(context.Context) error { checks++; return verdict })
+			Interactive, func(context.Context) error { checks++; return verdict })
 		if err != nil {
 			t.Fatal(err)
 		}

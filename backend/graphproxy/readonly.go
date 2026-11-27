@@ -18,7 +18,8 @@ import (
 
 // readPassThrough are the client headers a read may send: the agent reads
 // from the writer, so a read sees every write acknowledged before it. A read
-// never awaits durability, so X-Helix-Await-Durable is refused.
+// never awaits durability, so X-Helix-Await-Durable is refused, and the
+// agent never chooses its priority (X-Helix-Priority): the call's lane does.
 var readPassThrough = []string{"X-Helix-Require-Writer"}
 
 // ReadProxy lets ontology agent reads reach Foundry ontologies' databases,
@@ -46,6 +47,7 @@ type ReadProxy struct {
 type readCall struct {
 	ctx     context.Context
 	binding Binding
+	lane    Lane
 	bound   *rechecker
 }
 
@@ -58,7 +60,7 @@ func ServeReadOnly(gateway Querier, admissionWait time.Duration) (*ReadProxy, er
 		return nil, fmt.Errorf("graphproxy: listen: %w", err)
 	}
 	p := &ReadProxy{
-		forwarder: forwarder{gateway: gateway, admissionWait: admissionWait, now: time.Now},
+		forwarder: forwarder{gateway: gateway, lane: Interactive, admissionWait: admissionWait, now: time.Now},
 		listener:  ln, calls: map[string]readCall{},
 	}
 	p.server = &http.Server{Handler: p, ReadHeaderTimeout: 10 * time.Second}
@@ -74,20 +76,25 @@ func (p *ReadProxy) Close() error { return p.server.Close() }
 
 // Register lets one call's queries reach binding until ctx ends, and returns
 // the bearer token they must carry. Once ctx ends the token is refused and
-// the call's queries in flight are cancelled.
+// the call's queries in flight are cancelled. The call's queries are sent as
+// lane's: Background ones carry the gateway's priority header and are sent
+// again after its Retry-After until ctx ends.
 //
 // recheck runs Bind again, at most every RecheckEvery, as Serve's does: once
 // it reports the database gone or paused (NotFound, FailedPrecondition), the
 // call's queries are refused. A call that ends within RecheckEvery, or a nil
 // recheck, is never checked again.
-func (p *ReadProxy) Register(ctx context.Context, binding Binding, recheck func(context.Context) error) (string, error) {
+func (p *ReadProxy) Register(ctx context.Context, binding Binding, lane Lane, recheck func(context.Context) error) (string, error) {
+	if lane == nil {
+		return "", fmt.Errorf("graphproxy: a read call needs a lane")
+	}
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return "", fmt.Errorf("graphproxy: token: %w", err)
 	}
 	token := base64.RawURLEncoding.EncodeToString(secret)
 	p.mu.Lock()
-	p.calls[token] = readCall{ctx: ctx, binding: binding, bound: newRechecker(recheck, p.now())}
+	p.calls[token] = readCall{ctx: ctx, binding: binding, lane: lane, bound: newRechecker(recheck, p.now())}
 	p.mu.Unlock()
 	context.AfterFunc(ctx, func() {
 		p.mu.Lock()
@@ -155,5 +162,6 @@ func (p *ReadProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	stop := context.AfterFunc(call.ctx, cancel)
 	defer stop()
-	p.forward(ctx, w, refuse, call.binding, body, extra, stillBound)
+	f := forwarder{gateway: p.gateway, lane: call.lane, admissionWait: p.admissionWait, now: p.now}
+	f.forward(ctx, w, refuse, call.binding, body, extra, stillBound)
 }

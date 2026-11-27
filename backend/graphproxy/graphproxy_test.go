@@ -38,11 +38,12 @@ type query struct {
 	endpoint, tenant string
 	body             []byte
 	extra            http.Header
+	priority         helixgateway.Priority
 }
 
-func (g *gateway) Query(_ context.Context, endpoint, tenantID string, body []byte, extra http.Header) (helixgateway.Response, error) {
+func (g *gateway) Query(_ context.Context, endpoint, tenantID string, body []byte, extra http.Header, priority helixgateway.Priority) (helixgateway.Response, error) {
 	g.mu.Lock()
-	g.queries = append(g.queries, query{endpoint, tenantID, body, extra})
+	g.queries = append(g.queries, query{endpoint, tenantID, body, extra, priority})
 	answer := g.answer
 	if len(g.answers) > 0 {
 		answer, g.answers = g.answers[0], g.answers[1:]
@@ -75,7 +76,7 @@ type scripted struct {
 	answers []answered
 }
 
-func (g *scripted) Query(context.Context, string, string, []byte, http.Header) (helixgateway.Response, error) {
+func (g *scripted) Query(context.Context, string, string, []byte, http.Header, helixgateway.Priority) (helixgateway.Response, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	next := g.answers[0]
@@ -559,7 +560,7 @@ type blockingGateway struct {
 	cancelled chan struct{}
 }
 
-func (g *blockingGateway) Query(ctx context.Context, _, _ string, _ []byte, _ http.Header) (helixgateway.Response, error) {
+func (g *blockingGateway) Query(ctx context.Context, _, _ string, _ []byte, _ http.Header, _ helixgateway.Priority) (helixgateway.Response, error) {
 	g.mu.Lock()
 	g.n++
 	g.mu.Unlock()

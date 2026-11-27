@@ -348,7 +348,8 @@ func (s *Service) ExecuteDatabaseReadQuery(ctx context.Context, req *directoryv1
 // query broker's limits. Its errors are gRPC statuses: InvalidArgument for a
 // request that is not a read, ResourceExhausted past a limit, NotFound and
 // FailedPrecondition for a database that is absent or deleted, Unavailable
-// when the database did not answer.
+// when the database did not answer. It is a person's query
+// (helixgateway.Interactive), so it is never held back for Foundry's own.
 func (s *Service) ReadQuery(ctx context.Context, tenantID string, query []byte) (helixgateway.Response, error) {
 	if len(query) > MaxQueryRequestBytes {
 		return helixgateway.Response{}, status.Error(codes.ResourceExhausted, "query request exceeds broker limit")
@@ -380,7 +381,7 @@ func (s *Service) ReadQuery(ctx context.Context, tenantID string, query []byte) 
 	if t.Deleted() {
 		return helixgateway.Response{}, status.Errorf(codes.FailedPrecondition, "tenant %s is deleted", t.ID)
 	}
-	resp, err := s.helix.Query(ctx, s.helixURL+"/v2/query", t.ID, query, nil)
+	resp, err := s.helix.Query(ctx, s.helixURL+"/v2/query", t.ID, query, nil, helixgateway.Interactive)
 	if errors.Is(err, helixgateway.ErrResponseTooLarge) {
 		return helixgateway.Response{}, status.Error(codes.ResourceExhausted, "query response exceeds broker limit")
 	}

@@ -75,6 +75,9 @@ const (
 	// turned-away query is sent again; it doubles from the first, jittered.
 	firstAdmissionBackoff = 250 * time.Millisecond
 	maxAdmissionBackoff   = 4 * time.Second
+	// maxBackgroundRetryAfter bounds how long a Background query waits on
+	// one Retry-After, so a gateway can't park a call's permit for long.
+	maxBackgroundRetryAfter = 30 * time.Second
 )
 
 var admissionRetries = promauto.NewCounterVec(prometheus.CounterOpts{
@@ -147,8 +150,31 @@ func bind(ctx context.Context, db Store, dbs ports.Databases, workspaceID, ontol
 
 // Querier sends a query to a database as the control plane (helixgateway.Client).
 type Querier interface {
-	Query(ctx context.Context, endpoint, tenantID string, body []byte, extra http.Header) (helixgateway.Response, error)
+	Query(ctx context.Context, endpoint, tenantID string, body []byte, extra http.Header, priority helixgateway.Priority) (helixgateway.Response, error)
 }
+
+// Lane is whose work a read call is: a person's (Interactive) or Foundry's
+// own (Background). It decides the priority the call's queries are sent
+// with, and how long one the gateway turns away is sent again.
+type Lane interface {
+	priority() helixgateway.Priority
+}
+
+type interactiveLane struct{}
+
+type backgroundLane struct{}
+
+func (interactiveLane) priority() helixgateway.Priority { return helixgateway.Interactive }
+func (backgroundLane) priority() helixgateway.Priority  { return helixgateway.Background }
+
+var (
+	// Interactive reads are sent again for admissionWait when the gateway
+	// turns them away.
+	Interactive Lane = interactiveLane{}
+	// Background reads are sent again after the gateway's Retry-After for
+	// as long as the call lives, as they give way to people.
+	Background Lane = backgroundLane{}
+)
 
 // Proxy serves one binding on loopback while its context is live, until Close.
 type Proxy struct {
@@ -237,7 +263,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusForbidden, status.Convert(err).Message())
 		return
 	}
-	f := forwarder{gateway: p.gateway, admissionWait: p.admissionWait, now: p.now}
+	f := forwarder{gateway: p.gateway, lane: Interactive, admissionWait: p.admissionWait, now: p.now}
 	switch refusal, reached := f.forward(r.Context(), w, refuse, p.binding, body, extra, p.stillBound); {
 	case reached:
 		p.reached.Store(true)
@@ -302,6 +328,8 @@ func readQuery(r *http.Request, allowed []string, refuse func(int, string)) ([]b
 // forwarder sends checked queries to a binding's gateway.
 type forwarder struct {
 	gateway Querier
+	// lane is the priority queries are sent with, and how they are sent again.
+	lane Lane
 	// admissionWait is how long a query the gateway turned away is sent again.
 	admissionWait time.Duration
 	now           func() time.Time
@@ -309,7 +337,9 @@ type forwarder struct {
 
 // forward sends body to binding's gateway and relays the answer to w. A query
 // the gateway turned away before running it is sent again with backoff until
-// admissionWait has passed; stillBound, when set, is checked before each
+// admissionWait has passed; a Background query the gateway rate limited
+// waits at least its Retry-After and is sent again for as long as ctx lives,
+// as people come first. stillBound, when set, is checked before each
 // resend, and its refusal ends the query. It returns the admission refusal
 // relayed (admissionRefusal; "" for any other answer), and whether the query
 // may have reached the database: the gateway answered otherwise, or never
@@ -317,12 +347,17 @@ type forwarder struct {
 func (f forwarder) forward(ctx context.Context, w http.ResponseWriter, refuse func(int, string), binding Binding, body []byte, extra http.Header,
 	stillBound func(context.Context) error) (refusal string, reached bool) {
 	start := f.now()
-	resp, err := f.gateway.Query(ctx, binding.Endpoint, binding.TenantID, body, extra)
+	priority := f.lane.priority()
+	resp, err := f.gateway.Query(ctx, binding.Endpoint, binding.TenantID, body, extra, priority)
 	retryUntil := start.Add(f.admissionWait)
 	for backoff := firstAdmissionBackoff; err == nil; backoff = min(2*backoff, maxAdmissionBackoff) {
 		reason := admissionRefusal(resp)
 		wait := backoff/2 + mathrand.N(backoff/2+1)
-		if reason == "" || f.now().Add(wait).After(retryUntil) || !sleep(ctx, wait) {
+		yields := priority == helixgateway.Background && reason == "rate_limited"
+		if yields {
+			wait = max(wait, min(resp.RetryAfter, maxBackgroundRetryAfter))
+		}
+		if reason == "" || !yields && f.now().Add(wait).After(retryUntil) || !sleep(ctx, wait) {
 			break
 		}
 		admissionRetries.WithLabelValues(reason).Inc()
@@ -332,7 +367,7 @@ func (f forwarder) forward(ctx context.Context, w http.ResponseWriter, refuse fu
 				return "", false
 			}
 		}
-		resp, err = f.gateway.Query(ctx, binding.Endpoint, binding.TenantID, body, extra)
+		resp, err = f.gateway.Query(ctx, binding.Endpoint, binding.TenantID, body, extra, priority)
 	}
 	switch {
 	case err != nil && ctx.Err() != nil:

@@ -84,7 +84,8 @@ func (d Databases) Endpoint(ctx context.Context, tenantID, path string) (string,
 }
 
 // GraphReader runs the API's read queries as the directory's own
-// ExecuteDatabaseReadQuery does, with its checks and limits.
+// ExecuteDatabaseReadQuery does, with its checks and limits, as a person's
+// queries (helixgateway.Interactive).
 type GraphReader struct{ Directory *directory.Service }
 
 var _ ports.GraphReader = GraphReader{}
