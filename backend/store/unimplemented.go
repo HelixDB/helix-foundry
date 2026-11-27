@@ -2704,3 +2704,11 @@ func (u Unimplemented) PruneFoundryFindings(context.Context, int) (int, int, err
 	u.unimplemented("PruneFoundryFindings")
 	return 0, 0, nil
 }
+func (u Unimplemented) ReserveFoundryFindingCall(context.Context, model.FoundryFindingsCall) error {
+	u.unimplemented("ReserveFoundryFindingCall")
+	return nil
+}
+func (u Unimplemented) RequestFoundryFindingsRun(context.Context, string, string, string, string) (model.FoundryFindingsRequested, error) {
+	u.unimplemented("RequestFoundryFindingsRun")
+	return model.FoundryFindingsRequested{}, nil
+}

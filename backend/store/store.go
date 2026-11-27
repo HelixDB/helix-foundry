@@ -825,6 +825,8 @@ type Store interface {
 	SettleFoundryFindingSpend(ctx context.Context, workspaceID, ontologyID string, month time.Time, c model.FoundryFindingsComponent, reserved, used int64) error
 	FoundryFindingMonthSpend(ctx context.Context, workspaceID string, month time.Time) ([]model.FoundryFindingsSpend, error)
 	PruneFoundryFindings(ctx context.Context, limit int) (stripped, deleted int, err error)
+	ReserveFoundryFindingCall(ctx context.Context, c model.FoundryFindingsCall) error
+	RequestFoundryFindingsRun(ctx context.Context, workspaceID, ontologyID, userID, goalID string) (model.FoundryFindingsRequested, error)
 }
 
 // mysqlDB is the MySQL Store. db is the pool, or the transaction inside

@@ -332,7 +332,7 @@ func (s *mysqlDB) deleteFoundryFindingsData(ctx context.Context, ontologyID stri
 	tables := []string{"foundry_finding_visibility", "foundry_finding_hypotheses", "foundry_finding_series", "foundry_finding_candidates", "foundry_finding_proofs",
 		"foundry_findings", "foundry_finding_measures"}
 	if all {
-		tables = append(tables, "foundry_finding_runs", "foundry_finding_owed", "foundry_goals")
+		tables = append(tables, "foundry_finding_runs", "foundry_finding_owed", "foundry_goals", "foundry_finding_calls")
 	}
 	for _, table := range tables {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE ontology_id=?`, ontologyID); err != nil {

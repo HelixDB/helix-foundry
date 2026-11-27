@@ -426,3 +426,36 @@ type FoundryFindingsOwed struct {
 	NextReason *FoundryFindingsReason
 	NextDue    *time.Time
 }
+
+// FoundryFindingsCallKind is a call of a person that is limited by its rate.
+type FoundryFindingsCallKind string
+
+const (
+	// FoundryFindingsCallDraft is a hunt draft (DraftFoundryHunt): at most 5 an
+	// hour per person and 20 a day per workspace.
+	FoundryFindingsCallDraft FoundryFindingsCallKind = "draft"
+	// FoundryFindingsCallCheck is a re-check of one finding (:check): at most
+	// one in 5 minutes per finding and 12 an hour per ontology.
+	FoundryFindingsCallCheck FoundryFindingsCallKind = "check"
+	// FoundryFindingsCallDiscover is Hunt now for one goal: at most one a day per goal.
+	FoundryFindingsCallDiscover FoundryFindingsCallKind = "discover"
+	// FoundryFindingsCallRun is a run asked for with no goal: at most one an
+	// hour per ontology.
+	FoundryFindingsCallRun FoundryFindingsCallKind = "run"
+)
+
+// FoundryFindingsCall is a call to count against its limits. Subject is the
+// finding's fingerprint for a check and the goal's id for Hunt now, and is
+// empty for the others; UserID is always the caller's.
+type FoundryFindingsCall struct {
+	Kind                    FoundryFindingsCallKind
+	WorkspaceID, OntologyID string
+	UserID, Subject         string
+}
+
+// FoundryFindingsRequested is what a run asked for is owed as: the reason it
+// will run for and when it is due.
+type FoundryFindingsRequested struct {
+	Reason FoundryFindingsReason
+	Due    time.Time
+}

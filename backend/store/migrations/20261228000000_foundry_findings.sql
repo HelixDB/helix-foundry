@@ -27,6 +27,10 @@
 -- foundry_finding_spend the month's spend by component, reserved before each
 -- model call and settled after; foundry_finding_visibility a partial grantee's
 -- open counts, valid while run_id is the ontology's last published run.
+-- foundry_finding_calls is a short ledger of the calls a person makes that are
+-- limited by their rate (a hunt draft, a re-check, Hunt now, a run asked for),
+-- counted in a window under the workspace's settings row and pruned after two
+-- days.
 --
 -- foundry_load_jobs gains unchecked_types: the types the engine reported it
 -- could not check (a job's result, created.unchecked.by_type).
@@ -461,9 +465,28 @@ CREATE TABLE foundry_finding_visibility (
   INDEX foundry_finding_visibility_age_idx (ontology_id, created_at)
 );
 
+CREATE TABLE foundry_finding_calls (
+  id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  workspace_id CHAR(26)    NOT NULL,
+  ontology_id  CHAR(26)    NOT NULL,
+  kind         VARCHAR(8)  CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  user_id      CHAR(26)    NOT NULL,
+  -- What the limit counts per: a finding's fingerprint for a check, a goal's
+  -- id for Hunt now, empty otherwise.
+  subject      CHAR(64)    CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+  at           DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  INDEX foundry_finding_calls_window_idx (workspace_id, at),
+  INDEX foundry_finding_calls_ontology_idx (ontology_id),
+  CONSTRAINT foundry_finding_calls_chk CHECK (
+    kind IN ('draft', 'check', 'discover', 'run') AND user_id <> '' AND
+    (kind = 'check' OR kind = 'discover') = (subject <> '')
+  )
+);
+
 -- +goose Down
 -- The wide automation checks are harmless to an older binary, which never
 -- writes the kind, and Up's drop by prefix can be run again, so they stay.
+DROP TABLE foundry_finding_calls;
 DROP TABLE foundry_finding_visibility;
 DROP TABLE foundry_finding_spend;
 DROP TABLE foundry_findings_settings;

@@ -16,7 +16,7 @@ const foundryFindings = 20261228000000
 
 // foundryFindingsTables are the migration's tables, in drop order.
 var foundryFindingsTables = []string{
-	"foundry_finding_visibility", "foundry_finding_spend", "foundry_findings_settings", "foundry_finding_hypotheses",
+	"foundry_finding_calls", "foundry_finding_visibility", "foundry_finding_spend", "foundry_findings_settings", "foundry_finding_hypotheses",
 	"foundry_finding_series", "foundry_goals", "foundry_finding_candidates", "foundry_finding_proofs", "foundry_findings",
 	"foundry_finding_measures", "foundry_finding_runs", "foundry_finding_owed",
 }
@@ -497,6 +497,15 @@ func checkHypotheses(t *testing.T, f *findingsDB) {
 	})
 }
 
+// callRow is a call of kind by U1 in workspace W1, with a subject if one is given.
+func callRow(kind string, subject ...string) map[string]any {
+	row := map[string]any{"workspace_id": "W1", "ontology_id": "O1", "kind": kind, "user_id": "U1"}
+	if len(subject) > 0 {
+		row["subject"] = subject[0]
+	}
+	return row
+}
+
 func checkSettingsSpendAndJobs(t *testing.T, f *findingsDB) {
 	spend := func(over map[string]any) map[string]any {
 		return with(map[string]any{"workspace_id": "W1", "month": "2026-11", "ontology_id": fmt.Sprintf("O%025d", f.next()), "component": "swarm"}, over)
@@ -511,8 +520,17 @@ func checkSettingsSpendAndJobs(t *testing.T, f *findingsDB) {
 		{"a hunt's spend", "foundry_finding_spend", spend(map[string]any{"component": "hunt", "settled_usd_micros": 5, "reserved_usd_micros": 7})},
 		{"a draft's spend", "foundry_finding_spend", spend(map[string]any{"component": "draft", "month": "2026-12"})},
 		{"a partial grantee's counts", "foundry_finding_visibility", map[string]any{"ontology_id": "O1", "visibility_hash": strings.Repeat("v", 64), "workspace_id": "W1", "run_id": "R1", "counts": `{}`}},
+		{"a draft call", "foundry_finding_calls", callRow("draft")},
+		{"a run asked for", "foundry_finding_calls", callRow("run")},
+		{"a check of a finding", "foundry_finding_calls", callRow("check", strings.Repeat("f", 64))},
+		{"Hunt now of a goal", "foundry_finding_calls", callRow("discover", "G1")},
 	})
 	f.refuses([]checkCase{
+		{"an unknown call kind", "foundry_finding_calls", callRow("retry")},
+		{"a call of nobody", "foundry_finding_calls", with(callRow("draft"), map[string]any{"user_id": ""})},
+		{"a check of nothing", "foundry_finding_calls", callRow("check")},
+		{"Hunt now of no goal", "foundry_finding_calls", callRow("discover")},
+		{"a subject on a draft", "foundry_finding_calls", callRow("draft", "x")},
 		{"a cap below nothing", "foundry_findings_settings", settings(map[string]any{"monthly_usd_micros": -1})},
 		{"muted families that are no list", "foundry_findings_settings", settings(map[string]any{"muted_families": `{"mix": true}`})},
 		{"an unknown component", "foundry_finding_spend", spend(map[string]any{"component": "refuter"})},
