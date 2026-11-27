@@ -266,3 +266,28 @@ func ExampleRegister() {
 	// s1 breaks|T|c
 	// 0 when an open finding already holds the identity
 }
+
+func ExampleParseSegmented() {
+	seg, ok := ParseSegmented("segmented|window%7CInvoice%7Cissued_on%7C0|status|overdue")
+	fmt.Println(seg.Of, seg.Prop, seg.Value, ok)
+	// Output: window|Invoice|issued_on|0 status overdue true
+}
+
+func ExampleWindowBack() {
+	for _, f := range []string{"0", "3", "364", "30"} {
+		back, ok := WindowBack(f)
+		fmt.Println(f, back, ok)
+	}
+	// Output:
+	// 0 0 true
+	// 3 3 true
+	// 364 4 true
+	// 30 0 false
+}
+
+func ExampleDeltaWords() {
+	c, _ := ParseCriteria([]byte(vcCriteriaJSON()))
+	d := AddValues{At: CondAt{Criterion: "thesis", Step: -1}, Values: []json.RawMessage{json.RawMessage(`"Developer Tools"`)}}
+	fmt.Println(SegmentsText(DeltaWords(c, d, PlainNames{})))
+	// Output: Add Developer Tools to the sector condition of thesis
+}

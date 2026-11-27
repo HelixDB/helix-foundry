@@ -2,6 +2,7 @@ package findings
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 
@@ -225,5 +226,67 @@ func TestLeadCheck(t *testing.T) {
 		r, err := LeadCheck(LeadCheckIn{Criteria: lf.crit, Rev: 3, Stored: stored, In: in, SubjectExists: true})
 		require.NoError(t, err)
 		require.Nil(t, r.Event)
+	})
+}
+
+func TestCheckLead(t *testing.T) {
+	base := newLeadFixture(t, "c1", "acme.io")
+	stored := Stored{Kind: model.FindingLead, Body: base.lead(t).Body, Status: model.FindingNew{}, Proof: base.lead(t).Proof, LastMeasured: today}
+	asOf := today.Add(2)
+	calls := 0
+	held := func(Day) (map[EvidenceID]Outcome, error) {
+		calls++
+		orig := map[EvidenceID]Outcome{}
+		for id, a := range vcAnswers("c1", "acme.io") {
+			orig[id] = Answered{Answer: a}
+		}
+		return orig, nil
+	}
+	check := func(lf *leadFixture, rev uint32, day Day, original func(Day) (map[EvidenceID]Outcome, error)) (Recheck, error) {
+		calls = 0
+		return CheckLead(LeadCheckIn{Criteria: lf.crit, Rev: rev, Stored: stored, In: lf.input(), SubjectExists: true}, day, original)
+	}
+	t.Run("a lead that holds is not read again", func(t *testing.T) {
+		r, err := check(newLeadFixture(t, "c1", "acme.io"), 3, asOf, held)
+		require.NoError(t, err)
+		require.IsType(t, Seen{}, r.Event)
+		require.Zero(t, calls)
+	})
+	t.Run("data that moved is read again at the day it was proven: time passed", func(t *testing.T) {
+		lf := newLeadFixture(t, "c1", "acme.io")
+		lf.answers["later_round.0"] = rowsAnswer(0)
+		r, err := check(lf, 3, asOf, held)
+		require.NoError(t, err)
+		require.Equal(t, Lost{model.StaleTimePassed{}}, r.Event)
+		require.Equal(t, 1, calls)
+	})
+	t.Run("data that moved when it did not hold then either is a change", func(t *testing.T) {
+		lf := newLeadFixture(t, "c1", "acme.io")
+		lf.answers["later_round.0"] = rowsAnswer(0)
+		r, err := check(lf, 3, asOf, func(Day) (map[EvidenceID]Outcome, error) {
+			return map[EvidenceID]Outcome{"later_round.0": Answered{Answer: rowsAnswer(0)}}, nil
+		})
+		require.NoError(t, err)
+		require.IsType(t, model.StaleDataChanged{}, r.Event.(Lost).Reason)
+	})
+	t.Run("another reason, or the day it was proven, asks for nothing", func(t *testing.T) {
+		lf := newLeadFixture(t, "c1", "acme.io")
+		lf.answers["thesis.0"] = rowsAnswer(0)
+		r, err := check(lf, 4, asOf, held) // the criteria moved on
+		require.NoError(t, err)
+		require.Equal(t, Lost{model.StaleGoalChanged{}}, r.Event)
+		require.Zero(t, calls)
+		lf = newLeadFixture(t, "c1", "acme.io")
+		lf.answers["later_round.0"] = rowsAnswer(0)
+		r, err = check(lf, 3, today, held)
+		require.NoError(t, err)
+		require.IsType(t, model.StaleDataChanged{}, r.Event.(Lost).Reason)
+		require.Zero(t, calls, "the same day: nothing earlier to ask")
+	})
+	t.Run("a read that cannot be made ends the check", func(t *testing.T) {
+		lf := newLeadFixture(t, "c1", "acme.io")
+		lf.answers["later_round.0"] = rowsAnswer(0)
+		_, err := check(lf, 3, asOf, func(Day) (map[EvidenceID]Outcome, error) { return nil, errors.New("paused") })
+		require.EqualError(t, err, "paused")
 	})
 }
