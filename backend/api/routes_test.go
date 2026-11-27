@@ -266,6 +266,110 @@ func (r *routeRecorder) DismissFoundryHealFinding(_ context.Context, req *foundr
 	return &foundryv1.FoundryHealFindingResponse{}, nil
 }
 
+func (r *routeRecorder) ListFoundryFindings(_ context.Context, req *foundryv1.ListFoundryFindingsRequest) (*foundryv1.ListFoundryFindingsResponse, error) {
+	var statuses []string
+	for _, st := range req.GetStatus() {
+		statuses = append(statuses, st.String())
+	}
+	r.hit("ListFoundryFindings", req, fmt.Sprintf("%s/%s/%s/%s/%s/%d/%s", strings.Join(statuses, ","), req.GetKind(), req.GetTab(), req.GetGoalId(), req.GetSubject(), req.GetPageSize(), req.GetPageToken()))
+	return &foundryv1.ListFoundryFindingsResponse{}, nil
+}
+
+func (r *routeRecorder) GetFoundryFinding(_ context.Context, req *foundryv1.GetFoundryFindingRequest) (*foundryv1.FoundryFindingResponse, error) {
+	r.hit("GetFoundryFinding", req, req.GetFingerprint())
+	return &foundryv1.FoundryFindingResponse{}, nil
+}
+
+func (r *routeRecorder) CheckFoundryFinding(_ context.Context, req *foundryv1.CheckFoundryFindingRequest) (*foundryv1.CheckFoundryFindingResponse, error) {
+	r.hit("CheckFoundryFinding", req, req.GetFingerprint())
+	return &foundryv1.CheckFoundryFindingResponse{}, nil
+}
+
+func (r *routeRecorder) AcknowledgeFoundryFinding(_ context.Context, req *foundryv1.AcknowledgeFoundryFindingRequest) (*foundryv1.FoundryFindingResponse, error) {
+	r.hit("AcknowledgeFoundryFinding", req, req.GetFingerprint())
+	return &foundryv1.FoundryFindingResponse{}, nil
+}
+
+func (r *routeRecorder) AcceptFoundryFinding(_ context.Context, req *foundryv1.AcceptFoundryFindingRequest) (*foundryv1.FoundryFindingResponse, error) {
+	r.hit("AcceptFoundryFinding", req, req.GetFingerprint()+"/"+req.GetOptionId())
+	return &foundryv1.FoundryFindingResponse{}, nil
+}
+
+func (r *routeRecorder) DismissFoundryFinding(_ context.Context, req *foundryv1.DismissFoundryFindingRequest) (*foundryv1.FoundryFindingResponse, error) {
+	r.hit("DismissFoundryFinding", req, req.GetFingerprint()+"/"+req.GetReason().String())
+	return &foundryv1.FoundryFindingResponse{}, nil
+}
+
+func (r *routeRecorder) RestoreFoundryFinding(_ context.Context, req *foundryv1.RestoreFoundryFindingRequest) (*foundryv1.FoundryFindingResponse, error) {
+	r.hit("RestoreFoundryFinding", req, req.GetFingerprint())
+	return &foundryv1.FoundryFindingResponse{}, nil
+}
+
+func (r *routeRecorder) DiscoverFoundryFindings(_ context.Context, req *foundryv1.DiscoverFoundryFindingsRequest) (*foundryv1.DiscoverFoundryFindingsResponse, error) {
+	r.hit("DiscoverFoundryFindings", req, req.GetGoalId())
+	return &foundryv1.DiscoverFoundryFindingsResponse{}, nil
+}
+
+func (r *routeRecorder) GetFoundryFindingsSummary(_ context.Context, req *foundryv1.GetFoundryFindingsSummaryRequest) (*foundryv1.GetFoundryFindingsSummaryResponse, error) {
+	r.got = "GetFoundryFindingsSummary " + req.GetWorkspaceId()
+	return &foundryv1.GetFoundryFindingsSummaryResponse{}, nil
+}
+
+func (r *routeRecorder) ListFoundryGoals(_ context.Context, req *foundryv1.ListFoundryGoalsRequest) (*foundryv1.ListFoundryGoalsResponse, error) {
+	r.hit("ListFoundryGoals", req, strconv.FormatBool(req.GetArchived()))
+	return &foundryv1.ListFoundryGoalsResponse{}, nil
+}
+
+func (r *routeRecorder) CreateFoundryGoal(_ context.Context, req *foundryv1.CreateFoundryGoalRequest) (*foundryv1.FoundryGoalResponse, error) {
+	r.hit("CreateFoundryGoal", req, fmt.Sprintf("%s/%s/%s", req.GetText(), req.GetMetric().GetPointer(), req.GetHunt().GetCriteriaJson()))
+	return &foundryv1.FoundryGoalResponse{}, nil
+}
+
+func (r *routeRecorder) UpdateFoundryGoal(_ context.Context, req *foundryv1.UpdateFoundryGoalRequest) (*foundryv1.FoundryGoalResponse, error) {
+	r.hit("UpdateFoundryGoal", req, fmt.Sprintf("%s/%s/%d", req.GetGoalId(), req.GetText(), req.GetExpectedRev()))
+	return &foundryv1.FoundryGoalResponse{}, nil
+}
+
+func (r *routeRecorder) ArchiveFoundryGoal(_ context.Context, req *foundryv1.ArchiveFoundryGoalRequest) (*foundryv1.FoundryGoalResponse, error) {
+	r.hit("ArchiveFoundryGoal", req, req.GetGoalId())
+	return &foundryv1.FoundryGoalResponse{}, nil
+}
+
+func (r *routeRecorder) DraftFoundryHunt(_ context.Context, req *foundryv1.DraftFoundryHuntRequest) (*foundryv1.DraftFoundryHuntResponse, error) {
+	r.hit("DraftFoundryHunt", req, req.GetText())
+	return &foundryv1.DraftFoundryHuntResponse{}, nil
+}
+
+func (r *routeRecorder) DryRunFoundryHunt(_ context.Context, req *foundryv1.DryRunFoundryHuntRequest) (*foundryv1.DryRunFoundryHuntResponse, error) {
+	r.hit("DryRunFoundryHunt", req, req.GetCriteriaJson())
+	return &foundryv1.DryRunFoundryHuntResponse{}, nil
+}
+
+func (r *routeRecorder) ConfirmFoundryHuntVariant(_ context.Context, req *foundryv1.ConfirmFoundryHuntVariantRequest) (*foundryv1.FoundryGoalResponse, error) {
+	r.hit("ConfirmFoundryHuntVariant", req, fmt.Sprintf("%s/%s/%d", req.GetGoalId(), req.GetVariant(), req.GetRev()))
+	return &foundryv1.FoundryGoalResponse{}, nil
+}
+
+func (r *routeRecorder) DismissFoundryHuntVariant(_ context.Context, req *foundryv1.DismissFoundryHuntVariantRequest) (*foundryv1.FoundryGoalResponse, error) {
+	r.hit("DismissFoundryHuntVariant", req, req.GetGoalId()+"/"+req.GetVariant())
+	return &foundryv1.FoundryGoalResponse{}, nil
+}
+
+func (r *routeRecorder) GetFoundryFindingsSettings(_ context.Context, req *foundryv1.GetFoundryFindingsSettingsRequest) (*foundryv1.FoundryFindingsSettingsResponse, error) {
+	r.got = "GetFoundryFindingsSettings " + req.GetWorkspaceId()
+	return &foundryv1.FoundryFindingsSettingsResponse{}, nil
+}
+
+func (r *routeRecorder) UpdateFoundryFindingsSettings(_ context.Context, req *foundryv1.UpdateFoundryFindingsSettingsRequest) (*foundryv1.FoundryFindingsSettingsResponse, error) {
+	var muted []string
+	for _, f := range req.GetMutedFamilies() {
+		muted = append(muted, f.String())
+	}
+	r.got = fmt.Sprintf("UpdateFoundryFindingsSettings %s %v/%v/%d/%v/%s", req.GetWorkspaceId(), req.Enabled != nil && *req.Enabled, req.GetAgentEnabled(), req.GetMonthlyUsdMicros(),
+		req.GetSetMutedFamilies(), strings.Join(muted, ","))
+	return &foundryv1.FoundryFindingsSettingsResponse{}, nil
+}
+
 func (r *routeRecorder) CreateFoundryWorkflow(_ context.Context, req *foundryv1.CreateFoundryWorkflowRequest) (*foundryv1.FoundryWorkflowResponse, error) {
 	r.hit("CreateFoundryWorkflow", req, req.GetName()+"/"+req.GetDescription()+"/"+req.GetClientToken())
 	return &foundryv1.FoundryWorkflowResponse{}, nil
@@ -519,6 +623,29 @@ func TestFoundryRoutes(t *testing.T) {
 		{http.MethodGet, o + "/ont-1/review-labels?pageToken=l-1", "", "ListFoundryReviewLabels ws-1 ont-1 l-1"},
 		{http.MethodGet, o + "/ont-1/heal-findings", "", "ListFoundryHealFindings ws-1 ont-1 "},
 		{http.MethodPost, o + "/ont-1/heal-findings/ab12:dismiss", "{}", "DismissFoundryHealFinding ws-1 ont-1 ab12"},
+		{http.MethodGet, o + "/ont-1/findings?status=FOUNDRY_FINDING_STATUS_NEW&status=FOUNDRY_FINDING_STATUS_STALE&kind=FOUNDRY_FINDING_KIND_LEAD&tab=FOUNDRY_FINDING_TAB_LEADS&goalId=g-1&subject=Company:c-1&pageSize=5&pageToken=t", "",
+			"ListFoundryFindings ws-1 ont-1 FOUNDRY_FINDING_STATUS_NEW,FOUNDRY_FINDING_STATUS_STALE/FOUNDRY_FINDING_KIND_LEAD/FOUNDRY_FINDING_TAB_LEADS/g-1/Company:c-1/5/t"},
+		{http.MethodGet, o + "/ont-1/findings", "", "ListFoundryFindings ws-1 ont-1 /FOUNDRY_FINDING_KIND_UNSPECIFIED/FOUNDRY_FINDING_TAB_UNSPECIFIED///0/"},
+		{http.MethodGet, o + "/ont-1/findings/fp-1", "", "GetFoundryFinding ws-1 ont-1 fp-1"},
+		{http.MethodPost, o + "/ont-1/findings/fp-1:check", "{}", "CheckFoundryFinding ws-1 ont-1 fp-1"},
+		{http.MethodPost, o + "/ont-1/findings/fp-1:acknowledge", "{}", "AcknowledgeFoundryFinding ws-1 ont-1 fp-1"},
+		{http.MethodPost, o + "/ont-1/findings/fp-1:accept", `{"optionId":"o1"}`, "AcceptFoundryFinding ws-1 ont-1 fp-1/o1"},
+		{http.MethodPost, o + "/ont-1/findings/fp-1:dismiss", `{"reason":"FOUNDRY_DISMISS_REASON_WRONG_MATCH"}`, "DismissFoundryFinding ws-1 ont-1 fp-1/FOUNDRY_DISMISS_REASON_WRONG_MATCH"},
+		{http.MethodPost, o + "/ont-1/findings/fp-1:restore", "{}", "RestoreFoundryFinding ws-1 ont-1 fp-1"},
+		{http.MethodPost, o + "/ont-1/findings:discover", `{"goalId":"g-1"}`, "DiscoverFoundryFindings ws-1 ont-1 g-1"},
+		{http.MethodGet, w + "/findings-summary", "", "GetFoundryFindingsSummary ws-1"},
+		{http.MethodGet, o + "/ont-1/goals?archived=true", "", "ListFoundryGoals ws-1 ont-1 true"},
+		{http.MethodPost, o + "/ont-1/goals", `{"text":"t","metric":{"queryJson":"{}","pointer":"/count"}}`, "CreateFoundryGoal ws-1 ont-1 t//count/"},
+		{http.MethodPost, o + "/ont-1/goals", `{"text":"t","hunt":{"criteriaJson":"{}"}}`, "CreateFoundryGoal ws-1 ont-1 t//{}"},
+		{http.MethodPatch, o + "/ont-1/goals/g-1", `{"text":"x","expectedRev":3}`, "UpdateFoundryGoal ws-1 ont-1 g-1/x/3"},
+		{http.MethodPost, o + "/ont-1/goals/g-1:archive", "{}", "ArchiveFoundryGoal ws-1 ont-1 g-1"},
+		{http.MethodPost, o + "/ont-1/goals:draft-hunt", `{"text":"devtools we passed on"}`, "DraftFoundryHunt ws-1 ont-1 devtools we passed on"},
+		{http.MethodPost, o + "/ont-1/goals:dry-run", `{"criteriaJson":"{}"}`, "DryRunFoundryHunt ws-1 ont-1 {}"},
+		{http.MethodPost, o + "/ont-1/goals/g-1/variants/v-1:confirm", `{"rev":2}`, "ConfirmFoundryHuntVariant ws-1 ont-1 g-1/v-1/2"},
+		{http.MethodPost, o + "/ont-1/goals/g-1/variants/v-1:dismiss", "{}", "DismissFoundryHuntVariant ws-1 ont-1 g-1/v-1"},
+		{http.MethodGet, w + "/findings-settings", "", "GetFoundryFindingsSettings ws-1"},
+		{http.MethodPatch, w + "/findings-settings", `{"enabled":true,"monthlyUsdMicros":"5000000","setMutedFamilies":true,"mutedFamilies":["FOUNDRY_FINDING_FAMILY_HUB"]}`,
+			"UpdateFoundryFindingsSettings ws-1 true/false/5000000/true/FOUNDRY_FINDING_FAMILY_HUB"},
 		{http.MethodPost, o + "/ont-1/workflows", `{"name":"Triage","description":"tickets","clientToken":"t"}`,
 			"CreateFoundryWorkflow ws-1 ont-1 Triage/tickets/t"},
 		{http.MethodGet, o + "/ont-1/workflows?pageToken=p", "", "ListFoundryWorkflows ws-1 ont-1 p"},
