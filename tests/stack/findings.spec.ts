@@ -21,15 +21,19 @@ import {
 
 test.describe.configure({ mode: "serial" });
 test.skip(
-  !hasOwnerToken() || !!process.env.FINDINGS_RECORD,
-  "run through tests/stack/run.sh, which gives the disposable owner token",
+  !hasOwnerToken() ||
+    !!process.env.FINDINGS_RECORD ||
+    !!process.env.FOUNDRY_STACK_MODELS,
+  "run through tests/stack/run.sh without models, which gives the disposable owner token",
 );
 test.use({ trace: "off" });
 
 let sample: Sample;
 
 const words = (finding: Json) =>
-  (finding.segments ?? []).map((s: Json) => s.text ?? "").join("");
+  (finding.segments ?? [])
+    .map((s: Json) => s.text ?? s.value?.display ?? "")
+    .join("");
 
 test.beforeAll(async () => {
   sample = await sampleOntology("Acme findings", "acme-eval-db");
@@ -59,9 +63,29 @@ test("a load's findings run shows insights and Data health, and says why the swa
   expect(latestRun.agentReason).not.toBe("");
   expect(latestRun.usdMicros ?? "0").toBe("0");
   expect(
-    findings.every((x: Json) => x.origin !== "FOUNDRY_FINDING_ORIGIN_SWARM"),
+    findings.every((x: Json) => x.origin !== "FOUNDRY_FINDING_ORIGIN_AGENT"),
   ).toBe(true);
   expect(JSON.parse(latestRun.coverageJson).skip_counts).toBeDefined();
+});
+
+test("with the swarm switched on but no AI provider, the run is paused and the Decisions page says why", async ({
+  page,
+}) => {
+  await call("PATCH", sample.f("/findings-settings"), { agentEnabled: true });
+  const { settings } = await call("GET", sample.f("/findings-settings"));
+  expect(settings.agentAvailable).toBe(false);
+  const { findings, latestRun } = await findingsRun(
+    sample,
+    await loadVersion(sample),
+  );
+  expect(latestRun.agent).toBe("FOUNDRY_FINDING_AGENT_STATE_PAUSED");
+  expect(latestRun.agentReason).toBe("not_configured");
+  // insights, changes and leads are the detectors' and publish all the same
+  expect(findings.length).toBeGreaterThan(0);
+  await page.goto(`/decisions/${sample.ontologyId}`);
+  await expect(
+    page.getByText(/Decisions need an AI provider that takes several calls/),
+  ).toBeVisible();
 });
 
 test("a week on, the same version loaded again shows changes", async () => {
