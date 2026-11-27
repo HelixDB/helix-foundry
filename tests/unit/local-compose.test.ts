@@ -113,10 +113,11 @@ function composed(
 /** The FOUNDRY_AI_* tests/stack/run.sh exports, with or without models. */
 function stackShell(models: boolean) {
   const block =
-    /^if \[ -n "\$\{FOUNDRY_STACK_MODELS:-\}" \]; then$[\s\S]*?^fi$/m.exec(
+    /^if \[ -n "\$\{FOUNDRY_STACK_EXCLUDED:-\}" \]; then$[\s\S]*?^fi$/m.exec(
       readFileSync("tests/stack/run.sh", "utf8"),
     )?.[0];
-  expect(block, "run.sh's FOUNDRY_STACK_MODELS block").toBeDefined();
+  expect(block, "run.sh's AI provider block").toBeDefined();
+  expect(block).toContain('elif [ -n "${FOUNDRY_STACK_MODELS:-}" ]; then');
   const run = spawnSync("sh", ["-c", `${block}\nenv`], {
     encoding: "utf8",
     env: {
