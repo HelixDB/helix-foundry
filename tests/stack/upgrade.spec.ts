@@ -15,7 +15,7 @@ import {
 // image and checks the load answers the same and that findings run on it.
 
 test.describe.configure({ mode: "serial" });
-const phase = process.env.FOUNDRY_STACK_UPGRADE_PHASE;
+const phase = process.env.FOUNDRY_STACK_PHASE;
 test.skip(!hasOwnerToken() || !phase, "run through FOUNDRY_STACK_UPGRADE_FROM");
 test.use({ trace: "off" });
 

@@ -22,6 +22,8 @@
 #   FOUNDRY_STACK_EXCLUDED=1    the install's provider is an Ollama that nothing serves (the server is never called:
 #                               findings leaves such a provider out from its kind alone): runs
 #                               tests/stack/findings-excluded.spec.ts alone.
+#   FOUNDRY_STACK_DBDOWN=1      the database stopping: tests/stack/findings-dbdown.spec.ts alone, in three phases (the
+#                               sample loaded; HelixDB stopped while a findings run is asked for; HelixDB started again).
 # The upgrade of a Foundry volume to this build's HelixDB:
 #   FOUNDRY_STACK_UPGRADE_FROM=<image>  starts the stack on that HelixDB image (a release, as local/compose.yaml pins it
 #                               before a bump), runs tests/stack/upgrade.spec.ts before, stops the stack, starts the
@@ -50,6 +52,9 @@ export FOUNDRY_SITE_IMAGE="${FOUNDRY_SITE_IMAGE:-helix-foundry/site:local}"
 if [ -z "${FOUNDRY_IMAGE:-}" ]; then
   export FOUNDRY_IMAGE=helix-foundry/foundry:local
   docker build -t "$FOUNDRY_IMAGE" backend
+fi
+if [ -n "${FOUNDRY_STACK_DBDOWN:-}" ]; then
+  export FOUNDRY_STACK_SPEC=findings-dbdown.spec.ts
 fi
 if [ -n "${FOUNDRY_STACK_UPGRADE_FROM:-}" ]; then
   # the stack starts on the old image; the new one is the compose file's own or FOUNDRY_HELIX_IMAGE as given
@@ -133,10 +138,10 @@ for name in $(printf '%s' "${FOUNDRY_STACK_PASS:-}" | tr ',' ' '); do
 done
 suite() {
   # shellcheck disable=SC2086
-docker run --rm -e FOUNDRY_STACK_UPGRADE_PHASE="${1:-}" --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
+docker run --rm -e FOUNDRY_STACK_PHASE="${1:-}" --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$PWD":/src:ro -v "$PWD/test-results":/out \
     -e FOUNDRY_STACK_OWNER_TOKEN -e FOUNDRY_INTEGRATION_URL=http://localhost:8081 \
-    -e FOUNDRY_URL=http://localhost:3000 -e FOUNDRY_STACK_MODELS="${FOUNDRY_STACK_MODELS:-}" -e FOUNDRY_STACK_EXCLUDED="${FOUNDRY_STACK_EXCLUDED:-}" \
+    -e FOUNDRY_URL=http://localhost:3000 -e FOUNDRY_STACK_MODELS="${FOUNDRY_STACK_MODELS:-}" -e FOUNDRY_STACK_EXCLUDED="${FOUNDRY_STACK_EXCLUDED:-}" -e FOUNDRY_STACK_DBDOWN="${FOUNDRY_STACK_DBDOWN:-}" \
     -e FOUNDRY_STACK_OWN_KEY="${FOUNDRY_STACK_MODELS:+${ANTHROPIC_API_KEY:-}}" \
     -e FOUNDRY_STACK_OLLAMA_MODEL="${FOUNDRY_STACK_OLLAMA:+$FOUNDRY_OLLAMA_MODEL}" $pass \
     mcr.microsoft.com/playwright:v1.62.0-noble \
@@ -144,7 +149,15 @@ docker run --rm -e FOUNDRY_STACK_UPGRADE_PHASE="${1:-}" --network host --user "$
       cd /tmp/site && corepack pnpm install --frozen-lockfile --silent &&
       corepack pnpm exec playwright test -c playwright.stack.config.ts --output /out/stack "$@"' sh ${FOUNDRY_STACK_SPEC:+--no-deps "tests/stack/$FOUNDRY_STACK_SPEC"} ${FOUNDRY_STACK_GREP:+-g "$FOUNDRY_STACK_GREP"}
 }
-suite ${FOUNDRY_STACK_UPGRADE_FROM:+before}
+if [ -n "${FOUNDRY_STACK_DBDOWN:-}" ]; then
+  suite up
+  $compose stop helix
+  suite down
+  $compose up -d --wait helix
+  suite back
+else
+  suite ${FOUNDRY_STACK_UPGRADE_FROM:+before}
+fi
 if [ -n "${FOUNDRY_STACK_UPGRADE_FROM:-}" ]; then
   $compose stop
   if [ -n "$upgrade_to" ]; then export FOUNDRY_HELIX_IMAGE="$upgrade_to"; else unset FOUNDRY_HELIX_IMAGE; fi
