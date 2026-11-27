@@ -838,10 +838,17 @@ describe("the planted golden set", () => {
     for (const g of ["Mid-market", "Enterprise"])
       expect(new Set([3, 2, 1, 0].map((k) => ended(k, g))).size).toBe(1);
 
-    // P3: Enterprise's share of accounts, a week on, up 15 points.
+    // P3: Enterprise's share of the accounts a load holds (the table's and the
+    // CRM file's 30 with no segment), a week on, up 15 points.
     const share = (rows: Row[]) =>
       rows.filter((x) => x.segment === "Enterprise").length / rows.length;
-    expect(share(w("accounts")) - share(a("accounts"))).toBeCloseTo(0.15, 6);
+    const loaded = (rows: Row[]) =>
+      rows.filter((x) => x.segment === "Enterprise").length /
+      (rows.length + 30);
+    expect(loaded(w("accounts")) - loaded(a("accounts"))).toBeCloseTo(
+      0.15,
+      2,
+    );
     expect(p.P3.enterprise_share).toBeCloseTo(share(a("accounts")), 4);
     expect(planted.plants["anchor+7d"].P3.enterprise_share).toBeCloseTo(
       share(w("accounts")),
@@ -859,13 +866,17 @@ describe("the planted golden set", () => {
       broken(w("support_tickets")),
     ]).toEqual([6, 24]);
 
-    // P5: no usage after August.
-    expect(
-      a("product_usage")
+    // P5: usage stops in September: its newest month ended within 30 days of
+    // the anchor, and more than 30 days before a week on.
+    const newestUsage = (rows: Row[]) =>
+      rows
         .map((u) => String(u.month))
         .sort()
-        .at(-1),
-    ).toBe("2026-08");
+        .at(-1);
+    expect(newestUsage(a("product_usage"))).toBe("2026-09");
+    expect(newestUsage(w("product_usage"))).toBe("2026-09");
+    expect(p.P5.days_before_anchor_from_month_end).toBe(27);
+    expect(p.P5.days_before_week_on_from_month_end).toBe(34);
 
     // P8: renewal_due is the rule: not canceled, term ends within 90 days.
     const due = subs

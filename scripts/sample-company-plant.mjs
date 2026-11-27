@@ -92,6 +92,11 @@ const welch = (a, b) =>
 const season = (month, amplitude) =>
   1 + amplitude * Math.cos(((Number(month.slice(5, 7)) - 6) * Math.PI) / 6);
 
+/** Accounts only the eval's CRM table file states (P11); they have no segment. */
+const CRM_ONLY = 30;
+/** Prospects that grow into Enterprise: 15 pp of the accounts a load holds. */
+const PROSPECTS = 23;
+
 export function plant({ rows, schema, today, vocab, dump }) {
   const t = clone(rows);
   const TODAY = today;
@@ -181,8 +186,9 @@ export function plant({ rows, schema, today, vocab, dump }) {
   };
 
   // 80 more accounts, with no documents about them: 13 Enterprise, 30 SMB,
-  // 37 Mid-market. The last 18 Mid-market are prospects, which have no
-  // subscription, so a week later they can grow into Enterprise (P3).
+  // 37 Mid-market. The last 23 Mid-market are prospects, which have no
+  // subscription, so a week later they can grow into Enterprise (P3): 23 of
+  // the 150 accounts the eval versions load (the 30 of P11 included) is 15 pp.
   const quota = shuffled([
     ...Array(13).fill("Enterprise"),
     ...Array(30).fill("SMB"),
@@ -218,7 +224,7 @@ export function plant({ rows, schema, today, vocab, dump }) {
     };
   });
   const midmarket = fresh.filter((a) => a.segment === "Mid-market");
-  midmarket.slice(-18).forEach((a) => (a.prospect = true));
+  midmarket.slice(-PROSPECTS).forEach((a) => (a.prospect = true));
   // Customers since 2022-03 (14 of them on the first month), the prospects later.
   const customers = fresh.filter((a) => !a.prospect);
   customers.forEach((a, i) => {
@@ -647,8 +653,9 @@ export function plant({ rows, schema, today, vocab, dump }) {
 
   // ------------------------------------------------ Usage and renewals
 
-  // P5: no usage after August.
-  t.product_usage = t.product_usage.filter((u) => u.month <= "2026-08");
+  // P5: usage stops 45 days before the anchor, in September: the shipped rows
+  // end with 2026-09, a month whose end was 27 days before the anchor (still
+  // arriving) and is 34 days before the week after's data end (stopped).
   const renewalDue = (s) =>
     s.status !== "canceled" &&
     s.current_term_end !== "" &&
@@ -680,8 +687,8 @@ export function plant({ rows, schema, today, vocab, dump }) {
 
   const anchorTables = t;
   const plus = clone(t);
-  // P3: 18 prospects grow into Enterprise.
-  const flipped = prospects.slice(0, 18);
+  // P3: the prospects grow into Enterprise.
+  const flipped = prospects;
   flipped.forEach((id, i) => {
     const a = plus.accounts.find((x) => x.account_id === id);
     a.employees = 1000 + ((i * 55) % 1500);
@@ -799,6 +806,12 @@ export function plant({ rows, schema, today, vocab, dump }) {
       n: x.accounts.length,
       counts: seg,
       enterprise_share: round(seg.Enterprise / x.accounts.length, 4),
+      // the Accounts a load holds: the table's and the CRM file's, which have no segment
+      loaded_n: x.accounts.length + CRM_ONLY,
+      loaded_enterprise_share: round(
+        seg.Enterprise / (x.accounts.length + CRM_ONLY),
+        4,
+      ),
     };
 
     const breaks = x.support_tickets.filter(
@@ -824,6 +837,7 @@ export function plant({ rows, schema, today, vocab, dump }) {
       newest_month: newest,
       days_before_anchor_from_month_start: daysBetween(newest + "-01", TODAY),
       days_before_anchor_from_month_end: daysBetween(end, TODAY),
+      days_before_week_on_from_month_end: daysBetween(end, addDays(TODAY, 7)),
       rows: x.product_usage.length,
     };
 
@@ -956,10 +970,10 @@ export function plant({ rows, schema, today, vocab, dump }) {
       type: "Account",
       source: "crm_accounts.csv",
       against: "accounts",
-      stated_by_crm_only: 30,
+      stated_by_crm_only: CRM_ONLY,
       accounts_rows: x.accounts.length,
-      crm_rows: x.accounts.length + 30,
-      gap_share_of_crm: round(30 / (x.accounts.length + 30), 4),
+      crm_rows: x.accounts.length + CRM_ONLY,
+      gap_share_of_crm: round(CRM_ONLY / (x.accounts.length + CRM_ONLY), 4),
     };
 
     const lacking = x.invoices.filter((v) => !v.subscription_id).length;
@@ -1072,7 +1086,7 @@ export function plant({ rows, schema, today, vocab, dump }) {
     /[",\n]/.test(v) ? `"${String(v).replaceAll('"', '""')}"` : v;
   const crm = [
     ...t.accounts.map((a) => [a.account_id, a.name, a.industry, a.country]),
-    ...Array.from({ length: 30 }, (_, i) => {
+    ...Array.from({ length: CRM_ONLY }, (_, i) => {
       const { name, industry } = makeCompany();
       return [`ACC-${9001 + i}`, name, industry, pick(Object.keys(CITIES))];
     }),
@@ -1206,6 +1220,12 @@ missing = "create"
             100,
           2,
         ),
+        loaded_enterprise_share_shift_pp: round(
+          (plusPlants.P3.loaded_enterprise_share -
+            anchorPlants.P3.loaded_enterprise_share) *
+            100,
+          2,
+        ),
         flipped_accounts: flipped,
       },
       P4: {
@@ -1215,7 +1235,7 @@ missing = "create"
     },
     notes: [
       "numbers are measured from the finished tables, not from what the generator aimed at",
-      "P5: usage is monthly, so 'stops 45 d before the anchor' is read as no row for 2026-09 or later: the newest month is 2026-08",
+      "P5: usage is monthly, so 'stops 45 d before the anchor' (2026-09-12) is the newest month, 2026-09, ending 27 d before the anchor and 34 d before a week on: the freshness rule needs a baseline whose newest was within 30 d, which only the anchor's load is",
       "P7 and P9 group by Subscription.plan and .segment, which only the eval versions map",
     ],
   };
