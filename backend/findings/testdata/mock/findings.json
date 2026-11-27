@@ -6239,18 +6239,7 @@
      }
     },
     {
-     "text": ")"
-    },
-    {
-     "value": {
-      "display": "",
-      "evidence": "",
-      "pointer": "",
-      "slot": "gap"
-     }
-    },
-    {
-     "text": "; "
+     "text": "); "
     },
     {
      "value": {
@@ -6376,18 +6365,7 @@
      }
     },
     {
-     "text": ")"
-    },
-    {
-     "value": {
-      "display": "",
-      "evidence": "",
-      "pointer": "",
-      "slot": "gap"
-     }
-    },
-    {
-     "text": "; "
+     "text": "); "
     },
     {
      "value": {

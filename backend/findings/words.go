@@ -347,6 +347,9 @@ func (r Rendered) segments(names Names, neutral bool) []Segment {
 		if neutral {
 			sv.E, sv.Pointer = "", ""
 		}
+		if _, ok := s.Unit.(UnitLabel); ok && sv.Display == "" {
+			continue // an empty label is no chip: the lead's absence words when it names no absent criterion
+		}
 		out = append(out, sv)
 	}
 	return out
