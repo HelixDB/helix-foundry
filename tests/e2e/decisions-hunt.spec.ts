@@ -54,10 +54,11 @@ test("drafts a hunt from words, edits a value and confirms it", async ({
     /\d+ customers?/,
   );
   // Only values can be edited: a changed one is counted again.
-  const value = d.getByRole("textbox", { name: "fits currency" });
-  await value.fill("eur");
+  const value = d.getByRole("textbox", { name: "written_off_open status" });
+  await expect(value).toHaveValue("uncollectible");
+  await value.fill("void");
   await value.blur();
-  await expect(words).toContainText("eur");
+  await expect(words).toContainText("void");
   await d.getByRole("button", { name: "Confirm criteria" }).click();
   await expect(dialog(page)).toBeHidden();
   await expect(goals(page)).toContainText(
@@ -177,8 +178,8 @@ test("Hunt now runs once a day and says how the last hunt went", async ({
   await page.goto(O);
   const hunt = goals(page)
     .getByRole("article")
-    .filter({ hasText: "went cold and came back" });
-  await expect(hunt).toContainText("Reached all 11");
+    .filter({ hasText: "written off and never chased" });
+  await expect(hunt).toContainText("Reached all 13");
   await hunt.getByRole("button", { name: "Hunt now" }).click();
   await expect(hunt).toContainText("the AI hunter was off");
   await hunt.getByRole("button", { name: "Hunt now" }).click();
@@ -192,14 +193,14 @@ test("a suggested variant waits for Confirm, which bumps the criteria's revision
   await page.goto(O);
   const hunt = goals(page)
     .getByRole("article")
-    .filter({ hasText: "went cold and came back" });
+    .filter({ hasText: "written off and never chased" });
   const variant = hunt.getByRole("group", { name: "Suggested change" });
-  await expect(variant).toContainText("Suggested: +3 customers");
+  await expect(variant).toContainText("Suggested: +8 customers");
   // Nothing changed yet: the criteria still read as before.
-  await expect(hunt).toContainText("usd");
+  await expect(hunt).not.toContainText("voided");
   await variant.getByRole("button", { name: "Confirm" }).click();
   await expect(variant).toBeHidden();
-  await expect(hunt).not.toContainText("usd");
+  await expect(hunt).toContainText("voided");
 });
 
 test("a dismissed variant is gone", async ({ page }) => {

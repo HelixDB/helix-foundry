@@ -108,12 +108,12 @@ test("the overview says what is new, and Later hides it until more is", async ({
 });
 
 test("an entity's page offers its open lead", async ({ page }) => {
-  await page.goto(entity("cus_EASTON21"));
+  await page.goto(entity("cus_MERRIW39"));
   await expect(
-    page.getByRole("heading", { level: 1, name: "Easton Marine Supplies" }),
+    page.getByRole("heading", { level: 1, name: "Merriweather Pharmacy Ltd" }),
   ).toBeVisible({ timeout: 15_000 });
   const chip = page.getByRole("link", {
-    name: /^Open lead for Find customers who went cold and came back/,
+    name: /^Open lead for Find customers whose invoices were written/,
   });
   await expect(chip).toBeVisible();
   await expect(chip).toHaveAttribute(
@@ -139,7 +139,7 @@ test("a member who may not write goals sees them without controls", async ({
   await page.goto(O);
   const goals = page.getByRole("region", { name: "Goals" });
   await expect(goals).toContainText(
-    "Find customers who went cold and came back",
+    "Find customers whose invoices were written off and never chased",
   );
   await expect(goals.getByRole("button", { name: "New goal" })).toHaveCount(0);
   await expect(goals.getByRole("button", { name: "Hunt now" })).toHaveCount(0);
@@ -158,7 +158,7 @@ test("a restricted member reads a hunt's text alone and writes nothing", async (
   await page.goto("/decisions/ont_acme_contracts");
   const goals = page.getByRole("region", { name: "Goals" });
   await expect(goals).toContainText(
-    "Find customers who went cold and came back",
+    "Find customers whose invoices were written off and never chased",
   );
   await expect(goals.getByRole("button", { name: "New goal" })).toHaveCount(0);
   await expect(goals.getByRole("button", { name: "Hunt now" })).toHaveCount(0);
