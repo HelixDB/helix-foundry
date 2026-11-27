@@ -193,10 +193,13 @@ async function load(
 // oweNow has scripts/findings-record.sh make the ontology's owed run due now: a load's run is due minutes after it,
 // the first a quarter of an hour after the ontology was made.
 let owes = 0;
-async function oweNow() {
+async function oweNow(hunt = false) {
   const name = `owe-${++owes}`;
   mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, `${name}.owe-ready`), JSON.stringify({ ontologyId }));
+  writeFileSync(
+    join(out, `${name}.owe-ready`),
+    JSON.stringify({ ontologyId, hunt }),
+  );
   await until(`the run made due (${name})`, 5, async () =>
     existsSync(join(out, `${name}.owe-done`)) ? true : undefined,
   );
@@ -498,12 +501,13 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
   saveIndex();
 });
 
-// discover asks for the goal's pass now (Hunt now) and waits for the goal to say it ran.
+// discover makes the goal's pass due now and waits for the goal to say it ran. The API's Hunt now is once a day a goal,
+// and a recording makes several passes a day, so the recorder's script makes it due.
 async function discover(goalId: string, _weekly = false) {
   const before = (await call("GET", o("/goals"))).goals.find(
     (g: Json) => g.id === goalId,
   )?.hunt?.last?.at;
-  await call("POST", o("/findings:discover"), { goalId });
+  await oweNow(true);
   await until("the hunt's pass", 30, async () => {
     const g = (await call("GET", o("/goals"))).goals.find(
       (x: Json) => x.id === goalId,

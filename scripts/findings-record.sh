@@ -127,12 +127,20 @@ store_version() {
 
 # owe_now makes the run the ontology is owed due now (<name>.owe-ready holds its id): a load's run is due minutes after
 # it, and the first one a quarter of an hour after the ontology was made, which a recording has no use to wait for.
+# With "hunt":true it makes the ontology's hunt goals due as well and forgets the day's calls (a goal's pass is asked
+# for once a day through the API, which a recording of several runs a day cannot keep to).
 owe_now() {
   name=$1
   ont=$(sed -n 's/.*"ontologyId":"\([^"]*\)".*/\1/p' "$dump/$name.owe-ready")
   mysql_container=$(docker ps -q -f label=com.docker.compose.project=helix-foundry-stack -f label=com.docker.compose.service=mysql)
   [ -n "$mysql_container" ] || { echo "the stack's MySQL is not running" >&2; return 1; }
-  echo "UPDATE foundry_finding_owed SET due_at = NOW(6) WHERE ontology_id = '$ont' AND (lease_until IS NULL OR lease_until <= NOW(6))" |
+  sql="UPDATE foundry_finding_owed SET due_at = NOW(6) WHERE ontology_id = '$ont' AND (lease_until IS NULL OR lease_until <= NOW(6));"
+  if grep -q '"hunt":true' "$dump/$name.owe-ready"; then
+    sql="$sql DELETE FROM foundry_finding_calls WHERE ontology_id = '$ont';
+      UPDATE foundry_goals SET hunt_due_at = NOW(6), h1_due_at = NOW(6) WHERE ontology_id = '$ont' AND status = 'active' AND kind = 'hunt';
+      UPDATE foundry_finding_owed SET viewed_at = NOW(6) WHERE ontology_id = '$ont';"
+  fi
+  echo "$sql" |
     docker exec -i "$mysql_container" sh -c 'mysql -uhelix -p"$(cat /secrets/mysql-password)" helix 2>/dev/null'
   touch "$dump/$name.owe-done"
 }
