@@ -51,7 +51,8 @@ func TestPrecisionJudgesTheTopFiveAndWaitsForLabels(t *testing.T) {
 		labels.Labels = append(labels.Labels, struct {
 			Text   string `json:"text"`
 			Useful bool   `json:"useful"`
-		}{text, i%2 == 0 || i == 1})
+			Source string `json:"source,omitempty"`
+		}{text, i%2 == 0 || i == 1, ""})
 	}
 	raw, _ := json.Marshal(labels)
 	if err := os.MkdirAll(filepath.Dir(p.labels()), 0o755); err != nil {

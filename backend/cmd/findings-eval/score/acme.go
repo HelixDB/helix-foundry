@@ -427,6 +427,28 @@ func ScorePlants(plants []Plant, snapshot string, rep Replay) (results []PlantRe
 	return results, unexplained
 }
 
+// PlantTexts splits the words of a snapshot's verified findings by the plant each is a signal of; the rest are the
+// findings no plant says anything of, whose use only a person can judge.
+func PlantTexts(plants []Plant, snapshot string, rep Replay) (byPlant map[string][]string, other []string) {
+	byPlant = map[string][]string{}
+	for _, o := range rep.Observed {
+		if !o.Verified {
+			continue
+		}
+		explained := false
+		for _, p := range plants {
+			if p.Snapshot == snapshot && p.Expect != ExpectSuppressed && p.Match(o) {
+				byPlant[p.ID] = append(byPlant[p.ID], o.Text)
+				explained = true
+			}
+		}
+		if !explained {
+			other = append(other, o.Text)
+		}
+	}
+	return byPlant, other
+}
+
 func rejection(o Observed) string { return fmt.Sprintf("%+v", o.Verdict) }
 
 // Churn is the share of the fingerprints of the first reload that the others do not all keep, and the ones they

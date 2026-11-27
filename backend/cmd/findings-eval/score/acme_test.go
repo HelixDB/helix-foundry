@@ -202,3 +202,21 @@ func TestP6NeedsTheJumpOverAnotherVersionsBaseline(t *testing.T) {
 		t.Errorf("a finding made of the jump left P6 suppressed: %+v", r)
 	}
 }
+
+// The words of the verified findings are split by the plant they are a signal of; the rest are for a person.
+func TestPlantTextsSplitsTheFindingsByPlant(t *testing.T) {
+	plants := acmePlants(t)
+	rep := Replay{Observed: []Observed{
+		obs(model.FamilyHub, model.FindingInsight, "degree|Account|contact_at|in|Contact", "sACC-1027 has 25.1% of the contact_at links on Account.", true),
+		obs(model.FamilyHub, model.FindingInsight, "degree|Account|contact_at|in|Contact", "sACC-1003 has 25.1% of the contact_at links on Account.", true),
+		obs(model.FamilyOutlier, model.FindingInsight, "spread|Subscription|seats|plan|4543a68c", "Enterprise stands out on seats of Subscription.", true),
+		obs(model.FamilyHub, model.FindingInsight, "degree|Account|contact_at|in|Contact", "sACC-1027 has 25.1% of the contact_at links on Account (unverified).", false),
+	}}
+	by, other := PlantTexts(plants, "anchor", rep)
+	if len(by) != 1 || len(by["P13"]) != 1 || !strings.Contains(by["P13"][0], "ACC-1027") {
+		t.Fatalf("only the hub of the planted account is P13's: %v", by)
+	}
+	if len(other) != 2 {
+		t.Fatalf("the other account's hub and the outlier are for a person: %v", other)
+	}
+}

@@ -27,7 +27,13 @@ type Labels struct {
 	Labels []struct {
 		Text   string `json:"text"`
 		Useful bool   `json:"useful"`
+		// Source says where the label came from: "plant P1" is a finding the generator planted, which is useful by
+		// construction; a label with none is a person's.
+		Source string `json:"source,omitempty"`
 	} `json:"labels"`
+	// ToLabel are findings a recording's detectors made that no plant explains: a person says whether each is useful
+	// and moves it into labels.
+	ToLabel []string `json:"to_label,omitempty"`
 }
 
 func (p paths) labels() string {
@@ -131,16 +137,21 @@ func precisionCommand(ctx context.Context, p paths, findingsFile string) ([]scor
 
 // precisionGate is the gates table's rows of the judge: what it needs before it can be scored.
 func precisionGate(p paths) []score.Row {
-	n := 0
+	n, fromPlants, open := 0, 0, 0
 	if raw, err := os.ReadFile(p.labels()); err == nil {
 		var l Labels
 		if json.Unmarshal(raw, &l) == nil {
-			n = len(l.Labels)
+			n, open = len(l.Labels), len(l.ToLabel)
+			for _, label := range l.Labels {
+				if label.Source != "" {
+					fromPlants++
+				}
+			}
 		}
 	}
 	why := "run `findings-eval swarm --out f.json` then `findings-eval precision --findings f.json` with a provider"
 	if n < minLabels {
-		why = fmt.Sprintf("needs hand labels: %d of %d in tests/findings/acme/labels.json; then %s", n, minLabels, why)
+		why = fmt.Sprintf("needs hand labels: %d of %d in tests/findings/acme/labels.json (%d seeded from the plants by `findings-eval labels` after a recording, %d listed for a person); then %s", n, minLabels, fromPlants, open, why)
 	}
 	return []score.Row{score.Waiting("Swarm precision@5 (LLM judge, checked against 50 hand labels)", "reported; judge vs labels reported", why)}
 }

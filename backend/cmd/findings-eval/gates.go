@@ -391,6 +391,10 @@ func vc5kRows(p paths, recs map[string]score.Recording) []score.Row {
 	rec, ok := recs["5k.noai"]
 	if _, err := os.Stat(p.vcPlanted5k); err != nil || !ok {
 		why := "needs `node scripts/vc-fund.mjs --scale 5k` and a recording (5k.noai.json)"
+		if planted, err := score.LoadVCPlanted(p.vcPlanted5k); err == nil {
+			hits := len(planted.Expected("vc.sql"))
+			why = fmt.Sprintf("the 5k fund is generated (%d hits, so %d runs of 20); waits for its recording, 5k.noai.json: `scripts/findings-record.sh --fixture vc --scale 5k`", hits, score.CeilDiv(hits, 20))
+		}
 		return []score.Row{score.Waiting(cover, "≤ ⌈hits/20⌉ runs", why), score.Waiting(high, "10/10", why)}
 	}
 	planted, err := score.LoadVCPlanted(p.vcPlanted5k)

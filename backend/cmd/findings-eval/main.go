@@ -9,6 +9,7 @@
 //	go run ./backend/cmd/findings-eval drafts [--scripted|--live]   score the hunt drafts (replay of the recording by default)
 //	go run ./backend/cmd/findings-eval precision [--findings f.json]   the swarm's precision@5 by an LLM judge, checked against hand labels
 //	go run ./backend/cmd/findings-eval record --dump <dir> [--check]   assemble the recordings of a stack run (scripts/findings-record.sh)
+//	go run ./backend/cmd/findings-eval labels   seed tests/findings/acme/labels.json from the plants; list the rest for a person
 //	go run ./backend/cmd/findings-eval replay --recording <file> [--only text]   every signal a recording makes, with its verdict
 //
 // It exits 1 when a gate fails and 2 when one is still pending (its recording does not exist yet).
@@ -32,7 +33,7 @@ func run(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: findings-eval gates|swarm|hunter|drafts|precision|record|replay [flags]")
+		fmt.Fprintln(os.Stderr, "usage: findings-eval gates|swarm|hunter|drafts|precision|record|replay|labels [flags]")
 		return 64
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -66,6 +67,8 @@ func run(args []string) int {
 		rows, err = swarmCommand(ctx, newPaths(r), *fixture, *rec, *scripted, *out)
 	case "record":
 		return recordCommand(newPaths(r), *dump, *check, *prefix, *engine)
+	case "labels":
+		return labelsCommand(newPaths(r))
 	case "replay":
 		return replayCommand(*rec, *only)
 	case "precision":
