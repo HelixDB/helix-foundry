@@ -289,6 +289,17 @@ func TestFoundryFindingRunFinish(t *testing.T) {
 		assert.Error(t, err, "a run does not end running")
 	})
 
+	t.Run("a run ends on the day it asked as of", func(t *testing.T) {
+		f := newFindingsFixture(t, "FF5b")
+		claim := f.claim(t, "w1", "R-FF5b")
+		anchor := time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC)
+		_, err := f.db.FinishFoundryFindingRun(ctx, "w1", claim.Run.ID, model.FoundryFindingsRunEnd{Status: model.FoundryFindingsPublished, AskedOn: anchor})
+		require.NoError(t, err)
+		got, err := f.db.GetFoundryFindingRun(ctx, claim.Run.OntologyID, claim.Run.ID)
+		require.NoError(t, err)
+		assert.True(t, got.AskedOn.Equal(anchor), "the day it asked, not the day it started: %s", got.AskedOn)
+	})
+
 	t.Run("a renewal moves the lease and the claim with it", func(t *testing.T) {
 		f := newFindingsFixture(t, "FF6")
 		claim := f.claim(t, "w1", "R-FF6")

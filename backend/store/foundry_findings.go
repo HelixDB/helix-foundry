@@ -451,13 +451,18 @@ func (s *mysqlDB) FinishFoundryFindingRun(ctx context.Context, workerID, runID s
 			agent = string(*end.Agent)
 			agentReason = nullString(end.AgentReason)
 		}
+		var askedOn any
+		if !end.AskedOn.IsZero() {
+			askedOn = end.AskedOn.UTC().Format(time.DateOnly)
+		}
 		var runReason string
 		if err := tx.db.QueryRowContext(ctx, `SELECT reason FROM foundry_finding_runs WHERE id=?`, runID).Scan(&runReason); err != nil {
 			return err
 		}
 		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_finding_runs SET status=?, active_key=NULL, lease_owner=NULL, lease_until=NULL, finished_at=NOW(6),
-  agent=?, agent_reason=?, counts=?, coverage=?, helix_requests=?, usd_micros=?, error=? WHERE id=?`,
-			string(end.Status), agent, agentReason, nullJSON(end.Counts), nullJSON(end.Coverage), end.HelixRequests, end.USDMicros, nullString(end.Error), runID); err != nil {
+  agent=?, agent_reason=?, counts=?, coverage=?, helix_requests=?, usd_micros=?, error=?, asked_on=COALESCE(?, asked_on) WHERE id=?`,
+			string(end.Status), agent, agentReason, nullJSON(end.Counts), nullJSON(end.Coverage), end.HelixRequests, end.USDMicros, nullString(end.Error),
+			askedOn, runID); err != nil {
 			return fmt.Errorf("end findings run: %w", err)
 		}
 		var load struct {

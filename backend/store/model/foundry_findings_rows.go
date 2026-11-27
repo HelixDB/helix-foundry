@@ -101,6 +101,9 @@ type FoundryFindingsRunEnd struct {
 	HelixRequests uint32
 	USDMicros     int64
 	Error         string
+	// AskedOn is the day the run asked as of, when it is not the day it started (the sample company is always asked
+	// at its anchor); zero leaves the day the run was started on.
+	AskedOn time.Time
 	// Cursor is where an incomplete run resumes ("" for none).
 	Cursor string
 	// Retry is how long until an unpublished run is owed again (a published

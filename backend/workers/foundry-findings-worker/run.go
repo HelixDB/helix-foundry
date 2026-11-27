@@ -210,6 +210,7 @@ func (rc *runCtx) execute(ctx context.Context) outcome {
 	}
 	if rc.rd != nil {
 		end.HelixRequests = rc.rd.Requests()
+		end.AskedOn = rc.asked.Time()
 	}
 	var stop *stopErr
 	switch {
