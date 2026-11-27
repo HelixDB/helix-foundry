@@ -2667,6 +2667,24 @@ export function readLoad(req: MockRequest, readsJson: unknown): MockReply {
   } satisfies ReadFoundryGraphResponse);
 }
 
+/**
+ * Reads of an ontology's current load as its Read route answers them, for
+ * the findings mock's own reads (a dry run's counts). Undefined when it has
+ * no load, or one that can't be read now.
+ */
+export function readCurrent(
+  ontologyId: string,
+  reads: unknown,
+  view?: View,
+): ReturnType<typeof answer>[] | undefined {
+  advanceLoads(ontologyId);
+  const l = loadById(currentLoadId(ontologyId) || "");
+  const parsed = readsOf(reads);
+  if (!l || typeof parsed === "string") return undefined;
+  const model = rulesOf(l, view);
+  return parsed.map((r) => answer(model, r, { view }));
+}
+
 export const loadRoutes: MockRoute[] = [
   {
     method: "POST",

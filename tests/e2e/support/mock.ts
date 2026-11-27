@@ -182,6 +182,22 @@ export const mock = {
     // month's spend out or the hourly cap.
     companyResearchMs?: number;
     companyResearchOutcome?: "fail" | "budget" | "rate_limit";
+    // Decision discovery (mock/findings/store.ts names each): the findings
+    // run's state and what the next run finds.
+    findingsEnabled?: boolean;
+    findingsRun?: "pending" | "incomplete" | "failed" | "paused" | "busy" | null;
+    findingsShift?: boolean;
+    findingsRefound?: boolean;
+    findingsAgent?: false | "excluded";
+    findingsRefuter?: "concede" | "refute" | "bluff";
+    findingsSpent?: boolean;
+    findingsGrantee?: "full" | "partial";
+    findingsDraft?: "cannot" | "unfilled";
+    findingsHunt?: "ran" | "unchanged" | "no_ai" | "budget";
+    findingsLeadShift?: boolean;
+    findingsLeadActed?: boolean;
+    findingsVariant?: boolean;
+    findingsEmerging?: boolean;
     // Alan's role in Acme (a member by default).
     alanRole?: "WORKSPACE_ROLE_ADMIN" | "WORKSPACE_ROLE_MEMBER";
     // Helix offers no connected apps; Acme already has Northwind reading

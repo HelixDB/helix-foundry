@@ -16,6 +16,8 @@ import { documentRoutes } from "./documents";
 import { enrichmentRoutes } from "./enrichment";
 import { eventSourceRoutes } from "./event-sources";
 import { feedbackRoutes } from "./feedback";
+import { findingsRoutes } from "./findings";
+import { goalsRoutes } from "./goals";
 import { reviewCardRoutes } from "./review-cards";
 import { reviewRoutes } from "./reviews";
 import { signInRoutes } from "./sign-ins";
@@ -58,6 +60,8 @@ export const routes: MockRoute[] = [
   ...aiRoutes,
   ...questionRoutes,
   ...whileOn([...agentRoutes, ...agentHostRoutes]),
+  ...findingsRoutes,
+  ...goalsRoutes,
   ...dashboardRoutes,
   ...automationRoutes,
   ...automationSuggestionRoutes,

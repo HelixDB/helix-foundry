@@ -64,7 +64,10 @@ import { handleWorkos } from "./workos";
 // slackInstallerMember, slackEventsLimited, slackBackfillMs, slackLossyDays,
 // relayAvailable, relayLinked, relayOnline, relayLinkOutcome,
 // partnerAppsAvailable, partnerAppInstalled, companyResearchMs,
-// companyResearchOutcome }.
+// companyResearchOutcome, findingsEnabled, findingsRun, findingsShift,
+// findingsRefound, findingsAgent, findingsRefuter, findingsSpent,
+// findingsGrantee, findingsDraft, findingsHunt, findingsLeadShift,
+// findingsLeadActed, findingsVariant, findingsEmerging }.
 //
 // GET /__mock/password-resets lists the reset links WorkOS would have
 // emailed, oldest first: [{ email, token }] (./routes/auth.ts).

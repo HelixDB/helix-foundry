@@ -205,6 +205,13 @@ describe("mock source grants", () => {
       `GET ${F}/ontologies/{ontologyId}/workflows/{workflowId}/runs/{id}`,
       `POST ${F}/ontologies/{ontologyId}/workflows/{workflowId}/runs/{id}:finish`,
       `GET ${F}/ontologies/{ontologyId}/workflows/{workflowId}/runs/{id}/accesses`,
+      // Findings it may see (those its reads make whole) and the goals
+      // beside them; deciding and hunting are the managers'.
+      `GET ${F}/ontologies/{ontologyId}/findings`,
+      `GET ${F}/ontologies/{ontologyId}/findings/{fingerprint}`,
+      `POST ${F}/ontologies/{ontologyId}/findings/{fingerprint}:check`,
+      `GET ${F}/ontologies/{ontologyId}/goals`,
+      `GET ${F}/findings-summary`,
       // The pinned dashboards, whose tiles it reads through its grants.
       `GET ${F}/dashboards`,
       `GET ${F}/dashboards/{id}`,

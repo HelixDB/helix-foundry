@@ -1121,6 +1121,13 @@ const W = "/v1/workspaces/{workspaceId}/foundry",
  */
 const RULES: Record<string, Rule> = {
   [`GET ${W}/access/me`]: "workspace",
+  // Findings: a grantee reads those its grants make whole (./findings.ts);
+  // deciding them, hunting and goals' changes are the managers'.
+  [`GET ${O}/findings`]: "ontology",
+  [`GET ${O}/findings/{fingerprint}`]: "ontology",
+  [`POST ${O}/findings/{fingerprint}:check`]: "ontology",
+  [`GET ${O}/goals`]: "ontology",
+  [`GET ${W}/findings-summary`]: "workspace",
   [`GET ${W}/ontologies`]: "workspace",
   [`GET ${O}`]: "ontology",
   [`GET ${O}/versions/{id}`]: "ontology",
@@ -1177,6 +1184,10 @@ const QUERY_GATED = new Set([
   `GET ${O}/questions/{id}/events`,
   `POST ${O}/questions/{id}:cancel`,
   `GET ${O}/review-decisions`,
+  `GET ${O}/findings`,
+  `GET ${O}/findings/{fingerprint}`,
+  `POST ${O}/findings/{fingerprint}:check`,
+  `GET ${O}/goals`,
 ]);
 const isFoundry = (path: string) =>
   /^\/v1\/(foundry(\/|$|:)|workspaces\/\{workspaceId\}\/foundry(\/|$|:))/.test(
