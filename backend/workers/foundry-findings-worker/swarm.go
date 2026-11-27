@@ -141,6 +141,23 @@ type Scored struct {
 	Verdict findings.Verified
 }
 
+// LensEnd is how one lens's conversation ended: kept in the run's coverage, so a run that ran and published nothing says
+// why (a lens that was refused twice, one that found nothing worth a person's time, one that ran out of calls).
+type LensEnd struct {
+	Lens string `json:"lens"`
+	// Stop is the swarm's closed reason: answered, refused, silent, calls, time, starved, model and the rest.
+	Stop  string `json:"stop"`
+	Calls int    `json:"calls"`
+	Reads int    `json:"reads"`
+	// Invalid is how many of its reads the engine refused as malformed.
+	Invalid int `json:"invalid,omitempty"`
+	// Refused are the reasons its proposals were refused.
+	Refused []string `json:"refused,omitempty"`
+	// Refusal is the last refusal in the words the model was told. It can echo what the model wrote, so it goes to the
+	// log and never to coverage.
+	Refusal string `json:"-"`
+}
+
 // RunOut is what phase D made.
 type RunOut struct {
 	// Verified are the candidates that passed the gate (with a refutation verified by code applied).
@@ -150,6 +167,8 @@ type RunOut struct {
 	// USDMicros is what the run settled; Lenses how many agents ran.
 	USDMicros int64
 	Lenses    int
+	// Ended is how each lens ended.
+	Ended []LensEnd
 	// End is why model work stopped: done, starved, reads, stale, canceled.
 	End string
 	// Starved names the part and the cap when End is starved.

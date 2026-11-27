@@ -86,6 +86,7 @@ func (m *ModelHalf) Run(ctx context.Context, e Env, in RunIn) (RunOut, error) {
 	out := RunOut{USDMicros: res.Spent, Lenses: len(res.Agents), End: string(res.End)}
 	for _, a := range res.Agents {
 		out.Invalid += a.Invalid
+		out.Ended = append(out.Ended, LensEnd{Lens: a.Lens, Stop: string(a.Stop), Calls: a.Calls, Reads: a.Reads, Invalid: a.Invalid, Refused: a.Refused, Refusal: a.Refusal})
 	}
 	if res.Starve != nil {
 		out.Starved = res.Starve.String()

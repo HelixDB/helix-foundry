@@ -10,6 +10,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -95,7 +96,11 @@ func (rc *runCtx) swarm(ctx context.Context) error {
 		return nil
 	}
 	rc.usd = env.Ledger.(*spendLedger).Spent()
-	rc.cov.Agent = &agentOut{State: string(model.FoundryFindingsAgentRan), Lenses: out.Lenses}
+	rc.cov.Agent = &agentOut{State: string(model.FoundryFindingsAgentRan), Lenses: out.Lenses, Ended: out.Ended}
+	logger := log.From(ctx)
+	for _, l := range out.Ended {
+		logger.Info("swarm lens ended", "lens", l.Lens, "stop", l.Stop, "calls", l.Calls, "reads", l.Reads, "invalid", l.Invalid, "refused", l.Refused, "last_refusal", l.Refusal)
+	}
 	if out.Invalid > 0 {
 		rc.cov.Notes = append(rc.cov.Notes, noteOut{Family: "agent", Why: fmt.Sprintf("%d reads the model wrote were refused as invalid", out.Invalid)})
 	}

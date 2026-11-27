@@ -56,6 +56,8 @@ type agentOut struct {
 	// Starved names the part and the cap a run stopped at.
 	Starved string `json:"starved,omitempty"`
 	Lenses  int    `json:"lenses,omitempty"`
+	// Ended is how each lens ended.
+	Ended []LensEnd `json:"ended,omitempty"`
 }
 
 type huntOut struct {

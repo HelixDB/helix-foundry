@@ -1,6 +1,7 @@
 package foundryfindingsworker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/findings/swarm"
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -143,6 +145,27 @@ func TestRunThroughTheModelHalf(t *testing.T) {
 	assert.NotEmpty(t, ask.reqs, "the lens asked its model")
 	assert.Len(t, fx.db.written(), 1, "the detector's finding publishes whatever the model half does")
 	assert.Equal(t, len(fx.db.reserved), len(fx.db.settled), "every reservation is settled")
+	assert.Contains(t, string(end.Coverage), `"ended":[{"lens":"risk","stop":"answered","calls":1,"reads":0}]`, "a lens that found nothing says how it ended")
+}
+
+// A run that ran and published no agent finding says why in its coverage (each lens's stop and the reasons its proposals
+// were refused) and its log (the words the last refusal was told in): the words can echo what the model wrote, so they are
+// not in coverage.
+func TestALensRefusedTwiceSaysSoInCoverageAndTheLog(t *testing.T) {
+	fx := breaksFixture(t)
+	bad := toolStep("propose", `{"kind":"insight","signal":"s1"}`)
+	ask := &scriptModel{steps: [][]llm.Chunk{bad, bad}}
+	fx.r.swarm = modelHalf(ask, &scriptModel{})
+	fx.r.ai = fakeAI{resolved: usable()}
+	var logged bytes.Buffer
+	fx.r.run(log.Into(context.Background(), log.NewWith(&logged, "json", "info")), fx.claim(model.FoundryFindingsFull))
+	end := fx.db.lastFinish(t)
+	require.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+	assert.Contains(t, string(end.Coverage), `"ended":[{"lens":"risk","stop":"refused","calls":2,"reads":0,"refused":["bad_proposal","bad_proposal"]}]`)
+	assert.NotContains(t, string(end.Coverage), "unknown field")
+	assert.Contains(t, logged.String(), `"msg":"swarm lens ended"`)
+	assert.Contains(t, logged.String(), `unknown field \"signal\"`, "the log has the words the model was told")
+	assert.Len(t, fx.db.written(), 1, "the detector's finding publishes whatever the model half does")
 }
 
 func TestModelHalfTranslatesReadsSpendAndNotebook(t *testing.T) {
