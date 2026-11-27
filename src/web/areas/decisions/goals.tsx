@@ -89,7 +89,7 @@ export function GoalsPanel({
   if (quiet && !goals.data) return null;
   const limits = goalLimits(list);
   return (
-    <section aria-label="Goals">
+    <section className="dg-goals">
       <Panel
         title="Goals"
         subtitle="What you want to understand or find. Decisions and leads are looked for against them."

@@ -25,7 +25,7 @@ const test = base.extend<{ fresh: void }>({
   ],
 });
 
-const goals = (page: Page) => page.getByRole("region", { name: "Goals" });
+const goals = (page: Page) => page.locator(".dg-goals");
 
 test("builds a hunt by hand with no AI provider", async ({ page }) => {
   await configure({ loadStepMs: 200 });

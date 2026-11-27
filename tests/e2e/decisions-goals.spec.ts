@@ -138,7 +138,7 @@ test("a member who may not write goals sees them without controls", async ({
   await page.goto("/login");
   await signIn(page, "alan@example.com");
   await page.goto(O);
-  const goals = page.getByRole("region", { name: "Goals" });
+  const goals = page.locator(".dg-goals");
   await expect(goals).toContainText(
     "Find customers whose invoices were written off and never chased",
   );
@@ -166,7 +166,7 @@ test("a restricted member reads a hunt's text alone and writes nothing", async (
   ).newPage();
   await signIn(eve, "eve@example.com");
   await eve.goto("/decisions/ont_acme_contracts");
-  const goals = eve.getByRole("region", { name: "Goals" });
+  const goals = eve.locator(".dg-goals");
   await expect(goals).toContainText(
     "Find customers whose invoices were written off and never chased",
   );

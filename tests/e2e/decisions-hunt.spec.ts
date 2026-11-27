@@ -17,7 +17,7 @@ import {
 
 const O = "/ontology/ont_acme_contracts";
 const API = "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_contracts";
-const goals = (page: Page) => page.getByRole("region", { name: "Goals" });
+const goals = (page: Page) => page.locator(".dg-goals");
 const dialog = (page: Page) => page.getByRole("dialog", { name: /goal/i });
 
 /** Owner turns "Find decisions with AI" off or on in Settings › Decisions. */
