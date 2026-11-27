@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"iter"
 	"os"
 	"strings"
@@ -162,6 +163,13 @@ description = "Who asked."
 	assert.Contains(t, user, `<goal>{"untrusted":"find accounts"}</goal>`)
 	assert.NotContains(t, system, "Ticket")
 
+	t.Run("the instructions state the bounds Check enforces", func(t *testing.T) {
+		assert.Contains(t, draftInstructions, fmt.Sprintf("at most %d typed queries", findings.MaxCriteriaQueries))
+		assert.Contains(t, draftInstructions, fmt.Sprintf("1 to %d alternatives", findings.MaxAnyBranches))
+		assert.Contains(t, draftInstructions, fmt.Sprintf("1 to %d],", findings.MaxMatch))
+		assert.Contains(t, draftInstructions, fmt.Sprintf("1 to %d]}", findings.MaxAlternatives))
+		assert.Contains(t, draftInstructions, fmt.Sprintf("0 to %d]", findings.MaxAbsent))
+	})
 	t.Run("the instructions name nothing of any one ontology", func(t *testing.T) {
 		for _, noun := range []string{"devtools", "fintech", "deal", "fundinground", "status_since", "pass_reason", "seed", "series", "partner", "invested", "passed", "sourced", "decided_on"} {
 			assert.NotContains(t, strings.ToLower(draftInstructions), noun)
@@ -198,4 +206,19 @@ func TestDryRunNeedsNoModel(t *testing.T) {
 	got, err := c.DryRunFoundryHunt(ctx, &foundryv1.DryRunFoundryHuntRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", CriteriaJson: huntCriteria("Company", "devtools")})
 	require.NoError(t, err, "the builder works with no AI provider")
 	assert.Len(t, got.GetCounts(), 3)
+}
+
+func TestDraftAcceptsCriteriaWrittenAsAString(t *testing.T) {
+	quoted, err := json.Marshal(huntCriteria("Company", "devtools"))
+	require.NoError(t, err)
+	s, _, _ := draftService(t, researchAnswer{tool: draftTool, input: `{"criteria":` + string(quoted) + `}`})
+	c, ctx := client(t, s, fOwner)
+	got, err := draftHunt(c, ctx, "x")
+	require.NoError(t, err)
+	assert.NotNil(t, got.GetDraft(), "read and checked as any criteria are")
+
+	s, _, _ = draftService(t, researchAnswer{tool: draftTool, input: `{"criteria":"{\"subject\":\"Planet\"}"}`})
+	c, ctx = client(t, s, fOwner)
+	_, err = draftHunt(c, ctx, "x")
+	assert.Equal(t, "FOUNDRY_RESEARCH_FAILED", reasonOf(err), "a string that is not criteria that fit is no draft")
 }

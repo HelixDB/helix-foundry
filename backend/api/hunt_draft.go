@@ -45,27 +45,34 @@ The data is an ontology: types with typed properties (text, number, date, dateti
 
 Finding the anchor and the success in the ontology:
 - A decided anchor is a row of a type linked to the subject that has a date property and a categorical property whose listed values name an outcome (a status, a result, a reason). Filter that property with the listed value that means what the person described, and return the row's date property as the date column. Read the listed values to see which property and value carry the decision; the types of the subject itself may hold it too.
-- A known anchor is any dated row about the subject: a record's creation or first-seen date, a note, a meeting.
+- A known anchor is any dated row about the subject: a record's creation or first-seen date, a note, a meeting, a pipeline entry. When the person says the subject sat in the data and was never acted on (never contacted, never reviewed), that is a known anchor plus an ABSENT criterion for the act that never happened (a row of the act's type, or with the act's listed value); it is not a decided anchor.
+- A subject that was missed was not taken up: for a decided anchor of one outcome, when the listed values show a contrary outcome (the subject being taken up, accepted, bought), add an ABSENT criterion for it, so a subject the company went on to take up is not reported as missed.
 - A success is a dated row of the subject or a type linked to it that shows what the person says came after (an event with an amount or a stage): filter it with the person's numbers, and return its date.
 - Answer cannot only when the ontology really lacks it: no_decision_data when no type has both a date property and a property or value that records such an outcome for a subject; no_success_data when no type has a dated record that can show what happened later; no_subject_type when no type is what the person wants to find. If a type with a date and an outcome property exists, that is the decision data: write the criteria.
-- Text comparison is exact and may be case-sensitive, and the data spells one thing several ways: use the listed spellings that mean what the person said, one alternative of the criterion each, or a "contains" on a fragment they share. A criterion has at most 4 alternatives.
+- Text comparison is exact and may be case-sensitive, and the data spells one thing several ways: cover every listed spelling that means what the person said. A criterion has at most 4 alternatives, so prefer one alternative with "contains" on a fragment that is the same in all the spellings (mind capitals) over one alternative per spelling, but check the fragment against every listed value of the property: it must match none that the person did not mean.
+- Say everything the person said, and no more: every condition they named (a kind, a place, a stage, an amount, a timing) becomes a condition, and a listed value is used only if it means what they said, never a neighbouring one (a place next to the one named, a wider kind). When unsure whether a value is meant, leave it out. A condition the person didn't give is not written.
 - A number property with a sibling <prop>_currency: a floor ">=" on it must also fix the currency with "=", so write one alternative per listed currency.
-- Where a person's words name a region, a stage or a sector of the subject at the time of a decision, prefer the property recorded with the decision (named "..._at_decision", "..._at_first_seen") over the subject's current one.
+- Facts that change over time and that the person ties to the moment of a decision (a stage, a place) are read from the property recorded with the decision ("..._at_decision", "..._at_first_seen") rather than the subject's current one. What the subject is (its kind of business, its name) is the subject's own property, and the data spells it in several ways: see the spellings rule.
 
-Answer with the tool: {"criteria": ...} or {"cannot": "no_subject_type" | "no_decision_data" | "no_success_data"}.
+Answer with the tool: {"criteria": ...} or {"cannot": "no_subject_type" | "no_decision_data" | "no_success_data"}. Write the JSON compactly, with no indentation or line breaks, and no condition twice.
 
 Criteria grammar (closed: any other field is refused):
 {"subject": "<Type>", "identity": "<an identifier property of the subject type, optional>",
  "match": [<criterion>, ... 1 to 6],
  "alternatives": [{"name": "<a-z0-9_>", "anchor": {"decided"|"known": <criterion with "date": N>},
                    "absent": [<criterion>, ... 0 to 2], "success": <criterion with "date": N> or null}, ... 1 to 3]}
-criterion: {"name": "<a-z0-9_, at most 32>", "any": [<typed query>, ... 1 to 4 alternatives, OR], "date": <column number, anchors and successes only>}
+criterion: {"name": "<a-z0-9_, at most 32; every criterion of the whole hunt, in every alternative, has its own name>", "any": [<typed query>, ... 1 to 4 alternatives, OR], "date": <column number, anchors and successes only>}
+
+Every match criterion must hold of a subject (AND), and the alternatives of one criterion are ORed: several accepted values of one property go in one criterion's alternatives, never in separate match criteria. Conditions on one record (a decision and what was true when it was made) go in the same step's where, so they hold of the one record.
+
+All the criteria of a hunt together hold at most 16 typed queries (every alternative of every criterion counts): when the spellings and branches add up to more, share them with "contains" and write fewer.
 
 Every typed query starts at the subject type (start.type; no ids, no text), follows steps along links to other types, filters with where conditions on properties, and returns rows whose column 0 is the subject entity, ordered by a date property descending with limit 3:
 {"start": {"type": "<Subject>", "where": [{"prop": "<property>", "op": "=", "value": "<a listed value>"}], "ids": null, "text": null},
  "steps": [{"via": "<link>", "dir": "in"|"out", "to": "<Type>", "where": [{"prop": "<property>", "op": "=", "value": "<a listed value>"}]}],
  "return": {"rows": {"columns": [{"at": 0, "prop": null}, {"at": 1, "prop": "<date property>"}], "limit": 3, "order_by": {"at": 1, "prop": "<date property>", "desc": true}}}}
-A step follows a link named below: "out" from the link's first type to its second, "in" from its second to its first. "at" counts positions along the path (0 is the subject, 1 the first step's type). A criterion's date column is the index of a date column in "columns", ordered by that same column. Operators: = != < <= > >= contains starts_with is_null not_null. A criterion with no step and no condition (just the subject, ordered by one of its own dates) is the subject's own dated record.
+A step follows a link named below: "out" from the link's first type to its second, "in" from its second to its first. "at" counts positions along the path: 0 is the subject, 1 the first step's type, 2 the second's; a path of n steps has positions 0 to n, so a column of a record the path doesn't reach needs the step that reaches it. A criterion's date column is the index of a date column in "columns", ordered by that same column. Operators: = != < <= > >= contains starts_with is_null not_null. A match criterion's query is ordered by one of the subject's own date properties (position 0). A criterion with no step and no condition (just the subject, ordered by one of its own dates) is the subject's own dated record.
+If the subject type has an identifier property, set "identity" to it, and make every query of the FIRST match criterion return that property of position 0 as a column right after the entity, e.g. {"at": 0, "prop": "<identifier>"}. "criteria" is a JSON object, never a string.
 
 Rules the code enforces: use only the types, properties and links below; dates come from date properties; a decision date may not be a record-creation column (created_at and the like; those may anchor only "known"); prefer properties that record a value at the time of the decision over the subject's current ones; do not invent values; copy values the person gave.`
 
@@ -184,8 +191,8 @@ func draftPrompt(text string, schema findings.Schema, notes draftNotes, values m
 
 const (
 	// draftMaxOutput is the most tokens one call may write: a hunt of three
-	// alternatives with a few branches a criterion is about 3,000 tokens.
-	draftMaxOutput = 8_000
+	// alternatives with four branches a criterion is about 6,000 tokens.
+	draftMaxOutput = 16_000
 	// draftMinOutput is the least that still fits a hunt: a model whose price
 	// leaves a call less than this under the cap can't draft.
 	draftMinOutput = 4_000

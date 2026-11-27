@@ -353,6 +353,14 @@ func parseDraft(schema findings.Schema, raw json.RawMessage) (draftResult, error
 	if err := dec.Decode(&call); err != nil {
 		return draftResult{}, fmt.Errorf("the answer is not {criteria} or {cannot}: %w", err)
 	}
+	if len(call.Criteria) > 0 && call.Criteria[0] == '"' {
+		// criteria written as a JSON string of the object: the same text, still parsed and checked below
+		var text string
+		if err := json.Unmarshal(call.Criteria, &text); err != nil {
+			return draftResult{}, fmt.Errorf("the answer is not {criteria} or {cannot}: %w", err)
+		}
+		call.Criteria = json.RawMessage(text)
+	}
 	if (len(call.Criteria) == 0) == (call.Cannot == "") {
 		return draftResult{}, errors.New("the answer has exactly one of criteria and cannot")
 	}

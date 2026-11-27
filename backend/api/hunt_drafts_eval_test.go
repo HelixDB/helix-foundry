@@ -198,6 +198,7 @@ func TestDraftScoring(t *testing.T) {
 			require.NoError(t, err, d.ID)
 		}
 		want := planted.WithoutDocuments(d.Answer)
+		fmt.Printf("DRAFT-FOUND %s found=%v meant=%v\n", d.ID, got, want)
 		r, p := score.SetScore(got, want)
 		sumR, sumP, spent = sumR+r, sumP+p, spent+cost
 		fmt.Printf("DRAFT-SCORE %s recall=%.4f precision=%.4f found=%d meant=%d cost=%d status=%q\n", d.ID, r, p, len(got), len(want), cost, status)
