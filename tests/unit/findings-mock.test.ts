@@ -514,6 +514,16 @@ describe("the run's state", () => {
     expect(busy.finishedAt).toBeNull();
     const summary = (await call("GET", `${F}/findings-summary`)).body;
     expect(summary.ontologies[0].running).toBe(true);
+    knob({ findingsRun: "skipped" });
+    expect(await run()).toMatchObject({
+      status: "FOUNDRY_FINDING_RUN_STATUS_PUBLISHED",
+      skipped: ["too_broad"],
+      coverageJson: '{"skipped":{"too_broad":2}}',
+    });
+    expect(await findings()).toEqual([]);
+    expect(
+      (await call("GET", `${F}/findings-summary`)).body.ontologies[0].counts,
+    ).toEqual([]);
     knob({ findingsRun: null });
     expect((await run())!.status).toBe("FOUNDRY_FINDING_RUN_STATUS_PUBLISHED");
     expect(

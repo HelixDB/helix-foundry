@@ -191,7 +191,7 @@ test("an emerging finding says since when and over how many loads", async ({
   await expect(main(page).getByText("Rising.")).toBeVisible();
 });
 
-test("says where the run stands: nothing yet, in progress, stopped, failed, paused, waiting, budget spent, and switched off", async ({
+test("says where the run stands: nothing yet, in progress, stopped, failed, paused, waiting, every type too broad, budget spent, and switched off", async ({
   page,
 }) => {
   await signIn(page);
@@ -224,6 +224,13 @@ test("says where the run stands: nothing yet, in progress, stopped, failed, paus
     { findingsRun: "paused" },
     /Runs are paused: the database is starting or its queries are paused\./,
   );
+  await says(
+    { findingsRun: "skipped" },
+    "Every measure was skipped",
+  );
+  await expect(
+    main(page).getByText(/types too broad for it, a spent budget/),
+  ).toBeVisible();
   await says(
     { findingsRun: null, findingsSpent: true },
     "Some measures were skipped because this month’s budget is spent.",

@@ -101,6 +101,10 @@ function runOf(st: { run?: FindingRun }, v: Viewer): FindingRun | undefined {
   if (!st.run || knobs.findingsRun === "pending") return undefined;
   const r: FindingRun = { ...st.run };
   switch (knobs.findingsRun) {
+    case "skipped":
+      r.skipped = ["too_broad"];
+      r.coverageJson = JSON.stringify({ skipped: { too_broad: 2 } });
+      break;
     case "incomplete":
       r.status = "FOUNDRY_FINDING_RUN_STATUS_INCOMPLETE";
       break;
@@ -129,7 +133,8 @@ function runOf(st: { run?: FindingRun }, v: Viewer): FindingRun | undefined {
 
 /** The items a viewer may see: findings of a run that published, not of a muted family. */
 function shown(s: Scope): Item[] {
-  if (!s.st || knobs.findingsRun === "pending") return [];
+  if (!s.st || knobs.findingsRun === "pending" || knobs.findingsRun === "skipped")
+    return [];
   const muted = settingsOf(s.o.workspaceId).mutedFamilies;
   return [...s.st.items.values()].filter((i) =>
     visible(s.v, i, muted, s.admitted),
@@ -427,7 +432,11 @@ export const findingsRoutes: MockRoute[] = [
         const v = viewerOf(req, m, o.id);
         const admitted = admitterOf(req, v, o.id, versionId);
         const counts = new Map<string, FindingsCount>();
-        if (st && knobs.findingsRun !== "pending")
+        if (
+          st &&
+          knobs.findingsRun !== "pending" &&
+          knobs.findingsRun !== "skipped"
+        )
           for (const i of st.items.values()) {
             if (!isOpen(i) || !visible(v, i, set.mutedFamilies, admitted))
               continue;

@@ -31,7 +31,8 @@ import {
 // Knobs (POST /__mock/config), all cleared by a reset:
 //  findingsEnabled: false   the deployment's findings switch is off
 //  findingsRun              the latest run: "pending" (none yet, nothing
-//                           shown), "incomplete", "failed", "paused", "busy"
+//                           shown), "incomplete", "failed", "paused", "busy",
+//                           "skipped" (published, every type too broad to measure: nothing found)
 //  findingsShift: true      the next load: a change and a decision appear
 //  findingsRefound: false   with the shift, they are not found again
 //  findingsAgent            false (no AI provider) | "excluded" (a model
@@ -48,7 +49,14 @@ import {
 //  findingsEmerging: true   an emerging finding is published
 export type Knobs = {
   findingsEnabled?: boolean;
-  findingsRun?: "pending" | "incomplete" | "failed" | "paused" | "busy" | null;
+  findingsRun?:
+    | "pending"
+    | "incomplete"
+    | "failed"
+    | "paused"
+    | "busy"
+    | "skipped"
+    | null;
   findingsShift?: boolean;
   findingsRefound?: boolean;
   findingsAgent?: false | "excluded";

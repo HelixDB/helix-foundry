@@ -191,6 +191,7 @@ export const mock = {
       | "failed"
       | "paused"
       | "busy"
+      | "skipped"
       | null;
     findingsShift?: boolean;
     findingsRefound?: boolean;
