@@ -223,6 +223,10 @@ CREATE TABLE foundry_findings (
   subject_hash            BINARY(32)  NULL,
   subject_type            VARCHAR(255) NULL,
   subject_id              VARCHAR(512) NULL,
+  -- The identities of the signals a detector finding rests on, so its
+  -- hysteresis (Opens/Keeps) and re-check find it without fingerprinting the
+  -- whole catalogue.
+  identities              JSON        NULL,
   criteria_rev            INT UNSIGNED NULL,
   rank_value              DOUBLE      NULL,
   dismiss_reason          VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NULL,
@@ -239,6 +243,8 @@ CREATE TABLE foundry_findings (
   INDEX foundry_findings_list_idx (ontology_id, status, score DESC, fingerprint),
   INDEX foundry_findings_goal_idx (ontology_id, goal_id, status, score DESC, fingerprint),
   INDEX foundry_findings_subject_idx (ontology_id, subject_hash),
+  -- An open lead is found by its subject's entity id as well as by subject_hash.
+  INDEX foundry_findings_subject_id_idx (ontology_id, subject_type(64), subject_id(190)),
   INDEX foundry_findings_first_seen_idx (ontology_id, first_seen_at, fingerprint),
   INDEX foundry_findings_stale_idx (status, stale_at),
   CONSTRAINT foundry_findings_enum_chk CHECK (
