@@ -193,6 +193,17 @@ func TestCycleTime(t *testing.T) {
 		require.Equal(t, model.DirDown, s.Dir)
 		requireVerified(t, f, out, s)
 	})
+	t.Run("the engine leaves out a skipped count of none", func(t *testing.T) {
+		f := newFixture()
+		bare := func(n, mean, variance float64) []byte {
+			return query(fmt.Sprintf(`{"kind":"fold","groups":[],"total_groups":0,"total":{"values":%d,"results":{"count":%v,"avg":%v,"var_samp":%v}}}`, int(n), n, mean, variance))
+		}
+		f.add("span|Invoice|issued_on|paid_on|0", model.FamilyCycleTime, "Invoice", bare(105, 14.7, 15.3), nil)
+		f.add("span|Invoice|issued_on|paid_on|1", model.FamilyCycleTime, "Invoice", bare(109, 10.5, 10.8), nil)
+		out := Detect(f.in())
+		s := signalByFamily(t, out, model.FamilyCycleTime, model.FindingChange)
+		requireVerified(t, f, out, s)
+	})
 	t.Run("half the dates are missing", func(t *testing.T) {
 		f := newFixture()
 		f.add("span|Invoice|issued_on|paid_on|0", model.FamilyCycleTime, "Invoice", span(100, 30, 25, 200), nil)

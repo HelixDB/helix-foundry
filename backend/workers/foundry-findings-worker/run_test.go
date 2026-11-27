@@ -93,3 +93,20 @@ func TestSegmentedWindowsGoToTheKeysNeverMeasured(t *testing.T) {
 	assert.Equal(t, []string{"b", "d", "a", "c"}, unmeasuredFirst([]string{"a", "b", "c", "d"}, last), "each part in its order")
 	assert.Equal(t, []string{"x"}, unmeasuredFirst([]string{"x"}, nil))
 }
+
+// A source gap is read against the counts of what each source states, which the catalogue leaves to the caller.
+func TestSourceGapCountsAreNamedAndRead(t *testing.T) {
+	fx := newFixture(t)
+	fx.measure(planEntry{key: "stated|Invoice|src_a|src_b", family: "source_gap", types: []string{"Invoice"}, query: countQuery("Invoice", "gap"), answer: countAnswer(30)})
+	for _, src := range []string{"src_a", "src_b"} {
+		key := "stated|Invoice|" + src + "|"
+		fx.measure(planEntry{key: key, family: "source_gap", types: []string{"Invoice"}, query: countQuery("Invoice", key), answer: countAnswer(400), segment: true})
+	}
+	end := fx.run(model.FoundryFindingsFull)
+	require.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+	var keys []string
+	for _, m := range fx.db.saved[0].Measures {
+		keys = append(keys, m.Key)
+	}
+	assert.ElementsMatch(t, []string{"stated|Invoice|src_a|src_b", "stated|Invoice|src_a|", "stated|Invoice|src_b|"}, keys)
+}

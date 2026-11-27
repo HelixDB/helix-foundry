@@ -45,3 +45,15 @@ func TestSegmentKeys(t *testing.T) {
 	f.cur["window|Invoice|issued_on|2"] = failed
 	require.Empty(t, SegmentKeys(f.cur))
 }
+
+func TestStatedKeys(t *testing.T) {
+	gap := func(key string) Planned { return Planned{Key: key, Family: model.FamilySourceGap} }
+	got := StatedKeys([]Planned{
+		gap("stated|Account|src_a|src_b"),
+		gap("stated|Account|src_b|src_a"),
+		gap("stated|Account|src_a|"), // a denominator already
+		{Key: "count|Account", Family: model.FamilyVolume},
+	})
+	require.Equal(t, []string{"stated|Account|src_a|", "stated|Account|src_b|"}, got)
+	require.Empty(t, StatedKeys(nil))
+}

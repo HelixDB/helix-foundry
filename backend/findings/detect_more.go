@@ -356,6 +356,10 @@ func (d *dctx) cycleTime() {
 			b.minSupport(n1, "n_min")
 			// filled in at least half the rows, both windows
 			for _, mm := range []Measure{m, p} {
+				// the engine leaves out a skipped count of none: every row has both dates, which holds with no claim
+				if _, err := valueAt(mustAnswer(mm).Answer, "/result/total/skipped"); err != nil {
+					continue
+				}
 				sk := b.ref(mm, false, "/result/total/skipped")
 				n := c(mm, "count")
 				b.claim(Compare{L: Ratio{n, Sum{[]Operand{n, sk}}}, Op: Ge, R: b.th.C("half")})

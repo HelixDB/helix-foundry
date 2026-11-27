@@ -77,3 +77,30 @@ func SegmentKeys(cur map[string]Measure) []string {
 	}
 	return out
 }
+
+// StatedKeys are the counts of what one source states of a type (`stated|T|S|`), the denominators a source gap
+// is read against, for each source of the planned gaps (`stated|T|S|S2`). The engine's catalogue plans the gaps
+// alone, and a caller names the counts.
+//
+//	StatedKeys(plan.Measures) // ["stated|Account|src_a|", "stated|Account|src_b|"]
+func StatedKeys(planned []Planned) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range planned {
+		if p.Family != model.FamilySourceGap {
+			continue
+		}
+		parts := KeyParts(p.Key)
+		if len(parts) != 4 || parts[3] == "" {
+			continue
+		}
+		for _, src := range parts[2:4] {
+			if k := "stated|" + parts[1] + "|" + src + "|"; !seen[k] {
+				seen[k] = true
+				out = append(out, k)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}

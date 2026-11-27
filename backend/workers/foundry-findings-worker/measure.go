@@ -143,15 +143,16 @@ func (rc *runCtx) measure(ctx context.Context) error {
 // prop, so eight (type, date prop, prop) triples. A run adds these to its 200 measures.
 const maxSegmentKeys = 200
 
-// segments plans and reads the segmented windows (segment_trend) of what the run measured: the engine's
-// catalogue does not name them, as they depend on the values a load holds. They are added to the run's selection
+// segments plans and reads the measures the engine's catalogue does not name: the segmented windows
+// (segment_trend) of what the run measured, which depend on the values a load holds, and the counts of what each
+// source states (the denominators of the planned source gaps). They are added to the run's selection
 // and saved with it. A refusal or a failed plan leaves them out, as a measure the run could not read; a stale
 // load, a paused or busy database ends the run as any read does.
 func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.Measure, byKey map[string]findings.Planned, sel *findings.Selection) error {
 	have := make(map[string]findings.Measure, len(last)+len(fresh))
 	maps.Copy(have, last)
 	maps.Copy(have, fresh)
-	keys := findings.SegmentKeys(have)
+	keys := slices.Concat(findings.StatedKeys(rc.plan.Measures), findings.SegmentKeys(have))
 	if len(keys) == 0 {
 		return nil
 	}
@@ -193,7 +194,7 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 	}
 	var planned []findings.Planned
 	for _, p := range plan.Measures {
-		if wanted[p.Key] && p.Family == model.FamilySegmentTrend {
+		if wanted[p.Key] && (p.Family == model.FamilySegmentTrend || p.Family == model.FamilySourceGap) {
 			planned = append(planned, p)
 			byKey[p.Key] = p
 		}
