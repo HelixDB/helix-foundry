@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -12,7 +12,8 @@ import { join } from "node:path";
 // Records the findings fixtures for backend/findings/testdata (scripts/findings-record.sh runs it, and dumps the
 // stack's MySQL while it waits at each phase). FINDINGS_RECORD is acme or vc; without it every test skips.
 //
-// It drives the real stack through its REST API as an owner does: a PostgreSQL connector to the eval database, an
+// It drives the real stack through its REST API (the integration listener, with the owner's token: the site's allowlist
+// leaves out routes a browser never calls, such as creating a version) as an owner does: a PostgreSQL connector to the eval database, an
 // ontology on a new database, the fixture's ready-made version, a load, and the findings run that follows. At each
 // phase it writes <phase>.ready beside its index.json and waits for scripts/findings-record.sh to write <phase>.done
 // once it has dumped the measures, findings, runs and goals of that moment. FINDINGS_RECORD_AI=model turns the
@@ -43,25 +44,26 @@ const recordings: {
   confirmed?: string[];
 }[] = [];
 
-let page: Page;
-let origin = "";
-let csrf = "";
+const integration = process.env.FOUNDRY_INTEGRATION_URL || "http://localhost:8081";
+const token = process.env.FOUNDRY_STACK_OWNER_TOKEN || "";
 let ws = "";
 let ontologyId = "";
 let connectorId = "";
+let pinSetId = "";
+let currentVersionId = "";
+const generationOf: Record<string, string> = {};
 
 async function call(method: string, p: string, body?: Json): Promise<Json> {
-  const res = await page.request.fetch(`${origin}/papi${p}`, {
+  const res = await fetch(`${integration}${p}`, {
     method,
     headers: {
-      origin,
-      "x-helix-csrf": csrf,
+      authorization: `Bearer ${token}`,
       "content-type": "application/json",
     },
-    data: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
-  expect(res.status(), `${method} ${p}: ${text}`).toBeLessThan(300);
+  expect(res.status, `${method} ${p}: ${text}`).toBeLessThan(300);
   return text ? JSON.parse(text) : {};
 }
 const f = (p: string) => `/v1/workspaces/${ws}/foundry${p}`;
@@ -113,6 +115,8 @@ function bundle(file: string, tables: string[]): Json {
   let text = readFileSync(path(file), "utf8");
   for (const t of tables)
     text = text.split(`{{table:${t}}}`).join(tableSource(t));
+  // the sample's draft names its document set in one skipped item's text
+  text = text.split("{{set}}").join(pinSetId);
   const left = text.match(/\{\{[^}]*\}\}/);
   if (left) throw new Error(`${file} names ${left[0]}, which nothing fills`);
   return JSON.parse(text);
@@ -129,7 +133,16 @@ const postgres = (host: string, db: string) => ({
   },
 });
 
+// sync syncs the connector once more and waits for it. Changing its config queues a sync of its own, which is waited
+// out first (a connector has one sync at a time), so the one this makes reads what the config now names.
 async function sync() {
+  const live = ["CONNECTOR_SYNC_STATUS_QUEUED", "CONNECTOR_SYNC_STATUS_RUNNING"];
+  await until("the connector's earlier sync", 10, async () => {
+    const { syncs } = await call("GET", f(`/connectors/${connectorId}/syncs`));
+    return (syncs ?? []).some((x: Json) => live.includes(x.status))
+      ? undefined
+      : true;
+  });
   const { sync: s } = await call(
     "POST",
     f(`/connectors/${connectorId}:sync`),
@@ -143,15 +156,73 @@ async function sync() {
   });
 }
 
+// storeVersion has scripts/findings-record.sh insert a version: a local install serves no route that stores a hand-made
+// agent draft, so it stores this definition as an agent_bundle version that reads no document set, with the generation
+// naming the tables (of the connector, as it has them synced now) that its loads read.
+async function storeVersion(
+  name: string,
+  definition: Json,
+  tables: string[],
+): Promise<{ id: string; generationId: string }> {
+  const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  const ulid = () =>
+    Array.from(
+      { length: 26 },
+      () => alphabet[Math.floor(Math.random() * alphabet.length)],
+    ).join("");
+  const id = ulid();
+  const generationId = ulid();
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, `${name}.version.json`), JSON.stringify(definition));
+  writeFileSync(
+    join(out, `${name}.generation.json`),
+    JSON.stringify({
+      tables: tables.map((table) => ({
+        connector_id: connectorId,
+        table,
+        sync_id: "recorded",
+      })),
+    }),
+  );
+  writeFileSync(
+    join(out, `${name}.version-ready`),
+    JSON.stringify({ id, generationId, ontologyId }),
+  );
+  await until(`the version ${name}`, 5, async () =>
+    existsSync(join(out, `${name}.version-done`)) ? true : undefined,
+  );
+  return { id, generationId };
+}
+
+// addTable has scripts/findings-record.sh name one more table of the connector in a version's generation.
+async function addTable(generationId: string, table: string) {
+  const name = `addtable-${table}`;
+  mkdirSync(out, { recursive: true });
+  writeFileSync(
+    join(out, `${name}.addtable-ready`),
+    JSON.stringify({ generationId, connectorId, table }),
+  );
+  await until(`the table ${table} added`, 5, async () =>
+    existsSync(join(out, `${name}.addtable-done`)) ? true : undefined,
+  );
+}
+
 // load makes a version current and loads it, and returns the load's id once it is ready.
 async function load(
   definition: Json | null,
   versionId = "",
+  name = "",
+  tables: string[] = [],
 ): Promise<{ versionId: string; loadId: string }> {
   if (definition) {
-    const v = await call("POST", o("/versions"), { definition });
-    versionId = (v.version ?? v).id;
-    await call("POST", o(":set-current"), { versionId });
+    const stored = await storeVersion(name, definition, tables);
+    versionId = stored.id;
+    generationOf[versionId] = stored.generationId;
+    await call("POST", o(":set-current"), {
+      versionId,
+      expectedCurrentVersionId: currentVersionId,
+    });
+    currentVersionId = versionId;
   }
   const l = await call("POST", o("/loads"), {
     versionId,
@@ -172,8 +243,21 @@ async function load(
   return { versionId, loadId };
 }
 
+// oweNow has scripts/findings-record.sh make the ontology's owed run due now: a load's run is due minutes after it,
+// the first a quarter of an hour after the ontology was made.
+let owes = 0;
+async function oweNow() {
+  const name = `owe-${++owes}`;
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, `${name}.owe-ready`), JSON.stringify({ ontologyId }));
+  await until(`the run made due (${name})`, 5, async () =>
+    existsSync(join(out, `${name}.owe-done`)) ? true : undefined,
+  );
+}
+
 // published waits for the findings run of a load to be published and returns its findings.
 async function published(loadId: string, minutes = 30): Promise<Json> {
+  await oweNow();
   return until("the findings run of the load", minutes, async () => {
     const r = await call("GET", o("/findings?pageSize=200"));
     const run = r.latestRun;
@@ -194,11 +278,7 @@ async function published(loadId: string, minutes = 30): Promise<Json> {
   });
 }
 
-test.beforeAll(async ({ browser }) => {
-  page = await (await browser.newContext()).newPage();
-  await page.goto("/");
-  origin = new URL(page.url()).origin;
-  csrf = (await (await page.request.get(`${origin}/papi/csrf`)).json()).token;
+test.beforeAll(async () => {
   ws = (await call("GET", "/v1/workspaces")).workspaces[0].id;
 });
 
@@ -230,6 +310,7 @@ test("connects the eval database and makes an ontology on a new database", async
   const ont = await call("POST", f("/ontologies"), {
     name: `${record} eval`,
     tenantId: tenant.id,
+    clientToken: `rec-ont-${slug}`,
   });
   ontologyId = (ont.ontology ?? ont).id;
   if (model)
@@ -259,7 +340,10 @@ async function draftSample(sample: "acme" | "vc", setId: string) {
 
 async function newSet(name: string): Promise<string> {
   const set = (
-    await call("POST", f("/document-sets"), { name, description: name })
+    await call("POST", f("/document-sets"), {
+      name: `${name} ${ontologyId}`,
+      description: name,
+    })
   ).set;
   return set.id;
 }
@@ -278,12 +362,12 @@ async function upload(setId: string, dir: string, prefix: string) {
       setId,
     });
     if (!created.upload) continue;
-    const put = await page.request.fetch(created.upload.url, {
+    const put = await fetch(created.upload.url, {
       method: created.upload.method || "PUT",
       headers: created.upload.headers ?? {},
-      data: bytes,
+      body: bytes,
     });
-    expect(put.status(), `PUT ${file}`).toBeLessThan(300);
+    expect(put.status, `PUT ${file}`).toBeLessThan(300);
     await call("POST", f(`/documents/${created.document.id}:complete`), {});
   }
 }
@@ -300,22 +384,45 @@ test("acme: the anchor, the week, the re-loads", async () => {
     "product_usage",
     "crm_accounts",
   ];
-  const v1 = await load(bundle("local/acme/eval/eval-v1.json", tables));
+  // One version for both snapshots, so that only what changed in the week changes a measure under the source-change
+  // guard (a new version holds every signal back): it maps contacts_extra from the first load, and the table (P6's
+  // newly mapped source) joins its generation's tables with the week's sync.
+  const v1 = await load(
+    bundle("local/acme/eval/eval-v2.json", [...tables, "contacts_extra"]),
+    "",
+    "eval-v2",
+    tables,
+  );
+  // A run measures at most 200 of the catalogue's keys and the next takes up where it stopped, so a snapshot is
+  // recorded after `runs` loads of its data: the state a recording holds is the last, with the earlier loads' measures.
   await published(v1.loadId);
-  await phase("anchor");
-  recordings.push({ name: "anchor", phases: ["anchor"] });
+  const anchor = [`anchor.run1`];
+  await phase(anchor[0]);
+  for (let i = 2; i <= runs; i++) {
+    const again = await load(null, v1.versionId);
+    await published(again.loadId);
+    anchor.push(`anchor.run${i}`);
+    await phase(anchor[i - 1]);
+  }
+  recordings.push({ name: "anchor", phases: anchor });
 
   // a week on: the same connector reads the week's database, and the ontology's version maps contacts_extra (P6)
   await call("PATCH", f(`/connectors/${connectorId}`), {
     config: postgres("acme-eval-db-7d", "acme"),
   });
   await sync();
-  const v2 = await load(
-    bundle("local/acme/eval/eval-v2.json", [...tables, "contacts_extra"]),
-  );
+  await addTable(generationOf[v1.versionId], "contacts_extra");
+  const v2 = await load(null, v1.versionId);
   await published(v2.loadId);
-  await phase("anchor+7d");
-  recordings.push({ name: "anchor+7d", phases: ["anchor+7d"] });
+  const week = [`anchor+7d.run1`];
+  await phase(week[0]);
+  for (let i = 2; i <= runs; i++) {
+    const again = await load(null, v2.versionId);
+    await published(again.loadId);
+    week.push(`anchor+7d.run${i}`);
+    await phase(week[i - 1]);
+  }
+  recordings.push({ name: "anchor+7d", phases: week });
 
   for (let i = 1; i <= reloads; i++) {
     const again = await load(null, v2.versionId);

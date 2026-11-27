@@ -99,6 +99,81 @@ dump_phase() {
   echo "dumped $phase ($(wc -l <"$dump/$phase.measures.jsonl") measures, $(wc -l <"$dump/$phase.findings.jsonl") findings)"
 }
 
+# store_version inserts the version the spec asks for (<name>.version.json, with the tables it reads in
+# <name>.generation.json and its ids and ontology in <name>.version-ready): a local install serves no route that stores
+# a hand-made agent draft, so it is a generated agent_bundle version with the eval's definition, numbered after the
+# ontology's others, that reads no document set, and the generation naming its tables that a load asks for.
+store_version() {
+  name=$1
+  field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$dump/$name.version-ready"; }
+  ont=$(field ontologyId)
+  id=$(field id)
+  gen=$(field generationId)
+  mysql_container=$(docker ps -q -f label=com.docker.compose.project=helix-foundry-stack -f label=com.docker.compose.service=mysql)
+  [ -n "$mysql_container" ] || { echo "the stack's MySQL is not running" >&2; return 1; }
+  hex() { od -An -v -tx1 "$1" | tr -d ' \n'; }
+  echo "INSERT INTO foundry_ontology_generations (id, workspace_id, ontology_id, status, input)
+    SELECT '$gen', workspace_id, id, 'succeeded', CAST(CONVERT(UNHEX('$(hex "$dump/$name.generation.json")') USING utf8mb4) AS JSON)
+    FROM foundry_ontologies WHERE id = '$ont';
+    INSERT INTO foundry_ontology_versions (id, workspace_id, ontology_id, version, format, definition, source, generation_id,
+    document_set_ids, created_by_user_id)
+    SELECT '$id', o.workspace_id, o.id, (SELECT COALESCE(MAX(version), 0) + 1 FROM foundry_ontology_versions WHERE ontology_id = o.id),
+    'agent_bundle', CAST(CONVERT(UNHEX('$(hex "$dump/$name.version.json")') USING utf8mb4) AS JSON), 'generated', '$gen', JSON_ARRAY(), NULL
+    FROM foundry_ontologies o WHERE o.id = '$ont'" |
+    docker exec -i "$mysql_container" sh -c 'mysql -uhelix -p"$(cat /secrets/mysql-password)" helix 2>/dev/null' >/dev/null
+  touch "$dump/$name.version-done"
+  echo "stored version $name"
+}
+
+# owe_now makes the run the ontology is owed due now (<name>.owe-ready holds its id): a load's run is due minutes after
+# it, and the first one a quarter of an hour after the ontology was made, which a recording has no use to wait for.
+owe_now() {
+  name=$1
+  ont=$(sed -n 's/.*"ontologyId":"\([^"]*\)".*/\1/p' "$dump/$name.owe-ready")
+  mysql_container=$(docker ps -q -f label=com.docker.compose.project=helix-foundry-stack -f label=com.docker.compose.service=mysql)
+  [ -n "$mysql_container" ] || { echo "the stack's MySQL is not running" >&2; return 1; }
+  echo "UPDATE foundry_finding_owed SET due_at = NOW(6) WHERE ontology_id = '$ont' AND (lease_until IS NULL OR lease_until <= NOW(6))" |
+    docker exec -i "$mysql_container" sh -c 'mysql -uhelix -p"$(cat /secrets/mysql-password)" helix 2>/dev/null'
+  touch "$dump/$name.owe-done"
+}
+
+# add_table names one more table of a connector in a generation's input (<name>.addtable-ready), as a version whose
+# loads read a table that only a later sync brings: the mapping is there from the first load, the table from this one.
+add_table() {
+  name=$1
+  field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$dump/$name.addtable-ready"; }
+  mysql_container=$(docker ps -q -f label=com.docker.compose.project=helix-foundry-stack -f label=com.docker.compose.service=mysql)
+  [ -n "$mysql_container" ] || { echo "the stack's MySQL is not running" >&2; return 1; }
+  echo "UPDATE foundry_ontology_generations SET input = JSON_ARRAY_APPEND(input, '$.tables',
+    JSON_OBJECT('connector_id', '$(field connectorId)', 'table', '$(field table)', 'sync_id', 'recorded')) WHERE id = '$(field generationId)'" |
+    docker exec -i "$mysql_container" sh -c 'mysql -uhelix -p"$(cat /secrets/mysql-password)" helix 2>/dev/null'
+  touch "$dump/$name.addtable-done"
+}
+
+# serve answers what the spec waits for, once: the dump of a phase, the storing of a version, a table added to one and a run made due.
+serve() {
+  for ready in "$dump"/*.ready; do
+    [ -e "$ready" ] || continue
+    phase=$(basename "$ready" .ready)
+    [ -e "$dump/$phase.done" ] || dump_phase "$phase" || return 1
+  done
+  for ready in "$dump"/*.version-ready; do
+    [ -e "$ready" ] || continue
+    name=$(basename "$ready" .version-ready)
+    [ -e "$dump/$name.version-done" ] || store_version "$name" || return 1
+  done
+  for ready in "$dump"/*.addtable-ready; do
+    [ -e "$ready" ] || continue
+    name=$(basename "$ready" .addtable-ready)
+    [ -e "$dump/$name.addtable-done" ] || add_table "$name" || return 1
+  done
+  for ready in "$dump"/*.owe-ready; do
+    [ -e "$ready" ] || continue
+    name=$(basename "$ready" .owe-ready)
+    [ -e "$dump/$name.owe-done" ] || owe_now "$name" || return 1
+  done
+}
+
 record_one() {
   f=$1
   runs=3
@@ -126,11 +201,7 @@ record_one() {
   trap 'kill $stack 2>/dev/null || true' INT TERM
   # Serve the spec's phases until the run ends.
   while kill -0 "$stack" 2>/dev/null; do
-    for ready in "$dump"/*.ready; do
-      [ -e "$ready" ] || continue
-      phase=$(basename "$ready" .ready)
-      [ -e "$dump/$phase.done" ] || dump_phase "$phase" || { kill "$stack" 2>/dev/null || true; wait "$stack" 2>/dev/null || true; exit 1; }
-    done
+    serve || { kill "$stack" 2>/dev/null || true; wait "$stack" 2>/dev/null || true; exit 1; }
     sleep 2
   done
   status=0
@@ -142,6 +213,12 @@ record_one() {
   (cd backend && go run ./cmd/findings-eval record --dump "../$dump" $check $prefix)
 }
 
+if [ -n "${FINDINGS_RECORD_SERVE_ONLY:-}" ]; then
+  # test hook: answer what a spec running against a stack that is up waits for, once, and stop
+  mkdir -p "$dump"
+  serve
+  exit $?
+fi
 if [ -n "${FINDINGS_RECORD_DUMP_ONLY:-}" ]; then
   # test hook: dump the phase of this name (its <phase>.ready is in $dump) and stop
   dump_phase "$FINDINGS_RECORD_DUMP_ONLY"
