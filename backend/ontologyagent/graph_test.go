@@ -710,3 +710,24 @@ func TestDecodeFilledEvent(t *testing.T) {
 		t.Fatalf("an unfilled document sends fill: %s", body)
 	}
 }
+
+func TestIngestUncheckedTypes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		report string
+		want   []string
+	}{
+		"the types, sorted":          {`{"created":{"unchecked":{"count":9,"examples":[],"by_type":{"B":true,"A":true}}}}`, []string{"A", "B"}},
+		"no type left unchecked":     {`{"created":{"unchecked":{"count":0,"examples":[],"by_type":{}}}}`, []string{}},
+		"a type marked false":        {`{"created":{"unchecked":{"by_type":{"A":false,"B":true}}}}`, []string{"B"}},
+		"a report before 4.36.0":     {`{"created":{"unchecked":{"count":0,"examples":[]}}}`, nil},
+		"a report with no sweep":     {`{"mappings":[]}`, nil},
+		"a by_type that isn't a map": {`{"created":{"unchecked":{"by_type":["A"]}}}`, nil},
+		"not JSON":                   {`{`, nil},
+		"nothing":                    {``, nil},
+	} {
+		got := IngestUncheckedTypes(json.RawMessage(tc.report))
+		if (got == nil) != (tc.want == nil) || strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("%s: %#v, want %#v", name, got, tc.want)
+		}
+	}
+}

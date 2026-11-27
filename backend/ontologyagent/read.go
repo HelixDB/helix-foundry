@@ -22,9 +22,14 @@ const (
 	MaxReadsBytes = 64 << 10
 )
 
-// ReadKinds are the reads a request may carry (ReadItem), each answered by
-// an answer of the same kind.
-var ReadKinds = []string{"entity", "pattern", "explain", "violations", "evidence", "query", "view"}
+// ReadKinds are the reads a request may carry (read_request.json's ReadItem),
+// each answered by an answer of the same kind, except a sections replay (spans),
+// answered by a spans answer. It equals the engine's set exactly: a test
+// derives that from the vendored schema.
+var ReadKinds = []string{
+	"entity", "pattern", "explain", "violations", "evidence", "query", "view",
+	"measures", "impact", "admit", "sections",
+}
 
 // ReadRequest reads one load (schema/read_request.json).
 type ReadRequest struct {
@@ -244,7 +249,9 @@ type ReadBudget struct {
 	// WallMS is the whole call's time, enforced inside evaluation.
 	WallMS uint64 `json:"wall_ms"`
 	// HelixRequests is the most requests the call sends Helix (contract
-	// 4.36.0); zero sends none and the agent's default, 10,000, applies.
+	// 4.36.0), each attempt counted: the read that would send one more is a
+	// budget failure. Zero leaves it out, and the agent's default, 10,000,
+	// applies.
 	HelixRequests uint64 `json:"helix_requests,omitempty"`
 }
 
@@ -255,7 +262,7 @@ var DefaultReadBudget = ReadBudget{Rounds: 64, Facts: 200_000, PerList: 10_000, 
 // BackgroundReadBudget is the budget of Foundry's own scheduled reads
 // (foundry-read's background lane), which no person waits on: 2 minutes of
 // wall time, 100,000 entities scanned and 2,000 Helix requests, the rest the
-// agent's defaults. Sent only at contract 4.36.0, which adds the request cap.
+// agent's defaults.
 var BackgroundReadBudget = ReadBudget{
 	Rounds: 64, Facts: 200_000, PerList: 10_000, Instances: 2_000_000, ScanEntities: 100_000, WallMS: 120_000, HelixRequests: 2_000,
 }
@@ -264,8 +271,9 @@ var BackgroundReadBudget = ReadBudget{
 // kind of ReadKinds, whose value is an object. Only ParseReads makes one.
 type Reads struct {
 	items []json.RawMessage
-	// kinds are the items' kinds, in order.
-	kinds []string
+	// kinds are the items' kinds, in order, and answers the kinds of answer
+	// each is given: its kind, but spans for a sections replay.
+	kinds, answers []string
 }
 
 // ParseReads checks a caller's reads: a JSON array of at most MaxReadsBytes.
@@ -282,7 +290,7 @@ func ParseReads(raw string) (Reads, error) {
 	if len(items) == 0 || len(items) > MaxReads {
 		return Reads{}, fmt.Errorf("a request has 1 to %d reads, not %d", MaxReads, len(items))
 	}
-	out := Reads{items: make([]json.RawMessage, 0, len(items)), kinds: make([]string, 0, len(items))}
+	out := Reads{items: make([]json.RawMessage, 0, len(items)), kinds: make([]string, 0, len(items)), answers: make([]string, 0, len(items))}
 	for i, item := range items {
 		if len(item) != 1 {
 			return Reads{}, fmt.Errorf("read %d must name exactly one of %v", i, ReadKinds)
@@ -294,7 +302,13 @@ func ParseReads(raw string) (Reads, error) {
 			if len(value) == 0 || value[0] != '{' {
 				return Reads{}, fmt.Errorf("read %d's %s must be an object", i, kind)
 			}
+			if err := checkReadItem(kind, value); err != nil {
+				return Reads{}, fmt.Errorf("read %d: %w", i, err)
+			}
+			var fields map[string]json.RawMessage
+			_ = json.Unmarshal(value, &fields)
 			out.kinds = append(out.kinds, kind)
+			out.answers = append(out.answers, answerKind(kind, fields))
 		}
 		encoded, err := json.Marshal(item)
 		if err != nil {
@@ -391,69 +405,6 @@ func decodeReadFailure(data json.RawMessage, codes []ReadErrorCode) (ReadFailure
 		f.Pointer = raw.Pointer
 	}
 	return f, nil
-}
-
-// CheckReadResult checks a Read's result (schema/read_result.json) answers
-// reads: asked_at and stats, and one result for each read, in order, either
-// its answer, of the read's kind, or its failure, whole. An entity answer's
-// failed parts must be whole too. The result goes back to the caller as the
-// agent wrote it; fields this contract doesn't name are left alone.
-func CheckReadResult(data []byte, reads Reads) error {
-	var result struct {
-		AskedAt *string `json:"asked_at"`
-		Results []struct {
-			OK    json.RawMessage `json:"ok"`
-			Error json.RawMessage `json:"error"`
-		} `json:"results"`
-		Stats *struct {
-			Instances *uint64 `json:"instances"`
-			WallMS    *uint64 `json:"wall_ms"`
-		} `json:"stats"`
-	}
-	if err := json.Unmarshal(data, &result); err != nil {
-		return fmt.Errorf("read read result: %w", err)
-	}
-	switch {
-	case result.AskedAt == nil:
-		return errors.New("read result has no asked_at")
-	case result.Stats == nil || result.Stats.Instances == nil || result.Stats.WallMS == nil:
-		return errors.New("read result has no stats")
-	case len(result.Results) != reads.Len():
-		return fmt.Errorf("read result has %d results for %d reads", len(result.Results), reads.Len())
-	}
-	for i, r := range result.Results {
-		if isNull(r.OK) == isNull(r.Error) {
-			return fmt.Errorf("read result %d must be exactly one of ok and error", i)
-		}
-		if !isNull(r.Error) {
-			if _, err := decodeReadFailure(r.Error, readFailureCodes); err != nil {
-				return fmt.Errorf("read result %d: %w", i, err)
-			}
-			continue
-		}
-		var answer struct {
-			Kind   string            `json:"kind"`
-			Errors []json.RawMessage `json:"errors"`
-		}
-		if err := json.Unmarshal(r.OK, &answer); err != nil {
-			return fmt.Errorf("read result %d: %w", i, err)
-		}
-		if answer.Kind != reads.kinds[i] {
-			return fmt.Errorf("read result %d is a %q answer to a %s read", i, answer.Kind, reads.kinds[i])
-		}
-		for j, part := range answer.Errors {
-			var pred struct {
-				Pred string `json:"pred"`
-			}
-			if err := json.Unmarshal(part, &pred); err != nil || pred.Pred == "" {
-				return fmt.Errorf("read result %d: error %d names no predicate", i, j)
-			}
-			if _, err := decodeReadFailure(part, partFailureCodes); err != nil {
-				return fmt.Errorf("read result %d: %s: %w", i, pred.Pred, err)
-			}
-		}
-	}
-	return nil
 }
 
 // ParseReadView reads the answer to one view read out of its result.

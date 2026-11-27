@@ -532,6 +532,36 @@ func IngestViolations(report json.RawMessage) *uint64 {
 	return &left
 }
 
+// IngestUncheckedTypes reads, from a done Ingest's report, the types the sweep
+// of the created entities left an entity unchecked of (created.unchecked.by_type,
+// contract 4.36.0), sorted. It is complete even where the report cuts its
+// examples. It is nil when the report doesn't say (an engine's report without
+// the sweep, or a field of another shape), and empty when the sweep checked
+// every entity.
+//
+//	IngestUncheckedTypes([]byte(`{"created":{"sweep":"swept","unchecked":{"count":2,"examples":[],"by_type":{"Place":true,"Person":true}}}}`))
+//	// ["Person", "Place"]
+func IngestUncheckedTypes(report json.RawMessage) []string {
+	var r struct {
+		Created struct {
+			Unchecked struct {
+				ByType map[string]bool `json:"by_type"`
+			} `json:"unchecked"`
+		} `json:"created"`
+	}
+	if json.Unmarshal(report, &r) != nil || r.Created.Unchecked.ByType == nil {
+		return nil
+	}
+	types := make([]string, 0, len(r.Created.Unchecked.ByType))
+	for ty, unchecked := range r.Created.Unchecked.ByType {
+		if unchecked {
+			types = append(types, ty)
+		}
+	}
+	slices.Sort(types)
+	return types
+}
+
 // EnrichmentApplied reads, from a done Ingest's report, what the load did
 // with People enrichment's profiles: of the rows the item's expansion
 // mapping enrichment_<name> read (one per profile), how many bound a person

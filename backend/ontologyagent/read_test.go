@@ -54,7 +54,17 @@ const (
 
 // readResult is a Read result with these results.
 func readResult(results string) string {
-	return `{"asked_at":"2026-10-19","results":` + results + `,"stats":{"instances":120,"wall_ms":35}}`
+	return `{"asked_at":"2026-10-19","results":` + results + `,"stats":` + readStats(results) + `}`
+}
+
+// readStats are the stats of a result of these results, none of which sent
+// Helix a request.
+func readStats(results string) string {
+	var each []json.RawMessage
+	if err := json.Unmarshal([]byte(results), &each); err != nil {
+		panic(err)
+	}
+	return `{"instances":120,"wall_ms":35,"helix_requests":0,"requests":[` + strings.TrimSuffix(strings.Repeat("0,", len(each)), ",") + `]}`
 }
 
 func ExampleParseReads() {
@@ -234,7 +244,7 @@ func TestCheckReadResult(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result := `{"asked_at":"2026-11-18","valid_at":"2026-03-01","stats":{"instances":0,"wall_ms":1},"results":[` +
+		result := `{"asked_at":"2026-11-18","valid_at":"2026-03-01","stats":{"instances":0,"wall_ms":1,"helix_requests":0,"requests":[0,0]},"results":[` +
 			`{"ok":{"kind":"evidence","items":[{"kind":"quote","doc_id":"d1","section":0,"start":4,"end":16,"quote":"total $1,200","confidence":0.8,"value":1200,"undated":true}]}},` +
 			`{"error":{"code":"current_only","message":"a query reads the load as it is now, so it can't answer as of 2026-03-01 (valid_at)"}}]}`
 		if err := contracttest.Validate(t, contracttest.Schema(t, "read_result.json"), []byte(result)); err != nil {
@@ -304,9 +314,13 @@ func TestCheckReadResult(t *testing.T) {
 			reads  Reads
 		}{
 			"not JSON":                   {`{`, oneQuery},
-			"no asked_at":                {`{"results":[` + count + `],"stats":{"instances":0,"wall_ms":0}}`, oneQuery},
+			"no asked_at":                {`{"results":[` + count + `],"stats":{"instances":0,"wall_ms":0,"helix_requests":0,"requests":[0]}}`, oneQuery},
 			"no stats":                   {`{"asked_at":"d","results":[` + count + `]}`, oneQuery},
-			"stats with no wall time":    {`{"asked_at":"d","results":[` + count + `],"stats":{"instances":0}}`, oneQuery},
+			"stats with no wall time":    {`{"asked_at":"d","results":[` + count + `],"stats":{"instances":0,"helix_requests":0,"requests":[0]}}`, oneQuery},
+			"stats with no Helix count":  {`{"asked_at":"d","results":[` + count + `],"stats":{"instances":0,"wall_ms":0,"requests":[0]}}`, oneQuery},
+			"stats with no per-read":     {`{"asked_at":"d","results":[` + count + `],"stats":{"instances":0,"wall_ms":0,"helix_requests":0}}`, oneQuery},
+			"stats for other reads":      {`{"asked_at":"d","results":[` + count + `],"stats":{"instances":0,"wall_ms":0,"helix_requests":0,"requests":[0,0]}}`, oneQuery},
+			"an unknown field":           {`{"asked_at":"d","extra":1,"results":[` + count + `],"stats":{"instances":0,"wall_ms":0,"helix_requests":0,"requests":[0]}}`, oneQuery},
 			"fewer results":              {readResult(`[]`), oneQuery},
 			"more results":               {readResult(`[` + count + `,` + count + `]`), oneQuery},
 			"neither ok nor error":       {readResult(`[{}]`), oneQuery},
@@ -473,7 +487,7 @@ func ExampleVisibilityOf() {
 }
 
 func TestParseReadView(t *testing.T) {
-	raw := `{"asked_at":"2026-10-30","stats":{"instances":0,"wall_ms":1},"results":[{"ok":{"kind":"view","ontology_toml":"o","mappings_toml":"m","partial":["A"]}}]}`
+	raw := `{"asked_at":"2026-10-30","stats":{"instances":0,"wall_ms":1,"helix_requests":0,"requests":[0]},"results":[{"ok":{"kind":"view","ontology_toml":"o","mappings_toml":"m","partial":["A"]}}]}`
 	if err := contracttest.Validate(t, contracttest.Schema(t, "read_result.json"), []byte(raw)); err != nil {
 		t.Fatal(err)
 	}
@@ -495,7 +509,7 @@ func TestCheckReadResultOfPart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := `{"asked_at":"2026-10-30","stats":{"instances":0,"wall_ms":1},"results":[
+	raw := `{"asked_at":"2026-10-30","stats":{"instances":0,"wall_ms":1,"helix_requests":0,"requests":[0,0]},"results":[
 		{"error":{"code":"not_visible","message":"/start/type: A is only partly held","pointer":"/start/type"}},
 		{"ok":{"kind":"view","ontology_toml":"o","mappings_toml":"m","partial":["A"]}}]}`
 	if err := contracttest.Validate(t, contracttest.Schema(t, "read_result.json"), []byte(raw)); err != nil {
