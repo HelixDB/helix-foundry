@@ -280,6 +280,19 @@ func TestLeadFingerprintWithoutIdentity(t *testing.T) {
 }
 
 func TestDeriveAlternatives(t *testing.T) {
+	t.Run("a row with no date is no anchor and no success", func(t *testing.T) {
+		lf := newLeadFixture(t, "c1", "acme.io")
+		lf.answers["passed.0"] = rowsAnswer(1, row(entityCell("Company", "c1"), `null`))
+		d, err := lf.crit.Derive(lf.input())
+		require.NoError(t, err, "a record holding no date is not an error")
+		require.Nil(t, d.Candidate)
+		require.False(t, d.Alts[0].Anchor)
+		lf = newLeadFixture(t, "c1", "acme.io")
+		lf.answers["later_round.0"] = rowsAnswer(1, row(entityCell("Company", "c1"), `null`))
+		d = lf.derive(t)
+		require.Nil(t, d.Candidate)
+		require.True(t, d.Alts[0].Anchor && !d.Alts[0].Success)
+	})
 	t.Run("a success before the anchor is no lead", func(t *testing.T) {
 		lf := newLeadFixture(t, "c1", "acme.io")
 		lf.answers["later_round.0"] = rowsAnswer(1, row(entityCell("Company", "c1"), `"2023-01-01"`))

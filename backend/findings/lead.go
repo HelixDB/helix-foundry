@@ -108,6 +108,10 @@ func (c Criteria) Derive(in LeadInput) (Derivation, error) {
 		return Derivation{}, err
 	}
 	var d Derivation
+	roles := map[string]roleCriterion{}
+	for _, rc := range c.all() {
+		roles[rc.Name] = rc
+	}
 	rows := map[EvidenceID][]json.RawMessage{}
 	for _, r := range reads {
 		o, ok := in.Outcomes[r.ID]
@@ -120,7 +124,12 @@ func (c Criteria) Derive(in LeadInput) (Derivation, error) {
 		if err != nil {
 			return Derivation{}, fmt.Errorf("read %s: %w", r.ID, err)
 		}
+		// A row with no date is not an anchor, a success or an absence's row: a record that holds no date says nothing
+		// about when (a company in the CRM with no creation date).
 		if len(cells) > 0 {
+			if rc := roles[r.Criterion]; rc.Date != nil && int(*rc.Date) < len(cells[0]) && isNullCell(cells[0][*rc.Date]) {
+				continue
+			}
 			rows[r.ID] = cells[0]
 		}
 	}
@@ -140,10 +149,6 @@ func (c Criteria) Derive(in LeadInput) (Derivation, error) {
 		return SubjectRead{}, false
 	}
 	dateCell := func(rc roleCriterion, r SubjectRead) string { return fmt.Sprintf("/result/rows/0/cells/%d", *rc.Date) }
-	roles := map[string]roleCriterion{}
-	for _, rc := range c.all() {
-		roles[rc.Name] = rc
-	}
 
 	// evidence: each read, resolving what claims and text name.
 	pointers := map[EvidenceID][]string{}
@@ -450,3 +455,9 @@ func targets(ev []Evidence, subject EntityRef) []Target {
 
 // MaxTargets is the most targets a finding names.
 const MaxTargets = 10
+
+// isNullCell says a row's cell holds no value.
+func isNullCell(c json.RawMessage) bool {
+	t := strings.TrimSpace(string(c))
+	return t == "" || t == "null" || t == `""`
+}
