@@ -1,0 +1,245 @@
+package swarm
+
+import (
+	"context"
+	"slices"
+	"strconv"
+
+	"github.com/helixdb/helix-foundry/backend/agent/llm"
+	"github.com/helixdb/helix-foundry/backend/findings"
+)
+
+// Input is what a swarm run is given beyond its Env: the signals the detectors found, with their novelty, and the
+// subjects people dismissed ("do not propose", at most MaxDismissed, as the page words them).
+type Input struct {
+	Signals   []Scored
+	Dismissed []string
+}
+
+// Proposal is one agent candidate and what became of it. Verdict is the gate's last word, after the refuter's
+// outcome: Verified candidates publish, in the worker's batch; Rejected ones are kept as candidate rows.
+type Proposal struct {
+	Lens      string
+	Candidate findings.Candidate
+	Verdict   findings.Verdict
+	Refuter   RefuteReport
+}
+
+// AgentReport is what one agent did, for coverage.
+type AgentReport struct {
+	Lens         string
+	Stop         Stop
+	Calls, Reads int
+	Spent        int64
+	// Starve says which cap ran out for it, when one did.
+	Starve *Starve
+	// Refused are the reasons its proposals were refused (bad_proposal, or a gate reason).
+	Refused  []string
+	Sections SectionSpend
+}
+
+// Result is a swarm run's outcome. Only model work ever stops early: the detectors' findings are untouched.
+type Result struct {
+	Proposals []Proposal
+	Agents    []AgentReport
+	// Registered are the fingerprints of hypotheses registered in the notebook.
+	Registered []string
+	End        End
+	// Starve names the component and the cap that stopped the run (End == EndStarved).
+	Starve *Starve
+	// ReadErr is the Read call that failed (End == EndReads).
+	ReadErr *ReadError
+	Spent   int64
+	Reads   int
+}
+
+// RunSwarm is phase D's entry point: the lens agents over a run's signals (§6), the router's lenses one after
+// another, each in its own conversation under its own allowance, then the model refuter on what each proposed
+// that the gate accepted. It publishes nothing. A Read that fails, a load that moved or a cap that runs out ends
+// the run's model work, and the result says which; every reservation made is settled. A read that stopped the
+// run leaves no proposals: the load they rest on may be gone. An error is only a setup mistake (ErrNoModel) or
+// the notebook failing.
+//
+//	res, err := swarm.RunSwarm(ctx, env, swarm.Input{Signals: scored})
+//	for _, p := range res.Proposals {
+//		if v, ok := p.Verdict.(findings.Verified); ok { /* publish v */ }
+//	}
+func RunSwarm(ctx context.Context, env Env, in Input) (res Result, err error) {
+	if env.Ask.Model == nil || env.Verify.Model == nil || env.Reader == nil || env.Ledger == nil || env.Gate == nil || env.Notebook == nil {
+		return Result{}, ErrNoModel
+	}
+	res = Result{End: EndDone}
+	var goals []findings.Goal
+	for _, g := range env.Scene.Goals {
+		goals = append(goals, g)
+	}
+	purse := NewPurse(env.Ledger, Swarm, CapRun, env.caps().Run)
+	run := &runState{}
+	defer func() { res.Spent, res.Reads = purse.Spent(), run.reads }()
+	for _, l := range Route(in.Signals, goals) {
+		a, rep, aerr := runAgent(ctx, env, purse, run, l, in.Dismissed)
+		if aerr != nil {
+			return res, aerr
+		}
+		res.Agents = append(res.Agents, rep.AgentReport)
+		res.Registered = append(res.Registered, a.registered...)
+		if res.stops(a, rep.Stop, PartAgent) {
+			break
+		}
+		if rep.cand == nil {
+			continue
+		}
+		prop := Proposal{Lens: l.Name, Candidate: *rep.cand, Verdict: rep.verdict, Refuter: RefuteReport{Outcome: OutcomeSkipped}}
+		ref := refuteCandidate(ctx, env, purse, run, *rep.cand)
+		prop.Refuter = ref.Report
+		if _, none := ref.Outcome.(findings.NotRefuted); !none {
+			c := *rep.cand
+			c.Refute = ref.Outcome
+			c.Context = append(slices.Clone(c.Context), ref.Items...)
+			prop.Candidate = c
+			prop.Verdict = env.Gate.Verify(c, a.forbidden)
+		}
+		res.Proposals = append(res.Proposals, prop)
+		if res.stops(ref.actor, ref.stop, PartRefuter) {
+			break
+		}
+	}
+	if res.End == EndReads || res.End == EndStale || res.End == EndCanceled {
+		// nothing is published from a run whose reads stopped: the load it read may be gone
+		res.Proposals = nil
+	}
+	return res, nil
+}
+
+// stops records why a conversation ended in the run's result and says whether the run's model work is over: a
+// failed Read, a moved load, a cancel and any cap but the conversation's own end it. The agent's or refuter's own
+// cap ends only that conversation, and the run goes on.
+func (r *Result) stops(a *actor, stop Stop, part Part) bool {
+	switch stop {
+	case StopStarved:
+		if a.starve == CapAgent || a.starve == CapRefuter {
+			return false
+		}
+		r.End, r.Starve = EndStarved, &Starve{part, a.starve}
+		return true
+	case StopReadFailed:
+		r.End, r.ReadErr = EndReads, a.readErr
+		return true
+	case StopStale:
+		r.End = EndStale
+		return true
+	case StopCanceled:
+		r.End = EndCanceled
+		return true
+	}
+	return false
+}
+
+type agentRun struct {
+	AgentReport
+	cand    *findings.Candidate
+	verdict findings.Verdict
+}
+
+// runAgent is one lens agent's conversation.
+func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens, dismissed []string) (*actor, agentRun, error) {
+	purse := parent.Child(CapAgent, env.caps().Agent)
+	a := newActor(env, env.Ask, purse, run, agentLimits)
+	rep := agentRun{AgentReport: AgentReport{Lens: l.Name}}
+	var goal *findings.GoalID
+	if l.Goal != nil {
+		goal = &l.Goal.ID
+	}
+	entries, err := env.Notebook.Entries(ctx, goal)
+	if err != nil {
+		return a, rep, err
+	}
+	// the routed signals' reads are the first reads of the log
+	sigs := map[string]findings.Signal{}
+	sigReads := map[string][]string{}
+	for i, s := range l.Signals {
+		h := "s" + strconv.Itoa(i+1)
+		sigs[h] = s
+		for _, ev := range s.Evidence {
+			rw, err := a.handles.Rewrite(ev.Answer)
+			if err != nil {
+				continue
+			}
+			_ = a.forbidden.AddAnswer(ev.Answer)
+			sigReads[h] = append(sigReads[h], a.log.Add(Read{Item: ev.Read, At: ev.At, Answer: ev.Answer, Unfilled: ev.Unfilled, Entities: rw.Entities}))
+		}
+	}
+	parser := &Parser{Scene: env.Scene, Log: a.log, Handles: a.handles, Lens: l, Signals: sigs, Forbidden: a.forbidden}
+	hyp := hypothesizer{a: a, parser: parser, origin: findings.HypLens{Lens: l.Name}, goal: goal, fixedGoal: l.Goal != nil}
+	a.system = agentSystem(l, agentLimits)
+	a.tools = append(readTools(),
+		def("signal", "Read the recorded reads of a routed signal (s1 …), no new read.", `{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`),
+		def("hypothesize", "Register a hypothesis to watch on records dated after today: typed claims over queries you ran, a dated property, a template. You see registered or refused.", `{"type":"object"}`),
+		def("propose", "End with one finding: kind, claims, template, slots, targets, and for a decision the decision. Code checks it; you see why it was refused.", `{"type":"object"}`),
+		def("nothing", "End: nothing is worth a person's time.", `{"type":"object","properties":{"reason":{"enum":["nothing_new","already_covered","insufficient_data","not_actionable"]}},"required":["reason"]}`))
+	proposals := 0
+	a.handler = func(ctx context.Context, u llm.ToolUse) toolResult {
+		if _, isRead := readKinds[u.Name]; isRead && u.Name != "sections" {
+			return a.runRead(ctx, u)
+		}
+		switch u.Name {
+		case "signal":
+			var in struct {
+				ID string `json:"id"`
+			}
+			if err := decode(u.Input, &in); err != nil {
+				return fail("signal: %v", err)
+			}
+			if _, found := sigs[in.ID]; !found {
+				return fail("signal: there is no signal %q", in.ID)
+			}
+			var out []map[string]any
+			for _, h := range sigReads[in.ID] {
+				r, _ := a.log.Get(h)
+				rw, err := a.handles.RewriteTo(r.Answer, MaxResult/max(len(sigReads[in.ID]), 1))
+				if err == nil {
+					out = append(out, map[string]any{"read": h, "answer": rw.JSON})
+				}
+			}
+			return ok(out)
+		case "hypothesize":
+			return hyp.run(ctx, u.Input)
+		case "nothing":
+			return toolResult{content: `{"ok":true}`, end: true}
+		case "propose":
+			proposals++
+			c, err := parser.Propose(u.Input)
+			if err != nil {
+				return a.refused(&rep, proposals, "bad_proposal", err)
+			}
+			a.addRemovalFlips(ctx, &c)
+			if a.fatal != "" {
+				return toolResult{end: true}
+			}
+			switch v := env.Gate.Verify(c, a.forbidden).(type) {
+			case findings.Verified:
+				rep.cand, rep.verdict = &v.Candidate, v
+				return toolResult{content: `{"accepted":true}`, end: true}
+			case findings.Rejected:
+				// only the reason is shown: the gate's detail may quote graph strings
+				return a.refused(&rep, proposals, string(v.Reason), &Refusal{"the gate rejected it: " + string(v.Reason)})
+			}
+			return fail("the gate gave no verdict")
+		}
+		return fail("there is no tool %q", u.Name)
+	}
+	stop := a.converse(ctx, agentFirst(a, l, sigs, sigReads, entries, dismissed))
+	rep.Stop, rep.Calls, rep.Reads, rep.Spent, rep.Sections = stop, a.calls, a.reads, purse.Spent(), a.sections
+	if stop == StopStarved {
+		rep.Starve = &Starve{PartAgent, a.starve}
+	}
+	return a, rep, nil
+}
+
+// refused is a proposal that did not pass, as the tool's error: the model may try again until it is out of proposals.
+func (a *actor) refused(rep *agentRun, n int, reason string, err error) toolResult {
+	rep.Refused = append(rep.Refused, reason)
+	r := fail("%v", err)
+	r.end = n >= MaxProposals
+	return r
+}

@@ -1,0 +1,174 @@
+package swarm
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sort"
+
+	"github.com/helixdb/helix-foundry/backend/agent/llm"
+)
+
+// The tools are read-only and in process. Each read tool is one background Read of 1 to MaxItems items at the run's
+// asked_at; results come back handle-rewritten and at most MaxResult bytes (handles.go), and every read is
+// recorded in the actor's log, so a claim may cite it.
+
+const itemsSchema = `{"type":"object","properties":{"items":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object"}}},"required":["items"]}`
+
+// readKinds maps a read tool to its Read item kind.
+var readKinds = map[string]string{
+	"query": "query", "entity": "entity", "explain": "explain", "pattern": "pattern", "violations": "violations",
+	"evidence": "evidence", "schema": "view", "measures": "measures", "sections": "sections",
+}
+
+func def(name, desc, schema string) llm.Tool {
+	return llm.Tool{Name: name, Description: desc, InputSchema: json.RawMessage(schema)}
+}
+
+// readTools are the tools every conversation that reads has.
+func readTools() []llm.Tool {
+	return []llm.Tool{
+		def("query", "Run 1 to 5 typed queries (rows, count, group_count, aggregate or fold; filters has, lacks, stated_by). Each answer comes back under a read handle (r4 …) you may cite in claims.", itemsSchema),
+		def("entity", "Read 1 to 5 entities (type and id by handle) with their properties and links.", itemsSchema),
+		def("explain", "Explain why 1 to 5 derived facts or flags hold, as a proof tree.", itemsSchema),
+		def("pattern", "Match 1 to 5 patterns of the ontology.", itemsSchema),
+		def("violations", "List the records breaking 1 to 5 constraints.", itemsSchema),
+		def("evidence", "Read the stored rows and quotes behind 1 to 5 facts.", itemsSchema),
+		def("schema", "The version's types, properties, links and rules.", `{"type":"object"}`),
+		def("measures", "Plan measures by key (a segmented or seasonal window, a Series or a Cohort).", `{"type":"object","properties":{"keys":{"type":"array","items":{"type":"string"}}},"required":["keys"]}`),
+	}
+}
+
+// MaxKeys is the most keys one `measures` call plans.
+const MaxKeys = 10
+
+// items turns a read tool's input into Read items.
+func items(kind string, input json.RawMessage) ([]json.RawMessage, error) {
+	if err := checkStrings(input); err != nil {
+		return nil, err
+	}
+	switch kind {
+	case "view":
+		return []json.RawMessage{json.RawMessage(`{"view":{}}`)}, nil
+	case "measures":
+		var in struct {
+			Keys []string `json:"keys"`
+		}
+		if err := decode(input, &in); err != nil {
+			return nil, err
+		}
+		if len(in.Keys) == 0 || len(in.Keys) > MaxKeys {
+			return nil, fmt.Errorf("1 to %d keys", MaxKeys)
+		}
+		return []json.RawMessage{mustItem("measures", map[string]any{"keys": in.Keys})}, nil
+	}
+	var in struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	if err := decode(input, &in); err != nil {
+		return nil, err
+	}
+	if len(in.Items) == 0 || len(in.Items) > MaxItems {
+		return nil, fmt.Errorf("1 to %d items", MaxItems)
+	}
+	out := make([]json.RawMessage, len(in.Items))
+	for i, it := range in.Items {
+		out[i] = mustItem(kind, it)
+	}
+	return out, nil
+}
+
+func mustItem(kind string, v any) json.RawMessage {
+	b, err := json.Marshal(map[string]any{kind: v})
+	if err != nil {
+		panic(fmt.Sprintf("swarm: read item does not encode: %v", err)) // v came from JSON
+	}
+	return b
+}
+
+// runRead runs a read tool.
+func (a *actor) runRead(ctx context.Context, u llm.ToolUse) toolResult {
+	its, err := items(readKinds[u.Name], u.Input)
+	if err != nil {
+		return fail("%s: %v", u.Name, err)
+	}
+	return a.read(ctx, its, nil)
+}
+
+// FindTypes is the most types one `find` searches.
+const FindTypes = 12
+
+// find searches every type (or the ones named) for text: up to FindTypes `query` items with start.text, ten rows
+// each, in Read calls of MaxItems.
+func (a *actor) find(ctx context.Context, input json.RawMessage) toolResult {
+	if err := checkStrings(input); err != nil {
+		return fail("find: %v", err)
+	}
+	var in struct {
+		Text  string   `json:"text"`
+		Types []string `json:"types"`
+	}
+	if err := decode(input, &in); err != nil {
+		return fail("find: %v", err)
+	}
+	if in.Text == "" {
+		return fail("find: text is empty")
+	}
+	types := in.Types
+	if len(types) == 0 {
+		for t := range a.env.Scene.Schema.Types {
+			types = append(types, t)
+		}
+		sort.Strings(types)
+	}
+	if len(types) > FindTypes {
+		types = types[:FindTypes]
+	}
+	for _, t := range types {
+		if _, ok := a.env.Scene.Schema.Types[t]; !ok {
+			return fail("find: %q is not a type of the version", t)
+		}
+	}
+	var results []json.RawMessage
+	for chunk := range slices.Chunk(types, MaxItems) {
+		its := make([]json.RawMessage, len(chunk))
+		for i, t := range chunk {
+			q, _ := json.Marshal(map[string]any{"start": map[string]any{"type": t, "text": in.Text}, "return": map[string]any{"rows": map[string]any{"limit": 10}}})
+			its[i] = mustItem("query", json.RawMessage(q))
+		}
+		r := a.read(ctx, its, chunk)
+		if a.fatal != "" || r.isErr {
+			return r
+		}
+		results = append(results, json.RawMessage(r.content))
+	}
+	b, _ := json.Marshal(results)
+	return toolResult{content: string(b)}
+}
+
+// MaxSectionHits is the most sections one search returns.
+const MaxSectionHits = 10
+
+// sectionsTool is the hunter's `sections`: Ask's section search over documents, one item.
+func (a *actor) sectionsTool(ctx context.Context, input json.RawMessage) toolResult {
+	if err := checkStrings(input); err != nil {
+		return fail("sections: %v", err)
+	}
+	var in struct {
+		Text  string          `json:"text"`
+		Or    []string        `json:"or,omitempty"`
+		Scope json.RawMessage `json:"scope"`
+		Limit int             `json:"limit"`
+	}
+	if err := decode(input, &in); err != nil {
+		return fail("sections: %v", err)
+	}
+	if in.Text == "" || in.Limit < 1 || in.Limit > MaxSectionHits || len(in.Scope) == 0 || len(in.Or) > 8 {
+		return fail("sections: text, a scope and a limit of 1 to %d", MaxSectionHits)
+	}
+	if a.sections.Bytes > MaxSectionBytes || a.sections.Docs > MaxSectionDocs {
+		return toolResult{content: `[{"outcome":"budget"}]`}
+	}
+	return a.read(ctx, []json.RawMessage{mustItem("sections", json.RawMessage(input))}, nil)
+}
