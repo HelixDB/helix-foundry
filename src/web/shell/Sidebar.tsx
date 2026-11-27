@@ -57,6 +57,12 @@ const JobDock = lazy(() =>
 const ReviewNudge = lazy(() =>
   import("../areas/reviews/nudge").then((m) => ({ default: m.ReviewNudge })),
 );
+// And the nudge to the ontology with new decisions or leads (the Decisions area's).
+const FindingsNudge = lazy(() =>
+  import("../areas/decisions/nudge").then((m) => ({
+    default: m.FindingsNudge,
+  })),
+);
 
 // Settings sits beside the user in the footer rather than in the section list.
 export function SettingsLink() {
@@ -345,6 +351,13 @@ export function Sidebar({
         <ChromeBoundary name="Cards to review" fallback={null}>
           <Suspense fallback={null}>
             <ReviewNudge />
+          </Suspense>
+        </ChromeBoundary>
+      )}
+      {!onboarding && (
+        <ChromeBoundary name="New decisions" fallback={null}>
+          <Suspense fallback={null}>
+            <FindingsNudge />
           </Suspense>
         </ChromeBoundary>
       )}

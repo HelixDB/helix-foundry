@@ -6,7 +6,7 @@ import {
   type Event,
 } from "../findings/lifecycle";
 import {
-  DEFAULT_CAP_MICROS,
+  monthOf,
   DISMISS_REASONS,
   current,
   decide,
@@ -505,7 +505,7 @@ export const findingsRoutes: MockRoute[] = [
 
 function settingsBody(workspaceId: string): FindingsSettings {
   const set = settingsOf(workspaceId);
-  const cap = set.monthlyUsdMicros || DEFAULT_CAP_MICROS;
+  const { cap, spent } = monthOf(workspaceId);
   const unavailable =
     knobs.findingsAgent === false
       ? "No AI provider is set up for this workspace."
@@ -518,7 +518,7 @@ function settingsBody(workspaceId: string): FindingsSettings {
     monthlyUsdMicros: String(set.monthlyUsdMicros),
     mutedFamilies: set.mutedFamilies,
     effectiveMonthlyUsdMicros: String(cap),
-    spentUsdMicros: knobs.findingsSpent ? String(cap) : "412000",
+    spentUsdMicros: String(spent),
     agentAvailable: !unavailable,
     ...(unavailable ? { agentUnavailableReason: unavailable } : {}),
   };

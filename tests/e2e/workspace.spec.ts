@@ -91,6 +91,7 @@ test("shows the workspace and opens settings from the account menu", async ({
     /^Questions<?\$[\d.]+ of \$30\.00$/,
     /^Run assessments<?\$[\d.]+ of \$20\.00$/,
     /^Review suggestions<?\$[\d.]+ of \$10\.00$/,
+    /^Decisions<?\$[\d.]+ of \$10\.00$/,
   ]);
   await page.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page).toHaveURL(/\/settings$/);

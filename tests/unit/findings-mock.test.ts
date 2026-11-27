@@ -782,6 +782,21 @@ describe("the findings settings", () => {
     });
   });
 
+  it("shows in the usage as the Decisions task, against the same cap", async () => {
+    const task = async () =>
+      (await call("GET", `${F}/usage`)).body.usage.tasks.find(
+        (t: { task: string }) => t.task === "FOUNDRY_USAGE_TASK_FINDINGS",
+      );
+    expect(await task()).toEqual({
+      task: "FOUNDRY_USAGE_TASK_FINDINGS",
+      spentUsdMicros: "412000",
+      reservedUsdMicros: "0",
+      capUsdMicros: "10000000",
+    });
+    knob({ findingsSpent: true });
+    expect(await task()).toMatchObject({ spentUsdMicros: "10000000" });
+  });
+
   it("is changed by the owner alone, and muting a family hides its findings", async () => {
     await loaded();
     const patch = (b: object, who = "usr_ada") =>

@@ -187,6 +187,12 @@ onReset(() => {
   settings.clear();
 });
 
+/** The findings month's cap and what the mock says is spent of it. */
+export const monthOf = (workspaceId: string) => {
+  const cap = settingsOf(workspaceId).monthlyUsdMicros || DEFAULT_CAP_MICROS;
+  return { cap, spent: knobs.findingsSpent ? cap : 412_000 };
+};
+
 export const settingsOf = (workspaceId: string) => {
   let s = settings.get(workspaceId);
   if (!s) {

@@ -1,6 +1,7 @@
 import type { FoundryUsageResponse } from "../../src/shared/wfe";
 import { ok, type MockRoute } from "../http";
 import { isReply, membership } from "../state";
+import { monthOf } from "../findings/store";
 import { systemSpend } from "./documents";
 import { MONTH_CAP_MICROS, monthSpend } from "./loads";
 import { ASK_LIMITS, spend } from "./questions";
@@ -12,7 +13,8 @@ import { ASSESSMENTS_CAP_MICROS, assessmentSpend } from "./workflows";
 // started (./documents.ts, which spends none unless `eventSetAllowanceSpent`;
 // part of loads' spend, so the total counts it once), and questions'
 // settled spend and reservations (./questions.ts, $30, or prod's $15), and
-// review advice's (none: ../review-advice.ts is deterministic). Any member reads it.
+// review advice's (none: ../review-advice.ts is deterministic) and findings'
+// (./findings, its own month, apart from the rest). Any member reads it.
 
 /** foundry.events.max_system_usd_per_workspace_month: $20. */
 const API_SOURCES_CAP_MICROS = 20_000_000;
@@ -33,12 +35,15 @@ export const usageRoutes: MockRoute[] = [
         ),
         loads = monthSpend(m.workspaceId),
         questions = spend(m.workspaceId),
-        assessed = assessmentSpend(m.workspaceId);
+        assessed = assessmentSpend(m.workspaceId),
+        findings = monthOf(m.workspaceId);
       return ok({
         usage: {
           monthStart: start.toISOString(),
           resetsAt: resets.toISOString(),
-          totalUsdMicros: String(loads + questions.spent + assessed),
+          totalUsdMicros: String(
+            loads + questions.spent + assessed + findings.spent,
+          ),
           tasks: [
             {
               task: "FOUNDRY_USAGE_TASK_LOADS",
@@ -69,6 +74,12 @@ export const usageRoutes: MockRoute[] = [
               spentUsdMicros: "0",
               reservedUsdMicros: "0",
               capUsdMicros: String(REVIEW_ADVICE_CAP_MICROS),
+            },
+            {
+              task: "FOUNDRY_USAGE_TASK_FINDINGS",
+              spentUsdMicros: String(findings.spent),
+              reservedUsdMicros: "0",
+              capUsdMicros: String(findings.cap),
             },
           ],
         },
