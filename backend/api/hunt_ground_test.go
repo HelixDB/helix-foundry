@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -216,6 +217,46 @@ func TestGroundingRefusesAnOrderingOffThePath(t *testing.T) {
 			}
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), c.want)
+		})
+	}
+}
+
+func TestTopValuesSaysWhetherItHoldsTheWholeSet(t *testing.T) {
+	long := strings.Repeat("x", draftValueBytes+10)
+	groups := func(total int, keys ...string) string {
+		var parts []string
+		for _, k := range keys {
+			parts = append(parts, `{"key":`+jsonString(k)+`,"results":{"count":2},"values":2}`)
+		}
+		return `[` + strings.Join(parts, ",") + `],"total_groups":` + strconv.Itoa(total)
+	}
+	for name, c := range map[string]struct {
+		answer   string
+		contains string
+	}{
+		"every group read":       {groups(2, "a", "b"), `all values={"untrusted":{"sector":["a","b"]}}`},
+		"more groups than read":  {groups(30, "a", "b"), `most common values={"untrusted":{"sector":["a","b"]}}`},
+		"a value cut to length":  {groups(2, "a", long), `most common values=`},
+		"no count of the groups": {groups(0, "a", "b"), `all values=`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			grounded := `{"criteria":` + huntCriteria("Company", "a") + `}`
+			s, _, model := draftService(t, researchAnswer{tool: draftTool, input: grounded})
+			reader := s.deps.FoundryRead.(*scriptedRead)
+			measure := `{"measure_key":"values|Company|sector","identity":"values|Company|sector","family":"mix","types":["Company"],"query":{"start":{"type":"Company"},"return":{"aggregate":{"fns":["count"],"at":0,"prop":"name","group_by":{"at":0,"prop":"sector"},"limit":20}}},"more":[],"terminal":"store","time_dependent":false,"sources":["attio"],"requests":1,"basis":"b"}`
+			reader.answer = func(item string) string {
+				switch {
+				case strings.Contains(item, `"measures"`):
+					return `{"ok":{"kind":"measures","measures":[` + measure + `],"preds":[],"fills":{"Company":["attio"],"Deal":["attio"],"FundingRound":["vendor"]},"ends":{},"left_out":0,"refused":[]}}`
+				case strings.Contains(item, `"group_by"`):
+					return `{"ok":{"kind":"query","query_echo":{},"result":{"kind":"fold","groups":` + c.answer + `,"total":{"results":{"count":4},"values":4}},"stats":{"matched":4,"patterns":0,"terminal":"store"}}}`
+				}
+				return huntAnswers(item)
+			}
+			cl, ctx := client(t, s, fOwner)
+			_, err := draftHunt(cl, ctx, "x")
+			require.NoError(t, err)
+			assert.Contains(t, model.requests[0].Messages[0].Content[0].(llm.Text).Text, c.contains)
 		})
 	}
 }
