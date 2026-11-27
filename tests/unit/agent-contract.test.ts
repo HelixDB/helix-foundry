@@ -29,7 +29,7 @@ describe("the vendored agent contract", () => {
     const result = {
       asked_at: "2026-11-18",
       results: [],
-      stats: { instances: 0, wall_ms: 1 },
+      stats: { instances: 0, wall_ms: 1, helix_requests: 0, requests: [] },
     };
     expect(contractErrors("read_result", result)).toEqual([]);
     expect(
@@ -71,7 +71,12 @@ describe("the reads the SPA sends", () => {
           resultJson: JSON.stringify({
             asked_at: "2026-10-19",
             results: [{ error: { code: "unknown_entity", message: "none" } }],
-            stats: { instances: 0, wall_ms: 1 },
+            stats: {
+              instances: 0,
+              wall_ms: 1,
+              helix_requests: 0,
+              requests: [0],
+            },
           }),
         });
       }),
