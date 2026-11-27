@@ -33,7 +33,14 @@ import (
 // update time, and no list filters by one, so every table is read in full
 // on every sync (the kind is no ChangeReader). Each read spends the
 // workspace's rate limits, which Attio sums across every app and token, so
-// the kind syncs at most once a day on every plan (MinInterval).
+// the kind syncs at most once a day on every plan (MinInterval). Every
+// sync is therefore a full one: a change to a table's columns needs no
+// cursor reset.
+//
+// A status, select, currency or number attribute has a <attr>_since column
+// beside its own: when its active value began (Attio's active_from), null
+// when it has no value or Attio gave no valid time. Attio dates no other
+// kind, and a multiselect has none.
 var (
 	_ PassKind      = (*attioKind)(nil)
 	_ IntervalFloor = (*attioKind)(nil)
@@ -139,11 +146,24 @@ var attioTypes = map[string]string{
 	"email-address": "string", "phone-number": "string", "interaction": "string", "personal-name": "string",
 }
 
+// attioSince is the field, and attioSinceSuffix the suffix, of a sibling
+// holding when the active value began: Attio's active_from, which the
+// attribute's own column drops. Status, select, currency and number
+// attributes have one, so a status such as "Passed" or a funding total
+// has a date.
+const (
+	attioSince       = "active_from"
+	attioSinceSuffix = "_since"
+)
+
 // attioSiblings are the columns a single-valued attribute of a type has
 // beside its own, named by the attribute's column and the suffix: each
 // holds the value's field.
 var attioSiblings = map[string][]struct{ suffix, field string }{
-	"currency":         {{"_currency", "currency_code"}},
+	"status":           {{attioSinceSuffix, attioSince}},
+	"select":           {{attioSinceSuffix, attioSince}},
+	"number":           {{attioSinceSuffix, attioSince}},
+	"currency":         {{"_currency", "currency_code"}, {attioSinceSuffix, attioSince}},
 	"record-reference": {{"_object", "target_object"}},
 	"personal-name":    {{"_first_name", "first_name"}, {"_last_name", "last_name"}},
 	"interaction":      {{"_type", "interaction_type"}},
@@ -948,10 +968,24 @@ func (c *attioClient) columns(ctx context.Context, s attioSource) (attioSource, 
 		col := attioColumn{slug: a.APISlug, kind: a.Type, multi: a.IsMultiselect, name: claim(cmp.Or(attioSnake(a.APISlug), "attribute"), id(a))}
 		if _, known := attioTypes[a.Type]; known && !col.multi {
 			for _, sib := range attioSiblings[a.Type] {
-				col.siblings = append(col.siblings, struct{ name, field string }{claim(col.name+sib.suffix, id(a)), sib.field})
+				if sib.field != attioSince {
+					col.siblings = append(col.siblings, struct{ name, field string }{claim(col.name+sib.suffix, id(a)), sib.field})
+				}
 			}
 		}
 		cols[i] = col
+	}
+	// The since columns are named last, so a real attribute named
+	// <x>_since keeps its name, and the generated one takes the suffix.
+	for _, i := range byAge {
+		if _, known := attioTypes[attributes[i].Type]; !known || cols[i].multi {
+			continue
+		}
+		for _, sib := range attioSiblings[attributes[i].Type] {
+			if sib.field == attioSince {
+				cols[i].siblings = append(cols[i].siblings, struct{ name, field string }{claim(cols[i].name+sib.suffix, id(attributes[i])), sib.field})
+			}
+		}
 	}
 	for i, a := range attributes {
 		if a.IsArchived {
@@ -1017,7 +1051,8 @@ func (s attioSource) row(raw json.RawMessage) (map[string]any, string, error) {
 // attioFill sets col's columns of row from the attribute's values: a
 // multiselect's column is an array of every value (attioValue), empty when
 // there is none; any other's its first value or null, and its siblings
-// that value's fields. A value Attio says is no longer active is left out.
+// that value's fields, a since column the time that value began. A value
+// Attio says is no longer active is left out.
 func attioFill(row map[string]any, col attioColumn, values []map[string]any) {
 	active := slices.DeleteFunc(slices.Clone(values), func(v map[string]any) bool { return v == nil || v["active_until"] != nil })
 	if col.multi {
@@ -1038,7 +1073,19 @@ func attioFill(row map[string]any, col attioColumn, values []map[string]any) {
 	}
 	for _, sib := range col.siblings {
 		row[sib.name] = v[sib.field]
+		if sib.field == attioSince {
+			row[sib.name] = attioDate(v[sib.field])
+		}
 	}
+}
+
+// attioDate is v when it is an Attio timestamp, else null: a missing or
+// malformed time must not stand as a date.
+func attioDate(v any) any {
+	if s, ok := v.(string); ok && !attioTime(s).IsZero() {
+		return s
+	}
+	return nil
 }
 
 // attioValue is one value of an attribute of type kind as its column holds

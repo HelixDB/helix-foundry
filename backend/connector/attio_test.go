@@ -393,7 +393,7 @@ func TestAttioDiscover(t *testing.T) {
 			t.Fatalf("people column types = %v", people.Columns)
 		}
 		if list := findTable(t, d, "list_sales_pipeline"); !slices.Equal(columnNames(list),
-			[]string{"entry_id", "parent_object", "parent_record_id", "created_at", "stage", "value", "value_currency"}) {
+			[]string{"entry_id", "parent_object", "parent_record_id", "created_at", "stage", "stage_since", "value", "value_currency", "value_since"}) {
 			t.Fatalf("list columns = %v", columnNames(list))
 		}
 		if len(people.Preview) != 2 || !strings.Contains(string(people.Preview[0]), `"name":"Ada Lovelace"`) {
@@ -891,15 +891,15 @@ func TestAttioValues(t *testing.T) {
 		want       string
 	}{
 		{"text", "text", false, []map[string]any{value(`"value":"Hello"`)}, `{"v":"Hello"}`},
-		{"number", "number", false, []map[string]any{value(`"value":42.5`)}, `{"v":42.5}`},
+		{"number", "number", false, []map[string]any{value(`"value":42.5`)}, `{"v":42.5,"v_since":"2024-01-01T00:00:00Z"}`},
 		{"checkbox", "checkbox", false, []map[string]any{value(`"value":true`)}, `{"v":true}`},
 		{"rating", "rating", false, []map[string]any{value(`"value":4`)}, `{"v":4}`},
 		{"date", "date", false, []map[string]any{value(`"value":"2024-03-01"`)}, `{"v":"2024-03-01"}`},
 		{"timestamp", "timestamp", false, []map[string]any{value(`"value":"2024-03-01T10:00:00.000000000Z"`)}, `{"v":"2024-03-01T10:00:00.000000000Z"}`},
-		{"currency", "currency", false, []map[string]any{value(`"currency_value":99.99,"currency_code":"EUR"`)}, `{"v":99.99,"v_currency":"EUR"}`},
-		{"currency without a code", "currency", false, []map[string]any{value(`"currency_value":5,"currency_code":null`)}, `{"v":5,"v_currency":null}`},
-		{"select", "select", false, []map[string]any{value(`"option":{"id":{"option_id":"o1"},"title":"Enterprise","is_archived":false}`)}, `{"v":"Enterprise"}`},
-		{"status", "status", false, []map[string]any{value(`"status":{"id":{"status_id":"s1"},"title":"Won","is_archived":false}`)}, `{"v":"Won"}`},
+		{"currency", "currency", false, []map[string]any{value(`"currency_value":99.99,"currency_code":"EUR"`)}, `{"v":99.99,"v_currency":"EUR","v_since":"2024-01-01T00:00:00Z"}`},
+		{"currency without a code", "currency", false, []map[string]any{value(`"currency_value":5,"currency_code":null`)}, `{"v":5,"v_currency":null,"v_since":"2024-01-01T00:00:00Z"}`},
+		{"select", "select", false, []map[string]any{value(`"option":{"id":{"option_id":"o1"},"title":"Enterprise","is_archived":false}`)}, `{"v":"Enterprise","v_since":"2024-01-01T00:00:00Z"}`},
+		{"status", "status", false, []map[string]any{value(`"status":{"id":{"status_id":"s1"},"title":"Won","is_archived":false}`)}, `{"v":"Won","v_since":"2024-01-01T00:00:00Z"}`},
 		{"record reference", "record-reference", false, []map[string]any{value(`"target_object":"companies","target_record_id":"rec_1"`)},
 			`{"v":"rec_1","v_object":"companies"}`},
 		{"actor reference", "actor-reference", false, []map[string]any{value(`"referenced_actor_type":"workspace-member","referenced_actor_id":"wm_1"`)}, `{"v":"wm_1"}`},
@@ -923,10 +923,10 @@ func TestAttioValues(t *testing.T) {
 		{"a multiselect value without its field", "actor-reference", true, []map[string]any{value(`"referenced_actor_type":"system","referenced_actor_id":null`),
 			value(`"referenced_actor_id":"wm_2"`)}, `{"v":["wm_2"]}`},
 		{"no value", "personal-name", false, nil, `{"v":null,"v_first_name":null,"v_last_name":null}`},
-		{"no currency", "currency", false, []map[string]any{}, `{"v":null,"v_currency":null}`},
+		{"no currency", "currency", false, []map[string]any{}, `{"v":null,"v_currency":null,"v_since":null}`},
 		{"an inactive value", "text", false, []map[string]any{value(`"value":"old","active_until":"2024-02-01T00:00:00Z"`), value(`"value":"new"`)}, `{"v":"new"}`},
 		{"the first of several", "text", false, []map[string]any{value(`"value":"one"`), value(`"value":"two"`)}, `{"v":"one"}`},
-		{"a missing field", "number", false, []map[string]any{value(`"other":1`)}, `{"v":null}`},
+		{"a missing field", "number", false, []map[string]any{value(`"other":1`)}, `{"v":null,"v_since":"2024-01-01T00:00:00Z"}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			row := map[string]any{}
@@ -935,6 +935,191 @@ func TestAttioValues(t *testing.T) {
 				t.Fatalf("row = %s, want %s", got, c.want)
 			}
 		})
+	}
+}
+
+// TestAttioSince fills the since column of every attribute type from the
+// active value's active_from.
+func TestAttioSince(t *testing.T) {
+	const (
+		now = "2024-03-04T05:06:07.000000000Z"
+		old = "2021-01-02T03:04:05.000000000Z"
+	)
+	// value is an active value began at from (a JSON literal), with fields.
+	value := func(from, until, fields string) map[string]any {
+		var v map[string]any
+		if err := json.Unmarshal([]byte(`{"active_from":`+from+`,"active_until":`+until+`,`+fields+`}`), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	status := `"status":{"title":"Passed"}`
+	option := `"option":{"title":"Seed"}`
+	money := `"currency_value":5,"currency_code":"USD"`
+	for _, c := range []struct {
+		name, kind string
+		multi      bool
+		values     []map[string]any
+		want       string
+	}{
+		{"status", "status", false, []map[string]any{value(`"`+now+`"`, `null`, status)}, `{"v":"Passed","v_since":"` + now + `"}`},
+		{"select", "select", false, []map[string]any{value(`"`+now+`"`, `null`, option)}, `{"v":"Seed","v_since":"` + now + `"}`},
+		{"currency", "currency", false, []map[string]any{value(`"`+now+`"`, `null`, money)},
+			`{"v":5,"v_currency":"USD","v_since":"` + now + `"}`},
+		{"number", "number", false, []map[string]any{value(`"`+now+`"`, `null`, `"value":7`)}, `{"v":7,"v_since":"` + now + `"}`},
+		{"a second-precision time", "status", false, []map[string]any{value(`"2024-03-04T05:06:07Z"`, `null`, status)},
+			`{"v":"Passed","v_since":"2024-03-04T05:06:07Z"}`},
+		{"no values", "status", false, nil, `{"v":null,"v_since":null}`},
+		{"only historic values", "select", false, []map[string]any{value(`"`+old+`"`, `"`+now+`"`, option)}, `{"v":null,"v_since":null}`},
+		{"several historic values, the active one's date", "status", false, []map[string]any{
+			value(`"`+old+`"`, `"2022-01-01T00:00:00Z"`, `"status":{"title":"Sourced"}`),
+			value(`"2022-01-01T00:00:00Z"`, `"`+now+`"`, `"status":{"title":"Met"}`),
+			value(`"`+now+`"`, `null`, status),
+		}, `{"v":"Passed","v_since":"` + now + `"}`},
+		{"the active value before historic ones", "currency", false, []map[string]any{
+			value(`"`+now+`"`, `null`, money), value(`"`+old+`"`, `"`+now+`"`, `"currency_value":1,"currency_code":"EUR"`),
+		}, `{"v":5,"v_currency":"USD","v_since":"` + now + `"}`},
+		{"a missing active_from", "number", false, []map[string]any{{"value": 7.0}}, `{"v":7,"v_since":null}`},
+		{"a null active_from", "status", false, []map[string]any{value(`null`, `null`, status)}, `{"v":"Passed","v_since":null}`},
+		{"an empty active_from", "status", false, []map[string]any{value(`""`, `null`, status)}, `{"v":"Passed","v_since":null}`},
+		{"a malformed active_from", "select", false, []map[string]any{value(`"last tuesday"`, `null`, option)}, `{"v":"Seed","v_since":null}`},
+		{"a date without a time", "select", false, []map[string]any{value(`"2024-03-04"`, `null`, option)}, `{"v":"Seed","v_since":null}`},
+		{"a numeric active_from", "currency", false, []map[string]any{value(`1709528767`, `null`, money)},
+			`{"v":5,"v_currency":"USD","v_since":null}`},
+		{"hostile text in active_from", "status", false, []map[string]any{value(`"'); DROP TABLE t;--<script>1</script>"`, `null`, status)},
+			`{"v":"Passed","v_since":null}`},
+		{"hostile text in the value", "status", false, []map[string]any{value(`"`+now+`"`, `null`, `"status":{"title":"'); DROP TABLE t;--{{x}}"}`)},
+			`{"v":"'); DROP TABLE t;--{{x}}","v_since":"` + now + `"}`},
+		{"a multiselect select", "select", true, []map[string]any{value(`"`+now+`"`, `null`, option)}, `{"v":["Seed"]}`},
+		{"a multiselect currency", "currency", true, []map[string]any{value(`"`+now+`"`, `null`, money)}, `{"v":[5]}`},
+		{"text", "text", false, []map[string]any{value(`"`+now+`"`, `null`, `"value":"x"`)}, `{"v":"x"}`},
+		{"date", "date", false, []map[string]any{value(`"`+now+`"`, `null`, `"value":"2024-01-01"`)}, `{"v":"2024-01-01"}`},
+		{"rating", "rating", false, []map[string]any{value(`"`+now+`"`, `null`, `"value":3`)}, `{"v":3}`},
+		{"checkbox", "checkbox", false, []map[string]any{value(`"`+now+`"`, `null`, `"value":true`)}, `{"v":true}`},
+		{"record reference", "record-reference", false, []map[string]any{value(`"`+now+`"`, `null`, `"target_object":"o","target_record_id":"r"`)},
+			`{"v":"r","v_object":"o"}`},
+		{"interaction", "interaction", false, []map[string]any{value(`"`+now+`"`, `null`, `"interaction_type":"email","interacted_at":"`+old+`"`)},
+			`{"v":"` + old + `","v_type":"email"}`},
+		{"a type Attio adds later", "sentiment", false, []map[string]any{value(`"`+now+`"`, `null`, `"mood":"sunny"`)},
+			`{"v":{"active_from":"` + now + `","active_until":null,"mood":"sunny"}}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			row := map[string]any{}
+			attioFill(row, attioColumnOf(c.kind, c.multi), c.values)
+			if got, _ := json.Marshal(row); string(got) != c.want {
+				t.Fatalf("row = %s, want %s", got, c.want)
+			}
+		})
+	}
+
+	t.Run("only status, select, currency and number attributes have the column", func(t *testing.T) {
+		for kind := range attioTypes {
+			has := slices.ContainsFunc(attioSiblings[kind], func(sib struct{ suffix, field string }) bool {
+				return sib.suffix == "_since" && sib.field == "active_from"
+			})
+			if want := slices.Contains([]string{"status", "select", "currency", "number"}, kind); has != want {
+				t.Errorf("%s has the column = %t, want %t", kind, has, want)
+			}
+		}
+	})
+}
+
+// TestAttioSinceNaming names the since columns: a real attribute keeps its
+// name whatever its age, and the generated column takes the suffix.
+func TestAttioSinceNaming(t *testing.T) {
+	at := func(n int) string { return fmt.Sprintf("2024-01-01T00:00:%02d.000000000Z", n) }
+	attributes := []string{
+		attioAttributeAt("stage", "status", false, false, at(1)),
+		attioAttributeAt("stage_since", "text", false, false, at(9)),
+		attioAttributeAt("size_since", "text", false, false, at(2)),
+		attioAttributeAt("size", "select", false, false, at(3)),
+		attioAttributeAt("gone_since", "text", false, true, at(4)),
+		attioAttributeAt("gone", "number", false, false, at(5)),
+		attioAttributeAt("amount", "currency", false, false, at(6)),
+		attioAttributeAt("amount_since", "number", false, false, at(7)),
+		attioAttributeAt("tags", "select", true, false, at(8)),
+		attioAttributeAt("x'); DROP TABLE t;--{{y}}", "status", false, false, at(10)),
+	}
+	discover := func(attributes []string) Table {
+		t.Helper()
+		k, _ := attioAt(t, attioRoutes{
+			"/v2/self":                     func(*http.Request) (int, string) { return http.StatusOK, attioSelfJSON(attioAllScopes) },
+			"/v2/objects":                  func(*http.Request) (int, string) { return http.StatusOK, attioData(attioObjectJSON("o1", "deals")) },
+			"/v2/lists":                    func(*http.Request) (int, string) { return http.StatusOK, attioData() },
+			"/v2/objects/o1/attributes":    attioPaged(t, attributes),
+			"/v2/objects/o1/records/query": attioPaged(t, nil),
+		})
+		d, err := k.Discover(context.Background(), attioTestSource(true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return findTable(t, d, "deals")
+	}
+	deals := discover(attributes)
+	want := []Column{
+		{Name: "record_id", Type: "string"}, {Name: "created_at", Type: "string", Nullable: true}, {Name: "web_url", Type: "string", Nullable: true},
+		{Name: "stage", Type: "string", Nullable: true}, {Name: attioSuffixed("stage_since", "a_stage"), Type: "string", Nullable: true},
+		{Name: "stage_since", Type: "string", Nullable: true},
+		{Name: "size_since", Type: "string", Nullable: true},
+		{Name: "size", Type: "string", Nullable: true}, {Name: attioSuffixed("size_since", "a_size"), Type: "string", Nullable: true},
+		{Name: "gone", Type: "number", Nullable: true}, {Name: attioSuffixed("gone_since", "a_gone"), Type: "string", Nullable: true},
+		{Name: "amount", Type: "number", Nullable: true}, {Name: "amount_currency", Type: "string", Nullable: true},
+		{Name: attioSuffixed("amount_since", "a_amount"), Type: "string", Nullable: true},
+		{Name: "amount_since", Type: "number", Nullable: true}, {Name: "amount_since_since", Type: "string", Nullable: true},
+		{Name: "tags", Type: "array"},
+		{Name: "x_d_r_o_p_t_a_b_l_e_t_y", Type: "string", Nullable: true}, {Name: "x_d_r_o_p_t_a_b_l_e_t_y_since", Type: "string", Nullable: true},
+	}
+	if !slices.Equal(deals.Columns, want) {
+		t.Fatalf("deals columns = %+v\nwant %+v", deals.Columns, want)
+	}
+	t.Run("the same whatever order Attio lists the attributes in", func(t *testing.T) {
+		byName := func(a, b Column) int { return strings.Compare(a.Name, b.Name) }
+		reversed := slices.Clone(attributes)
+		slices.Reverse(reversed)
+		got := discover(reversed)
+		slices.SortFunc(got.Columns, byName)
+		slices.SortFunc(deals.Columns, byName)
+		if !slices.Equal(got.Columns, deals.Columns) {
+			t.Fatalf("reversed columns = %+v", got.Columns)
+		}
+	})
+}
+
+// TestAttioSinceSync writes the since columns on every sync, and every
+// Attio sync is a full read.
+func TestAttioSinceSync(t *testing.T) {
+	ctx := context.Background()
+	hostile := `'); DROP TABLE t;--<img src=x onerror=alert(1)>`
+	record := attioRecordJSON("rec_1", `{"stage":[`+
+		`{"active_from":"2022-01-01T00:00:00.000000000Z","active_until":"2023-04-11T00:00:00.000000000Z","attribute_type":"status","status":{"title":"Met"}},`+
+		attioValueJSON("status", `"status":{"title":`+strconv.Quote(hostile)+`}`)+`],
+		"size":[{"active_from":"not a time","active_until":null,"attribute_type":"select","option":{"title":"Seed"}}],
+		"tags":[`+attioValueJSON("select", `"option":{"title":"Red"}`)+`]}`)
+	k, _ := attioAt(t, attioWorkspace(t, attioAllScopes, attioRoutes{
+		"/v2/objects/obj_companies/attributes": attioPaged(t, []string{attioAttributeJSON("stage", "status", false, false),
+			attioAttributeJSON("size", "select", false, false), attioAttributeJSON("tags", "select", true, false)}),
+		"/v2/objects/obj_companies/records/query": attioPaged(t, []string{record}),
+	}))
+	if _, changes := any(k).(ChangeReader); changes {
+		t.Fatal("attio reads changes, so a column change would need a cursor reset")
+	}
+	quoted, _ := json.Marshal(hostile)
+	want := `{"created_at":"2024-02-01T09:00:00.000000000Z","record_id":"rec_1","size":"Seed","size_since":null,` +
+		`"stage":` + string(quoted) + `,"stage_since":"2024-02-01T09:00:00.000000000Z","tags":["Red"],` +
+		`"web_url":"https://app.attio.com/acme/person/rec_1"}`
+	// Each sync reads the table whole, so the first after the change writes the columns.
+	for range 2 {
+		sink := &rowSink{}
+		table, err := k.Sync(ctx, attioTestSource(false), Table{Name: "companies"}, sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(columnNames(table), []string{"record_id", "created_at", "web_url", "stage", "stage_since", "size", "size_since", "tags"}) {
+			t.Fatalf("columns = %v", columnNames(table))
+		}
+		if got := attioRows(sink.rows); !slices.Equal(got, []string{want}) {
+			t.Fatalf("rows = %s", got)
+		}
 	}
 }
 
@@ -982,7 +1167,8 @@ func TestAttioSync(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := attioRows(entries.rows); !slices.Equal(got, []string{`{"created_at":"2024-03-01T00:00:00.000000000Z","entry_id":"ent_1",` +
-			`"parent_object":"companies","parent_record_id":"rec_acme","stage":"Won","value":1200.5,"value_currency":"GBP"}`}) {
+			`"parent_object":"companies","parent_record_id":"rec_acme","stage":"Won","stage_since":"2024-02-01T09:00:00.000000000Z","value":1200.5,"value_currency":"GBP",` +
+			`"value_since":"2024-02-01T09:00:00.000000000Z"}`}) {
 			t.Fatalf("entries = %s", got)
 		}
 	})
@@ -1082,7 +1268,7 @@ func TestAttioSync(t *testing.T) {
 		if !slices.Equal(offsets, []int{0, 495, 990}) || len(sink.rows) != 1100 {
 			t.Fatalf("offsets = %v, rows = %d", offsets, len(sink.rows))
 		}
-		if sink.rows[0]["name"] != nil || sink.rows[0]["record_id"] != "rec_0000" || len(sink.rows[0]) != 6 {
+		if sink.rows[0]["name"] != nil || sink.rows[0]["record_id"] != "rec_0000" || len(sink.rows[0]) != 7 {
 			t.Fatalf("first row = %v", sink.rows[0])
 		}
 	})
