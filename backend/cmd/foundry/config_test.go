@@ -56,6 +56,10 @@ func TestBakedConfig(t *testing.T) {
 	if s := cfg.foundry().Foundry.Slack; !s.Enabled || s.SiteURL != l.SiteOrigin || s.HTTP.Listen != "127.0.0.1:8104" || s.ReadsHistory() {
 		t.Fatalf("foundry.slack = %+v", s)
 	}
+	// Decision discovery runs on the install's provider within $10 a month a workspace.
+	if f := cfg.foundry().Foundry.Findings; !f.Enabled || !f.Agent.Enabled || f.Agent.MonthlyUSD != 10 || f.HTTP.Listen != "127.0.0.1:8105" {
+		t.Fatalf("foundry.findings = %+v", f)
+	}
 }
 
 // A development stamp's relay is allowed by name, over http too.

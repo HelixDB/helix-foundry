@@ -49,6 +49,7 @@ import (
 	foundryaskworker "github.com/helixdb/helix-foundry/backend/workers/foundry-ask-worker"
 	foundryautomationworker "github.com/helixdb/helix-foundry/backend/workers/foundry-automation-worker"
 	foundrydocumentworker "github.com/helixdb/helix-foundry/backend/workers/foundry-document-worker"
+	foundryfindingsworker "github.com/helixdb/helix-foundry/backend/workers/foundry-findings-worker"
 	foundrygraphworker "github.com/helixdb/helix-foundry/backend/workers/foundry-graph-worker"
 	foundryhealworker "github.com/helixdb/helix-foundry/backend/workers/foundry-heal-worker"
 	foundryontologyworker "github.com/helixdb/helix-foundry/backend/workers/foundry-ontology-worker"
@@ -91,6 +92,10 @@ var agentWorker = foundryagentworker.New
 // automationWorker fires the owner's automations and walks their runs, with
 // foundry.automations.enabled (on in the image's foundry.yaml).
 var automationWorker = foundryautomationworker.New
+
+// findingsWorker measures current loads and publishes findings, with foundry.findings.enabled (on in the
+// image's foundry.yaml); it reads through foundry-read, which this process runs.
+var findingsWorker = foundryfindingsworker.New
 
 // slackWorker runs the Slack bot on what Helix's relay delivers, with
 // foundry.slack.enabled (on in the image's foundry.yaml).
@@ -445,6 +450,9 @@ func buildWorkers(cfg *foundryconfig.Config, logger *slog.Logger, probes *probes
 	}
 	if cfg.Foundry.Slack.Enabled {
 		constructors = append(constructors, slackWorker)
+	}
+	if cfg.Foundry.Findings.Enabled {
+		constructors = append(constructors, findingsWorker)
 	}
 	for _, constructor := range constructors {
 		if err := c.Provide(constructor, dig.Group("components"), dig.As(new(component))); err != nil {

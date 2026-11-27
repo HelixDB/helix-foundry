@@ -148,3 +148,13 @@ foundry:
   slack:
     enabled: true
     http: { listen: "127.0.0.1:8104" }
+  # Decision discovery: the install measures each ontology's current load in the background and publishes
+  # insights, changes, leads and, with a model that takes several calls at once, decisions, each with the
+  # reads that prove it. The model half runs on the install's provider within this month's cap per workspace
+  # (an owner may set their own); Ollama and servers taking two calls or fewer at once get insights and leads only.
+  findings:
+    enabled: true
+    http: { listen: "127.0.0.1:8105" }
+    agent:
+      enabled: true
+      monthly_usd: 10

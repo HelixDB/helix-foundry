@@ -274,12 +274,12 @@ func (c *Config) validate() error {
 	// enrichment's and the emails', self-healing's with foundry.heal.enabled,
 	// the Assistant's with foundry.agent.enabled, automations' with
 	// foundry.automations.enabled and the Slack bot's with
-	// foundry.slack.enabled.
+	// foundry.slack.enabled, and decision discovery's with foundry.findings.enabled.
 	f := c.foundry()
 	if err := f.Validate(foundryconfig.Roles{
 		API: true, Read: true, SyncWorker: true, DocumentWorker: true, OntologyWorker: true, GraphWorker: true, AskWorker: true,
 		HealWorker: f.Foundry.Heal.Enabled, AgentWorker: f.Foundry.Agent.Enabled, AutomationWorker: f.Foundry.Automations.Enabled,
-		SlackWorker: f.Foundry.Slack.Enabled,
+		SlackWorker: f.Foundry.Slack.Enabled, FindingsWorker: f.Foundry.Findings.Enabled,
 	}); err != nil {
 		return err
 	}
