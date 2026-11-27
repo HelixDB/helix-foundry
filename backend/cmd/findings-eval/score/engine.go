@@ -13,16 +13,32 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/sample"
 )
 
 // VCEngine answers the typed reads of hunt criteria over the VC fixture's tables, as the engine does over the load of
 // the ready-made version (backend/sample/vc.json): each table row binds the entities and links its mapping names, and
 // a read is a walk over them. It reads no document, so a prop only a press release states (Company.press_round_*)
 // is empty. It is the reference a drafted hunt's answer set is scored by, where the stack's engine is not at hand.
+// A date condition's `today` is the sample's anchor day, the day every read of the sample is asked on.
 type VCEngine struct {
+	today    findings.Day
+	dates    map[string]map[string]bool      // the date props of a type: true for a datetime, false for a date
 	entities map[string]map[string]*vcEntity // by type, then id
 	links    map[string][]vcEdge             // by link name
 	names    map[string]string               // the prop an entity's name is read from, by type
+}
+
+// vcCond is a condition of a typed query as it is written; vcTest is it read.
+type vcCond struct {
+	Prop  string          `json:"prop"`
+	Op    string          `json:"op"`
+	Value json.RawMessage `json:"value"`
+}
+
+type vcTest struct {
+	prop, op string
+	want     any
 }
 
 type vcEntity struct {
@@ -55,7 +71,8 @@ func LoadVCEngine(sqlPath, bundlePath string) (*VCEngine, error) {
 	}
 	var ont struct {
 		Types map[string]struct {
-			Names []string `toml:"names"`
+			Names []string          `toml:"names"`
+			Props map[string]string `toml:"props"`
 		} `toml:"types"`
 	}
 	if _, err := toml.Decode(bundle.OntologyTOML, &ont); err != nil {
@@ -75,8 +92,17 @@ func LoadVCEngine(sqlPath, bundlePath string) (*VCEngine, error) {
 	if _, err := toml.Decode(bundle.MappingsTOML, &maps); err != nil {
 		return nil, err
 	}
-	e := &VCEngine{entities: map[string]map[string]*vcEntity{}, links: map[string][]vcEdge{}, names: map[string]string{}}
+	e := &VCEngine{today: findings.MustDay(sample.AnchorDate), dates: map[string]map[string]bool{},
+		entities: map[string]map[string]*vcEntity{}, links: map[string][]vcEdge{}, names: map[string]string{}}
 	for ty, t := range ont.Types {
+		for prop, kind := range t.Props {
+			if pt := propType(kind); pt == findings.PropDate || pt == findings.PropDateTime {
+				if e.dates[ty] == nil {
+					e.dates[ty] = map[string]bool{}
+				}
+				e.dates[ty][prop] = pt == findings.PropDateTime
+			}
+		}
 		if len(t.Names) > 0 {
 			e.names[ty] = t.Names[0]
 		}
@@ -242,23 +268,15 @@ func (e *VCEngine) Read(read json.RawMessage, skipImportDays bool) (json.RawMess
 	var item struct {
 		Query struct {
 			Start struct {
-				Type  string `json:"type"`
-				Where []struct {
-					Prop  string          `json:"prop"`
-					Op    string          `json:"op"`
-					Value json.RawMessage `json:"value"`
-				} `json:"where"`
-				IDs *[]string `json:"ids"`
+				Type  string    `json:"type"`
+				Where []vcCond  `json:"where"`
+				IDs   *[]string `json:"ids"`
 			} `json:"start"`
 			Steps []struct {
-				Via   string `json:"via"`
-				Dir   string `json:"dir"`
-				To    string `json:"to"`
-				Where []struct {
-					Prop  string          `json:"prop"`
-					Op    string          `json:"op"`
-					Value json.RawMessage `json:"value"`
-				} `json:"where"`
+				Via   string   `json:"via"`
+				Dir   string   `json:"dir"`
+				To    string   `json:"to"`
+				Where []vcCond `json:"where"`
 			} `json:"steps"`
 			Return struct {
 				Rows *struct {
@@ -283,30 +301,55 @@ func (e *VCEngine) Read(read json.RawMessage, skipImportDays bool) (json.RawMess
 	if q.Return.Rows == nil {
 		return nil, fmt.Errorf("the engine answers rows reads only")
 	}
-	holds := func(ent *vcEntity, where []struct {
-		Prop  string          `json:"prop"`
-		Op    string          `json:"op"`
-		Value json.RawMessage `json:"value"`
-	}) bool {
-		for _, w := range where {
-			var want any
+	// A condition on a date prop reads its value as a dateOperand, once, before any entity is tested.
+	compile := func(typ string, where []vcCond) ([]vcTest, error) {
+		tests := make([]vcTest, len(where))
+		for i, w := range where {
+			tests[i] = vcTest{prop: w.Prop, op: w.Op}
 			if len(w.Value) > 0 {
-				_ = json.Unmarshal(w.Value, &want)
+				_ = json.Unmarshal(w.Value, &tests[i].want)
 			}
-			if !vcCompare(ent.props[w.Prop], w.Op, want) {
+			datetime, isDate := e.dates[typ][w.Prop]
+			if !isDate || w.Op == "is_null" || w.Op == "not_null" {
+				continue
+			}
+			if w.Op == "contains" || w.Op == "starts_with" {
+				return nil, fmt.Errorf("%s.%s is a date: %s tests text", typ, w.Prop, w.Op)
+			}
+			operand, err := parseDateOperand(tests[i].want)
+			if err != nil {
+				return nil, fmt.Errorf("%s.%s %s: %w", typ, w.Prop, w.Op, err)
+			}
+			tests[i].want = operand.text(e.today, datetime)
+		}
+		return tests, nil
+	}
+	holds := func(ent *vcEntity, tests []vcTest) bool {
+		for _, t := range tests {
+			if !vcCompare(ent.props[t.prop], t.op, t.want) {
 				return false
 			}
 		}
 		return true
 	}
+	startTests, err := compile(q.Start.Type, q.Start.Where)
+	if err != nil {
+		return nil, err
+	}
+	stepTests := make([][]vcTest, len(q.Steps))
+	for i, st := range q.Steps {
+		if stepTests[i], err = compile(st.To, st.Where); err != nil {
+			return nil, err
+		}
+	}
 	var paths [][]*vcEntity
 	for _, ent := range e.entities[q.Start.Type] {
-		if q.Start.IDs != nil && !contains(*q.Start.IDs, ent.id) || !holds(ent, q.Start.Where) {
+		if q.Start.IDs != nil && !contains(*q.Start.IDs, ent.id) || !holds(ent, startTests) {
 			continue
 		}
 		paths = append(paths, []*vcEntity{ent})
 	}
-	for _, st := range q.Steps {
+	for i, st := range q.Steps {
 		var next [][]*vcEntity
 		for _, p := range paths {
 			from := p[len(p)-1]
@@ -320,7 +363,7 @@ func (e *VCEngine) Read(read json.RawMessage, skipImportDays bool) (json.RawMess
 				default:
 					continue
 				}
-				if ent := e.entities[st.To][toID]; ent != nil && holds(ent, st.Where) {
+				if ent := e.entities[st.To][toID]; ent != nil && holds(ent, stepTests[i]) {
 					next = append(next, append(append([]*vcEntity(nil), p...), ent))
 				}
 			}
@@ -465,7 +508,7 @@ func (e *VCEngine) Leads(c findings.Criteria, fills map[string][]string) ([]stri
 			outcomes[r.ID] = findings.Answered{Answer: answer}
 		}
 		d, err := c.Derive(findings.LeadInput{Goal: "draft", Rev: 1, Subject: findings.EntityRef{Type: c.Subject, ID: id}, Outcomes: outcomes,
-			Names: findings.PlainNames{}, Fills: fills, Stamp: findings.Stamp{AskedOn: findings.MustDay("2026-10-27")}})
+			Names: findings.PlainNames{}, Fills: fills, Stamp: findings.Stamp{AskedOn: e.today}})
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", id, err)
 		}
