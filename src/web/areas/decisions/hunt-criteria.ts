@@ -571,7 +571,11 @@ export function editValue(
  */
 export function dropCriterion(c: Criteria, name: string): Criteria | undefined {
   const line = criterionLines(c).find((l) => l.criterion.name === name);
-  if (!line || line.role === "anchor" || (line.role === "match" && c.match.length === 1))
+  if (
+    !line ||
+    line.role === "anchor" ||
+    (line.role === "match" && c.match.length === 1)
+  )
     return undefined;
   const drop = (x: Criterion) => x.name !== name;
   return {
@@ -580,7 +584,8 @@ export function dropCriterion(c: Criteria, name: string): Criteria | undefined {
     alternatives: c.alternatives.map((a) => ({
       ...a,
       absent: a.absent.filter(drop),
-      success: a.success && a.success.criterion.name === name ? null : a.success,
+      success:
+        a.success && a.success.criterion.name === name ? null : a.success,
     })),
     rank: c.rank?.criterion === name ? null : c.rank,
   };

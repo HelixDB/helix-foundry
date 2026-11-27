@@ -465,11 +465,19 @@ describe("values", () => {
 describe("dropCriterion", () => {
   it("deletes a match, an absence or a success, and nothing else", () => {
     const c = vc();
-    expect(dropCriterion(c, "seed_eu")!.match.map((m) => m.name)).toEqual(["thesis_sector"]);
-    expect(dropCriterion(c, "no_recent_activity")!.alternatives[1]!.absent.map((x) => x.name)).toEqual(["no_decision"]);
+    expect(dropCriterion(c, "seed_eu")!.match.map((m) => m.name)).toEqual([
+      "thesis_sector",
+    ]);
+    expect(
+      dropCriterion(c, "no_recent_activity")!.alternatives[1]!.absent.map(
+        (x) => x.name,
+      ),
+    ).toEqual(["no_decision"]);
     const noSuccess = dropCriterion(c, "later_round")!;
     expect(noSuccess.alternatives[0]!.success).toBeNull();
-    expect(noSuccess.alternatives[1]!.success?.criterion.name).toBe("later_round_known");
+    expect(noSuccess.alternatives[1]!.success?.criterion.name).toBe(
+      "later_round_known",
+    );
     expect(criteriaBounds(noSuccess)).toBeNull();
   });
   it("keeps anchors, the last match and unknown names", () => {

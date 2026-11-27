@@ -1,5 +1,6 @@
 import { validCondition, type PropKind } from "./hunt-builder";
 import type { Condition } from "./hunt-criteria";
+import type { FoundryGoalDirectionName } from "../../../shared/wfe";
 import type { Goal, GoalDirection } from "./model";
 
 // Goals (goals.tsx): who may author them, their limits, the text prefills
@@ -95,7 +96,7 @@ export type MetricState = {
 export type MetricBody = {
   queryJson: string;
   pointer: "/count" | "/value";
-  target?: { value: string; direction: string; by?: string };
+  target?: { value: string; direction: FoundryGoalDirectionName; by?: string };
 };
 
 /** A date (YYYY-MM-DD) that exists. */
@@ -149,7 +150,7 @@ export function compileMetric(
       pointer,
       target: {
         value: m.target.value.trim(),
-        direction: `FOUNDRY_GOAL_DIRECTION_${m.target.direction.toUpperCase()}`,
+        direction: `FOUNDRY_GOAL_DIRECTION_${m.target.direction.toUpperCase() as Uppercase<GoalDirection>}`,
         ...(m.target.by ? { by: m.target.by } : {}),
       },
     },

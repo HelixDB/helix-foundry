@@ -487,7 +487,9 @@ export type FoundryUsageTask =
   | "FOUNDRY_USAGE_TASK_QUESTIONS"
   | "FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS"
   // Founder's model's review suggestions, on their own monthly budget.
-  | "FOUNDRY_USAGE_TASK_REVIEW_ADVICE";
+  | "FOUNDRY_USAGE_TASK_REVIEW_ADVICE"
+  // Findings: the swarm, the hunters and hunt drafts, on the findings month.
+  | "FOUNDRY_USAGE_TASK_FINDINGS";
 
 /** v1FoundryUsageEntry: one task's month. */
 export type FoundryUsageEntry = {
@@ -4108,6 +4110,15 @@ export type AutomationTrigger =
   // cards open, once its reviews are sorted; again for a new load, or after
   // the count fell below and rose past it.
   | { kind: "reviews_waiting"; ontology_id: string; at_least: number }
+  // A finding of the ontology opens (a new one, or a dismissed one that
+  // reopened) that the automation's owner may see; each filter narrows it.
+  | {
+      kind: "finding_opened";
+      ontology_id: string;
+      finding_kind?: "insight" | "change" | "decision" | "lead" | "emerging";
+      family?: string;
+      goal_id?: string;
+    }
   | { kind: "manual" };
 
 /**

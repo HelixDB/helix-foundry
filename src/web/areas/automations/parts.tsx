@@ -231,7 +231,10 @@ export function Templates({ lists }: { lists: ReturnType<typeof useNames> }) {
   };
   return (
     <ul className="au-templates" aria-label="Templates">
-      {TEMPLATES.filter((t) => email || t.id !== "reviews-digest").map((t) => {
+      {TEMPLATES.filter(
+        (t) =>
+          email || (t.id !== "reviews-digest" && t.id !== "decisions-digest"),
+      ).map((t) => {
         const lacks = t.needs.filter((n) => !has[n]);
         return (
           <li key={t.id}>

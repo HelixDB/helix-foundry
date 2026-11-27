@@ -104,6 +104,15 @@ export function here(): string {
 // ---------------------------------------------------------------- reading
 
 const id = z.string().regex(TARGET_ID);
+/** What a finding_opened trigger waits for, by its kind filter. */
+const FINDING_WORDS: Record<string, string> = {
+  insight: "an insight",
+  change: "a change",
+  decision: "a decision",
+  lead: "a lead",
+  emerging: "an emerging pattern",
+};
+
 /** The most a reviews_waiting trigger waits for: the review index counts open cards up to it. */
 export const MAX_REVIEWS_WAITING = 10_000;
 
@@ -162,6 +171,15 @@ const TRIGGER = z.union([
     ontology_id: id,
     at_least: z.number().int().min(1).max(MAX_REVIEWS_WAITING),
   }),
+  z.strictObject({
+    kind: z.literal("finding_opened"),
+    ontology_id: id,
+    finding_kind: z
+      .enum(["insight", "change", "decision", "lead", "emerging"])
+      .optional(),
+    family: z.string().min(1).optional(),
+    goal_id: id.optional(),
+  }),
   z.strictObject({ kind: z.literal("manual") }),
 ]) satisfies z.ZodType<AutomationTrigger>;
 const TRIGGER_SHAPES: Record<AutomationTrigger["kind"], string> = {
@@ -171,6 +189,7 @@ const TRIGGER_SHAPES: Record<AutomationTrigger["kind"], string> = {
   document_arrived: `{kind: "document_arrived", set_id}`,
   generation_finished: `{kind: "generation_finished", ontology_id, outcome: "succeeded" | "failed" | "any"}`,
   reviews_waiting: `{kind: "reviews_waiting", ontology_id, at_least: 1 to 10000}`,
+  finding_opened: `{kind: "finding_opened", ontology_id, finding_kind (optional): "insight" | "change" | "decision" | "lead" | "emerging", family (optional), goal_id (optional)}`,
   manual: `{kind: "manual"}`,
 };
 const ACTION = z.union([
@@ -246,7 +265,7 @@ function readTrigger(raw: unknown): AutomationTrigger | string {
   if (!isRecord(raw)) return "a trigger: its config is a JSON object";
   if (typeof kind !== "string") return "a trigger: its config names its kind";
   if (!Object.hasOwn(TRIGGER_SHAPES, kind))
-    return `a trigger's kind is "${kind}"; it is schedule, sync_finished, load_ready, document_arrived, generation_finished, reviews_waiting or manual`;
+    return `a trigger's kind is "${kind}"; it is schedule, sync_finished, load_ready, document_arrived, generation_finished, reviews_waiting, finding_opened or manual`;
   const shape = TRIGGER_SHAPES[kind as AutomationTrigger["kind"]];
   if (
     kind === "schedule" &&
@@ -554,7 +573,8 @@ function checkGraph(
           ? "syncs the connector"
           : waitsOn &&
               (waitsOn.kind === "load_ready" ||
-                waitsOn.kind === "reviews_waiting") &&
+                waitsOn.kind === "reviews_waiting" ||
+                waitsOn.kind === "finding_opened") &&
               a.operation === "create_load" &&
               a.ontology_id === waitsOn.ontology_id
             ? "loads the ontology"
@@ -641,6 +661,9 @@ export function canonicalJson(spec: AutomationSpec): string {
           ...("set_id" in t && { set_id: t.set_id }),
           ...("outcome" in t && { outcome: t.outcome }),
           ...("at_least" in t && { at_least: t.at_least }),
+          ...("finding_kind" in t && { finding_kind: t.finding_kind }),
+          ...("family" in t && { family: t.family }),
+          ...("goal_id" in t && { goal_id: t.goal_id }),
         };
       }
       case "assistant":
@@ -853,6 +876,8 @@ export function triggerText(t: AutomationTrigger, names: Names) {
       return `a draft of ${quoted(names.ontology(t.ontology_id), "an ontology")} ${OUTCOME_WORDS[t.outcome]}`;
     case "reviews_waiting":
       return `at least ${t.at_least.toLocaleString("en-US")} ${t.at_least === 1 ? "card waits" : "cards wait"} for review in ${quoted(names.ontology(t.ontology_id), "an ontology")}`;
+    case "finding_opened":
+      return `${FINDING_WORDS[t.finding_kind ?? ""] ?? "a finding"} opens in ${quoted(names.ontology(t.ontology_id), "an ontology")}`;
     case "manual":
       return "you run it";
   }
@@ -884,6 +909,8 @@ export function listTriggerText(
       return `After drafts of ${quoted(names.ontology(t), "an ontology")}`;
     case "reviews_waiting":
       return `When reviews wait in ${quoted(names.ontology(t), "an ontology")}`;
+    case "finding_opened":
+      return `When a finding opens in ${quoted(names.ontology(t), "an ontology")}`;
     default:
       return "Run by hand";
   }
@@ -1079,7 +1106,8 @@ export function incomplete(n: AutomationNode): string | undefined {
       if (
         (t.kind === "load_ready" ||
           t.kind === "generation_finished" ||
-          t.kind === "reviews_waiting") &&
+          t.kind === "reviews_waiting" ||
+          t.kind === "finding_opened") &&
         !t.ontology_id
       )
         return "Choose an ontology";
@@ -1317,6 +1345,7 @@ export type TemplateId =
   | "check-documents"
   | "load-ready-report"
   | "reviews-digest"
+  | "decisions-digest"
   | "blank";
 export type Template = {
   id: TemplateId;
@@ -1589,6 +1618,39 @@ export const TEMPLATES: readonly Template[] = [
             id: "email",
             kind: "notify",
             config: { message: "Reviews are waiting" },
+            position: at(0, ROW),
+          },
+        ],
+        edges: [{ from: "start", to: "email" }],
+      },
+    }),
+  },
+  {
+    id: "decisions-digest",
+    title: "Email me when new decisions open",
+    description:
+      "When a new decision opens in an ontology, email you a link to Decisions.",
+    needs: ["ontology"],
+    build: (c) => ({
+      name: `New decisions in ${c.ontology?.name || "an ontology"}`,
+      description: "An email when a decision opens.",
+      spec: {
+        v: 1,
+        nodes: [
+          {
+            id: "start",
+            kind: "trigger",
+            config: {
+              kind: "finding_opened",
+              ontology_id: c.ontology?.id || "",
+              finding_kind: "decision",
+            },
+            position: at(0, 0),
+          },
+          {
+            id: "email",
+            kind: "notify",
+            config: { message: "A new decision is open" },
             position: at(0, ROW),
           },
         ],
@@ -2048,6 +2110,8 @@ export function triggerOfKind(
       return { kind, ontology_id: "", outcome: "succeeded" };
     case "reviews_waiting":
       return { kind, ontology_id: "", at_least: 50 };
+    case "finding_opened":
+      return { kind, ontology_id: "" };
     case "manual":
       return { kind };
   }
@@ -2130,6 +2194,8 @@ export function eventText(
     }
     case "generation_finished":
       return `A draft of ${quoted(trigger?.kind === "generation_finished" ? names.ontology(trigger.ontology_id) : undefined, "its ontology")} ${e.outcome === "failed" ? "failed" : "finished"}`;
+    case "finding_opened":
+      return `A finding opened in ${quoted(trigger?.kind === "finding_opened" ? names.ontology(trigger.ontology_id) : undefined, "its ontology")}`;
     case "reviews_waiting": {
       const n = e.count ?? 0;
       return `${n >= MAX_REVIEWS_WAITING ? "10,000+" : n.toLocaleString("en-US")} to review in ${quoted(trigger?.kind === "reviews_waiting" ? names.ontology(trigger.ontology_id) : undefined, "its ontology")}`;

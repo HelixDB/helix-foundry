@@ -20,6 +20,7 @@ import type { OntologyVersion } from "../../../shared/wfe";
 import { paths } from "../../paths";
 import { RefreshFailed, useWorkspace } from "../../ui";
 import { PartNote } from "../explore/part-note";
+import { FindingsNotice } from "../decisions/nudge";
 import { ReviewNotice } from "../reviews/notice";
 import { liveRead } from "../documents/model";
 import { projectsQuery } from "./databases-api";
@@ -281,6 +282,7 @@ function OntologyOverview() {
         {setup?.step !== "load" && <LiveLoad />}
         {v && setup?.step !== "load" && <NotLoaded version={v} />}
         <ReviewNotice key={o} />
+        <FindingsNotice key={`findings-${o}`} />
         {review && setup?.step !== "current" && (
           <ReadyToReview versionId={review.id} current={v} />
         )}

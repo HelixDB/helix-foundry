@@ -3,11 +3,23 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Panel, SkeletonText } from "../../kit";
 import { useWorkspace } from "../../ui";
-import { AiGate, OwnKeyGate, isAiNotConfigured, useAiConfigured } from "../workspace/ai-gate";
+import {
+  AiGate,
+  OwnKeyGate,
+  isAiNotConfigured,
+  useAiConfigured,
+} from "../workspace/ai-gate";
 import { isProRequired } from "../workspace/plan";
 import { findingQueries, updateSettings, type SettingsChange } from "./api";
 import { FAMILY_LABELS, type Family, type Settings } from "./model";
-import { MUTABLE, aiSwitch, capInput, parseCap, spendLine, toggleMuted } from "./settings-model";
+import {
+  MUTABLE,
+  aiSwitch,
+  capInput,
+  parseCap,
+  spendLine,
+  toggleMuted,
+} from "./settings-model";
 
 // Settings › Decisions: the owner's switches for findings: whether runs
 // are made at all, "Find decisions with AI" (the model swarm, the hunters
@@ -39,13 +51,21 @@ export function DecisionsTab() {
   return <SettingsForm settings={s} owner={role === "owner"} />;
 }
 
-function SettingsForm({ settings: s, owner }: { settings: Settings; owner: boolean }) {
+function SettingsForm({
+  settings: s,
+  owner,
+}: {
+  settings: Settings;
+  owner: boolean;
+}) {
   const { id, notify } = useWorkspace(),
     qc = useQueryClient(),
     aiReady = useAiConfigured();
   const [pending, setPending] = useState(false),
     [gate, setGate] = useState<unknown>(null),
-    [cap, setCap] = useState(capInput(s.monthlyUsdMicros ?? s.effectiveMonthlyUsdMicros));
+    [cap, setCap] = useState(
+      capInput(s.monthlyUsdMicros ?? s.effectiveMonthlyUsdMicros),
+    );
   const ai = aiSwitch(s),
     parsed = parseCap(cap),
     spend = spendLine(s);
@@ -53,7 +73,10 @@ function SettingsForm({ settings: s, owner }: { settings: Settings; owner: boole
     setPending(true);
     setGate(null);
     try {
-      qc.setQueryData(findingQueries.settings(id).queryKey, await updateSettings(id, c));
+      qc.setQueryData(
+        findingQueries.settings(id).queryKey,
+        await updateSettings(id, c),
+      );
       notify(said);
     } catch (e) {
       if (isProRequired(e) || isAiNotConfigured(e)) setGate(e);
@@ -76,7 +99,10 @@ function SettingsForm({ settings: s, owner }: { settings: Settings; owner: boole
               checked={s.enabled}
               disabled={!owner || pending}
               onChange={(e) =>
-                void change({ enabled: e.target.checked }, e.target.checked ? "Decisions are on" : "Decisions are off")
+                void change(
+                  { enabled: e.target.checked },
+                  e.target.checked ? "Decisions are on" : "Decisions are off",
+                )
               }
             />
             Find decisions in my data
@@ -90,7 +116,9 @@ function SettingsForm({ settings: s, owner }: { settings: Settings; owner: boole
               onChange={(e) =>
                 void change(
                   { agentEnabled: e.target.checked },
-                  e.target.checked ? "Finding decisions with AI is on" : "Finding decisions with AI is off",
+                  e.target.checked
+                    ? "Finding decisions with AI is on"
+                    : "Finding decisions with AI is off",
                 )
               }
             />
@@ -101,7 +129,12 @@ function SettingsForm({ settings: s, owner }: { settings: Settings; owner: boole
               "Several AI agents look for what needs a decision, and draft hunts from your words. It spends your monthly cap; nothing it writes is trusted until code checks it."}
           </p>
           {aiReady === false && <AiGate action="Finding decisions with AI" />}
-          {!!gate && (isProRequired(gate) ? <OwnKeyGate /> : <AiGate action="Finding decisions with AI" />)}
+          {!!gate &&
+            (isProRequired(gate) ? (
+              <OwnKeyGate />
+            ) : (
+              <AiGate action="Finding decisions with AI" />
+            ))}
           <label className="hf-field dg-cap">
             <span>Monthly cap for AI</span>
             <input
@@ -113,7 +146,9 @@ function SettingsForm({ settings: s, owner }: { settings: Settings; owner: boole
               aria-describedby="dg-cap-help"
               onChange={(e) => setCap(e.target.value)}
             />
-            <small id="dg-cap-help">{parsed.ok ? spend.text : parsed.error}</small>
+            <small id="dg-cap-help">
+              {parsed.ok ? spend.text : parsed.error}
+            </small>
           </label>
           <div className="dg-bar" aria-hidden>
             <span style={{ width: `${Math.round(spend.fill * 100)}%` }} />
@@ -123,17 +158,32 @@ function SettingsForm({ settings: s, owner }: { settings: Settings; owner: boole
               <Button
                 variant="primary"
                 pending={pending}
-                disabled={!parsed.ok || parsed.micros === (s.monthlyUsdMicros ?? s.effectiveMonthlyUsdMicros)}
-                onClick={() => parsed.ok && void change({ monthlyUsdMicros: parsed.micros }, "The cap is saved")}
+                disabled={
+                  !parsed.ok ||
+                  parsed.micros ===
+                    (s.monthlyUsdMicros ?? s.effectiveMonthlyUsdMicros)
+                }
+                onClick={() =>
+                  parsed.ok &&
+                  void change(
+                    { monthlyUsdMicros: parsed.micros },
+                    "The cap is saved",
+                  )
+                }
               >
                 Save cap
               </Button>
             </div>
           )}
-          {!owner && <p className="wk-note">An owner of this workspace changes these.</p>}
+          {!owner && (
+            <p className="wk-note">An owner of this workspace changes these.</p>
+          )}
         </div>
       </Panel>
-      <Panel title="Muted kinds" subtitle="Findings of a muted kind are not made, and the ones open are left to age out.">
+      <Panel
+        title="Muted kinds"
+        subtitle="Findings of a muted kind are not made, and the ones open are left to age out."
+      >
         <div className="wk-pad dg-families">
           {MUTABLE.map((f: Family) => (
             <label key={f} className="checkbox">

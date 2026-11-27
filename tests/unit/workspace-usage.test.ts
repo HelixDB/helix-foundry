@@ -71,6 +71,25 @@ describe("usageView", () => {
     });
   });
 
+  it("shows what finding decisions spent, against the workspace's cap", () => {
+    const [row] = usageView({
+      monthStart: "2026-10-01T00:00:00Z",
+      totalUsdMicros: "2500000",
+      tasks: [
+        entry("FOUNDRY_USAGE_TASK_FINDINGS", 2_500_000, 10_000_000, 500_000),
+      ],
+    }).rows;
+    expect(row).toEqual({
+      task: "FOUNDRY_USAGE_TASK_FINDINGS",
+      label: "Decisions",
+      hint: "Finding decisions with AI, and drafting hunts from your words",
+      within: false,
+      spent: "$2.50",
+      cap: { of: "of $10.00", fill: 0.3, level: "room" },
+      held: "$0.50",
+    });
+  });
+
   it("fills a question's bar with what running ones hold, and says how much", () => {
     const [row] = usageView({
       tasks: [
@@ -165,6 +184,7 @@ describe("usageView", () => {
         ["FOUNDRY_USAGE_TASK_QUESTIONS", "Questions", false],
         ["FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS", "Run assessments", false],
         ["FOUNDRY_USAGE_TASK_REVIEW_ADVICE", "Review suggestions", false],
+        ["FOUNDRY_USAGE_TASK_FINDINGS", "Decisions", false],
       ].map((r) => [...r, "—", { of: "", fill: 0, level: "room" }]),
     );
   });

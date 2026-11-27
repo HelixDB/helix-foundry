@@ -64,6 +64,12 @@ const TASKS: readonly {
     hint: "Founder’s model suggesting choices where the review rules can’t",
     within: false,
   },
+  {
+    task: "FOUNDRY_USAGE_TASK_FINDINGS",
+    label: "Decisions",
+    hint: "Finding decisions with AI, and drafting hunts from your words",
+    within: false,
+  },
 ];
 
 /** From this share of a cap on, its bar warns. */

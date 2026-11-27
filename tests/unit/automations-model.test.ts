@@ -250,6 +250,19 @@ describe("parseSpec", () => {
     expect(
       ok({ kind: "reviews_waiting", ontology_id: "o1", at_least: 10_000 }),
     ).toBe(true);
+    // A finding_opened trigger names its ontology and may narrow by kind.
+    expect(ok({ kind: "finding_opened", ontology_id: "o1" })).toBe(true);
+    expect(
+      ok({ kind: "finding_opened", ontology_id: "o1", finding_kind: "lead" }),
+    ).toBe(true);
+    for (const wrong of [
+      { kind: "finding_opened" },
+      { kind: "finding_opened", ontology_id: "o1", finding_kind: "hunch" },
+      { kind: "finding_opened", ontology_id: "o1", at_least: 5 },
+    ])
+      expect(why(wrong), JSON.stringify(wrong)).toMatch(
+        /^node start: a finding_opened trigger is \{kind: "finding_opened", ontology_id/,
+      );
     for (const wrong of [
       { kind: "reviews_waiting", ontology_id: "o1" },
       { kind: "reviews_waiting", ontology_id: "o1", at_least: 0 },
@@ -271,7 +284,7 @@ describe("parseSpec", () => {
       /a load_ready trigger is/,
     );
     expect(why({ kind: "reviews_piling" })).toMatch(
-      /reviews_waiting or manual$/,
+      /reviews_waiting, finding_opened or manual$/,
     );
     expect(
       why({ kind: "schedule", every: "hour", minute: 60, time_zone: "UTC" }),
@@ -521,6 +534,26 @@ describe("parseSpec", () => {
     ).toBe(
       "node ask loads the ontology its trigger waits on, so each run would start another: start it on a schedule instead",
     );
+    // So does a finding_opened trigger.
+    expect(
+      error(
+        spec(
+          [
+            node("start", "trigger", {
+              kind: "finding_opened",
+              ontology_id: "o1",
+            }),
+            node("load", "action", {
+              operation: "create_load",
+              ontology_id: "o1",
+            }),
+          ],
+          [{ from: "start", to: "load" }],
+        ),
+      ),
+    ).toBe(
+      "node load loads the ontology its trigger waits on, so each run would start another: start it on a schedule instead",
+    );
     // A reviews_waiting trigger waits on its ontology's loads too, and its
     // count is one a condition may check.
     const waiting = node("start", "trigger", {
@@ -576,6 +609,10 @@ describe("parseSpec", () => {
         expect(canonicalJson(filled.spec)).toContain(
           '{"kind":"reviews_waiting","ontology_id":"o1","at_least":50}',
         );
+      if (t.id === "decisions-digest")
+        expect(canonicalJson(filled.spec)).toContain(
+          '{"kind":"finding_opened","ontology_id":"o1","finding_kind":"decision"}',
+        );
       const empty = t.build({ timeZone: "UTC" });
       const missing = empty.spec.nodes.map(incomplete).filter(Boolean);
       expect(missing.length, t.id).toBe(
@@ -586,6 +623,7 @@ describe("parseSpec", () => {
           "check-documents": 1,
           "load-ready-report": 1,
           "reviews-digest": 1,
+          "decisions-digest": 1,
           blank: 0,
         }[t.id],
       );
@@ -870,6 +908,18 @@ describe("words", () => {
         names,
       ),
     ).toBe("at least 1 card waits for review in an ontology");
+    expect(
+      triggerText({ kind: "finding_opened", ontology_id: "o1" }, names),
+    ).toBe("a finding opens in “Sales”");
+    expect(
+      triggerText(
+        { kind: "finding_opened", ontology_id: "o1", finding_kind: "lead" },
+        names,
+      ),
+    ).toBe("a lead opens in “Sales”");
+    expect(listTriggerText("finding_opened", "o1", names)).toBe(
+      "When a finding opens in “Sales”",
+    );
     expect(listTriggerText("reviews_waiting", "o1", names)).toBe(
       "When reviews wait in “Sales”",
     );
@@ -1096,6 +1146,11 @@ describe("words", () => {
 
   it("says what a step still needs", () => {
     expect(incomplete(manual)).toBeUndefined();
+    expect(
+      incomplete(
+        node("t", "trigger", { kind: "finding_opened", ontology_id: "" }),
+      ),
+    ).toBe("Choose an ontology");
     expect(
       incomplete(
         node("t", "trigger", {
@@ -1427,9 +1482,14 @@ describe("edits", () => {
       "document_arrived",
       "generation_finished",
       "reviews_waiting",
+      "finding_opened",
       "manual",
     ] as const)
       expect(triggerOfKind(k, sched, "UTC").kind).toBe(k);
+    expect(triggerOfKind("finding_opened", sched, "UTC")).toEqual({
+      kind: "finding_opened",
+      ontology_id: "",
+    });
     expect(triggerOfKind("reviews_waiting", sched, "UTC")).toEqual({
       kind: "reviews_waiting",
       ontology_id: "",
@@ -1623,6 +1683,16 @@ describe("runs", () => {
     expect(
       eventText({ kind: "generation_finished", at: "" }, undefined, names),
     ).toBe("A draft of its ontology finished");
+    expect(
+      eventText(
+        { kind: "finding_opened", at: "" },
+        { kind: "finding_opened", ontology_id: "o1" },
+        names,
+      ),
+    ).toBe("A finding opened in “Sales”");
+    expect(
+      eventText({ kind: "finding_opened", at: "" }, undefined, names),
+    ).toBe("A finding opened in its ontology");
     const waiting = {
       kind: "reviews_waiting",
       ontology_id: "o1",

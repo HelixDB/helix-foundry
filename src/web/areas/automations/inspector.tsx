@@ -52,7 +52,16 @@ const TRIGGERS: SelectOption<AutomationTrigger["kind"]>[] = [
   { value: "document_arrived", label: "When documents arrive in a set" },
   { value: "generation_finished", label: "When a draft of an ontology ends" },
   { value: "reviews_waiting", label: "When reviews wait in an ontology" },
+  { value: "finding_opened", label: "When a finding opens in an ontology" },
   { value: "manual", label: "Only when I run it" },
+];
+const FINDING_KINDS: SelectOption<string>[] = [
+  { value: "", label: "Any" },
+  { value: "decision", label: "Decisions" },
+  { value: "lead", label: "Leads" },
+  { value: "insight", label: "Insights" },
+  { value: "change", label: "Changes" },
+  { value: "emerging", label: "Emerging patterns" },
 ];
 const OUTCOMES: SelectOption<"succeeded" | "failed" | "any">[] = [
   { value: "succeeded", label: "succeeds" },
@@ -367,7 +376,8 @@ function TriggerFields({
       )}
       {(t.kind === "load_ready" ||
         t.kind === "generation_finished" ||
-        t.kind === "reviews_waiting") && (
+        t.kind === "reviews_waiting" ||
+        t.kind === "finding_opened") && (
         <label className="hf-field">
           <span>Ontology</span>
           <Select
@@ -387,6 +397,29 @@ function TriggerFields({
             value={t.outcome}
             options={OUTCOMES}
             onChange={(outcome) => onChange({ ...t, outcome })}
+          />
+        </label>
+      )}
+      {t.kind === "finding_opened" && (
+        <label className="hf-field">
+          <span>Kind of finding</span>
+          <Select
+            label="Kind of finding"
+            value={t.finding_kind ?? ""}
+            options={FINDING_KINDS}
+            onChange={(finding_kind) =>
+              onChange({
+                kind: "finding_opened",
+                ontology_id: t.ontology_id,
+                ...(finding_kind
+                  ? {
+                      finding_kind: finding_kind as NonNullable<
+                        typeof t.finding_kind
+                      >,
+                    }
+                  : {}),
+              })
+            }
           />
         </label>
       )}

@@ -79,6 +79,7 @@ import {
   NothingLoaded,
   useLoadSelection,
 } from "../ontology/load-selection";
+import { LeadChips } from "../decisions/lead-chip";
 import { useGraphReader } from "./graph-reader";
 import { PartNote } from "./part-note";
 import { pausedOf, readQueries, startingOf } from "./reads";
@@ -636,6 +637,10 @@ function Entity({
                 {docName(d)}
               </Link>
             ))}
+            <LeadChips
+              type={identity.type}
+              id={"key" in identity ? identity.key : identity.name}
+            />
           </>
         }
         actions={

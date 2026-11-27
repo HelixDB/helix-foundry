@@ -12,7 +12,9 @@ import { propKind, type HuntSchema } from "./hunt-builder";
  * @example
  * huntSchemaOf(null).types.size; // 0
  */
-export function huntSchemaOf(version: OntologyVersion | null | undefined): HuntSchema {
+export function huntSchemaOf(
+  version: OntologyVersion | null | undefined,
+): HuntSchema {
   const none: HuntSchema = { types: new Map(), links: [] };
   if (!version || versionFormat(version) !== "agent_bundle") return none;
   const o = readAgentBundle(version.definition).ontology;
@@ -32,7 +34,9 @@ export function huntSchemaOf(version: OntologyVersion | null | undefined): HuntS
 }
 
 /** The competency questions of a version, for a new goal to start from. */
-export function versionQuestions(version: OntologyVersion | null | undefined): string[] {
+export function versionQuestions(
+  version: OntologyVersion | null | undefined,
+): string[] {
   if (!version || versionFormat(version) !== "agent_bundle") return [];
   return readAgentBundle(version.definition).questions.map((q) => q.text);
 }
