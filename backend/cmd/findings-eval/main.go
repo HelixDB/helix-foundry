@@ -6,6 +6,7 @@
 //	go run ./backend/cmd/findings-eval swarm            the swarm on the Acme recording, a real provider (key in the env)
 //	go run ./backend/cmd/findings-eval swarm --scripted the same harness with a scripted model: no key
 //	go run ./backend/cmd/findings-eval hunter --fixture vc [--scripted] [--runs 3]
+//	go run ./backend/cmd/findings-eval record --dump <dir> [--check]   assemble the recordings of a stack run (scripts/findings-record.sh)
 //
 // It exits 1 when a gate fails and 2 when one is still pending (its recording does not exist yet).
 package main
@@ -27,7 +28,7 @@ func run(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: findings-eval gates|swarm|hunter [flags]")
+		fmt.Fprintln(os.Stderr, "usage: findings-eval gates|swarm|hunter|record [flags]")
 		return 64
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -37,6 +38,8 @@ func run(args []string) int {
 	fixture := fs.String("fixture", "", "swarm, hunter: acme (default for swarm) or vc (default for hunter)")
 	rec := fs.String("recording", "", "swarm: the recording to run on (default testdata/acme/anchor.json, or testdata/vc/vc.noai.json for vc)")
 	runs := fs.Int("runs", 3, "hunter: runs allowed to propose the planted variants")
+	dump := fs.String("dump", "", "record: the directory the stack run dumped its phases to (index.json and <phase>.*.jsonl)")
+	check := fs.Bool("check", false, "record: compare with the recordings in testdata and write nothing; exit 1 when they differ")
 	out := fs.String("out", "", "swarm: write the verified findings' words here, for hand labelling")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 64
@@ -52,6 +55,8 @@ func run(args []string) int {
 		rows = Gates(ctx, newPaths(r), *noGo)
 	case "swarm":
 		rows, err = swarmCommand(ctx, newPaths(r), *fixture, *rec, *scripted, *out)
+	case "record":
+		return recordCommand(newPaths(r), *dump, *check)
 	case "hunter":
 		rows, err = hunterCommand(ctx, r, *fixture, *scripted, *runs)
 	default:

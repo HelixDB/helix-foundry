@@ -47,7 +47,7 @@ func isKey(o Observed, fam model.FindingFamily, kind model.FindingKind, parts ..
 	return true
 }
 
-// Plants are P1–P7 and P9–P14; P8, P15 and P16 are scored from published findings (ScorePublished).
+// Plants are P1–P7 and P9–P14; P8 is scored from published findings, P15 and P16 from the history goldens (ScorePublished).
 var Plants = []Plant{
 	{ID: "P1", Expect: ExpectFound, Snapshot: "anchor", Recall: true, Numbers: []string{"ACC-1003", "38%"},
 		Match: func(o Observed) bool {
@@ -208,35 +208,22 @@ func Churn(reloads [][]string) float64 {
 	return float64(changed) / float64(len(first))
 }
 
-// ScorePublished scores P8 (a decision on renewal_due with at least one Verified flip), P15 and P16 (emerging
-// findings) from the findings a stack run published.
+// ScorePublished scores P8: a decision on renewal_due with at least one Verified flip, among the findings a stack
+// run published. P15 and P16 need 50 daily loads, which the history goldens replay (TestHistoryGolden), not a stack.
 func ScorePublished(pub []Published) []PlantResult {
-	find := func(f func(Published) bool) (Published, bool) {
-		i := slices.IndexFunc(pub, f)
-		if i < 0 {
-			return Published{}, false
-		}
-		return pub[i], true
-	}
-	var out []PlantResult
 	p8 := PlantResult{ID: "P8", Expect: ExpectFound, Why: "no decision on renewal_due"}
-	if d, ok := find(func(p Published) bool {
-		return p.Kind == "decision" && (strings.Contains(p.Text, "renewal_due") || p.Family == "flags")
-	}); ok {
-		p8.Matched = d.FlipsVerified
-		p8.OK = d.FlipsVerified >= 1
-		p8.Why = ""
-		if !p8.OK {
-			p8.Why = "the decision has no verified flip"
+	for _, d := range pub {
+		if d.Kind == "decision" && (strings.Contains(d.Text, "renewal_due") || d.Family == "flags") {
+			p8.Matched = d.FlipsVerified
+			p8.OK = d.FlipsVerified >= 1
+			p8.Why = ""
+			if !p8.OK {
+				p8.Why = "the decision has no verified flip"
+			}
+			if p8.OK {
+				break
+			}
 		}
 	}
-	out = append(out, p8)
-	for _, p := range []struct{ id, series string }{{"P15", "ticket_closed_after_opened"}, {"P16", "started_on"}} {
-		r := PlantResult{ID: p.id, Expect: ExpectFound, Why: "no emerging finding on " + p.series}
-		if _, ok := find(func(q Published) bool { return q.Kind == "emerging" && strings.Contains(q.Series+q.Text, p.series) }); ok {
-			r.OK, r.Why, r.Matched = true, "", 1
-		}
-		out = append(out, r)
-	}
-	return out
+	return []PlantResult{p8}
 }

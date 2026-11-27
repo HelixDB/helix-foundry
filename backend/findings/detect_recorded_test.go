@@ -56,7 +56,7 @@ func TestDetectRecordedAcme(t *testing.T) {
 	t.Run("fingerprint churn across re-loads", func(t *testing.T) {
 		var names []string
 		for n := range recs {
-			if strings.HasPrefix(n, "anchor-reload-") {
+			if strings.HasPrefix(n, "reload-") {
 				names = append(names, n)
 			}
 		}
@@ -64,13 +64,20 @@ func TestDetectRecordedAcme(t *testing.T) {
 			t.Skip("no re-load recorded")
 		}
 		sort.Strings(names)
-		fps := [][]string{reps["anchor"].Fingerprints}
-		for _, n := range names {
-			rep, err := recs[n].Replay()
-			require.NoError(t, err)
-			fps = append(fps, rep.Fingerprints)
+		fps := func(r score.Recording) []string {
+			var out []string
+			for _, p := range r.Published {
+				if p.Status != "dismissed" && p.Status != "stale" {
+					out = append(out, p.Fingerprint)
+				}
+			}
+			return out
 		}
-		require.LessOrEqual(t, score.Churn(fps), 0.05)
+		all := [][]string{fps(recs["anchor+7d"])}
+		for _, n := range names {
+			all = append(all, fps(recs[n]))
+		}
+		require.LessOrEqual(t, score.Churn(all), 0.05)
 	})
 	t.Run("the published decision", func(t *testing.T) {
 		var pub []score.Published

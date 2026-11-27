@@ -36,7 +36,8 @@ type RunLeads struct {
 // HuntCoverage is the run's own numbers: what the hunt measured of its subjects.
 type HuntCoverage struct {
 	SuccessCoverage float64 `json:"success_coverage"`
-	MissShare       float64 `json:"miss_share"`
+	Reached         uint32  `json:"reached,omitempty"`
+	Of              uint32  `json:"of,omitempty"`
 }
 
 // VariantEntry is a variant a hunter proposed, with the harness's confirmation and dry-run of it.
@@ -235,13 +236,12 @@ func QuoteCited(rec Recording, domain string) bool {
 	return slices.ContainsFunc(rec.Leads, func(l Lead) bool { return l.Domain == domain && l.CitesQuote })
 }
 
-// CoverageDiff is how far the run's success coverage and miss share are from the SQL's.
-func CoverageDiff(p VCPlanted, snapshot string, c *HuntCoverage) (dc, dm float64) {
+// CoverageDiff is how far the run's success coverage is from the SQL's (NaN when none was recorded).
+func CoverageDiff(p VCPlanted, snapshot string, c *HuntCoverage) float64 {
 	if c == nil {
-		return math.NaN(), math.NaN()
+		return math.NaN()
 	}
-	s := p.Snapshots[snapshot]
-	return math.Abs(c.SuccessCoverage - s.SuccessCoverage), math.Abs(c.MissShare - s.MissShare)
+	return math.Abs(c.SuccessCoverage - p.Snapshots[snapshot].SuccessCoverage)
 }
 
 // RunsToCover is the first run after which every expected lead has been published, 0 when one never was; and

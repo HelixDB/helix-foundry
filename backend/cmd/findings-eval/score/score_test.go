@@ -165,7 +165,7 @@ func TestPublishedPlants(t *testing.T) {
 	for _, r := range ScorePublished(pub) {
 		got[r.ID] = r.OK
 	}
-	if !got["P8"] || !got["P15"] || got["P16"] {
+	if !got["P8"] || len(got) != 1 {
 		t.Fatalf("%v", got)
 	}
 	pub[0].FlipsVerified = 0

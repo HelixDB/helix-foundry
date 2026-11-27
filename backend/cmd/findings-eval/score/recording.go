@@ -67,15 +67,16 @@ type RecBase struct {
 
 // Published is a stored finding as the eval reads it back.
 type Published struct {
-	Kind      string   `json:"kind"`
-	Family    string   `json:"family"`
-	Origin    string   `json:"origin"`
-	Challenge string   `json:"challenge,omitempty"`
-	Status    string   `json:"status,omitempty"`
-	Template  string   `json:"template,omitempty"`
-	Text      string   `json:"text"`
-	Goal      string   `json:"goal_id,omitempty"`
-	Targets   []string `json:"targets,omitempty"`
+	Fingerprint string   `json:"fingerprint,omitempty"`
+	Kind        string   `json:"kind"`
+	Family      string   `json:"family"`
+	Origin      string   `json:"origin"`
+	Challenge   string   `json:"challenge,omitempty"`
+	Status      string   `json:"status,omitempty"`
+	Template    string   `json:"template,omitempty"`
+	Text        string   `json:"text"`
+	Goal        string   `json:"goal_id,omitempty"`
+	Targets     []string `json:"targets,omitempty"`
 	// FlipsVerified counts a decision's verified removal flips.
 	FlipsVerified int `json:"flips_verified,omitempty"`
 	// Series names an emerging finding's history series.

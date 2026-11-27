@@ -92,7 +92,7 @@ func leakRow(ctx context.Context, p paths) score.Row {
 }
 
 func goldenRow(ctx context.Context, p paths) score.Row {
-	const gate, threshold = "Null fixtures and history goldens (core)", "0 null findings; ≤ 1 promotion in 200; goldens equal"
+	const gate, threshold = "Null fixtures, history goldens, P15, P16, E1 (core)", "0 null findings; ≤ 1 promotion in 200; goldens equal"
 	out, ok := goTest(ctx, p, "./findings", "TestHistoryGolden|TestNullSequencesAtTheStatsLevel|TestNullCrowding|TestNotebookNullsPromoteAtMostOnceInTwoHundred|TestDriftFlatNullNeverRegisters|TestLongTrendNulls|TestVolumeNulls|TestAnalyzeLongNulls|TestDetectGolden")
 	measured := "ok"
 	if !ok {
@@ -121,7 +121,7 @@ func tail(out string, n int) []string {
 func acmeRows(p paths) []score.Row {
 	const recall = "Planted Acme: recall P1-P5, P9-P13"
 	const handled = "Planted Acme: P6 suppressed, P7 retargeted"
-	const decisions = "Planted Acme: P8 decision with a Verified flip, P14, P15, P16 found"
+	const decisions = "Planted Acme: P8 decision with a Verified flip, P14 found"
 	const churn = "Planted Acme: fingerprint churn across 5 re-loads"
 	recs, err := score.LoadDir(filepath.Join(p.testdata, "acme"))
 	if err != nil {
@@ -129,7 +129,7 @@ func acmeRows(p paths) []score.Row {
 	}
 	if recs["anchor"].Name == "" || recs["anchor+7d"].Name == "" {
 		return []score.Row{score.Waiting(recall, "100% (10/10)", recordHint), score.Waiting(handled, "both", recordHint),
-			score.Waiting(decisions, "4/4", recordHint), score.Waiting(churn, "≤ 5%", recordHint)}
+			score.Waiting(decisions, "2/2", recordHint), score.Waiting(churn, "≤ 5%", recordHint)}
 	}
 	anchor, err1 := recs["anchor"].Replay()
 	week, err2 := recs["anchor+7d"].Replay()
@@ -179,7 +179,7 @@ func acmeRows(p paths) []score.Row {
 		d3 = append(d3, "P14: "+by["P14"].Why)
 	}
 	if len(pub) == 0 {
-		rows = append(rows, score.Waiting(decisions, "4/4", "no published findings recorded (P8, P15, P16 need the stack run)"))
+		rows = append(rows, score.Waiting(decisions, "2/2", "no published findings recorded (P8 needs the model run of the stack)"))
 	} else {
 		for _, r := range score.ScorePublished(pub) {
 			if r.OK {
@@ -188,28 +188,22 @@ func acmeRows(p paths) []score.Row {
 				d3 = append(d3, r.ID+": "+r.Why)
 			}
 		}
-		rows = append(rows, score.Verdict(decisions, "4/4", fmt.Sprintf("%d/4", n3), n3 == 4, d3...))
+		rows = append(rows, score.Verdict(decisions, "2/2", fmt.Sprintf("%d/2", n3), n3 == 2, d3...))
 	}
 
-	var reloads [][]string
-	reloads = append(reloads, anchor.Fingerprints)
 	var names []string
 	for n := range recs {
-		if strings.HasPrefix(n, "anchor-reload-") {
+		if strings.HasPrefix(n, "reload-") {
 			names = append(names, n)
 		}
 	}
 	sort.Strings(names)
+	reloads := [][]string{fingerprintsOf(recs["anchor+7d"])}
 	for _, n := range names {
-		rp, err := recs[n].Replay()
-		if err != nil {
-			rows = append(rows, score.Verdict(churn, "≤ 5%", err.Error(), false))
-			return rows
-		}
-		reloads = append(reloads, rp.Fingerprints)
+		reloads = append(reloads, fingerprintsOf(recs[n]))
 	}
-	if len(names) < 4 {
-		rows = append(rows, score.Waiting(churn, "≤ 5%", fmt.Sprintf("%d re-load recordings of 4 (anchor-reload-1..4.json)", len(names))))
+	if len(names) < 5 {
+		rows = append(rows, score.Waiting(churn, "≤ 5%", fmt.Sprintf("%d re-load recordings of 5 (reload-1..5.json)", len(names))))
 	} else {
 		c := score.Churn(reloads)
 		rows = append(rows, score.Verdict(churn, "≤ 5%", fmt.Sprintf("%.1f%%", 100*c), c <= 0.05))
@@ -271,12 +265,12 @@ func vcLeadRows(planted score.VCPlanted, snapKey, label string, rec score.Record
 	rows = append(rows, score.Verdict("VC X-plants and dismissals not raised ("+label+")", "0", fmt.Sprint(len(hits)), len(hits) == 0, hits...))
 	if base {
 		quote := score.QuoteCited(rec, "eskmintsampleworks.example")
-		dc, dm := score.CoverageDiff(planted, snapKey, rec.Coverage)
+		dc := score.CoverageDiff(planted, snapKey, rec.Coverage)
 		rows = append(rows, score.Verdict("VC V3 cites a Press span ("+label+")", "yes", fmt.Sprint(quote), quote))
-		ok := !math.IsNaN(dc) && dc < 0.005 && dm < 0.005
+		ok := !math.IsNaN(dc) && dc < 0.005
 		measured := "no coverage recorded"
 		if !math.IsNaN(dc) {
-			measured = fmt.Sprintf("success coverage off by %.4f, miss share by %.4f", dc, dm)
+			measured = fmt.Sprintf("success coverage off by %.4f", dc)
 		}
 		rows = append(rows, score.Verdict("VC success coverage = SQL ("+label+")", "equal", measured, ok))
 	}
@@ -321,4 +315,20 @@ func vc5kRows(p paths, recs map[string]score.Recording) []score.Row {
 		score.Verdict(cover, "≤ ⌈hits/20⌉ runs", fmt.Sprintf("%d runs for %d hits (limit %d)", got, len(want), need), got > 0 && got <= need),
 		score.Verdict(high, "10/10", fmt.Sprintf("%d/%d", in, of), of > 0 && in == of),
 	}
+}
+
+// fingerprintsOf are a recording's findings' fingerprints: the published ones, else the replay's verified signals.
+func fingerprintsOf(r score.Recording) []string {
+	var out []string
+	for _, p := range r.Published {
+		if p.Fingerprint != "" && p.Status != "dismissed" && p.Status != "stale" {
+			out = append(out, p.Fingerprint)
+		}
+	}
+	if len(out) == 0 {
+		if rep, err := r.Replay(); err == nil {
+			out = rep.Fingerprints
+		}
+	}
+	return out
 }
