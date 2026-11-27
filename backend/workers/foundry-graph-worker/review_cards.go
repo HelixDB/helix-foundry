@@ -33,11 +33,12 @@ import (
 // claimed documents in one gateway read as the control plane, builds their
 // cards (reviewcards.Build) and stores them while its lease holds.
 //
-// A database takes one read a second (the site's tenant limiter), and the
-// boost covers job attempts only: the indexer reads each database at most
-// once every reviewReadGap, half of that, so people keep the rest. The pace
-// is shared by every replica (store.ReserveFoundryReviewRead), so more
-// replicas read more databases at once, never one database more often.
+// Its reads are background work (helixgateway.Background): hosted, the
+// gateway admits them only above its reserve, one at a time a database, so
+// people keep the rest of the tenant's limit and the reads are not metered;
+// locally, the client waits its turn at the process's pacer, and while any
+// query of a person's to the database is in flight. Neither depends on the
+// replica count.
 //
 // A read the gateway turned away (rate limited, a database still starting,
 // paused) backs the whole load off. Any other failed read is split in half,
@@ -54,8 +55,6 @@ const (
 	reviewLoadsInFlight = 4
 	// reviewLease is how long a claim of owed documents is held.
 	reviewLease = 2 * time.Minute
-	// reviewReadGap is the least time between two reads of one database.
-	reviewReadGap = 2 * time.Second
 	// reviewHousekeeping is how often the indexer asks for passes of loads
 	// that lack an index, or whose index is old, and clears loads no longer
 	// live: each reads every live ontology.
@@ -93,7 +92,6 @@ type reviewStore interface {
 	RecountFoundryReviewLoads(ctx context.Context, limit int) (int, error)
 	ClearFoundryReviewLoads(ctx context.Context, limit int) (int, error)
 	ParkFoundryReviewLoad(ctx context.Context, loadID string) error
-	ReserveFoundryReviewRead(ctx context.Context, tenantID string, gap time.Duration) (time.Duration, error)
 	ClaimFoundryReviewDocuments(ctx context.Context, workerID string, lease time.Duration) ([]model.FoundryReviewClaim, error)
 	StoreFoundryReviewDocuments(ctx context.Context, workerID string, claim model.FoundryReviewClaim, indexed []model.FoundryReviewIndexed) (bool, error)
 	BackOffFoundryReviewDocument(ctx context.Context, workerID, loadID, docID string) (bool, error)
@@ -108,14 +106,12 @@ type indexer struct {
 	gateway  graphproxy.Querier
 	workerID string
 	now      func() time.Time
-	// readGap is the least time between two reads of one database.
-	readGap time.Duration
 	// housekept is when the last housekeeping ran.
 	housekept time.Time
 }
 
 func newIndexer(db reviewStore, dbs ports.Databases, gateway graphproxy.Querier, workerID string) *indexer {
-	return &indexer{db: db, dbs: dbs, gateway: gateway, workerID: workerID, now: time.Now, readGap: reviewReadGap}
+	return &indexer{db: db, dbs: dbs, gateway: gateway, workerID: workerID, now: time.Now}
 }
 
 // tick runs one round: housekeeping, then claims until none is due.
@@ -314,11 +310,7 @@ func (x *indexer) read(ctx context.Context, binding graphproxy.Binding, c model.
 		}
 		return out
 	}
-	if !x.pace(ctx, binding.TenantID) {
-		out.stopped = true
-		return out
-	}
-	resp, err := x.gateway.Query(ctx, binding.Endpoint, binding.TenantID, body, nil)
+	resp, err := x.gateway.Query(ctx, binding.Endpoint, binding.TenantID, body, nil, helixgateway.Background)
 	if err == nil && refusal(resp) {
 		log.From(ctx).Info("review cards: the database turned a read away; backing off", "load", c.LoadID, "status", resp.StatusCode)
 		out.refused = true
@@ -390,39 +382,6 @@ func refusal(resp helixgateway.Response) bool {
 		return true
 	}
 	return false
-}
-
-// pace takes the database's next read slot, shared by every replica, and
-// waits for it. It reports false when ctx ended first, or the slot couldn't
-// be taken.
-func (x *indexer) pace(ctx context.Context, tenant string) bool {
-	return paceRead(ctx, x.db, tenant, x.readGap)
-}
-
-// paceRead takes database tenant's next read slot, a gap after the last
-// slot any replica took for the index or its advice, and waits for it. It
-// reports false when ctx ended first, or the slot couldn't be taken.
-func paceRead(ctx context.Context, db interface {
-	ReserveFoundryReviewRead(ctx context.Context, tenantID string, gap time.Duration) (time.Duration, error)
-}, tenant string, gap time.Duration) bool {
-	wait, err := db.ReserveFoundryReviewRead(ctx, tenant, gap)
-	if err != nil {
-		if ctx.Err() == nil {
-			log.From(ctx).Warn("review cards: could not take a read slot", "tenant", tenant, "err", err)
-		}
-		return false
-	}
-	if wait <= 0 {
-		return ctx.Err() == nil
-	}
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
 }
 
 // singleLinks reads the claim's load's version: which of its links hold one

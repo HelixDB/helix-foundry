@@ -36,8 +36,6 @@ import (
 // them from the graph and stores their cards only while its lease holds, so
 // a slow worker never stores an older graph over a newer one and replicas
 // split the work. A document owed again meanwhile is owed after the store.
-// Replicas share each database's read pace (foundry_review_reads), so the
-// indexer reads a database at most once a gap however many run.
 //
 // A card is open while no decision decides it (openFoundryReviewCard) and no
 // spot check drew it. The open count is kept on foundry_review_loads,
@@ -325,10 +323,6 @@ LIMIT ?`, limit)
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM foundry_review_draws WHERE load_id IN (SELECT id FROM (
   SELECT DISTINCT w.load_id AS id FROM foundry_review_draws w LEFT JOIN foundry_loads l ON l.id=w.load_id
   WHERE l.id IS NULL OR l.status='deleted' LIMIT 50) t)`); err != nil {
-		return 0, err
-	}
-	// A database no one has read for a day forgets its pace.
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM foundry_review_reads WHERE next_at < NOW(6) - INTERVAL 1 DAY LIMIT 1000`); err != nil {
 		return 0, err
 	}
 	return len(loads), nil
@@ -639,25 +633,6 @@ func (s *mysqlDB) FoundryReviewIndexing(ctx context.Context, loadID string) (boo
 	err := s.db.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM foundry_review_loads r WHERE r.load_id=? AND `+foundryReviewIndexed("r")+`)`,
 		loadID).Scan(&indexing)
 	return indexing, err
-}
-
-// ReserveFoundryReviewRead takes the indexer's next read of database
-// tenantID, shared by every replica: its slot is gap after the last slot
-// taken, or now when that has passed. It reports how long until the slot.
-// The row is locked by the upsert (an exclusive lock, even on a duplicate),
-// so racing replicas take one slot each, a gap apart.
-func (s *mysqlDB) ReserveFoundryReviewRead(ctx context.Context, tenantID string, gap time.Duration) (time.Duration, error) {
-	var wait int64
-	err := s.WithTx(ctx, func(db Store) error {
-		tx := db.(*mysqlDB)
-		if _, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_review_reads (tenant_id, next_at) VALUES (?, NOW(6) + INTERVAL ? MICROSECOND)
-ON DUPLICATE KEY UPDATE next_at=GREATEST(next_at, NOW(6)) + INTERVAL ? MICROSECOND`, tenantID, gap.Microseconds(), gap.Microseconds()); err != nil {
-			return err
-		}
-		return tx.db.QueryRowContext(ctx, `SELECT TIMESTAMPDIFF(MICROSECOND, NOW(6), next_at) - ? FROM foundry_review_reads WHERE tenant_id=?`,
-			gap.Microseconds(), tenantID).Scan(&wait)
-	})
-	return max(time.Duration(wait)*time.Microsecond, 0), err
 }
 
 // foundryReviewCardColumns are a card's columns as scanFoundryReviewCard

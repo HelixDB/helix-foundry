@@ -17,6 +17,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/graphproxy"
+	"github.com/helixdb/helix-foundry/backend/pkg/helixgateway"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/reviewadvice"
@@ -39,8 +40,8 @@ import (
 // that takes one call at a time: those queue calls in this process with
 // Founder's and questions', which a person waits on.
 //
-// Its reads share each database's pace with the indexer's
-// (store.ReserveFoundryReviewRead), and its spend is the workspace's
+// Its reads are background work, as the indexer's are (review_cards.go),
+// and its spend is the workspace's
 // monthly advice budget, charged whatever comes of a call. Its store has no
 // way to settle or decide anything (adviceStore): only a person does.
 
@@ -103,7 +104,6 @@ type adviceStore interface {
 	ListFoundryReviewCards(ctx context.Context, ontologyID, loadID string, filter model.FoundryReviewCardFilter,
 		after *model.FoundryReviewCardCursor, limit int) ([]*model.FoundryReviewListedCard, error)
 	ListFoundryReviewNameDecisions(ctx context.Context, ontologyID string, names [][2]string) ([]*model.FoundryReviewNameDecisions, error)
-	ReserveFoundryReviewRead(ctx context.Context, tenantID string, gap time.Duration) (time.Duration, error)
 }
 
 // soldPlans says which hosted workspaces are on a sold plan; *ai.Plans.
@@ -125,9 +125,7 @@ type advisor struct {
 	cfg      config.ReviewAdviceConfig
 	workerID string
 	now      func() time.Time
-	// readGap is the least time between two reads of one database;
-	// retryWait the first wait before a call after a passing refusal.
-	readGap   time.Duration
+	// retryWait is the first wait before a call after a passing refusal.
 	retryWait time.Duration
 }
 
@@ -377,20 +375,17 @@ func cardKeys(card *reviewcards.Card) []string {
 	return keys
 }
 
-// readReviews reads keys of the claim's load in one gateway read, paced as
-// the indexer's: a read turned away or failed backs the claim off.
+// readReviews reads keys of the claim's load in one background gateway
+// read, as the indexer's: a read turned away or failed backs the claim off.
 func (a *advisor) readReviews(ctx context.Context, c model.FoundryReviewAdviceClaim, binding graphproxy.Binding,
 	keys []string) (map[string]*reviewcards.Review, bool) {
 	body, err := reviewcards.ReviewsByKeyQuery(c.LoadID, keys)
-	if err == nil && !paceRead(ctx, a.db, binding.TenantID, a.readGap) {
-		return nil, false
-	}
 	var resp struct {
 		code int
 		body []byte
 	}
 	if err == nil {
-		r, qerr := a.gateway.Query(ctx, binding.Endpoint, binding.TenantID, body, nil)
+		r, qerr := a.gateway.Query(ctx, binding.Endpoint, binding.TenantID, body, nil, helixgateway.Background)
 		resp.code, resp.body, err = r.StatusCode, r.Body, qerr
 	}
 	if err == nil && resp.code != http.StatusOK {

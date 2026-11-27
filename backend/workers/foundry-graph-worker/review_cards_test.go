@@ -1,10 +1,12 @@
 package foundrygraphworker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -33,15 +35,12 @@ type reviewMem struct {
 	requested, advanced    int
 	recounted, cleared     int
 	claimDecisionDocuments []string
-	// next is each database's next read slot, shared by every indexer of
-	// this store.
-	next map[string]time.Time
 }
 
 const reviewLoad = "load-1"
 
 func newReviewMem(s *memStore, docs ...string) *reviewMem {
-	return &reviewMem{memStore: s, owed: docs, attempts: map[string]int{}, stored: map[string]*model.FoundryReviewIndexed{}, next: map[string]time.Time{}}
+	return &reviewMem{memStore: s, owed: docs, attempts: map[string]int{}, stored: map[string]*model.FoundryReviewIndexed{}}
 }
 
 func (m *reviewMem) RequestFoundryReviewPasses(context.Context) (int, error) {
@@ -66,20 +65,6 @@ func (m *reviewMem) ParkFoundryReviewLoad(context.Context, string) error {
 	m.parked++
 	m.owed = nil
 	return nil
-}
-
-// ReserveFoundryReviewRead takes the database's next slot, as the store's
-// row does.
-func (m *reviewMem) ReserveFoundryReviewRead(_ context.Context, tenant string, gap time.Duration) (time.Duration, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	now := time.Now()
-	slot := m.next[tenant]
-	if slot.Before(now) {
-		slot = now
-	}
-	m.next[tenant] = slot.Add(gap)
-	return slot.Sub(now), nil
 }
 
 // ClaimFoundryReviewDocuments claims every owed document not set aside, 20 at
@@ -149,9 +134,11 @@ type reviewGraph struct {
 	status  int
 	reads   [][]string
 	tenants []string
+	// priorities are the priorities the reads were sent with.
+	priorities []helixgateway.Priority
 }
 
-func (g *reviewGraph) Query(_ context.Context, _, tenant string, body []byte, _ http.Header) (helixgateway.Response, error) {
+func (g *reviewGraph) Query(_ context.Context, _, tenant string, body []byte, _ http.Header, priority helixgateway.Priority) (helixgateway.Response, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	var docs []string
@@ -160,6 +147,7 @@ func (g *reviewGraph) Query(_ context.Context, _, tenant string, body []byte, _ 
 	}
 	g.reads = append(g.reads, docs)
 	g.tenants = append(g.tenants, tenant)
+	g.priorities = append(g.priorities, priority)
 	if g.status != 0 {
 		return helixgateway.Response{StatusCode: g.status, Body: []byte(`{"error":"rate_limit_unavailable"}`)}, nil
 	}
@@ -189,7 +177,6 @@ func newReviewIndexer(t *testing.T, docs ...string) (*indexer, *reviewMem, *revi
 		g.holds[d] = true
 	}
 	x := newIndexer(mem, h.store, g, "w1")
-	x.readGap = 0
 	return x, mem, g
 }
 
@@ -296,7 +283,7 @@ func TestIndexerOutageChargesNoDocument(t *testing.T) {
 // failingGateway fails every read before it reaches the database.
 type failingGateway struct{}
 
-func (failingGateway) Query(context.Context, string, string, []byte, http.Header) (helixgateway.Response, error) {
+func (failingGateway) Query(context.Context, string, string, []byte, http.Header, helixgateway.Priority) (helixgateway.Response, error) {
 	return helixgateway.Response{}, errors.New("connection refused")
 }
 
@@ -333,26 +320,49 @@ func TestIndexerBacksOffAndDrops(t *testing.T) {
 	}
 }
 
-// Reads of one database keep readGap apart, across every indexer (replica)
-// of one store.
-func TestIndexerPacesReads(t *testing.T) {
-	x, mem, g := newReviewIndexer(t)
-	x.readGap = 30 * time.Millisecond
-	other := newIndexer(mem, nil, g, "w2")
-	other.readGap = x.readGap
-	start := time.Now()
-	for _, by := range []*indexer{x, other, x} {
-		if !by.pace(context.Background(), "tenant-1") {
-			t.Fatal("pace ended early")
-		}
+// graphDoer sends a keyless client's requests to g, as a HelixDB would answer.
+type graphDoer struct{ g *reviewGraph }
+
+func (d graphDoer) Do(req *http.Request) (*http.Response, error) {
+	body, _ := io.ReadAll(req.Body)
+	resp, err := d.g.Query(req.Context(), "", req.Header.Get("X-Helix-Tenant-ID"), body, nil, nil)
+	if err != nil {
+		return nil, err
 	}
-	if took := time.Since(start); took < 60*time.Millisecond {
-		t.Fatalf("three reads took %v, want at least two gaps", took)
+	return &http.Response{StatusCode: resp.StatusCode, ContentLength: int64(len(resp.Body)), Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(resp.Body))}, nil
+}
+
+// The indexer's reads are background work: every one is sent as such (hosted,
+// the gateway paces and does not meter them), and on a standalone install
+// the client holds them while a person's query to the database is in flight.
+// A tick whose context ends meanwhile stores nothing and charges no document.
+func TestIndexerReadsInTheBackground(t *testing.T) {
+	x, _, g := newReviewIndexer(t, "doc-a", "doc-b")
+	x.tick(context.Background())
+	if len(g.priorities) == 0 || slices.ContainsFunc(g.priorities, func(p helixgateway.Priority) bool { return p != helixgateway.Background }) {
+		t.Fatalf("priorities = %v", g.priorities)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if x.pace(ctx, "tenant-1") {
-		t.Fatal("a pace whose context ended went on")
+
+	x, mem, g := newReviewIndexer(t, "doc-a", "doc-b")
+	pacer := helixgateway.NewPacer(time.Millisecond, 4)
+	x.gateway = &helixgateway.Client{HTTP: graphDoer{g}, Keyless: true, MaxResponseBytes: 1 << 20, Pacer: pacer}
+	person, err := pacer.Acquire(context.Background(), "tenant-1", helixgateway.Interactive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	x.tick(ctx)
+	if len(g.reads) != 0 || len(mem.stored) != 0 || mem.attempts["doc-a"] != 0 || mem.attempts["doc-b"] != 0 {
+		t.Fatalf("while a person's query was in flight: %d reads, %d stored, attempts %v", len(g.reads), len(mem.stored), mem.attempts)
+	}
+	person()
+	// The claim of the tick that ended is its lease's to lapse: another indexer reads.
+	x, mem, g = newReviewIndexer(t, "doc-a", "doc-b")
+	x.gateway = &helixgateway.Client{HTTP: graphDoer{g}, Keyless: true, MaxResponseBytes: 1 << 20, Pacer: pacer}
+	x.tick(context.Background())
+	if len(mem.stored) != 2 || len(g.reads) == 0 {
+		t.Fatalf("after it ended: %d reads, %d stored", len(g.reads), len(mem.stored))
 	}
 }
 

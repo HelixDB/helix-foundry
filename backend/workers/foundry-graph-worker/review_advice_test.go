@@ -142,10 +142,6 @@ func (m *adviceMem) ListFoundryReviewNameDecisions(context.Context, string, [][2
 	return m.names, nil
 }
 
-func (m *adviceMem) ReserveFoundryReviewRead(context.Context, string, time.Duration) (time.Duration, error) {
-	return 0, nil
-}
-
 func (m *adviceMem) outcomes() map[string]string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -165,9 +161,11 @@ type adviceGraph struct {
 	reviews map[string]map[string]any
 	status  int
 	reads   [][]string
+	// priorities are the priorities the reads were sent with.
+	priorities []helixgateway.Priority
 }
 
-func (g *adviceGraph) Query(_ context.Context, _, _ string, body []byte, _ http.Header) (helixgateway.Response, error) {
+func (g *adviceGraph) Query(_ context.Context, _, _ string, body []byte, _ http.Header, priority helixgateway.Priority) (helixgateway.Response, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	var req struct {
@@ -179,6 +177,7 @@ func (g *adviceGraph) Query(_ context.Context, _, _ string, body []byte, _ http.
 		return helixgateway.Response{}, err
 	}
 	g.reads = append(g.reads, req.Parameters.Keys)
+	g.priorities = append(g.priorities, priority)
 	if g.status != 0 {
 		return helixgateway.Response{StatusCode: g.status, Body: []byte(`{"error":"rate_limit_unavailable"}`)}, nil
 	}
@@ -380,6 +379,10 @@ func TestAdvisorAdvisesWhereTheRulesAbstain(t *testing.T) {
 		"n-ten": "skipped", "n-tied-2": "advised", "v-split-2": "advised"}, at.mem.outcomes())
 	assert.Equal(t, []model.FoundryReviewAdviceStop{model.FoundryReviewAdviceDone}, at.mem.finished)
 	assert.Equal(t, []ai.Role{ai.RoleVerify}, at.roles, "the verify model")
+	require.NotEmpty(t, at.graph.priorities)
+	for _, p := range at.graph.priorities {
+		assert.Equal(t, helixgateway.Background, p, "its reads are background work")
+	}
 	// The cards to ask about, two a call, in the walk's order.
 	require.Len(t, at.model.requests, 2)
 	for i, want := range [][]string{{"name-n-tied", "12"}, {"name-n-tied-2", "\"a\""}} {

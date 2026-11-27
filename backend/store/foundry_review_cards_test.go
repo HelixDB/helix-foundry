@@ -303,26 +303,6 @@ func TestFoundryReviewCardClearBeforeStore(t *testing.T) {
 		f.count(t, `SELECT COUNT(*) FROM foundry_review_loads`))
 }
 
-// A database's read slots are shared: each reservation is a gap after the
-// last, another database's are its own.
-func TestFoundryReviewCardReadPace(t *testing.T) {
-	ctx := context.Background()
-	db := store.NewMySQL(testDB, hostWorkspaces{})
-	tenant := "tenant-" + id26("rcr")
-	first, err := db.ReserveFoundryReviewRead(ctx, tenant, 2*time.Second)
-	require.NoError(t, err)
-	assert.Zero(t, first)
-	second, err := db.ReserveFoundryReviewRead(ctx, tenant, 2*time.Second)
-	require.NoError(t, err)
-	assert.InDelta(t, 2*time.Second, second, float64(500*time.Millisecond))
-	third, err := db.ReserveFoundryReviewRead(ctx, tenant, 2*time.Second)
-	require.NoError(t, err)
-	assert.InDelta(t, 4*time.Second, third, float64(500*time.Millisecond))
-	other, err := db.ReserveFoundryReviewRead(ctx, tenant+"-2", 2*time.Second)
-	require.NoError(t, err)
-	assert.Zero(t, other)
-}
-
 // A pass that sets a document aside ends without this builder's version, so
 // a load never indexed stays indexing rather than say nothing is to review;
 // once a pass indexes every document, documents owed again (an Extract's,
