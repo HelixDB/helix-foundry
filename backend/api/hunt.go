@@ -363,6 +363,7 @@ func parseDraft(schema findings.Schema, values draftValues, raw json.RawMessage)
 		}
 		call.Criteria = json.RawMessage(text)
 	}
+	call.Criteria = withoutStrayDates(call.Criteria)
 	if (len(call.Criteria) == 0) == (call.Cannot == "") {
 		return draftResult{}, errors.New("the answer has exactly one of criteria and cannot")
 	}
@@ -389,4 +390,35 @@ func parseDraft(schema findings.Schema, values draftValues, raw json.RawMessage)
 		out.warnings = append(out.warnings, w.Message)
 	}
 	return out, nil
+}
+
+// withoutStrayDates drops the date column a model wrote on a match or an absence, which take none and which
+// ParseCriteria refuses: it says nothing there, so the draft is not worth a repair. Anything else is left as it came.
+func withoutStrayDates(raw json.RawMessage) json.RawMessage {
+	var c map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if len(raw) == 0 || dec.Decode(&c) != nil {
+		return raw
+	}
+	undated := func(list any) {
+		items, _ := list.([]any)
+		for _, item := range items {
+			if m, ok := item.(map[string]any); ok {
+				delete(m, "date")
+			}
+		}
+	}
+	undated(c["match"])
+	alts, _ := c["alternatives"].([]any)
+	for _, a := range alts {
+		if m, ok := a.(map[string]any); ok {
+			undated(m["absent"])
+		}
+	}
+	out, err := json.Marshal(c)
+	if err != nil {
+		return raw
+	}
+	return out
 }

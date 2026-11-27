@@ -161,3 +161,32 @@ func jsonString(s string) string {
 	raw, _ := json.Marshal(s)
 	return string(raw)
 }
+
+func TestDraftDropsADateWhereNoneBelongs(t *testing.T) {
+	var c map[string]any
+	require.NoError(t, json.Unmarshal([]byte(huntCriteria("Company", "devtools")), &c))
+	c["match"].([]any)[0].(map[string]any)["date"] = 2
+	alt := c["alternatives"].([]any)[0].(map[string]any)
+	alt["absent"] = []any{map[string]any{"name": "no_deal", "date": 1, "any": alt["anchor"].(map[string]any)["decided"].(map[string]any)["any"]}}
+	raw, err := json.Marshal(map[string]any{"criteria": c})
+	require.NoError(t, err)
+
+	got, err := parseDraft(groundSchema(), nil, raw)
+	require.NoError(t, err, "a date on a match or an absence says nothing, and costs no repair")
+	out, err := got.criteria.JSON()
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), `"date":2`)
+	assert.Contains(t, string(out), `"date":1}}`, "the anchor's and the success's stay")
+
+	t.Run("a date missing where one is needed is still refused", func(t *testing.T) {
+		delete(c["alternatives"].([]any)[0].(map[string]any)["anchor"].(map[string]any)["decided"].(map[string]any), "date")
+		raw, _ := json.Marshal(map[string]any{"criteria": c})
+		_, err := parseDraft(groundSchema(), nil, raw)
+		require.Error(t, err)
+	})
+	t.Run("big numbers keep their digits", func(t *testing.T) {
+		in := json.RawMessage(`{"match":[{"date":1,"any":[{"value":12345678901234567890}]}]}`)
+		assert.JSONEq(t, `{"match":[{"any":[{"value":12345678901234567890}]}]}`, string(withoutStrayDates(in)))
+		assert.Equal(t, `nope`, string(withoutStrayDates(json.RawMessage(`nope`))))
+	})
+}
