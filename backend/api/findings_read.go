@@ -107,45 +107,51 @@ func (s *Service) readItemsAt(ctx context.Context, o *foundrymodel.FoundryOntolo
 // A plan the engine can't make leaves nothing to check absences by: that is a
 // refusal, not a guess.
 func (s *Service) huntSchema(ctx context.Context, o *foundrymodel.FoundryOntology, load *foundrymodel.FoundryLoad) (findings.Schema, error) {
+	schema, _, err := s.huntPlan(ctx, o, load)
+	return schema, err
+}
+
+// huntPlan is huntSchema with the engine's whole plan, which a draft reads the categorical props' own measures from.
+func (s *Service) huntPlan(ctx context.Context, o *foundrymodel.FoundryOntology, load *foundrymodel.FoundryLoad) (findings.Schema, findings.Plan, error) {
 	v, err := s.loadOntologyVersion(ctx, o.ID, load.VersionID)
 	if err != nil {
-		return findings.Schema{}, err
+		return findings.Schema{}, findings.Plan{}, err
 	}
 	var def ontologyagent.Definition
 	if err := json.Unmarshal(v.Definition, &def); err != nil {
-		return findings.Schema{}, status.Errorf(codes.Internal, "the load's version %s does not read", v.ID)
+		return findings.Schema{}, findings.Plan{}, status.Errorf(codes.Internal, "the load's version %s does not read", v.ID)
 	}
 	schema, err := schemaOf(def.OntologyTOML)
 	if err != nil {
-		return findings.Schema{}, status.Errorf(codes.Internal, "the load's version %s does not read: %v", v.ID, err)
+		return findings.Schema{}, findings.Plan{}, status.Errorf(codes.Internal, "the load's version %s does not read: %v", v.ID, err)
 	}
 	catalogue, err := ontologyagent.NewReads(ontologyagent.MeasuresRead{})
 	if err != nil {
-		return findings.Schema{}, status.Errorf(codes.Internal, "the catalogue read: %v", err)
+		return findings.Schema{}, findings.Plan{}, status.Errorf(codes.Internal, "the catalogue read: %v", err)
 	}
 	raw, err := json.Marshal(catalogue)
 	if err != nil {
-		return findings.Schema{}, status.Errorf(codes.Internal, "the catalogue read: %v", err)
+		return findings.Schema{}, findings.Plan{}, status.Errorf(codes.Internal, "the catalogue read: %v", err)
 	}
 	var asks []json.RawMessage
 	if err := json.Unmarshal(raw, &asks); err != nil {
-		return findings.Schema{}, status.Errorf(codes.Internal, "the catalogue read: %v", err)
+		return findings.Schema{}, findings.Plan{}, status.Errorf(codes.Internal, "the catalogue read: %v", err)
 	}
 	out, err := s.readItems(ctx, o, load, asks)
 	if err != nil {
-		return findings.Schema{}, err
+		return findings.Schema{}, findings.Plan{}, err
 	}
 	answer, ok := out[0].(findings.Answered)
 	if !ok {
-		return findings.Schema{}, foundryPrecondition(o.WorkspaceID, "FOUNDRY_FINDINGS_NOT_PLANNED",
+		return findings.Schema{}, findings.Plan{}, foundryPrecondition(o.WorkspaceID, "FOUNDRY_FINDINGS_NOT_PLANNED",
 			"the ontology's data can't be planned yet, so criteria can't be checked: try again once its load is ready")
 	}
 	plan, err := findings.ParsePlan(answer.Answer)
 	if err != nil {
-		return findings.Schema{}, status.Errorf(codes.Internal, "the engine's plan does not read: %v", err)
+		return findings.Schema{}, findings.Plan{}, status.Errorf(codes.Internal, "the engine's plan does not read: %v", err)
 	}
 	schema.Fills = plan.Fills
-	return schema, nil
+	return schema, plan, nil
 }
 
 // schemaOf reads a version's ontology.toml: [types.<Type>] with props

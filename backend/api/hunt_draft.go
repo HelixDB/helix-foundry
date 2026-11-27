@@ -52,8 +52,9 @@ Operators: = != < <= > >= contains starts_with is_null not_null. "at" counts pos
 Rules the code enforces: use only the types, properties and links below; dates come from date properties; a decision date may not be a record-creation column (created_at and the like; those may anchor only "known"); prefer properties that record a value at the time of the decision over the subject's current ones; do not invent values; copy values the person gave.`
 
 // draftPrompt is the system and user prompts of a draft: the grammar, the
-// ontology's types as data, and the person's words quoted.
-func draftPrompt(text string, schema findings.Schema) (system, user string) {
+// ontology's types as data with the most common values of some of their properties (wrapped as untrusted), and the
+// person's words quoted.
+func draftPrompt(text string, schema findings.Schema, values map[string]map[string][]string) (system, user string) {
 	types := make([]string, 0, len(schema.Types))
 	for name := range schema.Types {
 		types = append(types, name)
@@ -69,7 +70,13 @@ func draftPrompt(text string, schema findings.Schema) (system, user string) {
 		sort.Strings(props)
 		ids := append([]string(nil), t.Identifiers...)
 		sort.Strings(ids)
-		fmt.Fprintf(&b, "%s {%s} identifiers=[%s] filled-by=%d sources\n", name, strings.Join(props, ", "), strings.Join(ids, ", "), len(schema.Fills[name]))
+		fmt.Fprintf(&b, "%s {%s} identifiers=[%s] filled-by=%d sources", name, strings.Join(props, ", "), strings.Join(ids, ", "), len(schema.Fills[name]))
+		if v := values[name]; len(v) > 0 {
+			// what the data calls things: its words, never ours
+			raw, _ := json.Marshal(map[string]any{"untrusted": v})
+			fmt.Fprintf(&b, " most common values=%s", raw)
+		}
+		b.WriteByte('\n')
 	}
 	quoted, _ := json.Marshal(map[string]string{"untrusted": text})
 	return draftInstructions, "Ontology types (data):\n" + b.String() + "\n<goal>" + string(quoted) + "</goal>"

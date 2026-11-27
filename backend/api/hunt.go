@@ -257,11 +257,11 @@ func (s *Service) DraftFoundryHunt(ctx context.Context, req *foundryv1.DraftFoun
 	if err != nil {
 		return nil, err
 	}
-	schema, err := s.huntSchema(ctx, o, load)
+	schema, plan, err := s.huntPlan(ctx, o, load)
 	if err != nil {
 		return nil, err
 	}
-	system, user := draftPrompt(text, schema)
+	system, user := draftPrompt(text, schema, s.topValues(ctx, o, load, schema, plan))
 	worst := draftCalls * binding.Pricer.Micros(llm.Usage{In: int64(len(system)+len(user)+len(draftSchema))/draftCharsPerToken + 1, Out: draftMaxOutput})
 	if worst > draftCapMicros {
 		return nil, foundryPrecondition(o.WorkspaceID, "FOUNDRY_FINDINGS_DRAFT_TOO_LARGE",

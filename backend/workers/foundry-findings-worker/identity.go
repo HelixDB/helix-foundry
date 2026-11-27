@@ -69,7 +69,8 @@ func (n *answerNames) Type(ty string, c decimal.Decimal) string { return n.Plain
 
 // openIdentities are the identities with an open detector finding, from those it stores (the signals it
 // rests on), and each planned identity such an identity is a variant of (a suffixed one: "|seasonal",
-// "|top5"), which selection puts first and hysteresis keeps.
+// "|top5") or the group of (a trend finding's `window|T|P` is every window `window|T|P|back` of it), which
+// selection puts first and hysteresis keeps.
 func openIdentities(states []model.FoundryFindingsState, planned []string) map[string]bool {
 	out := map[string]bool{}
 	for _, s := range states {
@@ -79,7 +80,7 @@ func openIdentities(states []model.FoundryFindingsState, planned []string) map[s
 		for _, id := range s.Identities {
 			out[id] = true
 			for _, p := range planned {
-				if id == p || strings.HasPrefix(id, p+"|") {
+				if id == p || strings.HasPrefix(id, p+"|") || strings.HasPrefix(p, id+"|") {
 					out[p] = true
 				}
 			}

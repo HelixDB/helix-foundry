@@ -386,8 +386,10 @@ func TestOpenIdentitiesAreTheStoredOnes(t *testing.T) {
 		{Kind: model.FindingInsight, Status: model.FindingDismissed{}, Identities: []string{"count|Dismissed"}},
 		{Kind: model.FindingInsight, Status: model.FindingStale{Reason: model.StaleNotRefound{}, Was: model.FindingNew{}}, Identities: []string{"count|Stale"}},
 		open(model.FindingInsight),
-	}, []string{"count|Invoice", "share|Deal|stage", "share|Deal", "count|Inv"})
+		open(model.FindingChange, "window|Deal|created_on"),
+	}, []string{"count|Invoice", "share|Deal|stage", "share|Deal", "count|Inv", "window|Deal|created_on|0", "window|Deal|created_on|364", "window|Deal|closed_on|0"})
 	assert.Equal(t, map[string]bool{
 		"count|Invoice": true, "share|Deal|stage|top5": true, "values|Deal|stage": true, "share|Deal|stage": true, "share|Deal": true,
+		"window|Deal|created_on": true, "window|Deal|created_on|0": true, "window|Deal|created_on|364": true,
 	}, got, "only open insights and changes; a prefix must end at a separator, so count|Inv is not count|Invoice")
 }
