@@ -28,14 +28,18 @@ const SWARM_CAP_MICROS = 2_000_000;
 const HUNT_CAP_MICROS = 1_250_000;
 
 let workspaceId = "";
+// The month's findings spend as the product counts it for its cap (the usage report is not served in local mode).
 const spentMicros = async (): Promise<number> => {
-  const u = await call("GET", `/v1/workspaces/${workspaceId}/foundry/usage`);
-  const entries = (u.usage ?? u).entries ?? [];
-  const e = entries.find((x: Json) => x.task === "FOUNDRY_USAGE_TASK_FINDINGS");
-  return Number(e?.spentUsdMicros ?? 0);
+  const { settings } = await call(
+    "GET",
+    `/v1/workspaces/${workspaceId}/foundry/findings-settings`,
+  );
+  return Number(settings.spentUsdMicros ?? 0);
 };
-const note = (what: string, v: unknown) =>
+const note = (what: string, v: unknown) => {
   test.info().annotations.push({ type: what, description: JSON.stringify(v) });
+  console.log(`NOTE ${what} ${JSON.stringify(v)}`);
+};
 
 test.beforeAll(async () => {
   workspaceId = (await call("GET", "/v1/workspaces")).workspaces[0].id;
