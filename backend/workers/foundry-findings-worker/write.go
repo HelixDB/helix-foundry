@@ -66,8 +66,12 @@ func (rc *runCtx) writeOf(v findings.Verified, event findings.Event) (store.Foun
 	for i, t := range c.Targets {
 		targets[i] = targetJSON{Type: t.Type, ID: t.ID, Key: string(t.Key), Label: t.Label}
 	}
+	challenge := c.Challenge
+	if challenge == "" {
+		challenge = model.ChallengeNone
+	}
 	w := store.FoundryFindingWrite{
-		Fingerprint: v.Fingerprint, Event: event, Kind: c.Body.Kind(), Family: c.Family, Tab: c.Tab, Origin: c.Origin.Name(), Challenge: c.Challenge,
+		Fingerprint: v.Fingerprint, Event: event, Kind: c.Body.Kind(), Family: c.Family, Tab: c.Tab, Origin: c.Origin.Name(), Challenge: challenge,
 		Score: v.Scores.Value(), Relevance: v.Scores.Relevance, Magnitude: v.Scores.Magnitude, Confidence: v.Scores.Confidence, Novelty: v.Scores.Novelty,
 		Template: string(c.Proof.Text.Template),
 		Text:     segmentsJSON(c.Proof.Text.Segments(rc.names)), Body: body, Targets: jsonOf(targets), Context: jsonOf(v.Context), ReadKeys: jsonOf(v.ReadKeys),

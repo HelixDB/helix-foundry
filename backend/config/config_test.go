@@ -1368,3 +1368,44 @@ func TestCompanyResearchDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestFindingsConfig(t *testing.T) {
+	d := Defaults().Foundry.Findings
+	if !d.Enabled || !d.Agent.Enabled || d.Agent.MonthlyUSD != 10 || d.HTTP.Listen != ":8105" {
+		t.Fatalf("defaults = %+v", d)
+	}
+	if got := (FindingsAgentConfig{MonthlyUSD: 20}).MonthlyMicros(); got != 20_000_000 {
+		t.Fatalf("$20 is %d micros", got)
+	}
+	if got := (FindingsAgentConfig{MonthlyUSD: 0.1234565}).MonthlyMicros(); got != 123457 {
+		t.Fatalf("micros round to the nearest: %d", got)
+	}
+	for name, tc := range map[string]struct {
+		set    func(*FindingsConfig)
+		worker bool
+		want   string
+	}{
+		"the defaults":                      {func(*FindingsConfig) {}, true, ""},
+		"off, nothing is checked":           {func(f *FindingsConfig) { *f = FindingsConfig{} }, true, ""},
+		"no listener for the worker":        {func(f *FindingsConfig) { f.HTTP.Listen = "" }, true, "foundry.findings.http.listen"},
+		"no listener is the API's business": {func(f *FindingsConfig) { f.HTTP.Listen = "" }, false, ""},
+		"a month with no money":             {func(f *FindingsConfig) { f.Agent.MonthlyUSD = 0 }, false, "monthly_usd"},
+		"a negative month":                  {func(f *FindingsConfig) { f.Agent.MonthlyUSD = -1 }, false, "monthly_usd"},
+		"an infinite month":                 {func(f *FindingsConfig) { f.Agent.MonthlyUSD = math.Inf(1) }, false, "monthly_usd"},
+		"no model half, no month to check":  {func(f *FindingsConfig) { f.Agent = FindingsAgentConfig{} }, true, ""},
+	} {
+		f := d
+		tc.set(&f)
+		err := f.Validate(tc.worker)
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%s: %v", name, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%s: err = %v, want it to name %s", name, err, tc.want)
+		}
+	}
+	// The worker calls models, so its role asks for a sealed AI setting like the other model workers'.
+	if !(Roles{FindingsWorker: true}).modelCalls() || (Roles{}).modelCalls() {
+		t.Fatal("the findings worker is a model-calling role")
+	}
+}
