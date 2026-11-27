@@ -32,7 +32,18 @@ func newFindingsFixture(t *testing.T, tag string) findingsFixture {
 	db := store.NewMySQL(testDB, hostWorkspaces{})
 	f := foundryFixture{db: db, ontology: sampleOntology(t, db, id26("FWS-"+tag), tag)}
 	v := f.currentLoad(t, tag, customerTOML)
+	t.Cleanup(func() { clearFindingsWorkspace(f.ontology.WorkspaceID) })
 	return findingsFixture{foundryFixture: f, loadID: id26("FJ-" + tag), versionID: v.ID}
+}
+
+// clearFindingsWorkspace deletes what a findings test left in its workspace
+// (the tables are not emptied between these tests): queued graph jobs too, as
+// a claim takes any.
+func clearFindingsWorkspace(workspaceID string) {
+	for _, table := range []string{"foundry_load_jobs", "foundry_goals", "foundry_finding_spend", "foundry_findings_settings", "foundry_finding_owed",
+		"foundry_finding_runs", "foundry_findings", "foundry_finding_series", "foundry_finding_hypotheses", "foundry_finding_visibility"} {
+		_, _ = testDB.Exec("DELETE FROM "+table+" WHERE workspace_id=?", workspaceID)
+	}
 }
 
 // another is a second ontology of the workspace, with its own current load.

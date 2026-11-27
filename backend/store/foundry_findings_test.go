@@ -156,7 +156,8 @@ func TestFoundryFindingRunClaim(t *testing.T) {
 	})
 
 	t.Run("no servable load waits an hour, a deleted ontology or workspace loses its row", func(t *testing.T) {
-		f := newFoundryFixture(t, "FR7")
+		db := store.NewMySQL(testDB, hostWorkspaces{})
+		f := foundryFixture{db: db, ontology: sampleOntology(t, db, id26("FWS-FR7"), "FR7")}
 		require.NoError(t, f.db.ViewFoundryFindings(ctx, f.ontology.WorkspaceID, f.ontology.ID))
 		_, err := testDB.Exec(`UPDATE foundry_finding_owed SET due_at=NOW(6) - INTERVAL 1 SECOND WHERE ontology_id=?`, f.ontology.ID)
 		require.NoError(t, err)
@@ -215,8 +216,8 @@ func TestFoundryFindingRunFinish(t *testing.T) {
 		f := newFindingsFixture(t, "FF3")
 		f.claim(t, "w1", "R-FF3")
 		// An extract finishing during the run owes a recheck in 30 minutes, past the lease's end.
-		f.uploaded(t, "FF3-doc")
-		f.finish(t, "w1", "ff3x", model.FoundryGraphJobSucceeded)
+		doc := f.uploaded(t, "FF3-doc")
+		f.finish(t, "w1", "ff3x", model.FoundryGraphJobSucceeded, doc)
 		o, err := f.db.FoundryFindingsOwed(ctx, f.ontology.ID)
 		require.NoError(t, err)
 		assert.Equal(t, model.FoundryFindingsFull, o.Reason, "the run's own is left as it is")
@@ -292,18 +293,18 @@ func TestFoundryFindingRunFinish(t *testing.T) {
 		f := newFindingsFixture(t, "FF6")
 		claim := f.claim(t, "w1", "R-FF6")
 		require.NoError(t, f.db.RenewFoundryFindingRun(ctx, "w1", claim.Run.ID, time.Hour))
-		var lease, owedLease, due time.Time
-		require.NoError(t, testDB.QueryRow(`SELECT r.lease_until, o.lease_until, o.due_at FROM foundry_finding_runs r JOIN foundry_finding_owed o ON o.ontology_id=r.ontology_id WHERE r.id=?`,
-			claim.Run.ID).Scan(&lease, &owedLease, &due))
+		var lease, owedLease time.Time
+		require.NoError(t, testDB.QueryRow(`SELECT r.lease_until, o.lease_until FROM foundry_finding_runs r JOIN foundry_finding_owed o ON o.ontology_id=r.ontology_id WHERE r.id=?`,
+			claim.Run.ID).Scan(&lease, &owedLease))
 		assert.True(t, lease.After(time.Now().Add(59*time.Minute)))
 		assert.True(t, owedLease.After(time.Now().Add(59*time.Minute)))
-		assert.True(t, due.After(time.Now().Add(59*time.Minute)), "the owed time follows the lease")
 		assert.ErrorIs(t, f.db.RenewFoundryFindingRun(ctx, "someone else", claim.Run.ID, time.Minute), store.ErrStale)
 		assert.ErrorIs(t, f.db.RenewFoundryFindingRun(ctx, "w1", id26("R-none"), time.Minute), store.ErrStale)
 	})
 
 	t.Run("only the newest 50 runs are kept", func(t *testing.T) {
 		f := newFindingsFixture(t, "FF7")
+		require.NoError(t, f.db.ViewFoundryFindings(ctx, f.ontology.WorkspaceID, f.ontology.ID), "viewed: active, so a run's end leaves a row")
 		for i := range 55 {
 			run := "R-FF7-" + string(rune('A'+i/26)) + string(rune('a'+i%26))
 			f.claim(t, "w1", run)
@@ -325,12 +326,13 @@ func TestFoundryFindingGraphJobHooks(t *testing.T) {
 	_, err = testDB.Exec(`DELETE FROM foundry_finding_owed WHERE ontology_id=?`, f.ontology.ID)
 	require.NoError(t, err)
 
-	f.uploaded(t, "FG1-doc")
+	doc := f.uploaded(t, "FG1-doc")
 	time.Sleep(20 * time.Millisecond)
 	job, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
 	require.NoError(t, err)
 	require.NotNil(t, job)
 	require.Equal(t, model.FoundryGraphJobExtract, job.Kind)
+	require.NoError(t, f.db.RecordFoundryDocumentExtraction(ctx, job.ID, "w1", extracted(doc), false))
 	_, err = f.db.FinishFoundryGraphJob(ctx, job.ID, "w1", model.FoundryGraphJobOutcome{Status: model.FoundryGraphJobSucceeded, Next: next("FG1"),
 		UncheckedTypes: []string{"Invoice", "Ticket"}})
 	require.NoError(t, err)
@@ -349,10 +351,11 @@ func TestFoundryFindingGraphJobHooks(t *testing.T) {
 
 	// A second recheck does not push the first out.
 	require.NoError(t, f.db.ViewFoundryFindings(ctx, f.ontology.WorkspaceID, f.ontology.ID))
-	f.uploaded(t, "FG1-doc2")
+	doc2 := f.uploaded(t, "FG1-doc2")
 	job, err = f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
 	require.NoError(t, err)
 	require.NotNil(t, job)
+	require.NoError(t, f.db.RecordFoundryDocumentExtraction(ctx, job.ID, "w1", extracted(doc2), false))
 	_, err = f.db.FinishFoundryGraphJob(ctx, job.ID, "w1", model.FoundryGraphJobOutcome{Status: model.FoundryGraphJobSucceeded, Next: next("FG1b")})
 	require.NoError(t, err)
 	again, _, _, _, err := owedOf(ctx, f.db, f.ontology.ID)

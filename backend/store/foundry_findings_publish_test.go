@@ -319,7 +319,7 @@ func TestFoundryFindingCaps(t *testing.T) {
 		assert.Equal(t, "new", status(f.finding(t, "new")), "the newcomer ranks high")
 	})
 
-	t.Run("past 500 open findings the lowest ranked go stale, accepted decisions stay", func(t *testing.T) {
+	t.Run("past 500 open findings (accepted ones count) the lowest ranked go stale, accepted decisions stay", func(t *testing.T) {
 		f := newFindingsFixture(t, "FC3")
 		for i := range 505 {
 			f.rawFinding(t, fmt.Sprintf("%03d", i), "insight", "new", map[string]any{"relevance": 1.0, "magnitude": 0.1 + float64(i)/1000, "confidence": 1.0})
@@ -329,7 +329,7 @@ func TestFoundryFindingCaps(t *testing.T) {
 		f.claim(t, "w1", "R-FC3")
 		out := f.publish(t, "w1", "R-FC3")
 		assert.Len(t, out.CrowdedOut, 6)
-		assert.Equal(t, 500, count(t, `SELECT COUNT(*) FROM foundry_findings WHERE ontology_id=? AND status IN ('new', 'acknowledged')`, f.ontology.ID))
+		assert.Equal(t, 499, count(t, `SELECT COUNT(*) FROM foundry_findings WHERE ontology_id=? AND status IN ('new', 'acknowledged')`, f.ontology.ID))
 		assert.Equal(t, "accepted", status(f.finding(t, "acc")))
 	})
 

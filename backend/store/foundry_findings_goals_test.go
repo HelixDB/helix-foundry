@@ -73,10 +73,10 @@ func TestFoundryGoals(t *testing.T) {
 		for i := range 10 {
 			require.NoError(t, a.db.CreateFoundryGoal(ctx, a.goal(fmt.Sprintf("m%d", i), model.GoalUnmeasured{})))
 		}
-		assert.ErrorIs(t, a.db.CreateFoundryGoal(ctx, a.goal("m10", model.GoalUnmeasured{})), store.ErrLimitExceeded)
+		assert.ErrorIs(t, a.db.CreateFoundryGoal(ctx, a.goal("x", model.GoalUnmeasured{})), store.ErrLimitExceeded)
 		// An archived goal makes room.
 		require.NoError(t, a.db.ArchiveFoundryGoal(ctx, a.ontology.WorkspaceID, a.ontology.ID, id26("G-m0")))
-		require.NoError(t, a.db.CreateFoundryGoal(ctx, a.goal("m10", model.GoalUnmeasured{})))
+		require.NoError(t, a.db.CreateFoundryGoal(ctx, a.goal("x", model.GoalUnmeasured{})))
 
 		b := a.another(t, "GL2b")
 		require.NoError(t, b.db.CreateFoundryGoal(ctx, b.goal("h1", hunt(`{"c":1}`))))
@@ -84,13 +84,13 @@ func TestFoundryGoals(t *testing.T) {
 		c := a.another(t, "GL2c")
 		require.NoError(t, c.db.CreateFoundryGoal(ctx, c.goal("h3", hunt(`{"c":3}`))))
 		assert.ErrorIs(t, c.db.CreateFoundryGoal(ctx, c.goal("h4", hunt(`{"c":4}`))), store.ErrLimitExceeded, "three hunts in the workspace, across its ontologies")
-		require.NoError(t, c.db.CreateFoundryGoal(ctx, c.goal("m1", model.GoalMetric{Query: []byte(`{}`), Pointer: "/count"})), "a metric is no hunt")
+		require.NoError(t, c.db.CreateFoundryGoal(ctx, c.goal("mm", model.GoalMetric{Query: []byte(`{}`), Pointer: "/count"})), "a metric is no hunt")
 		// An archived hunt makes room for another workspace-wide.
 		require.NoError(t, b.db.ArchiveFoundryGoal(ctx, b.ontology.WorkspaceID, b.ontology.ID, id26("G-h1")))
 		require.NoError(t, c.db.CreateFoundryGoal(ctx, c.goal("h4", hunt(`{"c":4}`))))
 		// Another workspace is not counted.
 		other := newFindingsFixture(t, "GL2d")
-		require.NoError(t, other.db.CreateFoundryGoal(ctx, other.goal("h1", hunt(`{"c":1}`))))
+		require.NoError(t, other.db.CreateFoundryGoal(ctx, other.goal("o1", hunt(`{"c":1}`))))
 	})
 
 	t.Run("two replicas creating the last hunt: one wins", func(t *testing.T) {
