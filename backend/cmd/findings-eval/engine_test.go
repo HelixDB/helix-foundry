@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -56,5 +57,43 @@ func TestTheEngineSaysWhatFillsATypeAndWhereItsDataEnds(t *testing.T) {
 	}
 	if got.Ends["Invoice"].String() != "2026-10-27" {
 		t.Fatalf("a type with no sync recorded ends on the day asked: %v", got.Ends)
+	}
+}
+
+// A read a model writes is refused in the engine's words when the engine's parser refuses it, and goes on to the recording
+// when it does not.
+func TestValidatingWorldRefusesWhatTheEngineRefuses(t *testing.T) {
+	engine := os.Getenv("FINDINGS_RECORD_ENGINE")
+	if engine == "" {
+		t.Skip("FINDINGS_RECORD_ENGINE names an ontology agent binary")
+	}
+	version, err := versionOf(filepath.Join("..", "..", "sample", "acme.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, helix, stop, err := startEngine(engine)
+	defer stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := findings.MustDay("2026-10-27")
+	v := validating{world: newWorld(findings.Stamp{LoadID: "load_record", AskedOn: asked}), client: client, helix: helix, version: version}
+	rep, err := v.Read(context.Background(), []json.RawMessage{
+		json.RawMessage(`{"query":{"start":{"type":"Invoice","bogus":1},"return":{"count":{}}}}`),
+		json.RawMessage(`{"query":{"start":{"type":"Invoice"},"return":{"count":{}}}}`),
+		json.RawMessage(`{"nope":{}}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	why, refused := rep.Outcomes[0].(findings.Refused)
+	if !refused || !strings.Contains(why.Why, "bogus") {
+		t.Fatalf("an unknown field was %#v", rep.Outcomes[0])
+	}
+	if f, unrecorded := rep.Outcomes[1].(findings.Failed); !unrecorded || f.Code != "not_recorded" {
+		t.Fatalf("a good query was %#v", rep.Outcomes[1])
+	}
+	if _, refused := rep.Outcomes[2].(findings.Refused); !refused {
+		t.Fatalf("a read of no kind was %#v", rep.Outcomes[2])
 	}
 }

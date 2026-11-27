@@ -41,7 +41,7 @@ func recordingPath(p paths, fixture, rec string) string {
 }
 
 // swarmCommand runs the swarm on a recording with the provider in the environment (or the scripted harness).
-func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScript bool, out, trace string) ([]score.Row, error) {
+func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScript bool, out, trace, engine string) ([]score.Row, error) {
 	if useScript {
 		return []score.Row{SelfTest(ctx)}, nil
 	}
@@ -78,7 +78,20 @@ func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScri
 	sc := selfScene()
 	sc.Stamp, sc.Schema, sc.Plan.Fills, sc.Tests = w.stamp, schema, schema.Fills, max(rep.Out.Tests, 1)
 	sc.Now = w.stamp.AskedOn.Time()
-	env := swarm.Env{Ask: set.Ask, Verify: set.Verify, Reader: w, Ledger: l, Notebook: &notebook{}, Gate: w.gate(sc), Scene: sc}
+	var reader swarm.Reader = w
+	if engine != "" {
+		client, helix, stop, err := startEngine(engine)
+		defer stop()
+		if err != nil {
+			return nil, err
+		}
+		version, err := versionOf(filepath.Join(p.root, "backend", "sample", fixture+".json"))
+		if err != nil {
+			return nil, err
+		}
+		reader = validating{world: w, client: client, helix: helix, version: version}
+	}
+	env := swarm.Env{Ask: set.Ask, Verify: set.Verify, Reader: reader, Ledger: l, Notebook: &notebook{}, Gate: w.gate(sc), Scene: sc}
 	var signals []findings.Signal
 	forbidden := findings.Forbidden{}
 	for _, o := range rep.Observed {

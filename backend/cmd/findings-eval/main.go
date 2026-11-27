@@ -5,6 +5,7 @@
 //	go run ./backend/cmd/findings-eval gates            every deterministic gate, one table
 //	go run ./backend/cmd/findings-eval swarm            the swarm on the Acme recording, a real provider (key in the env)
 //	go run ./backend/cmd/findings-eval swarm --scripted the same harness with a scripted model: no key
+//	go run ./backend/cmd/findings-eval swarm --validate [--engine bin] [--trace f]   the model's reads held to the engine's parser; every model call written to f
 //	go run ./backend/cmd/findings-eval hunter --fixture vc [--scripted] [--runs 3]
 //	go run ./backend/cmd/findings-eval drafts [--scripted|--live]   score the hunt drafts (replay of the recording by default)
 //	go run ./backend/cmd/findings-eval precision [--findings f.json]   the swarm's precision@5 by an LLM judge, checked against hand labels
@@ -51,6 +52,7 @@ func run(args []string) int {
 	only := fs.String("only", "", "replay: print only the signals whose family, key or words hold this text")
 	engine := fs.String("engine", cmp.Or(os.Getenv("FINDINGS_RECORD_ENGINE"), "ontology-agent"), "record: the ontology agent binary that plans each recording's catalogue (the build the stack ran)")
 	out := fs.String("out", "", "swarm: write the verified findings' words here, for hand labelling")
+	validate := fs.Bool("validate", false, "swarm: hold each read a model writes to the ontology agent named by --engine, and refuse what it refuses")
 	trace := fs.String("trace", "", "swarm: write every model call (what it was shown, what it wrote, why it stopped) to this file, one JSON line each")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 64
@@ -65,7 +67,7 @@ func run(args []string) int {
 	case "gates":
 		rows = Gates(ctx, newPaths(r), *noGo)
 	case "swarm":
-		rows, err = swarmCommand(ctx, newPaths(r), *fixture, *rec, *scripted, *out, *trace)
+		rows, err = swarmCommand(ctx, newPaths(r), *fixture, *rec, *scripted, *out, *trace, engineOf(*validate, *engine))
 	case "record":
 		return recordCommand(newPaths(r), *dump, *check, *prefix, *engine)
 	case "labels":
@@ -102,6 +104,14 @@ func run(args []string) int {
 		}
 	}
 	return 2
+}
+
+// engineOf is the engine swarm holds a model's reads to: the one named, when it is asked to.
+func engineOf(validate bool, engine string) string {
+	if validate {
+		return engine
+	}
+	return ""
 }
 
 // repoRoot is the directory with backend/go.mod, from root or the working directory up.

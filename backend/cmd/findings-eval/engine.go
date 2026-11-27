@@ -27,60 +27,12 @@ import (
 // The engine starts at the first plan asked; stop ends it.
 func enginePlans(engine string) (plan score.PlanReader, stop func()) {
 	var client *ontologyagent.Client
-	var cleanup []func()
 	var helixURL string
+	stop = func() {}
 	start := func() error {
-		helix := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = io.Copy(io.Discard, r.Body)
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"m": []any{map[string]any{
-				"ontology_version": "draft", "node_labels": []string{}, "edge_labels": []string{}, "deleting": false, "indexes": nil,
-			}}})
-		}))
-		cleanup = append(cleanup, helix.Close)
-		helixURL = helix.URL
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			return err
-		}
-		addr := l.Addr().String()
-		if err := l.Close(); err != nil {
-			return err
-		}
-		files, err := os.MkdirTemp("", "findings-eval-engine-")
-		if err != nil {
-			return err
-		}
-		cleanup = append(cleanup, func() { os.RemoveAll(files) })
-		cmd := exec.Command(engine, "serve", "--files-root", files, "--addr", addr)
-		cmd.Stderr = os.Stderr
-		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("start %s: %w (record needs the ontology agent the stack ran: --engine or FINDINGS_RECORD_ENGINE)", engine, err)
-		}
-		cleanup = append(cleanup, func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-		c, err := ontologyagent.Dial(addr)
-		if err != nil {
-			return err
-		}
-		cleanup = append(cleanup, func() { _ = c.Close() })
-		// the server takes a moment to listen
-		for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_, err = c.Info(ctx)
-			cancel()
-			if err == nil {
-				client = c
-				return nil
-			}
-			if time.Now().After(deadline) {
-				return fmt.Errorf("the ontology agent did not come up: %w", err)
-			}
-		}
-	}
-	stop = func() {
-		for i := len(cleanup) - 1; i >= 0; i-- {
-			cleanup[i]()
-		}
+		var err error
+		client, helixURL, stop, err = startEngine(engine)
+		return err
 	}
 	return func(v score.PlanVersion, asked string, syncs map[string]string) (json.RawMessage, error) {
 		if client == nil {
@@ -92,14 +44,7 @@ func enginePlans(engine string) (plan score.PlanReader, stop func()) {
 		if err != nil {
 			return nil, err
 		}
-		request, err := json.Marshal(ontologyagent.ReadRequest{
-			RequestID: "record-" + asked, Database: "record", Load: "load_record",
-			OntologyTOML: v.OntologyTOML, OntologyVersion: "draft", MappingsTOML: v.MappingsTOML,
-			Helix:   ontologyagent.HelixTarget{URL: helixURL, Token: "none", MaxRequestBytes: 1 << 20, TimeoutSecs: 5},
-			AskedAt: asked,
-			Budget:  ontologyagent.ReadBudget{Rounds: 64, Facts: 200000, PerList: 10000, Instances: 2000000, ScanEntities: 20000, WallMS: 60000},
-			Reads:   reads,
-		})
+		request, err := engineRequest(v, helixURL, asked, reads)
 		if err != nil {
 			return nil, err
 		}
@@ -122,5 +67,77 @@ func enginePlans(engine string) (plan score.PlanReader, stop func()) {
 			return nil, fmt.Errorf("the engine refused the catalogue: %s", parsed.Results[0].Error)
 		}
 		return parsed.Results[0].OK, nil
-	}, stop
+	}, func() { stop() }
+}
+
+// engineRequest is a read request of reads over a version, against a Helix stand-in at helixURL.
+func engineRequest(v score.PlanVersion, helixURL, asked string, reads ontologyagent.Reads) ([]byte, error) {
+	return json.Marshal(ontologyagent.ReadRequest{
+		RequestID: "record-" + asked, Database: "record", Load: "load_record",
+		OntologyTOML: v.OntologyTOML, OntologyVersion: "draft", MappingsTOML: v.MappingsTOML,
+		Helix:   ontologyagent.HelixTarget{URL: helixURL, Token: "none", MaxRequestBytes: 1 << 20, TimeoutSecs: 5},
+		AskedAt: asked,
+		Budget:  ontologyagent.ReadBudget{Rounds: 64, Facts: 200000, PerList: 10000, Instances: 2000000, ScanEntities: 20000, WallMS: 60000},
+		Reads:   reads,
+	})
+}
+
+// startEngine starts the ontology agent binary on a free port, with a one-marker Helix stand-in (a read checks the
+// load's marker first), and returns its client, the stand-in's URL and a stop that ends both. The server takes a moment
+// to listen.
+func startEngine(engine string) (client *ontologyagent.Client, helixURL string, stop func(), err error) {
+	var cleanup []func()
+	stop = func() {
+		for i := len(cleanup) - 1; i >= 0; i-- {
+			cleanup[i]()
+		}
+	}
+	defer func() {
+		if err != nil {
+			stop()
+		}
+	}()
+	helix := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"m": []any{map[string]any{
+			"ontology_version": "draft", "node_labels": []string{}, "edge_labels": []string{}, "deleting": false, "indexes": nil,
+		}}})
+	}))
+	cleanup = append(cleanup, helix.Close)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, "", stop, err
+	}
+	addr := l.Addr().String()
+	if err := l.Close(); err != nil {
+		return nil, "", stop, err
+	}
+	files, err := os.MkdirTemp("", "findings-eval-engine-")
+	if err != nil {
+		return nil, "", stop, err
+	}
+	cleanup = append(cleanup, func() { os.RemoveAll(files) })
+	cmd := exec.Command(engine, "serve", "--files-root", files, "--addr", addr)
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		return nil, "", stop, fmt.Errorf("start %s: %w (record needs the ontology agent the stack ran: --engine or FINDINGS_RECORD_ENGINE)", engine, err)
+	}
+	cleanup = append(cleanup, func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	c, err := ontologyagent.Dial(addr)
+	if err != nil {
+		return nil, "", stop, err
+	}
+	cleanup = append(cleanup, func() { _ = c.Close() })
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, err = c.Info(ctx)
+		cancel()
+		if err == nil {
+			return c, helix.URL, stop, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, "", stop, fmt.Errorf("the ontology agent did not come up: %w", err)
+		}
+	}
 }
