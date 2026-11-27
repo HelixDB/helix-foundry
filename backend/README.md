@@ -271,6 +271,8 @@ cd backend
 go run ./cmd/findings-eval gates            # every gate; add --no-go to skip the Go tests that are gates
 go run ./cmd/findings-eval swarm --scripted # the swarm harness on a scripted model: no key, runs in CI
 go run ./cmd/findings-eval hunter --fixture vc --scripted
+go run ./cmd/findings-eval drafts            # the hunt drafts: replay of findings/testdata/vc/drafts.record.json; --scripted, or --live to draft with the provider in the environment and record it
+go run ./cmd/findings-eval precision --findings f.json   # the swarm's precision@5 by an LLM judge (f.json from `swarm --out`), checked against tests/findings/acme/labels.json
 ```
 
 | Gate | Where it runs | Pass means |
@@ -278,7 +280,11 @@ go run ./cmd/findings-eval hunter --fixture vc --scripted
 | Planted Acme (P1–P5, P9–P13 recall; P6 suppressed, P7 retargeted; P8, P14; fingerprint churn) | `gates`, `go test ./findings -run TestDetectRecorded` on `findings/testdata/acme` | the numbers equal the generator's SQL (`local/acme/eval/planted.json`) |
 | VC missed deals (leads = the predicate on the base, +7d and +14d snapshots, no-AI and model paths; X-plants never leads; X6 never re-raised; V3 cites a Press span; success coverage; T1–T6; 5k) | `gates` on `findings/testdata/vc` | precision and recall 100% against `tests/findings/vc/planted.json` |
 | Gate mutation | `go test ./findings -run TestGateMutationSweep -v` (`gate_mutation_test.go`) | every mutation of every gold finding is rejected: `GATE-MUTATION-TOTAL n/n` |
-| Leak matrix | `go test ./api -run TestFindingsLeakMatrix` (`findings_leak_test.go`) | 90 cells (grantee × family × reach × evidence kind × free text, with the counts around them) leak nothing through the API's `admit` path |
+| Leak matrix | `go test ./api -run 'TestFindingsLeakMatrix|TestLeadOnAFundingSource|TestLeakMatrixNegativeControl'` (`findings_leak_test.go`, `findings_leak_surfaces_test.go`), `./agent` (`findings_leak_test.go`), `./workers/foundry-automation-worker` (`findings_leak_test.go`) | 90 cells (grantee × family × reach × evidence kind × free text, with the counts around them) leak nothing through the API's `admit` path, nor through the MCP tools, Founder threads (`drew`) or the `finding_opened` trigger; a lead resting on a funding source the grantee lacks is refused; with `admit` forced to say whole every cell beyond reach leaks (the negative control) |
+| Lead lifecycle | `go test ./workers/foundry-findings-worker -run TestLeadLifecycleOnTheRealStore` (needs MySQL) | 100 open leads over 6 weekly runs: none unmeasured, none `NotRechecked`, no repeat `finding_opened`, a closed gap goes `Stale{Acted}` |
+| Spend | `go test ./findings/swarm -run 'TestTwoReplicas|TestSoak|TestTheSwarmAndTheHunts'` | a retried fake model under 2 replicas overshoots the month by 0; 100 runs stay within $2 a swarm run and $1.25 a hunt goal; the 60% split starves neither side |
+| Hunt drafts | `drafts` (the `api` package's `TestDraftScoring` runs the drafting path of `DraftFoundryHunt`; `score.VCEngine` answers the drafted criteria over `tests/findings/vc/vc.sql`) | recall ≥ 0.8 and precision ≥ 0.9 averaged over `tests/findings/vc/drafts.json`; a scripted drafter that returns the confirmed hunt for every text must fail it |
+| Swarm precision@5 | `precision` | the judge's count of the five best findings worth acting on, and its agreement with 50 hand labels (`tests/findings/acme/labels.json`: `{"labels":[{"text":"…","useful":true}]}`); pending until a person writes the labels |
 | Null fixtures, history goldens (P15, P16, E1) | core's tests, run by `gates` | the goldens equal; at most 1 null promotion in 200 |
 | Swarm and hunter harness | `gates`, `swarm --scripted`, `hunter --scripted` | the real gate rejects forged proposals, a bluff changes nothing, caps stop only model work, a no-op model scores 0 |
 | Swarm and hunters with a model | `swarm`, `hunter --fixture vc` | decisions proven, refuter outcomes, gate drops by reason, cost per run against the caps, no number or noun from model text, injected text (X9, X14) produces no finding; V6, V7 and X13 proposed within 3 runs against a no-op baseline of 0 |
