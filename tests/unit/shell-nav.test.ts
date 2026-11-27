@@ -108,12 +108,14 @@ describe("activeSection", () => {
 });
 
 describe("what a section shows beside the page", () => {
-  it("puts Ask's threads, the dashboards and the workflows in the sidebar, under the sections", () => {
+  it("puts Ask's threads, the decisions, the dashboards and the workflows in the sidebar, under the sections", () => {
     expect(Object.keys(sectionSidebars).sort()).toEqual([
       "ask",
       "automations",
       "dashboards",
+      "decisions",
     ]);
+    expect(sectionSidebars.decisions?.label).toBe("Decisions");
     expect(sectionSidebars.ask?.label).toBe("Analyst threads");
     expect(sectionSidebars.dashboards?.label).toBe("Dashboards");
     expect(sectionSidebars.automations?.label).toBe("Workflows");
