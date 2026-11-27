@@ -2,6 +2,7 @@ package findings
 
 import (
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -20,7 +21,7 @@ type longSeries struct {
 
 func (d *dctx) longTrend() {
 	rawTrend := map[string]bool{} // at most one raw volume trend per type
-	for _, m := range d.measures(model.FamilyLongTrend) {
+	for _, m := range rawFirst(d.measures(model.FamilyLongTrend)) {
 		parts := KeyParts(m.Key)
 		switch parts[0] {
 		case "series":
@@ -44,6 +45,62 @@ func (d *dctx) longTrend() {
 			d.longOne(ls, of[1], of[2], of[4], rawTrend)
 		}
 	}
+}
+
+// rawFirst orders a type's raw count series so that the one that carries its volume trend is tried first: the date
+// prop that dates the most entities (a volume counts the type's entities), then the one whose entities are dated
+// earliest on average (the date they arrive at, before the dates their life runs through), then key order. The
+// order of everything else, and between types, is the key order.
+func rawFirst(ms []Measure) []Measure {
+	type rank struct {
+		ty      string
+		counted uint64
+		mean    float64
+	}
+	ranks := map[string]rank{}
+	for _, m := range ms {
+		parts := KeyParts(m.Key)
+		if parts[0] != "series" || len(parts) < 5 || parts[4] != "count" {
+			continue
+		}
+		a, ok := m.Usable()
+		if !ok {
+			continue
+		}
+		g, err := a.Groups()
+		if err != nil {
+			continue
+		}
+		r := rank{ty: parts[1]}
+		var dated uint64
+		for _, x := range g.Groups {
+			r.counted += x.Count
+			if p, ok := ParseBucket(x.Key); ok && !x.Null {
+				r.mean += float64(x.Count) * float64(p.Start)
+				dated += x.Count
+			}
+		}
+		if dated > 0 {
+			r.mean /= float64(dated)
+		}
+		ranks[m.Key] = r
+	}
+	place := map[string]int{}
+	for _, a := range ms {
+		ra, ok := ranks[a.Key]
+		if !ok {
+			continue
+		}
+		for _, b := range ms {
+			if rb, ok := ranks[b.Key]; ok && rb.ty == ra.ty && (rb.counted > ra.counted ||
+				rb.counted == ra.counted && (rb.mean < ra.mean || rb.mean == ra.mean && b.Key < a.Key)) {
+				place[a.Key]++
+			}
+		}
+	}
+	out := slices.Clone(ms)
+	slices.SortStableFunc(out, func(a, b Measure) int { return place[a.Key] - place[b.Key] })
+	return out
 }
 
 func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]bool) {

@@ -248,6 +248,37 @@ func TestLongTrendRampAndSegmentShare(t *testing.T) {
 		}
 		require.Equal(t, 1, n)
 	})
+	t.Run("the raw volume trend is the date prop that dates the most entities, then the earliest", func(t *testing.T) {
+		counts := func(from string, drop int) []int {
+			c := make([]int, 60)
+			for i := range c {
+				c[i] = int(math.Round(40*(1+0.25*float64(i)/12)*seasonal(i))) - drop
+			}
+			return c
+		}
+		series := func(f *detectFixture, key, from string, drop int) {
+			f.cur[key] = measure(key, model.FamilyLongTrend, []string{"Ticket"}, seriesAnswer(GrainMonth, from, monthEnd(from, 60), monthLabels(from, 60), counts(from, drop), 0), newState, today)
+		}
+		published := func(f *detectFixture) []string {
+			var ids []string
+			for _, s := range Detect(f.in()).Signals {
+				if s.Family == model.FamilyLongTrend {
+					ids = append(ids, s.Identities[0])
+				}
+			}
+			return ids
+		}
+		// closed_on sorts first but leaves some tickets undated (still open): opened_on carries the trend
+		f := newFixture()
+		series(f, "series|Ticket|closed_on|month|count", "2021-10-01", 1)
+		series(f, "series|Ticket|opened_on|month|count", "2021-10-01", 0)
+		require.Equal(t, []string{"series|Ticket|opened_on|count"}, published(f))
+		// as many entities dated, but closed_on's a month later: the earlier opened_on wins
+		f = newFixture()
+		series(f, "series|Ticket|closed_on|month|count", "2021-11-01", 0)
+		series(f, "series|Ticket|opened_on|month|count", "2021-10-01", 0)
+		require.Equal(t, []string{"series|Ticket|opened_on|count"}, published(f))
+	})
 	t.Run("an open finding is kept while it holds at the lower bar", func(t *testing.T) {
 		f, key := longFixture(60, func(i int) float64 { return 40 * (1 + 0.25*float64(i)/12) * seasonal(i) })
 		f.open[IdentityOf(key)] = true

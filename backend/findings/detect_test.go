@@ -156,6 +156,18 @@ func TestMix(t *testing.T) {
 			groupsAnswer(2, "Enterprise", 250, "SMB", 250), groupsAnswer(2, "Enterprise", 220, "SMB", 230))
 		require.Empty(t, signalIDs(Detect(f.in())))
 	})
+	t.Run("rows with no value are a group of the answer and count toward its coverage", func(t *testing.T) {
+		f := newFixture()
+		answer := func(enterprise, mid int) json.RawMessage {
+			return query(fmt.Sprintf(`{"kind":"fold","fns":["count"],"total":{"values":150,"results":{"count":150}},"groups":[{"key":"Mid-market","values":%d,"results":{"count":%d}},{"key":"SMB","values":43,"results":{"count":43}},{"key":null,"values":30,"results":{"count":30}},{"key":"Enterprise","values":%d,"results":{"count":%d}}],"total_groups":4}`, mid, mid, enterprise, enterprise))
+		}
+		f.add("count|Account", model.FamilyVolume, "Account", countAnswer(150), countAnswer(150))
+		f.add("values|Account|segment", model.FamilyMix, "Account", answer(42, 35), answer(24, 53))
+		out := Detect(f.in())
+		s := signalByFamily(t, out, model.FamilyMix, model.FindingChange)
+		requireVerified(t, f, out, s)
+		require.Equal(t, "The mix of segment on Account shifted: Enterprise went from 16% to 28% (12 pp).", textOf(s))
+	})
 	t.Run("too many groups", func(t *testing.T) {
 		f := newFixture()
 		f.add("count|Account", model.FamilyVolume, "Account", countAnswer(500), countAnswer(450))
