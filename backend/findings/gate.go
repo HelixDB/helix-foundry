@@ -949,7 +949,7 @@ func assemble(c *Candidate, run Run) *Rejected {
 // supportFloors are the thresholds a MinSupport may name: a sample size that is at least one.
 var supportFloors = map[string]bool{
 	"n_min": true, "group_min": true, "mix.n": true, "breaks.count": true, "conc.groups": true, "outlier.groups": true,
-	"hub.groups": true, "miss.leads": true, "emerging.min": true, "project.min": true,
+	"hub.groups": true, "miss.leads": true, "bulk.count": true, "emerging.min": true, "project.min": true,
 }
 
 // familyConsts are the thresholds each family of detector may use (besides the shared ones); an agent's claims
@@ -969,7 +969,7 @@ var familyConsts = map[model.FindingFamily][]string{
 	model.FamilyHub:           {"hub.top1", "hub.groups", "hub.shift"},
 	model.FamilySourceGap:     {"gap.share", "gap.count", "volume.rel", "volume.abs", "volume.k"},
 	model.FamilyGoalProgress:  {"volume.rel", "project.min"},
-	model.FamilyLongTrend:     {"alpha_open", "alpha_keep"},
+	model.FamilyLongTrend:     {"alpha_open", "alpha_keep", "bulk.share", "bulk.count"},
 	model.FamilyCohort:        {"z_open", "z_keep", "cohort.pp"},
 	model.FamilyHunt:          {"miss.leads", "z_open", "z_keep", "zero"},
 }
@@ -989,4 +989,23 @@ func constAllowed(c Candidate, name string) bool {
 		return true
 	}
 	return slices.Contains(familyConsts[c.Family], base)
+}
+
+// OneLead keeps one verified finding per fingerprint, the higher scoring (without novelty, which only orders
+// lists) and, at a tie, the first: lead twins (a company in `companies` and in `crm_companies`) share an
+// identity and so a fingerprint, and the better proof stands for both. Order is that of each fingerprint's first.
+func OneLead(vs []Verified) []Verified {
+	var out []Verified
+	at := map[string]int{}
+	for _, v := range vs {
+		i, seen := at[v.Fingerprint]
+		switch {
+		case !seen:
+			at[v.Fingerprint] = len(out)
+			out = append(out, v)
+		case v.Scores.Ranked() > out[i].Scores.Ranked():
+			out[i] = v
+		}
+	}
+	return out
 }

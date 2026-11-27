@@ -129,8 +129,12 @@ func TestLongTrendBulkDate(t *testing.T) {
 	f.add("count|Ticket", model.FamilyVolume, "Ticket", countAnswer(3600), nil)
 	out := Detect(f.in())
 	for _, s := range out.Signals {
-		require.NotEqual(t, model.FamilyLongTrend, s.Family, "an import day is dropped from series tests")
+		require.Equal(t, "bulk.import", string(s.Text.Template), "an import day is dropped from series tests, and Health says so")
 	}
+	s := signalByFamily(t, out, model.FamilyLongTrend, model.FindingInsight)
+	require.Equal(t, model.TabHealth, s.Tab)
+	requireVerified(t, f, out, s)
+	require.Equal(t, "1,500 Tickets share the date 2024-04-01, likely an import.", textOf(s))
 }
 
 func TestBulkDays(t *testing.T) {

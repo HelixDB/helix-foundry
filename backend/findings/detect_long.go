@@ -296,3 +296,45 @@ func (d *dctx) goalOffTrack() {
 		})
 	}
 }
+
+// ---- bulk dates ----
+
+// bulkDates says which days a date prop's rows pile up on (5% of them and at least 20): an import date. Series
+// tests drop its bucket and lead claims refuse it; Health says so, once per type and prop, by the prop's own
+// `Values` read.
+func (d *dctx) bulkDates() {
+	seen := map[string]bool{}
+	for _, m := range d.measures(model.FamilyLongTrend) {
+		parts := KeyParts(m.Key)
+		if parts[0] != "series" || len(parts) < 3 || seen[parts[1]+"|"+parts[2]] {
+			continue
+		}
+		seen[parts[1]+"|"+parts[2]] = true
+		ty, prop := parts[1], parts[2]
+		values, hasV := d.in.Cur["values|"+ty+"|"+prop]
+		count, hasC := d.in.Cur["count|"+ty]
+		if !hasV || !hasC || !usable(values) || !usable(count) {
+			continue
+		}
+		vg, err1 := mustAnswer(values).Groups()
+		n, err2 := mustAnswer(count).Count()
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		for _, day := range BulkDays(vg, n) {
+			i := groupIndex(vg, day.String())
+			d.try("bulk|"+ty+"|"+prop+"|"+day.String(), model.FamilyLongTrend, model.FindingInsight, func(b *builder) bool {
+				rows := b.ref(values, false, fmt.Sprintf("/result/groups/%d/count", i))
+				total := b.ref(count, false, cnt)
+				b.minSupport(rows, "bulk.count")
+				b.claim(Compare{L: Ratio{rows, total}, Op: Ge, R: b.th.C("bulk.share")})
+				b.sig.Tab = model.TabHealth
+				b.slot("n", rows, UnitCount{Type: ty})
+				b.slot("day", b.ref(values, false, fmt.Sprintf("/result/groups/%d/value", i)), UnitDate{})
+				b.sig.Text.Template = "bulk.import"
+				b.sig.Magnitude = 0.1
+				return true
+			})
+		}
+	}
+}

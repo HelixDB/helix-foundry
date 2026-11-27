@@ -123,21 +123,22 @@ func (d *dctx) flags() {
 func (d *dctx) concentration() {
 	for _, m := range d.measures(model.FamilyConcentration) {
 		d.foldShare(m, model.FamilyConcentration, "conc", "concentration.insight", "concentration.change",
-			func(i int) string { return fmt.Sprintf("/result/groups/%d/values/0", i) }, "/result/total/values/0", true)
+			func(i int) string { return fmt.Sprintf("/result/groups/%d/values/0", i) }, "/result/total/values/0", true, true)
 	}
 }
 
 func (d *dctx) hub() {
 	for _, m := range d.measures(model.FamilyHub) {
 		d.foldShare(m, model.FamilyHub, "hub", "hub.insight", "hub.change",
-			func(i int) string { return fmt.Sprintf("/result/groups/%d/count", i) }, "/result/total/count", false)
+			func(i int) string { return fmt.Sprintf("/result/groups/%d/count", i) }, "/result/total/count", false, false)
 	}
 }
 
 // foldShare is the rule of #8 and #12: the top group holds at least `<p>.top1` of the total (or, for
 // concentration, the top five hold `conc.top5`), with at least `<p>.groups` groups; a change is the top
-// share rising by `<p>.shift`.
-func (d *dctx) foldShare(m Measure, family model.FindingFamily, p, insightTpl, changeTpl string, valuePtr func(int) string, totalPtr string, top5 bool) {
+// share rising by `<p>.shift`. With minGroup, groups of fewer than GroupMin rows are left out: the top is the
+// first group that has that many, and each group counted is claimed to.
+func (d *dctx) foldShare(m Measure, family model.FindingFamily, p, insightTpl, changeTpl string, valuePtr func(int) string, totalPtr string, top5, minGroup bool) {
 	a, ok := m.Usable()
 	if !ok {
 		return
@@ -148,36 +149,58 @@ func (d *dctx) foldShare(m Measure, family model.FindingFamily, p, insightTpl, c
 	}
 	ty, prop := parts[1], parts[2]
 	g, err := a.Groups()
-	if err != nil || len(g.Groups) == 0 || g.Groups[0].Entity == nil || g.Total == nil {
+	if err != nil || g.Total == nil {
 		return
 	}
-	top := *g.Groups[0].Entity
+	countPtr := func(i int) string { return fmt.Sprintf("/result/groups/%d/count", i) }
+	// eligible are the places of the groups that count, top first
+	eligible := func(g Groups) []int {
+		var out []int
+		for i, x := range g.Groups {
+			if x.Entity != nil && (!minGroup || x.Count >= GroupMin) {
+				out = append(out, i)
+			}
+		}
+		return out
+	}
+	idx := eligible(g)
+	if len(idx) == 0 {
+		return
+	}
+	top := *g.Groups[idx[0]].Entity
 	target := []Target{{Type: top.Type, ID: top.ID, Key: ByEntityKey}}
-	setTop := func(b *builder) {
-		b.sig.Text.Slots["top"] = Slot{Unit: UnitEntity{Type: top.Type, ID: top.ID}}
-		b.sig.Targets = target
-	}
-	share := func(b *builder, mm Measure, recorded bool) Operand {
-		return Ratio{b.ref(mm, recorded, valuePtr(0)), b.ref(mm, recorded, totalPtr)}
-	}
 	groupsMin := p + ".groups"
+	// support claims the groups counted have enough rows
+	support := func(b *builder, mm Measure, places []int, recorded bool) {
+		if !minGroup {
+			return
+		}
+		for _, i := range places {
+			b.minSupport(b.ref(mm, recorded, countPtr(i)), "group_min")
+		}
+	}
 	build := func(topN int) func(b *builder) bool {
 		return func(b *builder) bool {
 			b.minSupport(b.ref(m, false, "/result/total_groups"), groupsMin)
-			var num Operand = b.ref(m, false, valuePtr(0))
+			places := idx[:1]
 			if topN == 5 {
-				if len(g.Groups) < 5 {
+				if len(idx) < 5 {
 					return false
 				}
-				refs := make([]Operand, 5)
-				for i := range refs {
-					refs[i] = b.ref(m, false, valuePtr(i))
-				}
+				places = idx[:5]
+			}
+			support(b, m, places, false)
+			refs := make([]Operand, len(places))
+			for i, pl := range places {
+				refs[i] = b.ref(m, false, valuePtr(pl))
+			}
+			var num Operand = refs[0]
+			if topN == 5 {
 				num = Sum{refs}
 			}
 			total := b.ref(m, false, totalPtr)
 			b.claim(Compare{L: Ratio{num, total}, Op: Ge, R: b.th.C(p + map[int]string{1: ".top1", 5: ".top5"}[topN])})
-			b.claim(Ranked{E: b.ref(m, false, valuePtr(0)).E, Entity: top, Within: 1})
+			b.claim(Ranked{E: b.ref(m, false, valuePtr(idx[0])).E, Entity: top, Within: idx[0] + 1})
 			b.slotName("ty", NameType, "", ty)
 			if family == model.FamilyHub {
 				b.slotName("link", NameLink, ty, prop)
@@ -186,7 +209,8 @@ func (d *dctx) foldShare(m Measure, family model.FindingFamily, p, insightTpl, c
 			}
 			b.slot("share", Ratio{num, total}, UnitPercent{})
 			b.sig.Text.Template = TemplateID(insightTpl)
-			setTop(b)
+			b.sig.Text.Slots["top"] = Slot{Unit: UnitEntity{Type: top.Type, ID: top.ID}}
+			b.sig.Targets = target
 			b.sig.Magnitude = clamp01(b.num(Ratio{num, total}))
 			return true
 		}
@@ -199,12 +223,17 @@ func (d *dctx) foldShare(m Measure, family model.FindingFamily, p, insightTpl, c
 	if !ok {
 		return
 	}
-	if bg, err := mustAnswer(base).Groups(); err != nil || len(bg.Groups) == 0 || bg.Total == nil {
+	bg, err := mustAnswer(base).Groups()
+	bidx := eligible(bg)
+	if err != nil || bg.Total == nil || len(bidx) == 0 {
 		return
 	}
 	d.try(m.Identity, family, model.FindingChange, func(b *builder) bool {
 		b.minSupport(b.ref(m, false, "/result/total_groups"), groupsMin)
-		after, before := share(b, m, false), share(b, base, true)
+		support(b, m, idx[:1], false)
+		support(b, base, bidx[:1], true)
+		after := Ratio{b.ref(m, false, valuePtr(idx[0])), b.ref(m, false, totalPtr)}
+		before := Ratio{b.ref(base, true, valuePtr(bidx[0])), b.ref(base, true, totalPtr)}
 		b.claim(Compare{L: Diff{after, before}, Op: Ge, R: b.th.C(p + ".shift")})
 		b.slotName("ty", NameType, "", ty)
 		if family == model.FamilyHub {

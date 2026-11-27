@@ -98,6 +98,7 @@ func Detect(in DetectIn) DetectOut {
 	d.cohort()
 	d.longTrend()
 	d.goalOffTrack()
+	d.bulkDates()
 	d.out.Signals = capChanges(d.out.Signals)
 	return d.out
 }
@@ -720,8 +721,51 @@ func (d *dctx) trend() {
 		if d.suppress[ws.ty] {
 			continue
 		}
+		if seg, ok := d.confoundedBy(ws); ok {
+			// the segment confound refuter: a total whose change is one segment's is that segment's finding
+			d.note(model.FamilyTrend, ws.group, "the change is one segment's: "+seg.segProp+" = "+seg.segment)
+			continue
+		}
 		d.windowTrend(model.FamilyTrend, ws, ws.group, nil)
 	}
+}
+
+// windowDelta is a window set's current count less the extrapolation of the three before it; ok is false
+// when a window is missing or unusable.
+func windowDelta(ws windowSet) (float64, bool) {
+	var v [4]float64
+	for i := range v {
+		if ws.by[i] == nil {
+			return 0, false
+		}
+		if _, usable := ws.by[i].Usable(); !usable {
+			return 0, false
+		}
+		n, err := mustAnswer(*ws.by[i]).Count()
+		if err != nil {
+			return 0, false
+		}
+		v[i] = float64(n)
+	}
+	return v[0] - extrapolate([]float64{v[3], v[2], v[1]}), true
+}
+
+// confoundedBy finds a segment of the same type and date prop that carries at least 80% of a window set's
+// change (Simpson's): the total then adds nothing the segment's own finding does not say.
+func (d *dctx) confoundedBy(ws windowSet) (windowSet, bool) {
+	total, ok := windowDelta(ws)
+	if !ok || total == 0 {
+		return windowSet{}, false
+	}
+	for _, seg := range d.windowSets(model.FamilySegmentTrend) {
+		if seg.ty != ws.ty || seg.prop != ws.prop {
+			continue
+		}
+		if delta, ok := windowDelta(seg); ok && delta/total >= thresholds["confound.share"].open {
+			return seg, true
+		}
+	}
+	return windowSet{}, false
 }
 
 // windowTrend compares the current window with the extrapolation of the three before it
@@ -762,7 +806,7 @@ func (d *dctx) windowTrend(family model.FindingFamily, ws windowSet, identity st
 			}
 			b.slotName("ty", NameType, "", ws.ty)
 			b.slot("now", c0, UnitCount{Type: ws.ty, Bare: true})
-			b.slot("expected", expected, UnitCount{Type: ws.ty, Bare: true})
+			b.slot("expected", expected, UnitNumber{}) // an extrapolation is not a whole number
 			before := priors[2].(Ref)
 			b.sig.Before, b.sig.After = before.E, c0.E
 			if b.num(c0) >= b.num(expected) {
@@ -799,7 +843,7 @@ func (d *dctx) windowTrend(family model.FindingFamily, ws windowSet, identity st
 				b.sig.Text.Template = "segment.change"
 				delete(b.sig.Text.Slots, "now")
 				delete(b.sig.Text.Slots, "expected")
-				b.slot("before", expected, UnitCount{Type: ws.ty, Bare: true})
+				b.slot("before", expected, UnitNumber{})
 				b.slot("after", c0, UnitCount{Type: ws.ty, Bare: true})
 			}
 			b.slotName("prop", NameProp, ws.ty, ws.prop)

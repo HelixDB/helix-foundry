@@ -61,6 +61,8 @@ var thresholds = map[string]threshold{
 	"long.floor":     {10, true},
 	"long.change":    {0.20, true},
 	"project.min":    {MinProjectPoints, false},
+	"bulk.share":     {0.05, false},
+	"bulk.count":     {20, false},
 	"miss.leads":     {5, false},
 	"miss.ratio":     {1, false},
 	"emerging.min":   {14, false},

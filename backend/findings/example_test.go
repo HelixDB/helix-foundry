@@ -248,3 +248,21 @@ func ExampleNotebook_Register() {
 	// the hypothesis is already registered
 	// the hypothesis was dismissed
 }
+
+func ExampleRegister() {
+	// each run tests every stored series and registers at most two hypotheses, by Benjamini–Hochberg over all of them
+	tested := []Tested{
+		{Series: "s1", Identity: "breaks|T|c", P: 1e-6, Effect: 0.05, Eligible: true, Test: model.SeriesTrend{Series: "s1", Dir: model.DirUp}},
+		{Series: "s2", Identity: "holds|f|T", P: 0.6, Effect: 0.01, Eligible: true},
+		{Series: "s3", Identity: "count|T", P: 1e-7, Effect: 40, Eligible: false}, // a count is a stock: tested, never registered
+	}
+	regs, _ := Register(tested, nil)
+	for _, r := range regs {
+		fmt.Println(r.Series, r.Identity)
+	}
+	blocked, _ := Register(tested, map[string]bool{"breaks|T|c": true})
+	fmt.Println(len(blocked), "when an open finding already holds the identity")
+	// Output:
+	// s1 breaks|T|c
+	// 0 when an open finding already holds the identity
+}
