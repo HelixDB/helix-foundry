@@ -94,7 +94,11 @@ test("the overview says what is new, and Later hides it until more is", async ({
   page,
 }) => {
   await page.goto(O);
-  const notice = page.getByRole("status").filter({ hasText: /\d+ new leads/ });
+  // The sidebar says it too (the same Later hides both): this one is the page's.
+  const notice = page
+    .getByRole("main")
+    .getByRole("status")
+    .filter({ hasText: /\d+ new leads/ });
   await expect(notice).toBeVisible();
   await notice.getByRole("button", { name: "Later" }).click();
   await expect(notice).toBeHidden();
