@@ -1,4 +1,3 @@
-import type { Page } from "@playwright/test";
 import { expect, loadContracts, mock, signIn, test } from "./support/mock";
 
 // What surrounds goals: Settings › Decisions (the owner's switches, the AI
@@ -9,8 +8,6 @@ const O = "/ontology/ont_acme_contracts";
 const X = "/explore/ont_acme_contracts";
 const entity = (key: string) =>
   `${X}/entities/${Buffer.from(`Customer\0k:${key}`).toString("base64url")}`;
-const toast = (page: Page, text: string) =>
-  page.locator(".hf-toast, [role=status]").filter({ hasText: text }).first();
 
 test.beforeEach(async ({ page }) => {
   await signIn(page);
