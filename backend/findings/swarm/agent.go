@@ -35,8 +35,10 @@ type AgentReport struct {
 	Spent   int64
 	// Starve says which cap ran out for it, when one did.
 	Starve *Starve
-	// Refused are the reasons its proposals were refused (bad_proposal, or a gate reason).
+	// Refused are the reasons its proposals were refused (bad_proposal, or a gate reason), and Refusal the last one in
+	// the words the model was told, for a log: they can echo what it wrote, so never a page.
 	Refused  []string
+	Refusal  string
 	Sections SectionSpend
 }
 
@@ -176,8 +178,8 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 	a.system = agentSystem(l, agentLimits)
 	a.tools = append(readTools(),
 		def("signal", "Read the recorded reads of a routed signal (s1 …), no new read.", `{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`),
-		def("hypothesize", "Register a hypothesis to watch on records dated after today: typed claims over queries you ran, a dated property, a template. You see registered or refused.", `{"type":"object"}`),
-		def("propose", "End with one finding: kind, claims, template, slots, targets, and for a decision the decision. Code checks it; you see why it was refused.", `{"type":"object"}`),
+		def("hypothesize", "Register a hypothesis to watch on records dated after today: typed claims over queries you ran, a dated property, a template. You see registered or refused.", string(hypothesizeSchema(l))),
+		def("propose", "End with one finding: an insight, a change between two reads, or a decision. It takes the fields of its schema: claims over reads you cite, a template, and a binding for each of its slots. Code checks it; you see why it was refused and may try once more.", string(proposeSchema(l))),
 		def("nothing", "End: nothing is worth a person's time.", `{"type":"object","properties":{"reason":{"enum":["nothing_new","already_covered","insufficient_data","not_actionable"]}},"required":["reason"]}`))
 	proposals := 0
 	a.handler = func(ctx context.Context, u llm.ToolUse) toolResult {
@@ -231,6 +233,9 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 		return fail("there is no tool %q", u.Name)
 	}
 	stop := a.converse(ctx, agentFirst(a, l, sigs, sigReads, entries, dismissed))
+	if stop == StopAnswered && rep.cand == nil && proposals >= MaxProposals {
+		stop = StopRefused
+	}
 	rep.Stop, rep.Calls, rep.Reads, rep.Invalid, rep.Spent, rep.Sections = stop, a.calls, a.reads, a.invalid, purse.Spent(), a.sections
 	if stop == StopStarved {
 		rep.Starve = &Starve{PartAgent, a.starve}
@@ -241,6 +246,7 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 // refused is a proposal that did not pass, as the tool's error: the model may try again until it is out of proposals.
 func (a *actor) refused(rep *agentRun, n int, reason string, err error) toolResult {
 	rep.Refused = append(rep.Refused, reason)
+	rep.Refusal = clip(err.Error(), maxRefusal)
 	r := fail("%v", err)
 	r.end = n >= MaxProposals
 	return r

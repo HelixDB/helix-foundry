@@ -141,12 +141,12 @@ Strings are at most 256 bytes. Write your plan in your first message; then act b
 // hunterSystem is the hunter's fixed instructions: its own, then the shared reading guide.
 func hunterSystem() string { return hunterGuide + "\n\n" + guide }
 
-func huntTools() []llm.Tool {
+func huntTools(l Lens) []llm.Tool {
 	return append(readTools(),
 		def("find", "Search every type (or the ones named) for text: the best matches of each, ten rows.", `{"type":"object","properties":{"text":{"type":"string"},"types":{"type":"array","items":{"type":"string"}}},"required":["text"]}`),
 		def("sections", "Search the documents' sections for text: text, an optional or list, a scope and a limit of at most 10.", `{"type":"object"}`),
 		def("notebook", "The goal's hypotheses: what is watched, emerging, or a dead end.", `{"type":"object"}`),
-		def("hypothesize", "Register a hypothesis to watch on records dated after today: typed claims over queries you ran, a dated property, a template.", `{"type":"object"}`),
+		def("hypothesize", "Register a hypothesis to watch on records dated after today: typed claims over queries you ran, a dated property, a template.", string(hypothesizeSchema(l))),
 		def("variant", "Propose a criteria variant; code dry-runs it and answers new subjects and samples, or why not.", `{"type":"object"}`),
 		def("done", "End: found, exhausted, budget or nothing_new.", `{"type":"object","properties":{"reason":{"enum":["found","exhausted","budget","nothing_new"]}},"required":["reason"]}`),
 	)
@@ -448,7 +448,7 @@ func RunHunter(ctx context.Context, env Env, in HuntIn) (HuntResult, error) {
 	}
 	var done DoneReason
 	a.system = hunterSystem()
-	a.tools = huntTools()
+	a.tools = huntTools(lens)
 	a.handler = func(ctx context.Context, u llm.ToolUse) toolResult {
 		if _, isRead := readKinds[u.Name]; isRead && u.Name != "sections" {
 			return a.runRead(ctx, u)

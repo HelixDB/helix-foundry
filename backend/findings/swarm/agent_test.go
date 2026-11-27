@@ -174,7 +174,7 @@ func TestProposalsRefusedThenFixed(t *testing.T) {
 		{"two refusals end the agent with nothing", []step{
 			turn(100, 10, use("query", queryCall())), turn(100, 10, use("propose", mustJSON(t, badConst))),
 			turn(100, 10, use("propose", mustJSON(t, wrongClaim))), turn(100, 10, use("propose", mustJSON(t, signalProposal()))),
-		}, []string{"bad_proposal", "claim_false"}, false, StopAnswered},
+		}, []string{"bad_proposal", "claim_false"}, false, StopRefused},
 		{"nothing", []step{turn(100, 10, use("nothing", `{"reason":"nothing_new"}`))}, nil, false, StopAnswered},
 		{"text and no tool", []step{turn(100, 10)}, nil, false, StopSilent},
 	}
@@ -189,6 +189,9 @@ func TestProposalsRefusedThenFixed(t *testing.T) {
 			rep := res.Agents[0]
 			if strings.Join(rep.Refused, ",") != strings.Join(tt.refused, ",") || (len(res.Proposals) == 1) != tt.cand || rep.Stop != tt.stop {
 				t.Fatalf("refused %v, proposals %d, stop %s", rep.Refused, len(res.Proposals), rep.Stop)
+			}
+			if (len(rep.Refused) > 0) != (rep.Refusal != "") {
+				t.Fatalf("refusal %q for refused %v", rep.Refusal, rep.Refused)
 			}
 		})
 	}

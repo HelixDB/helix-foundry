@@ -2,10 +2,12 @@ package swarm
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,17 +34,48 @@ func (r *Refusal) Error() string { return r.Why }
 
 func refuse(format string, a ...any) error { return &Refusal{fmt.Sprintf(format, a...)} }
 
-// decode reads raw as exactly one v, refusing unknown fields and trailing data.
+// decode reads raw as exactly one v, refusing unknown fields and trailing data. A refused field is answered with
+// the fields every object of v takes: a model that guessed a name has to see the names.
 func decode(raw json.RawMessage, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
+		if strings.Contains(err.Error(), "unknown field") {
+			return refuse("the input is not what the tool takes: %v; the fields are %s", err, fieldList(reflect.TypeOf(v)))
+		}
 		return refuse("the input is not what the tool takes: %v", err)
 	}
 	if dec.More() {
 		return refuse("the input has more than one JSON value")
 	}
 	return nil
+}
+
+// fieldList names the fields of every object type under t, as `object{field, …}`, one per type.
+func fieldList(t reflect.Type) string {
+	seen := map[reflect.Type]bool{}
+	var lists []string
+	var visit func(t reflect.Type)
+	visit = func(t reflect.Type) {
+		for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Map {
+			t = t.Elem()
+		}
+		if t.Kind() != reflect.Struct || seen[t] {
+			return
+		}
+		seen[t] = true
+		name := cmp.Or(strings.TrimSuffix(t.Name(), "In"), "input")
+		var fields []string
+		for f := range t.Fields() {
+			tag, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			fields = append(fields, cmp.Or(tag, strings.ToLower(f.Name)))
+			visit(f.Type)
+		}
+		lists = append(lists, name+"{"+strings.Join(fields, ", ")+"}")
+	}
+	visit(t)
+	slices.Sort(lists)
+	return strings.Join(lists, " ")
 }
 
 type operandIn struct {

@@ -68,6 +68,10 @@ Typed queries: {"start":{"type":T,"where":[{"prop":P,"op":O,"value":V}],"ids":[.
 {"group_count":{"at":0,"prop":P,"limit":N}} | {"aggregate":{"fns":["count","sum","avg","var_samp","min","max"],
 "at":0,"prop":P,"group_by":{..}}}}. Use the schema tool for the version's types, props and links.`
 
+// proposalExample is a well-formed `propose` input, shown to every lens: an insight on a routed signal over two reads, with
+// every slot of its template bound by name. A test parses it.
+const proposalExample = `{"kind":"insight","signals":["s1"],"claims":[{"kind":"min_support","n":{"ref":{"e":"r1","pointer":"/result/count"}},"at_least":{"const":"n_min"}},{"kind":"compare","l":{"diff":[{"ref":{"e":"r1","pointer":"/result/count"}},{"ref":{"e":"r2","pointer":"/result/count"}}]},"op":">","r":{"const":"zero"}}],"template":"agent.change","slots":{"before":{"operand":{"ref":{"e":"r2","pointer":"/result/count"}},"type":"<a type of the version>"},"after":{"operand":{"ref":{"e":"r1","pointer":"/result/count"}},"type":"<a type of the version>"},"rel":{"operand":{"rel_change":[{"ref":{"e":"r2","pointer":"/result/count"}},{"ref":{"e":"r1","pointer":"/result/count"}}]}}}}`
+
 // agentSystem is a lens agent's fixed instructions.
 func agentSystem(l Lens, lim limits) string {
 	var b strings.Builder
@@ -106,6 +110,7 @@ func agentSystem(l Lens, lim limits) string {
 		b.WriteString("}")
 	}
 	b.WriteString(".\nSlot bindings: count {operand, type}, money {operand, type, prop}, percent|points|days|date|times|number {operand}, name {name:{kind:type|prop|rule|link|goal, type, name}}, entity {entity:handle}, source {source}.")
+	b.WriteString("\n\nThe propose tool takes exactly the fields of its schema, no others. Cite routed signals as \"signals\":[\"s1\"] (the family follows the first); with none, give \"family\". `slots` binds every slot of the template by its name to an object as above, never to a bare operand. Example:\n" + proposalExample)
 	return b.String()
 }
 

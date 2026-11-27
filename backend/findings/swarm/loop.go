@@ -57,6 +57,8 @@ type Stop string
 const (
 	// StopAnswered: the model ended it with an ending tool.
 	StopAnswered Stop = "answered"
+	// StopRefused: it proposed MaxProposals times and code refused every one.
+	StopRefused Stop = "refused"
 	// StopSilent: the model wrote text and called no tool.
 	StopSilent Stop = "silent"
 	// StopCalls, StopReads and StopTime are the conversation's own limits.
