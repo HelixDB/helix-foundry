@@ -72,6 +72,16 @@ Typed queries: {"start":{"type":T,"where":[{"prop":P,"op":O,"value":V}],"ids":[.
 // every slot of its template bound by name. A test parses it.
 const proposalExample = `{"kind":"insight","signals":["s1"],"claims":[{"kind":"min_support","n":{"ref":{"e":"r1","pointer":"/result/count"}},"at_least":{"const":"n_min"}},{"kind":"compare","l":{"diff":[{"ref":{"e":"r1","pointer":"/result/count"}},{"ref":{"e":"r2","pointer":"/result/count"}}]},"op":">","r":{"const":"zero"}}],"template":"agent.change","slots":{"before":{"operand":{"ref":{"e":"r2","pointer":"/result/count"}},"type":"<a type of the version>"},"after":{"operand":{"ref":{"e":"r1","pointer":"/result/count"}},"type":"<a type of the version>"},"rel":{"operand":{"rel_change":[{"ref":{"e":"r2","pointer":"/result/count"}},{"ref":{"e":"r1","pointer":"/result/count"}}]}}}}`
 
+// decisionExample is a well-formed decision, shown to a goal lens: a rule's flag held for an entity a rows query showed
+// (r3, explained by r4), over a count of what it flags (r2). A test parses it.
+const decisionExample = `{"kind":"decision","family":"flags","claims":[{"kind":"holds","e":"r4","why":"r4"},{"kind":"min_support","n":{"ref":{"e":"r2","pointer":"/result/count"}},"at_least":{"const":"n_min"}}],"template":"agent.count","slots":{"n":{"operand":{"ref":{"e":"r2","pointer":"/result/count"}},"type":"<a type of the version>"},"what":{"name":{"kind":"rule","name":"<the rule>"}}},"targets":["n1"],"decision":{"action":"contact","goal":"<the goal's id>","targets":["n1"],"rests_on":["c1"],"options":[{"label":"Ask the owners for a short call","cost":"A few hours of the team's week"}],"tradeoff":"Time taken from newer work"}}`
+
+// goalMethod is how a goal lens reaches a decision, which the schema alone does not say.
+const goalMethod = `
+
+A decision serves a goal of your first message (give its id) and rests on claims (rests_on names them: c1, c2 ...). To act on what a rule flags: count what the rule flags, read a few of its entities with a rows query, explain the rule for one of them (explain {"pred":RULE,"args":[{"type":T,"id":handle}]}), cite that explain in a holds claim ("e" and "why" both its handle) and aim "targets" at handles a cited read shows. Code, not you, adds what would flip the decision, by asking the engine which premises' removal would end it. Example:
+`
+
 // agentSystem is a lens agent's fixed instructions.
 func agentSystem(l Lens, lim limits) string {
 	var b strings.Builder
@@ -111,6 +121,9 @@ func agentSystem(l Lens, lim limits) string {
 	}
 	b.WriteString(".\nSlot bindings: count {operand, type}, money {operand, type, prop}, percent|points|days|date|times|number {operand}, name {name:{kind:type|prop|rule|link|goal, type, name}}, entity {entity:handle}, source {source}.")
 	b.WriteString("\n\nThe propose tool takes exactly the fields of its schema, no others. Cite routed signals as \"signals\":[\"s1\"] (the family follows the first); with none, give \"family\". `slots` binds every slot of the template by its name to an object as above, never to a bare operand. Example:\n" + proposalExample)
+	if l.Goal != nil {
+		b.WriteString(goalMethod + decisionExample)
+	}
 	return b.String()
 }
 

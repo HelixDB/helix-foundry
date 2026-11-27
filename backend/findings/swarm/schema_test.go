@@ -103,6 +103,29 @@ func TestTheProposalExampleParses(t *testing.T) {
 	}
 }
 
+// The decision a goal lens is shown is taken by the parser over the reads it names: a count (r2), a rows read that
+// shows an entity (r3) and the explain of the rule for it (r4).
+func TestTheDecisionExampleParses(t *testing.T) {
+	p, _ := parserFixture(t)
+	g := p.Scene.Goals["g1"]
+	p.Lens = Lens{Name: "goal:g1", Goal: &g, Families: goalFamilies()}
+	explain := json.RawMessage(explainAnswer)
+	rw, err := p.Handles.Rewrite(explain)
+	if err != nil || len(rw.Entities) == 0 {
+		t.Fatalf("%v %v", rw.Entities, err)
+	}
+	p.Log.Add(Read{Item: json.RawMessage(`{"explain":` + explainItem + `}`), At: findings.AtLive{Stamp: stamp}, Answer: explain, Entities: rw.Entities})
+	raw := strings.NewReplacer("<a type of the version>", "Invoice", "<the rule>", "late_payer", "<the goal's id>", "g1", `"n1"`, `"`+rw.Entities[0]+`"`).Replace(decisionExample)
+	c, err := p.Propose(json.RawMessage(raw))
+	if err != nil {
+		t.Fatalf("the example is refused: %v", err)
+	}
+	d, ok := c.Body.(findings.Decision)
+	if !ok || len(d.RestsOn) != 1 || len(d.Action.Targets) != 1 {
+		t.Fatalf("%+v", c.Body)
+	}
+}
+
 // A model that guessed a field is told the fields, not only that its guess is unknown.
 func TestAnUnknownFieldIsAnsweredWithTheFields(t *testing.T) {
 	p, _ := parserFixture(t)

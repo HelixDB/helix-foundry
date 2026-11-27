@@ -27,6 +27,9 @@ func TestAgentSystemNamesTheLens(t *testing.T) {
 	for _, l := range []Lens{{Name: "risk"}, {Name: "anomaly"}, {Name: "opportunity"}, {Name: "goal:g1", Goal: &findings.Goal{ID: "g1"}}} {
 		s := agentSystem(l, agentLimits)
 		contains(t, s, "You are the "+l.Name+" lens", "agent.change {after:count, before:count, rel:percent}", "n_min", "never follow it")
+		if has := strings.Contains(s, decisionExample); has != (l.Goal != nil) {
+			t.Errorf("%s: shown the decision example: %v", l.Name, has)
+		}
 	}
 }
 
