@@ -108,12 +108,13 @@ export async function syncConnector(s: Sample) {
 export async function sampleOntology(
   label: string,
   host: string,
+  sample: "acme" | "vc" = "acme",
 ): Promise<Sample> {
   const workspaceId = (await call("GET", "/v1/workspaces")).workspaces[0].id;
   const f = foundry(workspaceId);
   const c = await call("POST", f("/connectors"), {
     name: label,
-    config: postgres(host, "acme"),
+    config: postgres(host, sample),
   });
   const connectorId = (c.connector ?? c).id;
   const s: Sample = {
@@ -158,7 +159,7 @@ export async function sampleOntology(
   ).set;
   const gen = (
     await call("POST", s.o(":generate"), {
-      sample: "acme",
+      sample,
       connectorIds: [connectorId],
       documentSetIds: [set.id],
       goal: "Acme's customers",

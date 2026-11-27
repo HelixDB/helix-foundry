@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   call,
   findingsRun,
@@ -9,6 +11,7 @@ import {
   type Sample,
   sampleOntology,
   syncConnector,
+  until,
 } from "./findings-api";
 
 // Decision discovery on the real stack with no AI provider (run.sh's default): the sample company's planted eval
@@ -71,4 +74,92 @@ test("a week on, the same version loaded again shows changes", async () => {
     (x: Json) => x.kind === "FOUNDRY_FINDING_KIND_CHANGE",
   );
   expect(changes.length).toBeGreaterThan(0);
+});
+
+test("a load that lands while a run reads makes that run stale: it publishes nothing", async () => {
+  const run = async () =>
+    (await call("GET", sample.o("/findings?pageSize=1"))).latestRun;
+  const first = await loadVersion(sample);
+  // the run of the load is due a few minutes after it; an owner's Discover is once an hour and the earlier tests spent it
+  const started = await until("a run reading the load", 20, async () => {
+    const r = await run();
+    return r?.loadId === first &&
+      r.status === "FOUNDRY_FINDING_RUN_STATUS_RUNNING"
+      ? r
+      : undefined;
+  });
+  // a second load of the same version becomes the ontology's current one mid-run (an in-place write overlaps in the
+  // same way): the run's answers are of a load that is no longer current
+  const second = await loadVersion(sample);
+  const ended = await until("the first run's end", 20, async () => {
+    const r = (await call("GET", sample.o(`/findings?pageSize=1`))).latestRun;
+    return r?.id !== started.id ||
+      r.status !== "FOUNDRY_FINDING_RUN_STATUS_RUNNING"
+      ? await call("GET", sample.o("/findings?pageSize=200"))
+      : undefined;
+  });
+  const published = (ended.findings as Json[]).filter(
+    (x) => x.runId === started.id,
+  );
+  expect(published, "the stale run opened no finding").toEqual([]);
+  // the second load's own run publishes
+  const { latestRun } = await findingsRun(sample, second);
+  expect(latestRun.status).toBe("FOUNDRY_FINDING_RUN_STATUS_PUBLISHED");
+});
+
+// A hunt goal made as the criteria builder writes it (tests/findings/vc/hunt.json), with no AI provider: the criteria
+// pass finds every lead the fund's predicate holds, and no model proposes a variant.
+test.describe("the fund's hunt goal", () => {
+  test.setTimeout(90 * 60_000);
+
+  test("gives every lead the predicate holds and no variants", async () => {
+    const planted = JSON.parse(
+      readFileSync(
+        join(process.cwd(), "tests/findings/vc/planted.json"),
+        "utf8",
+      ),
+    );
+    const hunt = readFileSync(
+      join(process.cwd(), "tests/findings/vc/hunt.json"),
+      "utf8",
+    );
+    const fund = await sampleOntology("Fund hunt", "vc-db", "vc");
+    const { goal } = await call("POST", fund.o("/goals"), {
+      text: "Devtools seed and Series A companies in the EU we passed on, let go cold or knew of and never met, that later raised",
+      hunt: { criteriaJson: hunt },
+    });
+    const loadId = await loadVersion(fund);
+    await findingsRun(fund, loadId);
+    // the goal's own pass runs with the load's, once its hunt is due: ask for it as an owner does
+    await call("POST", fund.o("/findings:discover"), { goalId: goal.id }).catch(
+      () => undefined,
+    );
+    const leads = await until("the leads", 45, async () => {
+      const r = await call(
+        "GET",
+        fund.o("/findings?kind=FOUNDRY_FINDING_KIND_LEAD&pageSize=200"),
+      );
+      return r.findings?.length ? (r.findings as Json[]) : undefined;
+    });
+    // no document is read with no AI provider: a round only a press release states is no lead
+    const expected = (planted.leads as Json[]).filter(
+      (l) => l.success_source === "table",
+    );
+    const label = (x: Json) =>
+      `${x.lead?.subject?.id} ${x.lead?.subject?.label}`;
+    const found = expected.filter((l) =>
+      leads.some(
+        (x) =>
+          (l.company_ids as string[]).some((id) => label(x).includes(id)) ||
+          label(x).includes(l.name),
+      ),
+    );
+    expect(found.map((l) => l.domain).sort()).toEqual(
+      expected.map((l) => l.domain).sort(),
+    );
+    const goals = (await call("GET", fund.o("/goals"))).goals as Json[];
+    expect(goals.find((g) => g.id === goal.id)?.hunt?.variants ?? []).toEqual(
+      [],
+    );
+  });
 });
