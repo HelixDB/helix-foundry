@@ -20,8 +20,8 @@ import (
 // and the server checks them (findings.ParseCriteria here, the schema's Check
 // when the operation runs) and says what is wrong.
 
-// findingOperations are the operations on a finding or a goal.
-var findingOperations = map[string]bool{
+// FindingOperations are the operations on a finding or a goal.
+var FindingOperations = map[string]bool{
 	"accept_finding": true, "acknowledge_finding": true, "dismiss_finding": true, "restore_finding": true, "check_finding": true,
 	"discover_findings": true, "create_goal": true, "update_goal": true, "archive_goal": true, "confirm_variant": true, "dismiss_variant": true,
 }

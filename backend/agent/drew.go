@@ -84,6 +84,9 @@ func holdingBefore(ctx context.Context, db Store, workspaceID, name string, inpu
 //   - an ask's or a get_question's: its question's (SeenItems), which its
 //     answer stays the reader's with; a list_questions', every listed one's,
 //     whose text may say what its answer read;
+//   - a findings call's: the items of the audienced sources of the load each
+//     finding it returned was measured on (drewFindings); goals draw on none,
+//     as people wrote their words;
 //   - none for any other call: no other tool a grantee has returns what a
 //     document says.
 func drew(ctx context.Context, db Store, workspaceID, name string, input json.RawMessage, output any,
@@ -122,6 +125,8 @@ func drew(ctx context.Context, db Store, workspaceID, name string, input json.Ra
 			items = append(items, question.SeenItems...)
 		}
 		return items, nil
+	case toolListFindings, toolGetFinding:
+		return drewFindings(ctx, db, workspaceID, output, targets, visible)
 	case toolReadGraph:
 	default:
 		return nil, nil
@@ -149,6 +154,65 @@ func drew(ctx context.Context, db Store, workspaceID, name string, input json.Ra
 		items = slices.Concat(items, grants.Part(before.holdings).Items)
 	}
 	return items, nil
+}
+
+// drewFindings are the items of audienced sources that findings a restricted
+// member's or a bot's call returned draw on. A finding rests on the reads of its
+// context, which name the load's types and rows without saying which
+// documents, files and rows their answers came from, so, as a graph read does,
+// it draws on every item of the load's audienced sources that they could read: a
+// lead built on #deals rows keeps its thread with the holders of #deals, and a
+// finding no source is audienced for draws on nothing. A call that returned
+// no finding draws on none; one whose findings or load can't be read draws on
+// every item visible.
+func drewFindings(ctx context.Context, db Store, workspaceID string, output any, targets []access.Target, visible []access.ItemRef) ([]access.ItemRef, error) {
+	var out struct {
+		Findings []struct {
+			LoadID string `json:"load_id"`
+		} `json:"findings"`
+		Finding *struct {
+			LoadID string `json:"load_id"`
+		} `json:"finding"`
+	}
+	if raw, err := json.Marshal(output); err != nil || json.Unmarshal(raw, &out) != nil {
+		return visible, nil
+	}
+	var loads []string
+	for _, f := range out.Findings {
+		loads = append(loads, f.LoadID)
+	}
+	if out.Finding != nil {
+		loads = append(loads, out.Finding.LoadID)
+	}
+	if len(loads) == 0 {
+		return nil, nil
+	}
+	if slices.Contains(loads, "") {
+		return visible, nil
+	}
+	slices.Sort(loads)
+	loads = slices.Compact(loads)
+	connectors, err := db.ListConnectors(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if len(sourceaccess.Audienced(connectors)) == 0 {
+		return nil, nil
+	}
+	grants := sourceaccess.Told(connectors, targets, visible)
+	var items []access.ItemRef
+	for _, load := range loads {
+		holdings, err := db.FoundryLoadHoldings(ctx, workspaceID, load)
+		switch {
+		case errors.Is(err, foundrystore.ErrNotFound):
+			// A load gone since: what it held can't be told, so every item visible.
+			return visible, nil
+		case err != nil:
+			return nil, err
+		}
+		items = slices.Concat(items, grants.Part(holdings).Items)
+	}
+	return access.SortItems(items), nil
 }
 
 // accessRetry fails an attempt whose read or record of the reader's access

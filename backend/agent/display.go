@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/integration"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/reviewcards"
+	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -298,6 +300,75 @@ type AutomationDisplay struct {
 	Automation AutomationRef `json:"automation"`
 }
 
+// FindingRef is a finding as it is when the action is prepared: its
+// fingerprint and what it is, in enums, never a word of it.
+type FindingRef struct {
+	Fingerprint string `json:"fingerprint"`
+	Kind        string `json:"kind,omitempty"`
+	Family      string `json:"family,omitempty"`
+	Status      string `json:"status,omitempty"`
+	GoalID      string `json:"goal_id,omitempty"`
+}
+
+// FindingDisplay is acknowledge_finding's, accept_finding's,
+// dismiss_finding's, restore_finding's and check_finding's: the finding
+// acted on, the option accepted or the reason it is dismissed for.
+type FindingDisplay struct {
+	Ontology Ref        `json:"ontology"`
+	Finding  FindingRef `json:"finding"`
+	OptionID string     `json:"option_id,omitempty"`
+	Reason   string     `json:"reason,omitempty"`
+}
+
+// DiscoverDisplay is discover_findings': the hunt goal hunted now, or none for
+// a run of the ontology.
+type DiscoverDisplay struct {
+	Ontology Ref  `json:"ontology"`
+	Goal     *Ref `json:"goal,omitempty"`
+}
+
+// GoalKind is what a goal made or changed measures: a closed set.
+type GoalKind string
+
+const (
+	GoalUnmeasured GoalKind = "unmeasured"
+	GoalMetric     GoalKind = "metric"
+	GoalHunt       GoalKind = "hunt"
+)
+
+// CreateGoalDisplay is create_goal's: the text its person's click makes a goal
+// of, as the Assistant wrote it, and what it measures. The hunt's criteria
+// are its payload's.
+type CreateGoalDisplay struct {
+	Ontology Ref      `json:"ontology"`
+	Text     string   `json:"text"`
+	Kind     GoalKind `json:"kind"`
+}
+
+// UpdateGoalDisplay is update_goal's: the goal as it is, the text it takes
+// (nil: as it is), and what it measures after (nil: as it is).
+type UpdateGoalDisplay struct {
+	Ontology Ref       `json:"ontology"`
+	Goal     Ref       `json:"goal"`
+	Text     *string   `json:"text,omitempty"`
+	Kind     *GoalKind `json:"kind,omitempty"`
+}
+
+// GoalDisplay is archive_goal's: the goal acted on.
+type GoalDisplay struct {
+	Ontology Ref `json:"ontology"`
+	Goal     Ref `json:"goal"`
+}
+
+// VariantDisplay is confirm_variant's and dismiss_variant's: the hunt, and
+// the variant (a hash of its change) confirmed or dismissed.
+type VariantDisplay struct {
+	Ontology Ref    `json:"ontology"`
+	Goal     Ref    `json:"goal"`
+	Variant  string `json:"variant"`
+	Confirm  bool   `json:"confirm"`
+}
+
 // AssistantRuntimeDisplay is set_assistant_runtime's: where the
 // workspace's new threads run after it (Runtime) and before (Current), and
 // whether a helper that runs Runtime is online (always, for api).
@@ -342,6 +413,8 @@ type Reads interface {
 	GetFoundryAutomation(ctx context.Context, workspaceID, id string) (*model.FoundryAutomation, error)
 	ListFoundryAutomations(ctx context.Context, workspaceID string) ([]*model.FoundryAutomation, error)
 	GetFoundryReviewCard(ctx context.Context, loadID string, cardID reviewcards.ID) (*reviewcards.Card, bool, error)
+	GetFoundryFinding(ctx context.Context, ontologyID, fingerprint string) (*model.FoundryFinding, error)
+	GetFoundryGoal(ctx context.Context, ontologyID, id string) (*model.FoundryGoal, error)
 }
 
 // Cards draws the cards of actions prepared in one workspace for one
@@ -642,12 +715,109 @@ func (c Cards) describe(ctx context.Context, a integration.PreparedAction, t tar
 		return UpdateAutomationDisplay{Automation: automation, Name: p.Name, Steps: len(p.Spec) > 0}, nil
 	case "pause_workflow", "resume_workflow", "delete_workflow", "run_workflow":
 		return AutomationDisplay{Automation: automation}, nil
+	case "acknowledge_finding", "restore_finding", "check_finding", "accept_finding", "dismiss_finding":
+		var p struct {
+			Fingerprint string `json:"fingerprint"`
+			OptionID    string `json:"option_id"`
+			Reason      string `json:"reason"`
+		}
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		out := FindingDisplay{Ontology: ontology, Finding: FindingRef{Fingerprint: p.Fingerprint}, OptionID: p.OptionID, Reason: p.Reason}
+		f, err := c.DB.GetFoundryFinding(ctx, t.id, p.Fingerprint)
+		switch {
+		case errors.Is(err, foundrystore.ErrNotFound):
+			return nil, status.Error(codes.FailedPrecondition, "this ontology holds no finding "+p.Fingerprint+": list its findings again")
+		case err != nil:
+			return nil, err
+		}
+		out.Finding = FindingRef{Fingerprint: f.Fingerprint, Kind: string(f.Kind), Family: string(f.Family), Status: f.Status.Name(), GoalID: deref(f.GoalID)}
+		return out, nil
+	case "discover_findings":
+		var p integration.DiscoverFindingsPayload
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		out := DiscoverDisplay{Ontology: ontology}
+		if p.GoalID != "" {
+			g, err := c.goal(ctx, t.id, p.GoalID)
+			if err != nil {
+				return nil, err
+			}
+			out.Goal = &g
+		}
+		return out, nil
+	case "create_goal":
+		var p integration.CreateGoalPayload
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		kind := GoalUnmeasured
+		switch {
+		case p.Metric != nil:
+			kind = GoalMetric
+		case len(p.Hunt) > 0:
+			kind = GoalHunt
+		}
+		return CreateGoalDisplay{Ontology: ontology, Text: p.Text, Kind: kind}, nil
+	case "update_goal":
+		var p integration.UpdateGoalPayload
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		g, err := c.goal(ctx, t.id, p.GoalID)
+		if err != nil {
+			return nil, err
+		}
+		out := UpdateGoalDisplay{Ontology: ontology, Goal: g, Text: p.Text}
+		metric, hunt := GoalMetric, GoalHunt
+		switch {
+		case p.Metric != nil:
+			out.Kind = &metric
+		case len(p.Hunt) > 0:
+			out.Kind = &hunt
+		}
+		return out, nil
+	case "archive_goal", "confirm_variant", "dismiss_variant":
+		var p integration.VariantPayload
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		if a.Operation == "archive_goal" {
+			var q integration.GoalPayload
+			if err := decode(&q); err != nil {
+				return nil, err
+			}
+			p.GoalID = q.GoalID
+		}
+		g, err := c.goal(ctx, t.id, p.GoalID)
+		if err != nil {
+			return nil, err
+		}
+		if a.Operation == "archive_goal" {
+			return GoalDisplay{Ontology: ontology, Goal: g}, nil
+		}
+		return VariantDisplay{Ontology: ontology, Goal: g, Variant: p.Variant, Confirm: a.Operation == "confirm_variant"}, nil
 	case "set_assistant_runtime":
 		return AssistantRuntimeDisplay{Runtime: t.id, Current: t.runtime.Runtime, Online: t.id == "api" || slices.Contains(t.runtime.Online, t.id)}, nil
 	case "revoke_assistant_helper":
 		return AssistantHelperDisplay{Host: Ref{ID: t.id, Name: t.name}, Runtimes: t.host.Runtimes, Online: t.host.Online}, nil
 	}
 	return nil, fmt.Errorf("no card for %s", a.Operation)
+}
+
+// goal is a goal of the ontology as the card names it: its text, which its
+// people wrote.
+func (c Cards) goal(ctx context.Context, ontologyID, id string) (Ref, error) {
+	g, err := c.DB.GetFoundryGoal(ctx, ontologyID, id)
+	switch {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return Ref{}, status.Error(codes.FailedPrecondition, "this ontology holds no goal "+id+": list its goals again")
+	case err != nil:
+		return Ref{}, err
+	}
+	return Ref{ID: g.ID, Name: g.Text}, nil
 }
 
 // specDisplay names a spec's tiles, each with the ontology it reads; a spec

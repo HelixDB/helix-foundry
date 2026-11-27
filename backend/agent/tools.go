@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/helixdb/helix-foundry/backend/integration"
 	"maps"
 )
 
@@ -44,6 +45,12 @@ var Tools = map[string]bool{
 	"helix_foundry_list_dashboards":        true,
 	"helix_foundry_get_dashboard":          true,
 	"helix_foundry_preview_dashboard_tile": true,
+	// Findings (decision discovery): what Foundry found in a load by itself, and
+	// the goals they rank against. Every graph string and model-written field
+	// comes {"untrusted": …}, and what a restricted member sees the API narrows.
+	toolListFindings: true,
+	toolGetFinding:   true,
+	toolListGoals:    true,
 	// Workflows: read, and their runs.
 	"helix_foundry_list_workflows":     true,
 	"helix_foundry_get_workflow":       true,
@@ -82,7 +89,11 @@ var GranteeTools = map[string]bool{
 	"helix_foundry_list_questions":  true,
 	"helix_foundry_list_dashboards": true,
 	"helix_foundry_get_dashboard":   true,
-	toolAskPerson:                   true,
+	// Only the findings the API shows them: every read each rests on is whole for them.
+	toolListFindings: true,
+	toolGetFinding:   true,
+	toolListGoals:    true,
+	toolAskPerson:    true,
 }
 
 // BotTools are the tools a Slack install's bot's turn offers (Reach.bot):
@@ -96,9 +107,12 @@ var BotTools = func() map[string]bool {
 }()
 
 const (
-	toolPrepare     = "helix_foundry_prepare_operation"
-	toolAsk         = "helix_foundry_ask"
-	toolGetQuestion = "helix_foundry_get_question"
+	toolListFindings = "helix_foundry_list_findings"
+	toolGetFinding   = "helix_foundry_get_finding"
+	toolListGoals    = "helix_foundry_list_goals"
+	toolPrepare      = "helix_foundry_prepare_operation"
+	toolAsk          = "helix_foundry_ask"
+	toolGetQuestion  = "helix_foundry_get_question"
 )
 
 // Operations are the actions the Assistant may prepare, each drawn as a card
@@ -138,6 +152,19 @@ var Operations = map[string]bool{
 	"resume_workflow": true,
 	"delete_workflow": true,
 	"run_workflow":    true,
+	// Findings and goals: owners' and admins' to decide, which the API checks
+	// when the person's click runs them.
+	"accept_finding":      true,
+	"acknowledge_finding": true,
+	"dismiss_finding":     true,
+	"restore_finding":     true,
+	"check_finding":       true,
+	"discover_findings":   true,
+	"create_goal":         true,
+	"update_goal":         true,
+	"archive_goal":        true,
+	"confirm_variant":     true,
+	"dismiss_variant":     true,
 	// A local install's only (Service.AgentHosts).
 	"set_assistant_runtime":   true,
 	"revoke_assistant_helper": true,
@@ -145,11 +172,15 @@ var Operations = map[string]bool{
 
 // BotOperations are the actions a Slack install's bot may propose:
 // Operations but a local install's own (set_assistant_runtime,
-// revoke_assistant_helper), as bot mode is hosted only.
+// revoke_assistant_helper), as bot mode is hosted only, and the decisions on
+// findings and goals, which a person makes looking at them.
 var BotOperations = func() map[string]bool {
 	ops := maps.Clone(Operations)
 	delete(ops, "set_assistant_runtime")
 	delete(ops, "revoke_assistant_helper")
+	for op := range integration.FindingOperations {
+		delete(ops, op)
+	}
 	return ops
 }()
 

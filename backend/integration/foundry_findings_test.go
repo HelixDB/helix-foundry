@@ -595,12 +595,12 @@ func TestFindingOperations(t *testing.T) {
 	t.Run("the operations are listed for those who manage", func(t *testing.T) {
 		s, _ := findService()
 		names, payloads := foundryOperations(s, everyOperation)
-		for op := range findingOperations {
+		for op := range FindingOperations {
 			assert.Contains(t, names, any(op))
 			assert.Contains(t, payloads, "- "+op+":")
 		}
 		names, _ = foundryOperations(s, memberOperation)
-		for op := range findingOperations {
+		for op := range FindingOperations {
 			assert.NotContains(t, names, any(op), "a member who manages nothing is offered none")
 		}
 	})

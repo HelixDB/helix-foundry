@@ -77,6 +77,9 @@ type memStore struct {
 	// cards are the review cards of each load, by load and card id, with
 	// whether each is open; none unless a test says.
 	cards map[string]map[reviewcards.ID]memCard
+	// findings and goals are the ontologies'; none unless a test says.
+	findings []*model.FoundryFinding
+	goals    []*model.FoundryGoal
 	// nodes are each automation run's steps; uses the workflow runs that
 	// record the runs' uses of ontologies.
 	nodes map[string][]*model.FoundryAutomationRunNode
@@ -392,6 +395,24 @@ func (s *memStore) GetFoundryReviewCard(_ context.Context, loadID string, id rev
 	return c.card, c.open, nil
 }
 
+func (s *memStore) GetFoundryFinding(_ context.Context, ontologyID, fingerprint string) (*model.FoundryFinding, error) {
+	for _, f := range s.findings {
+		if f.OntologyID == ontologyID && f.Fingerprint == fingerprint {
+			return f, nil
+		}
+	}
+	return nil, foundrystore.ErrNotFound
+}
+
+func (s *memStore) GetFoundryGoal(_ context.Context, ontologyID, id string) (*model.FoundryGoal, error) {
+	for _, g := range s.goals {
+		if g.OntologyID == ontologyID && g.ID == id {
+			return g, nil
+		}
+	}
+	return nil, foundrystore.ErrNotFound
+}
+
 func (s *memStore) GetFoundryOntology(_ context.Context, workspaceID, id string) (*model.FoundryOntology, error) {
 	for _, o := range s.ontologies {
 		if o.WorkspaceID == workspaceID && o.ID == id {
@@ -649,6 +670,9 @@ type backend struct {
 	items          []*foundryv1.FoundrySourceItem
 	// loadErr refuses making a load.
 	loadErr error
+	// findings are what a list of the ontology's findings returns and a get
+	// finds; none unless a test says.
+	findings []*foundryv1.FoundryFinding
 	// approved are the workflows approved, approveErr refuses approving,
 	// and unrevised makes workflows with no revision.
 	approved   []*foundryv1.ApproveFoundryAutomationRequest
@@ -751,6 +775,26 @@ func (b *backend) AskFoundryQuestion(_ context.Context, r *foundryv1.AskFoundryQ
 
 func (b *backend) GetFoundryQuestion(context.Context, *foundryv1.GetFoundryQuestionRequest, ...grpc.CallOption) (*foundryv1.FoundryQuestionResponse, error) {
 	return &foundryv1.FoundryQuestionResponse{Question: b.question}, nil
+}
+
+func (b *backend) ListFoundryFindings(context.Context, *foundryv1.ListFoundryFindingsRequest, ...grpc.CallOption) (*foundryv1.ListFoundryFindingsResponse, error) {
+	if b.onCall != nil {
+		b.onCall()
+	}
+	return &foundryv1.ListFoundryFindingsResponse{Findings: b.findings, Enabled: true}, nil
+}
+
+func (b *backend) GetFoundryFinding(_ context.Context, r *foundryv1.GetFoundryFindingRequest, _ ...grpc.CallOption) (*foundryv1.FoundryFindingResponse, error) {
+	for _, f := range b.findings {
+		if f.GetFingerprint() == r.GetFingerprint() {
+			return &foundryv1.FoundryFindingResponse{Finding: f}, nil
+		}
+	}
+	return nil, status.Error(codes.NotFound, "finding not found")
+}
+
+func (b *backend) ListFoundryGoals(context.Context, *foundryv1.ListFoundryGoalsRequest, ...grpc.CallOption) (*foundryv1.ListFoundryGoalsResponse, error) {
+	return &foundryv1.ListFoundryGoalsResponse{Goals: []*foundryv1.FoundryGoal{{Id: "goal1", OntologyId: ontology, Text: "Find developer tools companies"}}}, nil
 }
 
 func (b *backend) ListFoundryQuestions(context.Context, *foundryv1.ListFoundryQuestionsRequest, ...grpc.CallOption) (*foundryv1.ListFoundryQuestionsResponse, error) {
@@ -1272,7 +1316,7 @@ func TestPromptKeepsWhatAModelNeeds(t *testing.T) {
 func TestPromptOffersEveryRuntimeAnOwnerMayChoose(t *testing.T) {
 	// An owner who confirmed Codex asks for it: the Assistant must know it is a runtime.
 	assert.Contains(t, systemPrompt, "{runtime}: api, claude_code or codex (codex only once the owner confirmed it in Settings › AI models")
-	assert.Equal(t, "assistant-20", PromptVersion)
+	assert.Equal(t, "assistant-21", PromptVersion)
 }
 
 func TestTitle(t *testing.T) {

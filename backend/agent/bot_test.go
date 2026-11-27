@@ -335,10 +335,11 @@ func TestEachReachOffersItsTools(t *testing.T) {
 	}
 	assert.False(t, GranteeTools[toolPrepare], "BotTools is its own map")
 	for op := range Operations {
-		local := op == "set_assistant_runtime" || op == "revoke_assistant_helper"
-		assert.Equal(t, !local, BotOperations[op], op)
+		// A local install's own, and the decisions on findings and goals, which a person makes looking at them.
+		kept := op == "set_assistant_runtime" || op == "revoke_assistant_helper" || integration.FindingOperations[op]
+		assert.Equal(t, !kept, BotOperations[op], op)
 	}
-	assert.Len(t, BotOperations, len(Operations)-2)
+	assert.Len(t, BotOperations, len(Operations)-2-len(integration.FindingOperations))
 }
 
 // A sink allows by its turn's reach, and only a bot's proposes: in its own

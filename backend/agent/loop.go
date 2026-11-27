@@ -700,6 +700,11 @@ func page(ctx context.Context, db Reads, turn *model.FoundryAgentTurn) *shownPag
 				}
 			}
 			out.Review = reviewOf(ctx, db, o, p.ReviewCardID)
+			if p.FindingID != "" && findingFingerprint.MatchString(p.FindingID) {
+				if f, err := db.GetFoundryFinding(ctx, o.ID, p.FindingID); err == nil {
+					out.FindingID = f.Fingerprint
+				}
+			}
 		}
 	}
 	if p.DashboardID != "" {
@@ -1136,3 +1141,7 @@ func deref(s *string) string {
 	}
 	return *s
 }
+
+// findingFingerprint is a finding's fingerprint: a SHA-256 in lowercase
+// hexadecimal.
+var findingFingerprint = regexp.MustCompile(`^[0-9a-f]{64}$`)
