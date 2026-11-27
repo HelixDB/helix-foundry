@@ -137,20 +137,7 @@ owe_now() {
   touch "$dump/$name.owe-done"
 }
 
-# add_table names one more table of a connector in a generation's input (<name>.addtable-ready), as a version whose
-# loads read a table that only a later sync brings: the mapping is there from the first load, the table from this one.
-add_table() {
-  name=$1
-  field() { sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$dump/$name.addtable-ready"; }
-  mysql_container=$(docker ps -q -f label=com.docker.compose.project=helix-foundry-stack -f label=com.docker.compose.service=mysql)
-  [ -n "$mysql_container" ] || { echo "the stack's MySQL is not running" >&2; return 1; }
-  echo "UPDATE foundry_ontology_generations SET input = JSON_ARRAY_APPEND(input, '$.tables',
-    JSON_OBJECT('connector_id', '$(field connectorId)', 'table', '$(field table)', 'sync_id', 'recorded')) WHERE id = '$(field generationId)'" |
-    docker exec -i "$mysql_container" sh -c 'mysql -uhelix -p"$(cat /secrets/mysql-password)" helix 2>/dev/null'
-  touch "$dump/$name.addtable-done"
-}
-
-# serve answers what the spec waits for, once: the dump of a phase, the storing of a version, a table added to one and a run made due.
+# serve answers what the spec waits for, once: the dump of a phase, the storing of a version and a run made due.
 serve() {
   for ready in "$dump"/*.ready; do
     [ -e "$ready" ] || continue
@@ -161,11 +148,6 @@ serve() {
     [ -e "$ready" ] || continue
     name=$(basename "$ready" .version-ready)
     [ -e "$dump/$name.version-done" ] || store_version "$name" || return 1
-  done
-  for ready in "$dump"/*.addtable-ready; do
-    [ -e "$ready" ] || continue
-    name=$(basename "$ready" .addtable-ready)
-    [ -e "$dump/$name.addtable-done" ] || add_table "$name" || return 1
   done
   for ready in "$dump"/*.owe-ready; do
     [ -e "$ready" ] || continue

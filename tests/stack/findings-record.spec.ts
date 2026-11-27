@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { call, foundry, type Json, postgres, until } from "./findings-api";
 
 // Records the findings fixtures for backend/findings/testdata (scripts/findings-record.sh runs it, and dumps the
 // stack's MySQL while it waits at each phase). FINDINGS_RECORD is acme or vc; without it every test skips.
@@ -34,8 +35,6 @@ const path = (...p: string[]) => join(process.cwd(), ...p);
 test.describe.configure({ mode: "serial" });
 test.skip(!record, "FINDINGS_RECORD=acme|vc records the fixtures");
 
-type Json = any;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const phases: string[] = [];
 const recordings: {
   name: string;
@@ -44,45 +43,14 @@ const recordings: {
   confirmed?: string[];
 }[] = [];
 
-const integration = process.env.FOUNDRY_INTEGRATION_URL || "http://localhost:8081";
-const token = process.env.FOUNDRY_STACK_OWNER_TOKEN || "";
 let ws = "";
 let ontologyId = "";
 let connectorId = "";
 let pinSetId = "";
 let currentVersionId = "";
-const generationOf: Record<string, string> = {};
 
-async function call(method: string, p: string, body?: Json): Promise<Json> {
-  const res = await fetch(`${integration}${p}`, {
-    method,
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const text = await res.text();
-  expect(res.status, `${method} ${p}: ${text}`).toBeLessThan(300);
-  return text ? JSON.parse(text) : {};
-}
-const f = (p: string) => `/v1/workspaces/${ws}/foundry${p}`;
+const f = (p: string) => foundry(ws)(p);
 const o = (p: string) => f(`/ontologies/${ontologyId}${p}`);
-
-// until polls fn every 3 s until it returns a value, for at most `minutes`.
-async function until<T>(
-  what: string,
-  minutes: number,
-  fn: () => Promise<T | undefined>,
-): Promise<T> {
-  const end = Date.now() + minutes * 60_000;
-  for (;;) {
-    const v = await fn();
-    if (v !== undefined) return v;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await sleep(3000);
-  }
-}
 
 // phase tells scripts/findings-record.sh to dump the ontology now and waits for it to have.
 async function phase(name: string) {
@@ -122,21 +90,13 @@ function bundle(file: string, tables: string[]): Json {
   return JSON.parse(text);
 }
 
-const postgres = (host: string, db: string) => ({
-  postgres: {
-    host,
-    port: 5432,
-    database: db,
-    user: db,
-    password: db,
-    disableTls: true,
-  },
-});
-
 // sync syncs the connector once more and waits for it. Changing its config queues a sync of its own, which is waited
 // out first (a connector has one sync at a time), so the one this makes reads what the config now names.
 async function sync() {
-  const live = ["CONNECTOR_SYNC_STATUS_QUEUED", "CONNECTOR_SYNC_STATUS_RUNNING"];
+  const live = [
+    "CONNECTOR_SYNC_STATUS_QUEUED",
+    "CONNECTOR_SYNC_STATUS_RUNNING",
+  ];
   await until("the connector's earlier sync", 10, async () => {
     const { syncs } = await call("GET", f(`/connectors/${connectorId}/syncs`));
     return (syncs ?? []).some((x: Json) => live.includes(x.status))
@@ -194,19 +154,6 @@ async function storeVersion(
   return { id, generationId };
 }
 
-// addTable has scripts/findings-record.sh name one more table of the connector in a version's generation.
-async function addTable(generationId: string, table: string) {
-  const name = `addtable-${table}`;
-  mkdirSync(out, { recursive: true });
-  writeFileSync(
-    join(out, `${name}.addtable-ready`),
-    JSON.stringify({ generationId, connectorId, table }),
-  );
-  await until(`the table ${table} added`, 5, async () =>
-    existsSync(join(out, `${name}.addtable-done`)) ? true : undefined,
-  );
-}
-
 // load makes a version current and loads it, and returns the load's id once it is ready.
 async function load(
   definition: Json | null,
@@ -215,9 +162,7 @@ async function load(
   tables: string[] = [],
 ): Promise<{ versionId: string; loadId: string }> {
   if (definition) {
-    const stored = await storeVersion(name, definition, tables);
-    versionId = stored.id;
-    generationOf[versionId] = stored.generationId;
+    versionId = (await storeVersion(name, definition, tables)).id;
     await call("POST", o(":set-current"), {
       versionId,
       expectedCurrentVersionId: currentVersionId,
@@ -374,7 +319,9 @@ async function upload(setId: string, dir: string, prefix: string) {
 
 test("acme: the anchor, the week, the re-loads", async () => {
   test.skip(record !== "acme");
-  await draftSample("acme", await newSet("Eval pin"));
+  // the sample's draft pins the day; the eval versions, which are loaded, name its empty set in one skipped item
+  pinSetId = await newSet("Eval pin");
+  await draftSample("acme", pinSetId);
   const tables = [
     "accounts",
     "contacts",
@@ -384,13 +331,10 @@ test("acme: the anchor, the week, the re-loads", async () => {
     "product_usage",
     "crm_accounts",
   ];
-  // One version for both snapshots, so that only what changed in the week changes a measure under the source-change
-  // guard (a new version holds every signal back): it maps contacts_extra from the first load, and the table (P6's
-  // newly mapped source) joins its generation's tables with the week's sync.
   const v1 = await load(
-    bundle("local/acme/eval/eval-v2.json", [...tables, "contacts_extra"]),
+    bundle("local/acme/eval/eval-v1.json", tables),
     "",
-    "eval-v2",
+    "eval-v1",
     tables,
   );
   // A run measures at most 200 of the catalogue's keys and the next takes up where it stopped, so a snapshot is
@@ -406,23 +350,35 @@ test("acme: the anchor, the week, the re-loads", async () => {
   }
   recordings.push({ name: "anchor", phases: anchor });
 
-  // a week on: the same connector reads the week's database, and the ontology's version maps contacts_extra (P6)
+  // a week on: the same connector reads the week's database, and the same version is loaded again (a new version
+  // holds every signal back under the source-change guard, so P3 and P4 are recorded on it)
   await call("PATCH", f(`/connectors/${connectorId}`), {
     config: postgres("acme-eval-db-7d", "acme"),
   });
   await sync();
-  await addTable(generationOf[v1.versionId], "contacts_extra");
-  const v2 = await load(null, v1.versionId);
-  await published(v2.loadId);
+  const v1week = await load(null, v1.versionId);
+  await published(v1week.loadId);
   const week = [`anchor+7d.run1`];
   await phase(week[0]);
   for (let i = 2; i <= runs; i++) {
-    const again = await load(null, v2.versionId);
+    const again = await load(null, v1.versionId);
     await published(again.loadId);
     week.push(`anchor+7d.run${i}`);
     await phase(week[i - 1]);
   }
   recordings.push({ name: "anchor+7d", phases: week });
+
+  // then the version that maps contacts_extra, which the week's database brings (P6): every measure's baseline is
+  // under the other version, so what it changed is held back
+  const v2 = await load(
+    bundle("local/acme/eval/eval-v2.json", [...tables, "contacts_extra"]),
+    "",
+    "eval-v2",
+    [...tables, "contacts_extra"],
+  );
+  await published(v2.loadId);
+  await phase("anchor+7d.v2");
+  recordings.push({ name: "anchor+7d.v2", phases: ["anchor+7d.v2"] });
 
   for (let i = 1; i <= reloads; i++) {
     const again = await load(null, v2.versionId);
