@@ -224,10 +224,7 @@ test("says where the run stands: nothing yet, in progress, stopped, failed, paus
     { findingsRun: "paused" },
     /Runs are paused: the database is starting or its queries are paused\./,
   );
-  await says(
-    { findingsRun: "skipped" },
-    "Every measure was skipped",
-  );
+  await says({ findingsRun: "skipped" }, "Every measure was skipped");
   await expect(
     main(page).getByText(/types too broad for it, a spent budget/),
   ).toBeVisible();

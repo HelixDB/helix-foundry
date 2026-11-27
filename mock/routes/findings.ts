@@ -133,7 +133,11 @@ function runOf(st: { run?: FindingRun }, v: Viewer): FindingRun | undefined {
 
 /** The items a viewer may see: findings of a run that published, not of a muted family. */
 function shown(s: Scope): Item[] {
-  if (!s.st || knobs.findingsRun === "pending" || knobs.findingsRun === "skipped")
+  if (
+    !s.st ||
+    knobs.findingsRun === "pending" ||
+    knobs.findingsRun === "skipped"
+  )
     return [];
   const muted = settingsOf(s.o.workspaceId).mutedFamilies;
   return [...s.st.items.values()].filter((i) =>
