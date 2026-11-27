@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { Suspense, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
@@ -6,6 +6,7 @@ import { FindingList } from "@/web/areas/decisions/list";
 import { Segments } from "@/web/areas/decisions/hunt";
 import { Words } from "@/web/areas/decisions/proof";
 import { parseFindingResponse } from "@/web/areas/decisions/model";
+import { decisionsShell } from "@/web/areas/decisions/shell";
 
 // Text the data can carry (an entity's name, a value's words, a goal's name)
 // reaches the page as text: it is escaped wherever a finding is drawn, and
@@ -75,5 +76,24 @@ describe("a finding's text is drawn inert", () => {
     inert(
       html(createElement(Segments, { segments: lead.value.base.segments })),
     );
+  });
+});
+
+describe("the Decisions sidebar entry", () => {
+  it("loads its list lazily, showing the fallback until it has", async () => {
+    // With its module already loaded, the lazy load settles in a tick.
+    await import("@/web/areas/decisions/sidebar");
+    const entry = decisionsShell.sidebar!.decisions!;
+    expect(entry.label).toBe("Decisions");
+    expect(
+      renderToStaticMarkup(
+        createElement(
+          Suspense,
+          { fallback: "loading" },
+          createElement(entry.component),
+        ),
+      ),
+    ).toBe("loading");
+    await new Promise((resolve) => setTimeout(resolve, 10));
   });
 });
