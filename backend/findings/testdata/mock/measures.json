@@ -1,0 +1,4829 @@
+{
+ "about": "The engine's plan of what the mock's contracts bundle can be measured by on each day (go run ./cmd/findings-fixtures measures): the answer of a `measures` read, less its kind. The mock serves it for that read of any version holding the bundle (bundle_sha256: its ontology_toml, a NUL and its mappings_toml), and the findings goldens are built over it.",
+ "bundle_sha256": "52f81e2829382cb3a49b5bd39cca79cb9953ee0f6789a2acae4523976eb44d19",
+ "contract": "4.36.0",
+ "days": {
+  "2026-04-03": {
+   "ends": {
+    "Contract": "2026-04-03",
+    "Customer": "2026-04-03",
+    "Invoice": "2026-04-03"
+   },
+   "fills": {
+    "Contract": [
+     "set_acme_general"
+    ],
+    "Customer": [
+     "set_acme_general",
+     "src_d15a4b332975dac0"
+    ],
+    "Invoice": [
+     "src_07e1ecea14a36bd9"
+    ]
+   },
+   "left_out": 0,
+   "measures": [
+    {
+     "measure_key": "count|Contract",
+     "identity": "count|Contract",
+     "family": "volume",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "d273b548a4ad24d24e7e10ffeccc2979fca288de35d78b155e06700e067ad6f6"
+    },
+    {
+     "measure_key": "breaks|Invoice|invoice_under_contract",
+     "identity": "breaks|Invoice|invoice_under_contract",
+     "family": "breaks",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "violates": "invoice_under_contract"
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "96398ae361476122b01057945be5631b98eb093701d261797ee11384847f3279"
+    },
+    {
+     "measure_key": "values|Customer|currency",
+     "identity": "values|Customer|currency",
+     "family": "mix",
+     "types": [
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count"
+        ],
+        "at": 0,
+        "prop": "name",
+        "group_by": {
+         "at": 0,
+         "prop": "currency"
+        },
+        "limit": 20
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "d082d7a05500a72702b7586ad091619b485cea989e0744e44a0fdc4a9e2c012f"
+    },
+    {
+     "measure_key": "window|Contract|signed_on|0",
+     "identity": "window|Contract|signed_on|0",
+     "family": "trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "\u003e=",
+         "value": "2026-03-04"
+        },
+        {
+         "prop": "signed_on",
+         "op": "\u003c",
+         "value": "2026-04-03"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "f92d361f5c9875211cf91bb88d80ea93caab2e4b592ae8b2542dd43c3a35ac6b"
+    },
+    {
+     "measure_key": "newest|Contract|signed_on",
+     "identity": "newest|Contract|signed_on",
+     "family": "freshness",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "not_null",
+         "value": null
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "rows": {
+        "columns": [
+         {
+          "at": 0,
+          "prop": "signed_on"
+         }
+        ],
+        "order_by": {
+         "at": 0,
+         "prop": "signed_on",
+         "desc": true
+        },
+        "limit": 1
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 2,
+     "basis": "3d1f0e3665e54c880422e5f55fff3ce80654b2c3525bc54e7bf44f86522e78d8"
+    },
+    {
+     "measure_key": "linked|Invoice|billed_to|in|Customer",
+     "identity": "linked|Invoice|billed_to|in|Customer",
+     "family": "coverage",
+     "types": [
+      "Invoice",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 1
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "8d4f248c517b839ff6869fdcb6358a7c6fd9b63f21c11507701e90f0b98e8f8c"
+    },
+    {
+     "measure_key": "holds|invoiced|Customer",
+     "identity": "holds|invoiced|Customer",
+     "family": "flags",
+     "types": [
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "holds": "invoiced"
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "rust",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "basis": "c0686ccfe1f9e791026dc99e018011f2c704b51c0ae9e8567b7276a84d54f390"
+    },
+    {
+     "measure_key": "share|Contract|term_months|signed_with:out:Customer|entity",
+     "identity": "share|Contract|term_months|signed_with:out:Customer|entity",
+     "family": "concentration",
+     "types": [
+      "Contract",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "signed_with",
+        "dir": "out",
+        "to": "Customer",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "sum"
+        ],
+        "at": 0,
+        "prop": "term_months",
+        "group_by": {
+         "at": 1
+        },
+        "limit": 10
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "72d7ecacd78eb5e8a771201df4bf9b9bdc0bd7065722dd94f5bdf6a6bf365304"
+    },
+    {
+     "measure_key": "spread|Invoice|amount_due|status",
+     "identity": "spread|Invoice|amount_due|status",
+     "family": "outlier",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count",
+         "avg",
+         "var_samp"
+        ],
+        "at": 0,
+        "prop": "amount_due",
+        "group_by": {
+         "at": 0,
+         "prop": "status"
+        },
+        "limit": 100
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "cf87e6c2c0c1411c676539a62b02143b100ae1ef252c4f77dfa3e58e40249072"
+    },
+    {
+     "measure_key": "degree|Invoice|billed_to|out|Customer",
+     "identity": "degree|Invoice|billed_to|out|Customer",
+     "family": "hub",
+     "types": [
+      "Invoice",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "billed_to",
+        "dir": "out",
+        "to": "Customer",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count"
+        ],
+        "at": 1,
+        "prop": "name",
+        "group_by": {
+         "at": 0
+        },
+        "limit": 10
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "47331bbd225e756aa6e337678f71a2a81a2d3bba4de96a686aae4aa5e9bc50ad"
+    },
+    {
+     "measure_key": "series|Contract|signed_on|month|count",
+     "identity": "series|Contract|signed_on|count",
+     "family": "long_trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "group_count": {
+        "at": 0,
+        "prop": "signed_on",
+        "limit": 61,
+        "bucket": {
+         "grain": "month",
+         "from": "2021-04-01",
+         "to": "2026-04-01"
+        }
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "912054bab1d0259f21d396e3385de125ef620215b9e40862e5c864c02d1d9248"
+    },
+    {
+     "measure_key": "cohort|Contract|signed_on|year|has:signed_with:out:Customer",
+     "identity": "cohort|Contract|signed_on|has:signed_with:out:Customer",
+     "family": "cohort",
+     "types": [
+      "Contract",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "\u003e=",
+         "value": "2020-01-01"
+        },
+        {
+         "prop": "signed_on",
+         "op": "\u003c",
+         "value": "2021-01-01"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "has": {
+         "via": "signed_with",
+         "dir": "out",
+         "to": "Customer"
+        }
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [
+      {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": "\u003e=",
+          "value": "2021-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "\u003c",
+          "value": "2022-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": "\u003e=",
+          "value": "2022-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "\u003c",
+          "value": "2023-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": "\u003e=",
+          "value": "2023-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "\u003c",
+          "value": "2024-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": "\u003e=",
+          "value": "2024-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "\u003c",
+          "value": "2025-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": "\u003e=",
+          "value": "2025-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "\u003c",
+          "value": "2026-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     ],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 6,
+     "basis": "d682bad88ee636bf95755ab7b0052ef24639f845e9e0de08e4d32541347ad6c5"
+    },
+    {
+     "measure_key": "count|Customer",
+     "identity": "count|Customer",
+     "family": "volume",
+     "types": [
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "677bfb7ed7f0a0d3be6a11b544cd277fe3a28ff842bbebcd236273f43b1e5560"
+    },
+    {
+     "measure_key": "breaks|Invoice|billed_to.cardinality",
+     "identity": "breaks|Invoice|billed_to.cardinality",
+     "family": "breaks",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "violates": "billed_to.cardinality"
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "6f1e3e809d8eb6079c058d4a0861b47ccdff9af47f6f1dab38383aad08669d2c"
+    },
+    {
+     "measure_key": "values|Invoice|status",
+     "identity": "values|Invoice|status",
+     "family": "mix",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count"
+        ],
+        "at": 0,
+        "prop": "name",
+        "group_by": {
+         "at": 0,
+         "prop": "status"
+        },
+        "limit": 20
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "01a0ae2c898daaf12b9280153bd62f117c31b52bd1738fba1d31705719a33ce6"
+    },
+    {
+     "measure_key": "window|Contract|signed_on|1",
+     "identity": "window|Contract|signed_on|1",
+     "family": "trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "\u003e=",
+         "value": "2026-02-02"
+        },
+        {
+         "prop": "signed_on",
+         "op": "\u003c",
+         "value": "2026-03-04"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "f92d361f5c9875211cf91bb88d80ea93caab2e4b592ae8b2542dd43c3a35ac6b"
+    },
+    {
+     "measure_key": "newest|Invoice|created_at",
+     "identity": "newest|Invoice|created_at",
+     "family": "freshness",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "not_null",
+         "value": null
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "rows": {
+        "columns": [
+         {
+          "at": 0,
+          "prop": "created_at"
+         }
+        ],
+        "order_by": {
+         "at": 0,
+         "prop": "created_at",
+         "desc": true
+        },
+        "limit": 1
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 2,
+     "basis": "eccf037f1ba435ccaa63b954d80ed4109b3fb9125ae46bbbec207c6c43b268c3"
+    },
+    {
+     "measure_key": "linked|Contract|signed_with|in|Customer",
+     "identity": "linked|Contract|signed_with|in|Customer",
+     "family": "coverage",
+     "types": [
+      "Contract",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "signed_with",
+        "dir": "in",
+        "to": "Contract",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 1
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "3702245fd8ff5f038c0ef5eca7cffa820568a97c77a52a151ba06dd47950217d"
+    },
+    {
+     "measure_key": "holds|under_contract|Customer",
+     "identity": "holds|under_contract|Customer",
+     "family": "flags",
+     "types": [
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "holds": "under_contract"
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "rust",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "basis": "2a0b0c98d6011398d92486795cfcbc63a9a73f36c7b3d4797a42a502e531034a"
+    },
+    {
+     "measure_key": "share|Invoice|amount_due|billed_to:out:Customer|entity",
+     "identity": "share|Invoice|amount_due|billed_to:out:Customer|entity",
+     "family": "concentration",
+     "types": [
+      "Invoice",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "billed_to",
+        "dir": "out",
+        "to": "Customer",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "sum"
+        ],
+        "at": 0,
+        "prop": "amount_due",
+        "group_by": {
+         "at": 1
+        },
+        "limit": 10
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "b3ba25bff6cfb2b209bc29b4ea436b8306e57f3234aa0b70cf2edf43da84a3ff"
+    },
+    {
+     "measure_key": "degree|Customer|billed_to|in|Invoice",
+     "identity": "degree|Customer|billed_to|in|Invoice",
+     "family": "hub",
+     "types": [
+      "Customer",
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count"
+        ],
+        "at": 1,
+        "prop": "name",
+        "group_by": {
+         "at": 0
+        },
+        "limit": 10
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "948c941ec527aa9a40443311d8e2f343935ad7f7fe400d0578d6b6bad9589f32"
+    },
+    {
+     "measure_key": "series|Contract|signed_on|month|sum:term_months",
+     "identity": "series|Contract|signed_on|sum:term_months",
+     "family": "long_trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count",
+         "sum"
+        ],
+        "at": 0,
+        "prop": "term_months",
+        "group_by": {
+         "at": 0,
+         "prop": "signed_on",
+         "bucket": {
+          "grain": "month",
+          "from": "2021-04-01",
+          "to": "2026-04-01"
+         }
+        },
+        "limit": 61
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "3ab0588bd8271200fe1dae7f84f1ea75a571812c05c0f2c8af67a302feb1956e"
+    },
+    {
+     "measure_key": "cohort|Invoice|created_at|year|prop:status",
+     "identity": "cohort|Invoice|created_at|prop:status",
+     "family": "cohort",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2020-01-01"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2021-01-01"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "group_count": {
+        "at": 0,
+        "prop": "status",
+        "limit": 20
+       }
+      }
+     },
+     "more": [
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2021-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2022-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2022-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2023-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2023-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2024-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2024-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2025-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2025-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2026-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     ],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 6,
+     "basis": "1efef79cab047c8f17ccfe3f54f873ce838ed1a2a76ca33bd2d513658717fc95"
+    },
+    {
+     "measure_key": "count|Invoice",
+     "identity": "count|Invoice",
+     "family": "volume",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "6e4247c7dee9248cf82b00c438ba4cbe018869523d91cf58c4205d78ac5040e6"
+    },
+    {
+     "measure_key": "breaks|Invoice|billed_to.required",
+     "identity": "breaks|Invoice|billed_to.required",
+     "family": "breaks",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "violates": "billed_to.required"
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "21780f7cb99bdceb36a9024dab63f105f38cbec58d00bb5e6ddb163acfd3d0c8"
+    },
+    {
+     "measure_key": "window|Contract|signed_on|2",
+     "identity": "window|Contract|signed_on|2",
+     "family": "trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "\u003e=",
+         "value": "2026-01-03"
+        },
+        {
+         "prop": "signed_on",
+         "op": "\u003c",
+         "value": "2026-02-02"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "f92d361f5c9875211cf91bb88d80ea93caab2e4b592ae8b2542dd43c3a35ac6b"
+    },
+    {
+     "measure_key": "lacks|Invoice|billed_to|out|Customer",
+     "identity": "lacks|Invoice|billed_to|out|Customer",
+     "family": "coverage",
+     "types": [
+      "Invoice",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "lacks": {
+         "via": "billed_to",
+         "dir": "out",
+         "to": "Customer"
+        }
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "eea5b17174ea1e91fa7276ae8c480c7651e4d03d8a54b42e7b27e429ec1d95c5"
+    },
+    {
+     "measure_key": "degree|Contract|signed_with|out|Customer",
+     "identity": "degree|Contract|signed_with|out|Customer",
+     "family": "hub",
+     "types": [
+      "Contract",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "signed_with",
+        "dir": "out",
+        "to": "Customer",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count"
+        ],
+        "at": 1,
+        "prop": "name",
+        "group_by": {
+         "at": 0
+        },
+        "limit": 10
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "9d996903b5fe5df8fb89cebc96d66464f04d3e956479ac0e8041ffe99cd0e0ca"
+    },
+    {
+     "measure_key": "series|Invoice|created_at|month|count",
+     "identity": "series|Invoice|created_at|count",
+     "family": "long_trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "group_count": {
+        "at": 0,
+        "prop": "created_at",
+        "limit": 61,
+        "bucket": {
+         "grain": "month",
+         "from": "2021-04-01",
+         "to": "2026-04-01"
+        }
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "b04eb428cd3363b7d5006f03fc84b4edd5e09e962733f383d38ee3ca6dd5b648"
+    },
+    {
+     "measure_key": "cohort|Invoice|created_at|year|has:billed_to:out:Customer",
+     "identity": "cohort|Invoice|created_at|has:billed_to:out:Customer",
+     "family": "cohort",
+     "types": [
+      "Invoice",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2020-01-01"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2021-01-01"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "has": {
+         "via": "billed_to",
+         "dir": "out",
+         "to": "Customer"
+        }
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2021-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2022-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2022-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2023-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2023-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2024-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2024-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2025-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2025-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2026-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     ],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 6,
+     "basis": "f4af21a1e73d34aed08f5823faefb9022f2e39260f08f931aae5a163632d55b9"
+    },
+    {
+     "measure_key": "window|Contract|signed_on|3",
+     "identity": "window|Contract|signed_on|3",
+     "family": "trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "\u003e=",
+         "value": "2025-12-04"
+        },
+        {
+         "prop": "signed_on",
+         "op": "\u003c",
+         "value": "2026-01-03"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "f92d361f5c9875211cf91bb88d80ea93caab2e4b592ae8b2542dd43c3a35ac6b"
+    },
+    {
+     "measure_key": "lacks|Customer|billed_to|in|Invoice",
+     "identity": "lacks|Customer|billed_to|in|Invoice",
+     "family": "coverage",
+     "types": [
+      "Customer",
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "lacks": {
+         "via": "billed_to",
+         "dir": "in",
+         "to": "Invoice"
+        }
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "4c700f759db65542831395a87b108045cc7a0fec2c68820bf10edeacd31f3f4e"
+    },
+    {
+     "measure_key": "degree|Customer|signed_with|in|Contract",
+     "identity": "degree|Customer|signed_with|in|Contract",
+     "family": "hub",
+     "types": [
+      "Customer",
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "signed_with",
+        "dir": "in",
+        "to": "Contract",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count"
+        ],
+        "at": 1,
+        "prop": "name",
+        "group_by": {
+         "at": 0
+        },
+        "limit": 10
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "bc2ff78beac199b40ea0f887136203ee5744a006f845b12e38ba486641126988"
+    },
+    {
+     "measure_key": "series|Invoice|created_at|month|sum:amount_due",
+     "identity": "series|Invoice|created_at|sum:amount_due",
+     "family": "long_trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count",
+         "sum"
+        ],
+        "at": 0,
+        "prop": "amount_due",
+        "group_by": {
+         "at": 0,
+         "prop": "created_at",
+         "bucket": {
+          "grain": "month",
+          "from": "2021-04-01",
+          "to": "2026-04-01"
+         }
+        },
+        "limit": 61
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "58301b4e9182415215ddd72985828f6782cf6304ed561e2aaf216bb4623cdcbd"
+    },
+    {
+     "measure_key": "window|Contract|signed_on|364",
+     "identity": "window|Contract|signed_on|364",
+     "family": "trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "\u003e=",
+         "value": "2025-03-05"
+        },
+        {
+         "prop": "signed_on",
+         "op": "\u003c",
+         "value": "2025-04-04"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "f92d361f5c9875211cf91bb88d80ea93caab2e4b592ae8b2542dd43c3a35ac6b"
+    },
+    {
+     "measure_key": "lacks|Contract|signed_with|out|Customer",
+     "identity": "lacks|Contract|signed_with|out|Customer",
+     "family": "coverage",
+     "types": [
+      "Contract",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "lacks": {
+         "via": "signed_with",
+         "dir": "out",
+         "to": "Customer"
+        }
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "d968f5a6b9d479e9cb38b115cb7960ddf675588350fa0735596c127cf9ed258d"
+    },
+    {
+     "measure_key": "window|Invoice|created_at|0",
+     "identity": "window|Invoice|created_at|0",
+     "family": "trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-04"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2026-04-03"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "97506feca2f76a4eafbed34f0f41a68b87676075feab738faf4bdc9d55ca258c"
+    },
+    {
+     "measure_key": "lacks|Customer|signed_with|in|Contract",
+     "identity": "lacks|Customer|signed_with|in|Contract",
+     "family": "coverage",
+     "types": [
+      "Customer",
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "lacks": {
+         "via": "signed_with",
+         "dir": "in",
+         "to": "Contract"
+        }
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "26092a6e3c2298ea5253ec1021ed37ffa6e6f7eb77d17214ea4eabdbc459f027"
+    },
+    {
+     "measure_key": "window|Invoice|created_at|1",
+     "identity": "window|Invoice|created_at|1",
+     "family": "trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-02-02"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2026-03-04"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "97506feca2f76a4eafbed34f0f41a68b87676075feab738faf4bdc9d55ca258c"
+    },
+    {
+     "measure_key": "window|Invoice|created_at|2",
+     "identity": "window|Invoice|created_at|2",
+     "family": "trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-01-03"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2026-02-02"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "97506feca2f76a4eafbed34f0f41a68b87676075feab738faf4bdc9d55ca258c"
+    },
+    {
+     "measure_key": "window|Invoice|created_at|3",
+     "identity": "window|Invoice|created_at|3",
+     "family": "trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2025-12-04"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2026-01-03"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "97506feca2f76a4eafbed34f0f41a68b87676075feab738faf4bdc9d55ca258c"
+    },
+    {
+     "measure_key": "window|Invoice|created_at|364",
+     "identity": "window|Invoice|created_at|364",
+     "family": "trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2025-03-05"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2025-04-04"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "97506feca2f76a4eafbed34f0f41a68b87676075feab738faf4bdc9d55ca258c"
+    }
+   ],
+   "preds": [
+    {
+     "name": "link:billed_to",
+     "kind": "link",
+     "arity": 2,
+     "types": [
+      [
+       "Invoice"
+      ],
+      [
+       "Customer"
+      ]
+     ],
+     "derivable": false,
+     "time_dependent": false,
+     "terminal": "store"
+    },
+    {
+     "name": "link:signed_with",
+     "kind": "link",
+     "arity": 2,
+     "types": [
+      [
+       "Contract"
+      ],
+      [
+       "Customer"
+      ]
+     ],
+     "derivable": false,
+     "time_dependent": false,
+     "terminal": "store"
+    },
+    {
+     "name": "relation:co_signed",
+     "kind": "relation",
+     "arity": 2,
+     "types": [
+      [
+       "Customer"
+      ],
+      [
+       "Customer"
+      ]
+     ],
+     "derivable": true,
+     "time_dependent": false,
+     "terminal": "rust"
+    },
+    {
+     "name": "derived:invoiced",
+     "kind": "derived",
+     "arity": 1,
+     "types": [
+      [
+       "Customer"
+      ]
+     ],
+     "derivable": true,
+     "time_dependent": false,
+     "terminal": "rust"
+    },
+    {
+     "name": "derived:under_contract",
+     "kind": "derived",
+     "arity": 1,
+     "types": [
+      [
+       "Customer"
+      ]
+     ],
+     "derivable": true,
+     "time_dependent": false,
+     "terminal": "rust"
+    },
+    {
+     "name": "violation:invoice_under_contract",
+     "kind": "violation",
+     "arity": 1,
+     "types": [
+      [
+       "Invoice"
+      ]
+     ],
+     "derivable": true,
+     "time_dependent": false,
+     "terminal": "store"
+    },
+    {
+     "name": "violation:billed_to.cardinality",
+     "kind": "violation",
+     "arity": 3,
+     "types": [
+      [
+       "Invoice"
+      ],
+      [
+       "Customer"
+      ],
+      [
+       "Customer"
+      ]
+     ],
+     "derivable": true,
+     "time_dependent": false,
+     "terminal": "store"
+    },
+    {
+     "name": "violation:billed_to.required",
+     "kind": "violation",
+     "arity": 1,
+     "types": [
+      [
+       "Invoice"
+      ]
+     ],
+     "derivable": true,
+     "time_dependent": false,
+     "terminal": "store"
+    }
+   ],
+   "refused": []
+  },
+  "2026-04-10": {
+   "ends": {
+    "Contract": "2026-04-10",
+    "Customer": "2026-04-10",
+    "Invoice": "2026-04-10"
+   },
+   "fills": {
+    "Contract": [
+     "set_acme_general"
+    ],
+    "Customer": [
+     "set_acme_general",
+     "src_d15a4b332975dac0"
+    ],
+    "Invoice": [
+     "src_07e1ecea14a36bd9"
+    ]
+   },
+   "left_out": 0,
+   "measures": [
+    {
+     "measure_key": "count|Contract",
+     "identity": "count|Contract",
+     "family": "volume",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "d273b548a4ad24d24e7e10ffeccc2979fca288de35d78b155e06700e067ad6f6"
+    },
+    {
+     "measure_key": "breaks|Invoice|invoice_under_contract",
+     "identity": "breaks|Invoice|invoice_under_contract",
+     "family": "breaks",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "violates": "invoice_under_contract"
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "96398ae361476122b01057945be5631b98eb093701d261797ee11384847f3279"
+    },
+    {
+     "measure_key": "values|Customer|currency",
+     "identity": "values|Customer|currency",
+     "family": "mix",
+     "types": [
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count"
+        ],
+        "at": 0,
+        "prop": "name",
+        "group_by": {
+         "at": 0,
+         "prop": "currency"
+        },
+        "limit": 20
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "d082d7a05500a72702b7586ad091619b485cea989e0744e44a0fdc4a9e2c012f"
+    },
+    {
+     "measure_key": "window|Contract|signed_on|0",
+     "identity": "window|Contract|signed_on|0",
+     "family": "trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "\u003e=",
+         "value": "2026-03-11"
+        },
+        {
+         "prop": "signed_on",
+         "op": "\u003c",
+         "value": "2026-04-10"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "f92d361f5c9875211cf91bb88d80ea93caab2e4b592ae8b2542dd43c3a35ac6b"
+    },
+    {
+     "measure_key": "newest|Contract|signed_on",
+     "identity": "newest|Contract|signed_on",
+     "family": "freshness",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "not_null",
+         "value": null
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "rows": {
+        "columns": [
+         {
+          "at": 0,
+          "prop": "signed_on"
+         }
+        ],
+        "order_by": {
+         "at": 0,
+         "prop": "signed_on",
+         "desc": true
+        },
+        "limit": 1
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 2,
+     "basis": "3d1f0e3665e54c880422e5f55fff3ce80654b2c3525bc54e7bf44f86522e78d8"
+    },
+    {
+     "measure_key": "linked|Invoice|billed_to|in|Customer",
+     "identity": "linked|Invoice|billed_to|in|Customer",
+     "family": "coverage",
+     "types": [
+      "Invoice",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 1
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "8d4f248c517b839ff6869fdcb6358a7c6fd9b63f21c11507701e90f0b98e8f8c"
+    },
+    {
+     "measure_key": "holds|invoiced|Customer",
+     "identity": "holds|invoiced|Customer",
+     "family": "flags",
+     "types": [
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "holds": "invoiced"
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "rust",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "basis": "c0686ccfe1f9e791026dc99e018011f2c704b51c0ae9e8567b7276a84d54f390"
+    },
+    {
+     "measure_key": "share|Contract|term_months|signed_with:out:Customer|entity",
+     "identity": "share|Contract|term_months|signed_with:out:Customer|entity",
+     "family": "concentration",
+     "types": [
+      "Contract",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "signed_with",
+        "dir": "out",
+        "to": "Customer",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "sum"
+        ],
+        "at": 0,
+        "prop": "term_months",
+        "group_by": {
+         "at": 1
+        },
+        "limit": 10
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "72d7ecacd78eb5e8a771201df4bf9b9bdc0bd7065722dd94f5bdf6a6bf365304"
+    },
+    {
+     "measure_key": "spread|Invoice|amount_due|status",
+     "identity": "spread|Invoice|amount_due|status",
+     "family": "outlier",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count",
+         "avg",
+         "var_samp"
+        ],
+        "at": 0,
+        "prop": "amount_due",
+        "group_by": {
+         "at": 0,
+         "prop": "status"
+        },
+        "limit": 100
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "cf87e6c2c0c1411c676539a62b02143b100ae1ef252c4f77dfa3e58e40249072"
+    },
+    {
+     "measure_key": "degree|Invoice|billed_to|out|Customer",
+     "identity": "degree|Invoice|billed_to|out|Customer",
+     "family": "hub",
+     "types": [
+      "Invoice",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "billed_to",
+        "dir": "out",
+        "to": "Customer",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count"
+        ],
+        "at": 1,
+        "prop": "name",
+        "group_by": {
+         "at": 0
+        },
+        "limit": 10
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "47331bbd225e756aa6e337678f71a2a81a2d3bba4de96a686aae4aa5e9bc50ad"
+    },
+    {
+     "measure_key": "series|Contract|signed_on|month|count",
+     "identity": "series|Contract|signed_on|count",
+     "family": "long_trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "group_count": {
+        "at": 0,
+        "prop": "signed_on",
+        "limit": 61,
+        "bucket": {
+         "grain": "month",
+         "from": "2021-04-01",
+         "to": "2026-04-01"
+        }
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "912054bab1d0259f21d396e3385de125ef620215b9e40862e5c864c02d1d9248"
+    },
+    {
+     "measure_key": "cohort|Contract|signed_on|year|has:signed_with:out:Customer",
+     "identity": "cohort|Contract|signed_on|has:signed_with:out:Customer",
+     "family": "cohort",
+     "types": [
+      "Contract",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "\u003e=",
+         "value": "2020-01-01"
+        },
+        {
+         "prop": "signed_on",
+         "op": "\u003c",
+         "value": "2021-01-01"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "has": {
+         "via": "signed_with",
+         "dir": "out",
+         "to": "Customer"
+        }
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [
+      {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": "\u003e=",
+          "value": "2021-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "\u003c",
+          "value": "2022-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": "\u003e=",
+          "value": "2022-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "\u003c",
+          "value": "2023-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": "\u003e=",
+          "value": "2023-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "\u003c",
+          "value": "2024-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": "\u003e=",
+          "value": "2024-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "\u003c",
+          "value": "2025-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": "\u003e=",
+          "value": "2025-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "\u003c",
+          "value": "2026-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     ],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 6,
+     "basis": "d682bad88ee636bf95755ab7b0052ef24639f845e9e0de08e4d32541347ad6c5"
+    },
+    {
+     "measure_key": "count|Customer",
+     "identity": "count|Customer",
+     "family": "volume",
+     "types": [
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "677bfb7ed7f0a0d3be6a11b544cd277fe3a28ff842bbebcd236273f43b1e5560"
+    },
+    {
+     "measure_key": "breaks|Invoice|billed_to.cardinality",
+     "identity": "breaks|Invoice|billed_to.cardinality",
+     "family": "breaks",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "violates": "billed_to.cardinality"
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "6f1e3e809d8eb6079c058d4a0861b47ccdff9af47f6f1dab38383aad08669d2c"
+    },
+    {
+     "measure_key": "values|Invoice|status",
+     "identity": "values|Invoice|status",
+     "family": "mix",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count"
+        ],
+        "at": 0,
+        "prop": "name",
+        "group_by": {
+         "at": 0,
+         "prop": "status"
+        },
+        "limit": 20
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "01a0ae2c898daaf12b9280153bd62f117c31b52bd1738fba1d31705719a33ce6"
+    },
+    {
+     "measure_key": "window|Contract|signed_on|1",
+     "identity": "window|Contract|signed_on|1",
+     "family": "trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "\u003e=",
+         "value": "2026-02-09"
+        },
+        {
+         "prop": "signed_on",
+         "op": "\u003c",
+         "value": "2026-03-11"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "f92d361f5c9875211cf91bb88d80ea93caab2e4b592ae8b2542dd43c3a35ac6b"
+    },
+    {
+     "measure_key": "newest|Invoice|created_at",
+     "identity": "newest|Invoice|created_at",
+     "family": "freshness",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "not_null",
+         "value": null
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "rows": {
+        "columns": [
+         {
+          "at": 0,
+          "prop": "created_at"
+         }
+        ],
+        "order_by": {
+         "at": 0,
+         "prop": "created_at",
+         "desc": true
+        },
+        "limit": 1
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 2,
+     "basis": "eccf037f1ba435ccaa63b954d80ed4109b3fb9125ae46bbbec207c6c43b268c3"
+    },
+    {
+     "measure_key": "linked|Contract|signed_with|in|Customer",
+     "identity": "linked|Contract|signed_with|in|Customer",
+     "family": "coverage",
+     "types": [
+      "Contract",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "signed_with",
+        "dir": "in",
+        "to": "Contract",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 1
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "3702245fd8ff5f038c0ef5eca7cffa820568a97c77a52a151ba06dd47950217d"
+    },
+    {
+     "measure_key": "holds|under_contract|Customer",
+     "identity": "holds|under_contract|Customer",
+     "family": "flags",
+     "types": [
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "holds": "under_contract"
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "rust",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "basis": "2a0b0c98d6011398d92486795cfcbc63a9a73f36c7b3d4797a42a502e531034a"
+    },
+    {
+     "measure_key": "share|Invoice|amount_due|billed_to:out:Customer|entity",
+     "identity": "share|Invoice|amount_due|billed_to:out:Customer|entity",
+     "family": "concentration",
+     "types": [
+      "Invoice",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "billed_to",
+        "dir": "out",
+        "to": "Customer",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "sum"
+        ],
+        "at": 0,
+        "prop": "amount_due",
+        "group_by": {
+         "at": 1
+        },
+        "limit": 10
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "b3ba25bff6cfb2b209bc29b4ea436b8306e57f3234aa0b70cf2edf43da84a3ff"
+    },
+    {
+     "measure_key": "degree|Customer|billed_to|in|Invoice",
+     "identity": "degree|Customer|billed_to|in|Invoice",
+     "family": "hub",
+     "types": [
+      "Customer",
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "billed_to",
+        "dir": "in",
+        "to": "Invoice",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count"
+        ],
+        "at": 1,
+        "prop": "name",
+        "group_by": {
+         "at": 0
+        },
+        "limit": 10
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "948c941ec527aa9a40443311d8e2f343935ad7f7fe400d0578d6b6bad9589f32"
+    },
+    {
+     "measure_key": "series|Contract|signed_on|month|sum:term_months",
+     "identity": "series|Contract|signed_on|sum:term_months",
+     "family": "long_trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count",
+         "sum"
+        ],
+        "at": 0,
+        "prop": "term_months",
+        "group_by": {
+         "at": 0,
+         "prop": "signed_on",
+         "bucket": {
+          "grain": "month",
+          "from": "2021-04-01",
+          "to": "2026-04-01"
+         }
+        },
+        "limit": 61
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "3ab0588bd8271200fe1dae7f84f1ea75a571812c05c0f2c8af67a302feb1956e"
+    },
+    {
+     "measure_key": "cohort|Invoice|created_at|year|prop:status",
+     "identity": "cohort|Invoice|created_at|prop:status",
+     "family": "cohort",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2020-01-01"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2021-01-01"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "group_count": {
+        "at": 0,
+        "prop": "status",
+        "limit": 20
+       }
+      }
+     },
+     "more": [
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2021-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2022-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2022-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2023-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2023-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2024-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2024-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2025-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2025-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2026-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     ],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 6,
+     "basis": "1efef79cab047c8f17ccfe3f54f873ce838ed1a2a76ca33bd2d513658717fc95"
+    },
+    {
+     "measure_key": "count|Invoice",
+     "identity": "count|Invoice",
+     "family": "volume",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "6e4247c7dee9248cf82b00c438ba4cbe018869523d91cf58c4205d78ac5040e6"
+    },
+    {
+     "measure_key": "breaks|Invoice|billed_to.required",
+     "identity": "breaks|Invoice|billed_to.required",
+     "family": "breaks",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "violates": "billed_to.required"
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "21780f7cb99bdceb36a9024dab63f105f38cbec58d00bb5e6ddb163acfd3d0c8"
+    },
+    {
+     "measure_key": "window|Contract|signed_on|2",
+     "identity": "window|Contract|signed_on|2",
+     "family": "trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "\u003e=",
+         "value": "2026-01-10"
+        },
+        {
+         "prop": "signed_on",
+         "op": "\u003c",
+         "value": "2026-02-09"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "f92d361f5c9875211cf91bb88d80ea93caab2e4b592ae8b2542dd43c3a35ac6b"
+    },
+    {
+     "measure_key": "lacks|Invoice|billed_to|out|Customer",
+     "identity": "lacks|Invoice|billed_to|out|Customer",
+     "family": "coverage",
+     "types": [
+      "Invoice",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "lacks": {
+         "via": "billed_to",
+         "dir": "out",
+         "to": "Customer"
+        }
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "eea5b17174ea1e91fa7276ae8c480c7651e4d03d8a54b42e7b27e429ec1d95c5"
+    },
+    {
+     "measure_key": "degree|Contract|signed_with|out|Customer",
+     "identity": "degree|Contract|signed_with|out|Customer",
+     "family": "hub",
+     "types": [
+      "Contract",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "signed_with",
+        "dir": "out",
+        "to": "Customer",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count"
+        ],
+        "at": 1,
+        "prop": "name",
+        "group_by": {
+         "at": 0
+        },
+        "limit": 10
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "9d996903b5fe5df8fb89cebc96d66464f04d3e956479ac0e8041ffe99cd0e0ca"
+    },
+    {
+     "measure_key": "series|Invoice|created_at|month|count",
+     "identity": "series|Invoice|created_at|count",
+     "family": "long_trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "group_count": {
+        "at": 0,
+        "prop": "created_at",
+        "limit": 61,
+        "bucket": {
+         "grain": "month",
+         "from": "2021-04-01",
+         "to": "2026-04-01"
+        }
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "b04eb428cd3363b7d5006f03fc84b4edd5e09e962733f383d38ee3ca6dd5b648"
+    },
+    {
+     "measure_key": "cohort|Invoice|created_at|year|has:billed_to:out:Customer",
+     "identity": "cohort|Invoice|created_at|has:billed_to:out:Customer",
+     "family": "cohort",
+     "types": [
+      "Invoice",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2020-01-01"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2021-01-01"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "has": {
+         "via": "billed_to",
+         "dir": "out",
+         "to": "Customer"
+        }
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2021-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2022-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2022-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2023-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2023-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2024-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2024-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2025-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      },
+      {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "\u003e=",
+          "value": "2025-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "\u003c",
+          "value": "2026-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     ],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 6,
+     "basis": "f4af21a1e73d34aed08f5823faefb9022f2e39260f08f931aae5a163632d55b9"
+    },
+    {
+     "measure_key": "window|Contract|signed_on|3",
+     "identity": "window|Contract|signed_on|3",
+     "family": "trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "\u003e=",
+         "value": "2025-12-11"
+        },
+        {
+         "prop": "signed_on",
+         "op": "\u003c",
+         "value": "2026-01-10"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "f92d361f5c9875211cf91bb88d80ea93caab2e4b592ae8b2542dd43c3a35ac6b"
+    },
+    {
+     "measure_key": "lacks|Customer|billed_to|in|Invoice",
+     "identity": "lacks|Customer|billed_to|in|Invoice",
+     "family": "coverage",
+     "types": [
+      "Customer",
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "lacks": {
+         "via": "billed_to",
+         "dir": "in",
+         "to": "Invoice"
+        }
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_07e1ecea14a36bd9",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "4c700f759db65542831395a87b108045cc7a0fec2c68820bf10edeacd31f3f4e"
+    },
+    {
+     "measure_key": "degree|Customer|signed_with|in|Contract",
+     "identity": "degree|Customer|signed_with|in|Contract",
+     "family": "hub",
+     "types": [
+      "Customer",
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [
+       {
+        "via": "signed_with",
+        "dir": "in",
+        "to": "Contract",
+        "where": []
+       }
+      ],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count"
+        ],
+        "at": 1,
+        "prop": "name",
+        "group_by": {
+         "at": 0
+        },
+        "limit": 10
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "bc2ff78beac199b40ea0f887136203ee5744a006f845b12e38ba486641126988"
+    },
+    {
+     "measure_key": "series|Invoice|created_at|month|sum:amount_due",
+     "identity": "series|Invoice|created_at|sum:amount_due",
+     "family": "long_trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "aggregate": {
+        "fns": [
+         "count",
+         "sum"
+        ],
+        "at": 0,
+        "prop": "amount_due",
+        "group_by": {
+         "at": 0,
+         "prop": "created_at",
+         "bucket": {
+          "grain": "month",
+          "from": "2021-04-01",
+          "to": "2026-04-01"
+         }
+        },
+        "limit": 61
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "58301b4e9182415215ddd72985828f6782cf6304ed561e2aaf216bb4623cdcbd"
+    },
+    {
+     "measure_key": "window|Contract|signed_on|364",
+     "identity": "window|Contract|signed_on|364",
+     "family": "trend",
+     "types": [
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [
+        {
+         "prop": "signed_on",
+         "op": "\u003e=",
+         "value": "2025-03-12"
+        },
+        {
+         "prop": "signed_on",
+         "op": "\u003c",
+         "value": "2025-04-11"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general"
+     ],
+     "requests": 1,
+     "basis": "f92d361f5c9875211cf91bb88d80ea93caab2e4b592ae8b2542dd43c3a35ac6b"
+    },
+    {
+     "measure_key": "lacks|Contract|signed_with|out|Customer",
+     "identity": "lacks|Contract|signed_with|out|Customer",
+     "family": "coverage",
+     "types": [
+      "Contract",
+      "Customer"
+     ],
+     "query": {
+      "start": {
+       "type": "Contract",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "lacks": {
+         "via": "signed_with",
+         "dir": "out",
+         "to": "Customer"
+        }
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "d968f5a6b9d479e9cb38b115cb7960ddf675588350fa0735596c127cf9ed258d"
+    },
+    {
+     "measure_key": "window|Invoice|created_at|0",
+     "identity": "window|Invoice|created_at|0",
+     "family": "trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-03-11"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2026-04-10"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "97506feca2f76a4eafbed34f0f41a68b87676075feab738faf4bdc9d55ca258c"
+    },
+    {
+     "measure_key": "lacks|Customer|signed_with|in|Contract",
+     "identity": "lacks|Customer|signed_with|in|Contract",
+     "family": "coverage",
+     "types": [
+      "Customer",
+      "Contract"
+     ],
+     "query": {
+      "start": {
+       "type": "Customer",
+       "where": [],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [
+       {
+        "at": 0,
+        "lacks": {
+         "via": "signed_with",
+         "dir": "in",
+         "to": "Contract"
+        }
+       }
+      ],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "set_acme_general",
+      "src_d15a4b332975dac0"
+     ],
+     "requests": 1,
+     "basis": "26092a6e3c2298ea5253ec1021ed37ffa6e6f7eb77d17214ea4eabdbc459f027"
+    },
+    {
+     "measure_key": "window|Invoice|created_at|1",
+     "identity": "window|Invoice|created_at|1",
+     "family": "trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-02-09"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2026-03-11"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "97506feca2f76a4eafbed34f0f41a68b87676075feab738faf4bdc9d55ca258c"
+    },
+    {
+     "measure_key": "window|Invoice|created_at|2",
+     "identity": "window|Invoice|created_at|2",
+     "family": "trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2026-01-10"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2026-02-09"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "97506feca2f76a4eafbed34f0f41a68b87676075feab738faf4bdc9d55ca258c"
+    },
+    {
+     "measure_key": "window|Invoice|created_at|3",
+     "identity": "window|Invoice|created_at|3",
+     "family": "trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2025-12-11"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2026-01-10"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "97506feca2f76a4eafbed34f0f41a68b87676075feab738faf4bdc9d55ca258c"
+    },
+    {
+     "measure_key": "window|Invoice|created_at|364",
+     "identity": "window|Invoice|created_at|364",
+     "family": "trend",
+     "types": [
+      "Invoice"
+     ],
+     "query": {
+      "start": {
+       "type": "Invoice",
+       "where": [
+        {
+         "prop": "created_at",
+         "op": "\u003e=",
+         "value": "2025-03-12"
+        },
+        {
+         "prop": "created_at",
+         "op": "\u003c",
+         "value": "2025-04-11"
+        }
+       ],
+       "ids": null,
+       "text": null
+      },
+      "steps": [],
+      "filters": [],
+      "return": {
+       "count": {
+        "distinct_at": 0
+       }
+      }
+     },
+     "more": [],
+     "terminal": "store",
+     "time_dependent": false,
+     "sources": [
+      "src_07e1ecea14a36bd9"
+     ],
+     "requests": 1,
+     "basis": "97506feca2f76a4eafbed34f0f41a68b87676075feab738faf4bdc9d55ca258c"
+    }
+   ],
+   "preds": [
+    {
+     "name": "link:billed_to",
+     "kind": "link",
+     "arity": 2,
+     "types": [
+      [
+       "Invoice"
+      ],
+      [
+       "Customer"
+      ]
+     ],
+     "derivable": false,
+     "time_dependent": false,
+     "terminal": "store"
+    },
+    {
+     "name": "link:signed_with",
+     "kind": "link",
+     "arity": 2,
+     "types": [
+      [
+       "Contract"
+      ],
+      [
+       "Customer"
+      ]
+     ],
+     "derivable": false,
+     "time_dependent": false,
+     "terminal": "store"
+    },
+    {
+     "name": "relation:co_signed",
+     "kind": "relation",
+     "arity": 2,
+     "types": [
+      [
+       "Customer"
+      ],
+      [
+       "Customer"
+      ]
+     ],
+     "derivable": true,
+     "time_dependent": false,
+     "terminal": "rust"
+    },
+    {
+     "name": "derived:invoiced",
+     "kind": "derived",
+     "arity": 1,
+     "types": [
+      [
+       "Customer"
+      ]
+     ],
+     "derivable": true,
+     "time_dependent": false,
+     "terminal": "rust"
+    },
+    {
+     "name": "derived:under_contract",
+     "kind": "derived",
+     "arity": 1,
+     "types": [
+      [
+       "Customer"
+      ]
+     ],
+     "derivable": true,
+     "time_dependent": false,
+     "terminal": "rust"
+    },
+    {
+     "name": "violation:invoice_under_contract",
+     "kind": "violation",
+     "arity": 1,
+     "types": [
+      [
+       "Invoice"
+      ]
+     ],
+     "derivable": true,
+     "time_dependent": false,
+     "terminal": "store"
+    },
+    {
+     "name": "violation:billed_to.cardinality",
+     "kind": "violation",
+     "arity": 3,
+     "types": [
+      [
+       "Invoice"
+      ],
+      [
+       "Customer"
+      ],
+      [
+       "Customer"
+      ]
+     ],
+     "derivable": true,
+     "time_dependent": false,
+     "terminal": "store"
+    },
+    {
+     "name": "violation:billed_to.required",
+     "kind": "violation",
+     "arity": 1,
+     "types": [
+      [
+       "Invoice"
+      ]
+     ],
+     "derivable": true,
+     "time_dependent": false,
+     "terminal": "store"
+    }
+   ],
+   "refused": []
+  }
+ }
+}

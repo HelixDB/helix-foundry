@@ -716,8 +716,19 @@ key = ["id"]
       ["whole", "2017-01-01T00:00:00Z"],
       ["half", "2017-01-01T00:00:00.500Z"],
     ]);
-    // What isn't an instant is refused, as the engine refuses it.
-    for (const value of ["2017-01-01", "today", "soon"])
+    // A UTC period is its span (contract 4.35.0's Condition), `!=` refused;
+    // what is neither an instant nor a period is refused.
+    expect(ids("=", "2017-01-01")).toEqual(["half", "whole"]);
+    expect(ids("=", "2017")).toEqual(["half", "whole"]);
+    expect(ids("=", "2016-12")).toEqual(["before"]);
+    expect(ids("<", "2017-01")).toEqual(["before"]);
+    expect(ids("<=", "2017-01")).toEqual(["before", "half", "whole"]);
+    expect(ids(">", "2016-12")).toEqual(["half", "whole"]);
+    expect(ids(">=", "2017-01-01")).toEqual(["half", "whole"]);
+    expect(ask("!=", "2017-01-01")).toMatchObject({
+      error: { code: "invalid", pointer: "/start/where/0/op" },
+    });
+    for (const value of ["soon", "2017-13", "2017-02-30"])
       expect(ask("=", value), value).toMatchObject({
         error: { code: "invalid", pointer: "/start/where/0/value" },
       });

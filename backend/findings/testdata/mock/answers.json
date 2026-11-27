@@ -1,0 +1,9425 @@
+{
+ "about": "The mock graph's answers (pnpm tsx scripts/findings-answers.ts): every query of every planned measure, and the reads of reads.json, on the base load of Customer contracts' version 3 and on the next one, which holds 25 invoices more. `outcome` is the read's result as the Read route gives it: {ok} or {error}.",
+ "states": {
+  "base": {
+   "asked_on": "2026-04-03",
+   "reads": [
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "violates": "invoice_under_contract"
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "violates": "invoice_under_contract"
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 65
+       },
+       "stats": {
+        "matched": 65,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count"
+         ],
+         "at": 0,
+         "prop": "name",
+         "group_by": {
+          "at": 0,
+          "prop": "currency"
+         },
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0,
+           "prop": "currency"
+          },
+          "limit": 20,
+          "fns": [
+           "count"
+          ],
+          "at": 0,
+          "prop": "name"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": {
+           "untrusted": "usd"
+          },
+          "results": {
+           "count": 32
+          },
+          "values": 32
+         },
+         {
+          "key": {
+           "untrusted": "eur"
+          },
+          "results": {
+           "count": 17
+          },
+          "values": 17
+         },
+         {
+          "key": {
+           "untrusted": "gbp"
+          },
+          "results": {
+           "count": 15
+          },
+          "values": 15
+         }
+        ],
+        "total_groups": 3,
+        "total": {
+         "results": {
+          "count": 64
+         },
+         "values": 64
+        }
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2026-03-04"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2026-04-03"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2026-03-04",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2026-04-03",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": "not_null",
+          "value": null
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "rows": {
+         "columns": [
+          {
+           "at": 0,
+           "prop": "signed_on"
+          }
+         ],
+         "order_by": {
+          "at": 0,
+          "prop": "signed_on",
+          "desc": true
+         },
+         "limit": 1
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": null,
+           "prop": "signed_on",
+           "op": "not_null"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "rows": {
+          "columns": [
+           {
+            "at": 0,
+            "prop": "signed_on"
+           }
+          ],
+          "order_by": {
+           "desc": true,
+           "at": 0,
+           "prop": "signed_on"
+          },
+          "limit": 1
+         }
+        }
+       },
+       "result": {
+        "kind": "rows",
+        "rows": [],
+        "total": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "billed_to",
+         "dir": "in",
+         "to": "Invoice",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 1
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "billed_to",
+          "dir": "in",
+          "to": "Invoice",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 1
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 65
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "holds": "invoiced"
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "holds": "invoiced"
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 64
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "signed_with",
+         "dir": "out",
+         "to": "Customer",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "sum"
+         ],
+         "at": 0,
+         "prop": "term_months",
+         "group_by": {
+          "at": 1
+         },
+         "limit": 10
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 1
+          },
+          "limit": 10,
+          "fns": [
+           "sum"
+          ],
+          "at": 0,
+          "prop": "term_months"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [],
+        "total_groups": 0,
+        "total": {
+         "results": {
+          "sum": 0
+         },
+         "values": 0
+        }
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count",
+          "avg",
+          "var_samp"
+         ],
+         "at": 0,
+         "prop": "amount_due",
+         "group_by": {
+          "at": 0,
+          "prop": "status"
+         },
+         "limit": 100
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0,
+           "prop": "status"
+          },
+          "limit": 100,
+          "fns": [
+           "count",
+           "avg",
+           "var_samp"
+          ],
+          "at": 0,
+          "prop": "amount_due"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": {
+           "untrusted": "paid"
+          },
+          "results": {
+           "count": 33,
+           "avg": 513066.6666666667,
+           "var_samp": 89688546666.66669
+          },
+          "values": 33
+         },
+         {
+          "key": {
+           "untrusted": "open"
+          },
+          "results": {
+           "count": 9,
+           "avg": 600088.8888888889,
+           "var_samp": 196254961111.1111
+          },
+          "values": 9
+         },
+         {
+          "key": {
+           "untrusted": "draft"
+          },
+          "results": {
+           "count": 8,
+           "avg": 758900,
+           "var_samp": 7434240000.000002
+          },
+          "values": 8
+         },
+         {
+          "key": {
+           "untrusted": "void"
+          },
+          "results": {
+           "count": 8,
+           "avg": 277037.5,
+           "var_samp": 13077911250.000002
+          },
+          "values": 8
+         },
+         {
+          "key": {
+           "untrusted": "uncollectible"
+          },
+          "results": {
+           "count": 7,
+           "avg": 525100,
+           "var_samp": 5782186666.666665
+          },
+          "values": 7
+         }
+        ],
+        "total_groups": 5,
+        "total": {
+         "results": {
+          "count": 65,
+          "avg": 527618.4615384615,
+          "var_samp": 87545423091.34616
+         },
+         "values": 65
+        }
+       },
+       "stats": {
+        "matched": 65,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "billed_to",
+         "dir": "out",
+         "to": "Customer",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count"
+         ],
+         "at": 1,
+         "prop": "name",
+         "group_by": {
+          "at": 0
+         },
+         "limit": 10
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0
+          },
+          "limit": 10,
+          "fns": [
+           "count"
+          ],
+          "at": 1,
+          "prop": "name"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1001"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1002"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1003"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1004"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1005"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1006"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1007"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1008"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1009"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1010"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         }
+        ],
+        "total_groups": 65,
+        "total": {
+         "results": {
+          "count": 64
+         },
+         "values": 64
+        }
+       },
+       "stats": {
+        "matched": 65,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "signed_on",
+         "limit": 61,
+         "bucket": {
+          "grain": "month",
+          "from": "2021-04-01",
+          "to": "2026-04-01"
+         }
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 61,
+          "at": 0,
+          "prop": "signed_on",
+          "bucket": {
+           "grain": "month",
+           "from": "2021-04-01",
+           "to": "2026-04-01"
+          }
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2020-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2021-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2020-01-01",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2021-01-01",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2021-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2022-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2021-01-01",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2022-01-01",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2022-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2023-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2022-01-01",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2023-01-01",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2023-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2024-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2023-01-01",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2024-01-01",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2024-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2025-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2024-01-01",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2025-01-01",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2025-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2026-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2025-01-01",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2026-01-01",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 64
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "violates": "billed_to.cardinality"
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "violates": "billed_to.cardinality"
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 65,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count"
+         ],
+         "at": 0,
+         "prop": "name",
+         "group_by": {
+          "at": 0,
+          "prop": "status"
+         },
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0,
+           "prop": "status"
+          },
+          "limit": 20,
+          "fns": [
+           "count"
+          ],
+          "at": 0,
+          "prop": "name"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": {
+           "untrusted": "paid"
+          },
+          "results": {
+           "count": 33
+          },
+          "values": 33
+         },
+         {
+          "key": {
+           "untrusted": "open"
+          },
+          "results": {
+           "count": 9
+          },
+          "values": 9
+         },
+         {
+          "key": {
+           "untrusted": "draft"
+          },
+          "results": {
+           "count": 8
+          },
+          "values": 8
+         },
+         {
+          "key": {
+           "untrusted": "void"
+          },
+          "results": {
+           "count": 8
+          },
+          "values": 8
+         },
+         {
+          "key": {
+           "untrusted": "uncollectible"
+          },
+          "results": {
+           "count": 7
+          },
+          "values": 7
+         }
+        ],
+        "total_groups": 5,
+        "total": {
+         "results": {
+          "count": 65
+         },
+         "values": 65
+        }
+       },
+       "stats": {
+        "matched": 65,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2026-02-02"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2026-03-04"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2026-02-02",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2026-03-04",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "not_null",
+          "value": null
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "rows": {
+         "columns": [
+          {
+           "at": 0,
+           "prop": "created_at"
+          }
+         ],
+         "order_by": {
+          "at": 0,
+          "prop": "created_at",
+          "desc": true
+         },
+         "limit": 1
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": null,
+           "prop": "created_at",
+           "op": "not_null"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "rows": {
+          "columns": [
+           {
+            "at": 0,
+            "prop": "created_at"
+           }
+          ],
+          "order_by": {
+           "desc": true,
+           "at": 0,
+           "prop": "created_at"
+          },
+          "limit": 1
+         }
+        }
+       },
+       "result": {
+        "kind": "rows",
+        "rows": [
+         {
+          "cells": [
+           "2026-03-29T01:00:00Z"
+          ],
+          "edges": []
+         }
+        ],
+        "total": 65
+       },
+       "stats": {
+        "matched": 65,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "signed_with",
+         "dir": "in",
+         "to": "Contract",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 1
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "signed_with",
+          "dir": "in",
+          "to": "Contract",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 1
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "holds": "under_contract"
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "holds": "under_contract"
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "billed_to",
+         "dir": "out",
+         "to": "Customer",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "sum"
+         ],
+         "at": 0,
+         "prop": "amount_due",
+         "group_by": {
+          "at": 1
+         },
+         "limit": 10
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 1
+          },
+          "limit": 10,
+          "fns": [
+           "sum"
+          ],
+          "at": 0,
+          "prop": "amount_due"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_GLOBEX01"
+          },
+          "results": {
+           "sum": 2400000
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_KITTER35"
+          },
+          "results": {
+           "sum": 957500
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_ULVERS60"
+          },
+          "results": {
+           "sum": 955000
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_HARROW27"
+          },
+          "results": {
+           "sum": 922300
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_REDBAN52"
+          },
+          "results": {
+           "sum": 919800
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_DRAYCO19"
+          },
+          "results": {
+           "sum": 887100
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_OAKHUR44"
+          },
+          "results": {
+           "sum": 884600
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_ZELLWO69"
+          },
+          "results": {
+           "sum": 882100
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_ALDERM11"
+          },
+          "results": {
+           "sum": 851900
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_LARKSP36"
+          },
+          "results": {
+           "sum": 849400
+          },
+          "values": 1
+         }
+        ],
+        "total_groups": 64,
+        "total": {
+         "results": {
+          "sum": 34295200
+         },
+         "values": 65
+        }
+       },
+       "stats": {
+        "matched": 65,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "billed_to",
+         "dir": "in",
+         "to": "Invoice",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count"
+         ],
+         "at": 1,
+         "prop": "name",
+         "group_by": {
+          "at": 0
+         },
+         "limit": 10
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "billed_to",
+          "dir": "in",
+          "to": "Invoice",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0
+          },
+          "limit": 10,
+          "fns": [
+           "count"
+          ],
+          "at": 1,
+          "prop": "name"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_GLOBEX01"
+          },
+          "results": {
+           "count": 2
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_ALDERF10"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_ALDERM11"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_ASHCOM12"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_BELLHA13"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_BIRCHF14"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_BRIGHT15"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_CALLOW16"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_COPPER17"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_CRESSW18"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         }
+        ],
+        "total_groups": 64,
+        "total": {
+         "results": {
+          "count": 65
+         },
+         "values": 65
+        }
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count",
+          "sum"
+         ],
+         "at": 0,
+         "prop": "term_months",
+         "group_by": {
+          "at": 0,
+          "prop": "signed_on",
+          "bucket": {
+           "grain": "month",
+           "from": "2021-04-01",
+           "to": "2026-04-01"
+          }
+         },
+         "limit": 61
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0,
+           "prop": "signed_on",
+           "bucket": {
+            "grain": "month",
+            "from": "2021-04-01",
+            "to": "2026-04-01"
+           }
+          },
+          "limit": 61,
+          "fns": [
+           "count",
+           "sum"
+          ],
+          "at": 0,
+          "prop": "term_months"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [],
+        "total_groups": 0,
+        "total": {
+         "results": {
+          "count": 0,
+          "sum": 0
+         },
+         "values": 0
+        }
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2020-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2021-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2020-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2021-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 20,
+          "at": 0,
+          "prop": "status"
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2021-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2022-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2021-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2022-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 20,
+          "at": 0,
+          "prop": "status"
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2022-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2023-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2022-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2023-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 20,
+          "at": 0,
+          "prop": "status"
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2023-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2024-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2023-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2024-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 20,
+          "at": 0,
+          "prop": "status"
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2024-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2025-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2024-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2025-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 20,
+          "at": 0,
+          "prop": "status"
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2025-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2026-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2025-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2026-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 20,
+          "at": 0,
+          "prop": "status"
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 65
+       },
+       "stats": {
+        "matched": 65,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "violates": "billed_to.required"
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "violates": "billed_to.required"
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 65,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2026-01-03"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2026-02-02"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2026-01-03",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2026-02-02",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "lacks": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "lacks": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 65,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "signed_with",
+         "dir": "out",
+         "to": "Customer",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count"
+         ],
+         "at": 1,
+         "prop": "name",
+         "group_by": {
+          "at": 0
+         },
+         "limit": 10
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0
+          },
+          "limit": 10,
+          "fns": [
+           "count"
+          ],
+          "at": 1,
+          "prop": "name"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [],
+        "total_groups": 0,
+        "total": {
+         "results": {
+          "count": 0
+         },
+         "values": 0
+        }
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "created_at",
+         "limit": 61,
+         "bucket": {
+          "grain": "month",
+          "from": "2021-04-01",
+          "to": "2026-04-01"
+         }
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 61,
+          "at": 0,
+          "prop": "created_at",
+          "bucket": {
+           "grain": "month",
+           "from": "2021-04-01",
+           "to": "2026-04-01"
+          }
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [
+         {
+          "value": "2026-02",
+          "count": 22
+         },
+         {
+          "value": "2026-03",
+          "count": 22
+         },
+         {
+          "value": "2026-01",
+          "count": 21
+         }
+        ],
+        "total_groups": 3
+       },
+       "stats": {
+        "matched": 65,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2020-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2021-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2020-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2021-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2021-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2022-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2021-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2022-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2022-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2023-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2022-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2023-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2023-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2024-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2023-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2024-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2024-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2025-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2024-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2025-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2025-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2026-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2025-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2026-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2025-12-04"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2026-01-03"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2025-12-04",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2026-01-03",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "lacks": {
+          "via": "billed_to",
+          "dir": "in",
+          "to": "Invoice"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "lacks": {
+           "via": "billed_to",
+           "dir": "in",
+           "to": "Invoice"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "signed_with",
+         "dir": "in",
+         "to": "Contract",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count"
+         ],
+         "at": 1,
+         "prop": "name",
+         "group_by": {
+          "at": 0
+         },
+         "limit": 10
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "signed_with",
+          "dir": "in",
+          "to": "Contract",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0
+          },
+          "limit": 10,
+          "fns": [
+           "count"
+          ],
+          "at": 1,
+          "prop": "name"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [],
+        "total_groups": 0,
+        "total": {
+         "results": {
+          "count": 0
+         },
+         "values": 0
+        }
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count",
+          "sum"
+         ],
+         "at": 0,
+         "prop": "amount_due",
+         "group_by": {
+          "at": 0,
+          "prop": "created_at",
+          "bucket": {
+           "grain": "month",
+           "from": "2021-04-01",
+           "to": "2026-04-01"
+          }
+         },
+         "limit": 61
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0,
+           "prop": "created_at",
+           "bucket": {
+            "grain": "month",
+            "from": "2021-04-01",
+            "to": "2026-04-01"
+           }
+          },
+          "limit": 61,
+          "fns": [
+           "count",
+           "sum"
+          ],
+          "at": 0,
+          "prop": "amount_due"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": "2026-02",
+          "results": {
+           "count": 22,
+           "sum": 12329100
+          },
+          "values": 22
+         },
+         {
+          "key": "2026-03",
+          "results": {
+           "count": 22,
+           "sum": 10255000
+          },
+          "values": 22
+         },
+         {
+          "key": "2026-01",
+          "results": {
+           "count": 21,
+           "sum": 11711100
+          },
+          "values": 21
+         }
+        ],
+        "total_groups": 3,
+        "total": {
+         "results": {
+          "count": 65,
+          "sum": 34295200
+         },
+         "values": 65
+        }
+       },
+       "stats": {
+        "matched": 65,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2025-03-05"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2025-04-04"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2025-03-05",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2025-04-04",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "lacks": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "lacks": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2026-03-04"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2026-04-03"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2026-03-04",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2026-04-03",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 20
+       },
+       "stats": {
+        "matched": 20,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "lacks": {
+          "via": "signed_with",
+          "dir": "in",
+          "to": "Contract"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "lacks": {
+           "via": "signed_with",
+           "dir": "in",
+           "to": "Contract"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 64
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2026-02-02"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2026-03-04"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2026-02-02",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2026-03-04",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 23
+       },
+       "stats": {
+        "matched": 23,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2026-01-03"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2026-02-02"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2026-01-03",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2026-02-02",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 22
+       },
+       "stats": {
+        "matched": 22,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2025-12-04"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2026-01-03"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2025-12-04",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2026-01-03",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2025-03-05"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2025-04-04"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2025-03-05",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2025-04-04",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "shift": {
+   "asked_on": "2026-04-10",
+   "reads": [
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "violates": "invoice_under_contract"
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "violates": "invoice_under_contract"
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 90
+       },
+       "stats": {
+        "matched": 90,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count"
+         ],
+         "at": 0,
+         "prop": "name",
+         "group_by": {
+          "at": 0,
+          "prop": "currency"
+         },
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0,
+           "prop": "currency"
+          },
+          "limit": 20,
+          "fns": [
+           "count"
+          ],
+          "at": 0,
+          "prop": "name"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": {
+           "untrusted": "usd"
+          },
+          "results": {
+           "count": 32
+          },
+          "values": 32
+         },
+         {
+          "key": {
+           "untrusted": "eur"
+          },
+          "results": {
+           "count": 17
+          },
+          "values": 17
+         },
+         {
+          "key": {
+           "untrusted": "gbp"
+          },
+          "results": {
+           "count": 15
+          },
+          "values": 15
+         }
+        ],
+        "total_groups": 3,
+        "total": {
+         "results": {
+          "count": 64
+         },
+         "values": 64
+        }
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2026-03-11"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2026-04-10"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2026-03-11",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2026-04-10",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": "not_null",
+          "value": null
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "rows": {
+         "columns": [
+          {
+           "at": 0,
+           "prop": "signed_on"
+          }
+         ],
+         "order_by": {
+          "at": 0,
+          "prop": "signed_on",
+          "desc": true
+         },
+         "limit": 1
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": null,
+           "prop": "signed_on",
+           "op": "not_null"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "rows": {
+          "columns": [
+           {
+            "at": 0,
+            "prop": "signed_on"
+           }
+          ],
+          "order_by": {
+           "desc": true,
+           "at": 0,
+           "prop": "signed_on"
+          },
+          "limit": 1
+         }
+        }
+       },
+       "result": {
+        "kind": "rows",
+        "rows": [],
+        "total": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "billed_to",
+         "dir": "in",
+         "to": "Invoice",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 1
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "billed_to",
+          "dir": "in",
+          "to": "Invoice",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 1
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 90
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "holds": "invoiced"
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "holds": "invoiced"
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 64
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "signed_with",
+         "dir": "out",
+         "to": "Customer",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "sum"
+         ],
+         "at": 0,
+         "prop": "term_months",
+         "group_by": {
+          "at": 1
+         },
+         "limit": 10
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 1
+          },
+          "limit": 10,
+          "fns": [
+           "sum"
+          ],
+          "at": 0,
+          "prop": "term_months"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [],
+        "total_groups": 0,
+        "total": {
+         "results": {
+          "sum": 0
+         },
+         "values": 0
+        }
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count",
+          "avg",
+          "var_samp"
+         ],
+         "at": 0,
+         "prop": "amount_due",
+         "group_by": {
+          "at": 0,
+          "prop": "status"
+         },
+         "limit": 100
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0,
+           "prop": "status"
+          },
+          "limit": 100,
+          "fns": [
+           "count",
+           "avg",
+           "var_samp"
+          ],
+          "at": 0,
+          "prop": "amount_due"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": {
+           "untrusted": "paid"
+          },
+          "results": {
+           "count": 39,
+           "avg": 501466.6666666667,
+           "var_samp": 84830261754.38597
+          },
+          "values": 39
+         },
+         {
+          "key": {
+           "untrusted": "open"
+          },
+          "results": {
+           "count": 22,
+           "avg": 514581.8181818182,
+           "var_samp": 120738091082.2511
+          },
+          "values": 22
+         },
+         {
+          "key": {
+           "untrusted": "uncollectible"
+          },
+          "results": {
+           "count": 13,
+           "avg": 467669.23076923075,
+           "var_samp": 34114213974.358974
+          },
+          "values": 13
+         },
+         {
+          "key": {
+           "untrusted": "draft"
+          },
+          "results": {
+           "count": 8,
+           "avg": 758900,
+           "var_samp": 7434240000.000002
+          },
+          "values": 8
+         },
+         {
+          "key": {
+           "untrusted": "void"
+          },
+          "results": {
+           "count": 8,
+           "avg": 277037.5,
+           "var_samp": 13077911250.000002
+          },
+          "values": 8
+         }
+        ],
+        "total_groups": 5,
+        "total": {
+         "results": {
+          "count": 90,
+          "avg": 502724.44444444444,
+          "var_samp": 81613704564.29465
+         },
+         "values": 90
+        }
+       },
+       "stats": {
+        "matched": 90,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "billed_to",
+         "dir": "out",
+         "to": "Customer",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count"
+         ],
+         "at": 1,
+         "prop": "name",
+         "group_by": {
+          "at": 0
+         },
+         "limit": 10
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0
+          },
+          "limit": 10,
+          "fns": [
+           "count"
+          ],
+          "at": 1,
+          "prop": "name"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1001"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1002"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1003"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1004"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1005"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1006"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1007"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1008"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1009"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         },
+         {
+          "key": {
+           "type": "Invoice",
+           "id": "in_1010"
+          },
+          "results": {
+           "count": 1
+          },
+          "values": 1
+         }
+        ],
+        "total_groups": 90,
+        "total": {
+         "results": {
+          "count": 64
+         },
+         "values": 64
+        }
+       },
+       "stats": {
+        "matched": 90,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "signed_on",
+         "limit": 61,
+         "bucket": {
+          "grain": "month",
+          "from": "2021-04-01",
+          "to": "2026-04-01"
+         }
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 61,
+          "at": 0,
+          "prop": "signed_on",
+          "bucket": {
+           "grain": "month",
+           "from": "2021-04-01",
+           "to": "2026-04-01"
+          }
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2020-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2021-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2020-01-01",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2021-01-01",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2021-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2022-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2021-01-01",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2022-01-01",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2022-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2023-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2022-01-01",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2023-01-01",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2023-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2024-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2023-01-01",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2024-01-01",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2024-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2025-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2024-01-01",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2025-01-01",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2025-01-01"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2026-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2025-01-01",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2026-01-01",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 64
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "violates": "billed_to.cardinality"
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "violates": "billed_to.cardinality"
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 90,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count"
+         ],
+         "at": 0,
+         "prop": "name",
+         "group_by": {
+          "at": 0,
+          "prop": "status"
+         },
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0,
+           "prop": "status"
+          },
+          "limit": 20,
+          "fns": [
+           "count"
+          ],
+          "at": 0,
+          "prop": "name"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": {
+           "untrusted": "paid"
+          },
+          "results": {
+           "count": 39
+          },
+          "values": 39
+         },
+         {
+          "key": {
+           "untrusted": "open"
+          },
+          "results": {
+           "count": 22
+          },
+          "values": 22
+         },
+         {
+          "key": {
+           "untrusted": "uncollectible"
+          },
+          "results": {
+           "count": 13
+          },
+          "values": 13
+         },
+         {
+          "key": {
+           "untrusted": "draft"
+          },
+          "results": {
+           "count": 8
+          },
+          "values": 8
+         },
+         {
+          "key": {
+           "untrusted": "void"
+          },
+          "results": {
+           "count": 8
+          },
+          "values": 8
+         }
+        ],
+        "total_groups": 5,
+        "total": {
+         "results": {
+          "count": 90
+         },
+         "values": 90
+        }
+       },
+       "stats": {
+        "matched": 90,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2026-02-09"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2026-03-11"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2026-02-09",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2026-03-11",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": "not_null",
+          "value": null
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "rows": {
+         "columns": [
+          {
+           "at": 0,
+           "prop": "created_at"
+          }
+         ],
+         "order_by": {
+          "at": 0,
+          "prop": "created_at",
+          "desc": true
+         },
+         "limit": 1
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": null,
+           "prop": "created_at",
+           "op": "not_null"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "rows": {
+          "columns": [
+           {
+            "at": 0,
+            "prop": "created_at"
+           }
+          ],
+          "order_by": {
+           "desc": true,
+           "at": 0,
+           "prop": "created_at"
+          },
+          "limit": 1
+         }
+        }
+       },
+       "result": {
+        "kind": "rows",
+        "rows": [
+         {
+          "cells": [
+           "2026-04-09T16:00:00Z"
+          ],
+          "edges": []
+         }
+        ],
+        "total": 90
+       },
+       "stats": {
+        "matched": 90,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "signed_with",
+         "dir": "in",
+         "to": "Contract",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 1
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "signed_with",
+          "dir": "in",
+          "to": "Contract",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 1
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "holds": "under_contract"
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "holds": "under_contract"
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "billed_to",
+         "dir": "out",
+         "to": "Customer",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "sum"
+         ],
+         "at": 0,
+         "prop": "amount_due",
+         "group_by": {
+          "at": 1
+         },
+         "limit": 10
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 1
+          },
+          "limit": 10,
+          "fns": [
+           "sum"
+          ],
+          "at": 0,
+          "prop": "amount_due"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_GLOBEX01"
+          },
+          "results": {
+           "sum": 2490000
+          },
+          "values": 3
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_DRAYCO19"
+          },
+          "results": {
+           "sum": 1680100
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_VANTOR63"
+          },
+          "results": {
+           "sum": 1497700
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_OAKHUR44"
+          },
+          "results": {
+           "sum": 1418600
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_INGLEB29"
+          },
+          "results": {
+           "sum": 1314100
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_HARROW27"
+          },
+          "results": {
+           "sum": 1197300
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_LOCKHA37"
+          },
+          "results": {
+           "sum": 1127300
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_SALTMA54"
+          },
+          "results": {
+           "sum": 1126600
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_BELLHA13"
+          },
+          "results": {
+           "sum": 1095700
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_JUNIPE32"
+          },
+          "results": {
+           "sum": 1063800
+          },
+          "values": 2
+         }
+        ],
+        "total_groups": 64,
+        "total": {
+         "results": {
+          "sum": 45245200
+         },
+         "values": 90
+        }
+       },
+       "stats": {
+        "matched": 90,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "billed_to",
+         "dir": "in",
+         "to": "Invoice",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count"
+         ],
+         "at": 1,
+         "prop": "name",
+         "group_by": {
+          "at": 0
+         },
+         "limit": 10
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "billed_to",
+          "dir": "in",
+          "to": "Invoice",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0
+          },
+          "limit": 10,
+          "fns": [
+           "count"
+          ],
+          "at": 1,
+          "prop": "name"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_GLOBEX01"
+          },
+          "results": {
+           "count": 3
+          },
+          "values": 3
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_BELLHA13"
+          },
+          "results": {
+           "count": 2
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_DRAYCO19"
+          },
+          "results": {
+           "count": 2
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_EASTON21"
+          },
+          "results": {
+           "count": 2
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_ELSTRE22"
+          },
+          "results": {
+           "count": 2
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_FOXGLO24"
+          },
+          "results": {
+           "count": 2
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_GALLOW25"
+          },
+          "results": {
+           "count": 2
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_HARROW27"
+          },
+          "results": {
+           "count": 2
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_HOOLI003"
+          },
+          "results": {
+           "count": 2
+          },
+          "values": 2
+         },
+         {
+          "key": {
+           "type": "Customer",
+           "id": "cus_INGLEB29"
+          },
+          "results": {
+           "count": 2
+          },
+          "values": 2
+         }
+        ],
+        "total_groups": 64,
+        "total": {
+         "results": {
+          "count": 90
+         },
+         "values": 90
+        }
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count",
+          "sum"
+         ],
+         "at": 0,
+         "prop": "term_months",
+         "group_by": {
+          "at": 0,
+          "prop": "signed_on",
+          "bucket": {
+           "grain": "month",
+           "from": "2021-04-01",
+           "to": "2026-04-01"
+          }
+         },
+         "limit": 61
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0,
+           "prop": "signed_on",
+           "bucket": {
+            "grain": "month",
+            "from": "2021-04-01",
+            "to": "2026-04-01"
+           }
+          },
+          "limit": 61,
+          "fns": [
+           "count",
+           "sum"
+          ],
+          "at": 0,
+          "prop": "term_months"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [],
+        "total_groups": 0,
+        "total": {
+         "results": {
+          "count": 0,
+          "sum": 0
+         },
+         "values": 0
+        }
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2020-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2021-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2020-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2021-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 20,
+          "at": 0,
+          "prop": "status"
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2021-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2022-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2021-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2022-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 20,
+          "at": 0,
+          "prop": "status"
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2022-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2023-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2022-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2023-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 20,
+          "at": 0,
+          "prop": "status"
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2023-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2024-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2023-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2024-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 20,
+          "at": 0,
+          "prop": "status"
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2024-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2025-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2024-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2025-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 20,
+          "at": 0,
+          "prop": "status"
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2025-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2026-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "status",
+         "limit": 20
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2025-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2026-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 20,
+          "at": 0,
+          "prop": "status"
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [],
+        "total_groups": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 90
+       },
+       "stats": {
+        "matched": 90,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "violates": "billed_to.required"
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "violates": "billed_to.required"
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 90,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2026-01-10"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2026-02-09"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2026-01-10",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2026-02-09",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "lacks": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "lacks": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 90,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "signed_with",
+         "dir": "out",
+         "to": "Customer",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count"
+         ],
+         "at": 1,
+         "prop": "name",
+         "group_by": {
+          "at": 0
+         },
+         "limit": 10
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0
+          },
+          "limit": 10,
+          "fns": [
+           "count"
+          ],
+          "at": 1,
+          "prop": "name"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [],
+        "total_groups": 0,
+        "total": {
+         "results": {
+          "count": 0
+         },
+         "values": 0
+        }
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "group_count": {
+         "at": 0,
+         "prop": "created_at",
+         "limit": 61,
+         "bucket": {
+          "grain": "month",
+          "from": "2021-04-01",
+          "to": "2026-04-01"
+         }
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "group_count": {
+          "limit": 61,
+          "at": 0,
+          "prop": "created_at",
+          "bucket": {
+           "grain": "month",
+           "from": "2021-04-01",
+           "to": "2026-04-01"
+          }
+         }
+        }
+       },
+       "result": {
+        "kind": "group_count",
+        "groups": [
+         {
+          "value": "2026-02",
+          "count": 22
+         },
+         {
+          "value": "2026-03",
+          "count": 22
+         },
+         {
+          "value": "2026-01",
+          "count": 21
+         }
+        ],
+        "total_groups": 3
+       },
+       "stats": {
+        "matched": 90,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2020-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2021-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2020-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2021-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2021-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2022-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2021-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2022-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2022-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2023-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2022-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2023-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2023-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2024-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2023-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2024-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2024-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2025-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2024-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2025-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2025-01-01"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2026-01-01"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "has": {
+          "via": "billed_to",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2025-01-01",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2026-01-01",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "has": {
+           "via": "billed_to",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2025-12-11"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2026-01-10"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2025-12-11",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2026-01-10",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "lacks": {
+          "via": "billed_to",
+          "dir": "in",
+          "to": "Invoice"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "lacks": {
+           "via": "billed_to",
+           "dir": "in",
+           "to": "Invoice"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [
+        {
+         "via": "signed_with",
+         "dir": "in",
+         "to": "Contract",
+         "where": []
+        }
+       ],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count"
+         ],
+         "at": 1,
+         "prop": "name",
+         "group_by": {
+          "at": 0
+         },
+         "limit": 10
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [
+         {
+          "via": "signed_with",
+          "dir": "in",
+          "to": "Contract",
+          "where": []
+         }
+        ],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0
+          },
+          "limit": 10,
+          "fns": [
+           "count"
+          ],
+          "at": 1,
+          "prop": "name"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [],
+        "total_groups": 0,
+        "total": {
+         "results": {
+          "count": 0
+         },
+         "values": 0
+        }
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 1,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "aggregate": {
+         "fns": [
+          "count",
+          "sum"
+         ],
+         "at": 0,
+         "prop": "amount_due",
+         "group_by": {
+          "at": 0,
+          "prop": "created_at",
+          "bucket": {
+           "grain": "month",
+           "from": "2021-04-01",
+           "to": "2026-04-01"
+          }
+         },
+         "limit": 61
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "aggregate": {
+          "group_by": {
+           "at": 0,
+           "prop": "created_at",
+           "bucket": {
+            "grain": "month",
+            "from": "2021-04-01",
+            "to": "2026-04-01"
+           }
+          },
+          "limit": 61,
+          "fns": [
+           "count",
+           "sum"
+          ],
+          "at": 0,
+          "prop": "amount_due"
+         }
+        }
+       },
+       "result": {
+        "kind": "fold",
+        "groups": [
+         {
+          "key": "2026-02",
+          "results": {
+           "count": 22,
+           "sum": 12329100
+          },
+          "values": 22
+         },
+         {
+          "key": "2026-03",
+          "results": {
+           "count": 22,
+           "sum": 10255000
+          },
+          "values": 22
+         },
+         {
+          "key": "2026-01",
+          "results": {
+           "count": 21,
+           "sum": 11711100
+          },
+          "values": 21
+         }
+        ],
+        "total_groups": 3,
+        "total": {
+         "results": {
+          "count": 65,
+          "sum": 34295200
+         },
+         "values": 65
+        }
+       },
+       "stats": {
+        "matched": 90,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [
+         {
+          "prop": "signed_on",
+          "op": ">=",
+          "value": "2025-03-12"
+         },
+         {
+          "prop": "signed_on",
+          "op": "<",
+          "value": "2025-04-11"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [
+          {
+           "value": "2025-03-12",
+           "prop": "signed_on",
+           "op": ">="
+          },
+          {
+           "value": "2025-04-11",
+           "prop": "signed_on",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Contract",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "lacks": {
+          "via": "signed_with",
+          "dir": "out",
+          "to": "Customer"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Contract",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "lacks": {
+           "via": "signed_with",
+           "dir": "out",
+           "to": "Customer"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2026-03-11"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2026-04-10"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2026-03-11",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2026-04-10",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 39
+       },
+       "stats": {
+        "matched": 39,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Customer",
+        "where": [],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [
+        {
+         "at": 0,
+         "lacks": {
+          "via": "signed_with",
+          "dir": "in",
+          "to": "Contract"
+         }
+        }
+       ],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Customer",
+         "where": [],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [
+         {
+          "at": 0,
+          "lacks": {
+           "via": "signed_with",
+           "dir": "in",
+           "to": "Contract"
+          }
+         }
+        ],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 64
+       },
+       "stats": {
+        "matched": 64,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2026-02-09"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2026-03-11"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2026-02-09",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2026-03-11",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 24
+       },
+       "stats": {
+        "matched": 24,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2026-01-10"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2026-02-09"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2026-01-10",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2026-02-09",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 23
+       },
+       "stats": {
+        "matched": 23,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2025-12-11"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2026-01-10"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2025-12-11",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2026-01-10",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 4
+       },
+       "stats": {
+        "matched": 4,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    },
+    {
+     "read": {
+      "query": {
+       "start": {
+        "type": "Invoice",
+        "where": [
+         {
+          "prop": "created_at",
+          "op": ">=",
+          "value": "2025-03-12"
+         },
+         {
+          "prop": "created_at",
+          "op": "<",
+          "value": "2025-04-11"
+         }
+        ],
+        "ids": null,
+        "text": null
+       },
+       "steps": [],
+       "filters": [],
+       "return": {
+        "count": {
+         "distinct_at": 0
+        }
+       }
+      }
+     },
+     "outcome": {
+      "ok": {
+       "kind": "query",
+       "query_echo": {
+        "start": {
+         "type": "Invoice",
+         "where": [
+          {
+           "value": "2025-03-12",
+           "prop": "created_at",
+           "op": ">="
+          },
+          {
+           "value": "2025-04-11",
+           "prop": "created_at",
+           "op": "<"
+          }
+         ],
+         "ids": null,
+         "text": null
+        },
+        "steps": [],
+        "filters": [],
+        "return": {
+         "count": {
+          "distinct_at": 0
+         }
+        }
+       },
+       "result": {
+        "kind": "count",
+        "count": 0
+       },
+       "stats": {
+        "matched": 0,
+        "patterns": 0,
+        "terminal": "rust"
+       }
+      }
+     }
+    }
+   ]
+  }
+ }
+}

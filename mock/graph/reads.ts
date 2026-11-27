@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import {
   FOUNDRY_EDGES as E,
   FOUNDRY_NODES as N,
@@ -652,21 +653,22 @@ function sectionsRead(m: Model, view: View | undefined, r: Rec): Answer {
 
 // ---------------------------------------------------------------- measures
 
-type Plan = Record<string, Rec>;
-let plans: Plan | undefined;
+type Plans = { bundle_sha256: string; days: Record<string, Rec> };
+let plans: Plans | undefined;
 const PLANS = new URL(
   "../../backend/findings/testdata/mock/measures.json",
   import.meta.url,
 );
 
 /**
- * The planned catalogue of a version, from the engine's own plan of it (the
- * generated golden): all of it, or the measures a request's `keys` name, the
+ * The planned catalogue of a version, from the engine's own plan of the
+ * contracts bundle (the generated golden): the base day's, or the next run's
+ * when `shifted`; all of it, or the measures a request's `keys` name, the
  * rest in `refused`. A reader of part of the load is refused.
  */
 function measuresRead(
   view: View | undefined,
-  versionId: string,
+  version: { ontologyToml: string; mappingsToml: string; shifted: boolean },
   r: Rec,
 ): Answer {
   if (view && !view.whole)
@@ -676,13 +678,16 @@ function measuresRead(
         message: "a catalogue of measures is for a reader of the whole load",
       },
     };
-  if (plans === undefined)
-    plans = existsSync(PLANS)
-      ? (JSON.parse(readFileSync(PLANS, "utf8")).versions as Plan)
-      : {};
-  const plan = plans[versionId];
-  if (!plan)
-    return bad(`the mock holds no plan of version ${versionId}'s measures`);
+  plans ??= JSON.parse(readFileSync(PLANS, "utf8")) as Plans;
+  const sha = createHash("sha256")
+    .update(`${version.ontologyToml}\0${version.mappingsToml}`)
+    .digest("hex");
+  const days = Object.keys(plans.days).sort();
+  const plan =
+    sha === plans.bundle_sha256
+      ? plans.days[days[version.shifted ? days.length - 1 : 0]!]
+      : undefined;
+  if (!plan) return bad("the mock holds no plan of this version's measures");
   const keys = r.keys as string[] | null | undefined;
   if (!keys) return { ok: { kind: "measures", ...structuredClone(plan) } };
   if (keys.length < 1 || keys.length > 1000)
@@ -718,7 +723,8 @@ export function answerRead(
   opts: {
     errors?: Record<string, "budget" | "hub" | "invalid">;
     view?: View;
-    versionId?: string;
+    // The version read, for the plan `measures` answers from.
+    version?: { ontologyToml: string; mappingsToml: string; shifted: boolean };
     // The whole version's program: what names a read of a partial reader may use.
     full?: Program;
   } = {},
@@ -729,6 +735,10 @@ export function answerRead(
   if ("admit" in item) return admitRead(full, opts.view, item.admit);
   if ("sections" in item) return sectionsRead(m, opts.view, item.sections);
   if ("measures" in item)
-    return measuresRead(opts.view, opts.versionId ?? "", item.measures);
+    return measuresRead(
+      opts.view,
+      opts.version ?? { ontologyToml: "", mappingsToml: "", shifted: false },
+      item.measures,
+    );
   return answer(m, read as never, opts);
 }

@@ -240,6 +240,9 @@ type Knobs = {
   // with it set bills them, and its version's invoices mapping creates them
   // (`missing = "create"`), so Customer has two sources.
   invoiceOnlyCustomers?: number;
+  // How many more invoices a load of the Stripe tables holds: the next
+  // month's rows (laterInvoices), which the findings goldens are built over.
+  laterInvoices?: number;
 };
 const knobs = config as typeof config & Knobs;
 /**
@@ -412,6 +415,7 @@ onReset(() => {
   delete knobs.indexesPending;
   delete knobs.readsPaused;
   delete knobs.invoiceOnlyCustomers;
+  delete knobs.laterInvoices;
   delete knobs.nameInPlace;
 });
 
@@ -1105,6 +1109,20 @@ const invoiceOnlyRows = (n: number) =>
     return { customer: `cus_0${no}`, invoice: `in_0${no}` };
   });
 
+/**
+ * The `laterInvoices` knob's rows: invoices dated April 2026, after the
+ * seeded ones, billing the customers table's customers in turn, most of them
+ * still open or written off.
+ */
+const laterInvoices = (n: number): [string, string, number, string, string][] =>
+  Array.from({ length: n }, (_, i) => [
+    `in_${2001 + i}`,
+    customers[i % customers.length]![0],
+    90_000 + ((i * 37_000) % 800_000),
+    ["open", "open", "uncollectible", "paid"][i % 4]!,
+    `2026-04-0${1 + (i % 9)}T${String(8 + (i % 10)).padStart(2, "0")}:00:00.000Z`,
+  ]);
+
 function ingest(j: StoredJob) {
   const def = (ontologyVersion(j.ontologyId, j.versionId)?.definition ||
     {}) as Definition;
@@ -1166,26 +1184,30 @@ function ingest(j: StoredJob) {
         name: customer,
         props: { customer_id: customer },
       })),
-      ...invoices.map(([key, customer, amount, status, created]) => ({
-        type: "Invoice",
-        key,
-        name: key,
-        props: {
-          invoice_id: key,
-          amount_due: amount,
-          status,
-          // The table's only datetime column; text that isn't an instant
-          // loads nothing (the agent reports the row).
-          ...Object.fromEntries(
-            instants.flatMap(([prop, field]) => {
-              const at =
-                field === "created" ? HelixDateTime.parse(created) : undefined;
-              return at ? [[prop, at]] : [];
-            }),
-          ),
-        },
-        links: [{ link: "billed_to", toType: "Customer", toKey: customer }],
-      })),
+      ...[...invoices, ...laterInvoices(knobs.laterInvoices || 0)].map(
+        ([key, customer, amount, status, created]) => ({
+          type: "Invoice",
+          key,
+          name: key,
+          props: {
+            invoice_id: key,
+            amount_due: amount,
+            status,
+            // The table's only datetime column; text that isn't an instant
+            // loads nothing (the agent reports the row).
+            ...Object.fromEntries(
+              instants.flatMap(([prop, field]) => {
+                const at =
+                  field === "created"
+                    ? HelixDateTime.parse(created)
+                    : undefined;
+                return at ? [[prop, at]] : [];
+              }),
+            ),
+          },
+          links: [{ link: "billed_to", toType: "Customer", toKey: customer }],
+        }),
+      ),
       ...extra.map(({ customer, invoice }) => ({
         type: "Invoice",
         key: invoice,
@@ -2666,7 +2688,12 @@ export function readLoad(req: MockRequest, readsJson: unknown): MockReply {
           : answerRead(model, r, {
               errors: knobs.readErrors,
               view,
-              versionId: l.versionId,
+              version: {
+                ontologyToml: String(def.ontology_toml || ""),
+                mappingsToml: String(def.mappings_toml || ""),
+                shifted: !!(config as { findingsShift?: boolean })
+                  .findingsShift,
+              },
               full,
             });
       }),
@@ -2696,9 +2723,7 @@ export function readCurrent(
   const parsed = readsOf(reads);
   if (!l || typeof parsed === "string") return undefined;
   const model = rulesOf(l, view);
-  return parsed.map((r) =>
-    answerRead(model, r, { view, versionId: l.versionId }),
-  );
+  return parsed.map((r) => answerRead(model, r, { view }));
 }
 
 export const loadRoutes: MockRoute[] = [

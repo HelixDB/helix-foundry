@@ -19,6 +19,8 @@ import {
   FUNCTIONS,
   bucketLabel,
   bucketsOf,
+  datetimeSpan,
+  dayText,
   fold,
   timeLiteral,
   type Bucket,
@@ -1243,10 +1245,28 @@ function passes(n: MockNode, where: Where): boolean {
     if (c.op === "not_null") return v !== null;
     // A comparison never holds for an absent value, `!=` included.
     if (v === null) return false;
-    const want =
-      held instanceof HelixDateTime
-        ? HelixDateTime.parse(String(c.value))!.ms
-        : (c.value as string | number | boolean);
+    if (held instanceof HelixDateTime) {
+      // A datetime is compared with the span its value names.
+      const span = datetimeSpan(String(c.value))!,
+        at = held.ms;
+      switch (c.op) {
+        case "=":
+          return at >= span.from && at < span.to;
+        case "!=":
+          return at < span.from || at >= span.to;
+        case "<":
+          return at < span.from;
+        case "<=":
+          return at < span.to;
+        case ">":
+          return at >= span.to;
+        case ">=":
+          return at >= span.from;
+        default:
+          return false;
+      }
+    }
+    const want = dayText(c.value) as string | number | boolean;
     switch (c.op) {
       case "=":
         return v === want;
@@ -1388,16 +1408,20 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
           `${pointer}/${k}/op`,
           "booleans are only compared with = and !=",
         );
-      if (
-        type === "datetime" &&
-        c.op !== "is_null" &&
-        c.op !== "not_null" &&
-        (typeof c.value !== "string" || !HelixDateTime.parse(c.value))
-      )
-        return bad(
-          `${pointer}/${k}/value`,
-          `\`${c.prop}\` is a datetime: compare it with an RFC 3339 instant, such as 2026-03-14T09:30:00Z`,
-        );
+      if (type === "datetime" && c.op !== "is_null" && c.op !== "not_null") {
+        const span =
+          typeof c.value === "string" ? datetimeSpan(c.value) : undefined;
+        if (!span)
+          return bad(
+            `${pointer}/${k}/value`,
+            `\`${c.prop}\` is a datetime: compare it with an RFC 3339 instant, such as 2026-03-14T09:30:00Z, or a UTC period such as 2026-03`,
+          );
+        if (span.period && c.op === "!=")
+          return bad(
+            `${pointer}/${k}/op`,
+            `\`!=\` can't compare a datetime with a period`,
+          );
+      }
     }
   const preds = steps.map((s) => predOf(m, s.via) ?? `derived:${s.via}`);
   const { ids = null, keys = null, text = null } = q.start;
@@ -1532,9 +1556,12 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
       if (!knownExpr(at, a.expr))
         return bad("/return/aggregate/expr", "no such expression");
     } else {
-      if (!known(at, a.prop) || a.prop === "name")
+      if (!known(at, a.prop))
         return bad("/return/aggregate/prop", `\`${a.prop}\` is no property`);
-      const kind = m.program.props.get(types[at]!)?.get(a.prop);
+      const kind =
+        a.prop === "name"
+          ? "string"
+          : m.program.props.get(types[at]!)?.get(a.prop);
       const allowed: readonly Fn[] =
         kind === "date"
           ? DAY_FUNCTIONS

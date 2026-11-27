@@ -185,7 +185,13 @@ export const mock = {
     // Decision discovery (mock/findings/store.ts names each): the findings
     // run's state and what the next run finds.
     findingsEnabled?: boolean;
-    findingsRun?: "pending" | "incomplete" | "failed" | "paused" | "busy" | null;
+    findingsRun?:
+      | "pending"
+      | "incomplete"
+      | "failed"
+      | "paused"
+      | "busy"
+      | null;
     findingsShift?: boolean;
     findingsRefound?: boolean;
     findingsAgent?: false | "excluded";

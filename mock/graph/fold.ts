@@ -265,3 +265,49 @@ export function timeLiteral(s: string): number | undefined {
   }
   return HelixDateTime.parse(s)?.ms;
 }
+
+/**
+ * The span of time a datetime condition's value names, in milliseconds from
+ * its start to just past its end: an instant is itself (to the millisecond),
+ * `2026`, `2026-03` and `2026-03-14` their UTC year, month and day, and
+ * `today`, `today-30d` that day; undefined for anything else. `period` says
+ * it is not an instant, which `!=` refuses.
+ *
+ * @example
+ * datetimeSpan("2026-03"); // { from: 1772323200000, to: 1775001600000, period: true }
+ */
+export function datetimeSpan(
+  value: string,
+): { from: number; to: number; period: boolean } | undefined {
+  const day = 86_400_000;
+  const t = timeLiteral(value);
+  const iso = /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$/.exec(value);
+  if (iso) {
+    const [y, m, d] = [
+      +iso[1]!,
+      iso[2] ? +iso[2] : undefined,
+      iso[3] ? +iso[3] : undefined,
+    ];
+    if (m !== undefined && (m < 1 || m > 12)) return undefined;
+    const from = Date.UTC(y, (m ?? 1) - 1, d ?? 1);
+    if (Number.isNaN(from)) return undefined;
+    const to =
+      d !== undefined
+        ? from + day
+        : m !== undefined
+          ? Date.UTC(y, m, 1)
+          : Date.UTC(y + 1, 0, 1);
+    if (d !== undefined && new Date(from).getUTCDate() !== d) return undefined;
+    return { from, to, period: true };
+  }
+  if (value.startsWith("today") && t !== undefined)
+    return { from: t, to: t + day, period: true };
+  return t === undefined ? undefined : { from: t, to: t + 1, period: false };
+}
+
+/** The day a date condition's `today` form names, as ISO text; the value itself otherwise. */
+export function dayText(value: unknown): unknown {
+  if (typeof value !== "string" || !value.startsWith("today")) return value;
+  const ms = timeLiteral(value);
+  return ms === undefined ? value : new Date(ms).toISOString().slice(0, 10);
+}
