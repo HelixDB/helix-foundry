@@ -6,15 +6,107 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
+	"sync"
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
+	protoschemas "github.com/helixdb/helix-foundry/backend/pb/proto"
 )
 
 // The tools are read-only and in process. Each read tool is one background Read of 1 to MaxItems items at the run's
 // asked_at; results come back handle-rewritten and at most MaxResult bytes (handles.go), and every read is
 // recorded in the actor's log, so a claim may cite it.
 
-const itemsSchema = `{"type":"object","properties":{"items":{"type":"array","minItems":1,"maxItems":5,"items":{"type":"object"}}},"required":["items"]}`
+// itemDefs are the engine's definition (read_request.json) of the item each read tool takes.
+var itemDefs = map[string]string{
+	"query": "Query", "entity": "EntityLookup", "explain": "ExplainRead", "pattern": "PatternRead", "violations": "ViolationsRead", "evidence": "EvidenceRead",
+}
+
+// itemsSchemas are the input schemas of the read tools that take items: 1 to MaxItems of the engine's own definition of
+// the item, so a model writes the shapes the engine takes instead of guessing them from a summary (the engine refuses
+// an unknown field, and answers one refusal for a whole call). Descriptions are left out: the guide says what the parts
+// mean, and the schema only has to say what is spelled.
+var itemsSchemas = sync.OnceValue(func() map[string]string {
+	var contract struct {
+		Defs map[string]any `json:"$defs"`
+	}
+	if err := json.Unmarshal(protoschemas.OntologyAgentReadRequest, &contract); err != nil {
+		panic(fmt.Sprintf("swarm: the embedded read_request.json: %v", err)) // a build defect
+	}
+	out := map[string]string{}
+	for tool, root := range itemDefs {
+		defs := map[string]any{}
+		for pending := []string{root}; len(pending) > 0; {
+			name := pending[len(pending)-1]
+			pending = pending[:len(pending)-1]
+			def, ok := contract.Defs[name]
+			if !ok {
+				panic(fmt.Sprintf("swarm: read_request.json has no %s", name))
+			}
+			if _, seen := defs[name]; !seen {
+				defs[name] = withoutDescriptions(def)
+				pending = append(pending, schemaRefs(def)...)
+			}
+		}
+		b, _ := json.Marshal(map[string]any{"type": "object", "required": []string{"items"}, "$defs": defs, "properties": map[string]any{
+			"items": map[string]any{"type": "array", "minItems": 1, "maxItems": MaxItems, "items": map[string]any{"$ref": "#/$defs/" + root}}}})
+		out[tool] = string(b)
+	}
+	return out
+})
+
+// schemaRefs are the definitions a schema node refers to, at any depth.
+func schemaRefs(node any) []string {
+	var refs []string
+	switch node := node.(type) {
+	case map[string]any:
+		for k, v := range node {
+			if ref, ok := v.(string); ok && k == "$ref" {
+				refs = append(refs, strings.TrimPrefix(ref, "#/$defs/"))
+				continue
+			}
+			refs = append(refs, schemaRefs(v)...)
+		}
+	case []any:
+		for _, v := range node {
+			refs = append(refs, schemaRefs(v)...)
+		}
+	}
+	return refs
+}
+
+// withoutDescriptions is a schema without its `description` keywords (a property may be named description: only the
+// keyword of a schema is dropped).
+func withoutDescriptions(node any) any {
+	switch node := node.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(node))
+		for k, v := range node {
+			switch {
+			case k == "description":
+				if _, isText := v.(string); !isText {
+					out[k] = v
+				}
+			case k == "properties":
+				props := map[string]any{}
+				for name, p := range v.(map[string]any) {
+					props[name] = withoutDescriptions(p)
+				}
+				out[k] = props
+			default:
+				out[k] = withoutDescriptions(v)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(node))
+		for i, v := range node {
+			out[i] = withoutDescriptions(v)
+		}
+		return out
+	}
+	return node
+}
 
 // readKinds maps a read tool to its Read item kind.
 var readKinds = map[string]string{
@@ -29,12 +121,12 @@ func def(name, desc, schema string) llm.Tool {
 // readTools are the tools every conversation that reads has.
 func readTools() []llm.Tool {
 	return []llm.Tool{
-		def("query", "Run 1 to 5 typed queries (rows, count, group_count, aggregate or fold; filters has, lacks, stated_by). Each answer comes back under a read handle (r4 …) you may cite in claims.", itemsSchema),
-		def("entity", "Read 1 to 5 entities (type and id by handle) with their properties and links.", itemsSchema),
-		def("explain", "Explain why 1 to 5 derived facts or flags hold, as a proof tree.", itemsSchema),
-		def("pattern", "Match 1 to 5 patterns of the ontology.", itemsSchema),
-		def("violations", "List the records breaking 1 to 5 constraints.", itemsSchema),
-		def("evidence", "Read the stored rows and quotes behind 1 to 5 facts.", itemsSchema),
+		def("query", "Run 1 to 5 typed queries (rows, count, group_count, aggregate or fold; filters has, lacks, stated_by). Each answer comes back under a read handle (r4 …) you may cite in claims.", itemsSchemas()["query"]),
+		def("entity", "Read 1 to 5 entities with their properties and links. An entity is {\"type\":T,\"id\":handle}: the handle (n1 …) of an entity an answer showed you.", itemsSchemas()["entity"]),
+		def("explain", "Explain why 1 to 5 derived facts or flags hold, as a proof tree. An entity argument is {\"type\":T,\"id\":handle}.", itemsSchemas()["explain"]),
+		def("pattern", "Match 1 to 5 patterns of the ontology. An entity argument is {\"type\":T,\"id\":handle}.", itemsSchemas()["pattern"]),
+		def("violations", "List the records breaking 1 to 5 constraints. An entity is {\"type\":T,\"id\":handle}.", itemsSchemas()["violations"]),
+		def("evidence", "Read the stored rows and quotes behind 1 to 5 facts. An entity is {\"type\":T,\"id\":handle}.", itemsSchemas()["evidence"]),
 		def("schema", "The version's types, properties, links and rules.", `{"type":"object"}`),
 		def("measures", "Plan measures by key (a segmented or seasonal window, a Series or a Cohort).", `{"type":"object","properties":{"keys":{"type":"array","items":{"type":"string"}}},"required":["keys"]}`),
 	}
@@ -87,9 +179,17 @@ func mustItem(kind string, v any) json.RawMessage {
 	return b
 }
 
-// runRead runs a read tool.
+// runRead runs a read tool. The entity handles in its input (an entity's `id`, a start's `ids`) are the stored ids they
+// stand for: answers show a model handles only.
 func (a *actor) runRead(ctx context.Context, u llm.ToolUse) toolResult {
-	its, err := items(readKinds[u.Name], u.Input)
+	input := u.Input
+	if k := readKinds[u.Name]; k != "view" && k != "measures" {
+		var doc any
+		if json.Unmarshal(input, &doc) == nil {
+			input, _ = json.Marshal(a.handles.resolve(doc))
+		}
+	}
+	its, err := items(readKinds[u.Name], input)
 	if err != nil {
 		return fail("%s: %v", u.Name, err)
 	}

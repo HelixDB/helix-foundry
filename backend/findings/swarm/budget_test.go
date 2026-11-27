@@ -40,7 +40,7 @@ func nothingCall() step { return turn(100, 10, use("nothing", `{"reason":"nothin
 // A schema call that read tokens in tokens: at $3 a million, 3 µ$ per thousand.
 func spender(tokens int64) step { return turn(tokens, 10, use("schema", `{}`)) }
 
-// A call's reservation is the most it can cost with its retry (about 85 thousand µ$ for an agent's), so these
+// A call's reservation is the most it can cost with its retry (about 105 thousand µ$ for an agent's, its tools' schemas included), so these
 // caps sit between one call's reservation and two.
 func TestBudgetExhaustionOfTheSwarm(t *testing.T) {
 	tests := []struct {
@@ -53,7 +53,7 @@ func TestBudgetExhaustionOfTheSwarm(t *testing.T) {
 		check  func(t *testing.T, res Result, l *memLedger)
 	}{
 		{
-			name: "the agent's cap ends that agent and the next lens runs", caps: Caps{Agent: 100_000},
+			name: "the agent's cap ends that agent and the next lens runs", caps: Caps{Agent: 150_000},
 			steps: []step{spender(20000), spender(1), nothingCall()},
 			check: func(t *testing.T, res Result, l *memLedger) {
 				if res.End != EndDone || len(res.Agents) != 2 {

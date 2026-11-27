@@ -47,6 +47,40 @@ func (h *Handles) Lookup(handle string) (Entity, bool) {
 	return e, ok
 }
 
+// resolve is a model's tool input with every entity handle written as an `id` (or in an `ids` list) replaced by the
+// stored id it stands for, and an entity's `type` set to the handle's: a read can only be aimed at an entity an
+// answer showed. A string that is not a handle stays as written.
+func (h *Handles) resolve(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, e := range v {
+			switch id := e.(type) {
+			case string:
+				if ent, ok := h.Lookup(id); ok && k == "id" {
+					v[k], v["type"] = ent.Ref.ID, ent.Ref.Type
+				}
+			case []any:
+				if k == "ids" {
+					for i, s := range id {
+						if ent, ok := h.Lookup(fmt.Sprint(s)); ok {
+							id[i] = ent.Ref.ID
+						}
+					}
+					continue
+				}
+				v[k] = h.resolve(id)
+			default:
+				v[k] = h.resolve(e)
+			}
+		}
+	case []any:
+		for i, e := range v {
+			v[i] = h.resolve(e)
+		}
+	}
+	return v
+}
+
 // Len is how many entities are named.
 func (h *Handles) Len() int { return len(h.ents) }
 
