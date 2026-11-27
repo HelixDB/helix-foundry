@@ -32,12 +32,18 @@ func TestParse(t *testing.T) {
 	assert.IsType(t, findings.Answered{}, res.Outcomes[0])
 	assert.Equal(t, findings.Failed{Code: "too_broad", Count: 9}, res.Outcomes[1])
 
+	// The call's own checks are not metered: the total may pass the cap.
+	unmetered := `{"asked_at":"d","results":[{"error":{"code":"invalid","message":"m"}},{"error":{"code":"invalid","message":"m"}}],"stats":{"instances":0,"wall_ms":1,"helix_requests":2001,"requests":[0,0]}}`
+	res, err = call.Parse(unmetered, 2000)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(2001), res.Helix)
+
 	for name, raw := range map[string]string{
 		"not json":          `{`,
 		"a result missing":  `{"asked_at":"d","results":[],"stats":{"instances":0,"wall_ms":1,"helix_requests":0,"requests":[]}}`,
 		"both ok and error": `{"asked_at":"d","results":[{"ok":{"kind":"query"},"error":{"code":"x"}},{}],"stats":{"instances":0,"wall_ms":1,"helix_requests":0,"requests":[0,0]}}`,
 		"no accounting":     `{"asked_at":"d","results":[{"error":{"code":"invalid","message":"m"}},{"error":{"code":"invalid","message":"m"}}],"stats":{}}`,
-		"past the cap":      `{"asked_at":"d","results":[{"error":{"code":"invalid","message":"m"}},{"error":{"code":"invalid","message":"m"}}],"stats":{"instances":0,"wall_ms":1,"helix_requests":2001,"requests":[0,0]}}`,
+		"past the cap":      `{"asked_at":"d","results":[{"error":{"code":"invalid","message":"m"}},{"error":{"code":"invalid","message":"m"}}],"stats":{"instances":0,"wall_ms":1,"helix_requests":2002,"requests":[1001,1001]}}`,
 	} {
 		_, err := call.Parse(raw, 2000)
 		assert.Error(t, err, name)
