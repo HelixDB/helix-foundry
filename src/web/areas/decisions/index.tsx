@@ -135,6 +135,7 @@ function DecisionsPage() {
     hasLoad,
     run: data?.latestRun,
     shown: data?.findings.length ?? 0,
+    elsewhere: (mine?.counts ?? []).some((c) => c.open > 0),
   });
   const notes = data
     ? runNote(data.latestRun, settings.data?.agentAvailable).filter(

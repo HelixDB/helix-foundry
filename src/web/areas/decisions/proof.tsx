@@ -10,6 +10,8 @@ import {
   type EntityRef,
 } from "../../../shared/foundry-read";
 import { Button, Tag, formatDate } from "../../kit";
+import { paths } from "../../paths";
+import { useOntology } from "../ontology/scope";
 import { Callout } from "../ontology/parts";
 import { AskVisual } from "../ontology/ask-visual";
 import { citationHref, queryText } from "../ontology/ask-model";
@@ -26,6 +28,7 @@ import {
   fromReadAnswer,
   parseImpact,
   readAtText,
+  violationsSummary,
   type Entity,
   type Evidence,
   type Finding,
@@ -168,6 +171,9 @@ export function EvidenceCard({
   focused: boolean;
 }) {
   const visual = ev.at.k === "history" ? fromHistory(ev) : fromReadAnswer(ev);
+  const breaks = violationsSummary(ev);
+  const { id: ontologyId } = useOntology();
+  const loadId = ev.at.k === "history" ? "" : ev.at.loadId;
   const impact =
     ev.answer === undefined || !("impact" in ev.read)
       ? undefined
@@ -209,6 +215,23 @@ export function EvidenceCard({
             <li key={`gained:${p}`}>Gained: {ruleLabel(p)}</li>
           ))}
         </ul>
+      ) : breaks ? (
+        <p data-replay-block>
+          {breaks.total === 1 ? "1 break" : `${breaks.total} breaks`}
+          {breaks.constraint && (
+            <>
+              {" "}
+              of <code>{breaks.constraint}</code>
+            </>
+          )}{" "}
+          {loadId && (
+            <Link
+              to={paths.loadRuleBreaks(ontologyId, loadId, breaks.constraint)}
+            >
+              See them
+            </Link>
+          )}
+        </p>
       ) : visual ? (
         <div data-replay-block>
           <AskVisual
@@ -281,6 +304,24 @@ function WhyChain({ ev, view }: { ev: Evidence; view: FindingView }) {
   );
 }
 
+/**
+ * The explain reads the proof's why chains name, each once: what a derived,
+ * flag or violation claim holds because of. A chain that names a read of
+ * another kind is drawn as any evidence is.
+ */
+export function whyChains(proof: Proof) {
+  const seen = new Set<string>();
+  return proof.why.filter((w) => {
+    const ev = proof.evidence.find((e) => e.id === w.evidence);
+    return (
+      !!ev &&
+      "explain" in ev.read &&
+      !seen.has(w.evidence) &&
+      !!seen.add(w.evidence)
+    );
+  });
+}
+
 /** "Why": the derived claims' explanations the proof recorded. */
 export function WhySection({
   proof,
@@ -289,10 +330,7 @@ export function WhySection({
   proof: Proof;
   view: FindingView;
 }) {
-  const seen = new Set<string>();
-  const chains = proof.why.filter(
-    (w) => !seen.has(w.evidence) && seen.add(w.evidence),
-  );
+  const chains = whyChains(proof);
   if (!chains.length) return null;
   return (
     <section className="dd-section" aria-label="Why">

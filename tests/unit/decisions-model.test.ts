@@ -42,6 +42,7 @@ import {
   segmentsText,
   statusLabel,
   tabCounts,
+  violationsSummary,
   withTile,
   type Finding,
   type Run,
@@ -2982,5 +2983,79 @@ describe("withTile", () => {
     expect(
       withTile(full, { ontologyId: "o1", evidenceId: "e1", title: "x", query }),
     ).toBeUndefined();
+  });
+});
+
+describe("violationsSummary", () => {
+  it("counts a violations read's breaks", () => {
+    expect(
+      violationsSummary({
+        read: { violations: { constraint: "c" } },
+        answer: { kind: "violations", total: 40 },
+      }),
+    ).toEqual({ constraint: "c", total: 40 });
+    expect(
+      violationsSummary({
+        read: { violations: {} },
+        answer: { kind: "violations", total: 0 },
+      }),
+    ).toEqual({ constraint: undefined, total: 0 });
+  });
+  it("is nothing for another read or a malformed answer", () => {
+    expect(
+      violationsSummary({
+        read: { query: {} },
+        answer: { kind: "violations", total: 1 },
+      }),
+    ).toBeUndefined();
+    expect(
+      violationsSummary({
+        read: { violations: {} },
+        answer: { kind: "query" },
+      }),
+    ).toBeUndefined();
+    expect(
+      violationsSummary({
+        read: { violations: {} },
+        answer: { kind: "violations", total: -1 },
+      }),
+    ).toBeUndefined();
+    expect(
+      violationsSummary({ read: { violations: {} }, answer: undefined }),
+    ).toBeUndefined();
+  });
+});
+
+describe("a tab with nothing under it", () => {
+  it("says so when the ontology has findings elsewhere", () => {
+    expect(
+      emptiness({ enabled: true, hasLoad: true, shown: 0, elsewhere: true }),
+    ).toEqual({ kind: "none_here" });
+    expect(
+      emptiness({ enabled: true, hasLoad: true, shown: 0, elsewhere: false }),
+    ).toEqual({ kind: "before_first_run" });
+  });
+});
+
+describe("a run whose model part was skipped", () => {
+  const skipped = (agentReason: string): Run =>
+    ok(
+      parseFindingsPage({
+        latestRun: run({
+          status: "FOUNDRY_FINDING_RUN_STATUS_PUBLISHED",
+          skipped: [],
+          agent: "FOUNDRY_FINDING_AGENT_STATE_SKIPPED",
+          agentReason,
+        }),
+      }),
+    ).latestRun!;
+  it("says why when it gave a reason, and nothing when it gave none", () => {
+    expect(runNote(skipped("No AI provider"), true)[0]!.text).toBe(
+      "The model’s part was skipped: No AI provider",
+    );
+    expect(runNote(skipped(""), true)).toEqual([]);
+    expect(runNote(skipped("slow"), false)[0]!.text).toBe(
+      "Decisions need an AI provider that takes several calls at once; insights still appear.",
+    );
   });
 });

@@ -1820,6 +1820,33 @@ export function parseImpact(answer: unknown): Impact | undefined {
     : undefined;
 }
 
+/**
+ * A `violations` read's answer in a line: how many breaks it counted, of
+ * which constraint (none named: of any).
+ *
+ * @example
+ * violationsSummary({ read: { violations: { constraint: "c" } }, answer: { kind: "violations", total: 40 } }); // { constraint: "c", total: 40 }
+ */
+export function violationsSummary(
+  ev: Pick<Evidence, "read" | "answer">,
+): { constraint?: string; total: number } | undefined {
+  const asked = ev.read.violations,
+    a = ev.answer;
+  if (!isRecord(asked) || !isRecord(a) || a.kind !== "violations")
+    return undefined;
+  return typeof a.total === "number" &&
+    Number.isInteger(a.total) &&
+    a.total >= 0
+    ? {
+        constraint:
+          typeof asked.constraint === "string" && asked.constraint
+            ? asked.constraint
+            : undefined,
+        total: a.total,
+      }
+    : undefined;
+}
+
 /** Evidence of the claims `ids` read, each once, in the proof's order. */
 export function claimEvidence(
   proof: Proof,
@@ -2095,6 +2122,7 @@ export type Emptiness =
   | { kind: "failed" }
   | { kind: "incomplete" }
   | { kind: "all_skipped" }
+  | { kind: "none_here" }
   | { kind: "nothing" };
 
 /**
@@ -2104,6 +2132,7 @@ export type Emptiness =
  *
  * @example
  * emptiness({ enabled: true, hasLoad: true, shown: 0 }); // { kind: "before_first_run" }
+ * emptiness({ enabled: true, hasLoad: true, shown: 0, elsewhere: true }); // { kind: "none_here" }
  * emptiness({ enabled: false, hasLoad: true, shown: 3 }); // { kind: "off" }
  */
 export function emptiness(p: {
@@ -2111,10 +2140,13 @@ export function emptiness(p: {
   hasLoad: boolean;
   run?: Run;
   shown: number;
+  // The ontology holds open findings under another tab.
+  elsewhere?: boolean;
 }): Emptiness | undefined {
   if (!p.enabled) return { kind: "off" };
   if (!p.hasLoad) return { kind: "no_load" };
   if (p.shown > 0) return undefined;
+  if (p.elsewhere) return { kind: "none_here" };
   const run = p.run;
   if (!run) return { kind: "before_first_run" };
   switch (run.status) {
@@ -2174,6 +2206,10 @@ export const EMPTY_TEXT: Record<
     title: "Every measure was skipped",
     text: "The last run skipped what it would have measured: types too broad for it, a spent budget, or a busy database.",
   },
+  none_here: {
+    title: "Nothing under this tab right now",
+    text: "The ontology has findings under its other tabs.",
+  },
   nothing: {
     title: "Nothing to decide right now",
     text: "The last run found nothing new. Findings that hold stay under Kept.",
@@ -2214,13 +2250,14 @@ export function runNote(
       id: "budget",
       text: "Some measures were skipped because this month’s budget is spent.",
     });
-  if (run.agent === "paused")
+  // The model's part didn't run: paused, or skipped with a reason in words.
+  if (run.agent === "paused" || (run.agent === "skipped" && run.agentReason))
     notes.push({
       id: "agent",
       text:
         agentAvailable === false
           ? EXCLUDED_AGENT_TEXT
-          : `The model’s part is paused${run.agentReason ? `: ${run.agentReason}` : "."}`,
+          : `The model’s part ${run.agent === "paused" ? "is paused" : "was skipped"}${run.agentReason ? `: ${run.agentReason}` : "."}`,
     });
   return notes;
 }

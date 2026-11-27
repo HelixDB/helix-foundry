@@ -77,6 +77,7 @@ import {
   evidenceDomId,
   measuredText,
   useFindingView,
+  whyChains,
   type FindingView,
 } from "./proof";
 
@@ -289,7 +290,7 @@ function FindingBody({ finding: f, back }: { finding: Finding; back: string }) {
   // comes from sections draw left to their sections.
   const shown = new Set<string>();
   if (parsed) {
-    for (const w of parsed.why) shown.add(w.evidence);
+    for (const w of whyChains(parsed)) shown.add(w.evidence);
     for (const p of parsed.provenance) shown.add(p);
   }
   const take = (ev: Evidence[]) =>

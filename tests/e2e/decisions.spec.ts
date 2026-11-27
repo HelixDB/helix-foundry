@@ -1,0 +1,194 @@
+import type { Page } from "@playwright/test";
+import { expect, loadContracts, mock, signIn, test } from "./support/mock";
+
+// Decisions (/decisions, areas/decisions): what an ontology's findings runs
+// published, as the mock seeds them for Customer contracts (mock/findings):
+// the sidebar and tabs, a finding's words with value chips to their
+// evidence, a re-check, a dismissal with its 5 s Undo, a shifted load's
+// change and decision, accepting an option with what would flip it, and a
+// finding the next run doesn't find again.
+
+const O = "/decisions/ont_acme_contracts";
+const main = (page: Page) => page.getByRole("main");
+const tab = (page: Page, name: RegExp | string) =>
+  page.getByRole("tab", { name });
+const row = (page: Page, name: RegExp | string) =>
+  main(page).getByRole("link", { name });
+const sidebar = (page: Page) =>
+  page.getByRole("navigation", { name: "Decisions" });
+
+test("opens the loaded ontology's findings: a rule-breaks insight with numbers that open their evidence", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  await page.goto("/decisions");
+  await expect(page).toHaveURL(new RegExp(`${O}$`));
+  // The seed holds insights and leads, no decision: the Decisions tab says
+  // so, the other tabs count what is open.
+  await expect(tab(page, /^Data health/)).toContainText("4");
+  await expect(tab(page, /^Leads/)).toContainText("3");
+  await expect(
+    main(page).getByRole("heading", {
+      name: "Nothing under this tab right now",
+    }),
+  ).toBeVisible();
+
+  await tab(page, /^Data health/).click();
+  await expect(page).toHaveURL(/tab=health/);
+  const insight = row(page, /40 Invoices break invoice_under_contract/);
+  await expect(insight).toBeVisible();
+  // The sidebar lists them by where they stand.
+  await expect(
+    sidebar(page).getByRole("heading", { name: "New" }),
+  ).toBeVisible();
+  await insight.click();
+
+  // Its words, every number a chip to the read it comes from.
+  const words = main(page).getByLabel("What it says");
+  await expect(words).toContainText(
+    "40 Invoices break invoice_under_contract, 10% of 400 Invoices.",
+  );
+  await expect(
+    main(page).getByText("New", { exact: true }).first(),
+  ).toBeVisible();
+  await words.getByRole("button", { name: "40: show its evidence" }).click();
+  const breaks = main(page).locator("#dd-evidence-e2");
+  await expect(breaks).toHaveClass(/is-focused/);
+  await expect(breaks).toContainText("40 breaks of invoice_under_contract");
+  await expect(main(page).locator("#dd-evidence-e1")).toContainText("400");
+  // Each read says when it was asked, and its query can be opened.
+  await expect(breaks).toContainText(/Read on 20\d\d-\d\d-\d\d/);
+  await expect(
+    main(page).locator("#dd-evidence-e1").getByText("The query"),
+  ).toBeVisible();
+  await expect(
+    main(page).getByRole("link", { name: "See the rule breaks" }),
+  ).toBeVisible();
+});
+
+test("re-checks a finding, and dismisses it with a 5 s Undo, then restores it", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  await page.goto(`${O}?tab=health`);
+  await row(page, /40 Invoices break/).click();
+
+  await main(page).getByRole("button", { name: "Re-check" }).click();
+  await expect(main(page).getByText("Still holds")).toBeVisible();
+
+  // Undo within the 5 seconds: nothing was sent.
+  await main(page).getByRole("button", { name: "Dismiss" }).click();
+  await expect(
+    main(page).getByText("Dismissed", { exact: true }),
+  ).toBeVisible();
+  await main(page).getByRole("button", { name: "Undo" }).click();
+  await expect(main(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
+  await expect(
+    main(page).getByRole("button", { name: "Dismiss" }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(main(page).getByLabel("What it says")).toBeVisible();
+  await expect(main(page).getByRole("button", { name: "Restore" })).toHaveCount(
+    0,
+  );
+
+  // Left alone, it is sent once the 5 seconds pass.
+  await main(page).getByRole("button", { name: "Dismiss" }).click();
+  await expect(main(page).getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect(main(page).getByRole("button", { name: "Restore" })).toBeVisible(
+    {
+      timeout: 15_000,
+    },
+  );
+  await expect(main(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
+  // It leaves the list unless the dismissed ones are shown.
+  await page.goto(`${O}?tab=health`);
+  await expect(row(page, /40 Invoices break/)).toHaveCount(0);
+  await page.goto(`${O}?tab=health&dismissed=1`);
+  await row(page, /40 Invoices break/).click();
+  await main(page).getByRole("button", { name: "Restore" }).click();
+  await expect(
+    main(page).getByRole("button", { name: "Dismiss" }),
+  ).toBeVisible();
+  await expect(main(page).getByRole("button", { name: "Restore" })).toHaveCount(
+    0,
+  );
+});
+
+test("a shifted load: a change with its before and after, then a decision to accept, with what would flip it, that the next run doesn't find again", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  await mock.configure({ findingsShift: true });
+
+  // The change: what moved between two loads, as recorded and as now.
+  await page.goto(O);
+  await row(page, /Invoice rows went from 412 to 560/).click();
+  const pair = main(page).getByRole("region", { name: "Before and after" });
+  await expect(pair).toContainText("As recorded");
+  await expect(pair).toContainText("Read on");
+  await expect(pair).toContainText("412");
+  await expect(pair).toContainText("560");
+
+  // The decision: its options are the model's judgement, tagged so; a
+  // person accepts one.
+  await page.goto(O);
+  await row(page, /Chase the 12 open Invoices/).click();
+  await expect(main(page).getByText("Written by the model")).toBeVisible();
+  const options = main(page).getByRole("list", { name: "Options" });
+  await expect(options.getByRole("listitem")).toHaveCount(3);
+  await expect(options.getByText("Model’s judgement, not proven")).toHaveCount(
+    2,
+  );
+  await expect(options).toContainText("Email each customer's billing contact");
+  await expect(options).toContainText("Do nothing");
+
+  // What would flip it: a margin of a claim and a removal the engine verified.
+  const flips = main(page).getByRole("region", { name: "What would flip it" });
+  await expect(flips.locator('[data-flip="threshold"]')).toHaveCount(1);
+  await expect(flips.locator('[data-flip="threshold"]')).toContainText(
+    "The decision changes when that reaches zero.",
+  );
+  await expect(flips.locator('[data-flip="verified"]')).toHaveCount(1);
+
+  await options
+    .getByRole("button", {
+      name: "Accept: Email each customer's billing contact",
+    })
+    .click();
+  await expect(options.getByText("Accepted")).toBeVisible();
+  await expect(options.getByRole("button", { name: /^Accept:/ })).toHaveCount(
+    0,
+  );
+  await expect(
+    sidebar(page).getByRole("heading", { name: "Kept" }),
+  ).toBeVisible();
+
+  // The next run doesn't find it: it no longer holds, and says so.
+  await mock.configure({ findingsRefound: false });
+  await page.goto(O);
+  const gone = main(page).getByRole("region", { name: "No longer holds" });
+  await expect(gone).toContainText("Chase the 12 open Invoices");
+  await gone.getByRole("link").click();
+  await expect(main(page).getByText("No longer holds").first()).toBeVisible();
+  await expect(
+    main(page).getByText("It wasn’t found again when its data was measured."),
+  ).toBeVisible();
+});
+
+test("an emerging finding says since when and over how many loads", async ({
+  page,
+}) => {
+  await signIn(page);
+  await loadContracts(page);
+  await mock.configure({ findingsEmerging: true });
+  await page.goto(O);
+  await row(page, /Cancelled Subscriptions have risen/).click();
+  await expect(
+    main(page).getByText("Since Sep 1, 2026, over 4 loads."),
+  ).toBeVisible();
+  await expect(main(page).getByText("Rising.")).toBeVisible();
+});
