@@ -133,7 +133,7 @@ func TestFoundryGoals(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, text, g.Text)
 		assert.Equal(t, uint32(1), g.Kind.(model.GoalHunt).Rev, "words alone change no criteria")
-		assert.Greater(t, g.HuntDueAt.Sub(time.Now()), 4*24*time.Hour)
+		assert.Greater(t, time.Until(*g.HuntDueAt), 4*24*time.Hour)
 
 		// The same criteria written differently are the same criteria.
 		g, err = f.db.UpdateFoundryGoal(ctx, ws, ont, id26("G-h"), model.FoundryGoalUpdate{Kind: hunt(`{"c":1}`)})
