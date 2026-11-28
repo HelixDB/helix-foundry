@@ -179,7 +179,7 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 	a.tools = append(readTools(),
 		def("signal", "Read the recorded reads of a routed signal (s1 …), no new read.", `{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`),
 		def("hypothesize", "Register a hypothesis to watch on records dated after today: typed claims over queries you ran, a dated property, a template. You see registered or refused.", string(hypothesizeSchema(l))),
-		def("propose", "End with one finding: an insight, a change between two reads, or a decision. It takes the fields of its schema: claims over reads you cite, a template, and a binding for each of its slots. Code checks it; you see why it was refused and may try once more.", string(proposeSchema(l))),
+		def("propose", "End with one finding: an insight, a change between two reads (before, after, dir), or a decision. It takes the fields of its schema: claims over reads you cite, a template, and a binding for each of its slots. Every handle you write must be one you were given or made, \"targets\" must be shown by a read you cite, and option and tradeoff words must not appear anywhere in what you were shown. Code checks it and says what it refused; you may propose twice, and a second refusal ends your turn.", string(proposeSchema(l))),
 		def("nothing", "End: nothing is worth a person's time.", `{"type":"object","properties":{"reason":{"enum":["nothing_new","already_covered","insufficient_data","not_actionable"]}},"required":["reason"]}`))
 	proposals := 0
 	a.handler = func(ctx context.Context, u llm.ToolUse) toolResult {

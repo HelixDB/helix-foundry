@@ -251,6 +251,55 @@ func TestProposeRefuses(t *testing.T) {
 	}
 }
 
+// A refusal names what to mend, so a model's one retry can: the field of an empty handle, the read that shows an
+// entity, every free text at once and the words that repeat the data.
+func TestProposeRefusalsTeach(t *testing.T) {
+	tests := []struct {
+		name string
+		base func() obj
+		f    func(obj)
+		want []string
+	}{
+		{"an empty read names its claim and field", validInsight, func(m obj) {
+			m["claims"].([]any)[2].(obj)["e"] = ""
+		}, []string{"claim c3", "e names no read"}},
+		{"a change without its reads", validInsight, func(m obj) { m["kind"] = "change"; m["dir"] = "up" }, []string{"the change", "before names no read"}},
+		{"a target a read shows but is not cited names that read", validInsight, func(m obj) {
+			m["claims"] = m["claims"].([]any)[:2]
+		}, []string{"entity n1", "(r3)", "in provenance"}},
+		{"every free text is judged at once", validDecision, func(m obj) {
+			d := m["decision"].(obj)
+			d["options"].([]any)[0].(obj)["label"] = "Call Acme about it"
+			d["tradeoff"] = "Beta may be annoyed"
+		}, []string{"option o1 label", "tradeoff", `"acme"`, `"beta"`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, _ := parserFixture(t)
+			_, err := p.Propose(edit(t, tt.base(), tt.f))
+			if err == nil {
+				t.Fatal("accepted")
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("%q does not say %q", err, w)
+				}
+			}
+		})
+	}
+}
+
+// A target shown by a provenance read is a target a cited read shows.
+func TestProposeAcceptsATargetItsProvenanceShows(t *testing.T) {
+	p, _ := parserFixture(t)
+	if _, err := p.Propose(edit(t, validInsight(), func(m obj) {
+		m["claims"] = m["claims"].([]any)[:2]
+		m["provenance"] = []any{"r3"}
+	})); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestProposeRefusesTrailingJSONAndNotJSON(t *testing.T) {
 	p, _ := parserFixture(t)
 	good := mustJSON(t, validInsight())

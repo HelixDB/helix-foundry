@@ -602,13 +602,17 @@ func CheckFreeText(s string, forbidden Forbidden) error {
 	if strings.Contains(s, "://") || strings.Contains(strings.ToLower(s), "www.") {
 		return errors.New("free text holds a link")
 	}
+	var repeated []string
 	for _, t := range Tokens(s) {
 		if numberWords[t] {
 			return errors.New("free text holds a number word")
 		}
-		if _, ok := forbidden[t]; ok {
-			return errors.New("free text repeats something from the data")
+		if _, ok := forbidden[t]; ok && !slices.Contains(repeated, t) {
+			repeated = append(repeated, t)
 		}
+	}
+	if len(repeated) > 0 {
+		return fmt.Errorf("free text repeats something from the data: %q; write it with other words", repeated)
 	}
 	return nil
 }

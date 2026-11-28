@@ -196,11 +196,18 @@ type build struct {
 	// ptrs are the pointers each cited read must resolve.
 	ptrs  map[string]map[string]bool
 	cited []string // read handles, first use first
+	// where is the part being read (a claim, a slot), for a refusal to name.
+	where string
 }
 
-func (b *build) cite(handle string) (findings.EvidenceID, error) {
+// cite is a read handle the model wrote in field, which must be one of the reads it was given (listed under each
+// signal) or made.
+func (b *build) cite(handle, field string) (findings.EvidenceID, error) {
+	if handle == "" {
+		return "", refuse("%s: %s names no read: give the handle (r1 …) of a read you were given or made", b.where, field)
+	}
 	if _, ok := b.Log.Get(handle); !ok {
-		return "", refuse("there is no read %q: cite only the reads you were given or made", handle)
+		return "", refuse("%s: there is no read %q in %s: cite only the reads you were given (listed under each signal) or made", b.where, handle, field)
 	}
 	if !slices.Contains(b.cited, handle) {
 		b.cited = append(b.cited, handle)
@@ -234,7 +241,7 @@ func (b *build) operand(in operandIn, depth int) (findings.Operand, error) {
 	}
 	switch {
 	case in.Ref != nil:
-		id, err := b.cite(in.Ref.E)
+		id, err := b.cite(in.Ref.E, "ref e")
 		if err != nil {
 			return nil, err
 		}
@@ -285,6 +292,7 @@ func (b *build) operand(in operandIn, depth int) (findings.Operand, error) {
 
 func (b *build) claim(i int, in claimIn, whys *[]findings.WhyChain) (findings.Named[findings.Claim], error) {
 	id := findings.ClaimID("c" + strconv.Itoa(i+1))
+	b.where = "claim " + string(id)
 	none := findings.Named[findings.Claim]{}
 	var raw map[string]json.RawMessage
 	buf, _ := json.Marshal(in)
@@ -321,7 +329,7 @@ func (b *build) claim(i int, in claimIn, whys *[]findings.WhyChain) (findings.Na
 		}
 		c = findings.Compare{L: l, Op: o, R: r}
 	case "holds":
-		e, err := b.cite(in.E)
+		e, err := b.cite(in.E, "e")
 		if err != nil {
 			return none, err
 		}
@@ -329,20 +337,20 @@ func (b *build) claim(i int, in claimIn, whys *[]findings.WhyChain) (findings.Na
 		if why == "" {
 			why = in.E
 		}
-		w, err := b.cite(why)
+		w, err := b.cite(why, "why")
 		if err != nil {
 			return none, err
 		}
 		*whys = append(*whys, findings.WhyChain{Claim: id, Evidence: w})
 		c = findings.Holds{E: e}
 	case "non_empty":
-		e, err := b.cite(in.E)
+		e, err := b.cite(in.E, "e")
 		if err != nil {
 			return none, err
 		}
 		c = findings.NonEmpty{E: e}
 	case "ranked":
-		e, err := b.cite(in.E)
+		e, err := b.cite(in.E, "e")
 		if err != nil {
 			return none, err
 		}
@@ -487,6 +495,7 @@ func (b *build) text(in proposalIn, kind model.FindingKind) (findings.TemplateID
 		if !ok {
 			return "", nil, refuse("slot %q of %q is not bound", name, in.Template)
 		}
+		b.where = "slot " + name
 		u, err := b.unit(ukind, name, s)
 		if err != nil {
 			return "", nil, err
@@ -611,11 +620,12 @@ func (b *build) candidate(in proposalIn) (findings.Candidate, error) {
 		if dir, err = direction(in.Dir); err != nil {
 			return findings.Candidate{}, err
 		}
-		before, err := b.cite(in.Before)
+		b.where = "the change"
+		before, err := b.cite(in.Before, "before")
 		if err != nil {
 			return findings.Candidate{}, err
 		}
-		after, err := b.cite(in.After)
+		after, err := b.cite(in.After, "after")
 		if err != nil {
 			return findings.Candidate{}, err
 		}
@@ -627,18 +637,19 @@ func (b *build) candidate(in proposalIn) (findings.Candidate, error) {
 		}
 		body = d
 	}
-	// targets: handles of entities a cited read shows
-	targets, err := b.targets(in.Targets)
-	if err != nil {
-		return findings.Candidate{}, err
-	}
 	var prov []findings.EvidenceID
+	b.where = "the proof"
 	for _, h := range in.Provenance {
-		id, err := b.cite(h)
+		id, err := b.cite(h, "provenance")
 		if err != nil {
 			return findings.Candidate{}, err
 		}
 		prov = append(prov, id)
+	}
+	// targets: handles of entities a cited read (a claim's, a slot's or provenance) shows
+	targets, err := b.targets(in.Targets)
+	if err != nil {
+		return findings.Candidate{}, err
 	}
 	if len(b.cited) > findings.MaxEvidence {
 		return findings.Candidate{}, refuse("the proof cites %d reads; at most %d", len(b.cited), findings.MaxEvidence)
@@ -735,7 +746,16 @@ func (b *build) targets(handles []string) ([]findings.Target, error) {
 			return nil, refuse("there is no entity %q", h)
 		}
 		if !shown[h] {
-			return nil, refuse("entity %s is shown by none of the reads you cite: cite the read that names it", h)
+			var showing []string
+			for _, r := range b.Log.reads {
+				if slices.Contains(r.Entities, h) {
+					showing = append(showing, r.Handle)
+				}
+			}
+			if len(showing) == 0 {
+				return nil, refuse("entity %s is shown by none of the reads you cite, and by none you made: aim only at entities your reads showed", h)
+			}
+			return nil, refuse("entity %s is shown by none of the reads you cite: cite a read that shows it (%s) in a claim or in provenance", h, strings.Join(showing[:min(len(showing), 3)], ", "))
 		}
 		out = append(out, findings.Target{Type: e.Ref.Type, ID: e.Ref.ID, Key: findings.ByEntityKey, Label: e.Name})
 	}
@@ -762,11 +782,13 @@ func (b *build) decision(in decisionIn, known func(string) (findings.ClaimID, er
 		}
 		d.Action.Targets = append(d.Action.Targets, e.Ref)
 	}
+	// every free text is checked before a refusal, so one retry can mend them all
+	var badText []string
 	for i, o := range in.Options {
 		opt := findings.Option{ID: "o" + strconv.Itoa(i+1), Label: o.Label, Cost: o.Cost}
-		for _, free := range []string{o.Label, o.Cost} {
+		for field, free := range map[string]string{"label": o.Label, "cost": o.Cost} {
 			if err := findings.CheckFreeText(free, b.Forbidden); err != nil {
-				return d, refuse("option %s: %v", opt.ID, err)
+				badText = append(badText, fmt.Sprintf("option %s %s: %v", opt.ID, field, err))
 			}
 		}
 		if o.Serves != "" {
@@ -780,7 +802,11 @@ func (b *build) decision(in decisionIn, known func(string) (findings.ClaimID, er
 	}
 	d.Options = append(d.Options, findings.Option{ID: "nothing", Label: findings.DoNothingLabel, DoNothing: true})
 	if err := findings.CheckFreeText(in.Tradeoff, b.Forbidden); err != nil {
-		return d, refuse("tradeoff: %v", err)
+		badText = append(badText, fmt.Sprintf("tradeoff: %v", err))
+	}
+	if len(badText) > 0 {
+		slices.Sort(badText)
+		return d, refuse("%s", strings.Join(badText, "; "))
 	}
 	if len(in.RestsOn) == 0 {
 		return d, refuse("a decision rests on claims")
