@@ -223,7 +223,7 @@ async function oweNow(hunt = false) {
 // published one of the load must be later than, for a load run again.
 async function published(
   loadId: string,
-  minutes = 30,
+  minutes = 60,
   after = "",
 ): Promise<Json> {
   await oweNow();
