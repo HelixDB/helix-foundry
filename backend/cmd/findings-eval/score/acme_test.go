@@ -48,7 +48,7 @@ func TestPlantsReadTheGeneratorsNumbers(t *testing.T) {
 		"P1":  {"38%"},
 		"P2":  {"240 in 30 days against 150 expected"},
 		"P7":  {"110 in 30 days against 40 expected"},
-		"P10": {"14.7", "10.5"},
+		"P10": {"15 days", "11 days"},
 		"P12": {"400", "24.8%", "1,611"},
 		"P13": {"25.1%"},
 		"P9":  {"Growth"},
@@ -124,12 +124,12 @@ func TestP2AndP7AreSegmentedWindowKeys(t *testing.T) {
 func TestOneFindingCarriesAllOfAPlantsNumbers(t *testing.T) {
 	plants := acmePlants(t)
 	key := "span|Invoice|issued_on|paid_on|0"
-	both := obs(model.FamilyCycleTime, model.FindingChange, key, "Invoice take 14.7 days from issued_on to paid_on on average, from 10.5 days.", true)
+	both := obs(model.FamilyCycleTime, model.FindingChange, key, "Invoice take 15 days from issued_on to paid_on on average, from 11 days.", true)
 	if r := plantOK(t, plants, "anchor", "P10", Recording{}, both); !r.OK {
 		t.Fatalf("%+v", r)
 	}
-	a := obs(model.FamilyCycleTime, model.FindingChange, key, "Invoice take 14.7 days.", true)
-	b := obs(model.FamilyCycleTime, model.FindingChange, key, "Invoice take 10.5 days.", true)
+	a := obs(model.FamilyCycleTime, model.FindingChange, key, "Invoice take 15 days.", true)
+	b := obs(model.FamilyCycleTime, model.FindingChange, key, "Invoice take 11 days.", true)
 	if r := plantOK(t, plants, "anchor", "P10", Recording{}, a, b); r.OK {
 		t.Fatalf("a number in each of two findings satisfied P10: %+v", r)
 	}

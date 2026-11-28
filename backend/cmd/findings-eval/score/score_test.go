@@ -46,6 +46,9 @@ func TestChurnAndCoverage(t *testing.T) {
 	if c := Churn([][]string{same, {"a", "b", "c", "x"}}); c != 0.5 {
 		t.Fatalf("one dropped and one added of four: %v", c)
 	}
+	if c := Churn([][]string{same, {"a", "b", "c", "d", "x", "y"}}); c != 0.5 {
+		t.Fatalf("every fingerprint a reload adds counts, not one a reload: %v", c)
+	}
 	if got := RunsToCover([]RunLeads{{Leads: []string{"a"}}, {Leads: []string{"b", "c"}}}, []string{"a", "b", "c"}); got != 2 {
 		t.Fatalf("%d", got)
 	}
