@@ -151,9 +151,31 @@ func huntTools(l Lens) []llm.Tool {
 		def("sections", "Search the documents' sections for text: text, an optional or list, a scope and a limit of at most 10.", `{"type":"object"}`),
 		def("notebook", "The goal's hypotheses: what is watched, emerging, or a dead end.", `{"type":"object"}`),
 		def("hypothesize", "Register a hypothesis to watch on records dated after today: typed claims over queries you ran, a dated property, a template.", string(hypothesizeSchema(l))),
-		def("variant", "Propose a criteria variant; code dry-runs it and answers new subjects and samples, or why not.", `{"type":"object"}`),
+		def("variant", "Propose a criteria variant; code dry-runs it and answers new subjects and samples, or why not. It takes exactly the fields of its schema.", string(variantSchema())),
 		def("done", "End: found, exhausted, budget or nothing_new.", `{"type":"object","properties":{"reason":{"enum":["found","exhausted","budget","nothing_new"]}},"required":["reason"]}`),
 	)
+}
+
+// variantSchema is the input of `variant`: a closed object holding every field variantIn decodes (a test holds it to the
+// structs), as the schemas of a lens's tools do.
+func variantSchema() json.RawMessage {
+	delta := closed(map[string]any{
+		"kind": map[string]any{"enum": []string{"add_values", "exclude_values", "drop_condition", "add_any", "add_alternative"}},
+		"at": closed(map[string]any{
+			"criterion": text("a criterion's name"), "branch": map[string]any{"type": "integer"},
+			"step": map[string]any{"type": "integer", "description": "-1 for the start's conditions, else the step"}, "cond": map[string]any{"type": "integer"},
+		}, "criterion", "branch", "step", "cond"),
+		"values":      map[string]any{"type": "array", "minItems": 1, "maxItems": maxValues, "items": map[string]any{"type": []string{"string", "number", "boolean"}}, "description": "add_values, exclude_values"},
+		"criterion":   text("add_any: the criterion's name"),
+		"query":       map[string]any{"type": "object", "description": "add_any: a query shaped as the criterion's own"},
+		"alternative": map[string]any{"type": "object", "description": "add_alternative: an alternative shaped as the criteria's"},
+	}, "kind")
+	s := closed(map[string]any{
+		"delta": delta,
+		"why":   map[string]any{"enum": []string{"widen", "narrow", "path", "synonym"}},
+	}, "delta", "why")
+	b, _ := json.Marshal(s)
+	return b
 }
 
 // huntFirst is the opening context: the goal in a fixed frame, the pass's numbers, the schema near the subject, the

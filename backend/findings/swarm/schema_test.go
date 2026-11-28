@@ -144,3 +144,24 @@ func TestAnUnknownFieldIsAnsweredWithTheFields(t *testing.T) {
 		}
 	}
 }
+
+// The hunter's `variant` schema holds the fields its parser decodes, and the variants the hunter tests use are valid to it.
+func TestVariantSchemaHoldsTheFieldsTheParserDecodes(t *testing.T) {
+	var s map[string]any
+	if err := json.Unmarshal(variantSchema(), &s); err != nil {
+		t.Fatal(err)
+	}
+	delta := s["properties"].(map[string]any)["delta"].(map[string]any)
+	for name, c := range map[string]struct{ node, want any }{
+		"variant": {s, variantIn{}}, "delta": {delta, deltaIn{}}, "at": {delta["properties"].(map[string]any)["at"], condIn{}},
+	} {
+		if got, want := propertyNames(t, c.node), jsonFields(c.want); !slices.Equal(got, want) {
+			t.Errorf("%s: the schema has %v, the parser takes %v", name, got, want)
+		}
+	}
+	for _, tool := range huntTools(Lens{Name: "hunter"}) {
+		if tool.Name == "variant" && string(tool.InputSchema) != string(variantSchema()) {
+			t.Errorf("the hunter's variant tool does not carry the schema: %s", tool.InputSchema)
+		}
+	}
+}
