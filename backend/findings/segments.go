@@ -1,22 +1,30 @@
 package findings
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
-// SegmentKeys are the segmented windows to plan next to the measures cur holds (§5 row 11, segment_trend): for each
-// type and date prop whose five windows were measured, the five windows of each of the top five values of each
-// categorical prop of the type whose `values` were measured (the same top five the detector tests, by place in
-// the answer), as `segmented|<window key>|<prop>|<value>` keys the engine plans. The engine's catalogue does not
-// name them: they depend on the values a load holds.
+// SegmentKeys are the segmented measures to plan next to the measures cur holds, as `segmented|<key>|<prop>|<value>`
+// keys the engine plans. The engine's catalogue does not name them: they depend on the values a load holds. For
+// each categorical prop of a type whose `values` were measured, the top five values (by place in the answer, the
+// same the detector tests):
 //
-//	SegmentKeys(cur) // ["segmented|window%7CInvoice%7Cissued_on%7C0|status|overdue", …]
-func SegmentKeys(cur map[string]Measure) []string {
+//   - windows: for each type and date prop whose five windows were measured, the five windows of each value
+//     (§5 row 11, segment_trend);
+//
+//   - series: the type's volume series (the raw count series that carries its volume trend), tested as the value's
+//     share of the total (§5 row 15, long_trend). Types come by the entities their volume series dates, props by name.
+//
+//     windows, series := SegmentKeys(cur)
+//     // windows: ["segmented|window%7CInvoice%7Cissued_on%7C0|status|overdue", …]
+//     // series:  ["segmented|series%7CInvoice%7Cissued_on%7Cmonth%7Ccount|status|overdue", …]
+func SegmentKeys(cur map[string]Measure) (windows, series []string) {
 	type set struct{ ty, prop string }
-	windows := map[set]map[string]bool{}
+	inWindows := map[set]map[string]bool{}
 	values := map[string][]string{} // type -> categorical props measured, with groups
 	groupsOf := map[string]Groups{}
 	for key, m := range cur {
@@ -27,10 +35,10 @@ func SegmentKeys(cur map[string]Measure) []string {
 		case model.FamilyTrend:
 			if w, _, ok := windowOf(key); ok && w.segProp == "" {
 				s := set{w.ty, w.prop}
-				if windows[s] == nil {
-					windows[s] = map[string]bool{}
+				if inWindows[s] == nil {
+					inWindows[s] = map[string]bool{}
 				}
-				windows[s][key] = true
+				inWindows[s][key] = true
 			}
 		case model.FamilyMix:
 			parts := KeyParts(key)
@@ -45,37 +53,65 @@ func SegmentKeys(cur map[string]Measure) []string {
 			groupsOf[key] = g
 		}
 	}
-	sets := make([]set, 0, len(windows))
-	for s, ks := range windows {
+	sets := make([]set, 0, len(inWindows))
+	for s, ks := range inWindows {
 		// every window the detector reads: the current one, three before it and the year ago
 		if len(ks) == 5 {
 			sets = append(sets, s)
 		}
 	}
 	slices.SortFunc(sets, func(a, b set) int { return strings.Compare(a.ty+"|"+a.prop, b.ty+"|"+b.prop) })
-	var out []string
+	// top are the values of a type's prop that are segmented: the top five of the answer that name something.
+	top := func(ty, prop string) []string {
+		var out []string
+		for i, grp := range groupsOf["values|"+ty+"|"+prop].Groups {
+			if i >= 5 {
+				break
+			}
+			if !grp.Null && grp.Entity == nil {
+				out = append(out, grp.Key)
+			}
+		}
+		return out
+	}
 	for _, s := range sets {
 		props := slices.Clone(values[s.ty])
 		slices.Sort(props)
 		for _, prop := range props {
-			g := groupsOf["values|"+s.ty+"|"+prop]
-			for i, grp := range g.Groups {
-				if i >= 5 {
-					break
-				}
-				if grp.Null || grp.Entity != nil {
-					continue
-				}
+			for _, value := range top(s.ty, prop) {
 				for _, back := range []string{"0", "1", "2", "3", "364"} {
 					window := "window|" + s.ty + "|" + s.prop + "|" + back
-					if windows[s][window] {
-						out = append(out, "segmented|"+escapeKey(window)+"|"+prop+"|"+escapeKey(grp.Key))
+					if inWindows[s][window] {
+						windows = append(windows, "segmented|"+escapeKey(window)+"|"+prop+"|"+escapeKey(value))
 					}
 				}
 			}
 		}
 	}
-	return out
+	volume := slices.SortedFunc(maps.Values(rawRanks(slices.Collect(maps.Values(cur)))), func(a, b rawRank) int {
+		switch {
+		case a.outranks(b):
+			return -1
+		case b.outranks(a):
+			return 1
+		}
+		return 0
+	})
+	done := map[string]bool{}
+	for _, r := range volume {
+		if done[r.ty] {
+			continue
+		}
+		done[r.ty] = true
+		props := slices.Clone(values[r.ty])
+		slices.Sort(props)
+		for _, prop := range props {
+			for _, value := range top(r.ty, prop) {
+				series = append(series, "segmented|"+escapeKey(r.key)+"|"+prop+"|"+escapeKey(value))
+			}
+		}
+	}
+	return windows, series
 }
 
 // StatedKeys are the counts of what one source states of a type (`stated|T|S|`), the denominators a source gap

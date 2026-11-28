@@ -353,3 +353,39 @@ func TestDateValuesAddNoTest(t *testing.T) {
 	d := &dctx{in: f.in()}
 	require.Equal(t, 2, d.countTests(), "the series' two tests, not the days'")
 }
+
+// T1 of the VC fixture: devtools' monthly deals (a few a month) as a share of all deals, falling about 20% a year with
+// a dip each Q4, over the five years a monthly series reads. The share is a long trend, not a step.
+func TestLongTrendOfADevtoolsShareFalling(t *testing.T) {
+	devtools := []int{
+		2, 2, 2, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 5, 4, 2, 2, 2, 3, 3, 3, 3, 2, 2, 2, 3, 3, 3,
+		3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+	}
+	total := make([]int, len(devtools))
+	for i := range total {
+		total[i] = 8
+		if i >= 20 {
+			total[i] = 14 // the all-deals step of T2
+		}
+	}
+	from := "2021-10-01"
+	n := len(devtools)
+	f := newFixture()
+	mk := func(key string, counts []int) {
+		f.cur[key] = measure(key, model.FamilyLongTrend, []string{"Deal"}, seriesAnswer(GrainMonth, from, monthEnd(from, n), monthLabels(from, n), counts, 0), newState, today)
+	}
+	mk("series|Deal|sourced_on|month|count", total)
+	mk(segmentedKey("series|Deal|sourced_on|month|count", "sector_at_decision", "devtools"), devtools)
+	f.add("values|Deal|sector_at_decision", model.FamilyMix, "Deal", groupsAnswer(2, "devtools", 239, "other", 719), nil)
+	out := Detect(f.in())
+	var share *Signal
+	for i, s := range out.Signals {
+		if s.Family == model.FamilyLongTrend && s.Identities[0] == IdentityOf(segmentedKey("series|Deal|sourced_on|month|count", "sector_at_decision", "devtools")) {
+			share = &out.Signals[i]
+		}
+	}
+	require.NotNil(t, share, "%v", signalIDs(out))
+	require.Equal(t, "long_trend.share_down", string(share.Text.Template))
+	requireVerified(t, f, out, *share)
+	require.NotContains(t, textOf(*share), "stepped")
+}

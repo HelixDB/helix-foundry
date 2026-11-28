@@ -2,6 +2,7 @@ package foundryfindingsworker
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -86,6 +87,42 @@ func TestSegmentedWindowsArePlannedFromTheValuesMeasured(t *testing.T) {
 	assert.Len(t, keys, 11, "the six measured of the catalogue and the five segmented windows")
 	assert.Contains(t, fx.db.saved[0].Planned, "segmented|window%7CInvoice%7Cissued_on%7C0|status|overdue")
 	assert.Contains(t, fx.db.saved[0].Planned, "segmented|window%7CInvoice%7Cissued_on%7C0|status|paid", "a window not read this run is still planned, so the store keeps its row")
+}
+
+// A type's volume series is segmented by the top values of its props, planned by their keys (the engine files them under
+// segment_trend, the run keeps them as long trends), at most MaxSegmentSeries read a run, all of them planned.
+func TestSegmentedSeriesAreSharesOfTheVolumeSeriesAndBoundedPerRun(t *testing.T) {
+	fx := newFixture(t)
+	series := `{"kind":"query","query_echo":{},"result":{"kind":"group_count","groups":[{"value":"2026-09","count":30}],"total_groups":1},"stats":{"matched":0,"patterns":0,"terminal":"store"}}`
+	base := "series|Ticket|opened_on|month|count"
+	fx.measure(planEntry{key: base, family: "long_trend", types: []string{"Ticket"}, query: countQuery("Ticket", "series"), answer: series})
+	days := `{"kind":"query","query_echo":{},"result":{"kind":"fold","total":{"values":30,"results":{"count":30}},"groups":[{"key":"2026-09-01","values":30,"results":{"count":30}}],"total_groups":1},"stats":{"matched":0,"patterns":0,"terminal":"store"}}`
+	fx.reads[compact(`{"query":`+string(jsonOf(dayCountsQuery("Ticket", "opened_on")))+`}`)] = days
+	var planned []string
+	for _, prop := range []string{"queue", "severity", "team"} {
+		values := fmt.Sprintf(`{"kind":"query","query_echo":{},"result":{"kind":"group_count","groups":[%s],"total_groups":6},"stats":{"matched":0,"patterns":0,"terminal":"store"}}`,
+			`{"value":"a","count":9},{"value":"b","count":8},{"value":"c","count":7},{"value":"d","count":6},{"value":"e","count":5},{"value":"f","count":4}`)
+		fx.measure(planEntry{key: "values|Ticket|" + prop, family: "mix", types: []string{"Ticket"}, query: countQuery("Ticket", "values"+prop), answer: values})
+		for _, v := range []string{"a", "b", "c", "d", "e"} {
+			key := "segmented|series%7CTicket%7Copened_on%7Cmonth%7Ccount|" + prop + "|" + v
+			fx.measure(planEntry{key: key, family: "segment_trend", types: []string{"Ticket"}, query: countQuery("Ticket", key), answer: series, segment: true})
+			planned = append(planned, key)
+		}
+	}
+	end := fx.run(model.FoundryFindingsFull)
+	require.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+	require.Len(t, fx.db.saved, 1)
+	var shares int
+	for _, m := range fx.db.saved[0].Measures {
+		if findings.KeyParts(m.Key)[0] == "segmented" {
+			shares++
+			assert.Equal(t, model.FamilyLongTrend, m.Family, m.Key)
+		}
+	}
+	assert.Equal(t, findings.MaxSegmentSeries, shares, "the shares read in a run")
+	for _, key := range planned {
+		assert.Contains(t, fx.db.saved[0].Planned, key, "every share is planned, so the store keeps its row")
+	}
 }
 
 // The counts of the source gaps come first, then the windows behind open findings, then those no run has measured,

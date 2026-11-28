@@ -47,17 +47,23 @@ func (d *dctx) longTrend() {
 	}
 }
 
-// rawFirst orders a type's raw count series so that the one that carries its volume trend is tried first: the date
-// prop that dates the most entities (a volume counts the type's entities), then the one whose entities are dated
-// earliest on average (the date they arrive at, before the dates their life runs through), then key order. The
-// order of everything else, and between types, is the key order.
-func rawFirst(ms []Measure) []Measure {
-	type rank struct {
-		ty      string
-		counted uint64
-		mean    float64
-	}
-	ranks := map[string]rank{}
+// rawRank is how a raw count series carries its type's volume: the entities it dates, then how early.
+type rawRank struct {
+	key     string
+	ty      string
+	counted uint64
+	mean    float64
+}
+
+// outranks says r carries the volume of its type before o does: it dates more entities, then dates them earlier on
+// average (the date they arrive at, before the dates their life runs through), then key order.
+func (r rawRank) outranks(o rawRank) bool {
+	return r.counted > o.counted || r.counted == o.counted && (r.mean < o.mean || r.mean == o.mean && r.key < o.key)
+}
+
+// rawRanks ranks the usable raw count series among ms, by key.
+func rawRanks(ms []Measure) map[string]rawRank {
+	ranks := map[string]rawRank{}
 	for _, m := range ms {
 		parts := KeyParts(m.Key)
 		if parts[0] != "series" || len(parts) < 5 || parts[4] != "count" {
@@ -71,7 +77,7 @@ func rawFirst(ms []Measure) []Measure {
 		if err != nil {
 			continue
 		}
-		r := rank{ty: parts[1]}
+		r := rawRank{key: m.Key, ty: parts[1]}
 		var dated uint64
 		for _, x := range g.Groups {
 			r.counted += x.Count
@@ -85,16 +91,20 @@ func rawFirst(ms []Measure) []Measure {
 		}
 		ranks[m.Key] = r
 	}
+	return ranks
+}
+
+// rawFirst orders a type's raw count series so that the one that carries its volume trend is tried first: the date
+// prop that dates the most entities (a volume counts the type's entities), then the one whose entities are dated
+// earliest on average (the date they arrive at, before the dates their life runs through), then key order. The
+// order of everything else, and between types, is the key order.
+func rawFirst(ms []Measure) []Measure {
+	ranks := rawRanks(ms)
 	place := map[string]int{}
-	for _, a := range ms {
-		ra, ok := ranks[a.Key]
-		if !ok {
-			continue
-		}
-		for _, b := range ms {
-			if rb, ok := ranks[b.Key]; ok && rb.ty == ra.ty && (rb.counted > ra.counted ||
-				rb.counted == ra.counted && (rb.mean < ra.mean || rb.mean == ra.mean && b.Key < a.Key)) {
-				place[a.Key]++
+	for _, a := range ranks {
+		for _, b := range ranks {
+			if b.ty == a.ty && b.outranks(a) {
+				place[a.key]++
 			}
 		}
 	}

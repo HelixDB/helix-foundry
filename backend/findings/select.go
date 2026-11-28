@@ -16,6 +16,8 @@ const (
 	MaxStoreBatch = 10
 	// MaxCallReads is how many reads one Read call carries (the contract's limit): a cohort is several.
 	MaxCallReads = 20
+	// MaxSegmentSeries is how many segmented series (a type's volume series of one value of a prop, as a share) a run reads.
+	MaxSegmentSeries = 10
 
 	maxWindowTypes   = 8
 	maxWindowProps   = 4
@@ -23,7 +25,6 @@ const (
 	maxFlags         = 20
 	maxSegmentTrends = 10
 	maxSeriesCount   = 8 * 4
-	maxSegmentSeries = 10
 	maxSeriesSum     = 4
 	maxSeriesDays    = 4
 	maxCohorts       = 3
@@ -236,7 +237,7 @@ func withinBound(p Planned, counts map[string]int) bool {
 	case model.FamilyLongTrend:
 		switch {
 		case parts[0] == "segmented":
-			return use("series:segmented", maxSegmentSeries)
+			return use("series:segmented", MaxSegmentSeries)
 		case strings.HasSuffix(p.Key, "|count"):
 			return use("series:count", maxSeriesCount)
 		case strings.Contains(p.Key, "|sum:"):

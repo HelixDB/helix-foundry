@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/findings"
@@ -158,15 +159,17 @@ func (rc *runCtx) measure(ctx context.Context) error {
 const maxSegmentKeys = 200
 
 // segments plans and reads the measures the engine's catalogue does not name: the segmented windows
-// (segment_trend) of what the run measured, which depend on the values a load holds, and the counts of what each
-// source states (the denominators of the planned source gaps). They are added to the run's selection
+// (segment_trend) and the segmented volume series (long_trend, a value's share of the total) of what the run
+// measured, which depend on the values a load holds, and the counts of what each source states (the denominators of
+// the planned source gaps). They are added to the run's selection
 // and saved with it. A refusal or a failed plan leaves them out, as a measure the run could not read; a stale
 // load, a paused or busy database ends the run as any read does.
 func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.Measure, byKey map[string]findings.Planned, sel *findings.Selection) error {
 	have := make(map[string]findings.Measure, len(last)+len(fresh))
 	maps.Copy(have, last)
 	maps.Copy(have, fresh)
-	keys := slices.Concat(findings.StatedKeys(rc.plan.Measures), findings.SegmentKeys(have))
+	windows, shares := findings.SegmentKeys(have)
+	keys := slices.Concat(findings.StatedKeys(rc.plan.Measures), shares, windows)
 	if len(keys) == 0 {
 		return nil
 	}
@@ -209,21 +212,40 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 	for _, k := range keys {
 		wanted[k] = true
 	}
-	var planned []findings.Planned
+	var planned, series []findings.Planned
 	for _, p := range plan.Measures {
-		if wanted[p.Key] && (p.Family == model.FamilySegmentTrend || p.Family == model.FamilySourceGap) {
-			planned = append(planned, p)
-			byKey[p.Key] = p
+		if !wanted[p.Key] || p.Family != model.FamilySegmentTrend && p.Family != model.FamilySourceGap {
+			continue
 		}
-	}
-	if len(planned) == 0 {
-		return nil
-	}
-	for _, p := range planned {
+		// the engine files every segmented key under segment_trend; a segment of a series is a long trend's share
+		if seg, ok := findings.ParseSegmented(p.Key); ok && strings.HasPrefix(seg.Of, "series|") {
+			p.Family = model.FamilyLongTrend
+			series = append(series, p)
+		} else {
+			planned = append(planned, p)
+		}
+		byKey[p.Key] = p
 		rc.adhocShapes[shapeOf(p.Read())] = true
 	}
 	planned = segmentOrder(planned, last, rc.open, rc.state)
 	planned = planned[:min(len(planned), maxSegmentKeys)]
+	// a share is read again only on a new load state or when its series' newest bucket moved (as a series is), and at
+	// most MaxSegmentSeries a run, the keys never measured first
+	var reads []findings.Planned
+	for _, p := range segmentOrder(series, last, rc.open, rc.state) {
+		seg, _ := findings.ParseSegmented(p.Key)
+		if old, ok := last[p.Key]; ok && old.State == rc.state && !findings.BucketRollover(findings.Grain(findings.KeyParts(seg.Of)[3]), old.AskedOn, rc.asked, rc.ont) {
+			fresh[p.Key] = old
+			continue
+		}
+		if len(reads) < findings.MaxSegmentSeries {
+			reads = append(reads, p)
+		}
+	}
+	planned = append(planned, reads...)
+	if len(planned) == 0 {
+		return nil
+	}
 	sel.Picked = append(sel.Picked, planned...)
 	rc.cnt.Selected = len(sel.Picked)
 	return rc.read(ctx, findings.Batch(planned), fresh)
