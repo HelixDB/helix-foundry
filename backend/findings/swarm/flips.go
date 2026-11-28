@@ -56,6 +56,10 @@ func (a *actor) addRemovalFlips(ctx context.Context, c *findings.Candidate) {
 			if made >= findings.MaxImpactReads || len(c.Proof.Evidence) >= findings.MaxEvidence {
 				break
 			}
+			// a premise an explain tree tests twice is one removal
+			if slices.ContainsFunc(d.Flips, func(f findings.Flip) bool { r, ok := f.(findings.RemovalFlip); return ok && r.Change == leaf }) {
+				continue
+			}
 			item, err := findings.ImpactRead(leaf, pred)
 			if err != nil {
 				continue

@@ -125,3 +125,33 @@ func TestExplainPred(t *testing.T) {
 		}
 	}
 }
+
+// A premise the explain tree tests twice is asked about once and is one flip.
+func TestARepeatedPremiseIsOneRemovalFlip(t *testing.T) {
+	twice := explainAnswer[:len(explainAnswer)-2] + `,
+	{"pred":"test:late","args":[{"type":"Invoice","id":"i1"}],"via":"property","test":"status = overdue"}]}`
+	w := newWorld()
+	w.put(json.RawMessage(`{"explain":`+explainItem+`}`), json.RawMessage(twice))
+	leaves, err := findings.Leaves(json.RawMessage(twice))
+	if err != nil || len(leaves) != 3 || leaves[1] != leaves[2] {
+		t.Fatalf("%v %v", leaves, err)
+	}
+	for _, leaf := range leaves[:2] {
+		read, _ := findings.ImpactRead(leaf, "late_payer")
+		w.put(read, impactAnswer(true))
+	}
+	ask := &scripted{steps: []step{
+		turn(1, 1, use("explain", `{"items":[`+explainItem+`]}`)),
+		turn(1, 1, use("query", queryCall())),
+		turn(1, 1, use("propose", mustJSON(t, holdsDecision()))),
+	}}
+	env, _, _ := testEnv(w, ask, concede())
+	res, err := RunSwarm(context.Background(), env, Input{Signals: scored(flagSignal(t))})
+	if err != nil || len(res.Proposals) != 1 {
+		t.Fatalf("%v, %d proposals, refused %v", err, len(res.Proposals), res.Agents[0].Refused)
+	}
+	v, _ := isVerified(res.Proposals[0].Verdict)
+	if flips := v.Candidate.Body.(findings.Decision).Flips; len(flips) != 2 {
+		t.Fatalf("%d flips: %+v", len(flips), flips)
+	}
+}
