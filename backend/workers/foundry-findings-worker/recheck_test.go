@@ -2,6 +2,7 @@ package foundryfindingsworker
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -268,4 +269,38 @@ func TestDecisionFlipRecheck(t *testing.T) {
 	fx = build(`{"kind":"impact","opened":[],"resolved":[],"gained":[],"lost":[]}`)
 	fx.run(model.FoundryFindingsFull)
 	assert.IsType(t, model.StaleFlipped{}, lostOf(t, fx, wd), "the premise no longer carries it")
+}
+
+// A finding on a segmented window rests on a key the catalogue does not name: while the run plans it, a read it
+// could not make leaves the finding waiting, as for any key of the catalogue, and is not "no longer measurable".
+func TestSegmentFindingIsInTheCatalogueWhileItsKeyIsPlanned(t *testing.T) {
+	segmentFixture := func() *fixture {
+		fx := newFixture(t)
+		for _, back := range []string{"0", "1", "2", "3", "364"} {
+			key := "window|Invoice|issued_on|" + back
+			fx.measure(planEntry{key: key, family: "trend", types: []string{"Invoice"}, query: countQuery("Invoice", key), answer: countAnswer(400)})
+		}
+		values := `{"kind":"query","query_echo":{},"result":{"kind":"fold","total":{"values":1200,"results":{"count":1200}},"groups":[{"key":"paid","values":900,"results":{"count":900}},{"key":"overdue","values":300,"results":{"count":300}}],"total_groups":2},"stats":{"matched":0,"patterns":0,"terminal":"store"}}`
+		fx.measure(planEntry{key: "values|Invoice|status", family: "mix", types: []string{"Invoice"}, query: countQuery("Invoice", "values"), answer: values})
+		for back, n := range map[string]int{"0": 90, "1": 41, "2": 42, "3": 40, "364": 20} {
+			key := "segmented|window%7CInvoice%7Cissued_on%7C" + back + "|status|overdue"
+			fx.measure(planEntry{key: key, family: "segment_trend", types: []string{"Invoice"}, query: countQuery("Invoice", key), answer: countAnswer(n), segment: true})
+		}
+		return fx
+	}
+	fx := segmentFixture()
+	fx.run(model.FoundryFindingsFull)
+	var w store.FoundryFindingWrite
+	for _, got := range fx.db.written() {
+		if strings.Contains(string(got.Identities), "segmented|") {
+			w = got
+		}
+	}
+	require.NotEmpty(t, w.Fingerprint, "the segment's finding opens")
+
+	fx = segmentFixture()
+	fx.read.errs[compact(`{"query":`+countQuery("Invoice", "segmented|window%7CInvoice%7Cissued_on%7C0|status|overdue")+`}`)] = `{"code":"budget","message":"too slow","limit":1}`
+	fx.open(w, model.OriginDetector, testNow.AddDate(0, 0, -1), 0)
+	fx.run(model.FoundryFindingsFull)
+	assert.NotContains(t, fx.db.written(), w.Fingerprint, "it waits")
 }

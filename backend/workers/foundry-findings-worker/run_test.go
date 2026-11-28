@@ -85,13 +85,23 @@ func TestSegmentedWindowsArePlannedFromTheValuesMeasured(t *testing.T) {
 	assert.Contains(t, keys, "segmented|window%7CInvoice%7Cissued_on%7C364|status|overdue")
 	assert.Len(t, keys, 11, "the six measured of the catalogue and the five segmented windows")
 	assert.Contains(t, fx.db.saved[0].Planned, "segmented|window%7CInvoice%7Cissued_on%7C0|status|overdue")
+	assert.Contains(t, fx.db.saved[0].Planned, "segmented|window%7CInvoice%7Cissued_on%7C0|status|paid", "a window not read this run is still planned, so the store keeps its row")
 }
 
-// Keys no run has measured come first: the same first keys every run would never reach the others.
+// The counts of the source gaps come first, then the windows behind open findings, then those no run has measured,
+// then those of an older load: the same first keys every run would never reach the others.
 func TestSegmentedWindowsGoToTheKeysNeverMeasured(t *testing.T) {
-	last := map[string]findings.Measure{"a": {}, "c": {}}
-	assert.Equal(t, []string{"b", "d", "a", "c"}, unmeasuredFirst([]string{"a", "b", "c", "d"}, last), "each part in its order")
-	assert.Equal(t, []string{"x"}, unmeasuredFirst([]string{"x"}, nil))
+	cur, old := findings.LoadState{LoadID: "l2", Rev: 2}, findings.LoadState{LoadID: "l1", Rev: 1}
+	last := map[string]findings.Measure{"a": {State: cur}, "c": {State: cur}, "e": {State: old}, "f": {State: cur}}
+	planned := []findings.Planned{{Key: "a"}, {Key: "b"}, {Key: "c"}, {Key: "d"}, {Key: "e"}, {Key: "f", Identity: "open"}, {Key: "g", Family: model.FamilySourceGap}}
+	keys := func(ps []findings.Planned) []string {
+		var out []string
+		for _, p := range segmentOrder(ps, last, map[string]bool{"open": true}, cur) {
+			out = append(out, p.Key)
+		}
+		return out
+	}
+	assert.Equal(t, []string{"g", "f", "b", "d", "e", "a", "c"}, keys(planned))
 }
 
 // A source gap is read against the counts of what each source states, which the catalogue leaves to the caller.

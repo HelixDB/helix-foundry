@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -194,7 +195,10 @@ func (rc *runCtx) touch(f *model.FoundryFinding, proof findings.Proof, ev findin
 // again is gone (a time-dependent one the second time); one on an identity the catalogue no longer plans
 // is not measurable; one whose measures were not read waits, and is stale after seven days unmeasured.
 func (rc *runCtx) detectorChecks(ctx context.Context) error {
-	planned := map[string]bool{}
+	planned := maps.Clone(rc.adhocShapes)
+	if planned == nil {
+		planned = map[string]bool{}
+	}
 	for _, p := range rc.plan.Measures {
 		planned[shapeOf(p.Read())] = true
 	}

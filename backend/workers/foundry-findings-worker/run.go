@@ -160,6 +160,8 @@ type runCtx struct {
 	incomplete   bool
 	histories    map[string]findings.History
 	open         map[string]bool
+	adhocKeys    map[string]bool // the segmented windows and source counts the run planned beside the catalogue
+	adhocShapes  map[string]bool // their reads, as shapeOf has them
 	seriesReset  map[string]bool
 	series       []model.FoundryFindingsSeries
 	schema       findings.Schema

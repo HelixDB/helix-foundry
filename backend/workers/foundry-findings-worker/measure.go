@@ -59,6 +59,15 @@ func (rc *runCtx) measure(ctx context.Context) error {
 			}
 		}
 	}
+	// The segmented windows and source counts the catalogue does not name stay what they were until this run plans
+	// them again: their rows are kept and a finding resting on one is not "no longer measurable".
+	rc.adhocKeys, rc.adhocShapes = map[string]bool{}, map[string]bool{}
+	for key, m := range last {
+		if k := findings.KeyParts(key)[0]; k == "segmented" || k == "stated" {
+			rc.adhocKeys[key] = true
+			rc.adhocShapes[shapeOf(m.Read)] = true
+		}
+	}
 	candidates := rc.plan
 	candidates.Measures = pickGrains(rc.plan.Measures, last)
 	if rc.claim.Reason == model.FoundryFindingsRecheck {
@@ -156,8 +165,11 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 	if len(keys) == 0 {
 		return nil
 	}
-	keys = unmeasuredFirst(keys, last)
-	keys = keys[:min(len(keys), maxSegmentKeys)]
+	keys = keys[:min(len(keys), ontologyagent.MaxMeasureKeys)]
+	rc.adhocKeys = make(map[string]bool, len(keys))
+	for _, k := range keys {
+		rc.adhocKeys[k] = true
+	}
 	item, err := ontologyagent.NewReads(ontologyagent.MeasuresRead{Keys: keys})
 	if err != nil {
 		return err
@@ -202,23 +214,38 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 	if len(planned) == 0 {
 		return nil
 	}
+	for _, p := range planned {
+		rc.adhocShapes[shapeOf(p.Read())] = true
+	}
+	planned = segmentOrder(planned, last, rc.open, rc.state)
+	planned = planned[:min(len(planned), maxSegmentKeys)]
 	sel.Picked = append(sel.Picked, planned...)
 	rc.cnt.Selected = len(sel.Picked)
 	return rc.read(ctx, findings.Batch(planned), fresh)
 }
 
-// unmeasuredFirst orders keys so those no run has measured (not in last) come before the rest, each part in its
-// order: the same first keys every run would never reach the others.
-func unmeasuredFirst(keys []string, last map[string]findings.Measure) []string {
-	var fresh, again []string
-	for _, k := range keys {
-		if _, ok := last[k]; ok {
-			again = append(again, k)
-		} else {
-			fresh = append(fresh, k)
+// segmentOrder puts the measures a run reads first: the counts the source gaps are read against, the windows
+// behind open findings (a finding on a key no run measures goes stale), those no run has measured, those measured
+// on an older load state, then the rest, each part in its order: the same first keys every run would never reach
+// the others.
+func segmentOrder(planned []findings.Planned, last map[string]findings.Measure, open map[string]bool, state findings.LoadState) []findings.Planned {
+	rank := func(p findings.Planned) int {
+		m, measured := last[p.Key]
+		switch {
+		case p.Family == model.FamilySourceGap:
+			return 0
+		case open[p.Identity]:
+			return 1
+		case !measured:
+			return 2
+		case m.State != state:
+			return 3
 		}
+		return 4
 	}
-	return append(fresh, again...)
+	out := slices.Clone(planned)
+	slices.SortStableFunc(out, func(a, b findings.Planned) int { return rank(a) - rank(b) })
+	return out
 }
 
 // loadPlan reads the catalogue (`measures`) once a run, with the day each table source last synced, and
@@ -425,11 +452,14 @@ func (rc *runCtx) readBatch(ctx context.Context, batch []findings.Planned, fresh
 // the notebook's tests.
 func (rc *runCtx) save(ctx context.Context, sel findings.Selection, fresh map[string]findings.Measure, byKey map[string]findings.Planned, identities []string) error {
 	r := rc.r
-	keys := make([]string, 0, len(byKey))
-	for k := range byKey {
-		keys = append(keys, k)
+	planned := maps.Clone(rc.adhocKeys)
+	if planned == nil {
+		planned = map[string]bool{}
 	}
-	sort.Strings(keys)
+	for k := range byKey {
+		planned[k] = true
+	}
+	keys := slices.Sorted(maps.Keys(planned))
 	var rows []model.FoundryFindingsMeasure
 	for _, p := range sel.Picked {
 		m, ok := fresh[p.Key]
