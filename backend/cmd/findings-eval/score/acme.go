@@ -318,8 +318,7 @@ func (p AcmePlanted) Plants() ([]Plant, error) {
 			Match: func(o Observed) bool {
 				return isKey(o, model.FamilyOutlier, model.FindingInsight, "spread|"+p9.Type+"|"+p9.Prop+"|"+p9.By)
 			}},
-		{ID: "P10", Expect: ExpectFound, Snapshot: "anchor", Recall: true, // a duration is worded in whole days (UnitDays)
-			Numbers: []string{fmt.Sprintf("%.0f days", math.Round(p10.Current.Mean)), fmt.Sprintf("%.0f days", math.Round(p10.Prior.Mean))},
+		{ID: "P10", Expect: ExpectFound, Snapshot: "anchor", Recall: true, Numbers: []string{num(p10.Current.Mean), num(p10.Prior.Mean)},
 			Match: func(o Observed) bool {
 				return isKey(o, model.FamilyCycleTime, model.FindingChange, "span|"+p10.Type+"|"+p10.From+"|"+p10.To)
 			}},
