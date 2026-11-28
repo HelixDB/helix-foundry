@@ -527,6 +527,23 @@ func TestLimits(t *testing.T) {
 			t.Fatalf("stop %s after %d calls", res.Agents[0].Stop, ask.calls())
 		}
 	})
+	t.Run("the model is told when its last calls are near", func(t *testing.T) {
+		w := newWorld()
+		ask := loop()
+		env, _, _ := testEnv(w, ask, concede())
+		_, _ = RunSwarm(context.Background(), env, Input{Signals: scored(flagSignal(t))})
+		notice := func(i int) string {
+			last := ask.reqs[i].Messages[len(ask.reqs[i].Messages)-1]
+			if t, ok := last.Content[len(last.Content)-1].(llm.Text); ok {
+				return t.Text
+			}
+			return ""
+		}
+		// the request of call n+1 carries the results of call n: the notice starts when 3 calls are left
+		if notice(3) != "" || !strings.Contains(notice(5), "Model calls left: 3") || !strings.Contains(notice(7), "Model calls left: 1") {
+			t.Fatalf("notices %q %q %q", notice(3), notice(5), notice(7))
+		}
+	})
 	t.Run("reads", func(t *testing.T) {
 		old := agentLimits
 		agentLimits.Reads = 2

@@ -44,6 +44,8 @@ const (
 	attempts = 2
 	// maxInputString is the most bytes of any string in a tool's input.
 	maxInputString = 256
+	// lastCallsNotice is how many calls may be left before the model is told how many.
+	lastCallsNotice = 3
 	// maxRefusal is the most bytes of an engine refusal a model is shown.
 	maxRefusal = 300
 )
@@ -228,6 +230,9 @@ func (a *actor) converse(ctx context.Context, first string) Stop {
 		}
 		if ended {
 			return StopAnswered
+		}
+		if left := a.lim.Calls - a.calls; left <= lastCallsNotice {
+			results = append(results, llm.Text{Text: fmt.Sprintf("Model calls left: %d. A conversation that runs out without ending is lost: read no more than you must, then end it.", left)})
 		}
 		a.msgs = append(a.msgs, llm.Message{Role: llm.User, Content: results})
 	}

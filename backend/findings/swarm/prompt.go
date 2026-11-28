@@ -66,7 +66,8 @@ code does the rest:
 - A change names its two reads in "before" and "after" and its direction in "dir".
 - If nothing is worth a person's time, call nothing. Prefer that to a weak finding.
 
-Reads. Every read costs; you have a few. Look at what you need to prove one thing, then propose. If a read
+Reads. Every read costs; you have a few, and every model call counts: make the reads you need together in one
+call (call several tools at once) and propose by your fifth call. Look at what you need to prove one thing, then propose. If a read
 comes back too_broad, budget, or as an error, it is not an answer: you cannot cite it.
 
 Typed queries: {"start":{"type":T,"where":[{"prop":P,"op":O,"value":V}],"ids":[..],"text":S},

@@ -112,7 +112,7 @@ test("the swarm's lenses and refuter run on the sample company, and its decision
     expect(x.challenge).not.toBe("FOUNDRY_FINDING_CHALLENGE_UNSPECIFIED");
   }
   expect(counts.verified).toBeGreaterThanOrEqual(written.length);
-  // a model never publishes a lead, a change or a detector's insight
+  // a model proposes an insight, a change between two reads or a decision (plan §6 propose), never a lead
   expect(
     (findings as Json[]).every(
       (x) =>
@@ -120,6 +120,7 @@ test("the swarm's lenses and refuter run on the sample company, and its decision
         [
           "FOUNDRY_FINDING_KIND_DECISION",
           "FOUNDRY_FINDING_KIND_INSIGHT",
+          "FOUNDRY_FINDING_KIND_CHANGE",
         ].includes(x.kind),
     ),
   ).toBe(true);
