@@ -153,8 +153,8 @@ type LensEnd struct {
 	Invalid int `json:"invalid,omitempty"`
 	// Refused are the reasons its proposals were refused.
 	Refused []string `json:"refused,omitempty"`
-	// Refusal is the last refusal in the words the model was told. It can echo what the model wrote, so it goes to the
-	// log and never to coverage.
+	// Refusal is every refusal, joined, in the words the model was told. It can echo what the model wrote, so it goes to
+	// the log and never to coverage.
 	Refusal string `json:"-"`
 }
 

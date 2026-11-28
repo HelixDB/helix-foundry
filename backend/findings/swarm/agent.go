@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/findings"
@@ -35,7 +36,7 @@ type AgentReport struct {
 	Spent   int64
 	// Starve says which cap ran out for it, when one did.
 	Starve *Starve
-	// Refused are the reasons its proposals were refused (bad_proposal, or a gate reason), and Refusal the last one in
+	// Refused are the reasons its proposals were refused (bad_proposal, or a gate reason), and Refusal each one in
 	// the words the model was told, for a log: they can echo what it wrote, so never a page.
 	Refused  []string
 	Refusal  string
@@ -246,7 +247,7 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 // refused is a proposal that did not pass, as the tool's error: the model may try again until it is out of proposals.
 func (a *actor) refused(rep *agentRun, n int, reason string, err error) toolResult {
 	rep.Refused = append(rep.Refused, reason)
-	rep.Refusal = clip(err.Error(), maxRefusal)
+	rep.Refusal = strings.TrimPrefix(rep.Refusal+" | "+clip(err.Error(), maxRefusal), " | ")
 	r := fail("%v", err)
 	r.end = n >= MaxProposals
 	return r
