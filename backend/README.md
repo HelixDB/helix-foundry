@@ -293,4 +293,15 @@ A model-backed run takes its provider from the environment the worker takes it f
 
 ### Recordings
 
-`scripts/findings-record.sh` (on the EC2 box, once `pnpm e2e:stack`'s images build) runs `tests/stack/findings-record.spec.ts` on a fresh stack, dumps what the worker measured and published from the stack's MySQL at each phase the spec signals, and `findings-eval record` assembles the files in `findings/testdata/{acme,vc}`. `--check` records again and writes nothing (exit 1 when a recording differs), `--dry-run` checks the inputs, `--ai model` records the model path (needs `ANTHROPIC_API_KEY` in the shell), `--scale 5k` the 5k fund. Loads and versions are named by their order, not their ids, so the same data makes the same files.
+`scripts/findings-record.sh` (on the EC2 box, once `pnpm e2e:stack`'s images build) runs `tests/stack/findings-record.spec.ts` on a fresh stack, dumps what the worker measured and published from the stack's MySQL at each phase the spec signals, and `findings-eval record` assembles the files in `findings/testdata/{acme,vc}`. `--check` records again and writes nothing (exit 1 when a recording differs), `--dry-run` checks the inputs, `--ai model` records the model path (needs `ANTHROPIC_API_KEY` in the shell), `--scale 5k` the 5k fund. Loads and versions are named by their order, not their ids, so the same data makes the same files. Sources are named by table (`src_<table>`) and the plan's source lists are sorted, since the engine lists them by ids that hash the connector. A lead is told by the identity its own body carries (the goal's identifier prop, a domain), never by the engine's entity id in `subject_id`; the recorder stops on a lead whose body has none. Recordings made before that fix hold entity ids as lead identities and must be recorded again.
+
+### Where the swarm eval's reads come from
+
+The plan's swarm eval is "Read record/replay": a model's reads are answered from what a stack run with models recorded. A recording today holds the detectors' measures only, so a read a model writes that no detector made comes back `not_recorded` (5 of 5 on the Acme recording), and the offline eval cannot prove a decision. `swarm --validate --engine <ontology-agent binary>` holds each read a model writes to the real engine's parser and refuses what a run refuses (`InvalidArgument`), but it answers nothing: the engine runs against a one-marker Helix stand-in with no data. A swarm eval answered live needs the stack itself: `FOUNDRY_STACK_MODELS=1 sh tests/stack/run.sh` with `FOUNDRY_STACK_SPEC=findings-models.spec.ts` runs the real worker's swarm over the loaded fixture (the run's decisions, candidates and refusals are the result), and `scripts/findings-record.sh --ai model` records that path.
+
+```sh
+# parse-checked offline (no answers): the engine binary the stack runs, e.g. taken out of FOUNDRY_AGENT_IMAGE
+go run ./cmd/findings-eval swarm --validate --engine /path/to/ontology-agent --trace /tmp/swarm.trace --out /tmp/swarm.json
+# answered live, on a stack with a provider (box; holds the stack lock)
+FOUNDRY_STACK_MODELS=1 FOUNDRY_STACK_SPEC=findings-models.spec.ts flock ~/locks/stack sh tests/stack/run.sh
+```
