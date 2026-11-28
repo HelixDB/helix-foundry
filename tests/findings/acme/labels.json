@@ -1,3 +1,56 @@
 {
-  "labels": []
+ "labels": [
+  {
+   "text": "sSUB-2003 holds 38% of amount_usd on Invoice.",
+   "useful": true,
+   "source": "plant P1"
+  },
+  {
+   "text": "400 Invoices break invoice_for.required, 24.8% of 1,611 Invoices.",
+   "useful": true,
+   "source": "plant P12"
+  },
+  {
+   "text": "sACC-1027 has 25.1% of the contact_at links on Account.",
+   "useful": true,
+   "source": "plant P13"
+  },
+  {
+   "text": "opened_at on Ticket has risen for 4.6 years, 25% a year.",
+   "useful": true,
+   "source": "plant P14"
+  },
+  {
+   "text": "SMB Subscription by ended_on: 110 in 30 days against 40 expected.",
+   "useful": true,
+   "source": "plant P7"
+  },
+  {
+   "text": "Growth stands out on discount_pct of Subscription: a mean of 29 against 15.1 overall.",
+   "useful": true,
+   "source": "plant P9"
+  }
+ ],
+ "to_label": [
+  "credit stands out on amount_usd of Invoice: a mean of 13.9 against 3983.5 overall.",
+  "Mid-market stands out on discount_pct of Subscription: a mean of 28.5 against 15.1 overall.",
+  "Enterprise stands out on monthly_amount_usd of Subscription: a mean of 20072.6 against 5915.7 overall.",
+  "Starter stands out on price_per_seat_usd of Subscription: a mean of 29 against 40.7 overall.",
+  "Mid-market stands out on price_per_seat_usd of Subscription: a mean of 48.8 against 40.7 overall.",
+  "Enterprise stands out on seats of Subscription: a mean of 547.4 against 163.8 overall.",
+  "Enterprise stands out on term_months of Subscription: a mean of 23.5 against 14.6 overall.",
+  "ended_on on Subscription has risen for 3.9 years, 91.1% a year.",
+  "Invoice take 1 day from due_on to paid_on on average, from -4 days.",
+  "active Subscription by started_on: 0 in 30 days against 30.3 expected.",
+  "started_on on Subscription has risen for 4.4 years, 40.7% a year.",
+  "canceled Subscription by ended_on: 170 in 30 days against 100 expected.",
+  "ended_on on Subscription has risen for 3.9 years, 36.7% a year.",
+  "started_on on Subscription has risen for 4.6 years, 33.2% a year.",
+  "Invoice take -3 days from due_on to issued_on on average, from -7 days.",
+  "History of ended_on on Subscription builds up from 2024-05.",
+  "History of closed_at on Ticket builds up from 2023-09.",
+  "400 Invoices break invoice_for.required, 24.4% of 1,641 Invoices.",
+  "credit stands out on amount_usd of Invoice: a mean of 13.9 against 4282.1 overall.",
+  "sSUB-2003 holds 38.5% of amount_usd on Invoice."
+ ]
 }
