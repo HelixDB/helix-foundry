@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
@@ -216,6 +217,10 @@ func acmeRows(p paths) []score.Row {
 	for _, r := range results {
 		by[r.ID] = r
 	}
+	live := map[string]bool{}
+	for _, snap := range []string{"anchor", "anchor+7d"} {
+		maps.Copy(live, score.LivePlants(plants, snap, recs[snap].Published))
+	}
 	var rows []score.Row
 	var found int
 	var detail []string
@@ -231,7 +236,13 @@ func acmeRows(p paths) []score.Row {
 	if len(unexplained) > 0 {
 		detail = append(detail, fmt.Sprintf("(%d other verified findings no plant explains, e.g. %s)", len(unexplained), unexplained[0]))
 	}
-	rows = append(rows, score.Verdict(recall, "100% (10/10)", fmt.Sprintf("%d/10", found), found == len(recallIDs), detail...))
+	recallRow := score.Verdict(recall, "100% (10/10)", fmt.Sprintf("%d/10", found), found == len(recallIDs), detail...)
+	var notLive []string
+	recallRow.Live, notLive = score.LiveShare(live, recallIDs)
+	if len(notLive) > 0 {
+		recallRow.Detail = append(recallRow.Detail, "not in the findings the stack published (live): "+strings.Join(notLive, ", "))
+	}
+	rows = append(rows, recallRow)
 
 	var d2 []string
 	ok2 := true
@@ -249,6 +260,7 @@ func acmeRows(p paths) []score.Row {
 	} else {
 		rows = append(rows, score.Verdict(handled, "both", fmt.Sprintf("P6 %v, P7 %v", by["P6"].OK, by["P7"].OK), ok2, d2...))
 	}
+	rows[len(rows)-1].Live, _ = score.LiveShare(live, []string{"P7"})
 
 	pub := append(slices.Clone(recs["anchor"].Published), recs["anchor+7d"].Published...)
 	var d3 []string
@@ -381,7 +393,9 @@ func vcSeriesRow(planted score.VCPlanted, rec score.Recording) score.Row {
 			detail = append(detail, c.ID+": "+c.Why)
 		}
 	}
-	return score.Verdict(gate, "6/6", fmt.Sprintf("%d/6", ok), ok == 6, detail...)
+	row := score.Verdict(gate, "6/6", fmt.Sprintf("%d/6", ok), ok == 6, detail...)
+	row.Live, _ = score.LiveShare(score.LiveSeries(rec.Published), []string{"T1", "T2", "T3", "T5", "T6"})
+	return row
 }
 
 // vc5kRows score the 5k fixture, where the plan's counts were written for: every hit within ⌈hits/20⌉ runs and the

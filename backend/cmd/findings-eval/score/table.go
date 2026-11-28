@@ -25,6 +25,8 @@ type Row struct {
 	Threshold string
 	Measured  string
 	Status    Status
+	// Live is how much of what a replay scores is also in the findings the stack published, as "n/m" (informational).
+	Live string
 	// Detail lists the failing or missing cases, one line each.
 	Detail []string
 }
@@ -47,19 +49,25 @@ func Waiting(gate, threshold, why string) Row {
 // (a pending row is not a pass).
 func Print(w io.Writer, rows []Row) (allPass bool) {
 	n := utf8.RuneCountInString
-	gw, tw, mw := n("gate"), n("threshold (plan §14)"), n("measured")
+	gw, tw, mw, sw := n("gate"), n("threshold (plan §14)"), n("measured"), n(string(Pending))
+	live := false
 	for _, r := range rows {
 		gw, tw, mw = max(gw, n(r.Gate)), max(tw, n(r.Threshold)), max(mw, n(r.Measured))
+		live = live || r.Live != ""
 	}
-	line := func(a, b, c, d string) {
-		fmt.Fprintf(w, "%-*s  %-*s  %-*s  %s\n", gw, a, tw, b, mw, c, d)
+	line := func(a, b, c, d, e string) {
+		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("%-*s  %-*s  %-*s  %-*s  %s", gw, a, tw, b, mw, c, sw, d, e), " "))
 	}
-	line("gate", "threshold (plan §14)", "measured", "result")
-	line(strings.Repeat("-", gw), strings.Repeat("-", tw), strings.Repeat("-", mw), "------")
+	heading, rule := "", ""
+	if live {
+		heading, rule = "live", "----"
+	}
+	line("gate", "threshold (plan §14)", "measured", "result", heading)
+	line(strings.Repeat("-", gw), strings.Repeat("-", tw), strings.Repeat("-", mw), "------", rule)
 	allPass = true
 	counts := map[Status]int{}
 	for _, r := range rows {
-		line(r.Gate, r.Threshold, r.Measured, string(r.Status))
+		line(r.Gate, r.Threshold, r.Measured, string(r.Status), r.Live)
 		counts[r.Status]++
 		allPass = allPass && r.Status == Pass
 	}
