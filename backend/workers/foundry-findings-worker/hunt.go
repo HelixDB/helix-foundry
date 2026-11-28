@@ -72,6 +72,7 @@ type huntLast struct {
 	Published       uint32         `json:"published"`
 	Rejected        map[string]int `json:"rejected,omitempty"`
 	Variants        uint32         `json:"variants,omitempty"`
+	Hunter          *HunterEnd     `json:"hunter,omitempty"`
 	At              string         `json:"at"`
 }
 
@@ -228,7 +229,7 @@ func (rc *runCtx) hunt(ctx context.Context, d model.FoundryHuntDue, g findings.G
 	}
 	huntsTotal.WithLabelValues(out.Outcome).Inc()
 	last := huntLast{Outcome: out.Outcome, Reason: out.Reason, Reached: out.Reached, Of: out.Of, SuccessCoverage: out.SuccessCoverage,
-		Verified: out.Verified, Published: out.Published, Rejected: out.Rejected, Variants: out.Variants, At: rc.now.UTC().Format(time.RFC3339)}
+		Verified: out.Verified, Published: out.Published, Rejected: out.Rejected, Variants: out.Variants, Hunter: out.Hunter, At: rc.now.UTC().Format(time.RFC3339)}
 	end.finish.Last = jsonOf(last)
 	rc.cov.Hunts = append(rc.cov.Hunts, out)
 	rc.huntEnds = append(rc.huntEnds, end)

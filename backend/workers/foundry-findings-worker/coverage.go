@@ -71,6 +71,8 @@ type huntOut struct {
 	Published       uint32         `json:"published"`
 	Rejected        map[string]int `json:"rejected,omitempty"`
 	Variants        uint32         `json:"variants,omitempty"`
+	// Hunter is how the weekly hunter's conversation ended, when it ran.
+	Hunter *HunterEnd `json:"hunter,omitempty"`
 }
 
 func (c *coverage) skip(m findings.Planned, s model.FindingSkip) {

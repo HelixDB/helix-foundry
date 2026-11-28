@@ -112,7 +112,11 @@ type HuntResult struct {
 	ReadErr *ReadError
 	// Refused are the reasons its variants were refused (bad_input, bad_delta, check, pending, dismissed,
 	// proposed, dry_run, adds_nothing).
-	Refused  []string
+	Refused []string
+	// Refusal is the last refusal in the words the model was told, for a log: they can echo what it wrote, so never a page.
+	Refusal string
+	// Tried is how many variants it proposed.
+	Tried    int
 	Calls    int
 	Reads    int
 	Spent    int64
@@ -349,10 +353,12 @@ type variantTool struct {
 	tried   int
 	kept    []findings.Variant
 	refused []string
+	last    string
 }
 
 func (v *variantTool) refuse(reason, why string) toolResult {
 	v.refused = append(v.refused, reason)
+	v.last = clip(why, maxRefusal)
 	return ok(map[string]string{"refused": why})
 }
 
@@ -486,7 +492,7 @@ func RunHunter(ctx context.Context, env Env, in HuntIn) (HuntResult, error) {
 	}
 	stop := a.converse(ctx, huntFirst(a, in))
 	res := HuntResult{Variants: vt.kept, Registered: a.registered, Done: done, Stop: stop, End: a.end(stop), ReadErr: a.readErr,
-		Refused: vt.refused, Calls: a.calls, Reads: a.reads, Spent: purse.Spent(), Sections: a.sections}
+		Refused: vt.refused, Refusal: vt.last, Tried: vt.tried, Calls: a.calls, Reads: a.reads, Spent: purse.Spent(), Sections: a.sections}
 	if stop == StopStarved {
 		res.Starve = &Starve{PartHunter, a.starve}
 	}

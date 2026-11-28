@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -73,6 +74,11 @@ func (rc *runCtx) hunter(ctx context.Context, d model.FoundryHuntDue, g findings
 		return nil
 	}
 	rc.usd = env.Ledger.(*spendLedger).Spent()
+	if e := res.Ended; e != nil {
+		out.Hunter = e
+		log.From(ctx).Info("hunter ended", "goal", g.ID, "stop", e.Stop, "done", e.Done, "calls", e.Calls, "reads", e.Reads, "tried", e.Tried,
+			"refused", e.Refused, "kept", len(res.Variants), "last_refusal", e.Refusal)
+	}
 	switch res.End {
 	case "stale":
 		return ErrStale

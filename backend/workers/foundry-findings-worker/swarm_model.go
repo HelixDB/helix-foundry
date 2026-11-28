@@ -148,7 +148,8 @@ func (m *ModelHalf) Hunt(ctx context.Context, e Env, in HuntIn) (HuntOut, error)
 	if err := readStop(res.ReadErr); err != nil {
 		return HuntOut{}, err
 	}
-	out := HuntOut{Registered: len(res.Registered), End: string(res.End)}
+	out := HuntOut{Registered: len(res.Registered), End: string(res.End), Ended: &HunterEnd{
+		Stop: string(res.Stop), Done: string(res.Done), Calls: res.Calls, Reads: res.Reads, Tried: res.Tried, Refused: res.Refused, Refusal: res.Refusal}}
 	if res.Starve != nil {
 		out.Starved = res.Starve.String()
 	}

@@ -131,6 +131,33 @@ func TestHunterThroughTheModelHalf(t *testing.T) {
 	assert.Len(t, verify.reqs, 1, "the lead refuter asked once for the hunt's new leads")
 }
 
+// A hunter pass that kept no variant says why in the hunt's coverage and last pass (how it stopped, what it said it was
+// done for, how many variants it tried and why code refused them) and in the log (the words the refusal was told in); the
+// words can echo what the model wrote, so they are in neither the coverage nor the goal.
+func TestAHunterThatKeptNoVariantSaysWhy(t *testing.T) {
+	fx := huntFixture(t, plantedWorld())
+	fx.db.hunts[0].Weekly = true
+	ask := &scriptModel{steps: [][]llm.Chunk{
+		toolStep("variant", `{"delta":{"kind":"add_values","bogus":1},"why":"synonym"}`),
+		toolStep("done", `{"reason":"nothing_new"}`),
+	}}
+	fx.r.swarm = modelHalf(ask, &scriptModel{steps: [][]llm.Chunk{toolStep("concede", `{}`)}})
+	fx.r.ai = fakeAI{resolved: usable()}
+	var logged bytes.Buffer
+	fx.r.run(log.Into(context.Background(), log.NewWith(&logged, "json", "info")), fx.claim(model.FoundryFindingsHunt))
+	end := fx.db.lastFinish(t)
+	require.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+
+	want := `"hunter":{"stop":"answered","done":"nothing_new","calls":2,"reads":0,"tried":1,"refused":["bad_input"]}`
+	assert.Contains(t, string(end.Coverage), want)
+	require.Len(t, fx.db.huntsDone, 1)
+	assert.Contains(t, string(fx.db.huntsDone[0].Last), want)
+	assert.NotContains(t, string(end.Coverage)+string(fx.db.huntsDone[0].Last), "bogus")
+	assert.Contains(t, logged.String(), `"msg":"hunter ended"`)
+	assert.Contains(t, logged.String(), `unknown field \"bogus\"`, "the log has the words the model was told")
+	assert.Nil(t, fx.db.huntsDone[0].Variants, "no variant was kept")
+}
+
 // Phase D through the real model half: a lens agent that finds nothing publishes nothing, spends are settled, and the run says the swarm ran.
 func TestRunThroughTheModelHalf(t *testing.T) {
 	fx := breaksFixture(t)

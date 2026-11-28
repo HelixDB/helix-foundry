@@ -496,3 +496,21 @@ func TestHunterSetupAndLimits(t *testing.T) {
 }
 
 var _ = model.FamilyHunt
+
+// A hunter that ends with no variant says how: its stop and done reason, how many variants it tried, the reasons code
+// refused them and the last refusal in the words it was told.
+func TestHunterSaysWhyItKeptNoVariant(t *testing.T) {
+	bad := use("variant", `{"delta":{"kind":"add_values","bogus":1},"why":"synonym"}`)
+	ask := &scripted{steps: []step{turn(1, 1, bad), turn(1, 1, use("done", `{"reason":"nothing_new"}`))}}
+	env, _, _ := huntEnv(t, ask, newSubjects(5))
+	res, err := hunt(t, env, HuntContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Variants) != 0 || res.Tried != 1 || len(res.Refused) != 1 || res.Refused[0] != "bad_input" || res.Done != DoneNothingNew || res.Stop != StopAnswered {
+		t.Fatalf("variants %d tried %d refused %v done %s stop %s", len(res.Variants), res.Tried, res.Refused, res.Done, res.Stop)
+	}
+	if !strings.Contains(res.Refusal, `unknown field "bogus"`) || len(res.Refusal) > maxRefusal {
+		t.Fatalf("the last refusal is %q", res.Refusal)
+	}
+}

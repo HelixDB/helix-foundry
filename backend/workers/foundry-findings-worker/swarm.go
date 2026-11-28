@@ -220,6 +220,26 @@ type HuntOut struct {
 	Registered int
 	End        string
 	Starved    string
+	// Ended is how its conversation ended, whether or not it kept a variant.
+	Ended *HunterEnd
+}
+
+// HunterEnd is how a hunter's conversation ended: kept in the hunt's coverage and last pass, so a pass that proposed no
+// variant says why (it was done at once, every variant it tried was refused, it ran out of calls). Every field is a
+// closed reason or a count.
+type HunterEnd struct {
+	// Stop is the swarm's closed reason: answered, refused, silent, calls, time, starved, model and the rest.
+	Stop string `json:"stop"`
+	// Done is the reason it gave when it ended with `done`: found, exhausted, budget or nothing_new.
+	Done  string `json:"done,omitempty"`
+	Calls int    `json:"calls"`
+	Reads int    `json:"reads"`
+	// Tried is how many variants it proposed; Refused the reasons code refused them for.
+	Tried   int      `json:"tried"`
+	Refused []string `json:"refused,omitempty"`
+	// Refusal is the last refusal in the words the model was told. It can echo what the model wrote, so it goes to the
+	// log and never to coverage or the goal.
+	Refusal string `json:"-"`
 }
 
 // StoredVariant is a variant as the goal keeps it pending: its fingerprint, and Doc, the JSON the API serves
