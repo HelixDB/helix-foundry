@@ -54,6 +54,11 @@ func TestRoute(t *testing.T) {
 		{"by a prop as well as a type", scored(sig(model.FamilyVolume, "values|Other|status", 1)), []findings.Goal{invoiceGoal}, "goal:g1"},
 		{"a signal reaches every lens it fits", scored(sig(model.FamilyBreaks, "breaks|Invoice|c", 1)), []findings.Goal{invoiceGoal}, "goal:g1 risk"},
 		{"a goal nothing touches has no lens", scored(sig(model.FamilyBreaks, "breaks|Ticket|c", 1)), []findings.Goal{invoiceGoal}, "risk"},
+		{"a segmented window names its type and prop, as written", scored(sig(model.FamilySegmentTrend, "segmented|window%7CInvoice%7Cissued_on|status|overdue", 1)), []findings.Goal{invoiceGoal}, "goal:g1 anomaly"},
+		{"a link path names its type", scored(sig(model.FamilyConcentration, "share|Account|amount_usd|invoice_for:out:Invoice|entity", 1)), []findings.Goal{invoiceGoal}, "goal:g1 opportunity"},
+		{"a segment's value is data, never a name", scored(sig(model.FamilySegmentTrend, "segmented|window%7COther%7Cissued_on|kind|Invoice", 1)), []findings.Goal{invoiceGoal}, "anomaly"},
+		{"a malformed segmented key names nothing", scored(sig(model.FamilySegmentTrend, "segmented|window%7CInvoice%7Cissued_on|status", 1)), []findings.Goal{invoiceGoal}, "anomaly"},
+		{"a type's name inside another name is not it", scored(sig(model.FamilyVolume, "count|InvoiceLine", 1)), []findings.Goal{invoiceGoal}, ""},
 		{"an archived goal has none", scored(sig(model.FamilyVolume, "count|Invoice", 1)), []findings.Goal{archived}, ""},
 		{"an unmeasured goal and a hunt have none", scored(sig(model.FamilyVolume, "count|Invoice", 1)), []findings.Goal{{ID: "u", Status: findings.GoalActive, Kind: findings.Unmeasured{}}, {ID: "h", Status: findings.GoalActive, Kind: findings.Hunt{}}}, ""},
 		{"every lens at once", scored(sig(model.FamilyBreaks, "breaks|A|c", 1), sig(model.FamilyTrend, "window|B|d|0|30", 1), sig(model.FamilyHub, "degree|C|l|in|D", 1)), nil, "risk anomaly opportunity"},
@@ -64,6 +69,21 @@ func TestRoute(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+// The sample company's at-risk renewals goal and the signals the live run found on Subscription: one a segmented
+// window, one a link path.
+func TestRouteTheRenewalsGoal(t *testing.T) {
+	g := metricGoal("renewals", `{"start":{"type":"Subscription"},"filters":[{"at":0,"holds":"renewal_due"}],"return":{"count":{"distinct_at":0}}}`)
+	in := scored(
+		sig(model.FamilySegmentTrend, "segmented|window%7CSubscription%7Cended_on|status|canceled", 1),
+		sig(model.FamilySegmentTrend, "segmented|window%7CSubscription%7Cended_on|cancel_reason|Switched to a competitor", 1),
+		sig(model.FamilyConcentration, "share|Invoice|amount_usd|invoice_for:out:Subscription|entity", 1),
+		sig(model.FamilyBreaks, "breaks|Ticket|ticket_closed_after_opened", 1))
+	ls := Route(in, []findings.Goal{g})
+	if got := strings.Join(lensNames(ls), " "); got != "goal:renewals risk anomaly opportunity" || len(ls[0].Signals) != 3 {
+		t.Fatalf("lenses %q, %d signals in the goal lens", got, len(ls[0].Signals))
 	}
 }
 

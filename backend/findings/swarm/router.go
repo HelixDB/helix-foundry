@@ -132,11 +132,24 @@ func metricNames(query json.RawMessage) map[string]bool {
 	return names
 }
 
-// touches says a signal's identity (a measure key: kind, type, prop …) names one of the metric's types or props.
+// touches says a signal's identity (a measure key: kind, type, prop, a link path …) names one of the metric's types or
+// props. A segmented key is read the way it was written: the key it narrows, and the prop it narrows by; its value is
+// data, so it never counts. A link path `link:dir:Type` is its three names.
 func touches(s findings.Signal, names map[string]bool) bool {
 	for _, id := range s.Identities {
-		for _, part := range strings.Split(id, "|")[1:] {
-			if names[part] {
+		key, prop := id, ""
+		if strings.HasPrefix(id, "segmented|") {
+			seg, ok := findings.ParseSegmented(id)
+			if !ok {
+				continue
+			}
+			key, prop = seg.Of, seg.Prop
+		}
+		if prop != "" && names[prop] {
+			return true
+		}
+		for _, part := range findings.KeyParts(key)[1:] {
+			if slices.ContainsFunc(strings.Split(part, ":"), func(name string) bool { return names[name] }) {
 				return true
 			}
 		}
