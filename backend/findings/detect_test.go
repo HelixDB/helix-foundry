@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -339,4 +340,31 @@ func TestDetectGolden(t *testing.T) {
 			require.ElementsMatch(t, want, got)
 		})
 	}
+}
+
+// A change on an identity that already has an open finding opens nothing: it takes no slot of the run's five, so
+// the changes it was first to see are not crowded out by those of the runs before (plan §5, "opened per run").
+func TestCapChangesCountsOnlyWhatOpens(t *testing.T) {
+	change := func(id string, mag float64) Signal {
+		return Signal{Identities: []string{id}, Kind: model.FindingChange, Strength: Opens{}, Magnitude: mag}
+	}
+	var sigs []Signal
+	open := map[string]bool{}
+	for i := 0; i < MaxChangesPerRun; i++ {
+		id := fmt.Sprintf("old%d", i)
+		sigs = append(sigs, change(id, 0.9-float64(i)/100))
+		open[id] = true
+	}
+	sigs = append(sigs, change("new", 0.3))
+
+	ids := func(sigs []Signal) []string {
+		var out []string
+		for _, s := range sigs {
+			out = append(out, s.Identities[0])
+		}
+		return out
+	}
+	require.Contains(t, ids(capChanges(slices.Clone(sigs), open)), "new")
+	require.Len(t, capChanges(slices.Clone(sigs), open), MaxChangesPerRun+1)
+	require.NotContains(t, ids(capChanges(slices.Clone(sigs), nil)), "new", "with nothing open the five strongest take the slots")
 }

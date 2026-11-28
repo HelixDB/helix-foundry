@@ -377,3 +377,25 @@ func TestCohort(t *testing.T) {
 		require.True(t, found, "%v", signalIDs(out))
 	})
 }
+
+// A first load has no baseline: the sources' shares are read as they stand, so a gap in the first data is found.
+func TestSourceGapOnAFirstLoad(t *testing.T) {
+	f := newFixture()
+	f.add("count|Account", model.FamilyVolume, "Account", countAnswer(150), nil)
+	f.add("stated|Account|crm|", model.FamilySourceGap, "Account", countAnswer(150), nil)
+	f.add("stated|Account|billing|", model.FamilySourceGap, "Account", countAnswer(120), nil)
+	f.add("stated|Account|crm|billing", model.FamilySourceGap, "Account", countAnswer(30), nil)
+	out := Detect(f.in())
+	s := signalByFamily(t, out, model.FamilySourceGap, model.FindingInsight)
+	requireVerified(t, f, out, s)
+	require.Equal(t, "30 Accounts stated by crm are not stated by billing, 20% of 150 Accounts.", textOf(s))
+
+	t.Run("a source that states little is still no gap", func(t *testing.T) {
+		f := newFixture()
+		f.add("count|Account", model.FamilyVolume, "Account", countAnswer(150), nil)
+		f.add("stated|Account|crm|", model.FamilySourceGap, "Account", countAnswer(150), nil)
+		f.add("stated|Account|billing|", model.FamilySourceGap, "Account", countAnswer(40), nil)
+		f.add("stated|Account|crm|billing", model.FamilySourceGap, "Account", countAnswer(30), nil)
+		require.Empty(t, signalIDs(Detect(f.in())))
+	})
+}

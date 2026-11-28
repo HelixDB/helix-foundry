@@ -424,10 +424,18 @@ func (d *dctx) sourceGap() {
 		if _, usable := only.Usable(); !ok || !usable {
 			continue
 		}
-		// each source states at least half the type at baseline
+		// each source states at least half the type at baseline; what has no baseline yet (a first load, a count never
+		// taken before) is read as it stands
 		half := func(src string) bool {
-			c, ok1 := d.in.Base["stated|"+ty+"|"+src+"|"]
-			t, ok2 := d.in.Base["count|"+ty]
+			read := func(key string) (Measure, bool) {
+				if m, ok := d.in.Base[key]; ok {
+					return m, true
+				}
+				m, ok := d.in.Cur[key]
+				return m, ok
+			}
+			c, ok1 := read("stated|" + ty + "|" + src + "|")
+			t, ok2 := read("count|" + ty)
 			if !ok1 || !ok2 {
 				return false
 			}

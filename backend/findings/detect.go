@@ -104,19 +104,20 @@ func Detect(in DetectIn) DetectOut {
 	d.longTrend()
 	d.goalOffTrack()
 	d.bulkDates()
-	d.out.Signals = capChanges(d.out.Signals)
+	d.out.Signals = capChanges(d.out.Signals, in.Open)
 	return d.out
 }
 
-// capChanges orders by magnitude and keeps at most MaxChangesPerRun opening changes
-// (those that merely keep an open finding always stay).
-func capChanges(sigs []Signal) []Signal {
+// capChanges orders by magnitude and keeps at most MaxChangesPerRun changes that open a finding. A change whose
+// identity already has an open finding opens nothing (it only renews the finding), so it always stays and takes no
+// slot: the changes of earlier runs must not crowd out the ones this run is first to see.
+func capChanges(sigs []Signal, open map[string]bool) []Signal {
 	sort.SliceStable(sigs, func(i, j int) bool { return sigs[i].Magnitude > sigs[j].Magnitude })
 	opened := 0
 	out := sigs[:0:0]
 	for _, s := range sigs {
 		_, opens := s.Strength.(Opens)
-		if s.Kind == model.FindingChange && opens {
+		if s.Kind == model.FindingChange && opens && !slices.ContainsFunc(s.Identities, func(id string) bool { return open[id] }) {
 			if opened >= MaxChangesPerRun {
 				continue
 			}
