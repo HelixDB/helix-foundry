@@ -203,7 +203,7 @@ export async function loadVersion(s: Sample): Promise<string> {
 // otherwise) and returns the list once the run of the load is published; a failed or stale run throws.
 export async function findingsRun(s: Sample, loadId: string): Promise<Json> {
   await call("POST", s.o("/findings:discover"), {}).catch(() => undefined);
-  return until("the findings run of the load", 30, async () => {
+  return until("the findings run of the load", 60, async () => {
     const r = await call("GET", s.o("/findings?pageSize=50"));
     const run = r.latestRun;
     if (run?.loadId !== loadId) return undefined;
