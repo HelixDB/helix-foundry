@@ -418,6 +418,10 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 			subjects = append(subjects, l.subject)
 		}
 	}
+	if p.skip == nil && allDone(p.cursor.Seeds, crit) {
+		// the rows a branch's last page leaves are the undated ones, which are no anchor: the cycle has reached all
+		p.cursor.Reached = p.cursor.Of
+	}
 	out.Reached, out.Of = p.cursor.Reached, p.cursor.Of
 
 	// screen

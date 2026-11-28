@@ -61,7 +61,7 @@ func TestHuntPassPublishesLeadsFromTheCriteria(t *testing.T) {
 	require.NoError(t, json.Unmarshal(done.Last, &last))
 	assert.Equal(t, "ran", last.Outcome)
 	assert.Equal(t, uint32(2), last.Published)
-	assert.LessOrEqual(t, last.Reached, last.Of, "it reached no more than there are")
+	assert.Equal(t, last.Of, last.Reached, "a cycle that ends has reached every anchor row: the ones left have no date and are no anchor")
 	require.NotNil(t, done.Cursor)
 }
 
