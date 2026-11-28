@@ -390,11 +390,12 @@ func display(s Slot, names Names) string {
 	case UnitPoints:
 		return trim(num().Abs().Mul(decimal.NewFromInt(100)).Round(1)) + " pp"
 	case UnitDays:
-		d := num().Round(0)
+		// a mean span keeps its tenth: "14.7 days from 10.5" is a 40% rise that "15 from 11" hides
+		d := num().Round(1)
 		if d.Equal(decimal.NewFromInt(1)) {
 			return "1 day"
 		}
-		return group(d.String()) + " days"
+		return group(trim(d)) + " days"
 	case UnitDate:
 		if p, ok := s.V.(Period); ok {
 			return p.Label()

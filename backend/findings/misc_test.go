@@ -223,6 +223,8 @@ func TestWords(t *testing.T) {
 			{Slot{Unit: UnitPoints{}, V: Num{decimal.NewFromFloat(-0.032)}}, "3.2 pp"},
 			{Slot{Unit: UnitDays{}, V: NumInt(1)}, "1 day"},
 			{Slot{Unit: UnitDays{}, V: NumInt(45)}, "45 days"},
+			{Slot{Unit: UnitDays{}, V: Num{decimal.NewFromFloat(14.733)}}, "14.7 days"},
+			{Slot{Unit: UnitDays{}, V: Num{decimal.NewFromFloat(1234.04)}}, "1,234 days"},
 			{Slot{Unit: UnitDate{}, V: Period{MustDay("2026-03-01"), MustDay("2026-03-31")}}, "2026-03"},
 			{Slot{Unit: UnitDate{}, V: Period{MustDay("2026-01-01"), MustDay("2026-12-31")}}, "2026"},
 			{Slot{Unit: UnitDate{}, V: Period{MustDay("2026-01-01"), MustDay("2026-03-31")}}, "2026-Q1"},
