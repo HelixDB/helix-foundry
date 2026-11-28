@@ -26,7 +26,7 @@ func TestLeadLifecycleOnTheRealStore(t *testing.T) {
 	world := &world{}
 	for i := 0; i < leads; i++ {
 		world.companies = append(world.companies, company{id: fmt.Sprintf("c%03d", i), domain: fmt.Sprintf("d%03d.example", i), devtools: true,
-			passed: fmt.Sprintf("2023-03-%02d", i%28+1), round: "2025-02-03"})
+			passed: fmt.Sprintf("2023-03-%02d", i%28+1), round: fmt.Sprintf("2025-02-%02d", i%28+1)})
 	}
 	ctx := context.Background()
 	goal := &model.FoundryGoal{ID: id26("GL-LIFE"), WorkspaceID: w.ws, OntologyID: w.ont, Text: "Find missed deals",

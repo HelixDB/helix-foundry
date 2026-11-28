@@ -1,0 +1,91 @@
+package foundryfindingsworker
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// importWorld has n companies whose only passed deal is dated the import day, and two whose dates are real.
+func importWorld(n int) *world {
+	w := &world{companies: []company{
+		{id: "real1", domain: "real1.example", devtools: true, passed: "2023-04-11", round: "2025-02-03"},
+		{id: "real2", domain: "real2.example", devtools: true, passed: "2023-03-05", round: "2025-02-03"},
+	}}
+	for i := range n {
+		w.companies = append(w.companies, company{id: fmt.Sprintf("bulk%02d", i), domain: fmt.Sprintf("bulk%02d.example", i), devtools: true, passed: "2023-06-01", round: fmt.Sprintf("2025-02-%02d", i%28+1)})
+	}
+	return w
+}
+
+// A day that 5% (and 20) of a date column's rows hold is read from the engine, through the real path, and a subject
+// whose anchor date is that day is no lead; the subjects beside it with real dates are.
+func TestAnAnchorOnAnImportDayPublishesNoLead(t *testing.T) {
+	fx := huntFixture(t, importWorld(22))
+	end := fx.run(model.FoundryFindingsHunt)
+	assert.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+
+	leads := leadsOf(t, fx)
+	require.Len(t, leads, 2)
+	assert.Contains(t, leads, "real1")
+	assert.Contains(t, leads, "real2")
+
+	var cov coverage
+	require.NoError(t, json.Unmarshal(end.Coverage, &cov))
+	require.Len(t, cov.Hunts, 1)
+	assert.Equal(t, 22, cov.Rejected[string(findings.BulkDate)], "every import-day company is refused with the bulk reason")
+
+	var days []string
+	for _, it := range fx.read.itemsRead() {
+		if strings.Contains(it, `"group_by":{"at":0,"prop":"status_since"}`) {
+			days = append(days, it)
+		}
+	}
+	require.Len(t, days, 1, "the day counts of a date column are read once")
+	assert.Contains(t, days[0], `"start":{"type":"Deal"`)
+	assert.Contains(t, days[0], `"limit":20`)
+}
+
+// Days held by fewer than 20 rows, or by under 5% of the column, are real days.
+func TestADayBelowTheBulkFloorsIsReal(t *testing.T) {
+	fx := huntFixture(t, importWorld(17)) // 17 of 19 rows: a share, but under 20 rows
+	fx.run(model.FoundryFindingsHunt)
+	assert.Len(t, leadsOf(t, fx), 19)
+
+	w := importWorld(22)
+	for i := range 600 { // 22 of 624 rows: over 20 rows, under 5%
+		w.companies = append(w.companies, company{id: fmt.Sprintf("other%03d", i), domain: fmt.Sprintf("other%03d.example", i), devtools: false})
+	}
+	fx = huntFixture(t, w)
+	end := fx.run(model.FoundryFindingsHunt)
+	assert.Len(t, leadsOf(t, fx), findings.NewLeadsPerRun, "the cap of a run's new leads, none refused as an import")
+	var cov coverage
+	require.NoError(t, json.Unmarshal(end.Coverage, &cov))
+	assert.Zero(t, cov.Rejected[string(findings.BulkDate)])
+}
+
+// A date column whose days could not be read is not a column with no import day: the pass proves no lead and keeps its cursor.
+func TestUnreadImportDaysLeaveThePassDue(t *testing.T) {
+	fx := huntFixture(t, importWorld(22))
+	fx.read.errFn = func(item string) (string, bool) {
+		return `{"code":"too_broad","message":"x","limit":1,"count":99999}`, strings.Contains(item, `"group_by":{"at":0,"prop":"status_since"}`)
+	}
+	end := fx.run(model.FoundryFindingsHunt)
+	assert.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+	assert.Empty(t, leadsOf(t, fx))
+	require.Len(t, fx.db.huntsDone, 1)
+	var last huntLast
+	require.NoError(t, json.Unmarshal(fx.db.huntsDone[0].Last, &last))
+	assert.Equal(t, "paused", last.Outcome)
+	assert.Equal(t, "too_broad", last.Reason)
+	var cursor huntCursor
+	require.NoError(t, json.Unmarshal(*fx.db.huntsDone[0].Cursor, &cursor))
+	assert.Empty(t, cursor.Seeds, "nothing was seeded, so the pass starts again")
+}

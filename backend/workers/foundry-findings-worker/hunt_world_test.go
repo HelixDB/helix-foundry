@@ -145,6 +145,7 @@ func (w *world) answer(item string) (string, bool) {
 	var read struct {
 		Query struct {
 			Start struct {
+				Type  string   `json:"type"`
 				IDs   []string `json:"ids"`
 				Where []struct {
 					Prop  string `json:"prop"`
@@ -170,6 +171,15 @@ func (w *world) answer(item string) (string, bool) {
 			return queryAnswer(`{"kind":"count","count":1}`), true
 		}
 		return queryAnswer(`{"kind":"count","count":0}`), true
+	}
+	var agg struct {
+		GroupBy *struct {
+			Prop string `json:"prop"`
+		} `json:"group_by"`
+		Limit int `json:"limit"`
+	}
+	if raw := read.Query.Return["aggregate"]; raw != nil && json.Unmarshal(raw, &agg) == nil && agg.GroupBy != nil && agg.GroupBy.Prop != "" {
+		return w.values(read.Query.Start.Type, agg.GroupBy.Prop, agg.Limit)
 	}
 	crit := criterion(item)
 	if crit == "" {
@@ -261,6 +271,39 @@ func (w *world) answer(item string) (string, bool) {
 		return queryAnswer(fmt.Sprintf(`{"kind":"fold","groups":[%s],"total_groups":%d,"total":{"results":{"count":%d},"values":%d}}`, strings.Join(groups, ","), len(groups), len(groups), len(groups))), true
 	}
 	return "", false
+}
+
+// values is the engine's answer to a count of a type's rows grouped by a date prop, as its `values` read answers one:
+// the days by count (most first, at most the limit) and the rows with none, each company holding one row of each type.
+func (w *world) values(ty, prop string, limit int) (string, bool) {
+	day := map[string]func(company) string{
+		"Deal.status_since":         func(c company) string { return c.passed },
+		"FundingRound.announced_on": func(c company) string { return c.round },
+		"Company.first_seen_on":     func(company) string { return "2022-01-01" },
+	}[ty+"."+prop]
+	if day == nil {
+		return "", false
+	}
+	counts := map[string]int{}
+	for _, c := range w.companies {
+		counts[day(c)]++
+	}
+	var keys []string
+	for k := range counts {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		return counts[keys[i]] > counts[keys[j]] || counts[keys[i]] == counts[keys[j]] && keys[i] < keys[j]
+	})
+	var groups []string
+	for _, k := range keys[:min(len(keys), limit)] {
+		key := "null"
+		if k != "" {
+			key = fmt.Sprintf("%q", k)
+		}
+		groups = append(groups, fmt.Sprintf(`{"key":%s,"values":%d,"results":{"count":%d}}`, key, counts[k], counts[k]))
+	}
+	return queryAnswer(fmt.Sprintf(`{"kind":"fold","groups":[%s],"total":{"results":{"count":%d},"values":%d}}`, strings.Join(groups, ","), len(w.companies), len(w.companies))), true
 }
 
 func filterCompanies(cs []company, keep func(company) bool) []company {

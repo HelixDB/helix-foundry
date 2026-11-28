@@ -173,7 +173,9 @@ type runCtx struct {
 	huntEnds     []huntEnd
 	lastReason   string
 	storedValues map[string]findings.Measure
-	replayCtx    context.Context
+	// bulk are the import days of the date columns read this run, by "type|prop".
+	bulk      map[string][]findings.Day
+	replayCtx context.Context
 
 	// departures are the long series' newest buckets tested against their seasons, which the notebook may register.
 	departures []findings.Tested

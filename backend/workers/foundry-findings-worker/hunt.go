@@ -386,6 +386,19 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 		return p, err
 	}
 
+	// the import days come first: a pass that cannot read them proves no lead and keeps its cursor
+	bulk, skip, err := rc.bulkDays(ctx, crit)
+	if err != nil {
+		if stop := rc.huntErr(err, &p); stop != nil {
+			return p, stop
+		}
+		skip = p.skip
+	}
+	if skip != nil {
+		p.skip, p.cursor = skip, cursor
+		return p, nil
+	}
+
 	// seed
 	seeded, seedAlt, err := rc.seed(ctx, crit, &p)
 	if err != nil {
@@ -476,7 +489,7 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 		}
 		return false
 	})
-	if err := rc.proveLeads(ctx, g, h, survivors, seedAlt, &p, out); err != nil {
+	if err := rc.proveLeads(ctx, g, h, survivors, seedAlt, bulk, &p, out); err != nil {
 		return p, err
 	}
 	if err := rc.refuteLeads(ctx, g, &p); err != nil {
@@ -790,12 +803,8 @@ func successOnOf(st findings.Stored) *findings.Day {
 
 // proveLeads makes the per-subject reads of the survivors in rounds, derives each lead's claims from the criteria,
 // and gates them. A pass verifies at most a run's cap of new leads; more wait for the next run's slots.
-func (rc *runCtx) proveLeads(ctx context.Context, g findings.Goal, h findings.Hunt, survivors []findings.Screened, seedAlt map[string]int, p *pass, out *huntOut) error {
+func (rc *runCtx) proveLeads(ctx context.Context, g findings.Goal, h findings.Hunt, survivors []findings.Screened, seedAlt map[string]int, bulk map[string][]findings.Day, p *pass, out *huntOut) error {
 	run := rc.gateRun()
-	bulk, err := rc.bulkDays(ctx, h.Criteria)
-	if err != nil {
-		return err
-	}
 	run.Bulk = bulk
 	verified := 0
 	for round := 0; round < maxProofRounds && verified < findings.NewLeadsPerRun && len(survivors) > 0; round++ {
@@ -846,81 +855,91 @@ func (rc *runCtx) gatedLead(c findings.Candidate, run findings.Run, g findings.G
 	return v, false
 }
 
-// bulkDays are the import days of each date column of the criteria: a day that ≥ 5% (and ≥ 20) of its
-// column's rows hold, from the stored `values` measure of its date prop; a lead date claim never rests on one.
-func (rc *runCtx) bulkDays(ctx context.Context, crit findings.Criteria) (map[string][]findings.Day, error) {
-	out := map[string][]findings.Day{}
-	var need []string
+// topBulkDays is how many days a date column's read keeps: the engine's TOP_VALUES.
+const topBulkDays = 20
+
+// bulkDays are the import days of each date column of the criteria, by criterion name: a day that ≥ 5% (and ≥ 20)
+// of its column's rows hold, which no lead date claim rests on. The engine plans a `values` measure of text props
+// only, so the day counts are the same read made on the date prop itself (a count grouped by it, the top days),
+// once a column a run. A column that could not be read is a skip, never a column with no import day.
+func (rc *runCtx) bulkDays(ctx context.Context, crit findings.Criteria) (map[string][]findings.Day, model.FindingSkip, error) {
+	type column struct{ ty, prop string }
+	byName := map[string][]column{}
+	var need []column
 	for _, rq := range rolesOf(crit) {
-		if rq.date == nil || len(rq.Any) == 0 {
+		if rq.date == nil {
 			continue
 		}
-		if ty, prop, ok := dateColumnOf(rq.Any[0], *rq.date); ok {
-			if _, have := rc.cur["values|"+ty+"|"+prop]; !have {
-				need = append(need, "values|"+ty+"|"+prop)
+		for _, q := range rq.Any {
+			ty, prop, ok := dateColumnOf(q, *rq.date)
+			if !ok || rc.schema.Types[ty].Props[prop] != findings.PropDate {
+				continue
+			}
+			c := column{ty, prop}
+			byName[rq.Name] = append(byName[rq.Name], c)
+			if _, have := rc.bulk[c.ty+"|"+c.prop]; !have && !slices.Contains(need, c) {
+				need = append(need, c)
 			}
 		}
 	}
 	if len(need) > 0 {
-		pairs, err := rc.r.db.ListFoundryFindingMeasures(ctx, rc.ont, need...)
-		if err != nil {
-			return nil, fmt.Errorf("list the stored value measures: %w", err)
+		items := make([]json.RawMessage, len(need))
+		for i, c := range need {
+			items[i] = jsonOf(map[string]any{"query": map[string]any{
+				"start": map[string]any{"type": c.ty, "where": []any{}},
+				"return": map[string]any{"aggregate": map[string]any{
+					"fns": []string{"count"}, "at": 0, "prop": "name",
+					"group_by": map[string]any{"at": 0, "prop": c.prop}, "limit": topBulkDays,
+				}},
+			}})
 		}
-		rc.storedValues = map[string]findings.Measure{}
-		for key, pair := range pairs {
-			if m := fromRow(pair.Current, nil); m.Outcome != nil {
-				rc.storedValues[key] = m
+		outcomes, err := rc.readAll(ctx, items)
+		if err != nil {
+			return nil, nil, err
+		}
+		if rc.bulk == nil {
+			rc.bulk = map[string][]findings.Day{}
+		}
+		for i, o := range outcomes {
+			a, ok := o.(findings.Answered)
+			if !ok {
+				if f, failed := o.(findings.Failed); failed {
+					return nil, f.Skip(), nil
+				}
+				return nil, model.SkipFailed{ReadCode: "invalid"}, nil
 			}
-		}
-	}
-	for _, rq := range rolesOf(crit) {
-		if rq.date == nil || len(rq.Any) == 0 {
-			continue
-		}
-		ty, prop, ok := dateColumnOf(rq.Any[0], *rq.date)
-		if !ok {
-			continue
-		}
-		m, ok := rc.valuesMeasure(ty, prop)
-		if !ok {
-			continue
-		}
-		a, ok := m.Usable()
-		if !ok {
-			continue
-		}
-		g, err := a.Groups()
-		if err != nil {
-			continue
-		}
-		var total uint64
-		for _, grp := range g.Groups {
-			total += grp.Count
-		}
-		if g.Total != nil && g.Total.Values > total {
-			total = g.Total.Values
-		}
-		for _, grp := range g.Groups {
-			if grp.Count >= 20 && float64(grp.Count) >= 0.05*float64(total) {
+			g, err := a.Groups()
+			if err != nil {
+				return nil, nil, fmt.Errorf("the days of %s.%s: %w", need[i].ty, need[i].prop, err)
+			}
+			var total uint64
+			for _, grp := range g.Groups {
+				total += grp.Count
+			}
+			if g.Total != nil && g.Total.Values > total {
+				total = g.Total.Values
+			}
+			days := []findings.Day{}
+			for _, grp := range g.Groups {
+				if grp.Null || grp.Count < 20 || float64(grp.Count) < 0.05*float64(total) {
+					continue
+				}
 				if d, err := findings.ParseDay(grp.Key); err == nil {
-					out[rq.Name] = append(out[rq.Name], d)
+					days = append(days, d)
 				}
 			}
+			rc.bulk[need[i].ty+"|"+need[i].prop] = days
 		}
 	}
-	return out, nil
-}
-
-// valuesMeasure is the `values|T|P` measure of a prop: this run's, else the stored one.
-func (rc *runCtx) valuesMeasure(ty, prop string) (findings.Measure, bool) {
-	key := "values|" + ty + "|" + prop
-	if m, ok := rc.cur[key]; ok {
-		return m, true
+	out := map[string][]findings.Day{}
+	for name, cols := range byName {
+		for _, c := range cols {
+			out[name] = append(out[name], rc.bulk[c.ty+"|"+c.prop]...)
+		}
+		slices.Sort(out[name])
+		out[name] = slices.Compact(out[name])
 	}
-	if m, ok := rc.storedValues[key]; ok {
-		return m, true
-	}
-	return findings.Measure{}, false
+	return out, nil, nil
 }
 
 // dateColumnOf is the type and prop at a criterion query's date column.

@@ -325,7 +325,7 @@ func TestLeadCapOnTheRealStore(t *testing.T) {
 	huntWorld := &world{}
 	for i := 0; i < 40; i++ {
 		huntWorld.companies = append(huntWorld.companies, company{id: fmt.Sprintf("c%02d", i), domain: fmt.Sprintf("d%02d.example", i), devtools: true,
-			passed: fmt.Sprintf("2023-03-%02d", i%28+1), round: "2025-02-03"})
+			passed: fmt.Sprintf("2023-03-%02d", i%28+1), round: fmt.Sprintf("2025-02-%02d", i%28+1)})
 	}
 	goal := &model.FoundryGoal{ID: id26("GL-CAP"), WorkspaceID: w.ws, OntologyID: w.ont, Text: "Find missed deals",
 		Kind: model.GoalHunt{CriteriaJSON: json.RawMessage(vcCriteria()), Rev: 1}}

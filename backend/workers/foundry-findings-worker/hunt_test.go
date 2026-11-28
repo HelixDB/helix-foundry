@@ -91,7 +91,7 @@ func TestNewLeadsAreCappedPerRun(t *testing.T) {
 	w := &world{}
 	for i := 0; i < 40; i++ {
 		w.companies = append(w.companies, company{id: fmt.Sprintf("c%02d", i), domain: fmt.Sprintf("d%02d.example", i), devtools: true,
-			passed: fmt.Sprintf("2023-03-%02d", i%28+1), round: "2025-02-03"})
+			passed: fmt.Sprintf("2023-03-%02d", i%28+1), round: fmt.Sprintf("2025-02-%02d", i%28+1)})
 	}
 	fx := huntFixture(t, w)
 	end := fx.run(model.FoundryFindingsHunt)
