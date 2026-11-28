@@ -300,17 +300,32 @@ func (r Recording) Replay() (Replay, error) {
 		run.Answers[k] = in.PlanAnswer
 	}
 	in.Run = run
-	out := findings.Detect(in)
-	run.Tests = out.Tests
-	rep := Replay{Rec: r, Out: out}
-	for _, s := range out.Signals {
-		v := findings.Gate(s.Candidate(), run)
-		o := Observed{Signal: s, Verdict: v, Key: s.Identities[0], Text: PlainText(s.Text)}
-		if ver, ok := v.(findings.Verified); ok {
-			o.Verified = true
-			rep.Fingerprints = append(rep.Fingerprints, ver.Fingerprint)
+	// The worker publishes a load over several runs, and what an earlier run opened is open for the next (the
+	// cap of changes per run counts only what opens), so the load is detected once for each run recorded and the
+	// last pass is what the product would have open.
+	var rep Replay
+	for range max(len(r.Runs), 1) {
+		out := findings.Detect(in)
+		run.Tests = out.Tests
+		rep = Replay{Rec: r, Out: out}
+		for _, s := range out.Signals {
+			v := findings.Gate(s.Candidate(), run)
+			o := Observed{Signal: s, Verdict: v, Key: s.Identities[0], Text: PlainText(s.Text)}
+			if ver, ok := v.(findings.Verified); ok {
+				o.Verified = true
+				rep.Fingerprints = append(rep.Fingerprints, ver.Fingerprint)
+				// an identity open also opens the planned identities it is a variant or the group of (the worker's openIdentities)
+				for _, id := range s.Identities {
+					in.Open[id] = true
+					for _, p := range plan.Measures {
+						if id == p.Identity || strings.HasPrefix(id, p.Identity+"|") || strings.HasPrefix(p.Identity, id+"|") {
+							in.Open[p.Identity] = true
+						}
+					}
+				}
+			}
+			rep.Observed = append(rep.Observed, o)
 		}
-		rep.Observed = append(rep.Observed, o)
 	}
 	slices.Sort(rep.Fingerprints)
 	return rep, nil

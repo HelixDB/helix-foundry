@@ -2,6 +2,7 @@ package score
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 	worker "github.com/helixdb/helix-foundry/backend/workers/foundry-findings-worker"
 )
 
@@ -303,5 +305,33 @@ func TestReplayLeavesOutMeasuresOfEarlierLoads(t *testing.T) {
 	rec.Measures[0].LoadID = "load-1"
 	if n := read(rec); n != 0 {
 		t.Fatalf("a measure of load-1 in a recording of load-2 made %d signals", n)
+	}
+}
+
+// A load is published over several runs, and the findings an earlier run opened are open for the next: of seven
+// changes that qualify, a run opens its five biggest and the next the two others.
+func TestReplayRunsTheDetectorsOnceForEachRunRecorded(t *testing.T) {
+	rec := Recording{Version: "version-2", LoadID: "load-2", AskedOn: "2026-11-03",
+		Plan: json.RawMessage(`{"kind":"measures","measures":[],"fills":{},"ends":{},"preds":[],"left_out":0,"refused":[]}`)}
+	for i := range 7 {
+		ty := fmt.Sprintf("Type%d", i)
+		rec.Measures = append(rec.Measures, RecMeasure{Key: "count|" + ty, Family: model.FamilyVolume, Types: []string{ty}, Basis: "b",
+			Read:   json.RawMessage(fmt.Sprintf(`{"query":{"start":{"type":%q,"where":[],"ids":null,"text":null},"return":{"count":{"distinct_at":null}},"tag":"c"}}`, ty)),
+			Answer: countAnswer(1000 + 400*(i+1)), VersionID: "version-2", LoadID: "load-2",
+			Base: &RecBase{Basis: "b", Answer: countAnswer(1000), VersionID: "version-2", LoadID: "load-1", AskedOn: "2026-10-27"}})
+	}
+	verified := func(rec Recording) int {
+		rep, err := rec.Replay()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(rep.Fingerprints)
+	}
+	if n := verified(rec); n != findings.MaxChangesPerRun {
+		t.Fatalf("one run opens its %d biggest changes, not %d", findings.MaxChangesPerRun, n)
+	}
+	rec.Runs = make([]RunLeads, 2)
+	if n := verified(rec); n != 7 {
+		t.Fatalf("after a second run %d of the 7 changes are open", n)
 	}
 }
