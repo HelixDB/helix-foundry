@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	worker "github.com/helixdb/helix-foundry/backend/workers/foundry-findings-worker"
 )
@@ -16,6 +17,16 @@ const dumpMeasureLine = `{"key":"count|Invoice","identity":"count|Invoice","fami
 	`"load_id":"load1","load_rev":7,"version_id":"v1","asked_on":"2026-11-03","prev_basis":"b","prev_answer":{"kind":"query","query_echo":{},"result":{"kind":"count","count":412},"stats":{"matched":1,"patterns":1,"terminal":"store"}},` +
 	`"prev_unfilled":false,"prev_time_dependent":false,"prev_load_id":"load0","prev_load_rev":3,"prev_version_id":"v1","prev_asked_on":"2026-10-27"}`
 
+// leadBody is the body_json of a lead of the entity `subject` whose identifier prop reads `identity`.
+func leadBody(t *testing.T, subject, identity string) string {
+	t.Helper()
+	raw, err := findings.MarshalBody(findings.Lead{Goal: "g", Subject: findings.EntityRef{Type: "Company", ID: subject}, Identity: identity, Match: []findings.ClaimID{"match.company"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func TestAssembleAndRecordAgain(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) {
@@ -24,11 +35,11 @@ func TestAssembleAndRecordAgain(t *testing.T) {
 		}
 	}
 	write("run1.measures.jsonl", dumpMeasureLine)
-	write("run1.findings.jsonl", `{"fingerprint":"f1","kind":"lead","family":"hunt","origin":"seeded","challenge":"none","status":"new","goal_id":"g","subject_id":"a.example","text_json":[{"text":"x"}],"body_json":{},"targets_json":[],"quoted_docs":[]}`+"\n"+
-		`{"fingerprint":"f2","kind":"lead","family":"hunt","origin":"seeded","challenge":"none","status":"dismissed","goal_id":"g","subject_id":"b.example","text_json":[],"body_json":{},"targets_json":[],"quoted_docs":[]}`)
+	write("run1.findings.jsonl", `{"fingerprint":"f1","kind":"lead","family":"hunt","origin":"seeded","challenge":"none","status":"new","goal_id":"g","subject_id":"sC-00191","text_json":[{"text":"x"}],"body_json":`+leadBody(t, "sC-00191", "a.example")+`,"targets_json":[],"quoted_docs":[]}`+"\n"+
+		`{"fingerprint":"f2","kind":"lead","family":"hunt","origin":"seeded","challenge":"none","status":"dismissed","goal_id":"g","subject_id":"sC-00007","text_json":[],"body_json":`+leadBody(t, "sC-00007", "b.example")+`,"targets_json":[],"quoted_docs":[]}`)
 	write("run1.runs.jsonl", `{"id":"r1","load_id":"load1","load_rev":7,"version_id":"v1","asked_on":"2026-11-03","status":"published","coverage":{}}`)
 	write("run1.goals.jsonl", `{"id":"g","last_hunt":{"outcome":"ran","reached":40,"of":50,"success_coverage":0.5},"variants_json":null}`)
-	write("run2.findings.jsonl", `{"fingerprint":"f1","kind":"lead","status":"new","subject_id":"a.example","text_json":[],"body_json":{},"targets_json":[],"quoted_docs":["quote"]}`)
+	write("run2.findings.jsonl", `{"fingerprint":"f1","kind":"lead","status":"new","subject_id":"sC-00191","text_json":[],"body_json":`+leadBody(t, "sC-00191", "a.example")+`,"targets_json":[],"quoted_docs":["quote"]}`)
 	write("index.json", `{"fixture":"vc","recordings":[{"name":"vc.noai","phases":["run1","run2"]}]}`)
 	idx, err := LoadIndex(dir)
 	if err != nil {
@@ -40,7 +51,8 @@ func TestAssembleAndRecordAgain(t *testing.T) {
 	}
 	r := recs["vc.noai"]
 	// the last phase has no measures: its recording is of its findings, and each phase's open leads are a run
-	if len(r.Runs) != 2 || r.Runs[0].Leads[0] != "a.example" || len(r.Runs[0].Leads) != 1 || !r.Leads[0].CitesQuote {
+	// a lead is told by the identity its body carries (a domain), never by the engine's entity id in subject_id
+	if len(r.Runs) != 2 || r.Runs[0].Leads[0] != "a.example" || len(r.Runs[0].Leads) != 1 || !r.Leads[0].CitesQuote || r.Leads[0].Domain != "a.example" {
 		t.Fatalf("%+v", r)
 	}
 	idx.Recordings[0].Phases = []string{"run1"}
@@ -68,6 +80,23 @@ func TestAssembleAndRecordAgain(t *testing.T) {
 	back, err := LoadDir(out)
 	if err != nil || back["vc.noai"].AskedOn != "2026-11-03" {
 		t.Fatalf("%v", err)
+	}
+}
+
+// A lead whose body carries no identity cannot be scored by it: the recorder stops rather than guess one.
+func TestAssembleRefusesALeadWithoutAnIdentity(t *testing.T) {
+	for name, body := range map[string]string{"no body": `{}`, "empty identity": leadBody(t, "sC-00191", ""), "not a lead": `{"kind":"insight","claims":[]}`} {
+		dir := t.TempDir()
+		line := `{"fingerprint":"f1","kind":"lead","status":"new","subject_id":"sC-00191","text_json":[],"body_json":` + body + `,"targets_json":[],"quoted_docs":[]}`
+		for file, content := range map[string]string{"p.findings.jsonl": line, "index.json": `{"fixture":"vc","recordings":[{"name":"x","phases":["p"]}]}`} {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(content+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		idx, _ := LoadIndex(dir)
+		if _, err := Assemble(dir, idx, nil); err == nil || !strings.Contains(err.Error(), "identity") && !strings.Contains(err.Error(), "body") {
+			t.Fatalf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -151,7 +180,12 @@ func TestAssembleHoldsThePlanAndTheLoadsInputs(t *testing.T) {
 		}
 		plan := func(v PlanVersion, day string, syncs map[string]string) (json.RawMessage, error) {
 			asked.v, asked.day, asked.syncs, asked.called = v, day, syncs, asked.called+1
-			return json.RawMessage(`{"kind":"measures","measures":[],"fills":{"Account":["` + ontologyagentSource(connector, "accounts") + `"]},"ends":{"Account":"2026-11-03"},"preds":[],"left_out":0,"refused":[]}`), nil
+			// the engine lists sources by id, which hash the connector: the two runs list the same two in opposite orders
+			a, c := ontologyagentSource(connector, "accounts"), ontologyagentSource(connector, "crm")
+			if connector == "01CONNECTOR-B" {
+				a, c = c, a
+			}
+			return json.RawMessage(`{"kind":"measures","measures":[{"measure_key":"k","sources":["` + c + `","` + a + `"]}],"fills":{"Account":["` + a + `","` + c + `"]},"ends":{"Account":"2026-11-03"},"preds":[],"left_out":0,"refused":[]}`), nil
 		}
 		got, err := Assemble(dir, idx, plan)
 		if err != nil {
@@ -172,6 +206,9 @@ func TestAssembleHoldsThePlanAndTheLoadsInputs(t *testing.T) {
 		t.Fatalf("a run on another connector is another file:\n%s\n%s", ja, jb)
 	}
 	r := recs[0]
+	if !strings.Contains(string(r.Plan), `"fills":{"Account":["src_accounts","src_crm"]}`) || !strings.Contains(string(r.Plan), `"sources":["src_accounts","src_crm"]`) {
+		t.Fatalf("the plan's source lists are sorted by name: %s", r.Plan)
+	}
 	if !strings.Contains(string(r.Plan), `"src_accounts"`) || strings.Contains(string(r.Plan), "src_0") || !strings.HasPrefix(r.Measures[0].Key, "stated|Account|src_accounts|src_crm") {
 		t.Fatalf("sources are named by table: %s %s", r.Plan, r.Measures[0].Key)
 	}

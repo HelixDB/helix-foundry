@@ -17,7 +17,9 @@ func TestGatesWithoutRecordings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows := Gates(context.Background(), newPaths(root), true)
+	p := newPaths(root)
+	p.testdata = t.TempDir() // the committed recordings are scored by the gates command, whose failures are findings, not CI's
+	rows := Gates(context.Background(), p, true)
 	byGate := map[string]score.Row{}
 	for _, r := range rows {
 		byGate[r.Gate] = r

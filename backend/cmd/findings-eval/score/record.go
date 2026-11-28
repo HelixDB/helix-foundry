@@ -322,8 +322,44 @@ func attachInputs(rec *Recording, last Phase, plan PlanReader) error {
 		return err
 	}
 	sort.Slice(renamed.Measures, func(i, j int) bool { return renamed.Measures[i].Key < renamed.Measures[j].Key })
+	if renamed.Plan, err = sortedSources(renamed.Plan); err != nil {
+		return fmt.Errorf("recording %s: plan: %w", rec.Name, err)
+	}
 	*rec = renamed
 	return nil
+}
+
+// sortedSources sorts the plan's source lists (each measure's `sources` and each type's `fills`) by name: the engine
+// lists a type's sources in the order of their ids, which hash the connector's id and so differ on every stack run,
+// and the order means nothing (a lead's "no Deal recorded in a or b" is the one place it shows).
+func sortedSources(plan json.RawMessage) (json.RawMessage, error) {
+	if len(plan) == 0 || string(plan) == "null" {
+		return plan, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(plan))
+	dec.UseNumber()
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil {
+		return nil, err
+	}
+	sortAll := func(v any) {
+		if list, ok := v.([]any); ok {
+			sort.Slice(list, func(i, j int) bool { a, _ := list[i].(string); b, _ := list[j].(string); return a < b })
+		}
+	}
+	if ms, ok := doc["measures"].([]any); ok {
+		for _, m := range ms {
+			if m, ok := m.(map[string]any); ok {
+				sortAll(m["sources"])
+			}
+		}
+	}
+	if fills, ok := doc["fills"].(map[string]any); ok {
+		for _, list := range fills {
+			sortAll(list)
+		}
+	}
+	return json.Marshal(doc)
 }
 
 // readTypes are the types a query read starts at and steps to: a measure row has no types column.
@@ -399,16 +435,35 @@ func (f dumpFinding) published() Published {
 	return p
 }
 
+// leadIdentity is the identity a lead is about: the value of the goal's identifier prop (a domain) that the lead's own
+// body carries, the product's lead identity. The subject_id column is the engine's entity id (sC-00191), not it.
+func (f dumpFinding) leadIdentity() (string, error) {
+	body, err := findings.ParseBody(f.Body)
+	if err != nil {
+		return "", fmt.Errorf("lead %s: body: %w", f.Fingerprint, err)
+	}
+	lead, ok := body.(findings.Lead)
+	if !ok || lead.Identity == "" {
+		return "", fmt.Errorf("lead %s: its body carries no identity", f.Fingerprint)
+	}
+	return lead.Identity, nil
+}
+
 // openLeads are a phase's leads that are not dismissed, by the identity they are about.
-func (p Phase) openLeads() []string {
+func (p Phase) openLeads() ([]string, error) {
 	var out []string
 	for _, f := range p.Findings {
-		if f.Kind == "lead" && f.Status != "dismissed" && f.SubjectID != nil {
-			out = append(out, *f.SubjectID)
+		if f.Kind != "lead" || f.Status == "dismissed" {
+			continue
 		}
+		id, err := f.leadIdentity()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, id)
 	}
 	sort.Strings(out)
-	return out
+	return out, nil
 }
 
 // variantsOf reads a goal's variants_json: `[{"fingerprint", "why", "new", "samples":[{"id"}], "delta"?, "criteria", "state":{"k"}}]`.
@@ -503,15 +558,23 @@ func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, err
 		sort.Slice(rec.Measures, func(i, j int) bool { return rec.Measures[i].Key < rec.Measures[j].Key })
 		for _, f := range last.Findings {
 			rec.Published = append(rec.Published, f.published())
-			if f.Kind == "lead" && f.Status != "dismissed" && f.SubjectID != nil {
-				rec.Leads = append(rec.Leads, Lead{Domain: *f.SubjectID, Status: f.Status, CitesQuote: len(f.QuotedDocs) > 2})
+			if f.Kind == "lead" && f.Status != "dismissed" {
+				id, err := f.leadIdentity()
+				if err != nil {
+					return nil, fmt.Errorf("recording %s: %w", e.Name, err)
+				}
+				rec.Leads = append(rec.Leads, Lead{Domain: id, Status: f.Status, CitesQuote: len(f.QuotedDocs) > 2})
 			}
 		}
 		sort.Slice(rec.Published, func(i, j int) bool { return rec.Published[i].Fingerprint < rec.Published[j].Fingerprint })
 		sort.Slice(rec.Leads, func(i, j int) bool { return rec.Leads[i].Domain < rec.Leads[j].Domain })
 		if len(e.Phases) > 1 {
 			for _, p := range phases {
-				rec.Runs = append(rec.Runs, RunLeads{Leads: p.openLeads()})
+				open, err := p.openLeads()
+				if err != nil {
+					return nil, fmt.Errorf("recording %s: %w", e.Name, err)
+				}
+				rec.Runs = append(rec.Runs, RunLeads{Leads: open})
 			}
 		}
 		for _, g := range last.Goals {
