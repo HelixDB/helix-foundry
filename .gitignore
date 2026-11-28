@@ -30,3 +30,6 @@ coverage
 
 # The 5,000-company fixture: 5k.sha256 pins it, vc-fund.mjs --scale 5k writes it
 /tests/findings/vc/5k/
+
+# The eval command built in place (go build inside backend/cmd/findings-eval)
+/backend/cmd/findings-eval/findings-eval
