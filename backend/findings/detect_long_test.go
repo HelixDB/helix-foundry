@@ -344,3 +344,12 @@ func TestLongSeriesBucketsAndDeparture(t *testing.T) {
 		require.Empty(t, out.Departures)
 	})
 }
+
+// A date prop's days are measures of the long_trend family, which no test counts: only a series is one.
+func TestDateValuesAddNoTest(t *testing.T) {
+	f := newFixture()
+	f.add("values|Deal|created_at", model.FamilyLongTrend, "Deal", groupsAnswer(1, "2023-06-01", 300), nil)
+	f.add("series|Deal|created_at|month|count", model.FamilyLongTrend, "Deal", countAnswer(5), nil)
+	d := &dctx{in: f.in()}
+	require.Equal(t, 2, d.countTests(), "the series' two tests, not the days'")
+}

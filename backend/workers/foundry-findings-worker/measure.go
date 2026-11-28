@@ -2,6 +2,8 @@ package foundryfindingsworker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,7 +65,7 @@ func (rc *runCtx) measure(ctx context.Context) error {
 	// them again: their rows are kept and a finding resting on one is not "no longer measurable".
 	rc.adhocKeys, rc.adhocShapes = map[string]bool{}, map[string]bool{}
 	for key, m := range last {
-		if k := findings.KeyParts(key)[0]; k == "segmented" || k == "stated" {
+		if k := findings.KeyParts(key)[0]; k == "segmented" || k == "stated" || k == "values" && m.Family == model.FamilyLongTrend {
 			rc.adhocKeys[key] = true
 			rc.adhocShapes[shapeOf(m.Read)] = true
 		}
@@ -120,6 +122,9 @@ func (rc *runCtx) measure(ctx context.Context) error {
 	if stopped == nil {
 		stopped = rc.segments(ctx, last, fresh, byKey, &sel)
 	}
+	if stopped == nil {
+		stopped = rc.dateValues(ctx, last, fresh, &sel)
+	}
 	if errors.Is(stopped, ErrStale) {
 		return ErrStale // what was read belongs to a load that is gone: nothing of it is saved
 	}
@@ -166,7 +171,7 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 		return nil
 	}
 	keys = keys[:min(len(keys), ontologyagent.MaxMeasureKeys)]
-	rc.adhocKeys = make(map[string]bool, len(keys))
+	maps.DeleteFunc(rc.adhocKeys, func(k string, _ bool) bool { p := findings.KeyParts(k)[0]; return p == "segmented" || p == "stated" })
 	for _, k := range keys {
 		rc.adhocKeys[k] = true
 	}
@@ -219,6 +224,45 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 	}
 	planned = segmentOrder(planned, last, rc.open, rc.state)
 	planned = planned[:min(len(planned), maxSegmentKeys)]
+	sel.Picked = append(sel.Picked, planned...)
+	rc.cnt.Selected = len(sel.Picked)
+	return rc.read(ctx, findings.Batch(planned), fresh)
+}
+
+// dateValues reads the days each date prop of a series holds its rows on, as the `values|T|P` measure the bulk-date
+// guard reads. The engine plans `values` of text props only, so this is the same count grouped by the date that a
+// hunt reads for its columns (dayCountsQuery). A column read on this load state is not read again; one that could
+// not be read is a skip, and its series are then tested without the guard's days only if the detector finds none.
+func (rc *runCtx) dateValues(ctx context.Context, last, fresh map[string]findings.Measure, sel *findings.Selection) error {
+	var planned []findings.Planned
+	seen := map[string]bool{}
+	for _, series := range slices.Sorted(maps.Keys(fresh)) {
+		m := fresh[series]
+		parts := findings.KeyParts(series)
+		if m.Family != model.FamilyLongTrend || parts[0] != "series" || len(parts) < 3 {
+			continue
+		}
+		key := "values|" + parts[1] + "|" + parts[2]
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		rc.adhocKeys[key] = true
+		if old, ok := last[key]; ok && old.State == rc.state {
+			fresh[key] = old
+			rc.adhocShapes[shapeOf(old.Read)] = true
+			continue
+		}
+		query := jsonOf(dayCountsQuery(parts[1], parts[2]))
+		pl := findings.Planned{Key: key, Identity: findings.IdentityOf(key), Family: model.FamilyLongTrend, Types: m.Types, Query: query, Terminal: findings.TerminalStore}
+		sum := sha256.Sum256([]byte(shapeOf(pl.Read())))
+		pl.Basis = hex.EncodeToString(sum[:])
+		rc.adhocShapes[shapeOf(pl.Read())] = true
+		planned = append(planned, pl)
+	}
+	if len(planned) == 0 {
+		return nil
+	}
 	sel.Picked = append(sel.Picked, planned...)
 	rc.cnt.Selected = len(sel.Picked)
 	return rc.read(ctx, findings.Batch(planned), fresh)

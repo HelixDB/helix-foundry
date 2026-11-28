@@ -859,6 +859,17 @@ func (rc *runCtx) gatedLead(c findings.Candidate, run findings.Run, g findings.G
 // topBulkDays is how many days a date column's read keeps: the engine's TOP_VALUES.
 const topBulkDays = 20
 
+// dayCountsQuery counts a type's rows by a date column, the top days: the read of a column's import days.
+func dayCountsQuery(ty, prop string) map[string]any {
+	return map[string]any{
+		"start": map[string]any{"type": ty, "where": []any{}},
+		"return": map[string]any{"aggregate": map[string]any{
+			"fns": []string{"count"}, "at": 0, "prop": "name",
+			"group_by": map[string]any{"at": 0, "prop": prop}, "limit": topBulkDays,
+		}},
+	}
+}
+
 // bulkDays are the import days of each date column of the criteria, by criterion name: a day that ≥ 5% (and ≥ 20)
 // of its column's rows hold, which no lead date claim rests on. The engine plans a `values` measure of text props
 // only, so the day counts are the same read made on the date prop itself (a count grouped by it, the top days),
@@ -886,13 +897,7 @@ func (rc *runCtx) bulkDays(ctx context.Context, crit findings.Criteria) (map[str
 	if len(need) > 0 {
 		items := make([]json.RawMessage, len(need))
 		for i, c := range need {
-			items[i] = jsonOf(map[string]any{"query": map[string]any{
-				"start": map[string]any{"type": c.ty, "where": []any{}},
-				"return": map[string]any{"aggregate": map[string]any{
-					"fns": []string{"count"}, "at": 0, "prop": "name",
-					"group_by": map[string]any{"at": 0, "prop": c.prop}, "limit": topBulkDays,
-				}},
-			}})
+			items[i] = jsonOf(map[string]any{"query": dayCountsQuery(c.ty, c.prop)})
 		}
 		outcomes, err := rc.readAll(ctx, items)
 		if err != nil {

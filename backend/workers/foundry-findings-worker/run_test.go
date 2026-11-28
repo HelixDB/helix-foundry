@@ -120,3 +120,21 @@ func TestSourceGapCountsAreNamedAndRead(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"stated|Invoice|src_a|src_b", "stated|Invoice|src_a|", "stated|Invoice|src_b|"}, keys)
 }
+
+// The engine plans `values` of text props only, so a series' date prop has its days read as the same count grouped
+// by the date a hunt reads, saved as `values|T|P` where the bulk-date guard finds it.
+func TestDateValuesOfASeriesAreReadAndKept(t *testing.T) {
+	fx := newFixture(t)
+	fx.measure(planEntry{key: "series|Deal|created_at|month|count", family: "long_trend", types: []string{"Deal"}, query: countQuery("Deal", "series"), answer: countAnswer(900)})
+	days := `{"kind":"query","query_echo":{},"result":{"kind":"fold","total":{"values":900,"results":{"count":900}},"groups":[{"key":"2023-06-01","values":300,"results":{"count":300}}],"total_groups":1},"stats":{"matched":0,"patterns":0,"terminal":"store"}}`
+	fx.reads[compact(`{"query":`+string(jsonOf(dayCountsQuery("Deal", "created_at")))+`}`)] = days
+	end := fx.run(model.FoundryFindingsFull)
+	require.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+	require.Len(t, fx.db.saved, 1)
+	var keys []string
+	for _, m := range fx.db.saved[0].Measures {
+		keys = append(keys, m.Key)
+	}
+	assert.Contains(t, keys, "values|Deal|created_at")
+	assert.Contains(t, fx.db.saved[0].Planned, "values|Deal|created_at", "kept while its series is planned")
+}

@@ -144,7 +144,9 @@ func (d *dctx) countTests() int {
 		case model.FamilyCycleTime, model.FamilyOutlier, model.FamilyCohort:
 			n++
 		case model.FamilyLongTrend:
-			n += 2
+			if KeyParts(m.Key)[0] != "values" { // a date prop's days feed the bulk guard and are no test
+				n += 2
+			}
 		}
 	}
 	return max(n, 1)
