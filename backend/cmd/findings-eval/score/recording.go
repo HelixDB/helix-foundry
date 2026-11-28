@@ -208,6 +208,11 @@ func (r Recording) Replay() (Replay, error) {
 	}
 	baseLoads := map[string]bool{}
 	for _, m := range r.Measures {
+		// a measure of an earlier load that this load did not read again is not what the run detects on: the worker
+		// detects on the measures it read (or found unchanged) on the load's own state, and the gate refuses the rest
+		if m.LoadID != "" && r.LoadID != "" && m.LoadID != r.LoadID {
+			continue
+		}
 		mAsked := asked
 		if m.AskedOn != "" {
 			if mAsked, err = findings.ParseDay(m.AskedOn); err != nil {

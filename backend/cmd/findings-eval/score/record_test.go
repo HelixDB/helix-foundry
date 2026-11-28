@@ -280,3 +280,28 @@ func TestChangedTypesComparesSetsWhenADocumentSourceFillsTheType(t *testing.T) {
 		t.Fatal("inputs unknown on both sides leave nothing to compare")
 	}
 }
+
+// A measure the last load did not read again is a measure of an earlier load: it is not what the run detects on.
+func TestReplayLeavesOutMeasuresOfEarlierLoads(t *testing.T) {
+	rec := contactCount(471, 371, "version-1")
+	rec.LoadID, rec.AskedOn = "load-2", "2026-11-03"
+	rec.Measures[0].LoadID, rec.Measures[0].Base.LoadID, rec.Measures[0].Base.AskedOn = "load-2", "load-1", "2026-10-27"
+	rec.Measures[0].Read = json.RawMessage(`{"query":{"start":{"type":"Contact","where":[],"ids":null,"text":null},"return":{"count":{"distinct_at":null}},"tag":"c"}}`)
+	rec.Measures[0].Basis, rec.Measures[0].Base.Basis = "b", "b"
+	rec.Measures[0].Base.VersionID = "version-2"
+	rec.Plan = json.RawMessage(`{"kind":"measures","measures":[],"fills":{},"ends":{"Contact":"2026-11-03"},"preds":[],"left_out":0,"refused":[]}`)
+	read := func(rec Recording) int {
+		rep, err := rec.Replay()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(rep.Observed)
+	}
+	if read(rec) == 0 {
+		t.Fatal("the control: a measure of the load itself is detected on")
+	}
+	rec.Measures[0].LoadID = "load-1"
+	if n := read(rec); n != 0 {
+		t.Fatalf("a measure of load-1 in a recording of load-2 made %d signals", n)
+	}
+}
