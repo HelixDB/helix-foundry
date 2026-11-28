@@ -328,7 +328,7 @@ async function upload(setId: string, dir: string, prefix: string) {
       mediaType: "text/markdown",
       sizeBytes: String(bytes.length),
       sha256: createHash("sha256").update(bytes).digest("hex"),
-      clientToken: `rec-${file}`,
+      clientToken: `rec-${createHash("sha256").update(file).digest("hex").slice(0, 40)}`,
       setId,
     });
     if (!created.upload) continue;
