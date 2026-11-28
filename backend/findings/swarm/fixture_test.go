@@ -129,7 +129,7 @@ func testScene() Scene {
 		Kind: findings.Metric{Query: json.RawMessage(`{"start":{"type":"Account","where":[{"prop":"name","op":"=","value":"Acme"}]},"return":{"count":{"distinct_at":0}}}`), Pointer: "/count"}}
 	return Scene{
 		Stamp: stamp, Tests: 1, Schema: testSchema(), Names: findings.PlainNames{},
-		Plan:  findings.Plan{Fills: map[string][]string{"Invoice": {"src1"}}, Preds: map[string]findings.PredInfo{"late_payer": {Name: "late_payer", Kind: "derived"}, "link:invoice_for": {Name: "link:invoice_for", Kind: "link"}}},
+		Plan:  findings.Plan{Fills: map[string][]string{"Invoice": {"src1"}}, Preds: map[string]findings.PredInfo{"derived:late_payer": {Name: "derived:late_payer", Kind: "derived"}, "link:invoice_for": {Name: "link:invoice_for", Kind: "link"}}},
 		Syncs: map[string]findings.Day{"src1": today},
 		Goals: map[findings.GoalID]findings.Goal{"g1": goal}, Now: today.Time(), PromptVersion: "p1", Model: "m1",
 	}

@@ -87,7 +87,7 @@ const decisionExample = `{"kind":"decision","family":"flags","claims":[{"kind":"
 // goalMethod is how a goal lens reaches a decision, which the schema alone does not say.
 const goalMethod = `
 
-A decision serves a goal of your first message (give its id) and rests on claims (rests_on names them: c1, c2 ...). To act on what a rule flags: count what the rule flags, read a few of its entities with a rows query, explain the rule for one of them (explain {"pred":RULE,"args":[{"type":T,"id":handle}]}), cite that explain in a holds claim ("e" and "why" both its handle) and aim "targets" at handles a cited read shows. Code, not you, adds what would flip the decision, by asking the engine which premises' removal would end it. Example:
+A decision serves a goal of your first message (give its id) and rests on claims (rests_on names them: c1, c2 ...). To act on what a rule flags: count what the rule flags, read a few of its entities with a rows query, explain the rule for one of them (explain {"pred":"derived:RULE","args":[{"type":T,"id":handle}]}; the version lists a rule as derived:RULE, a constraint as violation:C, a link as link:L, and a name slot takes the bare RULE), cite that explain in a holds claim ("e" and "why" both its handle) and aim "targets" at handles a cited read shows. Code, not you, adds what would flip the decision, by asking the engine which premises' removal would end it. Example:
 `
 
 // agentSystem is a lens agent's fixed instructions.

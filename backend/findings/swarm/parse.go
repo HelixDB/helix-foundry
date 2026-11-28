@@ -454,10 +454,13 @@ func (b *build) unit(kind, slot string, in slotIn) (findings.Unit, error) {
 			}
 			return findings.UnitName{Kind: findings.NameProp, Type: n.Type, Name: n.Name}, nil
 		case "rule", "link":
-			if _, ok := sc.Plan.Preds[n.Name]; !ok {
-				if _, ok := sc.Plan.Preds["link:"+n.Name]; !ok {
-					return nil, refuse("slot %s: %q is not a %s of the version", slot, n.Name, n.Kind)
-				}
+			// the plan names a predicate by its kind: derived:<rule>, violation:<constraint>, link:<link>
+			prefixes := []string{"derived:", "violation:", "relation:"}
+			if n.Kind == "link" {
+				prefixes = []string{"link:"}
+			}
+			if !slices.ContainsFunc(prefixes, func(p string) bool { _, ok := sc.Plan.Preds[p+n.Name]; return ok }) {
+				return nil, refuse("slot %s: %q is not a %s of the version: write the name without its %s prefix", slot, n.Name, n.Kind, strings.Join(prefixes, " "))
 			}
 			kind := findings.NameRule
 			if n.Kind == "link" {

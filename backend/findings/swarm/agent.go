@@ -227,7 +227,7 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 				return toolResult{content: `{"accepted":true}`, end: true}
 			case findings.Rejected:
 				// only the reason is shown: the gate's detail may quote graph strings
-				return a.refused(&rep, proposals, string(v.Reason), &Refusal{"the gate rejected it: " + string(v.Reason)})
+				return a.refused(&rep, proposals, string(v.Reason), &Refusal{"the gate rejected it: " + string(v.Reason) + gateAdvice[v.Reason]})
 			}
 			return fail("the gate gave no verdict")
 		}
@@ -251,4 +251,18 @@ func (a *actor) refused(rep *agentRun, n int, reason string, err error) toolResu
 	r := fail("%v", err)
 	r.end = n >= MaxProposals
 	return r
+}
+
+// gateAdvice says what to change for each reason the gate rejects a proposal, in words that hold no data: the gate's own
+// detail may quote graph strings and is never shown.
+var gateAdvice = map[findings.Reason]string{
+	findings.SmallSample:  " (a min_support claim's records fall below the floor: read a larger group, or end with nothing)",
+	findings.ClaimFalse:   " (a claim does not hold on the answers you cite: state only what they show)",
+	findings.BadConst:     " (a named threshold is not one this finding may use: compare to the thresholds of its family, min_support to n_min)",
+	findings.UntiedNumber: " (a slot shows a number no claim of yours holds: bind it to an operand over reads your claims cite)",
+	findings.Unaimed:      " (a target is in no answer you cite: aim only at entities a cited read shows)",
+	findings.Unflippable:  " (a decision needs a flip: rest it on a holds claim over an explain read, or on a threshold claim)",
+	findings.BadText:      " (an option or tradeoff holds a number, a name or a word the data uses: write it with plain other words)",
+	findings.Unfilled:     " (a read depends on a property that is mostly empty: use another)",
+	findings.Inadmissible: " (a cited read is not one the gate can replay: cite reads you made or were given)",
 }

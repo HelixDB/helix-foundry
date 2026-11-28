@@ -386,6 +386,24 @@ func TestOptionWordsFromAnswersAreRefused(t *testing.T) {
 	}
 }
 
+// A proposal the gate rejects comes back with the reason and what to change, never the gate's own detail.
+func TestGateRejectionIsAdvised(t *testing.T) {
+	w := newWorld()
+	bad := signalProposal()
+	bad["claims"].([]any)[1].(obj)["r"] = obj{"const": "fresh.days"}
+	ask := &scripted{steps: []step{
+		turn(100, 10, use("query", queryCall())),
+		turn(100, 10, use("propose", mustJSON(t, bad))),
+		turn(100, 10, use("nothing", `{"reason":"not_actionable"}`)),
+	}}
+	env, _, _ := testEnv(w, ask, concede())
+	res, _ := RunSwarm(context.Background(), env, Input{Signals: scored(flagSignal(t))})
+	rs := ask.resultsAfter(1)
+	if len(res.Proposals) != 0 || len(rs) != 1 || !rs[0].IsError || !strings.Contains(rs[0].Content, "the gate rejected it: bad_const (a named threshold is not one") {
+		t.Fatalf("%+v %+v", res.Proposals, rs)
+	}
+}
+
 // ---- reads ----
 
 func TestReadOutcomesAreResultsNotErrors(t *testing.T) {
