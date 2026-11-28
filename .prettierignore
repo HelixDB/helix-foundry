@@ -18,3 +18,5 @@ agent-host/dist
 # The planted fixtures, byte for byte as their generators write them
 local/acme/eval
 tests/findings/vc
+# The seeded labels, byte for byte as findings-eval labels writes them
+tests/findings/acme/labels.json
