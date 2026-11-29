@@ -4,7 +4,7 @@
 - Domain: tarnjetsamplesystems.example
 - Deal: D-00006
 - Date: 2023-08-09
-- Partner: Cedar Partner
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

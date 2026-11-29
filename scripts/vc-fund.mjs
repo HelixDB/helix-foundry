@@ -205,10 +205,10 @@ const LAST = [
 const PARTNERS = [
   ["P1", "Alder Partner"],
   ["P2", "Birch Partner"],
-  ["P3", "Cedar Partner"],
+  ["P3", "Flint Partner"],
   ["P4", "Dune Partner"],
   ["P5", "Ember Partner"],
-  ["P6", "Flint Partner"],
+  ["P6", "Cedar Partner"],
 ];
 // The canonical sectors, and how the CRM spells each.
 const SECTORS = {
@@ -1276,9 +1276,10 @@ function owners() {
  * finished tables, so the deal memos that name the owner are written after it.
  */
 function leanOwners() {
-  const r = evaluate({ ...tbl, crm_companies: crmTable() }, press, ANCHOR, specOf());
+  // the hunt's miss-pattern read counts the leads its screen passes, the bulk-imported ones too (the proof drops them
+  // after), and every pass of a company that fits the thesis
+  const r = evaluate({ ...tbl, crm_companies: crmTable() }, press, ANCHOR, { ...specOf(), ignoreBulk: true });
   const leadIds = new Set([...r.leads.values()].map((l) => l.company_id));
-  // the hunt's read counts every pass of a company that fits the thesis, the bulk-imported ones too
   const spec = specOf();
   const want = (v, any) => any === "*" || v === any;
   const fitting = new Set(
@@ -1299,8 +1300,8 @@ function leanOwners() {
   const matched = tbl.deals.filter((d) => d.status === "passed" && fitting.has(d.company_id));
   const leads = shuffled(matched.filter((d) => leadIds.has(d.company_id)));
   const rest = shuffled(matched.filter((d) => !leadIds.has(d.company_id)));
-  const mine = Math.max(Math.round(20 * K), Math.round(0.34 * matched.length));
-  const mineLeads = Math.min(leads.length, Math.round(0.8 * leads.length));
+  const mineLeads = Math.round(0.75 * leads.length);
+  const mine = Math.max(Math.round(20 * K), mineLeads + Math.round(0.1 * matched.length));
   const own = new Set([...leads.slice(0, mineLeads), ...rest.slice(0, mine - mineLeads)]);
   for (const d of matched) {
     d.partner_id = own.has(d) ? "P3" : pick(["P1", "P2", "P4", "P5", "P6"]);
@@ -1589,6 +1590,8 @@ function evaluate(t, pressRows, asof, spec) {
     announced_on: bulkDays(t.funding_rounds.map((r) => r.announced_on)),
     press: bulkDays(pressRows.map((p) => p.on)),
   };
+  // the leads the hunt's screen passes before its proof sets the import days aside (T6 counts them)
+  if (spec.ignoreBulk) for (const k of Object.keys(bulk)) bulk[k] = new Set();
   const want = (v, any) => any === "*" || v === any;
   const out = { subjects: new Set(), leads: new Map(), covered: new Set() };
   const successRows = (c, currencies, press) => {

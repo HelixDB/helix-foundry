@@ -4,7 +4,7 @@
 - Domain: eskpilotsamplelabs.example
 - Deal: D-00151
 - Date: 2020-10-03
-- Partner: Cedar Partner
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

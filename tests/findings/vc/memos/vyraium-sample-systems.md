@@ -4,7 +4,7 @@
 - Domain: vyraiumsamplesystems.example
 - Deal: D-00061
 - Date: 2020-01-27
-- Partner: Flint Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: series_a; region: EU
 

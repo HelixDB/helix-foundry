@@ -4,7 +4,7 @@
 - Domain: tarnkeepsamplelabs.example
 - Deal: D-00073
 - Date: 2019-11-14
-- Partner: Flint Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

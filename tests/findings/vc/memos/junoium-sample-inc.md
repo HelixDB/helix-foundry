@@ -4,7 +4,7 @@
 - Domain: junoiumsampleinc.example
 - Deal: D-00139
 - Date: 2020-11-18
-- Partner: Cedar Partner
+- Partner: Dune Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

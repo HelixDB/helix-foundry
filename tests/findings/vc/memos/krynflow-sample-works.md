@@ -4,7 +4,7 @@
 - Domain: krynflowsampleworks.example
 - Deal: D-00003
 - Date: 2021-10
-- Partner: Cedar Partner
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

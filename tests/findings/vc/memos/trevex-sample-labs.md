@@ -4,7 +4,7 @@
 - Domain: trevexsamplelabs.example
 - Deal: D-00112
 - Date: 2020-04-25
-- Partner: Flint Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: series_a; region: EU
 

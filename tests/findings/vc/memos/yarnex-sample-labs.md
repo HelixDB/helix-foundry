@@ -4,7 +4,7 @@
 - Domain: yarnexsamplelabs.example
 - Deal: D-00040
 - Date: 2019-06-24
-- Partner: Birch Partner
+- Partner: Dune Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

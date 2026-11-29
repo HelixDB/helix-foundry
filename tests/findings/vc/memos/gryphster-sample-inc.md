@@ -4,7 +4,7 @@
 - Domain: gryphstersampleinc.example
 - Deal: D-00007
 - Date: 2023-04-04
-- Partner: Cedar Partner
+- Partner: Dune Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

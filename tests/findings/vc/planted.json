@@ -1550,12 +1550,12 @@
       "partner": "P3",
       "matched_by_owner": {
         "Flint Partner": {
-          "n": 9,
-          "leads": 1
+          "n": 23,
+          "leads": 17
         },
         "Cedar Partner": {
-          "n": 21,
-          "leads": 10
+          "n": 9,
+          "leads": 1
         },
         "Alder Partner": {
           "n": 9,
@@ -1567,36 +1567,36 @@
         },
         "Ember Partner": {
           "n": 10,
-          "leads": 1
+          "leads": 4
         },
         "Birch Partner": {
-          "n": 7,
+          "n": 5,
           "leads": 0
         }
       },
       "by_owner": {
         "Flint Partner": {
-          "n": 7,
-          "leads": 1
+          "n": 14,
+          "leads": 9
         },
         "Cedar Partner": {
-          "n": 17,
-          "leads": 10
+          "n": 8,
+          "leads": 1
         },
         "Alder Partner": {
-          "n": 8,
+          "n": 9,
           "leads": 0
         },
         "Dune Partner": {
-          "n": 3,
+          "n": 5,
           "leads": 1
         },
         "Ember Partner": {
           "n": 8,
-          "leads": 1
+          "leads": 2
         },
         "Birch Partner": {
-          "n": 6,
+          "n": 5,
           "leads": 0
         }
       },

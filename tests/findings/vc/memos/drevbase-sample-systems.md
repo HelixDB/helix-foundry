@@ -4,7 +4,7 @@
 - Domain: drevbasesamplesystems.example
 - Deal: D-00027
 - Date: 2024-01-10
-- Partner: Ember Partner
+- Partner: Alder Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

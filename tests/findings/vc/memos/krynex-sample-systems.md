@@ -4,7 +4,7 @@
 - Domain: krynexsamplesystems.example
 - Deal: D-00028
 - Date: 2024-01-19
-- Partner: Alder Partner
+- Partner: Birch Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

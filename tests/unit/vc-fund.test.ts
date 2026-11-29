@@ -518,10 +518,10 @@ describe("the VC fixture's data", () => {
       .map(([, n]) => n);
     expect(Math.abs(s.T4.fitted_annual_change)).toBeLessThan(0.05);
     expect(Math.max(...series)).toBeGreaterThan(1.6 * Math.min(...series));
-    // T6: Cedar Partner (P3) owns passes that become leads.
+    // T6: Flint Partner (P3) owns passes that become leads (the miss pattern names the owner, and the scorer looks for Flint).
     expect(s.T6.partner).toBe("P3");
     expect(base.partners.find((p) => p.partner_id === "P3")!.name).toBe(
-      "Cedar Partner",
+      "Flint Partner",
     );
   });
 });

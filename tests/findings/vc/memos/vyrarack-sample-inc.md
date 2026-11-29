@@ -4,7 +4,7 @@
 - Domain: vyraracksampleinc.example
 - Deal: D-00102
 - Date: 2020-03-22
-- Partner: Flint Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: pre_seed; region: US
 

@@ -4,7 +4,7 @@
 - Domain: fennstacksamplesoftware.example
 - Deal: D-00072
 - Date: 2020-01-04
-- Partner: Cedar Partner
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

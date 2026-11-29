@@ -4,7 +4,7 @@
 - Domain: gryphworkssamplesoftware.example
 - Deal: D-00035
 - Date: 2018-09-07
-- Partner: Flint Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: seed; region: US
 

@@ -4,7 +4,7 @@
 - Domain: wrenpilotsampleinc.example
 - Deal: D-00120
 - Date: 2020-08-26
-- Partner: Flint Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: seed; region: APAC
 
