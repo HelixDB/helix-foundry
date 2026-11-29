@@ -114,10 +114,7 @@ func rawRanks(ms []Measure) map[string]rawRank {
 			continue
 		}
 		r := rawRank{key: m.Key, ty: parts[1]}
-		_, from, _, err := bucketEcho(a.Answer)
-		if err != nil {
-			continue
-		}
+		_, from, _, echoErr := bucketEcho(a.Answer)
 		var dated uint64
 		for _, x := range g.Groups {
 			r.counted += x.Count
@@ -126,7 +123,7 @@ func rawRanks(ms []Measure) map[string]rawRank {
 			case ok:
 				r.mean += float64(x.Count) * float64(p.Start)
 				dated += x.Count
-			case x.Key == beforeBucket:
+			case x.Key == beforeBucket && echoErr == nil:
 				// rows before the window are earlier than every bucket in it
 				r.mean += float64(x.Count) * float64(from-1)
 				dated += x.Count

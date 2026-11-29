@@ -125,6 +125,30 @@ func TestSegmentedSeriesAreSharesOfTheVolumeSeriesAndBoundedPerRun(t *testing.T)
 	}
 }
 
+// A type's volume series that holds rows before its window is also read by the quarter, planned by its key, as a long
+// trend the run keeps; the monthly one is still the one in the catalogue.
+func TestVolumeSeriesWithRowsBeforeItsWindowIsAlsoReadByTheQuarter(t *testing.T) {
+	fx := newFixture(t)
+	series := `{"kind":"query","query_echo":{},"result":{"kind":"group_count","groups":[{"value":"before","count":225},{"value":"2026-09","count":30}],"total_groups":2},"stats":{"matched":0,"patterns":0,"terminal":"store"}}`
+	quarters := `{"kind":"query","query_echo":{},"result":{"kind":"group_count","groups":[{"value":"2019-Q3","count":24},{"value":"2026-Q3","count":42}],"total_groups":2},"stats":{"matched":0,"patterns":0,"terminal":"store"}}`
+	fx.measure(planEntry{key: "series|Ticket|opened_on|month|count", family: "long_trend", types: []string{"Ticket"}, query: countQuery("Ticket", "series"), answer: series})
+	fx.measure(planEntry{key: "series|Ticket|opened_on|quarter|count", family: "long_trend", types: []string{"Ticket"}, query: countQuery("Ticket", "quarter"), answer: quarters, segment: true})
+	days := `{"kind":"query","query_echo":{},"result":{"kind":"fold","total":{"values":30,"results":{"count":30}},"groups":[{"key":"2026-09-01","values":30,"results":{"count":30}}],"total_groups":1},"stats":{"matched":0,"patterns":0,"terminal":"store"}}`
+	fx.reads[compact(`{"query":`+string(jsonOf(dayCountsQuery("Ticket", "opened_on")))+`}`)] = days
+	end := fx.run(model.FoundryFindingsFull)
+	require.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+	require.Len(t, fx.db.saved, 1)
+	var got []string
+	for _, m := range fx.db.saved[0].Measures {
+		if findings.KeyParts(m.Key)[0] == "series" {
+			got = append(got, m.Key)
+			assert.Equal(t, model.FamilyLongTrend, m.Family, m.Key)
+		}
+	}
+	assert.ElementsMatch(t, []string{"series|Ticket|opened_on|month|count", "series|Ticket|opened_on|quarter|count"}, got)
+	assert.Contains(t, fx.db.saved[0].Planned, "series|Ticket|opened_on|quarter|count", "planned, so the store keeps its row")
+}
+
 // The counts of the source gaps come first, then the windows behind open findings, then those no run has measured,
 // then those of an older load: the same first keys every run would never reach the others.
 func TestSegmentedWindowsGoToTheKeysNeverMeasured(t *testing.T) {

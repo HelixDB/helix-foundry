@@ -66,7 +66,7 @@ func (rc *runCtx) measure(ctx context.Context) error {
 	// them again: their rows are kept and a finding resting on one is not "no longer measurable".
 	rc.adhocKeys, rc.adhocShapes = map[string]bool{}, map[string]bool{}
 	for key, m := range last {
-		if k := findings.KeyParts(key)[0]; k == "segmented" || k == "stated" || k == "values" && m.Family == model.FamilyLongTrend {
+		if k := findings.KeyParts(key)[0]; k == "segmented" || k == "stated" || k == "values" && m.Family == model.FamilyLongTrend || k == "series" && findings.KeyParts(key)[3] != string(findings.GrainMonth) {
 			rc.adhocKeys[key] = true
 			rc.adhocShapes[shapeOf(m.Read)] = true
 		}
@@ -201,12 +201,16 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 		}
 	}
 	windows = append(movedFirst, others...)
-	keys := slices.Concat(findings.StatedKeys(rc.plan.Measures), shares, windows)
+	history := findings.HistoryKeys(have)
+	keys := slices.Concat(findings.StatedKeys(rc.plan.Measures), history, shares, windows)
 	if len(keys) == 0 {
 		return nil
 	}
 	keys = keys[:min(len(keys), ontologyagent.MaxMeasureKeys)]
-	maps.DeleteFunc(rc.adhocKeys, func(k string, _ bool) bool { p := findings.KeyParts(k)[0]; return p == "segmented" || p == "stated" })
+	maps.DeleteFunc(rc.adhocKeys, func(k string, _ bool) bool {
+		p := findings.KeyParts(k)
+		return p[0] == "segmented" || p[0] == "stated" || p[0] == "series" && p[3] != string(findings.GrainMonth)
+	})
 	for _, k := range keys {
 		rc.adhocKeys[k] = true
 	}
@@ -230,7 +234,7 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 	for _, k := range keys {
 		wanted[k] = true
 	}
-	var planned, series []findings.Planned
+	var planned, series, quarters []findings.Planned
 	for _, batch := range batches {
 		item, err := ontologyagent.NewReads(ontologyagent.MeasuresRead{Keys: batch})
 		if err != nil {
@@ -263,7 +267,16 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 			continue
 		}
 		for _, p := range plan.Measures {
-			if !wanted[p.Key] || p.Family != model.FamilySegmentTrend && p.Family != model.FamilySourceGap {
+			if !wanted[p.Key] || p.Family != model.FamilySegmentTrend && p.Family != model.FamilySourceGap && p.Family != model.FamilyLongTrend {
+				continue
+			}
+			// a volume series read at the coarser grain that shows where its history starts
+			if p.Family == model.FamilyLongTrend {
+				if findings.KeyParts(p.Key)[0] == "series" {
+					quarters = append(quarters, p)
+					byKey[p.Key] = p
+					rc.adhocShapes[shapeOf(p.Read())] = true
+				}
 				continue
 			}
 			// the engine files every segmented key under segment_trend; a segment of a series is a long trend's share
@@ -303,6 +316,14 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 		}
 	}
 	planned = append(planned, reads...)
+	// a quarterly series is read again on a new load state or when its newest bucket moved, as a monthly one is
+	for _, p := range quarters {
+		if old, ok := last[p.Key]; ok && old.State == rc.state && !findings.BucketRollover(findings.GrainQuarter, old.AskedOn, rc.asked, rc.ont) {
+			fresh[p.Key] = old
+			continue
+		}
+		planned = append(planned, p)
+	}
 	if len(planned) == 0 {
 		return nil
 	}

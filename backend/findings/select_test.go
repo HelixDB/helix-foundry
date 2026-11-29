@@ -312,3 +312,26 @@ func TestSelectReadsShownSpansFirst(t *testing.T) {
 	got = Select(SelectIn{Plan: plan, Max: 3, Open: map[string]bool{IdentityOf("count|B"): true}, Shown: map[string]bool{"span|A|x|y": true}})
 	require.Equal(t, "count|B", got.Picked[0].Key)
 }
+
+func TestHistoryKeysAreTheQuarterlyVolumeSeriesOfTypesWithRowsBeforeTheWindow(t *testing.T) {
+	from, n := "2021-10-01", 60
+	labels := append([]string{"before"}, monthLabels(from, n)...)
+	series := func(key string, before int) Measure {
+		return measure(key, model.FamilyLongTrend, []string{"Deal"}, seriesAnswer(GrainMonth, from, monthEnd(from, n), labels, append([]int{before}, repeat(14, n)...), 0), newState, today)
+	}
+	cur := map[string]Measure{}
+	for _, m := range []Measure{
+		series("series|Deal|sourced_on|month|count", 225),
+		series("series|Deal|created_at|month|count", 148), // the same rows, listed later: not the volume series
+		series("series|Ticket|opened_on|month|count", 5),  // nothing before the window to see further back
+	} {
+		cur[m.Key] = m
+	}
+	require.Equal(t, []string{"series|Deal|sourced_on|quarter|count"}, HistoryKeys(cur))
+	// once the quarterly one is measured, the type's volume series is still the monthly one
+	q := measure("series|Deal|sourced_on|quarter|count", model.FamilyLongTrend, []string{"Deal"}, seriesAnswer(GrainQuarter, "2016-10-01", "2026-10-01", []string{"2026-Q3"}, []int{42}, 0), newState, today)
+	cur[q.Key] = q
+	require.Equal(t, []string{"series|Deal|sourced_on|quarter|count"}, HistoryKeys(cur))
+	cur["series|Deal|sourced_on|month|count"] = Measure{Key: "series|Deal|sourced_on|month|count", Identity: IdentityOf("series|Deal|sourced_on|month|count"), Family: model.FamilyLongTrend, Outcome: Failed{}}
+	require.Equal(t, []string{"series|Deal|created_at|quarter|count"}, HistoryKeys(cur), "a series that failed is no volume series")
+}

@@ -3,6 +3,7 @@ package findings
 import (
 	"encoding/json"
 	"hash/fnv"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -435,6 +436,48 @@ func ShownSpans(last map[string]Measure) map[string]bool {
 			math.Abs(cur.mean-prior.mean) >= thresholds["cycle.days"].open &&
 			math.Abs(cur.mean-prior.mean)/se >= ZOpen(1) {
 			out[strings.TrimSuffix(key, "|0")] = true
+		}
+	}
+	return out
+}
+
+// HistoryKeys are the quarterly series to read beside the monthly volume series of each type whose rows reach back
+// beyond the monthly window (its "before" bucket holds at least NMin): ten years of quarters show where a history
+// starts, which five years of months cannot. The engine's catalogue plans months alone, and a caller names the
+// quarters; only the volume series is read at the coarser grain (the monthly one stays the one that tells trends and
+// steps, see longSeries.coarse).
+//
+//	HistoryKeys(cur) // ["series|Deal|sourced_on|quarter|count"]
+func HistoryKeys(cur map[string]Measure) []string {
+	best := map[string]rawRank{}
+	for _, r := range rawRanks(slices.Collect(maps.Values(cur))) {
+		if b, ok := best[r.ty]; !ok || r.outranks(b) {
+			best[r.ty] = r
+		}
+	}
+	var out []string
+	for _, ty := range slices.Sorted(maps.Keys(best)) {
+		key := best[ty].key
+		parts := KeyParts(key)
+		if Grain(parts[3]) != GrainMonth {
+			continue
+		}
+		a, ok := cur[key].Usable()
+		if !ok {
+			continue
+		}
+		g, err := a.Groups()
+		if err != nil {
+			continue
+		}
+		var before uint64
+		for _, x := range g.Groups {
+			if x.Key == beforeBucket {
+				before = x.Count
+			}
+		}
+		if before >= NMin {
+			out = append(out, strings.Join([]string{"series", parts[1], parts[2], string(GrainQuarter), "count"}, "|"))
 		}
 	}
 	return out
