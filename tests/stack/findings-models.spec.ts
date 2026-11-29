@@ -99,6 +99,12 @@ test("the swarm's lenses and refuter run on the sample company, and its decision
     findings: written.length,
     lenses: coverage.agent.ended,
     decisions: decisions.length,
+    decisionRows: decisions.map((d) => ({
+      family: d.family,
+      text: ((d.segments ?? []) as Json[])
+        .map((g) => `${g.text ?? ""}${g.value ?? ""}`)
+        .join(""),
+    })),
     verifiedFlips: decisions.map(
       (d) =>
         ((d.decision?.flips ?? []) as Json[]).filter((fl) => fl.verified)
