@@ -202,22 +202,60 @@ func TestSegmentsOfAWindowWhoseTotalMovedAreReadFirst(t *testing.T) {
 	sel, byKey := findings.Selection{}, map[string]findings.Planned{}
 	require.NoError(t, rc.segments(t.Context(), last, fresh, byKey, &sel))
 
-	require.Len(t, sel.Picked, maxSegmentKeys+25, "the moved total's 25 segments and the limit of a run for the others")
-	var first []string
-	for _, p := range sel.Picked[:25] {
-		first = append(first, p.Key)
-	}
-	for _, k := range first {
+	require.Len(t, sel.Picked, maxSegmentKeys, "the moved total's 25 segments and the others, within the one limit")
+	isMoved := func(k string) bool {
 		seg, ok := findings.ParseSegmented(k)
-		require.True(t, ok, k)
-		assert.True(t, strings.HasPrefix(seg.Of, "window|Ty07|ended_on|"), "%s is read before the segments of totals that did not move", k)
+		return ok && strings.HasPrefix(seg.Of, "window|Ty07|ended_on|")
 	}
-	assert.ElementsMatch(t, first, slices.DeleteFunc(slices.Clone(all), func(k string) bool { return !strings.Contains(k, "window%7CTy07%7Cended_on%7C") }))
+	var first []string
+	for _, p := range sel.Picked {
+		if isMoved(p.Key) {
+			first = append(first, p.Key)
+		}
+	}
+	assert.ElementsMatch(t, first, slices.DeleteFunc(slices.Clone(all), func(k string) bool { return !strings.Contains(k, "window%7CTy07%7Cended_on%7C") }), "every segment of the moved total is read")
+	for _, p := range sel.Picked[:3] {
+		assert.True(t, isMoved(p.Key), "%s is read before the segments of totals that did not move", p.Key)
+	}
 	reads, sizes := measuresAsked(t, fx)
 	for i, keys := range reads {
 		assert.LessOrEqual(t, len(keys), ontologyagent.MaxMeasureKeys)
 		assert.LessOrEqual(t, sizes[i], ontologyagent.MaxReadsBytes)
 	}
+}
+
+// When many totals show a change their segments take the run's limit but for a reserve, which is interleaved with them,
+// so a run ended early by the request allowance has read some of the others and they do not starve.
+func TestSegmentsOfMovedTotalsLeaveAReserveForTheOthers(t *testing.T) {
+	_, rc, windows, all := segmentWorld(t, 10)
+	last, fresh := map[string]findings.Measure{}, map[string]findings.Measure{}
+	for k, m := range windows {
+		m.State = findings.LoadState{LoadID: "01OLDLOAD00000000000000AAA", Rev: 1}
+		last[k] = m
+		m.State = rc.state
+		fresh[k] = m
+	}
+	for i := range 10 { // ended_on of every type tripled: 250 keys that moved, 250 that did not
+		k := fmt.Sprintf("window|Ty%02d|ended_on|0", i)
+		m := fresh[k]
+		m.Outcome = findings.Answered{Answer: json.RawMessage(countAnswer(30))}
+		fresh[k] = m
+	}
+	require.Len(t, all, 500)
+	sel := findings.Selection{}
+	require.NoError(t, rc.segments(t.Context(), last, fresh, map[string]findings.Planned{}, &sel))
+	require.Len(t, sel.Picked, maxSegmentKeys)
+	moved := func(k string) bool { return strings.Contains(k, "ended_on") }
+	var nMoved int
+	for i, p := range sel.Picked {
+		if moved(p.Key) {
+			nMoved++
+		}
+		if i < 40 {
+			assert.Equal(t, i%4 != 3, moved(p.Key), "three moved, then one other: %d %s", i, p.Key)
+		}
+	}
+	assert.Equal(t, maxSegmentKeys-segmentReserve, nMoved)
 }
 
 // Windows of a total that shows a change come first in the keys asked, so the limit of keys in a run cuts the others.

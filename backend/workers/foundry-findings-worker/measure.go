@@ -154,9 +154,13 @@ func (rc *runCtx) measure(ctx context.Context) error {
 	return nil
 }
 
-// maxSegmentKeys bounds the segmented windows and source counts a run reads of those its keys plan, and apart from
-// them the segmented windows of the totals that show a change.
-const maxSegmentKeys = 200
+// maxSegmentKeys bounds the segmented windows and source counts a run reads of those its keys plan, the segments of
+// the totals that show a change among them (the plan's limit of 200 measures a run applies to what it adds as it does
+// to the catalogue's). segmentReserve of them are kept for the keys of totals that did not move.
+const (
+	maxSegmentKeys = 200
+	segmentReserve = maxSegmentKeys / 4
+)
 
 // segments plans and reads the measures the engine's catalogue does not name: the segmented windows
 // (segment_trend) and the segmented volume series (long_trend, a value's share of the total) of what the run
@@ -290,8 +294,9 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 			rc.adhocShapes[shapeOf(p.Read())] = true
 		}
 	}
-	// the segments of moved totals are read every load and the others rotate through their own limit, so the totals
-	// that show a change never starve the keys the next runs reach
+	// the segments of moved totals are read every load, and the others keep a reserve of the limit and are interleaved
+	// with them (three to one) so a run ended early by the request allowance has read some of each: the totals that show
+	// a change never starve the keys the next runs reach
 	planned = segmentOrder(planned, last, rc.open, rc.state, moved)
 	var ofMoved, ofRest []findings.Planned
 	for _, p := range planned {
@@ -301,7 +306,17 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 			ofRest = append(ofRest, p)
 		}
 	}
-	planned = slices.Concat(ofMoved[:min(len(ofMoved), maxSegmentKeys)], ofRest[:min(len(ofRest), maxSegmentKeys)])
+	ofMoved = ofMoved[:min(len(ofMoved), maxSegmentKeys-min(len(ofRest), segmentReserve))]
+	ofRest = ofRest[:min(len(ofRest), maxSegmentKeys-len(ofMoved))]
+	planned = planned[:0:0]
+	for len(ofMoved)+len(ofRest) > 0 {
+		n := min(len(ofMoved), 3)
+		planned = append(planned, ofMoved[:n]...)
+		ofMoved = ofMoved[n:]
+		if len(ofRest) > 0 {
+			planned, ofRest = append(planned, ofRest[0]), ofRest[1:]
+		}
+	}
 	// a share is read again only on a new load state or when its series' newest bucket moved (as a series is), and at
 	// most MaxSegmentSeries a run, the keys never measured first
 	var reads []findings.Planned
