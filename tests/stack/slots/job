@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Test box: ~/slots/job <slot> <job> "<cmd>"  runs <cmd> detached in the slot's /work.
+# Log ~/slots/<slot>/logs/<job>.log, exit code ~/slots/<slot>/logs/<job>.rc.
+# The command is stored as /jobs/<job>.cmd, never <job>.sh: a job named like the script it calls
+# ("sh /jobs/flows.sh" as job "flows") used to re-execute itself until "can't fork".
+set -euo pipefail
+s=$1; j=$2; shift 2
+case "$j" in */*|*.cmd|"") echo "bad job name: $j" >&2; exit 2 ;; esac
+d=$HOME/slots/$s
+mkdir -p "$d/jobs" "$d/logs"
+printf '%s\n' "$*" > "$d/jobs/$j.cmd"
+rm -f "$d/logs/$j.rc"
+nohup bash -c "docker exec -w /work dd-slot-$s sh /jobs/$j.cmd; echo \$? > $d/logs/$j.rc" > "$d/logs/$j.log" 2>&1 < /dev/null &
+echo "started slot $s job $j"

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Test box: ~/slots/create <slot>...  (re)creates the parallel stack slot dd-slot-<slot>.
+# A slot is a privileged docker:dind with its own dockerd; /var/lib/docker lives in ~/slots/<slot>/docker, so loaded
+# images survive a removed container. No pids, nproc or nofile limit; host go is mounted read-only (GOCACHE in /logs).
+set -euo pipefail
+for s in "$@"; do
+  d=$HOME/slots/$s
+  mkdir -p "$d"/{docker,src,jobs,logs}
+  docker rm -f "dd-slot-$s" >/dev/null 2>&1 || true
+  docker run -d --name "dd-slot-$s" --privileged --restart unless-stopped --security-opt label=disable \
+    --pids-limit=-1 --ulimit nproc=-1 --ulimit nofile=1048576:1048576 \
+    -e DOCKER_TLS_CERTDIR= -e GOCACHE=/logs/gocache -e GOFLAGS=-mod=vendor -e CGO_ENABLED=0 \
+    -e PATH=/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    -v "$d/docker:/var/lib/docker" -v "$d/src:/work" -v "$d/jobs:/jobs" -v "$d/logs:/logs" \
+    -v /usr/local/go:/usr/local/go:ro \
+    -v /etc/decision-discovery/ai.env:/etc/decision-discovery/ai.env:ro \
+    docker:dind dockerd-entrypoint.sh >/dev/null
+  for _ in $(seq 90); do docker exec "dd-slot-$s" docker info >/dev/null 2>&1 && break; sleep 1; done
+  docker exec "dd-slot-$s" docker info >/dev/null
+  echo "slot $s up"
+done

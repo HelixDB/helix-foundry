@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Test box: ~/slots/run <slot> "<cmd>"  runs <cmd> (sh) in the slot's /work, blocking.
+set -euo pipefail
+s=$1; shift
+exec docker exec -i -w /work "dd-slot-$s" sh -c "$*"

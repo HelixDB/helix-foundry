@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Test box: ~/slots/load <slot> <image:tag>...  docker save on the host | docker load in the slot (read-only on the host).
+set -euo pipefail
+s=$1; shift
+for i in "$@"; do docker save "$i" | docker exec -i "dd-slot-$s" docker load; done

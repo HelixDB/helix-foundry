@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Test box: ~/slots/log <slot> <job> [lines]  tail of the job log, then RC=<exit> or RUNNING.
+s=$1; j=$2; n=${3:-20}
+d=$HOME/slots/$s/logs
+tail -n "$n" "$d/$j.log" 2>&1
+if [ -f "$d/$j.rc" ]; then echo "RC=$(cat "$d/$j.rc")"; else echo RUNNING; fi
