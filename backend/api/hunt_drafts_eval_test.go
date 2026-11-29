@@ -116,15 +116,6 @@ func (m *recorder) Stream(ctx context.Context, r llm.Request) iter.Seq2[llm.Chun
 	}
 }
 
-// huntModel is the scripted drafter: the confirmed hunt, as a draft says it, for any text.
-type huntModel struct{ criteria json.RawMessage }
-
-func (m huntModel) Stream(context.Context, llm.Request) iter.Seq2[llm.Chunk, error] {
-	return func(yield func(llm.Chunk, error) bool) {
-		_ = yield(llm.ToolUse{ID: "t", Name: draftTool, Input: json.RawMessage(sketchOf(string(m.criteria)))}, nil) && yield(llm.Usage{In: 3000, Out: 900}, nil) && yield(llm.Stop{Reason: llm.StopToolUse}, nil)
-	}
-}
-
 func TestDraftScoring(t *testing.T) {
 	mode := os.Getenv("FINDINGS_EVAL_DRAFTS")
 	if mode == "" {
@@ -161,7 +152,6 @@ func TestDraftScoring(t *testing.T) {
 	label := mode
 	switch mode {
 	case "scripted":
-		binding.Model = huntModel{hunt}
 	case "replay":
 		recorded, err := os.ReadFile(draftRecordPath)
 		require.NoError(t, err, "no recording: run `go run ./cmd/findings-eval drafts --live` with a provider in the environment")
@@ -212,7 +202,21 @@ func TestDraftScoring(t *testing.T) {
 		}
 		maxOut, fits := draftOutput(binding.Pricer, ask)
 		require.True(t, fits, "the prompt fits the cap")
-		res, cost, failure, refusal := draftCriteria(context.Background(), binding, ask, maxOut, wait)
+		var (
+			res     draftResult
+			cost    int64
+			failure string
+			refusal error
+		)
+		if mode == "scripted" {
+			// the confirmed hunt for every text, as it is (the scorer's own check): not read against the words of the text,
+			// which is what the drafting path does and the baseline is not
+			res.criteria, err = findings.ParseCriteria(hunt)
+			require.NoError(t, err)
+			cost = binding.Pricer.Micros(llm.Usage{In: 3000, Out: 900})
+		} else {
+			res, cost, failure, refusal = draftCriteria(context.Background(), binding, ask, maxOut, wait)
+		}
 		var got []string
 		status := "drafted"
 		switch {
