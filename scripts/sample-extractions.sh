@@ -3,6 +3,8 @@
 # backend/sample/vc-extractions/<SHA-256 of the document>.json.gz, where sample.Extraction finds it. Record them again when
 # the engine's prompts, the sample's draft (backend/sample/vc.json) or the documents (tests/findings/vc/{memos,press}) change:
 #
+#   rm -rf backend/sample/vc-extractions && mkdir backend/sample/vc-extractions && touch backend/sample/vc-extractions/placeholder.txt
+#   docker build -t "$FOUNDRY_IMAGE" backend   # an image that ships none, or the model is not asked for the ones it ships
 #   FOUNDRY_STACK_MODELS=1 FOUNDRY_STACK_SPEC=findings-press.spec.ts sh tests/stack/run.sh
 #   docker compose -p helix-foundry-stack -f local/compose.yaml -f tests/stack/compose.yaml up -d --wait storage
 #   scripts/sample-extractions.sh
