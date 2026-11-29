@@ -1,6 +1,7 @@
 package foundryfindingsworker
 
 import (
+	"slices"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -133,4 +134,136 @@ func TestSegmentsReadsThatFailOnTheSecondBatch(t *testing.T) {
 		reads, _ := measuresAsked(t, fx)
 		assert.Len(t, reads, 2)
 	})
+}
+
+// segmentWorld is `types` types of two date props each, measured with their five windows and the values of a prop
+// of five values: the segmented windows are 25 keys of a (type, date prop), 50 of a type.
+func segmentWorld(t *testing.T, types int) (fx *fixture, rc *runCtx, windows map[string]findings.Measure, all []string) {
+	t.Helper()
+	fx, rc, _ = segmentsRun(t, 0, 5)
+	fx.read.answerFn = func(item string) (string, bool) {
+		var read struct {
+			Measures struct{ Keys []string }
+		}
+		if err := json.Unmarshal([]byte(item), &read); err != nil || len(read.Measures.Keys) == 0 {
+			return countAnswer(1), strings.HasPrefix(item, `{"query":`)
+		}
+		var ms []string
+		for _, k := range read.Measures.Keys {
+			ms = append(ms, fmt.Sprintf(`{"measure_key":%q,"identity":%q,"family":"segment_trend","types":["Invoice"],"query":%s,"more":[],"terminal":"store","time_dependent":false,"sources":[],"requests":1,"basis":"b"}`,
+				k, k, countQuery("Invoice", k)))
+		}
+		return `{"kind":"measures","measures":[` + strings.Join(ms, ",") + `],"preds":[],"fills":{},"ends":{},"left_out":0,"refused":[]}`, true
+	}
+	windows = map[string]findings.Measure{}
+	groups := `{"kind":"query","query_echo":{},"result":{"kind":"group_count","groups":[{"value":"a","count":9},{"value":"b","count":8},{"value":"c","count":7},{"value":"d","count":6},{"value":"e","count":5}],"total_groups":5},"stats":{"matched":1,"patterns":1,"terminal":"store"}}`
+	for i := range types {
+		ty := fmt.Sprintf("Ty%02d", i)
+		windows["values|"+ty+"|kind"] = findings.Measure{Key: "values|" + ty + "|kind", Family: model.FamilyMix, Types: []string{ty}, Outcome: findings.Answered{Answer: json.RawMessage(groups)}}
+		for _, prop := range []string{"made_on", "ended_on"} {
+			for _, back := range []string{"0", "1", "2", "3", "364"} {
+				key := "window|" + ty + "|" + prop + "|" + back
+				windows[key] = findings.Measure{Key: key, Family: model.FamilyTrend, Types: []string{ty}, Outcome: findings.Answered{Answer: json.RawMessage(countAnswer(10))}}
+			}
+		}
+	}
+	windowKeys, _ := findings.SegmentKeys(windows)
+	require.Len(t, windowKeys, types*50)
+	return fx, rc, windows, windowKeys
+}
+
+// A window whose total moved gets its segments read first on the new load, whatever else was never measured, and
+// the limit of a run holds.
+func TestSegmentsOfAWindowWhoseTotalMovedAreReadFirst(t *testing.T) {
+	fx, rc, windows, all := segmentWorld(t, 10)
+	require.Greater(t, len(all), maxSegmentKeys)
+	last, fresh := map[string]findings.Measure{}, map[string]findings.Measure{}
+	old := findings.LoadState{LoadID: "01OLDLOAD00000000000000AAA", Rev: 1}
+	for k, m := range windows {
+		m.State = old
+		last[k] = m
+		m.State = rc.state
+		fresh[k] = m
+	}
+	// Ty07's ended_on total moved; the segments of its windows were measured on an older load, the rest never were
+	const moved = "Ty07|ended_on"
+	for k, m := range windows {
+		if strings.HasPrefix(k, "window|Ty07|ended_on|") {
+			last[k] = findings.Measure{Key: k, Family: m.Family, Types: m.Types, State: old, Outcome: findings.Answered{Answer: json.RawMessage(countAnswer(3))}}
+		}
+	}
+	for _, k := range all {
+		if seg, _ := findings.ParseSegmented(k); strings.Contains(seg.Of, moved) {
+			last[k] = findings.Measure{Key: k, Family: model.FamilySegmentTrend, State: old, Outcome: findings.Answered{Answer: json.RawMessage(countAnswer(1))}}
+		}
+	}
+	sel, byKey := findings.Selection{}, map[string]findings.Planned{}
+	require.NoError(t, rc.segments(t.Context(), last, fresh, byKey, &sel))
+
+	require.Len(t, sel.Picked, maxSegmentKeys, "the limit of a run holds")
+	var first []string
+	for _, p := range sel.Picked[:25] {
+		first = append(first, p.Key)
+	}
+	for _, k := range first {
+		seg, ok := findings.ParseSegmented(k)
+		require.True(t, ok, k)
+		assert.True(t, strings.HasPrefix(seg.Of, "window|Ty07|ended_on|"), "%s is read before the segments of totals that did not move", k)
+	}
+	assert.ElementsMatch(t, first, slices.DeleteFunc(slices.Clone(all), func(k string) bool { return !strings.Contains(k, "window%7CTy07%7Cended_on%7C") }))
+	reads, sizes := measuresAsked(t, fx)
+	for i, keys := range reads {
+		assert.LessOrEqual(t, len(keys), ontologyagent.MaxMeasureKeys)
+		assert.LessOrEqual(t, sizes[i], ontologyagent.MaxReadsBytes)
+	}
+}
+
+// Moved windows come first in the keys asked, so the limit of keys in a run cuts the others.
+func TestMovedWindowsAreAskedBeforeTheKeyLimit(t *testing.T) {
+	fx, rc, windows, all := segmentWorld(t, 25)
+	require.Greater(t, len(all), ontologyagent.MaxMeasureKeys)
+	last, fresh := map[string]findings.Measure{}, map[string]findings.Measure{}
+	for k, m := range windows {
+		m.State = findings.LoadState{LoadID: "01OLDLOAD00000000000000AAA", Rev: 1}
+		last[k] = m
+		m.State = rc.state
+		fresh[k] = m
+	}
+	const lastType = "window|Ty24|ended_on|0"
+	m := fresh[lastType]
+	m.Outcome = findings.Answered{Answer: json.RawMessage(countAnswer(11))}
+	fresh[lastType] = m
+	require.NoError(t, rc.segments(t.Context(), last, fresh, map[string]findings.Planned{}, &findings.Selection{}))
+	reads, _ := measuresAsked(t, fx)
+	var asked []string
+	for _, keys := range reads {
+		asked = append(asked, keys...)
+	}
+	assert.Len(t, asked, ontologyagent.MaxMeasureKeys)
+	for _, k := range all {
+		if strings.Contains(k, "window%7CTy24%7Cended_on%7C") {
+			assert.Contains(t, asked, k, "the last type's moved windows are asked although they sort after the limit")
+		}
+	}
+}
+
+// With nothing moved the keys never measured go first, so a run goes on where the last stopped and every key is
+// reached over runs.
+func TestSegmentRotationReachesEveryKeyWhenNothingMoved(t *testing.T) {
+	_, rc, _, all := segmentWorld(t, 10)
+	var planned []findings.Planned
+	for _, k := range all {
+		planned = append(planned, findings.Planned{Key: k, Family: model.FamilySegmentTrend})
+	}
+	last := map[string]findings.Measure{}
+	for run := 0; run < 3; run++ {
+		fresh := min(maxSegmentKeys, len(all)-len(last))
+		for i, p := range segmentOrder(planned, last, nil, rc.state, map[string]bool{})[:maxSegmentKeys] {
+			if i < fresh {
+				assert.NotContains(t, last, p.Key, "run %d reads the keys it has not read before first", run)
+			}
+			last[p.Key] = findings.Measure{Key: p.Key, State: rc.state}
+		}
+	}
+	assert.Len(t, last, len(all))
 }

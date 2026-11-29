@@ -133,7 +133,7 @@ func TestSegmentedWindowsGoToTheKeysNeverMeasured(t *testing.T) {
 	planned := []findings.Planned{{Key: "a"}, {Key: "b"}, {Key: "c"}, {Key: "d"}, {Key: "e"}, {Key: "f", Identity: "open"}, {Key: "g", Family: model.FamilySourceGap}}
 	keys := func(ps []findings.Planned) []string {
 		var out []string
-		for _, p := range segmentOrder(ps, last, map[string]bool{"open": true}, cur) {
+		for _, p := range segmentOrder(ps, last, map[string]bool{"open": true}, cur, nil) {
 			out = append(out, p.Key)
 		}
 		return out

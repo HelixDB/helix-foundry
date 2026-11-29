@@ -96,6 +96,30 @@ func TestSelectPriority(t *testing.T) {
 	})
 }
 
+// The values of a prop whose segments are stored are read on every new load state, before the others, so a segment can
+// stand for its window's total on one load; the bound of mix measures a run holds.
+func TestSelectReadsTheValuesOfSegmentedPropsFirst(t *testing.T) {
+	var ms []Planned
+	for i := range 30 {
+		ms = append(ms, planned(fmt.Sprintf("values|T|p%02d", i), model.FamilyMix, 1, false, TerminalStore))
+	}
+	last := map[string]Measure{}
+	// the last props of the plan are the segmented ones, on an older load; the others were never measured
+	for _, i := range []int{27, 28, 29} {
+		last[fmt.Sprintf("values|T|p%02d", i)] = Measure{State: oldState}
+		last[segmentedKey("window|T|made_on|0", fmt.Sprintf("p%02d", i), "x")] = Measure{State: oldState}
+	}
+	sel := Select(SelectIn{Plan: Plan{Measures: ms}, Last: last, State: newState, RunSeq: 0})
+	var picked []string
+	for _, p := range sel.Picked {
+		picked = append(picked, p.Key)
+	}
+	require.Len(t, picked, maxShares)
+	require.Equal(t, []string{"values|T|p27", "values|T|p28", "values|T|p29"}, picked[:3])
+	none := Select(SelectIn{Plan: Plan{Measures: ms}, State: newState})
+	require.NotContains(t, none.Picked[0].Key, "p29", "no segments stored: the order is the rotation's")
+}
+
 func TestSelectGoesOnWhereTheLastRunStopped(t *testing.T) {
 	var plan Plan
 	for i := 0; i < 6; i++ {

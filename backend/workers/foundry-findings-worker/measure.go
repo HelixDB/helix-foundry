@@ -1,6 +1,7 @@
 package foundryfindingsworker
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -170,6 +171,18 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 	maps.Copy(have, last)
 	maps.Copy(have, fresh)
 	windows, shares := findings.SegmentKeys(have)
+	// the windows of a total that moved this run come first, so a key limit cuts the others: the change is
+	// one segment's only if its segment's windows are read on the load the total moved on
+	moved := movedWindows(last, fresh)
+	var movedFirst, others []string
+	for _, w := range windows {
+		if movedSegment(w, moved) {
+			movedFirst = append(movedFirst, w)
+		} else {
+			others = append(others, w)
+		}
+	}
+	windows = append(movedFirst, others...)
 	keys := slices.Concat(findings.StatedKeys(rc.plan.Measures), shares, windows)
 	if len(keys) == 0 {
 		return nil
@@ -246,12 +259,12 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 			rc.adhocShapes[shapeOf(p.Read())] = true
 		}
 	}
-	planned = segmentOrder(planned, last, rc.open, rc.state)
+	planned = segmentOrder(planned, last, rc.open, rc.state, moved)
 	planned = planned[:min(len(planned), maxSegmentKeys)]
 	// a share is read again only on a new load state or when its series' newest bucket moved (as a series is), and at
 	// most MaxSegmentSeries a run, the keys never measured first
 	var reads []findings.Planned
-	for _, p := range segmentOrder(series, last, rc.open, rc.state) {
+	for _, p := range segmentOrder(series, last, rc.open, rc.state, moved) {
 		seg, _ := findings.ParseSegmented(p.Key)
 		if old, ok := last[p.Key]; ok && old.State == rc.state && !findings.BucketRollover(findings.Grain(findings.KeyParts(seg.Of)[3]), old.AskedOn, rc.asked, rc.ont) {
 			fresh[p.Key] = old
@@ -309,24 +322,55 @@ func (rc *runCtx) dateValues(ctx context.Context, last, fresh map[string]finding
 	return rc.read(ctx, findings.Batch(planned), fresh)
 }
 
-// segmentOrder puts the measures a run reads first: the counts the source gaps are read against, the windows
-// behind open findings (a finding on a key no run measures goes stale), those no run has measured, those measured
-// on an older load state, then the rest, each part in its order: the same first keys every run would never reach
-// the others.
-func segmentOrder(planned []findings.Planned, last map[string]findings.Measure, open map[string]bool, state findings.LoadState) []findings.Planned {
+// movedWindows are the (type, date prop) pairs whose total windows were read this run with another answer than
+// the one stored: what a segment's windows are read against.
+func movedWindows(last, fresh map[string]findings.Measure) map[string]bool {
+	out := map[string]bool{}
+	for key, m := range fresh {
+		parts := findings.KeyParts(key)
+		if m.Family != model.FamilyTrend || len(parts) != 4 || parts[0] != "window" {
+			continue
+		}
+		now, ok := m.Usable()
+		before, had := last[key].Usable()
+		if ok && had && !bytes.Equal(now.Answer, before.Answer) {
+			out[parts[1]+"|"+parts[2]] = true
+		}
+	}
+	return out
+}
+
+// movedSegment says a segmented window key is a segment of a total window in moved.
+func movedSegment(key string, moved map[string]bool) bool {
+	seg, ok := findings.ParseSegmented(key)
+	if !ok {
+		return false
+	}
+	parts := findings.KeyParts(seg.Of)
+	return len(parts) == 4 && parts[0] == "window" && moved[parts[1]+"|"+parts[2]]
+}
+
+// segmentOrder puts the measures a run reads first: the counts the source gaps are read against, the segments of
+// the windows whose total moved this run (a change is retargeted to its segment only when both are read on one load,
+// whatever load their last measure is on), the windows behind open findings (a finding on a key no run measures goes
+// stale), those no run has measured, those measured on an older load state, then the rest, each part in its order:
+// the same first keys every run would never reach the others.
+func segmentOrder(planned []findings.Planned, last map[string]findings.Measure, open map[string]bool, state findings.LoadState, moved map[string]bool) []findings.Planned {
 	rank := func(p findings.Planned) int {
 		m, measured := last[p.Key]
 		switch {
 		case p.Family == model.FamilySourceGap:
 			return 0
-		case open[p.Identity]:
+		case movedSegment(p.Key, moved):
 			return 1
-		case !measured:
+		case open[p.Identity]:
 			return 2
-		case m.State != state:
+		case !measured:
 			return 3
+		case m.State != state:
+			return 4
 		}
-		return 4
+		return 5
 	}
 	out := slices.Clone(planned)
 	slices.SortStableFunc(out, func(a, b findings.Planned) int { return rank(a) - rank(b) })

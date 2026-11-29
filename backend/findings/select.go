@@ -86,8 +86,8 @@ func BucketRollover(g Grain, last, asOf Day, ontologyID string) bool {
 	return asOf.Sub(BucketPeriod(g, cur).Start) >= RolloverOffset(ontologyID)
 }
 
-// Select picks at most Max measures. Order of priority: keys behind open findings, goal metrics, then
-// keys never measured and the others, each in families in a rotation starting at RunSeq mod 17, the cheapest first
+// Select picks at most Max measures. Order of priority: keys behind open findings, goal metrics, the values of
+// the props whose segments are stored, then keys never measured and the others, each in families in a rotation starting at RunSeq mod 17, the cheapest first
 // within a family. Per-family
 // bounds hold; a measure whose load state is unchanged, and which is neither time-dependent nor
 // windowed, is Unchanged; series and cohorts re-measure only on a new load state or a bucket rollover.
@@ -112,19 +112,31 @@ func Select(in SelectIn) Selection {
 	for i := range fam {
 		rank[fam[(i+rot)%len(fam)]] = i
 	}
+	// the values of a prop whose segments are stored are read on every new load state, whatever the rotation: a
+	// change of a window's total is retargeted to a segment only with the values read on the segments' load
+	segmented := map[string]bool{}
+	for key := range in.Last {
+		if seg, ok := ParseSegmented(key); ok {
+			if of := KeyParts(seg.Of); len(of) > 1 {
+				segmented["values|"+of[1]+"|"+seg.Prop] = true
+			}
+		}
+	}
 	priority := func(p Planned) int {
 		switch {
 		case in.Open[p.Identity]:
 			return 0
 		case p.Family == model.FamilyGoalProgress:
 			return 1
+		case p.Family == model.FamilyMix && segmented[p.Key]:
+			return 2
 		}
 		// keys never measured come before measured ones, so a run goes on where the last stopped even when the
 		// asked day, which sets the rotation, does not move (the sample company is always asked at its anchor)
 		if _, measured := in.Last[p.Key]; measured {
-			return 2 + len(fam) + rank[p.Family]
+			return 3 + len(fam) + rank[p.Family]
 		}
-		return 2 + rank[p.Family]
+		return 3 + rank[p.Family]
 	}
 	cost := func(p Planned) uint32 {
 		if p.Requests == nil {
