@@ -399,3 +399,67 @@ func TestSourceGapOnAFirstLoad(t *testing.T) {
 		require.Empty(t, signalIDs(Detect(f.in())))
 	})
 }
+
+// T3 of the VC fixture: companies first seen in 2020 to 2025 (80, 100, 80, 40, 20 and 15), 10, 50, 11, 5, 2 and 1 of them
+// with a funding round. The totals come from the quarterly series of first_seen_on (the monthly window of five
+// years does not reach 2020), and the 2021 cohort stands out at the z of a run that made 700 tests.
+func quarterlyCohortTexts(t *testing.T, raised []int) []string {
+	t.Helper()
+	hasKey := "cohort|Company|first_seen_on|year|has:raised:out:FundingRound"
+	p := Planned{Key: hasKey, Identity: hasKey, Family: model.FamilyCohort, Types: []string{"Company"}, Basis: "b"}
+	var outcomes []Outcome
+	var requests []uint32
+	ns := []int{80, 100, 80, 40, 20, 15}
+	for i, x := range raised {
+		from, to := fmt.Sprintf("%d-01-01", 2020+i), fmt.Sprintf("%d-01-01", 2021+i)
+		q := fmt.Sprintf(`{"start":{"type":"Company","where":[{"prop":"first_seen_on","op":">=","value":%q},{"prop":"first_seen_on","op":"<","value":%q}]},"filters":[{"at":0,"has":{"via":"raised","dir":"out","to":"FundingRound"}}],"return":{"count":{"distinct_at":0}}}`, from, to)
+		if i == 0 {
+			p.Query = json.RawMessage(q)
+		} else {
+			p.More = append(p.More, json.RawMessage(q))
+		}
+		outcomes = append(outcomes, Answered{Answer: json.RawMessage(fmt.Sprintf(`{"kind":"query","query_echo":%s,"result":{"kind":"count","count":%d},"stats":{"matched":1,"patterns":1,"terminal":"store"}}`, q, x))})
+		requests = append(requests, 1)
+	}
+	m, err := NewMeasureOf(p, outcomes, Stamp{LoadID: testLoad, VersionID: testVersion, State: newState, AskedOn: today}, requests)
+	require.NoError(t, err)
+	f := newFixture()
+	f.cur[hasKey] = m
+	// 2016-Q4 to 2026-Q3: a cohort's companies fall evenly over its four quarters
+	labels := make([]string, 40)
+	counts := make([]int, 40)
+	for i := range labels {
+		year, quarter := 2016+(3+i)/4, (3+i)%4+1
+		labels[i] = fmt.Sprintf("%d-Q%d", year, quarter)
+		if year >= 2020 && year <= 2025 {
+			counts[i] = ns[year-2020] / 4
+		}
+	}
+	key := "series|Company|first_seen_on|quarter|count"
+	f.cur[key] = measure(key, model.FamilyLongTrend, []string{"Company"}, seriesAnswer(GrainQuarter, "2016-10-01", "2026-10-01", labels, counts, 0), newState, today)
+	for i := 0; i < 350; i++ { // the tests of the other series a run holds: z_open for m = 700
+		k := fmt.Sprintf("series|Deal|d%d|month|days:x", i)
+		f.cur[k] = measure(k, model.FamilyLongTrend, []string{"Deal"}, countAnswer(3), newState, today)
+	}
+	out := Detect(f.in())
+	var texts []string
+	for _, s := range out.Signals {
+		if s.Family == model.FamilyCohort {
+			requireVerified(t, f, out, s)
+			texts = append(texts, textOf(s))
+		}
+	}
+	return texts
+}
+
+func TestCohortStandsOutOfQuarterlyTotalsAtTheZOfAWideRun(t *testing.T) {
+	texts := quarterlyCohortTexts(t, []int{10, 50, 11, 5, 2, 1})
+	require.Equal(t, 1, len(texts), "%v", texts)
+	require.Contains(t, texts[0], "2021")
+}
+
+// CONFLICT T3: the plan's 30% against 12% and 14% is 30, 10 and 11 of 100, 80 and 80 companies, z = 2.8 and 2.6: under
+// z_open of a run of hundreds of tests, whatever the read and the totals.
+func TestThePlansT3SharesDoNotReachZOpenAtFourHundredCompanies(t *testing.T) {
+	require.Empty(t, quarterlyCohortTexts(t, []int{10, 30, 11, 5, 2, 1}))
+}
