@@ -26,6 +26,8 @@ type draftAnswer struct {
 	Cannot       string           `json:"cannot"`
 	// Name is a label models give their hunt, though the grammar has no place for one: read, and not used.
 	Name string `json:"name"`
+	// notes are what the derivation tells the person of its own changes.
+	notes []string
 }
 
 type draftAlt struct {

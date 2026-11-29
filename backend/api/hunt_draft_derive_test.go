@@ -381,3 +381,21 @@ func TestAFieldWrittenAsItsJSONIsRead(t *testing.T) {
 	_, err = decodeDraft(json.RawMessage(`{"subject":"Company","name":"[1]","match":[],"alternatives":[]}`))
 	require.NoError(t, err, "only the grammar's structural fields are read this way")
 }
+
+func TestAHuntTooLongForTheRecordsIsAskedOfTheCompanyAlone(t *testing.T) {
+	w := vcWorld(t, "x", nil)
+	var anys []string
+	for i := range 9 { // nine spellings of the place: eighteen queries once each deal is asked too
+		anys = append(anys, fmt.Sprintf(`{"start":{"type":"Company","where":[{"prop":"region_at_first_seen","op":"=","value":"v%d"}]},"steps":[]}`, i))
+	}
+	h := huntOf(t, `{"subject":"Company","match":[{"name":"r","any":[`+strings.Join(anys, ",")+`]}],"alternatives":[]}`)
+	h.readTwins(w)
+	assert.Len(t, h.Match[0].Any, 9, "the company's own record only")
+	require.Len(t, h.notes, 1)
+	assert.Contains(t, h.notes[0], "own record only")
+
+	h = huntOf(t, `{"subject":"Company","match":[{"name":"r","any":[`+anys[0]+`]}],"alternatives":[]}`)
+	h.readTwins(w)
+	assert.Len(t, h.Match[0].Any, 2)
+	assert.Empty(t, h.notes)
+}

@@ -379,7 +379,7 @@ func parseDraft(w draftWorld, raw json.RawMessage) (draftResult, error) {
 	if err := groundCriteria(c, w.schema, w.values); err != nil {
 		return draftResult{}, fmt.Errorf("the criteria use a value the data doesn't hold: %w", err)
 	}
-	out := draftResult{criteria: c}
+	out := draftResult{criteria: c, warnings: h.notes}
 	if w.probe != nil {
 		if out.counts, err = refuseEmpty(c, w.probe); err != nil {
 			return draftResult{}, err
