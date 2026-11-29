@@ -272,3 +272,43 @@ func TestMovedWindowsFromTheLoadItself(t *testing.T) {
 	delete(cur, "window|Subscription|ended_on|2")
 	require.Empty(t, MovedWindows(cur), "a window set missing a window shows nothing")
 }
+
+func spanAnswer(n int, mean, variance float64) Outcome {
+	return Answered{Answer: json.RawMessage(fmt.Sprintf(`{"kind":"query","query_echo":{},"result":{"kind":"fold","total":{"values":%d,"results":{"avg":%v,"count":%d,"var_samp":%v}},"groups":[],"total_groups":0}}`, n, mean, n, variance))}
+}
+
+// The planted Invoice issued_on to paid_on spans (14.7 days over 105 against 10.5 over 109) show a change; a span that
+// did not move, one with a thin window and one missing its prior do not.
+func TestShownSpans(t *testing.T) {
+	last := map[string]Measure{}
+	put := func(group string, cur, prior Outcome) {
+		last[group+"|0"] = Measure{Key: group + "|0", Family: model.FamilyCycleTime, Outcome: cur}
+		if prior != nil {
+			last[group+"|1"] = Measure{Key: group + "|1", Family: model.FamilyCycleTime, Outcome: prior}
+		}
+	}
+	put("span|Invoice|issued_on|paid_on", spanAnswer(105, 14.733, 15.313), spanAnswer(109, 10.523, 10.807))
+	put("span|Invoice|due_on|paid_on", spanAnswer(105, 10.7, 10.9), spanAnswer(109, 10.5, 10.8))
+	put("span|Invoice|issued_on|due_on", spanAnswer(10, 14.7, 15.3), spanAnswer(10, 10.5, 10.8))
+	put("span|Invoice|paid_on|due_on", spanAnswer(105, 14.7, 15.3), nil)
+	require.Equal(t, map[string]bool{"span|Invoice|issued_on|paid_on": true}, ShownSpans(last))
+}
+
+// A cycle time whose stored windows show a change is read before the keys never measured, which a change held back by
+// the run's cap needs to be seen again; an open finding still goes first.
+func TestSelectReadsShownSpansFirst(t *testing.T) {
+	plan := Plan{Measures: []Planned{
+		planned("count|A", model.FamilyVolume, 1, false, TerminalStore),
+		planned("count|B", model.FamilyVolume, 1, false, TerminalStore),
+		planned("span|A|x|y|0", model.FamilyCycleTime, 2, false, TerminalStore),
+		planned("span|A|x|y|1", model.FamilyCycleTime, 2, false, TerminalStore),
+	}}
+	got := Select(SelectIn{Plan: plan, Max: 3, Shown: map[string]bool{"span|A|x|y": true}})
+	var keys []string
+	for _, p := range got.Picked {
+		keys = append(keys, p.Key)
+	}
+	require.Equal(t, []string{"span|A|x|y|0", "span|A|x|y|1", "count|A"}, keys)
+	got = Select(SelectIn{Plan: plan, Max: 3, Open: map[string]bool{IdentityOf("count|B"): true}, Shown: map[string]bool{"span|A|x|y": true}})
+	require.Equal(t, "count|B", got.Picked[0].Key)
+}

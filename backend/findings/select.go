@@ -1,6 +1,7 @@
 package findings
 
 import (
+	"encoding/json"
 	"hash/fnv"
 	"math"
 	"slices"
@@ -47,6 +48,9 @@ type SelectIn struct {
 	OntologyID string
 	// Max overrides MaxMeasuresPerRun when positive.
 	Max int
+	// Shown are the cycle-time groups (ShownSpans) whose stored windows show a change, read before the rest when no
+	// open finding holds them first.
+	Shown map[string]bool
 }
 
 // Selection is the keys to measure this run, in order and in calls, and the ones skipped and why.
@@ -88,7 +92,7 @@ func BucketRollover(g Grain, last, asOf Day, ontologyID string) bool {
 }
 
 // Select picks at most Max measures. Order of priority: keys behind open findings, goal metrics, the values of
-// the props whose segments are stored, then keys never measured and the others, each in families in a rotation starting at RunSeq mod 17, the cheapest first
+// the props whose segments are stored, the cycle times whose stored windows show a change (Shown), then keys never measured and the others, each in families in a rotation starting at RunSeq mod 17, the cheapest first
 // within a family. Per-family
 // bounds hold; a measure whose load state is unchanged, and which is neither time-dependent nor
 // windowed, is Unchanged; series and cohorts re-measure only on a new load state or a bucket rollover.
@@ -131,13 +135,15 @@ func Select(in SelectIn) Selection {
 			return 1
 		case p.Family == model.FamilyMix && segmented[p.Key]:
 			return 2
+		case p.Family == model.FamilyCycleTime && in.Shown[pairGroup(p)]:
+			return 3
 		}
 		// keys never measured come before measured ones, so a run goes on where the last stopped even when the
 		// asked day, which sets the rotation, does not move (the sample company is always asked at its anchor)
 		if _, measured := in.Last[p.Key]; measured {
-			return 3 + len(fam) + rank[p.Family]
+			return 4 + len(fam) + rank[p.Family]
 		}
-		return 3 + rank[p.Family]
+		return 4 + rank[p.Family]
 	}
 	cost := func(p Planned) uint32 {
 		if p.Requests == nil {
@@ -375,6 +381,60 @@ func MovedWindows(cur map[string]Measure) map[string]bool {
 		z := (v[0] - expected) / math.Sqrt(dispersion([]float64{v[3], v[2], v[1]})*math.Max(expected, 1))
 		if math.Abs(z) >= ZOpen(1) {
 			out[pair] = true
+		}
+	}
+	return out
+}
+
+// ShownSpans are the cycle-time groups ("span|T|from|to") whose stored current and prior windows show a change the
+// detector could open: both windows at the minimum support, the mean moved by the relative and absolute floors, and the
+// Welch z at the lowest z any run's test count opens at. A change the run's cap on new changes held back leaves no
+// finding to keep its measure first, so a run reads these groups first until it opens (selection's Shown).
+//
+//	ShownSpans(last) // {"span|Invoice|issued_on|paid_on": true}
+func ShownSpans(last map[string]Measure) map[string]bool {
+	type window struct{ n, mean, variance float64 }
+	read := func(m Measure) (window, bool) {
+		a, ok := m.Usable()
+		if !ok {
+			return window{}, false
+		}
+		var v struct {
+			Result struct {
+				Total struct {
+					Results struct {
+						Count   float64 `json:"count"`
+						Avg     float64 `json:"avg"`
+						VarSamp float64 `json:"var_samp"`
+					}
+				}
+			}
+		}
+		if json.Unmarshal(a.Answer, &v) != nil {
+			return window{}, false
+		}
+		r := v.Result.Total.Results
+		return window{r.Count, r.Avg, r.VarSamp}, true
+	}
+	out := map[string]bool{}
+	for key, m := range last {
+		parts := KeyParts(key)
+		if m.Family != model.FamilyCycleTime || len(parts) != 5 || parts[4] != "0" {
+			continue
+		}
+		cur, ok1 := read(m)
+		prior, ok2 := read(last[strings.TrimSuffix(key, "0")+"1"])
+		if !ok1 || !ok2 || min(cur.n, prior.n) < NMin {
+			continue
+		}
+		se := math.Sqrt(cur.variance/cur.n + prior.variance/prior.n)
+		if se == 0 || prior.mean == 0 {
+			continue
+		}
+		if math.Abs(cur.mean-prior.mean)/math.Abs(prior.mean) >= thresholds["cycle.rel"].open &&
+			math.Abs(cur.mean-prior.mean) >= thresholds["cycle.days"].open &&
+			math.Abs(cur.mean-prior.mean)/se >= ZOpen(1) {
+			out[strings.TrimSuffix(key, "|0")] = true
 		}
 	}
 	return out
