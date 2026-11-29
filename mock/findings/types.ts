@@ -250,6 +250,7 @@ export type HuntCriterionCount = {
   name: string;
   count: string;
   unfilled?: boolean;
+  unread?: boolean;
   samples?: HuntSample[];
 };
 export type HuntVariant = {

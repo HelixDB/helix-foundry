@@ -14211,6 +14211,10 @@
             "type": "object",
             "$ref": "#/definitions/v1FoundryHuntSample"
           }
+        },
+        "unread": {
+          "type": "boolean",
+          "description": "A query of the criterion ran past the budget of a read a person waits on, so\nits count is not known: count and samples cover only the queries that\nanswered. The hunt's own pass reads it with the background budget."
         }
       },
       "description": "FoundryHuntCriterionCount is one criterion's dry run: how many subjects it\nreturns, whether the source that fills it was unfilled, and up to 5 named\nsamples."

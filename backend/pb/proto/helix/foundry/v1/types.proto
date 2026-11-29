@@ -4339,6 +4339,10 @@ message FoundryHuntCriterionCount {
   int64 count = 2;
   bool unfilled = 3;
   repeated FoundryHuntSample samples = 4;
+  // A query of the criterion ran past the budget of a read a person waits on, so
+  // its count is not known: count and samples cover only the queries that
+  // answered. The hunt's own pass reads it with the background budget.
+  bool unread = 5;
 }
 
 // FoundryHuntWords is one criterion in words, a line of segments (chips are

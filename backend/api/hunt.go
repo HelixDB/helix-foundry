@@ -47,11 +47,13 @@ const (
 
 // huntCount is one criterion's dry run: the rows its queries count, whether a
 // rule they depend on reads a property that is mostly empty, and up to five
-// named samples.
+// named samples. A criterion with a query the interactive read ran out of budget
+// on is unread: its count and samples hold only the queries that answered.
 type huntCount struct {
 	name     string
 	count    int64
 	unfilled bool
+	unread   bool
 	samples  []huntSample
 }
 
@@ -127,24 +129,26 @@ func (s *Service) checkedHunt(ctx context.Context, o *foundrymodel.FoundryOntolo
 // dryRun reads each query of each criterion once, as the caller on the
 // interactive lane (metered, since a person asked): per criterion the rows its
 // queries count, whether any answer was unfilled and up to five named rows.
+// Each criterion is a read call of its own: a call's wall budget is for the
+// whole call, so a hunt's criteria read together would spend one budget on all
+// of them and the last would answer budget however cheap it is. A query that
+// still ends the budget is not an error: its criterion's count is unknown
+// (unread), which the hunt's own pass reads on the background lane. Any other
+// failure refuses the dry run.
 func (s *Service) dryRun(ctx context.Context, o *foundrymodel.FoundryOntology, load *foundrymodel.FoundryLoad, c findings.Criteria) ([]huntCount, error) {
-	crits := criterionQueries(c)
-	var items []json.RawMessage
-	for _, cr := range crits {
-		for _, q := range cr.queries {
-			items = append(items, queryRead(q))
-		}
-	}
-	outcomes, err := s.readItems(ctx, o, load, items)
-	if err != nil {
-		return nil, err
-	}
 	var out []huntCount
-	i := 0
-	for _, cr := range crits {
+	for _, cr := range criterionQueries(c) {
+		items := make([]json.RawMessage, len(cr.queries))
+		for i, q := range cr.queries {
+			items[i] = queryRead(q)
+		}
+		outcomes, err := s.readItems(ctx, o, load, items)
+		if err != nil {
+			return nil, err
+		}
 		hc := huntCount{name: cr.name}
-		for range cr.queries {
-			switch a := outcomes[i].(type) {
+		for _, outcome := range outcomes {
+			switch a := outcome.(type) {
 			case findings.Answered:
 				rows, total, err := a.Rows()
 				if err != nil {
@@ -158,9 +162,11 @@ func (s *Service) dryRun(ctx context.Context, o *foundrymodel.FoundryOntology, l
 					}
 				}
 			case findings.Failed:
-				return nil, status.Errorf(codes.FailedPrecondition, "criterion %q can't be read now: the engine answered %q", cr.name, a.Code)
+				if a.Code != "budget" {
+					return nil, status.Errorf(codes.FailedPrecondition, "criterion %q can't be read now: the engine answered %q", cr.name, a.Code)
+				}
+				hc.unread = true
 			}
-			i++
 		}
 		out = append(out, hc)
 	}
@@ -179,7 +185,7 @@ func sampleOf(cell json.RawMessage) huntSample {
 func countsProtoOf(counts []huntCount) []*foundryv1.FoundryHuntCriterionCount {
 	out := make([]*foundryv1.FoundryHuntCriterionCount, len(counts))
 	for i, c := range counts {
-		out[i] = &foundryv1.FoundryHuntCriterionCount{Name: c.name, Count: c.count, Unfilled: c.unfilled}
+		out[i] = &foundryv1.FoundryHuntCriterionCount{Name: c.name, Count: c.count, Unfilled: c.unfilled, Unread: c.unread}
 		for _, sm := range c.samples {
 			out[i].Samples = append(out[i].Samples, &foundryv1.FoundryHuntSample{Type: sm.Type, Id: sm.ID, Name: sm.Name})
 		}

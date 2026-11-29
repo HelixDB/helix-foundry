@@ -5346,6 +5346,7 @@ export type FoundryHuntCriterionCount = {
   count?: string;
   unfilled?: boolean;
   samples?: FoundryHuntSample[];
+  unread?: boolean;
 };
 export type FoundryHuntWords = {
   name?: string;
