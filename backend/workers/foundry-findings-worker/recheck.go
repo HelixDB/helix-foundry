@@ -190,6 +190,29 @@ func (rc *runCtx) touch(f *model.FoundryFinding, proof findings.Proof, ev findin
 	return w, nil
 }
 
+// holdRecorded makes the baseline of each key an open change finding recorded its evidence on that recorded answer
+// (findings.RecordedBaselines), in place of the newest measure on another load state: the finding of a change that is
+// still true is seen again by the next load of the same data, not lost as not refound. Detection, the gate and the
+// source-change guard read the baselines after it. A finding not under re-check this run (the run takes the 40 least
+// recently checked) or whose proof was stripped holds nothing: its key keeps the newest baseline.
+func (rc *runCtx) holdRecorded() {
+	var open []findings.Stored
+	for _, f := range rc.toCheck {
+		if f.Origin != model.OriginDetector || f.Kind != model.FindingChange {
+			continue
+		}
+		if st, whole, err := storedOf(f); err == nil && whole {
+			open = append(open, st)
+		}
+	}
+	for key, b := range findings.RecordedBaselines(open, rc.cur) {
+		rc.base[key] = b
+		if k, err := findings.ReadKey(b.Read); err == nil {
+			rc.stored[k] = b
+		}
+	}
+}
+
 // detectorChecks is phase A for detector findings, once detection has run: a finding detection made again
 // is seen (its write is detection's); one whose measures were read this run and that detection did not make
 // again is gone (a time-dependent one the second time); one on an identity the catalogue no longer plans

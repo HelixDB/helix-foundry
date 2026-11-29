@@ -304,3 +304,108 @@ func TestSegmentFindingIsInTheCatalogueWhileItsKeyIsPlanned(t *testing.T) {
 	fx.run(model.FoundryFindingsFull)
 	assert.NotContains(t, fx.db.written(), w.Fingerprint, "it waits")
 }
+
+// A change that opened holds against the answer it recorded, however many loads read the same data since: the
+// newest measure on another load state is that data again, which would end the finding as not refound.
+func TestChangeHoldsAgainstItsRecordedBaseline(t *testing.T) {
+	newFx := func() *fixture {
+		fx := newFixture(t)
+		fx.measure(planEntry{key: "count|Invoice", family: "volume", types: []string{"Invoice"}, query: countQuery("Invoice", "count"), answer: countAnswer(600)})
+		return fx
+	}
+	// the first load's run: 400 recorded a week ago, 600 now
+	first := newFx()
+	first.storedMeasure("count|Invoice", countAnswer(400), oldState, testNow.AddDate(0, 0, -7))
+	first.run(model.FoundryFindingsFull)
+	w := only(t, first.db.written())
+	require.Equal(t, model.FindingChange, w.Kind)
+	yesterday := testNow.AddDate(0, 0, -1)
+	// the next load of the same data: the store's newest measure is the first load's 600
+	reloaded := func(answer string) *fixture {
+		fx := newFx()
+		fx.storedMeasure("count|Invoice", countAnswer(600), findings.LoadState{LoadID: "01PREVLOAD0000000000000AAA", Rev: 5}, yesterday)
+		fx.setAnswer("count|Invoice", answer)
+		return fx
+	}
+	recordedCount := func(t *testing.T, w store.FoundryFindingWrite) int {
+		t.Helper()
+		p, err := findings.ParseProof(w.Proof)
+		require.NoError(t, err)
+		for _, ev := range p.Evidence {
+			if _, ok := ev.At.(findings.AtRecorded); ok {
+				var a struct{ Result struct{ Count int } }
+				require.NoError(t, json.Unmarshal(ev.Answer, &a))
+				return a.Result.Count
+			}
+		}
+		t.Fatal("no recorded evidence")
+		return 0
+	}
+	restamp := func(f func(*findings.Stamp)) *model.FoundryFindingsProof {
+		p, err := findings.ParseProof(w.Proof)
+		require.NoError(t, err)
+		for i, ev := range p.Evidence {
+			if at, ok := ev.At.(findings.AtRecorded); ok {
+				f(&at.Stamp)
+				p.Evidence[i].At = at
+			}
+		}
+		raw, err := findings.MarshalProof(p)
+		require.NoError(t, err)
+		return &model.FoundryFindingsProof{JSON: raw, Hash: "h", AskedOn: w.AskedOn}
+	}
+
+	t.Run("an identical re-load: seen against the recorded answer, not lost", func(t *testing.T) {
+		fx := reloaded(countAnswer(600))
+		fx.open(w, model.OriginDetector, yesterday, 0)
+		fx.run(model.FoundryFindingsFull)
+		got := fx.db.written()[w.Fingerprint]
+		_, ok := got.Event.(findings.Seen)
+		require.True(t, ok, "%T", got.Event)
+		assert.Equal(t, 400, recordedCount(t, got), "it still says it moved from what was recorded")
+	})
+	t.Run("the data returns to the baseline: not refound", func(t *testing.T) {
+		fx := reloaded(countAnswer(400))
+		fx.open(w, model.OriginDetector, yesterday, 0)
+		fx.run(model.FoundryFindingsFull)
+		assert.IsType(t, model.StaleNotRefound{}, lostOf(t, fx, w))
+	})
+	t.Run("a recorded baseline older than 35 days is not compared", func(t *testing.T) {
+		fx := reloaded(countAnswer(600))
+		f := fx.open(w, model.OriginDetector, yesterday, 0)
+		f.Proof = restamp(func(s *findings.Stamp) { s.AskedOn = findings.DayOf(testNow.AddDate(0, 0, -40)) })
+		end := fx.run(model.FoundryFindingsFull)
+		assert.IsType(t, model.StaleNotRefound{}, lostOf(t, fx, w))
+		assert.Contains(t, string(end.Coverage), "baseline older than 35 days")
+	})
+	t.Run("a source that changed since it was recorded holds the change back", func(t *testing.T) {
+		fx := reloaded(countAnswer(600))
+		f := fx.open(w, model.OriginDetector, yesterday, 0)
+		f.Proof = restamp(func(s *findings.Stamp) { s.VersionID = "01OTHERVERSION000000000AAA" })
+		end := fx.run(model.FoundryFindingsFull)
+		assert.IsType(t, model.StaleNotRefound{}, lostOf(t, fx, w))
+		assert.Contains(t, string(end.Coverage), "the source of a type it reads changed")
+	})
+	t.Run("a measure the run could not read is no event", func(t *testing.T) {
+		fx := reloaded(countAnswer(600))
+		fx.read.errs[compact(`{"query":`+countQuery("Invoice", "count")+`}`)] = `{"code":"too_broad","message":"x","limit":1,"count":9}`
+		fx.open(w, model.OriginDetector, yesterday, 0)
+		fx.run(model.FoundryFindingsFull)
+		assert.NotContains(t, fx.db.written(), w.Fingerprint)
+	})
+	t.Run("a dismissed change is not read again and not reopened by the same data", func(t *testing.T) {
+		fx := reloaded(countAnswer(600))
+		f := asStored(w, model.FindingDismissed{}, yesterday)
+		fx.db.states = append(fx.db.states, stateOfFinding(f)) // a dismissed finding is not under re-check
+		fx.run(model.FoundryFindingsFull)
+		assert.Empty(t, fx.db.written())
+	})
+	t.Run("a proof stripped for age holds nothing", func(t *testing.T) {
+		fx := reloaded(countAnswer(600))
+		f := fx.open(w, model.OriginDetector, yesterday, 0)
+		expired := yesterday
+		f.Proof.ExpiredAt = &expired
+		fx.run(model.FoundryFindingsFull)
+		assert.NotContains(t, fx.db.written(), w.Fingerprint)
+	})
+}

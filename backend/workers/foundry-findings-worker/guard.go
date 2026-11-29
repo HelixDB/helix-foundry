@@ -94,6 +94,7 @@ func UnfinishedTypes(fills map[string][]string, cur LoadSources, synced map[stri
 // a baseline measured under another version (its mapping may have moved with it), on a load whose inputs for
 // the type differ, or filled by a source that has not finished its first sync.
 func (rc *runCtx) guardTypes(ctx context.Context) error {
+	rc.holdRecorded() // the baselines the guard compares are the ones detection holds the findings against
 	rc.changed = map[string]bool{}
 	loads := map[string]bool{}
 	for key, m := range rc.cur {
