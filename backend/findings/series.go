@@ -384,8 +384,11 @@ func SeasonalKendall(o Observations, seasons int, cov Covariance) (TrendResult, 
 	line := senLine(o, median(slopes))
 	// vals[g][y] is the value of season g in year y (NaN: no bucket); ranked
 	// holds the values the covariance ranks.
-	first := floorDiv(o.obs[0].T, seasons)
-	years := floorDiv(o.obs[len(o.obs)-1].T, seasons) - first + 1
+	// a year is 12 buckets from the series' first, not a calendar year: a window that starts in October would else
+	// hold two partial years, and the seasons' ranks would overlap in fewer of them (the same data tested at p = 2e-4
+	// where it tests at 3e-9 from January)
+	start := o.obs[0].T
+	years := floorDiv(o.obs[len(o.obs)-1].T-start, seasons) + 1
 	vals, ranked := make([][]float64, seasons), make([][]float64, seasons)
 	for g := range vals {
 		vals[g], ranked[g] = make([]float64, years), make([]float64, years)
@@ -394,7 +397,7 @@ func SeasonalKendall(o Observations, seasons int, cov Covariance) (TrendResult, 
 		}
 	}
 	for _, x := range o.obs {
-		g, y := floorMod(x.T, seasons), floorDiv(x.T, seasons)-first
+		g, y := floorMod(x.T, seasons), floorDiv(x.T-start, seasons)
 		vals[g][y], ranked[g][y] = x.V, x.V
 		if cov == CovDetrended {
 			ranked[g][y] = x.V - line.Slope*float64(x.T)

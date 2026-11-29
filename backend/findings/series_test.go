@@ -1002,3 +1002,20 @@ func TestErrorsAreTyped(t *testing.T) {
 	_, err := NewObservations([]Obs{{0, math.NaN()}})
 	assert.True(t, errors.Is(err, ErrNotFinite))
 }
+
+// A year of the seasonal test is 12 buckets from the series' first, so where in the calendar a window starts does not
+// change what it tests: T1's devtools share (2021-10 on) tests as it does from January.
+func TestSeasonalKendallIsTheSameFromAnyMonth(t *testing.T) {
+	share := []float64{
+		25, 25, 25, 37.5, 37.5, 25, 25, 25, 25, 25, 25, 25, 25, 12.5, 25, 66.7, 50, 25, 25, 33.3, 21.4, 21.4, 21.4, 21.4, 14.3,
+		14.3, 14.3, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 21.4, 14.3, 14.3, 14.3, 14.3, 14.3, 14.3, 14.3, 14.3, 14.3, 14.3,
+		14.3, 14.3, 14.3, 7.1, 7.1, 7.1, 14.3, 14.3, 14.3, 14.3, 14.3, 14.3, 14.3, 14.3, 14.3,
+	}
+	january, err := SeasonalKendall(seq(t, 24240, share), 12, CovDetrended) // T = 2020*12 + 0
+	require.NoError(t, err)
+	october, err := SeasonalKendall(seq(t, 24249, share), 12, CovDetrended)
+	require.NoError(t, err)
+	assert.InEpsilon(t, january.VarS, october.VarS, 0.01) // ties the detrending's float rounding breaks differently
+	assert.Less(t, october.P, 1e-6)
+	assert.Less(t, january.P, 1e-6)
+}
