@@ -265,7 +265,7 @@ description = "Who asked."
 		assert.Contains(t, draftInstructions, "props by source")
 	})
 	t.Run("the instructions name nothing of any one ontology", func(t *testing.T) {
-		for _, noun := range []string{"devtools", "fintech", "deal", "fundinground", "status_since", "pass_reason", "seed", "series", "partner", "invested", "passed", "sourced", "decided_on"} {
+		for _, noun := range []string{"devtools", "fintech", "deal", "fundinground", "status_since", "pass_reason", "seed", "series", "partner", "invested", "passed", "sourced", "decided_on", "crm", "5 million", "5000000", "never decided", "spoke to", "first seen", "first_seen", "contrary", "last six months", "sat in", "kind of business"} {
 			assert.NotContains(t, strings.ToLower(draftInstructions), noun)
 		}
 	})
