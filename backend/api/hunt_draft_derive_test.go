@@ -1,8 +1,8 @@
 package api
 
 import (
-	"errors"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -310,4 +310,74 @@ func TestACriterionThatFindsNothingIsRefused(t *testing.T) {
 
 	_, err = parseDraft(draftWorld{goal: fiveMillion, schema: groundSchema(), probe: func(findings.Criteria) ([]huntCount, error) { return nil, errors.New("down") }}, json.RawMessage(sketch))
 	require.NoError(t, err, "a read that fails leaves it to the dry run")
+}
+
+func TestAStageAndAPlaceAreOneRecord(t *testing.T) {
+	w := vcWorld(t, "x", nil)
+	h := huntOf(t, `{"subject":"Company","match":[
+	  {"name":"sector","any":[{"start":{"type":"Company","where":[{"prop":"sector","op":"contains","value":"ools"}]},"steps":[]}]},
+	  {"name":"stage","any":[{"start":{"type":"Company","where":[{"prop":"stage","op":"=","value":"seed"}]},"steps":[]}]},
+	  {"name":"region","any":[{"start":{"type":"Company","where":[{"prop":"region_at_first_seen","op":"=","value":"EU"}]},"steps":[]}]}],
+	 "alternatives":[]}`)
+	h.readTwins(w)
+	require.Len(t, h.Match, 2)
+	assert.Equal(t, "sector", h.Match[0].Name)
+	assert.Equal(t, "stage", h.Match[1].Name)
+	assert.Equal(t, []string{
+		`Company[stage_at_first_seen = "seed"][region_at_first_seen = "EU"]`,
+		`Company -deal_for in-> Deal[stage_at_decision = "seed"][region_at_decision = "EU"]`,
+	}, lines(h.Match[1]), "the stage and the place the company had at once, first seen or at a deal")
+}
+
+func TestAFloorIsAskedInEachCurrencyTheDataHolds(t *testing.T) {
+	values := draftValues{"FundingRound": {"amount_currency": {Values: []string{"EUR", "GBP", "USD"}, Complete: true}}}
+	round := func(where string) string {
+		return `{"name":"round","any":[{"start":{"type":"Company","where":[]},"steps":[{"via":"raised","dir":"out","to":"FundingRound","where":[` + where + `]}],"date":{"at":1,"prop":"announced_on"}}]}`
+	}
+	build := func(where string) draftAnswer {
+		return huntOf(t, `{"subject":"Company","match":[{"name":"m","any":[{"start":{"type":"Company","where":[]},"steps":[]}]}],"alternatives":[{"name":"a","anchor":{"known":{"name":"k","any":[{"start":{"type":"Company","where":[]},"steps":[],"date":{"at":0,"prop":"created_at"}}]}},"absent":[],"success":`+round(where)+`}]}`)
+	}
+	want := []string{
+		`Company -raised out-> FundingRound[amount >= 5000000][amount_currency = "EUR"]`,
+		`Company -raised out-> FundingRound[amount >= 5000000][amount_currency = "GBP"]`,
+		`Company -raised out-> FundingRound[amount >= 5000000][amount_currency = "USD"]`,
+	}
+	for name, where := range map[string]string{
+		"one currency":  `{"prop":"amount","op":">=","value":5000000},{"prop":"amount_currency","op":"=","value":"USD"}`,
+		"no currency":   `{"prop":"amount","op":">=","value":5000000}`,
+		"another order": `{"prop":"amount_currency","op":"=","value":"EUR"},{"prop":"amount","op":">","value":5000000}`,
+	} {
+		h := build(where)
+		w := vcWorld(t, "raised 5 million", values)
+		h.expandCurrencies(w)
+		assert.Len(t, h.Alternatives[0].Success.Any, 3, name)
+	}
+	h := build(`{"prop":"amount","op":">=","value":5000000},{"prop":"amount_currency","op":"=","value":"USD"}`)
+	h.expandCurrencies(vcWorld(t, "raised 5 million", values))
+	assert.Equal(t, want, lines(*h.Alternatives[0].Success))
+
+	h = build(`{"prop":"amount","op":">=","value":5000000},{"prop":"amount_currency","op":"=","value":"USD"}`)
+	h.expandCurrencies(vcWorld(t, "raised $5 million", values))
+	assert.Len(t, h.Alternatives[0].Success.Any, 1, "a currency the person named is the one asked")
+}
+
+func TestAListOfWhatACompanyTouchesIsNotWhatItIs(t *testing.T) {
+	w := vcWorld(t, "x", nil)
+	h := huntOf(t, `{"subject":"Company","match":[
+	  {"name":"a","any":[{"start":{"type":"Company","where":[{"prop":"sector","op":"=","value":"infra"}]},"steps":[]},{"start":{"type":"Company","where":[{"prop":"sectors","op":"contains","value":"infra"}]},"steps":[]}]},
+	  {"name":"b","any":[{"start":{"type":"Company","where":[{"prop":"sectors","op":"contains","value":"infra"}]},"steps":[]}]}],"alternatives":[]}`)
+	h.dropListBranches(w)
+	assert.Equal(t, []string{`Company[sector = "infra"]`}, lines(h.Match[0]))
+	assert.Equal(t, []string{`Company[sectors contains "infra"]`}, lines(h.Match[1]), "the list alone is what the model chose")
+}
+
+func TestAFieldWrittenAsItsJSONIsRead(t *testing.T) {
+	h, err := decodeDraft(json.RawMessage(`{"subject":"Company","match":"[{\"name\":\"m\",\"any\":[{\"start\":{\"type\":\"Company\",\"where\":[{\"prop\":\"sector\",\"op\":\">=\",\"value\":5000000}]},\"steps\":[]}]}]","alternatives":"[]"}`))
+	require.NoError(t, err)
+	require.Len(t, h.Match, 1)
+	assert.Equal(t, `5000000`, string(h.Match[0].Any[0].Start.Where[0].Value), "a number keeps its digits")
+	_, err = decodeDraft(json.RawMessage(`{"subject":"Company","match":"not json","alternatives":[]}`))
+	assert.Error(t, err)
+	_, err = decodeDraft(json.RawMessage(`{"subject":"Company","name":"[1]","match":[],"alternatives":[]}`))
+	require.NoError(t, err, "only the grammar's structural fields are read this way")
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/findings"
 )
@@ -67,9 +68,55 @@ type draftCondition struct {
 	Value json.RawMessage `json:"value,omitempty"`
 }
 
+// structural are the fields of the grammar that hold a list or an object: a model sometimes writes one as the JSON of it in a string.
+var structural = map[string]bool{"match": true, "alternatives": true, "absent": true, "any": true, "anchor": true, "success": true,
+	"steps": true, "where": true, "start": true, "date": true}
+
+// unstring reads each structural field written as a string of its JSON as what it holds, so that the model's meaning
+// isn't lost to how it wrote it. It reports whether anything changed.
+func unstring(v any) (any, bool) {
+	changed := false
+	switch v := v.(type) {
+	case map[string]any:
+		for k, f := range v {
+			if s, ok := f.(string); ok && structural[k] {
+				var inner any
+				dec := json.NewDecoder(strings.NewReader(s))
+				dec.UseNumber()
+				if trimmed := strings.TrimSpace(s); (strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{")) && dec.Decode(&inner) == nil && !dec.More() {
+					f, changed = inner, true
+				}
+			}
+			if g, c := unstring(f); c {
+				f, changed = g, true
+			}
+			v[k] = f
+		}
+		return v, changed
+	case []any:
+		for i, f := range v {
+			if g, c := unstring(f); c {
+				v[i], changed = g, true
+			}
+		}
+		return v, changed
+	}
+	return v, false
+}
+
 // decodeDraft reads a tool call's input, closed: a field of no grammar is refused.
 func decodeDraft(raw json.RawMessage) (draftAnswer, error) {
 	var h draftAnswer
+	var generic any
+	first := json.NewDecoder(bytes.NewReader(raw))
+	first.UseNumber()
+	if first.Decode(&generic) == nil {
+		if fixed, changed := unstring(generic); changed {
+			if out, err := json.Marshal(fixed); err == nil {
+				raw = out
+			}
+		}
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&h); err != nil {

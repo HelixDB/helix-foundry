@@ -68,8 +68,9 @@ func TestGroundingRefusesWhatTheDataDoesNotHold(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), `criterion "passed_deal"`)
 		assert.Contains(t, err.Error(), "Deal.status")
-		err = read(t, huntCriteria("Company", "x"), draftValues{"FundingRound": {"amount_usd_currency": {Values: []string{"EUR"}, Complete: true}}})
-		require.Error(t, err, "the success's currency")
+		_, err = parseDraft(draftWorld{goal: "Companies we passed on that later raised $5 million or more", schema: groundSchema(),
+			values: draftValues{"FundingRound": {"amount_usd_currency": {Values: []string{"EUR"}, Complete: true}}}}, json.RawMessage(sketchOf(huntCriteria("Company", "x"))))
+		require.Error(t, err, "the success's currency, when the person named one")
 		assert.Contains(t, err.Error(), `criterion "later_round"`)
 	})
 }

@@ -64,9 +64,11 @@ func (q *draftQuery) conditions(visit func(typ string, w *draftCondition)) {
 // spellings, then the branches that can't match, then the periods and numbers of the words.
 func (h *draftAnswer) derive(w draftWorld) error {
 	h.readTwins(w)
+	h.dropListBranches(w)
 	h.fixSpellings(w)
 	h.dropDeadBranches(w)
 	h.expandSpellings(w)
+	h.expandCurrencies(w)
 	if err := h.bindPeriods(w); err != nil {
 		return err
 	}
@@ -135,26 +137,84 @@ func twinSources(w draftWorld, subject string) (own twinSource, linked []twinSou
 // properties it tests, whichever holds it. Companies that grew or moved since the decision (or never filled the
 // current property) would otherwise drop out of a hunt for the ones missed, as the plan warns of a Match on a current
 // property. A property the subject keeps no earlier value of (what it is: its kind of business, its name) is read as
-// it is, and so is a condition that tests for no value.
+// it is, and so is a condition that tests for no value. Criteria that test nothing else than such properties are
+// ANDed on one record (a stage and a place the company had at once), which asks fewer queries and says what a person
+// means: seed in Europe, not seed somewhere and Europe somewhere else.
 func (h *draftAnswer) readTwins(w draftWorld) {
 	own, linked := twinSources(w, h.Subject)
 	if len(own.props) == 0 {
 		return
 	}
+	order := []string{""}
+	for _, l := range linked {
+		order = append(order, l.via+" "+l.dir)
+	}
+	type part struct {
+		by   map[string][]draftQuery // by the record that keeps them
+		pure bool                    // every query tests only what a record keeps as it was
+	}
+	parts := make([]part, len(h.Match))
 	for i := range h.Match {
+		parts[i] = part{by: map[string][]draftQuery{}, pure: true}
 		var out []draftQuery
 		for _, q := range h.Match[i].Any {
-			out = append(out, q.asItWas(h.Subject, own, linked)...)
+			qs, pure := q.asItWas(h.Subject, own, linked)
+			parts[i].pure = parts[i].pure && pure
+			for key, kq := range qs {
+				parts[i].by[key] = append(parts[i].by[key], kq)
+			}
+			for _, key := range order {
+				out = append(out, qs[key])
+			}
 		}
+		out = slices.DeleteFunc(out, func(q draftQuery) bool { return q.Start.Type == "" })
 		h.Match[i].Any = dedupe(out)
 	}
+	first := -1
+	for i := range parts {
+		if !parts[i].pure || len(parts[i].by) == 0 {
+			continue
+		}
+		if first < 0 {
+			first = i
+			continue
+		}
+		by := map[string][]draftQuery{}
+		var merged []draftQuery
+		for _, key := range order {
+			for _, a := range parts[first].by[key] {
+				for _, b := range parts[i].by[key] {
+					by[key] = append(by[key], a.and(b))
+					merged = append(merged, a.and(b))
+				}
+			}
+		}
+		if merged = dedupe(merged); len(merged) == 0 || len(merged) > findings.MaxAnyBranches {
+			continue
+		}
+		h.Match[first].Any, h.Match[i].Any, parts[first].by = merged, nil, by
+	}
+	h.Match = slices.DeleteFunc(h.Match, func(c draftCriterion) bool { return c.Any == nil })
 }
 
-// asItWas is the queries that read what q tests of the subject from where it was kept as it was; q itself when it
-// tests nothing kept so, or is not a plain test of the subject's own properties.
-func (q draftQuery) asItWas(subject string, own twinSource, linked []twinSource) []draftQuery {
+// and is the query that also holds b's conditions of the same record: b is a test of the start or of the one step.
+func (q draftQuery) and(b draftQuery) draftQuery {
+	raw, _ := json.Marshal(q)
+	var out draftQuery
+	_ = json.Unmarshal(raw, &out)
+	out.Start.Where = append(out.Start.Where, b.Start.Where...)
+	for i := range b.Steps {
+		out.Steps[i].Where = append(out.Steps[i].Where, b.Steps[i].Where...)
+	}
+	return out
+}
+
+// asItWas is the queries that read what q tests of the subject from where it was kept as it was, by the record that
+// keeps it ("" for the subject's own, else the link and its direction); q itself under "" when it tests nothing kept
+// so, or is not a plain test of the subject's own properties. pure says every condition of q was one kept so.
+func (q draftQuery) asItWas(subject string, own twinSource, linked []twinSource) (map[string]draftQuery, bool) {
 	if q.Start.Type != subject || len(q.Steps) > 0 || q.Date != nil {
-		return []draftQuery{q}
+		return map[string]draftQuery{"": q}, false
 	}
 	base := map[string]string{} // the property each own twin holds as it was
 	for prop, twin := range own.props {
@@ -168,13 +228,13 @@ func (q draftQuery) asItWas(subject string, own twinSource, linked []twinSource)
 		if _, ok := own.props[c.Prop]; !ok {
 			rest = append(rest, c)
 		} else if c.Op == "is_null" || c.Op == "not_null" {
-			return []draftQuery{q}
+			return map[string]draftQuery{"": q}, false
 		} else {
 			kept = append(kept, c)
 		}
 	}
 	if len(kept) == 0 {
-		return []draftQuery{q}
+		return map[string]draftQuery{"": q}, false
 	}
 	rename := func(src twinSource) []draftCondition {
 		out := make([]draftCondition, len(kept))
@@ -186,15 +246,15 @@ func (q draftQuery) asItWas(subject string, own twinSource, linked []twinSource)
 	}
 	first := draftQuery{}
 	first.Start.Type, first.Start.Where = subject, append(slices.Clone(rest), rename(own)...)
-	out := []draftQuery{first}
+	out := map[string]draftQuery{"": first}
 	for _, src := range linked {
 		if !slices.ContainsFunc(kept, func(c draftCondition) bool { _, ok := src.props[c.Prop]; return !ok }) {
 			next := draftQuery{Steps: []draftStep{{Via: src.via, Dir: src.dir, To: src.to, Where: rename(src)}}}
 			next.Start.Type, next.Start.Where = subject, slices.Clone(rest)
-			out = append(out, next)
+			out[src.via+" "+src.dir] = next
 		}
 	}
-	return out
+	return out, len(rest) == 0
 }
 
 func dedupe(qs []draftQuery) []draftQuery {
@@ -294,6 +354,94 @@ func (q draftQuery) withCondition(typ, prop, op, value, spelling string) draftQu
 func jsonOfValue(v any) json.RawMessage {
 	raw, _ := json.Marshal(v)
 	return raw
+}
+
+// dropListBranches takes out of a criterion the queries that test a property named as the plural of another property of
+// the type (sector, sectors) when another query of the criterion tests the singular: the plural is the list of what a
+// company touches, and says what it is more loosely than the property that holds one value.
+func (h *draftAnswer) dropListBranches(w draftWorld) {
+	h.criteria(func(_ string, c *draftCriterion) {
+		var kept []draftQuery
+		for _, q := range c.Any {
+			list := false
+			q.conditions(func(typ string, cond *draftCondition) {
+				single := strings.TrimSuffix(cond.Prop, "s")
+				if single == cond.Prop || w.schema.Types[typ].Props[single] != findings.PropText {
+					return
+				}
+				for _, o := range c.Any {
+					o.conditions(func(t string, oc *draftCondition) { list = list || t == typ && oc.Prop == single })
+				}
+			})
+			if !list {
+				kept = append(kept, q)
+			}
+		}
+		if len(kept) > 0 {
+			c.Any = kept
+		}
+	})
+}
+
+// expandCurrencies asks a floor on an amount that has a currency beside it (amount, amount_currency) in each currency
+// the data holds, unless the person's words name a currency: the amounts are not converted, so a floor in one currency
+// leaves out the companies that raised it in another. A criterion that would then have more branches than a
+// criterion may is left as the model wrote it.
+func (h *draftAnswer) expandCurrencies(w draftWorld) {
+	if namesCurrency.MatchString(w.goal) {
+		return
+	}
+	h.criteria(func(_ string, c *draftCriterion) {
+		var out []draftQuery
+		for _, q := range c.Any {
+			out = append(out, q.inEachCurrency(w)...)
+		}
+		if out = dedupe(out); len(out) <= findings.MaxAnyBranches {
+			c.Any = out
+		}
+	})
+}
+
+var namesCurrency = regexp.MustCompile(`(?i)[$€£]|\b(usd|eur|gbp|dollars?|euros?|pounds?|sterling)\b`)
+
+// inEachCurrency is the query once for each currency of the data, when it floors an amount that has a currency beside
+// it; the query itself otherwise.
+func (q draftQuery) inEachCurrency(w draftWorld) []draftQuery {
+	type spot struct {
+		typ, prop string
+		step      int // -1 for the start
+	}
+	var found *spot
+	check := func(typ string, step int, where []draftCondition) {
+		for _, c := range where {
+			cur := c.Prop + "_currency"
+			if found != nil || (c.Op != ">=" && c.Op != ">") || w.schema.Types[typ].Props[cur] != findings.PropText || !w.values[typ][cur].Complete {
+				continue
+			}
+			found = &spot{typ: typ, prop: cur, step: step}
+		}
+	}
+	check(q.Start.Type, -1, q.Start.Where)
+	for i, st := range q.Steps {
+		check(st.To, i, st.Where)
+	}
+	if found == nil {
+		return []draftQuery{q}
+	}
+	var out []draftQuery
+	for _, cur := range w.values[found.typ][found.prop].Values {
+		raw, _ := json.Marshal(q)
+		var next draftQuery
+		_ = json.Unmarshal(raw, &next)
+		where := &next.Start.Where
+		if found.step >= 0 {
+			where = &next.Steps[found.step].Where
+		}
+		*where = slices.DeleteFunc(*where, func(c draftCondition) bool { return c.Prop == found.prop })
+		*where = append(*where, draftCondition{Prop: found.prop, Op: "=", Value: jsonOfValue(cur)})
+		out = append(out, next)
+	}
+	return out
 }
 
 // dropDeadBranches takes out of each criterion the queries that test a value the data does not hold, where another

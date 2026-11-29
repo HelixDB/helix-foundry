@@ -60,7 +60,7 @@ criterion: {"name": "<a-z0-9_, at most 32; every criterion of the whole hunt, in
 query: {"start": {"type": "<Subject>", "where": [<condition>, ...]},
         "steps": [{"via": "<link>", "dir": "in"|"out", "to": "<Type>", "where": [<condition>, ...]}, ...],
         "date": {"at": <position>, "prop": "<date property>"}}
-"absent" is always written, as [] when nothing must be missing.
+"absent" is always written: after a decided anchor it holds the contrary outcome (the subject taken up) and each act the person said never happened; [] only when nothing must be missing.
 condition: {"prop": "<property>", "op": "=", "value": "<a listed value>"}
 
 Every match criterion must hold of a subject (AND), and the alternatives of one criterion are ORed: several accepted values of one property go in one criterion's alternatives, never in separate match criteria. Conditions on one record (a decision and what was true when it was made) go in the same step's where, so they hold of the one record.
