@@ -932,11 +932,16 @@ type LongAnalysis struct {
 // AnalyzeLong runs §5's tests on a count, sum or days series whose empty
 // buckets are zero-filled and whose dropped (bulk-date) buckets are gaps.
 //
-// It trims leading zero buckets and an adoption ramp, needs the cadence's
+// It trims leading zero buckets and an adoption ramp, and needs the cadence's
 // minimum span (24 months, 12 quarters, 6 years; else *TooShortError, with
-// Ramp still reported), runs the seasonal Kendall test when monthly with at
-// least SeasonalFrom buckets (else Mann–Kendall with the AR(1) correction),
-// and a Pettitt test.
+// Ramp still reported). The trend is the seasonal Kendall test (the covariance
+// of the seasons' ranks taken over the values less the Sen trend) when monthly
+// with at least SeasonalFrom buckets, else Mann–Kendall with the AR(1)
+// correction. The step is Pettitt's test on the deseasonalized values, with
+// each season's offset measured against the Sen line, then against the step's
+// own two levels (the better fit of the two is kept). Neither test is inflated
+// for dependence between months beyond what those corrections hold: see
+// TestAnalyzeLongSeasonalNullSize for the size measured.
 //
 // Deviation from the plan, which runs Pettitt on the Sen-detrended residuals:
 // the Sen slope of a clean step is a median that falls on the step's ramp, so
@@ -944,7 +949,9 @@ type LongAnalysis struct {
 // p = 4e-4..8e-3, below the power the plan's T2 needs). Pettitt runs on the
 // deseasonalized values instead, and a trend never reports a midpoint step
 // because the model with the smaller squared residual (line or step) is the
-// only one reported (the plan's "one per series").
+// only one reported (the plan's "one per series"). Where a step rises from
+// under a level near nothing, its change point is where history starts
+// (OpensStart), tested apart.
 func AnalyzeLong(o Observations, c Cadence) (LongAnalysis, error) {
 	a := LongAnalysis{Cadence: c, startFloor: dataStartFloor}
 	if o.percent {

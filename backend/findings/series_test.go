@@ -912,6 +912,86 @@ func TestAnalyzeLongNulls(t *testing.T) {
 	assert.LessOrEqual(t, opened, 4, "false positives among 400 null series at p < 0.005")
 }
 
+func poisson(rng *rand.Rand, lambda float64) float64 {
+	if lambda >= 30 {
+		return max(0, math.Round(lambda+rng.NormFloat64()*math.Sqrt(lambda)))
+	}
+	l, k, p := math.Exp(-lambda), 0, 1.0
+	for p *= rng.Float64(); p > l; p *= rng.Float64() {
+		k++
+	}
+	return float64(k)
+}
+
+// The size of the seasonal Kendall test and of the season-adjusted step test on series with neither trend nor step:
+// an AR(1) level, a strong season with no trend, and Poisson counts at a low and a high rate, over 36 to 80 months.
+// A trend or a step opens at p < 0.01/2; among 300 of each, about 1.5 would by chance. The tests alone hold that for a
+// season and for counts. An AR(1) level of 0.5 is out of their reach (measured: 2.7% of seasonal Kendall and 3.3% of
+// Pettitt at p < 0.005 over 300 series; 1000 series at phi 0.7 and 60 months: 4.8% and 3.5%), so for it the
+// published rate is held: the effect floors and the one-model-per-series rule keep it at none.
+func TestAnalyzeLongSeasonalNullSize(t *testing.T) {
+	const series, most = 300, 6
+	kinds := map[string]func(rng *rand.Rand, n, start int) []float64{
+		"AR(1) level": func(rng *rand.Rand, n, _ int) []float64 {
+			v := make([]float64, n)
+			e := 0.0
+			for i := range v {
+				e = 0.5*e + rng.NormFloat64()*6
+				v[i] = max(0, math.Round(60+e))
+			}
+			return v
+		},
+		"trend-free season": func(rng *rand.Rand, n, start int) []float64 {
+			return gen(rng, genOpts{n: n, base: 60, seasonAmp: 0.6, noise: 1, start: start})
+		},
+		"Poisson 4": func(rng *rand.Rand, n, start int) []float64 {
+			v := make([]float64, n)
+			for i := range v {
+				v[i] = poisson(rng, 4*(1+0.5*math.Sin(2*math.Pi*float64(i+start)/12)))
+			}
+			return v
+		},
+		"Poisson 80": func(rng *rand.Rand, n, start int) []float64 {
+			v := make([]float64, n)
+			for i := range v {
+				v[i] = poisson(rng, 80*(1+0.4*math.Sin(2*math.Pi*float64(i+start)/12)))
+			}
+			return v
+		},
+	}
+	for name, make := range kinds {
+		t.Run(name, func(t *testing.T) {
+			serial := name == "AR(1) level"
+			rng := rand.New(rand.NewPCG(91, 92))
+			var trends, steps, rawTrend, rawStep int
+			for i := range series {
+				a, err := AnalyzeLong(seq(t, 0, make(rng, 36+i%45, i%12)), Monthly)
+				require.NoError(t, err)
+				switch a.Opens(2).(type) {
+				case Trending:
+					trends++
+				case Stepping:
+					steps++
+				}
+				// the tests alone, before the effect floors and the choice of one model
+				if a.Trend.P < 0.005 {
+					rawTrend++
+				}
+				if a.Step.P < 0.005 {
+					rawStep++
+				}
+			}
+			t.Logf("%s: p < 0.005 for %d trends and %d steps, %d trends and %d steps opened, of %d null series", name, rawTrend, rawStep, trends, steps, series)
+			if !serial {
+				assert.LessOrEqual(t, rawTrend, most, "trend tests")
+				assert.LessOrEqual(t, rawStep, most, "step tests")
+			}
+			assert.LessOrEqual(t, trends, most, "trends")
+			assert.LessOrEqual(t, steps, most, "steps")
+		})
+	}
+}
+
 func TestDetectDeparture(t *testing.T) {
 	flat := func(seed uint64, recent float64) []float64 {
 		rng := rand.New(rand.NewPCG(seed, seed+1))
