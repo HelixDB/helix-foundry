@@ -234,6 +234,14 @@ func (r Recording) Replay() (Replay, error) {
 		if m.Answer != nil {
 			run.Answers[k] = m.Answer
 		}
+		// a measure of several reads (a cohort's, one per year) holds each read's own answer: evidence rests on them
+		if parts, err := cm.Parts(); err == nil && m.Failure == "" && m.Answer != nil {
+			for _, part := range parts {
+				if pk, err := findings.ReadKey(part.Read); err == nil {
+					run.Answers[pk] = part.Answer
+				}
+			}
+		}
 		if m.Base != nil {
 			bAsked, err := findings.ParseDay(m.Base.AskedOn)
 			if err != nil {
