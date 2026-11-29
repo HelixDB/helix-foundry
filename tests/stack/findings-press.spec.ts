@@ -77,10 +77,8 @@ async function fund(label: string) {
   };
   await syncConnector(s);
   const project =
-    (
-      (await call("GET", `/v1/projects?workspaceId=${workspaceId}`))
-        .projects ?? []
-    )[0] ??
+    ((await call("GET", `/v1/projects?workspaceId=${workspaceId}`)).projects ??
+      [])[0] ??
     (await call("POST", "/v1/projects", {
       workspaceId,
       slug: "findings",
@@ -145,6 +143,13 @@ test("the memos and press are read, and the hunt's lead cites a Press span", asy
     );
     return;
   }
+  // The shipped recording still replays against this build's prompts and the sample's draft: a call it lacks would end
+  // the load as not configured, and every document is read at no cost.
+  for (const d of documents) {
+    const { document } = await call("GET", s.o(`/documents/${d.id}`));
+    expect(document.extraction?.status, d.name).toBe("extracted");
+    expect(Number(document.extraction?.usdMicros ?? 0), d.name).toBe(0);
+  }
   const planted = JSON.parse(
     readFileSync(path("tests/findings/vc/planted.json"), "utf8"),
   );
@@ -160,31 +165,37 @@ test("the memos and press are read, and the hunt's lead cites a Press span", asy
   const v3 = (planted.leads as Json[]).find(
     (l) => l.success_source === "press",
   );
-  expect(v3, "planted.json plants a lead only a press release states").toBeTruthy();
-  const lead = await until("the lead only a press release states", 60, async () => {
-    const r = await call(
-      "GET",
-      s.o("/findings?kind=FOUNDRY_FINDING_KIND_LEAD&pageSize=200"),
-    );
-    return ((r.findings ?? []) as Json[]).find((x) => {
-      const label = `${x.lead?.subject?.id} ${x.lead?.subject?.label}`;
-      return (
-        (v3.company_ids as string[]).some((id) => label.includes(id)) ||
-        label.includes(v3.name)
+  expect(
+    v3,
+    "planted.json plants a lead only a press release states",
+  ).toBeTruthy();
+  const lead = await until(
+    "the lead only a press release states",
+    60,
+    async () => {
+      const r = await call(
+        "GET",
+        s.o("/findings?kind=FOUNDRY_FINDING_KIND_LEAD&pageSize=200"),
       );
-    });
-  });
+      return ((r.findings ?? []) as Json[]).find((x) => {
+        const label = `${x.lead?.subject?.id} ${x.lead?.subject?.label}`;
+        return (
+          (v3.company_ids as string[]).some((id) => label.includes(id)) ||
+          label.includes(v3.name)
+        );
+      });
+    },
+  );
   // the list carries no proof: the finding does
   const { finding } = await call("GET", s.o(`/findings/${lead.fingerprint}`));
   const proof = JSON.parse(finding.proof.json);
   const cite = proof.evidence.find((e: Json) => e.id === "cite");
   expect(cite, "the lead's proof holds a cite").toBeTruthy();
-  const quotes = (cite.answer.items as Json[]).filter((i) => i.kind === "quote");
+  const quotes = (cite.answer.items as Json[]).filter(
+    (i) => i.kind === "quote",
+  );
   expect(quotes.length, "the cite is a document's span").toBeGreaterThan(0);
   expect(quotes[0].quote).toContain("2025-01-15");
   mkdirSync(out, { recursive: true });
-  writeFileSync(
-    join(out, "lead.json"),
-    JSON.stringify(finding, null, 1),
-  );
+  writeFileSync(join(out, "lead.json"), JSON.stringify(finding, null, 1));
 });
