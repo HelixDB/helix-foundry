@@ -58,8 +58,11 @@ func criterionOf(id EvidenceID) string {
 // CiteID is the evidence id of a lead's cite.
 const CiteID EvidenceID = "cite"
 
-// MaxLeadCites is how many cites a lead holds.
-const MaxLeadCites = 1
+// MaxMatchCites is how many properties a lead's match cites.
+const MaxMatchCites = 4
+
+// MaxLeadCites is how many cites a lead holds: the success date's and the match's properties.
+const MaxLeadCites = 1 + MaxMatchCites
 
 // CiteRead is the read that cites the words behind a lead's success date: the stored evidence of the date property of
 // the subject itself, in the success branch whose date is the latest. Criteria and the success reads' answers make
@@ -101,9 +104,63 @@ func (c Criteria) CiteRead(b Lead, evidence []Evidence) (json.RawMessage, bool) 
 	return read, err == nil
 }
 
+// MatchCite is the read that cites the words behind a property a match criterion filters the subject on.
+type MatchCite struct {
+	ID   EvidenceID
+	Read json.RawMessage
+}
+
+// MatchCiteReads are the cites of the properties the lead's match rests on, made from the criteria and the
+// answering branch of each match criterion (the proof's evidence of it): one evidence read per property its
+// start filters, in criterion order. whole says every match criterion is a filter on the subject's own
+// properties and every one is cited, so that the match can rest on documents only; a criterion that reaches
+// through a step, or has no filter, says nothing of where its facts come from.
+func (c Criteria) MatchCiteReads(subject EntityRef, evidence []Evidence) (cites []MatchCite, whole bool) {
+	whole = true
+	for _, m := range c.Match {
+		branch := -1
+		for _, ev := range evidence {
+			if i, err := strconv.Atoi(strings.TrimPrefix(string(ev.ID), m.Name+".")); err == nil && criterionOf(ev.ID) == m.Name && i >= 0 && i < len(m.Any) {
+				branch = i
+				break
+			}
+		}
+		if branch < 0 {
+			whole = false
+			continue
+		}
+		q, err := parseQuery(m.Any[branch])
+		if err != nil || q.Start.Type != c.Subject || len(q.Start.Where) == 0 {
+			whole = false
+			continue
+		}
+		for _, st := range q.Steps {
+			if len(st.Where) > 0 {
+				whole = false
+			}
+		}
+		seen := map[string]bool{}
+		for _, cond := range q.Start.Where {
+			if seen[cond.Prop] {
+				continue
+			}
+			seen[cond.Prop] = true
+			read, err := json.Marshal(map[string]any{"evidence": map[string]any{
+				"entity": map[string]string{"type": subject.Type, "id": subject.ID}, "prop": cond.Prop,
+			}})
+			if err != nil || len(cites) == MaxMatchCites {
+				whole = false
+				continue
+			}
+			cites = append(cites, MatchCite{ID: EvidenceID("cite:" + m.Name + ":" + cond.Prop), Read: read})
+		}
+	}
+	return cites, whole && len(cites) > 0
+}
+
 // citeEvidence is the cite's answer as evidence when it holds a document's words, and whether it holds
 // nothing else (the property is stated by documents only).
-func citeEvidence(read json.RawMessage, stamp Stamp, a Answered) (Evidence, bool, bool) {
+func citeEvidence(id EvidenceID, read json.RawMessage, stamp Stamp, a Answered) (Evidence, bool, bool) {
 	var res struct {
 		Items []struct {
 			Kind string `json:"kind"`
@@ -118,7 +175,7 @@ func citeEvidence(read json.RawMessage, stamp Stamp, a Answered) (Evidence, bool
 			quotes++
 		}
 	}
-	ev, err := NewEvidence(CiteID, read, AtLive{stamp}, a.Answer)
+	ev, err := NewEvidence(id, read, AtLive{stamp}, a.Answer)
 	if err != nil || quotes == 0 || a.Unfilled {
 		return Evidence{}, false, false
 	}
@@ -127,7 +184,8 @@ func citeEvidence(read json.RawMessage, stamp Stamp, a Answered) (Evidence, bool
 
 // LeadFacts are what code can't see in the answers and the caller knows.
 type LeadFacts struct {
-	// DocsOnly: the match or the success cites documents only (confidence ×0.7).
+	// DocsOnly: the match or the success cites documents only (confidence ×0.7). Derive sets it when the cites
+	// say so and never clears what the caller set; the gate derives it again from the proof.
 	DocsOnly bool
 	// AttributeSuccess: the success is an Attio attribute's change, which proves only that
 	// Attio's record changed (confidence ×0.5).
@@ -169,6 +227,9 @@ type Derivation struct {
 	// Cite is the read that cites the candidate's success date (CiteRead), which the caller makes and gives back
 	// as the outcome of CiteID; nil when the lead has none.
 	Cite json.RawMessage
+	// MatchCites are the reads that cite the properties its match rests on (MatchCiteReads), given back as the
+	// outcomes of their ids.
+	MatchCites []MatchCite
 }
 
 // Derive derives a lead's claims from the confirmed criteria and the per-subject reads'
@@ -415,15 +476,30 @@ func (c Criteria) Derive(in LeadInput) (Derivation, error) {
 		}
 		lead := Lead{Goal: in.Goal, Subject: in.Subject, Identity: identity, CriteriaRev: in.Rev, Alt: uint8(ai), Match: matchIDs, Gap: gap, Success: successID}
 		targetsOf := targets(ev, in.Subject)
-		facts.DocsOnly = false
+		var matchOnly, successOnly bool
+		d.MatchCites, matchOnly = c.MatchCiteReads(in.Subject, ev)
+		matchOnly = matchOnly && len(d.MatchCites) > 0
+		for _, mc := range d.MatchCites {
+			a, answered := in.Outcomes[mc.ID].(Answered)
+			if !answered {
+				matchOnly = false
+				continue
+			}
+			cite, quoted, only := citeEvidence(mc.ID, mc.Read, in.Stamp, a)
+			if quoted {
+				ev, context = append(ev, cite), append(context, mc.Read)
+			}
+			matchOnly = matchOnly && quoted && only
+		}
 		if read, ok := c.CiteRead(lead, ev); ok {
 			d.Cite = read
 			if a, answered := in.Outcomes[CiteID].(Answered); answered {
-				if cite, quoted, only := citeEvidence(read, in.Stamp, a); quoted {
-					ev, context, facts.DocsOnly = append(ev, cite), append(context, read), only
+				if cite, quoted, only := citeEvidence(CiteID, read, in.Stamp, a); quoted {
+					ev, context, successOnly = append(ev, cite), append(context, read), only
 				}
 			}
 		}
+		facts.DocsOnly = facts.DocsOnly || matchOnly || successOnly
 		cand := Candidate{
 			Origin: FromCriteria{GoalID: in.Goal, Rev: in.Rev}, Family: model.FamilyHunt, Tab: model.TabLeads,
 			Body: lead, Goal: in.Goal, Context: context, Challenge: model.ChallengeNone,

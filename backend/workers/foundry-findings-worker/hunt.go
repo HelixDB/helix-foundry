@@ -684,18 +684,32 @@ func (rc *runCtx) leadInput(g findings.Goal, h findings.Hunt, subject string, ou
 	}
 }
 
-// derive is Criteria.Derive with the lead's cite: the derivation names the read that cites its success date, which is
-// made and given back. A cite that could not be read leaves the lead without it (a stale load or a pause ends the run).
+// derive is Criteria.Derive with the lead's cites: the derivation names the reads that cite its success date and the
+// properties its match rests on, which are made and given back. A cite that could not be read leaves the lead without it (a stale load or a
+// pause ends the run).
 func (rc *runCtx) derive(ctx context.Context, crit findings.Criteria, in findings.LeadInput) (findings.Derivation, error) {
 	d, err := crit.Derive(in)
-	if err != nil || d.Candidate == nil || d.Cite == nil {
+	if err != nil || d.Candidate == nil {
 		return d, err
 	}
-	res, err := rc.readAll(ctx, []json.RawMessage{d.Cite})
+	var ids []findings.EvidenceID
+	var reads []json.RawMessage
+	if d.Cite != nil {
+		ids, reads = append(ids, findings.CiteID), append(reads, d.Cite)
+	}
+	for _, mc := range d.MatchCites {
+		ids, reads = append(ids, mc.ID), append(reads, mc.Read)
+	}
+	if len(reads) == 0 {
+		return d, nil
+	}
+	res, err := rc.readAll(ctx, reads)
 	if err != nil {
 		return d, rc.leadReadErr(err)
 	}
-	in.Outcomes[findings.CiteID] = res[0]
+	for i, id := range ids {
+		in.Outcomes[id] = res[i]
+	}
 	return crit.Derive(in)
 }
 

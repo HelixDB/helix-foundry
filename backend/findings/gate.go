@@ -341,9 +341,17 @@ func shapeLead(c Candidate, b Lead, run Run) *Rejected {
 		}
 		allowed[k] = true
 	}
-	// the one read besides the criteria's: the cite of the success date, which the criteria and the success reads'
-	// own answers make (CiteRead), so no other quote can be asked for
+	// the reads besides the criteria's: the cites of the success date and of the match's properties, which the
+	// criteria and the reads' own answers make (CiteRead, MatchCiteReads), so no other quote can be asked for
+	cites := []json.RawMessage{}
 	if cite, ok := crit.CiteRead(b, c.Proof.Evidence); ok {
+		cites = append(cites, cite)
+	}
+	matchCites, _ := crit.MatchCiteReads(b.Subject, c.Proof.Evidence)
+	for _, mc := range matchCites {
+		cites = append(cites, mc.Read)
+	}
+	for _, cite := range cites {
 		k, err := ReadKey(cite)
 		if err != nil {
 			return reject(BadShape, "%v", err)
@@ -662,27 +670,38 @@ func rederive(c Candidate, b Lead, run Run) *Rejected {
 		Outcomes: outcomes, Names: run.names(), Fills: run.Fills}
 	if c.Facts != nil {
 		in.Facts = *c.Facts
+		in.Facts.DocsOnly = false // what the cites say, not what the candidate claims
 	}
 	d, err := crit.Derive(in)
 	if err != nil {
 		return reject(OffCriteria, "%v", err)
 	}
+	cites := d.MatchCites
 	if d.Cite != nil {
-		key, err := ReadKey(d.Cite)
+		cites = append(slices.Clone(cites), MatchCite{ID: CiteID, Read: d.Cite})
+	}
+	answered := false
+	for _, cite := range cites {
+		key, err := ReadKey(cite.Read)
 		if err != nil {
 			return reject(BadShape, "%v", err)
 		}
 		if a, ok := run.Answers[key]; ok {
-			in.Outcomes[CiteID] = Answered{Answer: a}
-			if d, err = crit.Derive(in); err != nil {
-				return reject(OffCriteria, "%v", err)
-			}
+			in.Outcomes[cite.ID], answered = Answered{Answer: a}, true
+		}
+	}
+	if answered {
+		if d, err = crit.Derive(in); err != nil {
+			return reject(OffCriteria, "%v", err)
 		}
 	}
 	if d.Candidate == nil {
 		return reject(OffCriteria, "the criteria do not make %s a lead", b.Subject)
 	}
 	want := *d.Candidate
+	if want.Facts != nil && want.Facts.DocsOnly != (c.Facts != nil && c.Facts.DocsOnly) {
+		return reject(OffCriteria, "the lead's confidence says documents-only %t, its cites say %t", c.Facts != nil && c.Facts.DocsOnly, want.Facts.DocsOnly)
+	}
 	wp, err1 := MarshalProof(want.Proof)
 	cp, err2 := MarshalProof(c.Proof)
 	wb, err3 := MarshalBody(want.Body)
