@@ -33,6 +33,14 @@ const reloads = Number(process.env.FINDINGS_RECORD_RELOADS || 5);
 // FINDINGS_RECORD_SAME_LOAD=1 makes each further run of a snapshot another run over the load the first made, not a new
 // load of the same data: a run measures the next of the catalogue's keys either way, and the load's minutes are saved.
 const sameLoad = process.env.FINDINGS_RECORD_SAME_LOAD === "1";
+// The fund's snapshots to record (the 5k fund has only its base one) and where its generator wrote the fixture.
+const vcSnapshots = (
+  process.env.FINDINGS_RECORD_SNAPSHOTS || "vc,vc+7d,vc+14d"
+).split(",");
+const vcDir =
+  process.env.FINDINGS_RECORD_SCALE === "5k"
+    ? "tests/findings/vc/5k"
+    : "tests/findings/vc";
 const path = (...p: string[]) => join(process.cwd(), ...p);
 
 test.describe.configure({ mode: "serial" });
@@ -435,10 +443,8 @@ test("acme: the anchor, the week, the re-loads", async () => {
 
 test("vc: the hunt, the dismissals, the snapshots", async () => {
   test.skip(record !== "vc");
-  const planted = JSON.parse(
-    readFileSync(path("tests/findings/vc/planted.json"), "utf8"),
-  );
-  const hunt = readFileSync(path("tests/findings/vc/hunt.json"), "utf8");
+  const planted = JSON.parse(readFileSync(path(vcDir, "planted.json"), "utf8"));
+  const hunt = readFileSync(path(vcDir, "hunt.json"), "utf8");
   const suffix = model ? "model" : "noai";
   // The fund's ready-made version, as a generation of the sample stores it: the day is pinned, and with the model its
   // memos and press are in the version's scope. With no AI nothing reads documents (the load would wait for a
@@ -477,11 +483,13 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
       });
   }
 
-  const snapshots: [string, string][] = [
-    ["vc", "vc-db"],
-    ["vc+7d", "vc-db-7d"],
-    ["vc+14d", "vc-db-14d"],
-  ];
+  const snapshots = (
+    [
+      ["vc", "vc-db"],
+      ["vc+7d", "vc-db-7d"],
+      ["vc+14d", "vc-db-14d"],
+    ] as [string, string][]
+  ).filter(([name]) => vcSnapshots.includes(name));
   for (const [name, host] of snapshots) {
     if (name !== "vc") {
       await call("PATCH", f(`/connectors/${connectorId}`), {
