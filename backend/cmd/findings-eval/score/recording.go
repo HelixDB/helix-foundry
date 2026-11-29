@@ -335,6 +335,13 @@ func (r Recording) Replay() (Replay, error) {
 			rep.Observed = append(rep.Observed, o)
 		}
 	}
+	// A hunt's miss pattern is made by the worker from the hunt's own reads, which a recording does not hold: the one the
+	// worker published (and its gate verified) is what the replay observes of it.
+	for _, p := range r.Published {
+		if p.Family == string(model.FamilyHunt) && p.Kind == string(model.FindingInsight) && p.Status != "dismissed" && p.Status != "stale" {
+			rep.Observed = append(rep.Observed, Observed{Signal: findings.Signal{Family: model.FamilyHunt, Kind: model.FindingInsight}, Verified: true, Key: p.Fingerprint, Text: p.Text})
+		}
+	}
 	slices.Sort(rep.Fingerprints)
 	return rep, nil
 }

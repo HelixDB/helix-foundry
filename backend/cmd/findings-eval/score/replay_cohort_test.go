@@ -69,3 +69,18 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 	require.NoError(t, err)
 	return raw
 }
+
+// T6: the miss-pattern insight the worker published is what a replay observes of the hunt.
+func TestReplayObservesThePublishedMissPattern(t *testing.T) {
+	rec := Recording{Name: "vc", AskedOn: "2026-10-27", LoadID: "load-1", LoadRev: 1, Version: "v1",
+		Published: []Published{
+			{Fingerprint: "a", Kind: "insight", Family: "hunt", Origin: "detector", Status: "new", Text: "Passes owned by Flint Partner became leads 4.5 times as often as the rest."},
+			{Fingerprint: "b", Kind: "lead", Family: "hunt", Origin: "seeded", Status: "new", Text: "a lead"},
+			{Fingerprint: "c", Kind: "insight", Family: "hunt", Origin: "detector", Status: "stale", Text: "an old pattern"},
+		}}
+	rep, err := rec.Replay()
+	require.NoError(t, err)
+	require.Len(t, rep.Observed, 1)
+	require.True(t, rep.Observed[0].Verified)
+	require.Contains(t, rep.Observed[0].Text, "Flint")
+}
