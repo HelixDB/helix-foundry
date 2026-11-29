@@ -483,13 +483,14 @@ func TestHuntSeriesCountEveryScreenPage(t *testing.T) {
 func TestHuntFindsAMissPatternOnTheOwner(t *testing.T) {
 	var cs []company
 	for i := range 250 {
-		c := company{id: fmt.Sprintf("p%03d", i), domain: fmt.Sprintf("p%03d.example", i), devtools: true, passed: "2023-04-11", owner: "Cedar"}
+		// each pass and each round on a day of its own: a day most of a column's rows hold is an import, which no lead rests on
+		c := company{id: fmt.Sprintf("p%03d", i), domain: fmt.Sprintf("p%03d.example", i), devtools: true, passed: fmt.Sprintf("2023-%02d-%02d", 1+i/28, 1+i%28), owner: "Cedar"}
 		if i < 60 {
 			c.owner = "Flint"
 		}
-		// Flint: 24 of 60 raise after the pass; the rest: 8 of 190
-		if i < 24 || i >= 60 && i < 68 {
-			c.round = "2025-02-03"
+		// Flint: 18 of 60 raise after the pass; the rest: 4 of 190
+		if i < 18 || i >= 60 && i < 64 {
+			c.round = fmt.Sprintf("2025-%02d-%02d", 1+i/28, 1+i%28)
 		}
 		cs = append(cs, c)
 	}
@@ -504,4 +505,27 @@ func TestHuntFindsAMissPatternOnTheOwner(t *testing.T) {
 		}
 	}
 	require.Len(t, patterns, 1, "the Flint pattern")
+}
+
+// The pattern's leads are verified ones: a pass whose candidates all sit on an import day passes the screen as leads
+// and the proof drops every one, so it has no lead to be a pattern of.
+func TestHuntMissPatternCountsVerifiedLeadsOnly(t *testing.T) {
+	var cs []company
+	for i := range 250 {
+		c := company{id: fmt.Sprintf("p%03d", i), domain: fmt.Sprintf("p%03d.example", i), devtools: true, passed: "2023-04-11", owner: "Cedar"}
+		if i < 60 {
+			c.owner = "Flint"
+		}
+		if i < 18 || i >= 60 && i < 64 {
+			c.round = "2025-02-03"
+		}
+		cs = append(cs, c)
+	}
+	fx := huntFixture(t, &world{companies: cs})
+	fx.db.hunts[0].Goal.Kind = model.GoalHunt{CriteriaJSON: json.RawMessage(strings.Replace(vcCriteria(), `[{"at":0,"prop":null},{"at":1,"prop":"status_since"}]`, `[{"at":0,"prop":null},{"at":1,"prop":"status_since"},{"at":1,"prop":"owner"}]`, 1)), Rev: 3}
+	fx.db.goals[0].Kind = fx.db.hunts[0].Goal.Kind
+	fx.run(model.FoundryFindingsHunt)
+	for _, w := range fx.db.written() {
+		require.False(t, w.Kind == model.FindingInsight && w.Family == model.FamilyHunt, "no verified lead, no pattern")
+	}
 }

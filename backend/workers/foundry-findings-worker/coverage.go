@@ -61,16 +61,18 @@ type agentOut struct {
 }
 
 type huntOut struct {
-	Goal            string         `json:"goal"`
-	Outcome         string         `json:"outcome"`
-	Reason          string         `json:"reason,omitempty"`
-	Reached         uint32         `json:"reached"`
-	Of              uint32         `json:"of"`
-	SuccessCoverage float64        `json:"success_coverage"`
-	Verified        uint32         `json:"verified"`
-	Published       uint32         `json:"published"`
-	Rejected        map[string]int `json:"rejected,omitempty"`
-	Variants        uint32         `json:"variants,omitempty"`
+	Goal            string  `json:"goal"`
+	Outcome         string  `json:"outcome"`
+	Reason          string  `json:"reason,omitempty"`
+	Reached         uint32  `json:"reached"`
+	Of              uint32  `json:"of"`
+	SuccessCoverage float64 `json:"success_coverage"`
+	// MissTests is how many groups the pass's miss pattern tested, the m its level is held to.
+	MissTests uint32         `json:"miss_tests,omitempty"`
+	Verified  uint32         `json:"verified"`
+	Published uint32         `json:"published"`
+	Rejected  map[string]int `json:"rejected,omitempty"`
+	Variants  uint32         `json:"variants,omitempty"`
 	// Hunter is how the weekly hunter's conversation ended, when it ran.
 	Hunter *HunterEnd `json:"hunter,omitempty"`
 }

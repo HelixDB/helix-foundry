@@ -69,6 +69,7 @@ type huntLast struct {
 	Reached         uint32         `json:"reached"`
 	Of              uint32         `json:"of"`
 	SuccessCoverage float64        `json:"success_coverage"`
+	MissTests       uint32         `json:"miss_tests,omitempty"`
 	Verified        uint32         `json:"verified"`
 	Published       uint32         `json:"published"`
 	Rejected        map[string]int `json:"rejected,omitempty"`
@@ -229,7 +230,7 @@ func (rc *runCtx) hunt(ctx context.Context, d model.FoundryHuntDue, g findings.G
 		}
 	}
 	huntsTotal.WithLabelValues(out.Outcome).Inc()
-	last := huntLast{Outcome: out.Outcome, Reason: out.Reason, Reached: out.Reached, Of: out.Of, SuccessCoverage: out.SuccessCoverage,
+	last := huntLast{Outcome: out.Outcome, Reason: out.Reason, Reached: out.Reached, Of: out.Of, SuccessCoverage: out.SuccessCoverage, MissTests: out.MissTests,
 		Verified: out.Verified, Published: out.Published, Rejected: out.Rejected, Variants: out.Variants, Hunter: out.Hunter, At: rc.now.UTC().Format(time.RFC3339)}
 	end.finish.Last = jsonOf(last)
 	rc.cov.Hunts = append(rc.cov.Hunts, out)
@@ -267,7 +268,9 @@ type pass struct {
 	anchors int
 	// published are the new leads of the pass (verified, not yet open), by fingerprint.
 	published map[string]findings.Candidate
-	complete  bool
+	// held are the subjects of the open leads the pass's re-check kept.
+	held     map[string]bool
+	complete bool
 }
 
 // roleQuery is one criterion of a hunt with the role it plays.
@@ -365,7 +368,7 @@ func (rc *runCtx) huntErr(err error, p *pass) (stop error) {
 // tests the miss pattern. The queries are the confirmed criteria's, byte for byte; no model is asked.
 func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.Hunt, row model.FoundryGoal, out *huntOut) (pass, error) {
 	crit := h.Criteria
-	p := pass{published: map[string]findings.Candidate{}}
+	p := pass{published: map[string]findings.Candidate{}, held: map[string]bool{}}
 	var cursor huntCursor
 	if len(row.HuntCursor) > 0 {
 		_ = json.Unmarshal(row.HuntCursor, &cursor)
@@ -471,7 +474,7 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 
 	// open leads
 	for _, l := range open {
-		if err := rc.recheckLead(ctx, g, h, l, screened[l.subject], out); err != nil {
+		if err := rc.recheckLead(ctx, g, h, l, screened[l.subject], p.held, out); err != nil {
 			return p, err
 		}
 	}
@@ -730,11 +733,12 @@ func (rc *runCtx) subjectReads(ctx context.Context, crit findings.Criteria, subj
 // recheckLead is the re-check of one open lead (§7): passing the screen on the state and revision its proof was made
 // on, it is seen again with its proof kept; otherwise the current criteria's reads for it are made again, and
 // the lead is seen again with a new proof, or stale for the reason code finds.
-func (rc *runCtx) recheckLead(ctx context.Context, g findings.Goal, h findings.Hunt, l openLead, s findings.Screened, out *huntOut) error {
+func (rc *runCtx) recheckLead(ctx context.Context, g findings.Goal, h findings.Hunt, l openLead, s findings.Screened, held map[string]bool, out *huntOut) error {
 	if l.whole && s.Verdict == findings.ScreenPass && rc.sameState(l.stored.Proof) && leadRev(l.stored) == h.Rev {
 		if w, err := rc.touch(l.f, l.stored.Proof, findings.Seen{Strength: findings.Opens{}, SuccessOn: successOnOf(l.stored)}); err == nil {
 			rc.put(w)
 		}
+		held[l.subject] = true
 		return nil
 	}
 	outcomes, err := rc.subjectReads(ctx, h.Criteria, l.subject, rc.asked)
@@ -748,11 +752,12 @@ func (rc *runCtx) recheckLead(ctx context.Context, g findings.Goal, h findings.H
 	}
 	switch {
 	case len(d.Undecided) > 0:
+		held[l.subject] = true
 		return nil
 	case d.Candidate != nil:
 		c := *d.Candidate
 		c.Sources = rc.sourcesFor(c)
-		rc.gated(c, findings.Opens{}, rc.gateRun(), "hunt:"+string(g.ID))
+		_, held[l.subject] = rc.gated(c, findings.Opens{}, rc.gateRun(), "hunt:"+string(g.ID))
 		return nil
 	}
 	exists, err := rc.subjectExists(ctx, h.Criteria, l.subject)
@@ -768,6 +773,8 @@ func (rc *runCtx) recheckLead(ctx context.Context, g findings.Goal, h findings.H
 	}
 	if lost, ok := rec.Event.(findings.Lost); ok {
 		rc.lose(l.f.Fingerprint, lost.Reason)
+	} else {
+		held[l.subject] = true
 	}
 	return nil
 }
@@ -1019,6 +1026,14 @@ func (rc *runCtx) aggregates(ctx context.Context, g findings.Goal, h findings.Hu
 			}
 		}
 	}
+	// the miss pattern's leads are verified ones: the open leads this pass kept and the new ones it published, not the
+	// subjects that pass the screen (which hold the bulk-imported candidates the proof drops)
+	leadSubjects := maps.Clone(p.held)
+	for _, c := range p.published {
+		if l, ok := c.Body.(findings.Lead); ok {
+			leadSubjects[l.Subject.ID] = true
+		}
+	}
 	byAlt := map[int][]string{}
 	leadsByAlt := map[int][]string{}
 	withSuccess := 0
@@ -1031,7 +1046,7 @@ func (rc *runCtx) aggregates(ctx context.Context, g findings.Goal, h findings.Hu
 			continue
 		}
 		byAlt[a] = append(byAlt[a], id)
-		if screened[id].Verdict == findings.ScreenPass {
+		if leadSubjects[id] {
 			leadsByAlt[a] = append(leadsByAlt[a], id)
 		}
 	}
@@ -1050,13 +1065,13 @@ func (rc *runCtx) aggregates(ctx context.Context, g findings.Goal, h findings.Hu
 		}
 		out.SuccessCoverage = coverage
 	}
-	return rc.missPattern(ctx, g, h, byAlt, leadsByAlt)
+	return rc.missPattern(ctx, g, h, byAlt, leadsByAlt, out)
 }
 
 // missPattern tests, per alternative with at least five leads and at most 1,000 subjects passing Match, each
 // categorical column of the anchor: a group's lead rate against the rest by a two-proportion test, from two
-// recorded reads.
-func (rc *runCtx) missPattern(ctx context.Context, g findings.Goal, h findings.Hunt, byAlt, leadsByAlt map[int][]string) error {
+// recorded reads. Every read is made before any test, because the level is over all the groups the pass tests.
+func (rc *runCtx) missPattern(ctx context.Context, g findings.Goal, h findings.Hunt, byAlt, leadsByAlt map[int][]string, out *huntOut) error {
 	crit := h.Criteria
 	cols := crit.MissColumns(rc.schema)
 	alts := make([]int, 0, len(byAlt))
@@ -1064,25 +1079,22 @@ func (rc *runCtx) missPattern(ctx context.Context, g findings.Goal, h findings.H
 		alts = append(alts, a)
 	}
 	sort.Ints(alts)
-	run := rc.gateRun()
+	var reads []findings.MissIn
 	for _, a := range alts {
 		matched, leads := byAlt[a], leadsByAlt[a]
 		if len(leads) < 5 || len(matched) > findings.MaxMissIDs || len(matched) == 0 {
 			continue
 		}
 		for _, prop := range cols {
+			counted, ok := crit.MissType(a, prop)
 			mr, err1 := crit.MissRead(a, prop, matched)
 			lr, err2 := crit.MissRead(a, prop, leads)
-			if err1 != nil || err2 != nil {
+			if !ok || err1 != nil || err2 != nil {
 				continue
 			}
 			res, err := rc.readAll(ctx, []json.RawMessage{mr, lr})
 			if err != nil {
 				return rc.leadReadErr(err)
-			}
-			counted, ok := crit.MissType(a, prop)
-			if !ok {
-				continue
 			}
 			// the two reads are two measures: a proof holds one evidence for each key
 			measure := func(role string, read json.RawMessage, o findings.Outcome) findings.Measure {
@@ -1091,18 +1103,22 @@ func (rc *runCtx) missPattern(ctx context.Context, g findings.Goal, h findings.H
 					Types: []string{counted}, Query: queryOf(read), Terminal: findings.TerminalStore}
 				return findings.NewMeasure(p, o, rc.rd.stampAt(rc.asked), 0)
 			}
-			matchedM, leadsM := measure("matched", mr, res[0]), measure("leads", lr, res[1])
-			groups := 1
-			if a, ok := matchedM.Usable(); ok {
-				if gr, err := a.Groups(); err == nil {
-					groups = max(len(gr.Groups), 1)
-				}
-			}
-			for _, sig := range findings.MissPattern(findings.MissIn{Run: run, Goal: g.ID, Prop: prop, Matched: matchedM, Leads: leadsM, Groups: groups, Names: rc.names}) {
-				c := sig.Candidate()
-				c.Sources = rc.sourcesFor(c)
-				rc.gated(c, sig.Strength, run, "hunt:"+string(g.ID)+":miss")
-			}
+			reads = append(reads, findings.MissIn{Goal: g.ID, Prop: prop, Matched: measure("matched", mr, res[0]), Leads: measure("leads", lr, res[1]), Names: rc.names})
+		}
+	}
+	matched := make([]findings.Measure, len(reads))
+	for i, in := range reads {
+		matched[i] = in.Matched
+	}
+	run := rc.gateRun()
+	run.MissTests = findings.MissTests(matched...)
+	out.MissTests = uint32(run.MissTests)
+	for _, in := range reads {
+		in.Run = run
+		for _, sig := range findings.MissPattern(in) {
+			c := sig.Candidate()
+			c.Sources = rc.sourcesFor(c)
+			rc.gated(c, sig.Strength, run, "hunt:"+string(g.ID)+":miss")
 		}
 	}
 	return nil
