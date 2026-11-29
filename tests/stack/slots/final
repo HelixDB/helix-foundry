@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Sandbox side, the final run: tests/stack/slots/final <task> <slot|-> <worktree> [args]   (one command per slot)
+#   images   -  <wt> <tag> <slot>...  build the foundry and site images from <wt> on the box under <tag> and load them into the slots
+#   flows    <slot> <wt> [flow...]    sync <wt> into the slot, vendor, start the flows job (full excluded dbdown upgrade models)
+#   acme-noai | acme-model | vc-noai | vc-model   <slot> <wt>   sync, vendor, start that recording (job rec-<task>, keep keep-<task>)
+#   score    <slot> <wt>              sync, vendor, start the gate scoring on the tree's recordings (job score)
+#   assemble <slot> <task>            finish a recording whose own assembling failed (on the box); result keep-<task>/testdata-assembled
+#   pull     <slot> <task> <wt>       copy the kept recording (assembled one if present) into <wt>'s backend/findings/testdata
+# Read a job: ssh ddbox '~/slots/log <slot> <job> 30' (RC= at the end). Images and tags: tests/stack/slots/README.md.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd); wtroot=/tmp/hoplite/workspaces/wt
+task=$1; slot=$2; wt=$3; shift 3 || true
+sync() { "$wtroot/env/ddslotsync" "$slot" "$wt"; ssh ddbox "~/slots/prep $slot"; }
+job() { ssh ddbox "~/slots/job $slot $1 \"$2\""; }
+case "$task" in
+  images)
+    tag=$1; shift
+    rsync -az --delete --exclude .git --exclude node_modules --exclude .next --exclude test-results "$wtroot/$wt/" "ddbox:img-src/$tag/" --mkpath
+    ssh ddbox "HEAD=$(git -C "$wtroot/$wt" rev-parse --short HEAD) ~/slots/images ~/img-src/$tag $tag $*" ;;
+  flows) sync; job flows "sh tests/stack/slots/flows.sh $*" ;;
+  acme-noai) sync; job rec-acme-noai "sh tests/stack/slots/record.sh acme none acme-noai" ;;
+  acme-model) sync; job rec-acme-model "sh tests/stack/slots/record.sh acme model acme-model" ;;
+  vc-noai) sync; job rec-vc-noai "sh tests/stack/slots/record.sh vc none vc-noai" ;;
+  vc-model) sync; job rec-vc-model "sh tests/stack/slots/record.sh vc model vc-model" ;;
+  score) sync; job score "sh tests/stack/slots/score.sh final" ;;
+  assemble) ssh ddbox "~/slots/assemble $slot $wt" ;;
+  pull)
+    k=ddbox:slots/$slot/logs/keep-$wt
+    src=testdata; ssh ddbox "[ -d ~/slots/$slot/logs/keep-$wt/testdata-assembled ]" && src=testdata-assembled
+    fx=${wt%%-*}  # acme or vc: only that fixture's directory
+    rsync -a "$k/$src/$fx/" "$wtroot/${1:?worktree}/backend/findings/testdata/$fx/"; echo "pulled $src/$fx of keep-$wt into $1" ;;
+  *) echo "unknown task $task" >&2; exit 2 ;;
+esac

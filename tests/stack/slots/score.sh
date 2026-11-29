@@ -4,10 +4,25 @@
 . "$(dirname "$0")/env.sh"
 keep=${1:-score}
 out=/logs/score-$keep; rm -rf "$out"; mkdir -p "$out"
+# the gates' lead-lifecycle test needs a MySQL: a private one for this run, on a port no stack uses
+docker rm -f score-mysql >/dev/null 2>&1
+docker run -d --name score-mysql -p 127.0.0.1:13307:3306 --tmpfs /var/lib/mysql:rw,size=4g -e MYSQL_ROOT_PASSWORD=helix \
+  -e MYSQL_DATABASE=helix_provision_test -e MYSQL_USER=helix -e MYSQL_PASSWORD=helix mysql:8.0.46 \
+  --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci >/dev/null
+trap 'docker rm -f score-mysql >/dev/null 2>&1' EXIT
+export HELIX_TEST_ROOT_DSN='root:helix@tcp(127.0.0.1:13307)/'
+export HELIX_TEST_DSN='helix:helix@tcp(127.0.0.1:13307)/helix_provision_test?parseTime=true&multiStatements=true'
+for _ in $(seq 60); do docker exec score-mysql mysqladmin ping -h 127.0.0.1 -uhelix -phelix >/dev/null 2>&1 && break; sleep 2; done
 cd backend
 step build go build -o /logs/findings-eval ./cmd/findings-eval || exit 1
 step detect sh -c "go test ./findings -run TestDetectRecorded -v -count=1 2>&1 | grep -v '^=== ' | cut -c1-300 > $out/detect.txt"
-step replay sh -c "/logs/findings-eval replay > $out/replay.txt 2>&1"
+replay() {
+  for r in findings/testdata/acme/*.json findings/testdata/vc/*.json; do
+    /logs/findings-eval replay --recording "$r" > "$out/replay.$(basename "$r").txt" 2>&1
+    echo "$r: $(grep -a -c '^true ' "$out/replay.$(basename "$r").txt") of $(grep -a -c -E '^(true|false) ' "$out/replay.$(basename "$r").txt") signals verified"
+  done > "$out/replay.txt"
+}
+step replay replay
 export FOUNDRY_AI_PROVIDER=anthropic FOUNDRY_AI_ASK_MODEL=claude-sonnet-5-5 FOUNDRY_AI_VERIFY_MODEL=claude-sonnet-5-5
 (set -a; . /etc/decision-discovery/ai.env; set +a; export FOUNDRY_AI_API_KEY=$ANTHROPIC_API_KEY
  step gates sh -c "/logs/findings-eval gates > $out/gates.txt 2>&1"
