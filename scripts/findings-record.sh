@@ -16,7 +16,7 @@
 #   scripts/findings-record.sh --dry-run          checks the inputs and prints what it would run, starting nothing
 #
 # Each recording also holds the catalogue the worker plans from, which the recorder asks the ontology agent for over the
-# last load's version (the agent of FOUNDRY_AGENT_IMAGE, or FINDINGS_RECORD_ENGINE): source gaps, coverage and freshness
+# last load's version (the agent of FOUNDRY_AGENT_IMAGE, run from its image, or the binary FINDINGS_RECORD_ENGINE names): source gaps, coverage and freshness
 # replay against it.
 #
 # Idempotent: it wipes the stack's volumes as run.sh does, rewrites every recording it makes from scratch, and a run on the
@@ -187,17 +187,14 @@ serve() {
   done
 }
 
-# engine_binary names an ontology agent binary of the build the stack runs (FOUNDRY_AGENT_IMAGE, else compose's): the
-# recorder asks it for each recording's catalogue, which it plans from the version alone. FINDINGS_RECORD_ENGINE names
-# one already on this machine.
-engine_binary() {
+# engine_name names the ontology agent of the build the stack runs (FOUNDRY_AGENT_IMAGE, else compose's) for the recorder,
+# which asks it for each recording's catalogue (it plans it from the version alone): `docker:<image>` runs that image's
+# agent in a container, so this machine's libc does not matter. FINDINGS_RECORD_ENGINE names a binary on this machine.
+engine_name() {
   [ -n "${FINDINGS_RECORD_ENGINE:-}" ] && { echo "$FINDINGS_RECORD_ENGINE"; return 0; }
   image=${FOUNDRY_AGENT_IMAGE:-$(sed -n 's/^  agent: &agent-image \${FOUNDRY_AGENT_IMAGE:-\(.*\)}$/\1/p' local/compose.yaml)}
   [ -n "$image" ] || { echo "no agent image: set FOUNDRY_AGENT_IMAGE or FINDINGS_RECORD_ENGINE" >&2; return 1; }
-  dir=$(mktemp -d)
-  container=$(docker create "$image") && docker cp "$container:/usr/local/bin/ontology-agent" "$dir/ontology-agent" >/dev/null &&
-    docker rm "$container" >/dev/null || { echo "cannot take ontology-agent out of $image" >&2; return 1; }
-  echo "$dir/ontology-agent"
+  echo "docker:$image"
 }
 
 record_one() {
@@ -215,7 +212,7 @@ record_one() {
     echo "would run: FINDINGS_RECORD=$f FINDINGS_RECORD_AI=$ai FINDINGS_RECORD_RUNS=$runs FINDINGS_RECORD_SNAPSHOTS=$snapshots ${vcsql:+FINDINGS_EVAL_VC_SQL=$vcsql }\\"
     echo "  FOUNDRY_STACK_SPEC=findings-record.spec.ts FOUNDRY_STACK_PROFILES=eval ${ai:+$( [ "$ai" = model ] && echo FOUNDRY_STACK_MODELS=1 )} sh tests/stack/run.sh"
     echo "would dump the MySQL of each phase the spec signals into $dump, then:"
-    echo "  (cd backend && go run ./cmd/findings-eval record --dump ../$dump --engine <ontology-agent of FOUNDRY_AGENT_IMAGE> ${check:+$check }$prefix)"
+    echo "  (cd backend && go run ./cmd/findings-eval record --dump ../$dump --engine docker:<FOUNDRY_AGENT_IMAGE> ${check:+$check }$prefix)"
     return 0
   fi
   rm -rf "$dump"
@@ -238,10 +235,9 @@ record_one() {
   trap - INT TERM
   if [ "$status" -ne 0 ]; then echo "the stack run failed ($status): test-results/stack has its trace" >&2; return "$status"; fi
   [ -e "$dump/index.json" ] || { echo "the spec wrote no index.json: it did not finish" >&2; return 1; }
-  engine=$(engine_binary) || return 1
+  engine=$(engine_name) || return 1
   # shellcheck disable=SC2086
   (cd backend && go run ./cmd/findings-eval record --dump "../$dump" --engine "$engine" $check $prefix) || return 1
-  [ -n "${FINDINGS_RECORD_ENGINE:-}" ] || rm -rf "$(dirname "$engine")"
 }
 
 if [ -n "${FINDINGS_RECORD_SERVE_ONLY:-}" ]; then

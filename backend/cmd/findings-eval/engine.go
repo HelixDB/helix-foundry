@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
@@ -24,17 +26,17 @@ import (
 // to no REST client (ReadFoundryGraph leaves the version's mappings out of the request, and `measures` refuses a
 // request without them), so the recorder cannot ask it there.
 //
-// The engine starts at the first plan asked; stop ends it.
+// The engine starts at the first plan asked; stop ends it (and does nothing when none was asked).
 func enginePlans(engine string) (plan score.PlanReader, stop func()) {
 	var client *ontologyagent.Client
 	var helixURL string
-	stop = func() {}
+	var stopEngine func()
 	start := func() error {
 		var err error
-		client, helixURL, stop, err = startEngine(engine)
+		client, helixURL, stopEngine, err = startEngine(engine)
 		return err
 	}
-	return func(v score.PlanVersion, asked string, syncs map[string]string) (json.RawMessage, error) {
+	plan = func(v score.PlanVersion, asked string, syncs map[string]string) (json.RawMessage, error) {
 		if client == nil {
 			if err := start(); err != nil {
 				return nil, err
@@ -67,7 +69,12 @@ func enginePlans(engine string) (plan score.PlanReader, stop func()) {
 			return nil, fmt.Errorf("the engine refused the catalogue: %s", parsed.Results[0].Error)
 		}
 		return parsed.Results[0].OK, nil
-	}, func() { stop() }
+	}
+	return plan, func() {
+		if stopEngine != nil {
+			stopEngine()
+		}
+	}
 }
 
 // engineRequest is a read request of reads over a version, against a Helix stand-in at helixURL.
@@ -82,15 +89,22 @@ func engineRequest(v score.PlanVersion, helixURL, asked string, reads ontologyag
 	})
 }
 
-// startEngine starts the ontology agent binary on a free port, with a one-marker Helix stand-in (a read checks the
-// load's marker first), and returns its client, the stand-in's URL and a stop that ends both. The server takes a moment
-// to listen.
+// dockerEngine is the prefix of an engine named by an image: `docker:<image>` runs the agent of that image in a
+// container on the host's network, so the build the stack ran serves the recorder whatever libc this machine has.
+const dockerEngine = "docker:"
+
+// startEngine starts the ontology agent on a free port, with a one-marker Helix stand-in (a read checks the load's
+// marker first), and returns its client, the stand-in's URL and a stop that ends both (safe to call twice). engine is
+// a binary on this machine or `docker:<image>`. The server takes a moment to listen.
 func startEngine(engine string) (client *ontologyagent.Client, helixURL string, stop func(), err error) {
 	var cleanup []func()
+	var once sync.Once
 	stop = func() {
-		for i := len(cleanup) - 1; i >= 0; i-- {
-			cleanup[i]()
-		}
+		once.Do(func() {
+			for i := len(cleanup) - 1; i >= 0; i-- {
+				cleanup[i]()
+			}
+		})
 	}
 	defer func() {
 		if err != nil {
@@ -113,17 +127,27 @@ func startEngine(engine string) (client *ontologyagent.Client, helixURL string, 
 	if err := l.Close(); err != nil {
 		return nil, "", stop, err
 	}
-	files, err := os.MkdirTemp("", "findings-eval-engine-")
-	if err != nil {
-		return nil, "", stop, err
+	if image, ok := strings.CutPrefix(engine, dockerEngine); ok {
+		name := fmt.Sprintf("findings-eval-engine-%d", os.Getpid())
+		out, err := exec.Command("docker", "run", "-d", "--rm", "--name", name, "--network", "host", "--entrypoint", "ontology-agent",
+			image, "serve", "--files-root", "/data", "--addr", addr).CombinedOutput()
+		if err != nil {
+			return nil, "", stop, fmt.Errorf("docker run %s: %w: %s", image, err, out)
+		}
+		cleanup = append(cleanup, func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
+	} else {
+		files, err := os.MkdirTemp("", "findings-eval-engine-")
+		if err != nil {
+			return nil, "", stop, err
+		}
+		cleanup = append(cleanup, func() { os.RemoveAll(files) })
+		cmd := exec.Command(engine, "serve", "--files-root", files, "--addr", addr)
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil {
+			return nil, "", stop, fmt.Errorf("start %s: %w (record needs the ontology agent the stack ran: --engine or FINDINGS_RECORD_ENGINE)", engine, err)
+		}
+		cleanup = append(cleanup, func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	}
-	cleanup = append(cleanup, func() { os.RemoveAll(files) })
-	cmd := exec.Command(engine, "serve", "--files-root", files, "--addr", addr)
-	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
-		return nil, "", stop, fmt.Errorf("start %s: %w (record needs the ontology agent the stack ran: --engine or FINDINGS_RECORD_ENGINE)", engine, err)
-	}
-	cleanup = append(cleanup, func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	c, err := ontologyagent.Dial(addr)
 	if err != nil {
 		return nil, "", stop, err

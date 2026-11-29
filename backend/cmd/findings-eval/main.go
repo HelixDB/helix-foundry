@@ -50,7 +50,7 @@ func run(args []string) int {
 	check := fs.Bool("check", false, "record: compare with the recordings in testdata and write nothing; exit 1 when they differ")
 	prefix := fs.String("prefix", "", "record: name the vc recordings from this prefix (5k for the 5k fixture) instead of vc")
 	only := fs.String("only", "", "replay: print only the signals whose family, key or words hold this text")
-	engine := fs.String("engine", cmp.Or(os.Getenv("FINDINGS_RECORD_ENGINE"), "ontology-agent"), "record: the ontology agent binary that plans each recording's catalogue (the build the stack ran)")
+	engine := fs.String("engine", cmp.Or(os.Getenv("FINDINGS_RECORD_ENGINE"), "ontology-agent"), "record: the ontology agent that plans each recording's catalogue (the build the stack ran): a binary, or docker:<image> to run that image's agent in a container")
 	out := fs.String("out", "", "swarm: write the verified findings' words here, for hand labelling")
 	validate := fs.Bool("validate", false, "swarm: hold each read a model writes to the ontology agent named by --engine, and refuse what it refuses")
 	trace := fs.String("trace", "", "swarm: write every model call (what it was shown, what it wrote, why it stopped) to this file, one JSON line each")

@@ -97,3 +97,37 @@ func TestValidatingWorldRefusesWhatTheEngineRefuses(t *testing.T) {
 		t.Fatalf("a read of no kind was %#v", rep.Outcomes[2])
 	}
 }
+
+// A recorder that fails before it asks for any catalogue still ends the engine it never started, and the engine it
+// could not start is a refusal in words, not a crash.
+func TestEngineStopWithoutAPlanAndAnEngineThatDoesNotStart(t *testing.T) {
+	plan, stop := enginePlans(filepath.Join(t.TempDir(), "no-such-agent"))
+	stop()
+	stop()
+	_, err := plan(score.PlanVersion{}, "2026-10-27", nil)
+	if err == nil || !strings.Contains(err.Error(), "no-such-agent") {
+		t.Fatalf("the engine that is not there is named: %v", err)
+	}
+	stop()
+	stop()
+}
+
+// An engine named by an image runs in a container of the host's network and is removed with its stand-in.
+func TestEngineInAContainerIsRunAndRemoved(t *testing.T) {
+	bin := t.TempDir()
+	log := filepath.Join(bin, "calls")
+	script := "#!/bin/sh\necho \"$@\" >> " + log + "\ncase \"$1\" in run) exit 1 ;; esac\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, _, stop, err := startEngine("docker:agent:image")
+	if err == nil || !strings.Contains(err.Error(), "docker run agent:image") {
+		t.Fatalf("a container that does not start is named: %v", err)
+	}
+	stop()
+	calls, _ := os.ReadFile(log)
+	if !strings.Contains(string(calls), "run -d --rm --name findings-eval-engine-") || !strings.Contains(string(calls), "--network host --entrypoint ontology-agent agent:image serve") {
+		t.Fatalf("the container is run on the host network from the image: %s", calls)
+	}
+}
