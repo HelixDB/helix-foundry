@@ -445,3 +445,36 @@ func TestHistoryKeysAreBounded(t *testing.T) {
 	}, HistoryKeys(cur, ms), "the volume series, then the 3 cohort dates that carry most rows")
 	require.LessOrEqual(t, len(HistoryKeys(cur, ms)), MaxHistorySeries)
 }
+
+// Cohorts already measured are read in the order they were last read, oldest first, so the three a run reads rotate
+// through the family; those of a link no longer keep the others waiting for good.
+func TestCohortsAlreadyMeasuredRotate(t *testing.T) {
+	var ms []Planned
+	last := map[string]Measure{}
+	for i, now := range []string{"has:raised:out:Round", "prop:region", "prop:sector", "prop:stage", "has:exited:out:Round", "prop:size"} {
+		p := planned("cohort|Company|created_at|year|"+now, model.FamilyCohort, 6, false, TerminalStore)
+		ms = append(ms, p)
+		last[p.Key] = Measure{Key: p.Key, Identity: p.Identity, Family: model.FamilyCohort, State: LoadState{LoadID: "old"}, AskedOn: today.Add(-10 + i)}
+	}
+	keys := func() []string {
+		var out []string
+		for _, p := range Select(SelectIn{Plan: Plan{Measures: ms}, Last: last, State: LoadState{LoadID: "new"}, AsOf: today}).Picked {
+			out = append(out, p.Key)
+		}
+		return out
+	}
+	first := keys()
+	require.Len(t, first, 3)
+	require.Equal(t, []string{
+		"cohort|Company|created_at|year|has:raised:out:Round", "cohort|Company|created_at|year|prop:region", "cohort|Company|created_at|year|prop:sector",
+	}, first, "the longest unread")
+	for _, k := range first {
+		m := last[k]
+		m.AskedOn, m.State = today, LoadState{LoadID: "new"}
+		last[k] = m
+	}
+	second := keys()
+	require.Equal(t, []string{
+		"cohort|Company|created_at|year|prop:stage", "cohort|Company|created_at|year|has:exited:out:Round", "cohort|Company|created_at|year|prop:size",
+	}, second, "the three a bound cut come next, the links after the props they outranked")
+}

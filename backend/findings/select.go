@@ -1,6 +1,7 @@
 package findings
 
 import (
+	"cmp"
 	"encoding/json"
 	"hash/fnv"
 	"maps"
@@ -230,7 +231,11 @@ func Select(in SelectIn) Selection {
 // cohortRanks orders the cohorts a run reads when its bound (maxCohorts) cuts the others: those whose outcome is a link
 // the entities have ("raised", "where are they now") before the ones that group by a prop, and in each the cohorts of
 // the date entities arrive on (the type's volume series, once measured) before those of the dates their life runs
-// through. The rest keep the catalogue's order.
+// through. The rest keep the catalogue's order. Among cohorts already measured the one read longest ago goes first,
+// whatever it groups by, so a bound that cuts the others cuts each for one run only and none starves.
+//
+// This replaces the plan's cheapest-first order within the family (§5 Selection): that order put the key that shows
+// a link's outcome (T3's `has:raised`) 14th of the catalogue's 74, five runs in.
 func cohortRanks(cands []Planned, last map[string]Measure) map[string]int {
 	var ms []Measure
 	for _, m := range last {
@@ -273,6 +278,20 @@ func cohortRanks(cands []Planned, last map[string]Measure) map[string]int {
 		if !strings.HasPrefix(parts[4], "has:") {
 			out[p.Key] += 1 << 10 // what a type's entities have comes before what they say
 		}
+	}
+	var measured []Planned
+	for _, p := range cands {
+		if _, ok := out[p.Key]; ok {
+			if _, ok := last[p.Key]; ok {
+				measured = append(measured, p)
+			}
+		}
+	}
+	slices.SortFunc(measured, func(a, b Planned) int {
+		return cmp.Or(cmp.Compare(last[a.Key].AskedOn, last[b.Key].AskedOn), cmp.Compare(out[a.Key], out[b.Key]), strings.Compare(a.Key, b.Key))
+	})
+	for i, p := range measured {
+		out[p.Key] = i
 	}
 	return out
 }
