@@ -608,20 +608,41 @@ func (c Criteria) MissType(alt int, prop string) (string, bool) {
 
 // MissIn is what a miss-pattern test works from: the two group reads of one prop.
 type MissIn struct {
+	// Run.MissTests is the number of groups the hunt tested, the m of the Bonferroni level the gate holds the pattern's z to.
 	Run  Run
 	Goal GoalID
 	Prop string
-	// Alt is the anchor's alternative; Matched is the read over subjects passing Match and an
-	// anchor, Leads the same read over the leads.
+	// Matched is the read over subjects passing Match and an anchor, Leads the same read over the leads.
 	Matched, Leads Measure
-	// Groups is how many groups are tested; the family-wise level is the run's (Run.Tests), which the gate holds it to.
-	Groups int
-	Names  Names
+	Names          Names
+}
+
+// MissTests is how many groups a pass tests: the groups of each matched read (the columns of the anchor) that hold at
+// least GroupMin rows, the m of the miss pattern's Bonferroni level.
+func MissTests(matched ...Measure) int {
+	n := 0
+	for _, m := range matched {
+		a, ok := m.Usable()
+		if !ok {
+			continue
+		}
+		g, err := a.Groups()
+		if err != nil {
+			continue
+		}
+		for _, x := range g.Groups {
+			if !x.Null && x.Count >= GroupMin {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // MissPattern is the insight "Passes owned by X became leads 4× as often as the fund's average": a two-proportion test
-// (z ≥ z_open at the Bonferroni level over groups, group n ≥ GroupMin, ≥ 5 leads) of each group's lead rate
-// against the rest, replayable from its two reads. It returns the groups that stand out.
+// (z ≥ z_open at the Bonferroni level over the groups tested, group n ≥ GroupMin, ≥ 5 leads) of each group's lead
+// rate against the rest, replayable from its two reads and the number of groups tested. The sentence's multiple is
+// the group's lead rate over the whole fund's. It returns the groups that stand out.
 func MissPattern(in MissIn) []Signal {
 	ma, ok1 := in.Matched.Usable()
 	la, ok2 := in.Leads.Usable()
@@ -633,16 +654,10 @@ func MissPattern(in MissIn) []Signal {
 	if err1 != nil || err2 != nil {
 		return nil
 	}
-	var totalM, totalL uint64
-	for _, g := range mg.Groups {
-		totalM += g.Count
+	if in.Run.MissTests < 1 {
+		return nil
 	}
-	for _, g := range lg.Groups {
-		totalL += g.Count
-	}
-	// the gate holds every constant to the run's own number of tests, whatever finding it is in: the miss pattern's
-	// family-wise level is the run's too
-	d := &dctx{in: DetectIn{Run: in.Run}, m: max(in.Run.Tests, 1)}
+	d := &dctx{in: DetectIn{Run: in.Run}, m: in.Run.MissTests}
 	for _, g := range mg.Groups {
 		if g.Null {
 			continue
@@ -654,21 +669,21 @@ func MissPattern(in MissIn) []Signal {
 		gi := g.Index
 		identity := "miss|" + string(in.Goal) + "|" + in.Prop + "|" + shortHash(g.Key)
 		d.try(identity, model.FamilyHunt, model.FindingInsight, func(b *builder) bool {
-			x1 := b.ref(in.Leads, false, "/result/groups/"+strconv.Itoa(li)+"/count")
 			n1 := b.ref(in.Matched, false, "/result/groups/"+strconv.Itoa(gi)+"/count")
-			sumL, sumM := b.sumCounts(in.Leads, lg), b.sumCounts(in.Matched, mg)
+			x1 := b.ref(in.Leads, false, "/result/groups/"+strconv.Itoa(li)+"/count")
+			sumM, sumL := b.sumCounts(in.Matched, mg), b.sumCounts(in.Leads, lg)
 			x2, n2 := Diff{sumL, x1}, Diff{sumM, n1}
 			b.minSupport(x1, "miss.leads")
 			b.minSupport(n1, "group_min")
 			b.minSupport(n2, "group_min")
 			b.claim(TwoProp{X1: x1, N1: n1, X2: x2, N2: n2, AtLeast: b.th.C("z_open"), MinDiff: b.th.C("zero")})
-			rate1, rate2 := Ratio{x1, n1}, Ratio{x2, n2}
+			rate1, fund := Ratio{x1, n1}, Ratio{sumL, sumM}
 			b.slot("group", b.ref(in.Matched, false, "/result/groups/"+strconv.Itoa(gi)+"/value"), UnitLabel{})
-			b.slot("times", Ratio{rate1, rate2}, UnitTimes{})
+			b.slot("times", Ratio{rate1, fund}, UnitTimes{})
 			b.slot("share", rate1, UnitPercent{})
 			b.slot("total", n1, UnitCount{Type: in.Matched.Types[0], Bare: true})
 			b.sig.Text.Template = "hunt.miss_pattern"
-			b.sig.Magnitude = clamp01(1 - math.Exp(-(b.num(rate1)-b.num(rate2))/0.25))
+			b.sig.Magnitude = clamp01(1 - math.Exp(-(b.num(rate1)-b.num(Ratio{x2, n2}))/0.25))
 			return true
 		})
 	}
@@ -676,6 +691,50 @@ func MissPattern(in MissIn) []Signal {
 		d.out.Signals[i].Goal = in.Goal
 	}
 	return d.out.Signals
+}
+
+// MissReads are the two group reads a stored miss pattern's proof rests on, as measures: the one that names more
+// subjects is the matched read, the other the leads'. The prop is the one both group by.
+func MissReads(goal GoalID, p Proof) (in MissIn, ok bool) {
+	var ids [2]int
+	var ms [2]Measure
+	n := 0
+	for _, ev := range p.Evidence {
+		var item struct {
+			Query struct {
+				Start struct {
+					IDs []string `json:"ids"`
+				} `json:"start"`
+				Return struct {
+					GroupCount struct {
+						Prop string `json:"prop"`
+					} `json:"group_count"`
+				} `json:"return"`
+			} `json:"query"`
+		}
+		at, live := ev.At.(AtLive)
+		ty, counted := countedType(ev.Read)
+		if json.Unmarshal(ev.Read, &item) != nil || item.Query.Return.GroupCount.Prop == "" || !live || !counted {
+			continue
+		}
+		if n == 2 {
+			return MissIn{}, false
+		}
+		in.Prop = item.Query.Return.GroupCount.Prop
+		ids[n] = len(item.Query.Start.IDs)
+		ms[n] = Measure{Identity: "miss|" + string(goal) + "|" + in.Prop, Family: model.FamilyHunt, Types: []string{ty}, Read: ev.Read,
+			Outcome: Answered{Answer: ev.Answer, Unfilled: ev.Unfilled}, State: at.State, VersionID: at.VersionID, AskedOn: at.AskedOn}
+		n++
+	}
+	if n != 2 || ids[0] == ids[1] {
+		return MissIn{}, false
+	}
+	if ids[0] < ids[1] {
+		ms[0], ms[1] = ms[1], ms[0]
+	}
+	ms[0].Key, ms[1].Key = ms[0].Identity+"|matched", ms[1].Identity+"|leads"
+	in.Goal, in.Matched, in.Leads = goal, ms[0], ms[1]
+	return in, true
 }
 
 // sumCounts is the total of a group read's counts, as an operand.

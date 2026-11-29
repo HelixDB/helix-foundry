@@ -578,7 +578,15 @@ func claims(c *Candidate, run Run) *Rejected {
 				}
 				return // a lead's are checked by re-derivation
 			}
-			want, ok := ConstValue(k.Name, run.Tests)
+			m := run.Tests
+			if c.Family == model.FamilyHunt {
+				// a hunt's finding is tested over its own groups, whatever else the run tests; with none there is no level
+				if m = run.MissTests; m < 1 && slices.Contains([]string{"z_open", "z_keep", "alpha_open", "alpha_keep"}, k.Name) {
+					rej = reject(BadConst, "constant %q: the hunt tested no groups", k.Name)
+					return
+				}
+			}
+			want, ok := ConstValue(k.Name, m)
 			got, isNum := k.V.(Num)
 			if !ok || !isNum || !got.D.Equal(want.D) {
 				rej = reject(BadConst, "constant %q is not the threshold's value", k.Name)

@@ -34,6 +34,9 @@ type Run struct {
 	AskedOn           Day
 	// Tests is how many tests this run makes (m): the family-wise z and alpha.
 	Tests int
+	// MissTests is how many groups the hunt's miss pattern tested (columns × groups): the m a hunt finding's z is
+	// held to, where a run's own Tests does not apply.
+	MissTests int
 	// Answers are this run's code-made reads, by ReadKey: what detector and criteria-pass
 	// candidates' Live evidence is compared with (no replay: they were made just now).
 	Answers map[string]json.RawMessage

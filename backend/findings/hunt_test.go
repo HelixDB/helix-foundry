@@ -3,6 +3,7 @@ package findings
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -239,40 +240,104 @@ func TestMissPattern(t *testing.T) {
 
 	matched := measure("miss|matched|stage", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Seed", 20, "Series A", 80), newState, today)
 	leads := measure("miss|leads|stage", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Seed", 10, "Series A", 8), newState, today)
-	sigs := MissPattern(MissIn{Run: Run{LoadID: testLoad, VersionID: testVersion, State: newState, AskedOn: today, Tests: 2}, Goal: "g1", Prop: "stage", Matched: matched, Leads: leads, Groups: 2})
+	missRun := func(tests int) Run {
+		return Run{LoadID: testLoad, VersionID: testVersion, State: newState, AskedOn: today, MissTests: tests}
+	}
+	sigs := MissPattern(MissIn{Run: missRun(2), Goal: "g1", Prop: "stage", Matched: matched, Leads: leads})
 	require.Len(t, sigs, 1)
-	require.Equal(t, "Seed became leads 5× as often as the fund's average (50% of 20).", textOf(sigs[0]))
+	require.Equal(t, "Passes owned by Seed became leads 2.8× as often as the fund's average (50% of 20).", textOf(sigs[0]))
 	require.Equal(t, GoalID("g1"), sigs[0].Goal)
 	f := newFixture()
 	f.cur[matched.Key], f.cur[leads.Key] = matched, leads
 	r := f.run()
-	r.Tests = 2
+	r.MissTests = 2
 	cand := sigs[0].Candidate()
 	require.Equal(t, GoalID("g1"), cand.Goal)
 	require.IsType(t, Verified{}, Gate(cand, r))
 
-	t.Run("at the level of the run's tests, which the gate holds every constant to", func(t *testing.T) {
-		// the fixture's T6: 25 passes of one partner, 19 became leads, against 36 passes of the rest, 4 leads
+	t.Run("the level is over the groups tested, in a hunt that made no other test", func(t *testing.T) {
+		// a partner's 25 passes of which 19 became leads, against 36 passes of the rest with 4
 		many := measure("miss|matched|owner", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Flint", 25, "Rest", 36), newState, today)
 		lead := measure("miss|leads|owner", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Flint", 19, "Rest", 4), newState, today)
-		run := Run{LoadID: testLoad, VersionID: testVersion, State: newState, AskedOn: today, Tests: 217}
-		sigs := MissPattern(MissIn{Run: run, Goal: "g1", Prop: "owner", Matched: many, Leads: lead, Groups: 2})
+		sigs := MissPattern(MissIn{Run: missRun(6), Goal: "g1", Prop: "owner", Matched: many, Leads: lead})
 		require.Len(t, sigs, 1)
 		f := newFixture()
 		f.cur[many.Key], f.cur[lead.Key] = many, lead
 		r := f.run()
-		r.Tests = 217
+		r.Tests = 0
+		r.MissTests = 6
 		require.IsType(t, Verified{}, Gate(sigs[0].Candidate(), r))
-		weak := measure("miss|leads|owner", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Flint", 13, "Rest", 10), newState, today)
-		require.Empty(t, MissPattern(MissIn{Run: run, Goal: "g1", Prop: "owner", Matched: many, Leads: weak, Groups: 2}), "z 2.6 is a pattern of 2 tests, not of 217")
+		for _, wrong := range []int{0, 1, 2, 217} {
+			r.MissTests = wrong
+			rej, ok := Gate(sigs[0].Candidate(), r).(Rejected)
+			require.True(t, ok, "z_open of %d tests is not the level of 6 groups", wrong)
+			require.Equal(t, BadConst, rej.Reason)
+		}
+		// a z of about 3 is a pattern among two groups, not among twenty
+		near := measure("miss|leads|owner", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Flint", 15, "Rest", 8), newState, today)
+		require.Len(t, MissPattern(MissIn{Run: missRun(2), Goal: "g1", Prop: "owner", Matched: many, Leads: near}), 1)
+		require.Empty(t, MissPattern(MissIn{Run: missRun(6), Goal: "g1", Prop: "owner", Matched: many, Leads: near}), "z 3.0 is under z_open of 6 groups")
+		require.Empty(t, MissPattern(MissIn{Run: missRun(20), Goal: "g1", Prop: "owner", Matched: many, Leads: near}), "z 3.0 is under z_open of 20 groups")
+		require.Empty(t, MissPattern(MissIn{Run: missRun(0), Goal: "g1", Prop: "owner", Matched: many, Leads: near}), "no groups tested is the level of one")
+	})
+	t.Run("the groups a pass tests", func(t *testing.T) {
+		wide := measure("miss|matched|owner", model.FamilyHunt, []string{"Company"}, groupsAnswer(3, "Flint", 25, "Rest", 19, "Other", 40), newState, today)
+		require.Equal(t, 4, MissTests(matched, wide), "groups of at least GroupMin rows, over every column")
+		bad := matched
+		bad.Outcome = Failed{Code: "budget"}
+		require.Equal(t, 2, MissTests(bad, wide))
+	})
+	t.Run("re-derived from the two reads its proof holds", func(t *testing.T) {
+		ids := func(n int) string {
+			out := make([]string, n)
+			for i := range out {
+				out[i] = fmt.Sprintf("%q", fmt.Sprintf("d%d", i))
+			}
+			return "[" + strings.Join(out, ",") + "]"
+		}
+		read := func(n int) json.RawMessage {
+			return json.RawMessage(fmt.Sprintf(`{"query":{"start":{"type":"Deal","where":[],"ids":%s,"text":null},"return":{"group_count":{"at":0,"prop":"owner","limit":100}}}}`, ids(n)))
+		}
+		many := measure("miss|matched|owner", model.FamilyHunt, []string{"Deal"}, groupsAnswer(2, "Flint", 25, "Rest", 36), newState, today)
+		lead := measure("miss|leads|owner", model.FamilyHunt, []string{"Deal"}, groupsAnswer(2, "Flint", 19, "Rest", 4), newState, today)
+		many.Read, lead.Read = read(61), read(23)
+		sigs := MissPattern(MissIn{Run: missRun(6), Goal: "g1", Prop: "owner", Matched: many, Leads: lead})
+		require.Len(t, sigs, 1)
+		in, ok := MissReads("g1", sigs[0].Candidate().Proof)
+		require.True(t, ok)
+		require.Equal(t, "owner", in.Prop)
+		require.Equal(t, []string{"Deal"}, in.Matched.Types)
+		require.Equal(t, many.Read, in.Matched.Read, "the matched read names more subjects")
+		require.Equal(t, lead.Read, in.Leads.Read)
+		in.Run = missRun(6)
+		again := MissPattern(in)
+		require.Len(t, again, 1)
+		require.Equal(t, textOf(sigs[0]), textOf(again[0]))
+		f := newFixture()
+		f.cur[in.Matched.Key], f.cur[in.Leads.Key] = in.Matched, in.Leads
+		r := f.run()
+		r.MissTests = 6
+		require.IsType(t, Verified{}, Gate(again[0].Candidate(), r))
+
+		proof := sigs[0].Candidate().Proof
+		_, ok = MissReads("g1", Proof{Evidence: proof.Evidence[:1]})
+		require.False(t, ok, "one read is no pair")
+		same := Proof{Evidence: slices.Clone(proof.Evidence)}
+		same.Evidence[1].Read = same.Evidence[0].Read
+		_, ok = MissReads("g1", same)
+		require.False(t, ok, "two reads of as many subjects tell no matched from leads")
+		recorded := Proof{Evidence: slices.Clone(proof.Evidence)}
+		recorded.Evidence[0].At = AtRecorded{}
+		_, ok = MissReads("g1", recorded)
+		require.False(t, ok, "a read from a stored measure is no live read")
 	})
 	t.Run("an average group", func(t *testing.T) {
 		even := measure("miss|leads|stage", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Seed", 2, "Series A", 8), newState, today)
-		require.Empty(t, MissPattern(MissIn{Matched: matched, Leads: even, Groups: 2}))
+		require.Empty(t, MissPattern(MissIn{Run: missRun(2), Matched: matched, Leads: even}))
 	})
 	t.Run("too few leads", func(t *testing.T) {
 		few := measure("miss|leads|stage", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Seed", 4, "Series A", 1), newState, today)
-		require.Empty(t, MissPattern(MissIn{Matched: matched, Leads: few, Groups: 2}))
+		require.Empty(t, MissPattern(MissIn{Run: missRun(2), Matched: matched, Leads: few}))
 	})
 	t.Run("not measured", func(t *testing.T) {
 		bad := matched
