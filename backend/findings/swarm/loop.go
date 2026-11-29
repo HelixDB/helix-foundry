@@ -123,6 +123,9 @@ type actor struct {
 	handler func(ctx context.Context, u llm.ToolUse) toolResult
 
 	calls, reads int
+	// flipping is set while code makes a decision's counter-read; flipReads counts its Read calls.
+	flipping  bool
+	flipReads int
 	// invalid is the reads of the model's the engine refused as malformed.
 	invalid int
 	msgs    []llm.Message
@@ -334,8 +337,12 @@ func (a *actor) send(ctx context.Context, items []json.RawMessage, by author) (R
 	if len(items) == 0 || len(items) > MaxItems {
 		return Reply{}, false, fmt.Sprintf("a read takes 1 to %d items", MaxItems)
 	}
-	if a.reads >= a.lim.Reads || a.run.reads >= MaxRunReads {
+	// a decision's counter-read is code's own and keeps to its own bound
+	if (a.reads >= a.lim.Reads && !a.flipping) || a.run.reads >= MaxRunReads || (a.flipping && a.flipReads >= maxFlipReads) {
 		return Reply{}, false, "no more reads: decide with what you have"
+	}
+	if a.flipping {
+		a.flipReads++
 	}
 	a.reads++
 	a.run.reads++

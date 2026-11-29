@@ -36,6 +36,8 @@ func (a *actor) addRemovalFlips(ctx context.Context, c *findings.Candidate) {
 	if !isDecision {
 		return
 	}
+	a.flipping = true
+	defer func() { a.flipping = false }()
 	made := 0
 	for _, id := range d.RestsOn {
 		cl, _ := c.Proof.ClaimByID(id)
