@@ -154,7 +154,8 @@ func (rc *runCtx) measure(ctx context.Context) error {
 	return nil
 }
 
-// maxSegmentKeys bounds the segmented windows and source counts a run reads of those its keys plan.
+// maxSegmentKeys bounds the segmented windows and source counts a run reads of those its keys plan, and apart from
+// them the segmented windows of the totals that show a change.
 const maxSegmentKeys = 200
 
 // segments plans and reads the measures the engine's catalogue does not name: the segmented windows
@@ -276,8 +277,18 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 			rc.adhocShapes[shapeOf(p.Read())] = true
 		}
 	}
+	// the segments of moved totals are read every load and the others rotate through their own limit, so the totals
+	// that show a change never starve the keys the next runs reach
 	planned = segmentOrder(planned, last, rc.open, rc.state, moved)
-	planned = planned[:min(len(planned), maxSegmentKeys)]
+	var ofMoved, ofRest []findings.Planned
+	for _, p := range planned {
+		if movedSegment(p.Key, moved) {
+			ofMoved = append(ofMoved, p)
+		} else {
+			ofRest = append(ofRest, p)
+		}
+	}
+	planned = slices.Concat(ofMoved[:min(len(ofMoved), maxSegmentKeys)], ofRest[:min(len(ofRest), maxSegmentKeys)])
 	// a share is read again only on a new load state or when its series' newest bucket moved (as a series is), and at
 	// most MaxSegmentSeries a run, the keys never measured first
 	var reads []findings.Planned

@@ -173,7 +173,7 @@ func segmentWorld(t *testing.T, types int) (fx *fixture, rc *runCtx, windows map
 }
 
 // A window whose total shows a change gets its segments read first on the new load, whatever else was never measured,
-// and the limit of a run holds. The totals equal the stored ones: the change is within the load.
+// and the others keep their own limit, so they are not starved. The totals equal the stored ones: the change is within the load.
 func TestSegmentsOfAWindowWhoseTotalMovedAreReadFirst(t *testing.T) {
 	fx, rc, windows, all := segmentWorld(t, 10)
 	require.Greater(t, len(all), maxSegmentKeys)
@@ -202,7 +202,7 @@ func TestSegmentsOfAWindowWhoseTotalMovedAreReadFirst(t *testing.T) {
 	sel, byKey := findings.Selection{}, map[string]findings.Planned{}
 	require.NoError(t, rc.segments(t.Context(), last, fresh, byKey, &sel))
 
-	require.Len(t, sel.Picked, maxSegmentKeys, "the limit of a run holds")
+	require.Len(t, sel.Picked, maxSegmentKeys+25, "the moved total's 25 segments and the limit of a run for the others")
 	var first []string
 	for _, p := range sel.Picked[:25] {
 		first = append(first, p.Key)
