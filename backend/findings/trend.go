@@ -37,6 +37,8 @@ const (
 	StatAnnual
 	// StatYears is the years the tested series spans.
 	StatYears
+	// StatStart is the bucket where the series' history begins.
+	StatStart
 )
 
 func seriesRefs(s Series) []EvidenceID {
@@ -454,6 +456,13 @@ func (e env) evalTrend(c Trend) (Result, error) {
 		if tooShort != nil {
 			return fail("%v", err)
 		}
+		if t.Expect == ExpectDataStart {
+			if alpha >= AlphaKeep {
+				return Result{a.KeepsStart(), "data start"}, nil
+			}
+			_, ok := a.OpensStart(uint16(math.Round(AlphaFamily / alpha)))
+			return Result{ok, "data start"}, nil
+		}
 		var v Long
 		if alpha >= AlphaKeep {
 			var was Long = Trending{Dir: dirNum}
@@ -473,8 +482,6 @@ func (e env) evalTrend(c Trend) (Result, error) {
 			return Result{t.Expect == ExpectTrending && v.Dir == dirNum, fmt.Sprintf("trend p %.2g", v.P)}, nil
 		case Stepping:
 			return Result{t.Expect == ExpectStepping && v.Dir == dirNum, fmt.Sprintf("step p %.2g", v.P)}, nil
-		case DataStart:
-			return Result{t.Expect == ExpectDataStart, "data start"}, nil
 		}
 		return fail("no long-horizon verdict")
 	}
@@ -494,6 +501,15 @@ func (e env) longStat(o LongStat) (Value, error) {
 	}
 	g := grainOf(o.Cadence)
 	switch o.Stat {
+	case StatStart:
+		if tooShort != nil {
+			return nil, tooShort
+		}
+		s, ok := a.start()
+		if !ok {
+			return nil, errors.New("the series' history does not begin in it")
+		}
+		return BucketPeriod(g, a.Obs.At(s.After).T), nil
 	case StatBefore, StatAfter, StatAt:
 		if a.Obs.Len() == 0 {
 			return nil, errors.New("no series")

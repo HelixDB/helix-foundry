@@ -901,6 +901,10 @@ type LongAnalysis struct {
 	Seasoned  bool
 	Trend     TrendResult // seasonal when Seasoned, else Yue–Wang corrected
 	Step      StepResult  // on the deseasonalized values, see AnalyzeLong
+	// Lead is the change point of the buckets before Step's, tested on its own (HasLead): where the history begins
+	// when a later, larger step hides it from the one change point a series reports.
+	Lead    StepResult
+	HasLead bool
 	// TrendRSS and StepRSS are the squared residuals of a Sen line and of two
 	// level medians over the deseasonalized values: the smaller model is the one reported.
 	TrendRSS, StepRSS float64
@@ -1002,6 +1006,17 @@ func AnalyzeLong(o Observations, c Cadence) (LongAnalysis, error) {
 		a.TrendRSS += d * d
 	}
 	a.StepRSS = stepRSS(stepObs, a.Step)
+	if a.Step.After >= 2*stepSideMin {
+		lead := pettitt(Observations{obs: stepObs.obs[:a.Step.After]}, SerialAR1)
+		// six buckets against the rest cannot reach a family-wise level by Pettitt's approximation, which is loose in
+		// samples this small: the leading buckets are tested against every bucket after them, exactly
+		if v := stepObs.Values(); startShape(lead) {
+			if mw, err := MannWhitney(v[:lead.After], v[lead.After:], Less); err == nil {
+				lead.P = mw.P
+			}
+		}
+		a.Lead, a.HasLead = lead, true
+	}
 	return a, nil
 }
 
@@ -1092,6 +1107,41 @@ func (a LongAnalysis) Opens(m uint16) Long {
 		Dir: sign(t.Line.Slope), Annual: annual, RelAnnual: rel, Fitted: t.Line.Slope * span,
 		P: t.P, Seasoned: a.Seasoned, Unseasoned: a.Cadence.isMonthly() && !a.Seasoned,
 	}
+}
+
+// startShape is whether a change point is where history begins: at least stepSideMin buckets on each side and a level
+// before it under dataStartFraction of the level after, or under dataStartFloor a bucket.
+func startShape(s StepResult) bool {
+	return s.After >= stepSideMin && s.N-s.After >= stepSideMin && s.AfterMedian > s.Before &&
+		(s.Before < dataStartFraction*s.AfterMedian || s.Before < dataStartFloor)
+}
+
+// start is the change point that is where history begins, if the series has one: its change point when that is one,
+// else the one before it.
+func (a LongAnalysis) start() (StepResult, bool) {
+	switch {
+	case startShape(a.Step):
+		return a.Step, true
+	case a.HasLead && startShape(a.Lead):
+		return a.Lead, true
+	}
+	return StepResult{}, false
+}
+
+// OpensStart is whether history begins in the series, at the family-wise level of m tests: a change point, the
+// series' own or the one before a larger later step, from a level near nothing (never a change, a Health note).
+func (a LongAnalysis) OpensStart(m uint16) (DataStart, bool) {
+	s, ok := a.start()
+	if !ok || s.P >= FamilyAlpha(m) {
+		return DataStart{}, false
+	}
+	return DataStart{At: a.Obs.At(s.After).T}, true
+}
+
+// KeepsStart is whether an open data start still holds, at p < AlphaKeep.
+func (a LongAnalysis) KeepsStart() bool {
+	s, ok := a.start()
+	return ok && s.P < AlphaKeep
 }
 
 // Keeps is whether an open Trending or Stepping still holds: the same model

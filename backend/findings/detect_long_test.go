@@ -1,8 +1,10 @@
 package findings
 
 import (
+	"fmt"
 	"math"
 	"math/rand"
+	"strings"
 	"testing"
 	"time"
 
@@ -443,4 +445,57 @@ func TestOneRawVolumeStepPerType(t *testing.T) {
 	require.Equal(t, IdentityOf("series|Deal|sourced_on|month|count")+"|step", steps[0].Identities[0])
 	requireVerified(t, f, out, steps[0])
 	require.Contains(t, textOf(steps[0]), "around 2023-06")
+}
+
+// T5 and T2 on one type: the monthly series (2021-10 on) holds the step of 2023-06; a quarterly one over the ten years
+// before it holds the history that starts in 2019-07 under that step. Each is published from the series that sees it,
+// and the quarterly one publishes no trend or step of its own.
+func TestHistoryStartsUnderALaterStep(t *testing.T) {
+	quarter := func(from string, counts []int) Measure {
+		key := "series|Deal|sourced_on|quarter|count"
+		n := len(counts)
+		labels := make([]string, n)
+		d := MustDay(from).Time()
+		for i := range labels {
+			tt := d.AddDate(0, 3*i, 0)
+			labels[i] = fmt.Sprintf("%d-Q%d", tt.Year(), (int(tt.Month())-1)/3+1)
+		}
+		return measure(key, model.FamilyLongTrend, []string{"Deal"}, seriesAnswer(GrainQuarter, from, MustDay(from).Time().AddDate(0, 3*n, 0).Format("2006-01-02"), labels, counts, 0), newState, today)
+	}
+	counts := append(repeat(0, 5), 2, 1, 2, 1, 2, 1) // 2018-Q1 to 2019-Q2: a deal every other month
+	counts = append(counts, repeat(24, 14)...)
+	counts = append(counts, 25, 31)
+	counts = append(counts, repeat(42, 13)...)
+	require.Len(t, counts, 40)
+
+	from, n := "2021-10-01", 60
+	labels := append([]string{"before"}, monthLabels(from, n)...)
+	months := repeat(8, n)
+	months[15], months[19] = 9, 9
+	for i := 20; i < n; i++ {
+		months[i] = 14
+	}
+	f := newFixture()
+	key := "series|Deal|sourced_on|month|count"
+	f.cur[key] = measure(key, model.FamilyLongTrend, []string{"Deal"}, seriesAnswer(GrainMonth, from, monthEnd(from, n), labels, append([]int{225}, months...), 0), newState, today)
+	q := quarter("2016-10-01", counts)
+	f.cur[q.Key] = q
+	out := Detect(f.in())
+	var texts []string
+	for _, s := range out.Signals {
+		if s.Family == model.FamilyLongTrend && s.Tab != model.TabHealth || s.Text.Template == "history.starts" {
+			requireVerified(t, f, out, s)
+			texts = append(texts, string(s.Text.Template)+": "+textOf(s))
+		}
+	}
+	require.Equal(t, 2, len(texts), "%v", texts)
+	require.Contains(t, texts, "long_trend.step: sourced_on on Deal stepped from 8 to 14 a bucket around 2023-06.")
+	var start string
+	for _, x := range texts {
+		if strings.HasPrefix(x, "history.starts") {
+			start = x
+		}
+	}
+	require.Contains(t, start, "2019-Q3", start)
+	require.Contains(t, out.Notes, Note{model.FamilyLongTrend, IdentityOf("series|Deal|sourced_on|month|count") + "|start", "history starts 2019-Q3"})
 }

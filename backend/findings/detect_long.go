@@ -17,18 +17,31 @@ type longSeries struct {
 	segment string
 	segProp string
 	values  *Measure // the segment prop's Values, for the label
+	// coarse: the same series is also read at a finer grain (HistoryKeys). A coarse one reaches further back and
+	// tells where history begins or builds up; the finer one tells trends and steps.
+	coarse bool
+	// reachesBack: a coarser grain of the same series is read, and it tells where history begins or builds up.
+	reachesBack bool
 }
 
 func (d *dctx) longTrend() {
 	rawTrend := map[string]bool{} // at most one raw volume trend or step per type
-	for _, m := range rawFirst(d.measures(model.FamilyLongTrend)) {
+	all := d.measures(model.FamilyLongTrend)
+	finest := finestGrains(all)
+	coarsest := map[string]Grain{}
+	for _, m := range all {
+		if parts := KeyParts(m.Key); parts[0] == "series" && len(parts) >= 5 && grainOrder[Grain(parts[3])] >= grainOrder[coarsest[m.Identity]] {
+			coarsest[m.Identity] = Grain(parts[3])
+		}
+	}
+	for _, m := range rawFirst(all) {
 		parts := KeyParts(m.Key)
 		switch parts[0] {
 		case "series":
 			if len(parts) < 5 {
 				continue
 			}
-			d.longOne(longSeries{m: m}, parts[1], parts[2], parts[4], rawTrend)
+			d.longOne(longSeries{m: m, coarse: Grain(parts[3]) != finest[m.Identity], reachesBack: Grain(parts[3]) != coarsest[m.Identity]}, parts[1], parts[2], parts[4], rawTrend)
 		case "segmented":
 			// segmented|<series key>|<prop>|<value>: the series of the rows with that value
 			seg, ok := ParseSegmented(m.Key)
@@ -50,6 +63,25 @@ func (d *dctx) longTrend() {
 // beforeBucket is the group of a series' rows dated before its window.
 const beforeBucket = "before"
 
+// grainOrder is the order of grains, finest first.
+var grainOrder = map[Grain]int{GrainMonth: 0, GrainQuarter: 1, GrainYear: 2}
+
+// finestGrains is the finest grain each series identity is measured at among ms.
+func finestGrains(ms []Measure) map[string]Grain {
+	out := map[string]Grain{}
+	for _, m := range ms {
+		parts := KeyParts(m.Key)
+		if parts[0] != "series" || len(parts) < 5 {
+			continue
+		}
+		g := Grain(parts[3])
+		if have, ok := out[m.Identity]; !ok || grainOrder[g] < grainOrder[have] {
+			out[m.Identity] = g
+		}
+	}
+	return out
+}
+
 // rawRank is how a raw count series carries its type's volume: the entities it dates, then how early.
 type rawRank struct {
 	key     string
@@ -67,9 +99,10 @@ func (r rawRank) outranks(o rawRank) bool {
 // rawRanks ranks the usable raw count series among ms, by key.
 func rawRanks(ms []Measure) map[string]rawRank {
 	ranks := map[string]rawRank{}
+	finest := finestGrains(ms)
 	for _, m := range ms {
 		parts := KeyParts(m.Key)
-		if parts[0] != "series" || len(parts) < 5 || parts[4] != "count" {
+		if parts[0] != "series" || len(parts) < 5 || parts[4] != "count" || Grain(parts[3]) != finest[m.Identity] {
 			continue
 		}
 		a, ok := m.Usable()
@@ -182,7 +215,10 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 		an     LongAnalysis
 		suffix string
 	}
-	analyze := func(b *builder) (verdict, Series, bool) {
+	// analyze is the verdict a suffix publishes: a trend or a step (the finest grain only), where history begins, or
+	// where it builds up. A series' change point and the one before it are both its own: a history start under a later
+	// step is still a start.
+	analyze := func(b *builder, suffix string) (verdict, Series, bool) {
 		var s Series = b.fromAnswer(m, bulk, datesValues, typeCount, fn)
 		if ls.total != nil {
 			s = FromShare{Part: s, Total: b.fromAnswer(*ls.total, bulk, datesValues, typeCount, fn)}
@@ -196,13 +232,29 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 		}
 		an, err := AnalyzeLong(sd.obs, cad)
 		if an.Ramp {
-			return verdict{ExpectRamp, nil, an, "|ramp"}, s, true
+			return verdict{ExpectRamp, nil, an, "|ramp"}, s, !ls.reachesBack
 		}
 		if err != nil {
 			return verdict{}, s, false
 		}
+		_, keeps := b.th.Strength.(Keeps)
+		if suffix == "|start" {
+			if ls.reachesBack {
+				return verdict{}, s, false
+			}
+			if keeps && an.KeepsStart() {
+				return verdict{ExpectDataStart, DataStart{}, an, suffix}, s, true
+			}
+			if v, ok := an.OpensStart(uint16(b.th.M)); !keeps && ok {
+				return verdict{ExpectDataStart, v, an, suffix}, s, true
+			}
+			return verdict{}, s, false
+		}
+		if ls.coarse {
+			return verdict{}, s, false
+		}
 		var v Long
-		if _, keeps := b.th.Strength.(Keeps); keeps {
+		if keeps {
 			v = NoLong{}
 			for _, was := range []Long{Trending{Dir: 1}, Trending{Dir: -1}, Stepping{Dir: 1}, Stepping{Dir: -1}} {
 				if an.Keeps(was) {
@@ -218,18 +270,17 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 			return verdict{ExpectTrending, v, an, ""}, s, true
 		case Stepping:
 			return verdict{ExpectStepping, v, an, "|step"}, s, true
-		case DataStart:
-			return verdict{ExpectDataStart, v, an, "|start"}, s, true
 		}
 		return verdict{}, s, false
 	}
-	if ls.segment == "" {
+	if ls.segment == "" && !ls.coarse {
 		d.buckets(m, bulk, datesValues, typeCount, fn, cad, g)
 	}
 	for _, suffix := range []string{"", "|step", "|start", "|ramp"} {
 		identity := m.Identity + suffix
-		d.try(identity, model.FamilyLongTrend, model.FindingInsight, func(b *builder) bool {
-			v, series, ok := analyze(b)
+		starts := ""
+		if d.try(identity, model.FamilyLongTrend, model.FindingInsight, func(b *builder) bool {
+			v, series, ok := analyze(b, suffix)
 			if !ok || v.suffix != suffix {
 				return false
 			}
@@ -299,8 +350,11 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 				b.sig.Text.Template = "long_trend.step"
 				b.sig.Magnitude = MagRelChange((l.After - l.Before) / math.Max(math.Abs(l.Before), 1))
 			case ExpectDataStart:
+				if st, ok := v.an.start(); ok {
+					starts = BucketPeriod(grainOf(cad), v.an.Obs.At(st.After).T).Label()
+				}
 				b.sig.Tab = model.TabHealth
-				b.slot("bucket", stat(StatAt), UnitDate{})
+				b.slot("bucket", stat(StatStart), UnitDate{})
 				b.sig.Text.Template = "history.starts"
 				b.sig.Magnitude = 0.1
 			case ExpectRamp:
@@ -311,7 +365,9 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 			}
 			b.sig.Dir = modelDir
 			return true
-		})
+		}) && starts != "" {
+			d.note(model.FamilyLongTrend, identity, "history starts "+starts)
+		}
 	}
 	for _, s := range d.out.Signals {
 		if s.Family == model.FamilyLongTrend && s.Tab != model.TabHealth && len(s.Identities) == 1 && (s.Identities[0] == m.Identity || s.Identities[0] == m.Identity+"|step") && ls.segment == "" && of == "count" {
