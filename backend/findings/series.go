@@ -77,7 +77,17 @@ type Obs struct {
 // every V finite, 1..MaxObs long. A gap (a bucket dropped as an import date)
 // is a missing T, never a zero. It is only made by NewObservations, so the
 // statistics need not check again.
-type Observations struct{ obs []Obs }
+type Observations struct {
+	obs []Obs
+	// percent: the values are a share of a total, in percent, not a count per bucket.
+	percent bool
+}
+
+// AsPercent marks the values as percentages of a total: the per-bucket floors of counts do not apply to them.
+func (o Observations) AsPercent() Observations {
+	o.percent = true
+	return o
+}
 
 // NewObservations validates and copies obs.
 func NewObservations(obs []Obs) (Observations, error) {
@@ -908,6 +918,11 @@ type LongAnalysis struct {
 	// when a later, larger step hides it from the one change point a series reports.
 	Lead    StepResult
 	HasLead bool
+	// LeadRSS is the squared residuals of three level medians, split at Lead's change point and at Step's: the model
+	// of a start under a later step, against which the line is held.
+	LeadRSS float64
+	// startFloor is the per-bucket level under which a change is where history begins (none for percentages).
+	startFloor float64
 	// TrendRSS and StepRSS are the squared residuals of a Sen line and of two
 	// level medians over the deseasonalized values: the smaller model is the one reported.
 	TrendRSS, StepRSS float64
@@ -931,7 +946,10 @@ type LongAnalysis struct {
 // because the model with the smaller squared residual (line or step) is the
 // only one reported (the plan's "one per series").
 func AnalyzeLong(o Observations, c Cadence) (LongAnalysis, error) {
-	a := LongAnalysis{Cadence: c}
+	a := LongAnalysis{Cadence: c, startFloor: dataStartFloor}
+	if o.percent {
+		a.startFloor = 0
+	}
 	obs := o.obs
 	for len(obs) > 0 && obs[0].V == 0 {
 		obs = obs[1:]
@@ -955,7 +973,7 @@ func AnalyzeLong(o Observations, c Cadence) (LongAnalysis, error) {
 			}
 		}
 	}
-	a.Obs = Observations{obs: obs}
+	a.Obs = Observations{obs: obs, percent: o.percent}
 	if a.Obs.Span() < c.minBuckets() || a.Obs.Len() < 4 {
 		return a, &TooShortError{Have: a.Obs.Span(), Need: c.minBuckets()}
 	}
@@ -1012,10 +1030,18 @@ func AnalyzeLong(o Observations, c Cadence) (LongAnalysis, error) {
 	if a.Step.After >= 2*stepSideMin {
 		lead := pettitt(Observations{obs: stepObs.obs[:a.Step.After]}, SerialAR1)
 		// six buckets against the rest cannot reach a family-wise level by Pettitt's approximation, which is loose in
-		// samples this small: the leading buckets are tested against every bucket after them, exactly
-		if v := stepObs.Values(); startShape(lead) {
-			if mw, err := MannWhitney(v[:lead.After], v[lead.After:], Less); err == nil {
-				lead.P = mw.P
+		// samples this small: the leading buckets are tested against every bucket after them, exactly (never by the
+		// normal approximation), and the p is multiplied by the change points Pettitt chose among, as it picked the split
+		// from the same data
+		if v := stepObs.Values(); startShape(lead, a.startFloor) {
+			if mw, err := MannWhitney(v[:lead.After], v[lead.After:], Less); err == nil && mw.Exact {
+				lead.P = min(1, mw.P*float64(lead.N-2*stepSideMin+1))
+			}
+			for _, seg := range [][]float64{v[:lead.After], v[lead.After:a.Step.After], v[a.Step.After:]} {
+				m := median(seg)
+				for _, x := range seg {
+					a.LeadRSS += (x - m) * (x - m)
+				}
 			}
 		}
 		a.Lead, a.HasLead = lead, true
@@ -1084,7 +1110,7 @@ func (a LongAnalysis) Opens(m uint16) Long {
 			return NoLong{}
 		}
 		at := a.Obs.At(s.After).T
-		if s.AfterMedian > s.Before && (s.Before < dataStartFraction*s.AfterMedian || s.Before < dataStartFloor) {
+		if s.AfterMedian > s.Before && (s.Before < dataStartFraction*s.AfterMedian || s.Before < a.startFloor) {
 			return DataStart{At: at}
 		}
 		if math.Abs(s.AfterMedian-s.Before) < math.Max(stepUnits, stepFraction*math.Abs(s.Before)) {
@@ -1113,19 +1139,19 @@ func (a LongAnalysis) Opens(m uint16) Long {
 }
 
 // startShape is whether a change point is where history begins: at least stepSideMin buckets on each side and a level
-// before it under dataStartFraction of the level after, or under dataStartFloor a bucket.
-func startShape(s StepResult) bool {
+// before it under dataStartFraction of the level after, or under floor a bucket.
+func startShape(s StepResult, floor float64) bool {
 	return s.After >= stepSideMin && s.N-s.After >= stepSideMin && s.AfterMedian > s.Before &&
-		(s.Before < dataStartFraction*s.AfterMedian || s.Before < dataStartFloor)
+		(s.Before < dataStartFraction*s.AfterMedian || s.Before < floor)
 }
 
-// start is the change point that is where history begins, if the series has one: its change point when that is one,
-// else the one before it.
+// start is the change point that is where history begins, if the series has one: its change point when that is one
+// and two level medians fit the series better than a line, else the one before it when its split does.
 func (a LongAnalysis) start() (StepResult, bool) {
 	switch {
-	case startShape(a.Step):
+	case startShape(a.Step, a.startFloor) && a.stepWins():
 		return a.Step, true
-	case a.HasLead && startShape(a.Lead):
+	case a.HasLead && startShape(a.Lead, a.startFloor) && a.LeadRSS < a.TrendRSS:
 		return a.Lead, true
 	}
 	return StepResult{}, false

@@ -279,7 +279,7 @@ func (e env) seriesData(s Series, since *Day) (seriesData, error) {
 			}
 		}
 		o, err := NewObservations(obs)
-		return seriesData{obs: o, grain: part.grain, byT: valuesByT(obs)}, err
+		return seriesData{obs: o.AsPercent(), grain: part.grain, byT: valuesByT(obs)}, err
 	}
 	return seriesData{}, fmt.Errorf("series %T", s)
 }
