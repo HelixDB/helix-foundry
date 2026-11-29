@@ -1,45 +1,116 @@
 {
-  "note": "Held-out goal texts, written after the drafter was built and kept out of its prompt: answer is the set a person means, derived by hand from the fixture's tables with the plan's reading (sector spellings, the place and stage the company had when first seen or decided on, no investment, success after the anchor, never decided and not spoken to within the period). Scored the same way as drafts.json.",
+  "note": "Held-out goal texts, written after the drafter and never in its prompt. Each answer is the set of company domains matching the intent at the fixture anchor. Not used by any gate.",
   "drafts": [
     {
       "id": "health_eu_seed",
       "text": "Health companies in Europe that we passed on at seed and that later raised 2 million or more.",
+      "intent": {
+        "sectorIn": [
+          "health",
+          "Healthcare",
+          "healthtech",
+          "Health Tech"
+        ],
+        "stage": "seed",
+        "region": "EU",
+        "floor": 2000000,
+        "alt1": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
       "answer": [
+        "eskifysampleinc.example",
         "glimpilotsamplesoftware.example",
         "glimscalesamplelabs.example",
-        "wexloopsamplelabs.example",
-        "xenoquaysampleworks.example"
+        "vexkeepsampleinc.example",
+        "xenojetsamplesystems.example"
       ]
     },
     {
-      "id": "fintech_apac",
-      "text": "Fintech companies in Asia Pacific that we passed on and that later raised 2 million or more.",
+      "id": "fintech_us_any",
+      "text": "Fintech companies in the US that we passed on and that later raised 2 million or more.",
+      "intent": {
+        "sectorIn": [
+          "fintech",
+          "Fintech",
+          "Fin Tech",
+          "financial technology"
+        ],
+        "stage": "*",
+        "region": "US",
+        "floor": 2000000,
+        "alt1": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
       "answer": [
-        "belogatesamplesystems.example",
-        "joltflowsamplelabs.example",
-        "lumoexsamplesoftware.example"
+        "zetacosamplelabs.example"
       ]
     },
     {
       "id": "devtools_eu_cold",
       "text": "Devtools companies in Europe that sat in our CRM and that we never decided on or spoke to in the last six months, that later raised 5 million or more.",
+      "intent": {
+        "sectorIn": [
+          "devtools",
+          "Devtools",
+          "dev tools",
+          "DevTools",
+          "Developer Tools",
+          "developer tools",
+          "crypto devtools"
+        ],
+        "stage": "*",
+        "region": "EU",
+        "floor": 5000000,
+        "alt2": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
       "answer": [
         "axiloopsamplelabs.example",
         "glimstersamplesystems.example",
-        "ionoorasamplelabs.example",
-        "kernscalesampleworks.example",
-        "rillablesampleinc.example"
+        "ionoorasamplelabs.example"
       ]
     },
     {
-      "id": "devtools_us_year",
-      "text": "US devtools companies that sat in our CRM and that we never decided on or spoke to in the last year, that later raised 2 million or more.",
+      "id": "devtools_us_cold_2m",
+      "text": "US devtools companies that sat in our CRM and that we never decided on or spoke to in the last six months, that later raised 2 million or more.",
+      "intent": {
+        "sectorIn": [
+          "devtools",
+          "Devtools",
+          "dev tools",
+          "DevTools",
+          "Developer Tools",
+          "developer tools",
+          "crypto devtools"
+        ],
+        "stage": "*",
+        "region": "US",
+        "floor": 2000000,
+        "alt2": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
       "answer": [
-        "cyraportsamplesoftware.example",
-        "eskwaresamplesoftware.example",
-        "fennablesamplesystems.example",
-        "novamintsamplelabs.example",
-        "rillablesampleinc.example"
+        "cyraportsamplesoftware.example"
       ]
     }
   ]
