@@ -693,6 +693,24 @@ func TestAnalyzeLong(t *testing.T) {
 		assert.Less(t, tr.RelAnnual, -0.1)
 	})
 
+	t.Run("a clean step in 60 months, from the fixture's own deals, opens at m = 1,000 where it happened", func(t *testing.T) {
+		// T2: 8 deals a month (two 9s) then 14 from the 21st month: the Sen line a step leaves sloped must not
+		// put an offset on each month of the year
+		v := fill(60, 8)
+		v[15], v[19] = 9, 9
+		for i := 20; i < 60; i++ {
+			v[i] = 14
+		}
+		a, err := AnalyzeLong(seq(t, 0, v), Monthly)
+		require.NoError(t, err)
+		assert.Less(t, a.Step.P, 1e-6)
+		st, ok := a.Opens(1000).(Stepping)
+		require.True(t, ok, "%T", a.Opens(1000))
+		assert.Equal(t, int32(20), st.At)
+		assert.InDelta(t, 8, st.Before, 0.5)
+		assert.InDelta(t, 14, st.After, 0.5)
+	})
+
 	t.Run("a level step is one change point near where it happened", func(t *testing.T) {
 		rng := rand.New(rand.NewPCG(15, 16))
 		a, err := AnalyzeLong(seq(t, 0, gen(rng, genOpts{n: 72, base: 20, stepAt: 40, stepTo: 35, noise: 1})), Monthly)

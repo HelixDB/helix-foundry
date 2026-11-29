@@ -409,3 +409,38 @@ func TestVolumeSeriesCountsTheRowsBeforeItsWindow(t *testing.T) {
 	require.True(t, ranks[arrived.Key].outranks(ranks[listed.Key]))
 	require.False(t, ranks[listed.Key].outranks(ranks[arrived.Key]))
 }
+
+// T2: the deals' dates that follow their arrival step later and blurred (a decision comes months after a sourcing);
+// only the type's volume series, the one that dates the most rows and the earliest, publishes the step.
+func TestOneRawVolumeStepPerType(t *testing.T) {
+	from, n := "2021-10-01", 60
+	labels := append([]string{"before"}, monthLabels(from, n)...)
+	step := func(at int, lo, hi int) []int {
+		out := make([]int, n)
+		for i := range out {
+			out[i] = lo
+			if i >= at {
+				out[i] = hi
+			}
+		}
+		return out
+	}
+	f := newFixture()
+	mk := func(key string, before int, counts []int) {
+		f.cur[key] = measure(key, model.FamilyLongTrend, []string{"Deal"}, seriesAnswer(GrainMonth, from, monthEnd(from, n), labels, append([]int{before}, counts...), 0), newState, today)
+	}
+	mk("series|Deal|sourced_on|month|count", 225, step(20, 8, 14))
+	mk("series|Deal|decided_on|month|count", 76, step(23, 4, 9))
+	mk("series|Deal|last_interaction_on|month|count", 100, step(25, 9, 14))
+	out := Detect(f.in())
+	var steps []Signal
+	for _, s := range out.Signals {
+		if s.Family == model.FamilyLongTrend && s.Text.Template == "long_trend.step" {
+			steps = append(steps, s)
+		}
+	}
+	require.Equal(t, 1, len(steps), "%v", signalIDs(out))
+	require.Equal(t, IdentityOf("series|Deal|sourced_on|month|count")+"|step", steps[0].Identities[0])
+	requireVerified(t, f, out, steps[0])
+	require.Contains(t, textOf(steps[0]), "around 2023-06")
+}

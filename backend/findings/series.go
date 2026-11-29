@@ -989,19 +989,67 @@ func AnalyzeLong(o Observations, c Cadence) (LongAnalysis, error) {
 		yo.obs[i].V = y[i]
 	}
 	a.Step = pettitt(yo, SerialAR1)
+	stepObs := yo
+	if seasons > 0 {
+		if alt, step := stepDeseasonalized(a.Obs, seasons, a.Step); step.After > 0 && stepRSS(alt, step) < stepRSS(yo, a.Step) {
+			a.Step, stepObs = step, alt
+		}
+	}
 
 	line := senLine(yo, a.Trend.Line.Slope)
-	for i, x := range yo.obs {
+	for _, x := range yo.obs {
 		d := x.V - line.At(x.T)
 		a.TrendRSS += d * d
-		seg := a.Step.Before
-		if i >= a.Step.After {
-			seg = a.Step.AfterMedian
-		}
-		d = x.V - seg
-		a.StepRSS += d * d
 	}
+	a.StepRSS = stepRSS(stepObs, a.Step)
 	return a, nil
+}
+
+// stepRSS is the squared residuals of o from the two level medians of a step.
+func stepRSS(o Observations, s StepResult) float64 {
+	var rss float64
+	for i, x := range o.obs {
+		seg := s.Before
+		if i >= s.After {
+			seg = s.AfterMedian
+		}
+		rss += (x.V - seg) * (x.V - seg)
+	}
+	return rss
+}
+
+// stepDeseasonalized is Pettitt's test on the values with each season's offset measured against the two levels of the
+// step itself, from the candidate's change point until it holds. The Sen line a step leaves sloped puts a spurious
+// offset on every month of the year (a clean step in 60 buckets tests at p = 7e-3 deseasonalized against it).
+func stepDeseasonalized(o Observations, seasons int, from StepResult) (Observations, StepResult) {
+	v := o.Values()
+	cand := from
+	var y Observations
+	for range 4 {
+		at := cand.After
+		r := make([]float64, len(v))
+		bySeason := make([][]float64, seasons)
+		for i, x := range o.obs {
+			level := median(v[:at])
+			if i >= at {
+				level = median(v[at:])
+			}
+			r[i] = x.V - level
+			g := floorMod(x.T, seasons)
+			bySeason[g] = append(bySeason[g], r[i])
+		}
+		overall := median(r)
+		y = Observations{obs: slices.Clone(o.obs)}
+		for i, x := range o.obs {
+			y.obs[i].V = x.V - (median(bySeason[floorMod(x.T, seasons)]) - overall)
+		}
+		next := pettitt(y, SerialAR1)
+		if next.After == at || next.After == 0 {
+			return y, next
+		}
+		cand = next
+	}
+	return y, cand
 }
 
 // stepWins is whether two level medians fit the series better than a line.

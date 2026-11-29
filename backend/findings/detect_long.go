@@ -20,7 +20,7 @@ type longSeries struct {
 }
 
 func (d *dctx) longTrend() {
-	rawTrend := map[string]bool{} // at most one raw volume trend per type
+	rawTrend := map[string]bool{} // at most one raw volume trend or step per type
 	for _, m := range rawFirst(d.measures(model.FamilyLongTrend)) {
 		parts := KeyParts(m.Key)
 		switch parts[0] {
@@ -271,10 +271,8 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 			switch v.kind {
 			case ExpectTrending:
 				l := v.long.(Trending)
-				if of == "count" && ls.segment == "" {
-					if rawTrend[ty] {
-						return false
-					}
+				if of == "count" && ls.segment == "" && rawTrend[ty] {
+					return false
 				}
 				b.slot("years", stat(StatYears), UnitNumber{})
 				b.slot("slope", stat(StatAnnual), UnitPercent{})
@@ -292,6 +290,9 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 				b.sig.Unseasoned = l.Unseasoned
 			case ExpectStepping:
 				l := v.long.(Stepping)
+				if of == "count" && ls.segment == "" && rawTrend[ty] {
+					return false // the dates a row's life runs through step where its arrival does
+				}
 				b.slot("before", stat(StatBefore), UnitNumber{})
 				b.slot("after", stat(StatAfter), UnitNumber{})
 				b.slot("at", stat(StatAt), UnitDate{})
@@ -313,7 +314,7 @@ func (d *dctx) longOne(ls longSeries, ty, prop, of string, rawTrend map[string]b
 		})
 	}
 	for _, s := range d.out.Signals {
-		if s.Family == model.FamilyLongTrend && len(s.Identities) == 1 && s.Identities[0] == m.Identity && ls.segment == "" && of == "count" {
+		if s.Family == model.FamilyLongTrend && s.Tab != model.TabHealth && len(s.Identities) == 1 && (s.Identities[0] == m.Identity || s.Identities[0] == m.Identity+"|step") && ls.segment == "" && of == "count" {
 			rawTrend[ty] = true
 		}
 	}
