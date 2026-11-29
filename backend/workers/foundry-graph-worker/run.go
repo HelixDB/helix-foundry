@@ -2020,6 +2020,12 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def ontol
 		return false, err
 	}
 	resolved, err := r.ai.ResolveServed(ctx, job.WorkspaceID, providers)
+	if errors.Is(err, ai.ErrNotConfigured) && slices.Contains(providers, string(ai.KindAnthropic)) && allShipped(documents, a) {
+		// With no provider, the sample's documents are read from the extraction shipped with them: nothing is spent,
+		// so a call the agent doesn't hold ends the Extract at its budget, and no model is asked.
+		resolved, err = ai.Recorded(r.cfg.Foundry.AI.CallTimeout), nil
+		maxUSD = 0
+	}
 	if err != nil {
 		c := ai.ResolveFailure(err).Logged(ctx, err)
 		return false, &failure{Message: c.Message, Permanent: c.Permanent, Err: err}
@@ -2349,6 +2355,11 @@ func (r *runner) stage(ctx context.Context, job *model.FoundryGraphJob, jobDir s
 		})
 	}
 	return out, nil
+}
+
+// allShipped says documents are some, and every one goes with the extraction shipped with the sample.
+func allShipped(documents []ontologyagent.ExtractDocument, a *attempt) bool {
+	return len(documents) > 0 && !slices.ContainsFunc(documents, func(d ontologyagent.ExtractDocument) bool { return !a.sample[d.DocID] })
 }
 
 // shippedArtifact is the file a sample document's shipped extraction is

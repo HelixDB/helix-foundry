@@ -3,8 +3,11 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"log/slog"
 	"net"
 	"strings"
@@ -26,6 +29,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
 	foundryplan "github.com/helixdb/helix-foundry/backend/plan"
 	"github.com/helixdb/helix-foundry/backend/ports"
+	"github.com/helixdb/helix-foundry/backend/sample"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -719,6 +723,25 @@ func TestRequireAI(t *testing.T) {
 	})
 	if reason(err) != "FOUNDRY_AI_NOT_CONFIGURED" {
 		t.Fatalf("CompleteFoundryDocumentUpload() = %v", err)
+	}
+	// A sample's document is read from the extraction shipped with it, which asks no provider.
+	body, err := fs.ReadFile(sample.Documents, "acme/Pinecrest QBR 2026-09-15.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	shipped, err := docs.CreateFoundryDocument(ctx, &foundryv1.CreateFoundryDocumentRequest{
+		WorkspaceId: "ws-1", Name: "qbr.md", MediaType: "text/markdown", SizeBytes: int64(len(body)),
+		Sha256: hex.EncodeToString(sum[:]), ClientToken: "up-2", SetId: "set-general",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = docs.CompleteFoundryDocumentUpload(ctx, &foundryv1.CompleteFoundryDocumentUploadRequest{
+		WorkspaceId: "ws-1", Id: shipped.GetDocument().GetId(),
+	})
+	if reason(err) == "FOUNDRY_AI_NOT_CONFIGURED" {
+		t.Fatalf("CompleteFoundryDocumentUpload(a sample's document) = %v", err)
 	}
 }
 

@@ -1419,6 +1419,53 @@ func TestLoad(t *testing.T) {
 		}
 	})
 
+	// With no AI provider the sample's documents are read from the extraction shipped with them, on the models it was
+	// recorded on and with nothing to spend: a call it lacks ends the Extract at its budget and asks no model.
+	t.Run("reads the sample's documents from their shipped extraction with no provider", func(t *testing.T) {
+		h := newHarness(t)
+		sum, _ := sampleDocument(t)
+		h.store.pending = h.store.pending[:1]
+		h.store.pending[0].SHA256 = sum
+		h.task.runner.ai = adviceResolver{err: ai.ErrNotConfigured}
+		outcome := h.run(t, extractJob())
+		_, extracts := h.agent.calls()
+		if outcome.Status != model.FoundryGraphJobSucceeded || len(extracts) != 1 {
+			t.Fatalf("outcome = %+v after %d extracts", outcome, len(extracts))
+		}
+		if got := decodeExtract(t, extracts[0]).Limits.MaxUSD; got != 0 {
+			t.Fatalf("the Extract may spend $%v, want nothing", got)
+		}
+		type spec struct {
+			Name string `json:"name"`
+		}
+		var sent struct {
+			Models struct {
+				Extract spec `json:"extract"`
+				Verify  spec `json:"verify"`
+			} `json:"models"`
+		}
+		if err := json.Unmarshal([]byte(extracts[0]), &sent); err != nil {
+			t.Fatal(err)
+		}
+		roles, _ := ai.Suggested(ai.KindAnthropic)
+		if sent.Models.Extract.Name != roles.Extract.Name || sent.Models.Verify.Name != roles.Verify.Name {
+			t.Fatalf("models = %+v, want Helix's Claude's", sent.Models)
+		}
+	})
+
+	// A document that is not the sample's still needs a provider, and a send holding one sends none.
+	t.Run("asks a provider for any document that is not the sample's", func(t *testing.T) {
+		h := newHarness(t)
+		sum, _ := sampleDocument(t)
+		h.store.pending[0].SHA256 = sum
+		h.task.runner.ai = adviceResolver{err: ai.ErrNotConfigured}
+		outcome := h.run(t, extractJob())
+		_, extracts := h.agent.calls()
+		if outcome.Status == model.FoundryGraphJobSucceeded || len(extracts) != 0 {
+			t.Fatalf("outcome = %+v after %d extracts", outcome, len(extracts))
+		}
+	})
+
 	// A document no route of the version reads is recorded out of scope, so
 	// the load stops waiting for it; it cost nothing.
 	t.Run("records a document out of scope", func(t *testing.T) {

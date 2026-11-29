@@ -19,6 +19,7 @@ import (
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/helixdb/helix-foundry/backend/sample"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 )
 
@@ -158,7 +159,7 @@ func (s *Service) createFoundryDocument(ctx context.Context, ontologyID string, 
 // (write_scope) is skipped. reads says what happened for each ontology.
 // Completing twice is no error, and reads nothing again. A local install
 // with no AI provider, which could read no document, refuses it
-// (FOUNDRY_AI_NOT_CONFIGURED).
+// (FOUNDRY_AI_NOT_CONFIGURED), but for a sample's, read from the extraction shipped with it.
 func (s *Service) CompleteFoundryDocumentUpload(ctx context.Context, req *foundryv1.CompleteFoundryDocumentUploadRequest) (*foundryv1.FoundryDocumentReadsResponse, error) {
 	return s.completeFoundryDocumentUpload(ctx, "", req)
 }
@@ -180,8 +181,11 @@ func (s *Service) completeFoundryDocumentUpload(ctx context.Context, ontologyID 
 	if s.deps.Documents == nil {
 		return nil, status.Error(codes.Unavailable, "documents are not available here")
 	}
-	if err := s.requireAI(ctx, doc.WorkspaceID); err != nil {
-		return nil, err
+	// A sample's document is read from the extraction shipped with it, which asks no provider.
+	if !sample.Shipped(doc.SHA256) {
+		if err := s.requireAI(ctx, doc.WorkspaceID); err != nil {
+			return nil, err
+		}
 	}
 	err = s.deps.Documents.Verify(ctx, doc.S3Key, document.Declared{Size: doc.SizeBytes, MediaType: doc.MediaType, SHA256: doc.SHA256})
 	switch {

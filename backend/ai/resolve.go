@@ -237,6 +237,21 @@ func (r *Resolver) ResolveServed(ctx context.Context, workspaceID string, provid
 	return resolved, nil
 }
 
+// replayKey stands in for Helix's Claude's key in Recorded: the agent needs a key to take the provider, and a
+// request that spends nothing never uses it.
+const replayKey = "replay-only"
+
+// Recorded is the provider the sample's shipped extractions were recorded on (Helix's Claude, on its suggested
+// models), with no key of its own. A request that spends nothing (ExtractLimits.MaxUSD 0) replays what the
+// agent holds on it and calls no model, so a local install with no provider reads the sample's documents.
+//
+//	resolved := ai.Recorded(time.Minute)
+func Recorded(callTimeout time.Duration) Resolved {
+	roles, _ := Suggested(KindAnthropic)
+	return Resolved{Source: SourceDefault, Settings: Settings{Provider: Anthropic{}, Models: roles},
+		Key: ontologyagent.NewModelKey(replayKey), CallTimeout: callTimeout}
+}
+
 // Usable refuses ws's model work before any is queued, as Resolve would
 // refuse it when it runs: ErrNotConfigured on a local install without a
 // default, ErrProRequired for a hosted workspace's own provider once it is off
