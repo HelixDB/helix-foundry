@@ -8817,6 +8817,10 @@
         "loadWhenReady": {
           "type": "boolean",
           "description": "Once the draft is stored, while the ontology still has no current\nversion, make it current and load it, as set-current then create-load\nwould, and email the requester when that load ends; for an ontology's\nfirst draft. The caller must be able to write the ontology's database,\nas create-load needs (PERMISSION_DENIED otherwise); an ontology that\nalready has a current version is FAILED_PRECONDITION, and a sample\nINVALID_ARGUMENT. A draft a load would refuse, or one drafted once the\nworkspace's month of loads is spent, waits for review as without it,\nand the email says so; so does a draft that fails."
+        },
+        "asOf": {
+          "type": "string",
+          "description": "The day (YYYY-MM-DD, UTC) a sample's reads and questions are asked as of\nonce this draft is stored; empty means the sample's anchor day, which\nkeeps every read of the sample on one day. A later day shows the data the\nsample's database has gained since, as a database synced again later\nwould. INVALID_ARGUMENT without sample, for a day that is not a date or\nis before the anchor."
         }
       }
     },

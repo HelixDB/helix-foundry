@@ -1687,6 +1687,13 @@ message GenerateOntologyRequest {
   // workspace's month of loads is spent, waits for review as without it,
   // and the email says so; so does a draft that fails.
   bool load_when_ready = 9;
+  // The day (YYYY-MM-DD, UTC) a sample's reads and questions are asked as of
+  // once this draft is stored; empty means the sample's anchor day, which
+  // keeps every read of the sample on one day. A later day shows the data the
+  // sample's database has gained since, as a database synced again later
+  // would. INVALID_ARGUMENT without sample, for a day that is not a date or
+  // is before the anchor.
+  string as_of = 10;
 }
 message OntologyGenerationResponse {
   OntologyGeneration generation = 1;
