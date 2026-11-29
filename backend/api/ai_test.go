@@ -737,12 +737,38 @@ func TestRequireAI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = docs.CompleteFoundryDocumentUpload(ctx, &foundryv1.CompleteFoundryDocumentUploadRequest{
-		WorkspaceId: "ws-1", Id: shipped.GetDocument().GetId(),
-	})
-	if reason(err) == "FOUNDRY_AI_NOT_CONFIGURED" {
-		t.Fatalf("CompleteFoundryDocumentUpload(a sample's document) = %v", err)
+	complete := func(s *Service) error {
+		_, err := s.CompleteFoundryDocumentUpload(ctx, &foundryv1.CompleteFoundryDocumentUploadRequest{
+			WorkspaceId: "ws-1", Id: shipped.GetDocument().GetId(),
+		})
+		return err
 	}
+	// ... but only for the sample's own ontology: in any other one the replay misses on every call.
+	docs.deps.DB = sampleGenerations{docs.deps.DB, ""}
+	if reason(complete(docs)) != "FOUNDRY_AI_NOT_CONFIGURED" {
+		t.Fatalf("CompleteFoundryDocumentUpload(a sample's document, another ontology) = %v", complete(docs))
+	}
+	docs.deps.DB = sampleGenerations{docs.deps.DB.(sampleGenerations).Store, sample.VC}
+	if err := complete(docs); reason(err) == "FOUNDRY_AI_NOT_CONFIGURED" {
+		t.Fatalf("CompleteFoundryDocumentUpload(a sample's document, the sample's ontology) = %v", err)
+	}
+	// It excuses the missing provider and nothing else: a hosted workspace's own key off Pro is still refused.
+	hosted.deps.DB = sampleGenerations{hostedStore, sample.VC}
+	hostedStore.view.Active = savedClaude(t, hosted.deps.ConnectorKeys, "cfg-1", ownKey)
+	onPlans(hosted, &stubFoundryPlans{status: held("free")})
+	if err := hosted.requireDocumentAI(ctx, &foundrymodel.FoundryDocument{WorkspaceID: "ws-1", SHA256: hex.EncodeToString(sum[:])}); reason(err) != "FOUNDRY_PRO_REQUIRED" {
+		t.Fatalf("requireDocumentAI(a sample's document, own key off Pro) = %v", err)
+	}
+}
+
+// sampleGenerations is a store whose ontologies each hold a stored generation of the given sample's draft.
+type sampleGenerations struct {
+	foundrystore.Store
+	sample string
+}
+
+func (g sampleGenerations) ListOntologyGenerations(context.Context, string, int) ([]*foundrymodel.OntologyGeneration, error) {
+	return []*foundrymodel.OntologyGeneration{{Status: foundrymodel.OntologyGenerationSucceeded, Input: foundrymodel.OntologyGenerationInput{Sample: g.sample}}}, nil
 }
 
 // noAIChosen is a store whose workspaces chose no AI provider.

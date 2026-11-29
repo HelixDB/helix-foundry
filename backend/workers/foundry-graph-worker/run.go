@@ -2020,11 +2020,12 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def ontol
 		return false, err
 	}
 	resolved, err := r.ai.ResolveServed(ctx, job.WorkspaceID, providers)
+	replayOnly := false
 	if errors.Is(err, ai.ErrNotConfigured) && slices.Contains(providers, string(ai.KindAnthropic)) && allShipped(documents, a) {
 		// With no provider, the sample's documents are read from the extraction shipped with them: nothing is spent,
 		// so a call the agent doesn't hold ends the Extract at its budget, and no model is asked.
 		resolved, err = ai.Recorded(r.cfg.Foundry.AI.CallTimeout), nil
-		maxUSD = 0
+		maxUSD, replayOnly = 0, true
 	}
 	if err != nil {
 		c := ai.ResolveFailure(err).Logged(ctx, err)
@@ -2126,6 +2127,13 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def ontol
 		}
 		return false, nil
 	case ontologyagent.ExtractBudgetExhausted:
+		if replayOnly {
+			// A call the shipped extraction doesn't hold (another ontology's types, a changed text) can only be asked of a
+			// model, and there is none.
+			err := ai.ErrNotConfigured
+			c := ai.ResolveFailure(err).Logged(ctx, err)
+			return false, &failure{Message: c.Message, Permanent: c.Permanent, Err: err}
+		}
 		return true, nil
 	case ontologyagent.ExtractLoadMismatch:
 		return false, r.mismatch(ctx, job, result.StoredVersion, "")

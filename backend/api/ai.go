@@ -54,7 +54,16 @@ func foundryPrecondition(workspaceID, reason, msg string) error {
 // local install without a default), or a hosted workspace's own provider off
 // Pro and Max. It opens no key.
 func (s *Service) requireAI(ctx context.Context, workspaceID string) error {
-	err := (&ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI, Plans: s.deps.AIPlans}).Usable(ctx, workspaceID)
+	return aiRefusal(workspaceID, s.aiUsable(ctx, workspaceID))
+}
+
+// aiUsable is the resolver's word on whether the workspace's model work can run.
+func (s *Service) aiUsable(ctx context.Context, workspaceID string) error {
+	return (&ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI, Plans: s.deps.AIPlans}).Usable(ctx, workspaceID)
+}
+
+// aiRefusal is the error an RPC answers for what aiUsable said; nil for nil.
+func aiRefusal(workspaceID string, err error) error {
 	switch {
 	case errors.Is(err, ai.ErrNotConfigured):
 		return foundryPrecondition(workspaceID, "FOUNDRY_AI_NOT_CONFIGURED", ai.ResolveFailure(err).Message)

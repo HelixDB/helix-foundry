@@ -1453,6 +1453,23 @@ func TestLoad(t *testing.T) {
 		}
 	})
 
+	// A call the shipped extraction lacks (another ontology's types) would need a model: with no provider the load fails as
+	// not configured, rather than waiting on a budget that nothing will raise.
+	t.Run("fails as not configured where the shipped extraction lacks a call", func(t *testing.T) {
+		h := newHarness(t)
+		sum, _ := sampleDocument(t)
+		h.store.pending = h.store.pending[:1]
+		h.store.pending[0].SHA256 = sum
+		h.task.runner.ai = adviceResolver{err: ai.ErrNotConfigured}
+		h.agent.extract = func(_ string, stream agentv1.Agent_ExtractServer) error {
+			return extractEvents(stream, nil, `{"status":"budget_exhausted","totals":`+totals+`}`)
+		}
+		outcome := h.run(t, extractJob())
+		if outcome.Status != model.FoundryGraphJobFailed || outcome.RetryAt != nil || !strings.Contains(outcome.Error, ai.ResolveFailure(ai.ErrNotConfigured).Message) {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+	})
+
 	// A document that is not the sample's still needs a provider, and a send holding one sends none.
 	t.Run("asks a provider for any document that is not the sample's", func(t *testing.T) {
 		h := newHarness(t)

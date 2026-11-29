@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/document"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
@@ -181,11 +182,8 @@ func (s *Service) completeFoundryDocumentUpload(ctx context.Context, ontologyID 
 	if s.deps.Documents == nil {
 		return nil, status.Error(codes.Unavailable, "documents are not available here")
 	}
-	// A sample's document is read from the extraction shipped with it, which asks no provider.
-	if !sample.Shipped(doc.SHA256) {
-		if err := s.requireAI(ctx, doc.WorkspaceID); err != nil {
-			return nil, err
-		}
+	if err := s.requireDocumentAI(ctx, doc); err != nil {
+		return nil, err
 	}
 	err = s.deps.Documents.Verify(ctx, doc.S3Key, document.Declared{Size: doc.SizeBytes, MediaType: doc.MediaType, SHA256: doc.SHA256})
 	switch {
@@ -246,6 +244,54 @@ func (s *Service) moveFoundryDocument(ctx context.Context, ontologyID string, re
 		return nil, status.Errorf(codes.Internal, "move document: %v", err)
 	}
 	return &foundryv1.FoundryDocumentReadsResponse{Document: foundryDocumentProto(moved, nil), Reads: foundryReadsProto(reads)}, nil
+}
+
+// requireDocumentAI is requireAI for reading doc, except that a local install with no provider reads a sample's
+// document from the extraction shipped with it, which asks no provider. Only the missing provider is excused: a plan
+// check still refuses. The shipped extraction replays only for the sample's own ontology (another one's types make
+// every call a miss, and the load would be owed the document for good), so it needs the workspace's live
+// ontologies to be the sample's, a generation of each having stored the sample's draft.
+func (s *Service) requireDocumentAI(ctx context.Context, doc *foundrymodel.FoundryDocument) error {
+	usable := s.aiUsable(ctx, doc.WorkspaceID)
+	if !errors.Is(usable, ai.ErrNotConfigured) || !sample.Shipped(doc.SHA256) {
+		return aiRefusal(doc.WorkspaceID, usable)
+	}
+	own, err := s.onlySampleOntologies(ctx, doc.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	if !own {
+		return aiRefusal(doc.WorkspaceID, usable)
+	}
+	return nil
+}
+
+// onlySampleOntologies says the workspace has live ontologies, and each is a sample's.
+func (s *Service) onlySampleOntologies(ctx context.Context, workspaceID string) (bool, error) {
+	found := false
+	for page := ""; ; {
+		ontologies, next, err := s.deps.DB.ListFoundryOntologies(ctx, workspaceID, page, foundryPageSize)
+		if err != nil {
+			return false, status.Errorf(codes.Internal, "list ontologies: %v", err)
+		}
+		for _, o := range ontologies {
+			generations, err := s.deps.DB.ListOntologyGenerations(ctx, o.ID, 1000)
+			if err != nil {
+				return false, status.Errorf(codes.Internal, "list generations: %v", err)
+			}
+			isSample := slices.ContainsFunc(generations, func(g *foundrymodel.OntologyGeneration) bool {
+				return (g.Input.Sample == sample.Acme || g.Input.Sample == sample.VC) && g.Status == foundrymodel.OntologyGenerationSucceeded
+			})
+			if !isSample {
+				return false, nil
+			}
+			found = true
+		}
+		if next == "" {
+			return found, nil
+		}
+		page = next
+	}
 }
 
 // foundryFanOut is what completing or moving a document of workspaceID hands
