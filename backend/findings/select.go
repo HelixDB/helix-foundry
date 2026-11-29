@@ -565,7 +565,7 @@ func HistoryKeys(cur map[string]Measure, planned []Planned) []string {
 	// the monthly series with rows before its window, by key
 	reaches := func(key string) bool {
 		a, ok := cur[key].Usable()
-		if !ok {
+		if !ok || Grain(KeyParts(key)[3]) != GrainMonth {
 			return false
 		}
 		g, err := a.Groups()
