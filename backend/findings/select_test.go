@@ -405,12 +405,16 @@ func TestCohortsOfTheArrivalDateAndOfLinksAreReadFirst(t *testing.T) {
 		"cohort|Company|created_at|year|has:raised:out:FundingRound",
 		"cohort|Company|first_seen_on|year|prop:region",
 	}, keys(last)[:3], "the links of every date first, the date they arrive on before the others")
-	// the dates a cohort of a link is born on are read by the quarter too, for the totals of the old cohorts
+	// the dates a cohort of a link that was read is born on are read by the quarter too, for the totals of the old cohorts
 	cur := map[string]Measure{}
 	for k, m := range last {
 		cur[k] = m
 	}
 	cur["series|Company|press_round_on|month|count"] = series("series|Company|press_round_on|month|count", 3)
+	for _, born := range []string{"created_at", "first_seen_on"} { // the cohorts that were read: only theirs have totals to add up
+		key := "cohort|Company|" + born + "|year|has:raised:out:FundingRound"
+		cur[key] = measure(key, model.FamilyCohort, []string{"Company"}, countAnswer(1), newState, today)
+	}
 	require.Equal(t, []string{"series|Company|created_at|quarter|count", "series|Company|first_seen_on|quarter|count"}, HistoryKeys(cur, ms))
 }
 
@@ -439,10 +443,14 @@ func TestHistoryKeysAreBounded(t *testing.T) {
 		prop := fmt.Sprintf("born%d", i)
 		add("Co", prop, 40+i)
 		ms = append(ms, planned("cohort|Co|"+prop+"|year|has:raised:out:Round", model.FamilyCohort, 6, false, TerminalStore))
+		if i != 4 { // born4's cohort could not be read: it has no totals to add up
+			key := ms[len(ms)-1].Key
+			cur[key] = measure(key, model.FamilyCohort, []string{"Co"}, countAnswer(1), newState, today)
+		}
 	}
 	require.Equal(t, []string{
-		"series|Co|born2|quarter|count", "series|Co|born3|quarter|count", "series|Co|born4|quarter|count", "series|Co|born5|quarter|count",
-	}, HistoryKeys(cur, ms), "the volume series, then the 3 cohort dates that carry most rows")
+		"series|Co|born1|quarter|count", "series|Co|born2|quarter|count", "series|Co|born3|quarter|count", "series|Co|born5|quarter|count",
+	}, HistoryKeys(cur, ms), "the volume series, then the dates of the 3 cohorts read first that could be read")
 	require.LessOrEqual(t, len(HistoryKeys(cur, ms)), MaxHistorySeries)
 }
 

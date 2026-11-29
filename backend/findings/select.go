@@ -551,7 +551,7 @@ const MaxHistorySeries = maxHistoryVolumes + maxCohorts
 // months cannot. The engine's catalogue plans months alone, and a caller names the quarters; the monthly series stays
 // the one that tells trends and steps (see longSeries.coarse). planned are the catalogue's measures, whose cohorts name
 // the dates. At most MaxHistorySeries are named, the volume series of the types that date the most rows first, then
-// the cohort dates in the same order; the answer is in key order.
+// the dates of the `has:` cohorts that were read, in the order a run reads them (cohortRanks); the answer is in key order.
 //
 //	HistoryKeys(cur, plan.Measures) // ["series|Deal|sourced_on|quarter|count"]
 func HistoryKeys(cur map[string]Measure, planned []Planned) []string {
@@ -592,20 +592,33 @@ func HistoryKeys(cur map[string]Measure, planned []Planned) []string {
 		})
 		return out
 	}
-	volume, dates := map[string]bool{}, map[string]bool{}
+	volume := map[string]bool{}
 	for _, r := range best {
 		if reaches(r.key) {
 			volume[r.key] = true
 		}
 	}
+	// the dates of the cohorts that were read (one that could not be has no totals to add up), in the order a run reads
+	// them (cohortRanks)
+	var cohorts []Planned
 	for _, p := range planned {
+		if _, ok := cur[p.Key].Usable(); !ok {
+			continue
+		}
 		if parts := KeyParts(p.Key); p.Family == model.FamilyCohort && len(parts) == 5 && strings.HasPrefix(parts[4], "has:") {
-			if key := strings.Join([]string{"series", parts[1], parts[2], string(GrainMonth), "count"}, "|"); !volume[key] && reaches(key) {
-				dates[key] = true
-			}
+			cohorts = append(cohorts, p)
 		}
 	}
-	keys := slices.Concat(byRank(volume)[:min(len(volume), maxHistoryVolumes)], byRank(dates)[:min(len(dates), maxCohorts)])
+	order := cohortRanks(cohorts, cur)
+	slices.SortStableFunc(cohorts, func(a, b Planned) int { return cmp.Compare(order[a.Key], order[b.Key]) })
+	var dates []string
+	for _, p := range cohorts {
+		parts := KeyParts(p.Key)
+		if key := strings.Join([]string{"series", parts[1], parts[2], string(GrainMonth), "count"}, "|"); !volume[key] && reaches(key) && !slices.Contains(dates, key) {
+			dates = append(dates, key)
+		}
+	}
+	keys := slices.Concat(byRank(volume)[:min(len(volume), maxHistoryVolumes)], dates[:min(len(dates), maxCohorts)])
 	out := make([]string, len(keys))
 	for i, key := range keys {
 		parts := KeyParts(key)
