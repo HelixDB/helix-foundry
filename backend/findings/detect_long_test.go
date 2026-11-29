@@ -2,8 +2,11 @@ package findings
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"math/rand"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -445,6 +448,55 @@ func TestOneRawVolumeStepPerType(t *testing.T) {
 	require.Equal(t, IdentityOf("series|Deal|sourced_on|month|count")+"|step", steps[0].Identities[0])
 	requireVerified(t, f, out, steps[0])
 	require.Contains(t, textOf(steps[0]), "around 2023-06")
+}
+
+// A step on another date of the type is its own finding unless it repeats the volume step: later, in the same
+// direction, within the cycle a row's life takes. The same step the other way, or a year and a half on, publishes.
+func TestAStepOnAnotherDateOfTheTypePublishes(t *testing.T) {
+	from, n := "2021-10-01", 60
+	labels := append([]string{"before"}, monthLabels(from, n)...)
+	step := func(at, lo, hi int) []int {
+		out := make([]int, n)
+		for i := range out {
+			out[i] = lo
+			if i >= at {
+				out[i] = hi
+			}
+		}
+		return out
+	}
+	steps := func(others map[string][]int) []string {
+		f := newFixture()
+		mk := func(key string, before int, counts []int) {
+			f.cur[key] = measure(key, model.FamilyLongTrend, []string{"Deal"}, seriesAnswer(GrainMonth, from, monthEnd(from, n), labels, append([]int{before}, counts...), 0), newState, today)
+		}
+		mk("series|Deal|sourced_on|month|count", 225, step(20, 8, 14))
+		before := 200
+		for _, name := range slices.Sorted(maps.Keys(others)) {
+			before -= 10
+			mk("series|Deal|"+name+"|month|count", before, others[name])
+		}
+		out := Detect(f.in())
+		var got []string
+		for _, s := range out.Signals {
+			if s.Family == model.FamilyLongTrend && s.Text.Template == "long_trend.step" {
+				requireVerified(t, f, out, s)
+				got = append(got, textOf(s))
+			}
+		}
+		sort.Strings(got)
+		return got
+	}
+	volume := "sourced_on on Deal stepped from 8 to 14 a bucket around 2023-06."
+	require.Equal(t, []string{volume}, steps(map[string][]int{"decided_on": step(23, 4, 9)}), "a decision three months on is the same step")
+	got := steps(map[string][]int{"decided_on": step(23, 4, 9), "renewed_on": step(42, 5, 10)})
+	require.Len(t, got, 2, "%v", got)
+	require.Contains(t, got, volume)
+	require.Contains(t, got[0]+got[1], "renewed_on on Deal stepped from 5 to 10 a bucket around 2025-04")
+	got = steps(map[string][]int{"decided_on": step(23, 9, 4)})
+	require.Len(t, got, 2, "a fall right after a rise is not its echo: %v", got)
+	got = steps(map[string][]int{"decided_on": step(12, 4, 9)})
+	require.Len(t, got, 2, "a step before the volume's is not its echo: %v", got)
 }
 
 // T5 and T2 on one type: the monthly series (2021-10 on) holds the step of 2023-06; a quarterly one over the ten years
