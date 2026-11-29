@@ -585,7 +585,6 @@ func (rc *runCtx) seed(ctx context.Context, crit findings.Criteria, p *pass) (su
 				cur = next
 				p.cursor.Seeds[key] = cur
 			}
-			p.cursor.Seeds[key] = cur
 		}
 	}
 	return subjects, alt, nil

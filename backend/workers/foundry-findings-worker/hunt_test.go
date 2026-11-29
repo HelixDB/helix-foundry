@@ -391,6 +391,7 @@ func TestAnchorPagesResumeFromTheCursor(t *testing.T) {
 	assert.InDelta(t, findings.MaxAnchorRowsPerPass, cur.Reached, 50, "a pass stops at about 5,000 anchor rows (each page repeats the row its cursor stands on)")
 	assert.False(t, cur.Seeds["0.0"].Done)
 	require.NotNil(t, cur.Seeds["0.0"].Date, "the cursor is the date of the last row read")
+	assert.NotContains(t, cur.Seeds, "1.0", "a branch the pass never reached has no cursor: its rows are counted into Of when its first page is read")
 
 	fx2 := huntFixture(t, w)
 	fx2.db.hunts[0].Goal.HuntCursor = *fx.db.huntsDone[0].Cursor
@@ -398,7 +399,8 @@ func TestAnchorPagesResumeFromTheCursor(t *testing.T) {
 	var cur2 huntCursor
 	require.NoError(t, json.Unmarshal(*fx2.db.huntsDone[0].Cursor, &cur2))
 	assert.True(t, cur2.Seeds["0.0"].Done, "the next pass reads the rest")
-	assert.Equal(t, uint32(5300), cur2.Reached)
+	assert.Equal(t, uint32(10600), cur2.Reached, "5,300 rows of each of the two anchors (passed, known)")
+	assert.Equal(t, cur2.Reached, cur2.Of, "both anchors' rows are counted into the cycle's total, the one the first pass never reached too")
 }
 
 // A criteria edit starts the cycle again.
