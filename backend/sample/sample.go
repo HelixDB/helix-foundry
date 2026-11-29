@@ -80,10 +80,12 @@ var Documents embed.FS
 //go:embed rds-ca.pem
 var RDSCA string
 
-// extractions holds, under acme-extractions/, each document's saved model work, the ontology
-// agent's artifact (extraction::artifact::Artifact), gzipped: <document's file name>.json.gz.
+// extractions holds each document's saved model work, the ontology agent's artifact
+// (extraction::artifact::Artifact), gzipped: Acme's under acme-extractions/ as <document's file name>.json.gz, the
+// VC fund's memos and press (tests/findings/vc/{memos,press}, uploaded into a set by the findings recording) under
+// vc-extractions/ as <SHA-256 of the document's bytes>.json.gz.
 //
-//go:embed acme-extractions
+//go:embed acme-extractions vc-extractions
 var extractions embed.FS
 
 // extractionsBySHA names each document's artifact by the SHA-256 of the document's bytes.
@@ -101,8 +103,23 @@ var extractionsBySHA = sync.OnceValue(func() map[string]string {
 		sum := sha256.Sum256(body)
 		by[hex.EncodeToString(sum[:])] = "acme-extractions/" + f.Name() + ".json.gz"
 	}
+	vc, err := fs.ReadDir(extractions, "vc-extractions")
+	if err != nil {
+		panic(err)
+	}
+	for _, f := range vc {
+		if sum, ok := strings.CutSuffix(f.Name(), ".json.gz"); ok {
+			by[sum] = "vc-extractions/" + f.Name()
+		}
+	}
 	return by
 })
+
+// Shipped reports whether an extraction is shipped for the document whose bytes hash to sum (SHA-256, lowercase hex).
+func Shipped(sum string) bool {
+	_, ok := extractionsBySHA()[sum]
+	return ok
+}
 
 // Extraction is the saved model work shipped for the sample document whose bytes hash to sum
 // (SHA-256, lowercase hex, as model.FoundryDocument.SHA256 holds it), as the agent's artifact

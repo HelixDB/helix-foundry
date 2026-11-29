@@ -233,24 +233,68 @@ func TestExtractions(t *testing.T) {
 			t.Errorf("no extraction is shipped for %s", doc.Name())
 			continue
 		}
-		var artifact struct {
-			Key   string `json:"key"`
-			Calls map[string]struct {
-				Outcome string `json:"outcome"`
-				Model   string `json:"model"`
-			} `json:"calls"`
-		}
-		if err := json.Unmarshal(raw, &artifact); err != nil || artifact.Key == "" || len(artifact.Calls) == 0 {
-			t.Errorf("%s's extraction is no artifact with calls (%v)", doc.Name(), err)
-			continue
-		}
-		for key, call := range artifact.Calls {
-			if call.Outcome != "reply" || !slices.Contains(models, call.Model) {
-				t.Errorf("%s's call %s is a %s of %s, not a reply of %v", doc.Name(), key, call.Outcome, call.Model, models)
-			}
-		}
+		checkArtifact(t, doc.Name(), raw, models)
 	}
 	if _, ok := Extraction(strings.Repeat("0", 64)); ok {
+		t.Error("an extraction is shipped for a document that isn't the sample's")
+	}
+}
+
+// checkArtifact says raw is an artifact whose every call is a reply of one of models.
+func checkArtifact(t *testing.T, name string, raw []byte, models []string) {
+	t.Helper()
+	var artifact struct {
+		Key   string `json:"key"`
+		Calls map[string]struct {
+			Outcome string `json:"outcome"`
+			Model   string `json:"model"`
+		} `json:"calls"`
+	}
+	if err := json.Unmarshal(raw, &artifact); err != nil || artifact.Key == "" || len(artifact.Calls) == 0 {
+		t.Errorf("%s's extraction is no artifact with calls (%v)", name, err)
+		return
+	}
+	for key, call := range artifact.Calls {
+		if call.Outcome != "reply" || !slices.Contains(models, call.Model) {
+			t.Errorf("%s's call %s is a %s of %s, not a reply of %v", name, key, call.Outcome, call.Model, models)
+		}
+	}
+}
+
+// Every memo and press release of the VC fund (tests/findings/vc) has its extraction shipped, recorded on Helix's
+// default models, and nothing else is shipped under vc-extractions.
+func TestExtractionsVC(t *testing.T) {
+	shipped, err := fs.ReadDir(extractions, "vc-extractions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles, _ := ai.Suggested(ai.KindAnthropic)
+	models := []string{"anthropic/" + roles.Extract.Name + "@high", "anthropic/" + roles.Verify.Name + "@high"}
+	docs := 0
+	for _, dir := range []string{"memos", "press"} {
+		files, err := os.ReadDir("../../tests/findings/vc/" + dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files {
+			body, err := os.ReadFile("../../tests/findings/vc/" + dir + "/" + f.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			docs++
+			sum := sha256.Sum256(body)
+			raw, ok := Extraction(hex.EncodeToString(sum[:]))
+			if !ok || !Shipped(hex.EncodeToString(sum[:])) {
+				t.Errorf("no extraction is shipped for %s/%s", dir, f.Name())
+				continue
+			}
+			checkArtifact(t, dir+"/"+f.Name(), raw, models)
+		}
+	}
+	if len(shipped) != docs {
+		t.Errorf("%d extractions shipped for %d documents", len(shipped), docs)
+	}
+	if Shipped(strings.Repeat("0", 64)) {
 		t.Error("an extraction is shipped for a document that isn't the sample's")
 	}
 }
