@@ -251,6 +251,21 @@ func TestMissPattern(t *testing.T) {
 	require.Equal(t, GoalID("g1"), cand.Goal)
 	require.IsType(t, Verified{}, Gate(cand, r))
 
+	t.Run("at the level of the run's tests, which the gate holds every constant to", func(t *testing.T) {
+		// the fixture's T6: 25 passes of one partner, 19 became leads, against 36 passes of the rest, 4 leads
+		many := measure("miss|matched|owner", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Flint", 25, "Rest", 36), newState, today)
+		lead := measure("miss|leads|owner", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Flint", 19, "Rest", 4), newState, today)
+		run := Run{LoadID: testLoad, VersionID: testVersion, State: newState, AskedOn: today, Tests: 217}
+		sigs := MissPattern(MissIn{Run: run, Goal: "g1", Prop: "owner", Matched: many, Leads: lead, Groups: 2})
+		require.Len(t, sigs, 1)
+		f := newFixture()
+		f.cur[many.Key], f.cur[lead.Key] = many, lead
+		r := f.run()
+		r.Tests = 217
+		require.IsType(t, Verified{}, Gate(sigs[0].Candidate(), r))
+		weak := measure("miss|leads|owner", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Flint", 13, "Rest", 10), newState, today)
+		require.Empty(t, MissPattern(MissIn{Run: run, Goal: "g1", Prop: "owner", Matched: many, Leads: weak, Groups: 2}), "z 2.6 is a pattern of 2 tests, not of 217")
+	})
 	t.Run("an average group", func(t *testing.T) {
 		even := measure("miss|leads|stage", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Seed", 2, "Series A", 8), newState, today)
 		require.Empty(t, MissPattern(MissIn{Matched: matched, Leads: even, Groups: 2}))

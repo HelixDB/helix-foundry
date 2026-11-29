@@ -599,7 +599,7 @@ type MissIn struct {
 	// Alt is the anchor's alternative; Matched is the read over subjects passing Match and an
 	// anchor, Leads the same read over the leads.
 	Matched, Leads Measure
-	// Groups is how many groups are tested (the Bonferroni divisor).
+	// Groups is how many groups are tested (the Bonferroni divisor), the least the family-wise level divides by.
 	Groups int
 	Names  Names
 }
@@ -625,7 +625,9 @@ func MissPattern(in MissIn) []Signal {
 	for _, g := range lg.Groups {
 		totalL += g.Count
 	}
-	d := &dctx{in: DetectIn{Run: in.Run}, m: max(in.Groups, 1)}
+	// the gate holds a run's constants to its own number of tests, whatever finding they are in: the miss pattern is one of
+	// them, so its family-wise level is the run's (Groups, when no run is given)
+	d := &dctx{in: DetectIn{Run: in.Run}, m: max(in.Run.Tests, in.Groups, 1)}
 	for _, g := range mg.Groups {
 		if g.Null {
 			continue
