@@ -441,14 +441,17 @@ func MovedWindows(cur map[string]Measure) map[string]bool {
 	return out
 }
 
-// ShownSpans are the cycle-time groups ("span|T|from|to") whose stored current and prior windows show a change the
-// detector could open: both windows at the minimum support, the mean moved by the relative and absolute floors, and the
-// Welch z at the lowest z any run's test count opens at. A change the run's cap on new changes held back leaves no
-// finding to keep its measure first, so a run reads these groups first until it opens (selection's Shown).
+// ShownSpans are the cycle-time groups ("span|T|from|to") whose stored current and prior windows, read on one load,
+// show a change the detector could open: the fill claim, both windows at the minimum support, the mean moved by the
+// relative and absolute floors, and the Welch z at the lowest z any run's test count opens at. A change the run's cap
+// on new changes held back leaves no finding to keep its measure first, so a run reads these groups first until it
+// opens (selection's Shown). The tier is bound as the cap is: the MaxChangesPerRun groups without an open finding
+// (open, by identity) with the largest relative change, the order the cap itself keeps, so a group the detector never
+// opens can hold at most those slots, not all of a run's.
 //
-//	ShownSpans(last) // {"span|Invoice|issued_on|paid_on": true}
-func ShownSpans(last map[string]Measure) map[string]bool {
-	type window struct{ n, mean, variance float64 }
+//	ShownSpans(last, nil) // {"span|Invoice|issued_on|paid_on": true}
+func ShownSpans(last map[string]Measure, open map[string]bool) map[string]bool {
+	type window struct{ n, skipped, mean, variance float64 }
 	read := func(m Measure) (window, bool) {
 		a, ok := m.Usable()
 		if !ok {
@@ -457,6 +460,7 @@ func ShownSpans(last map[string]Measure) map[string]bool {
 		var v struct {
 			Result struct {
 				Total struct {
+					Skipped float64 `json:"skipped"`
 					Results struct {
 						Count   float64 `json:"count"`
 						Avg     float64 `json:"avg"`
@@ -469,28 +473,47 @@ func ShownSpans(last map[string]Measure) map[string]bool {
 			return window{}, false
 		}
 		r := v.Result.Total.Results
-		return window{r.Count, r.Avg, r.VarSamp}, true
+		return window{r.Count, v.Result.Total.Skipped, r.Avg, r.VarSamp}, true
 	}
-	out := map[string]bool{}
+	type shown struct {
+		group string
+		rel   float64
+	}
+	var found []shown
 	for key, m := range last {
 		parts := KeyParts(key)
-		if m.Family != model.FamilyCycleTime || len(parts) != 5 || parts[4] != "0" {
+		if m.Family != model.FamilyCycleTime || len(parts) != 5 || parts[4] != "0" || open[m.Identity] {
 			continue
 		}
+		pm := last[strings.TrimSuffix(key, "0")+"1"]
 		cur, ok1 := read(m)
-		prior, ok2 := read(last[strings.TrimSuffix(key, "0")+"1"])
-		if !ok1 || !ok2 || min(cur.n, prior.n) < NMin {
+		prior, ok2 := read(pm)
+		if !ok1 || !ok2 || m.State != pm.State || min(cur.n, prior.n) < NMin {
+			continue
+		}
+		if cur.n < thresholds["half"].open*(cur.n+cur.skipped) || prior.n < thresholds["half"].open*(prior.n+prior.skipped) {
 			continue
 		}
 		se := math.Sqrt(cur.variance/cur.n + prior.variance/prior.n)
 		if se == 0 || prior.mean == 0 {
 			continue
 		}
-		if math.Abs(cur.mean-prior.mean)/math.Abs(prior.mean) >= thresholds["cycle.rel"].open &&
+		rel := math.Abs(cur.mean-prior.mean) / math.Abs(prior.mean)
+		if rel >= thresholds["cycle.rel"].open &&
 			math.Abs(cur.mean-prior.mean) >= thresholds["cycle.days"].open &&
 			math.Abs(cur.mean-prior.mean)/se >= ZOpen(1) {
-			out[strings.TrimSuffix(key, "|0")] = true
+			found = append(found, shown{strings.TrimSuffix(key, "|0"), rel})
 		}
+	}
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].rel != found[j].rel {
+			return found[i].rel > found[j].rel
+		}
+		return found[i].group < found[j].group
+	})
+	out := map[string]bool{}
+	for _, s := range found[:min(len(found), MaxChangesPerRun)] {
+		out[s.group] = true
 	}
 	return out
 }

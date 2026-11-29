@@ -291,7 +291,40 @@ func TestShownSpans(t *testing.T) {
 	put("span|Invoice|due_on|paid_on", spanAnswer(105, 10.7, 10.9), spanAnswer(109, 10.5, 10.8))
 	put("span|Invoice|issued_on|due_on", spanAnswer(10, 14.7, 15.3), spanAnswer(10, 10.5, 10.8))
 	put("span|Invoice|paid_on|due_on", spanAnswer(105, 14.7, 15.3), nil)
-	require.Equal(t, map[string]bool{"span|Invoice|issued_on|paid_on": true}, ShownSpans(last))
+	require.Equal(t, map[string]bool{"span|Invoice|issued_on|paid_on": true}, ShownSpans(last, nil))
+}
+
+// The tier holds no more groups than the cap opens a run, the largest relative change first; a group with an open
+// finding, one half-filled, or one whose two windows were read on different loads is no part of it.
+func TestShownSpansAreBoundAndOneLoad(t *testing.T) {
+	last := map[string]Measure{}
+	put := func(group string, ratio float64, skipped int, priorState LoadState) {
+		cur, prior := spanAnswer(105, 10.5*ratio, 15), spanAnswer(109, 10.5, 15)
+		if skipped > 0 {
+			cur = Answered{Answer: json.RawMessage(strings.Replace(string(cur.(Answered).Answer), `"values":105`, fmt.Sprintf(`"skipped":%d,"values":105`, skipped), 1))}
+		}
+		last[group+"|0"] = Measure{Key: group + "|0", Identity: IdentityOf(group + "|0"), Family: model.FamilyCycleTime, Outcome: cur}
+		last[group+"|1"] = Measure{Key: group + "|1", Family: model.FamilyCycleTime, Outcome: prior, State: priorState}
+	}
+	for i := range MaxChangesPerRun + 3 {
+		put(fmt.Sprintf("span|T|a|b%d", i), 1.5+float64(i)/10, 0, LoadState{})
+	}
+	put("span|T|half|filled", 3, 200, LoadState{})
+	put("span|T|two|loads", 3, 0, oldState)
+	got := ShownSpans(last, nil)
+	var want []string
+	for i := 3; i < MaxChangesPerRun+3; i++ {
+		want = append(want, fmt.Sprintf("span|T|a|b%d", i))
+	}
+	require.Len(t, got, MaxChangesPerRun)
+	for _, g := range want {
+		require.True(t, got[g], g)
+	}
+	// an open finding takes its group out of the tier: the next one enters
+	got = ShownSpans(last, map[string]bool{IdentityOf("span|T|a|b7|0"): true})
+	require.Len(t, got, MaxChangesPerRun)
+	require.False(t, got["span|T|a|b7"])
+	require.True(t, got["span|T|a|b2"])
 }
 
 // A cycle time whose stored windows show a change is read before the keys never measured, which a change held back by

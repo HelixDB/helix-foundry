@@ -89,7 +89,7 @@ func (rc *runCtx) measure(ctx context.Context) error {
 		max = min(max, room)
 	}
 	sel := findings.Select(findings.SelectIn{
-		Plan: candidates, Goals: rc.goals, Open: rc.open, RunSeq: int(rc.asked), Last: last, Shown: findings.ShownSpans(last), State: rc.state, AsOf: rc.asked, OntologyID: rc.ont, Max: max,
+		Plan: candidates, Goals: rc.goals, Open: rc.open, RunSeq: int(rc.asked), Last: last, Shown: findings.ShownSpans(last, rc.open), State: rc.state, AsOf: rc.asked, OntologyID: rc.ont, Max: max,
 	})
 	rc.cnt.Selected = len(sel.Picked)
 	byKey := map[string]findings.Planned{}
