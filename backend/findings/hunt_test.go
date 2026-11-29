@@ -239,7 +239,7 @@ func TestMissPattern(t *testing.T) {
 
 	matched := measure("miss|matched|stage", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Seed", 20, "Series A", 80), newState, today)
 	leads := measure("miss|leads|stage", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Seed", 10, "Series A", 8), newState, today)
-	sigs := MissPattern(MissIn{Run: Run{LoadID: testLoad, VersionID: testVersion, State: newState, AskedOn: today}, Goal: "g1", Prop: "stage", Matched: matched, Leads: leads, Groups: 2})
+	sigs := MissPattern(MissIn{Run: Run{LoadID: testLoad, VersionID: testVersion, State: newState, AskedOn: today, Tests: 2}, Goal: "g1", Prop: "stage", Matched: matched, Leads: leads, Groups: 2})
 	require.Len(t, sigs, 1)
 	require.Equal(t, "Seed became leads 5× as often as the fund's average (50% of 20).", textOf(sigs[0]))
 	require.Equal(t, GoalID("g1"), sigs[0].Goal)

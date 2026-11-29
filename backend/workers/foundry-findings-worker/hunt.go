@@ -1065,12 +1065,18 @@ func (rc *runCtx) missPattern(ctx context.Context, g findings.Goal, h findings.H
 			if err != nil {
 				return rc.leadReadErr(err)
 			}
-			measure := func(read json.RawMessage, o findings.Outcome) findings.Measure {
-				p := findings.Planned{Key: "miss|" + string(g.ID) + "|" + prop, Identity: "miss|" + string(g.ID) + "|" + prop, Family: model.FamilyHunt,
-					Types: []string{crit.Subject}, Query: queryOf(read), Terminal: findings.TerminalStore}
+			counted, ok := crit.MissType(a, prop)
+			if !ok {
+				continue
+			}
+			// the two reads are two measures: a proof holds one evidence for each key
+			measure := func(role string, read json.RawMessage, o findings.Outcome) findings.Measure {
+				id := "miss|" + string(g.ID) + "|" + prop
+				p := findings.Planned{Key: id + "|" + role, Identity: id, Family: model.FamilyHunt,
+					Types: []string{counted}, Query: queryOf(read), Terminal: findings.TerminalStore}
 				return findings.NewMeasure(p, o, rc.rd.stampAt(rc.asked), 0)
 			}
-			matchedM, leadsM := measure(mr, res[0]), measure(lr, res[1])
+			matchedM, leadsM := measure("matched", mr, res[0]), measure("leads", lr, res[1])
 			groups := 1
 			if a, ok := matchedM.Usable(); ok {
 				if gr, err := a.Groups(); err == nil {

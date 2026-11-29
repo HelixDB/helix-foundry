@@ -27,7 +27,7 @@ key = ["company_id"]
 identifiers = { domain = "domain" }
 
 [types.Deal]
-props = { status = "string", status_since = "date", sourced_on = "date" }
+props = { status = "string", status_since = "date", sourced_on = "date", owner = "string" }
 
 [types.FundingRound]
 props = { announced_on = "date", amount_usd = "float", amount_usd_currency = "string" }
@@ -62,6 +62,7 @@ type company struct {
 	known      string // the day the fund's CRM first held it, or ""
 	deal       bool   // whether a deal exists (for "never met")
 	round      string // the day of a round of $5.5M or more, or ""
+	owner      string // the partner who passed on it
 }
 
 type world struct {
@@ -180,6 +181,26 @@ func (w *world) answer(item string) (string, bool) {
 	}
 	if raw := read.Query.Return["aggregate"]; raw != nil && json.Unmarshal(raw, &agg) == nil && agg.GroupBy != nil && agg.GroupBy.Prop != "" {
 		return w.values(read.Query.Start.Type, agg.GroupBy.Prop, agg.Limit)
+	}
+	if raw := read.Query.Return["group_count"]; raw != nil && len(read.Query.Start.IDs) > 0 { // a miss pattern's read: the passes by owner
+		counts := map[string]int{}
+		for _, id := range read.Query.Start.IDs {
+			if c := w.get(id); c != nil && c.passed != "" {
+				counts[c.owner]++
+			}
+		}
+		var owners []string
+		for o := range counts {
+			owners = append(owners, o)
+		}
+		sort.Slice(owners, func(i, j int) bool {
+			return counts[owners[i]] > counts[owners[j]] || counts[owners[i]] == counts[owners[j]] && owners[i] < owners[j]
+		})
+		var groups []string
+		for _, o := range owners {
+			groups = append(groups, fmt.Sprintf(`{"value":%q,"count":%d}`, o, counts[o]))
+		}
+		return queryAnswer(fmt.Sprintf(`{"kind":"group_count","groups":[%s],"total_groups":%d}`, strings.Join(groups, ","), len(groups))), true
 	}
 	crit := criterion(item)
 	if crit == "" {

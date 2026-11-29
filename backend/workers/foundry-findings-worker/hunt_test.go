@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -475,4 +476,32 @@ func TestHuntSeriesCountEveryScreenPage(t *testing.T) {
 	}
 	assert.InDelta(t, 20.0/250.0, miss, 1e-9)
 	assert.InDelta(t, 120.0/250.0, cover, 1e-9)
+}
+
+// T6: the passes of one partner become leads far more often than the rest's; the pattern is found over a pass of more
+// than one screen page, and named by the owner the anchor returns.
+func TestHuntFindsAMissPatternOnTheOwner(t *testing.T) {
+	var cs []company
+	for i := range 250 {
+		c := company{id: fmt.Sprintf("p%03d", i), domain: fmt.Sprintf("p%03d.example", i), devtools: true, passed: "2023-04-11", owner: "Cedar"}
+		if i < 60 {
+			c.owner = "Flint"
+		}
+		// Flint: 24 of 60 raise after the pass; the rest: 8 of 190
+		if i < 24 || i >= 60 && i < 68 {
+			c.round = "2025-02-03"
+		}
+		cs = append(cs, c)
+	}
+	fx := huntFixture(t, &world{companies: cs})
+	fx.db.hunts[0].Goal.Kind = model.GoalHunt{CriteriaJSON: json.RawMessage(strings.Replace(vcCriteria(), `[{"at":0,"prop":null},{"at":1,"prop":"status_since"}]`, `[{"at":0,"prop":null},{"at":1,"prop":"status_since"},{"at":1,"prop":"owner"}]`, 1)), Rev: 3}
+	fx.db.goals[0].Kind = fx.db.hunts[0].Goal.Kind
+	fx.run(model.FoundryFindingsHunt)
+	var patterns []string
+	for _, w := range fx.db.written() {
+		if w.Kind == model.FindingInsight && w.Family == model.FamilyHunt {
+			patterns = append(patterns, string(w.Template))
+		}
+	}
+	require.Len(t, patterns, 1, "the Flint pattern")
 }
