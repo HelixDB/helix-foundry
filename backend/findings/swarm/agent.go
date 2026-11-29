@@ -220,17 +220,13 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 			if err != nil {
 				return a.refused(&rep, proposals, "bad_proposal", err)
 			}
+			a.decisionReads, a.impacts = 0, 0
 			a.addRemovalFlips(ctx, &c)
-			was := a.addPopulationFlips(ctx, &c)
+			a.addPopulationFlips(ctx, &c)
 			if a.fatal != "" {
 				return toolResult{end: true}
 			}
 			verdict := env.Gate.Verify(c, a.forbidden)
-			if r, rejected := verdict.(findings.Rejected); rejected && was != "" && r.Reason == findings.BadConst {
-				// the claims name a threshold the new family does not take: it stays what the model wrote
-				c.Family, c.Tab = was, findings.FamilyTab(was)
-				verdict = env.Gate.Verify(c, a.forbidden)
-			}
 			switch v := verdict.(type) {
 			case findings.Verified:
 				rep.cand, rep.verdict = &v.Candidate, v

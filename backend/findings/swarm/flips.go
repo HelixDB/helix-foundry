@@ -30,7 +30,7 @@ func explainPred(answer json.RawMessage) (string, bool) {
 
 // addRemovalFlips adds to a decision's flips the removals the engine confirms end what it rests on, reading
 // with the actor's allowance. It changes nothing when there is nothing to verify; a failed Read ends the actor
-// as any read does.
+// as any read does. A decision has MaxImpactReads impact reads in all, whoever asks for them.
 func (a *actor) addRemovalFlips(ctx context.Context, c *findings.Candidate) {
 	d, isDecision := c.Body.(findings.Decision)
 	if !isDecision {
@@ -38,7 +38,6 @@ func (a *actor) addRemovalFlips(ctx context.Context, c *findings.Candidate) {
 	}
 	a.flipping = true
 	defer func() { a.flipping = false }()
-	made := 0
 	for _, id := range d.RestsOn {
 		cl, _ := c.Proof.ClaimByID(id)
 		if _, holds := cl.(findings.Holds); !holds {
@@ -55,7 +54,7 @@ func (a *actor) addRemovalFlips(ctx context.Context, c *findings.Candidate) {
 			continue
 		}
 		for _, leaf := range leaves {
-			if made >= findings.MaxImpactReads || len(c.Proof.Evidence) >= findings.MaxEvidence {
+			if a.impacts >= findings.MaxImpactReads || len(c.Proof.Evidence) >= findings.MaxEvidence {
 				break
 			}
 			// a premise an explain tree tests twice is one removal
@@ -70,12 +69,12 @@ func (a *actor) addRemovalFlips(ctx context.Context, c *findings.Candidate) {
 			if !sent {
 				return
 			}
-			made++
+			a.impacts++
 			o, answered := reply.Outcomes[0].(findings.Answered)
 			if !answered {
 				continue
 			}
-			ev, err := findings.NewEvidence(findings.EvidenceID("i"+strconv.Itoa(made)), item, findings.AtLive{Stamp: reply.Stamp}, o.Answer)
+			ev, err := findings.NewEvidence(findings.EvidenceID("i"+strconv.Itoa(a.impacts)), item, findings.AtLive{Stamp: reply.Stamp}, o.Answer)
 			if err != nil {
 				continue
 			}

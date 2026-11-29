@@ -4,18 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
-// The counter-read: a decision that rests on a rule's population and cites no explain gets its removal flips from code.
+// The counter-read: a decision that rests on a rule its goal counts, aims at an entity of it and cites no explain gets
+// its removal flips from code.
 
 const (
 	popRead = `{"query":{"start":{"type":"Invoice"},"filters":[{"at":0,"holds":"late_payer"}],"return":{"aggregate":{"fns":["count","avg"],"at":0,"prop":"amount_usd","group_by":{"at":0,"prop":"status"}}}}}`
-	// the same query listing its members of the segment the claims point at (the group "overdue")
-	popMembers = `{"query":{"start":{"type":"Invoice","where":[{"prop":"status","op":"=","value":"overdue"}]},"filters":[{"at":0,"holds":"late_payer"}],"return":{"rows":{"columns":[{"at":0}],"limit":3}}}}`
+	// the entities the decision aims at
+	popListing = `{"query":{"start":{"type":"Invoice"},"filters":[{"at":0,"holds":"late_payer"}],"return":{"rows":{"columns":[{"at":0}],"limit":5}}}}`
 	popExplain = `{"explain":{"pred":"derived:late_payer","args":[{"type":"Invoice","id":"i1"}]}}`
 	popAnswer  = `{"kind":"query","query_echo":{},"result":{"kind":"fold","groups":[{"key":"open","results":{"avg":10,"count":40},"values":40},{"key":"overdue","results":{"avg":50,"count":21},"values":21}],"total_groups":2,"total":{"results":{"avg":25,"count":61},"values":61}},"stats":{"matched":1,"patterns":1,"terminal":"store"}}`
 	popRows    = `{"kind":"rows","rows":[{"cells":[{"type":"Invoice","id":"i1","name":"INV-1"}]}],"total":1}`
@@ -32,11 +34,11 @@ func lostAnswer(lost bool) json.RawMessage {
 	return json.RawMessage(`{"kind":"impact","opened":[],"resolved":[],"gained":[],"lost":[]}`)
 }
 
-// counterWorld answers the population's read, its members, the explain for one and the impact of each premise.
+// counterWorld answers the population's read, its listing, the explain for one entity and the impact of each premise.
 func counterWorld(t testing.TB, loses bool) *world {
 	w := newWorld()
 	w.put(json.RawMessage(popRead), json.RawMessage(popAnswer))
-	w.put(json.RawMessage(popMembers), query(popRows))
+	w.put(json.RawMessage(popListing), query(popRows))
 	w.put(json.RawMessage(popExplain), json.RawMessage(popTree))
 	leaves, err := findings.Leaves(json.RawMessage(popTree))
 	if err != nil || len(leaves) != 2 {
@@ -52,7 +54,8 @@ func counterWorld(t testing.TB, loses bool) *world {
 	return w
 }
 
-// popDecision is an outlier decision over the population's read: no explain, no target, so no removal flip of the model's.
+// popDecision is an outlier decision over the population's read that aims at one of its entities (n1, listed by r3) and
+// cites no explain, so it has no removal flip of the model's.
 func popDecision(c3 any) obj {
 	total, group := ref("r2", "/result/total/results/count"), ref("r2", "/result/groups/1/results/count")
 	claims := []any{
@@ -69,25 +72,35 @@ func popDecision(c3 any) obj {
 			"part": obj{"operand": group, "type": "Invoice"}, "total": obj{"operand": total, "type": "Invoice"},
 			"share": obj{"operand": obj{"ratio": []any{group, total}}},
 		},
-		"decision": obj{"action": "contact", "targets": []any{}, "goal": "g1", "rests_on": []any{"c1", "c2"},
+		"targets": []any{"n1"}, "provenance": []any{"r3"},
+		"decision": obj{"action": "contact", "targets": []any{"n1"}, "goal": "g1", "rests_on": []any{"c1", "c2"},
 			"options":  []any{obj{"label": "Reach out soon", "cost": "Some effort"}},
 			"tradeoff": "Less time elsewhere"},
 	}
 }
 
-// counterEnv is the world with a goal that counts what the rule flags, and the lens the goal makes.
-func counterEnv(t testing.TB, w *world, ask *scripted) (Env, Input) {
+const counterGoal = `{"start":{"type":"Invoice"},"filters":[{"at":0,"holds":"late_payer"}],"return":{"count":{"distinct_at":0}}}`
+
+// counterEnv is the world with a goal whose metric counts what the rule flags (metric), and the lens the goal makes.
+func counterEnv(t testing.TB, w *world, ask *scripted, metric string) (Env, Input) {
 	env, _, _ := testEnv(w, ask, concede())
-	env.Scene.Plan.Preds["derived:late_payer"] = findings.PredInfo{Name: "derived:late_payer", Kind: "derived"}
+	for _, p := range []string{"late_payer", "big"} {
+		env.Scene.Plan.Preds["derived:"+p] = findings.PredInfo{Name: "derived:" + p, Kind: "derived"}
+	}
 	env.Scene.Goals["g1"] = findings.Goal{ID: "g1", OntologyID: "o1", Text: "Collect what we are owed", Status: findings.GoalActive,
-		Kind: findings.Metric{Query: json.RawMessage(`{"start":{"type":"Invoice"},"filters":[{"at":0,"holds":"late_payer"}],"return":{"count":{"distinct_at":0}}}`), Pointer: "/count"}}
+		Kind: findings.Metric{Query: json.RawMessage(metric), Pointer: "/count"}}
 	env.Gate = w.gateFor(env.Scene)
 	return env, Input{Signals: scored(flagSignal(t))}
 }
 
-func counterAsk(t testing.TB, decision obj) *scripted {
+// counterAsk reads the population and its listing, proposes the decision and, refused or not, ends.
+func counterAsk(t testing.TB, decision obj, reads ...string) *scripted {
+	items := popRead[len(`{"query":`):len(popRead)-1] + `,` + popListing[len(`{"query":`):len(popListing)-1]
+	for _, r := range reads {
+		items += `,` + r[len(`{"query":`):len(r)-1]
+	}
 	return &scripted{steps: []step{
-		turn(1, 1, use("query", `{"items":[`+popRead[len(`{"query":`):len(popRead)-1]+`]}`)),
+		turn(1, 1, use("query", `{"items":[`+items+`]}`)),
 		turn(1, 1, use("propose", mustJSON(t, decision))),
 		turn(1, 1, use("nothing", `{"reason":"not_actionable"}`)),
 		turn(1, 1, use("nothing", `{"reason":"not_actionable"}`)),
@@ -108,9 +121,14 @@ func decisionOf(t testing.TB, res Result) (findings.Verified, findings.Decision)
 	return findings.Verified{}, findings.Decision{}
 }
 
+func asked(w *world, item string) bool {
+	k, _ := findings.ReadKey(json.RawMessage(item))
+	return slices.ContainsFunc(w.items, func(it json.RawMessage) bool { k2, _ := findings.ReadKey(it); return k == k2 })
+}
+
 func TestAPopulationDecisionGetsRemovalFlipsFromCode(t *testing.T) {
 	w := counterWorld(t, true)
-	env, in := counterEnv(t, w, counterAsk(t, popDecision(nil)))
+	env, in := counterEnv(t, w, counterAsk(t, popDecision(nil)), counterGoal)
 	res, err := RunSwarm(context.Background(), env, in)
 	if err != nil {
 		t.Fatal(err)
@@ -119,22 +137,19 @@ func TestAPopulationDecisionGetsRemovalFlipsFromCode(t *testing.T) {
 	if removals(d) != 2 {
 		t.Fatalf("%d removal flips: %+v", removals(d), d.Flips)
 	}
-	if i := slices.IndexFunc(res.Agents, func(a AgentReport) bool { return a.CounterFlips > 0 }); i < 0 || res.Agents[i].CounterFlips != 2 || res.Agents[i].FlipReads != 4 {
-		t.Fatalf("the report says what code did: %+v", res.Agents)
+	if i := slices.IndexFunc(res.Agents, func(a AgentReport) bool { return a.CounterFlips > 0 }); i < 0 || res.Agents[i].CounterFlips != 2 || res.Agents[i].FlipReads != 3 {
+		t.Fatalf("the report says what code did (an explain, two impacts): %+v", res.Agents)
 	}
-	// code's own reads: the members of the segment, the explain, the two impacts; nothing the model wrote
-	for _, want := range []string{popMembers, popExplain} {
-		k, _ := findings.ReadKey(json.RawMessage(want))
-		if !slices.ContainsFunc(w.items, func(it json.RawMessage) bool { k2, _ := findings.ReadKey(it); return k == k2 }) {
-			t.Errorf("no read of %s", want)
-		}
+	if !asked(w, popExplain) {
+		t.Error("the target was not explained")
 	}
 	why := v.Candidate.Proof.Why
 	if len(why) != 1 || why[0].Evidence != "x1" || !slices.Contains(d.RestsOn, why[0].Claim) {
 		t.Fatalf("the decision rests on the rule's flag, explained by x1: %+v %v", why, d.RestsOn)
 	}
-	if v.Candidate.Family != model.FamilyFlags || v.Candidate.Tab != findings.FamilyTab(model.FamilyFlags) {
-		t.Fatalf("it is about what the goal's rule flags: %s", v.Candidate.Family)
+	// a family is what the model wrote and the plan gives it, not what a scorer looks for
+	if v.Candidate.Family != model.FamilyOutlier || v.Candidate.Tab != findings.FamilyTab(model.FamilyOutlier) {
+		t.Fatalf("family %s tab %s", v.Candidate.Family, v.Candidate.Tab)
 	}
 	if v.Candidate.Goal != "g1" || len(d.Flips) != 3 {
 		t.Fatalf("goal %q flips %d (a threshold and two removals)", v.Candidate.Goal, len(d.Flips))
@@ -144,13 +159,13 @@ func TestAPopulationDecisionGetsRemovalFlipsFromCode(t *testing.T) {
 // What the engine does not confirm is not claimed: the candidate stays as the model wrote it.
 func TestNoRemovalIsMadeUpWhenTheEngineConfirmsNone(t *testing.T) {
 	w := counterWorld(t, false)
-	env, in := counterEnv(t, w, counterAsk(t, popDecision(nil)))
+	env, in := counterEnv(t, w, counterAsk(t, popDecision(nil)), counterGoal)
 	res, err := RunSwarm(context.Background(), env, in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	v, d := decisionOf(t, res)
-	if removals(d) != 0 || len(v.Candidate.Proof.Why) != 0 || v.Candidate.Family != model.FamilyOutlier || len(v.Candidate.Proof.Claims) != 2 {
+	if removals(d) != 0 || len(v.Candidate.Proof.Why) != 0 || v.Candidate.Family != model.FamilyOutlier || len(v.Candidate.Proof.Claims) != 2 || len(d.RestsOn) != 2 {
 		t.Fatalf("%+v family %s", d, v.Candidate.Family)
 	}
 	for _, e := range v.Candidate.Proof.Evidence {
@@ -160,28 +175,53 @@ func TestNoRemovalIsMadeUpWhenTheEngineConfirmsNone(t *testing.T) {
 	}
 }
 
-// A threshold the flags family does not take keeps the decision what the model wrote, with its flips.
-func TestTheFamilyStaysWhenItsClaimsNameAThresholdOfTheirOwn(t *testing.T) {
-	w := counterWorld(t, true)
-	own := obj{"kind": "compare", "l": obj{"const": "outlier.z"}, "op": ">", "r": obj{"const": "zero"}}
-	env, in := counterEnv(t, w, counterAsk(t, popDecision(own)))
-	res, err := RunSwarm(context.Background(), env, in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v, d := decisionOf(t, res)
-	if v.Candidate.Family != model.FamilyOutlier || removals(d) != 2 {
-		t.Fatalf("family %s, %d removals", v.Candidate.Family, removals(d))
+// The counter-read belongs to the decision: one that aims at nothing, or whose goal does not count the rule, gets none.
+func TestTheCounterReadNeedsATargetAndTheGoalsRule(t *testing.T) {
+	noTarget := popDecision(nil)
+	noTarget["targets"], noTarget["provenance"] = []any{}, nil
+	noTarget["decision"].(obj)["targets"] = []any{}
+	for name, c := range map[string]struct {
+		decision obj
+		metric   string
+	}{
+		"no target":    {noTarget, counterGoal},
+		"another rule": {popDecision(nil), `{"start":{"type":"Invoice"},"filters":[{"at":0,"holds":"big"}],"return":{"count":{"distinct_at":0}}}`},
+		"no rule":      {popDecision(nil), `{"start":{"type":"Invoice"},"return":{"count":{"distinct_at":0}}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := counterWorld(t, true)
+			env, in := counterEnv(t, w, counterAsk(t, c.decision), c.metric)
+			res, err := RunSwarm(context.Background(), env, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range res.Proposals {
+				if v, ok := isVerified(p.Verdict); ok {
+					if d, _ := v.Candidate.Body.(findings.Decision); removals(d) != 0 {
+						t.Fatalf("flips of its own: %+v", d.Flips)
+					}
+				}
+			}
+			if asked(w, popExplain) {
+				t.Error("code explained an entity the decision does not rest on")
+			}
+			for _, a := range res.Agents {
+				if a.FlipReads != 0 || a.CounterFlips != 0 {
+					t.Fatalf("%+v", a)
+				}
+			}
+		})
 	}
 }
 
-// The counter-read is code's: it is made though the model spent every read it had, and it is bounded.
+// Code's reads are the decision's, not the model's: it flips with the model's one read spent, and its reads are not
+// among the model's.
 func TestTheCounterReadIsOutsideTheModelsAllowance(t *testing.T) {
 	was := agentLimits
 	agentLimits.Reads = 1
 	t.Cleanup(func() { agentLimits = was })
 	w := counterWorld(t, true)
-	env, in := counterEnv(t, w, counterAsk(t, popDecision(nil)))
+	env, in := counterEnv(t, w, counterAsk(t, popDecision(nil)), counterGoal)
 	res, err := RunSwarm(context.Background(), env, in)
 	if err != nil {
 		t.Fatal(err)
@@ -190,37 +230,105 @@ func TestTheCounterReadIsOutsideTheModelsAllowance(t *testing.T) {
 		t.Fatalf("%+v", d.Flips)
 	}
 	for _, a := range res.Agents {
-		if a.Reads > agentLimits.Reads+maxFlipReads {
-			t.Fatalf("%s made %d reads", a.Lens, a.Reads)
+		if a.Reads > agentLimits.Reads {
+			t.Fatalf("%s: %d reads, code's included", a.Lens, a.Reads)
 		}
 	}
 }
 
-// A target the decision names is explained before any member is looked for.
-func TestATargetOfTheDecisionIsExplainedFirst(t *testing.T) {
+// A decision has three impact reads, however many premises the rule rests on.
+func TestADecisionHasThreeImpactReads(t *testing.T) {
 	w := counterWorld(t, true)
-	listing := `{"query":{"start":{"type":"Invoice"},"filters":[{"at":0,"holds":"late_payer"}],"return":{"rows":{"columns":[{"at":0}],"limit":5}}}}`
-	w.put(json.RawMessage(listing), query(popRows))
-	d := popDecision(nil)
-	d["targets"] = []any{"n1"}
-	d["provenance"] = []any{"r3"}
-	d["decision"].(obj)["targets"] = []any{"n1"}
-	ask := &scripted{steps: []step{
-		turn(1, 1, use("query", `{"items":[`+popRead[len(`{"query":`):len(popRead)-1]+`,`+listing[len(`{"query":`):len(listing)-1]+`]}`)),
-		turn(1, 1, use("propose", mustJSON(t, d))),
-		turn(1, 1, use("nothing", `{"reason":"not_actionable"}`)),
-		turn(1, 1, use("nothing", `{"reason":"not_actionable"}`)),
-	}}
-	env, in := counterEnv(t, w, ask)
+	tree := `{"kind":"explain","root":0,"steps":[
+		{"pred":"derived:late_payer","args":[{"type":"Invoice","id":"i1"}],"via":"derived"},
+		{"pred":"test:a","args":[{"type":"Invoice","id":"i1"}],"via":"property","test":"status = overdue"},
+		{"pred":"test:b","args":[{"type":"Invoice","id":"i1"}],"via":"property","test":"amount_usd > 5"},
+		{"pred":"test:c","args":[{"type":"Invoice","id":"i1"}],"via":"property","test":"kind = card"},
+		{"pred":"test:d","args":[{"type":"Invoice","id":"i1"}],"via":"property","test":"region = north"}]}`
+	w.put(json.RawMessage(popExplain), json.RawMessage(tree))
+	leaves, err := findings.Leaves(json.RawMessage(tree))
+	if err != nil || len(leaves) != 4 {
+		t.Fatalf("%v %v", leaves, err)
+	}
+	for _, l := range leaves {
+		read, err := findings.ImpactRead(l, "derived:late_payer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.put(read, lostAnswer(true))
+	}
+	env, in := counterEnv(t, w, counterAsk(t, popDecision(nil)), counterGoal)
 	res, err := RunSwarm(context.Background(), env, in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, dec := decisionOf(t, res); removals(dec) != 2 {
-		t.Fatalf("%+v", dec.Flips)
+	_, d := decisionOf(t, res)
+	impacts := 0
+	for _, it := range w.items {
+		if k, _ := findings.ReadKey(it); strings.Contains(string(it), `"impact"`) && k != "" {
+			impacts++
+		}
 	}
-	k, _ := findings.ReadKey(json.RawMessage(popMembers))
-	if slices.ContainsFunc(w.items, func(it json.RawMessage) bool { k2, _ := findings.ReadKey(it); return k == k2 }) {
-		t.Error("it looked for members though the decision had a target")
+	if removals(d) != findings.MaxImpactReads || impacts != findings.MaxImpactReads {
+		t.Fatalf("%d removals, %d impact reads", removals(d), impacts)
+	}
+}
+
+// Two rules the goal counts: the first one's explain confirms nothing and is taken back whole, so the second one's
+// claim takes its place and the decision rests on one claim of its own, not on a stale one.
+func TestARestoredPopulationLeavesNothingBehindForTheNext(t *testing.T) {
+	w := counterWorld(t, true)
+	bigRead := `{"query":{"start":{"type":"Invoice"},"filters":[{"at":0,"holds":"big"}],"return":{"count":{"distinct_at":0}}}}`
+	w.put(json.RawMessage(bigRead), countAnswer(61))
+	// the first rule (big) has one premise the engine shows no loss for; the second (late_payer) has two that lose it
+	bigExplain := `{"explain":{"pred":"derived:big","args":[{"type":"Invoice","id":"i1"}]}}`
+	bigTree := `{"kind":"explain","root":0,"steps":[
+		{"pred":"derived:big","args":[{"type":"Invoice","id":"i1"}],"via":"derived"},
+		{"pred":"test:big","args":[{"type":"Invoice","id":"i1"}],"via":"property","test":"amount_usd > 100"}]}`
+	w.put(json.RawMessage(bigExplain), json.RawMessage(bigTree))
+	bl, err := findings.Leaves(json.RawMessage(bigTree))
+	if err != nil || len(bl) != 1 {
+		t.Fatalf("%v %v", bl, err)
+	}
+	read, err := findings.ImpactRead(bl[0], "derived:big")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.put(read, lostAnswer(false))
+	d := popDecision(nil)
+	// the claim on the big rule's read comes first, so its population is the first tried: the reads are r2 (big), r3, r4
+	d["claims"] = append([]any{obj{"kind": "min_support", "n": ref("r2", "/result/count"), "at_least": obj{"const": "n_min"}}}, d["claims"].([]any)...)
+	d["decision"].(obj)["rests_on"] = []any{"c2", "c3"}
+	text := strings.NewReplacer(`"r3"`, `"r4"`, `"r2"`, `"r3"`).Replace(string(mustJSON(t, d)))
+	text = strings.Replace(text, `"e":"r3","pointer":"/result/count"`, `"e":"r2","pointer":"/result/count"`, 1)
+	items := bigRead[len(`{"query":`):len(bigRead)-1] + `,` + popRead[len(`{"query":`):len(popRead)-1] + `,` + popListing[len(`{"query":`):len(popListing)-1]
+	ask := &scripted{steps: []step{
+		turn(1, 1, use("query", `{"items":[`+items+`]}`)),
+		turn(1, 1, use("propose", text)),
+		turn(1, 1, use("nothing", `{"reason":"not_actionable"}`)),
+		turn(1, 1, use("nothing", `{"reason":"not_actionable"}`)),
+	}}
+	metric := `{"start":{"type":"Invoice"},"filters":[{"at":0,"holds":"big"},{"at":0,"holds":"late_payer"}],"return":{"count":{"distinct_at":0}}}`
+	env, in := counterEnv(t, w, ask, metric)
+	res, err := RunSwarm(context.Background(), env, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, dec := decisionOf(t, res)
+	if !asked(w, bigExplain) || !asked(w, popExplain) {
+		t.Fatalf("both rules should have been explained, the big one first: %v %v\n%s\n%+v", asked(w, bigExplain), asked(w, popExplain), text, res.Agents)
+	}
+	if removals(dec) != 2 || len(dec.RestsOn) != 3 || len(v.Candidate.Proof.Why) != 1 {
+		t.Fatalf("restsOn %v, why %+v, %d removals", dec.RestsOn, v.Candidate.Proof.Why, removals(dec))
+	}
+	seen := map[findings.ClaimID]bool{}
+	for _, id := range dec.RestsOn {
+		if seen[id] {
+			t.Fatalf("a claim rested on twice: %v", dec.RestsOn)
+		}
+		seen[id] = true
+		if _, ok := v.Candidate.Proof.ClaimByID(id); !ok {
+			t.Fatalf("rests on %s, which is no claim", id)
+		}
 	}
 }

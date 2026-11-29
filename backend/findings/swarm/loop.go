@@ -123,10 +123,11 @@ type actor struct {
 	handler func(ctx context.Context, u llm.ToolUse) toolResult
 
 	calls, reads int
-	// flipping is set while code makes a decision's counter-read; flipReads counts its Read calls.
-	flipping     bool
-	flipReads    int
-	counterFlips int
+	// flipping is set while code reads for a decision's removal flips. decisionReads and impacts count the Read calls
+	// of the proposal being checked (the bound of one decision), flipReads those of the whole conversation.
+	flipping                bool
+	decisionReads, impacts  int
+	flipReads, counterFlips int
 	// invalid is the reads of the model's the engine refused as malformed.
 	invalid int
 	msgs    []llm.Message
@@ -338,14 +339,16 @@ func (a *actor) send(ctx context.Context, items []json.RawMessage, by author) (R
 	if len(items) == 0 || len(items) > MaxItems {
 		return Reply{}, false, fmt.Sprintf("a read takes 1 to %d items", MaxItems)
 	}
-	// a decision's counter-read is code's own and keeps to its own bound
-	if (a.reads >= a.lim.Reads && !a.flipping) || a.run.reads >= MaxRunReads || (a.flipping && a.flipReads >= maxFlipReads) {
+	// the reads code makes for a decision's flips are its own: they keep to the decision's bound, not the model's allowance
+	if (a.reads >= a.lim.Reads && !a.flipping) || a.run.reads >= MaxRunReads || (a.flipping && a.decisionReads >= maxFlipReads) {
 		return Reply{}, false, "no more reads: decide with what you have"
 	}
 	if a.flipping {
+		a.decisionReads++
 		a.flipReads++
+	} else {
+		a.reads++
 	}
-	a.reads++
 	a.run.reads++
 	reply, err := a.env.Reader.Read(ctx, items)
 	if err != nil {
