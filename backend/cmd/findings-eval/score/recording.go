@@ -244,7 +244,7 @@ func (r Recording) Replay() (Replay, error) {
 				VersionID: m.Base.VersionID, AskedOn: bAsked, TimeDep: m.Base.TimeDep}
 			in.Base[m.Key] = bm
 			run.Stored[k] = bm
-			if m.Base.VersionID != version {
+			if worker.MappingChanged(bm, cm) {
 				for _, t := range m.Types {
 					in.Changed[t] = true
 				}

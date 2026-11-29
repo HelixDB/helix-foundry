@@ -100,3 +100,48 @@ func TestSourceGuardHoldsBackChangesOfTypesWhoseSourcesMoved(t *testing.T) {
 		assert.NotEmpty(t, fx.db.written())
 	})
 }
+
+func TestMappingChanged(t *testing.T) {
+	m := func(basis, version string) findings.Measure { return findings.Measure{Basis: basis, VersionID: version} }
+	assert.False(t, MappingChanged(m("a", "v1"), m("a", "v2")), "a version that moved with the same query")
+	assert.True(t, MappingChanged(m("a", "v1"), m("b", "v1")), "the query changed under one version")
+	assert.True(t, MappingChanged(m("a", "v1"), m("b", "v2")))
+	assert.False(t, MappingChanged(m("", "v1"), m("b", "v2")), "a baseline without a basis cannot be compared")
+}
+
+// The guard follows the mapping (the basis) and the inputs, not the version: a version that moved over the same
+// query and the same sources is a change like any other.
+func TestSourceGuardFollowsTheBasisNotTheVersion(t *testing.T) {
+	const oldLoad = "01OLDLOAD00000000000000AAA"
+	run := func(t *testing.T, version, basis string, base access.Inputs) (*fixture, string) {
+		fx := newFixture(t)
+		fx.source = ordersID
+		fx.measure(planEntry{key: "count|Invoice", family: "volume", types: []string{"Invoice"}, query: countQuery("Invoice", "count"), answer: countAnswer(560)})
+		fx.storedMeasure("count|Invoice", countAnswer(400), findings.LoadState{LoadID: oldLoad, Rev: 3}, testNow.AddDate(0, 0, -7))
+		pair := fx.db.measures["count|Invoice"]
+		pair.Current.VersionID, pair.Current.Basis = version, basis
+		fx.db.measures["count|Invoice"] = pair
+		orders := access.Inputs{Tables: []access.TableRef{ordersRef}}
+		fx.db.inputs = map[string]model.FoundryLoadInputs{loadID: {LoadID: loadID, Inputs: orders}, oldLoad: {LoadID: oldLoad, Inputs: base}}
+		fx.db.sources = []model.FoundryLoadSource{{ConnectorID: "c1", Table: "orders", SyncedAt: testNow}}
+		end := fx.run(model.FoundryFindingsFull)
+		return fx, string(end.Coverage)
+	}
+	orders := access.Inputs{Tables: []access.TableRef{ordersRef}}
+	t.Run("another version, the same basis and inputs: the change is published", func(t *testing.T) {
+		fx, _ := run(t, "01OTHERVERSION000000000AAA", "basis-count|Invoice", orders)
+		assert.NotEmpty(t, fx.db.written())
+	})
+	t.Run("another basis: held back", func(t *testing.T) {
+		fx, _ := run(t, verID, "basis-before", orders)
+		assert.Empty(t, fx.db.written())
+	})
+	t.Run("another version and basis: held back", func(t *testing.T) {
+		fx, _ := run(t, "01OTHERVERSION000000000AAA", "basis-before", orders)
+		assert.Empty(t, fx.db.written())
+	})
+	t.Run("another version and an input that moved: held back", func(t *testing.T) {
+		fx, _ := run(t, "01OTHERVERSION000000000AAA", "basis-count|Invoice", access.Inputs{})
+		assert.Empty(t, fx.db.written())
+	})
+}

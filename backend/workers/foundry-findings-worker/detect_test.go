@@ -118,15 +118,14 @@ func TestChangeAgainstTheStoredBaseline(t *testing.T) {
 		assert.Empty(t, fx.db.written())
 		assert.Contains(t, string(end.Coverage), "the mapping behind it changed")
 	})
-	t.Run("a baseline under another version marks the type's source as changed", func(t *testing.T) {
+	t.Run("a baseline under another version with the same mapping and inputs is a change", func(t *testing.T) {
 		fx := newFx()
 		fx.storedMeasure("count|Invoice", countAnswer(400), oldState, week)
 		p := fx.db.measures["count|Invoice"]
 		p.Current.VersionID = "01OTHERVERSION000000000AAA"
 		fx.db.measures["count|Invoice"] = p
-		end := fx.run(model.FoundryFindingsFull)
-		assert.Empty(t, fx.db.written())
-		assert.Contains(t, string(end.Coverage), "the source of a type it reads changed")
+		fx.run(model.FoundryFindingsFull)
+		assert.NotEmpty(t, fx.db.written())
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/helixdb/helix-foundry/backend/access"
+	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 )
 
@@ -90,9 +91,19 @@ func UnfinishedTypes(fills map[string][]string, cur LoadSources, synced map[stri
 	return out
 }
 
+// MappingChanged says the baseline of a measure was asked with another mapping than the measure now (plan §5:
+// `Planned.basis` differs for the same identity). A version that moved says nothing by itself: the basis is a
+// hash of the query, so it moves when the mapping changes what is asked, and the inputs guard covers sources
+// that came or went. A baseline without a basis (a row from before it was kept) cannot be compared, and is no
+// evidence of a change. A baseline held from a finding's proof takes the current basis (see holdRecorded), so
+// it is never a change by this rule.
+func MappingChanged(base, cur findings.Measure) bool {
+	return base.Basis != "" && base.Basis != cur.Basis
+}
+
 // guardTypes marks the types of this run's measures whose change signals the source-change guard holds back:
-// a baseline measured under another version (its mapping may have moved with it), on a load whose inputs for
-// the type differ, or filled by a source that has not finished its first sync.
+// a baseline whose mapping changed (another basis), on a load whose inputs for the type differ, or filled by a
+// source that has not finished its first sync.
 func (rc *runCtx) guardTypes(ctx context.Context) error {
 	rc.holdRecorded() // the baselines the guard compares are the ones detection holds the findings against
 	rc.changed = map[string]bool{}
@@ -102,7 +113,7 @@ func (rc *runCtx) guardTypes(ctx context.Context) error {
 		if !ok {
 			continue
 		}
-		if b.VersionID != m.VersionID {
+		if MappingChanged(b, m) {
 			for _, t := range m.Types {
 				rc.changed[t] = true
 			}

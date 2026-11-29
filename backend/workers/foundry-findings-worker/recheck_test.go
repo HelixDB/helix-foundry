@@ -1,6 +1,7 @@
 package foundryfindingsworker
 
 import (
+	"github.com/helixdb/helix-foundry/backend/access"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -378,10 +379,25 @@ func TestChangeHoldsAgainstItsRecordedBaseline(t *testing.T) {
 		assert.IsType(t, model.StaleNotRefound{}, lostOf(t, fx, w))
 		assert.Contains(t, string(end.Coverage), "baseline older than 35 days")
 	})
-	t.Run("a source that changed since it was recorded holds the change back", func(t *testing.T) {
+	t.Run("a version that moved since it was recorded does not hold the change back", func(t *testing.T) {
 		fx := reloaded(countAnswer(600))
 		f := fx.open(w, model.OriginDetector, yesterday, 0)
 		f.Proof = restamp(func(s *findings.Stamp) { s.VersionID = "01OTHERVERSION000000000AAA" })
+		fx.run(model.FoundryFindingsFull)
+		got := fx.db.written()[w.Fingerprint]
+		_, ok := got.Event.(findings.Seen)
+		require.True(t, ok, "%T", got.Event)
+	})
+	t.Run("a table that fills the type was added since it was recorded: held back", func(t *testing.T) {
+		fx := reloaded(countAnswer(600))
+		f := fx.open(w, model.OriginDetector, yesterday, 0)
+		f.Proof = restamp(func(s *findings.Stamp) { s.State.LoadID = "01OLDLOAD00000000000000AAA" })
+		fx.source = ordersID
+		fx.db.inputs = map[string]model.FoundryLoadInputs{
+			loadID:                       {LoadID: loadID, Inputs: access.Inputs{Tables: []access.TableRef{ordersRef}}},
+			"01OLDLOAD00000000000000AAA": {LoadID: "01OLDLOAD00000000000000AAA"},
+		}
+		fx.db.sources = []model.FoundryLoadSource{{ConnectorID: "c1", Table: "orders", SyncedAt: testNow}}
 		end := fx.run(model.FoundryFindingsFull)
 		assert.IsType(t, model.StaleNotRefound{}, lostOf(t, fx, w))
 		assert.Contains(t, string(end.Coverage), "the source of a type it reads changed")
