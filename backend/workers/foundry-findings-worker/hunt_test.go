@@ -447,3 +447,32 @@ func TestHuntSeriesOfACompletePass(t *testing.T) {
 	assert.InDelta(t, 2.0/5.0, miss, 1e-9, "leads over the companies that fit and were anchored: c1, c2, c4, c5, c6")
 	assert.InDelta(t, 4.0/5.0, cover, 1e-9, "four of those five have a round")
 }
+
+// The share of the pass's subjects that are leads, and that have a round, counts every page the screen reads: a fund
+// with more than a page (100) of anchored subjects must not take the last page's for all of them.
+func TestHuntSeriesCountEveryScreenPage(t *testing.T) {
+	var cs []company
+	for i := range 250 {
+		c := company{id: fmt.Sprintf("p%03d", i), domain: fmt.Sprintf("p%03d.example", i), devtools: true, passed: "2023-04-11"}
+		switch {
+		case i < 20:
+			c.round = "2025-02-03" // a lead
+		case i < 120:
+			c.round = "2022-01-01" // a round before its pass
+		}
+		cs = append(cs, c)
+	}
+	fx := huntFixture(t, &world{companies: cs})
+	fx.run(model.FoundryFindingsHunt)
+	var miss, cover float64
+	for _, s := range fx.db.seriesAdded {
+		switch s.Point {
+		case "miss_share":
+			miss = s.Sample.Value
+		case "success_coverage":
+			cover = s.Sample.Value
+		}
+	}
+	assert.InDelta(t, 20.0/250.0, miss, 1e-9)
+	assert.InDelta(t, 120.0/250.0, cover, 1e-9)
+}

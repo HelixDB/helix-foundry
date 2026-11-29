@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -426,7 +427,8 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 
 	// screen
 	screened := map[string]findings.Screened{}
-	outcomes := map[string]findings.Outcome{}
+	// the entities each read named, over every page: a page's read is the same id on the next
+	named := map[string]map[string]bool{}
 	for page := range slices.Chunk(subjects, findings.ScreenPage) {
 		reads, err := crit.ScreenReads(page)
 		if err != nil {
@@ -446,7 +448,10 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 		pageOutcomes := map[string]findings.Outcome{}
 		for i, r := range reads {
 			pageOutcomes[r.ID] = res[i]
-			outcomes[r.ID] = res[i]
+			if named[r.ID] == nil {
+				named[r.ID] = map[string]bool{}
+			}
+			maps.Copy(named[r.ID], entitiesOf(res[i]))
 		}
 		verdicts, err := crit.Screen(page, pageOutcomes)
 		if err != nil {
@@ -456,7 +461,7 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 			screened[v.ID] = v
 		}
 	}
-	anchored := rc.anchored(crit, subjects, outcomes)
+	anchored := rc.anchored(crit, subjects, named)
 	p.anchors = len(anchored)
 	for _, id := range anchored {
 		if screened[id].Verdict == findings.ScreenPass {
@@ -501,7 +506,7 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 		return p, err
 	}
 	if p.complete {
-		if err := rc.aggregates(ctx, g, h, anchored, screened, outcomes, seedAlt, &p, out); err != nil {
+		if err := rc.aggregates(ctx, g, h, anchored, screened, named, seedAlt, &p, out); err != nil {
 			return p, err
 		}
 	}
@@ -625,7 +630,7 @@ func (rc *runCtx) openLeads(ctx context.Context, goal findings.GoalID) ([]openLe
 // anchored are the subjects that pass Match and have an anchor, whose count and whose leads (those that pass
 // the screen whole) are the miss share's numbers. A subject is anchored when every Match criterion reads it;
 // the seed made sure it has an anchor.
-func (rc *runCtx) anchored(crit findings.Criteria, subjects []string, outcomes map[string]findings.Outcome) []string {
+func (rc *runCtx) anchored(crit findings.Criteria, subjects []string, named map[string]map[string]bool) []string {
 	present := map[string]map[string]bool{}
 	for _, rq := range rolesOf(crit) {
 		if rq.role != findings.RoleMatch {
@@ -633,7 +638,7 @@ func (rc *runCtx) anchored(crit findings.Criteria, subjects []string, outcomes m
 		}
 		present[rq.Name] = map[string]bool{}
 		for bi := range rq.Any {
-			for id := range entitiesOf(outcomes[fmt.Sprintf("%s.%d.count", rq.Name, bi)]) {
+			for id := range named[fmt.Sprintf("%s.%d.count", rq.Name, bi)] {
 				present[rq.Name][id] = true
 			}
 		}
@@ -986,7 +991,7 @@ func dateColumnOf(query json.RawMessage, date uint8) (ty, prop string, ok bool) 
 // aggregates are the lead-set numbers of a pass that reached every anchor row: the miss share and success
 // coverage go to history, and the miss pattern is tested over the first categorical columns of the anchor.
 func (rc *runCtx) aggregates(ctx context.Context, g findings.Goal, h findings.Hunt, anchored []string, screened map[string]findings.Screened,
-	outcomes map[string]findings.Outcome, seedAlt map[string]int, p *pass, out *huntOut) error {
+	named map[string]map[string]bool, seedAlt map[string]int, p *pass, out *huntOut) error {
 	crit := h.Criteria
 	successPresent := map[string]bool{}
 	for _, rq := range rolesOf(crit) {
@@ -994,7 +999,7 @@ func (rc *runCtx) aggregates(ctx context.Context, g findings.Goal, h findings.Hu
 			continue
 		}
 		for bi := range rq.Any {
-			for id := range entitiesOf(outcomes[fmt.Sprintf("%s.%d.count", rq.Name, bi)]) {
+			for id := range named[fmt.Sprintf("%s.%d.count", rq.Name, bi)] {
 				successPresent[id] = true
 			}
 		}
