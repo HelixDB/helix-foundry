@@ -11,6 +11,8 @@
 //	go run ./backend/cmd/findings-eval precision [--findings f.json]   the swarm's precision@5 by an LLM judge, checked against hand labels
 //	go run ./backend/cmd/findings-eval record --dump <dir> [--check]   assemble the recordings of a stack run (scripts/findings-record.sh)
 //	go run ./backend/cmd/findings-eval labels   seed tests/findings/acme/labels.json from the plants; list the rest for a person
+//	go run ./backend/cmd/findings-eval labels --worklist <dir> [--also dirs]   the page and CSV a person labels findings in
+//	go run ./backend/cmd/findings-eval labels --apply <filled.csv>   put a filled worklist's yes and no into labels.json
 //	go run ./backend/cmd/findings-eval replay --recording <file> [--only text]   every signal a recording makes, with its verdict
 //
 // It exits 1 when a gate fails and 2 when one is still pending (its recording does not exist yet).
@@ -51,6 +53,9 @@ func run(args []string) int {
 	prefix := fs.String("prefix", "", "record: name the vc recordings from this prefix (5k for the 5k fixture) instead of vc")
 	only := fs.String("only", "", "replay: print only the signals whose family, key or words hold this text")
 	engine := fs.String("engine", cmp.Or(os.Getenv("FINDINGS_RECORD_ENGINE"), "ontology-agent"), "record: the ontology agent that plans each recording's catalogue (the build the stack ran): a binary, or docker:<image> to run that image's agent in a container")
+	worklistDir := fs.String("worklist", "", "labels: write the page and CSV a person labels findings in to this directory")
+	also := fs.String("also", "", "labels --worklist: more recording directories (comma-separated) to take findings from: the model path's Acme and the fund's")
+	apply := fs.String("apply", "", "labels: put the yes and no of this filled worklist CSV into tests/findings/acme/labels.json")
 	out := fs.String("out", "", "swarm: write the verified findings' words here, for hand labelling")
 	validate := fs.Bool("validate", false, "swarm: hold each read a model writes to the ontology agent named by --engine, and refuse what it refuses")
 	trace := fs.String("trace", "", "swarm: write every model call (what it was shown, what it wrote, why it stopped) to this file, one JSON line each")
@@ -71,6 +76,12 @@ func run(args []string) int {
 	case "record":
 		return recordCommand(newPaths(r), *dump, *check, *prefix, *engine)
 	case "labels":
+		switch {
+		case *worklistDir != "":
+			return worklistCommand(newPaths(r), *worklistDir, *also)
+		case *apply != "":
+			return applyCommand(newPaths(r), *apply)
+		}
 		return labelsCommand(newPaths(r))
 	case "replay":
 		return replayCommand(*rec, *only)
