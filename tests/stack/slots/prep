@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Test box: ~/slots/prep <slot>...   After a ddslotsync (which deletes it): vendors backend's modules into the slot's copy so
+# `go` in the slot (no network) builds with -mod=vendor.
+set -euo pipefail
+. "$HOME/.ddenv"
+for s in "$@"; do (cd "$HOME/slots/$s/src/backend" && GOFLAGS= go mod vendor && echo "slot $s vendored"); done

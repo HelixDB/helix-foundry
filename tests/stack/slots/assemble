@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Test box: ~/slots/assemble <slot> <keep>   Finishes a recording whose own `findings-eval record` failed (float rewrite of the
+# dumped proofs, or the agent binary gone): splices the verbatim proofs into the kept dump and assembles it on the host in a
+# scratch copy of the slot's tree. Result: ~/slots/<slot>/logs/keep-<keep>/testdata-assembled (same layout as testdata/).
+set -euo pipefail
+. "$HOME/.ddenv"
+s=$1; keep=$2
+k=$HOME/slots/$s/logs/keep-$keep
+w=$HOME/asm/$keep; rm -rf "$w"; mkdir -p "$w"
+rsync -a --exclude vendor --exclude test-results --exclude node_modules "$HOME/slots/$s/src/" "$w/"
+mkdir -p "$w/test-results"; sudo cp -r "$k/findings-record" "$w/test-results/findings-record"; sudo chown -R "$USER:$USER" "$w/test-results"
+python3 "$(dirname "$0")/splice.py" "$w/test-results/findings-record"
+dir=$(mktemp -d); c=$(docker create dd/ontology-agent:findings-reads)
+docker cp "$c:/usr/local/bin/ontology-agent" "$dir/ontology-agent" >/dev/null; docker rm "$c" >/dev/null
+(cd "$w/backend" && go run ./cmd/findings-eval record --dump ../test-results/findings-record --engine "$dir/ontology-agent")
+rm -rf "$k/testdata-assembled"; cp -r "$w/backend/findings/testdata" "$k/testdata-assembled"; rm -rf "$dir"
+echo "assembled: $k/testdata-assembled"

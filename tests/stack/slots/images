@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Test box: ~/slots/images <srcdir> <tag> <slot>...   Builds the foundry image (srcdir/backend) and the site image (srcdir) on the
+# host as helix-foundry/{foundry,site}:<tag>, loads both into each slot and retags them :stack and :local inside it only.
+# srcdir is a synced slot copy (~/slots/<s>/src) or ~/wt/<name>; it is copied clean first (no vendor, test-results, node_modules).
+# The host's :stack/:local tags are never touched. HEAD=<sha> labels the images. Refuses a slot that has containers running.
+set -euo pipefail
+src=$1; tag=$2; shift 2
+[ "$tag" != stack ] && [ "$tag" != local ] || { echo "use your own tag, not stack/local" >&2; exit 2; }
+for s in "$@"; do
+  [ -z "$(docker exec "dd-slot-$s" docker ps -q)" ] || { echo "slot $s has running containers" >&2; exit 1; }
+done
+b=$HOME/img/$tag; rm -rf "$b"; mkdir -p "$b"
+rsync -a --exclude .git --exclude vendor --exclude test-results --exclude node_modules --exclude .next --exclude 'bazel-*' --exclude coverage "$src/" "$b/"
+t0=$(date +%s)
+label=--label=head=${HEAD:-unknown}
+docker build -q $label -t "helix-foundry/foundry:$tag" "$b/backend"; echo "foundry built $(($(date +%s) - t0))s"
+t1=$(date +%s)
+docker build -q $label -t "helix-foundry/site:$tag" "$b"; echo "site built $(($(date +%s) - t1))s"
+docker images --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep -E "helix-foundry/(foundry|site):$tag "
+for s in "$@"; do
+  t2=$(date +%s)
+  "$HOME/slots/load" "$s" "helix-foundry/foundry:$tag" "helix-foundry/site:$tag" >/dev/null 2>&1
+  for k in stack local; do
+    docker exec "dd-slot-$s" docker tag "helix-foundry/foundry:$tag" "helix-foundry/foundry:$k"
+    docker exec "dd-slot-$s" docker tag "helix-foundry/site:$tag" "helix-foundry/site:$k"
+  done
+  echo "slot $s loaded and tagged $(($(date +%s) - t2))s"
+done
