@@ -4,7 +4,7 @@
 - Domain: hexlysamplelabs.example
 - Deal: D-00022
 - Date: 2023-03-01
-- Partner: Ember Partner
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

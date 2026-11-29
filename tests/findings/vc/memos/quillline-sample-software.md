@@ -4,7 +4,7 @@
 - Domain: quilllinesamplesoftware.example
 - Deal: D-00109
 - Date: 2020-04-15
-- Partner: Birch Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: pre_seed; region: EU
 

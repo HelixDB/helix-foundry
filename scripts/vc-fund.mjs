@@ -1306,7 +1306,7 @@ function leanOwners() {
   const matched = tbl.deals.filter((d) => d.status === "passed" && fitting.has(d.company_id));
   const leads = shuffled(matched.filter((d) => leadIds.has(d.company_id)));
   const rest = shuffled(matched.filter((d) => !leadIds.has(d.company_id)));
-  const mineLeads = Math.round(0.75 * leads.length);
+  const mineLeads = Math.round(0.9 * leads.length);
   const mine = Math.max(Math.round(20 * K), mineLeads + Math.round(0.1 * matched.length));
   const own = new Set([...leads.slice(0, mineLeads), ...rest.slice(0, mine - mineLeads)]);
   for (const d of matched) {
