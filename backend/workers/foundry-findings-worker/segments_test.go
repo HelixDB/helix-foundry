@@ -1,9 +1,9 @@
 package foundryfindingsworker
 
 import (
-	"slices"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 

@@ -102,7 +102,9 @@ func TestSourceGuardHoldsBackChangesOfTypesWhoseSourcesMoved(t *testing.T) {
 }
 
 func TestMappingChanged(t *testing.T) {
-	m := func(basis, version string) findings.Measure { return findings.Measure{Basis: basis, VersionID: version} }
+	m := func(basis, version string) findings.Measure {
+		return findings.Measure{Basis: basis, VersionID: version}
+	}
 	assert.False(t, MappingChanged(m("a", "v1"), m("a", "v2")), "a version that moved with the same query")
 	assert.True(t, MappingChanged(m("a", "v1"), m("b", "v1")), "the query changed under one version")
 	assert.True(t, MappingChanged(m("a", "v1"), m("b", "v2")))

@@ -1,8 +1,8 @@
 package foundryfindingsworker
 
 import (
-	"github.com/helixdb/helix-foundry/backend/access"
 	"encoding/json"
+	"github.com/helixdb/helix-foundry/backend/access"
 	"strings"
 	"testing"
 	"time"
