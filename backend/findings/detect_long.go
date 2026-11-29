@@ -47,6 +47,9 @@ func (d *dctx) longTrend() {
 	}
 }
 
+// beforeBucket is the group of a series' rows dated before its window.
+const beforeBucket = "before"
+
 // rawRank is how a raw count series carries its type's volume: the entities it dates, then how early.
 type rawRank struct {
 	key     string
@@ -78,11 +81,21 @@ func rawRanks(ms []Measure) map[string]rawRank {
 			continue
 		}
 		r := rawRank{key: m.Key, ty: parts[1]}
+		_, from, _, err := bucketEcho(a.Answer)
+		if err != nil {
+			continue
+		}
 		var dated uint64
 		for _, x := range g.Groups {
 			r.counted += x.Count
-			if p, ok := ParseBucket(x.Key); ok && !x.Null {
+			switch p, ok := ParseBucket(x.Key); {
+			case x.Null:
+			case ok:
 				r.mean += float64(x.Count) * float64(p.Start)
+				dated += x.Count
+			case x.Key == beforeBucket:
+				// rows before the window are earlier than every bucket in it
+				r.mean += float64(x.Count) * float64(from-1)
 				dated += x.Count
 			}
 		}

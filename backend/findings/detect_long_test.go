@@ -389,3 +389,23 @@ func TestLongTrendOfADevtoolsShareFalling(t *testing.T) {
 	requireVerified(t, f, out, *share)
 	require.NotContains(t, textOf(*share), "stepped")
 }
+
+// The rows a series dates before its window are the earliest it has: of two series dating the same number of
+// entities, the one with more of them before the window is the type's volume series (T1's share is read on the
+// deal's arrival date, not on the list entry's, which an import moved to one day inside the window).
+func TestVolumeSeriesCountsTheRowsBeforeItsWindow(t *testing.T) {
+	from, n := "2021-10-01", 60
+	labels := append([]string{"before"}, monthLabels(from, n)...)
+	mk := func(key string, counts []int) Measure {
+		return measure(key, model.FamilyLongTrend, []string{"Deal"}, seriesAnswer(GrainMonth, from, monthEnd(from, n), labels, counts, 0), newState, today)
+	}
+	arrived := mk("series|Deal|sourced_on|month|count", append([]int{225}, repeat(12, n)...))
+	listedCounts := append([]int{148}, repeat(12, n)...)
+	listedCounts[1+20] += 77 // the import day, in the window
+	listed := mk("series|Deal|created_at|month|count", listedCounts)
+	ranks := rawRanks([]Measure{listed, arrived})
+	require.Equal(t, ranks[arrived.Key].counted, ranks[listed.Key].counted)
+	require.Less(t, ranks[arrived.Key].mean, ranks[listed.Key].mean)
+	require.True(t, ranks[arrived.Key].outranks(ranks[listed.Key]))
+	require.False(t, ranks[listed.Key].outranks(ranks[arrived.Key]))
+}
