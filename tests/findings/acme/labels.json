@@ -29,26 +29,189 @@
    "text": "Growth stands out on discount_pct of Subscription: a mean of 29 against 15.1 overall.",
    "useful": true,
    "source": "plant P9"
+  },
+  {
+   "text": "Enterprise stands out on monthly_amount_usd of Subscription: a mean of 20072.6 against 5915.7 overall.",
+   "useful": false
+  },
+  {
+   "text": "ended_on on Subscription has risen for 3.9 years, 91.1% a year.",
+   "useful": false
+  },
+  {
+   "text": "Invoice take 0.7 days from due_on to paid_on on average, from -4.2 days.",
+   "useful": true
+  },
+  {
+   "text": "Switched to a competitor Subscription by ended_on: 40 in 30 days against 17.7 expected.",
+   "useful": true
+  },
+  {
+   "text": "Breaks of ticket_closed_after_opened went from 6 to 24.",
+   "useful": true
+  },
+  {
+   "text": "The mix of segment on Account shifted: Enterprise went from 16% to 31.3% (15.3 pp).",
+   "useful": true
+  },
+  {
+   "text": "30 Accounts stated by src_crm_accounts are not stated by src_accounts, 20% of 150 Accounts.",
+   "useful": false
+  },
+  {
+   "text": "Subscription with a ended_on in the latest 30 days: 170 against 100 expected.",
+   "useful": true
+  },
+  {
+   "text": "Enterprise stands out on seats of Subscription: a mean of 547.4 against 163.8 overall.",
+   "useful": false
+  },
+  {
+   "text": "started_on on Subscription has risen for 4.4 years, 40.7% a year.",
+   "useful": false
+  },
+  {
+   "text": "Invoice take -3.3 days from due_on to issued_on on average, from -6.8 days.",
+   "useful": true
+  },
+  {
+   "text": "overdue Invoice by due_on: 240 in 30 days against 150 expected.",
+   "useful": true
+  },
+  {
+   "text": "Enterprise stands out on term_months of Subscription: a mean of 23.5 against 14.6 overall.",
+   "useful": false
+  },
+  {
+   "text": "ended_on on Subscription has risen for 3.9 years, 36.7% a year.",
+   "useful": false
+  },
+  {
+   "text": "Invoice take 14.7 days from issued_on to paid_on on average, from 10.5 days.",
+   "useful": true
+  },
+  {
+   "text": "overdue Invoice by issued_on: 240 in 30 days against 150 expected.",
+   "useful": true
+  },
+  {
+   "text": "Mid-market stands out on discount_pct of Subscription: a mean of 28.5 against 15.1 overall.",
+   "useful": true
+  },
+  {
+   "text": "started_on on Subscription has risen for 4.6 years, 33.2% a year.",
+   "useful": false
+  },
+  {
+   "text": "Mid-market stands out on price_per_seat_usd of Subscription: a mean of 48.8 against 40.7 overall.",
+   "useful": true
+  },
+  {
+   "text": "History of closed_at on Ticket builds up from 2023-09.",
+   "useful": false
+  },
+  {
+   "text": "Starter stands out on price_per_seat_usd of Subscription: a mean of 29 against 40.7 overall.",
+   "useful": false
+  },
+  {
+   "text": "History of ended_on on Subscription builds up from 2024-05.",
+   "useful": false
+  },
+  {
+   "text": "credit stands out on amount_usd of Invoice: a mean of 13.9 against 3983.5 overall.",
+   "useful": false
+  },
+  {
+   "text": "400 Invoices of 1,611 Invoices, 24.8%.",
+   "useful": false
+  },
+  {
+   "text": "29 Invoices of 1,211 Invoices, 38%.",
+   "useful": false
+  },
+  {
+   "text": "13 Subscriptions of 61 Subscriptions, 74.6%.",
+   "useful": false
+  },
+  {
+   "text": "decided_on on Deal stepped from 3.7 to 9.4 a bucket around 2023-10.",
+   "useful": false
+  },
+  {
+   "text": "USD stands out on amount of FundingRound: a mean of 4664751.4 against 4149067.7 overall.",
+   "useful": false
+  },
+  {
+   "text": "52 Companys stated by src_crm_companies are not stated by src_companies, 11.5% of 452 Companys.",
+   "useful": false
+  },
+  {
+   "text": "Deal with a status_since in the latest 30 days: 39 against 8 expected.",
+   "useful": true
+  },
+  {
+   "text": "status_since on Deal stepped from 6.6 to 14.6 a bucket around 2023-10.",
+   "useful": false
+  },
+  {
+   "text": "created_at on Deal stepped from 6.5 to 14.1 a bucket around 2023-06.",
+   "useful": false
+  },
+  {
+   "text": "last_interaction_on on Deal stepped from 8.6 to 14.5 a bucket around 2023-11.",
+   "useful": false
+  },
+  {
+   "text": "115 Deals share the date 2023-06-01, likely an import.",
+   "useful": false
+  },
+  {
+   "text": "Axiloop Sample Labs fits: Company whose sector contains devtools or Company whose sector contains dev tools; Company, deal_for Deal whose stage_at_decision is seed and region_at_decision is EU or Company whose stage_at_first_seen is seed and region_at_first_seen is EU. Missed: known since 2021-11-30 (Company), no Deal recorded in src_deals, no Deal recorded in src_deals; FundingRound 2024-11-06, after it.",
+   "useful": true
+  },
+  {
+   "text": "Cirrmesh Sample Systems fits: Company whose sector contains devtools or Company whose sector contains dev tools; Company, deal_for Deal whose stage_at_decision is seed and region_at_decision is EU or Company whose stage_at_first_seen is seed and region_at_first_seen is EU. Missed: passed on 2024-01-10 (Deal), no Deal recorded in src_deals; FundingRound 2026-11-04, after it.",
+   "useful": true
+  },
+  {
+   "text": "Drevcore Sample Labs fits: Company whose sector contains devtools or Company whose sector contains dev tools; Company, deal_for Deal whose stage_at_decision is seed and region_at_decision is EU or Company whose stage_at_first_seen is seed and region_at_first_seen is EU. Missed: passed on 2023-05-20 (Deal), no Deal recorded in src_deals; FundingRound 2024-09-09, after it.",
+   "useful": true
+  },
+  {
+   "text": "Eskport Sample Works fits: Company whose sector contains devtools or Company whose sector contains dev tools; Company, deal_for Deal whose stage_at_decision is seed and region_at_decision is EU or Company whose stage_at_first_seen is seed and region_at_first_seen is EU. Missed: passed on 2023-04-10 (Deal), no Deal recorded in src_deals; FundingRound 2024-07-21, after it.",
+   "useful": true
+  },
+  {
+   "text": "Glimster Sample Systems fits: Company whose sector contains devtools or Company whose sector contains dev tools; Company, deal_for Deal whose stage_at_decision is seed and region_at_decision is EU or Company whose stage_at_first_seen is seed and region_at_first_seen is EU. Missed: known since 2022-06-01 (Company), no Deal recorded in src_deals, no Deal recorded in src_deals; FundingRound 2024-11-20, after it.",
+   "useful": true
+  },
+  {
+   "text": "Hexly Sample Labs fits: Company whose sector contains devtools or Company whose sector contains dev tools; Company, deal_for Deal whose stage_at_decision is seed and region_at_decision is EU or Company whose stage_at_first_seen is seed and region_at_first_seen is EU. Missed: passed on 2023-03-01 (Deal), no Deal recorded in src_deals; FundingRound 2024-06-01, after it.",
+   "useful": true
+  },
+  {
+   "text": "Junotide Sample Software fits: Company whose sector contains devtools or Company whose sector contains dev tools; Company, deal_for Deal whose stage_at_decision is seed and region_at_decision is EU or Company whose stage_at_first_seen is seed and region_at_first_seen is EU. Missed: passed on 2024-01-28 (Deal), no Deal recorded in src_deals; FundingRound 2026-11-08, after it.",
+   "useful": true
+  },
+  {
+   "text": "Krynflow Sample Works fits: Company whose sector contains devtools or Company whose sector contains dev tools; Company, deal_for Deal whose stage_at_decision is seed and region_at_decision is EU or Company whose stage_at_first_seen is seed and region_at_first_seen is EU. Missed: passed on 2021-10 (Deal), no Deal recorded in src_deals; FundingRound 2023-07, after it.",
+   "useful": true
+  },
+  {
+   "text": "Opalstack Sample Software fits: Company whose sector contains devtools or Company whose sector contains dev tools; Company, deal_for Deal whose stage_at_decision is seed and region_at_decision is EU or Company whose stage_at_first_seen is seed and region_at_first_seen is EU. Missed: passed on 2024-01-28 (Deal), no Deal recorded in src_deals; FundingRound 2026-11-01, after it.",
+   "useful": true
+  },
+  {
+   "text": "Quillloop Sample Systems fits: Company whose sector contains devtools or Company whose sector contains dev tools; Company, deal_for Deal whose stage_at_decision is seed and region_at_decision is EU or Company whose stage_at_first_seen is seed and region_at_first_seen is EU. Missed: passed on 2023-06-20 (Deal), no Deal recorded in src_deals; FundingRound 2025-02-25, after it.",
+   "useful": true
   }
  ],
  "to_label": [
-  "credit stands out on amount_usd of Invoice: a mean of 13.9 against 3983.5 overall.",
-  "Mid-market stands out on discount_pct of Subscription: a mean of 28.5 against 15.1 overall.",
-  "Enterprise stands out on monthly_amount_usd of Subscription: a mean of 20072.6 against 5915.7 overall.",
-  "Starter stands out on price_per_seat_usd of Subscription: a mean of 29 against 40.7 overall.",
-  "Mid-market stands out on price_per_seat_usd of Subscription: a mean of 48.8 against 40.7 overall.",
-  "Enterprise stands out on seats of Subscription: a mean of 547.4 against 163.8 overall.",
-  "Enterprise stands out on term_months of Subscription: a mean of 23.5 against 14.6 overall.",
-  "ended_on on Subscription has risen for 3.9 years, 91.1% a year.",
   "Invoice take 1 day from due_on to paid_on on average, from -4 days.",
   "active Subscription by started_on: 0 in 30 days against 30.3 expected.",
-  "started_on on Subscription has risen for 4.4 years, 40.7% a year.",
   "canceled Subscription by ended_on: 170 in 30 days against 100 expected.",
-  "ended_on on Subscription has risen for 3.9 years, 36.7% a year.",
-  "started_on on Subscription has risen for 4.6 years, 33.2% a year.",
   "Invoice take -3 days from due_on to issued_on on average, from -7 days.",
-  "History of ended_on on Subscription builds up from 2024-05.",
-  "History of closed_at on Ticket builds up from 2023-09.",
   "400 Invoices break invoice_for.required, 24.4% of 1,641 Invoices.",
   "credit stands out on amount_usd of Invoice: a mean of 13.9 against 4282.1 overall.",
   "sSUB-2003 holds 38.5% of amount_usd on Invoice."
