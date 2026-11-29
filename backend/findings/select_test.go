@@ -413,3 +413,35 @@ func TestCohortsOfTheArrivalDateAndOfLinksAreReadFirst(t *testing.T) {
 	cur["series|Company|press_round_on|month|count"] = series("series|Company|press_round_on|month|count", 3)
 	require.Equal(t, []string{"series|Company|created_at|quarter|count", "series|Company|first_seen_on|quarter|count"}, HistoryKeys(cur, ms))
 }
+
+// The quarterly reads are bounded: the volume series of the 8 types that date the most rows, then 3 cohort dates; the
+// rest wait for a run in which those are gone, and no run reads them all.
+func TestHistoryKeysAreBounded(t *testing.T) {
+	from, n := "2021-10-01", 60
+	labels := append([]string{"before"}, monthLabels(from, n)...)
+	cur := map[string]Measure{}
+	add := func(ty, prop string, before int) {
+		key := "series|" + ty + "|" + prop + "|month|count"
+		cur[key] = measure(key, model.FamilyLongTrend, []string{ty}, seriesAnswer(GrainMonth, from, monthEnd(from, n), labels, append([]int{before}, repeat(14, n)...), 0), newState, today)
+	}
+	for i := range 11 {
+		add(fmt.Sprintf("T%02d", i), "arrived_on", 100+i)
+	}
+	got := HistoryKeys(cur, nil)
+	require.Len(t, got, 8)
+	require.NotContains(t, got, "series|T00|arrived_on|quarter|count", "the types that date fewest rows wait")
+	require.NotContains(t, got, "series|T02|arrived_on|quarter|count")
+	require.Contains(t, got, "series|T10|arrived_on|quarter|count")
+
+	clear(cur)
+	var ms []Planned
+	for i := range 6 {
+		prop := fmt.Sprintf("born%d", i)
+		add("Co", prop, 40+i)
+		ms = append(ms, planned("cohort|Co|"+prop+"|year|has:raised:out:Round", model.FamilyCohort, 6, false, TerminalStore))
+	}
+	require.Equal(t, []string{
+		"series|Co|born2|quarter|count", "series|Co|born3|quarter|count", "series|Co|born4|quarter|count", "series|Co|born5|quarter|count",
+	}, HistoryKeys(cur, ms), "the volume series, then the 3 cohort dates that carry most rows")
+	require.LessOrEqual(t, len(HistoryKeys(cur, ms)), MaxHistorySeries)
+}

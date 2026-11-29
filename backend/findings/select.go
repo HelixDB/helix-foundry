@@ -31,6 +31,8 @@ const (
 	maxSeriesSum     = 4
 	maxSeriesDays    = 4
 	maxCohorts       = 3
+	// maxHistoryVolumes: the types a run reads quarterly volume series of (the plan's long horizons cover 8 types)
+	maxHistoryVolumes = 8
 )
 
 // SelectIn is what selection chooses from.
@@ -518,53 +520,78 @@ func ShownSpans(last map[string]Measure, open map[string]bool) map[string]bool {
 	return out
 }
 
+// MaxHistorySeries bounds the quarterly series a run reads beside the monthly ones: one per type's volume series (the
+// plan's long horizons cover at most 8 types, §5 Selection) and, besides those, one per date a cohort of a link is born
+// on, within the plan's 3 cohort keys. Each adds two tests (a series' trend and its change point) to the run's
+// countTests, 22 at most.
+const MaxHistorySeries = maxHistoryVolumes + maxCohorts
+
 // HistoryKeys are the quarterly series to read beside the monthly ones of each type's volume series and of each date a
 // cohort is born on, whose rows reach back beyond the monthly window (its "before" bucket holds at least NMin): ten
 // years of quarters show where a history starts and total the old cohorts of a `has:` outcome, which five years of
 // months cannot. The engine's catalogue plans months alone, and a caller names the quarters; the monthly series stays
 // the one that tells trends and steps (see longSeries.coarse). planned are the catalogue's measures, whose cohorts name
-// the dates.
+// the dates. At most MaxHistorySeries are named, the volume series of the types that date the most rows first, then
+// the cohort dates in the same order; the answer is in key order.
 //
 //	HistoryKeys(cur, plan.Measures) // ["series|Deal|sourced_on|quarter|count"]
 func HistoryKeys(cur map[string]Measure, planned []Planned) []string {
-	want := map[string]bool{} // monthly series keys to read by the quarter
+	ranks := rawRanks(slices.Collect(maps.Values(cur)))
 	best := map[string]rawRank{}
-	for _, r := range rawRanks(slices.Collect(maps.Values(cur))) {
+	for _, r := range ranks {
 		if b, ok := best[r.ty]; !ok || r.outranks(b) {
 			best[r.ty] = r
 		}
 	}
-	for _, r := range best {
-		want[r.key] = true
-	}
-	for _, p := range planned {
-		if parts := KeyParts(p.Key); p.Family == model.FamilyCohort && len(parts) == 5 && strings.HasPrefix(parts[4], "has:") {
-			want[strings.Join([]string{"series", parts[1], parts[2], string(GrainMonth), "count"}, "|")] = true
-		}
-	}
-	var out []string
-	for _, key := range slices.Sorted(maps.Keys(want)) {
-		parts := KeyParts(key)
-		if Grain(parts[3]) != GrainMonth {
-			continue
-		}
+	// the monthly series with rows before its window, by key
+	reaches := func(key string) bool {
 		a, ok := cur[key].Usable()
 		if !ok {
-			continue
+			return false
 		}
 		g, err := a.Groups()
 		if err != nil {
-			continue
+			return false
 		}
-		var before uint64
 		for _, x := range g.Groups {
 			if x.Key == beforeBucket {
-				before = x.Count
+				return x.Count >= NMin
 			}
 		}
-		if before >= NMin {
-			out = append(out, strings.Join([]string{"series", parts[1], parts[2], string(GrainQuarter), "count"}, "|"))
+		return false
+	}
+	byRank := func(keys map[string]bool) []string {
+		out := slices.Sorted(maps.Keys(keys))
+		slices.SortStableFunc(out, func(a, b string) int {
+			switch {
+			case ranks[a].outranks(ranks[b]):
+				return -1
+			case ranks[b].outranks(ranks[a]):
+				return 1
+			}
+			return 0
+		})
+		return out
+	}
+	volume, dates := map[string]bool{}, map[string]bool{}
+	for _, r := range best {
+		if reaches(r.key) {
+			volume[r.key] = true
 		}
 	}
+	for _, p := range planned {
+		if parts := KeyParts(p.Key); p.Family == model.FamilyCohort && len(parts) == 5 && strings.HasPrefix(parts[4], "has:") {
+			if key := strings.Join([]string{"series", parts[1], parts[2], string(GrainMonth), "count"}, "|"); !volume[key] && reaches(key) {
+				dates[key] = true
+			}
+		}
+	}
+	keys := slices.Concat(byRank(volume)[:min(len(volume), maxHistoryVolumes)], byRank(dates)[:min(len(dates), maxCohorts)])
+	out := make([]string, len(keys))
+	for i, key := range keys {
+		parts := KeyParts(key)
+		out[i] = strings.Join([]string{"series", parts[1], parts[2], string(GrainQuarter), "count"}, "|")
+	}
+	slices.Sort(out)
 	return out
 }
