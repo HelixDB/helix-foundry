@@ -1,0 +1,571 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/helixdb/helix-foundry/backend/findings"
+)
+
+// What a draft's model proposes, code reads against the ontology, the data's values and the person's own words before
+// the hunt compiles: it derives what the words and the data settle (the record a property was kept in as it was, the
+// spelling of a value, the period of an act), drops what can never match, and refuses a number or a period the words
+// do not carry or a hunt that leaves one out. The model chooses the hunt's shape; it is not asked to remember these.
+
+// draftWorld is what a draft is read against: the ontology, what its data holds, and the person's words.
+type draftWorld struct {
+	schema findings.Schema
+	values draftValues
+	links  []draftLink
+	goal   string
+}
+
+// criteria calls visit for each criterion of the hunt, which may change it.
+func (h *draftAnswer) criteria(visit func(role string, c *draftCriterion)) {
+	for i := range h.Match {
+		visit("match", &h.Match[i])
+	}
+	for i := range h.Alternatives {
+		a := &h.Alternatives[i]
+		for kind, c := range a.Anchor {
+			visit("anchor", &c)
+			a.Anchor[kind] = c
+		}
+		for j := range a.Absent {
+			visit("absent", &a.Absent[j])
+		}
+		if a.Success != nil {
+			visit("success", a.Success)
+		}
+	}
+}
+
+// conditions calls visit for each condition of the query with the type at its place.
+func (q *draftQuery) conditions(visit func(typ string, w *draftCondition)) {
+	for i := range q.Start.Where {
+		visit(q.Start.Type, &q.Start.Where[i])
+	}
+	for i := range q.Steps {
+		for j := range q.Steps[i].Where {
+			visit(q.Steps[i].To, &q.Steps[i].Where[j])
+		}
+	}
+}
+
+// derive reads the hunt against the world, in an order each step relies on: a property kept as it was, then the
+// spellings, then the branches that can't match, then the periods and numbers of the words.
+func (h *draftAnswer) derive(w draftWorld) error {
+	h.readTwins(w)
+	h.fixSpellings(w)
+	h.dropDeadBranches(w)
+	h.expandSpellings(w)
+	if err := h.bindPeriods(w); err != nil {
+		return err
+	}
+	return h.checkWords(w)
+}
+
+// ---- a property kept as it was ----
+
+// twinPrefix says a property is the value of another as it was at some moment: region_at_decision beside region.
+func twinPrefix(prop string) string { return prop + "_at_" }
+
+// twinSource is a record that keeps properties of the subject as they were: the subject's own, or a linked type's.
+type twinSource struct {
+	via, dir, to string
+	props        map[string]string // the subject's property -> the property of this source that keeps it
+}
+
+// twinSources are where the subject's properties are kept as they were: its own record (when it has any), and the
+// types its links reach. A property of the subject with no twin on its own record is not read as it was: the
+// linked records only cover the subjects that have one, so a subject without one would drop out.
+func twinSources(w draftWorld, subject string) (own twinSource, linked []twinSource) {
+	st := w.schema.Types[subject]
+	keptBy := func(t findings.SchemaType, only func(string) bool) map[string]string {
+		out := map[string]string{}
+		for prop, ty := range st.Props {
+			if ty != findings.PropText || !only(prop) {
+				continue
+			}
+			var twins []string
+			for other := range t.Props {
+				if strings.HasPrefix(other, twinPrefix(prop)) && t.Props[other] == ty {
+					twins = append(twins, other)
+				}
+			}
+			if len(twins) == 1 { // more than one is a choice the person's words would make
+				out[prop] = twins[0]
+			}
+		}
+		return out
+	}
+	own = twinSource{to: subject, props: keptBy(st, func(string) bool { return true })}
+	for _, l := range w.links {
+		var src twinSource
+		switch subject {
+		case l.To:
+			src = twinSource{via: l.Name, dir: "in", to: l.From}
+		case l.From:
+			src = twinSource{via: l.Name, dir: "out", to: l.To}
+		default:
+			continue
+		}
+		if src.to == subject {
+			continue
+		}
+		src.props = keptBy(w.schema.Types[src.to], func(p string) bool { _, ok := own.props[p]; return ok })
+		if len(src.props) > 0 {
+			linked = append(linked, src)
+		}
+	}
+	sort.Slice(linked, func(i, j int) bool { return linked[i].via+linked[i].dir < linked[j].via+linked[j].dir })
+	return own, linked
+}
+
+// readTwins rewrites the match criteria that test a property of the subject as it is now, where the subject's own
+// record keeps it as it was: each such query is asked of that record, and of each linked record that keeps all the
+// properties it tests, whichever holds it. Companies that grew or moved since the decision (or never filled the
+// current property) would otherwise drop out of a hunt for the ones missed, as the plan warns of a Match on a current
+// property. A property the subject keeps no earlier value of (what it is: its kind of business, its name) is read as
+// it is, and so is a condition that tests for no value.
+func (h *draftAnswer) readTwins(w draftWorld) {
+	own, linked := twinSources(w, h.Subject)
+	if len(own.props) == 0 {
+		return
+	}
+	for i := range h.Match {
+		var out []draftQuery
+		for _, q := range h.Match[i].Any {
+			out = append(out, q.asItWas(h.Subject, own, linked)...)
+		}
+		h.Match[i].Any = dedupe(out)
+	}
+}
+
+// asItWas is the queries that read what q tests of the subject from where it was kept as it was; q itself when it
+// tests nothing kept so, or is not a plain test of the subject's own properties.
+func (q draftQuery) asItWas(subject string, own twinSource, linked []twinSource) []draftQuery {
+	if q.Start.Type != subject || len(q.Steps) > 0 || q.Date != nil {
+		return []draftQuery{q}
+	}
+	base := map[string]string{} // the property each own twin holds as it was
+	for prop, twin := range own.props {
+		base[twin] = prop
+	}
+	var kept, rest []draftCondition
+	for _, c := range q.Start.Where {
+		if _, ok := base[c.Prop]; ok { // written on the twin itself: the other records keep it too
+			c.Prop = base[c.Prop]
+		}
+		if _, ok := own.props[c.Prop]; !ok {
+			rest = append(rest, c)
+		} else if c.Op == "is_null" || c.Op == "not_null" {
+			return []draftQuery{q}
+		} else {
+			kept = append(kept, c)
+		}
+	}
+	if len(kept) == 0 {
+		return []draftQuery{q}
+	}
+	rename := func(src twinSource) []draftCondition {
+		out := make([]draftCondition, len(kept))
+		for i, c := range kept {
+			c.Prop = src.props[c.Prop]
+			out[i] = c
+		}
+		return out
+	}
+	first := draftQuery{}
+	first.Start.Type, first.Start.Where = subject, append(slices.Clone(rest), rename(own)...)
+	out := []draftQuery{first}
+	for _, src := range linked {
+		if !slices.ContainsFunc(kept, func(c draftCondition) bool { _, ok := src.props[c.Prop]; return !ok }) {
+			next := draftQuery{Steps: []draftStep{{Via: src.via, Dir: src.dir, To: src.to, Where: rename(src)}}}
+			next.Start.Type, next.Start.Where = subject, slices.Clone(rest)
+			out = append(out, next)
+		}
+	}
+	return out
+}
+
+func dedupe(qs []draftQuery) []draftQuery {
+	var out []draftQuery
+	seen := map[string]bool{}
+	for _, q := range qs {
+		raw, _ := json.Marshal(q)
+		if !seen[string(raw)] {
+			seen[string(raw)] = true
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// ---- spellings and branches that can't match ----
+
+// fixSpellings gives a text value the data's own spelling when the data holds one spelling that differs from it only in
+// capitals or in the space around it, for `=` and `!=` against a property whose whole set of values was read.
+func (h *draftAnswer) fixSpellings(w draftWorld) {
+	h.criteria(func(_ string, c *draftCriterion) {
+		for i := range c.Any {
+			c.Any[i].conditions(func(typ string, cond *draftCondition) {
+				set, ok := w.values[typ][cond.Prop]
+				var v string
+				if !ok || !set.Complete || (cond.Op != "=" && cond.Op != "!=") || json.Unmarshal(cond.Value, &v) != nil || slices.Contains(set.Values, v) {
+					return
+				}
+				var same []string
+				for _, held := range set.Values {
+					if strings.EqualFold(strings.TrimSpace(held), strings.TrimSpace(v)) {
+						same = append(same, held)
+					}
+				}
+				if len(same) == 1 {
+					cond.Value, _ = json.Marshal(same[0])
+				}
+			})
+		}
+	})
+}
+
+// expandSpellings adds to a criterion a branch for each spelling the data holds that differs from a text condition's
+// value only in capitals (`contains infra` finds "infrastructure" and not "Infra": the engine compares text exactly),
+// for a property whose whole set of values was read. A criterion that would then have more branches than a criterion
+// may is left as the model wrote it.
+func (h *draftAnswer) expandSpellings(w draftWorld) {
+	h.criteria(func(_ string, c *draftCriterion) {
+		out := slices.Clone(c.Any)
+		for _, q := range c.Any {
+			var variants []draftQuery
+			q.conditions(func(typ string, cond *draftCondition) {
+				set, ok := w.values[typ][cond.Prop]
+				var v string
+				if !ok || !set.Complete || len(variants) > 0 || w.schema.Types[typ].Props[cond.Prop] != findings.PropText || json.Unmarshal(cond.Value, &v) != nil {
+					return
+				}
+				for _, held := range set.Values {
+					var same bool
+					switch cond.Op {
+					case "=":
+						same = strings.EqualFold(held, v) && held != v
+					case "contains":
+						same = strings.Contains(strings.ToLower(held), strings.ToLower(v)) && !strings.Contains(held, v)
+					case "starts_with":
+						same = strings.HasPrefix(strings.ToLower(held), strings.ToLower(v)) && !strings.HasPrefix(held, v)
+					}
+					if same {
+						variants = append(variants, q.withCondition(typ, cond.Prop, cond.Op, v, held))
+					}
+				}
+			})
+			out = dedupe(append(out, variants...))
+			if len(out) > findings.MaxAnyBranches {
+				return
+			}
+		}
+		c.Any = out
+	})
+}
+
+// withCondition is q with the condition of prop (op, value) turned into prop = spelling.
+func (q draftQuery) withCondition(typ, prop, op, value, spelling string) draftQuery {
+	raw, _ := json.Marshal(q)
+	var out draftQuery
+	_ = json.Unmarshal(raw, &out)
+	done := false
+	out.conditions(func(t string, c *draftCondition) {
+		var v string
+		if !done && t == typ && c.Prop == prop && c.Op == op && json.Unmarshal(c.Value, &v) == nil && v == value {
+			c.Op, c.Value, done = "=", jsonOfValue(spelling), true
+		}
+	})
+	return out
+}
+
+func jsonOfValue(v any) json.RawMessage {
+	raw, _ := json.Marshal(v)
+	return raw
+}
+
+// dropDeadBranches takes out of each criterion the queries that test a value the data does not hold, where another
+// query of the criterion remains: the alternatives are ORed, so a query that can never match changes nothing. A
+// criterion whose every query is dead is left whole for the grounding to refuse, with the values the data holds.
+func (h *draftAnswer) dropDeadBranches(w draftWorld) {
+	h.criteria(func(_ string, c *draftCriterion) {
+		var alive []draftQuery
+		for _, q := range c.Any {
+			dead := false
+			q.conditions(func(typ string, cond *draftCondition) {
+				set, ok := w.values[typ][cond.Prop]
+				var v string
+				if ok && set.Complete && cond.Op != "!=" && w.schema.Types[typ].Props[cond.Prop] == findings.PropText && json.Unmarshal(cond.Value, &v) == nil {
+					if checked, held := valueHeld(cond.Op, v, set.Values); checked && !held {
+						dead = true
+					}
+				}
+			})
+			if !dead {
+				alive = append(alive, q)
+			}
+		}
+		if len(alive) > 0 {
+			c.Any = alive
+		}
+	})
+}
+
+// ---- periods ----
+
+// period is a span of time the person's words name, and where.
+type period struct {
+	start, end int // byte offsets in the goal
+	days       int
+}
+
+var (
+	wordNumbers = map[string]int{"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+		"ten": 10, "eleven": 11, "twelve": 12, "eighteen": 18, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "ninety": 90}
+	unitDays = map[string]int{"day": 1, "week": 7, "month": 30, "year": 365}
+	number   = `(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|eighteen|twenty|thirty|forty|fifty|sixty|ninety)`
+	unit     = `(day|week|month|year)s?`
+	// "in the last six months", "past year", "within 90 days", "six months ago"
+	periodWords = regexp.MustCompile(`(?i)\b(?:(?:in|within|over|for|during)\s+)?(?:the\s+)?(?:(?:last|past|previous)\s+(?:` + number + `\s+)?` + unit + `|` + number + `[\s-]+` + unit + `\s+ago)\b`)
+	periodIn    = regexp.MustCompile(`(?i)\b(?:in|within|over|for|during)\s+(?:the\s+)?` + number + `\s+` + unit + `\b`)
+)
+
+// goalPeriods are the periods the person's words name: in the last six months (180 days: a month is 30), within a
+// year, 90 days ago.
+func goalPeriods(goal string) []period {
+	var out []period
+	for _, re := range []*regexp.Regexp{periodWords, periodIn} {
+		for _, m := range re.FindAllStringSubmatchIndex(goal, -1) {
+			p := period{start: m[0], end: m[1]}
+			// the count and the unit are the last two groups that matched, in either alternative
+			var count, unitWord string
+			for g := 1; g*2+1 < len(m); g++ {
+				if m[g*2] < 0 {
+					continue
+				}
+				s := strings.ToLower(goal[m[g*2]:m[g*2+1]])
+				if _, isUnit := unitDays[strings.TrimSuffix(s, "s")]; isUnit {
+					unitWord = strings.TrimSuffix(s, "s")
+				} else if count == "" {
+					count = s
+				}
+			}
+			n := 1
+			if count != "" {
+				if v, err := strconv.Atoi(count); err == nil {
+					n = v
+				} else {
+					n = wordNumbers[count]
+				}
+			}
+			if p.days = n * unitDays[unitWord]; p.days <= 0 || slices.ContainsFunc(out, func(o period) bool { return o.start < p.end && p.start < o.end }) {
+				continue
+			}
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].start < out[j].start })
+	return out
+}
+
+// relativeDay reads a moving window's value: today-180d is 180.
+var relativeDay = regexp.MustCompile(`^today-(\d+)d$`)
+
+// isRecency says a condition tests when an act last happened, the way a never or a period says it: a day that is set,
+// or one that is no older than a moving window.
+func isRecency(w draftWorld, typ string, c draftCondition) bool {
+	if ty := w.schema.Types[typ].Props[c.Prop]; ty != findings.PropDate && ty != findings.PropDateTime {
+		return false
+	}
+	if c.Op == "not_null" {
+		return true
+	}
+	var v string
+	return (c.Op == ">=" || c.Op == ">") && json.Unmarshal(c.Value, &v) == nil && relativeDay.MatchString(v)
+}
+
+// bindPeriods gives each absence the period of the words it says, and writes its date condition from it: "never
+// decided on" is a day that is set, whatever its age; "spoke to in the last six months" a day within 180 days of
+// today. A period bounds the act it follows (the nearest the words name before it, else the one after it), and the
+// model's own window on an absence is replaced by that, so a "never" the person left unbounded can't be given a window
+// and a period can't be given to the wrong act. A criterion names its act by quoting the words that say it ("said");
+// an absence that tests when an act happened must.
+func (h *draftAnswer) bindPeriods(w draftWorld) error {
+	type act struct {
+		c        *draftCriterion
+		absent   bool
+		from, to int
+		days     int
+	}
+	var acts []*act
+	var failure error
+	h.criteria(func(role string, c *draftCriterion) {
+		if failure != nil {
+			return
+		}
+		recency := false
+		if role == "absent" {
+			for i := range c.Any {
+				c.Any[i].conditions(func(typ string, cond *draftCondition) { recency = recency || isRecency(w, typ, *cond) })
+			}
+		}
+		said := strings.TrimSpace(c.Said)
+		if said == "" {
+			if recency {
+				failure = fmt.Errorf("criterion %q tests when something happened: say in \"said\" the words of the goal that name it, exactly as they are written", c.Name)
+			}
+			return
+		}
+		at := strings.Index(strings.ToLower(w.goal), strings.ToLower(said))
+		if at < 0 {
+			failure = fmt.Errorf("criterion %q: %q are not words of the goal; copy the words that name it exactly", c.Name, clip(said, 80))
+			return
+		}
+		acts = append(acts, &act{c: c, absent: recency, from: at, to: at + len(said)})
+	})
+	if failure != nil {
+		return failure
+	}
+	for i, a := range acts {
+		for _, b := range acts[i+1:] {
+			if a.absent && b.absent && a.from < b.to && b.from < a.to {
+				return fmt.Errorf("criteria %q and %q quote the same words: each act is named by its own words, so that a period goes to the one it follows", a.c.Name, b.c.Name)
+			}
+		}
+	}
+	for _, p := range goalPeriods(w.goal) {
+		var owner *act
+		for _, a := range acts {
+			if a.from <= p.start && p.end <= a.to {
+				owner = a
+				break
+			}
+		}
+		if owner == nil { // else the nearest act before it
+			for _, a := range acts {
+				if a.to <= p.start && (owner == nil || a.to > owner.to) {
+					owner = a
+				}
+			}
+		}
+		if owner == nil { // else the nearest after it
+			for _, a := range acts {
+				if a.from >= p.end && (owner == nil || a.from < owner.from) {
+					owner = a
+				}
+			}
+		}
+		if owner != nil && owner.absent {
+			if owner.days != 0 {
+				return fmt.Errorf("criterion %q is given two periods by the goal's words: say what each of them bounds in a criterion of its own", owner.c.Name)
+			}
+			owner.days = p.days
+		}
+	}
+	for _, a := range acts {
+		if !a.absent {
+			continue
+		}
+		for i := range a.c.Any {
+			a.c.Any[i].conditions(func(typ string, cond *draftCondition) {
+				switch {
+				case !isRecency(w, typ, *cond):
+				case a.days == 0:
+					*cond = draftCondition{Prop: cond.Prop, Op: "not_null"}
+				default:
+					cond.Op = ">="
+					cond.Value, _ = json.Marshal(fmt.Sprintf("today-%dd", a.days))
+				}
+			})
+		}
+	}
+	return nil
+}
+
+// ---- numbers and periods the words carry ----
+
+var (
+	goalAmount = regexp.MustCompile(`(?i)(?:\$|€|£)?\b(\d[\d,]*(?:\.\d+)?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|hundred)\s?(k|m|mm|b|bn|thousand|million|billion)\b`)
+	goalPlain  = regexp.MustCompile(`\b\d{1,3}(?:,\d{3})+\b`)
+	amountMul  = map[string]float64{"k": 1e3, "thousand": 1e3, "m": 1e6, "mm": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9}
+)
+
+// goalAmounts are the sums of money and counts the person's words carry: 5 million, $10M, 500k, 5,000,000.
+func goalAmounts(goal string) []float64 {
+	var out []float64
+	for _, m := range goalAmount.FindAllStringSubmatch(goal, -1) {
+		s := strings.ReplaceAll(strings.ToLower(m[1]), ",", "")
+		n, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			v, ok := wordNumbers[s]
+			if s == "hundred" {
+				v, ok = 100, true
+			}
+			if !ok {
+				continue
+			}
+			n = float64(v)
+		}
+		out = append(out, n*amountMul[strings.ToLower(m[2])])
+	}
+	for _, m := range goalPlain.FindAllString(goal, -1) {
+		n, _ := strconv.ParseFloat(strings.ReplaceAll(m, ",", ""), 64)
+		out = append(out, n)
+	}
+	return out
+}
+
+// checkWords refuses a hunt that tests a sum or a moving window the person's words don't carry, or leaves one that
+// they carry untested: the criteria are said to hold everything the person said and no more.
+func (h *draftAnswer) checkWords(w draftWorld) error {
+	var sums, windows []float64
+	h.criteria(func(_ string, c *draftCriterion) {
+		for i := range c.Any {
+			c.Any[i].conditions(func(_ string, cond *draftCondition) {
+				var n float64
+				var s string
+				switch {
+				case json.Unmarshal(cond.Value, &n) == nil && n >= 1000:
+					sums = append(sums, n)
+				case json.Unmarshal(cond.Value, &s) == nil && relativeDay.MatchString(s):
+					d, _ := strconv.Atoi(relativeDay.FindStringSubmatch(s)[1])
+					windows = append(windows, float64(d))
+				}
+			})
+		}
+	})
+	near := func(a, b float64) bool { return math.Abs(a-b) <= math.Max(3, math.Abs(b)/20) }
+	meant := goalAmounts(w.goal)
+	for _, n := range sums {
+		if !slices.ContainsFunc(meant, func(m float64) bool { return math.Abs(n-m) < 1e-6*math.Max(1, m) }) {
+			return fmt.Errorf("the hunt tests %s, which is no number of the goal: write only the sums the person gave", strconv.FormatFloat(n, 'f', -1, 64))
+		}
+	}
+	for _, m := range meant {
+		if !slices.ContainsFunc(sums, func(n float64) bool { return math.Abs(n-m) < 1e-6*math.Max(1, m) }) {
+			return fmt.Errorf("the goal names %s but no condition of the hunt tests it", strconv.FormatFloat(m, 'f', -1, 64))
+		}
+	}
+	periods := goalPeriods(w.goal)
+	for _, n := range windows {
+		if !slices.ContainsFunc(periods, func(p period) bool { return near(n, float64(p.days)) }) {
+			return fmt.Errorf("the hunt has a window of %d days, which is no period of the goal: write only the periods the person gave", int(n))
+		}
+	}
+	for _, p := range periods {
+		if !slices.ContainsFunc(windows, func(n float64) bool { return near(n, float64(p.days)) }) {
+			return fmt.Errorf("the goal says %q but no condition of the hunt tests it: a period bounds the date of the act it follows", w.goal[p.start:p.end])
+		}
+	}
+	return nil
+}

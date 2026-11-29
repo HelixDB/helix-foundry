@@ -37,6 +37,8 @@ type draftAlt struct {
 type draftCriterion struct {
 	Name string       `json:"name"`
 	Any  []draftQuery `json:"any"`
+	// Said is the words of the goal that say it, copied exactly: what binds a period to the act it follows.
+	Said string `json:"said"`
 }
 
 type draftQuery struct {

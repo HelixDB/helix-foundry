@@ -34,22 +34,25 @@ func TestGroundingRefusesWhatTheDataDoesNotHold(t *testing.T) {
 	}
 	read := func(t *testing.T, criteria string, values draftValues) error {
 		t.Helper()
-		_, err := parseDraft(groundSchema(), values, json.RawMessage(sketchOf(criteria)))
+		_, err := parseDraft(draftWorld{goal: fiveMillion, schema: groundSchema(), values: values}, json.RawMessage(sketchOf(criteria)))
 		return err
 	}
 	t.Run("a value the data holds is a draft", func(t *testing.T) {
 		require.NoError(t, read(t, huntCriteria("Company", "Developer Tools"), held(true, "Developer Tools", "devtools")))
 	})
 	t.Run("a value it doesn't hold is refused with what it holds", func(t *testing.T) {
-		err := read(t, huntCriteria("Company", "DevTools"), held(true, "Developer Tools", "devtools"))
+		err := read(t, huntCriteria("Company", "Dev Stuff"), held(true, "Developer Tools", "devtools"))
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), `"DevTools" is not a value of Company.sector`)
+		assert.Contains(t, err.Error(), `"Dev Stuff" is not a value of Company.sector`)
 		assert.Contains(t, err.Error(), `"Developer Tools", "devtools"`, "the data's own spellings, for the second call")
 		assert.Contains(t, err.Error(), `criterion "thesis"`)
 		assert.Equal(t, 1, strings.Count(err.Error(), "\n")+1, "one line")
 	})
-	t.Run("capitals count: the engine compares text exactly", func(t *testing.T) {
-		require.Error(t, read(t, huntCriteria("Company", "developer tools"), held(true, "Developer Tools")))
+	t.Run("a value that differs only in capitals is the data's own spelling when the data holds one", func(t *testing.T) {
+		require.NoError(t, read(t, huntCriteria("Company", "developer tools"), held(true, "Developer Tools")))
+	})
+	t.Run("capitals count when the data holds more than one such spelling: the engine compares text exactly", func(t *testing.T) {
+		require.Error(t, read(t, huntCriteria("Company", "DEVELOPER TOOLS"), held(true, "Developer Tools", "developer tools")))
 	})
 	t.Run("a set that is only the most common is not held to", func(t *testing.T) {
 		require.NoError(t, read(t, huntCriteria("Company", "anything at all"), held(false, "Developer Tools")))
@@ -145,7 +148,7 @@ func TestGroundedRefusalReachesTheSecondCallAsData(t *testing.T) {
 		return huntAnswers(item)
 	}
 	c, ctx := client(t, s, fOwner)
-	got, err := draftHunt(c, ctx, "devtools")
+	got, err := draftHunt(c, ctx, fiveMillion)
 	require.NoError(t, err)
 	assert.NotNil(t, got.GetDraft(), "the second call used the data's spelling")
 	require.Len(t, model.requests, 2)
@@ -175,7 +178,7 @@ func TestDraftIgnoresADateWhereNoneBelongs(t *testing.T) {
 	raw, err := json.Marshal(c)
 	require.NoError(t, err)
 
-	got, err := parseDraft(groundSchema(), nil, raw)
+	got, err := parseDraft(draftWorld{goal: fiveMillion, schema: groundSchema()}, raw)
 	require.NoError(t, err, "a date on a match or an absence says nothing, and costs no repair")
 	out, err := got.criteria.JSON()
 	require.NoError(t, err)
@@ -215,7 +218,7 @@ func TestTopValuesSaysWhetherItHoldsTheWholeSet(t *testing.T) {
 				return huntAnswers(item)
 			}
 			cl, ctx := client(t, s, fOwner)
-			_, err := draftHunt(cl, ctx, "x")
+			_, err := draftHunt(cl, ctx, fiveMillion)
 			require.NoError(t, err)
 			assert.Contains(t, model.requests[0].Messages[0].Content[0].(llm.Text).Text, c.contains)
 		})

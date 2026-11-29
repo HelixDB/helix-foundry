@@ -97,7 +97,7 @@ func TestDraftCutShortIsAFailureNotADraft(t *testing.T) {
 				return llm.Binding{Model: model, Pricer: draftPricers["small"]}, nil
 			}
 			c, ctx := client(t, s, fOwner)
-			got, err := draftHunt(c, ctx, "x")
+			got, err := draftHunt(c, ctx, fiveMillion)
 			assert.Nil(t, got.GetDraft(), "a partial hunt is no draft")
 			assert.Equal(t, codes.Unavailable, status.Code(err))
 			assert.Equal(t, "FOUNDRY_RESEARCH_FAILED", reasonOf(err))
@@ -120,7 +120,7 @@ func TestDraftRequestKeepsTheCap(t *testing.T) {
 			return llm.Binding{Model: model, Pricer: p}, nil
 		}
 		c, ctx := client(t, s, fOwner)
-		_, err := draftHunt(c, ctx, "x")
+		_, err := draftHunt(c, ctx, fiveMillion)
 		if reasonOf(err) == "FOUNDRY_FINDINGS_DRAFT_TOO_LARGE" {
 			assert.Contains(t, []string{"medium", "large"}, name, "only the dearer prices are too large: two calls of 4,000 tokens cost more than $0.10")
 			assert.Empty(t, model.requests, name)
@@ -148,7 +148,7 @@ func TestDraftRepairCarriesTheRefusal(t *testing.T) {
 	t.Run("the second call holds the refused answer and why, as data", func(t *testing.T) {
 		s, store, model := draftService(t, researchAnswer{tool: draftTool, input: bad}, researchAnswer{tool: draftTool, input: good})
 		c, ctx := client(t, s, fOwner)
-		got, err := draftHunt(c, ctx, "find some")
+		got, err := draftHunt(c, ctx, fiveMillion)
 		require.NoError(t, err)
 		assert.NotNil(t, got.GetDraft())
 		require.Len(t, model.requests, 2)
@@ -171,7 +171,7 @@ func TestDraftRepairCarriesTheRefusal(t *testing.T) {
 			return llm.Binding{Model: model, Pricer: draftPricers["small"]}, nil
 		}
 		c, ctx := client(t, s, fOwner)
-		_, err := draftHunt(c, ctx, "x")
+		_, err := draftHunt(c, ctx, fiveMillion)
 		assert.Equal(t, "FOUNDRY_RESEARCH_FAILED", reasonOf(err))
 		require.Len(t, model.requests, 2)
 		repair := model.requests[1].Messages[0].Content[0].(llm.Text).Text
@@ -181,7 +181,7 @@ func TestDraftRepairCarriesTheRefusal(t *testing.T) {
 	t.Run("two refusals are the typed failure, and what they cost is settled", func(t *testing.T) {
 		s, store, model := draftService(t, researchAnswer{tool: draftTool, input: bad})
 		c, ctx := client(t, s, fOwner)
-		got, err := draftHunt(c, ctx, "x")
+		got, err := draftHunt(c, ctx, fiveMillion)
 		assert.Nil(t, got.GetDraft())
 		assert.Equal(t, codes.Unavailable, status.Code(err))
 		assert.Equal(t, "FOUNDRY_RESEARCH_FAILED", reasonOf(err))
@@ -193,7 +193,7 @@ func TestDraftRepairCarriesTheRefusal(t *testing.T) {
 	t.Run("an answer that called no tool is repaired too", func(t *testing.T) {
 		s, _, model := draftService(t, researchAnswer{tool: "other", input: `{}`}, researchAnswer{tool: draftTool, input: good})
 		c, ctx := client(t, s, fOwner)
-		_, err := draftHunt(c, ctx, "x")
+		_, err := draftHunt(c, ctx, fiveMillion)
 		require.NoError(t, err)
 		assert.Contains(t, model.requests[1].Messages[0].Content[0].(llm.Text).Text, "did not call the tool")
 	})
@@ -239,7 +239,7 @@ props = { state = "string" }
 from = "Ticket"
 to = "Account"
 description = "Who asked."
-`)
+`, "")
 	require.NoError(t, err)
 	ask := draftPrompt("find accounts", schema, notes, draftValues{"Ticket": {"state": {Values: []string{"open", "dropped"}, Complete: true}, "kind": {Values: []string{"bug"}}}})
 	system, user := ask.System, ask.User
@@ -258,10 +258,11 @@ description = "Who asked."
 		assert.Contains(t, draftInstructions, fmt.Sprintf("1 to %d]}", findings.MaxAlternatives))
 		assert.Contains(t, draftInstructions, fmt.Sprintf("0 to %d]", findings.MaxAbsent))
 	})
-	t.Run("the instructions scope a period to its act and read an unbounded never as ever", func(t *testing.T) {
-		assert.Contains(t, draftInstructions, "A period bounds only the act it is said with")
-		assert.Contains(t, draftInstructions, `"never" means ever`)
-		assert.Contains(t, draftInstructions, "one attribute may be carried by several properties")
+	t.Run("the instructions have the act quote its words, and leave the period to the code", func(t *testing.T) {
+		assert.Contains(t, draftInstructions, `each with "said"`)
+		assert.Contains(t, draftInstructions, `an act with no period means ever`)
+		assert.Contains(t, draftInstructions, "kept as they were")
+		assert.Contains(t, draftInstructions, "props by source")
 	})
 	t.Run("the instructions name nothing of any one ontology", func(t *testing.T) {
 		for _, noun := range []string{"devtools", "fintech", "deal", "fundinground", "status_since", "pass_reason", "seed", "series", "partner", "invested", "passed", "sourced", "decided_on"} {
@@ -308,7 +309,7 @@ func TestDraftRefusesTheHuntWrittenAsAString(t *testing.T) {
 	require.NoError(t, err)
 	s, _, model := draftService(t, researchAnswer{tool: draftTool, input: `{"criteria":` + string(quoted) + `}`})
 	c, ctx := client(t, s, fOwner)
-	got, err := draftHunt(c, ctx, "x")
+	got, err := draftHunt(c, ctx, fiveMillion)
 	assert.Nil(t, got.GetDraft(), "a string is not a hunt, however well it reads")
 	assert.Equal(t, "FOUNDRY_RESEARCH_FAILED", reasonOf(err))
 	require.Len(t, model.requests, 2, "it is repaired once")

@@ -73,8 +73,10 @@ func draftToolSchema(schema findings.Schema, links []draftLink) json.RawMessage 
 	name := obj{"type": "string", "pattern": `^[a-z0-9_]{1,32}$`}
 	// criterion is the shape of a criterion whose queries are dated (an anchor or a success) or not (a match or an absence)
 	criterion := func(dated bool) obj {
-		return obj{"type": "object", "additionalProperties": false, "required": []string{"name", "any"}, "properties": obj{
-			"name": name, "any": obj{"type": "array", "minItems": 1, "maxItems": findings.MaxAnyBranches, "items": query(dated)}}}
+		props := obj{"name": name, "any": obj{"type": "array", "minItems": 1, "maxItems": findings.MaxAnyBranches, "items": query(dated)},
+			"said": obj{"type": "string", "maxLength": 200,
+				"description": "the words of the goal that name what the criterion says, copied exactly; for an absence, the words of its act, which the period it follows is read from"}}
+		return obj{"type": "object", "additionalProperties": false, "required": []string{"name", "any"}, "properties": props}
 	}
 	success := criterion(true)
 	success["description"] = "what happened after the anchor; leave it out when the person said nothing of it"

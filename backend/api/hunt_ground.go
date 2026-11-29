@@ -94,21 +94,11 @@ func groundOne(criterion, typ string, w groundCondition, schema findings.Schema,
 	if json.Unmarshal(w.Value, &v) != nil {
 		return nil // a number or a bool is no spelling
 	}
-	var held bool
-	var what string
-	switch w.Op {
-	case "=", "!=":
-		held, what = slices.Contains(set.Values, v), "is not a value"
-	case "contains":
-		held, what = slices.ContainsFunc(set.Values, func(h string) bool { return strings.Contains(h, v) }), "is part of no value"
-	case "starts_with":
-		held, what = slices.ContainsFunc(set.Values, func(h string) bool { return strings.HasPrefix(h, v) }), "starts no value"
-	default:
+	checked, held := valueHeld(w.Op, v, set.Values)
+	if !checked || held {
 		return nil
 	}
-	if held {
-		return nil
-	}
+	what := map[string]string{"=": "is not a value", "!=": "is not a value", "contains": "is part of no value", "starts_with": "starts no value"}[w.Op]
 	var list []string
 	size := 0
 	for _, h := range set.Values {
@@ -119,4 +109,19 @@ func groundOne(criterion, typ string, w groundCondition, schema findings.Schema,
 		list = append(list, quoted)
 	}
 	return fmt.Errorf("criterion %q: %q %s of %s.%s in the data, which holds only %s; use the data's own spelling", criterion, v, what, typ, w.Prop, strings.Join(list, ", "))
+}
+
+// valueHeld says whether some value of a whole set satisfies a text condition: `=` is one of them, `contains` part of
+// one and `starts_with` the start of one (the engine compares text exactly, capitals included). checked is false for an
+// operator that no value can contradict.
+func valueHeld(op, v string, values []string) (checked, held bool) {
+	switch op {
+	case "=", "!=":
+		return true, slices.Contains(values, v)
+	case "contains":
+		return true, slices.ContainsFunc(values, func(h string) bool { return strings.Contains(h, v) })
+	case "starts_with":
+		return true, slices.ContainsFunc(values, func(h string) bool { return strings.HasPrefix(h, v) })
+	}
+	return false, false
 }

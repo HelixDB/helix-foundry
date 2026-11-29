@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,12 +40,14 @@ Finding the anchor and the success in the ontology:
 - Answer cannot only when the ontology really lacks it: no_decision_data when no type has both a date property and a property or value that records such an outcome for a subject; no_success_data when no type has a dated record that can show what happened later; no_subject_type when no type is what the person wants to find. If a type with a date and an outcome property exists, that is the decision data: write the criteria.
 - A text property's "all values" are every value the data holds of it, and code refuses any other value for it: copy one exactly, capitals included. "Most common values" are only the top of a longer list, so a spelling that is not listed may exist; the data spells one thing several ways, so cover every listed spelling that means what the person said. Text comparison is exact and case-sensitive. A criterion has at most 4 alternatives, so prefer one alternative with "contains" on a fragment that is the same in all the spellings over one alternative per spelling, but check the fragment against every listed value of the property: it must match none that the person did not mean.
 - A property that holds several values written together (a list of tags, "a; b") describes a subject more loosely than one that holds a single value: say what the subject is with the single-valued property, and use the list only when the person asked for tags or no single-valued property says it.
-- "Never" (never decided on, never spoken to) is an ABSENT criterion for the act's own record: a row linked to the subject whose date property for that act is set ("not_null"), rather than a list of outcome values that would miss a spelling. One ABSENT criterion for each act the person named. A period bounds only the act it is said with, and a sentence can name two acts with a period for one ("never X, and not Y in the last six months"): read each act's own words. When an act has a period ("in the last six months"), that criterion tests the date property against a moving window, not a calendar date, because the hunt runs again and again: ">=" with a value like "today-180d" (days back from today, 30 to a month), so an older record doesn't count. When an act has no period, "never" means ever: only "not_null" on the date, with no window and no other date condition, so a record of any age counts.
-- A fact may be recorded in more than one place (on a linked record, and in a property of the subject itself), and one attribute may be carried by several properties of a type (the current one, and ones kept as it was at some moment), any of which can be empty where another holds it: when the person names such a fact without tying it to a moment, cover each place and each property that holds it as an alternative of the criterion.
+- "Never" (never decided on, never spoken to) is an ABSENT criterion for the act's own record: a row linked to the subject whose date property for that act is set ("not_null"), rather than a list of outcome values that would miss a spelling. One ABSENT criterion for each act the person named, each with "said": the words of the goal that name that act, copied exactly, and no words in two acts ("never decided on", "spoke to in the last six months"). Write the date condition as "not_null" and no window of your own: the code reads a period of the goal ("in the last six months") and gives it to the act it follows, and an act with no period means ever. Only a period of an anchor or of a success is written by you, as a moving window and not a calendar date, because the hunt runs again and again: ">=" with a value like "today-180d" (days back from today, 30 to a month).
+- A fact may be recorded in more than one place (on a linked record, and in a property of the subject itself), any of which can be empty where another holds it: when the person names such a fact, cover each place that holds it as an alternative of the criterion.
+- A property that the data also keeps as it was (listed under "kept as they were") is a fact that changes: a company that raised has often moved on from it. Write the person's conditions on it (a stage, a place) with the values of the properties kept as they were, which are cleaner too; the code reads a condition on the current property from them. A property that has no such twin (what the subject is: its kind of business, its name) is the subject's own and the data spells it in several ways: see the spellings rule.
+- A type filled by several sources lists the properties of each ("props by source"): a record the person names by its system (our CRM, a mailbox) is the one that source holds, so a "known" anchor for "sat in our CRM" is dated by that source's own creation or first date, not by another source's.
+- The code checks that every sum and every period of the goal is tested by a condition of the hunt and that no other is: write 5 million as 5000000, and nothing the person did not give.
 - When the person gives several ways to be missed joined by "or", write one alternative for each way, and repeat what they said came after in every alternative.
 - Say everything the person said, and no more: every condition they named (a kind, a place, a stage, an amount, a timing) becomes a condition, and a listed value is used only if it means what they said, never a neighbouring one (a place next to the one named, a wider kind). When unsure whether a value is meant, leave it out. A condition the person didn't give is not written.
 - A number property with a sibling <prop>_currency: a floor ">=" on it must also fix the currency with "=", so write one alternative per listed currency.
-- Facts that change over time and that the person ties to the moment of a decision (a stage, a place) are read from the property recorded with the decision ("..._at_decision", "..._at_first_seen") rather than the subject's current one. What the subject is (its kind of business, its name) is the subject's own property, and the data spells it in several ways: see the spellings rule.
 
 Answer with the tool: the hunt's fields themselves (never inside another field, never as a string), or {"cannot": "no_subject_type" | "no_decision_data" | "no_success_data"} alone. No condition twice.
 
@@ -53,7 +56,7 @@ Grammar (closed: any other field is refused):
  "match": [<criterion>, ... 1 to 6],
  "alternatives": [{"name": "<a-z0-9_>", "anchor": {"decided"|"known": <criterion>},
                    "absent": [<criterion>, ... 0 to 2], "success": <criterion, left out when the person said nothing of one>}, ... 1 to 3]}
-criterion: {"name": "<a-z0-9_, at most 32; every criterion of the whole hunt, in every alternative, has its own name>", "any": [<query>, ... 1 to 4 alternatives, OR]}
+criterion: {"name": "<a-z0-9_, at most 32; every criterion of the whole hunt, in every alternative, has its own name>", "said": "<for an absence: the words of the goal that name its act, copied exactly>", "any": [<query>, ... 1 to 4 alternatives, OR]}
 query: {"start": {"type": "<Subject>", "where": [<condition>, ...]},
         "steps": [{"via": "<link>", "dir": "in"|"out", "to": "<Type>", "where": [<condition>, ...]}, ...],
         "date": {"at": <position>, "prop": "<date property>"}}
@@ -74,13 +77,16 @@ type draftNotes struct {
 	Links []draftLink
 	// Types is each type's description.
 	Types map[string]string
+	// Sources is, for each type that more than one source fills, the properties each source holds.
+	Sources map[string]map[string][]string
 }
 
 // draftLink is one link of the ontology: followed "out" from From to To, "in" back.
 type draftLink struct{ Name, From, To, Description string }
 
-// draftNotesOf reads the links and descriptions of an ontology's TOML.
-func draftNotesOf(ontologyTOML string) (draftNotes, error) {
+// draftNotesOf reads the links and descriptions of an ontology's TOML, and from its mappings' TOML which of its sources
+// holds each property of a type.
+func draftNotesOf(ontologyTOML, mappingsTOML string) (draftNotes, error) {
 	var doc struct {
 		Types map[string]struct {
 			Description string `toml:"description"`
@@ -94,7 +100,7 @@ func draftNotesOf(ontologyTOML string) (draftNotes, error) {
 	if _, err := toml.Decode(ontologyTOML, &doc); err != nil {
 		return draftNotes{}, err
 	}
-	out := draftNotes{Types: map[string]string{}}
+	out := draftNotes{Types: map[string]string{}, Sources: map[string]map[string][]string{}}
 	for name, t := range doc.Types {
 		if t.Description != "" {
 			out.Types[name] = t.Description
@@ -104,6 +110,39 @@ func draftNotesOf(ontologyTOML string) (draftNotes, error) {
 		out.Links = append(out.Links, draftLink{Name: name, From: l.From, To: l.To, Description: l.Description})
 	}
 	sort.Slice(out.Links, func(i, j int) bool { return out.Links[i].Name < out.Links[j].Name })
+	var maps struct {
+		Mappings map[string]struct {
+			Bind map[string]struct {
+				Type  string         `toml:"type"`
+				Props map[string]any `toml:"props"`
+			} `toml:"bind"`
+		} `toml:"mappings"`
+	}
+	// which source holds a property is only a hint to the model: a mapping that doesn't read leaves it out
+	if _, err := toml.Decode(mappingsTOML, &maps); err != nil {
+		return out, nil
+	}
+	for source, m := range maps.Mappings {
+		for _, b := range m.Bind {
+			for prop := range b.Props {
+				if out.Sources[b.Type] == nil {
+					out.Sources[b.Type] = map[string][]string{}
+				}
+				if !slices.Contains(out.Sources[b.Type][source], prop) {
+					out.Sources[b.Type][source] = append(out.Sources[b.Type][source], prop)
+				}
+			}
+		}
+	}
+	for typ, by := range out.Sources {
+		if len(by) < 2 {
+			delete(out.Sources, typ)
+			continue
+		}
+		for _, props := range by {
+			sort.Strings(props)
+		}
+	}
 	return out, nil
 }
 
@@ -162,6 +201,9 @@ func draftPrompt(text string, schema findings.Schema, notes draftNotes, values d
 		if d := notes.Types[name]; d != "" {
 			fmt.Fprintf(&b, " description=%s", untrusted(clip(d, draftDescriptionBytes)))
 		}
+		if by := notes.Sources[name]; len(by) > 0 {
+			fmt.Fprintf(&b, " props by source=%s", untrusted(by))
+		}
 		// what the data calls things: its words, never ours
 		all, common := map[string][]string{}, map[string][]string{}
 		for p, set := range values[name] {
@@ -179,6 +221,28 @@ func draftPrompt(text string, schema findings.Schema, notes draftNotes, values d
 		}
 		b.WriteByte('\n')
 	}
+	world := draftWorld{schema: schema, values: values, links: notes.Links, goal: text}
+	var kept []string
+	for _, name := range types {
+		own, linked := twinSources(world, name)
+		props := make([]string, 0, len(own.props))
+		for p := range own.props {
+			props = append(props, p)
+		}
+		sort.Strings(props)
+		for _, p := range props {
+			twins := []string{tame(name) + "." + tame(own.props[p])}
+			for _, l := range linked {
+				if t, ok := l.props[p]; ok {
+					twins = append(twins, tame(l.to)+"."+tame(t))
+				}
+			}
+			kept = append(kept, fmt.Sprintf("%s.%s: %s", tame(name), tame(p), strings.Join(twins, ", ")))
+		}
+	}
+	if len(kept) > 0 {
+		b.WriteString("\nKept as they were (data; a property, then the properties that hold it as it was when the company was first seen or decided on):\n" + strings.Join(kept, "\n") + "\n")
+	}
 	if len(notes.Links) > 0 {
 		b.WriteString("\nLinks (data; \"out\" goes from the first type to the second, \"in\" back):\n")
 		for _, l := range notes.Links {
@@ -189,13 +253,16 @@ func draftPrompt(text string, schema findings.Schema, notes draftNotes, values d
 			b.WriteByte('\n')
 		}
 	}
-	return draftAsk{System: draftInstructions, User: b.String() + "\n<goal>" + untrusted(text) + "</goal>", Tool: draftToolSchema(schema, notes.Links)}
+	return draftAsk{System: draftInstructions, User: b.String() + "\n<goal>" + untrusted(text) + "</goal>", Tool: draftToolSchema(schema, notes.Links),
+		world: world}
 }
 
-// draftAsk is what a draft's calls carry: the instructions, the ontology and the person's words, and the tool's schema.
+// draftAsk is what a draft's calls carry: the instructions, the ontology and the person's words, and the tool's schema,
+// and the world its answers are read against.
 type draftAsk struct {
 	System, User string
 	Tool         json.RawMessage
+	world        draftWorld
 }
 
 const (
@@ -291,7 +358,7 @@ func draftRepair(answer json.RawMessage, why string, cut bool) string {
 //
 // It is llm.CallTool, with the second prompt made from the first's refusal:
 // a refusal of the provider is waited out and tried again as there.
-func draftCriteria(ctx context.Context, b llm.Binding, schema findings.Schema, values draftValues, ask draftAsk, maxOut int, wait time.Duration) (res draftResult, cost int64, failure string, refused error) {
+func draftCriteria(ctx context.Context, b llm.Binding, ask draftAsk, maxOut int, wait time.Duration) (res draftResult, cost int64, failure string, refused error) {
 	req := func(user string) llm.Request {
 		return llm.Request{System: ask.System, MaxOutput: maxOut,
 			Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.Text{Text: user}}}},
@@ -354,7 +421,7 @@ func draftCriteria(ctx context.Context, b llm.Binding, schema findings.Schema, v
 			refused = errors.New("the answer did not call the tool")
 		default:
 			var out draftResult
-			if out, refused = parseDraft(schema, values, input); refused == nil {
+			if out, refused = parseDraft(ask.world, input); refused == nil {
 				return out, cost, "", nil
 			}
 		}

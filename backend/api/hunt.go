@@ -267,7 +267,7 @@ func (s *Service) DraftFoundryHunt(ctx context.Context, req *foundryv1.DraftFoun
 	if err := json.Unmarshal(version.Definition, &def); err != nil {
 		return nil, status.Errorf(codes.Internal, "the load's version %s does not read", version.ID)
 	}
-	notes, err := draftNotesOf(def.OntologyTOML)
+	notes, err := draftNotesOf(def.OntologyTOML, def.MappingsTOML)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "the load's version %s does not read: %v", version.ID, err)
 	}
@@ -295,7 +295,7 @@ func (s *Service) DraftFoundryHunt(ctx context.Context, req *foundryv1.DraftFoun
 	case stop != foundrymodel.FoundryFindingsSpendFits:
 		return nil, foundryPrecondition(o.WorkspaceID, "FOUNDRY_FINDINGS_BUDGET", budgetWords(stop))
 	}
-	draft, cost, failure, _ := draftCriteria(ctx, binding, schema, values, ask, maxOut, draftRetryWait)
+	draft, cost, failure, _ := draftCriteria(ctx, binding, ask, maxOut, draftRetryWait)
 	settle, cancelSettle := context.WithTimeout(context.WithoutCancel(ctx), finishDraftTimeout)
 	defer cancelSettle()
 	if err := s.deps.DB.SettleFoundryFindingSpend(settle, o.WorkspaceID, o.ID, month, foundrymodel.FoundryFindingsDraft, worst, min(cost, worst)); err != nil {
@@ -343,7 +343,7 @@ type draftResult struct {
 // nothing else. The hunt is compiled to criteria (draftAnswer.criteriaJSON), which
 // are parsed (closed, bounded) and checked against the version as a person's are,
 // and their text conditions against the values the data holds.
-func parseDraft(schema findings.Schema, values draftValues, raw json.RawMessage) (draftResult, error) {
+func parseDraft(w draftWorld, raw json.RawMessage) (draftResult, error) {
 	h, err := decodeDraft(raw)
 	if err != nil {
 		return draftResult{}, err
@@ -358,7 +358,10 @@ func parseDraft(schema findings.Schema, values draftValues, raw json.RawMessage)
 		}
 		return draftResult{cannot: cannot}, nil
 	}
-	compiled, err := h.criteriaJSON(schema)
+	if err := h.derive(w); err != nil {
+		return draftResult{}, fmt.Errorf("the hunt doesn't say what the goal says: %w", err)
+	}
+	compiled, err := h.criteriaJSON(w.schema)
 	if err != nil {
 		return draftResult{}, fmt.Errorf("the hunt doesn't compile: %w", err)
 	}
@@ -366,11 +369,11 @@ func parseDraft(schema findings.Schema, values draftValues, raw json.RawMessage)
 	if err != nil {
 		return draftResult{}, fmt.Errorf("the criteria don't read: %w", err)
 	}
-	warnings, err := c.Check(schema)
+	warnings, err := c.Check(w.schema)
 	if err != nil {
 		return draftResult{}, fmt.Errorf("the criteria don't fit the ontology: %w", err)
 	}
-	if err := groundCriteria(c, schema, values); err != nil {
+	if err := groundCriteria(c, w.schema, w.values); err != nil {
 		return draftResult{}, fmt.Errorf("the criteria use a value the data doesn't hold: %w", err)
 	}
 	out := draftResult{criteria: c}

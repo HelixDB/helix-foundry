@@ -21,11 +21,12 @@ func vcDraftSchema(t *testing.T) (*jsonschema.Resolved, json.RawMessage) {
 	require.NoError(t, err)
 	var sample struct {
 		OntologyTOML string `json:"ontology_toml"`
+		MappingsTOML string `json:"mappings_toml"`
 	}
 	raw, err := os.ReadFile("../sample/vc.json")
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &sample))
-	notes, err := draftNotesOf(sample.OntologyTOML)
+	notes, err := draftNotesOf(sample.OntologyTOML, sample.MappingsTOML)
 	require.NoError(t, err)
 	tool := draftToolSchema(schema, notes.Links)
 	var s jsonschema.Schema

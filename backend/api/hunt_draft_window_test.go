@@ -47,11 +47,17 @@ func TestAMovingWindowDraftFindsWhatTheTextMeans(t *testing.T) {
 	          {"name":"region","any":[` + region("region", "starts_with", "US") + "," + region("region", "=", "United States") + "," +
 		region("region_at_first_seen", "starts_with", "US") + "," + region("region_at_first_seen", "=", "United States") + `]}],
 	 "alternatives":[{"name":"known","anchor":{"known":{"name":"in_crm","any":[{"start":{"type":"Company","where":[]},"steps":[],"date":{"at":0,"prop":"created_at"}}]}},
-	  "absent":[{"name":"no_decision","any":[` + deal(`{"prop":"decided_on","op":"not_null"}`) + `]},
-	            {"name":"no_recent_contact","any":[` + deal(`{"prop":"last_interaction_on","op":">=","value":"today-180d"}`) + `]}],
+	  "absent":[{"name":"no_decision","said":"never decided on","any":[` + deal(`{"prop":"decided_on","op":"not_null"}`) + `]},
+	            {"name":"no_recent_contact","said":"spoke to in the last six months","any":[` + deal(`{"prop":"last_interaction_on","op":">=","value":"today-180d"}`) + `]}],
 	  "success":{"name":"round","any":[` + round("USD") + `,` + round("EUR") + `,` + round("GBP") + `]}}]}`
 	require.True(t, json.Valid([]byte(sketch)))
-	got, err := parseDraft(schema, nil, json.RawMessage(sketch))
+	var goal string
+	for _, d := range drafts {
+		if d.ID == "devtools_us_cold" {
+			goal = d.Text
+		}
+	}
+	got, err := parseDraft(draftWorld{schema: schema, goal: goal}, json.RawMessage(sketch))
 	require.NoError(t, err)
 
 	leads, err := engine.Leads(got.criteria, schema.Fills)

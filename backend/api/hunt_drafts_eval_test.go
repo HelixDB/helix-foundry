@@ -17,6 +17,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/provider"
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
+	"github.com/helixdb/helix-foundry/backend/findings"
 )
 
 // The draft scoring of plan §14, which `go run ./backend/cmd/findings-eval drafts` runs: the goal texts of
@@ -138,11 +139,12 @@ func TestDraftScoring(t *testing.T) {
 	require.NoError(t, err)
 	var sample struct {
 		OntologyTOML string `json:"ontology_toml"`
+		MappingsTOML string `json:"mappings_toml"`
 	}
 	raw, err := os.ReadFile(bundle)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &sample))
-	notes, err := draftNotesOf(sample.OntologyTOML)
+	notes, err := draftNotesOf(sample.OntologyTOML, sample.MappingsTOML)
 	require.NoError(t, err)
 	engine, err := score.LoadVCEngine(fixtures+"vc.sql", bundle)
 	require.NoError(t, err)
@@ -188,7 +190,7 @@ func TestDraftScoring(t *testing.T) {
 		}
 		maxOut, fits := draftOutput(binding.Pricer, ask)
 		require.True(t, fits, "the prompt fits the cap")
-		res, cost, failure, refusal := draftCriteria(context.Background(), binding, schema, values, ask, maxOut, wait)
+		res, cost, failure, refusal := draftCriteria(context.Background(), binding, ask, maxOut, wait)
 		var got []string
 		status := "drafted"
 		switch {
@@ -202,6 +204,9 @@ func TestDraftScoring(t *testing.T) {
 		default:
 			got, err = engine.Leads(res.criteria, schema.Fills)
 			require.NoError(t, err, d.ID)
+			for _, line := range res.criteria.Words(findings.PlainNames{}) {
+				fmt.Printf("DRAFT-WORDS %s %v %s: %s\n", d.ID, line.Role, line.Name, findings.SegmentsText(line.Segments))
+			}
 		}
 		want := planted.WithoutDocuments(d.Answer)
 		fmt.Printf("DRAFT-FOUND %s found=%v meant=%v\n", d.ID, got, want)
