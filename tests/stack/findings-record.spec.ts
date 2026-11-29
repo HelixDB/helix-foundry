@@ -296,14 +296,16 @@ test("connects the eval database and makes an ontology on a new database", async
 });
 
 // draftSample stores the sample's draft as a generation of the ontology (sample.AskedAt asks an ontology that has one
-// as of 2026-10-27, which the fixtures' dates are relative to) and returns its version, whose scope is the set.
-async function draftSample(sample: "acme" | "vc", setId: string) {
+// as of 2026-10-27, or of its asOf day, which the fixtures' dates are relative to) and returns its version, whose scope
+// is the set.
+async function draftSample(sample: "acme" | "vc", setId: string, asOf?: string) {
   const gen = (
     await call("POST", o(":generate"), {
       sample,
       connectorIds: [connectorId],
       documentSetIds: [setId],
       goal: "pin the asked day to the anchor",
+      ...(asOf ? { asOf } : {}),
     })
   ).generation;
   return until("the sample's draft", 10, async () => {
@@ -406,6 +408,9 @@ test("acme: the anchor, the week, the re-loads", async () => {
     config: postgres("acme-eval-db-7d", "acme"),
   });
   await sync();
+  // the week's database is asked a week on (the plan's P5 row against its decision 15: the sample is pinned to the anchor
+  // unless its newest draft names a later day)
+  await draftSample("acme", pinSetId, "2026-11-03");
   const v1week = await load(null, v1.versionId);
   last = {
     loadId: v1week.loadId,
