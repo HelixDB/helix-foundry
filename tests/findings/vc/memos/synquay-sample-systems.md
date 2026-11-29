@@ -4,7 +4,7 @@
 - Domain: synquaysamplesystems.example
 - Deal: D-00018
 - Date: 2021-10-18
-- Partner: Alder Partner
+- Partner: Birch Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

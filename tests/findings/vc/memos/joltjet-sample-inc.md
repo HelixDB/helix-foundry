@@ -4,7 +4,7 @@
 - Domain: joltjetsampleinc.example
 - Deal: D-00010
 - Date: 2024-02-10
-- Partner: Dune Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

@@ -4,7 +4,7 @@
 - Domain: ulmkitsampleinc.example
 - Deal: D-00138
 - Date: 2020-08-13
-- Partner: Ember Partner
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: US
 

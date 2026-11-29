@@ -45,14 +45,13 @@
         "gryphstersampleinc.example",
         "hexlysamplelabs.example",
         "ionoorasamplelabs.example",
-        "junobasesamplelabs.example",
         "junostacksampleworks.example",
         "krynflowsampleworks.example",
         "lyranodesamplelabs.example",
         "quillloopsamplesystems.example",
         "tarnjetsamplesystems.example",
+        "ulmkitsampleinc.example",
         "veloflowsampleinc.example",
-        "vexracksampleinc.example",
         "xenonodesamplesoftware.example"
       ]
     },
@@ -125,9 +124,7 @@
           "press": true
         }
       },
-      "answer": [
-        "drevlinesampleinc.example"
-      ]
+      "answer": []
     },
     {
       "id": "devtools_us_cold",
