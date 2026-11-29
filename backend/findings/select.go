@@ -152,12 +152,16 @@ func Select(in SelectIn) Selection {
 		}
 		return *p.Requests
 	}
+	cohorts := cohortRanks(cands, in.Last)
 	sort.SliceStable(cands, func(i, j int) bool {
 		a, b := cands[i], cands[j]
 		if pa, pb := priority(a), priority(b); pa != pb {
 			return pa < pb
 		}
 		if a.Family == b.Family {
+			if ra, rb := cohorts[a.Key], cohorts[b.Key]; ra != rb {
+				return ra < rb
+			}
 			return cost(a) < cost(b)
 		}
 		return false
@@ -219,6 +223,57 @@ func Select(in SelectIn) Selection {
 	}
 	sel.Batches = Batch(sel.Picked)
 	return sel
+}
+
+// cohortRanks orders the cohorts a run reads when its bound (maxCohorts) cuts the others: the cohorts of the date
+// entities arrive on (the type's volume series, once measured) before those of the dates their life runs through,
+// and within a born date the ones whose outcome is a link the entities have ("raised", "where are they now") before
+// the ones that group by a prop. The rest keep the catalogue's order.
+func cohortRanks(cands []Planned, last map[string]Measure) map[string]int {
+	var ms []Measure
+	for _, m := range last {
+		ms = append(ms, m)
+	}
+	arrival := map[string]int{} // type|prop -> its place among the type's volume series
+	byType := map[string][]rawRank{}
+	for _, r := range rawRanks(ms) {
+		byType[r.ty] = append(byType[r.ty], r)
+	}
+	for _, rs := range byType {
+		slices.SortFunc(rs, func(a, b rawRank) int {
+			switch {
+			case a.outranks(b):
+				return -1
+			case b.outranks(a):
+				return 1
+			}
+			return 0
+		})
+		for i, r := range rs {
+			parts := KeyParts(r.key)
+			arrival[parts[1]+"|"+parts[2]] = i
+		}
+	}
+	out := map[string]int{}
+	for _, p := range cands {
+		if p.Family != model.FamilyCohort {
+			continue
+		}
+		parts := KeyParts(p.Key)
+		if len(parts) != 5 {
+			continue
+		}
+		place, ok := arrival[parts[1]+"|"+parts[2]]
+		if !ok {
+			place = len(byType[parts[1]]) // a date no series measured goes after the ones that were
+		}
+		rank := 2 * place
+		if !strings.HasPrefix(parts[4], "has:") {
+			rank++
+		}
+		out[p.Key] = rank
+	}
+	return out
 }
 
 // pairGroup is what a measure's windows share: a window's key or a span's without its back, "" for any other.

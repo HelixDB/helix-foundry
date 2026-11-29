@@ -335,3 +335,41 @@ func TestHistoryKeysAreTheQuarterlyVolumeSeriesOfTypesWithRowsBeforeTheWindow(t 
 	cur["series|Deal|sourced_on|month|count"] = Measure{Key: "series|Deal|sourced_on|month|count", Identity: IdentityOf("series|Deal|sourced_on|month|count"), Family: model.FamilyLongTrend, Outcome: Failed{}}
 	require.Equal(t, []string{"series|Deal|created_at|quarter|count"}, HistoryKeys(cur), "a series that failed is no volume series")
 }
+
+// T3: three cohorts a run cut the 74 the catalogue plans. The cohorts of the date companies arrive on, by a link they
+// have, come first once the volume series is measured; the catalogue's order put every list-entry date's first.
+func TestCohortsOfTheArrivalDateAndOfLinksAreReadFirst(t *testing.T) {
+	var ms []Planned
+	for _, born := range []string{"created_at", "first_seen_on"} {
+		for _, now := range []string{"prop:region", "prop:sector", "has:raised:out:FundingRound"} {
+			ms = append(ms, planned("cohort|Company|"+born+"|year|"+now, model.FamilyCohort, 6, false, TerminalStore))
+		}
+	}
+	keys := func(last map[string]Measure) []string {
+		var out []string
+		for _, p := range Select(SelectIn{Plan: Plan{Measures: ms}, Last: last}).Picked {
+			out = append(out, p.Key)
+		}
+		return out
+	}
+	require.Equal(t, []string{
+		"cohort|Company|created_at|year|has:raised:out:FundingRound",
+		"cohort|Company|first_seen_on|year|has:raised:out:FundingRound",
+		"cohort|Company|created_at|year|prop:region",
+	}, keys(nil)[:3], "nothing is measured: the links first, in the catalogue's order")
+
+	from, n := "2021-10-01", 60
+	labels := append([]string{"before"}, monthLabels(from, n)...)
+	series := func(key string, before int) Measure {
+		return measure(key, model.FamilyLongTrend, []string{"Company"}, seriesAnswer(GrainMonth, from, monthEnd(from, n), labels, append([]int{before}, repeat(5, n)...), 0), newState, today)
+	}
+	last := map[string]Measure{}
+	for _, m := range []Measure{series("series|Company|first_seen_on|month|count", 226), series("series|Company|created_at|month|count", 197)} {
+		last[m.Key] = m
+	}
+	require.Equal(t, []string{
+		"cohort|Company|first_seen_on|year|has:raised:out:FundingRound",
+		"cohort|Company|first_seen_on|year|prop:region",
+		"cohort|Company|first_seen_on|year|prop:sector",
+	}, keys(last)[:3], "the date they arrive on, its link first")
+}
