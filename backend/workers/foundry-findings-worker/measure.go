@@ -1,7 +1,6 @@
 package foundryfindingsworker
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -167,13 +166,31 @@ const maxSegmentKeys = 200
 // budget. A refusal or a failed plan leaves that read's keys out, as measures the run could not read; a stale load,
 // a paused or busy database ends the run as any read does.
 func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.Measure, byKey map[string]findings.Planned, sel *findings.Selection) error {
+	// a total that shows a change is retargeted to its segment only if its segments' windows and its type's values are
+	// read on this load: the values come first (they name the segments), then the windows
+	moved := findings.MovedWindows(fresh)
+	var values []findings.Planned
+	for _, p := range rc.plan.Measures {
+		parts := findings.KeyParts(p.Key)
+		if p.Family != model.FamilyMix || len(parts) != 3 || parts[0] != "values" {
+			continue
+		}
+		if _, usable := fresh[p.Key].Usable(); !usable && slices.ContainsFunc(slices.Collect(maps.Keys(moved)), func(pair string) bool { return strings.HasPrefix(pair, parts[1]+"|") }) {
+			values = append(values, p)
+		}
+	}
+	if len(values) > 0 {
+		sel.Picked = append(sel.Picked, values...)
+		rc.cnt.Selected = len(sel.Picked)
+		if err := rc.read(ctx, findings.Batch(values), fresh); err != nil {
+			return err
+		}
+	}
 	have := make(map[string]findings.Measure, len(last)+len(fresh))
 	maps.Copy(have, last)
 	maps.Copy(have, fresh)
 	windows, shares := findings.SegmentKeys(have)
-	// the windows of a total that moved this run come first, so a key limit cuts the others: the change is
-	// one segment's only if its segment's windows are read on the load the total moved on
-	moved := movedWindows(last, fresh)
+	// the windows of a total that moved come first, so a key limit cuts the others
 	var movedFirst, others []string
 	for _, w := range windows {
 		if movedSegment(w, moved) {
@@ -322,24 +339,6 @@ func (rc *runCtx) dateValues(ctx context.Context, last, fresh map[string]finding
 	return rc.read(ctx, findings.Batch(planned), fresh)
 }
 
-// movedWindows are the (type, date prop) pairs whose total windows were read this run with another answer than
-// the one stored: what a segment's windows are read against.
-func movedWindows(last, fresh map[string]findings.Measure) map[string]bool {
-	out := map[string]bool{}
-	for key, m := range fresh {
-		parts := findings.KeyParts(key)
-		if m.Family != model.FamilyTrend || len(parts) != 4 || parts[0] != "window" {
-			continue
-		}
-		now, ok := m.Usable()
-		before, had := last[key].Usable()
-		if ok && had && !bytes.Equal(now.Answer, before.Answer) {
-			out[parts[1]+"|"+parts[2]] = true
-		}
-	}
-	return out
-}
-
 // movedSegment says a segmented window key is a segment of a total window in moved.
 func movedSegment(key string, moved map[string]bool) bool {
 	seg, ok := findings.ParseSegmented(key)
@@ -351,7 +350,7 @@ func movedSegment(key string, moved map[string]bool) bool {
 }
 
 // segmentOrder puts the measures a run reads first: the counts the source gaps are read against, the segments of
-// the windows whose total moved this run (a change is retargeted to its segment only when both are read on one load,
+// the windows whose total shows a change (a change is retargeted to its segment only when both are read on one load,
 // whatever load their last measure is on), the windows behind open findings (a finding on a key no run measures goes
 // stale), those no run has measured, those measured on an older load state, then the rest, each part in its order:
 // the same first keys every run would never reach the others.

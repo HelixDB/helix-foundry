@@ -253,3 +253,22 @@ func TestChooseGrainAndRollover(t *testing.T) {
 	require.True(t, BucketRollover(GrainYear, MustDay("2025-12-30"), MustDay("2026-01-10"), "x"))
 	require.True(t, BucketRollover(GrainQuarter, MustDay("2026-09-30"), MustDay("2026-10-10"), "x"))
 }
+
+// The planted Subscription ended_on windows (170 against 100, 100, 100) show a change, and the flat Ticket windows do
+// not, with no stored answer to compare with.
+func TestMovedWindowsFromTheLoadItself(t *testing.T) {
+	count := func(n int) Outcome {
+		return Answered{Answer: json.RawMessage(fmt.Sprintf(`{"kind":"query","query_echo":{},"result":{"kind":"count","count":%d}}`, n))}
+	}
+	cur := map[string]Measure{}
+	for ty, counts := range map[string][]int{"Subscription": {170, 100, 100, 100, 100}, "Ticket": {101, 99, 100, 100, 100}} {
+		for back, n := range counts {
+			key := fmt.Sprintf("window|%s|ended_on|%s", ty, []string{"0", "1", "2", "3", "364"}[back])
+			cur[key] = Measure{Key: key, Family: model.FamilyTrend, Outcome: count(n)}
+		}
+	}
+	require.Equal(t, map[string]bool{"Subscription|ended_on": true}, MovedWindows(cur))
+
+	delete(cur, "window|Subscription|ended_on|2")
+	require.Empty(t, MovedWindows(cur), "a window set missing a window shows nothing")
+}

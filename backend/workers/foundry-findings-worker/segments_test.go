@@ -172,8 +172,8 @@ func segmentWorld(t *testing.T, types int) (fx *fixture, rc *runCtx, windows map
 	return fx, rc, windows, windowKeys
 }
 
-// A window whose total moved gets its segments read first on the new load, whatever else was never measured, and
-// the limit of a run holds.
+// A window whose total shows a change gets its segments read first on the new load, whatever else was never measured,
+// and the limit of a run holds. The totals equal the stored ones: the change is within the load.
 func TestSegmentsOfAWindowWhoseTotalMovedAreReadFirst(t *testing.T) {
 	fx, rc, windows, all := segmentWorld(t, 10)
 	require.Greater(t, len(all), maxSegmentKeys)
@@ -185,12 +185,14 @@ func TestSegmentsOfAWindowWhoseTotalMovedAreReadFirst(t *testing.T) {
 		m.State = rc.state
 		fresh[k] = m
 	}
-	// Ty07's ended_on total moved; the segments of its windows were measured on an older load, the rest never were
+	// Ty07's ended_on current window is 3 times its priors; the segments of its windows were measured on an older
+	// load, the rest never were
 	const moved = "Ty07|ended_on"
-	for k, m := range windows {
-		if strings.HasPrefix(k, "window|Ty07|ended_on|") {
-			last[k] = findings.Measure{Key: k, Family: m.Family, Types: m.Types, State: old, Outcome: findings.Answered{Answer: json.RawMessage(countAnswer(3))}}
-		}
+	for _, m := range []map[string]findings.Measure{last, fresh} {
+		k := "window|Ty07|ended_on|0"
+		w := m[k]
+		w.Outcome = findings.Answered{Answer: json.RawMessage(countAnswer(30))}
+		m[k] = w
 	}
 	for _, k := range all {
 		if seg, _ := findings.ParseSegmented(k); strings.Contains(seg.Of, moved) {
@@ -218,7 +220,7 @@ func TestSegmentsOfAWindowWhoseTotalMovedAreReadFirst(t *testing.T) {
 	}
 }
 
-// Moved windows come first in the keys asked, so the limit of keys in a run cuts the others.
+// Windows of a total that shows a change come first in the keys asked, so the limit of keys in a run cuts the others.
 func TestMovedWindowsAreAskedBeforeTheKeyLimit(t *testing.T) {
 	fx, rc, windows, all := segmentWorld(t, 25)
 	require.Greater(t, len(all), ontologyagent.MaxMeasureKeys)
@@ -231,7 +233,7 @@ func TestMovedWindowsAreAskedBeforeTheKeyLimit(t *testing.T) {
 	}
 	const lastType = "window|Ty24|ended_on|0"
 	m := fresh[lastType]
-	m.Outcome = findings.Answered{Answer: json.RawMessage(countAnswer(11))}
+	m.Outcome = findings.Answered{Answer: json.RawMessage(countAnswer(40))}
 	fresh[lastType] = m
 	require.NoError(t, rc.segments(t.Context(), last, fresh, map[string]findings.Planned{}, &findings.Selection{}))
 	reads, _ := measuresAsked(t, fx)
@@ -266,4 +268,29 @@ func TestSegmentRotationReachesEveryKeyWhenNothingMoved(t *testing.T) {
 		}
 	}
 	assert.Len(t, last, len(all))
+}
+
+// A total that shows a change gets the values of its type's props on this load before its segments are planned, so the
+// change is retargeted from one load; the values a run read already are not read again.
+func TestValuesOfAMovedTotalsTypeAreReadOnTheLoadItMovedOn(t *testing.T) {
+	_, rc, windows, _ := segmentWorld(t, 2)
+	fresh := map[string]findings.Measure{}
+	for k, m := range windows {
+		if !strings.HasPrefix(k, "values|") {
+			m.State = rc.state
+			fresh[k] = m
+		}
+	}
+	w := fresh["window|Ty01|ended_on|0"]
+	w.Outcome = findings.Answered{Answer: json.RawMessage(countAnswer(30))}
+	fresh["window|Ty01|ended_on|0"] = w
+	for _, ty := range []string{"Ty00", "Ty01"} {
+		rc.plan.Measures = append(rc.plan.Measures, findings.Planned{Key: "values|" + ty + "|kind", Identity: "values|" + ty + "|kind", Family: model.FamilyMix, Types: []string{ty}, Query: json.RawMessage(countQuery("Invoice", ty)), Terminal: findings.TerminalStore})
+	}
+	sel := findings.Selection{}
+	require.NoError(t, rc.segments(t.Context(), map[string]findings.Measure{}, fresh, map[string]findings.Planned{}, &sel))
+	assert.Contains(t, fresh, "values|Ty01|kind", "the moved total's type has its values read on this load")
+	assert.NotContains(t, fresh, "values|Ty00|kind", "a type whose totals did not move has none read for it")
+	require.NotEmpty(t, sel.Picked)
+	assert.Equal(t, "values|Ty01|kind", sel.Picked[0].Key)
 }

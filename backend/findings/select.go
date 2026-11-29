@@ -2,6 +2,7 @@ package findings
 
 import (
 	"hash/fnv"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -330,4 +331,51 @@ func ChooseGrain(monthBefore uint64, medianMonthBucket float64) Grain {
 		return GrainQuarter
 	}
 	return GrainMonth
+}
+
+// MovedWindows are the (type, date prop) pairs, as "T|P", whose total windows in cur, read on one load, show a
+// change the window trend could open: the current window's count against the extrapolation of the three before it,
+// at the lowest z any run's test count opens at, with the expectation at the detector's floor. A change is
+// retargeted to its segment only if the segment's windows and the prop's values are read on the same load, so a run
+// reads them for these pairs first. Nothing here opens a finding; the detector's own rule does.
+//
+//	MovedWindows(cur) // {"Subscription|ended_on": true}
+func MovedWindows(cur map[string]Measure) map[string]bool {
+	counts := map[string]*[4]float64{}
+	have := map[string]int{}
+	for key, m := range cur {
+		w, back, ok := windowOf(key)
+		if !ok || w.segProp != "" || back > 3 {
+			continue
+		}
+		a, usable := m.Usable()
+		if !usable {
+			continue
+		}
+		n, err := a.Count()
+		if err != nil {
+			continue
+		}
+		pair := w.ty + "|" + w.prop
+		if counts[pair] == nil {
+			counts[pair] = &[4]float64{}
+		}
+		counts[pair][back] = float64(n)
+		have[pair]++
+	}
+	out := map[string]bool{}
+	for pair, v := range counts {
+		if have[pair] != 4 {
+			continue
+		}
+		expected := extrapolate([]float64{v[3], v[2], v[1]})
+		if expected < thresholds["trend.count"].open {
+			continue
+		}
+		z := (v[0] - expected) / math.Sqrt(dispersion([]float64{v[3], v[2], v[1]})*math.Max(expected, 1))
+		if math.Abs(z) >= ZOpen(1) {
+			out[pair] = true
+		}
+	}
+	return out
 }
