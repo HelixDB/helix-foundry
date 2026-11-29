@@ -298,7 +298,11 @@ test("connects the eval database and makes an ontology on a new database", async
 // draftSample stores the sample's draft as a generation of the ontology (sample.AskedAt asks an ontology that has one
 // as of 2026-10-27, or of its asOf day, which the fixtures' dates are relative to) and returns its version, whose scope
 // is the set.
-async function draftSample(sample: "acme" | "vc", setId: string, asOf?: string) {
+async function draftSample(
+  sample: "acme" | "vc",
+  setId: string,
+  asOf?: string,
+) {
   const gen = (
     await call("POST", o(":generate"), {
       sample,
