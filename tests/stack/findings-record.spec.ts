@@ -42,16 +42,21 @@ const vcDir =
     ? "tests/findings/vc/5k"
     : "tests/findings/vc";
 const path = (...p: string[]) => join(process.cwd(), ...p);
-// How long a hunt's pass may take to end, a harness wait and no gate: the run it rides on (the detectors' measure phase),
-// the criteria pass (H1: plan §12, at most 5,000 anchor rows, 15 min at 1 request/s) and with the model the hunter's
-// 15 min wall and a minute to end (swarm.HunterWall). Observed on the 400 fund: 9 + 18 + 4 min; the 5k fund's run 1, with
-// its pass, took 32 min.
+// How long a run, and the hunt's pass it carries, may take: a harness wait and no gate. A run is the detectors' measure
+// phase, the criteria pass (H1: plan §12, at most 5,000 anchor rows, 15 min at 1 request/s), the full re-check of up to
+// 100 open leads on a new load (at most 16 reads each, so about 27 min at 1 request/s) and with the model the hunter's
+// 15 min wall and a minute to end (swarm.HunterWall). Observed: the 400 fund 9 + 18 + 4 min; the 5k fund's run 1 with
+// its pass 36 min and a run with a pass and 20 open leads 41 min.
+const runMinutes = process.env.FINDINGS_RECORD_SCALE === "5k" ? 90 : 60;
 const huntPassMinutes =
-  (process.env.FINDINGS_RECORD_SCALE === "5k" ? 60 : 30) + (model ? 16 : 0);
+  (process.env.FINDINGS_RECORD_SCALE === "5k" ? 90 : 30) + (model ? 16 : 0);
 
 test.describe.configure({ mode: "serial" });
-// A hunt over the 400-company fund takes ~20 minutes a run on the box, and a recording is several.
-test.setTimeout(8 * 60 * 60_000);
+// A hunt over the 400-company fund takes ~20 minutes a run on the box, and a recording is several; the 5k fund's eight
+// iterations make two runs of about 40 minutes each.
+test.setTimeout(
+  (process.env.FINDINGS_RECORD_SCALE === "5k" ? 16 : 8) * 60 * 60_000,
+);
 test.skip(!record, "FINDINGS_RECORD=acme|vc records the fixtures");
 
 const phases: string[] = [];
@@ -237,7 +242,7 @@ async function oweNow(hunt = false) {
 // published one of the load must be later than, for a load run again.
 async function published(
   loadId: string,
-  minutes = 60,
+  minutes = runMinutes,
   after = "",
 ): Promise<Json> {
   await oweNow();
