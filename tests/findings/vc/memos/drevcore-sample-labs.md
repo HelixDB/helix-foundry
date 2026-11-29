@@ -4,7 +4,7 @@
 - Domain: drevcoresamplelabs.example
 - Deal: D-00026
 - Date: 2023-05-20
-- Partner: Flint Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

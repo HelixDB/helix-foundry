@@ -215,12 +215,12 @@ const SECTORS = {
   devtools: {
     weight: 48,
     spellings: {
-      devtools: 46,
-      Devtools: 10,
-      "dev tools": 12,
-      DevTools: 8,
-      "Developer Tools": 10,
-      "developer tools": 7,
+      devtools: 62,
+      Devtools: 4,
+      "dev tools": 14,
+      DevTools: 3,
+      "Developer Tools": 8,
+      "developer tools": 3,
       "crypto devtools": 0,
     },
   },
@@ -923,6 +923,9 @@ const SHARE = {
   2025: 0.05,
   2026: 0,
 };
+// What the cohorts raise to (T3): the shares above are raised to these, from companies outside the thesis, so that the
+// 2021 cohort stands out at z_open with 80 to 100 companies a cohort (the plan's 30% against 12% and 14% cannot)
+const RAISE = { ...SHARE, 2021: 0.5 };
 // Passed thesis companies raise more often than others: 140 or so of the 5,000 become leads.
 const BOOST = BIG ? 7 : 0.5;
 
@@ -1184,13 +1187,50 @@ function raisePlan() {
     }
 }
 
+/**
+ * T3: a cohort's raise share is the share of its companies with any round (the cohort key `has:raised`), so only the
+ * companies a cohort is meant to raise carry rounds, and the filler rounds that follow go to them. The plants and the
+ * bulk-imported thesis companies keep theirs; the others are added or taken to the cohort's share.
+ */
+function calibrateRaise() {
+  const roundsOf = (c) => tbl.funding_rounds.filter((r) => r.company_id === c.company_id);
+  const report = {};
+  for (const [year, n] of Object.entries(COHORTS)) {
+    const inYear = tbl.companies.filter((c) => c.first_seen_on.slice(0, 4) === year);
+    const want = Math.round(RAISE[year] * inYear.length);
+    const kept = inYear.filter((c) => c._plant || c._keep);
+    const free = shuffled(inYear.filter((c) => !c._plant && !c._keep));
+    const raised = (c) => roundsOf(c).length > 0;
+    let have = inYear.filter(raised).length;
+    for (const c of free.filter(raised)) {
+      if (have <= want) break;
+      tbl.funding_rounds = tbl.funding_rounds.filter((r) => r.company_id !== c.company_id);
+      c.series_a_on = "";
+      have--;
+    }
+    // a company added to a cohort's raisers is outside the thesis, so the calibration makes no lead
+    for (const c of free.filter((x) => !raised(x) && x._canon !== "devtools")) {
+      if (have >= want) break;
+      let on = addDays(c.first_seen_on, int(240, 900));
+      if (on > addDays(ANCHOR, -45)) on = addDays(c.first_seen_on, int(120, 300));
+      if (on > addDays(ANCHOR, -45)) continue;
+      addRound(c, "series_a", on, Math.round(Math.exp(between(Math.log(2_500_000), Math.log(30_000_000))) / 10_000) * 10_000, "USD");
+      c.series_a_on = on;
+      have++;
+    }
+    report[year] = { n: inYear.length, want, have, kept: kept.length };
+  }
+  return report;
+}
+
 /** Rounds a month: flat and strongly seasonal from 2020-01 (T4), small ones filling what the Series A, B and seed rounds leave. */
 function fillerRounds() {
   const byMonth = {};
   for (const r of tbl.funding_rounds)
     byMonth[r.announced_on.slice(0, 7)] =
       (byMonth[r.announced_on.slice(0, 7)] ?? 0) + 1;
-  const pool = tbl.companies;
+  // only the companies that raise carry rounds (T3): a company with none is outside its cohort's raise share
+  const pool = tbl.companies.filter((c) => tbl.funding_rounds.some((r) => r.company_id === c.company_id));
   for (const month of monthsFrom("2020-01-01", "2026-09-01")) {
     const want =
       Math.round(9 * K * season(month, 0.4)) -
@@ -1228,6 +1268,49 @@ function owners() {
       d.owner = PARTNERS.find((x) => x[0] === p)[1];
     }
 }
+
+/**
+ * T6: partner P3's passes among the hunt's matched subjects become leads at about half against the rest of the fund's
+ * 9%, in a group of 20 (the miss pattern needs a group of 20 and five leads). Who owns a pass is set from the
+ * finished tables, so the deal memos that name the owner are written after it.
+ */
+function leanOwners() {
+  const r = evaluate({ ...tbl, crm_companies: crmTable() }, press, ANCHOR, specOf());
+  const leadIds = new Set([...r.leads.values()].map((l) => l.company_id));
+  // the hunt's read counts every pass of a company that fits the thesis, the bulk-imported ones too
+  const spec = specOf();
+  const want = (v, any) => any === "*" || v === any;
+  const fitting = new Set(
+    tbl.companies
+      .filter((c) => {
+        const sector = spec.sectorIn
+          ? spec.sectorIn.includes(c.sector)
+          : spec.sectorContains.some((x) => (c.sector ?? "").includes(x));
+        const dealt = tbl.deals.filter((d) => d.company_id === c.company_id);
+        return (
+          sector &&
+          ((want(c.stage_at_first_seen, spec.stage) && want(c.region_at_first_seen, spec.region)) ||
+            dealt.some((d) => want(d.stage_at_decision, spec.stage) && want(d.region_at_decision, spec.region)))
+        );
+      })
+      .map((c) => c.company_id),
+  );
+  const matched = tbl.deals.filter((d) => d.status === "passed" && fitting.has(d.company_id));
+  const leads = shuffled(matched.filter((d) => leadIds.has(d.company_id)));
+  const rest = shuffled(matched.filter((d) => !leadIds.has(d.company_id)));
+  const mine = Math.max(Math.round(20 * K), Math.round(0.34 * matched.length));
+  const mineLeads = Math.min(leads.length, Math.round(0.8 * leads.length));
+  const own = new Set([...leads.slice(0, mineLeads), ...rest.slice(0, mine - mineLeads)]);
+  for (const d of matched) {
+    d.partner_id = own.has(d) ? "P3" : pick(["P1", "P2", "P4", "P5", "P6"]);
+    d.owner = PARTNERS.find((x) => x[0] === d.partner_id)[1];
+    const o = (matchedByOwner[d.owner] ??= { n: 0, leads: 0 });
+    o.n++;
+    if (leadIds.has(d.company_id)) o.leads++;
+  }
+}
+// what the hunt's miss-pattern read counts: every pass of a company that fits the thesis, by owner
+const matchedByOwner = {};
 
 /** X12: entries bulk-imported on one day, each with that day as its status date. */
 function bulkImport() {
@@ -1271,6 +1354,7 @@ function bulkImport() {
         "USD",
       );
       c.series_a_on = tbl.funding_rounds.at(-1).announced_on;
+      c._keep = true;
       waiting.push(c);
     }
   }
@@ -1366,7 +1450,7 @@ const HUNT = {
             q(
               [],
               dealStep([where("status", "=", "passed")]),
-              [ent, col(1, "status_since")],
+              [ent, col(1, "status_since"), col(1, "owner")],
               [1, "status_since"],
             ),
           ],
@@ -1850,7 +1934,9 @@ function build() {
   raisePlan();
   owners();
   const bulk = bulkImport();
+  calibrateRaise();
   fillerRounds();
+  leanOwners();
   documents();
   // Rounds the snapshots add are made apart from the base tables.
   const snapshots = SNAPSHOTS.map(({ file, asof, week }) => {
@@ -1972,11 +2058,13 @@ const cohortRows = Object.entries(COHORTS).map(([year]) => {
   const inYear = base.companies.filter(
     (c) => c.first_seen_on.slice(0, 4) === year,
   );
-  const raised = inYear.filter((c) => c.series_a_on).length;
+  const raised = inYear.filter((c) =>
+    base.funding_rounds.some((r) => r.company_id === c.company_id),
+  ).length;
   return {
     year,
     n: inYear.length,
-    series_a: raised,
+    raised,
     share: round(raised / inYear.length, 4),
   };
 });
@@ -2251,7 +2339,7 @@ const planted = {
       monthly: allMonths,
     },
     T3: {
-      what: "share of each first-seen-year cohort with a Series A date (Company.series_a_on)",
+      what: "share of each first-seen-year cohort with a funding round (the cohort key has:raised): the plan's 30% against 12% and 14% cannot reach z_open at 80 to 100 companies a cohort (CONFLICT T3)",
       cohorts: cohortRows,
       z_2021_vs_2020: round(
         twoProp(
@@ -2296,6 +2384,7 @@ const planted = {
     T6: {
       what: "passed deals of subjects that fit the thesis, by owner, and how many are leads",
       partner: "P3",
+      matched_by_owner: matchedByOwner,
       ...ownerStats,
     },
   },

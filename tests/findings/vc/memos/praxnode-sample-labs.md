@@ -4,7 +4,7 @@
 - Domain: praxnodesamplelabs.example
 - Deal: D-00122
 - Date: 2020-07-10
-- Partner: Flint Partner
+- Partner: Alder Partner
 - Decision: Pass
 - Stage: seed; region: US
 

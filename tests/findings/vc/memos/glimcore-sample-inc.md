@@ -4,7 +4,7 @@
 - Domain: glimcoresampleinc.example
 - Deal: D-00161
 - Date: 2020-10-28
-- Partner: Ember Partner
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

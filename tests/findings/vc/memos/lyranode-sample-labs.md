@@ -4,7 +4,7 @@
 - Domain: lyranodesamplelabs.example
 - Deal: D-00008
 - Date: 2023-05-10
-- Partner: Alder Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

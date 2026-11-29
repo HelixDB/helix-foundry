@@ -4,7 +4,7 @@
 - Domain: ionoracksamplesystems.example
 - Deal: D-00005
 - Date: 2023-02-20
-- Partner: Flint Partner
+- Partner: Alder Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

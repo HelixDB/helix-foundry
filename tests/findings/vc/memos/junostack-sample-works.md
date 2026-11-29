@@ -4,7 +4,7 @@
 - Domain: junostacksampleworks.example
 - Deal: D-00140
 - Date: 2020-09-30
-- Partner: Flint Partner
+- Partner: Dune Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

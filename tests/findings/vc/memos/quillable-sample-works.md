@@ -4,7 +4,7 @@
 - Domain: quillablesampleworks.example
 - Deal: D-00097
 - Date: 2020-02-15
-- Partner: Birch Partner
+- Partner: Alder Partner
 - Decision: Pass
 - Stage: series_a; region: EU
 

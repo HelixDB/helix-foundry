@@ -4,7 +4,7 @@
 - Domain: fyldocksampleworks.example
 - Deal: D-00033
 - Date: 2018-04-16
-- Partner: Alder Partner
+- Partner: Dune Partner
 - Decision: Pass
 - Stage: pre_seed; region: US
 

@@ -4,7 +4,7 @@
 - Domain: glimbitsamplesystems.example
 - Deal: D-00023
 - Date: 2023-03-21
-- Partner: Flint Partner
+- Partner: Ember Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

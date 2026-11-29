@@ -216,6 +216,10 @@
                     {
                       "at": 1,
                       "prop": "status_since"
+                    },
+                    {
+                      "at": 1,
+                      "prop": "owner"
                     }
                   ],
                   "limit": 3,

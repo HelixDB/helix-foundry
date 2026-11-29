@@ -4,7 +4,7 @@
 - Domain: vyralinesamplesystems.example
 - Deal: D-00080
 - Date: 2020-03-25
-- Partner: Dune Partner
+- Partner: Ember Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

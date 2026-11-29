@@ -4,7 +4,7 @@
 - Domain: praxstersampleworks.example
 - Deal: D-00165
 - Date: 2021-01-18
-- Partner: Birch Partner
+- Partner: Ember Partner
 - Decision: Pass
 - Stage: seed; region: US
 

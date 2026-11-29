@@ -4,7 +4,7 @@
 - Domain: mirrohubsampleinc.example
 - Deal: D-00075
 - Date: 2019-11-27
-- Partner: Birch Partner
+- Partner: Alder Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

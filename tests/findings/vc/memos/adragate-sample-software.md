@@ -1,0 +1,17 @@
+# Investment memo: Adragate Sample Software
+
+- Company: Adragate Sample Software
+- Domain: adragatesamplesoftware.example
+- Deal: D-00055
+- Date: 2019-10-08
+- Partner: Birch Partner
+- Decision: Pass
+- Stage: seed; region: APAC
+
+## Summary
+
+Adragate Sample Software builds climate software. The partners met the founders and reviewed the product and the early customers. This is a made-up memo for the fund's sample pipeline.
+
+## Reasoning
+
+We pass for now. Main reason: market too small.

@@ -4,7 +4,7 @@
 - Domain: veloflowsampleinc.example
 - Deal: D-00025
 - Date: 2023-04-30
-- Partner: Flint Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: seed; region: EU
 
