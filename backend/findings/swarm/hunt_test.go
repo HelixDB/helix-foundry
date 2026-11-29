@@ -514,3 +514,37 @@ func TestHunterSaysWhyItKeptNoVariant(t *testing.T) {
 		t.Fatalf("the last refusal is %q", res.Refusal)
 	}
 }
+
+// budgetDry spends 150 requests on its first dry run and refuses the rest for the budget.
+type budgetDry struct{ used int }
+
+func (b *budgetDry) DryRun(ctx context.Context, g findings.GoalID, c findings.Criteria) (findings.DryRun, error) {
+	if b.used+150 > MaxHunterRequests {
+		return findings.DryRun{}, ErrDryBudget
+	}
+	b.used += 150
+	return newSubjects(4)(ctx, g, c)
+}
+
+func (b *budgetDry) Requests() int { return b.used }
+
+func TestHunterEndsWhenTheDryRunBudgetIsSpent(t *testing.T) {
+	first := variantCall("add_values", obj{"at": thesisAt, "values": []any{"Developer Tools"}}, "synonym")
+	second := variantCall("add_values", obj{"at": thesisAt, "values": []any{"dev tools"}}, "synonym")
+	ask := &scripted{steps: []step{turn(1, 1, first), turn(1, 1, second)}}
+	dry := &budgetDry{}
+	env, _, _ := huntEnv(t, ask, dry)
+	res, err := hunt(t, env, HuntContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stop != StopAnswered || res.Done != DoneBudget || !res.DryBudget || res.Requests != 150 || res.Tried != 2 {
+		t.Fatalf("%+v", res)
+	}
+	if len(res.Variants) != 1 || len(res.Refused) != 1 || res.Refused[0] != "dry_budget" {
+		t.Fatalf("variants %d refused %v", len(res.Variants), res.Refused)
+	}
+	if !strings.Contains(res.Refusal, "budget is spent") {
+		t.Fatalf("refusal %q", res.Refusal)
+	}
+}

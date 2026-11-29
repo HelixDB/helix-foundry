@@ -237,6 +237,11 @@ type HunterEnd struct {
 	// Tried is how many variants it proposed; Refused the reasons code refused them for.
 	Tried   int      `json:"tried"`
 	Refused []string `json:"refused,omitempty"`
+	// Requests is the Helix requests its dry runs made (at most swarm.MaxHunterRequests); DryBudget says they ran out and
+	// ended it. Seconds is how long the conversation took, its wall limit being 15 minutes.
+	Requests  int  `json:"requests,omitempty"`
+	DryBudget bool `json:"dry_budget,omitempty"`
+	Seconds   int  `json:"seconds,omitempty"`
 	// Refusal is the last refusal in the words the model was told. It can echo what the model wrote, so it goes to the
 	// log and never to coverage or the goal.
 	Refusal string `json:"-"`

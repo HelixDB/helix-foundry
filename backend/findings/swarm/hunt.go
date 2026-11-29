@@ -25,11 +25,21 @@ const (
 	// MaxVariantCalls is how many variants a hunter may try, MaxVariantsKept how many it keeps (most new subjects first).
 	MaxVariantCalls = 5
 	MaxVariantsKept = 3
+	// MaxHunterRequests is the Helix requests the hunter's dry runs may make in all (§12: about 100 to 200 for a hunter).
+	// Background reads are paced at one a second, so this is also the most time they take.
+	MaxHunterRequests = 200
 	// MaxHuntContext is the bytes of the opening context (about 24k tokens).
 	MaxHuntContext = 72 << 10
 	// MaxDismissedLeads is how many dismissed leads the opening context lists.
 	MaxDismissedLeads = 200
 )
+
+// ErrDryBudget is a dry run's answer when it would pass MaxHunterRequests: the hunter's variants stop there.
+var ErrDryBudget = errors.New("the hunter's dry-run request budget is spent")
+
+// RequestCounter is what a DryRunner may also be: it says how many Helix requests its dry runs have made, which
+// HuntResult reports.
+type RequestCounter interface{ Requests() int }
 
 // Category is a categorical property's most common values, so a synonym ("Developer Tools" for "devtools") can be
 // seen in the data.
@@ -116,11 +126,14 @@ type HuntResult struct {
 	// Refusal is the last refusal in the words the model was told, for a log: they can echo what it wrote, so never a page.
 	Refusal string
 	// Tried is how many variants it proposed.
-	Tried    int
-	Calls    int
-	Reads    int
-	Spent    int64
-	Sections SectionSpend
+	Tried int
+	// Requests is the Helix requests its dry runs made; DryBudget says they ran out (the hunter ended on them).
+	Requests  int
+	DryBudget bool
+	Calls     int
+	Reads     int
+	Spent     int64
+	Sections  SectionSpend
 }
 
 const hunterGuide = `You are a hunter for a standing search: a hunt goal with owner-confirmed criteria. Code already screens every
@@ -373,6 +386,7 @@ type variantTool struct {
 	hunt    findings.Hunt
 	known   map[string]string // fingerprint → pending | dismissed | proposed
 	tried   int
+	spent   bool // the dry-run request budget ran out: no more variants
 	kept    []findings.Variant
 	refused []string
 	last    string
@@ -385,6 +399,9 @@ func (v *variantTool) refuse(reason, why string) toolResult {
 }
 
 func (v *variantTool) run(ctx context.Context, input json.RawMessage) toolResult {
+	if v.spent {
+		return toolResult{content: `{"error":"variant: the dry-run budget is spent; call done"}`, isErr: true, end: true}
+	}
 	if v.tried >= MaxVariantCalls {
 		return fail("variant: %d variants tried; call done", MaxVariantCalls)
 	}
@@ -423,7 +440,13 @@ func (v *variantTool) run(ctx context.Context, input json.RawMessage) toolResult
 	dry, err := v.a.env.Dry.DryRun(ctx, v.goal.ID, crit)
 	if err != nil {
 		var re *ReadError
-		if errors.As(err, &re) {
+		switch {
+		case errors.Is(err, ErrDryBudget):
+			v.spent = true
+			v.refused = append(v.refused, "dry_budget")
+			v.last = "the dry-run budget is spent"
+			return toolResult{content: `{"error":"variant: the dry-run budget is spent; the variants you have kept stand"}`, isErr: true, end: true}
+		case errors.As(err, &re):
 			v.a.readErr, v.a.fatal = re, StopReadFailed
 			return toolResult{end: true}
 		}
@@ -513,8 +536,14 @@ func RunHunter(ctx context.Context, env Env, in HuntIn) (HuntResult, error) {
 		return fail("there is no tool %q", u.Name)
 	}
 	stop := a.converse(ctx, huntFirst(a, in))
-	res := HuntResult{Variants: vt.kept, Registered: a.registered, Done: done, Stop: stop, End: a.end(stop), ReadErr: a.readErr,
+	if vt.spent && done == "" {
+		done = DoneBudget
+	}
+	res := HuntResult{Variants: vt.kept, Registered: a.registered, Done: done, Stop: stop, DryBudget: vt.spent, End: a.end(stop), ReadErr: a.readErr,
 		Refused: vt.refused, Refusal: vt.last, Tried: vt.tried, Calls: a.calls, Reads: a.reads, Spent: purse.Spent(), Sections: a.sections}
+	if c, ok := env.Dry.(RequestCounter); ok {
+		res.Requests = c.Requests()
+	}
 	if stop == StopStarved {
 		res.Starve = &Starve{PartHunter, a.starve}
 	}

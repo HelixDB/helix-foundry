@@ -149,7 +149,8 @@ func (m *ModelHalf) Hunt(ctx context.Context, e Env, in HuntIn) (HuntOut, error)
 		return HuntOut{}, err
 	}
 	out := HuntOut{Registered: len(res.Registered), End: string(res.End), Ended: &HunterEnd{
-		Stop: string(res.Stop), Done: string(res.Done), Calls: res.Calls, Reads: res.Reads, Tried: res.Tried, Refused: res.Refused, Refusal: res.Refusal}}
+		Stop: string(res.Stop), Done: string(res.Done), Calls: res.Calls, Reads: res.Reads, Tried: res.Tried, Refused: res.Refused, Refusal: res.Refusal,
+		Requests: res.Requests, DryBudget: res.DryBudget}}
 	if res.Starve != nil {
 		out.Starved = res.Starve.String()
 	}
@@ -385,6 +386,15 @@ func (s swarmNotebook) Register(ctx context.Context, h findings.Hypothesis) erro
 
 // swarmDry is the worker's dry run as the hunter calls it: a failed read in the swarm's words.
 type swarmDry struct{ d DryRunner }
+
+// Requests is the Helix requests the dry runs made, when the worker's runner counts them (swarm.RequestCounter).
+func (s swarmDry) Requests() int {
+	c, ok := s.d.(interface{ Requests() int })
+	if !ok {
+		return 0
+	}
+	return c.Requests()
+}
 
 func (s swarmDry) DryRun(ctx context.Context, goal findings.GoalID, variant findings.Criteria) (findings.DryRun, error) {
 	dry, err := s.d.DryRun(ctx, goal, variant)

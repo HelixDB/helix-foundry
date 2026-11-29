@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/findings/swarm"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -213,6 +214,8 @@ func TestVariantDryRunCountsNewSubjects(t *testing.T) {
 	fx.db.hunts[0].Weekly = true
 	s := withSwarm(fx, &scriptedSwarm{})
 	var dry findings.DryRun
+	var first, second int
+	var budgetErr error
 	s.hunt = func(ctx context.Context, env Env, in HuntIn) (HuntOut, error) {
 		confirmed, err := findings.ParseCriteria([]byte(vcCriteria()))
 		require.NoError(t, err)
@@ -222,6 +225,14 @@ func TestVariantDryRunCountsNewSubjects(t *testing.T) {
 		require.NoError(t, err)
 		_, err = env.Dry.DryRun(ctx, "no-such-goal", variant)
 		assert.Error(t, err)
+		d := env.Dry.(*dryRunner)
+		first = d.Requests()
+		_, err = d.DryRun(ctx, in.Goal.ID, variant)
+		require.NoError(t, err)
+		second = d.Requests() - first
+		d.limit = d.used + 1
+		_, err = d.DryRun(ctx, in.Goal.ID, variant)
+		budgetErr = err
 		return HuntOut{End: "done"}, nil
 	}
 	fx.run(model.FoundryFindingsHunt)
@@ -229,6 +240,9 @@ func TestVariantDryRunCountsNewSubjects(t *testing.T) {
 	assert.Equal(t, []findings.EntityRef{{Type: "Company", ID: "c7"}}, dry.Samples)
 	assert.Equal(t, uint32(2), dry.Counts["confirmed"])
 	assert.Equal(t, uint32(3), dry.Counts["variant"])
+	assert.Positive(t, first)
+	assert.Less(t, second, first, "the confirmed criteria's verdicts on the subjects already screened are not read again")
+	assert.ErrorIs(t, budgetErr, swarm.ErrDryBudget, "a dry run that would pass the request budget reads nothing more")
 }
 
 // A hunt read the gateway refuses leaves the pass for a later run: it is not recorded and the run is incomplete.

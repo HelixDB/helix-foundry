@@ -1,13 +1,16 @@
 package foundryfindingsworker
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/findings/swarm"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -61,6 +64,7 @@ func (rc *runCtx) hunter(ctx context.Context, d model.FoundryHuntDue, g findings
 		return err
 	}
 	in.Dismissed = exclusions
+	began := time.Now()
 	res, err := rc.r.swarm.Hunt(ctx, env, in)
 	var re *ReadError
 	switch {
@@ -75,9 +79,10 @@ func (rc *runCtx) hunter(ctx context.Context, d model.FoundryHuntDue, g findings
 	}
 	rc.usd = env.Ledger.(*spendLedger).Spent()
 	if e := res.Ended; e != nil {
+		e.Seconds = int(time.Since(began).Seconds())
 		out.Hunter = e
 		log.From(ctx).Info("hunter ended", "goal", g.ID, "stop", e.Stop, "done", e.Done, "calls", e.Calls, "reads", e.Reads, "tried", e.Tried,
-			"refused", e.Refused, "kept", len(res.Variants), "last_refusal", e.Refusal)
+			"refused", e.Refused, "kept", len(res.Variants), "last_refusal", e.Refusal, "requests", e.Requests, "seconds", e.Seconds, "dry_budget", e.DryBudget)
 	}
 	switch res.End {
 	case "stale":
@@ -167,6 +172,14 @@ func (rc *runCtx) refuteLeads(ctx context.Context, g findings.Goal, p *pass) err
 // criteria do not; at most five are named.
 func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant findings.Criteria) (findings.DryRun, error) {
 	rc := d.rc
+	// readItems is rc.readAll within the hunter's request budget: a dry run that would pass it reads nothing more
+	readItems := func(items []json.RawMessage) ([]findings.Outcome, error) {
+		if d.used+len(items) > cmp.Or(d.limit, swarm.MaxHunterRequests) {
+			return nil, swarm.ErrDryBudget
+		}
+		d.used += len(items)
+		return rc.readAll(ctx, items)
+	}
 	g, ok := rc.goalOf(string(goal))
 	if !ok {
 		return findings.DryRun{}, fmt.Errorf("goal %s is not an active hunt", goal)
@@ -181,7 +194,7 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 			if err != nil {
 				return findings.DryRun{}, err
 			}
-			res, err := rc.readAll(ctx, []json.RawMessage{read})
+			res, err := readItems([]json.RawMessage{read})
 			if err != nil {
 				return findings.DryRun{}, err
 			}
@@ -201,9 +214,19 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 			}
 		}
 	}
-	passing := func(c findings.Criteria) (map[string]bool, error) {
+	// passing screens ids with c; the confirmed criteria's verdicts are kept for the pass, so each later variant
+	// screens only the subjects no earlier one reached
+	passing := func(c findings.Criteria, ids []string, known map[string]bool) (map[string]bool, error) {
 		out := map[string]bool{}
-		for page := range slices.Chunk(subjects, findings.ScreenPage) {
+		var todo []string
+		for _, id := range ids {
+			if v, ok := known[id]; ok {
+				out[id] = v
+			} else {
+				todo = append(todo, id)
+			}
+		}
+		for page := range slices.Chunk(todo, findings.ScreenPage) {
 			reads, err := c.ScreenReads(page)
 			if err != nil {
 				return nil, err
@@ -212,7 +235,7 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 			for i, r := range reads {
 				items[i] = r.Read
 			}
-			res, err := rc.readAll(ctx, items)
+			res, err := readItems(items)
 			if err != nil {
 				return nil, err
 			}
@@ -225,8 +248,11 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 				return nil, err
 			}
 			for _, v := range verdicts {
-				if v.Verdict == findings.ScreenPass {
-					out[v.ID] = true
+				out[v.ID] = v.Verdict == findings.ScreenPass
+			}
+			if known != nil {
+				for _, id := range page {
+					known[id] = out[id]
 				}
 			}
 		}
@@ -235,15 +261,26 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 	if len(subjects) == 0 {
 		return findings.DryRun{Counts: map[string]uint32{"variant": 0, "confirmed": 0}}, nil
 	}
-	withVariant, err := passing(variant)
+	withVariant, err := passing(variant, subjects, nil)
 	if err != nil {
 		return findings.DryRun{}, err
 	}
-	withConfirmed, err := passing(confirmed)
+	if d.confirmed == nil {
+		d.confirmed = map[string]bool{}
+	}
+	withConfirmed, err := passing(confirmed, subjects, d.confirmed)
 	if err != nil {
 		return findings.DryRun{}, err
 	}
-	dry := findings.DryRun{Counts: map[string]uint32{"variant": uint32(len(withVariant)), "confirmed": uint32(len(withConfirmed))}}
+	count := func(m map[string]bool) (n uint32) {
+		for _, pass := range m {
+			if pass {
+				n++
+			}
+		}
+		return n
+	}
+	dry := findings.DryRun{Counts: map[string]uint32{"variant": count(withVariant), "confirmed": count(withConfirmed)}}
 	for _, id := range subjects {
 		if withVariant[id] && !withConfirmed[id] {
 			dry.New++
@@ -255,5 +292,14 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 	return dry, nil
 }
 
-// dryRunner is the Env's DryRunner.
-type dryRunner struct{ rc *runCtx }
+// dryRunner is the Env's DryRunner: one per hunter run, which keeps the Helix requests its dry runs have made and the
+// confirmed criteria's verdicts on the subjects they screened.
+type dryRunner struct {
+	rc        *runCtx
+	used      int
+	limit     int // swarm.MaxHunterRequests when zero
+	confirmed map[string]bool
+}
+
+// Requests is how many Helix requests the dry runs made (swarm.RequestCounter).
+func (d *dryRunner) Requests() int { return d.used }
