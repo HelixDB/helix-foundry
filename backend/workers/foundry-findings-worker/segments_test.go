@@ -1,0 +1,136 @@
+package foundryfindingsworker
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+// segmentsRun is a run whose plan states sources of `gaps` source gaps, long type names making each of the keys the
+// run plans for them `width` bytes or so; the engine plans the first key of each `measures` read it is asked.
+func segmentsRun(t *testing.T, gaps, width int) (*fixture, *runCtx, []string) {
+	t.Helper()
+	fx := newFixture(t)
+	rc := fx.rcFor()
+	rc.load = loadRef{WorkspaceID: wsID, OntologyID: ontID, LoadID: loadID}
+	rc.state = findings.LoadState{LoadID: fx.db.state.LoadID, Rev: fx.db.state.Rev}
+	rc.rd = &background{client: fx.read, db: fx.db, load: rc.load, state: rc.state, asked: rc.asked}
+	rc.adhocKeys, rc.adhocShapes = map[string]bool{}, map[string]bool{}
+	for i := range gaps {
+		ty := fmt.Sprintf("T%04d%s", i, strings.Repeat("x", width))
+		rc.plan.Measures = append(rc.plan.Measures, findings.Planned{Key: "gap|" + ty + "|src_a|src_b", Family: model.FamilySourceGap})
+	}
+	fx.read.answerFn = func(item string) (string, bool) {
+		var read struct {
+			Measures struct{ Keys []string }
+		}
+		if err := json.Unmarshal([]byte(item), &read); err != nil || len(read.Measures.Keys) == 0 {
+			return countAnswer(1), strings.HasPrefix(item, `{"query":`)
+		}
+		return fmt.Sprintf(`{"kind":"measures","measures":[{"measure_key":%q,"identity":%q,"family":"source_gap","types":[],"query":%s,"more":[],"terminal":"store","time_dependent":false,"sources":[],"requests":1,"basis":"b"}],"preds":[],"fills":{},"ends":{},"left_out":0,"refused":[]}`,
+			read.Measures.Keys[0], read.Measures.Keys[0], countQuery("Invoice", read.Measures.Keys[0])), true
+	}
+	return fx, rc, findings.StatedKeys(rc.plan.Measures)
+}
+
+// measuresAsked are the keys each `measures` read of the run asked, and the bytes of the read as it was sent.
+func measuresAsked(t *testing.T, fx *fixture) (reads [][]string, sizes []int) {
+	t.Helper()
+	for _, c := range fx.read.calls {
+		for _, it := range c.Items {
+			if !strings.HasPrefix(it, `{"measures":`) {
+				continue
+			}
+			var read struct {
+				Measures struct{ Keys []string }
+			}
+			require.NoError(t, json.Unmarshal([]byte(it), &read))
+			reads = append(reads, read.Measures.Keys)
+			sizes = append(sizes, len(it)+2) // the call's array
+		}
+	}
+	return reads, sizes
+}
+
+// The keys of a fund's second run, past the size of a read, are asked once each, in order, in reads within both limits.
+func TestSegmentsAskManyKeysInSeveralReads(t *testing.T) {
+	fx, rc, planned := segmentsRun(t, 600, 60)
+	require.Greater(t, len(planned), ontologyagent.MaxMeasureKeys)
+	require.Greater(t, len(strings.Join(planned[:ontologyagent.MaxMeasureKeys], `","`)), ontologyagent.MaxReadsBytes)
+
+	sel, byKey := findings.Selection{}, map[string]findings.Planned{}
+	require.NoError(t, rc.segments(t.Context(), nil, map[string]findings.Measure{}, byKey, &sel))
+
+	reads, sizes := measuresAsked(t, fx)
+	require.Greater(t, len(reads), 1)
+	var asked []string
+	for i, keys := range reads {
+		assert.LessOrEqual(t, len(keys), ontologyagent.MaxMeasureKeys)
+		assert.LessOrEqual(t, sizes[i], ontologyagent.MaxReadsBytes)
+		asked = append(asked, keys...)
+	}
+	assert.Equal(t, planned[:ontologyagent.MaxMeasureKeys], asked, "each planned key once, in order")
+	assert.Len(t, rc.adhocKeys, ontologyagent.MaxMeasureKeys)
+	for _, keys := range reads {
+		assert.Contains(t, byKey, keys[0], "the plan of every read is merged")
+	}
+	assert.Equal(t, uint32(len(sel.Picked)), rc.rd.Requests(), "every read counts against the day's requests as a call does")
+}
+
+func TestSegmentsAskFewKeysInOneRead(t *testing.T) {
+	fx, rc, planned := segmentsRun(t, 3, 5)
+	require.Len(t, planned, 6)
+	require.NoError(t, rc.segments(t.Context(), nil, map[string]findings.Measure{}, map[string]findings.Planned{}, &findings.Selection{}))
+	reads, _ := measuresAsked(t, fx)
+	assert.Equal(t, [][]string{planned}, reads)
+}
+
+func TestSegmentsWithNoKeysAskNothing(t *testing.T) {
+	fx, rc, _ := segmentsRun(t, 0, 5)
+	require.NoError(t, rc.segments(t.Context(), nil, map[string]findings.Measure{}, map[string]findings.Planned{}, &findings.Selection{}))
+	assert.Zero(t, fx.read.callCount())
+}
+
+// A read that is refused leaves its keys out and the others are asked on; a load that moved or a database that is
+// paused ends the run with no read after.
+func TestSegmentsReadsThatFailOnTheSecondBatch(t *testing.T) {
+	t.Run("a refusal leaves that read's keys out", func(t *testing.T) {
+		fx, rc, _ := segmentsRun(t, 600, 200)
+		fx.read.failCall[2] = status.Error(codes.InvalidArgument, "not a read")
+		byKey := map[string]findings.Planned{}
+		require.NoError(t, rc.segments(t.Context(), nil, map[string]findings.Measure{}, byKey, &findings.Selection{}))
+		reads, _ := measuresAsked(t, fx)
+		require.Greater(t, len(reads), 2, "the reads after the refused one are asked")
+		assert.Contains(t, byKey, reads[0][0])
+		assert.NotContains(t, byKey, reads[1][0])
+		assert.Contains(t, byKey, reads[2][0])
+	})
+	t.Run("a load that moved ends the run", func(t *testing.T) {
+		fx, rc, _ := segmentsRun(t, 600, 200)
+		fx.db.stateAt = map[int]model.FoundryFindingsLoadState{3: {LoadID: fx.db.state.LoadID, Rev: fx.db.state.Rev + 1}}
+		err := rc.segments(t.Context(), nil, map[string]findings.Measure{}, map[string]findings.Planned{}, &findings.Selection{})
+		assert.ErrorIs(t, err, ErrStale)
+		reads, _ := measuresAsked(t, fx)
+		assert.Len(t, reads, 1, "nothing is asked of a load that moved")
+	})
+	t.Run("a paused database ends the run", func(t *testing.T) {
+		fx, rc, _ := segmentsRun(t, 600, 200)
+		fx.read.failCall[2] = status.Error(codes.FailedPrecondition, "paused")
+		err := rc.segments(t.Context(), nil, map[string]findings.Measure{}, map[string]findings.Planned{}, &findings.Selection{})
+		var stop *stopErr
+		require.ErrorAs(t, err, &stop)
+		assert.Equal(t, model.FoundryFindingsPaused, stop.status)
+		reads, _ := measuresAsked(t, fx)
+		assert.Len(t, reads, 2)
+	})
+}

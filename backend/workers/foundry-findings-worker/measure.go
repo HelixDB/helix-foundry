@@ -154,16 +154,17 @@ func (rc *runCtx) measure(ctx context.Context) error {
 	return nil
 }
 
-// maxSegmentKeys bounds the segmented windows a run plans: five windows of each of five values of a categorical
-// prop, so eight (type, date prop, prop) triples. A run adds these to its 200 measures.
+// maxSegmentKeys bounds the segmented windows and source counts a run reads of those its keys plan.
 const maxSegmentKeys = 200
 
 // segments plans and reads the measures the engine's catalogue does not name: the segmented windows
 // (segment_trend) and the segmented volume series (long_trend, a value's share of the total) of what the run
 // measured, which depend on the values a load holds, and the counts of what each source states (the denominators of
-// the planned source gaps). They are added to the run's selection
-// and saved with it. A refusal or a failed plan leaves them out, as a measure the run could not read; a stale
-// load, a paused or busy database ends the run as any read does.
+// the planned source gaps). They are added to the run's selection and saved with it. At most
+// ontologyagent.MaxMeasureKeys keys are planned, in as many `measures` reads as keep each within
+// ontologyagent.MaxMeasureKeys keys and ontologyagent.MaxReadsBytes bytes, in order; each is a call of the run's
+// budget. A refusal or a failed plan leaves that read's keys out, as measures the run could not read; a stale load,
+// a paused or busy database ends the run as any read does.
 func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.Measure, byKey map[string]findings.Planned, sel *findings.Selection) error {
 	have := make(map[string]findings.Measure, len(last)+len(fresh))
 	maps.Copy(have, last)
@@ -178,54 +179,72 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 	for _, k := range keys {
 		rc.adhocKeys[k] = true
 	}
-	item, err := ontologyagent.NewReads(ontologyagent.MeasuresRead{Keys: keys})
-	if err != nil {
-		return err
-	}
-	raw, err := json.Marshal(item)
-	if err != nil {
-		return err
-	}
-	var items []json.RawMessage
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return err
-	}
-	reply, err := rc.rd.Read(ctx, items[:1])
-	var re *ReadError
-	switch {
-	case errors.Is(err, ErrStale):
-		return ErrStale
-	case errors.As(err, &re) && (re.Why == ReadPaused || re.Why == ReadBusy):
-		return rc.stopFor(err)
-	case err != nil || reply.Overlapped:
-		return nil
-	}
-	answered, ok := reply.Outcomes[0].(findings.Answered)
-	if !ok {
-		return nil
-	}
-	plan, err := findings.ParsePlan(answered.Answer)
-	if err != nil {
-		return nil
+	// a read is `[{"measures":{"keys":[` and `]}}]` around the keys, each quoted and followed by a comma
+	var batches [][]string
+	const empty = len(`[{"measures":{"keys":[]}}]`)
+	size := empty
+	for _, k := range keys {
+		quoted, err := json.Marshal(k)
+		if err != nil {
+			return err
+		}
+		if n := len(batches); n == 0 || len(batches[n-1]) == ontologyagent.MaxMeasureKeys || size+len(quoted)+1 > ontologyagent.MaxReadsBytes {
+			batches = append(batches, nil)
+			size = empty
+		}
+		batches[len(batches)-1] = append(batches[len(batches)-1], k)
+		size += len(quoted) + 1
 	}
 	wanted := make(map[string]bool, len(keys))
 	for _, k := range keys {
 		wanted[k] = true
 	}
 	var planned, series []findings.Planned
-	for _, p := range plan.Measures {
-		if !wanted[p.Key] || p.Family != model.FamilySegmentTrend && p.Family != model.FamilySourceGap {
+	for _, batch := range batches {
+		item, err := ontologyagent.NewReads(ontologyagent.MeasuresRead{Keys: batch})
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(item)
+		if err != nil {
+			return err
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return err
+		}
+		reply, err := rc.rd.Read(ctx, items[:1])
+		var re *ReadError
+		switch {
+		case errors.Is(err, ErrStale):
+			return ErrStale
+		case errors.As(err, &re) && (re.Why == ReadPaused || re.Why == ReadBusy):
+			return rc.stopFor(err)
+		case err != nil || reply.Overlapped:
 			continue
 		}
-		// the engine files every segmented key under segment_trend; a segment of a series is a long trend's share
-		if seg, ok := findings.ParseSegmented(p.Key); ok && strings.HasPrefix(seg.Of, "series|") {
-			p.Family = model.FamilyLongTrend
-			series = append(series, p)
-		} else {
-			planned = append(planned, p)
+		answered, ok := reply.Outcomes[0].(findings.Answered)
+		if !ok {
+			continue
 		}
-		byKey[p.Key] = p
-		rc.adhocShapes[shapeOf(p.Read())] = true
+		plan, err := findings.ParsePlan(answered.Answer)
+		if err != nil {
+			continue
+		}
+		for _, p := range plan.Measures {
+			if !wanted[p.Key] || p.Family != model.FamilySegmentTrend && p.Family != model.FamilySourceGap {
+				continue
+			}
+			// the engine files every segmented key under segment_trend; a segment of a series is a long trend's share
+			if seg, ok := findings.ParseSegmented(p.Key); ok && strings.HasPrefix(seg.Of, "series|") {
+				p.Family = model.FamilyLongTrend
+				series = append(series, p)
+			} else {
+				planned = append(planned, p)
+			}
+			byKey[p.Key] = p
+			rc.adhocShapes[shapeOf(p.Read())] = true
+		}
 	}
 	planned = segmentOrder(planned, last, rc.open, rc.state)
 	planned = planned[:min(len(planned), maxSegmentKeys)]
