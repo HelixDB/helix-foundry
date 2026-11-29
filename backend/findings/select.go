@@ -225,10 +225,10 @@ func Select(in SelectIn) Selection {
 	return sel
 }
 
-// cohortRanks orders the cohorts a run reads when its bound (maxCohorts) cuts the others: the cohorts of the date
-// entities arrive on (the type's volume series, once measured) before those of the dates their life runs through,
-// and within a born date the ones whose outcome is a link the entities have ("raised", "where are they now") before
-// the ones that group by a prop. The rest keep the catalogue's order.
+// cohortRanks orders the cohorts a run reads when its bound (maxCohorts) cuts the others: those whose outcome is a link
+// the entities have ("raised", "where are they now") before the ones that group by a prop, and in each the cohorts of
+// the date entities arrive on (the type's volume series, once measured) before those of the dates their life runs
+// through. The rest keep the catalogue's order.
 func cohortRanks(cands []Planned, last map[string]Measure) map[string]int {
 	var ms []Measure
 	for _, m := range last {
@@ -267,11 +267,10 @@ func cohortRanks(cands []Planned, last map[string]Measure) map[string]int {
 		if !ok {
 			place = len(byType[parts[1]]) // a date no series measured goes after the ones that were
 		}
-		rank := 2 * place
+		out[p.Key] = place
 		if !strings.HasPrefix(parts[4], "has:") {
-			rank++
+			out[p.Key] += 1 << 10 // what a type's entities have comes before what they say
 		}
-		out[p.Key] = rank
 	}
 	return out
 }
@@ -496,23 +495,32 @@ func ShownSpans(last map[string]Measure) map[string]bool {
 	return out
 }
 
-// HistoryKeys are the quarterly series to read beside the monthly volume series of each type whose rows reach back
-// beyond the monthly window (its "before" bucket holds at least NMin): ten years of quarters show where a history
-// starts, which five years of months cannot. The engine's catalogue plans months alone, and a caller names the
-// quarters; only the volume series is read at the coarser grain (the monthly one stays the one that tells trends and
-// steps, see longSeries.coarse).
+// HistoryKeys are the quarterly series to read beside the monthly ones of each type's volume series and of each date a
+// cohort is born on, whose rows reach back beyond the monthly window (its "before" bucket holds at least NMin): ten
+// years of quarters show where a history starts and total the old cohorts of a `has:` outcome, which five years of
+// months cannot. The engine's catalogue plans months alone, and a caller names the quarters; the monthly series stays
+// the one that tells trends and steps (see longSeries.coarse). planned are the catalogue's measures, whose cohorts name
+// the dates.
 //
-//	HistoryKeys(cur) // ["series|Deal|sourced_on|quarter|count"]
-func HistoryKeys(cur map[string]Measure) []string {
+//	HistoryKeys(cur, plan.Measures) // ["series|Deal|sourced_on|quarter|count"]
+func HistoryKeys(cur map[string]Measure, planned []Planned) []string {
+	want := map[string]bool{} // monthly series keys to read by the quarter
 	best := map[string]rawRank{}
 	for _, r := range rawRanks(slices.Collect(maps.Values(cur))) {
 		if b, ok := best[r.ty]; !ok || r.outranks(b) {
 			best[r.ty] = r
 		}
 	}
+	for _, r := range best {
+		want[r.key] = true
+	}
+	for _, p := range planned {
+		if parts := KeyParts(p.Key); p.Family == model.FamilyCohort && len(parts) == 5 && strings.HasPrefix(parts[4], "has:") {
+			want[strings.Join([]string{"series", parts[1], parts[2], string(GrainMonth), "count"}, "|")] = true
+		}
+	}
 	var out []string
-	for _, ty := range slices.Sorted(maps.Keys(best)) {
-		key := best[ty].key
+	for _, key := range slices.Sorted(maps.Keys(want)) {
 		parts := KeyParts(key)
 		if Grain(parts[3]) != GrainMonth {
 			continue

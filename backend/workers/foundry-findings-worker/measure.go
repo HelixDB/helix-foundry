@@ -201,7 +201,7 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 		}
 	}
 	windows = append(movedFirst, others...)
-	history := findings.HistoryKeys(have)
+	history := findings.HistoryKeys(have, rc.plan.Measures)
 	keys := slices.Concat(findings.StatedKeys(rc.plan.Measures), history, shares, windows)
 	if len(keys) == 0 {
 		return nil

@@ -327,13 +327,13 @@ func TestHistoryKeysAreTheQuarterlyVolumeSeriesOfTypesWithRowsBeforeTheWindow(t 
 	} {
 		cur[m.Key] = m
 	}
-	require.Equal(t, []string{"series|Deal|sourced_on|quarter|count"}, HistoryKeys(cur))
+	require.Equal(t, []string{"series|Deal|sourced_on|quarter|count"}, HistoryKeys(cur, nil))
 	// once the quarterly one is measured, the type's volume series is still the monthly one
 	q := measure("series|Deal|sourced_on|quarter|count", model.FamilyLongTrend, []string{"Deal"}, seriesAnswer(GrainQuarter, "2016-10-01", "2026-10-01", []string{"2026-Q3"}, []int{42}, 0), newState, today)
 	cur[q.Key] = q
-	require.Equal(t, []string{"series|Deal|sourced_on|quarter|count"}, HistoryKeys(cur))
+	require.Equal(t, []string{"series|Deal|sourced_on|quarter|count"}, HistoryKeys(cur, nil))
 	cur["series|Deal|sourced_on|month|count"] = Measure{Key: "series|Deal|sourced_on|month|count", Identity: IdentityOf("series|Deal|sourced_on|month|count"), Family: model.FamilyLongTrend, Outcome: Failed{}}
-	require.Equal(t, []string{"series|Deal|created_at|quarter|count"}, HistoryKeys(cur), "a series that failed is no volume series")
+	require.Equal(t, []string{"series|Deal|created_at|quarter|count"}, HistoryKeys(cur, nil), "a series that failed is no volume series")
 }
 
 // T3: three cohorts a run cut the 74 the catalogue plans. The cohorts of the date companies arrive on, by a link they
@@ -369,7 +369,14 @@ func TestCohortsOfTheArrivalDateAndOfLinksAreReadFirst(t *testing.T) {
 	}
 	require.Equal(t, []string{
 		"cohort|Company|first_seen_on|year|has:raised:out:FundingRound",
+		"cohort|Company|created_at|year|has:raised:out:FundingRound",
 		"cohort|Company|first_seen_on|year|prop:region",
-		"cohort|Company|first_seen_on|year|prop:sector",
-	}, keys(last)[:3], "the date they arrive on, its link first")
+	}, keys(last)[:3], "the links of every date first, the date they arrive on before the others")
+	// the dates a cohort of a link is born on are read by the quarter too, for the totals of the old cohorts
+	cur := map[string]Measure{}
+	for k, m := range last {
+		cur[k] = m
+	}
+	cur["series|Company|press_round_on|month|count"] = series("series|Company|press_round_on|month|count", 3)
+	require.Equal(t, []string{"series|Company|created_at|quarter|count", "series|Company|first_seen_on|quarter|count"}, HistoryKeys(cur, ms))
 }
