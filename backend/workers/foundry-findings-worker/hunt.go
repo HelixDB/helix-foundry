@@ -681,6 +681,21 @@ func (rc *runCtx) leadInput(g findings.Goal, h findings.Hunt, subject string, ou
 	}
 }
 
+// derive is Criteria.Derive with the lead's cite: the derivation names the read that cites its success date, which is
+// made and given back. A cite that could not be read leaves the lead without it (a stale load or a pause ends the run).
+func (rc *runCtx) derive(ctx context.Context, crit findings.Criteria, in findings.LeadInput) (findings.Derivation, error) {
+	d, err := crit.Derive(in)
+	if err != nil || d.Candidate == nil || d.Cite == nil {
+		return d, err
+	}
+	res, err := rc.readAll(ctx, []json.RawMessage{d.Cite})
+	if err != nil {
+		return d, rc.leadReadErr(err)
+	}
+	in.Outcomes[findings.CiteID] = res[0]
+	return crit.Derive(in)
+}
+
 // subjectReads reads every criterion query of a subject (at most 16) at a day, by evidence id.
 func (rc *runCtx) subjectReads(ctx context.Context, crit findings.Criteria, subject string, asked findings.Day) (map[findings.EvidenceID]findings.Outcome, error) {
 	reads, err := crit.SubjectReads(subject)
@@ -727,7 +742,7 @@ func (rc *runCtx) recheckLead(ctx context.Context, g findings.Goal, h findings.H
 		return rc.leadReadErr(err)
 	}
 	in := rc.leadInput(g, h, l.subject, outcomes)
-	d, err := h.Criteria.Derive(in)
+	d, err := rc.derive(ctx, h.Criteria, in)
 	if err != nil {
 		return fmt.Errorf("lead %s: %w", l.f.Fingerprint, err)
 	}
@@ -833,7 +848,7 @@ func (rc *runCtx) proveLeads(ctx context.Context, g findings.Goal, h findings.Hu
 				continue
 			}
 			in := rc.leadInput(g, h, s.ID, outcomes)
-			d, err := h.Criteria.Derive(in)
+			d, err := rc.derive(ctx, h.Criteria, in)
 			if err != nil {
 				return fmt.Errorf("subject %s: %w", s.ID, err)
 			}

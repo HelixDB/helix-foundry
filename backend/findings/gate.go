@@ -144,7 +144,7 @@ func shape(c *Candidate, run Run) *Rejected {
 	}
 	maxEv, maxCl := MaxEvidence, MaxClaims
 	if _, lead := c.Body.(Lead); lead {
-		maxEv, maxCl = MaxLeadEvidence, MaxLeadClaims
+		maxEv, maxCl = MaxLeadEvidence+MaxLeadCites, MaxLeadClaims
 		if c.Tab != model.TabLeads || c.Family != model.FamilyHunt {
 			return reject(BadShape, "a lead is a hunt finding in the leads tab")
 		}
@@ -336,6 +336,15 @@ func shapeLead(c Candidate, b Lead, run Run) *Rejected {
 	allowed := map[string]bool{}
 	for _, r := range reads {
 		k, err := ReadKey(r.Read)
+		if err != nil {
+			return reject(BadShape, "%v", err)
+		}
+		allowed[k] = true
+	}
+	// the one read besides the criteria's: the cite of the success date, which the criteria and the success reads'
+	// own answers make (CiteRead), so no other quote can be asked for
+	if cite, ok := crit.CiteRead(b, c.Proof.Evidence); ok {
+		k, err := ReadKey(cite)
 		if err != nil {
 			return reject(BadShape, "%v", err)
 		}
@@ -649,6 +658,18 @@ func rederive(c Candidate, b Lead, run Run) *Rejected {
 	d, err := crit.Derive(in)
 	if err != nil {
 		return reject(OffCriteria, "%v", err)
+	}
+	if d.Cite != nil {
+		key, err := ReadKey(d.Cite)
+		if err != nil {
+			return reject(BadShape, "%v", err)
+		}
+		if a, ok := run.Answers[key]; ok {
+			in.Outcomes[CiteID] = Answered{Answer: a}
+			if d, err = crit.Derive(in); err != nil {
+				return reject(OffCriteria, "%v", err)
+			}
+		}
 	}
 	if d.Candidate == nil {
 		return reject(OffCriteria, "the criteria do not make %s a lead", b.Subject)

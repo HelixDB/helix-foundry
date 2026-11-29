@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -54,6 +55,76 @@ func criterionOf(id EvidenceID) string {
 	return s
 }
 
+// CiteID is the evidence id of a lead's cite.
+const CiteID EvidenceID = "cite"
+
+// MaxLeadCites is how many cites a lead holds.
+const MaxLeadCites = 1
+
+// CiteRead is the read that cites the words behind a lead's success date: the stored evidence of the date property of
+// the subject itself, in the success branch whose date is the latest. Criteria and the success reads' answers make
+// it, so a lead can cite no other read; a success dated by another entity (a round row) has no cite.
+func (c Criteria) CiteRead(b Lead, evidence []Evidence) (json.RawMessage, bool) {
+	if b.Success == nil || int(b.Alt) >= len(c.Alts) || c.Alts[b.Alt].Success == nil {
+		return nil, false
+	}
+	success := c.Alts[b.Alt].Success
+	pointer := fmt.Sprintf("/result/rows/0/cells/%d", success.Date)
+	branch, latest := -1, Period{}
+	for _, ev := range evidence {
+		if ev.ID == CiteID || criterionOf(ev.ID) != success.Name {
+			continue
+		}
+		p, ok := ev.Resolved[pointer].(Period)
+		i, err := strconv.Atoi(strings.TrimPrefix(string(ev.ID), success.Name+"."))
+		if !ok || err != nil || i < 0 || i >= len(success.Any) {
+			continue
+		}
+		if branch < 0 || p.End > latest.End {
+			branch, latest = i, p
+		}
+	}
+	if branch < 0 {
+		return nil, false
+	}
+	q, err := parseQuery(success.Any[branch])
+	if err != nil || q.Return.Rows == nil || int(success.Date) >= len(q.Return.Rows.Columns) || q.Start.Type != c.Subject {
+		return nil, false
+	}
+	col := q.Return.Rows.Columns[success.Date]
+	if col.At != 0 || col.Prop == nil {
+		return nil, false
+	}
+	read, err := json.Marshal(map[string]any{"evidence": map[string]any{
+		"entity": map[string]string{"type": q.Start.Type, "id": b.Subject.ID}, "prop": *col.Prop,
+	}})
+	return read, err == nil
+}
+
+// citeEvidence is the cite's answer as evidence when it holds a document's words, and whether it holds
+// nothing else (the property is stated by documents only).
+func citeEvidence(read json.RawMessage, stamp Stamp, a Answered) (Evidence, bool, bool) {
+	var res struct {
+		Items []struct {
+			Kind string `json:"kind"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(a.Answer, &res) != nil {
+		return Evidence{}, false, false
+	}
+	quotes := 0
+	for _, it := range res.Items {
+		if it.Kind == "quote" {
+			quotes++
+		}
+	}
+	ev, err := NewEvidence(CiteID, read, AtLive{stamp}, a.Answer)
+	if err != nil || quotes == 0 || a.Unfilled {
+		return Evidence{}, false, false
+	}
+	return ev, true, quotes == len(res.Items)
+}
+
 // LeadFacts are what code can't see in the answers and the caller knows.
 type LeadFacts struct {
 	// DocsOnly: the match or the success cites documents only (confidence ×0.7).
@@ -95,6 +166,9 @@ type Derivation struct {
 	Alts  []AltResult
 	// Undecided names the reads that failed or were not made: no verdict.
 	Undecided []EvidenceID
+	// Cite is the read that cites the candidate's success date (CiteRead), which the caller makes and gives back
+	// as the outcome of CiteID; nil when the lead has none.
+	Cite json.RawMessage
 }
 
 // Derive derives a lead's claims from the confirmed criteria and the per-subject reads'
@@ -340,6 +414,16 @@ func (c Criteria) Derive(in LeadInput) (Derivation, error) {
 			slots["success_type"] = Slot{Unit: UnitName{Kind: NameType, Name: c.dateType(roles[alt.Success.Name], c.queryOf(byCrit[alt.Success.Name][0]))}}
 		}
 		lead := Lead{Goal: in.Goal, Subject: in.Subject, Identity: identity, CriteriaRev: in.Rev, Alt: uint8(ai), Match: matchIDs, Gap: gap, Success: successID}
+		targetsOf := targets(ev, in.Subject)
+		facts.DocsOnly = false
+		if read, ok := c.CiteRead(lead, ev); ok {
+			d.Cite = read
+			if a, answered := in.Outcomes[CiteID].(Answered); answered {
+				if cite, quoted, only := citeEvidence(read, in.Stamp, a); quoted {
+					ev, context, facts.DocsOnly = append(ev, cite), append(context, read), only
+				}
+			}
+		}
 		cand := Candidate{
 			Origin: FromCriteria{GoalID: in.Goal, Rev: in.Rev}, Family: model.FamilyHunt, Tab: model.TabLeads,
 			Body: lead, Goal: in.Goal, Context: context, Challenge: model.ChallengeNone,
@@ -347,7 +431,7 @@ func (c Criteria) Derive(in LeadInput) (Derivation, error) {
 			Facts: &facts,
 		}
 		cand.Magnitude = c.leadMagnitude(in, evidence, byCrit, rows, datePeriod.(Period))
-		cand.Targets = targets(ev, in.Subject)
+		cand.Targets = targetsOf
 		d.Candidate = &cand
 	}
 	return d, nil
