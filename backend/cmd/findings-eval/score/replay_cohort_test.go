@@ -3,6 +3,8 @@ package score
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -147,4 +149,53 @@ func TestReplayDoesNotObserveAForgedMissPattern(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, rep.Observed, "48% against 31% is no pattern")
 	})
+}
+
+// The partner the fixture plants is a pattern the plan's own rule finds, at the level of the groups the engine would
+// test: the numbers are the generator's, read from planted.json, and the pattern is the product's.
+func TestPlantedMissPatternIsOneThePlansRuleFinds(t *testing.T) {
+	raw, err := os.ReadFile(vcDir + "planted.json")
+	require.NoError(t, err)
+	var p struct {
+		Series struct {
+			T6 struct {
+				Matched map[string]struct{ N, Leads int } `json:"matched_by_owner"`
+				Tested  int                               `json:"groups_tested"`
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal(raw, &p))
+	var names []string
+	for name := range p.Series.T6.Matched {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var mg, lg []any
+	var nm, nl int
+	for _, name := range names {
+		g := p.Series.T6.Matched[name]
+		mg = append(mg, map[string]any{"value": name, "count": g.N})
+		lg = append(lg, map[string]any{"value": name, "count": g.Leads})
+		nm += g.N
+		nl += g.Leads
+	}
+	measure := func(key string, groups []any, n int) findings.Measure {
+		ids := make([]string, n)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("d%d", i)
+		}
+		read := mustJSON(t, map[string]any{"query": map[string]any{"start": map[string]any{"type": "Deal", "where": []any{}, "ids": ids, "text": nil},
+			"return": map[string]any{"group_count": map[string]any{"at": 0, "prop": "owner", "limit": 100}}}})
+		answer := mustJSON(t, map[string]any{"kind": "query", "query_echo": map[string]any{}, "result": map[string]any{"kind": "group_count", "total_groups": len(groups), "groups": groups}})
+		return findings.Measure{Key: key, Identity: "miss|g1|owner", Family: model.FamilyHunt, Types: []string{"Deal"}, Read: read, Outcome: findings.Answered{Answer: answer},
+			State: findings.LoadState{LoadID: "load-1", Rev: 1}, VersionID: "v1"}
+	}
+	matched, leads := measure("miss|g1|owner|matched", mg, nm), measure("miss|g1|owner|leads", lg, nl)
+	require.Equal(t, p.Series.T6.Tested, findings.MissTests(matched), "the groups the engine tests are the generator's")
+	run := findings.Run{LoadID: "load-1", VersionID: "v1", State: matched.State, MissTests: p.Series.T6.Tested}
+	sigs := findings.MissPattern(findings.MissIn{Run: run, Goal: "g1", Prop: "owner", Matched: matched, Leads: leads})
+	require.Len(t, sigs, 1)
+	require.Contains(t, PlainText(sigs[0].Text), "Flint Partner")
+	run.MissTests = 60
+	require.Empty(t, findings.MissPattern(findings.MissIn{Run: run, Goal: "g1", Prop: "owner", Matched: matched, Leads: leads}), "the plant is not a pattern among 60 groups")
 }
