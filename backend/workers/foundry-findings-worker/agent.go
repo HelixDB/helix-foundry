@@ -99,7 +99,7 @@ func (rc *runCtx) swarm(ctx context.Context) error {
 	rc.cov.Agent = &agentOut{State: string(model.FoundryFindingsAgentRan), Lenses: out.Lenses, Ended: out.Ended}
 	logger := log.From(ctx)
 	for _, l := range out.Ended {
-		logger.Info("swarm lens ended", "lens", l.Lens, "stop", l.Stop, "calls", l.Calls, "reads", l.Reads, "invalid", l.Invalid, "refused", l.Refused, "refusals", l.Refusal)
+		logger.Info("swarm lens ended", "lens", l.Lens, "stop", l.Stop, "calls", l.Calls, "reads", l.Reads, "invalid", l.Invalid, "flip_reads", l.FlipReads, "counter_flips", l.CounterFlips, "refused", l.Refused, "refusals", l.Refusal)
 	}
 	if out.Invalid > 0 {
 		rc.cov.Notes = append(rc.cov.Notes, noteOut{Family: "agent", Why: fmt.Sprintf("%d reads the model wrote were refused as invalid", out.Invalid)})

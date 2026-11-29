@@ -151,6 +151,10 @@ type LensEnd struct {
 	Reads int    `json:"reads"`
 	// Invalid is how many of its reads the engine refused as malformed.
 	Invalid int `json:"invalid,omitempty"`
+	// FlipReads are the Read calls code made for a decision's removal flips (outside the lens's own reads) and CounterFlips
+	// the removal flips it made for a population the model cited no explain of.
+	FlipReads    int `json:"flip_reads,omitempty"`
+	CounterFlips int `json:"counter_flips,omitempty"`
 	// Refused are the reasons its proposals were refused.
 	Refused []string `json:"refused,omitempty"`
 	// Refusal is every refusal, joined, in the words the model was told. It can echo what the model wrote, so it goes to

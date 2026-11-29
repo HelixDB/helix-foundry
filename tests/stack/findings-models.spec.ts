@@ -102,7 +102,10 @@ test("the swarm's lenses and refuter run on the sample company, and its decision
     decisionRows: decisions.map((d) => ({
       family: d.family,
       text: ((d.segments ?? []) as Json[])
-        .map((g) => `${g.text ?? ""}${g.value ?? ""}`)
+        .map(
+          (g) =>
+            `${g.text ?? ""}${(g.value as Json | undefined)?.display ?? ""}`,
+        )
         .join(""),
     })),
     verifiedFlips: decisions.map(

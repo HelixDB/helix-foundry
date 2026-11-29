@@ -124,8 +124,9 @@ type actor struct {
 
 	calls, reads int
 	// flipping is set while code makes a decision's counter-read; flipReads counts its Read calls.
-	flipping  bool
-	flipReads int
+	flipping     bool
+	flipReads    int
+	counterFlips int
 	// invalid is the reads of the model's the engine refused as malformed.
 	invalid int
 	msgs    []llm.Message

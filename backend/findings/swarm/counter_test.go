@@ -108,15 +108,6 @@ func decisionOf(t testing.TB, res Result) (findings.Verified, findings.Decision)
 	return findings.Verified{}, findings.Decision{}
 }
 
-func removals(d findings.Decision) (n int) {
-	for _, f := range d.Flips {
-		if _, ok := f.(findings.RemovalFlip); ok {
-			n++
-		}
-	}
-	return n
-}
-
 func TestAPopulationDecisionGetsRemovalFlipsFromCode(t *testing.T) {
 	w := counterWorld(t, true)
 	env, in := counterEnv(t, w, counterAsk(t, popDecision(nil)))
@@ -127,6 +118,9 @@ func TestAPopulationDecisionGetsRemovalFlipsFromCode(t *testing.T) {
 	v, d := decisionOf(t, res)
 	if removals(d) != 2 {
 		t.Fatalf("%d removal flips: %+v", removals(d), d.Flips)
+	}
+	if i := slices.IndexFunc(res.Agents, func(a AgentReport) bool { return a.CounterFlips > 0 }); i < 0 || res.Agents[i].CounterFlips != 2 || res.Agents[i].FlipReads != 4 {
+		t.Fatalf("the report says what code did: %+v", res.Agents)
 	}
 	// code's own reads: the members of the segment, the explain, the two impacts; nothing the model wrote
 	for _, want := range []string{popMembers, popExplain} {

@@ -179,6 +179,16 @@ func (p population) membersRead() (json.RawMessage, error) {
 	return json.Marshal(map[string]json.RawMessage{"query": enc})
 }
 
+// removals counts a decision's removal flips.
+func removals(d findings.Decision) (n int) {
+	for _, f := range d.Flips {
+		if _, ok := f.(findings.RemovalFlip); ok {
+			n++
+		}
+	}
+	return n
+}
+
 // explainRead asks why the rule holds for the entity.
 func explainRead(pred string, e findings.EntityRef) json.RawMessage {
 	b, _ := json.Marshal(map[string]any{"explain": map[string]any{"pred": pred, "args": []findings.EntityRef{e}}})
@@ -202,7 +212,7 @@ func (a *actor) sendFlip(ctx context.Context, items []json.RawMessage) ([]findin
 // rests on the rule its goal counts is about what that rule flags.
 func (a *actor) addPopulationFlips(ctx context.Context, c *findings.Candidate) (was model.FindingFamily) {
 	d, isDecision := c.Body.(findings.Decision)
-	if !isDecision || slices.ContainsFunc(d.Flips, func(f findings.Flip) bool { _, r := f.(findings.RemovalFlip); return r }) ||
+	if !isDecision || removals(d) > 0 ||
 		len(c.Proof.Claims) >= findings.MaxClaims || len(c.Proof.Evidence)+1+findings.MaxImpactReads > findings.MaxEvidence {
 		return ""
 	}
@@ -255,10 +265,11 @@ func (a *actor) addPopulationFlips(ctx context.Context, c *findings.Candidate) (
 		c.Body = d
 		a.addRemovalFlips(ctx, c)
 		got, _ := c.Body.(findings.Decision)
-		if !slices.ContainsFunc(got.Flips, func(f findings.Flip) bool { _, r := f.(findings.RemovalFlip); return r }) {
+		if removals(got) == 0 {
 			*c = orig
 			continue
 		}
+		a.counterFlips = removals(got)
 		if a.countsRule(c.Goal, pop.pred) && c.Family != model.FamilyFlags {
 			was = c.Family
 			c.Family, c.Tab = model.FamilyFlags, findings.FamilyTab(model.FamilyFlags)
