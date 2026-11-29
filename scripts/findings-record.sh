@@ -98,7 +98,7 @@ dump_phase() {
   echo "SELECT JSON_OBJECT('fingerprint', fingerprint, 'kind', kind, 'family', family, 'origin', origin, 'challenge', challenge,
     'status', status, 'goal_id', goal_id, 'subject_id', subject_id, 'text_json', text_json, 'body_json', body_json,
     'targets_json', targets_json, 'quoted_docs', quoted_docs,
-    'proof', (SELECT CAST(p.proof_json AS JSON) FROM foundry_finding_proofs p WHERE p.ontology_id = f.ontology_id AND p.fingerprint = f.fingerprint
+    'proof', (SELECT p.proof_json FROM foundry_finding_proofs p WHERE p.ontology_id = f.ontology_id AND p.fingerprint = f.fingerprint
       AND p.expired_at IS NULL AND f.kind = 'change' AND f.origin = 'detector' AND f.status IN ('new', 'acknowledged', 'accepted')))
     FROM foundry_findings f WHERE f.ontology_id = '$ont' ORDER BY f.fingerprint" | query findings
   echo "SELECT JSON_OBJECT('id', id, 'load_id', load_id, 'load_rev', load_rev, 'version_id', version_id, 'asked_on', CAST(asked_on AS CHAR),

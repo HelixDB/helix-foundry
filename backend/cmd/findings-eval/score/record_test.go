@@ -391,3 +391,50 @@ func TestAssembleHoldsOpenChangesAgainstTheirRecordedBaseline(t *testing.T) {
 		}
 	}
 }
+
+// A proof's floats are the worker's own digits, which its resolved operands are compared with: the dump holds the stored
+// text as a string and reads back whole, where MySQL's JSON type rewrites a double to fewer digits and the proof no
+// longer verifies.
+func TestAssembleReadsAProofDumpedAsTheStoredText(t *testing.T) {
+	var m dumpMeasure
+	if err := json.Unmarshal([]byte(dumpMeasureLine), &m); err != nil {
+		t.Fatal(err)
+	}
+	recorded := json.RawMessage(`{"kind":"query","query_echo":{},"result":{"kind":"count","count":10.807339449541281},"stats":{"matched":1,"patterns":1,"terminal":"store"}}`)
+	ev, err := findings.NewEvidence("e1", m.Read, findings.AtRecorded{Stamp: findings.Stamp{LoadID: "load0", VersionID: "v1",
+		State: findings.LoadState{LoadID: "load0", Rev: 3}, AskedOn: findings.MustDay("2026-10-27")}}, recorded, "/result/count")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := findings.MarshalProof(findings.Proof{Evidence: []findings.Evidence{ev}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asText, _ := json.Marshal(string(proof))
+	rewritten := strings.Replace(string(proof), `"count":10.807339449541281`, `"count":10.80733944954128`, 1)
+	if rewritten == string(proof) {
+		t.Fatal("the proof does not hold the answer's digits")
+	}
+	for name, tc := range map[string]struct {
+		proof string
+		ok    bool
+	}{"text": {string(asText), true}, "object": {string(proof), true}, "rewritten by a JSON column": {rewritten, false}} {
+		dir := t.TempDir()
+		for file, content := range map[string]string{
+			"p.measures.jsonl": dumpMeasureLine,
+			"p.findings.jsonl": `{"fingerprint":"f1","kind":"change","family":"volume","origin":"detector","challenge":"none","status":"new",` +
+				`"goal_id":null,"subject_id":null,"text_json":[],"body_json":{},"targets_json":[],"quoted_docs":[],"proof":` + tc.proof + `}`,
+			"p.runs.jsonl": `{"id":"r1","load_id":"load1","load_rev":7,"version_id":"v1","asked_on":"2026-11-03","status":"published","coverage":{}}`,
+			"index.json":   `{"fixture":"acme","recordings":[{"name":"x","phases":["p"]}]}`,
+		} {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(content+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		idx, _ := LoadIndex(dir)
+		_, err := Assemble(dir, idx, nil)
+		if (err == nil) != tc.ok {
+			t.Fatalf("%s: err %v, want ok=%v", name, err, tc.ok)
+		}
+	}
+}

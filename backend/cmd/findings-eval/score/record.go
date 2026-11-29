@@ -90,7 +90,9 @@ type dumpFinding struct {
 	Body        json.RawMessage `json:"body_json"`
 	Targets     json.RawMessage `json:"targets_json"`
 	QuotedDocs  json.RawMessage `json:"quoted_docs"`
-	// Proof is the stored proof of an open detector change (null for any other finding): the baseline it recorded.
+	// Proof is the stored proof of an open detector change (null for any other finding): the baseline it recorded. The
+	// dump holds the stored text as a JSON string, which keeps every float as the worker wrote it (a proof's operands
+	// are compared with its answers to the digit); a proof dumped as a JSON object is read as it stands.
 	Proof json.RawMessage `json:"proof"`
 }
 
@@ -538,7 +540,15 @@ func holdRecorded(rec *Recording, fs []dumpFinding) error {
 		default:
 			continue
 		}
-		proof, err := findings.ParseProof(f.Proof)
+		text := f.Proof
+		if text[0] == '"' {
+			var stored string
+			if err := json.Unmarshal(f.Proof, &stored); err != nil {
+				return fmt.Errorf("finding %s: %w", f.Fingerprint, err)
+			}
+			text = json.RawMessage(stored)
+		}
+		proof, err := findings.ParseProof(text)
 		if err != nil {
 			return fmt.Errorf("finding %s: %w", f.Fingerprint, err)
 		}
