@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -70,17 +71,80 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 	return raw
 }
 
-// T6: the miss-pattern insight the worker published is what a replay observes of the hunt.
-func TestReplayObservesThePublishedMissPattern(t *testing.T) {
-	rec := Recording{Name: "vc", AskedOn: "2026-10-27", LoadID: "load-1", LoadRev: 1, Version: "v1",
-		Published: []Published{
-			{Fingerprint: "a", Kind: "insight", Family: "hunt", Origin: "detector", Status: "new", Text: "Passes owned by Flint Partner became leads 4.5 times as often as the rest."},
-			{Fingerprint: "b", Kind: "lead", Family: "hunt", Origin: "seeded", Status: "new", Text: "a lead"},
-			{Fingerprint: "c", Kind: "insight", Family: "hunt", Origin: "detector", Status: "stale", Text: "an old pattern"},
-		}}
-	rep, err := rec.Replay()
+// missRecording is a recording whose hunt published a miss pattern: the finding's proof holds its two reads (one
+// partner's passes and the leads among them), and the hunt tested `tests` groups.
+func missRecording(t *testing.T, tests uint32, flintLeads, restLeads int) Recording {
+	t.Helper()
+	read := func(ids int) json.RawMessage {
+		list := make([]string, ids)
+		for i := range list {
+			list[i] = fmt.Sprintf("d%d", i)
+		}
+		return mustJSON(t, map[string]any{"query": map[string]any{"start": map[string]any{"type": "Deal", "where": []any{}, "ids": list, "text": nil},
+			"return": map[string]any{"group_count": map[string]any{"at": 0, "prop": "owner", "limit": 100}}}})
+	}
+	answer := func(flint, rest int) json.RawMessage {
+		return mustJSON(t, map[string]any{"kind": "query", "query_echo": map[string]any{}, "result": map[string]any{"kind": "group_count", "total_groups": 2,
+			"groups": []any{map[string]any{"value": "Flint Partner", "count": flint}, map[string]any{"value": "Rest", "count": rest}}}})
+	}
+	asked, err := findings.ParseDay("2026-10-27")
 	require.NoError(t, err)
-	require.Len(t, rep.Observed, 1)
+	stamp := findings.Stamp{LoadID: "load-1", VersionID: "v1", State: findings.LoadState{LoadID: "load-1", Rev: 1}, AskedOn: asked}
+	var ev []findings.Evidence
+	for i, e := range []struct {
+		read, answer json.RawMessage
+	}{{read(61), answer(25, 36)}, {read(flintLeads + restLeads), answer(flintLeads, restLeads)}} {
+		x, err := findings.NewEvidence(findings.EvidenceID(fmt.Sprintf("e%d", i+1)), e.read, findings.AtLive{Stamp: stamp}, e.answer)
+		require.NoError(t, err)
+		ev = append(ev, x)
+	}
+	proof, err := findings.MarshalProof(findings.Proof{Evidence: ev})
+	require.NoError(t, err)
+	return Recording{Name: "vc", AskedOn: "2026-10-27", LoadID: "load-1", LoadRev: 1, Version: "v1", Coverage: &HuntCoverage{MissTests: tests},
+		Published: []Published{
+			{Fingerprint: "a", Kind: "insight", Family: "hunt", Origin: "detector", Status: "new", Goal: "g1", Text: "a pattern", Proof: proof},
+			{Fingerprint: "b", Kind: "lead", Family: "hunt", Origin: "seeded", Status: "new", Text: "a lead"},
+			{Fingerprint: "c", Kind: "insight", Family: "hunt", Origin: "detector", Status: "stale", Goal: "g1", Text: "an old pattern", Proof: proof},
+		}}
+}
+
+// T6: the miss pattern is re-derived from the two reads its stored proof holds, and gated, as the detectors' are.
+func TestReplayRederivesThePublishedMissPattern(t *testing.T) {
+	rep, err := missRecording(t, 6, 19, 4).Replay()
+	require.NoError(t, err)
+	require.Len(t, rep.Observed, 1, "the stale pattern and the lead are not observed")
 	require.True(t, rep.Observed[0].Verified)
-	require.Contains(t, rep.Observed[0].Text, "Flint")
+	require.Contains(t, rep.Observed[0].Text, "Passes owned by Flint Partner became leads")
+}
+
+// A published entry is no evidence: the replay finds a pattern only in the reads the worker made, at the level of the
+// groups it tested.
+func TestReplayDoesNotObserveAForgedMissPattern(t *testing.T) {
+	forged := Recording{Name: "vc", AskedOn: "2026-10-27", LoadID: "load-1", LoadRev: 1, Version: "v1", Coverage: &HuntCoverage{MissTests: 6},
+		Published: []Published{{Fingerprint: "a", Kind: "insight", Family: "hunt", Origin: "detector", Status: "new", Goal: "g1",
+			Text: "Passes owned by Flint Partner became leads 4.5× as often as the fund's average (79% of 29)."}}}
+	rep, err := forged.Replay()
+	require.NoError(t, err)
+	require.Empty(t, rep.Observed, "a published entry with no reads")
+
+	t.Run("no level", func(t *testing.T) {
+		rep, err := missRecording(t, 0, 19, 4).Replay()
+		require.NoError(t, err)
+		require.Empty(t, rep.Observed, "no groups tested is no level to hold a z to")
+	})
+	t.Run("the level is the groups tested", func(t *testing.T) {
+		// 15 of 25 against 8 of 36 is a z of 3.0: a pattern among 2 groups, not among 6
+		rep, err := missRecording(t, 2, 15, 8).Replay()
+		require.NoError(t, err)
+		require.Len(t, rep.Observed, 1)
+		require.True(t, rep.Observed[0].Verified)
+		rep, err = missRecording(t, 6, 15, 8).Replay()
+		require.NoError(t, err)
+		require.Empty(t, rep.Observed)
+	})
+	t.Run("answers that do not make a pattern", func(t *testing.T) {
+		rep, err := missRecording(t, 6, 12, 11).Replay()
+		require.NoError(t, err)
+		require.Empty(t, rep.Observed, "48% against 31% is no pattern")
+	})
 }

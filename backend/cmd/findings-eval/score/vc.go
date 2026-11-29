@@ -38,6 +38,8 @@ type HuntCoverage struct {
 	SuccessCoverage float64 `json:"success_coverage"`
 	Reached         uint32  `json:"reached,omitempty"`
 	Of              uint32  `json:"of,omitempty"`
+	// MissTests is how many groups the pass's miss pattern tested, the m its level is held to.
+	MissTests uint32 `json:"miss_tests,omitempty"`
 }
 
 // VariantEntry is a variant a hunter proposed, with the harness's confirmation and dry-run of it.

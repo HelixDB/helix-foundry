@@ -436,6 +436,13 @@ func (f dumpFinding) published() Published {
 	if f.Kind == "emerging" {
 		p.Series = p.Text
 	}
+	if f.Family == "hunt" && f.Kind == "insight" && len(f.Proof) > 0 && string(f.Proof) != "null" {
+		p.Proof = f.Proof
+		var stored string
+		if f.Proof[0] == '"' && json.Unmarshal(f.Proof, &stored) == nil {
+			p.Proof = json.RawMessage(stored)
+		}
+	}
 	return p
 }
 
@@ -640,9 +647,10 @@ func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, err
 				SuccessCoverage float64 `json:"success_coverage"`
 				Reached         uint32  `json:"reached"`
 				Of              uint32  `json:"of"`
+				MissTests       uint32  `json:"miss_tests"`
 			}
 			if json.Unmarshal(g.LastHunt, &lh) == nil && len(g.LastHunt) > 2 {
-				rec.Coverage = &HuntCoverage{SuccessCoverage: lh.SuccessCoverage, Reached: lh.Reached, Of: lh.Of}
+				rec.Coverage = &HuntCoverage{SuccessCoverage: lh.SuccessCoverage, Reached: lh.Reached, Of: lh.Of, MissTests: lh.MissTests}
 			}
 		}
 		if e.VariantsPhase != "" {

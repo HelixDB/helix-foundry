@@ -105,6 +105,8 @@ type Published struct {
 	FlipsVerified int `json:"flips_verified,omitempty"`
 	// Series names an emerging finding's history series.
 	Series string `json:"series,omitempty"`
+	// Proof is a hunt insight's stored proof: the two reads and answers its miss pattern rests on.
+	Proof json.RawMessage `json:"proof,omitempty"`
 }
 
 // LoadRecording reads one recording file.
@@ -335,11 +337,42 @@ func (r Recording) Replay() (Replay, error) {
 			rep.Observed = append(rep.Observed, o)
 		}
 	}
-	// A hunt's miss pattern is made by the worker from the hunt's own reads, which a recording does not hold: the one the
-	// worker published (and its gate verified) is what the replay observes of it.
+	// A hunt's miss pattern is made by the worker from the hunt's own reads. The one it published holds its two reads and
+	// their answers in its proof: the replay tests those as the worker did (at the level of the groups the pass tested)
+	// and gates the result, so a finding with no such reads is never observed.
+	if r.Coverage != nil {
+		run.MissTests = int(r.Coverage.MissTests)
+	}
 	for _, p := range r.Published {
-		if p.Family == string(model.FamilyHunt) && p.Kind == string(model.FindingInsight) && p.Status != "dismissed" && p.Status != "stale" {
-			rep.Observed = append(rep.Observed, Observed{Signal: findings.Signal{Family: model.FamilyHunt, Kind: model.FindingInsight}, Verified: true, Key: p.Fingerprint, Text: p.Text})
+		if p.Family != string(model.FamilyHunt) || p.Kind != string(model.FindingInsight) || p.Status == "dismissed" || p.Status == "stale" || len(p.Proof) == 0 {
+			continue
+		}
+		proof, err := findings.ParseProof(p.Proof)
+		if err != nil {
+			return Replay{}, fmt.Errorf("recording %s: finding %s: %w", r.Name, p.Fingerprint, err)
+		}
+		in, ok := findings.MissReads(findings.GoalID(p.Goal), proof)
+		if !ok {
+			continue
+		}
+		// the recording's last load is the one the pass read: its reads are held as this run's answers
+		for _, m := range []*findings.Measure{&in.Matched, &in.Leads} {
+			m.State, m.VersionID, m.AskedOn = cur, r.Version, asked
+			if k, err := findings.ReadKey(m.Read); err == nil {
+				if a, ok := m.Answer(); ok {
+					run.Answers[k] = a.Answer
+				}
+			}
+		}
+		in.Run = run
+		for _, s := range findings.MissPattern(in) {
+			v := findings.Gate(s.Candidate(), run)
+			o := Observed{Signal: s, Verdict: v, Key: s.Identities[0], Text: PlainText(s.Text)}
+			if ver, ok := v.(findings.Verified); ok {
+				o.Verified = true
+				rep.Fingerprints = append(rep.Fingerprints, ver.Fingerprint)
+			}
+			rep.Observed = append(rep.Observed, o)
 		}
 	}
 	slices.Sort(rep.Fingerprints)
