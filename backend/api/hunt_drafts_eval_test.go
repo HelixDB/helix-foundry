@@ -131,7 +131,12 @@ func TestDraftScoring(t *testing.T) {
 		t.Skip("FINDINGS_EVAL_DRAFTS names the model to score drafts with: scripted, replay or live")
 	}
 	const fixtures, bundle = "../../tests/findings/vc/", "../sample/vc.json"
-	drafts, err := score.LoadDrafts(fixtures + "drafts.json")
+	// FINDINGS_EVAL_DRAFTS_FILE names another set of texts and meant sets, of the same shape, to score instead
+	draftsFile := fixtures + "drafts.json"
+	if f := os.Getenv("FINDINGS_EVAL_DRAFTS_FILE"); f != "" {
+		draftsFile = f
+	}
+	drafts, err := score.LoadDrafts(draftsFile)
 	require.NoError(t, err)
 	planted, err := score.LoadVCPlanted(fixtures + "planted.json")
 	require.NoError(t, err)
@@ -184,6 +189,23 @@ func TestDraftScoring(t *testing.T) {
 			}
 		}
 		ask := draftPrompt(d.Text, schema, notes, values)
+		ask.world.probe = func(c findings.Criteria) ([]huntCount, error) {
+			var counts []huntCount
+			for _, cr := range criterionQueries(c) {
+				hc := huntCount{name: cr.name}
+				for _, q := range cr.queries {
+					answer, err := engine.Read(queryRead(q), false)
+					require.NoError(t, err)
+					var rows struct {
+						Result struct{ Total int64 }
+					}
+					require.NoError(t, json.Unmarshal(answer, &rows))
+					hc.count += rows.Result.Total
+				}
+				counts = append(counts, hc)
+			}
+			return counts, nil
+		}
 		wait := draftRetryWait
 		if mode != "live" {
 			wait = 0
@@ -219,11 +241,17 @@ func TestDraftScoring(t *testing.T) {
 
 	switch mode {
 	case "live":
+		if draftsFile != fixtures+"drafts.json" {
+			break // another set of texts is no recording of this one
+		}
 		out, err := json.MarshalIndent(rec, "", " ")
 		require.NoError(t, err)
 		require.NoError(t, os.MkdirAll("../findings/testdata/drafts", 0o755))
 		require.NoError(t, os.WriteFile(draftRecordPath, append(out, '\n'), 0o644))
 	case "scripted":
+		if draftsFile != fixtures+"drafts.json" {
+			break
+		}
 		// The confirmed hunt drafted for every text finds the fund's 15 leads: all of the thesis text's, none of the
 		// others', which the person means to be (almost) nothing. The scorer tells that from a good draft.
 		require.Less(t, sumP/n, 0.9)

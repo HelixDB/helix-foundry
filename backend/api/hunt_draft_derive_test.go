@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
+	"github.com/helixdb/helix-foundry/backend/findings"
 )
 
 // vcWorld is the VC sample's ontology as a draft is read against it.
@@ -285,4 +287,27 @@ func TestAPropertyWrittenOnItsTwinIsReadFromTheOthersToo(t *testing.T) {
 	h := huntOf(t, `{"subject":"Company","match":[{"name":"r","any":[{"start":{"type":"Company","where":[{"prop":"region_at_first_seen","op":"=","value":"EU"}]},"steps":[]}]}],"alternatives":[]}`)
 	h.readTwins(w)
 	assert.Equal(t, []string{`Company[region_at_first_seen = "EU"]`, `Company -deal_for in-> Deal[region_at_decision = "EU"]`}, lines(h.Match[0]))
+}
+
+func TestACriterionThatFindsNothingIsRefused(t *testing.T) {
+	sketch := sketchOf(huntCriteria("Company", "devtools"))
+	probed := func(counts ...huntCount) draftWorld {
+		return draftWorld{goal: fiveMillion, schema: groundSchema(), probe: func(findings.Criteria) ([]huntCount, error) { return counts, nil }}
+	}
+	all := func(n int64) []huntCount {
+		return []huntCount{{name: "thesis", count: n}, {name: "passed_deal", count: n}, {name: "later_round", count: n}}
+	}
+	got, err := parseDraft(probed(all(3)...), json.RawMessage(sketch))
+	require.NoError(t, err)
+	assert.Len(t, got.counts, 3, "what the probe counted is the dry run's answer")
+
+	_, err = parseDraft(probed(huntCount{name: "thesis", count: 3}, huntCount{name: "passed_deal", count: 2}, huntCount{name: "later_round"}), json.RawMessage(sketch))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `criterion "later_round" finds no record`)
+
+	_, err = parseDraft(probed(huntCount{name: "thesis", count: 3}, huntCount{name: "passed_deal", count: 2}, huntCount{name: "later_round", unfilled: true}), json.RawMessage(sketch))
+	require.NoError(t, err, "an unfilled read says nothing yet")
+
+	_, err = parseDraft(draftWorld{goal: fiveMillion, schema: groundSchema(), probe: func(findings.Criteria) ([]huntCount, error) { return nil, errors.New("down") }}, json.RawMessage(sketch))
+	require.NoError(t, err, "a read that fails leaves it to the dry run")
 }

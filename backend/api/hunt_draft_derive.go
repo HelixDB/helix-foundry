@@ -24,6 +24,8 @@ type draftWorld struct {
 	values draftValues
 	links  []draftLink
 	goal   string
+	// probe reads each criterion of a hunt over the data, once, and says how many records it finds; nil reads none.
+	probe func(findings.Criteria) ([]huntCount, error)
 }
 
 // criteria calls visit for each criterion of the hunt, which may change it.
@@ -568,4 +570,27 @@ func (h *draftAnswer) checkWords(w draftWorld) error {
 		}
 	}
 	return nil
+}
+
+// refuseEmpty refuses a hunt whose match, anchor or success finds no record in the data: such a criterion tests a
+// property nothing fills here, or a value nothing holds, and the same fact is often recorded in another place. An
+// absence that finds none holds of everyone, and a criterion whose read was unfilled says nothing yet. It returns
+// what the probe counted, for the dry run's answer.
+func refuseEmpty(c findings.Criteria, probe func(findings.Criteria) ([]huntCount, error)) ([]huntCount, error) {
+	counts, err := probe(c)
+	if err != nil {
+		return nil, nil // the dry run after the draft says why it can't read
+	}
+	absences := map[string]bool{}
+	for _, a := range c.Alts {
+		for _, ab := range a.Absent {
+			absences[ab.Name] = true
+		}
+	}
+	for _, hc := range counts {
+		if hc.count == 0 && !hc.unfilled && !absences[hc.name] {
+			return nil, fmt.Errorf("criterion %q finds no record in the data: it tests a property that nothing fills or a value that nothing holds; the same fact may be recorded in another property or on another record: test that", hc.name)
+		}
+	}
+	return counts, nil
 }

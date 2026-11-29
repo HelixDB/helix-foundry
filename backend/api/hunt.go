@@ -273,6 +273,7 @@ func (s *Service) DraftFoundryHunt(ctx context.Context, req *foundryv1.DraftFoun
 	}
 	values := s.topValues(ctx, o, load, schema, plan)
 	ask := draftPrompt(text, schema, notes, values)
+	ask.world.probe = func(c findings.Criteria) ([]huntCount, error) { return s.dryRun(ctx, o, load, c) }
 	maxOut, fits := draftOutput(binding.Pricer, ask)
 	worst := draftWorst(binding.Pricer, draftTokens(ask), maxOut)
 	if !fits {
@@ -307,8 +308,10 @@ func (s *Service) DraftFoundryHunt(ctx context.Context, req *foundryv1.DraftFoun
 	if draft.cannot != foundryv1.FoundryHuntCannot_FOUNDRY_HUNT_CANNOT_UNSPECIFIED {
 		return &foundryv1.DraftFoundryHuntResponse{Result: &foundryv1.DraftFoundryHuntResponse_Cannot{Cannot: draft.cannot}}, nil
 	}
-	if draft.counts, err = s.dryRun(ctx, o, load, draft.criteria); err != nil {
-		return nil, err
+	if draft.counts == nil {
+		if draft.counts, err = s.dryRun(ctx, o, load, draft.criteria); err != nil {
+			return nil, err
+		}
 	}
 	raw, err := draft.criteria.JSON()
 	if err != nil {
@@ -377,6 +380,11 @@ func parseDraft(w draftWorld, raw json.RawMessage) (draftResult, error) {
 		return draftResult{}, fmt.Errorf("the criteria use a value the data doesn't hold: %w", err)
 	}
 	out := draftResult{criteria: c}
+	if w.probe != nil {
+		if out.counts, err = refuseEmpty(c, w.probe); err != nil {
+			return draftResult{}, err
+		}
+	}
 	for _, w := range warnings {
 		out.warnings = append(out.warnings, w.Message)
 	}

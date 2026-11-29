@@ -1,0 +1,46 @@
+{
+  "note": "Held-out goal texts, written after the drafter was built and kept out of its prompt: answer is the set a person means, derived by hand from the fixture's tables with the plan's reading (sector spellings, the place and stage the company had when first seen or decided on, no investment, success after the anchor, never decided and not spoken to within the period). Scored the same way as drafts.json.",
+  "drafts": [
+    {
+      "id": "health_eu_seed",
+      "text": "Health companies in Europe that we passed on at seed and that later raised 2 million or more.",
+      "answer": [
+        "glimpilotsamplesoftware.example",
+        "glimscalesamplelabs.example",
+        "wexloopsamplelabs.example",
+        "xenoquaysampleworks.example"
+      ]
+    },
+    {
+      "id": "fintech_apac",
+      "text": "Fintech companies in Asia Pacific that we passed on and that later raised 2 million or more.",
+      "answer": [
+        "belogatesamplesystems.example",
+        "joltflowsamplelabs.example",
+        "lumoexsamplesoftware.example"
+      ]
+    },
+    {
+      "id": "devtools_eu_cold",
+      "text": "Devtools companies in Europe that sat in our CRM and that we never decided on or spoke to in the last six months, that later raised 5 million or more.",
+      "answer": [
+        "axiloopsamplelabs.example",
+        "glimstersamplesystems.example",
+        "ionoorasamplelabs.example",
+        "kernscalesampleworks.example",
+        "rillablesampleinc.example"
+      ]
+    },
+    {
+      "id": "devtools_us_year",
+      "text": "US devtools companies that sat in our CRM and that we never decided on or spoke to in the last year, that later raised 2 million or more.",
+      "answer": [
+        "cyraportsamplesoftware.example",
+        "eskwaresamplesoftware.example",
+        "fennablesamplesystems.example",
+        "novamintsamplelabs.example",
+        "rillablesampleinc.example"
+      ]
+    }
+  ]
+}
