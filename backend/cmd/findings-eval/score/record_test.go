@@ -335,3 +335,59 @@ func TestReplayRunsTheDetectorsOnceForEachRunRecorded(t *testing.T) {
 		t.Fatalf("after a second run %d of the 7 changes are open", n)
 	}
 }
+
+// The dump keeps a key's newest base, which a re-load of the same data has moved on to; an open change finding holds
+// against the answer it recorded, so the recording's base is that one, and a finding that is no longer open holds none.
+func TestAssembleHoldsOpenChangesAgainstTheirRecordedBaseline(t *testing.T) {
+	var m dumpMeasure
+	if err := json.Unmarshal([]byte(dumpMeasureLine), &m); err != nil {
+		t.Fatal(err)
+	}
+	recorded := json.RawMessage(`{"kind":"query","query_echo":{},"result":{"kind":"count","count":412},"stats":{"matched":1,"patterns":1,"terminal":"store"}}`)
+	ev, err := findings.NewEvidence("e1", m.Read, findings.AtRecorded{Stamp: findings.Stamp{LoadID: "load0", VersionID: "v1",
+		State: findings.LoadState{LoadID: "load0", Rev: 3}, AskedOn: findings.MustDay("2026-10-27")}}, recorded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := findings.MarshalProof(findings.Proof{Evidence: []findings.Evidence{ev}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the re-load of the same data: 560 on load2, whose base is load1's 560
+	again := strings.NewReplacer(`"load_id":"load1"`, `"load_id":"load2"`, `"prev_load_id":"load0"`, `"prev_load_id":"load1"`, `"prev_load_rev":3`, `"prev_load_rev":7`,
+		`"count":412`, `"count":560`, `"prev_asked_on":"2026-10-27"`, `"prev_asked_on":"2026-11-03"`).Replace(dumpMeasureLine)
+	for name, tc := range map[string]struct {
+		kind, status string
+		want         string
+	}{
+		"open":      {"change", "new", "load0"},
+		"stale":     {"change", "stale", "load1"},
+		"dismissed": {"change", "dismissed", "load1"},
+		"insight":   {"insight", "new", "load1"},
+	} {
+		dir := t.TempDir()
+		for file, content := range map[string]string{
+			"p.measures.jsonl": again,
+			"p.findings.jsonl": `{"fingerprint":"f1","kind":"` + tc.kind + `","family":"volume","origin":"detector","challenge":"none","status":"` + tc.status +
+				`","goal_id":null,"subject_id":null,"text_json":[],"body_json":{},"targets_json":[],"quoted_docs":[],"proof":` + string(proof) + `}`,
+			"p.runs.jsonl": `{"id":"r1","load_id":"load2","load_rev":7,"version_id":"v1","asked_on":"2026-11-03","status":"published","coverage":{}}`,
+			"index.json":   `{"fixture":"acme","recordings":[{"name":"x","phases":["p"]}]}`,
+		} {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(content+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		idx, _ := LoadIndex(dir)
+		recs, err := Assemble(dir, idx, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		base := recs["x"].Measures[0].Base
+		if base == nil {
+			t.Fatalf("%s: no base", name)
+		}
+		if strings.Contains(string(base.Answer), `"count":412`) != (tc.want == "load0") {
+			t.Fatalf("%s: base answer %s", name, base.Answer)
+		}
+	}
+}

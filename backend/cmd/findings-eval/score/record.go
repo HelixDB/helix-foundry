@@ -90,6 +90,8 @@ type dumpFinding struct {
 	Body        json.RawMessage `json:"body_json"`
 	Targets     json.RawMessage `json:"targets_json"`
 	QuotedDocs  json.RawMessage `json:"quoted_docs"`
+	// Proof is the stored proof of an open detector change (null for any other finding): the baseline it recorded.
+	Proof json.RawMessage `json:"proof"`
 }
 
 type dumpRun struct {
@@ -516,6 +518,49 @@ func mustMarshal(v any) []byte {
 	return b
 }
 
+// holdRecorded gives each measure an open change finding recorded its evidence on that recorded answer as its base, as
+// the worker holds the finding against it (findings.RecordedBaselines): the dump keeps only the newest base of a key,
+// which a re-load of the same data has long moved on to, so the replay would lose the change as the data stands.
+func holdRecorded(rec *Recording, fs []dumpFinding) error {
+	var open []findings.Stored
+	for _, f := range fs {
+		if f.Kind != "change" || f.Origin != "detector" || len(f.Proof) == 0 || string(f.Proof) == "null" {
+			continue
+		}
+		var status model.FindingStatus
+		switch f.Status {
+		case "new":
+			status = model.FindingNew{}
+		case "acknowledged":
+			status = model.FindingAcknowledged{}
+		case "accepted":
+			status = model.FindingAccepted{}
+		default:
+			continue
+		}
+		proof, err := findings.ParseProof(f.Proof)
+		if err != nil {
+			return fmt.Errorf("finding %s: %w", f.Fingerprint, err)
+		}
+		open = append(open, findings.Stored{Fingerprint: f.Fingerprint, Kind: model.FindingChange, Origin: model.OriginDetector, Status: status, Proof: proof})
+	}
+	now := make(map[string]findings.Measure, len(rec.Measures))
+	for _, m := range rec.Measures {
+		now[m.Key] = findings.Measure{Key: m.Key, Read: m.Read}
+	}
+	held := findings.RecordedBaselines(open, now)
+	for i, m := range rec.Measures {
+		b, ok := held[m.Key]
+		if !ok {
+			continue
+		}
+		a, _ := b.Answer()
+		rec.Measures[i].Base = &RecBase{Basis: m.Basis, Answer: a.Answer, Unfilled: a.Unfilled, TimeDep: m.TimeDep, LoadID: b.State.LoadID, LoadRev: b.State.Rev,
+			VersionID: b.VersionID, AskedOn: b.AskedOn.String()}
+	}
+	return nil
+}
+
 // Assemble makes the recordings of an index from the phase dumps of dir. With a plan reader each also holds the
 // engine's catalogue of its last load; without one, or in a dump that has no loads, it holds none.
 func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, error) {
@@ -556,6 +601,9 @@ func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, err
 			rec.Measures = append(rec.Measures, rm)
 		}
 		sort.Slice(rec.Measures, func(i, j int) bool { return rec.Measures[i].Key < rec.Measures[j].Key })
+		if err := holdRecorded(&rec, last.Findings); err != nil {
+			return nil, fmt.Errorf("recording %s: %w", e.Name, err)
+		}
 		for _, f := range last.Findings {
 			rec.Published = append(rec.Published, f.published())
 			if f.Kind == "lead" && f.Status != "dismissed" {
