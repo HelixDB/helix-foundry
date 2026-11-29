@@ -80,6 +80,12 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 	if req.GetNoConnectors() && len(req.GetConnectorIds()) > 0 {
 		return nil, status.Error(codes.InvalidArgument, "connector_ids must be empty with no_connectors")
 	}
+	if req.GetAsOf() != "" && req.GetSample() == "" {
+		return nil, status.Error(codes.InvalidArgument, "as_of is for the sample's draft: leave it unset")
+	}
+	if _, err := sample.AsOfDay(req.GetAsOf()); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 	sampleTables, known := sample.TablesOf(req.GetSample())
 	switch name := req.GetSample(); {
 	case name == "":
@@ -234,7 +240,7 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 				return nil, status.Errorf(codes.FailedPrecondition, "the sample's table %s isn't synced: wait for its database's first sync", t)
 			}
 		}
-		gen.Input.Sample = name
+		gen.Input.Sample, gen.Input.AsOf = name, req.GetAsOf()
 	}
 	tables := len(gen.Input.Tables) + len(gen.Input.Documents)
 	if tables == 0 {

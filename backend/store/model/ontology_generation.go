@@ -191,6 +191,9 @@ type OntologyGenerationInput struct {
 	// the generation stores in place of the AI's, mapped to Documents; empty
 	// for an AI draft.
 	Sample string `json:"sample,omitempty"`
+	// AsOf is the day (YYYY-MM-DD) the sample's reads and questions are asked
+	// as of once this draft is stored; empty means the sample's anchor day.
+	AsOf string `json:"as_of,omitempty"`
 	// LoadWhenReady asks for an ontology's first draft to be made current
 	// and loaded once stored (OntologyGenerationOutcome.Load), and its
 	// requester emailed when that ends (FoundryNotifyOntologyReady).

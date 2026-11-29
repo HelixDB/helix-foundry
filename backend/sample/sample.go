@@ -237,10 +237,33 @@ type Generations interface {
 	ListOntologyGenerations(ctx context.Context, ontologyID string, limit int) ([]*model.OntologyGeneration, error)
 }
 
+// AsOfDay is the day a sample is asked as of when its draft names asOf
+// (Input.AsOf, YYYY-MM-DD): the anchor day when empty, else that day, which may
+// not be before the anchor. A later day is the sample's database as it stands
+// a while on, which its dates after the anchor show.
+func AsOfDay(asOf string) (time.Time, error) {
+	anchor, err := time.Parse(time.DateOnly, AnchorDate)
+	if err != nil {
+		panic(err) // a constant
+	}
+	if asOf == "" {
+		return anchor, nil
+	}
+	day, err := time.Parse(time.DateOnly, asOf)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("as_of %q is not a day (YYYY-MM-DD)", asOf)
+	}
+	if day.Before(anchor) {
+		return time.Time{}, fmt.Errorf("as_of %s is before the sample's anchor day %s", asOf, AnchorDate)
+	}
+	return day, nil
+}
+
 // AskedAt is when a read or question of an ontology is asked, which its
 // rules' `today` is: now, except for the sample company's ontology, which is
-// always asked at the start of AnchorDate, so Analyst, Explorer and Decisions
-// agree on today. An ontology is a sample's when a generation of it stored
+// always asked at the start of AnchorDate (or of the as_of day its newest
+// stored sample draft names), so Analyst, Explorer and Decisions agree on
+// today. An ontology is a sample's when a generation of it stored
 // a sample draft (Input.Sample is Acme or VC, succeeded), which a name or a
 // connector can't fake. It costs one list of the ontology's generations: a
 // caller asking many reads sends AskedAt's day with each (foundry-read's
@@ -254,11 +277,7 @@ func AskedAt(ctx context.Context, db Generations, ontologyID string, now time.Ti
 	}
 	for _, g := range generations {
 		if (g.Input.Sample == Acme || g.Input.Sample == VC) && g.Status == model.OntologyGenerationSucceeded {
-			anchor, err := time.Parse(time.DateOnly, AnchorDate)
-			if err != nil {
-				panic(err) // a constant
-			}
-			return anchor, nil
+			return AsOfDay(g.Input.AsOf)
 		}
 	}
 	return now.UTC(), nil

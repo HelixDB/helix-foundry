@@ -479,6 +479,33 @@ func TestFoundryOntologyGenerationRPCs(t *testing.T) {
 			t.Fatalf("generation = %+v after %d title requests", gen, calls.calls.Load())
 		}
 	})
+	// A later day the sample is asked as of rides the stored input; a day that
+	// is not a date, one before the anchor, or one with no sample is refused.
+	t.Run("stores the day a sample is asked as of, and refuses a bad one", func(t *testing.T) {
+		s, store := generationService(t, 50)
+		acme(store, "")
+		req := sampleRequest()
+		req.AsOf = "2026-11-03"
+		if _, err := generate(s, req); err != nil {
+			t.Fatal(err)
+		}
+		if got := store.generations[0].Input.AsOf; got != "2026-11-03" {
+			t.Fatalf("input as_of = %q", got)
+		}
+		for name, mutate := range map[string]func(*foundryv1.GenerateOntologyRequest){
+			"not a day":         func(r *foundryv1.GenerateOntologyRequest) { r.AsOf = "last week" },
+			"before the anchor": func(r *foundryv1.GenerateOntologyRequest) { r.AsOf = "2026-10-26" },
+			"no sample":         func(r *foundryv1.GenerateOntologyRequest) { r.AsOf, r.Sample = "2026-11-03", "" },
+		} {
+			s, store := generationService(t, 50)
+			acme(store, "")
+			bad := sampleRequest()
+			mutate(bad)
+			if _, err := generate(s, bad); status.Code(err) != codes.InvalidArgument || len(store.generations) != 0 {
+				t.Errorf("%s: err = %v, generations = %d", name, err, len(store.generations))
+			}
+		}
+	})
 	// Its tables never change, so its ontology never refreshes; a draft of
 	// one's own data leaves refresh as it was.
 	t.Run("turns the sample's refresh off", func(t *testing.T) {

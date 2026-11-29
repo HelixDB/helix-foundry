@@ -344,20 +344,21 @@ func TestAskedAt(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 3, 14, 5, 0, 0, time.UTC)
 	anchor := time.Date(2026, 10, 27, 0, 0, 0, 0, time.UTC)
-	drafted := func(status model.OntologyGenerationStatus, sample string) *model.OntologyGeneration {
-		return &model.OntologyGeneration{Status: status, Input: model.OntologyGenerationInput{Sample: sample}}
+	drafted := func(status model.OntologyGenerationStatus, sample string, asOf ...string) *model.OntologyGeneration {
+		return &model.OntologyGeneration{Status: status, Input: model.OntologyGenerationInput{Sample: sample, AsOf: strings.Join(asOf, "")}}
 	}
 	for name, tc := range map[string]struct {
 		list []*model.OntologyGeneration
 		want time.Time
 	}{
-		"no generations":               {nil, now},
-		"an AI draft":                  {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, "")}, now},
-		"the sample's, stored":         {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, Acme)}, anchor},
-		"the sample's under revisions": {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, ""), drafted(model.OntologyGenerationSucceeded, Acme)}, anchor},
-		"the VC sample's, stored":      {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, VC)}, anchor},
-		"the sample's, never stored":   {[]*model.OntologyGeneration{drafted(model.OntologyGenerationFailed, Acme), drafted(model.OntologyGenerationCancelled, Acme)}, now},
-		"another sample's name":        {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, "globex")}, now},
+		"no generations":                {nil, now},
+		"an AI draft":                   {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, "")}, now},
+		"the sample's, stored":          {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, Acme)}, anchor},
+		"the sample's under revisions":  {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, ""), drafted(model.OntologyGenerationSucceeded, Acme)}, anchor},
+		"the VC sample's, stored":       {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, VC)}, anchor},
+		"the sample's, asked a week on": {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, Acme, "2026-11-03"), drafted(model.OntologyGenerationSucceeded, Acme)}, time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)},
+		"the sample's, never stored":    {[]*model.OntologyGeneration{drafted(model.OntologyGenerationFailed, Acme), drafted(model.OntologyGenerationCancelled, Acme)}, now},
+		"another sample's name":         {[]*model.OntologyGeneration{drafted(model.OntologyGenerationSucceeded, "globex")}, now},
 	} {
 		got, err := AskedAt(ctx, generations{list: tc.list}, "ont-1", now)
 		if err != nil || !got.Equal(tc.want) {
@@ -366,6 +367,20 @@ func TestAskedAt(t *testing.T) {
 	}
 	if _, err := AskedAt(ctx, generations{err: errors.New("db down")}, "ont-1", now); err == nil {
 		t.Error("a list that failed was taken for no sample")
+	}
+}
+
+func TestAsOfDay(t *testing.T) {
+	for asOf, want := range map[string]string{"": AnchorDate, AnchorDate: AnchorDate, "2026-11-03": "2026-11-03"} {
+		got, err := AsOfDay(asOf)
+		if err != nil || got.Format(time.DateOnly) != want {
+			t.Errorf("AsOfDay(%q) = %v, %v; want %s", asOf, got, err, want)
+		}
+	}
+	for _, asOf := range []string{"2026-10-26", "2026-11-3", "tomorrow", "2026-02-30"} {
+		if _, err := AsOfDay(asOf); err == nil {
+			t.Errorf("AsOfDay(%q) was taken", asOf)
+		}
 	}
 }
 
