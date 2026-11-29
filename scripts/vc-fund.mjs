@@ -1223,7 +1223,7 @@ function calibrateRaise() {
   return report;
 }
 
-/** Rounds a month: flat and strongly seasonal from 2020-01 (T4), small ones filling what the Series A, B and seed rounds leave. */
+/** Rounds a month: flat and strongly seasonal from 2018-01 (T4), small ones filling what the Series A, B and seed rounds leave. */
 function fillerRounds() {
   const byMonth = {};
   for (const r of tbl.funding_rounds)
@@ -1231,13 +1231,14 @@ function fillerRounds() {
       (byMonth[r.announced_on.slice(0, 7)] ?? 0) + 1;
   // only the companies that raise carry rounds (T3): a company with none is outside its cohort's raise share
   const pool = tbl.companies.filter((c) => tbl.funding_rounds.some((r) => r.company_id === c.company_id));
-  for (const month of monthsFrom("2020-01-01", "2026-09-01")) {
+  // from the first year of the data: rounds that begin later make a start of their own at a coarser grain (T4 is
+  // flat, so nothing); a company raises before the fund first sees it as often as after
+  for (const month of monthsFrom("2018-01-01", "2026-09-01")) {
     const want =
-      Math.round(9 * K * season(month, 0.4)) -
+      Math.round(7 * K * season(month, 0.4)) -
       (byMonth[month.slice(0, 7)] ?? 0);
-    const eligible = pool.filter((c) => c.first_seen_on <= addDays(month, -30));
     for (let i = 0; i < want; i++) {
-      const c = pick(eligible);
+      const c = pick(pool);
       roundOn(
         c,
         pick(["seed_ext", "bridge", "pre_seed", "convertible", "angel"]),
