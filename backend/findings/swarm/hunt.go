@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/findings"
@@ -28,6 +29,9 @@ const (
 	// MaxHunterRequests is the Helix requests the hunter's dry runs may make in all (§12: about 100 to 200 for a hunter).
 	// Background reads are paced at one a second, so this is also the most time they take.
 	MaxHunterRequests = 200
+	// HunterWall is the hunter's conversation's clock (§12): a dry run in flight is cut by it, and the variants kept so
+	// far stand.
+	HunterWall = 15 * time.Minute
 	// MaxHuntContext is the bytes of the opening context (about 24k tokens).
 	MaxHuntContext = 72 << 10
 	// MaxDismissedLeads is how many dismissed leads the opening context lists.
@@ -448,6 +452,10 @@ func (v *variantTool) run(ctx context.Context, input json.RawMessage) toolResult
 			return toolResult{content: `{"error":"variant: the dry-run budget is spent; the variants you have kept stand"}`, isErr: true, end: true}
 		case errors.As(err, &re):
 			v.a.readErr, v.a.fatal = re, StopReadFailed
+			return toolResult{end: true}
+		case ctx.Err() != nil:
+			// the wall (or the caller) cut the dry run: that is how the conversation ended, not a refusal of the variant
+			v.a.readErr, v.a.fatal = &ReadError{Why: ReadUnavailable, Err: err}, StopReadFailed
 			return toolResult{end: true}
 		}
 		return v.refuse("dry_run", "it could not be dry-run")

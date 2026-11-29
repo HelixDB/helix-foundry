@@ -29,7 +29,7 @@ type limits struct {
 var (
 	agentLimits       = limits{Calls: 8, Reads: 12, Wall: 120 * time.Second, MaxOut: 2048}
 	refuterLimits     = limits{Calls: 6, Reads: 8, Wall: 90 * time.Second, MaxOut: 1024}
-	hunterLimits      = limits{Calls: 14, Reads: 24, Wall: 15 * time.Minute, MaxOut: 2048}
+	hunterLimits      = limits{Calls: 14, Reads: 24, Wall: HunterWall, MaxOut: 2048}
 	leadRefuterLimits = limits{Calls: 8, Reads: 8, Wall: 3 * time.Minute, MaxOut: 1024}
 )
 

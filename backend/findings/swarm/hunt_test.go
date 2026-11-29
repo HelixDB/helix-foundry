@@ -548,3 +548,36 @@ func TestHunterEndsWhenTheDryRunBudgetIsSpent(t *testing.T) {
 		t.Fatalf("refusal %q", res.Refusal)
 	}
 }
+
+// The wall cuts a dry run in flight: the variants kept before it stand, the end reason is the clock's, and the cut is
+// no refusal of the variant it cut.
+func TestHunterWallCutsADryRunAndKeepsWhatWasKept(t *testing.T) {
+	was := hunterLimits
+	hunterLimits.Wall = 200 * time.Millisecond
+	t.Cleanup(func() { hunterLimits = was })
+	first := variantCall("add_values", obj{"at": thesisAt, "values": []any{"Developer Tools"}}, "synonym")
+	second := variantCall("add_values", obj{"at": thesisAt, "values": []any{"dev tools"}}, "synonym")
+	ask := &scripted{steps: []step{turn(1, 1, first), turn(1, 1, second)}}
+	runs := 0
+	dry := dryFunc(func(ctx context.Context, g findings.GoalID, c findings.Criteria) (findings.DryRun, error) {
+		if runs++; runs == 1 {
+			return newSubjects(3)(ctx, g, c)
+		}
+		<-ctx.Done()
+		return findings.DryRun{}, ctx.Err()
+	})
+	env, _, _ := huntEnv(t, ask, dry)
+	res, err := hunt(t, env, HuntContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stop != StopTime || res.End != EndDone || len(res.Variants) != 1 || res.Tried != 2 || len(res.Refused) != 0 {
+		t.Fatalf("stop %s end %s variants %d tried %d refused %v", res.Stop, res.End, len(res.Variants), res.Tried, res.Refused)
+	}
+}
+
+func TestHunterWallIsFifteenMinutes(t *testing.T) {
+	if hunterLimits.Wall != 15*time.Minute {
+		t.Fatalf("%s", hunterLimits.Wall)
+	}
+}
