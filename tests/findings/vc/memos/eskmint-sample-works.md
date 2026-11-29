@@ -4,7 +4,7 @@
 - Domain: eskmintsampleworks.example
 - Deal: D-00002
 - Date: 2022-06-01
-- Partner: Dune Partner
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

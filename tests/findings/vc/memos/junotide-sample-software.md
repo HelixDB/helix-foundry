@@ -4,7 +4,7 @@
 - Domain: junotidesamplesoftware.example
 - Deal: D-00032
 - Date: 2024-01-28
-- Partner: Flint Partner
+- Partner: Alder Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

@@ -4,7 +4,7 @@
 - Domain: yarnexsamplelabs.example
 - Deal: D-00040
 - Date: 2019-06-24
-- Partner: Alder Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

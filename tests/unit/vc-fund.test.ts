@@ -514,7 +514,7 @@ describe("the VC fixture's data", () => {
     // T4: rounds a month, flat.
     const rounds = perMonth(base.funding_rounds, "announced_on");
     const series = [...rounds]
-      .filter(([m]) => m >= "2020-01" && m <= "2026-09")
+      .filter(([m]) => m >= "2018-01" && m <= "2026-09")
       .map(([, n]) => n);
     expect(Math.abs(s.T4.fitted_annual_change)).toBeLessThan(0.05);
     expect(Math.max(...series)).toBeGreaterThan(1.6 * Math.min(...series));
@@ -523,6 +523,20 @@ describe("the VC fixture's data", () => {
     expect(base.partners.find((p) => p.partner_id === "P3")!.name).toBe(
       "Flint Partner",
     );
+    // the pattern the plan's rule finds: a group of GroupMin passes with five leads, over z_open of the groups tested
+    expect(s.T6.groups_tested).toBe(
+      Object.values<{ n: number }>(s.T6.matched_by_owner).filter(
+        (o) => o.n >= s.T6.group_min,
+      ).length,
+    );
+    expect(s.T6.matched_by_owner["Flint Partner"].n).toBeGreaterThanOrEqual(
+      s.T6.group_min,
+    );
+    expect(s.T6.matched_by_owner["Flint Partner"].leads).toBeGreaterThanOrEqual(
+      5,
+    );
+    expect(s.T6.z).toBeGreaterThan(2.576);
+    expect(s.T6.partner_share).toBeGreaterThan(3 * s.T6.rest_share);
   });
 });
 

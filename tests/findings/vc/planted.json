@@ -7,17 +7,19 @@
   "snapshots": {
     "vc.sql": {
       "asof": "2026-10-27",
-      "lead_count": 17,
+      "lead_count": 19,
       "anchor_subjects": 69,
-      "miss_share": 0.2464,
-      "success_coverage": 0.3188,
+      "miss_share": 0.2754,
+      "success_coverage": 0.3333,
       "leads": [
         "axiloopsamplelabs.example",
         "axistacksamplelabs.example",
+        "cirrportsampleworks.example",
         "drevcoresamplelabs.example",
         "drevorasampleworks.example",
         "eskmintsampleworks.example",
         "eskportsampleworks.example",
+        "eskwaresamplesoftware.example",
         "glimbitsamplesystems.example",
         "glimstersamplesystems.example",
         "gryphstersampleinc.example",
@@ -33,18 +35,20 @@
     },
     "vc+7d.sql": {
       "asof": "2026-11-03",
-      "lead_count": 20,
+      "lead_count": 22,
       "anchor_subjects": 69,
-      "miss_share": 0.2899,
-      "success_coverage": 0.3623,
+      "miss_share": 0.3188,
+      "success_coverage": 0.3768,
       "leads": [
         "axiloopsamplelabs.example",
         "axistacksamplelabs.example",
+        "cirrportsampleworks.example",
         "drevbasesamplesystems.example",
         "drevcoresamplelabs.example",
         "drevorasampleworks.example",
         "eskmintsampleworks.example",
         "eskportsampleworks.example",
+        "eskwaresamplesoftware.example",
         "glimbitsamplesystems.example",
         "glimstersamplesystems.example",
         "gryphstersampleinc.example",
@@ -62,20 +66,22 @@
     },
     "vc+14d.sql": {
       "asof": "2026-11-10",
-      "lead_count": 23,
+      "lead_count": 25,
       "anchor_subjects": 69,
-      "miss_share": 0.3333,
-      "success_coverage": 0.4058,
+      "miss_share": 0.3623,
+      "success_coverage": 0.4203,
       "leads": [
         "axiloopsamplelabs.example",
         "axistacksamplelabs.example",
         "cirrmeshsamplesystems.example",
+        "cirrportsampleworks.example",
         "drevbasesamplesystems.example",
         "drevcoresamplelabs.example",
         "drevorasampleworks.example",
         "dyntidesampleinc.example",
         "eskmintsampleworks.example",
         "eskportsampleworks.example",
+        "eskwaresamplesoftware.example",
         "glimbitsamplesystems.example",
         "glimstersamplesystems.example",
         "gryphstersampleinc.example",
@@ -127,6 +133,22 @@
       "plants": [
         "V10"
       ]
+    },
+    {
+      "domain": "cirrportsampleworks.example",
+      "company_id": "C-00348",
+      "name": "Cirrport Sample Works",
+      "alt": "passed",
+      "anchor_on": "2025-05-24",
+      "success_on": "2025-08-22",
+      "success_amount": 8735341,
+      "success_currency": "USD",
+      "success_source": "table",
+      "success_round": "series_a",
+      "company_ids": [
+        "C-00348"
+      ],
+      "plants": []
     },
     {
       "domain": "drevcoresamplelabs.example",
@@ -197,6 +219,22 @@
       "plants": [
         "X13.3"
       ]
+    },
+    {
+      "domain": "eskwaresamplesoftware.example",
+      "company_id": "C-00100",
+      "name": "Eskware Sample Software",
+      "alt": "known",
+      "anchor_on": "2020-04-11",
+      "success_on": "2020-07-10",
+      "success_amount": 6420115,
+      "success_currency": "USD",
+      "success_source": "table",
+      "success_round": "series_a",
+      "company_ids": [
+        "C-00100"
+      ],
+      "plants": []
     },
     {
       "domain": "glimbitsamplesystems.example",
@@ -1388,45 +1426,45 @@
       "cohorts": [
         {
           "year": "2018",
-          "n": 17,
+          "n": 20,
           "raised": 2,
-          "share": 0.1176
+          "share": 0.1
         },
         {
           "year": "2019",
-          "n": 38,
+          "n": 43,
           "raised": 5,
-          "share": 0.1316
+          "share": 0.1163
         },
         {
           "year": "2020",
-          "n": 61,
-          "raised": 8,
-          "share": 0.1311
+          "n": 74,
+          "raised": 10,
+          "share": 0.1351
         },
         {
           "year": "2021",
-          "n": 61,
+          "n": 72,
           "raised": 41,
-          "share": 0.6721
+          "share": 0.5694
         },
         {
           "year": "2022",
-          "n": 83,
-          "raised": 16,
-          "share": 0.1928
+          "n": 95,
+          "raised": 18,
+          "share": 0.1895
         },
         {
           "year": "2023",
-          "n": 50,
+          "n": 54,
           "raised": 7,
-          "share": 0.14
+          "share": 0.1296
         },
         {
           "year": "2024",
-          "n": 17,
+          "n": 20,
           "raised": 2,
-          "share": 0.1176
+          "share": 0.1
         },
         {
           "year": "2025",
@@ -1436,28 +1474,52 @@
         },
         {
           "year": "2026",
-          "n": 4,
+          "n": 5,
           "raised": 0,
           "share": 0
         }
       ],
-      "z_2021_vs_2020": 7.308,
-      "z_2021_vs_2022": 6.47
+      "z_2021_vs_2020": 5.503,
+      "z_2021_vs_2022": 5.087
     },
     "T4": {
-      "what": "rounds announced a month, 2020-01 to 2026-09: flat and strongly seasonal",
-      "mean": 7.074,
-      "fitted_annual_change": 0.0049,
+      "what": "rounds announced a month, 2018-01 to 2026-09: flat and strongly seasonal",
+      "mean": 7.076,
+      "fitted_annual_change": 0.0036,
       "min": 4,
-      "max": 10,
+      "max": 11,
       "monthly": {
+        "2018-01": 5,
+        "2018-02": 6,
+        "2018-03": 7,
+        "2018-04": 8,
+        "2018-05": 9,
+        "2018-06": 10,
+        "2018-07": 9,
+        "2018-08": 8,
+        "2018-09": 7,
+        "2018-10": 6,
+        "2018-11": 5,
+        "2018-12": 4,
+        "2019-01": 5,
+        "2019-02": 6,
+        "2019-03": 7,
+        "2019-04": 8,
+        "2019-05": 9,
+        "2019-06": 10,
+        "2019-07": 9,
+        "2019-08": 8,
+        "2019-09": 7,
+        "2019-10": 6,
+        "2019-11": 5,
+        "2019-12": 4,
         "2020-01": 5,
         "2020-02": 6,
         "2020-03": 7,
         "2020-04": 8,
         "2020-05": 9,
-        "2020-06": 10,
-        "2020-07": 9,
+        "2020-06": 11,
+        "2020-07": 10,
         "2020-08": 8,
         "2020-09": 7,
         "2020-10": 6,
@@ -1475,7 +1537,7 @@
         "2021-10": 6,
         "2021-11": 5,
         "2021-12": 4,
-        "2022-01": 5,
+        "2022-01": 4,
         "2022-02": 6,
         "2022-03": 7,
         "2022-04": 8,
@@ -1514,21 +1576,21 @@
         "2025-01": 5,
         "2025-02": 6,
         "2025-03": 7,
-        "2025-04": 8,
+        "2025-04": 9,
         "2025-05": 9,
-        "2025-06": 10,
+        "2025-06": 8,
         "2025-07": 9,
-        "2025-08": 8,
+        "2025-08": 9,
         "2025-09": 7,
         "2025-10": 6,
         "2025-11": 5,
-        "2025-12": 4,
+        "2025-12": 5,
         "2026-01": 5,
         "2026-02": 6,
         "2026-03": 7,
         "2026-04": 8,
-        "2026-05": 9,
-        "2026-06": 10,
+        "2026-05": 8,
+        "2026-06": 11,
         "2026-07": 9,
         "2026-08": 8,
         "2026-09": 7
@@ -1541,64 +1603,43 @@
       "mean_after": 8
     },
     "T6": {
-      "what": "passed deals of subjects that fit the thesis, by owner, and how many are leads",
+      "what": "passes of the subjects that fit the thesis, by owner, and how many are of a lead (the plan: 40% against the fund's 10%; the nearest the rule finds at this size)",
       "partner": "P3",
       "matched_by_owner": {
-        "Ember Partner": {
-          "n": 7,
-          "leads": 1
-        },
-        "Dune Partner": {
-          "n": 4,
-          "leads": 1
-        },
         "Flint Partner": {
           "n": 29,
-          "leads": 23
-        },
-        "Cedar Partner": {
-          "n": 9,
-          "leads": 0
-        },
-        "Birch Partner": {
-          "n": 8,
-          "leads": 0
-        },
-        "Alder Partner": {
-          "n": 4,
-          "leads": 0
-        }
-      },
-      "by_owner": {
-        "Ember Partner": {
-          "n": 7,
-          "leads": 1
-        },
-        "Dune Partner": {
-          "n": 4,
-          "leads": 1
-        },
-        "Flint Partner": {
-          "n": 17,
           "leads": 12
         },
         "Cedar Partner": {
-          "n": 9,
-          "leads": 0
-        },
-        "Birch Partner": {
           "n": 8,
+          "leads": 1
+        },
+        "Dune Partner": {
+          "n": 5,
           "leads": 0
         },
         "Alder Partner": {
-          "n": 4,
+          "n": 5,
+          "leads": 1
+        },
+        "Birch Partner": {
+          "n": 6,
+          "leads": 1
+        },
+        "Ember Partner": {
+          "n": 8,
           "leads": 0
         }
       },
+      "group_min": 20,
+      "groups_tested": 1,
+      "partner_share": 0.4138,
+      "rest_share": 0.0938,
+      "z": 2.899,
       "fund": {
-        "n": 49,
-        "leads": 14,
-        "share": 0.2857
+        "n": 61,
+        "leads": 15,
+        "share": 0.2459
       }
     }
   },
@@ -1608,17 +1649,17 @@
       {
         "file": "vc.sql",
         "asof": "2026-10-27",
-        "miss_share": 0.2464
+        "miss_share": 0.2754
       },
       {
         "file": "vc+7d.sql",
         "asof": "2026-11-03",
-        "miss_share": 0.2899
+        "miss_share": 0.3188
       },
       {
         "file": "vc+14d.sql",
         "asof": "2026-11-10",
-        "miss_share": 0.3333
+        "miss_share": 0.3623
       }
     ]
   },
@@ -1708,7 +1749,7 @@
     "companies": 400,
     "crm_companies": 452,
     "deals": 958,
-    "funding_rounds": 741,
+    "funding_rounds": 743,
     "people": 1,
     "partners": 6
   }

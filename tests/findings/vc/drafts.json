@@ -36,10 +36,12 @@
       "answer": [
         "axiloopsamplelabs.example",
         "axistacksamplelabs.example",
+        "cirrportsampleworks.example",
         "drevcoresamplelabs.example",
         "drevorasampleworks.example",
         "eskmintsampleworks.example",
         "eskportsampleworks.example",
+        "eskwaresamplesoftware.example",
         "glimbitsamplesystems.example",
         "glimstersamplesystems.example",
         "gryphstersampleinc.example",
@@ -101,7 +103,11 @@
           "press": true
         }
       },
-      "answer": []
+      "answer": [
+        "moxracksampleinc.example",
+        "wexkitsampleinc.example",
+        "xyloarcsampleworks.example"
+      ]
     },
     {
       "id": "climate_big",
@@ -151,7 +157,9 @@
         }
       },
       "answer": [
-        "cyraportsamplesoftware.example"
+        "cyraportsamplesoftware.example",
+        "eskwaresamplesoftware.example",
+        "zorbbitsampleworks.example"
       ]
     }
   ]

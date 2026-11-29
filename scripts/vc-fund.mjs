@@ -1203,7 +1203,8 @@ const crmYear = (c, crm = tbl.crm_companies) => {
  * bulk-imported thesis companies keep theirs; the others are added or taken to the cohort's share.
  */
 function calibrateRaise() {
-  const roundsOf = (c) => tbl.funding_rounds.filter((r) => r.company_id === c.company_id);
+  const roundsOf = (c) =>
+    tbl.funding_rounds.filter((r) => r.company_id === c.company_id);
   for (const year of Object.keys(COHORTS)) {
     const inYear = tbl.companies.filter((c) => crmYear(c) === year);
     const want = Math.round(RAISE[year] * inYear.length);
@@ -1212,7 +1213,9 @@ function calibrateRaise() {
     let have = inYear.filter(raised).length;
     for (const c of free.filter(raised)) {
       if (have <= want) break;
-      tbl.funding_rounds = tbl.funding_rounds.filter((r) => r.company_id !== c.company_id);
+      tbl.funding_rounds = tbl.funding_rounds.filter(
+        (r) => r.company_id !== c.company_id,
+      );
       c.series_a_on = "";
       have--;
     }
@@ -1220,9 +1223,18 @@ function calibrateRaise() {
     for (const c of free.filter((x) => !raised(x) && x._canon !== "devtools")) {
       if (have >= want) break;
       let on = addDays(c.first_seen_on, int(240, 900));
-      if (on > addDays(ANCHOR, -45)) on = addDays(c.first_seen_on, int(120, 300));
+      if (on > addDays(ANCHOR, -45))
+        on = addDays(c.first_seen_on, int(120, 300));
       if (on > addDays(ANCHOR, -45)) continue;
-      addRound(c, "series_a", on, Math.round(Math.exp(between(Math.log(2_500_000), Math.log(30_000_000))) / 10_000) * 10_000, "USD");
+      addRound(
+        c,
+        "series_a",
+        on,
+        Math.round(
+          Math.exp(between(Math.log(2_500_000), Math.log(30_000_000))) / 10_000,
+        ) * 10_000,
+        "USD",
+      );
       c.series_a_on = on;
       have++;
     }
@@ -1236,7 +1248,9 @@ function fillerRounds() {
     byMonth[r.announced_on.slice(0, 7)] =
       (byMonth[r.announced_on.slice(0, 7)] ?? 0) + 1;
   // only the companies that raise carry rounds (T3): a company with none is outside its cohort's raise share
-  const pool = tbl.companies.filter((c) => tbl.funding_rounds.some((r) => r.company_id === c.company_id));
+  const pool = tbl.companies.filter((c) =>
+    tbl.funding_rounds.some((r) => r.company_id === c.company_id),
+  );
   // from the first year of the data: rounds that begin later make a start of their own at a coarser grain (T4 is
   // flat, so nothing); a company raises before the fund first sees it as often as after
   for (const month of monthsFrom("2018-01-01", "2026-09-01")) {
@@ -1276,15 +1290,33 @@ function owners() {
     }
 }
 
+/** z_open at 1 to 6 groups tested (the Bonferroni level the gate holds the miss pattern to). */
+const Z_OPEN = [2.5758, 2.807, 2.9352, 3.0233, 3.0902, 3.144];
+
+/** The smallest group a pattern is tested in (the engine's GroupMin). */
+const GROUP_MIN = 20;
+
+/** The two-proportion z the miss pattern tests a group by (pooled), of x1 of n1 against x2 of n2. */
+function twoPropZ(x1, n1, x2, n2) {
+  const p = (x1 + x2) / (n1 + n2);
+  return (x1 / n1 - x2 / n2) / Math.sqrt(p * (1 - p) * (1 / n1 + 1 / n2));
+}
+
 /**
- * T6: partner P3's passes among the hunt's matched subjects become leads at about half against the rest of the fund's
- * 9%, in a group of 20 (the miss pattern needs a group of 20 and five leads). Who owns a pass is set from the
- * finished tables, so the deal memos that name the owner are written after it.
+ * T6: partner P3's passes among the hunt's matched subjects become leads at 40% against the rest of the fund's 10%
+ * (the plan's plant row), as near to that as the plan's own rule can find at this fund's size: a group of at least 20
+ * passes (GroupMin) with at least 5 leads and a z over z_open at the groups tested (the groups of 20 passes: only
+ * the partner's here, which the check below holds). The leads are the verified
+ * ones (the import days set aside), as the hunt's pattern counts them. Who owns a pass is set from the finished
+ * tables, so the deal memos that name the owner are written after it.
  */
 function leanOwners() {
-  // the hunt's miss-pattern read counts the leads its screen passes, the bulk-imported ones too (the proof drops them
-  // after), and every pass of a company that fits the thesis
-  const r = evaluate({ ...tbl, crm_companies: crmTable() }, press, ANCHOR, { ...specOf(), ignoreBulk: true });
+  const r = evaluate(
+    { ...tbl, crm_companies: crmTable() },
+    press,
+    ANCHOR,
+    specOf(),
+  );
   const leadIds = new Set([...r.leads.values()].map((l) => l.company_id));
   const spec = specOf();
   const want = (v, any) => any === "*" || v === any;
@@ -1297,18 +1329,46 @@ function leanOwners() {
         const dealt = tbl.deals.filter((d) => d.company_id === c.company_id);
         return (
           sector &&
-          ((want(c.stage_at_first_seen, spec.stage) && want(c.region_at_first_seen, spec.region)) ||
-            dealt.some((d) => want(d.stage_at_decision, spec.stage) && want(d.region_at_decision, spec.region)))
+          ((want(c.stage_at_first_seen, spec.stage) &&
+            want(c.region_at_first_seen, spec.region)) ||
+            dealt.some(
+              (d) =>
+                want(d.stage_at_decision, spec.stage) &&
+                want(d.region_at_decision, spec.region),
+            ))
         );
       })
       .map((c) => c.company_id),
   );
-  const matched = tbl.deals.filter((d) => d.status === "passed" && fitting.has(d.company_id));
+  const matched = tbl.deals.filter(
+    (d) => d.status === "passed" && fitting.has(d.company_id),
+  );
   const leads = shuffled(matched.filter((d) => leadIds.has(d.company_id)));
   const rest = shuffled(matched.filter((d) => !leadIds.has(d.company_id)));
-  const mineLeads = Math.round(0.9 * leads.length);
-  const mine = Math.max(Math.round(20 * K), mineLeads + Math.round(0.1 * matched.length));
-  const own = new Set([...leads.slice(0, mineLeads), ...rest.slice(0, mine - mineLeads)]);
+  // a margin over z_open keeps the pattern when a lead or two drops out of a later run; the groups tested are the
+  // partners holding GroupMin passes: one at 400 companies, up to six at 5k
+  const Z_FLOOR = Z_OPEN[BIG ? 5 : 0] + 0.3;
+  let best = null;
+  for (let n1 = GROUP_MIN; n1 <= matched.length; n1++)
+    for (let x1 = 5; x1 <= Math.min(n1, leads.length); x1++) {
+      const n2 = matched.length - n1;
+      if (
+        n1 - x1 > rest.length ||
+        n2 < 1 ||
+        twoPropZ(x1, n1, leads.length - x1, n2) < Z_FLOOR
+      )
+        continue;
+      const miss =
+        Math.abs(x1 / n1 - 0.4) + Math.abs((leads.length - x1) / n2 - 0.1);
+      if (!best || miss < best.miss) best = { n1, x1, miss };
+    }
+  if (!best) throw new Error("no split of the matched passes is a T6 pattern");
+  const mineLeads = best.x1;
+  const mine = best.n1;
+  const own = new Set([
+    ...leads.slice(0, mineLeads),
+    ...rest.slice(0, mine - mineLeads),
+  ]);
   for (const d of matched) {
     d.partner_id = own.has(d) ? "P3" : pick(["P1", "P2", "P4", "P5", "P6"]);
     d.owner = PARTNERS.find((x) => x[0] === d.partner_id)[1];
@@ -1316,6 +1376,20 @@ function leanOwners() {
     o.n++;
     if (leadIds.has(d.company_id)) o.leads++;
   }
+  const tested = Object.values(matchedByOwner).filter(
+    (o) => o.n >= GROUP_MIN,
+  ).length;
+  const own3 = matchedByOwner[PARTNERS.find((p) => p[0] === "P3")[1]];
+  const z = twoPropZ(
+    own3.leads,
+    own3.n,
+    leads.length - own3.leads,
+    matched.length - own3.n,
+  );
+  if (z < Z_OPEN[tested - 1])
+    throw new Error(
+      `the pattern's z ${z} is under z_open of the ${tested} groups tested`,
+    );
 }
 // what the hunt's miss-pattern read counts: every pass of a company that fits the thesis, by owner
 const matchedByOwner = {};
@@ -1938,6 +2012,154 @@ function dump(t, asof) {
   ].join("\n");
 }
 
+const intentSectors = [
+  "devtools",
+  "Devtools",
+  "dev tools",
+  "DevTools",
+  "Developer Tools",
+  "developer tools",
+  "crypto devtools",
+];
+
+// The goal texts the drafting gate reads: what each means is the predicate beside it.
+const DRAFTS = [
+  {
+    id: "thesis",
+    text: "Devtools companies in Europe that we passed on at seed, or that sat in our CRM and that we never decided on or spoke to in the last six months, that later raised a Series A or at least 5 million.",
+    intent: {
+      sectorIn: intentSectors,
+      stage: "seed",
+      region: "EU",
+      floor: 5e6,
+      alt1: { currencies: ["USD", "EUR", "GBP"], press: true },
+      alt2: { currencies: ["USD", "EUR", "GBP"] },
+    },
+  },
+  {
+    id: "fintech_us",
+    text: "US fintech seed companies we passed on that went on to raise 5 million or more.",
+    intent: {
+      sectorIn: ["fintech", "Fintech", "Fin Tech", "financial technology"],
+      stage: "seed",
+      region: "US",
+      floor: 5e6,
+      alt1: { currencies: ["USD", "EUR", "GBP"], press: true },
+    },
+  },
+  {
+    id: "infra_eu",
+    text: "Infrastructure companies in Europe that we passed on and that later raised 5 million or more.",
+    intent: {
+      sectorIn: ["infrastructure", "Infra"],
+      stage: "*",
+      region: "EU",
+      floor: 5e6,
+      alt1: { currencies: ["USD", "EUR", "GBP"], press: true },
+    },
+  },
+  {
+    id: "climate_big",
+    text: "Climate companies in Europe we passed on at any stage that later raised 10 million or more.",
+    intent: {
+      sectorIn: ["climate", "Climate Tech", "climatetech"],
+      stage: "*",
+      region: "EU",
+      floor: 1e7,
+      alt1: { currencies: ["USD", "EUR", "GBP"], press: true },
+    },
+  },
+  {
+    id: "devtools_us_cold",
+    text: "US developer tools companies that sat in our CRM and that we never decided on or spoke to in the last six months, that later raised 5 million or more.",
+    intent: {
+      sectorIn: intentSectors,
+      stage: "*",
+      region: "US",
+      floor: 5e6,
+      alt2: { currencies: ["USD", "EUR", "GBP"] },
+    },
+  },
+];
+
+/** What each draft's intent answered at 1bd7054e (400 companies): no goal text's expected set may be smaller than this. */
+const DRAFT_MIN = {
+  thesis: 20,
+  fintech_us: 1,
+  infra_eu: 3,
+  climate_big: 0,
+  devtools_us_cold: 3,
+};
+
+/**
+ * Tops up the expected set of a draft intent that fell below DRAFT_MIN: a company of the intent's sectors that has a
+ * round is given a round of the intent's floor after its last pass or CRM date, and kept when that makes it an answer.
+ * It runs after the cohort calibration and moves rounds that exist, so the cohorts' raise shares are those it made.
+ */
+function topUpDraftAnswers() {
+  for (const d of DRAFTS) {
+    const need = DRAFT_MIN[d.id];
+    const answers = () =>
+      new Set(
+        [
+          ...evaluate({ ...tbl, crm_companies: crmTable() }, press, ANCHOR, {
+            sectorContains: [],
+            ...d.intent,
+          }).leads.values(),
+        ].map((l) => l.domain),
+      );
+    let have = answers();
+    const rounds = (c) =>
+      tbl.funding_rounds.filter((r) => r.company_id === c.company_id);
+    const pool = shuffled(
+      tbl.companies.filter(
+        (c) =>
+          !c._plant &&
+          d.intent.sectorIn.includes(c.sector) &&
+          !have.has(c.domain),
+      ),
+    ).sort(
+      (a, b) => Number(rounds(b).length > 0) - Number(rounds(a).length > 0),
+    );
+    for (const c of pool) {
+      if (have.size >= need) break;
+      const dates = [
+        ...tbl.deals
+          .filter((x) => x.company_id === c.company_id)
+          .flatMap((x) => [x.status_since, x.last_interaction_on]),
+        crmYear(c)
+          ? String(
+              c.created_at ||
+                tbl.crm_companies.find((t) => t.domain === c.domain)
+                  ?.created_at,
+            ).slice(0, 10)
+          : "",
+      ].filter(Boolean);
+      const on = addDays(dates.sort().at(-1) ?? c.first_seen_on, 90);
+      if (on > addDays(ANCHOR, -45)) continue;
+      const own = rounds(c);
+      const r = own.at(-1);
+      const was = r && { ...r };
+      if (r)
+        Object.assign(r, {
+          round: "series_a",
+          announced_on: on,
+          amount: (d.intent.floor + int(0, 4_000_000)).toFixed(2),
+          amount_currency: "USD",
+        });
+      else
+        addRound(c, "series_a", on, d.intent.floor + int(0, 4_000_000), "USD");
+      if (answers().has(c.domain)) {
+        c.series_a_on = on;
+        have.add(c.domain);
+      } else if (r) Object.assign(r, was);
+      else tbl.funding_rounds.pop();
+    }
+    if (have.size < need)
+      throw new Error(`draft ${d.id}: ${have.size} answers, ${need} needed`);
+  }
+}
+
 function build() {
   bulkCompanies();
   randomDeals();
@@ -1946,6 +2168,7 @@ function build() {
   const bulk = bulkImport();
   calibrateRaise();
   fillerRounds();
+  topUpDraftAnswers();
   leanOwners();
   documents();
   // Rounds the snapshots add are made apart from the base tables.
@@ -2064,8 +2287,14 @@ const sharesDev = Object.fromEntries(
     round(devMonths[m] / Math.max(1, allMonths[m]), 4),
   ]),
 );
+// what the engine's cohort read counts: every Company row, the CRM twins (rows of their own, with no rounds) too
+const ownIds = new Set(base.companies.map((c) => c.company_id));
+const engineCompanies = [
+  ...base.companies,
+  ...base.crm_companies.filter((r) => !ownIds.has(r.company_id)),
+];
 const cohortRows = Object.entries(COHORTS).map(([year]) => {
-  const inYear = base.companies.filter(
+  const inYear = engineCompanies.filter(
     (c) => crmYear(c, base.crm_companies) === year,
   );
   const raised = inYear.filter((c) =>
@@ -2078,30 +2307,33 @@ const cohortRows = Object.entries(COHORTS).map(([year]) => {
     share: round(raised / inYear.length, 4),
   };
 });
-const twoProp = (a, b) =>
-  (a.share - b.share) /
-  Math.sqrt((a.share * (1 - a.share)) / a.n + (b.share * (1 - b.share)) / b.n);
+// the pooled two-proportion z the engine tests a cohort against its neighbour by
+const twoProp = (a, b) => twoPropZ(a.raised, a.n, b.raised, b.n);
 const roundsMonthly = monthly(
   base.funding_rounds,
   "announced_on",
-  "2020-01-01",
+  "2018-01-01",
   "2026-09-01",
 );
 const roundCounts = Object.values(roundsMonthly);
+// T6 as the hunt's miss-pattern read counts it: the passes of the subjects that fit the thesis, by owner
 const ownerStats = (() => {
-  const subjects = new Set(results[0].r.subjects);
-  const byOwner = {};
-  const leadIds = new Set(baseLeads.flatMap((l) => l.company_ids));
-  for (const d of base.deals) {
-    if (d.status !== "passed" || !subjects.has(d.company_id)) continue;
-    const o = (byOwner[d.owner] ??= { n: 0, leads: 0 });
-    o.n++;
-    if (leadIds.has(d.company_id)) o.leads++;
-  }
-  const totalN = sum(Object.values(byOwner).map((o) => o.n)),
-    totalL = sum(Object.values(byOwner).map((o) => o.leads));
+  const groupMin = GROUP_MIN;
+  const mine = matchedByOwner[PARTNERS.find((p) => p[0] === "P3")[1]];
+  const totalN = sum(Object.values(matchedByOwner).map((o) => o.n)),
+    totalL = sum(Object.values(matchedByOwner).map((o) => o.leads));
+  const tested = Object.values(matchedByOwner).filter(
+    (o) => o.n >= groupMin,
+  ).length;
   return {
-    by_owner: byOwner,
+    group_min: groupMin,
+    groups_tested: tested,
+    partner_share: round(mine.leads / mine.n, 4),
+    rest_share: round((totalL - mine.leads) / (totalN - mine.n), 4),
+    z: round(
+      twoPropZ(mine.leads, mine.n, totalL - mine.leads, totalN - mine.n),
+      3,
+    ),
     fund: {
       n: totalN,
       leads: totalL,
@@ -2121,75 +2353,7 @@ const variant = (spec) => {
     plant: plantOfDomain(l.domain),
   }));
 };
-const intentSectors = [
-  "devtools",
-  "Devtools",
-  "dev tools",
-  "DevTools",
-  "Developer Tools",
-  "developer tools",
-  "crypto devtools",
-];
-
 const huntJson = JSON.stringify(HUNT, null, 2) + "\n";
-const DRAFTS = [
-  {
-    id: "thesis",
-    text: "Devtools companies in Europe that we passed on at seed, or that sat in our CRM and that we never decided on or spoke to in the last six months, that later raised a Series A or at least 5 million.",
-    intent: {
-      sectorIn: intentSectors,
-      stage: "seed",
-      region: "EU",
-      floor: 5e6,
-      alt1: { currencies: ["USD", "EUR", "GBP"], press: true },
-      alt2: { currencies: ["USD", "EUR", "GBP"] },
-    },
-  },
-  {
-    id: "fintech_us",
-    text: "US fintech seed companies we passed on that went on to raise 5 million or more.",
-    intent: {
-      sectorIn: ["fintech", "Fintech", "Fin Tech", "financial technology"],
-      stage: "seed",
-      region: "US",
-      floor: 5e6,
-      alt1: { currencies: ["USD", "EUR", "GBP"], press: true },
-    },
-  },
-  {
-    id: "infra_eu",
-    text: "Infrastructure companies in Europe that we passed on and that later raised 5 million or more.",
-    intent: {
-      sectorIn: ["infrastructure", "Infra"],
-      stage: "*",
-      region: "EU",
-      floor: 5e6,
-      alt1: { currencies: ["USD", "EUR", "GBP"], press: true },
-    },
-  },
-  {
-    id: "climate_big",
-    text: "Climate companies in Europe we passed on at any stage that later raised 10 million or more.",
-    intent: {
-      sectorIn: ["climate", "Climate Tech", "climatetech"],
-      stage: "*",
-      region: "EU",
-      floor: 1e7,
-      alt1: { currencies: ["USD", "EUR", "GBP"], press: true },
-    },
-  },
-  {
-    id: "devtools_us_cold",
-    text: "US developer tools companies that sat in our CRM and that we never decided on or spoke to in the last six months, that later raised 5 million or more.",
-    intent: {
-      sectorIn: intentSectors,
-      stage: "*",
-      region: "US",
-      floor: 5e6,
-      alt2: { currencies: ["USD", "EUR", "GBP"] },
-    },
-  },
-];
 const draftsJson =
   JSON.stringify(
     {
@@ -2367,7 +2531,7 @@ const planted = {
       ),
     },
     T4: {
-      what: "rounds announced a month, 2020-01 to 2026-09: flat and strongly seasonal",
+      what: "rounds announced a month, 2018-01 to 2026-09: flat and strongly seasonal",
       mean: round(mean(roundCounts), 3),
       fitted_annual_change: round(Math.exp(logSlope(roundCounts) * 12) - 1, 4),
       min: Math.min(...roundCounts),
@@ -2392,7 +2556,7 @@ const planted = {
       ),
     },
     T6: {
-      what: "passed deals of subjects that fit the thesis, by owner, and how many are leads",
+      what: "passes of the subjects that fit the thesis, by owner, and how many are of a lead (the plan: 40% against the fund's 10%; the nearest the rule finds at this size)",
       partner: "P3",
       matched_by_owner: matchedByOwner,
       ...ownerStats,
