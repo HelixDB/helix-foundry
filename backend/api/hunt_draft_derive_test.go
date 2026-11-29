@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -130,15 +129,6 @@ func TestPeriodsOfTheWords(t *testing.T) {
 	assert.Equal(t, []int{180, 180}, days("six months ago, and in six months"), "an ago and an in are a period each")
 	assert.Empty(t, days("never decided on"))
 	assert.Empty(t, days("companies founded in 2024 with 5 months of runway left in the account"))
-}
-
-func TestAmountsOfTheWords(t *testing.T) {
-	assert.Equal(t, []float64{5e6}, goalAmounts("that raised 5 million or more"))
-	assert.Equal(t, []float64{1e7}, goalAmounts("raised $10M"))
-	assert.Equal(t, []float64{5e5, 2.5e6}, goalAmounts("between 500k and 2.5 million"))
-	assert.Equal(t, []float64{5e6}, goalAmounts("at least 5,000,000"))
-	assert.Equal(t, []float64{1e6}, goalAmounts("a million"))
-	assert.Empty(t, goalAmounts("founded in 2024, 6 months ago, series A"))
 }
 
 func absence(name, said string, conds ...string) string {
@@ -289,27 +279,13 @@ func TestAPropertyWrittenOnItsTwinIsReadFromTheOthersToo(t *testing.T) {
 	assert.Equal(t, []string{`Company[region_at_first_seen = "EU"]`, `Company -deal_for in-> Deal[region_at_decision = "EU"]`}, lines(h.Match[0]))
 }
 
-func TestACriterionThatFindsNothingIsRefused(t *testing.T) {
-	sketch := sketchOf(huntCriteria("Company", "devtools"))
-	probed := func(counts ...huntCount) draftWorld {
-		return draftWorld{goal: fiveMillion, schema: groundSchema(), probe: func(findings.Criteria) ([]huntCount, error) { return counts, nil }}
-	}
-	all := func(n int64) []huntCount {
-		return []huntCount{{name: "thesis", count: n}, {name: "passed_deal", count: n}, {name: "later_round", count: n}}
-	}
-	got, err := parseDraft(probed(all(3)...), json.RawMessage(sketch))
+func TestAnEmptyCriterionIsWarnedOfNotRefused(t *testing.T) {
+	c, err := findings.ParseCriteria([]byte(huntCriteria("Company", "devtools")))
 	require.NoError(t, err)
-	assert.Len(t, got.counts, 3, "what the probe counted is the dry run's answer")
-
-	_, err = parseDraft(probed(huntCount{name: "thesis", count: 3}, huntCount{name: "passed_deal", count: 2}, huntCount{name: "later_round"}), json.RawMessage(sketch))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `criterion "later_round" finds no record`)
-
-	_, err = parseDraft(probed(huntCount{name: "thesis", count: 3}, huntCount{name: "passed_deal", count: 2}, huntCount{name: "later_round", unfilled: true}), json.RawMessage(sketch))
-	require.NoError(t, err, "an unfilled read says nothing yet")
-
-	_, err = parseDraft(draftWorld{goal: fiveMillion, schema: groundSchema(), probe: func(findings.Criteria) ([]huntCount, error) { return nil, errors.New("down") }}, json.RawMessage(sketch))
-	require.NoError(t, err, "a read that fails leaves it to the dry run")
+	warned := emptyWarnings(c, []huntCount{{name: "thesis", count: 3}, {name: "passed_deal", count: 2}, {name: "later_round"}})
+	assert.Equal(t, []string{`criterion "later_round" finds no record in the data yet`}, warned)
+	assert.Empty(t, emptyWarnings(c, []huntCount{{name: "later_round", unfilled: true}}), "an unfilled read says nothing yet")
+	assert.Empty(t, emptyWarnings(c, []huntCount{{name: "thesis", count: 3}}))
 }
 
 func TestAStageAndAPlaceAreOneRecord(t *testing.T) {
@@ -362,13 +338,19 @@ func TestAFloorIsAskedInEachCurrencyTheDataHolds(t *testing.T) {
 }
 
 func TestAListOfWhatACompanyTouchesIsNotWhatItIs(t *testing.T) {
-	w := vcWorld(t, "x", nil)
+	values := draftValues{"Company": {
+		"sector":  {Values: []string{"infra", "Infrastructure", "fintech"}, Complete: true},
+		"sectors": {Values: []string{"fintech; infra", "infra"}, Complete: true},
+	}}
+	w := vcWorld(t, "x", values)
 	h := huntOf(t, `{"subject":"Company","match":[
 	  {"name":"a","any":[{"start":{"type":"Company","where":[{"prop":"sector","op":"=","value":"infra"}]},"steps":[]},{"start":{"type":"Company","where":[{"prop":"sectors","op":"contains","value":"infra"}]},"steps":[]}]},
-	  {"name":"b","any":[{"start":{"type":"Company","where":[{"prop":"sectors","op":"contains","value":"infra"}]},"steps":[]}]}],"alternatives":[]}`)
+	  {"name":"b","any":[{"start":{"type":"Company","where":[{"prop":"sectors","op":"contains","value":"infra"}]},"steps":[]}]},
+	  {"name":"c","any":[{"start":{"type":"Company","where":[{"prop":"sector","op":"=","value":"fintech"}]},"steps":[]},{"start":{"type":"Company","where":[{"prop":"sectors","op":"contains","value":"infra"}]},"steps":[]}]}],"alternatives":[]}`)
 	h.dropListBranches(w)
 	assert.Equal(t, []string{`Company[sector = "infra"]`}, lines(h.Match[0]))
 	assert.Equal(t, []string{`Company[sectors contains "infra"]`}, lines(h.Match[1]), "the list alone is what the model chose")
+	assert.Len(t, h.Match[2].Any, 2, "a branch that says another thing than the single-valued one stays")
 }
 
 func TestAFieldWrittenAsItsJSONIsRead(t *testing.T) {

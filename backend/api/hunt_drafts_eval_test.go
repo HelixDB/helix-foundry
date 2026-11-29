@@ -179,23 +179,6 @@ func TestDraftScoring(t *testing.T) {
 			}
 		}
 		ask := draftPrompt(d.Text, schema, notes, values)
-		ask.world.probe = func(c findings.Criteria) ([]huntCount, error) {
-			var counts []huntCount
-			for _, cr := range criterionQueries(c) {
-				hc := huntCount{name: cr.name}
-				for _, q := range cr.queries {
-					answer, err := engine.Read(queryRead(q), false)
-					require.NoError(t, err)
-					var rows struct {
-						Result struct{ Total int64 }
-					}
-					require.NoError(t, json.Unmarshal(answer, &rows))
-					hc.count += rows.Result.Total
-				}
-				counts = append(counts, hc)
-			}
-			return counts, nil
-		}
 		wait := draftRetryWait
 		if mode != "live" {
 			wait = 0

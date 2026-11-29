@@ -24,8 +24,6 @@ type draftWorld struct {
 	values draftValues
 	links  []draftLink
 	goal   string
-	// probe reads each criterion of a hunt over the data, once, and says how many records it finds; nil reads none.
-	probe func(findings.Criteria) ([]huntCount, error)
 }
 
 // criteria calls visit for each criterion of the hunt, which may change it.
@@ -373,21 +371,40 @@ func jsonOfValue(v any) json.RawMessage {
 	return raw
 }
 
-// dropListBranches takes out of a criterion the queries that test a property named as the plural of another property of
-// the type (sector, sectors) when another query of the criterion tests the singular: the plural is the list of what a
-// company touches, and says what it is more loosely than the property that holds one value.
+// listSeparators are what a property's values hold when each is several values written together ("a; b").
+const listSeparators = ";|"
+
+// isList says the data's own values for a property hold lists: some value of it is several written together.
+func isList(set valueSet) bool {
+	return slices.ContainsFunc(set.Values, func(v string) bool { return strings.ContainsAny(v, listSeparators) })
+}
+
+// dropListBranches takes out of a criterion the queries that test a property whose values are lists (the data holds
+// "a; b" in it) for a value that another query of the criterion tests of a single-valued property of the same type:
+// a list says what the subject touches, and describes it more loosely than the property that holds one value.
+// Which properties are lists is read from the data's values, never from a name.
 func (h *draftAnswer) dropListBranches(w draftWorld) {
+	same := func(a, b string) bool {
+		a, b = strings.ToLower(strings.TrimSpace(a)), strings.ToLower(strings.TrimSpace(b))
+		return min(len(a), len(b)) >= 3 && (strings.Contains(a, b) || strings.Contains(b, a))
+	}
 	h.criteria(func(_ string, c *draftCriterion) {
 		var kept []draftQuery
 		for _, q := range c.Any {
 			list := false
 			q.conditions(func(typ string, cond *draftCondition) {
-				single := strings.TrimSuffix(cond.Prop, "s")
-				if single == cond.Prop || w.schema.Types[typ].Props[single] != findings.PropText {
+				var v string
+				if !isList(w.values[typ][cond.Prop]) || w.schema.Types[typ].Props[cond.Prop] != findings.PropText || json.Unmarshal(cond.Value, &v) != nil {
 					return
 				}
 				for _, o := range c.Any {
-					o.conditions(func(t string, oc *draftCondition) { list = list || t == typ && oc.Prop == single })
+					o.conditions(func(t string, oc *draftCondition) {
+						var ov string
+						if t == typ && oc.Prop != cond.Prop && w.schema.Types[typ].Props[oc.Prop] == findings.PropText && !isList(w.values[t][oc.Prop]) &&
+							json.Unmarshal(oc.Value, &ov) == nil && same(v, ov) {
+							list = true
+						}
+					})
 				}
 			})
 			if !list {
@@ -661,39 +678,100 @@ func (h *draftAnswer) bindPeriods(w draftWorld) error {
 
 // ---- numbers and periods the words carry ----
 
+// goalNumber is a number the person's words carry, and whether it is a sum the hunt must test: a figure with a unit
+// (5M, 2.5 million, half a million), a currency sign or thousands written with commas, or one of five digits or more.
+// A bare number below that (a year, a head count) is only one the hunt may test.
+type goalNumber struct {
+	value float64
+	sum   bool
+}
+
 var (
-	goalAmount = regexp.MustCompile(`(?i)(?:\$|€|£)?\b(\d[\d,]*(?:\.\d+)?|a|an|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|hundred)\s?(k|m|mm|b|bn|thousand|million|billion)\b`)
-	goalPlain  = regexp.MustCompile(`\b\d{1,3}(?:,\d{3})+\b`)
-	amountMul  = map[string]float64{"k": 1e3, "thousand": 1e3, "m": 1e6, "mm": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9}
+	figure     = `\d+(?:,\d{3})*(?:\.\d+)?`
+	scaleWords = `thousand|million|billion`
+	// 5M, $10k, 2.5 million, 5000000, 1,000
+	goalFigure = regexp.MustCompile(`(?i)([$€£])?\s?(` + figure + `)(?:(k|mm|m|bn|b)\b|\s+(` + scaleWords + `)\b)?`)
+	// 5-10 million, 2 to 3 billion: the unit follows the second figure only
+	goalRange    = regexp.MustCompile(`(?i)(` + figure + `)\s?(?:-|–|to)\s?(` + figure + `)\s+(` + scaleWords + `)\b`)
+	goalWords    = regexp.MustCompile(`[a-z]+`)
+	amountMul    = map[string]float64{"k": 1e3, "thousand": 1e3, "m": 1e6, "mm": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9}
+	spelledScale = map[string]float64{"thousand": 1e3, "million": 1e6, "billion": 1e9}
+	spelledUnit  = map[string]float64{"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+		"eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+		"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
 )
 
-// goalAmounts are the sums of money and counts the person's words carry: 5 million, $10M, 500k, 5,000,000.
-func goalAmounts(goal string) []float64 {
-	var out []float64
-	for _, m := range goalAmount.FindAllStringSubmatch(goal, -1) {
-		s := strings.ReplaceAll(strings.ToLower(m[1]), ",", "")
-		n, err := strconv.ParseFloat(s, 64)
-		if err != nil {
-			v, ok := wordNumbers[s]
-			if s == "hundred" {
-				v, ok = 100, true
+func parseFigure(s string) (float64, bool) {
+	n, err := strconv.ParseFloat(strings.ReplaceAll(s, ",", ""), 64)
+	return n, err == nil
+}
+
+// goalNumbers are the numbers the person's words carry, in digits or spelled out (five million, a hundred thousand,
+// two and a half million, half a million).
+func goalNumbers(goal string) []goalNumber {
+	var out []goalNumber
+	for _, m := range goalRange.FindAllStringSubmatch(goal, -1) {
+		mul := amountMul[strings.ToLower(m[3])]
+		for _, f := range m[1:3] {
+			if n, ok := parseFigure(f); ok {
+				out = append(out, goalNumber{n * mul, true})
 			}
-			if !ok {
-				continue
-			}
-			n = float64(v)
 		}
-		out = append(out, n*amountMul[strings.ToLower(m[2])])
 	}
-	for _, m := range goalPlain.FindAllString(goal, -1) {
-		n, _ := strconv.ParseFloat(strings.ReplaceAll(m, ",", ""), 64)
-		out = append(out, n)
+	for _, m := range goalFigure.FindAllStringSubmatch(goalRange.ReplaceAllString(goal, " "), -1) {
+		n, ok := parseFigure(m[2])
+		if !ok {
+			continue
+		}
+		unit := strings.ToLower(m[3] + m[4])
+		out = append(out, goalNumber{n * max(amountMul[unit], 1), unit != "" || m[1] != "" || strings.Contains(m[2], ",") || n >= 1e5 && !strings.Contains(m[2], ".")})
+	}
+	words := goalWords.FindAllString(strings.ToLower(goal), -1)
+	at := func(i int) string {
+		if i < len(words) {
+			return words[i]
+		}
+		return ""
+	}
+	for i := 0; i < len(words); i++ {
+		if words[i] == "half" && at(i+1) == "a" && spelledScale[at(i+2)] > 0 {
+			out = append(out, goalNumber{spelledScale[at(i+2)] / 2, true})
+			i += 2
+			continue
+		}
+		// a run of number words closed by a scale: "two and a half million", "a hundred thousand", "two million five hundred thousand"
+		var total, current float64
+		j, seen, scaled := i, false, false
+	run:
+		for ; j < len(words); j++ {
+			w := words[j]
+			switch n, isUnit := spelledUnit[w]; {
+			case isUnit:
+				current, seen = current+n, true
+			case w == "hundred":
+				current, seen = max(current, 1)*100, true
+			case spelledScale[w] > 0 && seen:
+				total, current, scaled = total+current*spelledScale[w], 0, true
+			case (w == "a" || w == "an") && !seen && (at(j+1) == "hundred" || spelledScale[at(j+1)] > 0):
+				current, seen = 1, true
+			case w == "and" && seen && (spelledUnit[at(j+1)] > 0 || at(j+1) == "hundred" || at(j+1) == "a" && at(j+2) == "half"):
+			case w == "a" && seen && at(j+1) == "half":
+				current, j = current+0.5, j+1
+			default:
+				break run
+			}
+		}
+		if scaled {
+			out = append(out, goalNumber{total + current, true})
+		}
+		i = max(i, j-1)
 	}
 	return out
 }
 
-// checkWords refuses a hunt that tests a sum or a moving window the person's words don't carry, or leaves one that
-// they carry untested: the criteria are said to hold everything the person said and no more.
+// checkWords refuses a hunt that tests a number of 1,000 or more or a moving window the person's words don't carry
+// (a sum, a year and a head count are all numbers they may give), or leaves a sum or a period that they carry untested:
+// the criteria are said to hold everything the person said and no more.
 func (h *draftAnswer) checkWords(w draftWorld) error {
 	var sums, windows []float64
 	h.criteria(func(_ string, c *draftCriterion) {
@@ -712,15 +790,16 @@ func (h *draftAnswer) checkWords(w draftWorld) error {
 		}
 	})
 	near := func(a, b float64) bool { return math.Abs(a-b) <= math.Max(3, math.Abs(b)/20) }
-	meant := goalAmounts(w.goal)
+	same := func(a, b float64) bool { return math.Abs(a-b) < 1e-6*math.Max(1, b) }
+	meant := goalNumbers(w.goal)
 	for _, n := range sums {
-		if !slices.ContainsFunc(meant, func(m float64) bool { return math.Abs(n-m) < 1e-6*math.Max(1, m) }) {
-			return fmt.Errorf("the hunt tests %s, which is no number of the goal: write only the sums the person gave", strconv.FormatFloat(n, 'f', -1, 64))
+		if !slices.ContainsFunc(meant, func(m goalNumber) bool { return same(n, m.value) }) {
+			return fmt.Errorf("the hunt tests %s, which is no number of the goal: write only the numbers the person gave", strconv.FormatFloat(n, 'f', -1, 64))
 		}
 	}
 	for _, m := range meant {
-		if !slices.ContainsFunc(sums, func(n float64) bool { return math.Abs(n-m) < 1e-6*math.Max(1, m) }) {
-			return fmt.Errorf("the goal names %s but no condition of the hunt tests it", strconv.FormatFloat(m, 'f', -1, 64))
+		if m.sum && !slices.ContainsFunc(sums, func(n float64) bool { return same(n, m.value) }) {
+			return fmt.Errorf("the goal names %s but no condition of the hunt tests it", strconv.FormatFloat(m.value, 'f', -1, 64))
 		}
 	}
 	periods := goalPeriods(w.goal)
@@ -737,25 +816,22 @@ func (h *draftAnswer) checkWords(w draftWorld) error {
 	return nil
 }
 
-// refuseEmpty refuses a hunt whose match, anchor or success finds no record in the data: such a criterion tests a
-// property nothing fills here, or a value nothing holds, and the same fact is often recorded in another place. An
-// absence that finds none holds of everyone, and a criterion whose read was unfilled says nothing yet. It returns
-// what the probe counted, for the dry run's answer.
-func refuseEmpty(c findings.Criteria, probe func(findings.Criteria) ([]huntCount, error)) ([]huntCount, error) {
-	counts, err := probe(c)
-	if err != nil {
-		return nil, nil // the dry run after the draft says why it can't read
-	}
+// emptyWarnings says of each criterion of a draft that finds no record in the data now (an absence that finds none
+// holds of everyone, and an unfilled read says nothing yet): the hunt is still the person's to confirm, and a success
+// that reads zero shows the data caveat. It is no refusal: the same fact may only be recorded later, or the dry read
+// is all there is to tell.
+func emptyWarnings(c findings.Criteria, counts []huntCount) []string {
 	absences := map[string]bool{}
 	for _, a := range c.Alts {
 		for _, ab := range a.Absent {
 			absences[ab.Name] = true
 		}
 	}
+	var out []string
 	for _, hc := range counts {
 		if hc.count == 0 && !hc.unfilled && !absences[hc.name] {
-			return nil, fmt.Errorf("criterion %q finds no record in the data: it tests a property that nothing fills or a value that nothing holds; the same fact may be recorded in another property or on another record: test that", hc.name)
+			out = append(out, fmt.Sprintf("criterion %q finds no record in the data yet", hc.name))
 		}
 	}
-	return counts, nil
+	return out
 }

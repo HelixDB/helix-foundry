@@ -521,6 +521,32 @@ func TestDraftFoundryHunt(t *testing.T) {
 		assert.NotNil(t, got.GetDraft())
 		assert.NotContains(t, model.requests[0].Messages[0].Content[0].(llm.Text).Text, "most common values")
 	})
+	t.Run("a success that finds no record is drafted, with its zero and a warning, after one dry run", func(t *testing.T) {
+		s, _, model := draftService(t, researchAnswer{tool: draftTool, input: good})
+		reader := s.deps.FoundryRead.(*scriptedRead)
+		reader.answer = func(item string) string {
+			if strings.Contains(item, `"FundingRound"`) && strings.Contains(item, `"rows"`) {
+				return `{"ok":{"kind":"query","result":{"kind":"rows","rows":[],"total":0}}}`
+			}
+			return huntAnswers(item)
+		}
+		c, ctx := client(t, s, fOwner)
+		got, err := draftHunt(c, ctx, fiveMillion)
+		require.NoError(t, err)
+		d := got.GetDraft()
+		require.NotNil(t, d)
+		require.Len(t, d.GetCounts(), 3)
+		assert.EqualValues(t, 0, d.GetCounts()[2].GetCount())
+		assert.Contains(t, d.GetWarnings(), `criterion "later_round" finds no record in the data yet`)
+		assert.Len(t, model.requests, 1)
+		rowReads := 0
+		for _, q := range reader.requests {
+			if q.GetLane() != foundryreadv1.ReadLane_READ_LANE_ADMIT {
+				rowReads += strings.Count(q.GetReadsJson(), `"rows"`)
+			}
+		}
+		assert.Equal(t, 3, rowReads, "each criterion is read once: the draft's own dry run, no probe in the model's loop")
+	})
 	t.Run("a model that can't says why", func(t *testing.T) {
 		for in, want := range map[string]foundryv1.FoundryHuntCannot{
 			`{"cannot":"no_subject_type"}`:  foundryv1.FoundryHuntCannot_FOUNDRY_HUNT_CANNOT_NO_SUBJECT_TYPE,
