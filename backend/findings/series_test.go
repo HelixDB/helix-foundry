@@ -926,9 +926,10 @@ func poisson(rng *rand.Rand, lambda float64) float64 {
 // The size of the seasonal Kendall test and of the season-adjusted step test on series with neither trend nor step:
 // an AR(1) level, a strong season with no trend, and Poisson counts at a low and a high rate, over 36 to 80 months.
 // A trend or a step opens at p < 0.01/2; among 300 of each, about 1.5 would by chance. The tests alone hold that for a
-// season and for counts. An AR(1) level of 0.5 is out of their reach (measured: 2.7% of seasonal Kendall and 3.3% of
-// Pettitt at p < 0.005 over 300 series; 1000 series at phi 0.7 and 60 months: 4.8% and 3.5%), so for it the
-// published rate is held: the effect floors and the one-model-per-series rule keep it at none.
+// season and for counts. An AR(1) level of 0.5 is out of the seasonal Kendall's reach, which the plan gives no correction
+// for (measured: 2.7% at p < 0.005 over 300 series; 1000 series at phi 0.7 and 60 months: 4.8%), so for it the
+// published rate is held: the effect floors and the one-model-per-series rule keep it at none. Pettitt's step holds its
+// level there (SerialAR1Bound; TestSerialBoundHoldsTheLevelOnAR1Nulls).
 func TestAnalyzeLongSeasonalNullSize(t *testing.T) {
 	const series, most = 300, 6
 	kinds := map[string]func(rng *rand.Rand, n, start int) []float64{
@@ -948,6 +949,13 @@ func TestAnalyzeLongSeasonalNullSize(t *testing.T) {
 			v := make([]float64, n)
 			for i := range v {
 				v[i] = poisson(rng, 4*(1+0.5*math.Sin(2*math.Pi*float64(i+start)/12)))
+			}
+			return v
+		},
+		"Poisson 1": func(rng *rand.Rand, n, start int) []float64 {
+			v := make([]float64, n)
+			for i := range v {
+				v[i] = poisson(rng, 1*(1+0.5*math.Sin(2*math.Pi*float64(i+start)/12)))
 			}
 			return v
 		},
@@ -984,8 +992,8 @@ func TestAnalyzeLongSeasonalNullSize(t *testing.T) {
 			t.Logf("%s: p < 0.005 for %d trends and %d steps, %d trends and %d steps opened, of %d null series", name, rawTrend, rawStep, trends, steps, series)
 			if !serial {
 				assert.LessOrEqual(t, rawTrend, most, "trend tests")
-				assert.LessOrEqual(t, rawStep, most, "step tests")
 			}
+			assert.LessOrEqual(t, rawStep, most, "step tests")
 			assert.LessOrEqual(t, trends, most, "trends")
 			assert.LessOrEqual(t, steps, most, "steps")
 		})
@@ -1158,4 +1166,60 @@ func TestSerialBoundNeverLessThanAR1(t *testing.T) {
 		assert.GreaterOrEqual(t, mannKendall(o, SerialAR1Bound).Inflation, mannKendall(o, SerialAR1).Inflation)
 	}
 	assert.Equal(t, 1.0, mannKendall(seq(t, 0, fill(40, 5)), SerialAR1Bound).P, "an all-equal series has no trend")
+}
+
+// A share of a total is tested as percentages (the segmented series of T1): flat shares with a count's noise, a
+// share that wanders (AR(1)) and a season in it open no more than the level allows, at 300 series each.
+func TestAnalyzeLongShareNulls(t *testing.T) {
+	const series, most = 300, 6
+	kinds := map[string]func(rng *rand.Rand, n, start int) []float64{
+		"flat share of 8": func(rng *rand.Rand, n, _ int) []float64 {
+			v := make([]float64, n)
+			for i := range v {
+				k := 0
+				for range 8 {
+					if rng.Float64() < 0.3 {
+						k++
+					}
+				}
+				v[i] = 100 * float64(k) / 8
+			}
+			return v
+		},
+		"seasonal share": func(rng *rand.Rand, n, start int) []float64 {
+			v := make([]float64, n)
+			for i := range v {
+				v[i] = 100 * poisson(rng, 3*(1+0.4*math.Sin(2*math.Pi*float64(i+start)/12))) / 14
+			}
+			return v
+		},
+		"AR(1) share": func(rng *rand.Rand, n, _ int) []float64 {
+			v := make([]float64, n)
+			e := 0.0
+			for i := range v {
+				e = 0.6*e + rng.NormFloat64()*4
+				v[i] = max(0, 30+e)
+			}
+			return v
+		},
+	}
+	for name, make := range kinds {
+		t.Run(name, func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(95, 96))
+			var opened, rawStep int
+			for i := range series {
+				a, err := AnalyzeLong(seq(t, 0, make(rng, 36+i%45, i%12)).AsPercent(), Monthly)
+				require.NoError(t, err)
+				if _, none := a.Opens(2).(NoLong); !none {
+					opened++
+				}
+				if a.Step.P < 0.005 {
+					rawStep++
+				}
+			}
+			t.Logf("%s: %d steps at p < 0.005, %d opened, of %d null series", name, rawStep, opened, series)
+			assert.LessOrEqual(t, opened, most)
+			assert.LessOrEqual(t, rawStep, most)
+		})
+	}
 }
