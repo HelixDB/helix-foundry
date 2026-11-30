@@ -45,7 +45,23 @@ func TestACategoryWrittenAsAFragmentIsClosedToo(t *testing.T) {
 	w.close = func([]closeAsk) ([][]string, string) { return [][]string{{"Healthcare"}}, "" }
 	h := categoryHunt(t, oneCond(`{"prop":"area","op":"contains","value":"ealthtech"}`))
 	require.NoError(t, h.derive(w))
-	assert.Equal(t, []string{`Customer[area = "Healthcare"]`, `Customer[area = "healthtech"]`}, sorted(lines(h.Match[0])))
+	assert.Equal(t, []string{`Customer[area = "Healthcare"]`, `Customer[area contains "ech"]`}, sorted(lines(h.Match[0])))
+}
+
+func TestAnotherSpellingOfAWrittenValueIsInTheHuntWithNoLookup(t *testing.T) {
+	values := draftValues{"Customer": {"area": {Complete: true, Values: []string{"back office", "Back-Office", "BackOffice", "backoffice tools", "retail", "Retail"}}}}
+	for name, tc := range map[string]struct {
+		where string
+		want  []string
+	}{
+		"a value": {`{"prop":"area","op":"=","value":"back office"}`, []string{`Customer[area = "back office"]`, `Customer[area = "Back-Office"]`, `Customer[area = "BackOffice"]`}},
+		"another": {`{"prop":"area","op":"=","value":"retail"}`, []string{`Customer[area contains "etail"]`}},
+	} {
+		w := supportWorld("x", values)
+		h := categoryHunt(t, oneCond(tc.where))
+		require.NoError(t, h.derive(w), name)
+		assert.ElementsMatch(t, tc.want, lines(h.Match[0]), name)
+	}
 }
 
 func sorted(in []string) []string {

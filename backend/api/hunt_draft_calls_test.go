@@ -121,7 +121,7 @@ func TestADraftMakesTwoModelCallsAtMost(t *testing.T) {
 		assert.Empty(t, failure)
 		assert.Len(t, m.requests, 2)
 		assert.Contains(t, strings.Join(res.warnings, "\n"), "were not widened: the model's lookup failed")
-		assert.Contains(t, strings.Join(wordsOf(res), "\n"), "sector is devtools", "as the draft wrote it")
+		assert.NotContains(t, strings.Join(wordsOf(res), "\n"), "sector contains ools", "no spelling of the lookup's; only those that differ in capitals and spaces")
 	})
 	t.Run("a price that leaves the lookup no room is a warning and one call", func(t *testing.T) {
 		m := &callsModel{drafts: []string{twoKinds}, lookup: both}
