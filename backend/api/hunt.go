@@ -280,7 +280,7 @@ func (s *Service) DraftFoundryHunt(ctx context.Context, req *foundryv1.DraftFoun
 	values := s.topValues(ctx, o, load, schema, plan)
 	ask := draftPrompt(text, schema, notes, values)
 	maxOut, fits := draftOutput(binding.Pricer, ask)
-	worst := draftWorst(binding.Pricer, draftTokens(ask), maxOut)
+	worst := draftWorst(binding.Pricer, draftTokens(ask), maxOut) + draftCloseMicros
 	if !fits {
 		return nil, foundryPrecondition(o.WorkspaceID, "FOUNDRY_FINDINGS_DRAFT_TOO_LARGE",
 			"this ontology is too large for the model to draft from: write the hunt with the builder")

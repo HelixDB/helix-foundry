@@ -152,9 +152,15 @@ func TestGroundedRefusalReachesTheSecondCallAsData(t *testing.T) {
 	got, err := draftHunt(c, ctx, fiveMillion)
 	require.NoError(t, err)
 	assert.NotNil(t, got.GetDraft(), "the second call used the data's spelling")
-	require.Len(t, model.requests, 2)
-	first := model.requests[0].Messages[0].Content[0].(llm.Text).Text
-	second := model.requests[1].Messages[0].Content[0].(llm.Text).Text
+	var drafts []llm.Request // the category lookups are other requests
+	for _, r := range model.requests {
+		if r.Tools[0].Name == draftTool {
+			drafts = append(drafts, r)
+		}
+	}
+	require.Len(t, drafts, 2)
+	first := drafts[0].Messages[0].Content[0].(llm.Text).Text
+	second := drafts[1].Messages[0].Content[0].(llm.Text).Text
 	repair := second[len(first):]
 	assert.Contains(t, repair, "is not a value of Company.sector")
 	assert.Contains(t, repair, "use the data's own spelling")

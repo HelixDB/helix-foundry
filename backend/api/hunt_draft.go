@@ -313,7 +313,7 @@ func draftWorst(p llm.Pricer, in int64, out int) int64 {
 func draftOutput(p llm.Pricer, a draftAsk) (int, bool) {
 	in := draftTokens(a)
 	// each call's cost rounds up to a micro-dollar
-	budget := uint64(draftCapMicros-draftCalls) * 1000 // nano-USD
+	budget := uint64(draftCapMicros-draftCloseMicros-draftCalls) * 1000 // nano-USD
 	spent := uint64(2*in+draftRepairTokens) * max(p.Input, p.CacheWrite)
 	if spent >= budget {
 		return 0, false
@@ -365,6 +365,8 @@ func draftCriteria(ctx context.Context, b llm.Binding, ask draftAsk, maxOut int,
 			Tools:    []llm.Tool{{Name: draftTool, Description: draftToolDescription, InputSchema: ask.Tool}}}
 	}
 	next, pause := wait, time.Duration(0)
+	world := ask.world
+	world.close = modelCloser(ctx, b, world.goal, &cost)
 	call := req(ask.User)
 	for n := range draftCalls {
 		// the reservation holds both calls at their limits; usage the estimate missed must not carry a call past the cap
@@ -421,7 +423,7 @@ func draftCriteria(ctx context.Context, b llm.Binding, ask draftAsk, maxOut int,
 			refused = errors.New("the answer did not call the tool")
 		default:
 			var out draftResult
-			if out, refused = parseDraft(ask.world, input); refused == nil {
+			if out, refused = parseDraft(world, input); refused == nil {
 				return out, cost, "", nil
 			}
 		}

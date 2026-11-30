@@ -37,9 +37,9 @@ func TestDraftOutputStaysUnderTheCap(t *testing.T) {
 		if fits {
 			assert.GreaterOrEqual(t, out, draftMinOutput, name)
 			assert.LessOrEqual(t, out, draftMaxOutput, name)
-			assert.LessOrEqual(t, draftWorst(p, in, out), int64(draftCapMicros), name+": every call at its limit costs at most $0.10")
+			assert.LessOrEqual(t, draftWorst(p, in, out)+draftCloseMicros, int64(draftCapMicros), name+": every call at its limit, and the category lookups, cost at most $0.10")
 			if out < draftMaxOutput {
-				assert.Greater(t, draftWorst(p, in, out+1)+draftCalls, int64(draftCapMicros), name+": the most that fits (each call rounds up a micro-dollar)")
+				assert.Greater(t, draftWorst(p, in, out+1)+draftCalls+draftCloseMicros, int64(draftCapMicros), name+": the most that fits (each call rounds up a micro-dollar)")
 			}
 		}
 		assert.Equal(t, name == "small" || name == "free" || name == "tests", fits, name)

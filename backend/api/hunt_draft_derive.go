@@ -24,6 +24,8 @@ type draftWorld struct {
 	values draftValues
 	links  []draftLink
 	goal   string
+	// close looks up the spellings of a category, when a model is to say which values name the same (nil: none)
+	close closeValues
 }
 
 // criteria calls visit for each criterion of the hunt, which may change it.
@@ -62,6 +64,7 @@ func (q *draftQuery) conditions(visit func(typ string, w *draftCondition)) {
 // decision to the match, then read from each record that keeps it), then the
 // spellings, then the branches that can't match, then the periods and numbers of the words.
 func (h *draftAnswer) derive(w draftWorld) error {
+	h.closeCategories(w)
 	if err := h.expandValueLists(w); err != nil {
 		return err
 	}

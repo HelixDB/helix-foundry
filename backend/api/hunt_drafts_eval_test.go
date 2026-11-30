@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -37,6 +38,7 @@ import (
 const draftRecordPath = "../findings/testdata/drafts/vc.json"
 
 type recordedReply struct {
+	Tool                           string          `json:"tool,omitempty"`
 	Input                          json.RawMessage `json:"input,omitempty"`
 	In, Out, CacheRead, CacheWrite int64
 	Refused                        string `json:"refused,omitempty"`
@@ -86,7 +88,7 @@ func (m *recorder) Stream(ctx context.Context, r llm.Request) iter.Seq2[llm.Chun
 				_ = yield(rep.usage(), nil) && yield(nil, &llm.Error{Kind: llm.ErrorKind(rep.Refused)})
 				return
 			}
-			_ = yield(llm.ToolUse{ID: "t", Name: draftTool, Input: rep.Input}, nil) && yield(rep.usage(), nil) && yield(llm.Stop{Reason: llm.StopToolUse}, nil)
+			_ = yield(llm.ToolUse{ID: "t", Name: cmp.Or(rep.Tool, draftTool), Input: rep.Input}, nil) && yield(rep.usage(), nil) && yield(llm.Stop{Reason: llm.StopToolUse}, nil)
 		}
 	}
 	return func(yield func(llm.Chunk, error) bool) {
@@ -107,11 +109,13 @@ func (m *recorder) Stream(ctx context.Context, r llm.Request) iter.Seq2[llm.Chun
 			}
 			switch c := c.(type) {
 			case llm.ToolUse:
-				if c.Name == draftTool && rep.Input == nil {
-					rep.Input = c.Input
-					m.mu.Lock()
-					m.last = c.Input
-					m.mu.Unlock()
+				if rep.Input == nil {
+					rep.Tool, rep.Input = c.Name, c.Input
+					if c.Name == draftTool {
+						m.mu.Lock()
+						m.last = c.Input
+						m.mu.Unlock()
+					}
 				}
 			case llm.Usage:
 				rep.In, rep.Out, rep.CacheRead, rep.CacheWrite = rep.In+c.In, rep.Out+c.Out, rep.CacheRead+c.CacheRead, rep.CacheWrite+c.CacheWrite
