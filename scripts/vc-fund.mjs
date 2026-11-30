@@ -988,10 +988,14 @@ function bulkCompanies() {
   for (const c of twins) crmTwin(c);
 }
 
-/** Deals a month: nothing before 2019-07, 8 until 2023-05, 14 after (T2, T5), with devtools' share falling 20% a year with a dip each Q4 (T1). */
+/**
+ * Deals a month: two in three months before 2019-07, 8 until 2023-05, 14 after (T2, T5), with devtools' share falling
+ * 20% a year with a dip each Q4 (T1). The plan's rows are 2 against 25 and 20 against 35 a month, which are about 2,400
+ * deals where its data section says about 900: the ratios are the plan's (8%, 1.75), the counts are those of 900.
+ */
 function dealQuota(month) {
   if (month < "2019-07-01")
-    return (monthsBetween("2018-01-01", month) % 2 === 0 ? 1 : 0) * K;
+    return (monthsBetween("2018-01-01", month) % 3 === 2 ? 0 : 1) * K;
   if (month < "2023-06-01") return 8 * K;
   return month === "2026-10-01" ? 11 * K : 14 * K;
 }
@@ -2532,7 +2536,7 @@ const planted = {
       monthly: roundsMonthly,
     },
     T5: {
-      what: "deals before 2019-07 are nearly none: history starts 2019-07",
+      what: "deals before 2019-07 are nearly none (two a three months, 8% of the 8 a month after: the plan's 2 against 25): history starts 2019-07",
       before: sum(
         Object.entries(allMonths)
           .filter(([m]) => m < "2019-07")

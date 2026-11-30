@@ -7,18 +7,16 @@
   "snapshots": {
     "vc.sql": {
       "asof": "2026-10-27",
-      "lead_count": 18,
-      "anchor_subjects": 69,
-      "miss_share": 0.2609,
-      "success_coverage": 0.3333,
+      "lead_count": 19,
+      "anchor_subjects": 60,
+      "miss_share": 0.3167,
+      "success_coverage": 0.3833,
       "leads": [
-        "axiloopsamplelabs.example",
         "axistacksamplelabs.example",
         "drevcoresamplelabs.example",
-        "drevorasampleworks.example",
         "eskmintsampleworks.example",
         "eskportsampleworks.example",
-        "eskwaresamplesoftware.example",
+        "fylhubsamplesoftware.example",
         "glimbitsamplesystems.example",
         "glimstersamplesystems.example",
         "gryphstersampleinc.example",
@@ -26,27 +24,28 @@
         "ionoorasamplelabs.example",
         "krynflowsampleworks.example",
         "lyranodesamplelabs.example",
+        "nimexsamplesoftware.example",
         "quillloopsamplesystems.example",
+        "ryncloopsampleinc.example",
         "veloflowsampleinc.example",
         "vexracksampleinc.example",
-        "xenonodesamplesoftware.example"
+        "xenonodesamplesoftware.example",
+        "zorbbitsampleworks.example"
       ]
     },
     "vc+7d.sql": {
       "asof": "2026-11-03",
-      "lead_count": 21,
-      "anchor_subjects": 69,
-      "miss_share": 0.3043,
-      "success_coverage": 0.3768,
+      "lead_count": 22,
+      "anchor_subjects": 60,
+      "miss_share": 0.3667,
+      "success_coverage": 0.4333,
       "leads": [
-        "axiloopsamplelabs.example",
         "axistacksamplelabs.example",
         "drevbasesamplesystems.example",
         "drevcoresamplelabs.example",
-        "drevorasampleworks.example",
         "eskmintsampleworks.example",
         "eskportsampleworks.example",
-        "eskwaresamplesoftware.example",
+        "fylhubsamplesoftware.example",
         "glimbitsamplesystems.example",
         "glimstersamplesystems.example",
         "gryphstersampleinc.example",
@@ -55,30 +54,31 @@
         "krynexsamplesystems.example",
         "krynflowsampleworks.example",
         "lyranodesamplelabs.example",
+        "nimexsamplesoftware.example",
         "opalstacksamplesoftware.example",
         "quillloopsamplesystems.example",
+        "ryncloopsampleinc.example",
         "veloflowsampleinc.example",
         "vexracksampleinc.example",
-        "xenonodesamplesoftware.example"
+        "xenonodesamplesoftware.example",
+        "zorbbitsampleworks.example"
       ]
     },
     "vc+14d.sql": {
       "asof": "2026-11-10",
-      "lead_count": 24,
-      "anchor_subjects": 69,
-      "miss_share": 0.3478,
-      "success_coverage": 0.4203,
+      "lead_count": 25,
+      "anchor_subjects": 60,
+      "miss_share": 0.4167,
+      "success_coverage": 0.4833,
       "leads": [
-        "axiloopsamplelabs.example",
         "axistacksamplelabs.example",
         "cirrmeshsamplesystems.example",
         "drevbasesamplesystems.example",
         "drevcoresamplelabs.example",
-        "drevorasampleworks.example",
         "dyntidesampleinc.example",
         "eskmintsampleworks.example",
         "eskportsampleworks.example",
-        "eskwaresamplesoftware.example",
+        "fylhubsamplesoftware.example",
         "glimbitsamplesystems.example",
         "glimstersamplesystems.example",
         "gryphstersampleinc.example",
@@ -88,31 +88,18 @@
         "krynexsamplesystems.example",
         "krynflowsampleworks.example",
         "lyranodesamplelabs.example",
+        "nimexsamplesoftware.example",
         "opalstacksamplesoftware.example",
         "quillloopsamplesystems.example",
+        "ryncloopsampleinc.example",
         "veloflowsampleinc.example",
         "vexracksampleinc.example",
-        "xenonodesamplesoftware.example"
+        "xenonodesamplesoftware.example",
+        "zorbbitsampleworks.example"
       ]
     }
   },
   "leads": [
-    {
-      "domain": "axiloopsamplelabs.example",
-      "company_id": "C-00191",
-      "name": "Axiloop Sample Labs",
-      "alt": "known",
-      "anchor_on": "2021-11-30",
-      "success_on": "2024-03-07",
-      "success_amount": 47996419,
-      "success_currency": "USD",
-      "success_source": "table",
-      "success_round": "series_b",
-      "company_ids": [
-        "C-00191"
-      ],
-      "plants": []
-    },
     {
       "domain": "axistacksamplelabs.example",
       "company_id": "C-00011",
@@ -148,22 +135,6 @@
       "plants": [
         "X13.5"
       ]
-    },
-    {
-      "domain": "drevorasampleworks.example",
-      "company_id": "C-00241",
-      "name": "Drevora Sample Works",
-      "alt": "passed",
-      "anchor_on": "2021-09-17",
-      "success_on": "2023-03-26",
-      "success_amount": 11660000,
-      "success_currency": "USD",
-      "success_source": "table",
-      "success_round": "series_a",
-      "company_ids": [
-        "C-00241"
-      ],
-      "plants": []
     },
     {
       "domain": "eskmintsampleworks.example",
@@ -202,18 +173,18 @@
       ]
     },
     {
-      "domain": "eskwaresamplesoftware.example",
-      "company_id": "C-00100",
-      "name": "Eskware Sample Software",
-      "alt": "known",
-      "anchor_on": "2020-04-11",
-      "success_on": "2020-07-10",
-      "success_amount": 6055545,
+      "domain": "fylhubsamplesoftware.example",
+      "company_id": "C-00194",
+      "name": "Fylhub Sample Software",
+      "alt": "passed",
+      "anchor_on": "2022-08-20",
+      "success_on": "2022-11-18",
+      "success_amount": 6371450,
       "success_currency": "USD",
       "success_source": "table",
       "success_round": "series_a",
       "company_ids": [
-        "C-00100"
+        "C-00194"
       ],
       "plants": []
     },
@@ -344,6 +315,22 @@
       ]
     },
     {
+      "domain": "nimexsamplesoftware.example",
+      "company_id": "C-00121",
+      "name": "Nimex Sample Software",
+      "alt": "known",
+      "anchor_on": "2020-11-05",
+      "success_on": "2021-04-23",
+      "success_amount": 7917633,
+      "success_currency": "USD",
+      "success_source": "table",
+      "success_round": "series_a",
+      "company_ids": [
+        "C-00121"
+      ],
+      "plants": []
+    },
+    {
       "domain": "quillloopsamplesystems.example",
       "company_id": "C-00017",
       "name": "Quillloop Sample Systems",
@@ -360,6 +347,22 @@
       "plants": [
         "X6"
       ]
+    },
+    {
+      "domain": "ryncloopsampleinc.example",
+      "company_id": "C-00189",
+      "name": "Ryncloop Sample Inc",
+      "alt": "passed",
+      "anchor_on": "2024-07-04",
+      "success_on": "2024-10-02",
+      "success_amount": 5938694,
+      "success_currency": "USD",
+      "success_source": "table",
+      "success_round": "series_a",
+      "company_ids": [
+        "C-00189"
+      ],
+      "plants": []
     },
     {
       "domain": "veloflowsampleinc.example",
@@ -383,13 +386,13 @@
       "domain": "vexracksampleinc.example",
       "company_id": "C-00289",
       "name": "Vexrack Sample Inc",
-      "alt": "known",
-      "anchor_on": "2022-04-25",
-      "success_on": "2025-01-09",
-      "success_amount": 39282632,
+      "alt": "passed",
+      "anchor_on": "2025-02-19",
+      "success_on": "2025-05-20",
+      "success_amount": 8730582,
       "success_currency": "USD",
       "success_source": "table",
-      "success_round": "series_b",
+      "success_round": "series_a",
       "company_ids": [
         "C-00289"
       ],
@@ -413,6 +416,22 @@
         "V1",
         "X7"
       ]
+    },
+    {
+      "domain": "zorbbitsampleworks.example",
+      "company_id": "C-00115",
+      "name": "Zorbbit Sample Works",
+      "alt": "known",
+      "anchor_on": "2020-02-23",
+      "success_on": "2022-10-11",
+      "success_amount": 7445790,
+      "success_currency": "USD",
+      "success_source": "table",
+      "success_round": "series_a",
+      "company_ids": [
+        "C-00115"
+      ],
+      "plants": []
     }
   ],
   "plants": {
@@ -806,13 +825,13 @@
       },
       "new_leads": [
         {
-          "domain": "junobasesamplelabs.example",
-          "name": "Junobase Sample Labs",
+          "domain": "kalascalesampleinc.example",
+          "name": "Kalascale Sample Inc",
           "plant": []
         },
         {
-          "domain": "junostacksampleworks.example",
-          "name": "Junostack Sample Works",
+          "domain": "pyxstersamplelabs.example",
+          "name": "Pyxster Sample Labs",
           "plant": []
         },
         {
@@ -1022,16 +1041,14 @@
     "date": "2023-06-01",
     "rows": 115,
     "waiting": [
-      "syniumsampleworks.example",
       "rillcoresampleworks.example",
-      "vexloopsampleworks.example",
-      "fluxstacksamplelabs.example",
-      "nimexsamplesoftware.example",
-      "nyxgatesampleinc.example",
-      "kalaracksampleinc.example",
-      "pyxkitsampleworks.example",
-      "quillkeepsamplesystems.example",
-      "fennpilotsampleworks.example"
+      "orbiwaresamplesoftware.example",
+      "brynunitsampleinc.example",
+      "xylokeepsamplesystems.example",
+      "brackkeepsamplesoftware.example",
+      "drevunitsamplesoftware.example",
+      "drevorasampleworks.example",
+      "dynlinesampleinc.example"
     ],
     "rule": "a day held by at least 5% (and 20) of a date column's rows is an import date: unfilled for date claims",
     "detected": [
@@ -1300,21 +1317,21 @@
       "mean_after": 14,
       "monthly": {
         "2018-01": 1,
-        "2018-02": 0,
-        "2018-03": 1,
-        "2018-04": 0,
+        "2018-02": 1,
+        "2018-03": 0,
+        "2018-04": 1,
         "2018-05": 1,
         "2018-06": 0,
         "2018-07": 1,
-        "2018-08": 0,
-        "2018-09": 1,
-        "2018-10": 0,
+        "2018-08": 1,
+        "2018-09": 0,
+        "2018-10": 1,
         "2018-11": 1,
         "2018-12": 0,
         "2019-01": 1,
-        "2019-02": 0,
-        "2019-03": 1,
-        "2019-04": 0,
+        "2019-02": 1,
+        "2019-03": 0,
+        "2019-04": 1,
         "2019-05": 1,
         "2019-06": 0,
         "2019-07": 8,
@@ -1419,8 +1436,8 @@
         {
           "year": "2019",
           "n": 40,
-          "raised": 5,
-          "share": 0.125
+          "raised": 6,
+          "share": 0.15
         },
         {
           "year": "2020",
@@ -1437,8 +1454,8 @@
         {
           "year": "2022",
           "n": 80,
-          "raised": 11,
-          "share": 0.1375
+          "raised": 12,
+          "share": 0.15
         },
         {
           "year": "2023",
@@ -1466,14 +1483,14 @@
         }
       ],
       "z_2021_vs_2020": 4.91,
-      "z_2021_vs_2022": 5.106
+      "z_2021_vs_2022": 4.91
     },
     "T4": {
       "what": "rounds announced a month, 2018-01 to 2026-09: flat and strongly seasonal",
-      "mean": 7.076,
-      "fitted_annual_change": 0.0027,
-      "min": 3,
-      "max": 12,
+      "mean": 7.095,
+      "fitted_annual_change": 0.0011,
+      "min": 4,
+      "max": 11,
       "monthly": {
         "2018-01": 5,
         "2018-02": 6,
@@ -1505,16 +1522,16 @@
         "2020-04": 8,
         "2020-05": 9,
         "2020-06": 10,
-        "2020-07": 11,
+        "2020-07": 9,
         "2020-08": 8,
         "2020-09": 7,
         "2020-10": 6,
-        "2020-11": 5,
+        "2020-11": 4,
         "2020-12": 4,
         "2021-01": 5,
         "2021-02": 6,
         "2021-03": 7,
-        "2021-04": 8,
+        "2021-04": 9,
         "2021-05": 9,
         "2021-06": 10,
         "2021-07": 9,
@@ -1525,28 +1542,28 @@
         "2021-12": 4,
         "2022-01": 5,
         "2022-02": 6,
-        "2022-03": 7,
+        "2022-03": 8,
         "2022-04": 8,
         "2022-05": 9,
         "2022-06": 10,
         "2022-07": 9,
         "2022-08": 8,
         "2022-09": 7,
-        "2022-10": 6,
-        "2022-11": 5,
+        "2022-10": 7,
+        "2022-11": 6,
         "2022-12": 4,
         "2023-01": 5,
         "2023-02": 6,
-        "2023-03": 7,
+        "2023-03": 8,
         "2023-04": 8,
         "2023-05": 9,
         "2023-06": 10,
         "2023-07": 9,
         "2023-08": 8,
-        "2023-09": 7,
+        "2023-09": 8,
         "2023-10": 6,
         "2023-11": 5,
-        "2023-12": 3,
+        "2023-12": 4,
         "2024-01": 5,
         "2024-02": 6,
         "2024-03": 7,
@@ -1556,35 +1573,35 @@
         "2024-07": 9,
         "2024-08": 8,
         "2024-09": 7,
-        "2024-10": 6,
+        "2024-10": 7,
         "2024-11": 5,
         "2024-12": 4,
         "2025-01": 5,
         "2025-02": 6,
         "2025-03": 7,
         "2025-04": 8,
-        "2025-05": 9,
-        "2025-06": 10,
-        "2025-07": 8,
+        "2025-05": 10,
+        "2025-06": 11,
+        "2025-07": 9,
         "2025-08": 8,
         "2025-09": 7,
-        "2025-10": 6,
-        "2025-11": 5,
-        "2025-12": 5,
-        "2026-01": 5,
+        "2025-10": 5,
+        "2025-11": 4,
+        "2025-12": 4,
+        "2026-01": 4,
         "2026-02": 6,
         "2026-03": 7,
         "2026-04": 8,
         "2026-05": 9,
-        "2026-06": 12,
-        "2026-07": 8,
-        "2026-08": 8,
+        "2026-06": 10,
+        "2026-07": 9,
+        "2026-08": 7,
         "2026-09": 7
       }
     },
     "T5": {
-      "what": "deals before 2019-07 are nearly none: history starts 2019-07",
-      "before": 9,
+      "what": "deals before 2019-07 are nearly none (two a three months, 8% of the 8 a month after: the plan's 2 against 25): history starts 2019-07",
+      "before": 12,
       "months_before": 18,
       "mean_after": 8
     },
@@ -1592,40 +1609,40 @@
       "what": "passes of the subjects that fit the thesis, by owner, and how many are of a lead (the plan: 40% against the fund's 10%; the nearest the rule finds at this size)",
       "partner": "P3",
       "matched_by_owner": {
-        "Flint Partner": {
-          "n": 25,
-          "leads": 10
-        },
         "Birch Partner": {
-          "n": 9,
-          "leads": 1
+          "n": 4,
+          "leads": 2
+        },
+        "Flint Partner": {
+          "n": 28,
+          "leads": 12
         },
         "Cedar Partner": {
-          "n": 6,
-          "leads": 1
-        },
-        "Alder Partner": {
-          "n": 3,
+          "n": 7,
           "leads": 0
         },
-        "Ember Partner": {
+        "Dune Partner": {
           "n": 10,
           "leads": 1
         },
-        "Dune Partner": {
-          "n": 8,
+        "Ember Partner": {
+          "n": 6,
+          "leads": 0
+        },
+        "Alder Partner": {
+          "n": 4,
           "leads": 0
         }
       },
       "group_min": 20,
       "groups_tested": 1,
-      "partner_share": 0.4,
-      "rest_share": 0.0833,
-      "z": 2.97,
+      "partner_share": 0.4286,
+      "rest_share": 0.0968,
+      "z": 2.923,
       "fund": {
-        "n": 61,
-        "leads": 13,
-        "share": 0.2131
+        "n": 59,
+        "leads": 15,
+        "share": 0.2542
       }
     }
   },
@@ -1635,17 +1652,17 @@
       {
         "file": "vc.sql",
         "asof": "2026-10-27",
-        "miss_share": 0.2609
+        "miss_share": 0.3167
       },
       {
         "file": "vc+7d.sql",
         "asof": "2026-11-03",
-        "miss_share": 0.3043
+        "miss_share": 0.3667
       },
       {
         "file": "vc+14d.sql",
         "asof": "2026-11-10",
-        "miss_share": 0.3478
+        "miss_share": 0.4167
       }
     ]
   },
@@ -1683,49 +1700,47 @@
       "junotide-sample-software.md",
       "fyldock-sample-works.md",
       "gryphworks-sample-software.md",
-      "yarnex-sample-labs.md",
-      "trevbit-sample-inc.md",
-      "kryntide-sample-software.md",
       "adragate-sample-software.md",
-      "vyraium-sample-systems.md",
-      "fennstack-sample-software.md",
-      "tarnkeep-sample-labs.md",
-      "mirrohub-sample-inc.md",
-      "vyraline-sample-systems.md",
-      "gryphgate-sample-labs.md",
+      "cyraforge-sample-systems.md",
+      "ryncster-sample-inc.md",
+      "joltspark-sample-works.md",
+      "yarnex-sample-labs.md",
       "tarnspark-sample-inc.md",
-      "nyxfold-sample-labs.md",
+      "eskify-sample-inc.md",
+      "brynquay-sample-works.md",
+      "wexloop-sample-labs.md",
+      "fylworks-sample-labs.md",
+      "pyxkeep-sample-software.md",
       "quillable-sample-works.md",
-      "vyrarack-sample-inc.md",
-      "solilab-sample-labs.md",
-      "quillline-sample-software.md",
-      "trevex-sample-labs.md",
-      "wrenpilot-sample-inc.md",
-      "praxnode-sample-labs.md",
+      "fylarc-sample-works.md",
+      "nyxgate-sample-inc.md",
+      "wexfold-sample-systems.md",
       "trevmint-sample-systems.md",
-      "eskvault-sample-software.md",
-      "fenngrid-sample-works.md",
-      "ulmkit-sample-inc.md",
-      "junoium-sample-inc.md",
-      "junostack-sample-works.md",
-      "eskpilot-sample-labs.md",
+      "praxnode-sample-labs.md",
+      "ionokit-sample-labs.md",
+      "opalbase-sample-systems.md",
+      "synium-sample-works.md",
+      "pyxkit-sample-works.md",
+      "pyxster-sample-labs.md",
       "glimcore-sample-inc.md",
+      "hexhub-sample-works.md",
+      "hexflow-sample-systems.md",
+      "wexdock-sample-labs.md",
+      "wexbase-sample-systems.md",
       "praxster-sample-works.md"
     ],
     "press": [
       "eskmint-sample-works.md",
-      "cyraport-sample-software.md",
-      "drevunit-sample-software.md",
-      "wrenbit-sample-systems.md",
-      "soliable-sample-inc.md",
-      "tidokeep-sample-systems.md",
-      "junostack-sample-works.md",
-      "halohub-sample-inc.md",
+      "vexium-sample-works.md",
+      "pyxster-sample-labs.md",
+      "zorbvault-sample-software.md",
+      "fluxcore-sample-software.md",
       "axiloop-sample-labs.md",
-      "fennspark-sample-labs.md",
-      "fluxjet-sample-software.md",
-      "fluxify-sample-works.md",
-      "fluxcore-sample-software.md"
+      "ostrascale-sample-works.md",
+      "eskster-sample-inc.md",
+      "haloium-sample-systems.md",
+      "zorbpack-sample-works.md",
+      "belounit-sample-labs.md"
     ],
     "injected": [
       "memos/zetaco-sample-labs.md"
@@ -1735,8 +1750,8 @@
   "counts": {
     "companies": 400,
     "crm_companies": 452,
-    "deals": 958,
-    "funding_rounds": 743,
+    "deals": 961,
+    "funding_rounds": 745,
     "people": 1,
     "partners": 6
   }

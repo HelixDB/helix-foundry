@@ -3,7 +3,7 @@
 - Company: Gryphworks Sample Software
 - Domain: gryphworkssamplesoftware.example
 - Deal: D-00035
-- Date: 2018-09-07
+- Date: 2018-08-18
 - Partner: Cedar Partner
 - Decision: Pass
 - Stage: seed; region: US

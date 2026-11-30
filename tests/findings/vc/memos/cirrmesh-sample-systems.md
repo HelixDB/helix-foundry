@@ -4,7 +4,7 @@
 - Domain: cirrmeshsamplesystems.example
 - Deal: D-00030
 - Date: 2024-01-10
-- Partner: Dune Partner
+- Partner: Alder Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

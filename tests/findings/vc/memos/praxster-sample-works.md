@@ -2,9 +2,9 @@
 
 - Company: Praxster Sample Works
 - Domain: praxstersampleworks.example
-- Deal: D-00165
+- Deal: D-00167
 - Date: 2021-01-18
-- Partner: Ember Partner
+- Partner: Dune Partner
 - Decision: Pass
 - Stage: seed; region: US
 

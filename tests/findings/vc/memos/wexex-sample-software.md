@@ -4,7 +4,7 @@
 - Domain: wexexsamplesoftware.example
 - Deal: D-00020
 - Date: 2023-03-30
-- Partner: Cedar Partner
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

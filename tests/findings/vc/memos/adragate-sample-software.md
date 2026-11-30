@@ -2,9 +2,9 @@
 
 - Company: Adragate Sample Software
 - Domain: adragatesamplesoftware.example
-- Deal: D-00055
-- Date: 2019-10-08
-- Partner: Birch Partner
+- Deal: D-00052
+- Date: 2019-12-10
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: seed; region: APAC
 
@@ -14,4 +14,4 @@ Adragate Sample Software builds climate software. The partners met the founders 
 
 ## Reasoning
 
-We pass for now. Main reason: market too small.
+We pass for now. Main reason: competitive landscape.

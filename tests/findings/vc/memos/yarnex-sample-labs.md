@@ -2,9 +2,9 @@
 
 - Company: Yarnex Sample Labs
 - Domain: yarnexsamplelabs.example
-- Deal: D-00040
-- Date: 2019-06-24
-- Partner: Ember Partner
+- Deal: D-00088
+- Date: 2020-03-14
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: EU
 
@@ -14,4 +14,4 @@ Yarnex Sample Labs builds developer tooling. The partners met the founders and r
 
 ## Reasoning
 
-We pass for now. Main reason: crowded round.
+We pass for now. Main reason: valuation.

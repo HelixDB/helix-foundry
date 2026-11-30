@@ -4,7 +4,7 @@
 - Domain: yarnnodesamplesystems.example
 - Deal: D-00014
 - Date: 2023-03-03
-- Partner: Flint Partner
+- Partner: Dune Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

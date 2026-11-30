@@ -34,27 +34,28 @@
         }
       },
       "answer": [
-        "axiloopsamplelabs.example",
         "axistacksamplelabs.example",
         "drevcoresamplelabs.example",
-        "drevorasampleworks.example",
         "eskmintsampleworks.example",
         "eskportsampleworks.example",
-        "eskwaresamplesoftware.example",
+        "fylhubsamplesoftware.example",
         "glimbitsamplesystems.example",
         "glimstersamplesystems.example",
         "gryphstersampleinc.example",
         "hexlysamplelabs.example",
         "ionoorasamplelabs.example",
-        "junobasesamplelabs.example",
-        "junostacksampleworks.example",
+        "kalascalesampleinc.example",
         "krynflowsampleworks.example",
         "lyranodesamplelabs.example",
+        "nimexsamplesoftware.example",
+        "pyxstersamplelabs.example",
         "quillloopsamplesystems.example",
+        "ryncloopsampleinc.example",
         "tarnjetsamplesystems.example",
         "veloflowsampleinc.example",
         "vexracksampleinc.example",
-        "xenonodesamplesoftware.example"
+        "xenonodesamplesoftware.example",
+        "zorbbitsampleworks.example"
       ]
     },
     {
@@ -105,8 +106,8 @@
       },
       "answer": [
         "eskstersampleinc.example",
-        "moxracksampleinc.example",
-        "xyloarcsampleworks.example"
+        "trevbitsampleinc.example",
+        "xenoworkssampleworks.example"
       ]
     },
     {
@@ -130,9 +131,7 @@
           "press": true
         }
       },
-      "answer": [
-        "drevlinesampleinc.example"
-      ]
+      "answer": []
     },
     {
       "id": "devtools_us_cold",
@@ -159,9 +158,9 @@
         }
       },
       "answer": [
-        "cyraportsamplesoftware.example",
-        "eskwaresamplesoftware.example",
-        "fennablesamplesystems.example"
+        "nimexsamplesoftware.example",
+        "umbralinesamplesystems.example",
+        "zorbbitsampleworks.example"
       ]
     }
   ]

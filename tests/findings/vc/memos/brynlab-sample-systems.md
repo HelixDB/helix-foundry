@@ -4,7 +4,7 @@
 - Domain: brynlabsamplesystems.example
 - Deal: D-00016
 - Date: 2023-04-18
-- Partner: Flint Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

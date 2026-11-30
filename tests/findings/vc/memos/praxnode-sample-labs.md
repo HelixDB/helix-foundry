@@ -2,11 +2,11 @@
 
 - Company: Praxnode Sample Labs
 - Domain: praxnodesamplelabs.example
-- Deal: D-00122
-- Date: 2020-07-10
+- Deal: D-00127
+- Date: 2020-07-24
 - Partner: Alder Partner
 - Decision: Pass
-- Stage: seed; region: US
+- Stage: series_a; region: US
 
 ## Summary
 
@@ -14,4 +14,4 @@ Praxnode Sample Labs builds developer tooling. The partners met the founders and
 
 ## Reasoning
 
-We pass for now. Main reason: team.
+We pass for now. Main reason: crowded round.

@@ -2,11 +2,11 @@
 
 - Company: Glimcore Sample Inc
 - Domain: glimcoresampleinc.example
-- Deal: D-00161
-- Date: 2020-10-28
-- Partner: Cedar Partner
+- Deal: D-00147
+- Date: 2020-11-25
+- Partner: Flint Partner
 - Decision: Pass
-- Stage: seed; region: EU
+- Stage: series_b; region: EU
 
 ## Summary
 
@@ -14,4 +14,4 @@ Glimcore Sample Inc builds consumer software. The partners met the founders and 
 
 ## Reasoning
 
-We pass for now. Main reason: timing.
+We pass for now. Main reason: no technical moat.

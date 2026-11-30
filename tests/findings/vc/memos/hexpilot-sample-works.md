@@ -4,7 +4,7 @@
 - Domain: hexpilotsampleworks.example
 - Deal: D-00012
 - Date: 2023-01-20
-- Partner: Birch Partner
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

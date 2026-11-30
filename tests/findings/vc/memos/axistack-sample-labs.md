@@ -4,7 +4,7 @@
 - Domain: axistacksamplelabs.example
 - Deal: D-00009
 - Date: 2023-09-12
-- Partner: Birch Partner
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: EU
 
