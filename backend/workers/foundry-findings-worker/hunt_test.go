@@ -516,7 +516,7 @@ func missPatterns(fx *fixture) []store.FoundryFindingWrite {
 // than one screen page, and named by the owner the anchor returns. It is the hunt pass's: a full run that makes no hunt
 // pass keeps it, and a complete pass that no longer finds it ends it.
 func TestHuntFindsAMissPatternOnTheOwner(t *testing.T) {
-	fx := ownerFixture(t, 18, 4)
+	fx := ownerFixture(t, 17, 3)
 	fx.run(model.FoundryFindingsHunt)
 	patterns := missPatterns(fx)
 	require.Len(t, patterns, 1, "the Flint pattern")
@@ -530,7 +530,7 @@ func TestHuntFindsAMissPatternOnTheOwner(t *testing.T) {
 	}
 
 	t.Run("a full run without a hunt pass keeps it", func(t *testing.T) {
-		full := ownerFixture(t, 18, 4)
+		full := ownerFixture(t, 17, 3)
 		full.db.hunts = nil
 		open(full)
 		full.run(model.FoundryFindingsFull)
@@ -549,6 +549,47 @@ func TestHuntFindsAMissPatternOnTheOwner(t *testing.T) {
 		lost, ok := got.Event.(findings.Lost)
 		require.True(t, ok, "%T", got.Event)
 		assert.IsType(t, model.StaleNotRefound{}, lost.Reason)
+	})
+}
+
+// The pattern is tested only over a complete lead set: a pass that left survivors unproven (past the run's 20 new
+// leads) holds the first by score, so it publishes no pattern and its coverage says why. A pattern an earlier complete
+// pass found stays open, ended only by a complete pass.
+func TestHuntMissPatternNeedsEverySurvivorProven(t *testing.T) {
+	cover := func(fx *fixture) huntOut {
+		end := fx.run(model.FoundryFindingsHunt)
+		var cov coverage
+		require.NoError(t, json.Unmarshal(end.Coverage, &cov))
+		require.Len(t, cov.Hunts, 1)
+		return cov.Hunts[0]
+	}
+	over := ownerFixture(t, 18, 4)
+	got := cover(over)
+	assert.Equal(t, uint32(findings.NewLeadsPerRun), got.Published)
+	assert.Equal(t, "unproven_survivors", got.MissSkipped)
+	assert.Equal(t, uint32(2), got.Unproven)
+	assert.Zero(t, got.MissTests)
+	assert.Empty(t, missPatterns(over), "20 of 22 leads are not the lead set")
+
+	whole := ownerFixture(t, 17, 3)
+	got = cover(whole)
+	assert.Empty(t, got.MissSkipped)
+	assert.Zero(t, got.Unproven)
+	assert.NotZero(t, got.MissTests)
+	require.Len(t, missPatterns(whole), 1)
+
+	t.Run("an open pattern survives a pass that skipped the test", func(t *testing.T) {
+		g := huntGoalID
+		f := asStored(missPatterns(whole)[0], model.FindingNew{}, testNow.AddDate(0, 0, -1))
+		f.Origin, f.GoalID = model.OriginDetector, &g
+		skipped := ownerFixture(t, 18, 4)
+		skipped.db.toCheck = append(skipped.db.toCheck, f)
+		skipped.db.states = append(skipped.db.states, stateOfFinding(f))
+		cover(skipped)
+		if w, ok := skipped.db.written()[f.Fingerprint]; ok {
+			_, isLost := w.Event.(findings.Lost)
+			require.False(t, isLost, "only a complete pass ends the pattern")
+		}
 	})
 }
 

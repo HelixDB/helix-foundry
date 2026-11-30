@@ -68,11 +68,15 @@ type huntOut struct {
 	Of              uint32  `json:"of"`
 	SuccessCoverage float64 `json:"success_coverage"`
 	// MissTests is how many groups the pass's miss pattern tested, the m its level is held to.
-	MissTests uint32         `json:"miss_tests,omitempty"`
-	Verified  uint32         `json:"verified"`
-	Published uint32         `json:"published"`
-	Rejected  map[string]int `json:"rejected,omitempty"`
-	Variants  uint32         `json:"variants,omitempty"`
+	MissTests uint32 `json:"miss_tests,omitempty"`
+	// MissSkipped says why the pass did not test the miss pattern, when it reached every anchor row but left survivors
+	// unproven (Unproven of them), so its leads were not the whole set.
+	MissSkipped string         `json:"miss_skipped,omitempty"`
+	Unproven    uint32         `json:"unproven,omitempty"`
+	Verified    uint32         `json:"verified"`
+	Published   uint32         `json:"published"`
+	Rejected    map[string]int `json:"rejected,omitempty"`
+	Variants    uint32         `json:"variants,omitempty"`
 	// Hunter is how the weekly hunter's conversation ended, when it ran.
 	Hunter *HunterEnd `json:"hunter,omitempty"`
 }

@@ -269,7 +269,10 @@ type pass struct {
 	// published are the new leads of the pass (verified, not yet open), by fingerprint.
 	published map[string]findings.Candidate
 	// held are the subjects of the open leads the pass's re-check kept.
-	held     map[string]bool
+	held map[string]bool
+	// unproven is how many survivors of the screen the proof did not reach: past the run's cap of new leads, past the
+	// rounds, or on a read that failed.
+	unproven int
 	complete bool
 }
 
@@ -851,7 +854,8 @@ func successOnOf(st findings.Stored) *findings.Day {
 func (rc *runCtx) proveLeads(ctx context.Context, g findings.Goal, h findings.Hunt, survivors []findings.Screened, seedAlt map[string]int, bulk map[string][]findings.Day, p *pass, out *huntOut) error {
 	run := rc.gateRun()
 	run.Bulk = bulk
-	verified := 0
+	verified, proven := 0, 0
+	total := len(survivors)
 	for round := 0; round < maxProofRounds && verified < findings.NewLeadsPerRun && len(survivors) > 0; round++ {
 		n := min(proofRound, len(survivors))
 		batch := survivors[:n]
@@ -867,6 +871,7 @@ func (rc *runCtx) proveLeads(ctx context.Context, g findings.Goal, h findings.Hu
 				}
 				continue
 			}
+			proven++
 			in := rc.leadInput(g, h, s.ID, outcomes)
 			d, err := rc.derive(ctx, h.Criteria, in)
 			if err != nil {
@@ -886,6 +891,7 @@ func (rc *runCtx) proveLeads(ctx context.Context, g findings.Goal, h findings.Hu
 			}
 		}
 	}
+	p.unproven = total - proven
 	return nil
 }
 
@@ -1077,6 +1083,12 @@ func (rc *runCtx) aggregates(ctx context.Context, g findings.Goal, h findings.Hu
 			})
 		}
 		out.SuccessCoverage = coverage
+	}
+	// the test reads the pass's leads as all the subjects that would be leads: a pass with survivors left unproven holds
+	// the first by score only, and keeps any pattern an earlier complete pass found
+	if p.unproven > 0 {
+		out.MissSkipped, out.Unproven = "unproven_survivors", uint32(p.unproven)
+		return nil
 	}
 	return rc.missPattern(ctx, g, h, byAlt, leadsByAlt, out)
 }
