@@ -83,7 +83,7 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 	if req.GetAsOf() != "" && req.GetSample() == "" {
 		return nil, status.Error(codes.InvalidArgument, "as_of is for the sample's draft: leave it unset")
 	}
-	if _, err := sample.AsOfDay(req.GetAsOf()); err != nil {
+	if err := sample.CheckAsOf(req.GetAsOf(), time.Now()); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	sampleTables, known := sample.TablesOf(req.GetSample())

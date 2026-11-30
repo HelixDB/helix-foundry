@@ -259,6 +259,19 @@ func AsOfDay(asOf string) (time.Time, error) {
 	return day, nil
 }
 
+// CheckAsOf is AsOfDay for a day a caller names now: also not after today
+// (UTC), which the read contract refuses as asked_at.
+func CheckAsOf(asOf string, now time.Time) error {
+	day, err := AsOfDay(asOf)
+	if err != nil {
+		return err
+	}
+	if today := now.UTC().Truncate(24 * time.Hour); day.After(today) {
+		return fmt.Errorf("as_of %s is after today (%s)", asOf, today.Format(time.DateOnly))
+	}
+	return nil
+}
+
 // AskedAt is when a read or question of an ontology is asked, which its
 // rules' `today` is: now, except for the sample company's ontology, which is
 // always asked at the start of AnchorDate (or of the as_of day its newest

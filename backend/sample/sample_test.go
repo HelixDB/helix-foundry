@@ -384,6 +384,20 @@ func TestAsOfDay(t *testing.T) {
 	}
 }
 
+func TestCheckAsOf(t *testing.T) {
+	now := time.Date(2026, 12, 3, 14, 5, 0, 0, time.UTC)
+	for _, asOf := range []string{"", AnchorDate, "2026-11-03", "2026-12-03"} {
+		if err := CheckAsOf(asOf, now); err != nil {
+			t.Errorf("CheckAsOf(%q) = %v", asOf, err)
+		}
+	}
+	for _, asOf := range []string{"2026-12-04", "2099-01-01", "2026-10-26", "tomorrow"} {
+		if err := CheckAsOf(asOf, now); err == nil {
+			t.Errorf("CheckAsOf(%q) was taken", asOf)
+		}
+	}
+}
+
 // A sample ontology is asked on its anchor day, any other as it is asked.
 func ExampleAskedAt() {
 	now := time.Date(2026, 12, 3, 14, 5, 0, 0, time.UTC)

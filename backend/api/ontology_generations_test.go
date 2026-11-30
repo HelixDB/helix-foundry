@@ -480,7 +480,8 @@ func TestFoundryOntologyGenerationRPCs(t *testing.T) {
 		}
 	})
 	// A later day the sample is asked as of rides the stored input; a day that
-	// is not a date, one before the anchor, or one with no sample is refused.
+	// is not a date, one before the anchor, one after today, or one with no
+	// sample is refused.
 	t.Run("stores the day a sample is asked as of, and refuses a bad one", func(t *testing.T) {
 		s, store := generationService(t, 50)
 		acme(store, "")
@@ -492,10 +493,22 @@ func TestFoundryOntologyGenerationRPCs(t *testing.T) {
 		if got := store.generations[0].Input.AsOf; got != "2026-11-03" {
 			t.Fatalf("input as_of = %q", got)
 		}
+		today := time.Now().UTC().Format(time.DateOnly)
+		s, store = generationService(t, 50)
+		acme(store, "")
+		todays := sampleRequest()
+		todays.AsOf = today
+		if _, err := generate(s, todays); err != nil {
+			t.Fatalf("today (%s) refused: %v", today, err)
+		}
 		for name, mutate := range map[string]func(*foundryv1.GenerateOntologyRequest){
 			"not a day":         func(r *foundryv1.GenerateOntologyRequest) { r.AsOf = "last week" },
 			"before the anchor": func(r *foundryv1.GenerateOntologyRequest) { r.AsOf = "2026-10-26" },
-			"no sample":         func(r *foundryv1.GenerateOntologyRequest) { r.AsOf, r.Sample = "2026-11-03", "" },
+			"after today":       func(r *foundryv1.GenerateOntologyRequest) { r.AsOf = "2099-01-01" },
+			"tomorrow": func(r *foundryv1.GenerateOntologyRequest) {
+				r.AsOf = time.Now().UTC().AddDate(0, 0, 1).Format(time.DateOnly)
+			},
+			"no sample": func(r *foundryv1.GenerateOntologyRequest) { r.AsOf, r.Sample = "2026-11-03", "" },
 		} {
 			s, store := generationService(t, 50)
 			acme(store, "")
