@@ -1121,6 +1121,16 @@ func (rc *runCtx) missPattern(ctx context.Context, g findings.Goal, h findings.H
 			rc.gated(c, sig.Strength, run, "hunt:"+string(g.ID)+":miss")
 		}
 	}
+	// a pattern this complete pass did not find again is gone
+	open, err := rc.r.db.ListFoundryFindingsToCheck(ctx, rc.ont, []model.FindingKind{model.FindingInsight}, maxOpenLeadRows)
+	if err != nil {
+		return fmt.Errorf("list the open miss patterns: %w", err)
+	}
+	for _, f := range open {
+		if f.Family == model.FamilyHunt && f.GoalID != nil && *f.GoalID == string(g.ID) && !rc.emitted[f.Fingerprint] {
+			rc.lose(f.Fingerprint, model.StaleNotRefound{})
+		}
+	}
 	return nil
 }
 

@@ -478,18 +478,18 @@ func TestHuntSeriesCountEveryScreenPage(t *testing.T) {
 	assert.InDelta(t, 120.0/250.0, cover, 1e-9)
 }
 
-// T6: the passes of one partner become leads far more often than the rest's; the pattern is found over a pass of more
-// than one screen page, and named by the owner the anchor returns.
-func TestHuntFindsAMissPatternOnTheOwner(t *testing.T) {
+// ownerFixture is a hunt over 250 passes whose anchor returns the owner: one partner's 60, of which flint raise after the
+// pass, and the other 190, of which rest do. Each pass and each round is on a day of its own: a day most of a column's rows
+// hold is an import, which no lead rests on.
+func ownerFixture(t *testing.T, flint, rest int) *fixture {
+	t.Helper()
 	var cs []company
 	for i := range 250 {
-		// each pass and each round on a day of its own: a day most of a column's rows hold is an import, which no lead rests on
 		c := company{id: fmt.Sprintf("p%03d", i), domain: fmt.Sprintf("p%03d.example", i), devtools: true, passed: fmt.Sprintf("2023-%02d-%02d", 1+i/28, 1+i%28), owner: "Cedar"}
 		if i < 60 {
 			c.owner = "Flint"
 		}
-		// Flint: 18 of 60 raise after the pass; the rest: 4 of 190
-		if i < 18 || i >= 60 && i < 64 {
+		if i < flint || i >= 60 && i < 60+rest {
 			c.round = fmt.Sprintf("2025-%02d-%02d", 1+i/28, 1+i%28)
 		}
 		cs = append(cs, c)
@@ -497,14 +497,57 @@ func TestHuntFindsAMissPatternOnTheOwner(t *testing.T) {
 	fx := huntFixture(t, &world{companies: cs})
 	fx.db.hunts[0].Goal.Kind = model.GoalHunt{CriteriaJSON: json.RawMessage(strings.Replace(vcCriteria(), `[{"at":0,"prop":null},{"at":1,"prop":"status_since"}]`, `[{"at":0,"prop":null},{"at":1,"prop":"status_since"},{"at":1,"prop":"owner"}]`, 1)), Rev: 3}
 	fx.db.goals[0].Kind = fx.db.hunts[0].Goal.Kind
-	fx.run(model.FoundryFindingsHunt)
-	var patterns []string
+	return fx
+}
+
+func missPatterns(fx *fixture) []store.FoundryFindingWrite {
+	var out []store.FoundryFindingWrite
 	for _, w := range fx.db.written() {
 		if w.Kind == model.FindingInsight && w.Family == model.FamilyHunt {
-			patterns = append(patterns, string(w.Template))
+			out = append(out, w)
 		}
 	}
+	return out
+}
+
+// T6: the passes of one partner become leads far more often than the rest's; the pattern is found over a pass of more
+// than one screen page, and named by the owner the anchor returns. It is the hunt pass's: a full run that makes no hunt
+// pass keeps it, and a complete pass that no longer finds it ends it.
+func TestHuntFindsAMissPatternOnTheOwner(t *testing.T) {
+	fx := ownerFixture(t, 18, 4)
+	fx.run(model.FoundryFindingsHunt)
+	patterns := missPatterns(fx)
 	require.Len(t, patterns, 1, "the Flint pattern")
+	w := patterns[0]
+	g := huntGoalID
+	open := func(fx *fixture) {
+		f := asStored(w, model.FindingNew{}, testNow.AddDate(0, 0, -1))
+		f.Origin, f.GoalID = model.OriginDetector, &g
+		fx.db.toCheck = append(fx.db.toCheck, f)
+		fx.db.states = append(fx.db.states, stateOfFinding(f))
+	}
+
+	t.Run("a full run without a hunt pass keeps it", func(t *testing.T) {
+		full := ownerFixture(t, 18, 4)
+		full.db.hunts = nil
+		open(full)
+		full.run(model.FoundryFindingsFull)
+		got, lost := full.db.written()[w.Fingerprint]
+		if lost {
+			_, isLost := got.Event.(findings.Lost)
+			require.False(t, isLost, "the pattern is the hunt pass's, not the catalogue's")
+		}
+	})
+	t.Run("a pass that no longer finds it ends it", func(t *testing.T) {
+		flat := ownerFixture(t, 4, 4)
+		open(flat)
+		flat.run(model.FoundryFindingsHunt)
+		got, ok := flat.db.written()[w.Fingerprint]
+		require.True(t, ok)
+		lost, ok := got.Event.(findings.Lost)
+		require.True(t, ok, "%T", got.Event)
+		assert.IsType(t, model.StaleNotRefound{}, lost.Reason)
+	})
 }
 
 // The pattern's leads are verified ones: a pass whose candidates all sit on an import day passes the screen as leads

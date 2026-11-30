@@ -240,7 +240,8 @@ func (rc *runCtx) detectorChecks(ctx context.Context) error {
 	}
 	var gone []string
 	for _, f := range rc.toCheck {
-		if f.Origin != model.OriginDetector || f.Kind == model.FindingEmerging {
+		// a hunt's miss pattern is the hunt pass's: it rests on reads that name subjects, which no catalogue plans
+		if f.Origin != model.OriginDetector || f.Kind == model.FindingEmerging || f.Family == model.FamilyHunt {
 			continue
 		}
 		if rc.emitted[f.Fingerprint] {

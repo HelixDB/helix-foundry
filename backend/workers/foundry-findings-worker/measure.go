@@ -812,7 +812,7 @@ func (r *runner) recheckRoom(ctx context.Context, ontologyID string, now time.Ti
 func (rc *runCtx) measuresBehindFindings() map[string]bool {
 	out := map[string]bool{}
 	for _, f := range rc.toCheck {
-		if f.Origin != model.OriginDetector || f.Proof == nil || f.Proof.ExpiredAt != nil {
+		if f.Origin != model.OriginDetector || f.Family == model.FamilyHunt || f.Proof == nil || f.Proof.ExpiredAt != nil {
 			continue
 		}
 		proof, err := findings.ParseProof(f.Proof.JSON)
