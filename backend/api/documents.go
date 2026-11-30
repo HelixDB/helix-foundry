@@ -248,10 +248,10 @@ func (s *Service) moveFoundryDocument(ctx context.Context, ontologyID string, re
 
 // requireDocumentAI is requireAI for reading doc, except that a local install with no provider reads a sample's
 // document from the extraction shipped with it, which asks no provider. Only the missing provider is excused: a plan
-// check still refuses. The shipped extraction replays only for the sample's own ontology (another one's types make
-// every call a miss, so its graph job fails as not configured, as it would with no document), so the workspace needs
-// a live ontology that is the sample's, a generation of it having stored the sample's draft; other ontologies of the
-// workspace do not stop the sample's leads from citing its documents.
+// check still refuses. The shipped extraction replays only for the sample's own ontology, so the workspace needs a
+// live ontology that is the sample's, a generation of it having stored the sample's draft. The workspace's other
+// ontologies, which read the same sets, skip the document with no provider (the graph worker's skipSampleDocuments):
+// their loads neither fail on it nor wait for it.
 func (s *Service) requireDocumentAI(ctx context.Context, doc *foundrymodel.FoundryDocument) error {
 	usable := s.aiUsable(ctx, doc.WorkspaceID)
 	if !errors.Is(usable, ai.ErrNotConfigured) || !sample.Shipped(doc.SHA256) {

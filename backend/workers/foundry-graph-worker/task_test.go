@@ -772,6 +772,10 @@ func (s *memStore) GetOntologyGeneration(_ context.Context, _, id string) (*mode
 	return s.generation, nil
 }
 
+func (s *memStore) ListOntologyGenerations(context.Context, string, int) ([]*model.OntologyGeneration, error) {
+	return []*model.OntologyGeneration{s.generation}, nil
+}
+
 func (s *memStore) ListFoundryLoadDecisions(_ context.Context, loadID, after string, docIDs []string, limit int) ([]*model.FoundryReviewDecision, error) {
 	s.decisionLoads = append(s.decisionLoads, loadID)
 	if s.decisionErr != nil {
@@ -1423,6 +1427,7 @@ func TestLoad(t *testing.T) {
 	// recorded on and with nothing to spend: a call it lacks ends the Extract at its budget and asks no model.
 	t.Run("reads the sample's documents from their shipped extraction with no provider", func(t *testing.T) {
 		h := newHarness(t)
+		h.store.generation.Status, h.store.generation.Input.Sample = model.OntologyGenerationSucceeded, sample.VC
 		sum, _ := sampleDocument(t)
 		h.store.pending = h.store.pending[:1]
 		h.store.pending[0].SHA256 = sum
@@ -1457,6 +1462,7 @@ func TestLoad(t *testing.T) {
 	// not configured, rather than waiting on a budget that nothing will raise.
 	t.Run("fails as not configured where the shipped extraction lacks a call", func(t *testing.T) {
 		h := newHarness(t)
+		h.store.generation.Status, h.store.generation.Input.Sample = model.OntologyGenerationSucceeded, sample.VC
 		sum, _ := sampleDocument(t)
 		h.store.pending = h.store.pending[:1]
 		h.store.pending[0].SHA256 = sum
@@ -1480,6 +1486,72 @@ func TestLoad(t *testing.T) {
 		_, extracts := h.agent.calls()
 		if outcome.Status == model.FoundryGraphJobSucceeded || len(extracts) != 0 {
 			t.Fatalf("outcome = %+v after %d extracts", outcome, len(extracts))
+		}
+	})
+
+	// A workspace's own ontology reads the sets the sample's documents are in, but the shipped extraction holds none of
+	// its calls: with no provider it skips them (out of scope), and its load neither fails nor waits for them.
+	t.Run("skips a sample's document in an ontology that is not the sample's, with no provider", func(t *testing.T) {
+		h := newHarness(t)
+		sum, _ := sampleDocument(t)
+		h.store.pending = h.store.pending[:1]
+		h.store.pending[0].SHA256 = sum
+		h.task.runner.ai = adviceResolver{err: ai.ErrNotConfigured}
+		// the agent holds no call of the ontology's types: any document it is sent ends at its budget
+		h.agent.extract = func(req string, stream agentv1.Agent_ExtractServer) error {
+			if len(decodeExtract(t, req).Documents) == 0 {
+				return extractAll(req, stream)
+			}
+			return extractEvents(stream, nil, `{"status":"budget_exhausted","totals":`+totals+`}`)
+		}
+		outcome := h.run(t, extractJob())
+		_, extracts := h.agent.calls()
+		if outcome.Status != model.FoundryGraphJobSucceeded || outcome.Progress.DocumentsTotal != 0 {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+		if e := h.store.extractions["doc-a"]; e == nil || e.Status != model.FoundryExtractionOutOfScope || e.USDMicros != 0 {
+			t.Fatalf("doc-a recorded as %+v, want out of scope", e)
+		}
+		for _, req := range extracts {
+			if got := decodeExtract(t, req); len(got.Documents) != 0 || got.Limits.MaxUSD != 0 {
+				t.Fatalf("an Extract of %d documents, up to $%v, was sent", len(got.Documents), got.Limits.MaxUSD)
+			}
+		}
+	})
+
+	// Only the sample's shipped documents are not owed: any other still asks a provider, and a provider reads the
+	// sample's as any document.
+	t.Run("skips only the shipped documents, and only with no provider", func(t *testing.T) {
+		h := newHarness(t)
+		sum, _ := sampleDocument(t)
+		h.store.pending[0].SHA256 = sum
+		h.task.runner.ai = adviceResolver{err: ai.ErrNotConfigured}
+		outcome := h.run(t, extractJob())
+		if outcome.Status != model.FoundryGraphJobFailed || !strings.Contains(outcome.Error, ai.ResolveFailure(ai.ErrNotConfigured).Message) {
+			t.Fatalf("outcome = %+v", outcome)
+		}
+		if _, ok := h.store.extractions["doc-b"]; ok {
+			t.Fatal("a document that is no sample's was recorded")
+		}
+
+		h = newHarness(t)
+		h.store.pending[0].SHA256 = sum
+		outcome = h.run(t, extractJob())
+		_, extracts := h.agent.calls()
+		if outcome.Status != model.FoundryGraphJobSucceeded || len(extracts) != 1 || len(decodeExtract(t, extracts[0]).Documents) != 4 {
+			t.Fatalf("outcome = %+v after %d extracts", outcome, len(extracts))
+		}
+	})
+
+	// The sweep of an attempt with nothing left to read spends nothing and asks no model, so it needs no provider.
+	t.Run("sweeps with no provider when nothing is left to read", func(t *testing.T) {
+		h := newHarness(t)
+		h.store.generation.Status, h.store.generation.Input.Sample = model.OntologyGenerationSucceeded, sample.VC
+		h.store.pending = nil
+		h.task.runner.ai = adviceResolver{err: ai.ErrNotConfigured}
+		outcome := h.run(t, extractJob())
+		if outcome.Status != model.FoundryGraphJobSucceeded {
+			t.Fatalf("outcome = %+v", outcome)
 		}
 	})
 

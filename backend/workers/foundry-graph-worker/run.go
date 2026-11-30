@@ -46,6 +46,8 @@ const (
 	// agent, in jobsDir/<job>: removed as the attempt ends, and all of it as
 	// a worker starts.
 	jobsDir = "jobs"
+	// maxGenerationsLooked is how many of an ontology's newest generations are looked through for the sample's.
+	maxGenerationsLooked = 1000
 )
 
 // store is what an attempt reads and records of Foundry's store.
@@ -60,6 +62,7 @@ type store interface {
 	FoundryLoadHasAliases(ctx context.Context, loadID string) (bool, error)
 	GetOntologyVersion(ctx context.Context, ontologyID, id string) (*model.OntologyVersion, error)
 	GetOntologyGeneration(ctx context.Context, ontologyID, id string) (*model.OntologyGeneration, error)
+	ListOntologyGenerations(ctx context.Context, ontologyID string, limit int) ([]*model.OntologyGeneration, error)
 	ListPendingFoundryDocuments(ctx context.Context, loadID string) ([]*model.FoundryDocument, error)
 	ListFoundryLoadUnread(ctx context.Context, loadIDs []string) (map[string]model.FoundryLoadUnread, error)
 	ListRemovedFoundryDocuments(ctx context.Context, loadID string) ([]string, error)
@@ -970,6 +973,48 @@ func (r *runner) callIngest(ctx context.Context, job *model.FoundryGraphJob, req
 // reachedBudget ends a run the job's or the month's budget stopped.
 const reachedBudget = "the load reached its budget; documents it did not finish wait for the next load"
 
+// skipSampleDocuments takes out of pending the sample's shipped documents that this load does not owe, and records each
+// out of scope so the load stops waiting for it. With no provider a shipped document is read by replaying the
+// extraction shipped with it, which holds only the calls of the sample's own types: the workspace's other ontologies
+// read the same sets, and for them every call is a miss that only a model could answer. They skip it, as a version
+// that routes no extraction to it does. With a provider the document is read as any other; a later load of the
+// ontology, once one is configured, reads it.
+func (r *runner) skipSampleDocuments(ctx context.Context, job *model.FoundryGraphJob, providers []string,
+	pending []*model.FoundryDocument) ([]*model.FoundryDocument, error) {
+	if !slices.ContainsFunc(pending, func(d *model.FoundryDocument) bool { return sample.Shipped(d.SHA256) }) ||
+		!slices.Contains(providers, string(ai.KindAnthropic)) {
+		return pending, nil
+	}
+	if _, err := r.ai.ResolveServed(ctx, job.WorkspaceID, providers); !errors.Is(err, ai.ErrNotConfigured) {
+		return pending, nil
+	}
+	generations, err := r.db.ListOntologyGenerations(ctx, job.OntologyID, maxGenerationsLooked)
+	if err != nil {
+		return nil, retry("could not read the ontology's generations; Helix will retry", err)
+	}
+	if slices.ContainsFunc(generations, func(g *model.OntologyGeneration) bool {
+		return (g.Input.Sample == sample.Acme || g.Input.Sample == sample.VC) && g.Status == model.OntologyGenerationSucceeded
+	}) {
+		return pending, nil
+	}
+	var kept []*model.FoundryDocument
+	for _, doc := range pending {
+		if !sample.Shipped(doc.SHA256) {
+			kept = append(kept, doc)
+			continue
+		}
+		err := r.db.RecordFoundryDocumentExtraction(ctx, job.ID, r.workerID,
+			&model.FoundryDocumentExtraction{DocumentID: doc.ID, Status: model.FoundryExtractionOutOfScope}, false)
+		if errors.Is(err, foundrystore.ErrNotFound) {
+			return nil, retry("the job's lease was lost", err)
+		}
+		if err != nil {
+			return nil, retry("could not record a document; Helix will retry", err)
+		}
+	}
+	return kept, nil
+}
+
 // allowanceSet is one set's pending documents, newest first, which a job no
 // person started extracts within the set's allowance: what such work may
 // spend this UTC month on the set, and on its workspace's sets of its
@@ -1029,6 +1074,9 @@ func (r *runner) extract(ctx context.Context, job *model.FoundryGraphJob, def on
 			return ok && (e.Error == nil || e.Error.Code != model.FoundryExtractionModel ||
 				!ai.Rereads(ontologyagent.ModelFailure(e.Error.ModelFailure)))
 		})
+	}
+	if pending, err = r.skipSampleDocuments(ctx, job, providers, pending); err != nil {
+		return err
 	}
 	removed, err := r.db.ListRemovedFoundryDocuments(ctx, job.LoadID)
 	if err != nil {
@@ -2365,9 +2413,10 @@ func (r *runner) stage(ctx context.Context, job *model.FoundryGraphJob, jobDir s
 	return out, nil
 }
 
-// allShipped says documents are some, and every one goes with the extraction shipped with the sample.
+// allShipped says every one of documents goes with the extraction shipped with the sample. A send of none (a removal,
+// the sweep) is every one: it spends nothing and asks no model.
 func allShipped(documents []ontologyagent.ExtractDocument, a *attempt) bool {
-	return len(documents) > 0 && !slices.ContainsFunc(documents, func(d ontologyagent.ExtractDocument) bool { return !a.sample[d.DocID] })
+	return !slices.ContainsFunc(documents, func(d ontologyagent.ExtractDocument) bool { return !a.sample[d.DocID] })
 }
 
 // shippedArtifact is the file a sample document's shipped extraction is
