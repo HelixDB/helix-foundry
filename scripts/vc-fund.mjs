@@ -1685,7 +1685,15 @@ function evaluate(t, pressRows, asof, spec) {
   // the leads the hunt's screen passes before its proof sets the import days aside (T6 counts them)
   if (spec.ignoreBulk) for (const k of Object.keys(bulk)) bulk[k] = new Set();
   const want = (v, any) => any === "*" || v === any;
-  const out = { subjects: new Set(), leads: new Map(), covered: new Set() };
+  const out = {
+    subjects: new Set(),
+    leads: new Map(),
+    covered: new Set(),
+    // the plan's coverage numbers (§3 data caveat, §5 hunt series): the subjects passing Match and an anchor, with or
+    // without the proof's import-day and absence rules, and those of them with any success row before the date test
+    anchored: new Set(),
+    withSuccess: new Set(),
+  };
   const successRows = (c, currencies, press) => {
     const rows = [];
     for (const r of roundsBy[c.company_id] ?? [])
@@ -1741,6 +1749,25 @@ function evaluate(t, pressRows, asof, spec) {
       );
     if (!sector || !fit) continue;
     const found = [];
+    const anyRow = (currencies, press) =>
+      (roundsBy[c.company_id] ?? []).some(
+        (r) =>
+          Number(r.amount) >= spec.floor &&
+          currencies.includes(r.amount_currency),
+      ) ||
+      (press && pressBy[c.company_id]?.usd >= spec.floor);
+    const anchoredBy = (alt, dated, currencies, press) => {
+      if (!alt || !dated) return;
+      out.anchored.add(c.company_id);
+      if (anyRow(currencies, press)) out.withSuccess.add(c.company_id);
+    };
+    anchoredBy(
+      spec.alt1,
+      deals.some((d) => d.status === "passed" && period(d.status_since)),
+      spec.alt1?.currencies,
+      spec.alt1?.press,
+    );
+    anchoredBy(spec.alt2, period(c.created_at), spec.alt2?.currencies, false);
     if (spec.alt1) {
       const anchors = deals
         .filter(
@@ -2402,10 +2429,10 @@ const planted = {
         {
           asof: s.asof,
           lead_count: leads.length,
-          anchor_subjects: s.r.subjects.size,
-          miss_share: round(leads.length / Math.max(1, s.r.subjects.size), 4),
+          anchor_subjects: s.r.anchored.size,
+          miss_share: round(leads.length / Math.max(1, s.r.anchored.size), 4),
           success_coverage: round(
-            s.r.covered.size / Math.max(1, s.r.subjects.size),
+            s.r.withSuccess.size / Math.max(1, s.r.anchored.size),
             4,
           ),
           leads: leads.map((l) => l.domain),

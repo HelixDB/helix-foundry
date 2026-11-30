@@ -273,6 +273,37 @@ function leads(hunt: Hunt, t: Tables, pressRows: Press[], asof: string) {
   return [...found.keys()].sort();
 }
 
+/**
+ * The plan's coverage numbers (§3 data caveat): the subjects passing Match and an anchor, and those with any success
+ * row before the date test. Import days and absences are the proof's, so they take nothing from either count.
+ */
+function coverage(hunt: Hunt, t: Tables, pressRows: Press[], asof: string) {
+  const w = world(t, pressRows, asof);
+  let anchored = 0,
+    covered = 0;
+  for (const c of w.companies) {
+    const id = String(c.company_id);
+    if (!hunt.match.every((m) => m.any.some((q) => w.run(q, id).length > 0)))
+      continue;
+    const dated = (cr: Criterion) =>
+      cr.any.some((q) =>
+        w.run(q, id).some((cells) => period(cells[cr.date!]) !== null),
+      );
+    const alts = hunt.alternatives.filter((a) =>
+      dated(a.anchor.decided ?? a.anchor.known!),
+    );
+    if (!alts.length) continue;
+    anchored++;
+    if (
+      hunt.alternatives.some((a) =>
+        a.success.any.some((q) => w.run(q, id).length),
+      )
+    )
+      covered++;
+  }
+  return { anchored, covered };
+}
+
 const sql = Object.fromEntries(SNAPSHOTS.map((s) => [s.file, read(s.file)]));
 const t = Object.fromEntries(
   SNAPSHOTS.map((s) => [s.file, tables(sql[s.file]!)]),
@@ -282,7 +313,14 @@ const planted = JSON.parse(read("planted.json")) as {
   anchor: string;
   snapshots: Record<
     string,
-    { asof: string; lead_count: number; leads: string[] }
+    {
+      asof: string;
+      lead_count: number;
+      leads: string[];
+      anchor_subjects: number;
+      miss_share: number;
+      success_coverage: number;
+    }
   >;
   leads: { domain: string; plants: string[] }[];
   plants: Record<string, { domain: string; company_id: string; lead: boolean }>;
@@ -300,6 +338,16 @@ describe("the VC fixture's ground truth", () => {
       expect(planted.snapshots[file]!.asof).toBe(asof);
       expect(planted.snapshots[file]!.leads).toEqual(want);
       expect(planted.snapshots[file]!.lead_count).toBe(want.length);
+    }
+  });
+
+  it("states the plan's coverage: any success row over the subjects with Match and an anchor, import days and absences aside", () => {
+    for (const { file, asof } of SNAPSHOTS) {
+      const { anchored, covered } = coverage(hunt, t[file]!, press(), asof);
+      const snap = planted.snapshots[file]!;
+      expect(snap.anchor_subjects).toBe(anchored);
+      expect(snap.success_coverage).toBeCloseTo(covered / anchored, 4);
+      expect(snap.miss_share).toBeCloseTo(snap.lead_count / anchored, 4);
     }
   });
 

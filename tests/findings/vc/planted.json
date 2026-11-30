@@ -8,9 +8,9 @@
     "vc.sql": {
       "asof": "2026-10-27",
       "lead_count": 19,
-      "anchor_subjects": 60,
-      "miss_share": 0.3167,
-      "success_coverage": 0.3833,
+      "anchor_subjects": 83,
+      "miss_share": 0.2289,
+      "success_coverage": 0.4096,
       "leads": [
         "axistacksamplelabs.example",
         "drevcoresamplelabs.example",
@@ -36,9 +36,9 @@
     "vc+7d.sql": {
       "asof": "2026-11-03",
       "lead_count": 22,
-      "anchor_subjects": 60,
-      "miss_share": 0.3667,
-      "success_coverage": 0.4333,
+      "anchor_subjects": 83,
+      "miss_share": 0.2651,
+      "success_coverage": 0.4458,
       "leads": [
         "axistacksamplelabs.example",
         "drevbasesamplesystems.example",
@@ -67,9 +67,9 @@
     "vc+14d.sql": {
       "asof": "2026-11-10",
       "lead_count": 25,
-      "anchor_subjects": 60,
-      "miss_share": 0.4167,
-      "success_coverage": 0.4833,
+      "anchor_subjects": 83,
+      "miss_share": 0.3012,
+      "success_coverage": 0.4819,
       "leads": [
         "axistacksamplelabs.example",
         "cirrmeshsamplesystems.example",
