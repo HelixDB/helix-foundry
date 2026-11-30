@@ -290,6 +290,20 @@ func TestFoundryConnectorRPCs(t *testing.T) {
 			t.Fatalf("connector config = %+v", resp.GetConnector())
 		}
 	})
+	t.Run("stores a SQL Server connector with its default schema", func(t *testing.T) {
+		s, _, _ := connectorService(t, "http://unused", proPlan)
+		resp, err := s.CreateConnector(ctx, &foundryv1.CreateConnectorRequest{WorkspaceId: "ws-1", Name: "Sales", Config: &foundryv1.ConnectorConfig{
+			Kind: &foundryv1.ConnectorConfig_Mssql{Mssql: &foundryv1.DatabaseConnectorConfig{
+				Host: "127.0.0.1", Port: 1434, Database: "master", User: "sa", Password: "Helix-test-1", DisableTls: true,
+			}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		db := resp.GetConnector().GetConfig().GetMssql()
+		if resp.GetConnector().GetKind() != "mssql" || db.GetPassword() != "" || db.GetPort() != 1434 || db.GetSchema() != "dbo" {
+			t.Fatalf("connector = %+v", resp.GetConnector())
+		}
+	})
 	// Max grants everything Pro does.
 	t.Run("stores a database connector on max", func(t *testing.T) {
 		maxPlan := &stubFoundryPlans{status: held("max")}
@@ -1117,7 +1131,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "mssql", "s3"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {

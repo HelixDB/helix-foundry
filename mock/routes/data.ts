@@ -678,8 +678,18 @@ function responseConfig(
       },
     };
   }
-  const kind = "postgres" in settings ? "postgres" : "mysql",
-    d = "postgres" in settings ? settings.postgres : settings.mysql;
+  const kind =
+      "postgres" in settings
+        ? "postgres"
+        : "mysql" in settings
+          ? "mysql"
+          : "mssql",
+    d =
+      "postgres" in settings
+        ? settings.postgres
+        : "mysql" in settings
+          ? settings.mysql
+          : settings.mssql;
   const db = {
     host: d.host || "",
     port: d.port || 0,
@@ -691,7 +701,11 @@ function responseConfig(
     disableTls: !!d.disableTls,
     ca: d.ca || "",
   };
-  return kind === "postgres" ? { postgres: db } : { mysql: db };
+  return kind === "postgres"
+    ? { postgres: db }
+    : kind === "mysql"
+      ? { mysql: db }
+      : { mssql: db };
 }
 
 function toConnector(c: StoredConnector): Connector {
@@ -1372,7 +1386,7 @@ export const dataRoutes: MockRoute[] = [
               part.keys.secretAccessKey = c.source.secret;
           } else {
             const field =
-              c.kind === "postgres" || c.kind === "mysql"
+              c.kind === "postgres" || c.kind === "mysql" || c.kind === "mssql"
                 ? "password"
                 : c.kind === "github" || c.kind === "notion"
                   ? "token"

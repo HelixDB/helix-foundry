@@ -8707,6 +8707,9 @@
         },
         "attio": {
           "$ref": "#/definitions/v1AttioConnectorConfig"
+        },
+        "mssql": {
+          "$ref": "#/definitions/v1DatabaseConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -8762,7 +8765,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, postgres, mysql, s3 or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, postgres, mysql, mssql, s3 or events."
         },
         "displayName": {
           "type": "string"
@@ -9248,7 +9251,7 @@
         },
         "schema": {
           "type": "string",
-          "description": "PostgreSQL only; empty means public."
+          "description": "PostgreSQL (empty means public) and SQL Server (empty means dbo)."
         },
         "tables": {
           "type": "array",

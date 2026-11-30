@@ -424,6 +424,21 @@ GRANT SELECT ON app.* TO 'foundry'@'%';`}</pre>
       <DatabaseReach />
     </>
   ),
+  mssql: () => (
+    <>
+      <p>Run this as an administrator, replacing the database and password:</p>
+      <pre>{`CREATE LOGIN foundry_readonly WITH PASSWORD = 'choose-a-password';
+USE app;
+CREATE USER foundry_readonly FOR LOGIN foundry_readonly;
+GRANT SELECT ON SCHEMA::dbo TO foundry_readonly;`}</pre>
+      <p>
+        Every sync reads each table in full, one statement a table, so tables
+        can reflect slightly different moments. If the server’s certificate is
+        self-signed, paste it as the CA certificate.
+      </p>
+      <DatabaseReach />
+    </>
+  ),
   s3: () => (
     <>
       <p>

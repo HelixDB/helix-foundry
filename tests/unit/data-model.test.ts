@@ -70,7 +70,7 @@ const connector = (c: Partial<Connector>): Connector => ({
 });
 
 describe("kinds and roles", () => {
-  it("knows the WFE's sixteen kinds, which are databases and which offer tables", () => {
+  it("knows the WFE's seventeen kinds, which are databases and which offer tables", () => {
     expect(KINDS).toEqual([
       "stripe",
       "workos",
@@ -86,6 +86,7 @@ describe("kinds and roles", () => {
       "attio",
       "postgres",
       "mysql",
+      "mssql",
       "s3",
       "events",
     ]);
@@ -104,10 +105,16 @@ describe("kinds and roles", () => {
     expect(isDatabase("granola")).toBe(false);
     expect(isKnownKind("hubspot")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
+    expect(isDatabase("mssql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
     expect(isDatabase("stripe")).toBe(false);
     expect(isDatabase("s3")).toBe(false);
-    expect(KINDS.filter(hasTableChoice)).toEqual(["postgres", "mysql", "s3"]);
+    expect(KINDS.filter(hasTableChoice)).toEqual([
+      "postgres",
+      "mysql",
+      "mssql",
+      "s3",
+    ]);
   });
 
   it("knows an API source by its kind alone", () => {
@@ -1157,6 +1164,7 @@ describe("credential forms", () => {
       tls: "verify",
     });
     expect(emptyForm("mysql")).toMatchObject({ port: "3306" });
+    expect(emptyForm("mssql")).toMatchObject({ port: "1433", tls: "verify" });
     // Slack keeps 90 days of history and Google Workspace 90 days of past
     // events, as the WFE's defaults do.
     expect(emptyForm("slack")).toEqual({
@@ -1489,6 +1497,19 @@ describe("credential forms", () => {
     expect(toConfig(my)).toEqual({
       mysql: { host: "h", port: 0, database: "d", user: "u", password: "p" },
     });
+    // SQL Server keeps its schema, as PostgreSQL does.
+    expect(
+      toConfig({ ...my, kind: "mssql", schema: " sales " } as ConnectionForm),
+    ).toEqual({
+      mssql: {
+        host: "h",
+        port: 0,
+        database: "d",
+        user: "u",
+        password: "p",
+        schema: "sales",
+      },
+    });
   });
 
   it("knows whether a credential was entered", () => {
@@ -1566,6 +1587,7 @@ describe("credential forms", () => {
     );
     expect(suggestedName(emptyForm("postgres"))).toBe("PostgreSQL");
     expect(suggestedName(emptyForm("mysql"))).toBe("MySQL");
+    expect(suggestedName(emptyForm("mssql"))).toBe("SQL Server");
     expect(
       suggestedName({
         ...emptyForm("mysql"),
@@ -1613,6 +1635,11 @@ describe("editing a stored connector", () => {
         mysql: { host: "db", port: 0, schema: "ignored" },
       }),
     ).toMatchObject({ port: "3306", schema: "", tls: "verify" });
+    expect(
+      formFromConfig("mssql", {
+        mssql: { host: "db", port: 0, schema: "sales", disableTls: true },
+      }),
+    ).toMatchObject({ port: "1433", schema: "sales", tls: "disable" });
     expect(
       formFromConfig("posthog", {
         posthog: {
