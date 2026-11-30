@@ -12,6 +12,10 @@
 #   FINDINGS_RECORD_SAME_LOAD=1 scripts/findings-record.sh --fixture acme
 #                                                 each further run of an Acme snapshot is another run of the load the first
 #                                                 made, not a new load of the same data: the same state a run measures, fewer loads
+#   scripts/findings-record.sh --fixture vc --runs 2
+#                                                 the loads a snapshot is recorded after (default 4 for Acme, 3 for the fund,
+#                                                 8 for the 5k fund): all the fund's runs fall on one day of the workspace's
+#                                                 20,000 background Helix requests, and three a snapshot can pass it
 #   scripts/findings-record.sh --check            records again and writes nothing: exit 1 when a recording differs
 #   scripts/findings-record.sh --dry-run          checks the inputs and prints what it would run, starting nothing
 #
@@ -29,6 +33,7 @@ cd "$(dirname "$0")/.."
 fixture=all
 ai=none
 scale=400
+runs_arg=
 check=
 dry=
 while [ $# -gt 0 ]; do
@@ -36,6 +41,7 @@ while [ $# -gt 0 ]; do
     --fixture) fixture=$2; shift ;;
     --ai) ai=$2; shift ;;
     --scale) scale=$2; shift ;;
+    --runs) runs_arg=$2; shift ;;
     --check) check=--check ;;
     --dry-run) dry=1 ;;
     -h|--help) sed -n '2,/^set -eu/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -46,6 +52,7 @@ done
 case "$fixture" in acme|vc|all) ;; *) echo "--fixture is acme, vc or all" >&2; exit 64 ;; esac
 case "$ai" in none|model) ;; *) echo "--ai is none or model" >&2; exit 64 ;; esac
 case "$scale" in 400|5k) ;; *) echo "--scale is 400 or 5k" >&2; exit 64 ;; esac
+case "$runs_arg" in ''|[1-9]) ;; *) echo "--runs is 1 to 9" >&2; exit 64 ;; esac
 [ "$scale" = 5k ] && [ "$fixture" = all ] && fixture=vc
 fixtures=$fixture
 [ "$fixture" = all ] && fixtures="acme vc"
@@ -207,6 +214,7 @@ record_one() {
   snapshots=vc,vc+7d,vc+14d
   vcsql=
   if [ "$f" = vc ] && [ "$scale" = 5k ]; then runs=8; snapshots=vc; vcsql=../tests/findings/vc/5k/vc.sql; fi
+  [ -n "$runs_arg" ] && runs=$runs_arg
   prefix=
   [ "$scale" = 5k ] && prefix=--prefix=5k
   if [ -n "$dry" ]; then
