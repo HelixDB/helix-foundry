@@ -8,7 +8,8 @@
 #   scripts/findings-record.sh                    acme and vc, the no-AI path
 #   scripts/findings-record.sh --ai model         the model path: needs ANTHROPIC_API_KEY in this shell (never printed)
 #   scripts/findings-record.sh --fixture vc --scale 5k
-#                                                 the 5k fund (node scripts/vc-fund.mjs --scale 5k first), 8 runs
+#                                                 the 5k fund (node scripts/vc-fund.mjs --scale 5k first): the passes the plan's
+#                                                 row counts, ⌈hits/20⌉ of them, each a phase of its own (the spec reads the hits)
 #   FINDINGS_RECORD_SAME_LOAD=1 scripts/findings-record.sh --fixture acme
 #                                                 each further run of an Acme snapshot is another run of the load the first
 #                                                 made, not a new load of the same data: the same state a run measures, fewer loads
@@ -259,7 +260,7 @@ record_one() {
   [ "$f" = acme ] && runs=4
   snapshots=${snaps_arg:-vc,vc+7d,vc+14d}
   vcsql=
-  if [ "$f" = vc ] && [ "$scale" = 5k ]; then runs=8; snapshots=vc; vcsql=../tests/findings/vc/5k/vc.sql; fi
+  if [ "$f" = vc ] && [ "$scale" = 5k ]; then runs=; snapshots=vc; vcsql=../tests/findings/vc/5k/vc.sql; fi
   [ -n "$runs_arg" ] && runs=$runs_arg
   prefix=
   [ "$scale" = 5k ] && prefix=--prefix=5k

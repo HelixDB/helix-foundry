@@ -501,6 +501,18 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
     })
   ).goal;
   const goalId = goal.id;
+  // the 5k fund's row is every hit within ⌈hits/20⌉ runs of 20: that many passes, two of them before the loops
+  const hits = (planted.snapshots["vc.sql"].leads as string[]).filter(
+    (d) =>
+      !(planted.seeded_dismissals as { domain: string }[]).some(
+        (x) => x.domain === d,
+      ),
+  ).length;
+  const loops = process.env.FINDINGS_RECORD_RUNS
+    ? runs
+    : vcScale === "5k"
+      ? Math.max(1, Math.ceil(hits / 20) - 2)
+      : runs;
   await published(v.loadId);
   // at 5k the plan counts runs of 20 leads, so each pass is a phase of its own: the first run's 20 are the leads here
   const passes: string[] = [];
@@ -546,7 +558,7 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
       await phase(passes[1]);
       mine.push(...passes);
     }
-    for (let i = 1; i <= runs; i++) {
+    for (let i = 1; i <= loops; i++) {
       await dayRoom();
       const again = await load(null, v.versionId);
       await published(again.loadId);
