@@ -93,6 +93,38 @@ func TestLeadMatchCite(t *testing.T) {
 	})
 }
 
+// A cite whose read came back unanswered leaves it unknown whether documents alone state the property: the derivation
+// has no verdict on the lead (the caller reads again next run), where it used to score it as a table-stated one.
+func TestLeadWithAnUnansweredCiteIsUndecided(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fixture func(t *testing.T) *leadFixture
+		id      EvidenceID
+	}{
+		"match cite":   {func(t *testing.T) *leadFixture { return newLeadFixture(t, "c1", "acme.io") }, "cite:thesis:sector"},
+		"success cite": {pressFixture, CiteID},
+	} {
+		for out, o := range map[string]Outcome{
+			"failed":   Failed{Code: "budget"},
+			"unfilled": Answered{Answer: json.RawMessage(quoteOnly), Unfilled: true},
+		} {
+			t.Run(name+" "+out, func(t *testing.T) {
+				lf := tc.fixture(t)
+				in := lf.input()
+				in.Outcomes[tc.id] = o
+				d, err := lf.crit.Derive(in)
+				require.NoError(t, err)
+				require.Nil(t, d.Candidate)
+				require.Equal(t, []EvidenceID{tc.id}, d.Undecided)
+			})
+		}
+	}
+	t.Run("a cite not asked yet is no verdict against the lead", func(t *testing.T) {
+		d := newLeadFixture(t, "c1", "acme.io").derive(t)
+		require.NotNil(t, d.Candidate)
+		require.Empty(t, d.Undecided)
+	})
+}
+
 func TestGateChecksDocsOnlyAgainstTheCites(t *testing.T) {
 	gate := func(t *testing.T, edit func(lf *leadFixture, c *Candidate)) Verdict {
 		lf := newLeadFixture(t, "c1", "acme.io")

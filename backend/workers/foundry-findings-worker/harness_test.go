@@ -497,6 +497,9 @@ func (r *fakeRead) Read(_ context.Context, req *foundryreadv1.ReadRequest, _ ...
 			if !ok {
 				a, ok = r.answers[it]
 			}
+			if !ok && strings.HasPrefix(it, `{"evidence":`) { // a cite of a table's value: a row, no document's words
+				a, ok = `{"kind":"evidence","items":[{"kind":"row","source":"s1","mapping":"m","row_key":"r1","confidence":1}]}`, true
+			}
 			if !ok {
 				results[i] = `{"error":{"code":"invalid","message":"not scripted: ` + strings.ReplaceAll(it, `"`, `'`) + `"}}`
 				continue

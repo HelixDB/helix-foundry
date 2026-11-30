@@ -479,8 +479,15 @@ func (c Criteria) Derive(in LeadInput) (Derivation, error) {
 		var matchOnly, successOnly bool
 		d.MatchCites, matchOnly = c.MatchCiteReads(in.Subject, ev)
 		matchOnly = matchOnly && len(d.MatchCites) > 0
+		// a cite that was read and not answered (failed, or unfilled) leaves it unknown whether documents alone state
+		// the match or the success: no lead until it is read, never one scored as if tables did
+		var unread []EvidenceID
 		for _, mc := range d.MatchCites {
-			a, answered := in.Outcomes[mc.ID].(Answered)
+			o, asked := in.Outcomes[mc.ID]
+			a, answered := o.(Answered)
+			if asked && (!answered || a.Unfilled) {
+				unread = append(unread, mc.ID)
+			}
 			if !answered {
 				matchOnly = false
 				continue
@@ -493,11 +500,20 @@ func (c Criteria) Derive(in LeadInput) (Derivation, error) {
 		}
 		if read, ok := c.CiteRead(lead, ev); ok {
 			d.Cite = read
-			if a, answered := in.Outcomes[CiteID].(Answered); answered {
+			o, asked := in.Outcomes[CiteID]
+			a, answered := o.(Answered)
+			if asked && (!answered || a.Unfilled) {
+				unread = append(unread, CiteID)
+			}
+			if answered {
 				if cite, quoted, only := citeEvidence(CiteID, read, in.Stamp, a); quoted {
 					ev, context, successOnly = append(ev, cite), append(context, read), only
 				}
 			}
+		}
+		if len(unread) > 0 {
+			d.Undecided = append(d.Undecided, unread...)
+			return d, nil
 		}
 		facts.DocsOnly = facts.DocsOnly || matchOnly || successOnly
 		cand := Candidate{

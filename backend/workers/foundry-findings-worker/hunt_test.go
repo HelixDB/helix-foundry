@@ -87,6 +87,23 @@ func TestHuntReadsAreTheCriteriasOwn(t *testing.T) {
 	}
 }
 
+// A lead whose cite read ends with no answer is not published as if tables stated its facts: the subject is left
+// unproven for the next run, which the coverage counts.
+func TestHuntLeavesALeadWhoseCiteWentUnansweredUnproven(t *testing.T) {
+	fx := huntFixture(t, plantedWorld())
+	fx.read.errFn = func(item string) (string, bool) {
+		return `{"code":"unavailable","message":"no"}`, strings.HasPrefix(item, `{"evidence":`)
+	}
+	end := fx.run(model.FoundryFindingsHunt)
+	assert.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+	assert.Empty(t, leadsOf(t, fx))
+	var cov coverage
+	require.NoError(t, json.Unmarshal(end.Coverage, &cov))
+	require.Len(t, cov.Hunts, 1)
+	assert.Equal(t, uint32(2), cov.Hunts[0].Unproven, "c1 and c4")
+	assert.Equal(t, "unproven_survivors", cov.Hunts[0].MissSkipped)
+}
+
 // At most 20 new leads a goal a run are proven, however many fit.
 func TestNewLeadsAreCappedPerRun(t *testing.T) {
 	w := &world{}

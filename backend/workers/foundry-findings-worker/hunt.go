@@ -687,8 +687,8 @@ func (rc *runCtx) leadInput(g findings.Goal, h findings.Hunt, subject string, ou
 }
 
 // derive is Criteria.Derive with the lead's cites: the derivation names the reads that cite its success date and the
-// properties its match rests on, which are made and given back. A cite that could not be read leaves the lead without it (a stale load or a
-// pause ends the run).
+// properties its match rests on, which are made and given back. A lead whose cite could not be read, or was not answered, is
+// undecided until a later run reads it: it is not scored as if tables alone state its facts (a stale load or a pause ends the run).
 func (rc *runCtx) derive(ctx context.Context, crit findings.Criteria, in findings.LeadInput) (findings.Derivation, error) {
 	d, err := crit.Derive(in)
 	if err != nil || d.Candidate == nil {
@@ -707,7 +707,11 @@ func (rc *runCtx) derive(ctx context.Context, crit findings.Criteria, in finding
 	}
 	res, err := rc.readAll(ctx, reads)
 	if err != nil {
-		return d, rc.leadReadErr(err)
+		if e := rc.leadReadErr(err); e != nil {
+			return d, e
+		}
+		d.Candidate, d.Undecided = nil, ids
+		return d, nil
 	}
 	for i, id := range ids {
 		in.Outcomes[id] = res[i]
@@ -878,6 +882,9 @@ func (rc *runCtx) proveLeads(ctx context.Context, g findings.Goal, h findings.Hu
 				return fmt.Errorf("subject %s: %w", s.ID, err)
 			}
 			if d.Candidate == nil {
+				if len(d.Undecided) > 0 {
+					proven-- // a read of the subject or a cite went unanswered: the next run proves it
+				}
 				continue
 			}
 			c := *d.Candidate
