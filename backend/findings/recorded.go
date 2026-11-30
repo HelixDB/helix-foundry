@@ -16,7 +16,7 @@ import (
 // open are the findings under re-check and now this run's measures by key. Each Recorded evidence of a detector
 // change's proof, whose read is one of now's, makes that key's baseline: the recorded answer and stamp under the key,
 // family, types, basis and time dependence of the measure now holds. The proof keeps no basis, so the current one is
-// taken; the source-change guard compares the stamp's version, and a mapping that moved is a version that moved.
+// taken; the source-change guard compares the inputs of the stamp's load with this load's.
 // Where several findings recorded the same read the oldest stamp is the baseline. A baseline older than
 // MaxBaselineAge, or on a type whose source changed, is refused by detection as any baseline is.
 func RecordedBaselines(open []Stored, now map[string]Measure) map[string]Measure {
