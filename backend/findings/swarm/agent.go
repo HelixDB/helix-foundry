@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/findings"
 )
@@ -223,6 +225,9 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 			if err != nil {
 				return a.refused(&rep, proposals, "bad_proposal", err)
 			}
+			if h, restates := restatesSignal(c, sigs); restates {
+				return a.refused(&rep, proposals, "restates_signal", &Refusal{"it shows only the numbers routed signal " + h + " already shows, which its detector publishes with its own words: say what they do not (an action, a cause, a comparison from a read of yours) or end with nothing"})
+			}
 			a.impacts = 0
 			a.addRemovalFlips(ctx, &c)
 			if a.fatal != "" {
@@ -274,6 +279,36 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 		rep.Starve = &Starve{PartAgent, a.starve}
 	}
 	return a, rep, nil
+}
+
+// restatesSignal says an insight or a change shows no number but those of the signals it cites: it would sit beside the
+// detector's own finding with fewer words, since a template names less of what is counted than a detector's. A decision
+// is an action, and says more than its numbers.
+func restatesSignal(c findings.Candidate, sigs map[string]findings.Signal) (string, bool) {
+	if c.Body.Kind() == "decision" {
+		return "", false
+	}
+	var shown []decimal.Decimal
+	for _, s := range c.Proof.Text.Slots {
+		if n, isNum := s.V.(findings.Num); isNum {
+			shown = append(shown, n.D)
+		}
+	}
+	for h, sig := range sigs {
+		if !slices.Contains(c.Signals, sig.ID()) || len(shown) == 0 {
+			continue
+		}
+		own := map[string]bool{}
+		for _, s := range sig.Text.Slots {
+			if n, isNum := s.V.(findings.Num); isNum {
+				own[n.D.String()] = true
+			}
+		}
+		if !slices.ContainsFunc(shown, func(d decimal.Decimal) bool { return !own[d.String()] }) {
+			return h, true
+		}
+	}
+	return "", false
 }
 
 // refused is a proposal that did not pass, as the tool's error: the model may try again until it is out of proposals.
