@@ -273,6 +273,17 @@ func ExampleParseSegmented() {
 	// Output: window|Invoice|issued_on|0 status overdue true
 }
 
+func ExampleWithin() {
+	whole := []byte(`{"ends":{"A":"2026-10-27","B":"2026-10-01"},"measures":[1,2]}`)
+	fmt.Println(Within(whole, []byte(`{"ends":{"A":"2026-10-27"}}`)))
+	fmt.Println(Within(whole, []byte(`{"ends":{"A":"2026-10-26"}}`)))
+	fmt.Println(Within(whole, []byte(`{"measures":[1]}`)))
+	// Output:
+	// true
+	// false
+	// false
+}
+
 func ExampleSegmentGroup() {
 	fmt.Println(SegmentGroup("segmented|window%7CInvoice%7Cissued_on%7C0|status|overdue"))
 	fmt.Println(SegmentGroup("segmented|window%7CInvoice%7Cissued_on%7C3|status|overdue"))

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -278,6 +279,45 @@ func TestFreshnessSuppressesVolume(t *testing.T) {
 		require.NotEqual(t, model.FamilyVolume, o.Family, "freshness suppresses volume on its type")
 	}
 
+	t.Run("the proof cites the day the catalogue gives the type, not the catalogue", func(t *testing.T) {
+		i := slices.IndexFunc(s.Evidence, func(e Evidence) bool { return e.ID == "plan" })
+		require.GreaterOrEqual(t, i, 0)
+		require.JSONEq(t, `{"ends":{"MonthlyUsage":"`+today.String()+`"}}`, string(s.Evidence[i].Answer))
+		require.NoError(t, s.Evidence[i].Verify())
+		// a catalogue of hundreds of KiB (the plan's measures) still gives a proof of a few
+		in := f.in()
+		var plan map[string]any
+		require.NoError(t, json.Unmarshal(in.PlanAnswer, &plan))
+		var measures []map[string]string
+		for k := range 5000 {
+			measures = append(measures, map[string]string{"key": fmt.Sprintf("count|T%d", k), "query": strings.Repeat("x", 100)})
+		}
+		plan["measures"] = measures
+		in.PlanAnswer, _ = json.Marshal(plan)
+		r := f.run()
+		k, _ := ReadKey(in.PlanRead)
+		r.Answers[k] = in.PlanAnswer
+		big := Detect(in)
+		r.Tests = big.Tests
+		got := signalByFamily(t, big, model.FamilyFreshness, model.FindingInsight)
+		_, ok := Gate(got.Candidate(), r).(Verified)
+		require.True(t, ok)
+		raw, err := MarshalProof(got.Candidate().Proof)
+		require.NoError(t, err)
+		require.Less(t, len(raw), 8<<10)
+	})
+	t.Run("a day the catalogue does not give is not reproducible", func(t *testing.T) {
+		c := s.Candidate()
+		i := slices.IndexFunc(c.Proof.Evidence, func(e Evidence) bool { return e.ID == "plan" })
+		forged, err := NewEvidence("plan", c.Proof.Evidence[i].Read, c.Proof.Evidence[i].At, json.RawMessage(`{"ends":{"MonthlyUsage":"2026-09-30"}}`), "/ends/MonthlyUsage")
+		require.NoError(t, err)
+		c.Proof.Evidence[i] = forged
+		r := f.run()
+		r.Tests = out.Tests
+		v, ok := Gate(c, r).(Rejected)
+		require.True(t, ok)
+		require.Equal(t, NotReproducible, v.Reason)
+	})
 	t.Run("still arriving", func(t *testing.T) {
 		f := newFixture()
 		f.ends["MonthlyUsage"] = today

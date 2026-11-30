@@ -478,10 +478,21 @@ func replayEvidence(ev Evidence, run Run, agent bool) *Rejected {
 			return reject(NotReproducible, "evidence %s: this run made no such read", ev.ID)
 		}
 	}
-	if !Same(got, ev.Answer) {
+	if !Same(got, ev.Answer) && !(catalogueRead(ev.Read) && Within(got, ev.Answer)) {
 		return reject(NotReproducible, "evidence %s: the read no longer gives the recorded answer", ev.ID)
 	}
 	return nil
+}
+
+// catalogueRead says a read is the plan of the measures (no keys named), whose answer is the whole catalogue: a proof
+// that rests on one entry of it cites that entry alone (Within), as the whole is several hundred KiB.
+func catalogueRead(read json.RawMessage) bool {
+	var r struct {
+		Measures *struct {
+			Keys json.RawMessage `json:"keys"`
+		} `json:"measures"`
+	}
+	return json.Unmarshal(read, &r) == nil && r.Measures != nil && r.Measures.Keys == nil
 }
 
 // 4 ---- quality ----

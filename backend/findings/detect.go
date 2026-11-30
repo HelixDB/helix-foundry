@@ -443,12 +443,19 @@ func (d *dctx) freshness() {
 		if d.try(id, model.FamilyFreshness, model.FindingInsight, func(b *builder) bool {
 			b.sig.Tab = model.TabHealth
 			newestRef := b.ref(m, false, "/result/rows/0/cells/0")
-			planEv := *d.planEv
+			// the claim rests on one day of the catalogue, which is all the proof cites of it (the gate holds the
+			// engine to that day: Within)
 			endPtr := "/ends/" + ty
-			planEv.Resolved = map[string]Value{}
-			if v, err := valueAt(planEv.Answer, endPtr); err == nil {
-				planEv.Resolved[endPtr] = v
-			} else {
+			end, err := Lookup(d.planEv.Answer, endPtr)
+			if err != nil {
+				return false
+			}
+			cited, err := json.Marshal(map[string]any{"ends": map[string]json.RawMessage{ty: end}})
+			if err != nil {
+				return false
+			}
+			planEv, err := NewEvidence(d.planEv.ID, d.planEv.Read, d.planEv.At, cited, endPtr)
+			if err != nil {
 				return false
 			}
 			b.ev = append(b.ev, planEv)

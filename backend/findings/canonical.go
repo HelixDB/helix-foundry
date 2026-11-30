@@ -152,6 +152,41 @@ func Same(a, b []byte) bool {
 	return same(va, vb)
 }
 
+// Within reports whether part is a piece of whole: every path part names holds the same value in whole (arrays and
+// scalars as Same compares them, objects by the keys part names). It is how a proof cites the one entry of a large
+// answer its claim uses, and still holds the engine to that entry.
+//
+//	Within(`{"ends":{"A":"2026-10-27","B":"2026-10-01"},"measures":[1,2]}`, `{"ends":{"A":"2026-10-27"}}`) // true
+//	Within(`{"ends":{"A":"2026-10-27"}}`, `{"ends":{"A":"2026-10-26"}}`)                                    // false
+func Within(whole, part []byte) bool {
+	vw, err := decode(whole)
+	if err != nil {
+		return false
+	}
+	vp, err := decode(part)
+	if err != nil {
+		return false
+	}
+	return within(vw, vp)
+}
+
+func within(whole, part any) bool {
+	p, ok := part.(map[string]any)
+	if !ok {
+		return same(whole, part)
+	}
+	w, ok := whole.(map[string]any)
+	if !ok {
+		return false
+	}
+	for k, vp := range p {
+		if vw, ok := w[k]; !ok || !within(vw, vp) {
+			return false
+		}
+	}
+	return true
+}
+
 func same(a, b any) bool {
 	switch a := a.(type) {
 	case json.Number:
