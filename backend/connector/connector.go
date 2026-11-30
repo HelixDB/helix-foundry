@@ -367,6 +367,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&attioKind{base: endpoints.Attio, http: saas},
 		&postgresKind{guard: guard},
 		&mysqlKind{guard: guard},
+		&mssqlKind{guard: guard},
 		files,
 		&eventsKind{pushed},
 	}}

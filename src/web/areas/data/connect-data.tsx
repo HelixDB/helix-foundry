@@ -66,6 +66,7 @@ const appChoices: [ConnectorKindName, string, string][] = [
 const databaseChoices: [ConnectorKindName, string, string][] = [
   ["postgres", "PostgreSQL", "Import tables from your database."],
   ["mysql", "MySQL", "Import tables from your database."],
+  ["mssql", "SQL Server", "Import tables from your database."],
 ];
 const fileChoices: [ConnectorKindName, string, string][] = [
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket."],

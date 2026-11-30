@@ -52,3 +52,18 @@ services:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "helix", "-d", "helix_connector_test"]
       interval: 2s
       retries: 30
+
+  # The SQL Server connector. Microsoft publishes the image for amd64 only,
+  # so Apple silicon runs it emulated. ACCEPT_EULA takes the Developer
+  # edition's licence, which covers tests.
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    ports: ["127.0.0.1:1434:1433"]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: Helix-test-1
+    healthcheck:
+      test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-C", "-S", "127.0.0.1", "-U", "sa", "-P", "Helix-test-1", "-Q", "SELECT 1"]
+      interval: 2s
+      retries: 60

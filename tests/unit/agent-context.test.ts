@@ -58,7 +58,7 @@ describe("agentGuide", () => {
 
   it("lists every plan with its price and what it includes", () => {
     expect(guide).toContain(
-      "- Foundry Free, $0 a month\n  - Every connector, PostgreSQL, MySQL, S3 and API sources included\n",
+      "- Foundry Free, $0 a month\n  - Every connector, PostgreSQL, MySQL, SQL Server, S3 and API sources included\n",
     );
     expect(guide).toContain("- Foundry Pro, $100 a month\n");
     expect(guide).toContain(

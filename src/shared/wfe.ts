@@ -566,6 +566,7 @@ export type ConnectorKindName =
   | "attio"
   | "postgres"
   | "mysql"
+  | "mssql"
   | "s3"
   | "events";
 
@@ -730,7 +731,7 @@ export type AttioConnectorConfig = {
   // Write-only.
   apiKey?: string;
 };
-/** v1DatabaseConnectorConfig: PostgreSQL and MySQL. */
+/** v1DatabaseConnectorConfig: PostgreSQL, MySQL and SQL Server. */
 export type DatabaseConnectorConfig = {
   host?: string;
   // 0 means the database's default port.
@@ -738,7 +739,7 @@ export type DatabaseConnectorConfig = {
   database?: string;
   user?: string;
   password?: string;
-  // PostgreSQL only; empty means public.
+  // PostgreSQL (empty means public) and SQL Server (empty means dbo).
   schema?: string;
   // Tables to sync; empty means every table.
   tables?: string[];
@@ -828,6 +829,7 @@ export type ConnectorConfig =
   | { attio: AttioConnectorConfig }
   | { postgres: DatabaseConnectorConfig }
   | { mysql: DatabaseConnectorConfig }
+  | { mssql: DatabaseConnectorConfig }
   | { s3: S3ConnectorConfig }
   | { events: EventsConnectorConfig };
 

@@ -252,7 +252,9 @@ function details(
       ? config.postgres
       : config && "mysql" in config
         ? config.mysql
-        : undefined;
+        : config && "mssql" in config
+          ? config.mssql
+          : undefined;
   if (d)
     items.push(
       {
