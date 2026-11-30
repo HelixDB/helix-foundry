@@ -24,6 +24,9 @@ type Proposal struct {
 	Candidate findings.Candidate
 	Verdict   findings.Verdict
 	Refuter   RefuteReport
+	// Derived is what code took from the explains behind a decision's claims in place of what the model wrote, for
+	// the candidate's record; nil when the candidate is as the model wrote it.
+	Derived *Derivation
 }
 
 // AgentReport is what one agent did, for coverage.
@@ -96,7 +99,7 @@ func RunSwarm(ctx context.Context, env Env, in Input) (res Result, err error) {
 		if rep.cand == nil {
 			continue
 		}
-		prop := Proposal{Lens: l.Name, Candidate: *rep.cand, Verdict: rep.verdict, Refuter: RefuteReport{Outcome: OutcomeSkipped}}
+		prop := Proposal{Lens: l.Name, Candidate: *rep.cand, Verdict: rep.verdict, Refuter: RefuteReport{Outcome: OutcomeSkipped}, Derived: rep.derived}
 		ref := refuteCandidate(ctx, env, purse, run, *rep.cand)
 		prop.Refuter = ref.Report
 		if _, none := ref.Outcome.(findings.NotRefuted); !none {
@@ -146,6 +149,7 @@ type agentRun struct {
 	AgentReport
 	cand    *findings.Candidate
 	verdict findings.Verdict
+	derived *Derivation
 }
 
 // runAgent is one lens agent's conversation.
@@ -224,16 +228,27 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 			if a.fatal != "" {
 				return toolResult{end: true}
 			}
-			// the decision names its rule and, where the gate lets it, takes its family; the model's own candidate is the
-			// last try, so what a refusal says is about what the model wrote
+			// a decision whose every Holds claim explains one rule names it and, where the gate lets it, takes the
+			// family of what a rule flags; the model's own candidate is the last try, so what a refusal says is about
+			// what the model wrote
 			tries := []findings.Candidate{c}
-			if rule, ok := restsOnRule(c); ok {
-				tries = []findings.Candidate{namesRule(c, rule, true), namesRule(c, rule, false), c}
+			var derived *Derivation
+			if rule, reads, ok := restsOnRule(c); ok {
+				flagged, named := namesRule(c, rule, true)
+				if named {
+					unflagged, _ := namesRule(c, rule, false)
+					tries = []findings.Candidate{flagged, unflagged, c}
+					derived = &Derivation{Rule: rule, Reads: reads, From: c.Family}
+				}
 			}
 			var verdict findings.Verdict
-			for _, t := range tries {
+			for i, t := range tries {
 				verdict = env.Gate.Verify(t, a.forbidden)
 				if _, ok := verdict.(findings.Verified); ok {
+					if derived != nil && i < len(tries)-1 {
+						derived.To = t.Family
+						rep.derived = derived
+					}
 					break
 				}
 			}

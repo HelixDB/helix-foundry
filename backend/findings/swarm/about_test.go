@@ -3,6 +3,7 @@ package swarm
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ const (
 
 // aboutRun is a lens routed an outlier signal that explains the rule, cites it in a decision the model words as it is told
 // and ends; the engine confirms the premises' removal when loses.
-func aboutRun(t *testing.T, loses bool, floor string, explains bool) findings.Verified {
+func aboutRun(t *testing.T, loses bool, floor string, explains bool, tweak ...func(obj)) Proposal {
 	t.Helper()
 	w := newWorld()
 	w.put(json.RawMessage(`{"explain":`+derivedItem+`}`), json.RawMessage(derivedAnswer))
@@ -51,6 +52,9 @@ func aboutRun(t *testing.T, loses bool, floor string, explains bool) findings.Ve
 		d["slots"].(obj)["n"] = obj{"operand": ref("r2", "/result/count"), "type": "Invoice"}
 		d["decision"].(obj)["rests_on"] = []any{"c3"}
 	}
+	for _, f := range tweak {
+		f(d)
+	}
 	steps := []step{turn(1, 1, use("explain", `{"items":[`+derivedItem+`]}`)), turn(1, 1, use("query", queryCall()))}
 	if !explains {
 		steps = steps[1:]
@@ -63,41 +67,122 @@ func aboutRun(t *testing.T, loses bool, floor string, explains bool) findings.Ve
 	if err != nil || len(res.Proposals) != 1 {
 		t.Fatalf("%v, %d proposals, refused %v: %s", err, len(res.Proposals), res.Agents[0].Refused, res.Agents[0].Refusal)
 	}
-	v, ok := isVerified(res.Proposals[0].Verdict)
-	if !ok {
+	if _, ok := isVerified(res.Proposals[0].Verdict); !ok {
 		t.Fatalf("%+v", res.Proposals[0].Verdict)
 	}
-	return v
+	return res.Proposals[0]
 }
 
-func words(v findings.Verified) string {
-	return sentence(v.Candidate.Proof.Text.Segments(findings.PlainNames{}))
+func words(p Proposal) string {
+	return sentence(p.Candidate.Proof.Text.Segments(findings.PlainNames{}))
 }
 
+// A decision routed from an outlier signal, whose claim an explain of one rule proves, names the rule and is a flags
+// decision: the plan's flags family is a Holds with an explain of a derived rule (§5 row 7). The record says which read
+// the rule came from and the family it replaced.
 func TestADecisionNamesTheRuleItsExplainProves(t *testing.T) {
-	v := aboutRun(t, true, "n_min", true)
-	if got := words(v); !strings.Contains(got, "late_payer") || strings.Contains(got, "Invoice.") {
+	p := aboutRun(t, true, "n_min", true)
+	if got := words(p); !strings.Contains(got, "late_payer") || strings.Contains(got, "Invoice.") {
 		t.Fatalf("the rule is named in place of the type the model named: %q", got)
 	}
-	if v.Candidate.Family != model.FamilyFlags || v.Candidate.Tab != findings.FamilyTab(model.FamilyFlags) {
-		t.Fatalf("family %s tab %s", v.Candidate.Family, v.Candidate.Tab)
+	if p.Candidate.Family != model.FamilyFlags || p.Candidate.Tab != findings.FamilyTab(model.FamilyFlags) {
+		t.Fatalf("family %s tab %s", p.Candidate.Family, p.Candidate.Tab)
+	}
+	why := p.Candidate.Proof.Why[0].Evidence
+	if want := (&Derivation{Rule: "late_payer", Reads: []findings.EvidenceID{why}, From: model.FamilyOutlier, To: model.FamilyFlags}); !reflect.DeepEqual(p.Derived, want) {
+		t.Fatalf("derivation %+v, want %+v", p.Derived, want)
 	}
 }
 
 // The family is the gate's to refuse: a claim naming a threshold of the routed signal's own family keeps that family,
-// and the words still name the rule.
+// the words still name the rule, and the record says the family did not change.
 func TestTheFamilyStaysWhereTheGateRefusesTheNewOne(t *testing.T) {
-	v := aboutRun(t, true, "outlier.groups", true)
-	if got := words(v); v.Candidate.Family != model.FamilyOutlier || !strings.Contains(got, "late_payer") {
-		t.Fatalf("family %s: %q", v.Candidate.Family, got)
+	p := aboutRun(t, true, "outlier.groups", true)
+	if got := words(p); p.Candidate.Family != model.FamilyOutlier || !strings.Contains(got, "late_payer") {
+		t.Fatalf("family %s: %q", p.Candidate.Family, got)
+	}
+	if p.Derived == nil || p.Derived.From != model.FamilyOutlier || p.Derived.To != model.FamilyOutlier || p.Derived.Rule != "late_payer" {
+		t.Fatalf("derivation %+v", p.Derived)
 	}
 }
 
-// With no explain behind it a decision keeps what the model wrote.
+// With no explain behind it a decision keeps what the model wrote, and nothing is recorded.
 func TestADecisionWithoutAnExplainKeepsItsWords(t *testing.T) {
-	v := aboutRun(t, true, "n_min", false)
-	if got := words(v); strings.Contains(got, "late_payer") || v.Candidate.Family != model.FamilyOutlier {
-		t.Fatalf("%s: %q", v.Candidate.Family, got)
+	p := aboutRun(t, true, "n_min", false)
+	if got := words(p); strings.Contains(got, "late_payer") || p.Candidate.Family != model.FamilyOutlier || p.Derived != nil {
+		t.Fatalf("%s: %q %+v", p.Candidate.Family, got, p.Derived)
+	}
+}
+
+// A template with no name slot has nowhere to say the rule: its family stays the routed signal's, since a flags
+// decision whose words do not name the rule says less than its proof does.
+func TestATemplateWithNoNameSlotKeepsItsFamily(t *testing.T) {
+	p := aboutRun(t, true, "n_min", true, func(d obj) {
+		before, after := ref("r3", "/result/count"), ref("r1", "/result/count")
+		d["template"] = "agent.change"
+		d["claims"] = []any{
+			obj{"kind": "holds", "e": "r2", "why": "r2"},
+			obj{"kind": "min_support", "n": after, "at_least": obj{"const": "n_min"}},
+			obj{"kind": "compare", "l": obj{"diff": []any{after, before}}, "op": ">", "r": obj{"const": "zero"}},
+		}
+		d["slots"] = obj{
+			"before": obj{"operand": before, "type": "Invoice"},
+			"after":  obj{"operand": after, "type": "Invoice"},
+			"rel":    obj{"operand": obj{"rel_change": []any{before, after}}},
+		}
+	})
+	if p.Candidate.Family != model.FamilyOutlier || p.Derived != nil || strings.Contains(words(p), "late_payer") {
+		t.Fatalf("family %s, %+v: %q", p.Candidate.Family, p.Derived, words(p))
+	}
+}
+
+// Two Holds claims explaining two rules say nothing about which rule the decision is about, and a Holds claim the
+// decision does not rest on still counts: its explain must prove the same rule.
+func TestADecisionOverTwoRulesKeepsItsFamilyAndWords(t *testing.T) {
+	other := `{"pred":"derived:big_spender","args":[{"type":"Invoice","id":"i1"}]}`
+	otherAnswer := `{"kind":"explain","root":0,"steps":[{"pred":"derived:big_spender","args":[{"type":"Invoice","id":"i1"}],"via":"derived"},` +
+		`{"pred":"test:big","args":[{"type":"Invoice","id":"i1"}],"via":"property","test":"amount > 1"}]}`
+	for name, rests := range map[string][]any{"rested on both": {"c1", "c4"}, "rested on one": {"c1"}} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld()
+			w.put(json.RawMessage(`{"explain":`+derivedItem+`}`), json.RawMessage(derivedAnswer))
+			w.put(json.RawMessage(`{"explain":`+other+`}`), json.RawMessage(otherAnswer))
+			for _, answer := range []string{derivedAnswer, otherAnswer} {
+				pred := "derived:late_payer"
+				if answer == otherAnswer {
+					pred = "derived:big_spender"
+				}
+				leaves, _ := findings.Leaves(json.RawMessage(answer))
+				for _, l := range leaves {
+					read, _ := findings.ImpactRead(l, pred)
+					w.put(read, json.RawMessage(`{"kind":"impact","opened":[],"resolved":[],"gained":[],"lost":[{"pred":"`+pred+`","args":[]}]}`))
+				}
+			}
+			d := holdsDecision()
+			d["family"] = "outlier"
+			d["claims"] = append(d["claims"].([]any), obj{"kind": "holds", "e": "r3", "why": "r3"})
+			d["slots"].(obj)["n"] = obj{"operand": ref("r4", "/result/count"), "type": "Invoice"}
+			d["claims"].([]any)[1] = obj{"kind": "non_empty", "e": "r4"}
+			d["claims"].([]any)[2].(obj)["n"] = ref("r4", "/result/count")
+			d["decision"].(obj)["rests_on"] = rests
+			ask := &scripted{steps: []step{
+				turn(1, 1, use("explain", `{"items":[`+derivedItem+`,`+other+`]}`)),
+				turn(1, 1, use("query", queryCall())),
+				turn(1, 1, use("propose", mustJSON(t, d))),
+				turn(1, 1, use("nothing", `{"reason":"not_actionable"}`)),
+			}}
+			sig := flagSignal(t)
+			sig.Detector, sig.Family = "outlier", model.FamilyOutlier
+			env, _, _ := testEnv(w, ask, concede())
+			res, err := RunSwarm(context.Background(), env, Input{Signals: scored(sig)})
+			if err != nil || len(res.Proposals) != 1 {
+				t.Fatalf("%v, %d proposals, refused %v: %s", err, len(res.Proposals), res.Agents[0].Refused, res.Agents[0].Refusal)
+			}
+			p := res.Proposals[0]
+			if p.Candidate.Family != model.FamilyOutlier || p.Derived != nil || strings.Contains(words(p), "_") {
+				t.Fatalf("family %s, %+v: %q", p.Candidate.Family, p.Derived, words(p))
+			}
+		})
 	}
 }
 
@@ -151,10 +236,22 @@ func TestRestsOnRule(t *testing.T) {
 		"no Holds claim":      {findings.Candidate{Body: findings.Decision{}}, ""},
 		"an insight":          {findings.Candidate{Body: findings.Insight{}}, ""},
 		"a claim with no why": {func() findings.Candidate { c := proof("derived:big"); c.Proof.Why = nil; return c }(), ""},
+		"a second rule's claim the decision does not rest on": {func() findings.Candidate {
+			c := proof("derived:late_payer", "derived:big")
+			d := c.Body.(findings.Decision)
+			d.RestsOn = d.RestsOn[:1]
+			c.Body = d
+			return c
+		}(), ""},
+		"it rests on none of its Holds claims": {func() findings.Candidate {
+			c := proof("derived:big")
+			c.Body = findings.Decision{}
+			return c
+		}(), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got, ok := restsOnRule(tt.c); got != tt.want || ok != (tt.want != "") {
-				t.Fatalf("%q %v", got, ok)
+			if got, reads, ok := restsOnRule(tt.c); got != tt.want || ok != (tt.want != "") || (ok && len(reads) == 0) {
+				t.Fatalf("%q %v %v", got, reads, ok)
 			}
 		})
 	}

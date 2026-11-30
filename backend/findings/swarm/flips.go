@@ -94,48 +94,74 @@ func (a *actor) addRemovalFlips(ctx context.Context, c *findings.Candidate) {
 }
 
 // A decision says what it rests on in words code derives from the explains its Holds claims cite, not from what the
-// model chose to call it: a decision whose claims all explain one derived rule is a decision about what that rule flags,
-// its text names the rule in a name slot, and its family is flags, as far as the gate lets that family hold the
-// thresholds it names.
+// model chose to call it. When every Holds claim of the proof is proved by an explain whose root is the same derived
+// rule, the decision is about what that rule flags (§5 row 7: flags = Holds + explain derived:F): a template with one
+// name slot names the rule there and the family is flags, as far as the gate lets that family hold the thresholds it
+// names. A template with no name slot keeps the model's words and family: a family flags with no rule in its words
+// would say less than the proof does. What was derived is recorded in Derivation.
 
-// restsOnRule is the one derived rule the explains behind a decision's Holds claims prove, as the version names it.
-func restsOnRule(c findings.Candidate) (string, bool) {
+// Derivation is what code took from the explains behind a decision's Holds claims in place of what the model wrote.
+type Derivation struct {
+	// Rule is the derived rule every Holds claim's explain proves, as the version names it.
+	Rule string
+	// Reads are the explain evidence the rule was read from, in the proof.
+	Reads []findings.EvidenceID
+	// From and To are the family the candidate had and has; they differ only when the gate let flags hold the claims'
+	// thresholds. The words always name the rule when a derivation is recorded.
+	From, To model.FindingFamily
+}
+
+// restsOnRule is the one derived rule the explains behind every Holds claim of a decision prove, as the version names it,
+// and the explains' evidence. A decision rests on at least one such claim.
+func restsOnRule(c findings.Candidate) (string, []findings.EvidenceID, bool) {
 	d, isDecision := c.Body.(findings.Decision)
 	if !isDecision {
-		return "", false
+		return "", nil, false
 	}
-	rule := ""
-	for _, id := range d.RestsOn {
-		cl, _ := c.Proof.ClaimByID(id)
-		if _, holds := cl.(findings.Holds); !holds {
+	rule, rested := "", false
+	var reads []findings.EvidenceID
+	for _, cl := range c.Proof.Claims {
+		if _, holds := cl.V.(findings.Holds); !holds {
 			continue
 		}
-		i := slices.IndexFunc(c.Proof.Why, func(w findings.WhyChain) bool { return w.Claim == id })
+		i := slices.IndexFunc(c.Proof.Why, func(w findings.WhyChain) bool { return w.Claim == cl.ID })
 		if i < 0 {
-			return "", false
+			return "", nil, false
 		}
 		why, _ := c.Proof.EvidenceByID(c.Proof.Why[i].Evidence)
 		pred, ok := explainPred(why.Answer)
 		name, derived := strings.CutPrefix(pred, "derived:")
 		if !ok || !derived || (rule != "" && rule != name) {
-			return "", false
+			return "", nil, false
 		}
-		rule = name
+		rule, rested = name, rested || slices.Contains(d.RestsOn, cl.ID)
+		if !slices.Contains(reads, why.ID) {
+			reads = append(reads, why.ID)
+		}
 	}
-	return rule, rule != ""
+	if !rested {
+		return "", nil, false
+	}
+	return rule, reads, true
 }
 
-// namesRule is c with every name slot of its text naming the rule, and, when asFlags, the family of what a rule flags.
-func namesRule(c findings.Candidate, rule string, asFlags bool) findings.Candidate {
+// namesRule is c with its one name slot naming the rule; it is false when the template has none or several, where a
+// rule would not read as what the words say. When asFlags it also takes the family of what a rule flags.
+func namesRule(c findings.Candidate, rule string, asFlags bool) (findings.Candidate, bool) {
 	slots := maps.Clone(c.Proof.Text.Slots)
+	var names []string
 	for name, s := range slots {
-		if _, isName := s.Unit.(findings.UnitName); isName {
-			slots[name] = findings.Slot{Unit: findings.UnitName{Kind: findings.NameRule, Name: rule}}
+		if u, isName := s.Unit.(findings.UnitName); isName && u.Kind != findings.NameGoal && u.Kind != findings.NameSeries {
+			names = append(names, name)
 		}
 	}
+	if len(names) != 1 {
+		return c, false
+	}
+	slots[names[0]] = findings.Slot{Unit: findings.UnitName{Kind: findings.NameRule, Name: rule}}
 	c.Proof.Text.Slots = slots
 	if asFlags {
 		c.Family, c.Tab = model.FamilyFlags, findings.FamilyTab(model.FamilyFlags)
 	}
-	return c
+	return c, true
 }
