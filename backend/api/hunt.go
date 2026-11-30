@@ -54,7 +54,9 @@ type huntCount struct {
 	count    int64
 	unfilled bool
 	unread   bool
-	samples  []huntSample
+	// ranks are the numbers of the rank column in the rows read, when the hunt ranks by this criterion
+	ranks   []float64
+	samples []huntSample
 }
 
 // criterionQueries are the typed queries of each of criteria's criteria, by
@@ -156,6 +158,7 @@ func (s *Service) dryRun(ctx context.Context, o *foundrymodel.FoundryOntology, l
 				}
 				hc.count += int64(max(total, uint64(len(rows))))
 				hc.unfilled = hc.unfilled || a.Unfilled
+				hc.ranks = append(hc.ranks, rankValues(c, cr.name, rows)...)
 				for _, row := range rows {
 					if len(hc.samples) < findings.MaxVariantSamples && len(row) > 0 {
 						hc.samples = append(hc.samples, sampleOf(row[0]))
@@ -317,12 +320,14 @@ func (s *Service) DraftFoundryHunt(ctx context.Context, req *foundryv1.DraftFoun
 	if err != nil {
 		return nil, err
 	}
-	raw, err := draft.criteria.JSON()
+	criteria, rankWarnings := withRankScale(draft.criteria, counts)
+	draft.warnings = append(draft.warnings, rankWarnings...)
+	raw, err := criteria.JSON()
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "encode criteria: %v", err)
 	}
 	return &foundryv1.DraftFoundryHuntResponse{Result: &foundryv1.DraftFoundryHuntResponse_Draft{Draft: &foundryv1.FoundryHuntDraft{
-		CriteriaJson: string(raw), Words: wordsProto(draft.criteria), Counts: countsProtoOf(counts), Warnings: append(draft.warnings, emptyWarnings(draft.criteria, counts)...), UsdMicros: cost,
+		CriteriaJson: string(raw), Words: wordsProto(criteria), Counts: countsProtoOf(counts), Warnings: append(draft.warnings, emptyWarnings(draft.criteria, counts)...), UsdMicros: cost,
 	}}}, nil
 }
 
@@ -381,6 +386,9 @@ func readDraft(w draftWorld, raw json.RawMessage) (draftResult, error) {
 	}
 	if err := groundCriteria(c, w.schema, w.values); err != nil {
 		return draftResult{}, fmt.Errorf("the criteria use a value the data doesn't hold: %w", err)
+	}
+	if h.Rank != nil {
+		h.notes = append(h.notes, fmt.Sprintf("the leads are ordered by the greatest %s of %q", h.Rank.Prop, h.Rank.Criterion))
 	}
 	out := draftResult{criteria: c, warnings: h.notes}
 	for _, w := range warnings {

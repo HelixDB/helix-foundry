@@ -56,6 +56,7 @@ Grammar (closed: any other field is refused):
  "match": [<criterion>, ... 1 to 6],
  "alternatives": [{"name": "<a-z0-9_>", "anchor": {"decided"|"known": <criterion>},
                    "absent": [<criterion>, ... 0 to 2], "success": <criterion, left out when the person said nothing of one>}, ... 1 to 3]}
+Another field of the hunt, only when the person said how the ones found are ordered (such as the largest first): "rank": {"criterion": "<name of a criterion that is not an absence>", "prop": "<a number property of a record on its path>"}.
 criterion: {"name": "<a-z0-9_, at most 32; every criterion of the whole hunt, in every alternative, has its own name>", "said": "<for an absence: the words of the goal that name its act, copied exactly>", "any": [<query>, ... 1 to 4 alternatives, OR]}
 query: {"start": {"type": "<Subject>", "where": [<condition>, ...]},
         "steps": [{"via": "<link>", "dir": "in"|"out", "to": "<Type>", "where": [<condition>, ...]}, ...],

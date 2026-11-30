@@ -60,6 +60,12 @@ func TestDraftToolSchemaShapesEachRole(t *testing.T) {
 		assert.NotEmpty(t, c.Match)
 	})
 
+	t.Run("a rank of a criterion and a property is a draft the schema takes", func(t *testing.T) {
+		require.NoError(t, r.Validate(answerWith(t, string(hunt), func(c map[string]any) {
+			c["rank"] = map[string]any{"criterion": "later_round", "prop": "amount"}
+		})))
+	})
+
 	alt := func(c map[string]any) map[string]any { return c["alternatives"].([]any)[0].(map[string]any) }
 	anchored := func(c map[string]any) map[string]any {
 		for _, v := range alt(c)["anchor"].(map[string]any) {
@@ -101,13 +107,19 @@ func TestDraftToolSchemaShapesEachRole(t *testing.T) {
 		"an alternative with no absent list": func(c map[string]any) { delete(alt(c), "absent") },
 		"a criterion with no query":          func(c map[string]any) { anchored(c)["any"] = []any{} },
 		"a name that is no name":             func(c map[string]any) { anchored(c)["name"] = "Passed Deals" },
-		"a field of no grammar":              func(c map[string]any) { c["rank"] = "recency" },
-		"the hunt inside criteria":           func(c map[string]any) { delete(c, "match"); c["criteria"] = map[string]any{} },
-		"a subject that is no type":          func(c map[string]any) { c["subject"] = "Planet" },
-		"a start at a type that is none":     func(c map[string]any) { firstQuery(anchored(c))["start"].(map[string]any)["type"] = "Planet" },
-		"a step along a link that is none":   func(c map[string]any) { firstQuery(anchored(c))["steps"].([]any)[0].(map[string]any)["via"] = "knows" },
-		"a step in no direction":             func(c map[string]any) { firstQuery(anchored(c))["steps"].([]any)[0].(map[string]any)["dir"] = "up" },
-		"ids in a start":                     func(c map[string]any) { firstQuery(anchored(c))["start"].(map[string]any)["ids"] = []any{"x"} },
+		"a field of no grammar":              func(c map[string]any) { c["order"] = "recency" },
+		"a rank that is a string":            func(c map[string]any) { c["rank"] = "recency" },
+		"a rank with no property":            func(c map[string]any) { c["rank"] = map[string]any{"criterion": "later_round"} },
+		"a rank with a scale of its own": func(c map[string]any) {
+			c["rank"] = map[string]any{"criterion": "later_round", "prop": "amount", "scale": "5"}
+		},
+		"a rank that names no criterion":   func(c map[string]any) { c["rank"] = map[string]any{"criterion": "Later Round", "prop": "amount"} },
+		"the hunt inside criteria":         func(c map[string]any) { delete(c, "match"); c["criteria"] = map[string]any{} },
+		"a subject that is no type":        func(c map[string]any) { c["subject"] = "Planet" },
+		"a start at a type that is none":   func(c map[string]any) { firstQuery(anchored(c))["start"].(map[string]any)["type"] = "Planet" },
+		"a step along a link that is none": func(c map[string]any) { firstQuery(anchored(c))["steps"].([]any)[0].(map[string]any)["via"] = "knows" },
+		"a step in no direction":           func(c map[string]any) { firstQuery(anchored(c))["steps"].([]any)[0].(map[string]any)["dir"] = "up" },
+		"ids in a start":                   func(c map[string]any) { firstQuery(anchored(c))["start"].(map[string]any)["ids"] = []any{"x"} },
 		"rows, columns and a limit": func(c map[string]any) {
 			firstQuery(anchored(c))["return"] = map[string]any{"rows": map[string]any{"limit": 3}}
 		},

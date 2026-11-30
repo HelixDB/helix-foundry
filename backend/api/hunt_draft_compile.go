@@ -23,11 +23,20 @@ type draftAnswer struct {
 	Identity     *string          `json:"identity"`
 	Match        []draftCriterion `json:"match"`
 	Alternatives []draftAlt       `json:"alternatives"`
-	Cannot       string           `json:"cannot"`
+	// Rank orders the leads by a number of one criterion's records (plan §3 Rank).
+	Rank   *draftRank `json:"rank"`
+	Cannot string     `json:"cannot"`
 	// Name is a label models give their hunt, though the grammar has no place for one: read, and not used.
 	Name string `json:"name"`
 	// notes are what the derivation tells the person of its own changes.
 	notes []string
+}
+
+// draftRank names a criterion and a number property on its path: code finds the record and the column, and the scale
+// is read from the dry run when the hunt is drafted.
+type draftRank struct {
+	Criterion string `json:"criterion"`
+	Prop      string `json:"prop"`
 }
 
 type draftAlt struct {
@@ -74,7 +83,7 @@ type draftCondition struct {
 
 // structural are the fields of the grammar that hold a list or an object: a model sometimes writes one as the JSON of it in a string.
 var structural = map[string]bool{"match": true, "alternatives": true, "absent": true, "any": true, "anchor": true, "success": true,
-	"steps": true, "where": true, "start": true, "date": true}
+	"steps": true, "where": true, "start": true, "date": true, "rank": true}
 
 // unstring reads each structural field written as a string of its JSON as what it holds, so that the model's meaning
 // isn't lost to how it wrote it. It reports whether anything changed.
@@ -143,6 +152,7 @@ func (h draftAnswer) written() bool {
 func (h draftAnswer) criteriaJSON(schema findings.Schema) (json.RawMessage, error) {
 	type obj = map[string]any
 	// criterion compiles one criterion: dated for an anchor or a success, role-ordered otherwise.
+	rankCol, ranked := 0, false
 	criterion := func(c draftCriterion, dated, match, first bool) (obj, error) {
 		queries := make([]any, len(c.Any))
 		for i, q := range c.Any {
@@ -156,6 +166,14 @@ func (h draftAnswer) criteriaJSON(schema findings.Schema) (json.RawMessage, erro
 			}
 			if dated {
 				columns = append(columns, obj{"at": at, "prop": prop})
+			}
+			if h.Rank != nil && h.Rank.Criterion == c.Name {
+				rankAt, err := q.numberAt(schema, h.Rank.Prop)
+				if err != nil {
+					return nil, fmt.Errorf("rank criterion %q query %d: %w", c.Name, i+1, err)
+				}
+				rankCol, ranked = len(columns), true
+				columns = append(columns, obj{"at": rankAt, "prop": h.Rank.Prop})
 			}
 			steps := make([]obj, len(q.Steps))
 			for j, st := range q.Steps {
@@ -179,6 +197,7 @@ func (h draftAnswer) criteriaJSON(schema findings.Schema) (json.RawMessage, erro
 		Identity     *string `json:"identity,omitempty"`
 		Match        []obj   `json:"match"`
 		Alternatives []obj   `json:"alternatives"`
+		Rank         obj     `json:"rank,omitempty"`
 	}
 	wire.Subject, wire.Identity = h.Subject, h.Identity
 	for i, m := range h.Match {
@@ -205,6 +224,9 @@ func (h draftAnswer) criteriaJSON(schema findings.Schema) (json.RawMessage, erro
 		}
 		absent := []obj{}
 		for _, ab := range a.Absent {
+			if h.Rank != nil && h.Rank.Criterion == ab.Name {
+				return nil, fmt.Errorf("rank names %q, an absence, which finds no row to rank by", ab.Name)
+			}
 			c, err := criterion(ab, false, false, false)
 			if err != nil {
 				return nil, err
@@ -221,6 +243,13 @@ func (h draftAnswer) criteriaJSON(schema findings.Schema) (json.RawMessage, erro
 		}
 		wire.Alternatives = append(wire.Alternatives, alt)
 	}
+	if h.Rank != nil {
+		if !ranked {
+			return nil, fmt.Errorf("rank names %q, which is no criterion of the hunt", h.Rank.Criterion)
+		}
+		// the scale is the dry run's median, set where the hunt is drafted; 1 until then
+		wire.Rank = obj{"criterion": h.Rank.Criterion, "col": rankCol, "scale": "1"}
+	}
 	return json.Marshal(wire)
 }
 
@@ -229,6 +258,18 @@ func conditions(in []draftCondition) []draftCondition {
 		return []draftCondition{}
 	}
 	return in
+}
+
+// numberAt is the position of the deepest record on the query's path that has a number property of that name: the
+// column a rank reads.
+func (q draftQuery) numberAt(schema findings.Schema, prop string) (uint, error) {
+	types := q.types()
+	for pos := len(types) - 1; pos >= 0; pos-- {
+		if schema.Types[types[pos]].Props[prop] == findings.PropNumber {
+			return uint(pos), nil
+		}
+	}
+	return 0, fmt.Errorf("no record on its path has a number property %q", prop)
 }
 
 // types are the types along the query's path, by position.
