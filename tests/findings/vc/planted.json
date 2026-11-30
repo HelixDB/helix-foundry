@@ -1609,25 +1609,25 @@
       "what": "passes of the subjects that fit the thesis, by owner, and how many are of a lead (the plan: 40% against the fund's 10%; the nearest the rule finds at this size)",
       "partner": "P3",
       "matched_by_owner": {
-        "Birch Partner": {
-          "n": 4,
-          "leads": 2
-        },
         "Flint Partner": {
           "n": 28,
           "leads": 12
         },
+        "Birch Partner": {
+          "n": 4,
+          "leads": 1
+        },
         "Cedar Partner": {
           "n": 7,
-          "leads": 0
+          "leads": 1
         },
         "Dune Partner": {
           "n": 10,
-          "leads": 1
+          "leads": 0
         },
         "Ember Partner": {
           "n": 6,
-          "leads": 0
+          "leads": 1
         },
         "Alder Partner": {
           "n": 4,

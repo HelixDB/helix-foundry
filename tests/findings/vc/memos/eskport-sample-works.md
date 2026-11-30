@@ -4,7 +4,7 @@
 - Domain: eskportsampleworks.example
 - Deal: D-00024
 - Date: 2023-04-10
-- Partner: Flint Partner
+- Partner: Birch Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

@@ -4,7 +4,7 @@
 - Domain: xenonodesamplesoftware.example
 - Deal: D-00001
 - Date: 2023-03-14
-- Partner: Birch Partner
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

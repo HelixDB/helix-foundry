@@ -4,7 +4,7 @@
 - Domain: syniumsampleworks.example
 - Deal: D-00142
 - Date: 2020-09-30
-- Partner: Birch Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

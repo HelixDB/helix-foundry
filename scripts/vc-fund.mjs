@@ -1346,7 +1346,16 @@ function leanOwners() {
   const matched = tbl.deals.filter(
     (d) => d.status === "passed" && fitting.has(d.company_id),
   );
-  const leads = shuffled(matched.filter((d) => leadIds.has(d.company_id)));
+  // the partner's leads are taken from those that are not dismissed in the seeded earlier run: a dismissed lead is no
+  // lead of the hunt's next pass, and the pattern must hold there as it does before the dismissals
+  const dismissed = new Set(
+    Object.entries(plants)
+      .filter(([id]) => id === "X6" || id.startsWith("X13."))
+      .map(([, x]) => x.company_id),
+  );
+  const leads = shuffled(matched.filter((d) => leadIds.has(d.company_id))).sort(
+    (a, b) => dismissed.has(a.company_id) - dismissed.has(b.company_id),
+  );
   const rest = shuffled(matched.filter((d) => !leadIds.has(d.company_id)));
   // a margin over z_open keeps the pattern when a lead or two drops out of a later run; the groups tested are the
   // partners holding GroupMin passes: one at 400 companies, up to six at 5k

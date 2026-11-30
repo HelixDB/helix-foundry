@@ -4,7 +4,7 @@
 - Domain: dyntidesampleinc.example
 - Deal: D-00031
 - Date: 2024-01-19
-- Partner: Cedar Partner
+- Partner: Dune Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

@@ -4,7 +4,7 @@
 - Domain: hexflowsamplesystems.example
 - Deal: D-00157
 - Date: 2020-11-11
-- Partner: Dune Partner
+- Partner: Cedar Partner
 - Decision: Pass
 - Stage: seed; region: EU
 
