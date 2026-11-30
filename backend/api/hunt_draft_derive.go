@@ -817,7 +817,7 @@ func (h *draftAnswer) checkWords(w draftWorld) error {
 }
 
 // emptyWarnings says of each criterion of a draft that finds no record in the data now (an absence that finds none
-// holds of everyone, and an unfilled read says nothing yet): the hunt is still the person's to confirm, and a success
+// holds of everyone, and an unfilled or unread one says nothing yet): the hunt is still the person's to confirm, and a success
 // that reads zero shows the data caveat. It is no refusal: the same fact may only be recorded later, or the dry read
 // is all there is to tell.
 func emptyWarnings(c findings.Criteria, counts []huntCount) []string {
@@ -829,7 +829,7 @@ func emptyWarnings(c findings.Criteria, counts []huntCount) []string {
 	}
 	var out []string
 	for _, hc := range counts {
-		if hc.count == 0 && !hc.unfilled && !absences[hc.name] {
+		if hc.count == 0 && !hc.unfilled && !hc.unread && !absences[hc.name] {
 			out = append(out, fmt.Sprintf("criterion %q finds no record in the data yet", hc.name))
 		}
 	}

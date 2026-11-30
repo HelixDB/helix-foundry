@@ -285,6 +285,7 @@ func TestAnEmptyCriterionIsWarnedOfNotRefused(t *testing.T) {
 	warned := emptyWarnings(c, []huntCount{{name: "thesis", count: 3}, {name: "passed_deal", count: 2}, {name: "later_round"}})
 	assert.Equal(t, []string{`criterion "later_round" finds no record in the data yet`}, warned)
 	assert.Empty(t, emptyWarnings(c, []huntCount{{name: "later_round", unfilled: true}}), "an unfilled read says nothing yet")
+	assert.Empty(t, emptyWarnings(c, []huntCount{{name: "later_round", unread: true}}), "a count that ran past the read budget is unknown, not empty")
 	assert.Empty(t, emptyWarnings(c, []huntCount{{name: "thesis", count: 3}}))
 }
 
