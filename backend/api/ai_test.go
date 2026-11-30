@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -709,7 +710,7 @@ func TestRequireAI(t *testing.T) {
 	if _, err := ask(asks, "token-1", "Which customers churned?"); reason(err) != "FOUNDRY_AI_NOT_CONFIGURED" {
 		t.Fatalf("AskFoundryQuestion() = %v", err)
 	}
-	docs, _, _ := foundryService(t)
+	docs, docStore, _ := foundryService(t)
 	created, err := docs.CreateFoundryDocument(ctx, &foundryv1.CreateFoundryDocumentRequest{
 		WorkspaceId: "ws-1", Name: "contract.md", MediaType: "text/markdown", SizeBytes: 120,
 		Sha256: strings.Repeat("ab", 32), ClientToken: "up-1", SetId: "set-general",
@@ -730,30 +731,48 @@ func TestRequireAI(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(body)
-	shipped, err := docs.CreateFoundryDocument(ctx, &foundryv1.CreateFoundryDocumentRequest{
-		WorkspaceId: "ws-1", Name: "qbr.md", MediaType: "text/markdown", SizeBytes: int64(len(body)),
-		Sha256: hex.EncodeToString(sum[:]), ClientToken: "up-2", SetId: "set-general",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	complete := func(s *Service) error {
-		_, err := s.CompleteFoundryDocumentUpload(ctx, &foundryv1.CompleteFoundryDocumentUploadRequest{
-			WorkspaceId: "ws-1", Id: shipped.GetDocument().GetId(),
+	n := 0
+	// each case has a document of its own: a completed upload is not asked again
+	shippedDoc := func() string {
+		n++
+		d, err := docs.CreateFoundryDocument(ctx, &foundryv1.CreateFoundryDocumentRequest{
+			WorkspaceId: "ws-1", Name: "qbr.md", MediaType: "text/markdown", SizeBytes: int64(len(body)),
+			Sha256: hex.EncodeToString(sum[:]), ClientToken: fmt.Sprintf("up-shipped-%d", n), SetId: "set-general",
 		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.GetDocument().GetId()
+	}
+	complete := func(id string) error {
+		_, err := docs.CompleteFoundryDocumentUpload(ctx, &foundryv1.CompleteFoundryDocumentUploadRequest{WorkspaceId: "ws-1", Id: id})
 		return err
 	}
-	// ... but only for the sample's own ontology: in any other one the replay misses on every call.
-	docs.deps.DB = sampleGenerations{docs.deps.DB, ""}
-	if reason(complete(docs)) != "FOUNDRY_AI_NOT_CONFIGURED" {
-		t.Fatalf("CompleteFoundryDocumentUpload(a sample's document, another ontology) = %v", complete(docs))
+	base := docs.deps.DB
+	docStore.ontologies["ont-own"] = &foundrymodel.FoundryOntology{ID: "ont-own", WorkspaceID: "ws-1", Name: "Own", ProjectID: "proj-1", TenantID: "tenant-9"}
+	for name, c := range map[string]struct {
+		by   map[string]string
+		want bool
+	}{
+		// the replay misses on every call of an ontology that is no sample's
+		"no sample's ontology":               {map[string]string{"ont-1": "", "ont-own": ""}, false},
+		"the sample's ontology":              {map[string]string{"ont-1": sample.VC, "ont-own": sample.VC}, true},
+		"the sample's beside one of its own": {map[string]string{"ont-1": sample.VC, "ont-own": ""}, true},
+		"one of its own listed first":        {map[string]string{"ont-1": "", "ont-own": sample.VC}, true},
+	} {
+		docs.deps.DB = sampleGenerations{Store: base, by: c.by}
+		err := complete(shippedDoc())
+		if got := reason(err) != "FOUNDRY_AI_NOT_CONFIGURED"; got != c.want {
+			t.Fatalf("CompleteFoundryDocumentUpload(a sample's document, %s) = %v", name, err)
+		}
 	}
-	docs.deps.DB = sampleGenerations{docs.deps.DB.(sampleGenerations).Store, sample.VC}
-	if err := complete(docs); reason(err) == "FOUNDRY_AI_NOT_CONFIGURED" {
-		t.Fatalf("CompleteFoundryDocumentUpload(a sample's document, the sample's ontology) = %v", err)
+	// any other document is asked of a provider whatever the workspace holds
+	docs.deps.DB = sampleGenerations{Store: base, sample: sample.VC}
+	if reason(complete(created.GetDocument().GetId())) != "FOUNDRY_AI_NOT_CONFIGURED" {
+		t.Fatal("a document that is no sample's was accepted with no provider")
 	}
 	// It excuses the missing provider and nothing else: a hosted workspace's own key off Pro is still refused.
-	hosted.deps.DB = sampleGenerations{hostedStore, sample.VC}
+	hosted.deps.DB = sampleGenerations{Store: hostedStore, sample: sample.VC}
 	hostedStore.view.Active = savedClaude(t, hosted.deps.ConnectorKeys, "cfg-1", ownKey)
 	onPlans(hosted, &stubFoundryPlans{status: held("free")})
 	if err := hosted.requireDocumentAI(ctx, &foundrymodel.FoundryDocument{WorkspaceID: "ws-1", SHA256: hex.EncodeToString(sum[:])}); reason(err) != "FOUNDRY_PRO_REQUIRED" {
@@ -765,10 +784,16 @@ func TestRequireAI(t *testing.T) {
 type sampleGenerations struct {
 	foundrystore.Store
 	sample string
+	// by gives an ontology its own sample (an empty one is no sample's), over the default.
+	by map[string]string
 }
 
-func (g sampleGenerations) ListOntologyGenerations(context.Context, string, int) ([]*foundrymodel.OntologyGeneration, error) {
-	return []*foundrymodel.OntologyGeneration{{Status: foundrymodel.OntologyGenerationSucceeded, Input: foundrymodel.OntologyGenerationInput{Sample: g.sample}}}, nil
+func (g sampleGenerations) ListOntologyGenerations(_ context.Context, ontologyID string, _ int) ([]*foundrymodel.OntologyGeneration, error) {
+	name := g.sample
+	if v, ok := g.by[ontologyID]; ok {
+		name = v
+	}
+	return []*foundrymodel.OntologyGeneration{{Status: foundrymodel.OntologyGenerationSucceeded, Input: foundrymodel.OntologyGenerationInput{Sample: name}}}, nil
 }
 
 // noAIChosen is a store whose workspaces chose no AI provider.

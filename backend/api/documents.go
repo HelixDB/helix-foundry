@@ -249,26 +249,26 @@ func (s *Service) moveFoundryDocument(ctx context.Context, ontologyID string, re
 // requireDocumentAI is requireAI for reading doc, except that a local install with no provider reads a sample's
 // document from the extraction shipped with it, which asks no provider. Only the missing provider is excused: a plan
 // check still refuses. The shipped extraction replays only for the sample's own ontology (another one's types make
-// every call a miss, and the load would be owed the document for good), so it needs the workspace's live
-// ontologies to be the sample's, a generation of each having stored the sample's draft.
+// every call a miss, so its graph job fails as not configured, as it would with no document), so the workspace needs
+// a live ontology that is the sample's, a generation of it having stored the sample's draft; other ontologies of the
+// workspace do not stop the sample's leads from citing its documents.
 func (s *Service) requireDocumentAI(ctx context.Context, doc *foundrymodel.FoundryDocument) error {
 	usable := s.aiUsable(ctx, doc.WorkspaceID)
 	if !errors.Is(usable, ai.ErrNotConfigured) || !sample.Shipped(doc.SHA256) {
 		return aiRefusal(doc.WorkspaceID, usable)
 	}
-	own, err := s.onlySampleOntologies(ctx, doc.WorkspaceID)
+	has, err := s.hasSampleOntology(ctx, doc.WorkspaceID)
 	if err != nil {
 		return err
 	}
-	if !own {
+	if !has {
 		return aiRefusal(doc.WorkspaceID, usable)
 	}
 	return nil
 }
 
-// onlySampleOntologies says the workspace has live ontologies, and each is a sample's.
-func (s *Service) onlySampleOntologies(ctx context.Context, workspaceID string) (bool, error) {
-	found := false
+// hasSampleOntology says one of the workspace's live ontologies is a sample's.
+func (s *Service) hasSampleOntology(ctx context.Context, workspaceID string) (bool, error) {
 	for page := ""; ; {
 		ontologies, next, err := s.deps.DB.ListFoundryOntologies(ctx, workspaceID, page, foundryPageSize)
 		if err != nil {
@@ -279,16 +279,14 @@ func (s *Service) onlySampleOntologies(ctx context.Context, workspaceID string) 
 			if err != nil {
 				return false, status.Errorf(codes.Internal, "list generations: %v", err)
 			}
-			isSample := slices.ContainsFunc(generations, func(g *foundrymodel.OntologyGeneration) bool {
+			if slices.ContainsFunc(generations, func(g *foundrymodel.OntologyGeneration) bool {
 				return (g.Input.Sample == sample.Acme || g.Input.Sample == sample.VC) && g.Status == foundrymodel.OntologyGenerationSucceeded
-			})
-			if !isSample {
-				return false, nil
+			}) {
+				return true, nil
 			}
-			found = true
 		}
 		if next == "" {
-			return found, nil
+			return false, nil
 		}
 		page = next
 	}
