@@ -38,6 +38,7 @@ const (
 	catStale     = "stale read"
 	catUnbacked  = "claim the read does not support"
 	catSlotValue = "slot value or noun the read does not hold"
+	catMiss      = "miss pattern: wrong level, wrong z_open, level below the proof's groups"
 )
 
 // gmGold is a gold finding: the candidate a fixture produces and the run it verifies in. build is called afresh
@@ -49,6 +50,8 @@ type gmGold struct {
 	free bool
 	// lead says it is a hunt's lead, whose own mutations (gmLeadMutations) apply.
 	lead *gmLead
+	// miss says it is a hunt's miss pattern, whose own mutations (gmMissMutations) apply.
+	miss bool
 }
 
 // gmLead names a lead's anchor and round reads and the days they hold.
@@ -255,6 +258,7 @@ func gmGolds() []gmGold {
 		{name: "decision", build: decisionCase, free: true},
 		{name: "emerging", build: emergingCase},
 		{name: "watch", build: watchCase},
+		{name: "miss pattern", build: gmMissCase, miss: true},
 		{name: "lead (passed)", build: gmLeadCase(false), lead: &gmLead{anchor: "passed_deal.0", round: "later_round.0", anchorDay: "2023-04-11", roundDay: "2025-02-03"}},
 		{name: "lead (known, never met)", build: gmLeadCase(true), lead: &gmLead{anchor: "crm_known.0", round: "later_round_known.0", anchorDay: "2022-06-01", roundDay: "2024-11-20"}},
 	}
@@ -692,6 +696,9 @@ func gmMutations(t *testing.T, g gmGold) []gmMutation {
 	if g.lead != nil {
 		out = append(out, gmLeadMutations(*g.lead)...)
 	}
+	if g.miss {
+		out = append(out, gmMissMutations()...)
+	}
 	if slices.ContainsFunc(c.Proof.Claims, func(cl Named[Claim]) bool { _, ok := cl.V.(Trend); return ok }) {
 		if _, ok := c.Body.(Emerging); ok {
 			out = append(out, gmHistoryMutations(c)...)
@@ -873,6 +880,78 @@ func gmFlipMutations(c Candidate) []gmMutation {
 		d := c.Body.(Decision)
 		d.Flips = []Flip{ThresholdFlip{Claim: "c-not-resting-on", Margin: Const{Name: "zero", V: NumInt(0)}}}
 		c.Body = d
+	})
+	return out
+}
+
+// gmMissCase is a miss pattern of a partner's 25 passes, 19 of them leads, against 36 passes of the rest with 4, held to
+// the level of the 6 groups the hunt tested.
+func gmMissCase(t *testing.T) (Candidate, Run) {
+	return gmMissAt(t, 2, 6)
+}
+
+// gmMissAt is the miss pattern of the first group of a read of two or three groups, stated at the level of `level`
+// groups and held to the same in the run.
+func gmMissAt(t *testing.T, groups, level int) (Candidate, Run) {
+	t.Helper()
+	answer := func(counts ...int) json.RawMessage {
+		names := []string{"Flint", "Rest", "Other"}
+		var args []any
+		for i, n := range counts[:groups] {
+			args = append(args, names[i], n)
+		}
+		return groupsAnswer(groups, args...)
+	}
+	matched := measure("miss|matched|owner", model.FamilyHunt, []string{"Company"}, answer(25, 36, 40), newState, today)
+	leads := measure("miss|leads|owner", model.FamilyHunt, []string{"Company"}, answer(19, 4, 3), newState, today)
+	sigs := MissPattern(MissIn{Run: Run{LoadID: testLoad, VersionID: testVersion, State: newState, AskedOn: today, MissTests: level}, Goal: "g1", Prop: "owner", Matched: matched, Leads: leads})
+	require.Len(t, sigs, 1)
+	f := newFixture()
+	f.cur[matched.Key], f.cur[leads.Key] = matched, leads
+	r := f.run()
+	r.Tests = 0
+	r.MissTests = level
+	return sigs[0].Candidate(), r
+}
+
+// gmMissMutations forge the level a miss pattern is held to: the run's, the claim's, and one below what its own read holds.
+func gmMissMutations() []gmMutation {
+	var out []gmMutation
+	add := func(name string, f func(*testing.T, *Candidate, *Run)) {
+		out = append(out, gmMutation{catMiss, name, f})
+	}
+	zOpen := func(t *testing.T, c *Candidate, level int) {
+		v, ok := ConstValue("z_open", level)
+		require.True(t, ok)
+		for i, cl := range c.Proof.Claims {
+			if tp, ok := cl.V.(TwoProp); ok {
+				tp.AtLeast = Const{Name: "z_open", V: v}
+				c.Proof.Claims[i].V = tp
+				return
+			}
+		}
+		t.Fatal("no TwoProp claim to state a level in")
+	}
+	for _, level := range []int{0, 1, 2, 5, 7, 217} {
+		add(fmt.Sprintf("the run holds it to the level of %d groups", level), func(t *testing.T, c *Candidate, r *Run) { r.MissTests = level })
+	}
+	for _, level := range []int{1, 2, 5, 7, 217} {
+		add(fmt.Sprintf("the claim states z_open of %d groups", level), func(t *testing.T, c *Candidate, r *Run) { zOpen(t, c, level) })
+	}
+	add("the claim and the run state the level of one group, below the two its read holds", func(t *testing.T, c *Candidate, r *Run) {
+		*c, *r = gmMissAt(t, 2, 1)
+	})
+	add("the claim and the run state the level of two groups, below the three its read holds", func(t *testing.T, c *Candidate, r *Run) {
+		*c, *r = gmMissAt(t, 3, 2)
+	})
+	add("a stricter z_keep in place of z_open", func(t *testing.T, c *Candidate, r *Run) {
+		v, _ := ConstValue("z_keep", 6)
+		for i, cl := range c.Proof.Claims {
+			if tp, ok := cl.V.(TwoProp); ok {
+				tp.AtLeast = Const{Name: "z_keep", V: v}
+				c.Proof.Claims[i].V = tp
+			}
+		}
 	})
 	return out
 }
@@ -1160,7 +1239,7 @@ func TestGateMutationSweep(t *testing.T) {
 		total += tally[c].total
 	}
 	fmt.Printf("GATE-MUTATION-TOTAL %d/%d\n", rejected, total)
-	for _, want := range []string{catNumber, catTarget, catSupport, catText, catUnit, catFlip, catLead, catHistory, catEvidence, catStale, catUnbacked, catSlotValue} {
+	for _, want := range []string{catNumber, catTarget, catSupport, catText, catUnit, catFlip, catLead, catHistory, catEvidence, catStale, catUnbacked, catSlotValue, catMiss} {
 		require.NotNil(t, tally[want], "no mutation of the category %q: a gold finding for it is missing", want)
 	}
 	for _, a := range accepted {

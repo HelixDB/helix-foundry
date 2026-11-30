@@ -568,6 +568,14 @@ func claims(c *Candidate, run Run) *Rejected {
 		if floor := MissFloor(c.Proof); run.MissTests < floor {
 			return reject(BadConst, "the level of %d groups is below the %d groups the pattern's own reads hold", run.MissTests, floor)
 		}
+		// a miss pattern is only ever opened: the keeping level (z_keep) is no bar for it
+		for _, cl := range c.Proof.Claims {
+			if tp, ok := cl.V.(TwoProp); ok {
+				if k, isConst := tp.AtLeast.(Const); !isConst || k.Name != "z_open" {
+					return reject(BadConst, "claim %s: a miss pattern is held to z_open", cl.ID)
+				}
+			}
+		}
 	}
 	check := func(o Operand) *Rejected {
 		var rej *Rejected
