@@ -333,9 +333,10 @@ func attachInputs(rec *Recording, last Phase, plan PlanReader) error {
 	return nil
 }
 
-// sortedSources sorts the plan's source lists (each measure's `sources` and each type's `fills`) by name: the engine
-// lists a type's sources in the order of their ids, which hash the connector's id and so differ on every stack run,
-// and the order means nothing (a lead's "no Deal recorded in a or b" is the one place it shows).
+// sortedSources sorts the plan's source lists (each measure's `sources` and each type's `fills`) by name, and puts the
+// source-gap measures in key order within their own slots: the engine lists a type's sources, and so the pairs of
+// its source gaps, in the order of their ids, which hash the connector's id and so differ on every stack run, and
+// the order means nothing (a lead's "no Deal recorded in a or b" is the one place it shows).
 func sortedSources(plan json.RawMessage) (json.RawMessage, error) {
 	if len(plan) == 0 || string(plan) == "null" {
 		return plan, nil
@@ -352,10 +353,24 @@ func sortedSources(plan json.RawMessage) (json.RawMessage, error) {
 		}
 	}
 	if ms, ok := doc["measures"].([]any); ok {
-		for _, m := range ms {
+		var gaps []int // the slots of the source-gap measures: the engine lists a table's pairs in source-id order too
+		for i, m := range ms {
 			if m, ok := m.(map[string]any); ok {
 				sortAll(m["sources"])
+				if m["family"] == "source_gap" {
+					gaps = append(gaps, i)
+				}
 			}
+		}
+		// the other measures keep the engine's order, which is its cost order and which the run's selection reads
+		keyOf := func(m any) string { k, _ := m.(map[string]any)["measure_key"].(string); return k }
+		gapMeasures := make([]any, len(gaps))
+		for i, at := range gaps {
+			gapMeasures[i] = ms[at]
+		}
+		sort.Slice(gapMeasures, func(i, j int) bool { return keyOf(gapMeasures[i]) < keyOf(gapMeasures[j]) })
+		for i, at := range gaps {
+			ms[at] = gapMeasures[i]
 		}
 	}
 	if fills, ok := doc["fills"].(map[string]any); ok {
@@ -748,7 +763,8 @@ func canon(r Recording) Recording {
 
 // Write writes the recordings of a fixture to dir as indented JSON, one file each, and reports the names whose
 // content differs from what was there. With check it writes nothing: a recording recorded again is the same file
-// when the run was the same, so a difference is a stale recording.
+// when the run was the same, so a difference is a stale recording. The check leaves out the bases and fingerprints
+// the engine hashes from the real source ids, which differ on every stack run whatever the data.
 func Write(dir string, recs map[string]Recording, check bool) (changed []string, err error) {
 	if !check {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -762,7 +778,8 @@ func Write(dir string, recs map[string]Recording, check bool) (changed []string,
 		}
 		doc = append(doc, '\n')
 		path := filepath.Join(dir, name+".json")
-		if old, err := os.ReadFile(path); err != nil || !bytes.Equal(old, doc) {
+		old, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(old, doc) && !(check && sameButHashes(old, doc)) {
 			changed = append(changed, name)
 		}
 		if !check {
@@ -773,6 +790,42 @@ func Write(dir string, recs map[string]Recording, check bool) (changed []string,
 	}
 	sort.Strings(changed)
 	return changed, nil
+}
+
+// sameButHashes reports whether two recordings hold the same content apart from their `basis`, `prev_basis` and
+// `fingerprint` values.
+func sameButHashes(a, b []byte) bool {
+	var blank func(v any) any
+	blank = func(v any) any {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, x := range v {
+				if k == "basis" || k == "prev_basis" || k == "fingerprint" {
+					v[k] = nil
+				} else {
+					v[k] = blank(x)
+				}
+			}
+		case []any:
+			for i, x := range v {
+				v[i] = blank(x)
+			}
+		}
+		return v
+	}
+	norm := func(raw []byte) (string, bool) {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var doc any
+		if dec.Decode(&doc) != nil {
+			return "", false
+		}
+		out, err := json.Marshal(blank(doc))
+		return string(out), err == nil
+	}
+	x, okA := norm(a)
+	y, okB := norm(b)
+	return okA && okB && x == y
 }
 
 // LoadIndex reads <dir>/index.json.

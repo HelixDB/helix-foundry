@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -436,5 +437,69 @@ func TestAssembleReadsAProofDumpedAsTheStoredText(t *testing.T) {
 		if (err == nil) != tc.ok {
 			t.Fatalf("%s: err %v, want ok=%v", name, err, tc.ok)
 		}
+	}
+}
+
+// The engine plans a type's source gaps in the order of its sources' ids, which differ on every stack run: the
+// recording puts them in key order in the slots they hold and leaves every other measure where the engine put it.
+func TestSortedSourcesOrdersTheSourceGapPairsInPlace(t *testing.T) {
+	plan := func(first, second string) json.RawMessage {
+		return json.RawMessage(`{"measures":[` +
+			`{"measure_key":"z|first","family":"volume","sources":["src_b","src_a"]},` +
+			`{"measure_key":"` + first + `","family":"source_gap","sources":["src_b","src_a"]},` +
+			`{"measure_key":"a|second","family":"volume","sources":["src_a"]},` +
+			`{"measure_key":"` + second + `","family":"source_gap","sources":["src_a","src_b"]}],` +
+			`"fills":{"Account":["src_b","src_a"]}}`)
+	}
+	a, err := sortedSources(plan("stated|Account|src_a|src_b", "stated|Account|src_b|src_a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := sortedSources(plan("stated|Account|src_b|src_a", "stated|Account|src_a|src_b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(a) != string(b) {
+		t.Fatalf("the pair's order is kept:\n%s\n%s", a, b)
+	}
+	var doc struct {
+		Measures []struct {
+			Key     string   `json:"measure_key"`
+			Sources []string `json:"sources"`
+		} `json:"measures"`
+		Fills map[string][]string `json:"fills"`
+	}
+	if err := json.Unmarshal(a, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, m := range doc.Measures {
+		keys = append(keys, m.Key)
+	}
+	want := []string{"z|first", "stated|Account|src_a|src_b", "a|second", "stated|Account|src_b|src_a"}
+	if !slices.Equal(keys, want) || !slices.Equal(doc.Measures[0].Sources, []string{"src_a", "src_b"}) || !slices.Equal(doc.Fills["Account"], []string{"src_a", "src_b"}) {
+		t.Fatalf("%v %+v", keys, doc)
+	}
+}
+
+// A recording made again from the same data differs in the hashes of the real source ids: the check does not call it
+// stale, and does when anything else differs.
+func TestWriteCheckLeavesOutTheHashesOfSourceIDs(t *testing.T) {
+	dir := t.TempDir()
+	rec := func(basis, fingerprint, text string) map[string]Recording {
+		return map[string]Recording{"r": {Name: "r", Published: []Published{{Fingerprint: fingerprint, Text: text}},
+			Measures: []RecMeasure{{Key: "k", Base: &RecBase{Basis: basis}}}}}
+	}
+	if _, err := Write(dir, rec("b1", "f1", "same"), false); err != nil {
+		t.Fatal(err)
+	}
+	if changed, _ := Write(dir, rec("b2", "f2", "same"), true); len(changed) != 0 {
+		t.Fatalf("only the hashes differ: %v", changed)
+	}
+	if changed, _ := Write(dir, rec("b2", "f2", "other"), true); len(changed) != 1 {
+		t.Fatalf("the text differs: %v", changed)
+	}
+	if changed, _ := Write(dir, rec("b2", "f2", "same"), false); len(changed) != 1 {
+		t.Fatalf("writing keeps the new hashes: %v", changed)
 	}
 }
