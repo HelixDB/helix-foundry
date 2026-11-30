@@ -330,6 +330,38 @@ func TestFreshnessSuppressesVolume(t *testing.T) {
 		f.add("newest|MonthlyUsage|month", model.FamilyFreshness, "MonthlyUsage", newest("2026-06-01"), newest("2026-06-01"))
 		require.Empty(t, signalIDs(Detect(f.in())))
 	})
+	t.Run("an open finding holds against a baseline that had stopped too", func(t *testing.T) {
+		f := newFixture()
+		f.ends["MonthlyUsage"] = today
+		f.add("newest|MonthlyUsage|month", model.FamilyFreshness, "MonthlyUsage", newest("2026-09-01"), newest("2026-09-01"))
+		f.add("count|MonthlyUsage", model.FamilyVolume, "MonthlyUsage", countAnswer(560), countAnswer(412))
+		for _, o := range Detect(f.in()).Signals {
+			require.NotEqual(t, model.FamilyFreshness, o.Family, "a stop the baseline already shows is no news")
+		}
+		f.open["newest|MonthlyUsage|month"] = true
+		out := Detect(f.in())
+		s := signalByFamily(t, out, model.FamilyFreshness, model.FindingInsight)
+		requireVerified(t, f, out, s)
+		require.Equal(t, "MonthlyUsage stopped arriving: the newest month is 2026-09-01, 56 days before the data's end.", textOf(s))
+		for _, o := range out.Signals {
+			require.NotEqual(t, model.FamilyVolume, o.Family, "the held finding suppresses volume on its type as it did")
+		}
+	})
+	t.Run("an open finding ends when the data arrives again", func(t *testing.T) {
+		f := newFixture()
+		f.ends["MonthlyUsage"] = today
+		f.open["newest|MonthlyUsage|month"] = true
+		f.add("newest|MonthlyUsage|month", model.FamilyFreshness, "MonthlyUsage", newest("2026-10-10"), newest("2026-10-20"))
+		require.Empty(t, signalIDs(Detect(f.in())))
+	})
+	t.Run("an open finding with no baseline holds", func(t *testing.T) {
+		f := newFixture()
+		f.ends["MonthlyUsage"] = today
+		f.open["newest|MonthlyUsage|month"] = true
+		f.add("newest|MonthlyUsage|month", model.FamilyFreshness, "MonthlyUsage", newest("2026-09-01"), nil)
+		out := Detect(f.in())
+		requireVerified(t, f, out, signalByFamily(t, out, model.FamilyFreshness, model.FindingInsight))
+	})
 }
 
 // TestDetectGolden runs testdata/detect.json: hand-written answers and the findings they must make. A recorded

@@ -425,3 +425,47 @@ func TestChangeHoldsAgainstItsRecordedBaseline(t *testing.T) {
 		assert.NotContains(t, fx.db.written(), w.Fingerprint)
 	})
 }
+
+// A stop opens against a baseline that was still arriving, and holds while the data is still that old, however many
+// loads of it follow: the baseline of a re-load of the stopped data has stopped too.
+func TestFreshnessHoldsAcrossReloadsOfTheStoppedData(t *testing.T) {
+	const key = "newest|Ticket|opened_on"
+	newest := func(day string) string {
+		return `{"kind":"query","result":{"kind":"rows","rows":[{"cells":["` + day + `"]}],"total":1}}`
+	}
+	newFx := func(now string) *fixture {
+		fx := newFixture(t)
+		fx.measure(planEntry{key: key, family: "freshness", types: []string{"Ticket"}, query: `{"start":{"type":"Ticket"},"return":{"rows":{"limit":1}},"tag":"newest"}`, answer: newest(now)})
+		return fx
+	}
+	week := testNow.AddDate(0, 0, -7)
+	yesterday := testNow.AddDate(0, 0, -1)
+	first := newFx("2026-09-12")
+	first.storedMeasure(key, newest("2026-10-20"), oldState, week)
+	first.run(model.FoundryFindingsFull)
+	w := only(t, first.db.written())
+	require.Equal(t, model.FindingInsight, w.Kind)
+
+	prevLoad := findings.LoadState{LoadID: "01PREVLOAD0000000000000AAA", Rev: 5}
+	t.Run("a re-load of the stopped data: seen, not lost", func(t *testing.T) {
+		fx := newFx("2026-09-12")
+		fx.storedMeasure(key, newest("2026-09-12"), prevLoad, yesterday)
+		fx.open(w, model.OriginDetector, yesterday, 0)
+		fx.run(model.FoundryFindingsFull)
+		_, ok := fx.db.written()[w.Fingerprint].Event.(findings.Seen)
+		require.True(t, ok, "%T", fx.db.written()[w.Fingerprint].Event)
+	})
+	t.Run("the same re-load opens nothing when no finding is open", func(t *testing.T) {
+		fx := newFx("2026-09-12")
+		fx.storedMeasure(key, newest("2026-09-12"), prevLoad, yesterday)
+		fx.run(model.FoundryFindingsFull)
+		assert.Empty(t, fx.db.written())
+	})
+	t.Run("the data arrives again: not refound", func(t *testing.T) {
+		fx := newFx("2026-10-25")
+		fx.storedMeasure(key, newest("2026-09-12"), prevLoad, yesterday)
+		fx.open(w, model.OriginDetector, yesterday, 0)
+		fx.run(model.FoundryFindingsFull)
+		assert.IsType(t, model.StaleNotRefound{}, lostOf(t, fx, w))
+	})
+}

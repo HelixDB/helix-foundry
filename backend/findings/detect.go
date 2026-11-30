@@ -430,16 +430,20 @@ func (d *dctx) freshness() {
 			continue
 		}
 		parts := KeyParts(m.Key)
-		base, hasBase := d.base(m)
-		if !hasBase {
-			continue
-		}
-		bn, bHas, _ := mustAnswer(base).Newest()
-		if !bHas || bn.End.Sub(base.AskedOn) < -30 {
-			continue // the baseline had already stopped
+		id := m.Identity
+		// A stop is news against a baseline that was still arriving. An open finding holds while the newest is still
+		// that old, whatever the load before it was: a re-load of the data that stopped has a baseline that stopped too.
+		if !d.in.Open[id] {
+			base, hasBase := d.base(m)
+			if !hasBase {
+				continue
+			}
+			bn, bHas, _ := mustAnswer(base).Newest()
+			if !bHas || bn.End.Sub(base.AskedOn) < -30 {
+				continue // the baseline had already stopped
+			}
 		}
 		prop := parts[len(parts)-1]
-		id := m.Identity
 		if d.try(id, model.FamilyFreshness, model.FindingInsight, func(b *builder) bool {
 			b.sig.Tab = model.TabHealth
 			newestRef := b.ref(m, false, "/result/rows/0/cells/0")
