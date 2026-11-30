@@ -1,9 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -118,5 +120,44 @@ describe("the day's room, which the recording waits for and never makes", () => 
     const r = run([], { ...env(), FINDINGS_RECORD_MYSQL: "exit 3" });
     expect(r.status).not.toBe(0);
     expect(existsSync(join(dump, "day-1.day-done"))).toBe(false);
+  });
+});
+
+describe("what it dumps and how it reads the stack's MySQL", () => {
+  it("dumps the identities a detector finding rests on", () => {
+    const dump = join(tree, "dump");
+    mkdirSync(dump);
+    writeFileSync(join(dump, "p1.ready"), '{"ontologyId":"ont1"}');
+    const sql = join(tree, "sql");
+    const r = run([], {
+      FINDINGS_RECORD_DUMP_ONLY: "p1",
+      FINDINGS_RECORD_DUMP_DIR: dump,
+      FINDINGS_RECORD_MYSQL: `cat >>${sql}`,
+    });
+    expect(r.status).toBe(0);
+    expect(readFileSync(sql, "utf8")).toContain("'identities', identities");
+    expect(existsSync(join(dump, "p1.done"))).toBe(true);
+  });
+  it("talks to the MySQL container in utf8mb4, so a finding's text keeps its non-Latin-1 characters", () => {
+    const bin = join(tree, "bin");
+    mkdirSync(bin);
+    const seen = join(tree, "docker-args");
+    writeFileSync(
+      join(bin, "docker"),
+      `#!/bin/sh\ncase "$1" in ps) echo abc ;; *) echo "$@" >>${seen}; cat >/dev/null; printf '0\\t0\\n' ;; esac\n`,
+    );
+    chmodSync(join(bin, "docker"), 0o755);
+    const dump = join(tree, "dump");
+    mkdirSync(dump);
+    writeFileSync(join(dump, "day-1.day-ready"), '{"workspaceId":"ws1"}');
+    const r = run([], {
+      FINDINGS_RECORD_SERVE_ONLY: "1",
+      FINDINGS_RECORD_DUMP_DIR: dump,
+      PATH: `${bin}:${process.env.PATH}`,
+    });
+    expect(r.status).toBe(0);
+    expect(readFileSync(seen, "utf8")).toContain(
+      "mysql --default-character-set=utf8mb4",
+    );
   });
 });

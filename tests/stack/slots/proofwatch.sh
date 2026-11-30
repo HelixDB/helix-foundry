@@ -13,7 +13,7 @@ while :; do
     m=$(docker ps -q -f label=com.docker.compose.project=helix-foundry-stack -f label=com.docker.compose.service=mysql)
     [ -n "$m" ] || continue
     echo "SELECT JSON_OBJECT('fingerprint', fingerprint, 'proof_text', proof_json) FROM foundry_finding_proofs WHERE ontology_id = '$ont' AND expired_at IS NULL ORDER BY fingerprint" |
-      docker exec -i "$m" sh -c 'mysql -uhelix -p"$(cat /secrets/mysql-password)" helix -N -B --raw 2>/dev/null' > "$p.proofs.tmp" && mv "$p.proofs.tmp" "$p.proofs.jsonl"
+      docker exec -i "$m" sh -c 'mysql --default-character-set=utf8mb4 -uhelix -p"$(cat /secrets/mysql-password)" helix -N -B --raw 2>/dev/null' > "$p.proofs.tmp" && mv "$p.proofs.tmp" "$p.proofs.jsonl"
   done
   sleep 0.3
 done

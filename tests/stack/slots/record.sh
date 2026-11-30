@@ -1,4 +1,4 @@
-# usage (in a slot, /work): sh tests/stack/slots/record.sh <acme|vc> <none|model> <keep> [findings-record.sh arguments, e.g. --runs 2]
+# usage (in a slot, /work): sh tests/stack/slots/record.sh <acme|vc> <none|model> <keep> [findings-record.sh arguments, --scale 5k, --snapshots vc+7d, --runs 2]
 # One findings recording on the slot's stack (scripts/findings-record.sh), with the stored proofs saved verbatim beside the
 # recorder's dump (proofwatch.sh) and the foundry log kept. Keeps dump, testdata and log in /logs/keep-<keep>. Exit status is
 # the recorder's; when the recorder's own assembling failed but its dump is complete, `~/slots/assemble` finishes it on the host.

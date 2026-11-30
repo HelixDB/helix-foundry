@@ -102,7 +102,7 @@ dump_phase() {
     if [ -n "${FINDINGS_RECORD_MYSQL:-}" ]; then
       sh -c "$FINDINGS_RECORD_MYSQL" >"$dump/$phase.$1.jsonl"
     else
-      docker exec -i "$mysql_container" sh -c 'mysql -uhelix -p"$(cat /secrets/mysql-password)" helix -N -B --raw 2>/dev/null' >"$dump/$phase.$1.jsonl"
+      docker exec -i "$mysql_container" sh -c 'mysql --default-character-set=utf8mb4 -uhelix -p"$(cat /secrets/mysql-password)" helix -N -B --raw 2>/dev/null' >"$dump/$phase.$1.jsonl"
     fi
   }
   echo "SELECT JSON_OBJECT('key', key_text, 'identity', identity, 'family', family, 'basis', basis, 'read', read_json, 'answer', answer_json,
@@ -160,7 +160,7 @@ store_version() {
     SELECT '$id', o.workspace_id, o.id, (SELECT COALESCE(MAX(version), 0) + 1 FROM foundry_ontology_versions WHERE ontology_id = o.id),
     'agent_bundle', CAST(CONVERT(UNHEX('$(hex "$dump/$name.version.json")') USING utf8mb4) AS JSON), 'generated', '$gen', JSON_ARRAY(), NULL
     FROM foundry_ontologies o WHERE o.id = '$ont'" |
-    docker exec -i "$mysql_container" sh -c 'mysql -uhelix -p"$(cat /secrets/mysql-password)" helix 2>/dev/null' >/dev/null
+    docker exec -i "$mysql_container" sh -c 'mysql --default-character-set=utf8mb4 -uhelix -p"$(cat /secrets/mysql-password)" helix 2>/dev/null' >/dev/null
   touch "$dump/$name.version-done"
   echo "stored version $name"
 }
@@ -181,7 +181,7 @@ owe_now() {
       UPDATE foundry_finding_owed SET viewed_at = NOW(6) WHERE ontology_id = '$ont';"
   fi
   echo "$sql" |
-    docker exec -i "$mysql_container" sh -c 'mysql -uhelix -p"$(cat /secrets/mysql-password)" helix 2>/dev/null'
+    docker exec -i "$mysql_container" sh -c 'mysql --default-character-set=utf8mb4 -uhelix -p"$(cat /secrets/mysql-password)" helix 2>/dev/null'
   touch "$dump/$name.owe-done"
 }
 
@@ -193,7 +193,7 @@ sql_rows() {
   fi
   mysql_container=$(docker ps -q -f label=com.docker.compose.project=helix-foundry-stack -f label=com.docker.compose.service=mysql)
   [ -n "$mysql_container" ] || { echo "the stack's MySQL is not running" >&2; return 1; }
-  docker exec -i "$mysql_container" sh -c 'mysql -uhelix -p"$(cat /secrets/mysql-password)" helix -N -B --raw 2>/dev/null'
+  docker exec -i "$mysql_container" sh -c 'mysql --default-character-set=utf8mb4 -uhelix -p"$(cat /secrets/mysql-password)" helix -N -B --raw 2>/dev/null'
 }
 
 # day_room holds the recording until the workspace's UTC day has room for another load's runs. A workspace's background
