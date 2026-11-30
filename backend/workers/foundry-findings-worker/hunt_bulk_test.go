@@ -140,3 +140,26 @@ func TestADismissedIdentityIsSetAsideBeforeItsProof(t *testing.T) {
 		})
 	}
 }
+
+// The pass says where its requests went, by stage, and what its proofs cost: an import day's survivors cost none.
+func TestHuntCoverageCountsTheRequestsByStage(t *testing.T) {
+	fx := huntFixture(t, importWorld(22))
+	end := fx.run(model.FoundryFindingsHunt)
+	var cov coverage
+	require.NoError(t, json.Unmarshal(end.Coverage, &cov))
+	require.Len(t, cov.Hunts, 1)
+	h := cov.Hunts[0]
+	for _, stage := range []string{"bulk", "seed", "screen"} {
+		assert.NotZero(t, h.Requests[stage], stage)
+		assert.NotZero(t, h.Items[stage], stage)
+	}
+	var total uint32
+	for _, n := range h.Requests {
+		total += n
+	}
+	staged := h.Items["bulk"] + h.Items["seed"] + h.Items["screen"] + h.Items["recheck"] + h.Items["proof"] + h.Items["miss"]
+	assert.LessOrEqual(t, staged, uint32(len(fx.read.itemsRead())), "a stage holds items the pass read")
+	assert.Greater(t, staged, uint32(len(fx.read.itemsRead()))/2, "and most of what it read")
+	assert.LessOrEqual(t, total, uint32(len(fx.read.itemsRead()))*4, "a stage's requests are the reads' own")
+	assert.Zero(t, h.Requests["recheck"], "no open lead yet")
+}
