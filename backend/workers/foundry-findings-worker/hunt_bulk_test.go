@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -97,4 +98,45 @@ func TestUnreadImportDaysLeaveThePassDue(t *testing.T) {
 	var cursor huntCursor
 	require.NoError(t, json.Unmarshal(*fx.db.huntsDone[0].Cursor, &cursor))
 	assert.Empty(t, cursor.Seeds, "nothing was seeded, so the pass starts again")
+}
+
+// A survivor whose identity is a dismissed lead's is set aside after the reads that name it: the rest of its reads are
+// not made. An already-handled dismissal reopens on a later success, which the rest of the reads decide.
+func TestADismissedIdentityIsSetAsideBeforeItsProof(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reason model.FindingDismissReason
+		proven bool
+	}{
+		"not a fit":       {model.DismissNotAFit, false},
+		"a wrong match":   {model.DismissWrongMatch, false},
+		"already handled": {model.DismissAlreadyHandled, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := huntFixture(t, plantedWorld())
+			fx.db.exclusions = []model.FoundryLeadExclusion{{GoalID: huntGoalID, SubjectHash: store.FoundrySubjectHash("Company", "one.example"), Reason: tc.reason}}
+			end := fx.run(model.FoundryFindingsHunt)
+			assert.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+			var own, later int
+			for _, it := range fx.read.itemsRead() {
+				if strings.Contains(it, `"ids":["c1"]`) {
+					own++
+					if strings.Contains(it, `"status_since"`) || strings.Contains(it, `"announced_on"`) {
+						later++
+					}
+				}
+			}
+			assert.NotZero(t, own, "the reads that name its identity are made")
+			leads := leadsOf(t, fx)
+			assert.Contains(t, leads, "c4", "the others are not held back")
+			if tc.proven {
+				assert.NotZero(t, later, "its dates are read")
+				return
+			}
+			assert.Zero(t, later, "no date of it is read")
+			assert.NotContains(t, leads, "c1")
+			var cov coverage
+			require.NoError(t, json.Unmarshal(end.Coverage, &cov))
+			assert.Equal(t, 1, cov.Rejected[string(findings.Excluded)])
+		})
+	}
 }

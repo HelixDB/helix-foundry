@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -362,14 +363,8 @@ func (c Criteria) Derive(in LeadInput) (Derivation, error) {
 	}
 
 	identity := in.Subject.ID
-	if c.Identity != nil {
-		q, _ := parseQuery(c.queryOf(matchRead))
-		if col := identityColumn(q, *c.Identity); col >= 0 && col < len(rows[matchRead.ID]) {
-			var s string
-			if json.Unmarshal(rows[matchRead.ID][col], &s) == nil && strings.TrimSpace(s) != "" {
-				identity = NormalizeIdentity(s)
-			}
-		}
+	if id, ok := c.identityFromRow(matchRead, rows[matchRead.ID]); ok {
+		identity = id
 	}
 
 	// alternatives, in order
@@ -546,6 +541,50 @@ func (c Criteria) Derive(in LeadInput) (Derivation, error) {
 		d.Candidate = &cand
 	}
 	return d, nil
+}
+
+// identityFromRow is the identity a match read's row carries in the criteria's identity column.
+func (c Criteria) identityFromRow(r SubjectRead, row []json.RawMessage) (string, bool) {
+	if c.Identity == nil {
+		return "", false
+	}
+	q, _ := parseQuery(c.queryOf(r))
+	col := identityColumn(q, *c.Identity)
+	if col < 0 || col >= len(row) {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(row[col], &s) != nil || strings.TrimSpace(s) == "" {
+		return "", false
+	}
+	return NormalizeIdentity(s), true
+}
+
+// IdentityReads are the reads of the first Match criterion, whose first branch with a row names the subject's
+// identity (Derive's rule), so a lead can be told from a dismissed one before the rest of its reads are made.
+func (c Criteria) IdentityReads(subjectID string) ([]SubjectRead, error) {
+	reads, err := c.SubjectReads(subjectID)
+	if err != nil || c.Identity == nil || len(c.Match) == 0 {
+		return nil, err
+	}
+	return slices.DeleteFunc(reads, func(r SubjectRead) bool { return r.Criterion != c.Match[0].Name }), nil
+}
+
+// IdentityOf is the identity the answers of IdentityReads name, false when no branch is answered with a row (the
+// reads may be unanswered, or the subject may not match: the rest of the proof decides).
+func (c Criteria) IdentityOf(reads []SubjectRead, outcomes map[EvidenceID]Outcome) (string, bool) {
+	for _, r := range reads {
+		a, ok := outcomes[r.ID].(Answered)
+		if !ok {
+			return "", false
+		}
+		rows, _, err := a.Rows()
+		if err != nil || len(rows) == 0 {
+			continue
+		}
+		return c.identityFromRow(r, rows[0])
+	}
+	return "", false
 }
 
 // queryOf is the (first) query of a read's criterion branch.

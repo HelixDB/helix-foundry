@@ -527,7 +527,7 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 		rc.audit("hunt:"+string(g.ID), rejectionVerdict(findings.BulkDate), string(findings.BulkDate), "the screen's latest anchor or success day is a day many rows share", nil)
 		return true
 	})
-	err = rc.proveLeads(ctx, g, h, survivors, seedAlt, bulk, &p, out)
+	err = rc.proveLeads(ctx, g, h, survivors, excluded, bulk, &p, out)
 	stage("proof")
 	if err != nil {
 		return p, err
@@ -754,17 +754,26 @@ func (rc *runCtx) stated() findings.Stated {
 	return rc.statedProps
 }
 
-// subjectReads reads every criterion query of a subject (at most 16) at a day, by evidence id.
-func (rc *runCtx) subjectReads(ctx context.Context, crit findings.Criteria, subject string, asked findings.Day) (map[findings.EvidenceID]findings.Outcome, error) {
-	reads, err := crit.SubjectReads(subject)
+// subjectReads reads every criterion query of a subject (at most 16) at a day, by evidence id, but those the caller
+// has the outcomes of already (have: the reads that name its identity).
+func (rc *runCtx) subjectReads(ctx context.Context, crit findings.Criteria, subject string, asked findings.Day, have map[findings.EvidenceID]findings.Outcome) (map[findings.EvidenceID]findings.Outcome, error) {
+	all, err := crit.SubjectReads(subject)
 	if err != nil {
 		return nil, err
+	}
+	out := map[findings.EvidenceID]findings.Outcome{}
+	var reads []findings.SubjectRead
+	for _, r := range all {
+		if o, ok := have[r.ID]; ok {
+			out[r.ID] = o
+			continue
+		}
+		reads = append(reads, r)
 	}
 	items := make([]json.RawMessage, len(reads))
 	for i, r := range reads {
 		items[i] = r.Read
 	}
-	out := map[findings.EvidenceID]findings.Outcome{}
 	if asked == rc.asked {
 		res, err := rc.readAll(ctx, items)
 		if err != nil {
@@ -796,7 +805,7 @@ func (rc *runCtx) recheckLead(ctx context.Context, g findings.Goal, h findings.H
 		held[l.subject] = true
 		return nil
 	}
-	outcomes, err := rc.subjectReads(ctx, h.Criteria, l.subject, rc.asked)
+	outcomes, err := rc.subjectReads(ctx, h.Criteria, l.subject, rc.asked, nil)
 	if err != nil {
 		return rc.leadReadErr(err)
 	}
@@ -821,7 +830,7 @@ func (rc *runCtx) recheckLead(ctx context.Context, g findings.Goal, h findings.H
 	}
 	rec, err := findings.CheckLead(findings.LeadCheckIn{Criteria: h.Criteria, Rev: h.Rev, Stored: l.stored, In: in, SubjectExists: exists}, rc.asked,
 		func(day findings.Day) (map[findings.EvidenceID]findings.Outcome, error) {
-			return rc.subjectReads(ctx, h.Criteria, l.subject, day)
+			return rc.subjectReads(ctx, h.Criteria, l.subject, day, nil)
 		})
 	if err != nil {
 		return rc.leadReadErr(err)
@@ -890,7 +899,7 @@ func successOnOf(st findings.Stored) *findings.Day {
 
 // proveLeads makes the per-subject reads of the survivors in rounds, derives each lead's claims from the criteria,
 // and gates them. A pass verifies at most a run's cap of new leads; more wait for the next run's slots.
-func (rc *runCtx) proveLeads(ctx context.Context, g findings.Goal, h findings.Hunt, survivors []findings.Screened, seedAlt map[string]int, bulk map[string][]findings.Day, p *pass, out *huntOut) error {
+func (rc *runCtx) proveLeads(ctx context.Context, g findings.Goal, h findings.Hunt, survivors []findings.Screened, excluded map[string]model.FoundryLeadExclusion, bulk map[string][]findings.Day, p *pass, out *huntOut) error {
 	run := rc.gateRun()
 	run.Bulk = bulk
 	verified, proven := 0, 0
@@ -903,7 +912,23 @@ func (rc *runCtx) proveLeads(ctx context.Context, g findings.Goal, h findings.Hu
 			if verified >= findings.NewLeadsPerRun {
 				break
 			}
-			outcomes, err := rc.subjectReads(ctx, h.Criteria, s.ID, rc.asked)
+			// a subject whose identity is a dismissed lead's is set aside after the reads that name it
+			named, dismissed, err := rc.dismissedIdentity(ctx, h.Criteria, s.ID, excluded)
+			if err != nil {
+				if e := rc.leadReadErr(err); e != nil {
+					return e
+				}
+				continue
+			}
+			if dismissed {
+				rc.cnt.Rejected++
+				rc.cov.reject(findings.Excluded)
+				leadsTotal.WithLabelValues(string(findings.Excluded)).Inc()
+				rc.audit("hunt:"+string(g.ID), rejectionVerdict(findings.Excluded), string(findings.Excluded), "the subject's identity is a dismissed lead's, and nothing reopens it", nil)
+				proven++
+				continue
+			}
+			outcomes, err := rc.subjectReads(ctx, h.Criteria, s.ID, rc.asked, named)
 			if err != nil {
 				if e := rc.leadReadErr(err); e != nil {
 					return e
@@ -935,6 +960,38 @@ func (rc *runCtx) proveLeads(ctx context.Context, g findings.Goal, h findings.Hu
 	}
 	p.unproven = total - proven
 	return nil
+}
+
+// dismissedIdentity reads what names a survivor's identity (the first Match criterion's reads) when the goal has
+// dismissed leads and an identity column, and says whether it is the identity of a dismissed lead that nothing reopens
+// (only an already-handled one reopens, on a later success, which the proof's reads decide). The answers are given
+// back for the proof not to read them again.
+func (rc *runCtx) dismissedIdentity(ctx context.Context, crit findings.Criteria, subject string, excluded map[string]model.FoundryLeadExclusion) (map[findings.EvidenceID]findings.Outcome, bool, error) {
+	if crit.Identity == nil || len(excluded) == 0 {
+		return nil, false, nil
+	}
+	reads, err := crit.IdentityReads(subject)
+	if err != nil || len(reads) == 0 {
+		return nil, false, err
+	}
+	items := make([]json.RawMessage, len(reads))
+	for i, r := range reads {
+		items[i] = r.Read
+	}
+	res, err := rc.readAll(ctx, items)
+	if err != nil {
+		return nil, false, err
+	}
+	have := map[findings.EvidenceID]findings.Outcome{}
+	for i, r := range reads {
+		have[r.ID] = res[i]
+	}
+	identity, ok := crit.IdentityOf(reads, have)
+	if !ok {
+		return have, false, nil
+	}
+	e, found := excluded[hex.EncodeToString(store.FoundrySubjectHash(crit.Subject, identity))]
+	return have, found && e.Reason != model.DismissAlreadyHandled, nil
 }
 
 // gatedLead gates a lead's candidate on the run (with the goal's bulk dates) and records it, counting the verdict.
