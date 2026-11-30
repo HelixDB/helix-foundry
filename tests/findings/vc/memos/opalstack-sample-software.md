@@ -4,7 +4,7 @@
 - Domain: opalstacksamplesoftware.example
 - Deal: D-00029
 - Date: 2024-01-28
-- Partner: Flint Partner
+- Partner: Dune Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

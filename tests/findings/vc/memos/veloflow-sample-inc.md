@@ -4,7 +4,7 @@
 - Domain: veloflowsampleinc.example
 - Deal: D-00025
 - Date: 2023-04-30
-- Partner: Birch Partner
+- Partner: Ember Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

@@ -925,7 +925,7 @@ const SHARE = {
 };
 // What the cohorts raise to (T3): the shares above are raised to these, from companies outside the thesis, so that the
 // 2021 cohort stands out at z_open with 80 to 100 companies a cohort (the plan's 30% against 12% and 14% cannot)
-const RAISE = { ...SHARE, 2021: 0.65 };
+const RAISE = { ...SHARE, 2021: 0.5 };
 // Passed thesis companies raise more often than others: 140 or so of the 5,000 become leads.
 const BOOST = BIG ? 7 : 0.5;
 
@@ -1187,11 +1187,10 @@ function raisePlan() {
     }
 }
 
-/**
- * The year a company enters the CRM: the cohort it counts in (T3). The cohort key is on `created_at`, a datetime: a
- * date prop's year reads carry the engine's exclusions of every imprecise value and no six of them fit a stored
- * measure. A twin in the CRM export dates its company when its own record has no date.
- */
+/** The year a company was first seen: the cohort it counts in (T3, the cohort key on `first_seen_on`). */
+const cohortYear = (c) => c.first_seen_on.slice(0, 4);
+
+/** The year a company enters the CRM: a twin in the CRM export dates its company when its own record has no date. */
 const crmYear = (c, crm = tbl.crm_companies) => {
   const at = c.created_at || crm.find((t) => t.domain === c.domain)?.created_at;
   return at ? String(at).slice(0, 4) : null;
@@ -1206,7 +1205,7 @@ function calibrateRaise() {
   const roundsOf = (c) =>
     tbl.funding_rounds.filter((r) => r.company_id === c.company_id);
   for (const year of Object.keys(COHORTS)) {
-    const inYear = tbl.companies.filter((c) => crmYear(c) === year);
+    const inYear = tbl.companies.filter((c) => cohortYear(c) === year);
     const want = Math.round(RAISE[year] * inYear.length);
     const free = shuffled(inYear.filter((c) => !c._plant && !c._keep));
     const raised = (c) => roundsOf(c).length > 0;
@@ -2287,16 +2286,10 @@ const sharesDev = Object.fromEntries(
     round(devMonths[m] / Math.max(1, allMonths[m]), 4),
   ]),
 );
-// what the engine's cohort read counts: every Company row, the CRM twins (rows of their own, with no rounds) too
-const ownIds = new Set(base.companies.map((c) => c.company_id));
-const engineCompanies = [
-  ...base.companies,
-  ...base.crm_companies.filter((r) => !ownIds.has(r.company_id)),
-];
+// what the engine's cohort read counts: the Company rows with a first_seen_on (the CRM twins have none)
+const engineCompanies = base.companies;
 const cohortRows = Object.entries(COHORTS).map(([year]) => {
-  const inYear = engineCompanies.filter(
-    (c) => crmYear(c, base.crm_companies) === year,
-  );
+  const inYear = engineCompanies.filter((c) => cohortYear(c) === year);
   const raised = inYear.filter((c) =>
     base.funding_rounds.some((r) => r.company_id === c.company_id),
   ).length;
@@ -2513,7 +2506,7 @@ const planted = {
       monthly: allMonths,
     },
     T3: {
-      what: "share of each CRM-year cohort (Company.created_at) with a funding round (the cohort key has:raised): the plan's 30% against 12% and 14% cannot reach z_open at 80 to 100 companies a cohort (CONFLICT T3)",
+      what: "share of each first-seen-year cohort (Company.first_seen_on) with a funding round (the cohort key has:raised): the plan's 30% against 12% and 14% cannot reach z_open at 80 to 100 companies a cohort (CONFLICT T3)",
       cohorts: cohortRows,
       z_2021_vs_2020: round(
         twoProp(

@@ -4,7 +4,7 @@
 - Domain: quillloopsamplesystems.example
 - Deal: D-00015
 - Date: 2023-06-20
-- Partner: Alder Partner
+- Partner: Flint Partner
 - Decision: Pass
 - Stage: seed; region: EU
 

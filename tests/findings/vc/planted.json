@@ -7,14 +7,13 @@
   "snapshots": {
     "vc.sql": {
       "asof": "2026-10-27",
-      "lead_count": 19,
+      "lead_count": 18,
       "anchor_subjects": 69,
-      "miss_share": 0.2754,
+      "miss_share": 0.2609,
       "success_coverage": 0.3333,
       "leads": [
         "axiloopsamplelabs.example",
         "axistacksamplelabs.example",
-        "cirrportsampleworks.example",
         "drevcoresamplelabs.example",
         "drevorasampleworks.example",
         "eskmintsampleworks.example",
@@ -28,21 +27,20 @@
         "krynflowsampleworks.example",
         "lyranodesamplelabs.example",
         "quillloopsamplesystems.example",
-        "ulmkitsampleinc.example",
         "veloflowsampleinc.example",
+        "vexracksampleinc.example",
         "xenonodesamplesoftware.example"
       ]
     },
     "vc+7d.sql": {
       "asof": "2026-11-03",
-      "lead_count": 22,
+      "lead_count": 21,
       "anchor_subjects": 69,
-      "miss_share": 0.3188,
+      "miss_share": 0.3043,
       "success_coverage": 0.3768,
       "leads": [
         "axiloopsamplelabs.example",
         "axistacksamplelabs.example",
-        "cirrportsampleworks.example",
         "drevbasesamplesystems.example",
         "drevcoresamplelabs.example",
         "drevorasampleworks.example",
@@ -59,22 +57,21 @@
         "lyranodesamplelabs.example",
         "opalstacksamplesoftware.example",
         "quillloopsamplesystems.example",
-        "ulmkitsampleinc.example",
         "veloflowsampleinc.example",
+        "vexracksampleinc.example",
         "xenonodesamplesoftware.example"
       ]
     },
     "vc+14d.sql": {
       "asof": "2026-11-10",
-      "lead_count": 25,
+      "lead_count": 24,
       "anchor_subjects": 69,
-      "miss_share": 0.3623,
+      "miss_share": 0.3478,
       "success_coverage": 0.4203,
       "leads": [
         "axiloopsamplelabs.example",
         "axistacksamplelabs.example",
         "cirrmeshsamplesystems.example",
-        "cirrportsampleworks.example",
         "drevbasesamplesystems.example",
         "drevcoresamplelabs.example",
         "drevorasampleworks.example",
@@ -93,8 +90,8 @@
         "lyranodesamplelabs.example",
         "opalstacksamplesoftware.example",
         "quillloopsamplesystems.example",
-        "ulmkitsampleinc.example",
         "veloflowsampleinc.example",
+        "vexracksampleinc.example",
         "xenonodesamplesoftware.example"
       ]
     }
@@ -133,22 +130,6 @@
       "plants": [
         "V10"
       ]
-    },
-    {
-      "domain": "cirrportsampleworks.example",
-      "company_id": "C-00348",
-      "name": "Cirrport Sample Works",
-      "alt": "passed",
-      "anchor_on": "2025-05-24",
-      "success_on": "2025-08-22",
-      "success_amount": 8735341,
-      "success_currency": "USD",
-      "success_source": "table",
-      "success_round": "series_a",
-      "company_ids": [
-        "C-00348"
-      ],
-      "plants": []
     },
     {
       "domain": "drevcoresamplelabs.example",
@@ -227,7 +208,7 @@
       "alt": "known",
       "anchor_on": "2020-04-11",
       "success_on": "2020-07-10",
-      "success_amount": 6420115,
+      "success_amount": 6055545,
       "success_currency": "USD",
       "success_source": "table",
       "success_round": "series_a",
@@ -381,22 +362,6 @@
       ]
     },
     {
-      "domain": "ulmkitsampleinc.example",
-      "company_id": "C-00129",
-      "name": "Ulmkit Sample Inc",
-      "alt": "passed",
-      "anchor_on": "2020-08-13",
-      "success_on": "2022-10-21",
-      "success_amount": 18740000,
-      "success_currency": "USD",
-      "success_source": "table",
-      "success_round": "series_a",
-      "company_ids": [
-        "C-00129"
-      ],
-      "plants": []
-    },
-    {
       "domain": "veloflowsampleinc.example",
       "company_id": "C-00026",
       "name": "Veloflow Sample Inc",
@@ -413,6 +378,22 @@
       "plants": [
         "X13.4"
       ]
+    },
+    {
+      "domain": "vexracksampleinc.example",
+      "company_id": "C-00289",
+      "name": "Vexrack Sample Inc",
+      "alt": "known",
+      "anchor_on": "2022-04-25",
+      "success_on": "2025-01-09",
+      "success_amount": 39282632,
+      "success_currency": "USD",
+      "success_source": "table",
+      "success_round": "series_b",
+      "company_ids": [
+        "C-00289"
+      ],
+      "plants": []
     },
     {
       "domain": "xenonodesamplesoftware.example",
@@ -824,6 +805,11 @@
         ]
       },
       "new_leads": [
+        {
+          "domain": "junobasesamplelabs.example",
+          "name": "Junobase Sample Labs",
+          "plant": []
+        },
         {
           "domain": "junostacksampleworks.example",
           "name": "Junostack Sample Works",
@@ -1422,43 +1408,43 @@
       }
     },
     "T3": {
-      "what": "share of each CRM-year cohort (Company.created_at) with a funding round (the cohort key has:raised): the plan's 30% against 12% and 14% cannot reach z_open at 80 to 100 companies a cohort (CONFLICT T3)",
+      "what": "share of each first-seen-year cohort (Company.first_seen_on) with a funding round (the cohort key has:raised): the plan's 30% against 12% and 14% cannot reach z_open at 80 to 100 companies a cohort (CONFLICT T3)",
       "cohorts": [
         {
           "year": "2018",
           "n": 20,
-          "raised": 2,
-          "share": 0.1
+          "raised": 3,
+          "share": 0.15
         },
         {
           "year": "2019",
-          "n": 43,
+          "n": 40,
           "raised": 5,
-          "share": 0.1163
+          "share": 0.125
         },
         {
           "year": "2020",
-          "n": 74,
-          "raised": 10,
-          "share": 0.1351
+          "n": 80,
+          "raised": 12,
+          "share": 0.15
         },
         {
           "year": "2021",
-          "n": 72,
-          "raised": 41,
-          "share": 0.5694
+          "n": 100,
+          "raised": 50,
+          "share": 0.5
         },
         {
           "year": "2022",
-          "n": 95,
-          "raised": 18,
-          "share": 0.1895
+          "n": 80,
+          "raised": 11,
+          "share": 0.1375
         },
         {
           "year": "2023",
-          "n": 54,
-          "raised": 7,
-          "share": 0.1296
+          "n": 40,
+          "raised": 5,
+          "share": 0.125
         },
         {
           "year": "2024",
@@ -1468,9 +1454,9 @@
         },
         {
           "year": "2025",
-          "n": 9,
-          "raised": 0,
-          "share": 0
+          "n": 15,
+          "raised": 1,
+          "share": 0.0667
         },
         {
           "year": "2026",
@@ -1479,15 +1465,15 @@
           "share": 0
         }
       ],
-      "z_2021_vs_2020": 5.503,
-      "z_2021_vs_2022": 5.087
+      "z_2021_vs_2020": 4.91,
+      "z_2021_vs_2022": 5.106
     },
     "T4": {
       "what": "rounds announced a month, 2018-01 to 2026-09: flat and strongly seasonal",
       "mean": 7.076,
-      "fitted_annual_change": 0.0036,
-      "min": 4,
-      "max": 11,
+      "fitted_annual_change": 0.0027,
+      "min": 3,
+      "max": 12,
       "monthly": {
         "2018-01": 5,
         "2018-02": 6,
@@ -1518,8 +1504,8 @@
         "2020-03": 7,
         "2020-04": 8,
         "2020-05": 9,
-        "2020-06": 11,
-        "2020-07": 10,
+        "2020-06": 10,
+        "2020-07": 11,
         "2020-08": 8,
         "2020-09": 7,
         "2020-10": 6,
@@ -1537,7 +1523,7 @@
         "2021-10": 6,
         "2021-11": 5,
         "2021-12": 4,
-        "2022-01": 4,
+        "2022-01": 5,
         "2022-02": 6,
         "2022-03": 7,
         "2022-04": 8,
@@ -1560,7 +1546,7 @@
         "2023-09": 7,
         "2023-10": 6,
         "2023-11": 5,
-        "2023-12": 4,
+        "2023-12": 3,
         "2024-01": 5,
         "2024-02": 6,
         "2024-03": 7,
@@ -1576,11 +1562,11 @@
         "2025-01": 5,
         "2025-02": 6,
         "2025-03": 7,
-        "2025-04": 9,
+        "2025-04": 8,
         "2025-05": 9,
-        "2025-06": 8,
-        "2025-07": 9,
-        "2025-08": 9,
+        "2025-06": 10,
+        "2025-07": 8,
+        "2025-08": 8,
         "2025-09": 7,
         "2025-10": 6,
         "2025-11": 5,
@@ -1589,9 +1575,9 @@
         "2026-02": 6,
         "2026-03": 7,
         "2026-04": 8,
-        "2026-05": 8,
-        "2026-06": 11,
-        "2026-07": 9,
+        "2026-05": 9,
+        "2026-06": 12,
+        "2026-07": 8,
         "2026-08": 8,
         "2026-09": 7
       }
@@ -1607,39 +1593,39 @@
       "partner": "P3",
       "matched_by_owner": {
         "Flint Partner": {
-          "n": 29,
-          "leads": 12
-        },
-        "Cedar Partner": {
-          "n": 8,
-          "leads": 1
-        },
-        "Dune Partner": {
-          "n": 5,
-          "leads": 0
-        },
-        "Alder Partner": {
-          "n": 5,
-          "leads": 1
+          "n": 25,
+          "leads": 10
         },
         "Birch Partner": {
+          "n": 9,
+          "leads": 1
+        },
+        "Cedar Partner": {
           "n": 6,
           "leads": 1
         },
+        "Alder Partner": {
+          "n": 3,
+          "leads": 0
+        },
         "Ember Partner": {
+          "n": 10,
+          "leads": 1
+        },
+        "Dune Partner": {
           "n": 8,
           "leads": 0
         }
       },
       "group_min": 20,
       "groups_tested": 1,
-      "partner_share": 0.4138,
-      "rest_share": 0.0938,
-      "z": 2.899,
+      "partner_share": 0.4,
+      "rest_share": 0.0833,
+      "z": 2.97,
       "fund": {
         "n": 61,
-        "leads": 15,
-        "share": 0.2459
+        "leads": 13,
+        "share": 0.2131
       }
     }
   },
@@ -1649,17 +1635,17 @@
       {
         "file": "vc.sql",
         "asof": "2026-10-27",
-        "miss_share": 0.2754
+        "miss_share": 0.2609
       },
       {
         "file": "vc+7d.sql",
         "asof": "2026-11-03",
-        "miss_share": 0.3188
+        "miss_share": 0.3043
       },
       {
         "file": "vc+14d.sql",
         "asof": "2026-11-10",
-        "miss_share": 0.3623
+        "miss_share": 0.3478
       }
     ]
   },
@@ -1729,16 +1715,17 @@
     "press": [
       "eskmint-sample-works.md",
       "cyraport-sample-software.md",
+      "drevunit-sample-software.md",
       "wrenbit-sample-systems.md",
+      "soliable-sample-inc.md",
+      "tidokeep-sample-systems.md",
       "junostack-sample-works.md",
-      "xylokeep-sample-systems.md",
       "halohub-sample-inc.md",
       "axiloop-sample-labs.md",
       "fennspark-sample-labs.md",
       "fluxjet-sample-software.md",
       "fluxify-sample-works.md",
-      "fluxcore-sample-software.md",
-      "ulmly-sample-labs.md"
+      "fluxcore-sample-software.md"
     ],
     "injected": [
       "memos/zetaco-sample-labs.md"
