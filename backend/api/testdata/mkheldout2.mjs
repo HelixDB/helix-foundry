@@ -1,6 +1,7 @@
 // Regenerates drafts_heldout2.json: the meant set of each intent in drafts_heldout2_intents.json, computed by the fixture generator.
 // Usage: node mkheldout.mjs <fixture repo, fixture directory, or vc-fund.mjs>
 // Import the generator only up to its output driver; never run its file writes.
+import { console } from "node:console";
 import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { join, resolve } from "node:path";
