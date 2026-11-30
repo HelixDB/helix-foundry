@@ -265,25 +265,32 @@ async function published(
   after = "",
 ): Promise<Json> {
   await oweNow();
-  return until("the findings run of the load", minutes, async () => {
-    const r = await call("GET", o("/findings?pageSize=200"));
-    const run = r.latestRun;
-    if (run?.id === after) return undefined;
-    if (
-      run?.loadId === loadId &&
-      run.status === "FOUNDRY_FINDING_RUN_STATUS_PUBLISHED"
-    )
-      return r;
-    if (
-      run?.loadId === loadId &&
-      [
-        "FOUNDRY_FINDING_RUN_STATUS_FAILED",
-        "FOUNDRY_FINDING_RUN_STATUS_STALE",
-      ].includes(run.status)
-    )
-      throw new Error(`the findings run ${run.status}`);
-    return undefined;
-  });
+  let seen = "no run yet";
+  try {
+    return await until("the findings run of the load", minutes, async () => {
+      const r = await call("GET", o("/findings?pageSize=200"));
+      const run = r.latestRun;
+      if (run?.id === after) return undefined;
+      if (run?.loadId === loadId) seen = run.status;
+      if (
+        run?.loadId === loadId &&
+        run.status === "FOUNDRY_FINDING_RUN_STATUS_PUBLISHED"
+      )
+        return r;
+      if (
+        run?.loadId === loadId &&
+        [
+          "FOUNDRY_FINDING_RUN_STATUS_FAILED",
+          "FOUNDRY_FINDING_RUN_STATUS_STALE",
+        ].includes(run.status)
+      )
+        throw new Error(`the findings run ${run.status}`);
+      return undefined;
+    });
+  } catch (e) {
+    // a run deferred or incomplete at the end is what the day's request bound or a paused database leaves
+    throw new Error(`${(e as Error).message} (the load's last run: ${seen})`);
+  }
 }
 
 test.beforeAll(async () => {
