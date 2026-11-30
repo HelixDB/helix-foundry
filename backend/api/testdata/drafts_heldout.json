@@ -23,11 +23,8 @@
         }
       },
       "answer": [
-        "eskifysampleinc.example",
-        "glimpilotsamplesoftware.example",
-        "glimscalesamplelabs.example",
-        "vexkeepsampleinc.example",
-        "xenojetsamplesystems.example"
+        "xenolinesampleinc.example",
+        "xenoquaysampleworks.example"
       ]
     },
     {
@@ -80,9 +77,11 @@
         }
       },
       "answer": [
-        "axiloopsamplelabs.example",
         "glimstersamplesystems.example",
-        "ionoorasamplelabs.example"
+        "ionoorasamplelabs.example",
+        "kalascalesampleinc.example",
+        "nimexsamplesoftware.example",
+        "zorbbitsampleworks.example"
       ]
     },
     {
@@ -110,7 +109,9 @@
         }
       },
       "answer": [
-        "cyraportsamplesoftware.example"
+        "nimexsamplesoftware.example",
+        "umbralinesamplesystems.example",
+        "zorbbitsampleworks.example"
       ]
     }
   ]

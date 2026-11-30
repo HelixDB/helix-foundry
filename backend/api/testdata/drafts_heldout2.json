@@ -1,5 +1,5 @@
 {
-  "note": "Held-out goal texts, written after the drafter and never in its prompt, written before the drafter was last changed for the held-out misses; measured once at the end. Each answer is the set of company domains matching the intent at the fixture anchor. Not used by any gate.",
+  "note": "Held-out goal texts, written after the drafter and never in its prompt, written before the drafter was last changed for the held-out misses. Measured in three runs at the end of round 4, not one; one run was low. Each answer is the set of company domains matching the intent at the fixture anchor. Not used by any gate.",
   "drafts": [
     {
       "id": "climate_uk_declined",
@@ -22,8 +22,7 @@
         }
       },
       "answer": [
-        "eskloopsampleinc.example",
-        "ostralinesampleworks.example"
+        "ibexgatesampleworks.example"
       ]
     },
     {
@@ -50,9 +49,7 @@
           ]
         }
       },
-      "answer": [
-        "tarnvaultsamplelabs.example"
-      ]
+      "answer": []
     },
     {
       "id": "security_us_seed_press",
@@ -74,7 +71,6 @@
         }
       },
       "answer": [
-        "lumokitsamplesystems.example",
         "opalmintsamplesystems.example"
       ]
     },
@@ -97,7 +93,7 @@
         }
       },
       "answer": [
-        "drevvaultsampleworks.example"
+        "eskstersampleinc.example"
       ]
     },
     {
@@ -122,9 +118,7 @@
           ]
         }
       },
-      "answer": [
-        "halohubsampleinc.example"
-      ]
+      "answer": []
     },
     {
       "id": "consumer_health_us_two_currencies",
@@ -150,8 +144,6 @@
         }
       },
       "answer": [
-        "adrawaresampleworks.example",
-        "glimpilotsamplesoftware.example",
         "moxwaresampleworks.example"
       ]
     },
@@ -183,24 +175,29 @@
         }
       },
       "answer": [
-        "axiloopsamplelabs.example",
-        "cirrportsampleworks.example",
+        "brynlabsamplesystems.example",
         "drevcoresamplelabs.example",
-        "drevorasampleworks.example",
         "eskportsampleworks.example",
-        "eskwaresamplesoftware.example",
+        "fylhubsamplesoftware.example",
         "glimbitsamplesystems.example",
         "glimstersamplesystems.example",
         "gryphstersampleinc.example",
         "hexlysamplelabs.example",
         "ionoorasamplelabs.example",
-        "junostacksampleworks.example",
+        "joltjetsampleinc.example",
+        "kalascalesampleinc.example",
         "krynflowsampleworks.example",
+        "lyranodesamplelabs.example",
+        "nimexsamplesoftware.example",
+        "pyxstersamplelabs.example",
         "quillloopsamplesystems.example",
+        "ryncloopsampleinc.example",
         "tarnjetsamplesystems.example",
-        "ulmkitsampleinc.example",
+        "trevmintsamplesystems.example",
         "veloflowsampleinc.example",
-        "xenonodesamplesoftware.example"
+        "vexracksampleinc.example",
+        "xenonodesamplesoftware.example",
+        "zorbbitsampleworks.example"
       ]
     },
     {
@@ -224,9 +221,7 @@
           ]
         }
       },
-      "answer": [
-        "hexlysamplesystems.example"
-      ]
+      "answer": []
     },
     {
       "id": "health_eu_press_small",
@@ -249,11 +244,8 @@
         }
       },
       "answer": [
-        "eskifysampleinc.example",
-        "glimpilotsamplesoftware.example",
-        "glimscalesamplelabs.example",
-        "vexkeepsampleinc.example",
-        "xenojetsamplesystems.example"
+        "xenolinesampleinc.example",
+        "xenoquaysampleworks.example"
       ]
     },
     {
@@ -279,8 +271,8 @@
         }
       },
       "answer": [
-        "cyraportsamplesoftware.example",
-        "eskwaresamplesoftware.example",
+        "nimexsamplesoftware.example",
+        "umbralinesamplesystems.example",
         "zorbbitsampleworks.example"
       ]
     }
