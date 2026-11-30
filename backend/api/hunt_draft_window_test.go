@@ -57,7 +57,8 @@ func TestAMovingWindowDraftFindsWhatTheTextMeans(t *testing.T) {
 			goal = d.Text
 		}
 	}
-	got, err := parseDraft(draftWorld{schema: schema, goal: goal}, json.RawMessage(sketch))
+	world := vcWorld(t, goal, nil)
+	got, err := parseDraft(world, json.RawMessage(sketch))
 	require.NoError(t, err)
 
 	leads, err := engine.Leads(got.criteria, schema.Fills)
