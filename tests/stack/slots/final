@@ -3,6 +3,8 @@
 #   images   -  <wt> <tag> <slot>...  build the foundry and site images from <wt> on the box under <tag> and load them into the slots
 #   flows    <slot> <wt> [flow...]    sync <wt> into the slot, vendor, start the flows job (full press excluded dbdown upgrade models)
 #   acme-noai | acme-model | vc-noai | vc-model   <slot> <wt>   sync, vendor, start that recording (job rec-<task>, keep keep-<task>)
+#   vc-noai-base|7d|14d, vc-model-base|7d|14d  <slot> <wt>   one snapshot of the fund, in a stack of its own (the three together do not fit a day's 20,000 requests)
+#   vc-5k    <slot> <wt>             the 5k fund (generate it first: node scripts/vc-fund.mjs --scale 5k), job rec-vc-5k
 #   score    <slot> <wt>              sync, vendor, start the gate scoring on the tree's recordings (job score)
 #   assemble <slot> <task>            finish a recording whose own assembling failed (on the box); result keep-<task>/testdata-assembled
 #   pull     <slot> <task> <wt>       copy the kept recording (assembled one if present) into <wt>'s backend/findings/testdata
@@ -19,6 +21,12 @@ case "$task" in
     rsync -az --delete --exclude .git --exclude node_modules --exclude .next --exclude test-results "$wtroot/$wt/" "ddbox:img-src/$tag/" --mkpath
     ssh ddbox "HEAD=$(git -C "$wtroot/$wt" rev-parse --short HEAD) ~/slots/images ~/img-src/$tag $tag $*" ;;
   flows) sync; job flows "sh tests/stack/slots/flows.sh $*" ;;
+  # the fund's snapshots are each a recording of its own in a workspace of its own: a workspace's day is 20,000 requests
+  vc-noai-base|vc-noai-7d|vc-noai-14d|vc-model-base|vc-model-7d|vc-model-14d)
+    case $task in *-base) snap=vc ;; *-7d) snap=vc+7d ;; *-14d) snap=vc+14d ;; esac
+    case $task in vc-noai-*) ai=none ;; *) ai=model ;; esac
+    sync; job "rec-$task" "sh tests/stack/slots/record.sh vc $ai $task --snapshots $snap" ;;
+  vc-5k) (cd "$wtroot/$wt" && node scripts/vc-fund.mjs --scale 5k --check >/dev/null) || (cd "$wtroot/$wt" && node scripts/vc-fund.mjs --scale 5k >/dev/null); sync; job rec-vc-5k "sh tests/stack/slots/record.sh vc none vc-5k --scale 5k" ;;
   acme-noai) sync; job rec-acme-noai "sh tests/stack/slots/record.sh acme none acme-noai" ;;
   acme-model) sync; job rec-acme-model "sh tests/stack/slots/record.sh acme model acme-model" ;;
   vc-noai) sync; job rec-vc-noai "sh tests/stack/slots/record.sh vc none vc-noai" ;;
@@ -28,7 +36,13 @@ case "$task" in
   pull)
     k=ddbox:slots/$slot/logs/keep-$wt
     src=testdata; ssh ddbox "[ -d ~/slots/$slot/logs/keep-$wt/testdata-assembled ]" && src=testdata-assembled
-    fx=${wt%%-*}  # acme or vc: only that fixture's directory
-    rsync -a "$k/$src/$fx/" "$wtroot/${1:?worktree}/backend/findings/testdata/$fx/"; echo "pulled $src/$fx of keep-$wt into $1" ;;
+    # the files the recording wrote (written.txt; every file of its fixture's directory when it is an older keep without one)
+    if ssh ddbox "[ -s ~/slots/$slot/logs/keep-$wt/written.txt ]"; then
+      ssh ddbox "cat ~/slots/$slot/logs/keep-$wt/written.txt" | rsync -a --files-from=- "$k/$src/" "$wtroot/${1:?worktree}/backend/findings/testdata/"
+      echo "pulled the files keep-$wt wrote ($src) into $1"
+    else
+      fx=${wt%%-*}  # acme or vc: only that fixture's directory
+      rsync -a "$k/$src/$fx/" "$wtroot/${1:?worktree}/backend/findings/testdata/$fx/"; echo "pulled $src/$fx of keep-$wt into $1"
+    fi ;;
   *) echo "unknown task $task" >&2; exit 2 ;;
 esac
