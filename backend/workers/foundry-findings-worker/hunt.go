@@ -372,12 +372,13 @@ func (rc *runCtx) huntErr(err error, p *pass) (stop error) {
 func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.Hunt, row model.FoundryGoal, out *huntOut) (pass, error) {
 	crit := h.Criteria
 	p := pass{published: map[string]findings.Candidate{}, held: map[string]bool{}}
-	out.Requests = map[string]uint32{}
-	spent := rc.rd.Requests()
+	out.Requests, out.Items = map[string]uint32{}, map[string]uint32{}
+	spent, spentItems := rc.rd.Requests(), rc.rd.Items()
 	stage := func(name string) {
-		now := rc.rd.Requests()
+		now, items := rc.rd.Requests(), rc.rd.Items()
 		out.Requests[name] += now - spent
-		spent = now
+		out.Items[name] += items - spentItems
+		spent, spentItems = now, items
 	}
 	var cursor huntCursor
 	if len(row.HuntCursor) > 0 {
@@ -516,6 +517,16 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 		}
 		return false
 	})
+	survivors = slices.DeleteFunc(survivors, func(s findings.Screened) bool {
+		if !crit.OnImportDay(s, bulk) {
+			return false
+		}
+		rc.cnt.Rejected++
+		rc.cov.reject(findings.BulkDate)
+		leadsTotal.WithLabelValues(string(findings.BulkDate)).Inc()
+		rc.audit("hunt:"+string(g.ID), rejectionVerdict(findings.BulkDate), string(findings.BulkDate), "the screen's latest anchor or success day is a day many rows share", nil)
+		return true
+	})
 	err = rc.proveLeads(ctx, g, h, survivors, seedAlt, bulk, &p, out)
 	stage("proof")
 	if err != nil {
@@ -524,7 +535,7 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 	if err := rc.refuteLeads(ctx, g, &p); err != nil {
 		return p, err
 	}
-	spent = rc.rd.Requests()
+	spent, spentItems = rc.rd.Requests(), rc.rd.Items()
 	if p.complete {
 		err := rc.aggregates(ctx, g, h, anchored, screened, named, seedAlt, &p, out)
 		stage("miss")

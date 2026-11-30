@@ -79,6 +79,8 @@ type huntOut struct {
 	Variants    uint32         `json:"variants,omitempty"`
 	// Requests are the Helix requests the criteria pass made, by stage (bulk, seed, screen, recheck, proof, miss).
 	Requests map[string]uint32 `json:"requests,omitempty"`
+	// Items are the read items of those stages.
+	Items map[string]uint32 `json:"items,omitempty"`
 	// Hunter is how the weekly hunter's conversation ended, when it ran.
 	Hunter *HunterEnd `json:"hunter,omitempty"`
 }

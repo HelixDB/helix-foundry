@@ -194,6 +194,21 @@ func TestScreen(t *testing.T) {
 	require.Equal(t, []string{"c1", "c4", "c5"}, []string{surv[0].ID, surv[1].ID, surv[2].ID}[:3], "newest first, ids break ties")
 	require.Len(t, Survivors(got, 1), 1)
 
+	t.Run("an import day settles a subject that passed, and only that", func(t *testing.T) {
+		c1 := got[0]
+		require.Equal(t, ScreenPass, c1.Verdict)
+		require.Equal(t, MustDay("2023-04-11"), c1.AnchorDay)
+		require.Equal(t, MustDay("2025-02-03"), *c1.SuccessDay)
+		anchorDay, successDay := []Day{MustDay("2023-04-11")}, []Day{MustDay("2025-02-03")}
+		require.True(t, c.OnImportDay(c1, map[string][]Day{"passed_deal": anchorDay}), "the anchor is on an import day")
+		require.True(t, c.OnImportDay(c1, map[string][]Day{"later_round": successDay}), "the success is on an import day")
+		require.False(t, c.OnImportDay(c1, map[string][]Day{"passed_deal": successDay, "later_round": anchorDay}), "a day of another column")
+		require.False(t, c.OnImportDay(c1, nil))
+		for _, s := range got[1:] {
+			require.False(t, c.OnImportDay(s, map[string][]Day{"passed_deal": {MustDay("2023-01-01"), MustDay("2025-01-01")}, "later_round": successDay}),
+				"%s did not pass: the proof decides it, never the screen", s.ID)
+		}
+	})
 	t.Run("a failed read leaves subjects unknown", func(t *testing.T) {
 		out2 := map[string]Outcome{}
 		for k, v := range out {

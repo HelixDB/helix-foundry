@@ -116,7 +116,9 @@ type background struct {
 
 	mu       sync.Mutex
 	requests uint64
-	calls    int
+	// items are the read items answered, for the cost of a stage per item.
+	items uint64
+	calls int
 	// slowCalls is the calls in a row that ended slow, since the last that answered.
 	slowCalls int
 }
@@ -126,6 +128,13 @@ func (b *background) Requests() uint32 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return uint32(min(b.requests, 1<<32-1))
+}
+
+// Items is the read items this run has had answered.
+func (b *background) Items() uint32 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return uint32(min(b.items, 1<<32-1))
 }
 
 // Spent says the workspace's day bound is reached, by this run and the earlier ones the store counts.
@@ -211,6 +220,7 @@ func (b *background) ReadAt(ctx context.Context, items []json.RawMessage, asked 
 	}
 	b.count(res.Helix)
 	b.mu.Lock()
+	b.items += uint64(len(items))
 	b.slowCalls = 0
 	b.mu.Unlock()
 	return Reply{

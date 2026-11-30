@@ -338,6 +338,24 @@ type Screened struct {
 	Alt int
 	// Date is the latest success (else anchor) day: leads are proven in this order, newest first.
 	Date Day
+	// AnchorDay and SuccessDay are the latest days across the branches of the alternative the subject passed; the
+	// success day is nil when the alternative has no success.
+	AnchorDay  Day
+	SuccessDay *Day
+}
+
+// OnImportDay says the screen alone settles a subject that passed: the latest day of the anchor, or of the success,
+// across the passing alternative's branches is an import day (bulk, by criterion name), which row 0 of the branch that
+// holds it carries into the proof, where the gate refuses it as BulkDate. Such a subject is not proven.
+func (c Criteria) OnImportDay(s Screened, bulk map[string][]Day) bool {
+	if s.Verdict != ScreenPass || s.Alt < 0 || s.Alt >= len(c.Alts) {
+		return false
+	}
+	alt := c.Alts[s.Alt]
+	if slices.Contains(bulk[alt.Anchor.criterion().Name], s.AnchorDay) {
+		return true
+	}
+	return alt.Success != nil && s.SuccessDay != nil && slices.Contains(bulk[alt.Success.Name], *s.SuccessDay)
 }
 
 type presence uint8
@@ -471,7 +489,7 @@ func (c Criteria) Screen(ids []string, outcomes map[string]Outcome) ([]Screened,
 				continue
 			}
 			aDay, aFound, aPrecise := latest(anchor.Name, branches[anchor.Name], id)
-			s.Date = aDay
+			s.Date, s.AnchorDay, s.SuccessDay = aDay, aDay, nil
 			if alt.Success != nil {
 				sp := pres(alt.Success.Name, branches[alt.Success.Name], id)
 				if sp == none {
@@ -484,7 +502,7 @@ func (c Criteria) Screen(ids []string, outcomes map[string]Outcome) ([]Screened,
 				case sDay <= aDay:
 					continue
 				default:
-					s.Date = sDay
+					s.Date, s.SuccessDay = sDay, &sDay
 				}
 			}
 			if altUnknown {

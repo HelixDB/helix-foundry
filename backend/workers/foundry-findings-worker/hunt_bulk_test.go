@@ -42,6 +42,15 @@ func TestAnAnchorOnAnImportDayPublishesNoLead(t *testing.T) {
 	require.Len(t, cov.Hunts, 1)
 	assert.Equal(t, 22, cov.Rejected[string(findings.BulkDate)], "every import-day company is refused with the bulk reason")
 
+	// the screen's own dates settle them: not one has its per-subject reads made
+	proven := 0
+	for _, it := range fx.read.itemsRead() {
+		require.NotRegexp(t, `"ids":\["bulk\d+"\]`, it)
+		if strings.Contains(it, `"ids":["real1"]`) {
+			proven++
+		}
+	}
+	assert.NotZero(t, proven, "a subject with real dates is proven by reads of its own")
 	var days []string
 	for _, it := range fx.read.itemsRead() {
 		if strings.Contains(it, `"group_by":{"at":0,"prop":"status_since"}`) {
