@@ -16,6 +16,10 @@
 #                                                 the loads a snapshot is recorded after (default 4 for Acme, 3 for the fund,
 #                                                 8 for the 5k fund): all the fund's runs fall on one day of the workspace's
 #                                                 20,000 background Helix requests, and three a snapshot can pass it
+#   scripts/findings-record.sh --fixture vc --snapshots vc+7d
+#                                                 only these snapshots of the fund (vc, vc+7d, vc+14d, comma separated), each
+#                                                 recorded as its own run of the recorder: a workspace's day is 20,000 requests
+#                                                 and one recorder's three snapshots need more, so each runs in a stack of its own
 #   scripts/findings-record.sh --check            records again and writes nothing: exit 1 when a recording differs
 #   scripts/findings-record.sh --dry-run          checks the inputs and prints what it would run, starting nothing
 #
@@ -34,6 +38,7 @@ fixture=all
 ai=none
 scale=400
 runs_arg=
+snaps_arg=
 check=
 dry=
 while [ $# -gt 0 ]; do
@@ -42,6 +47,7 @@ while [ $# -gt 0 ]; do
     --ai) ai=$2; shift ;;
     --scale) scale=$2; shift ;;
     --runs) runs_arg=$2; shift ;;
+    --snapshots) snaps_arg=$2; shift ;;
     --check) check=--check ;;
     --dry-run) dry=1 ;;
     -h|--help) sed -n '2,/^set -eu/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -52,6 +58,8 @@ done
 case "$fixture" in acme|vc|all) ;; *) echo "--fixture is acme, vc or all" >&2; exit 64 ;; esac
 case "$ai" in none|model) ;; *) echo "--ai is none or model" >&2; exit 64 ;; esac
 case "$scale" in 400|5k) ;; *) echo "--scale is 400 or 5k" >&2; exit 64 ;; esac
+case "$snaps_arg" in ''|vc|vc+7d|vc+14d|vc,vc+7d|vc,vc+14d|vc+7d,vc+14d|vc,vc+7d,vc+14d) ;; *) echo "--snapshots is some of vc, vc+7d, vc+14d, comma separated, in that order" >&2; exit 64 ;; esac
+[ -n "$snaps_arg" ] && [ "$scale" = 5k ] && { echo "--snapshots: the 5k fund has only its base snapshot" >&2; exit 64; }
 case "$runs_arg" in ''|[1-9]) ;; *) echo "--runs is 1 to 9" >&2; exit 64 ;; esac
 [ "$scale" = 5k ] && [ "$fixture" = all ] && fixture=vc
 fixtures=$fixture
@@ -77,7 +85,7 @@ done
 if [ -n "$missing" ] && [ -z "$dry" ]; then exit 1; fi
 
 # The directory the spec and this script meet in: run.sh mounts test-results as the container's /out.
-dump=test-results/findings-record
+dump=${FINDINGS_RECORD_DUMP_DIR:-test-results/findings-record}
 
 # dump_phase writes the measures, findings, runs and goals of an ontology, as JSON lines, at the state the spec waits in.
 dump_phase() {
@@ -176,6 +184,39 @@ owe_now() {
   touch "$dump/$name.owe-done"
 }
 
+# sql_rows runs the SQL on stdin against the stack's MySQL (or FINDINGS_RECORD_MYSQL's) and writes its rows as `mysql -N -B --raw` does.
+sql_rows() {
+  if [ -n "${FINDINGS_RECORD_MYSQL:-}" ]; then
+    sh -c "$FINDINGS_RECORD_MYSQL"
+    return
+  fi
+  mysql_container=$(docker ps -q -f label=com.docker.compose.project=helix-foundry-stack -f label=com.docker.compose.service=mysql)
+  [ -n "$mysql_container" ] || { echo "the stack's MySQL is not running" >&2; return 1; }
+  docker exec -i "$mysql_container" sh -c 'mysql -uhelix -p"$(cat /secrets/mysql-password)" helix -N -B --raw 2>/dev/null'
+}
+
+# day_room holds the recording until the workspace's UTC day has room for another load's runs. A workspace's background
+# Helix requests are bounded at 20,000 a UTC day (plan §12), and the bound is the product's: a recording that needs more
+# than a day's worth waits for the day to change, it never raises, resets or goes round it. The next load is taken to cost
+# one and a half times the dearest load so far (all the runs on it), 3,000 before any; a day with nothing used is always
+# room enough, as one load cannot be made smaller.
+day_room() {
+  name=$1
+  ws=$(sed -n 's/.*"workspaceId":"\([^"]*\)".*/\1/p' "$dump/$name.day-ready")
+  while :; do
+    row=$(echo "SELECT COALESCE((SELECT SUM(helix_requests) FROM foundry_finding_runs WHERE workspace_id = '$ws' AND started_at >= UTC_DATE()), 0),
+      COALESCE((SELECT MAX(s) FROM (SELECT SUM(helix_requests) s FROM foundry_finding_runs WHERE workspace_id = '$ws' GROUP BY load_id) t), 0)" | sql_rows) || return 1
+    used=${row%%[[:space:]]*}
+    dearest=${row##*[[:space:]]}
+    need=$((dearest * 3 / 2))
+    [ "$need" -lt 3000 ] && need=3000
+    if [ "$used" -eq 0 ] || [ $((used + need)) -le "${FINDINGS_RECORD_DAY_BOUND:-20000}" ]; then break; fi
+    echo "day-room $name: $used of the UTC day's ${FINDINGS_RECORD_DAY_BOUND:-20000} requests used, the next load needs about $need: waiting for the day to change ($(date -u +%H:%MZ))"
+    sleep "${FINDINGS_RECORD_DAY_POLL:-60}"
+  done
+  touch "$dump/$name.day-done"
+}
+
 # serve answers what the spec waits for, once: the dump of a phase, the storing of a version and a run made due.
 serve() {
   for ready in "$dump"/*.ready; do
@@ -192,6 +233,11 @@ serve() {
     [ -e "$ready" ] || continue
     name=$(basename "$ready" .owe-ready)
     [ -e "$dump/$name.owe-done" ] || owe_now "$name" || return 1
+  done
+  for ready in "$dump"/*.day-ready; do
+    [ -e "$ready" ] || continue
+    name=$(basename "$ready" .day-ready)
+    [ -e "$dump/$name.day-done" ] || day_room "$name" || return 1
   done
 }
 
@@ -211,7 +257,7 @@ record_one() {
   # as the state after several loads of it: four for Acme, three for the fund
   runs=3
   [ "$f" = acme ] && runs=4
-  snapshots=vc,vc+7d,vc+14d
+  snapshots=${snaps_arg:-vc,vc+7d,vc+14d}
   vcsql=
   if [ "$f" = vc ] && [ "$scale" = 5k ]; then runs=8; snapshots=vc; vcsql=../tests/findings/vc/5k/vc.sql; fi
   [ -n "$runs_arg" ] && runs=$runs_arg

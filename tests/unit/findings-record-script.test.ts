@@ -1,0 +1,122 @@
+import { spawn, spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+// scripts/findings-record.sh: its arguments, and what it answers the spec's `day-ready` with. It runs from a copy in a
+// temp tree holding the inputs it checks for, against a fake `mysql` that answers with the rows the test writes.
+
+let tree = "";
+const script = () => join(tree, "scripts", "findings-record.sh");
+const run = (args: string[], env: Record<string, string> = {}) =>
+  spawnSync("sh", [script(), ...args], {
+    env: { ...process.env, ...env },
+    encoding: "utf8",
+  });
+
+beforeEach(() => {
+  tree = mkdtempSync(join(tmpdir(), "record-script-"));
+  mkdirSync(join(tree, "scripts"));
+  copyFileSync(join(process.cwd(), "scripts/findings-record.sh"), script());
+  for (const f of [
+    "local/acme/eval/anchor.sql",
+    "local/acme/eval/anchor+7d.sql",
+    "local/acme/eval/eval-v1.json",
+    "tests/findings/vc/vc.sql",
+    "tests/findings/vc/planted.json",
+    "backend/sample/vc.json",
+  ]) {
+    mkdirSync(join(tree, f, ".."), { recursive: true });
+    writeFileSync(join(tree, f), "");
+  }
+});
+afterEach(() => rmSync(tree, { recursive: true, force: true }));
+
+describe("the snapshots to record", () => {
+  it("are named to the spec, and only those", () => {
+    const r = run(["--dry-run", "--fixture", "vc", "--snapshots", "vc+7d"]);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("FINDINGS_RECORD_SNAPSHOTS=vc+7d ");
+    expect(run(["--dry-run", "--fixture", "vc"]).stdout).toContain(
+      "FINDINGS_RECORD_SNAPSHOTS=vc,vc+7d,vc+14d ",
+    );
+  });
+  it("are refused when unknown, out of order or at 5k", () => {
+    expect(run(["--dry-run", "--snapshots", "vc+21d"]).status).toBe(64);
+    expect(run(["--dry-run", "--snapshots", "vc+14d,vc"]).status).toBe(64);
+    expect(
+      run([
+        "--dry-run",
+        "--fixture",
+        "vc",
+        "--scale",
+        "5k",
+        "--snapshots",
+        "vc",
+      ]).status,
+    ).toBe(64);
+  });
+});
+
+describe("the day's room, which the recording waits for and never makes", () => {
+  let dump = "";
+  let rows = "";
+  const env = () => ({
+    FINDINGS_RECORD_SERVE_ONLY: "1",
+    FINDINGS_RECORD_DUMP_DIR: dump,
+    FINDINGS_RECORD_MYSQL: `cat >/dev/null; cat ${rows}`,
+    FINDINGS_RECORD_DAY_POLL: "1",
+  });
+  const ask = () =>
+    writeFileSync(join(dump, "day-1.day-ready"), '{"workspaceId":"ws1"}');
+  beforeEach(() => {
+    dump = join(tree, "dump");
+    mkdirSync(dump);
+    rows = join(tree, "rows");
+    ask();
+  });
+
+  it("answers at once on a day with nothing used", () => {
+    writeFileSync(rows, "0\t0\n");
+    expect(run([], env()).status).toBe(0);
+    expect(existsSync(join(dump, "day-1.day-done"))).toBe(true);
+  });
+  it("answers when the dearest load so far still fits", () => {
+    writeFileSync(rows, "10000\t2500\n"); // needs 3,750
+    expect(run([], env()).status).toBe(0);
+    expect(existsSync(join(dump, "day-1.day-done"))).toBe(true);
+  });
+  it("answers on an empty day even for a load dearer than the bound", () => {
+    writeFileSync(rows, "0\t30000\n");
+    expect(run([], env()).status).toBe(0);
+  });
+  it("waits while the next load would pass the bound, and goes on when the day has changed", async () => {
+    writeFileSync(rows, "18000\t2500\n"); // needs 3,750: 21,750 > 20,000
+    const child = spawn("sh", [script()], {
+      env: { ...process.env, ...env() },
+    });
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(existsSync(join(dump, "day-1.day-done"))).toBe(false);
+    expect(out).toContain("waiting for the day to change");
+    writeFileSync(rows, "0\t2500\n"); // the day changed
+    const code = await new Promise((r) => child.on("close", r));
+    expect(code).toBe(0);
+    expect(existsSync(join(dump, "day-1.day-done"))).toBe(true);
+  }, 20_000);
+  it("is not answered when the database does not answer", () => {
+    writeFileSync(rows, "");
+    const r = run([], { ...env(), FINDINGS_RECORD_MYSQL: "exit 3" });
+    expect(r.status).not.toBe(0);
+    expect(existsSync(join(dump, "day-1.day-done"))).toBe(false);
+  });
+});

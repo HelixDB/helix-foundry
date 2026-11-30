@@ -41,6 +41,7 @@ const vcDir =
   process.env.FINDINGS_RECORD_SCALE === "5k"
     ? "tests/findings/vc/5k"
     : "tests/findings/vc";
+const vcScale = process.env.FINDINGS_RECORD_SCALE === "5k" ? "5k" : "400";
 const path = (...p: string[]) => join(process.cwd(), ...p);
 // How long a run, and the hunt's pass it carries, may take: a harness wait and no gate. A run is the detectors' measure
 // phase, the criteria pass (H1: plan §12, at most 5,000 anchor rows, 15 min at 1 request/s), the full re-check of up to
@@ -237,6 +238,22 @@ async function oweNow(hunt = false) {
   );
   await until(`the run made due (${name})`, 5, async () =>
     existsSync(join(out, `${name}.owe-done`)) ? true : undefined,
+  );
+}
+
+// dayRoom has scripts/findings-record.sh hold the recording until the workspace's UTC day has room for another load's
+// runs. The day's 20,000 background Helix requests are a plan bound (§12) and a recording of many loads can need more
+// than one day of them: it waits for the day to change, up to a day and a half, and never goes round the bound.
+let days = 0;
+async function dayRoom() {
+  const name = `day-${++days}`;
+  mkdirSync(out, { recursive: true });
+  writeFileSync(
+    join(out, `${name}.day-ready`),
+    JSON.stringify({ ontologyId, workspaceId: ws }),
+  );
+  await until(`room in the day's requests (${name})`, 36 * 60, async () =>
+    existsSync(join(out, `${name}.day-done`)) ? true : undefined,
   );
 }
 
@@ -485,6 +502,12 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
   ).goal;
   const goalId = goal.id;
   await published(v.loadId);
+  // at 5k the plan counts runs of 20 leads, so each pass is a phase of its own: the first run's 20 are the leads here
+  const passes: string[] = [];
+  if (vcScale === "5k") {
+    passes.push(`vc.${suffix}.pass1`);
+    await phase(passes[0]);
+  }
   await discover(goalId);
 
   // the seeded earlier run: X6 and X13's five are dismissed as not a fit, so no later run raises them
@@ -518,7 +541,13 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
       await sync();
     }
     const mine: string[] = [];
+    if (vcScale === "5k") {
+      passes.push(`vc.${suffix}.pass2`);
+      await phase(passes[1]);
+      mine.push(...passes);
+    }
     for (let i = 1; i <= runs; i++) {
+      await dayRoom();
       const again = await load(null, v.versionId);
       await published(again.loadId);
       await discover(goalId);
@@ -555,6 +584,7 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
         );
         confirmed.push(id);
       }
+      await dayRoom();
       const after = await load(null, v.versionId);
       await published(after.loadId);
       await discover(goalId);
@@ -575,13 +605,22 @@ async function discover(goalId: string, _weekly = false) {
     (g: Json) => g.id === goalId,
   )?.hunt?.last?.at;
   await oweNow(true);
-  await until("the hunt's pass", huntPassMinutes, async () => {
+  const last = await until("the hunt's pass", huntPassMinutes, async () => {
     const g = (await call("GET", o("/goals"))).goals.find(
       (x: Json) => x.id === goalId,
     );
     const at = g?.hunt?.last?.at;
-    return at && at !== before ? true : undefined;
+    return at && at !== before ? g.hunt.last : undefined;
   });
+  // a pass the day's request bound or the database cut short is no pass of the recording: say so, do not record it
+  if (
+    ["FOUNDRY_HUNT_OUTCOME_BUDGET", "FOUNDRY_HUNT_OUTCOME_PAUSED"].includes(
+      last.outcome,
+    )
+  )
+    throw new Error(
+      `the hunt's pass ended ${last.outcome}: ${JSON.stringify(last)}`,
+    );
 }
 
 // domainOf names a lead's company by the generator's table: a company id or a twin's, or its name.
