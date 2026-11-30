@@ -302,6 +302,18 @@ func TestFreeText(t *testing.T) {
 	require.Error(t, f.AddAnswer(json.RawMessage(`{`)))
 }
 
+// A refusal names every fault of the text at once, so a model that mends the data's words is not met by a number word
+// only on its last try.
+func TestFreeTextRefusalNamesEveryFault(t *testing.T) {
+	f := NewForbidden("Enterprise customers")
+	err := CheckFreeText("Call twice about enterprise customers", f)
+	require.ErrorContains(t, err, `number word ["twice"]`)
+	require.ErrorContains(t, err, `repeats something from the data: ["enterprise" "customers"]`)
+	require.ErrorContains(t, CheckFreeText("Half the time", f), `number word ["half"]`)
+	require.NotContains(t, CheckFreeText("Half the time", f).Error(), "repeats")
+	require.ErrorContains(t, CheckFreeText("Ask the customers", f), `repeats something from the data: ["customers"]`)
+}
+
 func TestGoalParsing(t *testing.T) {
 	q := json.RawMessage(`{"start":{"type":"Invoice"},"return":{"count":{"distinct_at":null}}}`)
 	g, err := ParseGoal("g", "o", "text", model.GoalMetric{Query: q, Pointer: "/count", Target: &model.GoalTarget{Value: "1000.5", Direction: model.GoalIncrease, By: ptrTime(MustDay("2027-01-31").Time())}}, GoalActive)

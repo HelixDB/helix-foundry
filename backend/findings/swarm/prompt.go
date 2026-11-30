@@ -58,7 +58,7 @@ code does the rest:
 - Entities are handles (n1, n2, ...). Aim "targets" only at a handle that a read you cite shows: cite that
   read in a claim or in provenance, or leave the entity out.
 - A decision has 1 to 3 options (a label, a cost, optionally the goal it serves) and a tradeoff. Their words
-  are free text that code checks: no digits, no number words, no percent or currency signs, no links, and not
+  are free text that code checks: no digits, no number words (one, two, ten, half, twice, double, dozen, hundred, thousand ...), no percent or currency signs, no links, and not
   one word that appears anywhere in what you were shown (the goals, the signals' text, any answer, names of
   types, rules, sources and people included). Write short plain sentences of everyday verbs, and name what to
   do by "targets" and the template, not by words. A refusal lists the words it found: write it again

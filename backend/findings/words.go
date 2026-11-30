@@ -602,16 +602,24 @@ func CheckFreeText(s string, forbidden Forbidden) error {
 	if strings.Contains(s, "://") || strings.Contains(strings.ToLower(s), "www.") {
 		return errors.New("free text holds a link")
 	}
-	var repeated []string
+	// every fault at once, so a model that mends one is not told the next only on its last try
+	var repeated, numbers []string
 	for _, t := range Tokens(s) {
-		if numberWords[t] {
-			return errors.New("free text holds a number word")
-		}
-		if _, ok := forbidden[t]; ok && !slices.Contains(repeated, t) {
+		switch _, seen := forbidden[t]; {
+		case numberWords[t]:
+			if !slices.Contains(numbers, t) {
+				numbers = append(numbers, t)
+			}
+		case seen && !slices.Contains(repeated, t):
 			repeated = append(repeated, t)
 		}
 	}
-	if len(repeated) > 0 {
+	switch {
+	case len(numbers) > 0 && len(repeated) > 0:
+		return fmt.Errorf("free text holds a number word %q and repeats something from the data: %q; write it with other words", numbers, repeated)
+	case len(numbers) > 0:
+		return fmt.Errorf("free text holds a number word %q; write it with other words", numbers)
+	case len(repeated) > 0:
 		return fmt.Errorf("free text repeats something from the data: %q; write it with other words", repeated)
 	}
 	return nil
