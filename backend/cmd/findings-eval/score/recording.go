@@ -35,6 +35,10 @@ type Recording struct {
 	// source-change guard compares.
 	Loads    map[string]RecLoad `json:"loads,omitempty"`
 	Measures []RecMeasure       `json:"measures"`
+	// Earlier are the runs of the recording's phases before the last, in order: the measures each read on its own load
+	// and the baselines it held. The last run is the recording itself. A recording with none replays its own run once
+	// for each entry of Runs.
+	Earlier []RecRun `json:"earlier,omitempty"`
 	// Published are the findings the run stored, as the API lists them (optional).
 	Published []Published `json:"published,omitempty"`
 	// Leads, Runs, Coverage and Variants are a hunt's record (optional).
@@ -42,6 +46,15 @@ type Recording struct {
 	Runs     []RunLeads     `json:"runs,omitempty"`
 	Coverage *HuntCoverage  `json:"coverage,omitempty"`
 	Variants []VariantEntry `json:"variants,omitempty"`
+}
+
+// RecRun is a run before the last of a recording: the load it was made on and the measures that load read.
+type RecRun struct {
+	LoadID   string       `json:"load_id"`
+	LoadRev  uint64       `json:"load_rev"`
+	AskedOn  string       `json:"asked_on"`
+	Version  string       `json:"version_id"`
+	Measures []RecMeasure `json:"measures"`
 }
 
 // RecLoad is what a load read, as the worker's guard (access.Inputs) knows it.
@@ -167,27 +180,74 @@ func recState(id string, rev uint64) findings.LoadState {
 	return findings.LoadState{LoadID: id, Rev: rev}
 }
 
-// Replay runs the detectors over r's measures, as the worker's phase C does, and gates each signal. A type is marked
+// Replay runs the detectors over r's runs in order, as the worker's phase C does, and gates each signal. A run's
+// detectors see the measures its own load read and the baselines it held, and what an earlier run of the replay opened
+// is open for the next: a finding is held only by what the detector under test opened, never by what the recording
+// says the stack published. A type is marked
 // changed as the worker's source-change guard marks it (workers/foundry-findings-worker/guard.go): its baseline was
 // measured under another version, or a source that fills it differs between the load the baseline is of and this
 // one, or one that fills it had not synced. The sources come from the recorded Plan and Loads; a recording without
 // them is guarded by the versions alone, and its ends are the day asked.
 func (r Recording) Replay() (Replay, error) {
+	open := map[string]bool{}
+	var rep Replay
+	var plan findings.Plan
+	var gateRun findings.Run
+	for i := range max(len(r.Runs), len(r.Earlier)+1) {
+		v := r
+		if i < len(r.Earlier) {
+			e := r.Earlier[i]
+			v.LoadID, v.LoadRev, v.AskedOn, v.Version, v.Measures = e.LoadID, e.LoadRev, e.AskedOn, e.Version, e.Measures
+		}
+		in, err := v.detectIn()
+		if err != nil {
+			return Replay{}, err
+		}
+		in.Open = open
+		out := findings.Detect(in)
+		plan, gateRun = in.Plan, in.Run
+		gateRun.Tests = out.Tests
+		rep = Replay{Rec: r, Out: out}
+		for _, s := range out.Signals {
+			v := findings.Gate(s.Candidate(), gateRun)
+			o := Observed{Signal: s, Verdict: v, Key: s.Identities[0], Text: PlainText(s.Text)}
+			if ver, ok := v.(findings.Verified); ok {
+				o.Verified = true
+				rep.Fingerprints = append(rep.Fingerprints, ver.Fingerprint)
+				// an identity open also opens the planned identities it is a variant or the group of (the worker's openIdentities)
+				for _, id := range s.Identities {
+					open[id] = true
+					for _, p := range plan.Measures {
+						if id == p.Identity || strings.HasPrefix(id, p.Identity+"|") || strings.HasPrefix(p.Identity, id+"|") {
+							open[p.Identity] = true
+						}
+					}
+				}
+			}
+			rep.Observed = append(rep.Observed, o)
+		}
+	}
+	return r.observeMiss(rep, gateRun)
+}
+
+// detectIn is r's load as the detectors take it: its measures and the baselines they held, the worker's source-change
+// guard over its loads, and the catalogue it was planned from. Nothing is open.
+func (r Recording) detectIn() (findings.DetectIn, error) {
 	asked, err := findings.ParseDay(r.AskedOn)
 	if err != nil {
-		return Replay{}, fmt.Errorf("recording %s: asked_on: %w", r.Name, err)
+		return findings.DetectIn{}, fmt.Errorf("recording %s: asked_on: %w", r.Name, err)
 	}
 	cur := findings.LoadState{LoadID: r.LoadID, Rev: r.LoadRev}
 	ends := map[string]findings.Day{}
 	for t, d := range r.Ends {
 		if ends[t], err = findings.ParseDay(d); err != nil {
-			return Replay{}, fmt.Errorf("recording %s: ends %s: %w", r.Name, t, err)
+			return findings.DetectIn{}, fmt.Errorf("recording %s: ends %s: %w", r.Name, t, err)
 		}
 	}
 	var plan findings.Plan
 	if len(r.Plan) > 0 {
 		if plan, err = findings.ParsePlan(r.Plan); err != nil {
-			return Replay{}, fmt.Errorf("recording %s: plan: %w", r.Name, err)
+			return findings.DetectIn{}, fmt.Errorf("recording %s: plan: %w", r.Name, err)
 		}
 	} else {
 		plan = findings.Plan{Ends: ends}
@@ -210,15 +270,6 @@ func (r Recording) Replay() (Replay, error) {
 			run.Syncs[src] = asked
 		}
 	}
-	// what the stack held open when it ended is open for detection: a stop that opened against a baseline that was still
-	// arriving holds while the data is still that old, and the recording's baseline is the load before it
-	for _, p := range r.Published {
-		if p.Origin == string(model.OriginDetector) && (p.Status == "new" || p.Status == "acknowledged" || p.Status == "accepted") {
-			for _, id := range p.Identities {
-				in.Open[id] = true
-			}
-		}
-	}
 	baseLoads := map[string]bool{}
 	for _, m := range r.Measures {
 		// a measure of an earlier load that this load did not read again is not what the run detects on: the worker
@@ -229,7 +280,7 @@ func (r Recording) Replay() (Replay, error) {
 		mAsked := asked
 		if m.AskedOn != "" {
 			if mAsked, err = findings.ParseDay(m.AskedOn); err != nil {
-				return Replay{}, fmt.Errorf("measure %s: %w", m.Key, err)
+				return findings.DetectIn{}, fmt.Errorf("measure %s: %w", m.Key, err)
 			}
 		}
 		version := cmpOr(m.VersionID, r.Version)
@@ -242,7 +293,7 @@ func (r Recording) Replay() (Replay, error) {
 		in.Cur[m.Key] = cm
 		k, err := findings.ReadKey(m.Read)
 		if err != nil {
-			return Replay{}, fmt.Errorf("measure %s: %w", m.Key, err)
+			return findings.DetectIn{}, fmt.Errorf("measure %s: %w", m.Key, err)
 		}
 		if m.Answer != nil {
 			run.Answers[k] = m.Answer
@@ -258,7 +309,7 @@ func (r Recording) Replay() (Replay, error) {
 		if m.Base != nil {
 			bAsked, err := findings.ParseDay(m.Base.AskedOn)
 			if err != nil {
-				return Replay{}, fmt.Errorf("measure %s base: %w", m.Key, err)
+				return findings.DetectIn{}, fmt.Errorf("measure %s base: %w", m.Key, err)
 			}
 			bm := findings.Measure{Key: m.Key, Identity: cm.Identity, Family: m.Family, Types: m.Types, Basis: m.Base.Basis, Read: m.Read,
 				Outcome: findings.Answered{Answer: m.Base.Answer, Unfilled: m.Base.Unfilled}, State: recState(m.Base.LoadID, m.Base.LoadRev),
@@ -321,33 +372,16 @@ func (r Recording) Replay() (Replay, error) {
 		run.Answers[k] = in.PlanAnswer
 	}
 	in.Run = run
-	// The worker publishes a load over several runs, and what an earlier run opened is open for the next (the
-	// cap of changes per run counts only what opens), so the load is detected once for each run recorded and the
-	// last pass is what the product would have open.
-	var rep Replay
-	for range max(len(r.Runs), 1) {
-		out := findings.Detect(in)
-		run.Tests = out.Tests
-		rep = Replay{Rec: r, Out: out}
-		for _, s := range out.Signals {
-			v := findings.Gate(s.Candidate(), run)
-			o := Observed{Signal: s, Verdict: v, Key: s.Identities[0], Text: PlainText(s.Text)}
-			if ver, ok := v.(findings.Verified); ok {
-				o.Verified = true
-				rep.Fingerprints = append(rep.Fingerprints, ver.Fingerprint)
-				// an identity open also opens the planned identities it is a variant or the group of (the worker's openIdentities)
-				for _, id := range s.Identities {
-					in.Open[id] = true
-					for _, p := range plan.Measures {
-						if id == p.Identity || strings.HasPrefix(id, p.Identity+"|") || strings.HasPrefix(p.Identity, id+"|") {
-							in.Open[p.Identity] = true
-						}
-					}
-				}
-			}
-			rep.Observed = append(rep.Observed, o)
-		}
+	return in, nil
+}
+
+// observeMiss adds to rep the miss patterns r's published hunt insights rest on.
+func (r Recording) observeMiss(rep Replay, run findings.Run) (Replay, error) {
+	asked, err := findings.ParseDay(r.AskedOn)
+	if err != nil {
+		return Replay{}, fmt.Errorf("recording %s: asked_on: %w", r.Name, err)
 	}
+	cur := findings.LoadState{LoadID: r.LoadID, Rev: r.LoadRev}
 	// A hunt's miss pattern is made by the worker from the hunt's own reads. The one it published holds its two reads and
 	// their answers in its proof: the replay tests those as the worker did, at the level its own claim states (the groups
 	// the pass tested, not what a later run's coverage says), and gates the result, so a finding with no such reads, or

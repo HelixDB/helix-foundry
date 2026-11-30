@@ -519,3 +519,40 @@ func TestPublishedCarriesTheIdentitiesOfADetectorFinding(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+// Each phase before the last is a run of its own: the recording keeps what that run's load read and the baselines it
+// held, so the replay detects each run on its own inputs.
+func TestAssembleKeepsTheMeasuresOfEarlierRuns(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := strings.NewReplacer(`"key":"count|Invoice"`, `"key":"count|Ticket"`, `"load_id":"load1"`, `"load_id":"load0"`, `"load_rev":7`, `"load_rev":3`).Replace(dumpMeasureLine)
+	write("run1.measures.jsonl", dumpMeasureLine+"\n"+other)
+	write("run1.runs.jsonl", `{"id":"r1","load_id":"load1","load_rev":7,"version_id":"v1","asked_on":"2026-10-27","status":"published","coverage":{}}`)
+	write("run2.measures.jsonl", strings.NewReplacer(`"load_id":"load1"`, `"load_id":"load2"`, `"load_rev":7`, `"load_rev":9`).Replace(dumpMeasureLine))
+	write("run2.runs.jsonl", `{"id":"r2","load_id":"load2","load_rev":9,"version_id":"v1","asked_on":"2026-11-03","status":"published","coverage":{}}`)
+	write("index.json", `{"fixture":"acme","recordings":[{"name":"w","phases":["run1","run2"]}]}`)
+	idx, err := LoadIndex(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, err := Assemble(dir, idx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := recs["w"]
+	if len(r.Earlier) != 1 || len(r.Runs) != 2 || r.AskedOn != "2026-11-03" || len(r.Measures) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	e := r.Earlier[0]
+	if e.AskedOn != "2026-10-27" || len(e.Measures) != 1 || e.Measures[0].Key != "count|Invoice" || e.Measures[0].LoadID != e.LoadID || e.LoadID == r.LoadID {
+		t.Fatalf("the run holds the measures its own load read, under the names the recording gives loads: %+v", e)
+	}
+	idx.Recordings[0].Phases = []string{"run2"}
+	if recs, _ = Assemble(dir, idx, nil); len(recs["w"].Earlier) != 0 {
+		t.Fatalf("one phase is one run: %+v", recs["w"].Earlier)
+	}
+}

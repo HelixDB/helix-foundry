@@ -99,6 +99,26 @@ func TestDetectRecordedAcme(t *testing.T) {
 	})
 }
 
+// The replay scores the detectors under test, not the stack that made the recording: the findings it published, even
+// one for every measure, change nothing of what the detectors make of the recorded answers.
+func TestRecordedReplayIgnoresThePublishedRows(t *testing.T) {
+	recs := recordings(t, "acme")
+	for _, name := range []string{"anchor", "anchor+7d"} {
+		rec, ok := recs[name]
+		require.True(t, ok, name)
+		plain, err := rec.Replay()
+		require.NoError(t, err)
+		rec.Published = nil
+		for _, m := range rec.Measures {
+			rec.Published = append(rec.Published, score.Published{Kind: "insight", Family: string(m.Family), Origin: "detector", Status: "new", Identities: []string{m.Key}})
+		}
+		forged, err := rec.Replay()
+		require.NoError(t, err)
+		require.Equal(t, plain.Fingerprints, forged.Fingerprints, name)
+		require.Len(t, forged.Observed, len(plain.Observed), name)
+	}
+}
+
 func TestDetectRecordedVC(t *testing.T) {
 	recs := recordings(t, "vc")
 	planted, err := score.LoadVCPlanted(filepath.Join("..", "..", "tests", "findings", "vc", "planted.json"))

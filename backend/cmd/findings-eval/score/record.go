@@ -598,6 +598,33 @@ func holdRecorded(rec *Recording, fs []dumpFinding) error {
 	return nil
 }
 
+// recMeasures are the recorded measures of a phase's dump; with a load id, only those read on that load.
+func recMeasures(ms []dumpMeasure, loadID string) []RecMeasure {
+	var out []RecMeasure
+	for _, m := range ms {
+		if loadID != "" && m.LoadID != loadID {
+			continue
+		}
+		rm := RecMeasure{Key: m.Key, Family: model.FindingFamily(m.Family), Types: readTypes(m.Read), Basis: m.Basis, Read: m.Read, Answer: m.Answer,
+			Unfilled: bool(m.Unfilled), TimeDep: bool(m.TimeDep), LoadID: m.LoadID, LoadRev: m.LoadRev, VersionID: m.VersionID, AskedOn: m.AskedOn}
+		if m.Failure != nil {
+			rm.Failure, rm.Answer = *m.Failure, nil
+		}
+		if m.PrevLoadID != nil && m.PrevBasis != nil && m.PrevAskedOn != nil && m.PrevLoadRev != nil && m.PrevVersionID != nil {
+			rm.Base = &RecBase{Basis: *m.PrevBasis, Answer: m.PrevAnswer, LoadID: *m.PrevLoadID, LoadRev: *m.PrevLoadRev, VersionID: *m.PrevVersionID, AskedOn: *m.PrevAskedOn}
+			if m.PrevUnfilled != nil {
+				rm.Base.Unfilled = bool(*m.PrevUnfilled)
+			}
+			if m.PrevTimeDep != nil {
+				rm.Base.TimeDep = bool(*m.PrevTimeDep)
+			}
+		}
+		out = append(out, rm)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
 // Assemble makes the recordings of an index from the phase dumps of dir. With a plan reader each also holds the
 // engine's catalogue of its last load; without one, or in a dump that has no loads, it holds none.
 func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, error) {
@@ -620,24 +647,7 @@ func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, err
 			r := last.Runs[n-1]
 			rec.AskedOn, rec.LoadID, rec.LoadRev, rec.Version = r.AskedOn, r.LoadID, r.LoadRev, r.Version
 		}
-		for _, m := range last.Measures {
-			rm := RecMeasure{Key: m.Key, Family: model.FindingFamily(m.Family), Types: readTypes(m.Read), Basis: m.Basis, Read: m.Read, Answer: m.Answer,
-				Unfilled: bool(m.Unfilled), TimeDep: bool(m.TimeDep), LoadID: m.LoadID, LoadRev: m.LoadRev, VersionID: m.VersionID, AskedOn: m.AskedOn}
-			if m.Failure != nil {
-				rm.Failure, rm.Answer = *m.Failure, nil
-			}
-			if m.PrevLoadID != nil && m.PrevBasis != nil && m.PrevAskedOn != nil && m.PrevLoadRev != nil && m.PrevVersionID != nil {
-				rm.Base = &RecBase{Basis: *m.PrevBasis, Answer: m.PrevAnswer, LoadID: *m.PrevLoadID, LoadRev: *m.PrevLoadRev, VersionID: *m.PrevVersionID, AskedOn: *m.PrevAskedOn}
-				if m.PrevUnfilled != nil {
-					rm.Base.Unfilled = bool(*m.PrevUnfilled)
-				}
-				if m.PrevTimeDep != nil {
-					rm.Base.TimeDep = bool(*m.PrevTimeDep)
-				}
-			}
-			rec.Measures = append(rec.Measures, rm)
-		}
-		sort.Slice(rec.Measures, func(i, j int) bool { return rec.Measures[i].Key < rec.Measures[j].Key })
+		rec.Measures = recMeasures(last.Measures, "")
 		if err := holdRecorded(&rec, last.Findings); err != nil {
 			return nil, fmt.Errorf("recording %s: %w", e.Name, err)
 		}
@@ -654,12 +664,17 @@ func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, err
 		sort.Slice(rec.Published, func(i, j int) bool { return rec.Published[i].Fingerprint < rec.Published[j].Fingerprint })
 		sort.Slice(rec.Leads, func(i, j int) bool { return rec.Leads[i].Domain < rec.Leads[j].Domain })
 		if len(e.Phases) > 1 {
-			for _, p := range phases {
+			for i, p := range phases {
 				open, err := p.openLeads()
 				if err != nil {
 					return nil, fmt.Errorf("recording %s: %w", e.Name, err)
 				}
 				rec.Runs = append(rec.Runs, RunLeads{Leads: open})
+				if n := len(p.Runs); i < len(phases)-1 && n > 0 {
+					run := p.Runs[n-1]
+					rec.Earlier = append(rec.Earlier, RecRun{LoadID: run.LoadID, LoadRev: run.LoadRev, AskedOn: run.AskedOn, Version: run.Version,
+						Measures: recMeasures(p.Measures, run.LoadID)})
+				}
 			}
 		}
 		for _, g := range last.Goals {
@@ -713,6 +728,15 @@ func canon(r Recording) Recording {
 		}
 	}
 	add(r.LoadID, r.LoadRev)
+	for _, e := range r.Earlier {
+		add(e.LoadID, e.LoadRev)
+		for _, m := range e.Measures {
+			add(m.LoadID, m.LoadRev)
+			if m.Base != nil {
+				add(m.Base.LoadID, m.Base.LoadRev)
+			}
+		}
+	}
 	for _, m := range r.Measures {
 		add(m.LoadID, m.LoadRev)
 		if m.Base != nil {
@@ -756,12 +780,20 @@ func canon(r Recording) Recording {
 		}
 		r.Loads = named
 	}
-	for i := range r.Measures {
-		m := &r.Measures[i]
-		m.LoadRev, m.LoadID, m.VersionID = rev(m.LoadID), loadName[m.LoadID], version(m.VersionID)
-		if m.Base != nil {
-			m.Base.LoadRev, m.Base.LoadID, m.Base.VersionID = rev(m.Base.LoadID), loadName[m.Base.LoadID], version(m.Base.VersionID)
+	name := func(ms []RecMeasure) {
+		for i := range ms {
+			m := &ms[i]
+			m.LoadRev, m.LoadID, m.VersionID = rev(m.LoadID), loadName[m.LoadID], version(m.VersionID)
+			if m.Base != nil {
+				m.Base.LoadRev, m.Base.LoadID, m.Base.VersionID = rev(m.Base.LoadID), loadName[m.Base.LoadID], version(m.Base.VersionID)
+			}
 		}
+	}
+	name(r.Measures)
+	for i := range r.Earlier {
+		e := &r.Earlier[i]
+		e.LoadRev, e.LoadID, e.Version = rev(e.LoadID), loadName[e.LoadID], version(e.Version)
+		name(e.Measures)
 	}
 	return r
 }
