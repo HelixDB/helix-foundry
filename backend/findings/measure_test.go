@@ -14,12 +14,12 @@ func TestParsePlan(t *testing.T) {
 	raw := `{"kind":"measures","measures":[
 	 {"measure_key":"series|T|d|month|count","identity":"series|T|d|count","family":"long_trend","types":["T"],"query":{"start":{"type":"T"}},"more":[],"terminal":"store","time_dependent":false,"sources":["s1"],"requests":1,"basis":"b1"},
 	 {"measure_key":"holds|late|T","identity":"holds|late|T","family":"flags","types":["T"],"query":{"start":{"type":"T"}},"more":[],"terminal":"rust","time_dependent":true,"sources":[],"basis":"b2"},
-	 {"measure_key":"cohort|T|d|year|prop:s","identity":"cohort|T|d|prop:s","family":"cohort","types":["T"],"query":{"start":{"type":"T","where":[1]}},"more":[{"start":{"type":"T","where":[2]}},{"start":{"type":"T","where":[3]}}],"terminal":"store","time_dependent":false,"sources":[],"requests":3,"basis":"b3"}],
+	 {"measure_key":"cohort|T|d|year|prop:s","identity":"cohort|T|d|prop:s","family":"cohort","types":["T"],"query":{"start":{"type":"T","where":[{"prop":"d","op":">=","value":"2020-01-01"}]}},"more":[{"start":{"type":"T","where":[{"prop":"d","op":">=","value":"2021-01-01"}]}},{"start":{"type":"T","where":[{"prop":"d","op":">=","value":"2022-01-01"}]}}],"terminal":"store","time_dependent":false,"sources":[],"requests":3,"basis":"b3"}],
 	 "preds":[{"name":"late","kind":"derived","arity":1,"types":[["T"]],"derivable":true,"time_dependent":true,"terminal":"rust"}],
 	 "fills":{"T":["s1"]},"ends":{"T":"2026-10-27"},"left_out":3,"refused":[{"measure_key":"x|y","error":"unknown"}]}`
 	p, err := ParsePlan([]byte(raw))
 	require.NoError(t, err)
-	require.Len(t, p.Measures, 3)
+	require.Len(t, p.Measures, 5, "a cohort's windows are measures of their own")
 	require.Equal(t, "series|T|d|count", p.Measures[0].Identity, "a series' identity omits its grain, as the engine says")
 	require.Equal(t, TerminalRust, p.Measures[1].Terminal)
 	require.True(t, p.Measures[1].TimeDep)
@@ -31,18 +31,30 @@ func TestParsePlan(t *testing.T) {
 	require.True(t, p.Preds["late"].Derivable)
 	require.JSONEq(t, `{"query":{"start":{"type":"T"}}}`, string(p.Measures[0].Read()), "the query goes back byte for byte")
 	require.Len(t, p.Measures[0].Reads(), 1)
-	cohort := p.Measures[2].Reads()
-	require.Len(t, cohort, 3, "a cohort is its query and each of its more, in order")
-	require.JSONEq(t, `{"query":{"start":{"type":"T","where":[2]}}}`, string(cohort[1]))
+	var keys, identities []string
+	for _, c := range p.Measures[2:] {
+		require.Len(t, c.Reads(), 1)
+		require.Empty(t, c.More)
+		require.Equal(t, uint32(1), *c.Requests, "the cohort's 3 requests are one a window")
+		require.Equal(t, "b3", c.Basis)
+		keys, identities = append(keys, c.Key), append(identities, c.Identity)
+	}
+	require.Equal(t, []string{"cohort|T|d|year|prop:s|2020-01-01", "cohort|T|d|year|prop:s|2021-01-01", "cohort|T|d|year|prop:s|2022-01-01"}, keys, "oldest first")
+	require.Equal(t, "cohort|T|d|prop:s|2021-01-01", identities[1], "a window's identity is the cohort's and its first day, as a finding's is")
+	require.Equal(t, IdentityOf(keys[1]), identities[1])
+	require.JSONEq(t, `{"query":{"start":{"type":"T","where":[{"prop":"d","op":">=","value":"2021-01-01"}]}}}`, string(p.Measures[3].Read()))
 
 	for name, bad := range map[string]string{
-		"not json":     `{`,
-		"wrong kind":   `{"kind":"query"}`,
-		"bad family":   `{"kind":"measures","measures":[{"measure_key":"k","identity":"k","family":"made_up","query":{},"terminal":"store"}]}`,
-		"no query":     `{"kind":"measures","measures":[{"measure_key":"k","identity":"k","family":"volume","terminal":"store"}]}`,
-		"no identity":  `{"kind":"measures","measures":[{"measure_key":"k","family":"volume","query":{},"terminal":"store"}]}`,
-		"bad terminal": `{"kind":"measures","measures":[{"measure_key":"k","identity":"k","family":"volume","query":{},"terminal":"mars"}]}`,
-		"bad end":      `{"kind":"measures","measures":[],"ends":{"T":"soon"}}`,
+		"not json":                             `{`,
+		"wrong kind":                           `{"kind":"query"}`,
+		"bad family":                           `{"kind":"measures","measures":[{"measure_key":"k","identity":"k","family":"made_up","query":{},"terminal":"store"}]}`,
+		"no query":                             `{"kind":"measures","measures":[{"measure_key":"k","identity":"k","family":"volume","terminal":"store"}]}`,
+		"no identity":                          `{"kind":"measures","measures":[{"measure_key":"k","family":"volume","query":{},"terminal":"store"}]}`,
+		"bad terminal":                         `{"kind":"measures","measures":[{"measure_key":"k","identity":"k","family":"volume","query":{},"terminal":"mars"}]}`,
+		"bad end":                              `{"kind":"measures","measures":[],"ends":{"T":"soon"}}`,
+		"a cohort read with no window start":   `{"kind":"measures","measures":[{"measure_key":"cohort|T|d|year|prop:s","identity":"cohort|T|d|prop:s","family":"cohort","query":{"start":{"type":"T"}},"more":[{"start":{"type":"T"}}],"terminal":"store"}]}`,
+		"a cohort key of another shape":        `{"kind":"measures","measures":[{"measure_key":"cohort|T|d","identity":"cohort|T|d","family":"cohort","query":{"start":{"type":"T"}},"more":[{"start":{"type":"T"}}],"terminal":"store"}]}`,
+		"a cohort window start that is no day": `{"kind":"measures","measures":[{"measure_key":"cohort|T|d|year|prop:s","identity":"cohort|T|d|prop:s","family":"cohort","query":{"start":{"type":"T","where":[{"prop":"d","op":">=","value":7}]}},"more":[{"start":{"type":"T"}}],"terminal":"store"}]}`,
 	} {
 		_, err := ParsePlan([]byte(bad))
 		require.Error(t, err, name)
@@ -336,4 +348,16 @@ func TestStoredLenCountsTheSpaceAfterEachCommaAndColon(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, Failed{Code: "too_large"}, m.Outcome)
 	})
+}
+
+func TestCohortOf(t *testing.T) {
+	cohort, from := CohortOf("cohort|Company|first_seen_on|year|has:raised:out:FundingRound|2021-01-01")
+	require.Equal(t, "cohort|Company|first_seen_on|year|has:raised:out:FundingRound", cohort)
+	require.Equal(t, "2021-01-01", from)
+	cohort, from = CohortOf("cohort|Company|first_seen_on|year|has:raised:out:FundingRound")
+	require.Equal(t, "cohort|Company|first_seen_on|year|has:raised:out:FundingRound", cohort)
+	require.Empty(t, from, "a key that is the whole cohort's")
+	cohort, from = CohortOf("series|Deal|sourced_on|month|count")
+	require.Equal(t, "series|Deal|sourced_on|month|count", cohort)
+	require.Empty(t, from)
 }

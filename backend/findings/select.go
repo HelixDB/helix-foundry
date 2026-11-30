@@ -294,7 +294,8 @@ func cohortRanks(cands []Planned, last map[string]Measure) map[string]int {
 		if p.Family != model.FamilyCohort {
 			continue
 		}
-		parts := KeyParts(p.Key)
+		cohort, _ := CohortOf(p.Key)
+		parts := KeyParts(cohort)
 		if len(parts) != 5 {
 			continue
 		}
@@ -369,7 +370,15 @@ func withinBound(p Planned, counts map[string]int) bool {
 			return use("series:days", maxSeriesDays)
 		}
 	case model.FamilyCohort:
-		return use("cohort", maxCohorts)
+		// the windows of a cohort are measures of their own, and the bound counts cohorts
+		cohort, _ := CohortOf(p.Key)
+		if counts["cohort:"+cohort] > 0 {
+			return true
+		}
+		if !use("cohort", maxCohorts) {
+			return false
+		}
+		counts["cohort:"+cohort]++
 	}
 	return true
 }
@@ -633,7 +642,8 @@ func HistoryKeys(cur map[string]Measure, planned []Planned) []string {
 		if _, ok := cur[p.Key].Usable(); !ok {
 			continue
 		}
-		if parts := KeyParts(p.Key); p.Family == model.FamilyCohort && len(parts) == 5 && strings.HasPrefix(parts[4], "has:") {
+		cohort, _ := CohortOf(p.Key)
+		if parts := KeyParts(cohort); p.Family == model.FamilyCohort && len(parts) == 5 && strings.HasPrefix(parts[4], "has:") {
 			cohorts = append(cohorts, p)
 		}
 	}

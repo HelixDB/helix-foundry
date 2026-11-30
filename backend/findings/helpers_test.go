@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -347,4 +348,25 @@ func cohortMeasure(key, ty, born string, firstYear int, ns, xs []int) Measure {
 		panic(err)
 	}
 	return m
+}
+
+// cohortWindows is a cohort of year windows as the plan has it: one measure for each window, keyed by its first day,
+// of the same reads and answers as cohortMeasure's parts. skip leaves windows out (by index).
+func cohortWindows(key, ty, born string, firstYear int, ns, xs []int, skip ...int) map[string]Measure {
+	whole := cohortMeasure(key, ty, born, firstYear, ns, xs)
+	parts, err := whole.Parts()
+	if err != nil {
+		panic(err)
+	}
+	out := map[string]Measure{}
+	for i, part := range parts {
+		if slices.Contains(skip, i) {
+			continue
+		}
+		wkey := fmt.Sprintf("%s|%d-01-01", key, firstYear+i)
+		m := whole
+		m.Key, m.Identity, m.Read, m.Outcome = wkey, IdentityOf(wkey), part.Read, Answered{Answer: part.Answer}
+		out[wkey] = m
+	}
+	return out
 }

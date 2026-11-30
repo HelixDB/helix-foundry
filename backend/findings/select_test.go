@@ -595,3 +595,53 @@ func TestSelectReadsGuardedKeysFirst(t *testing.T) {
 	base.Last = map[string]Measure{"count|C": {Key: "count|C", State: newState, AskedOn: today}}
 	require.NotContains(t, keys(Select(base)), "count|C")
 }
+
+// The windows of a cohort are measures of their own and the bound of 3 cohort keys counts cohorts, whole: the first
+// three cohorts' windows are picked, the others skipped for budget, and a cohort is never cut in the middle.
+func TestCohortBoundCountsCohortsNotWindows(t *testing.T) {
+	var ms []Planned
+	for _, now := range []string{"has:a", "has:b", "has:c", "has:d", "has:e"} {
+		for year := 2020; year < 2026; year++ {
+			ms = append(ms, planned(fmt.Sprintf("cohort|T|born|year|%s|%d-01-01", now, year), model.FamilyCohort, 1, false, TerminalStore))
+		}
+	}
+	sel := Select(SelectIn{Plan: Plan{Measures: ms}})
+	require.Len(t, sel.Picked, 18)
+	cohorts := map[string]int{}
+	for _, p := range sel.Picked {
+		c, _ := CohortOf(p.Key)
+		cohorts[c]++
+	}
+	require.Equal(t, map[string]int{
+		"cohort|T|born|year|has:a": 6, "cohort|T|born|year|has:b": 6, "cohort|T|born|year|has:c": 6,
+	}, cohorts)
+	require.Len(t, sel.Skipped, 12)
+	for _, b := range sel.Batches {
+		require.LessOrEqual(t, len(b), MaxStoreBatch)
+	}
+}
+
+// The quarterly reads follow the dates of the cohorts that were read, whatever the number of windows each was read in.
+func TestHistoryKeysNameTheDateOfACohortReadByWindows(t *testing.T) {
+	from, n := "2021-10-01", 60
+	labels := append([]string{"before"}, monthLabels(from, n)...)
+	key := "series|Co|born|month|count"
+	cur := map[string]Measure{key: measure(key, model.FamilyLongTrend, []string{"Co"}, seriesAnswer(GrainMonth, from, monthEnd(from, n), labels, append([]int{50}, repeat(14, n)...), 0), newState, today)}
+	var ms []Planned
+	for year := 2020; year < 2026; year++ {
+		w := planned(fmt.Sprintf("cohort|Co|other|year|has:raised:out:Round|%d-01-01", year), model.FamilyCohort, 1, false, TerminalStore)
+		ms = append(ms, w)
+		cur[w.Key] = measure(w.Key, model.FamilyCohort, []string{"Co"}, countAnswer(1), newState, today)
+	}
+	require.Equal(t, []string{"series|Co|born|quarter|count"}, HistoryKeys(cur, ms), "a date with no series of its own to read the quarters of is not named")
+	delete(cur, key)
+	require.Empty(t, HistoryKeys(cur, ms))
+	cur[key] = measure(key, model.FamilyLongTrend, []string{"Co"}, seriesAnswer(GrainMonth, from, monthEnd(from, n), labels, append([]int{50}, repeat(14, n)...), 0), newState, today)
+	for year := 2020; year < 2026; year++ {
+		w := planned(fmt.Sprintf("cohort|Co|born|year|has:raised:out:Round|%d-01-01", year), model.FamilyCohort, 1, false, TerminalStore)
+		ms = append(ms, w)
+		cur[w.Key] = measure(w.Key, model.FamilyCohort, []string{"Co"}, countAnswer(1), newState, today)
+	}
+	require.Equal(t, []string{"series|Co|born|quarter|count"}, HistoryKeys(cur, ms), "once, not once a window")
+	require.Len(t, HistoryKeys(cur, ms[len(ms)-6:]), 1)
+}

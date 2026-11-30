@@ -67,6 +67,65 @@ func (p Planned) Reads() []json.RawMessage {
 	return out
 }
 
+// SplitCohort is a cohort's reads, one per window (the engine plans them as one measure, oldest first), as measures of
+// their own: one request and one answer each, which the plan bounds at 8 KiB (a cohort of a date prop carries the
+// engine's exclusions of every imprecise value in each read and its echo, and six of them are not one measure). A
+// window's key is the cohort's with the first day of the window, its identity likewise.
+//
+//	cohort|Company|first_seen_on|year|has:raised:out:FundingRound|2021-01-01
+func (p Planned) SplitCohort() ([]Planned, error) {
+	parts := KeyParts(p.Key)
+	if len(parts) != 5 || parts[0] != "cohort" {
+		return nil, fmt.Errorf("cohort %q: not a cohort key", p.Key)
+	}
+	queries := append([]json.RawMessage{p.Query}, p.More...)
+	out := make([]Planned, len(queries))
+	for i, q := range queries {
+		var read struct {
+			Start struct {
+				Where []struct {
+					Prop  string          `json:"prop"`
+					Op    string          `json:"op"`
+					Value json.RawMessage `json:"value"`
+				} `json:"where"`
+			} `json:"start"`
+		}
+		if err := json.Unmarshal(q, &read); err != nil {
+			return nil, fmt.Errorf("cohort %q: read %d: %w", p.Key, i, err)
+		}
+		from := ""
+		for _, w := range read.Start.Where {
+			if w.Prop == parts[2] && w.Op == ">=" {
+				if err := json.Unmarshal(w.Value, &from); err != nil || from == "" {
+					return nil, fmt.Errorf("cohort %q: read %d: the first day of its window is not a string", p.Key, i)
+				}
+				break
+			}
+		}
+		if from == "" {
+			return nil, fmt.Errorf("cohort %q: read %d has no window start on %s", p.Key, i, parts[2])
+		}
+		w := p
+		w.Key, w.Identity, w.Query, w.More = p.Key+"|"+from, p.Identity+"|"+from, q, nil
+		if p.Requests != nil {
+			r := max(1, (*p.Requests+uint32(len(queries))-1)/uint32(len(queries)))
+			w.Requests = &r
+		}
+		out[i] = w
+	}
+	return out, nil
+}
+
+// CohortOf is the cohort a measure of one of its windows belongs to: its key without the window's first day, and the
+// day ("" for a key that is the whole cohort's).
+func CohortOf(key string) (cohort, from string) {
+	parts := KeyParts(key)
+	if len(parts) == 6 && parts[0] == "cohort" {
+		return strings.Join(parts[:5], "|"), parts[5]
+	}
+	return key, ""
+}
+
 func queryItem(query json.RawMessage) json.RawMessage {
 	out := make([]byte, 0, len(query)+10)
 	out = append(out, `{"query":`...)
@@ -150,10 +209,19 @@ func ParsePlan(answer json.RawMessage) (Plan, error) {
 		if !m.Family.Valid() || m.Key == "" || m.Identity == "" || len(m.Query) == 0 || (m.Terminal != TerminalStore && m.Terminal != TerminalRust) {
 			return Plan{}, fmt.Errorf("measure %q: bad identity, family, query or terminal", m.Key)
 		}
-		plan.Measures = append(plan.Measures, Planned{
+		p := Planned{
 			Key: m.Key, Identity: m.Identity, Family: m.Family, Types: m.Types, Sources: m.Sources,
 			Query: m.Query, More: m.More, Basis: m.Basis, Terminal: m.Terminal, TimeDep: m.TimeDep, Requests: m.Requests,
-		})
+		}
+		if len(p.More) == 0 {
+			plan.Measures = append(plan.Measures, p)
+			continue
+		}
+		cohort, err := p.SplitCohort()
+		if err != nil {
+			return Plan{}, err
+		}
+		plan.Measures = append(plan.Measures, cohort...)
 	}
 	for _, p := range a.Preds {
 		plan.Preds[p.Name] = PredInfo{Name: p.Name, Kind: p.Kind, Arity: p.Arity, Derivable: p.Derivable, TimeDep: p.TimeDep, Terminal: p.Terminal, TypeAtoms: p.Types}

@@ -3,6 +3,7 @@ package findings
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -566,21 +567,39 @@ func echoFrom(answer json.RawMessage, born string) (ptr, day string, ok bool) {
 	return "", "", false
 }
 
-// cohortsOf reads the cohorts of a cohort measure, oldest first, as its parts answer: for a `prop:S` outcome
+// cohortsOf reads the cohorts of a cohort, oldest first, from the measures of its windows (one read each, or the several of
+// a measure that kept them as parts) as they answer: for a `prop:S` outcome
 // the cohort's whole is the sum of its groups' counts (the groups must be all of them) and those that have a value
 // of S reached it; for a `has:link` outcome the answer counts those that did, and the whole is the series of
 // the born prop's counts over the cohort's window (from buckets that lie inside it). A cohort whose numbers
-// cannot be told is left out, and the run of cohorts ends there: only neighbours are compared.
-func (d *dctx) cohortsOf(m Measure, born, outcome string, window func(from string) (Period, bool)) []cohortData {
-	parts, err := m.Parts()
-	if err != nil {
-		return nil
+// cannot be told, or that does not begin where the one before it ends, is left out, and the run of cohorts ends there:
+// only neighbours are compared.
+func (d *dctx) cohortsOf(ms []Measure, born, outcome string, window func(from string) (Period, bool)) []cohortData {
+	type read struct {
+		m    Measure
+		i    int
+		part Part
+	}
+	var reads []read
+	for _, m := range ms {
+		parts, err := m.Parts()
+		if err != nil {
+			return nil
+		}
+		for i, part := range parts {
+			reads = append(reads, read{m, i, part})
+		}
 	}
 	var out []cohortData
-	for i, part := range parts {
+	next := ""
+	for _, r := range reads {
+		m, i, part := r.m, r.i, r.part
 		ptr, from, ok := echoFrom(part.Answer, born)
-		if !ok {
+		if !ok || (next != "" && from != next) {
 			return out
+		}
+		if p, ok := window(from); ok {
+			next = (p.End + 1).String()
 		}
 		c := cohortData{from: from, label: func(b *builder) Ref { return b.refPart(m, i, part, false, ptr) }}
 		if strings.HasPrefix(outcome, "prop:") {
@@ -686,14 +705,21 @@ func sortedKeys(m map[string]Measure) []string {
 }
 
 func (d *dctx) cohort() {
+	windows := map[string][]Measure{} // a cohort's windows are measures of their own, in the order of their first days
 	for _, m := range d.measures(model.FamilyCohort) {
-		if _, ok := m.Usable(); !ok {
-			continue
+		if _, ok := m.Usable(); ok {
+			cohort, _ := CohortOf(m.Key)
+			windows[cohort] = append(windows[cohort], m)
 		}
-		parts := KeyParts(m.Key)
+	}
+	for _, key := range slices.Sorted(maps.Keys(windows)) {
+		m := windows[key][0]
+		parts := KeyParts(key)
 		if len(parts) != 5 {
 			continue
 		}
+		_, from := CohortOf(m.Key)
+		identity := strings.TrimSuffix(m.Identity, "|"+from)
 		ty, born, grain, outcome := parts[1], parts[2], parts[3], parts[4]
 		window := func(from string) (Period, bool) {
 			p, err := ParsePeriod(from)
@@ -706,7 +732,7 @@ func (d *dctx) cohort() {
 			}
 			return Period{p.Start, DayOf(t.AddDate(0, 3, -1))}, true
 		}
-		cs := d.cohortsOf(m, born, outcome, window)
+		cs := d.cohortsOf(windows[key], born, outcome, window)
 		if len(cs) < 4 {
 			continue
 		}
@@ -721,7 +747,7 @@ func (d *dctx) cohort() {
 			if share(cs[i]) <= share(cs[i-1]) || share(cs[i]) <= share(cs[i+1]) {
 				continue // only a cohort higher than both neighbours stands out
 			}
-			d.try(m.Identity+"|"+cs[i].from, model.FamilyCohort, model.FindingInsight, func(b *builder) bool {
+			d.try(identity+"|"+cs[i].from, model.FamilyCohort, model.FindingInsight, func(b *builder) bool {
 				for _, j := range []int{i - 1, i, i + 1} {
 					b.minSupport(cs[j].nOf(b), "group_min")
 				}

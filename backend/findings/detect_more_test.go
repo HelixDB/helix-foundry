@@ -280,6 +280,41 @@ func TestGoalProgress(t *testing.T) {
 	})
 }
 
+// The plan reads a cohort window by window, each its own measure; the finding is the one a measure of parts gives, on
+// the identity of the cohort and the window's first day, and a window that was not read ends the run of cohorts.
+func TestCohortWindowsAreMeasuresOfTheirOwn(t *testing.T) {
+	key := "cohort|Account|created_on|year|prop:renewed"
+	build := func(skip ...int) *detectFixture {
+		f := newFixture()
+		for k, m := range cohortWindows(key, "Account", "created_on", 2020, []int{100, 100, 100, 100, 100}, []int{12, 45, 14, 15, 16}, skip...) {
+			f.cur[k] = m
+		}
+		return f
+	}
+	f := build()
+	out := Detect(f.in())
+	s := signalByFamily(t, out, model.FamilyCohort, model.FindingInsight)
+	ver := requireVerified(t, f, out, s)
+	require.Equal(t, "The 2021-01-01 cohort of Account has 45% renewed, against 12% before it and 14% after.", textOf(s))
+	require.Equal(t, []string{"cohort|Account|created_on|prop:renewed|2021-01-01"}, s.Identities)
+	require.Len(t, ver.Candidate.Proof.Evidence, 3, "the cohort and its two neighbours, each a replayable read of its own measure")
+
+	t.Run("a window that was not read ends the run", func(t *testing.T) {
+		f := build(2) // 2022 missing: 2020 and 2021 are all that touch
+		require.Empty(t, signalIDs(Detect(f.in())), "two cohorts are no run of four")
+		f = build(4) // the newest is excluded anyway: 2020-2023 stay
+		s := signalByFamily(t, Detect(f.in()), model.FamilyCohort, model.FindingInsight)
+		require.Equal(t, "The 2021-01-01 cohort of Account has 45% renewed, against 12% before it and 14% after.", textOf(s))
+	})
+	t.Run("a window that failed is no window", func(t *testing.T) {
+		f := build()
+		w := f.cur["cohort|Account|created_on|year|prop:renewed|2022-01-01"]
+		w.Outcome = Failed{Code: "budget"}
+		f.cur[w.Key] = w
+		require.Empty(t, signalIDs(Detect(f.in())))
+	})
+}
+
 func TestCohort(t *testing.T) {
 	key := "cohort|Account|created_on|year|prop:renewed"
 	cohorts := func(f *detectFixture, xs ...int) {
