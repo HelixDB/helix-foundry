@@ -325,7 +325,7 @@ func vcRows(p paths) []score.Row {
 				rows = append(rows, score.Waiting("VC leads = predicate ("+label+")", "precision 100%, recall 100%", recordHint))
 				continue
 			}
-			rows = append(rows, vcLeadRows(planted, snap.key, label, rec, snap.name == "vc", path == "noai")...)
+			rows = append(rows, vcLeadRows(planted, snap.key, label, rec, snap.name == "vc")...)
 		}
 	}
 	if rec, ok := recs["vc.noai"]; ok {
@@ -337,15 +337,11 @@ func vcRows(p paths) []score.Row {
 	return rows
 }
 
-// vcLeadRows scores one recording. A no-AI run reads no document (a load waits for a provider before it extracts one:
-// backend/workers/foundry-graph-worker/run.go send, ai.ErrNotConfigured), so V3, whose round only a press release
-// states, is not expected of it.
-func vcLeadRows(planted score.VCPlanted, snapKey, label string, rec score.Recording, base, noAI bool) []score.Row {
+// vcLeadRows scores one recording. A no-AI run reads the sample's documents from the extraction shipped with them
+// (backend/sample/vc-extractions), so V3, whose round only a press release states, is expected of it too.
+func vcLeadRows(planted score.VCPlanted, snapKey, label string, rec score.Recording, base bool) []score.Row {
 	confirmed := score.Confirmed(rec.Variants)
 	want := planted.Expected(snapKey, confirmed...)
-	if noAI {
-		want = planted.WithoutDocuments(want)
-	}
 	s := score.ScoreLeads(rec.LeadDomains(), want)
 	var detail []string
 	for _, d := range s.Missed {
@@ -362,10 +358,6 @@ func vcLeadRows(planted score.VCPlanted, snapKey, label string, rec score.Record
 	hits := score.NonLeadHits(planted, rec, confirmed...)
 	rows = append(rows, score.Verdict("VC X-plants and dismissals not raised ("+label+")", "0", fmt.Sprint(len(hits)), len(hits) == 0, hits...))
 	if base {
-		if noAI {
-			rows = append(rows, score.Waiting("VC V3 cites a Press span ("+label+")", "yes", "no no-AI path reads a document: needs a graph worker that replays shipped extractions with no provider (ledger, Needs coordinator)"))
-			return rows
-		}
 		quote := score.QuoteCited(rec, "eskmintsampleworks.example")
 		dc := score.CoverageDiff(planted, snapKey, rec.Coverage)
 		rows = append(rows, score.Verdict("VC V3 cites a Press span ("+label+")", "yes", fmt.Sprint(quote), quote))

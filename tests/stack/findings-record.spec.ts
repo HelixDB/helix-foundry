@@ -466,14 +466,11 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
   const planted = JSON.parse(readFileSync(path(vcDir, "planted.json"), "utf8"));
   const hunt = readFileSync(path(vcDir, "hunt.json"), "utf8");
   const suffix = model ? "model" : "noai";
-  // The fund's ready-made version, as a generation of the sample stores it: the day is pinned, and with the model its
-  // memos and press are in the version's scope. With no AI nothing reads documents (the load would wait for a
-  // provider), so none are uploaded and V3, whose round only a press release states, is not a lead of that path.
+  // The fund's ready-made version, as a generation of the sample stores it: the day is pinned, and its memos and press
+  // are in the version's scope. With no AI they are read from the extraction shipped with the sample.
   const documents = await newSet("Fund memos and press");
-  if (model) {
-    await upload(documents, "tests/findings/vc/memos", "memo");
-    await upload(documents, "tests/findings/vc/press", "press");
-  }
+  await upload(documents, "tests/findings/vc/memos", "memo");
+  await upload(documents, "tests/findings/vc/press", "press");
   const versionId = await draftSample("vc", documents);
   await call("POST", o(":set-current"), { versionId });
   const v = await load(null, versionId);
