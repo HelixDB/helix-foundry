@@ -95,10 +95,11 @@ func BucketRollover(g Grain, last, asOf Day, ontologyID string) bool {
 	return asOf.Sub(BucketPeriod(g, cur).Start) >= RolloverOffset(ontologyID)
 }
 
-// Select picks at most Max measures. Order of priority: keys behind open findings, goal metrics, the values of
-// the props whose segments are stored, the cycle times whose stored windows show a change (Shown), then keys never measured and the others, each in families in a rotation starting at RunSeq mod 17, the cheapest first
-// within a family. Per-family
-// bounds hold; a measure whose load state is unchanged, and which is neither time-dependent nor
+// Select picks at most Max measures. Order of priority: keys behind open findings, goal metrics, the totals of the
+// types with an open finding, the values of the props whose segments are stored (and the totals of those types), the cycle times
+// whose stored windows show a change (Shown), then keys never measured, measured ones not read on the asked day, and
+// those that were, each in families in a rotation starting at RunSeq mod 17, the cheapest first within a family.
+// Per-family bounds hold; a measure whose load state is unchanged, and which is neither time-dependent nor
 // windowed, is Unchanged; series and cohorts re-measure only on a new load state or a bucket rollover.
 func Select(in SelectIn) Selection {
 	limit := in.Max
@@ -132,26 +133,43 @@ func Select(in SelectIn) Selection {
 			}
 		}
 	}
+	// the detectors that show a share or a rate of a type read its total in the same run, so the total of a type with
+	// an open finding goes with the finding
+	openTypes := map[string]bool{}
+	for _, p := range cands {
+		if in.Open[p.Identity] && p.Family != model.FamilyVolume {
+			for _, ty := range p.Types {
+				openTypes[ty] = true
+			}
+		}
+	}
 	priority := func(p Planned) int {
 		switch {
 		case in.Open[p.Identity]:
 			return 0
 		case p.Family == model.FamilyGoalProgress:
 			return 1
-		case p.Family == model.FamilyMix && segmented[p.Key]:
+		case p.Family == model.FamilyVolume && len(p.Types) == 1 && openTypes[p.Types[0]]:
 			return 2
+		case p.Family == model.FamilyMix && segmented[p.Key]:
+			return 3
 		case p.Family == model.FamilyVolume && len(p.Types) == 1 && segmentedTypes[p.Types[0]]:
 			// the mix detector needs the type's total read in the same run as its values
-			return 2
-		case p.Family == model.FamilyCycleTime && in.Shown[pairGroup(p)]:
 			return 3
+		case p.Family == model.FamilyCycleTime && in.Shown[pairGroup(p)]:
+			return 4
 		}
 		// keys never measured come before measured ones, so a run goes on where the last stopped even when the
-		// asked day, which sets the rotation, does not move (the sample company is always asked at its anchor)
-		if _, measured := in.Last[p.Key]; measured {
-			return 4 + len(fam) + rank[p.Family]
+		// asked day, which sets the rotation, does not move (the sample company is always asked at its anchor); and
+		// a key read on the asked day by an earlier load waits for the measured ones not read that day, so the loads of
+		// one day, each making every key stale, read what the one before it did not
+		if m, measured := in.Last[p.Key]; measured {
+			if m.AskedOn == in.AsOf {
+				return 5 + 2*len(fam) + rank[p.Family]
+			}
+			return 5 + len(fam) + rank[p.Family]
 		}
-		return 4 + rank[p.Family]
+		return 5 + rank[p.Family]
 	}
 	cost := func(p Planned) uint32 {
 		if p.Requests == nil {

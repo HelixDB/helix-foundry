@@ -164,6 +164,57 @@ func TestSelectGoesOnWhereTheLastRunStopped(t *testing.T) {
 	require.Len(t, seen, 12)
 }
 
+// Every load makes every stored key stale. The loads of one day, each reading its first 200, must go on where the
+// one before stopped: a key read on the asked day waits for the measured keys not read that day.
+func TestSelectLoadsOfOneDayReadWhatTheOneBeforeDidNot(t *testing.T) {
+	var plan Plan
+	last := map[string]Measure{}
+	for i := 0; i < 6; i++ {
+		for _, p := range []Planned{
+			planned(fmt.Sprintf("count|T%d", i), model.FamilyVolume, 1, false, TerminalStore),
+			planned(fmt.Sprintf("newest|T%d|p", i), model.FamilyFreshness, 1, false, TerminalStore),
+		} {
+			plan.Measures = append(plan.Measures, p)
+			last[p.Key] = Measure{Key: p.Key, State: oldState, AskedOn: today.Add(-7)}
+		}
+	}
+	seen := map[string]bool{}
+	for run := 0; run < 3; run++ {
+		state := LoadState{testLoad, uint64(run + 10)}
+		sel := Select(SelectIn{Plan: plan, Last: last, State: state, AsOf: today, RunSeq: 5, Max: 4})
+		for _, p := range sel.Picked {
+			require.False(t, seen[p.Key], "load %d read %s again before every key was read that day", run, p.Key)
+			seen[p.Key] = true
+			last[p.Key] = Measure{Key: p.Key, State: state, AskedOn: today}
+		}
+	}
+	require.Len(t, seen, 12)
+	// every key read that day: the rotation's order again
+	first := Select(SelectIn{Plan: plan, Last: last, State: LoadState{testLoad, 99}, AsOf: today, RunSeq: 5, Max: 4})
+	require.Len(t, first.Picked, 4)
+	again := Select(SelectIn{Plan: plan, Last: map[string]Measure{}, State: LoadState{testLoad, 99}, AsOf: today, RunSeq: 5, Max: 4})
+	require.Equal(t, again.Picked, first.Picked)
+}
+
+// The detectors that show a share or a rate of a type read its total in the same run: the total of a type with an open
+// finding is read first, whatever the rotation holds back.
+func TestSelectReadsTheTotalOfATypeWithAnOpenFinding(t *testing.T) {
+	other := planned("count|U", model.FamilyVolume, 1, false, TerminalStore)
+	other.Types = []string{"U"}
+	plan := Plan{Measures: []Planned{
+		other,
+		planned("newest|U|p", model.FamilyFreshness, 1, false, TerminalStore),
+		planned("count|T", model.FamilyVolume, 1, false, TerminalStore),
+		planned("breaks|T|c", model.FamilyBreaks, 1, false, TerminalStore),
+	}}
+	sel := Select(SelectIn{Plan: plan, Open: map[string]bool{IdentityOf("breaks|T|c"): true}, Max: 2})
+	var picked []string
+	for _, p := range sel.Picked {
+		picked = append(picked, p.Key)
+	}
+	require.ElementsMatch(t, []string{"breaks|T|c", "count|T"}, picked)
+}
+
 func TestSelectKeepsAWindowsMeasuresTogether(t *testing.T) {
 	var plan Plan
 	for _, ty := range []string{"A", "B", "C"} {
