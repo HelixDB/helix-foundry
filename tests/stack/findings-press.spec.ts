@@ -23,9 +23,10 @@ import {
 // the stack's store into backend/sample/vc-extractions.
 
 //
-// It runs alone on a fresh stack (FOUNDRY_STACK_PRESS=1): with no provider a sample's document is read from the shipped
-// extraction only while every ontology of the workspace is a sample's, and the whole suite's install makes one that
-// is not, after which the upload is refused, as zz-integrations.spec.ts checks.
+// It runs alone on a fresh stack (FOUNDRY_STACK_PRESS=1). With no provider a sample's document is accepted while a live
+// ontology of the workspace is a sample's, and an ontology that is not skips it; the fund's ontology left in the
+// workspace would make zz-integrations.spec.ts's upload of the Acme documents (which it expects refused for want of
+// a provider) accepted, so the spec does not run in the whole suite's flow.
 
 const models = !!process.env.FOUNDRY_STACK_MODELS;
 const out = "/out/findings-press";
@@ -35,7 +36,7 @@ test.describe.configure({ mode: "serial" });
 test.setTimeout(90 * 60_000);
 test.skip(
   !process.env.FOUNDRY_STACK_PRESS,
-  "set FOUNDRY_STACK_PRESS=1: the spec needs a stack whose only ontology is the fund's sample",
+  "set FOUNDRY_STACK_PRESS=1: the spec runs on a stack of its own (the fund's sample stays in the workspace)",
 );
 
 // upload puts the files of a fixture directory into a set, as the site does: create, PUT to the presigned URL, complete.
