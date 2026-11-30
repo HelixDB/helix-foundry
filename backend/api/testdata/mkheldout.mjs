@@ -20,6 +20,10 @@ const sets = [
     name: "drafts_heldout2",
     note: "Held-out goal texts, written after the drafter and never in its prompt, written before the drafter was last changed for the held-out misses. Measured in three runs at the end of round 4, not one; one run was low. Each answer is the set of company domains matching the intent at the fixture anchor. Not used by any gate.",
   },
+  {
+    name: "drafts_heldout3",
+    note: "Held-out goal texts, written in round 5 before any draft change of that round and before the second set's misses were read; each text has different wording, sectors and places from the first two sets. Each answer is the set of company domains matching the intent at the fixture anchor. Not used by any gate.",
+  },
 ];
 
 const args = process.argv.slice(2);
