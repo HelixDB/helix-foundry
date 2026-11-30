@@ -73,7 +73,7 @@ func TestWhatTheAlternativesDoNotShareStaysWithTheirDecision(t *testing.T) {
 	} {
 		h := huntOf(t, hunt)
 		before := lines(h.Alternatives[0].Anchor["decided"])
-		h.derive(w)
+		_ = h.derive(w)
 		assert.Len(t, h.Match, 1, name)
 		assert.Equal(t, before, lines(h.Alternatives[0].Anchor["decided"]), name)
 	}
