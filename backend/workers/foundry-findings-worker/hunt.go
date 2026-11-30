@@ -150,7 +150,16 @@ func (rc *runCtx) hunts(ctx context.Context) error {
 		return nil
 	}
 	if rc.rd.Spent() {
-		return &stopErr{model.FoundryFindingsDeferred, retryPaused, "the workspace's background Helix requests for today are spent"}
+		if rc.claim.Reason == model.FoundryFindingsHunt {
+			return &stopErr{model.FoundryFindingsDeferred, retryPaused, "the workspace's background Helix requests for today are spent"}
+		}
+		// a run that measured publishes what it found: the passes stay due and coverage says `budget` (plan §12)
+		rc.incomplete = true
+		for _, d := range due {
+			huntsTotal.WithLabelValues("paused").Inc()
+			rc.cov.Hunts = append(rc.cov.Hunts, huntOut{Goal: d.Goal.ID, Outcome: "paused", Reason: "budget"})
+		}
+		return nil
 	}
 	if err := rc.huntBase(ctx); err != nil {
 		return err

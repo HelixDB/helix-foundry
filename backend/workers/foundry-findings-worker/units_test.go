@@ -78,11 +78,11 @@ func TestDayBoundIsTheStoresCountPlusTheRuns(t *testing.T) {
 	assert.True(t, mk(DailyHelixRequests).Spent(), "the store says the day is spent")
 	b := mk(DailyHelixRequests - 1)
 	assert.False(t, b.Spent())
-	b.count(1)
+	b.count(context.Background(), 1)
 	assert.True(t, b.Spent(), "the run's own requests count on the store's total")
 	assert.Equal(t, uint32(1), b.Requests())
 	assert.Equal(t, uint32(1), progress.Load(), "and its lease renewal records them")
-	b.count(1 << 33)
+	b.count(context.Background(), 1<<33)
 	assert.Equal(t, uint32(1<<32-1), progress.Load(), "never past what the store holds")
 }
 

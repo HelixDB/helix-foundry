@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -119,6 +120,8 @@ type background struct {
 	// items are the read items answered, for the cost of a stage per item.
 	items uint64
 	calls int
+	// byPhase is requests by the part of the run that asked for them (inPhase).
+	byPhase map[string]uint64
 	// slowCalls is the calls in a row that ended slow, since the last that answered.
 	slowCalls int
 }
@@ -142,6 +145,21 @@ func (b *background) Spent() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.base+b.requests >= DailyHelixRequests
+}
+
+// RequestsByPhase is the requests this run has made, by the part of it that asked for them.
+func (b *background) RequestsByPhase() map[string]uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return maps.Clone(b.byPhase)
+}
+
+type phaseKey struct{}
+
+// inPhase names the part of the run (measure, hunts, ...) that the reads made under ctx belong to, so the run says
+// what its requests went to against the plan's bound for each.
+func inPhase(ctx context.Context, name string) context.Context {
+	return context.WithValue(ctx, phaseKey{}, name)
 }
 
 func (b *background) stampAt(asked findings.Day) findings.Stamp {
@@ -199,7 +217,7 @@ func (b *background) ReadAt(ctx context.Context, items []json.RawMessage, asked 
 			return Reply{}, err // refused before any request: it cost none
 		}
 		// A call that failed may still have sent requests; count what it can have cost.
-		b.count(uint64(len(items)))
+		b.count(ctx, uint64(len(items)))
 		if errors.As(err, &re) && re.Why == ReadSlow {
 			return b.slow(ctx, items, asked, re)
 		}
@@ -218,7 +236,7 @@ func (b *background) ReadAt(ctx context.Context, items []json.RawMessage, asked 
 	if err != nil {
 		return Reply{}, &ReadError{Why: ReadUnavailable, Err: err}
 	}
-	b.count(res.Helix)
+	b.count(ctx, res.Helix)
 	b.mu.Lock()
 	b.items += uint64(len(items))
 	b.slowCalls = 0
@@ -268,10 +286,18 @@ func (b *background) slow(ctx context.Context, items []json.RawMessage, asked fi
 // grpcOptions are the call options of every Read: a result is at most 3 MiB.
 var grpcOptions = []grpc.CallOption{grpc.MaxCallRecvMsgSize(8 << 20)}
 
-func (b *background) count(n uint64) {
+func (b *background) count(ctx context.Context, n uint64) {
+	phase, ok := ctx.Value(phaseKey{}).(string)
+	if !ok {
+		phase = "other"
+	}
 	b.mu.Lock()
 	b.requests += n
 	b.calls++
+	if b.byPhase == nil {
+		b.byPhase = map[string]uint64{}
+	}
+	b.byPhase[phase] += n
 	if b.progress != nil {
 		b.progress.Store(uint32(min(b.requests, 1<<32-1)))
 	}

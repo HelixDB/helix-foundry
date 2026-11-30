@@ -92,7 +92,11 @@ func (r *runner) run(ctx context.Context, claim *model.FoundryFindingsClaim) {
 	runsTotal.WithLabelValues(label).Inc()
 	helixRequests.Observe(float64(out.end.HelixRequests))
 	usdMicros.Observe(float64(out.end.USDMicros))
-	logger.Info("findings run ended", "outcome", label, "seconds", int(r.now().Sub(started).Seconds()), "requests", out.end.HelixRequests, "usd_micros", out.end.USDMicros)
+	var byPhase map[string]uint64
+	if rc.rd != nil {
+		byPhase = rc.rd.RequestsByPhase()
+	}
+	logger.Info("findings run ended", "outcome", label, "seconds", int(r.now().Sub(started).Seconds()), "requests", out.end.HelixRequests, "requests_by_phase", byPhase, "usd_micros", out.end.USDMicros)
 }
 
 // renew renews run id's lease every third of it until stop, recording the Helix requests the run
@@ -261,29 +265,29 @@ func (rc *runCtx) phases(ctx context.Context) error {
 	}
 	switch rc.claim.Reason {
 	case model.FoundryFindingsHunt:
-		if err := rc.hunts(ctx); err != nil {
+		if err := rc.hunts(inPhase(ctx, "hunts")); err != nil {
 			return err
 		}
 	default:
-		if err := rc.replays(ctx); err != nil {
+		if err := rc.replays(inPhase(ctx, "replays")); err != nil {
 			return err
 		}
-		if err := rc.measure(ctx); err != nil {
+		if err := rc.measure(inPhase(ctx, "measure")); err != nil {
 			return err
 		}
-		if err := rc.detect(ctx); err != nil {
+		if err := rc.detect(inPhase(ctx, "detect")); err != nil {
 			return err
 		}
 		if rc.claim.Reason != model.FoundryFindingsRecheck {
-			if err := rc.swarm(ctx); err != nil {
+			if err := rc.swarm(inPhase(ctx, "swarm")); err != nil {
 				return err
 			}
-			if err := rc.hunts(ctx); err != nil {
+			if err := rc.hunts(inPhase(ctx, "hunts")); err != nil {
 				return err
 			}
 		}
 	}
-	return rc.publish(ctx)
+	return rc.publish(inPhase(ctx, "publish"))
 }
 
 // prelude checks the run may go on and reads what every phase needs: the workspace's switch and
