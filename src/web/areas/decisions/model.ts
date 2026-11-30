@@ -1453,6 +1453,8 @@ export type CriterionCount = {
   count: number;
   // The source that fills it was unfilled: its count means nothing.
   unfilled: boolean;
+  // The dry run's read budget ran out: the count is unknown, not zero.
+  unread: boolean;
   samples: Sample[];
 };
 const criterionCount = (x: unknown, p: string): CriterionCount => {
@@ -1461,6 +1463,7 @@ const criterionCount = (x: unknown, p: string): CriterionCount => {
     name: text(o, "name", p),
     count: count(o, "count", p),
     unfilled: flag(o, "unfilled", p),
+    unread: flag(o, "unread", p),
     samples: list(o.samples, join(p, "samples"), sample),
   };
 };

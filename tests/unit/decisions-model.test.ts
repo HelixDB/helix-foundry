@@ -2011,6 +2011,7 @@ describe("parseDraft and parseDryRun", () => {
             counts: [
               count(),
               count({ name: "Success", unfilled: true, count: 0 }),
+              count({ name: "Later", unread: true, count: 0 }),
             ],
             warnings: ["Reads a current value"],
             usdMicros: "2500",
@@ -2022,7 +2023,8 @@ describe("parseDraft and parseDryRun", () => {
       criteriaJson: "{}",
       counts: [
         { name: "Match", count: 12, unfilled: false },
-        { name: "Success", unfilled: true, count: 0 },
+        { name: "Success", unfilled: true, unread: false, count: 0 },
+        { name: "Later", unfilled: false, unread: true, count: 0 },
       ],
       warnings: ["Reads a current value"],
       usdMicros: 2500,

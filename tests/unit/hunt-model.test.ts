@@ -34,12 +34,12 @@ const vc = (): Criteria => {
   if (!r.ok) throw new Error(r.error);
   return r.value;
 };
-const count = (name: string, n: number, unfilled = false): CriterionCount => ({
-  name,
-  count: n,
-  unfilled,
-  samples: [],
-});
+const count = (
+  name: string,
+  n: number,
+  unfilled = false,
+  unread = false,
+): CriterionCount => ({ name, count: n, unfilled, unread, samples: [] });
 const everyCount = (n = 5) =>
   [
     "thesis_sector",
@@ -126,6 +126,9 @@ describe("counts and the data caveat", () => {
     expect(countLine(count("a", 0, true), nounOf("Company"))).toBe(
       "No source fills this yet",
     );
+    expect(countLine(count("a", 0, false, true), nounOf("Company"))).toBe(
+      "Count unknown",
+    );
     expect(countsByName([count("a", 1)]).get("a")?.count).toBe(1);
   });
   it("makes nouns of type names", () => {
@@ -158,6 +161,14 @@ describe("counts and the data caveat", () => {
         ),
       ),
     ).toBe("success_empty");
+    expect(
+      dataCaveat(
+        vc(),
+        everyCount().map((c) =>
+          c.name === "later_round" ? count(c.name, 0, false, true) : c,
+        ),
+      ),
+    ).toBeUndefined();
     expect(dataCaveat(vc(), [])).toBeUndefined();
     const noSuccess = vc();
     noSuccess.alternatives.forEach((a) => (a.success = null));
@@ -239,6 +250,17 @@ describe("a draft for review", () => {
         ),
       ),
     ).toBe(false);
+    expect(
+      confirmable(
+        c,
+        undefined,
+        counts(
+          everyCount().map((x) =>
+            x.name === "seed_eu" ? count(x.name, 0, false, true) : x,
+          ),
+        ),
+      ),
+    ).toBe(true);
     expect(confirmable(c, undefined, counts(everyCount().slice(1)))).toBe(
       false,
     );

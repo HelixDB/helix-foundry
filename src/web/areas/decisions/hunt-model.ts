@@ -138,6 +138,7 @@ export function huntSubject(criteriaJson: string | undefined): string {
 export function countLine(c: CriterionCount | undefined, noun: Noun): string {
   if (!c) return "";
   if (c.unfilled) return "No source fills this yet";
+  if (c.unread) return "Count unknown";
   return plural(c.count, ...noun);
 }
 
@@ -175,7 +176,7 @@ export function dataCaveat(
   const by = countsByName(counts);
   return successes.some((s) => {
     const c = by.get(s.criterion.name);
-    return !!c && (c.unfilled || c.count === 0);
+    return !!c && (c.unfilled || (!c.unread && c.count === 0));
   })
     ? "success_empty"
     : undefined;
@@ -252,7 +253,9 @@ export function confirmable(
   if (!criteria.ok || refused?.kind === "check") return false;
   return criterionLines(criteria.value).every((l) => {
     const c = counts.get(l.criterion.name);
-    return !!c && (l.role !== "match" || (!c.unfilled && c.count > 0));
+    return (
+      !!c && (l.role !== "match" || (!c.unfilled && (c.unread || c.count > 0)))
+    );
   });
 }
 
