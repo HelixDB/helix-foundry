@@ -754,6 +754,48 @@ func (rc *runCtx) stated() findings.Stated {
 	return rc.statedProps
 }
 
+// deriveLead reads a subject's criteria a stage at a time and derives after each: the match and the first alternative,
+// then each next one only while none holds yet, so the reads of an alternative past the one that holds are never made.
+// have are the outcomes already read. A subject no alternative holds has every read made, as the re-check needs. read is
+// false when a read failed in a way that leaves the subject for a later run (leadReadErr); a stale load or a pause is err.
+func (rc *runCtx) deriveLead(ctx context.Context, g findings.Goal, h findings.Hunt, subject string, have map[findings.EvidenceID]findings.Outcome) (in findings.LeadInput, d findings.Derivation, read bool, err error) {
+	crit := h.Criteria
+	outcomes := maps.Clone(have)
+	if outcomes == nil {
+		outcomes = map[findings.EvidenceID]findings.Outcome{}
+	}
+	for n := 1; ; n++ {
+		reads, err := crit.SubjectReadsFor(subject, n)
+		if err != nil {
+			return in, d, false, err
+		}
+		var need []findings.SubjectRead
+		var items []json.RawMessage
+		for _, r := range reads {
+			if _, ok := outcomes[r.ID]; !ok {
+				need, items = append(need, r), append(items, r.Read)
+			}
+		}
+		if len(need) > 0 {
+			res, err := rc.readAll(ctx, items)
+			if err != nil {
+				return in, d, false, rc.leadReadErr(err)
+			}
+			for i, r := range need {
+				outcomes[r.ID] = res[i]
+			}
+		}
+		in = rc.leadInput(g, h, subject, outcomes)
+		in.Alts = n
+		if n >= len(crit.Alts) {
+			in.Alts = 0
+		}
+		if d, err = rc.derive(ctx, crit, in); err != nil || d.Candidate != nil || len(d.Undecided) > 0 || n >= len(crit.Alts) {
+			return in, d, true, err
+		}
+	}
+}
+
 // subjectReads reads every criterion query of a subject (at most 16) at a day, by evidence id, but those the caller
 // has the outcomes of already (have: the reads that name its identity).
 func (rc *runCtx) subjectReads(ctx context.Context, crit findings.Criteria, subject string, asked findings.Day, have map[findings.EvidenceID]findings.Outcome) (map[findings.EvidenceID]findings.Outcome, error) {
@@ -805,14 +847,12 @@ func (rc *runCtx) recheckLead(ctx context.Context, g findings.Goal, h findings.H
 		held[l.subject] = true
 		return nil
 	}
-	outcomes, err := rc.subjectReads(ctx, h.Criteria, l.subject, rc.asked, nil)
-	if err != nil {
-		return rc.leadReadErr(err)
-	}
-	in := rc.leadInput(g, h, l.subject, outcomes)
-	d, err := rc.derive(ctx, h.Criteria, in)
+	in, d, read, err := rc.deriveLead(ctx, g, h, l.subject, nil)
 	if err != nil {
 		return fmt.Errorf("lead %s: %w", l.f.Fingerprint, err)
+	}
+	if !read {
+		return nil
 	}
 	switch {
 	case len(d.Undecided) > 0:
@@ -928,19 +968,14 @@ func (rc *runCtx) proveLeads(ctx context.Context, g findings.Goal, h findings.Hu
 				proven++
 				continue
 			}
-			outcomes, err := rc.subjectReads(ctx, h.Criteria, s.ID, rc.asked, named)
-			if err != nil {
-				if e := rc.leadReadErr(err); e != nil {
-					return e
-				}
-				continue
-			}
-			proven++
-			in := rc.leadInput(g, h, s.ID, outcomes)
-			d, err := rc.derive(ctx, h.Criteria, in)
+			_, d, read, err := rc.deriveLead(ctx, g, h, s.ID, named)
 			if err != nil {
 				return fmt.Errorf("subject %s: %w", s.ID, err)
 			}
+			if !read {
+				continue
+			}
+			proven++
 			if d.Candidate == nil {
 				if len(d.Undecided) > 0 {
 					proven-- // a read of the subject or a cite went unanswered: the next run proves it

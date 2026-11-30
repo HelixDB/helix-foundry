@@ -670,7 +670,8 @@ func rederive(c Candidate, b Lead, run Run) *Rejected {
 	if rej != nil {
 		return rej
 	}
-	reads, err := crit.SubjectReads(b.Subject.ID)
+	// the alternatives up to the one that held: the later ones are read only when the earlier ones do not hold
+	reads, err := crit.SubjectReadsFor(b.Subject.ID, int(b.Alt)+1)
 	if err != nil {
 		return reject(OffCriteria, "%v", err)
 	}
@@ -692,7 +693,7 @@ func rederive(c Candidate, b Lead, run Run) *Rejected {
 	}
 	in := LeadInput{Goal: b.Goal, Rev: b.CriteriaRev, Subject: b.Subject,
 		Stamp:    Stamp{LoadID: run.LoadID, VersionID: run.VersionID, State: run.State, AskedOn: run.AskedOn},
-		Outcomes: outcomes, Names: run.names(), Fills: run.Fills}
+		Outcomes: outcomes, Names: run.names(), Fills: run.Fills, Alts: int(b.Alt) + 1}
 	if c.Facts != nil {
 		in.Facts = *c.Facts
 		in.Facts.DocsOnly = false // what the cites say, not what the candidate claims

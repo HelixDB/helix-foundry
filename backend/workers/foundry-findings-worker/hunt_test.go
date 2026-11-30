@@ -76,14 +76,18 @@ func TestHuntReadsAreTheCriteriasOwn(t *testing.T) {
 	}
 	crit, err := findings.ParseCriteria([]byte(vcCriteria()))
 	require.NoError(t, err)
-	reads, err := crit.SubjectReads("c1")
-	require.NoError(t, err)
 	sent := map[string]bool{}
 	for _, it := range fx.read.itemsRead() {
 		sent[it] = true
 	}
-	for _, r := range reads {
-		assert.True(t, sent[compact(string(r.Read))], "the read of %s was sent as confirmed", r.ID)
+	// the alternatives are read in order, each only while none before it holds: c1 holds the first, c4 the second
+	for subject, alts := range map[string]int{"c1": 1, "c4": 2} {
+		reads, err := crit.SubjectReads(subject)
+		require.NoError(t, err)
+		for _, r := range reads {
+			want := r.Alt < alts
+			assert.Equal(t, want, sent[compact(string(r.Read))], "the read of %s of %s, sent as confirmed or not at all", r.ID, subject)
+		}
 	}
 }
 

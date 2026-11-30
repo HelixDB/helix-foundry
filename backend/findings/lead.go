@@ -26,8 +26,17 @@ type SubjectRead struct {
 // SubjectReads are the reads that decide whether subject is a lead, one per criterion
 // query (at most 16), match first.
 func (c Criteria) SubjectReads(subjectID string) ([]SubjectRead, error) {
+	return c.SubjectReadsFor(subjectID, 0)
+}
+
+// SubjectReadsFor are the reads of the match and of the first alts alternatives (0: all of them): the alternatives
+// are tried in order, so a later one is read only when the earlier ones do not hold.
+func (c Criteria) SubjectReadsFor(subjectID string, alts int) ([]SubjectRead, error) {
 	var out []SubjectRead
 	for _, rc := range c.all() {
+		if alts > 0 && rc.Alt >= alts {
+			continue
+		}
 		for i, q := range rc.Any {
 			q, err := WithIDs(q, []string{subjectID})
 			if err != nil {
@@ -224,6 +233,8 @@ type LeadInput struct {
 	Facts    LeadFacts
 	// Stated is which props the version's extractions may state; nil cites every prop of the match.
 	Stated Stated
+	// Alts is how many alternatives the outcomes hold the reads of, and Derive considers (0: all of them).
+	Alts int
 }
 
 // AltResult is how one alternative fared.
@@ -258,7 +269,7 @@ type Derivation struct {
 // as periods) is kept. A criterion's date is the latest across every `Any` branch's first
 // row, not the first branch that hits.
 func (c Criteria) Derive(in LeadInput) (Derivation, error) {
-	reads, err := c.SubjectReads(in.Subject.ID)
+	reads, err := c.SubjectReadsFor(in.Subject.ID, in.Alts)
 	if err != nil {
 		return Derivation{}, err
 	}
@@ -369,6 +380,9 @@ func (c Criteria) Derive(in LeadInput) (Derivation, error) {
 
 	// alternatives, in order
 	for ai, alt := range c.Alts {
+		if in.Alts > 0 && ai >= in.Alts {
+			break
+		}
 		res := AltResult{Name: alt.Name}
 		anchorCrit := alt.Anchor.criterion()
 		anchorRC := roles[anchorCrit.Name]
