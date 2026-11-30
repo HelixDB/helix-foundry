@@ -1338,8 +1338,10 @@ try {
 // ---------------------------------------------------------------- SQL
 
 // The tables as acme-db serves them: typed, each keyed, and linked by
-// foreign keys as their ids link them. An empty value is NULL. Foundry
-// reads them as acme_reader, which can only select.
+// foreign keys as their ids link them. An empty value is NULL, and a column
+// is NOT NULL unless some row leaves it empty (an unpaid invoice's paid_on),
+// as a real schema would declare it. Foundry reads them as acme_reader,
+// which can only select.
 const SCHEMA = {
   accounts: {
     key: ["account_id"],
@@ -1381,8 +1383,9 @@ const SCHEMA = {
     types: { active_users: "integer", jobs_scheduled: "integer" },
   },
 };
+const empty = (v) => v === null || v === undefined || v === "";
 const literal = (v, type) =>
-  v === null || v === undefined || v === ""
+  empty(v)
     ? "NULL"
     : type === "integer" || type.startsWith("numeric")
       ? String(v)
@@ -1400,7 +1403,8 @@ const sql = [
       `CREATE TABLE ${name} (`,
       [
         ...cols.map(
-          (c) => `  ${c} ${type(c)}${t.key.includes(c) ? " NOT NULL" : ""}`,
+          (c) =>
+            `  ${c} ${type(c)}${rows.some((r) => empty(r[c])) ? "" : " NOT NULL"}`,
         ),
         `  PRIMARY KEY (${t.key.join(", ")})`,
         ...Object.entries(t.refs ?? {}).map(
