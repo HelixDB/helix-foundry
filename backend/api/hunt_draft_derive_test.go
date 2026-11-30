@@ -373,12 +373,52 @@ func TestAHuntTooLongForTheRecordsIsAskedOfTheCompanyAlone(t *testing.T) {
 	}
 	h := huntOf(t, `{"subject":"Company","match":[{"name":"r","any":[`+strings.Join(anys, ",")+`]}],"alternatives":[]}`)
 	h.readTwins(w)
+	h.dropLinkedTwins(w)
 	assert.Len(t, h.Match[0].Any, 9, "the company's own record only")
 	require.Len(t, h.notes, 1)
 	assert.Contains(t, h.notes[0], "own record only")
 
 	h = huntOf(t, `{"subject":"Company","match":[{"name":"r","any":[`+anys[0]+`]}],"alternatives":[]}`)
 	h.readTwins(w)
+	h.dropLinkedTwins(w)
 	assert.Len(t, h.Match[0].Any, 2)
 	assert.Empty(t, h.notes)
+}
+
+func TestSpellingsTheDataLacksDoNotCrowdOutTheRecordsThatKeepAPlace(t *testing.T) {
+	// four spellings of a place, of which the data holds one, beside the rest of a hunt: the three that are dropped
+	// anyway are no reason to give up asking each deal
+	goal := "US dev tools companies that sat in our CRM, that we never decided on and never spoke to in the last six months, that later raised 5 million or more"
+	w := vcWorld(t, goal, draftValues{
+		"Company": {
+			"sector":               {Complete: true, Values: []string{"devtools", "Devtools", "Developer Tools", "dev tools"}},
+			"region":               {Complete: true, Values: []string{"US", "EU"}},
+			"region_at_first_seen": {Complete: true, Values: []string{"US", "EU"}},
+		},
+		"Deal":         {"region_at_decision": {Complete: true, Values: []string{"US", "EU"}}},
+		"FundingRound": {"amount_currency": {Complete: true, Values: []string{"USD", "EUR", "GBP"}}},
+	})
+	spelled := func(prop, value string) string {
+		return fmt.Sprintf(`{"start":{"type":"Company","where":[{"prop":%q,"op":"=","value":%q}]},"steps":[]}`, prop, value)
+	}
+	round := func(cur string) string {
+		return `{"start":{"type":"Company","where":[]},"steps":[{"via":"raised","dir":"out","to":"FundingRound","where":[{"prop":"amount","op":">=","value":5000000},{"prop":"amount_currency","op":"=","value":"` + cur + `"}]}],"date":{"at":1,"prop":"announced_on"}}`
+	}
+	act := func(name, said, prop string) string {
+		return `{"name":"` + name + `","said":"` + said + `","any":[{"start":{"type":"Company","where":[]},"steps":[{"via":"deal_for","dir":"in","to":"Deal","where":[{"prop":"` + prop + `","op":"not_null"}]}]}]}`
+	}
+	sketch := `{"subject":"Company","identity":"domain","match":[
+	 {"name":"region","any":[` + strings.Join([]string{spelled("region", "US"), spelled("region", "us"), spelled("region", "USA"), spelled("region", "United States")}, ",") + `]},
+	 {"name":"sector","any":[` + strings.Join([]string{spelled("sector", "devtools"), spelled("sector", "Devtools"), spelled("sector", "Developer Tools"), spelled("sector", "dev tools")}, ",") + `]}],
+	 "alternatives":[{"name":"missed","anchor":{"known":{"name":"in_crm","any":[{"start":{"type":"Company","where":[]},"steps":[],"date":{"at":0,"prop":"created_at"}}]}},
+	  "absent":[` + act("no_decision", "decided on", "decided_on") + `,` + act("no_contact", "spoke to", "last_interaction_on") + `],
+	  "success":{"name":"raised","any":[` + round("USD") + `,` + round("EUR") + `,` + round("GBP") + `]}}]}`
+	got, err := parseDraft(w, json.RawMessage(sketch))
+	require.NoError(t, err)
+	var words []string
+	for _, l := range got.criteria.Words(findings.PlainNames{}) {
+		words = append(words, findings.SegmentsText(l.Segments))
+	}
+	assert.Contains(t, strings.Join(words, "\n"), "Deal whose region_at_decision is US", "each deal is asked the place too")
+	assert.NotContains(t, strings.Join(got.warnings, "\n"), "own record only")
 }

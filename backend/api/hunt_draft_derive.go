@@ -205,16 +205,6 @@ func (h *draftAnswer) readTwins(w draftWorld) {
 		}
 		h.Match[first].Any, h.Match[i].Any, parts[first].by = merged, nil, by
 	}
-	// a hunt of more queries than a hunt may hold is asked of each subject's own record only: the linked records are the
-	// ones the budget gives up, and the person is told
-	if h.queryCount() > findings.MaxCriteriaQueries {
-		for i := range h.Match {
-			if h.Match[i].Any != nil && len(parts[i].by[""]) > 0 && len(dedupe(parts[i].by[""])) < len(h.Match[i].Any) {
-				h.Match[i].Any = dedupe(parts[i].by[""])
-				h.notes = []string{"what the company was when first seen is read from its own record only: asking each deal too would have made the hunt longer than it may be"}
-			}
-		}
-	}
 	h.Match = slices.DeleteFunc(h.Match, func(c draftCriterion) bool { return c.Any == nil })
 }
 
