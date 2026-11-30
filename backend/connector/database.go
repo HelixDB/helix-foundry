@@ -10,14 +10,14 @@ import (
 	"strings"
 )
 
-// DatabaseSettings are a Postgres or MySQL source's connection settings; the
+// DatabaseSettings are a Postgres, MySQL or SQL Server source's connection settings; the
 // password is the connector's secret.
 type DatabaseSettings struct {
 	Host     string `json:"host"`
 	Port     int    `json:"port"`
 	Database string `json:"database"`
 	User     string `json:"user"`
-	// Schema scopes a Postgres source; MySQL uses Database.
+	// Schema scopes a Postgres or SQL Server source; MySQL uses Database.
 	Schema string `json:"schema,omitempty"`
 	// Tables limits the sync to these tables; empty means every table.
 	Tables     []string `json:"tables,omitempty"`
@@ -143,8 +143,8 @@ func (s DatabaseSettings) tlsConfig() *tls.Config {
 }
 
 var (
-	tlsFailureRE  = regexp.MustCompile(`(?i)certificate|tls|ssl|x509`)
-	authFailureRE = regexp.MustCompile(`(?i)password|denied|auth`)
+	tlsFailureRE  = regexp.MustCompile(`(?i)certificate|tls|\bssl|x509`)
+	authFailureRE = regexp.MustCompile(`(?i)password|denied|auth|login failed`)
 )
 
 // connectFailure turns a driver error into a message the customer can act on;

@@ -138,6 +138,7 @@ export const kinds: MockKind[] = [
   { name: "attio", displayName: "Attio", requiresPro: false },
   { name: "postgres", displayName: "PostgreSQL", requiresPro: true },
   { name: "mysql", displayName: "MySQL", requiresPro: true },
+  { name: "mssql", displayName: "SQL Server", requiresPro: true },
   { name: "s3", displayName: "Amazon S3", requiresPro: true },
   { name: "events", displayName: "API source", requiresPro: false },
 ];
@@ -2831,13 +2832,25 @@ const acme: DbTable[] = (() => {
   );
 })();
 
-function dbTable(t: DbTable, kind: "postgres" | "mysql"): ConnectorTable {
+type DbKind = "postgres" | "mysql" | "mssql";
+// SQL Server's name for a fixture column's PostgreSQL type.
+const MSSQL_TYPES: Record<string, string> = {
+  integer: "int",
+  text: "nvarchar",
+  uuid: "uniqueidentifier",
+  boolean: "bit",
+  "timestamp with time zone": "datetimeoffset",
+};
+const mssqlType = (pg: string) =>
+  MSSQL_TYPES[pg] || pg.replace(/^numeric/, "decimal");
+
+function dbTable(t: DbTable, kind: DbKind): ConnectorTable {
   return {
     name: t.name,
     columns: t.columns.map(
       ([name, pg, my, nullable]): ConnectorColumn => ({
         name,
-        type: kind === "postgres" ? pg : my,
+        type: kind === "postgres" ? pg : kind === "mysql" ? my : mssqlType(pg),
         ...(nullable ? { nullable } : {}),
       }),
     ),
@@ -2855,7 +2868,7 @@ const PRIVATE_HOST =
   /^(localhost|.*\.localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.|\[?::1\]?$|\[?f[cd])/i;
 
 function prepareDatabase(
-  kind: "postgres" | "mysql",
+  kind: DbKind,
   c: DatabaseConnectorConfig,
 ): DatabaseConnectorConfig | SourceError {
   const host = (c.host || "").trim(),
@@ -2866,7 +2879,7 @@ function prepareDatabase(
   if (!database) return invalid("enter the database name");
   if (!user) return invalid("enter the database user");
   if (!c.password) return invalid("enter the database password");
-  const port = c.port || (kind === "postgres" ? 5432 : 3306);
+  const port = c.port || { postgres: 5432, mysql: 3306, mssql: 1433 }[kind];
   if (port < 1 || port > 65535)
     return invalid("the database port must be between 1 and 65535");
   const schema = (c.schema || "").trim();
@@ -2884,7 +2897,9 @@ function prepareDatabase(
     port,
     database,
     user,
-    ...(kind === "postgres" ? { schema: schema || "public" } : {}),
+    ...(kind === "mysql"
+      ? {}
+      : { schema: schema || (kind === "postgres" ? "public" : "dbo") }),
     ...(tables.length ? { tables } : {}),
     ...(c.disableTls ? { disableTls: true } : {}),
     ...(c.ca ? { ca: c.ca } : {}),
@@ -2892,7 +2907,7 @@ function prepareDatabase(
 }
 
 function discoverDatabase(
-  kind: "postgres" | "mysql",
+  kind: DbKind,
   s: DatabaseConnectorConfig,
   password: string,
 ): ConnectorDiscovery | SourceError {
@@ -2909,7 +2924,7 @@ function discoverDatabase(
       "authentication failed; check the username, password and read permissions, then test again",
     );
   const all =
-    kind === "mysql" || s.schema === "public"
+    kind === "mysql" || s.schema === (kind === "postgres" ? "public" : "dbo")
       ? (s.database === ACME_DATABASE ? acme : shop)
           .map((t) => dbTable(t, kind))
           .sort((a, b) => a.name.localeCompare(b.name))
@@ -3603,10 +3618,16 @@ export function prepare(
       };
     }
     case "postgres":
-    case "mysql": {
+    case "mysql":
+    case "mssql": {
       const s = prepareDatabase(kind, raw);
       if ("code" in s) return s;
-      const settings = kind === "postgres" ? { postgres: s } : { mysql: s };
+      const settings =
+        kind === "postgres"
+          ? { postgres: s }
+          : kind === "mysql"
+            ? { mysql: s }
+            : { mssql: s };
       return {
         kind,
         settings,
@@ -3665,13 +3686,13 @@ export function discover(
       },
       settings: s,
     };
-  if ("postgres" in s || "mysql" in s) {
-    const kind = "postgres" in s ? "postgres" : "mysql",
-      d = discoverDatabase(
-        kind,
-        "postgres" in s ? s.postgres : s.mysql,
-        src.secret,
-      );
+  if ("postgres" in s || "mysql" in s || "mssql" in s) {
+    const d =
+      "postgres" in s
+        ? discoverDatabase("postgres", s.postgres, src.secret)
+        : "mysql" in s
+          ? discoverDatabase("mysql", s.mysql, src.secret)
+          : discoverDatabase("mssql", s.mssql, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if (src.secret.includes("bad"))
@@ -3938,7 +3959,7 @@ export function hint(src: Source) {
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   // An Attio token has no prefix: only its last four characters.
   if (src.kind === "attio") return keyHint(src.secret, 0);
-  return src.kind === "postgres" || src.kind === "mysql"
+  return src.kind === "postgres" || src.kind === "mysql" || src.kind === "mssql"
     ? "password set"
     : keyHint(
         src.secret,
@@ -3967,7 +3988,14 @@ export function syncTables(src: Source): SyncedSnapshot[] | string {
   if ("s3" in s) return syncS3(s.s3, found.discovery);
   if ("posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays)
     return "table events has more than 2000000 rows; choose fewer tables";
-  const db = "postgres" in s ? s.postgres : "mysql" in s ? s.mysql : undefined;
+  const db =
+    "postgres" in s
+      ? s.postgres
+      : "mysql" in s
+        ? s.mysql
+        : "mssql" in s
+          ? s.mssql
+          : undefined;
   const chosen = db?.tables?.length ? new Set(db.tables) : undefined;
   const objects = db
     ? db.database === ACME_DATABASE

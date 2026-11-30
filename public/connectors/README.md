@@ -2,6 +2,10 @@ PostgreSQL mark from Devicon v2.17.0 (MIT).
 Source: https://github.com/devicons/devicon/tree/v2.17.0
 Original file: icons/postgresql/postgresql-original.svg. See LICENSE.
 
+SQL Server mark from Devicon v2.17.0 (MIT), unmodified; its grey and red read on light and dark backgrounds, so it has no dark variant.
+Source: https://github.com/devicons/devicon/tree/v2.17.0
+Original file: icons/microsoftsqlserver/microsoftsqlserver-original.svg. See LICENSE.
+
 Amazon S3 SVG supplied by the user, from Terence Eden / SuperTiny.
 Source: https://icon-icons.com/icon/amazon/130997
 License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/

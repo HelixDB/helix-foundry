@@ -50,7 +50,7 @@ export function ProGate({
           <p>
             {canManage(role)
               ? (pitch ??
-                `Pro adds PostgreSQL, MySQL and S3 to ${name} for ${PLAN_PRICE.pro} a month.`)
+                `Pro adds PostgreSQL, MySQL, SQL Server and S3 to ${name} for ${PLAN_PRICE.pro} a month.`)
               : `Ask an owner or admin of ${name} to upgrade it to Pro.`}
           </p>
         )}

@@ -140,6 +140,7 @@ describe("connector kinds", () => {
       "attio:true",
       "postgres:true",
       "mysql:true",
+      "mssql:true",
       "s3:true",
       "events:true",
     ]);
@@ -158,6 +159,7 @@ describe("connector kinds", () => {
       "attio:true",
       "postgres:false",
       "mysql:false",
+      "mssql:false",
       "s3:false",
       "events:true",
     ]);

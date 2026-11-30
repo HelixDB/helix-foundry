@@ -603,6 +603,31 @@ test("shows the WFE's reasons for bad credentials and unreachable hosts", async 
   await expect(form.getByRole("alert")).toHaveText(
     "authentication failed; check the username, password and read permissions, then test again",
   );
+
+  // SQL Server has PostgreSQL's fields, with its own port and schema.
+  await form.getByRole("button", { name: "← All sources" }).click();
+  await form.getByRole("button", { name: "SQL Server", exact: true }).click();
+  await expect(form.locator(".connection-guide")).toContainText(
+    "GRANT SELECT ON SCHEMA::dbo TO foundry_readonly;",
+  );
+  await expect(form.getByLabel("Port", { exact: true })).toHaveValue("1433");
+  await expect(form.getByLabel("Schema", { exact: true })).toHaveAttribute(
+    "placeholder",
+    "dbo",
+  );
+  await form.getByLabel("Host", { exact: true }).fill("sql.example.com");
+  await form.getByLabel("Database", { exact: true }).fill("app");
+  await form.getByLabel("Username", { exact: true }).fill("foundry_readonly");
+  await form.getByLabel("Password", { exact: true }).fill("wrong");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(form.getByRole("alert")).toHaveText(
+    "authentication failed; check the username, password and read permissions, then test again",
+  );
+  await form.getByLabel("Password", { exact: true }).fill("right-password");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(
+    form.getByRole("button", { name: "Connect and sync" }),
+  ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toHaveCount(0);
   await expect(page).toHaveURL(/\/data$/);
@@ -656,7 +681,7 @@ test("offers databases once the workspace upgrades to Foundry Pro", async ({
   const gate = dialog(page).getByRole("note");
   await expect(gate).toContainText("PostgreSQL connections need Foundry Pro");
   await expect(gate).toContainText(
-    "Pro adds PostgreSQL, MySQL and S3 to Globex",
+    "Pro adds PostgreSQL, MySQL, SQL Server and S3 to Globex",
   );
   await expect(
     gate.getByRole("link", { name: "Upgrade to Pro" }),
@@ -736,7 +761,7 @@ test("offers databases on Foundry Max, as on Pro", async ({ page }) => {
 
   await startFirstOntology(page);
   await openOnboardingPicker(page);
-  for (const name of ["PostgreSQL", "MySQL", "Amazon S3"])
+  for (const name of ["PostgreSQL", "MySQL", "SQL Server", "Amazon S3"])
     await expect(
       dialog(page).getByRole("button", { name, exact: true }),
     ).not.toHaveAccessibleDescription(/Needs Foundry Pro/);

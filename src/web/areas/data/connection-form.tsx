@@ -34,6 +34,7 @@ import {
   hasCredential,
   hasTableChoice,
   isDatabase,
+  type DatabaseKind,
   keySummary,
   relatedTables,
   signInConfig,
@@ -114,19 +115,25 @@ const keyFields: Record<
 };
 
 type Field = { key: string; label: string; placeholder?: string };
-const databaseFields = (kind: "postgres" | "mysql"): Field[] => [
+const databaseFields = (kind: DatabaseKind): Field[] => [
   { key: "host", label: "Host", placeholder: "db.example.com" },
   {
     key: "port",
     label: "Port",
-    placeholder: kind === "mysql" ? "3306" : "5432",
+    placeholder: { postgres: "5432", mysql: "3306", mssql: "1433" }[kind],
   },
   { key: "database", label: "Database", placeholder: "app" },
   { key: "user", label: "Username", placeholder: "foundry_readonly" },
   { key: "password", label: "Password" },
-  ...(kind === "postgres"
-    ? [{ key: "schema", label: "Schema", placeholder: "public" }]
-    : []),
+  ...(kind === "mysql"
+    ? []
+    : [
+        {
+          key: "schema",
+          label: "Schema",
+          placeholder: kind === "postgres" ? "public" : "dbo",
+        },
+      ]),
 ];
 
 export function ConnectionForm({
@@ -164,9 +171,11 @@ export function ConnectionForm({
           ? stored.postgres.tables
           : "mysql" in stored
             ? stored.mysql.tables
-            : "s3" in stored
-              ? stored.s3.tables
-              : undefined)) ||
+            : "mssql" in stored
+              ? stored.mssql.tables
+              : "s3" in stored
+                ? stored.s3.tables
+                : undefined)) ||
       [],
     storedKey = !!stored && "s3" in stored && "keys" in stored.s3;
   const roleOff = !setup?.principalArn;
@@ -899,7 +908,7 @@ export function ConnectionForm({
             onChange={change}
           />
         )}
-        {(form.kind === "postgres" || form.kind === "mysql") &&
+        {isDatabase(form.kind) &&
           databaseFields(form.kind).map(({ key, label, placeholder }) => (
             <label key={key}>
               {label}
@@ -945,7 +954,9 @@ export function ConnectionForm({
                   />
                 </label>
               )}
-              {(form.kind === "postgres" || form.kind === "mysql") && (
+              {(form.kind === "postgres" ||
+                form.kind === "mysql" ||
+                form.kind === "mssql") && (
                 <>
                   <label className="span2">
                     Encryption

@@ -59,7 +59,7 @@ message FoundryCatalogPlan {
 // ConnectorKind is one type of Helix Foundry data source.
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
-  // google, databuddy, attio, postgres, mysql, s3 or events.
+  // google, databuddy, attio, postgres, mysql, mssql, s3 or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -178,7 +178,7 @@ message DatabaseConnectorConfig {
   string user = 4;
   // Write-only.
   string password = 5;
-  // PostgreSQL only; empty means public.
+  // PostgreSQL (empty means public) and SQL Server (empty means dbo).
   string schema = 6;
   // Tables to sync; empty means every table.
   repeated string tables = 7;
@@ -346,6 +346,7 @@ message ConnectorConfig {
     GoogleWorkspaceConnectorConfig google = 16;
     DatabuddyConnectorConfig databuddy = 17;
     AttioConnectorConfig attio = 18;
+    DatabaseConnectorConfig mssql = 19;
   }
 }
 

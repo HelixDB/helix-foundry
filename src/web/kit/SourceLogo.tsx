@@ -29,6 +29,7 @@ const logoFiles: Record<string, string> = {
   s3: "s3",
   postgres: "postgresql",
   mysql: "mysql-wordmark",
+  mssql: "mssql",
   neon: "neon",
   supabase: "supabase",
 };
@@ -50,6 +51,7 @@ const labels: Record<string, string> = {
   events: "API source",
   postgres: "PostgreSQL",
   mysql: "MySQL",
+  mssql: "SQL Server",
   neo4j: "Neo4j",
   neon: "Neon",
   supabase: "Supabase",

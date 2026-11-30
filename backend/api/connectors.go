@@ -643,6 +643,8 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, settings, secret = "postgres", databaseSettings(k.Postgres), k.Postgres.GetPassword()
 	case *foundryv1.ConnectorConfig_Mysql:
 		name, settings, secret = "mysql", databaseSettings(k.Mysql), k.Mysql.GetPassword()
+	case *foundryv1.ConnectorConfig_Mssql:
+		name, settings, secret = "mssql", databaseSettings(k.Mssql), k.Mssql.GetPassword()
 	case *foundryv1.ConnectorConfig_S3:
 		c := k.S3
 		s3 := connector.S3Settings{Bucket: c.GetBucket(), Prefix: c.GetPrefix(), Region: c.GetRegion(), Tables: c.GetTables()}
@@ -755,7 +757,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}}}, nil
 	case "attio":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Attio{Attio: &foundryv1.AttioConnectorConfig{}}}, nil
-	case "postgres", "mysql":
+	case "postgres", "mysql", "mssql":
 		var d connector.DatabaseSettings
 		if err := json.Unmarshal(settings, &d); err != nil {
 			return nil, err
@@ -767,8 +769,11 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		if d.CDC != nil {
 			db.Cdc = &foundryv1.DatabaseCDCConfig{Enabled: d.CDC.Enabled, Publication: d.CDC.Publication, ServerId: d.CDC.ServerID}
 		}
-		if kind == "postgres" {
+		switch kind {
+		case "postgres":
 			return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Postgres{Postgres: db}}, nil
+		case "mssql":
+			return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Mssql{Mssql: db}}, nil
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Mysql{Mysql: db}}, nil
 	case "s3":

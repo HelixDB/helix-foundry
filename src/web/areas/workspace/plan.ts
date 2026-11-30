@@ -47,7 +47,7 @@ export const PLAN_PRICE: Record<Tier, string> = {
  */
 export const PLAN_FEATURES: Record<Tier, readonly string[]> = {
   free: [
-    "Every connector, PostgreSQL, MySQL, S3 and API sources included",
+    "Every connector, PostgreSQL, MySQL, SQL Server, S3 and API sources included",
     "Daily syncs and synced tables",
     "Ontology generation and versions",
   ],
