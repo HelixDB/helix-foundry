@@ -28,7 +28,8 @@ import (
 
 const (
 	// draftCalls is the most model calls one draft makes: one, and one more
-	// for an answer that doesn't read or fails the check.
+	// for an answer that doesn't read or fails the check, or else for the
+	// lookup of the spellings of a category (plan §3, §12: at most 2).
 	draftCalls = 2
 	// draftRetryWait is the wait before the second call.
 	draftRetryWait = time.Second
