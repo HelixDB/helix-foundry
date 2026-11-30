@@ -7,7 +7,8 @@ fixture=$1; ai=$2; keep=$3
 dump=test-results/findings-record
 mkdir -p "$dump"
 sh tests/stack/slots/proofwatch.sh "$dump" &
-(until docker logs helix-foundry-stack-foundry-1 >/dev/null 2>&1; do sleep 2; done
+# the log is followed once the container runs: following one that compose has only created ends at once with nothing
+(until [ "$(docker inspect -f '{{.State.Running}}' helix-foundry-stack-foundry-1 2>/dev/null)" = true ]; do sleep 2; done
  docker logs -f --timestamps helix-foundry-stack-foundry-1 > "/logs/foundry-$keep.log" 2>&1) &
 t0=$(date +%s); echo "=== record $keep start $(date -u +%H:%MZ)"
 if [ "$ai" = model ]; then with_key sh scripts/findings-record.sh --fixture "$fixture" --ai model; rc=$?

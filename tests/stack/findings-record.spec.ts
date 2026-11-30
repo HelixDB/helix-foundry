@@ -46,10 +46,12 @@ const path = (...p: string[]) => join(process.cwd(), ...p);
 // phase, the criteria pass (H1: plan §12, at most 5,000 anchor rows, 15 min at 1 request/s), the full re-check of up to
 // 100 open leads on a new load (at most 16 reads each, so about 27 min at 1 request/s) and with the model the hunter's
 // 15 min wall and a minute to end (swarm.HunterWall). Observed: the 400 fund 9 + 18 + 4 min; the 5k fund's run 1 with
-// its pass 36 min and a run with a pass and 20 open leads 41 min.
+// its pass 36 min and a run with a pass and 20 open leads 41 min. The 400 fund's pass alone, with no model, took 27 min
+// on the base snapshot, 29 min a week on and over 30 min two weeks on (the criteria pass and the re-check together may
+// take 15 + 27), so the pass is waited for as long as a run.
 const runMinutes = process.env.FINDINGS_RECORD_SCALE === "5k" ? 90 : 60;
 const huntPassMinutes =
-  (process.env.FINDINGS_RECORD_SCALE === "5k" ? 90 : 30) + (model ? 16 : 0);
+  (process.env.FINDINGS_RECORD_SCALE === "5k" ? 90 : 60) + (model ? 16 : 0);
 
 test.describe.configure({ mode: "serial" });
 // A hunt over the 400-company fund takes ~20 minutes a run on the box, and a recording is several; the 5k fund's eight
