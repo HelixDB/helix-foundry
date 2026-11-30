@@ -15,8 +15,10 @@
 #                                                 made, not a new load of the same data: the same state a run measures, fewer loads
 #   scripts/findings-record.sh --fixture vc --runs 2
 #                                                 the loads a snapshot is recorded after (default 4 for Acme, 3 for the fund,
-#                                                 8 for the 5k fund): all the fund's runs fall on one day of the workspace's
+#                                                 and ⌈hits/20⌉ - 2 = 6 for the 5k fund): all the fund's runs fall on one day of the workspace's
 #                                                 20,000 background Helix requests, and three a snapshot can pass it
+#                                                 FINDINGS_RECORD_RUNS (and so --runs) at 5k replaces the loops the hits give
+#                                                 (⌈hits/20⌉ - 2): it bypasses that derivation and is for a short try only
 #   scripts/findings-record.sh --fixture vc --snapshots vc+7d
 #                                                 only these snapshots of the fund (vc, vc+7d, vc+14d, comma separated), each
 #                                                 recorded as its own run of the recorder: a workspace's day is 20,000 requests
