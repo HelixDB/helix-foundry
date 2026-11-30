@@ -55,10 +55,11 @@ const huntPassMinutes =
   (process.env.FINDINGS_RECORD_SCALE === "5k" ? 90 : 60) + (model ? 16 : 0);
 
 test.describe.configure({ mode: "serial" });
-// A hunt over the 400-company fund takes ~20 minutes a run on the box, and a recording is several; the 5k fund's eight
-// iterations make two runs of about 40 minutes each.
+// A hunt over the 400-company fund takes ~20 minutes a run on the box, and a recording is several. The 5k fund's seven
+// passes cost about 28,000 background requests at 1 a second, over a UTC day's 20,000 (plan §12): the recording waits
+// for the day to change (dayRoom), so it spans up to three UTC days.
 test.setTimeout(
-  (process.env.FINDINGS_RECORD_SCALE === "5k" ? 16 : 8) * 60 * 60_000,
+  (process.env.FINDINGS_RECORD_SCALE === "5k" ? 72 : 12) * 60 * 60_000,
 );
 test.skip(!record, "FINDINGS_RECORD=acme|vc records the fixtures");
 
