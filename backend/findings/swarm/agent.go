@@ -41,9 +41,8 @@ type AgentReport struct {
 	Refused  []string
 	Refusal  string
 	Sections SectionSpend
-	// FlipReads are the Read calls code made for a decision's removal flips, outside the model's allowance, and
-	// CounterFlips the removal flips it made for a population the model cited no explain of.
-	FlipReads, CounterFlips int
+	// FlipReads are the impact reads code made for a decision's removal flips, outside the model's allowance.
+	FlipReads int
 }
 
 // Result is a swarm run's outcome. Only model work ever stops early: the detectors' findings are untouched.
@@ -220,9 +219,8 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 			if err != nil {
 				return a.refused(&rep, proposals, "bad_proposal", err)
 			}
-			a.decisionReads, a.impacts = 0, 0
+			a.impacts = 0
 			a.addRemovalFlips(ctx, &c)
-			a.addPopulationFlips(ctx, &c)
 			if a.fatal != "" {
 				return toolResult{end: true}
 			}
@@ -256,7 +254,7 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 		stop = StopRefused
 	}
 	rep.Stop, rep.Calls, rep.Reads, rep.Invalid, rep.Spent, rep.Sections = stop, a.calls, a.reads, a.invalid, purse.Spent(), a.sections
-	rep.FlipReads, rep.CounterFlips = a.flipReads, a.counterFlips
+	rep.FlipReads = a.flipReads
 	if stop == StopStarved {
 		rep.Starve = &Starve{PartAgent, a.starve}
 	}

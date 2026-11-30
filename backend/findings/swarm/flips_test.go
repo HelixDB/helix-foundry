@@ -155,3 +155,43 @@ func TestARepeatedPremiseIsOneRemovalFlip(t *testing.T) {
 		t.Fatalf("%d flips: %+v", len(flips), flips)
 	}
 }
+
+// A decision has three impact reads, however many premises its rule rests on, and they are not the model's reads.
+func TestADecisionHasThreeImpactReadsOutsideTheModelsAllowance(t *testing.T) {
+	was := agentLimits
+	agentLimits.Reads = 2
+	t.Cleanup(func() { agentLimits = was })
+	tree := `{"kind":"explain","root":0,"steps":[
+		{"pred":"late_payer","args":[{"type":"Invoice","id":"i1"}],"via":"derived"},
+		{"pred":"test:a","args":[{"type":"Invoice","id":"i1"}],"via":"property","test":"status = overdue"},
+		{"pred":"test:b","args":[{"type":"Invoice","id":"i1"}],"via":"property","test":"amount_usd > 5"},
+		{"pred":"test:c","args":[{"type":"Invoice","id":"i1"}],"via":"property","test":"kind = card"},
+		{"pred":"test:d","args":[{"type":"Invoice","id":"i1"}],"via":"property","test":"region = north"}]}`
+	w := newWorld()
+	w.put(json.RawMessage(`{"explain":`+explainItem+`}`), json.RawMessage(tree))
+	leaves, err := findings.Leaves(json.RawMessage(tree))
+	if err != nil || len(leaves) != 4 {
+		t.Fatalf("%v %v", leaves, err)
+	}
+	for _, l := range leaves {
+		read, _ := findings.ImpactRead(l, "late_payer")
+		w.put(read, impactAnswer(true))
+	}
+	ask := &scripted{steps: []step{
+		turn(1, 1, use("explain", `{"items":[`+explainItem+`]}`)),
+		turn(1, 1, use("query", queryCall())),
+		turn(1, 1, use("propose", mustJSON(t, holdsDecision()))),
+	}}
+	env, _, _ := testEnv(w, ask, concede())
+	res, err := RunSwarm(context.Background(), env, Input{Signals: scored(flagSignal(t))})
+	if err != nil || len(res.Proposals) != 1 {
+		t.Fatalf("%v, %d proposals", err, len(res.Proposals))
+	}
+	v, _ := isVerified(res.Proposals[0].Verdict)
+	if n := len(v.Candidate.Body.(findings.Decision).Flips); n != findings.MaxImpactReads {
+		t.Fatalf("%d flips", n)
+	}
+	if a := res.Agents[0]; a.FlipReads != findings.MaxImpactReads || a.Reads != 2 {
+		t.Fatalf("code's reads %d, the model's %d", a.FlipReads, a.Reads)
+	}
+}
