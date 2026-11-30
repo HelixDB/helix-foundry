@@ -93,7 +93,7 @@ describe("the list", () => {
       agent: "FOUNDRY_FINDING_AGENT_STATE_RAN",
       askedOn: "2026-04-03",
     });
-    expect(JSON.parse(run.countsJson!)).toMatchObject({ measured: 42 });
+    expect(JSON.parse(run.countsJson!)).toMatchObject({ measured: 57 });
     // Words are the detectors', numbers chips to their evidence.
     const breaks = all.find((f) => f.family.endsWith("BREAKS"))!;
     expect(text(breaks)).toBe(
