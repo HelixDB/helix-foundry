@@ -148,3 +148,18 @@ func TestTheLookupFailsSoftAndIsBounded(t *testing.T) {
 	assert.Empty(t, modelCloser(context.Background(), b, strings.Repeat("g", 9_000), &spent)("area", []string{"a", "b"}, []string{"a"}))
 	assert.Empty(t, m2.requests, "a lookup the draft's reserve cannot pay for is not made")
 }
+
+func TestAPropertyKeptAsItWasIsNotLookedUp(t *testing.T) {
+	w := vcWorld(t, "x", draftValues{"Company": {
+		"region_at_first_seen": {Complete: true, Values: []string{"EU", "UK", "US"}},
+		"region":               {Complete: true, Values: []string{"EU", "Europe", "UK"}},
+	}})
+	asked := 0
+	w.close = func(string, []string, []string) []string { asked++; return []string{"UK"} }
+	for _, prop := range []string{"region_at_first_seen", "region"} {
+		h := huntOf(t, `{"subject":"Company","match":[{"name":"p","any":[{"start":{"type":"Company","where":[{"prop":"`+prop+`","op":"=","value":"EU"}]},"steps":[]}]}],"alternatives":[]}`)
+		h.closeCategories(w)
+		assert.Equal(t, []string{`Company[` + prop + ` = "EU"]`}, lines(h.Match[0]), prop)
+	}
+	assert.Zero(t, asked, "the place is read from the records that keep it, in their own spelling")
+}

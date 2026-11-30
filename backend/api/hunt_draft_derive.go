@@ -64,6 +64,7 @@ func (q *draftQuery) conditions(visit func(typ string, w *draftCondition)) {
 // decision to the match, then read from each record that keeps it), then the
 // spellings, then the branches that can't match, then the periods and numbers of the words.
 func (h *draftAnswer) derive(w draftWorld) error {
+	h.fixDatePositions(w)
 	h.closeCategories(w)
 	if err := h.expandValueLists(w); err != nil {
 		return err
@@ -76,6 +77,10 @@ func (h *draftAnswer) derive(w draftWorld) error {
 	h.expandSpellings(w)
 	h.expandCurrencies(w)
 	if err := h.bindPeriods(w); err != nil {
+		return err
+	}
+	h.dropLinkedTwins(w)
+	if err := h.checkQueryCount(); err != nil {
 		return err
 	}
 	return h.checkWords(w)
@@ -842,4 +847,70 @@ func emptyWarnings(c findings.Criteria, counts []huntCount) []string {
 		}
 	}
 	return out
+}
+
+// fixDatePositions points a query's date at the deepest record of its path that has the date property it names, when it
+// says a position the path does not reach or a record without the property: the property says which record dates the row.
+func (h *draftAnswer) fixDatePositions(w draftWorld) {
+	h.criteria(func(role string, c *draftCriterion) {
+		for i := range c.Any {
+			q := &c.Any[i]
+			if q.Date == nil {
+				continue
+			}
+			types := q.types()
+			isDate := func(at int) bool {
+				ty := w.schema.Types[types[at]].Props[q.Date.Prop]
+				return ty == findings.PropDate || ty == findings.PropDateTime
+			}
+			if int(q.Date.At) < len(types) && isDate(int(q.Date.At)) {
+				continue
+			}
+			for at := len(types) - 1; at >= 0; at-- {
+				if isDate(at) {
+					q.Date.At = uint(at)
+					break
+				}
+			}
+		}
+	})
+}
+
+// checkQueryCount refuses a hunt that, once its spellings, currencies and records are written out, holds more queries
+// than a hunt may, in words that say what grew: the model wrote fewer.
+func (h *draftAnswer) checkQueryCount() error {
+	if n := h.queryCount(); n > findings.MaxCriteriaQueries {
+		return fmt.Errorf("the hunt holds %d queries once each spelling, currency and record that keeps a fact is asked; at most %d: write fewer branches, or fewer alternatives that repeat what comes after", n, findings.MaxCriteriaQueries)
+	}
+	return nil
+}
+
+// dropLinkedTwins takes out of the match the queries that read a property the subject keeps as it was from a linked
+// record, where the subject's own record is asked too, when the hunt holds more queries than a hunt may: the linked
+// records are the ones the budget gives up, and the person is told.
+func (h *draftAnswer) dropLinkedTwins(w draftWorld) {
+	if h.queryCount() <= findings.MaxCriteriaQueries {
+		return
+	}
+	own, linked := twinSources(w, h.Subject)
+	if len(own.props) == 0 {
+		return
+	}
+	dropped := false
+	for i := range h.Match {
+		var kept []draftQuery
+		for _, q := range h.Match[i].Any {
+			src, ok := q.twinStep(h.Subject, linked)
+			if ok && len(q.Steps) == 1 && !slices.ContainsFunc(q.Steps[0].Where, func(c draftCondition) bool { _, twin := src.subjectProp(c.Prop); return !twin }) {
+				continue
+			}
+			kept = append(kept, q)
+		}
+		if len(kept) > 0 && len(kept) < len(h.Match[i].Any) {
+			h.Match[i].Any, dropped = kept, true
+		}
+	}
+	if dropped {
+		h.notes = append(h.notes, "what the company was when first seen is read from its own record only: asking each deal too would have made the hunt longer than it may be")
+	}
 }
