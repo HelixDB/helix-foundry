@@ -750,16 +750,19 @@ func TestRequireAI(t *testing.T) {
 	}
 	base := docs.deps.DB
 	docStore.ontologies["ont-own"] = &foundrymodel.FoundryOntology{ID: "ont-own", WorkspaceID: "ws-1", Name: "Own", ProjectID: "proj-1", TenantID: "tenant-9"}
-	for name, c := range map[string]struct {
+	// in order: a document accepted once is not asked again
+	for _, c := range []struct {
+		name string
 		by   map[string]string
 		want bool
 	}{
 		// the replay misses on every call of an ontology that is no sample's
-		"no sample's ontology":               {map[string]string{"ont-1": "", "ont-own": ""}, false},
-		"the sample's ontology":              {map[string]string{"ont-1": sample.VC, "ont-own": sample.VC}, true},
-		"the sample's beside one of its own": {map[string]string{"ont-1": sample.VC, "ont-own": ""}, true},
-		"one of its own listed first":        {map[string]string{"ont-1": "", "ont-own": sample.VC}, true},
+		{"no sample's ontology", map[string]string{"ont-1": "", "ont-own": ""}, false},
+		{"the sample's ontology", map[string]string{"ont-1": sample.VC, "ont-own": sample.VC}, true},
+		{"the sample's beside one of its own", map[string]string{"ont-1": sample.VC, "ont-own": ""}, true},
+		{"one of its own listed first", map[string]string{"ont-1": "", "ont-own": sample.VC}, true},
 	} {
+		name := c.name
 		docs.deps.DB = sampleGenerations{Store: base, by: c.by}
 		err := complete(shippedDoc())
 		if got := reason(err) != "FOUNDRY_AI_NOT_CONFIGURED"; got != c.want {

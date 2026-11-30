@@ -253,14 +253,16 @@ type ScreenRead struct {
 	Criterion string
 	Branch    int
 	Alt       int
-	// Dates says this read folds the latest date of the criterion's date column; else it counts.
-	Dates bool
-	Read  json.RawMessage
+	// Dates says this read folds the latest date of the criterion's date column; Rank that it folds the greatest
+	// number of the criteria's rank column; else it counts.
+	Dates, Rank bool
+	Read        json.RawMessage
 }
 
 // ScreenReads are the reads that screen a page of at most 100 subjects: per criterion query one
 // entity-grouped count with start.ids set, and for the anchor and every success branch an
-// entity-grouped `max` of its date column, so the "after" test is decided at the screen.
+// entity-grouped `max` of its date column, so the "after" test is decided at the screen. A criteria with a Rank also
+// folds the greatest of the rank column, so the survivors are proven in the order the rank scores them.
 func (c Criteria) ScreenReads(ids []string) ([]ScreenRead, error) {
 	if len(ids) == 0 || len(ids) > ScreenPage {
 		return nil, fmt.Errorf("a screen takes 1 to %d subjects, not %d", ScreenPage, len(ids))
@@ -276,7 +278,7 @@ func (c Criteria) ScreenReads(ids []string) ([]ScreenRead, error) {
 			if err != nil {
 				return nil, err
 			}
-			make1 := func(ret any, dates bool) error {
+			make1 := func(ret any, dates, rank bool) error {
 				var m map[string]json.RawMessage
 				if err := json.Unmarshal(base, &m); err != nil {
 					return err
@@ -291,15 +293,18 @@ func (c Criteria) ScreenReads(ids []string) ([]ScreenRead, error) {
 					return err
 				}
 				suffix := "count"
-				if dates {
+				switch {
+				case dates:
 					suffix = "date"
+				case rank:
+					suffix = "rank"
 				}
-				out = append(out, ScreenRead{ID: fmt.Sprintf("%s.%d.%s", rc.Name, i, suffix), Role: rc.Role, Criterion: rc.Name, Branch: i, Alt: rc.Alt, Dates: dates, Read: read})
+				out = append(out, ScreenRead{ID: fmt.Sprintf("%s.%d.%s", rc.Name, i, suffix), Role: rc.Role, Criterion: rc.Name, Branch: i, Alt: rc.Alt, Dates: dates, Rank: rank, Read: read})
 				return nil
 			}
 			// the entities at the query's last position, counted for each subject: a subject with none has no group
 			count := map[string]any{"fns": []string{"count"}, "at": len(q.Steps), "prop": "name", "group_by": map[string]any{"at": 0}, "limit": ScreenPage}
-			if err := make1(map[string]any{"aggregate": count}, false); err != nil {
+			if err := make1(map[string]any{"aggregate": count}, false, false); err != nil {
 				return nil, err
 			}
 			if rc.Date != nil {
@@ -308,8 +313,17 @@ func (c Criteria) ScreenReads(ids []string) ([]ScreenRead, error) {
 					return nil, err
 				}
 				agg := map[string]any{"fns": []string{"max"}, "at": at, "prop": prop, "group_by": map[string]any{"at": 0}, "limit": ScreenPage}
-				if err := make1(map[string]any{"aggregate": agg}, true); err != nil {
+				if err := make1(map[string]any{"aggregate": agg}, true, false); err != nil {
 					return nil, err
+				}
+			}
+			if c.Rank != nil && c.Rank.Criterion == rc.Name && q.Return.Rows != nil && int(c.Rank.Col) < len(q.Return.Rows.Columns) {
+				col := q.Return.Rows.Columns[c.Rank.Col]
+				if col.Prop != nil {
+					agg := map[string]any{"fns": []string{"max"}, "at": col.At, "prop": *col.Prop, "group_by": map[string]any{"at": 0}, "limit": ScreenPage}
+					if err := make1(map[string]any{"aggregate": agg}, false, true); err != nil {
+						return nil, err
+					}
 				}
 			}
 		}
@@ -342,6 +356,9 @@ type Screened struct {
 	// success day is nil when the alternative has no success.
 	AnchorDay  Day
 	SuccessDay *Day
+	// Rank is the greatest of the criteria's rank column over the subject's rows of its criterion (0 with no Rank
+	// or none read): survivors are proven largest first, newest first among equals.
+	Rank float64
 }
 
 // OnImportDay says the screen alone settles a subject that passed: the latest day of the anchor, or of the success,
@@ -380,7 +397,25 @@ func (c Criteria) Screen(ids []string, outcomes map[string]Outcome) ([]Screened,
 		dates    map[string]*Period
 	}
 	info := map[string]*branchInfo{}
+	// the greatest rank number of each subject over the branches that answered: a failed fold only leaves the order
+	ranks := map[string]float64{}
 	for _, r := range reads {
+		if r.Rank {
+			if a, ok := outcomes[r.ID].(Answered); ok && !a.Unfilled {
+				if g, err := a.Groups(); err == nil {
+					for _, grp := range g.Groups {
+						v := grp.Value
+						if m := grp.Results["max"]; m != nil {
+							v = m
+						}
+						if grp.Entity != nil && v != nil {
+							ranks[grp.Entity.ID] = max(ranks[grp.Entity.ID], *v)
+						}
+					}
+				}
+			}
+			continue
+		}
 		key := fmt.Sprintf("%s.%d", r.Criterion, r.Branch)
 		bi := info[key]
 		if bi == nil {
@@ -454,7 +489,7 @@ func (c Criteria) Screen(ids []string, outcomes map[string]Outcome) ([]Screened,
 	}
 	out := make([]Screened, 0, len(ids))
 	for _, id := range ids {
-		s := Screened{ID: id, Verdict: ScreenFail, Alt: -1}
+		s := Screened{ID: id, Verdict: ScreenFail, Alt: -1, Rank: ranks[id]}
 		matchUnknown, matchFail := false, false
 		for _, m := range c.Match {
 			switch pres(m.Name, branches[m.Name], id) {
@@ -526,7 +561,8 @@ func (c Criteria) Screen(ids []string, outcomes map[string]Outcome) ([]Screened,
 	return out, nil
 }
 
-// Survivors are the screened subjects that pass or are undecided, newest first, at most n.
+// Survivors are the screened subjects that pass or are undecided, the greatest rank number first (none: all equal),
+// then newest first, at most n.
 func Survivors(screened []Screened, n int) []Screened {
 	var out []Screened
 	for _, s := range screened {
@@ -535,6 +571,9 @@ func Survivors(screened []Screened, n int) []Screened {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Rank != out[j].Rank {
+			return out[i].Rank > out[j].Rank
+		}
 		if out[i].Date != out[j].Date {
 			return out[i].Date > out[j].Date
 		}

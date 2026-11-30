@@ -1620,6 +1620,8 @@ const HUNT = {
       success: { name: "later_round_known", any: [succUsd()], date: 1 },
     },
   ],
+  // at 5k the largest later round (column 3, its amount) comes first: the plan's "high value" leads are graded there
+  ...(BIG && { rank: { criterion: "later_round", col: 3, scale: "10000000" } }),
 };
 // The founder-path alternative a hunter proposes (V6).
 const PATH_ALT = {
