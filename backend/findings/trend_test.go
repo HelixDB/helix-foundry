@@ -53,6 +53,10 @@ func TestSeriesFromAnswer(t *testing.T) {
 		sd, err := e.seriesData(FromShare{FromAnswer{E: "p"}, FromAnswer{E: "t"}}, nil)
 		require.NoError(t, err)
 		require.InDelta(t, 25, sd.obs.At(0).V, 1e-12, "a share is in percent, so the effect floors mean points")
+		require.True(t, sd.obs.percent, "a share is marked as percent: no per-bucket floor of counts applies to it")
+		counted, err := e.seriesData(FromAnswer{E: "p"}, nil)
+		require.NoError(t, err)
+		require.False(t, counted.obs.percent)
 	})
 	t.Run("a fold leaves a bucket with none as a gap", func(t *testing.T) {
 		ga := json.RawMessage(`{"kind":"query","query_echo":{"return":{"aggregate":{"group_by":{"at":0,"prop":"d","bucket":{"grain":"quarter","from":"2024-01-01","to":"2025-01-01"}}}}},"result":{"kind":"fold","groups":[{"key":"2024-Q1","results":{"count":3,"sum":10.5},"values":3},{"key":"2024-Q3","results":{"count":0,"sum":null},"values":0},{"key":"2024-Q4","results":{"count":2,"sum":12},"values":2}],"total_groups":3,"total":{"results":{"count":5,"sum":22.5},"values":5}}}`)
