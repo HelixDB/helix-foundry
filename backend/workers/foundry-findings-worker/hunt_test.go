@@ -398,8 +398,10 @@ func TestAnchorPagesResumeFromTheCursor(t *testing.T) {
 	w := &world{}
 	start := findings.MustDay("2010-01-01")
 	for i := 0; i < 5300; i++ {
-		// no company fits the thesis: the pass screens and finds nothing, which is what is measured here
-		w.companies = append(w.companies, company{id: fmt.Sprintf("c%05d", i), domain: fmt.Sprintf("d%05d.example", i), passed: start.Add(i).String()})
+		// no company fits the thesis: the pass screens and finds nothing, which is what is measured here; each is both
+		// passed and known, so both anchor branches read rows
+		day := start.Add(i).String()
+		w.companies = append(w.companies, company{id: fmt.Sprintf("c%05d", i), domain: fmt.Sprintf("d%05d.example", i), passed: day, known: day})
 	}
 	fx := huntFixture(t, w)
 	fx.run(model.FoundryFindingsHunt)
@@ -416,6 +418,7 @@ func TestAnchorPagesResumeFromTheCursor(t *testing.T) {
 	var cur2 huntCursor
 	require.NoError(t, json.Unmarshal(*fx2.db.huntsDone[0].Cursor, &cur2))
 	assert.True(t, cur2.Seeds["0.0"].Done, "the next pass reads the rest")
+	assert.True(t, cur2.Seeds["1.0"].Done, "the second anchor really reads its 5,300 rows")
 	assert.Equal(t, uint32(10600), cur2.Reached, "5,300 rows of each of the two anchors (passed, known)")
 	assert.Equal(t, cur2.Reached, cur2.Of, "both anchors' rows are counted into the cycle's total, the one the first pass never reached too")
 }

@@ -247,6 +247,7 @@ func (w *world) answer(item string) (string, bool) {
 				matching = filterCompanies(matching, func(c company) bool { d, _ := c.presence(crit, value); return d <= last })
 			}
 		}
+		total := len(matching) // the rows that match the seed (and its keyset condition), before the page
 		if rows.Offset < len(matching) {
 			matching = matching[rows.Offset:]
 		} else {
@@ -259,7 +260,7 @@ func (w *world) answer(item string) (string, bool) {
 		for i, c := range matching {
 			out[i] = cellsOf(c)
 		}
-		return queryAnswer(fmt.Sprintf(`{"kind":"rows","rows":[%s],"total":%d}`, strings.Join(out, ","), len(w.companies))), true
+		return queryAnswer(fmt.Sprintf(`{"kind":"rows","rows":[%s],"total":%d}`, strings.Join(out, ","), total)), true
 	case read.Query.Return["rows"] != nil: // a subject's own read
 		var out []string
 		for _, id := range ids {
