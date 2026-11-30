@@ -65,10 +65,6 @@ code does the rest:
   A refusal lists the words it found: write it again without them.
   Do nothing is added for you. Say what to do, not what the data shows.
 - A change names its two reads in "before" and "after" and its direction in "dir".
-- A routed signal is already published by its detector, in words that name what it counts. Do not propose its own
-  numbers again: a sentence of agent.share, agent.change or agent.gap names nothing of what it counts, so it is worse
-  than the detector's. Propose what the signal does not say (an action on it, a comparison from reads of your own)
-  or call nothing.
 - If nothing is worth a person's time, call nothing. Prefer that to a weak finding.
 
 Reads. Every read costs; you have a few, and every model call counts: make the reads you need together in one
