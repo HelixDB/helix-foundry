@@ -77,6 +77,18 @@ func TestScreenFoldsTheRankAndOrdersSurvivorsByIt(t *testing.T) {
 		}
 		require.Equal(t, []string{"c2", "c3", "c1"}, order(got))
 	})
+	t.Run("a negative number ranks below none read", func(t *testing.T) {
+		// c1, the oldest, has no row in the fold; c2 and c3 hold numbers below 0
+		out["later_round.0.rank"] = screenOutcome(rankGroups("c2", "-5", "c3", "-2"))
+		got, err := c.Screen(ids, out)
+		require.NoError(t, err)
+		rank := map[string]float64{}
+		for _, s := range got {
+			rank[s.ID] = s.Rank
+		}
+		require.Equal(t, map[string]float64{"c1": 0, "c2": -5, "c3": -2}, rank)
+		require.Equal(t, []string{"c1", "c3", "c2"}, order(got), "a negative number is a number: it does not stand at 0")
+	})
 	t.Run("no Rank, no fold", func(t *testing.T) {
 		reads, err := vcCriteria(t).ScreenReads(ids)
 		require.NoError(t, err)

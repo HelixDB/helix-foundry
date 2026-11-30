@@ -356,8 +356,10 @@ type Screened struct {
 	// success day is nil when the alternative has no success.
 	AnchorDay  Day
 	SuccessDay *Day
-	// Rank is the greatest of the criteria's rank column over the subject's rows of its criterion (0 with no Rank
-	// or none read): survivors are proven largest first, newest first among equals.
+	// Rank is the greatest number of the criteria's rank column over the subject's rows of its criterion, as it is
+	// (a negative number is below 0); 0 where none was read (no Rank, a fold that failed, no row). Survivors are
+	// proven largest first, newest first among equals. A lead's own score (leadMagnitude) takes a number below 0 for
+	// none and scores by recency.
 	Rank float64
 }
 
@@ -397,7 +399,8 @@ func (c Criteria) Screen(ids []string, outcomes map[string]Outcome) ([]Screened,
 		dates    map[string]*Period
 	}
 	info := map[string]*branchInfo{}
-	// the greatest rank number of each subject over the branches that answered: a failed fold only leaves the order
+	// the greatest rank number of each subject over the branches that answered, a negative one included (it sorts
+	// below a subject none was read of, which stands at 0): a failed fold only leaves the order
 	ranks := map[string]float64{}
 	for _, r := range reads {
 		if r.Rank {
@@ -409,7 +412,9 @@ func (c Criteria) Screen(ids []string, outcomes map[string]Outcome) ([]Screened,
 							v = m
 						}
 						if grp.Entity != nil && v != nil {
-							ranks[grp.Entity.ID] = max(ranks[grp.Entity.ID], *v)
+							if cur, seen := ranks[grp.Entity.ID]; !seen || *v > cur {
+								ranks[grp.Entity.ID] = *v
+							}
 						}
 					}
 				}
