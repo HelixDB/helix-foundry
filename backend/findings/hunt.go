@@ -639,6 +639,40 @@ func MissTests(matched ...Measure) int {
 	return n
 }
 
+// MissFloor is the fewest groups a miss pattern's level may span: the groups of at least GroupMin rows in the reads its
+// proof holds. The level spans every column the pass tested, so a proof's own column bounds it from below, never fixes it.
+func MissFloor(p Proof) int {
+	n := 0
+	for _, ev := range p.Evidence {
+		n = max(n, MissTests(Measure{Outcome: Answered{Answer: ev.Answer, Unfilled: ev.Unfilled}}))
+	}
+	return n
+}
+
+// MissLevel is the number of groups a stored miss pattern was held to: the least m of at least MissFloor(p) whose z_open
+// is the one its claim states. It is false when the claim states a level below the floor or none.
+func MissLevel(p Proof) (int, bool) {
+	var stated *Num
+	for _, cl := range p.Claims {
+		tp, ok := cl.V.(TwoProp)
+		if k, isConst := tp.AtLeast.(Const); ok && isConst && k.Name == "z_open" {
+			if v, isNum := k.V.(Num); isNum {
+				stated = &v
+			}
+		}
+	}
+	if stated == nil {
+		return 0, false
+	}
+	lo := max(MissFloor(p), 1)
+	m := lo + sort.Search(math.MaxUint16-lo+1, func(i int) bool {
+		v, _ := ConstValue("z_open", lo+i)
+		return v.D.Cmp(stated.D) >= 0
+	})
+	v, _ := ConstValue("z_open", m)
+	return m, m <= math.MaxUint16 && v.D.Equal(stated.D)
+}
+
 // MissPattern is the insight "Passes owned by X became leads 4× as often as the fund's average": a two-proportion test
 // (z ≥ z_open at the Bonferroni level over the groups tested, group n ≥ GroupMin, ≥ 5 leads) of each group's lead
 // rate against the rest, replayable from its two reads and the number of groups tested. The sentence's multiple is

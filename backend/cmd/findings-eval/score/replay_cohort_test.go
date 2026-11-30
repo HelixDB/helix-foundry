@@ -74,8 +74,9 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 }
 
 // missRecording is a recording whose hunt published a miss pattern: the finding's proof holds its two reads (one
-// partner's passes and the leads among them), and the hunt tested `tests` groups.
-func missRecording(t *testing.T, tests uint32, flintLeads, restLeads int) Recording {
+// partner's passes and the leads among them), which the hunt stated at the level of `tests` groups. A pair of reads that
+// is no pattern at that level has no claims to state one: the finding holds its reads alone.
+func missRecording(t *testing.T, tests int, flintLeads, restLeads int) Recording {
 	t.Helper()
 	read := func(ids int) json.RawMessage {
 		list := make([]string, ids)
@@ -100,9 +101,19 @@ func missRecording(t *testing.T, tests uint32, flintLeads, restLeads int) Record
 		require.NoError(t, err)
 		ev = append(ev, x)
 	}
-	proof, err := findings.MarshalProof(findings.Proof{Evidence: ev})
+	reads := findings.Proof{Evidence: ev}
+	if in, ok := findings.MissReads("g1", reads); ok {
+		in.Run = findings.Run{LoadID: "load-1", VersionID: "v1", State: stamp.State, AskedOn: asked, MissTests: tests}
+		for _, m := range []*findings.Measure{&in.Matched, &in.Leads} {
+			m.State, m.VersionID, m.AskedOn = stamp.State, "v1", asked
+		}
+		if sigs := findings.MissPattern(in); len(sigs) == 1 {
+			reads = sigs[0].Candidate().Proof
+		}
+	}
+	proof, err := findings.MarshalProof(reads)
 	require.NoError(t, err)
-	return Recording{Name: "vc", AskedOn: "2026-10-27", LoadID: "load-1", LoadRev: 1, Version: "v1", Coverage: &HuntCoverage{MissTests: tests},
+	return Recording{Name: "vc", AskedOn: "2026-10-27", LoadID: "load-1", LoadRev: 1, Version: "v1",
 		Published: []Published{
 			{Fingerprint: "a", Kind: "insight", Family: "hunt", Origin: "detector", Status: "new", Goal: "g1", Text: "a pattern", Proof: proof},
 			{Fingerprint: "b", Kind: "lead", Family: "hunt", Origin: "seeded", Status: "new", Text: "a lead"},
@@ -119,12 +130,12 @@ func TestReplayRederivesThePublishedMissPattern(t *testing.T) {
 	require.Contains(t, rep.Observed[0].Text, "Passes owned by Flint Partner became leads")
 }
 
-// A published entry is no evidence: the replay finds a pattern only in the reads the worker made, at the level of the
-// groups it tested.
+// A published entry is no evidence: the replay finds a pattern only in the reads the worker made, at the level its own
+// claim states, which may not be below the groups those reads hold.
 func TestReplayDoesNotObserveAForgedMissPattern(t *testing.T) {
 	forged := Recording{Name: "vc", AskedOn: "2026-10-27", LoadID: "load-1", LoadRev: 1, Version: "v1", Coverage: &HuntCoverage{MissTests: 6},
 		Published: []Published{{Fingerprint: "a", Kind: "insight", Family: "hunt", Origin: "detector", Status: "new", Goal: "g1",
-			Text: "Passes owned by Flint Partner became leads 4.5× as often as the fund's average (79% of 29)."}}}
+			Text: "Passes with owner Flint Partner became leads 4.5× as often as the fund's average (79% of 29)."}}}
 	rep, err := forged.Replay()
 	require.NoError(t, err)
 	require.Empty(t, rep.Observed, "a published entry with no reads")
@@ -144,11 +155,44 @@ func TestReplayDoesNotObserveAForgedMissPattern(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, rep.Observed)
 	})
+	t.Run("a level below the groups its reads hold", func(t *testing.T) {
+		// the reads hold 2 groups of at least GroupMin rows: a claim of z_open(1) is the level of one group
+		rec := missRecording(t, 2, 19, 4)
+		proof, err := findings.ParseProof(rec.Published[0].Proof)
+		require.NoError(t, err)
+		require.Equal(t, 2, findings.MissFloor(proof))
+		one, ok := findings.ConstValue("z_open", 1)
+		require.True(t, ok)
+		for i, cl := range proof.Claims {
+			if tp, ok := cl.V.(findings.TwoProp); ok {
+				tp.AtLeast = findings.Const{Name: "z_open", V: one}
+				proof.Claims[i].V = tp
+			}
+		}
+		rec.Published[0].Proof, err = findings.MarshalProof(proof)
+		require.NoError(t, err)
+		rep, err := rec.Replay()
+		require.NoError(t, err)
+		require.Empty(t, rep.Observed, "a stated level of 1 against a read of 2 testable groups")
+	})
 	t.Run("answers that do not make a pattern", func(t *testing.T) {
 		rep, err := missRecording(t, 6, 12, 11).Replay()
 		require.NoError(t, err)
 		require.Empty(t, rep.Observed, "48% against 31% is no pattern")
 	})
+}
+
+// A later hunt run that tested nothing overwrites the recording's last coverage with a miss level of 0: the pattern a
+// pass published keeps the level its own claim states.
+func TestReplayTakesTheMissLevelFromTheFindingNotTheLastRun(t *testing.T) {
+	rec := missRecording(t, 6, 19, 4)
+	for _, last := range []*HuntCoverage{nil, {}, {MissTests: 1}, {MissTests: 600}} {
+		rec.Coverage = last
+		rep, err := rec.Replay()
+		require.NoError(t, err)
+		require.Len(t, rep.Observed, 1)
+		require.True(t, rep.Observed[0].Verified)
+	}
 }
 
 // The partner the fixture plants is a pattern the plan's own rule finds, at the level of the groups the engine would

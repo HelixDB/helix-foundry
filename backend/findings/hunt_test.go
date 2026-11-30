@@ -273,6 +273,27 @@ func TestMissPattern(t *testing.T) {
 			require.True(t, ok, "z_open of %d tests is not the level of 6 groups", wrong)
 			require.Equal(t, BadConst, rej.Reason)
 		}
+		// a level of 1 is below the 2 groups the pattern's own read holds, whatever the run states: the claim is consistent
+		// with the stated level and still refused
+		for _, stated := range []int{0, 1} {
+			forged := MissPattern(MissIn{Run: missRun(max(stated, 1)), Goal: "g1", Prop: "owner", Matched: many, Leads: lead})
+			require.Len(t, forged, 1)
+			r.MissTests = stated
+			rej, ok := Gate(forged[0].Candidate(), r).(Rejected)
+			require.True(t, ok, "stated level %d", stated)
+			require.Equal(t, BadConst, rej.Reason)
+		}
+		require.Equal(t, 2, MissFloor(sigs[0].Candidate().Proof))
+		for _, at := range []int{2, 6, 217} {
+			level, ok := MissLevel(MissPattern(MissIn{Run: missRun(at), Goal: "g1", Prop: "owner", Matched: many, Leads: lead})[0].Candidate().Proof)
+			require.True(t, ok)
+			require.Equal(t, at, level, "the level is the one its claim states")
+		}
+		_, ok := MissLevel(MissPattern(MissIn{Run: missRun(1), Goal: "g1", Prop: "owner", Matched: many, Leads: lead})[0].Candidate().Proof)
+		require.False(t, ok, "a claim of the level of one group, against a read of two")
+		_, ok = MissLevel(Proof{Evidence: sigs[0].Candidate().Proof.Evidence})
+		require.False(t, ok, "no claim states a level")
+		r.MissTests = 6
 		// a z of about 3 is a pattern among two groups, not among twenty
 		near := measure("miss|leads|owner", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Flint", 15, "Rest", 8), newState, today)
 		require.Len(t, MissPattern(MissIn{Run: missRun(2), Goal: "g1", Prop: "owner", Matched: many, Leads: near}), 1)

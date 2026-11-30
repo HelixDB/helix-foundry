@@ -338,11 +338,9 @@ func (r Recording) Replay() (Replay, error) {
 		}
 	}
 	// A hunt's miss pattern is made by the worker from the hunt's own reads. The one it published holds its two reads and
-	// their answers in its proof: the replay tests those as the worker did (at the level of the groups the pass tested)
-	// and gates the result, so a finding with no such reads is never observed.
-	if r.Coverage != nil {
-		run.MissTests = int(r.Coverage.MissTests)
-	}
+	// their answers in its proof: the replay tests those as the worker did, at the level its own claim states (the groups
+	// the pass tested, not what a later run's coverage says), and gates the result, so a finding with no such reads, or
+	// one that states a level below the groups its reads hold, is never observed.
 	for _, p := range r.Published {
 		if p.Family != string(model.FamilyHunt) || p.Kind != string(model.FindingInsight) || p.Status == "dismissed" || p.Status == "stale" || len(p.Proof) == 0 {
 			continue
@@ -364,9 +362,15 @@ func (r Recording) Replay() (Replay, error) {
 				}
 			}
 		}
-		in.Run = run
+		level, ok := findings.MissLevel(proof)
+		if !ok {
+			continue
+		}
+		missRun := run
+		missRun.MissTests = level
+		in.Run = missRun
 		for _, s := range findings.MissPattern(in) {
-			v := findings.Gate(s.Candidate(), run)
+			v := findings.Gate(s.Candidate(), missRun)
 			o := Observed{Signal: s, Verdict: v, Key: s.Identities[0], Text: PlainText(s.Text)}
 			if ver, ok := v.(findings.Verified); ok {
 				o.Verified = true

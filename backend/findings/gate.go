@@ -563,6 +563,12 @@ func leadQuality(c Candidate, crit Criteria, run Run) *Rejected {
 
 func claims(c *Candidate, run Run) *Rejected {
 	_, lead := c.Body.(Lead)
+	// the level spans every column the hunt tested, so it may be above the groups of the proof's own read, never below
+	if c.Family == model.FamilyHunt && c.Proof.Text.Template == "hunt.miss_pattern" {
+		if floor := MissFloor(c.Proof); run.MissTests < floor {
+			return reject(BadConst, "the level of %d groups is below the %d groups the pattern's own reads hold", run.MissTests, floor)
+		}
+	}
 	check := func(o Operand) *Rejected {
 		var rej *Rejected
 		walk(o, func(o Operand) {
