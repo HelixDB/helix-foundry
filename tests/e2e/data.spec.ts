@@ -13,6 +13,7 @@ import {
   startFirstOntology,
   test,
   chooseKeyForm,
+  choose,
 } from "./support/mock";
 
 // The Data area: connecting each kind of source with its credential form,
@@ -603,6 +604,21 @@ test("shows the WFE's reasons for bad credentials and unreachable hosts", async 
   await expect(form.getByRole("alert")).toHaveText(
     "authentication failed; check the username, password and read permissions, then test again",
   );
+  // A database without a certificate Helix can verify: the form says where
+  // No TLS is, and with it the test goes through.
+  await form.getByLabel("Host", { exact: true }).fill("selfsigned.example.com");
+  await form.getByLabel("Password", { exact: true }).fill("secret");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(form.getByRole("alert")).toContainText(
+    "TLS verification failed; check the CA certificate and server name, then test again",
+  );
+  await expect(form.getByRole("alert")).toContainText(
+    "choose No TLS, both under Connection options › Encryption",
+  );
+  await form.locator("summary", { hasText: "Connection options" }).click();
+  await choose(form.getByRole("combobox", { name: "Encryption" }), "No TLS");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(form.getByRole("alert")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toHaveCount(0);
   await expect(page).toHaveURL(/\/data$/);
