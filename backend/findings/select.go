@@ -57,7 +57,8 @@ type SelectIn struct {
 	Shown map[string]bool
 	// Guarded are the keys whose newest stored measure the source-change guard would hold back from this load (a
 	// mapping or a source that fills their types changed since): read first, so the guard has a measure of its own
-	// to apply to and the new state becomes their baseline, whatever the rotation.
+	// to apply to and the new state becomes their baseline, whatever the rotation. At most half a run is read ahead
+	// of the rotation: a change of a large type's mapping guards all its keys, and the rest wait for the next run.
 	Guarded map[string]bool
 }
 
@@ -99,10 +100,15 @@ func BucketRollover(g Grain, last, asOf Day, ontologyID string) bool {
 	return asOf.Sub(BucketPeriod(g, cur).Start) >= RolloverOffset(ontologyID)
 }
 
-// Select picks at most Max measures. Order of priority: keys behind open findings, goal metrics, the keys the
-// source-change guard holds back (Guarded) and the totals of the types with an open finding, the values of the props whose segments are stored (and the totals of those types), the cycle times
-// whose stored windows show a change (Shown), then keys never measured, measured ones not read on the asked day, and
-// those that were, each in families in a rotation starting at RunSeq mod 17, the cheapest first within a family.
+// Select picks at most Max measures. Order of priority:
+//  1. keys behind open findings, then goal metrics;
+//  2. the keys the source-change guard holds back (Guarded, at most half a run) and the totals of the types with an
+//     open finding;
+//  3. the values of the props whose segments are stored (and the totals of those types);
+//  4. the cycle times whose stored windows show a change (Shown);
+//  5. keys never measured, measured ones not read on the asked day, and those that were, each in families in a
+//     rotation starting at RunSeq mod 17, the cheapest first within a family.
+//
 // Per-family bounds hold; a measure whose load state is unchanged, and which is neither time-dependent nor
 // windowed, is Unchanged; series and cohorts re-measure only on a new load state or a bucket rollover.
 func Select(in SelectIn) Selection {
@@ -147,13 +153,34 @@ func Select(in SelectIn) Selection {
 			}
 		}
 	}
+	cost := func(p Planned) uint32 {
+		if p.Requests == nil {
+			return 1 << 20
+		}
+		return *p.Requests
+	}
+	// Guarded keys go ahead of the rotation up to half a run, in the rotation's own order, so a mapping change on a
+	// large type cannot fill every slot ahead of the keys never measured and the totals of the types with open findings.
+	guardedFirst := map[string]bool{}
+	var guarded []Planned
+	for _, p := range cands {
+		if in.Guarded[p.Key] && !in.Open[p.Identity] && p.Family != model.FamilyGoalProgress {
+			guarded = append(guarded, p)
+		}
+	}
+	slices.SortStableFunc(guarded, func(a, b Planned) int {
+		return cmp.Or(cmp.Compare(rank[a.Family], rank[b.Family]), cmp.Compare(cost(a), cost(b)), cmp.Compare(a.Key, b.Key))
+	})
+	for _, p := range guarded[:min(len(guarded), limit/2)] {
+		guardedFirst[p.Key] = true
+	}
 	priority := func(p Planned) int {
 		switch {
 		case in.Open[p.Identity]:
 			return 0
 		case p.Family == model.FamilyGoalProgress:
 			return 1
-		case in.Guarded[p.Key]:
+		case guardedFirst[p.Key]:
 			return 2
 		case p.Family == model.FamilyVolume && len(p.Types) == 1 && openTypes[p.Types[0]]:
 			return 2
@@ -176,12 +203,6 @@ func Select(in SelectIn) Selection {
 			return 5 + len(fam) + rank[p.Family]
 		}
 		return 5 + rank[p.Family]
-	}
-	cost := func(p Planned) uint32 {
-		if p.Requests == nil {
-			return 1 << 20
-		}
-		return *p.Requests
 	}
 	cohorts := cohortRanks(cands, in.Last)
 	sort.SliceStable(cands, func(i, j int) bool {

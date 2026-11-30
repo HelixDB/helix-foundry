@@ -61,6 +61,23 @@ func TestParsePlan(t *testing.T) {
 	}
 }
 
+// A measure that is no cohort but carries more reads is refused alone: the other measures of the catalogue stay.
+func TestParsePlanRefusesOnlyAMeasureWithStrayReads(t *testing.T) {
+	raw := `{"kind":"measures","measures":[
+	 {"measure_key":"count|T","identity":"count|T","family":"volume","types":["T"],"query":{"start":{"type":"T"}},"more":[],"terminal":"store","basis":"b"},
+	 {"measure_key":"count|U","identity":"count|U","family":"volume","types":["U"],"query":{"start":{"type":"U"}},"more":[{"start":{"type":"U"}}],"terminal":"store","basis":"b"},
+	 {"measure_key":"count|V","identity":"count|V","family":"volume","types":["V"],"query":{"start":{"type":"V"}},"terminal":"store","basis":"b"}]}`
+	p, err := ParsePlan([]byte(raw))
+	require.NoError(t, err)
+	var keys []string
+	for _, m := range p.Measures {
+		keys = append(keys, m.Key)
+	}
+	require.Equal(t, []string{"count|T", "count|V"}, keys)
+	require.Len(t, p.Refused, 1)
+	require.Equal(t, "count|U", p.Refused[0].Key)
+}
+
 func TestIdentityOfAndKeyParts(t *testing.T) {
 	for key, want := range map[string]string{
 		"count|Invoice":                         "count|Invoice",

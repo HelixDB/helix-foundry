@@ -596,6 +596,40 @@ func TestSelectReadsGuardedKeysFirst(t *testing.T) {
 	require.NotContains(t, keys(Select(base)), "count|C")
 }
 
+// A mapping change on a large type guards every key of it: more guarded keys than a run holds read ahead of the
+// rotation only up to half a run, so the keys never measured and the totals of the types with open findings still go.
+func TestGuardedKeysCannotFillARun(t *testing.T) {
+	var plan Plan
+	last := map[string]Measure{}
+	guarded := map[string]bool{}
+	for i := 0; i < 60; i++ {
+		k := fmt.Sprintf("count|G%02d", i)
+		plan.Measures = append(plan.Measures, planned(k, model.FamilyVolume, 1, false, TerminalStore))
+		last[k] = Measure{Key: k, State: oldState, AskedOn: today.Add(-7)}
+		guarded[k] = true
+	}
+	var fresh []string
+	for i := 0; i < 6; i++ {
+		k := fmt.Sprintf("newest|N%d|p", i)
+		plan.Measures = append(plan.Measures, planned(k, model.FamilyFreshness, 1, false, TerminalStore))
+		fresh = append(fresh, k)
+	}
+	got := map[string]bool{}
+	sel := Select(SelectIn{Plan: plan, Last: last, Guarded: guarded, State: newState, AsOf: today, Max: 20})
+	nGuarded := 0
+	for _, p := range sel.Picked {
+		got[p.Key] = true
+		if guarded[p.Key] {
+			nGuarded++
+		}
+	}
+	require.Len(t, sel.Picked, 20)
+	for _, k := range fresh {
+		require.True(t, got[k], "%s: a key never measured is not starved by guarded ones", k)
+	}
+	require.GreaterOrEqual(t, nGuarded, 10, "guarded keys still go ahead of measured ones")
+}
+
 // The windows of a cohort are measures of their own and the bound of 3 cohort keys counts cohorts, whole: the first
 // three cohorts' windows are picked, the others skipped for budget, and a cohort is never cut in the middle.
 func TestCohortBoundCountsCohortsNotWindows(t *testing.T) {

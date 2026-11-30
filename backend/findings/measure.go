@@ -217,6 +217,11 @@ func ParsePlan(answer json.RawMessage) (Plan, error) {
 			plan.Measures = append(plan.Measures, p)
 			continue
 		}
+		if KeyParts(p.Key)[0] != "cohort" {
+			// only a cohort holds several reads: one odd measure is refused, the rest of the catalogue is still measured
+			plan.Refused = append(plan.Refused, PlanRefusal{m.Key, "holds several reads but is no cohort"})
+			continue
+		}
 		cohort, err := p.SplitCohort()
 		if err != nil {
 			return Plan{}, err
