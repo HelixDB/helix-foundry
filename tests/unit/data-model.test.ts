@@ -53,6 +53,7 @@ import {
   textFieldChoices,
   textFieldConfirm,
   textFieldProblem,
+  tlsHint,
   toConfig,
   type ConnectionForm,
 } from "@/web/areas/data/model";
@@ -2440,5 +2441,25 @@ describe("signInConfig", () => {
       ).toBeUndefined();
     expect(signInConfig(emptyForm("granola"))).toBeUndefined();
     expect(signInConfig(emptyForm("postgres"))).toBeUndefined();
+  });
+});
+
+describe("tlsHint", () => {
+  it("says where No TLS and the CA are when verification fails", () => {
+    expect(
+      tlsHint(
+        "TLS verification failed; check the CA certificate and server name, then test again",
+      ),
+    ).toBe(
+      "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS, both under Connection options › Encryption.",
+    );
+  });
+  it("adds nothing to any other failure", () => {
+    expect(
+      tlsHint(
+        "authentication failed; check the username, password and read permissions, then test again",
+      ),
+    ).toBeUndefined();
+    expect(tlsHint("")).toBeUndefined();
   });
 });
