@@ -3,6 +3,7 @@ package findings
 import (
 	"math"
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -134,6 +135,72 @@ func TestOpensStartNulls(t *testing.T) {
 				}
 			}
 			assert.LessOrEqual(t, opened, 1, "starts among 300 null series at p < 0.005")
+		})
+	}
+}
+
+// Nulls that do reach the start test: counts near nothing (Poisson, mean 1 to 2 a bucket) have a before-median under
+// the floor wherever the change point falls, so only the test's p stands between them and a start, and a real step
+// between two levels near each other must fail the start's shape. Each opens no more often than the level it states.
+func TestOpensStartNullsThatReachTheTest(t *testing.T) {
+	const series = 500
+	poisson := func(rng *rand.Rand, lambda float64) float64 {
+		limit, p, k := math.Exp(-lambda), 1.0, 0
+		for p *= rng.Float64(); p > limit; p *= rng.Float64() {
+			k++
+		}
+		return float64(k)
+	}
+	counts := func(rng *rand.Rand, n int) []float64 {
+		lambda := 1 + rng.Float64()
+		v := make([]float64, n)
+		for i := range v {
+			v[i] = poisson(rng, lambda)
+		}
+		return v
+	}
+	kinds := map[string]func(rng *rand.Rand, i int) (Observations, Cadence){
+		"monthly Poisson 1 to 2": func(rng *rand.Rand, i int) (Observations, Cadence) {
+			return seq(t, 0, counts(rng, 30+i%51)), Monthly
+		},
+		"quarterly Poisson 1 to 2": func(rng *rand.Rand, i int) (Observations, Cadence) {
+			return seq(t, 0, counts(rng, 30+i%51)), Quarterly
+		},
+		"a step that is not from near nothing": func(rng *rand.Rand, i int) (Observations, Cadence) {
+			n := 30 + i%51
+			v := make([]float64, n)
+			for j := range v {
+				level := 20.0
+				if j >= n/2 {
+					level = 35
+				}
+				v[j] = poisson(rng, level)
+			}
+			return seq(t, 0, v), Monthly
+		},
+	}
+	for name, make := range kinds {
+		t.Run(name, func(t *testing.T) {
+			rng := rand.New(rand.NewPCG(81, 82))
+			opened, shaped := 0, 0
+			for i := range series {
+				o, c := make(rng, i)
+				a, err := AnalyzeLong(o, c)
+				require.NoError(t, err)
+				if startShape(a.Step, a.startFloor) || a.HasLead && startShape(a.Lead, a.startFloor) {
+					shaped++
+				}
+				if _, ok := a.OpensStart(2); ok {
+					opened++
+				}
+			}
+			t.Logf("%s: %d of %d have a start's shape, %d opened (level %.4f)", name, shaped, series, opened, FamilyAlpha(2))
+			if strings.HasPrefix(name, "a step") {
+				assert.Zero(t, shaped, "a step between near levels has no start's shape")
+			} else {
+				assert.Greater(t, shaped, series/4, "the nulls reach the start test")
+			}
+			assert.LessOrEqual(t, float64(opened), FamilyAlpha(2)*series, "opened a start more often than its level")
 		})
 	}
 }
