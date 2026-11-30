@@ -169,6 +169,15 @@ func TestMix(t *testing.T) {
 		requireVerified(t, f, out, s)
 		require.Equal(t, "The mix of segment on Account shifted: Enterprise went from 16% to 28% (12 pp).", textOf(s))
 	})
+	t.Run("a total this run did not read is said", func(t *testing.T) {
+		f := newFixture()
+		f.add("values|Account|segment", model.FamilyMix, "Account",
+			groupsAnswer(2, "Enterprise", 250, "SMB", 250), groupsAnswer(2, "Enterprise", 150, "SMB", 300))
+		f.add("count|Account", model.FamilyVolume, "Account", nil, countAnswer(450))
+		out := Detect(f.in())
+		require.Empty(t, out.Signals)
+		require.Contains(t, out.Notes, Note{model.FamilyMix, "values|Account|segment", "the total of Account was not read with it"})
+	})
 	t.Run("too many groups", func(t *testing.T) {
 		f := newFixture()
 		f.add("count|Account", model.FamilyVolume, "Account", countAnswer(500), countAnswer(450))

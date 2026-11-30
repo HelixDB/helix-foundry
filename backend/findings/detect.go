@@ -585,6 +585,9 @@ func (d *dctx) mix() {
 		bg, err2 := mustAnswer(base).Groups()
 		total, okT := d.in.Cur["count|"+ty]
 		baseTotal, okB := d.in.Base["count|"+ty]
+		if err1 == nil && err2 == nil && !okT {
+			d.note(model.FamilyMix, m.Identity, "the total of "+ty+" was not read with it")
+		}
 		if err1 != nil || err2 != nil || !okT || !okB {
 			continue
 		}
