@@ -503,3 +503,19 @@ func TestWriteCheckLeavesOutTheHashesOfSourceIDs(t *testing.T) {
 		t.Fatalf("writing keeps the new hashes: %v", changed)
 	}
 }
+
+// A detector finding's identities come with the dump; another origin's, and a null column, give none.
+func TestPublishedCarriesTheIdentitiesOfADetectorFinding(t *testing.T) {
+	f := dumpFinding{Fingerprint: "f", Kind: "insight", Family: "freshness", Origin: "detector", Status: "new", Identities: json.RawMessage(`["newest|T|d"]`)}
+	if got := f.published().Identities; !slices.Equal(got, []string{"newest|T|d"}) {
+		t.Fatalf("%v", got)
+	}
+	f.Identities = json.RawMessage(`null`)
+	if got := f.published().Identities; len(got) != 0 {
+		t.Fatalf("%v", got)
+	}
+	f.Identities, f.Origin = json.RawMessage(`["x"]`), "agent"
+	if got := f.published().Identities; len(got) != 0 {
+		t.Fatalf("%v", got)
+	}
+}

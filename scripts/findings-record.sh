@@ -104,7 +104,7 @@ dump_phase() {
     FROM foundry_finding_measures WHERE ontology_id = '$ont' ORDER BY key_text" | query measures
   echo "SELECT JSON_OBJECT('fingerprint', fingerprint, 'kind', kind, 'family', family, 'origin', origin, 'challenge', challenge,
     'status', status, 'goal_id', goal_id, 'subject_id', subject_id, 'text_json', text_json, 'body_json', body_json,
-    'targets_json', targets_json, 'quoted_docs', quoted_docs,
+    'targets_json', targets_json, 'quoted_docs', quoted_docs, 'identities', identities,
     'proof', (SELECT p.proof_json FROM foundry_finding_proofs p WHERE p.ontology_id = f.ontology_id AND p.fingerprint = f.fingerprint
       AND p.expired_at IS NULL AND f.status IN ('new', 'acknowledged', 'accepted')
       AND ((f.kind = 'change' AND f.origin = 'detector') OR (f.kind = 'insight' AND f.family = 'hunt'))))

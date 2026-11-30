@@ -101,6 +101,8 @@ type Published struct {
 	Text        string   `json:"text"`
 	Goal        string   `json:"goal_id,omitempty"`
 	Targets     []string `json:"targets,omitempty"`
+	// Identities are the identities of the signals a detector finding rests on.
+	Identities []string `json:"identities,omitempty"`
 	// FlipsVerified counts a decision's verified removal flips.
 	FlipsVerified int `json:"flips_verified,omitempty"`
 	// Series names an emerging finding's history series.
@@ -206,6 +208,15 @@ func (r Recording) Replay() (Replay, error) {
 		// a source with a snapshot is as fresh as the day asked: the recording keeps no wall-clock day of a sync
 		for _, src := range l.Synced {
 			run.Syncs[src] = asked
+		}
+	}
+	// what the stack held open when it ended is open for detection: a stop that opened against a baseline that was still
+	// arriving holds while the data is still that old, and the recording's baseline is the load before it
+	for _, p := range r.Published {
+		if p.Origin == string(model.OriginDetector) && (p.Status == "new" || p.Status == "acknowledged" || p.Status == "accepted") {
+			for _, id := range p.Identities {
+				in.Open[id] = true
+			}
 		}
 	}
 	baseLoads := map[string]bool{}

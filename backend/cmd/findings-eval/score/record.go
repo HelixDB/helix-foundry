@@ -90,6 +90,8 @@ type dumpFinding struct {
 	Body        json.RawMessage `json:"body_json"`
 	Targets     json.RawMessage `json:"targets_json"`
 	QuotedDocs  json.RawMessage `json:"quoted_docs"`
+	// Identities are the signals' identities a detector finding rests on (the column the worker keeps them in).
+	Identities json.RawMessage `json:"identities"`
 	// Proof is the stored proof of an open detector change (null for any other finding): the baseline it recorded. The
 	// dump holds the stored text as a JSON string, which keeps every float as the worker wrote it (a proof's operands
 	// are compared with its answers to the digit); a proof dumped as a JSON object is read as it stands.
@@ -450,6 +452,9 @@ func (f dumpFinding) published() Published {
 	}
 	if f.Kind == "emerging" {
 		p.Series = p.Text
+	}
+	if f.Origin == "detector" {
+		_ = json.Unmarshal(f.Identities, &p.Identities) // none for a finding the dump has no identities of
 	}
 	if f.Family == "hunt" && f.Kind == "insight" && len(f.Proof) > 0 && string(f.Proof) != "null" {
 		p.Proof = f.Proof
