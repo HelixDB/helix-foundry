@@ -21,11 +21,14 @@ files are installed in the box's `~/slots` (`scp tests/stack/slots/* ddbox:slots
 tests/stack/slots/final images - <wt> <tag> b c d e f          # one build, loaded everywhere (about 1 min + ~1 min per slot)
 tests/stack/slots/final acme-noai   <slot> <wt>                 # Acme no-AI recording
 tests/stack/slots/final acme-model  <slot> <wt>                 # Acme model recording (bills about $0.4)
-tests/stack/slots/final vc-noai     <slot> <wt>                 # VC no-AI recording
-tests/stack/slots/final vc-model    <slot> <wt>                 # VC model recording (bills about $0.4-0.8)
+tests/stack/slots/final vc-noai-base|7d|14d  <slot> <wt>        # VC no-AI recording of one snapshot, in a stack of its own
+tests/stack/slots/final vc-model-base|7d|14d <slot> <wt>        # VC model recording of one snapshot (bills about $0.4-0.8 the base one)
+tests/stack/slots/final vc-5k       <slot> <wt>                 # the 5k fund: generates it, records the passes the plan's row counts
 tests/stack/slots/final score       <slot> <wt>                 # gates, recorded detectors, replay, swarm, precision on the tree's recordings
 tests/stack/slots/final flows       <slot> <wt> [full press excluded dbdown upgrade models]
 ```
+
+A workspace's background Helix requests are bounded at 20,000 a UTC day (plan §12) and a recording is bound by it, never past it: the fund's three snapshots together need about 27,000 (two runs on each load, 2,200-2,300 requests a load at the 400 fund), so each snapshot is a recording of its own in its own slot (about 9,500 requests, 2.7 h), and the recorder itself waits for the UTC day to change (`day-room` lines in the job log) before a load that would not fit. The 5k fund needs 7 passes at 134 hits and 20 a run (`--runs` defaults to that minus the two the first load makes), each one dearer than the last as the open leads it re-checks grow.
 
 Each syncs `<wt>` into the slot, vendors, and starts a detached job (`rec-<task>`, `score`, `flows`); read it with
 `ssh ddbox '~/slots/log <slot> <job> 30'` (steps: `grep -a "=== " ~/slots/<slot>/logs/<job>.log`). A recording keeps its dump,
