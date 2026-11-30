@@ -344,12 +344,12 @@ type draftResult struct {
 	cannot   foundryv1.FoundryHuntCannot
 }
 
-// parseDraft reads a draft's one tool call: the hunt's fields, or alone
+// readDraft reads a draft's one tool call: the hunt's fields, or alone
 // {"cannot": "no_subject_type" | "no_decision_data" | "no_success_data"}, and
 // nothing else. The hunt is compiled to criteria (draftAnswer.criteriaJSON), which
 // are parsed (closed, bounded) and checked against the version as a person's are,
 // and their text conditions against the values the data holds.
-func parseDraft(w draftWorld, raw json.RawMessage) (draftResult, error) {
+func readDraft(w draftWorld, raw json.RawMessage) (draftResult, error) {
 	h, err := decodeDraft(raw)
 	if err != nil {
 		return draftResult{}, err

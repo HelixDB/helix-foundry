@@ -283,7 +283,8 @@ func draftTokens(a draftAsk) int64 {
 	return int64(len(a.System)+len(a.User)+len(a.Tool))/draftCharsPerToken + 1
 }
 
-// draftCalls is two: the draft, and a repair of it. This fails to compile for any other.
+// draftCalls is two: the draft, and a repair of it or the lookup of spellings that widens it (a draft that needed
+// its repair has no lookup). This fails to compile for any other.
 const _ = uint(draftCalls-2) + uint(2-draftCalls)
 
 const (
@@ -366,7 +367,8 @@ func draftCriteria(ctx context.Context, b llm.Binding, ask draftAsk, maxOut int,
 	}
 	next, pause := wait, time.Duration(0)
 	world := ask.world
-	world.close = modelCloser(ctx, b, world.goal, &cost)
+	calls := 0
+	world.close = modelCloser(ctx, b, world.goal, &cost, &calls)
 	call := req(ask.User)
 	for n := range draftCalls {
 		// the reservation holds both calls at their limits; usage the estimate missed must not carry a call past the cap
@@ -385,6 +387,7 @@ func draftCriteria(ctx context.Context, b llm.Binding, ask draftAsk, maxOut int,
 		var input json.RawMessage
 		var failed error
 		var stop llm.StopReason
+		calls++
 		for chunk, err := range b.Model.Stream(ctx, call) {
 			if err != nil {
 				failed = err
