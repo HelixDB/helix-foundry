@@ -2,10 +2,11 @@
 // Usage: node mkheldout.mjs <fixture repo, fixture directory, or vc-fund.mjs>
 // Import the generator only up to its output driver; never run its file writes.
 import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { console } from "node:console";
 import { registerHooks } from "node:module";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import { pathToFileURL } from "node:url";
+import { URL, pathToFileURL } from "node:url";
 
 const [input, ...extra] = process.argv.slice(2);
 if (!input || extra.length) {
