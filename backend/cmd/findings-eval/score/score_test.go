@@ -80,22 +80,31 @@ func TestHunterVariantIdentity(t *testing.T) {
 }
 
 func TestPublishedPlants(t *testing.T) {
-	pub := []Published{
-		{Kind: "decision", Family: "flags", Text: "Contact the renewal_due accounts", FlipsVerified: 1},
-		{Kind: "emerging", Text: "ticket_closed_after_opened breaks are rising", Series: "ticket_closed_after_opened"},
-	}
-	got := map[string]bool{}
-	for _, r := range ScorePublished(pub) {
-		got[r.ID] = r.OK
-	}
-	if !got["P8"] || len(got) != 1 {
-		t.Fatalf("%v", got)
-	}
-	pub[0].FlipsVerified = 0
-	for _, r := range ScorePublished(pub) {
-		if r.ID == "P8" && r.OK {
-			t.Fatal("a decision with no verified flip is not P8")
+	p8 := func(pub ...Published) PlantResult {
+		rs := ScorePublished(append(pub, Published{Kind: "emerging", Text: "ticket_closed_after_opened breaks are rising", Series: "ticket_closed_after_opened"}))
+		if len(rs) != 1 || rs[0].ID != "P8" {
+			t.Fatalf("%v", rs)
 		}
+		return rs[0]
+	}
+	renewal := Published{Kind: "decision", Family: "outlier", Text: "x", FlipsVerified: 2, FlipPreds: []string{"link:subscription_of", "derived:renewal_due"}}
+	if r := p8(renewal); !r.OK || r.Matched != 2 {
+		t.Fatalf("a decision with a removal flip that ends renewal_due is P8, whatever its family and words: %+v", r)
+	}
+	// the family says what the decision claims to be, not what it rests on
+	late := Published{Kind: "decision", Family: "flags", Text: "Contact the renewal_due accounts", FlipsVerified: 1, FlipPreds: []string{"derived:late_payer"}}
+	if r := p8(late); r.OK {
+		t.Fatalf("a flags decision on another rule is not P8: %+v", r)
+	}
+	if r := p8(Published{Kind: "decision", Family: "flags", Text: "renewal_due", FlipsVerified: 1}); r.OK {
+		t.Fatalf("words that name the rule are not a flip that ends it: %+v", r)
+	}
+	if r := p8(late, renewal); !r.OK {
+		t.Fatalf("one decision on the rule is enough: %+v", r)
+	}
+	renewal.FlipsVerified, renewal.FlipPreds = 0, nil
+	if r := p8(renewal); r.OK {
+		t.Fatalf("a decision with no verified flip is not P8: %+v", r)
 	}
 }
 

@@ -118,6 +118,8 @@ type Published struct {
 	Identities []string `json:"identities,omitempty"`
 	// FlipsVerified counts a decision's verified removal flips.
 	FlipsVerified int `json:"flips_verified,omitempty"`
+	// FlipPreds are the predicates those flips end, each once (derived:<rule>, link:<name>, violation:<name>).
+	FlipPreds []string `json:"flip_preds,omitempty"`
 	// Series names an emerging finding's history series.
 	Series string `json:"series,omitempty"`
 	// Proof is a hunt insight's stored proof: the two reads and answers its miss pattern rests on.

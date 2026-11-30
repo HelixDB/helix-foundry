@@ -556,3 +556,19 @@ func TestAssembleKeepsTheMeasuresOfEarlierRuns(t *testing.T) {
 		t.Fatalf("one phase is one run: %+v", recs["w"].Earlier)
 	}
 }
+
+// A decision's published form says what each verified removal flip ends, which the P8 scorer reads.
+func TestPublishedCarriesWhatADecisionsFlipsEnd(t *testing.T) {
+	body, err := findings.MarshalBody(findings.Decision{Goal: "g", RestsOn: []findings.ClaimID{"c1"}, Flips: []findings.Flip{
+		findings.ThresholdFlip{Claim: "c1", Margin: findings.Const{V: findings.NumInt(1)}},
+		findings.RemovalFlip{Change: findings.UnsetProp{Entity: findings.EntityRef{Type: "Subscription", ID: "s1"}, Prop: "status"}, Impact: "i1", Pred: "derived:renewal_due"},
+		findings.RemovalFlip{Change: findings.UnsetProp{Entity: findings.EntityRef{Type: "Subscription", ID: "s2"}, Prop: "status"}, Impact: "i2", Pred: "derived:renewal_due"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := dumpFinding{Fingerprint: "f", Kind: "decision", Family: "flags", Origin: "agent", Status: "new", Body: body}.published()
+	if got.FlipsVerified != 2 || !slices.Equal(got.FlipPreds, []string{"derived:renewal_due"}) {
+		t.Fatalf("%+v", got)
+	}
+}

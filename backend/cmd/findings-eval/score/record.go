@@ -443,8 +443,11 @@ func (f dumpFinding) published() Published {
 		if body, err := findings.ParseBody(f.Body); err == nil {
 			if d, ok := body.(findings.Decision); ok {
 				for _, fl := range d.Flips {
-					if _, removal := fl.(findings.RemovalFlip); removal {
+					if r, removal := fl.(findings.RemovalFlip); removal {
 						p.FlipsVerified++
+						if !slices.Contains(p.FlipPreds, r.Pred) {
+							p.FlipPreds = append(p.FlipPreds, r.Pred)
+						}
 					}
 				}
 			}

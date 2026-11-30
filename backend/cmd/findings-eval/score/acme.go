@@ -485,22 +485,24 @@ func Churn(reloads [][]string) float64 {
 	return float64(changed) / float64(len(first))
 }
 
-// ScorePublished scores P8: a decision on renewal_due with at least one Verified flip, among the findings a stack
-// run published. P15 and P16 need 50 daily loads, which the history goldens replay (TestHistoryGolden), not a stack.
+// ScorePublished scores P8: a decision with at least one Verified removal flip that ends the derived rule renewal_due,
+// among the findings a stack run published. P15 and P16 need 50 daily loads, which the history goldens replay
+// (TestHistoryGolden), not a stack.
+//
+// The plan's P8 row (§14 line 1407) is "contact at-risk renewals" on `renewal_due` + explain + a verified removal flip,
+// so the decision must rest on that rule: its removal flips are checked, each rests on an impact read of the predicate
+// its Holds claim's explain proves. Neither the decision's family nor its words say what it rests on.
 func ScorePublished(pub []Published) []PlantResult {
 	p8 := PlantResult{ID: "P8", Expect: ExpectFound, Why: "no decision on renewal_due"}
 	for _, d := range pub {
-		if d.Kind == "decision" && (strings.Contains(d.Text, "renewal_due") || d.Family == "flags") {
-			p8.Matched = d.FlipsVerified
-			p8.OK = d.FlipsVerified >= 1
-			p8.Why = ""
-			if !p8.OK {
-				p8.Why = "the decision has no verified flip"
-			}
-			if p8.OK {
-				break
-			}
+		if d.Kind != "decision" {
+			continue
 		}
+		if slices.Contains(d.FlipPreds, "derived:renewal_due") {
+			p8.Matched, p8.OK, p8.Why = d.FlipsVerified, true, ""
+			break
+		}
+		p8.Why = "no verified removal flip of a decision ends renewal_due"
 	}
 	return []PlantResult{p8}
 }
