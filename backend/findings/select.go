@@ -123,11 +123,12 @@ func Select(in SelectIn) Selection {
 	}
 	// the values of a prop whose segments are stored are read on every new load state, whatever the rotation: a
 	// change of a window's total is retargeted to a segment only with the values read on the segments' load
-	segmented := map[string]bool{}
+	segmented, segmentedTypes := map[string]bool{}, map[string]bool{}
 	for key := range in.Last {
 		if seg, ok := ParseSegmented(key); ok {
 			if of := KeyParts(seg.Of); len(of) > 1 {
 				segmented["values|"+of[1]+"|"+seg.Prop] = true
+				segmentedTypes[of[1]] = true
 			}
 		}
 	}
@@ -138,6 +139,9 @@ func Select(in SelectIn) Selection {
 		case p.Family == model.FamilyGoalProgress:
 			return 1
 		case p.Family == model.FamilyMix && segmented[p.Key]:
+			return 2
+		case p.Family == model.FamilyVolume && len(p.Types) == 1 && segmentedTypes[p.Types[0]]:
+			// the mix detector needs the type's total read in the same run as its values
 			return 2
 		case p.Family == model.FamilyCycleTime && in.Shown[pairGroup(p)]:
 			return 3

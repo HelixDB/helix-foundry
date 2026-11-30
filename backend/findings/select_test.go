@@ -120,6 +120,28 @@ func TestSelectReadsTheValuesOfSegmentedPropsFirst(t *testing.T) {
 	require.NotContains(t, none.Picked[0].Key, "p29", "no segments stored: the order is the rotation's")
 }
 
+// The mix of a prop needs its type's total read in the same run, so the total of a type whose segments are stored goes
+// with the values, not by the rotation.
+func TestSelectReadsTheTotalOfASegmentedTypeWithItsValues(t *testing.T) {
+	other := planned("count|U", model.FamilyVolume, 1, false, TerminalStore)
+	other.Types = []string{"U"}
+	total := planned("count|T", model.FamilyVolume, 1, false, TerminalStore)
+	values := planned("values|T|p", model.FamilyMix, 1, false, TerminalStore)
+	plan := Plan{Measures: []Planned{other, total, values}}
+	last := map[string]Measure{
+		"values|T|p": {State: oldState}, "count|T": {State: oldState}, "count|U": {State: oldState},
+		segmentedKey("window|T|made_on|0", "p", "x"): {State: oldState},
+	}
+	sel := Select(SelectIn{Plan: plan, Last: last, State: newState, Max: 2})
+	var picked []string
+	for _, p := range sel.Picked {
+		picked = append(picked, p.Key)
+	}
+	require.ElementsMatch(t, []string{"values|T|p", "count|T"}, picked)
+	sel = Select(SelectIn{Plan: plan, Last: map[string]Measure{"count|T": {State: oldState}}, State: newState, Max: 2})
+	require.Equal(t, "count|U", sel.Picked[0].Key, "no segments stored: the rotation's order")
+}
+
 func TestSelectGoesOnWhereTheLastRunStopped(t *testing.T) {
 	var plan Plan
 	for i := 0; i < 6; i++ {
