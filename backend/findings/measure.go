@@ -218,6 +218,19 @@ func ParseSegmented(key string) (SegmentedKey, bool) {
 	return SegmentedKey{Of: of, Prop: parts[2], Value: value}, ok1 && ok2
 }
 
+// SegmentGroup is the identity a finding on a segmented window rests on: the key without its window's back, so the
+// five windows of one segment share it. It is "" for any other key.
+//
+//	SegmentGroup("segmented|window%7CInvoice%7Cissued_on%7C0|status|overdue") // segmented|window%7CInvoice%7Cissued_on|status|overdue
+func SegmentGroup(key string) string {
+	seg, ok := ParseSegmented(key)
+	parts := KeyParts(seg.Of)
+	if !ok || len(parts) != 4 || parts[0] != "window" {
+		return ""
+	}
+	return "segmented|" + escapeKey(strings.Join(parts[:3], "|")) + "|" + seg.Prop + "|" + escapeKey(seg.Value)
+}
+
 // escapeKey is unescapeKey's inverse: `%XX` for each byte of `%`, `|`, `:` and controls.
 func escapeKey(s string) string {
 	var out strings.Builder

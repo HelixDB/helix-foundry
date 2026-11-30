@@ -273,6 +273,16 @@ func ExampleParseSegmented() {
 	// Output: window|Invoice|issued_on|0 status overdue true
 }
 
+func ExampleSegmentGroup() {
+	fmt.Println(SegmentGroup("segmented|window%7CInvoice%7Cissued_on%7C0|status|overdue"))
+	fmt.Println(SegmentGroup("segmented|window%7CInvoice%7Cissued_on%7C3|status|overdue"))
+	fmt.Printf("%q\n", SegmentGroup("window|Invoice|issued_on|0"))
+	// Output:
+	// segmented|window%7CInvoice%7Cissued_on|status|overdue
+	// segmented|window%7CInvoice%7Cissued_on|status|overdue
+	// ""
+}
+
 func ExampleWindowBack() {
 	for _, f := range []string{"0", "3", "364", "30"} {
 		back, ok := WindowBack(f)

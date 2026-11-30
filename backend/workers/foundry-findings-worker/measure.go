@@ -411,7 +411,7 @@ func segmentOrder(planned []findings.Planned, last map[string]findings.Measure, 
 			return 0
 		case movedSegment(p.Key, moved):
 			return 1
-		case open[p.Identity]:
+		case open[p.Identity] || open[findings.SegmentGroup(p.Key)]:
 			return 2
 		case !measured:
 			return 3

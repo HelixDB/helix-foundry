@@ -165,6 +165,26 @@ func TestSegmentedWindowsGoToTheKeysNeverMeasured(t *testing.T) {
 	assert.Equal(t, []string{"g", "f", "b", "d", "e", "a", "c"}, keys(planned))
 }
 
+// A finding on a segment's windows holds the segment, not one window of it: every window of the segment is read first
+// each run, or the finding's measure goes stale on the load the replay checks.
+func TestSegmentsBehindAnOpenSegmentFindingGoFirst(t *testing.T) {
+	cur := findings.LoadState{LoadID: "l2", Rev: 2}
+	key := func(back, value string) string {
+		return "segmented|window%7CInvoice%7Cissued_on%7C" + back + "|status|" + value
+	}
+	planned := []findings.Planned{{Key: key("0", "paid"), Identity: key("0", "paid")}, {Key: key("0", "overdue"), Identity: key("0", "overdue")}, {Key: key("1", "overdue"), Identity: key("1", "overdue")}}
+	last := map[string]findings.Measure{}
+	for _, p := range planned {
+		last[p.Key] = findings.Measure{State: cur}
+	}
+	open := map[string]bool{findings.SegmentGroup(key("0", "overdue")): true}
+	var got []string
+	for _, p := range segmentOrder(planned, last, open, cur, nil) {
+		got = append(got, p.Key)
+	}
+	assert.Equal(t, []string{key("0", "overdue"), key("1", "overdue"), key("0", "paid")}, got)
+}
+
 // A source gap is read against the counts of what each source states, which the catalogue leaves to the caller.
 func TestSourceGapCountsAreNamedAndRead(t *testing.T) {
 	fx := newFixture(t)
