@@ -166,3 +166,44 @@ func sortedKeys(m map[string]bool) []string {
 	slices.Sort(out)
 	return out
 }
+
+// guardedKeys are the keys whose newest stored measure the guard would hold back from this load: its mapping differs
+// from the one planned now (another basis), or a source that fills one of its types came or went between the load it
+// was measured on and this one. Selection reads them first (findings.SelectIn.Guarded).
+func (rc *runCtx) guardedKeys(ctx context.Context, last map[string]findings.Measure) (map[string]bool, error) {
+	planned := map[string]findings.Planned{}
+	for _, p := range rc.plan.Measures {
+		planned[p.Key] = p
+	}
+	loads := map[string]bool{}
+	for _, m := range last {
+		if m.State.LoadID != "" && m.State.LoadID != rc.state.LoadID {
+			loads[m.State.LoadID] = true
+		}
+	}
+	inputs, err := rc.r.db.ListFoundryLoadInputs(ctx, rc.ws, append([]string{rc.state.LoadID}, sortedKeys(loads)...))
+	if err != nil {
+		return nil, fmt.Errorf("read the loads' inputs: %w", err)
+	}
+	cur, haveCur := inputs[rc.state.LoadID]
+	changed := map[string]map[string]bool{}
+	if haveCur {
+		for id := range loads {
+			if base, ok := inputs[id]; ok {
+				changed[id] = ChangedTypes(rc.plan.Fills, SourcesOf(cur.Inputs), SourcesOf(base.Inputs))
+			}
+		}
+	}
+	out := map[string]bool{}
+	for key, m := range last {
+		p, ok := planned[key]
+		switch {
+		case !ok || m.State == rc.state:
+		case m.Basis != "" && m.Basis != p.Basis:
+			out[key] = true
+		case slices.ContainsFunc(p.Types, func(t string) bool { return changed[m.State.LoadID][t] }):
+			out[key] = true
+		}
+	}
+	return out, nil
+}

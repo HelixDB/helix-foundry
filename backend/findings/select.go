@@ -55,6 +55,10 @@ type SelectIn struct {
 	// Shown are the cycle-time groups (ShownSpans) whose stored windows show a change, read before the rest when no
 	// open finding holds them first.
 	Shown map[string]bool
+	// Guarded are the keys whose newest stored measure the source-change guard would hold back from this load (a
+	// mapping or a source that fills their types changed since): read first, so the guard has a measure of its own
+	// to apply to and the new state becomes their baseline, whatever the rotation.
+	Guarded map[string]bool
 }
 
 // Selection is the keys to measure this run, in order and in calls, and the ones skipped and why.
@@ -95,8 +99,8 @@ func BucketRollover(g Grain, last, asOf Day, ontologyID string) bool {
 	return asOf.Sub(BucketPeriod(g, cur).Start) >= RolloverOffset(ontologyID)
 }
 
-// Select picks at most Max measures. Order of priority: keys behind open findings, goal metrics, the totals of the
-// types with an open finding, the values of the props whose segments are stored (and the totals of those types), the cycle times
+// Select picks at most Max measures. Order of priority: keys behind open findings, goal metrics, the keys the
+// source-change guard holds back (Guarded) and the totals of the types with an open finding, the values of the props whose segments are stored (and the totals of those types), the cycle times
 // whose stored windows show a change (Shown), then keys never measured, measured ones not read on the asked day, and
 // those that were, each in families in a rotation starting at RunSeq mod 17, the cheapest first within a family.
 // Per-family bounds hold; a measure whose load state is unchanged, and which is neither time-dependent nor
@@ -149,6 +153,8 @@ func Select(in SelectIn) Selection {
 			return 0
 		case p.Family == model.FamilyGoalProgress:
 			return 1
+		case in.Guarded[p.Key]:
+			return 2
 		case p.Family == model.FamilyVolume && len(p.Types) == 1 && openTypes[p.Types[0]]:
 			return 2
 		case p.Family == model.FamilyMix && segmented[p.Key]:

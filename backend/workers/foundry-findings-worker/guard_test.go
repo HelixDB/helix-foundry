@@ -1,9 +1,13 @@
 package foundryfindingsworker
 
 import (
+	"context"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/findings"
@@ -146,4 +150,53 @@ func TestSourceGuardFollowsTheBasisNotTheVersion(t *testing.T) {
 		fx, _ := run(t, "01OTHERVERSION000000000AAA", "basis-count|Invoice", access.Inputs{})
 		assert.Empty(t, fx.db.written())
 	})
+}
+
+// A source that fills a type came since the load its keys were measured on: those keys are read first, whatever
+// the rotation holds back, so the guard has a measure to apply to in the run that follows the change (P6).
+func TestGuardedKeysAreReadFirst(t *testing.T) {
+	const oldLoad = "01OLDLOAD00000000000000AAA"
+	run := func(t *testing.T, cur, base access.Inputs) *fixture {
+		fx := newFixture(t)
+		fx.source = ordersID
+		// more keys never measured than a run reads, and one measured long ago on the old load
+		for i := 0; i < findings.MaxMeasuresPerRun+20; i++ {
+			ty := fmt.Sprintf("T%03d", i)
+			fx.measure(planEntry{key: "count|" + ty, family: "volume", types: []string{ty}, query: countQuery(ty, "count"), answer: countAnswer(5)})
+		}
+		fx.measure(planEntry{key: "count|Invoice", family: "volume", types: []string{"Invoice"}, query: countQuery("Invoice", "count"), answer: countAnswer(560)})
+		fx.storedMeasure("count|Invoice", countAnswer(400), findings.LoadState{LoadID: oldLoad, Rev: 3}, testNow.AddDate(0, 0, -7))
+		fx.db.inputs = map[string]model.FoundryLoadInputs{loadID: {LoadID: loadID, Inputs: cur}, oldLoad: {LoadID: oldLoad, Inputs: base}}
+		fx.db.sources = []model.FoundryLoadSource{{ConnectorID: "c1", Table: "orders", SyncedAt: testNow}}
+		fx.run(model.FoundryFindingsFull)
+		return fx
+	}
+	read := func(fx *fixture) bool {
+		return slices.Contains(fx.read.itemsRead(), compact(`{"query":`+countQuery("Invoice", "count")+`}`))
+	}
+	orders := access.Inputs{Tables: []access.TableRef{ordersRef}}
+	t.Run("a source of its type was added: read in the run", func(t *testing.T) {
+		assert.True(t, read(run(t, orders, access.Inputs{})))
+	})
+	t.Run("nothing changed: the rotation reaches the keys never measured first", func(t *testing.T) {
+		assert.False(t, read(run(t, orders, orders)))
+	})
+}
+
+func TestGuardedKeysOfAnotherBasis(t *testing.T) {
+	fx := newFixture(t)
+	rc := fx.rcFor()
+	rc.plan = findings.Plan{Measures: []findings.Planned{
+		{Key: "count|Invoice", Types: []string{"Invoice"}, Basis: "basis-count|Invoice"},
+		{Key: "count|Ticket", Types: []string{"Ticket"}, Basis: "basis-count|Ticket"},
+	}}
+	old := findings.LoadState{LoadID: "01OLDLOAD00000000000000AAA", Rev: 3}
+	last := map[string]findings.Measure{
+		"count|Invoice": {Key: "count|Invoice", Basis: "an older query", State: old},
+		"count|Ticket":  {Key: "count|Ticket", Basis: "basis-count|Ticket", State: old},
+		"count|Gone":    {Key: "count|Gone", Basis: "x", State: old},
+	}
+	got, err := rc.guardedKeys(context.Background(), last)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"count|Invoice": true}, got, "a mapping that moved, not a key the catalogue no longer plans")
 }

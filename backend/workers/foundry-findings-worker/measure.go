@@ -88,8 +88,12 @@ func (rc *runCtx) measure(ctx context.Context) error {
 		}
 		max = min(max, room)
 	}
+	guarded, err := rc.guardedKeys(ctx, last)
+	if err != nil {
+		return err
+	}
 	sel := findings.Select(findings.SelectIn{
-		Plan: candidates, Goals: rc.goals, Open: rc.open, RunSeq: int(rc.asked), Last: last, Shown: findings.ShownSpans(last, rc.open), State: rc.state, AsOf: rc.asked, OntologyID: rc.ont, Max: max,
+		Guarded: guarded, Plan: candidates, Goals: rc.goals, Open: rc.open, RunSeq: int(rc.asked), Last: last, Shown: findings.ShownSpans(last, rc.open), State: rc.state, AsOf: rc.asked, OntologyID: rc.ont, Max: max,
 	})
 	rc.cnt.Selected = len(sel.Picked)
 	byKey := map[string]findings.Planned{}

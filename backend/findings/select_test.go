@@ -559,3 +559,39 @@ func TestCohortsAlreadyMeasuredRotate(t *testing.T) {
 		"cohort|Company|created_at|year|prop:stage", "cohort|Company|created_at|year|has:exited:out:Round", "cohort|Company|created_at|year|prop:size",
 	}, second, "the three a bound cut come next, the links after the props they outranked")
 }
+
+// A key the source-change guard holds back from this load is read before the keys never measured and the rotation's,
+// so the guard has its measure in every run that follows a change; below open findings and goals.
+func TestSelectReadsGuardedKeysFirst(t *testing.T) {
+	var plan Plan
+	last := map[string]Measure{}
+	for i := 0; i < 8; i++ {
+		plan.Measures = append(plan.Measures, planned(fmt.Sprintf("newest|T%d|p", i), model.FamilyFreshness, 1, false, TerminalStore))
+	}
+	for _, k := range []string{"count|C", "lacks|C|l|out|D", "count|Other"} {
+		fam := model.FamilyVolume
+		if strings.HasPrefix(k, "lacks") {
+			fam = model.FamilyCoverage
+		}
+		plan.Measures = append(plan.Measures, planned(k, fam, 1, false, TerminalStore))
+		last[k] = Measure{Key: k, State: oldState, AskedOn: today.Add(-7)}
+	}
+	keys := func(sel Selection) []string {
+		var out []string
+		for _, p := range sel.Picked {
+			out = append(out, p.Key)
+		}
+		return out
+	}
+	base := SelectIn{Plan: plan, Last: last, State: newState, AsOf: today, Max: 4}
+	require.NotContains(t, keys(Select(base)), "count|C", "measured keys wait for the ones never measured")
+	base.Guarded = map[string]bool{"count|C": true, "lacks|C|l|out|D": true}
+	require.ElementsMatch(t, []string{"count|C", "lacks|C|l|out|D"}, keys(Select(base))[:2])
+	base.Open = map[string]bool{IdentityOf("newest|T3|p"): true}
+	got := keys(Select(base))
+	require.Equal(t, "newest|T3|p", got[0], "an open finding still goes first")
+	require.Contains(t, got[:3], "count|C")
+	// a key read on this very state needs no guard
+	base.Last = map[string]Measure{"count|C": {Key: "count|C", State: newState, AskedOn: today}}
+	require.NotContains(t, keys(Select(base)), "count|C")
+}
