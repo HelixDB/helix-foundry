@@ -372,6 +372,13 @@ func (rc *runCtx) huntErr(err error, p *pass) (stop error) {
 func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.Hunt, row model.FoundryGoal, out *huntOut) (pass, error) {
 	crit := h.Criteria
 	p := pass{published: map[string]findings.Candidate{}, held: map[string]bool{}}
+	out.Requests = map[string]uint32{}
+	spent := rc.rd.Requests()
+	stage := func(name string) {
+		now := rc.rd.Requests()
+		out.Requests[name] += now - spent
+		spent = now
+	}
 	var cursor huntCursor
 	if len(row.HuntCursor) > 0 {
 		_ = json.Unmarshal(row.HuntCursor, &cursor)
@@ -396,6 +403,7 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 
 	// the import days come first: a pass that cannot read them proves no lead and keeps its cursor
 	bulk, skip, err := rc.bulkDays(ctx, crit)
+	stage("bulk")
 	if err != nil {
 		if stop := rc.huntErr(err, &p); stop != nil {
 			return p, stop
@@ -409,6 +417,7 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 
 	// seed
 	seeded, seedAlt, err := rc.seed(ctx, crit, &p)
+	stage("seed")
 	if err != nil {
 		if stop := rc.huntErr(err, &p); stop != nil {
 			return p, stop
@@ -467,6 +476,7 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 			screened[v.ID] = v
 		}
 	}
+	stage("screen")
 	anchored := rc.anchored(crit, subjects, named)
 	p.anchors = len(anchored)
 	for _, id := range anchored {
@@ -482,6 +492,7 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 		}
 	}
 
+	stage("recheck")
 	// survivors: new leads
 	openSubjects := map[string]bool{}
 	for _, l := range open {
@@ -505,14 +516,19 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 		}
 		return false
 	})
-	if err := rc.proveLeads(ctx, g, h, survivors, seedAlt, bulk, &p, out); err != nil {
+	err = rc.proveLeads(ctx, g, h, survivors, seedAlt, bulk, &p, out)
+	stage("proof")
+	if err != nil {
 		return p, err
 	}
 	if err := rc.refuteLeads(ctx, g, &p); err != nil {
 		return p, err
 	}
+	spent = rc.rd.Requests()
 	if p.complete {
-		if err := rc.aggregates(ctx, g, h, anchored, screened, named, seedAlt, &p, out); err != nil {
+		err := rc.aggregates(ctx, g, h, anchored, screened, named, seedAlt, &p, out)
+		stage("miss")
+		if err != nil {
 			return p, err
 		}
 	}

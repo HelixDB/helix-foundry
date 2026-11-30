@@ -77,6 +77,8 @@ type huntOut struct {
 	Published   uint32         `json:"published"`
 	Rejected    map[string]int `json:"rejected,omitempty"`
 	Variants    uint32         `json:"variants,omitempty"`
+	// Requests are the Helix requests the criteria pass made, by stage (bulk, seed, screen, recheck, proof, miss).
+	Requests map[string]uint32 `json:"requests,omitempty"`
 	// Hunter is how the weekly hunter's conversation ended, when it ran.
 	Hunter *HunterEnd `json:"hunter,omitempty"`
 }
