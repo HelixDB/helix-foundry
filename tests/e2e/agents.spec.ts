@@ -18,7 +18,7 @@ test("tells agents what Foundry is for and how to connect", async ({
   const text = await llms.text();
   expect(text).toMatch(/^# Helix Foundry\n\n> Helix Foundry turns/);
   for (const line of [
-    `- Sign in: ${APP_ORIGIN}/login (Foundry Free is $0)`,
+    `- Sign in: ${APP_ORIGIN}/login?utm_source=llms_txt&utm_medium=agent&utm_campaign=guide (Foundry Free is $0; open it exactly as written)`,
     `- Helix MCP: ${MCP}`,
     `\`claude mcp add --transport http helix ${MCP}\``,
     "## When to use Helix Foundry",
