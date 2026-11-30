@@ -160,36 +160,106 @@ func blame(engine *score.VCEngine, c findings.Criteria, fills map[string][]strin
 	return strings.Join(blamed, ", ")
 }
 
-func TestDraftScoring(t *testing.T) {
-	mode := os.Getenv("FINDINGS_EVAL_DRAFTS")
-	if mode == "" {
-		t.Skip("FINDINGS_EVAL_DRAFTS names the model to score drafts with: scripted, replay or live")
+// draftEval is what a draft scoring reads: the fixture's texts, planted facts, ontology and data.
+type draftEval struct {
+	drafts  []score.Draft
+	planted score.VCPlanted
+	schema  findings.Schema
+	notes   draftNotes
+	engine  *score.VCEngine
+	hunt    []byte
+}
+
+const draftFixtures, draftBundle = "../../tests/findings/vc/", "../sample/vc.json"
+
+// loadDraftEval reads the fixture's texts (or those of draftsFile, when it is not empty) and its ontology and data.
+func loadDraftEval(t *testing.T, draftsFile string) draftEval {
+	t.Helper()
+	if draftsFile == "" {
+		draftsFile = draftFixtures + "drafts.json"
 	}
-	const fixtures, bundle = "../../tests/findings/vc/", "../sample/vc.json"
-	// FINDINGS_EVAL_DRAFTS_FILE names another set of texts and meant sets, of the same shape, to score instead
-	draftsFile := fixtures + "drafts.json"
-	if f := os.Getenv("FINDINGS_EVAL_DRAFTS_FILE"); f != "" {
-		draftsFile = f
-	}
-	drafts, err := score.LoadDrafts(draftsFile)
+	var e draftEval
+	var err error
+	e.drafts, err = score.LoadDrafts(draftsFile)
 	require.NoError(t, err)
-	planted, err := score.LoadVCPlanted(fixtures + "planted.json")
+	e.planted, err = score.LoadVCPlanted(draftFixtures + "planted.json")
 	require.NoError(t, err)
-	schema, err := score.SampleSchema(bundle)
+	e.schema, err = score.SampleSchema(draftBundle)
 	require.NoError(t, err)
 	var sample struct {
 		OntologyTOML string `json:"ontology_toml"`
 		MappingsTOML string `json:"mappings_toml"`
 	}
-	raw, err := os.ReadFile(bundle)
+	raw, err := os.ReadFile(draftBundle)
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &sample))
-	notes, err := draftNotesOf(sample.OntologyTOML, sample.MappingsTOML)
+	e.notes, err = draftNotesOf(sample.OntologyTOML, sample.MappingsTOML)
 	require.NoError(t, err)
-	engine, err := score.LoadVCEngine(fixtures+"vc.sql", bundle)
+	e.engine, err = score.LoadVCEngine(draftFixtures+"vc.sql", draftBundle)
 	require.NoError(t, err)
-	hunt, err := os.ReadFile(fixtures + "hunt.json")
+	e.hunt, err = os.ReadFile(draftFixtures + "hunt.json")
 	require.NoError(t, err)
+	return e
+}
+
+// ask is the prompt of a draft of text, as DraftFoundryHunt makes it over this data.
+func (e draftEval) ask(text string) draftAsk {
+	values := draftValues{}
+	for typ, props := range e.engine.TopValues(e.schema, draftValueProps, draftValuesPerType, draftValuesShown) {
+		values[typ] = map[string]valueSet{}
+		for prop, held := range props {
+			values[typ][prop] = valueSet{Values: held, Complete: len(held) < draftValuesShown}
+		}
+	}
+	return draftPrompt(text, e.schema, e.notes, values)
+}
+
+// staleDrafts are the texts whose first call is no request the recording holds an answer to: the prompt, the values the
+// data shows or the fixture moved since it was recorded.
+func staleDrafts(e draftEval, rec draftRecord) []string {
+	var stale []string
+	for _, d := range e.drafts {
+		ask := e.ask(d.Text)
+		maxOut, _ := draftOutput(rec.Pricer, ask)
+		if _, ok := rec.Replies[requestKey(ask.request(ask.User, maxOut))]; !ok {
+			stale = append(stale, d.ID)
+		}
+	}
+	return stale
+}
+
+func loadDraftRecord(t *testing.T) draftRecord {
+	t.Helper()
+	recorded, err := os.ReadFile(draftRecordPath)
+	require.NoError(t, err, "no recording: run `go run ./cmd/findings-eval drafts --live` with a provider in the environment")
+	var rec draftRecord
+	require.NoError(t, json.Unmarshal(recorded, &rec))
+	return rec
+}
+
+const staleRecording = "the recording is of another prompt, ontology or fixture than this tree's: record it again with `go run ./cmd/findings-eval drafts --live` (a provider in the environment) and commit backend/findings/testdata/drafts/vc.json"
+
+// The recording of the draft gate is keyed by the request, so a prompt, a value list or a fixture that moved leaves it
+// answering nothing: that is named here, not left to show as a model that failed.
+func TestTheDraftRecordingIsOfTheCurrentPrompt(t *testing.T) {
+	rec := loadDraftRecord(t)
+	require.Empty(t, staleDrafts(loadDraftEval(t, ""), rec), staleRecording)
+}
+
+func TestDraftScoring(t *testing.T) {
+	mode := os.Getenv("FINDINGS_EVAL_DRAFTS")
+	if mode == "" {
+		t.Skip("FINDINGS_EVAL_DRAFTS names the model to score drafts with: scripted, replay or live")
+	}
+	// FINDINGS_EVAL_DRAFTS_FILE names another set of texts and meant sets, of the same shape, to score instead
+	draftsFile := draftFixtures + "drafts.json"
+	if f := os.Getenv("FINDINGS_EVAL_DRAFTS_FILE"); f != "" {
+		draftsFile = f
+	}
+	eval := loadDraftEval(t, draftsFile)
+	drafts, planted, schema, engine, hunt := eval.drafts, eval.planted, eval.schema, eval.engine, eval.hunt
+	const fixtures = draftFixtures
+	var err error
 
 	binding := llm.Binding{Pricer: llm.Pricer{Input: 100, Output: 500, CacheRead: 10, CacheWrite: 125}}
 	var rec *draftRecord
@@ -197,10 +267,11 @@ func TestDraftScoring(t *testing.T) {
 	switch mode {
 	case "scripted":
 	case "replay":
-		recorded, err := os.ReadFile(draftRecordPath)
-		require.NoError(t, err, "no recording: run `go run ./cmd/findings-eval drafts --live` with a provider in the environment")
-		rec = &draftRecord{}
-		require.NoError(t, json.Unmarshal(recorded, rec))
+		recorded := loadDraftRecord(t)
+		rec = &recorded
+		if draftsFile == draftFixtures+"drafts.json" {
+			require.Empty(t, staleDrafts(eval, recorded), staleRecording)
+		}
 		binding.Model, binding.Pricer, label = &recorder{rec: rec, used: map[string]int{}}, rec.Pricer, rec.Model
 	case "live":
 		set, err := provider.Bindings()
@@ -215,14 +286,7 @@ func TestDraftScoring(t *testing.T) {
 	var sumR, sumP float64
 	var spent int64
 	for _, d := range drafts {
-		values := draftValues{}
-		for typ, props := range engine.TopValues(schema, draftValueProps, draftValuesPerType, draftValuesShown) {
-			values[typ] = map[string]valueSet{}
-			for prop, held := range props {
-				values[typ][prop] = valueSet{Values: held, Complete: len(held) < draftValuesShown}
-			}
-		}
-		ask := draftPrompt(d.Text, schema, notes, values)
+		ask := eval.ask(d.Text)
 		wait := draftRetryWait
 		if mode != "live" {
 			wait = 0

@@ -349,6 +349,14 @@ func draftRepair(answer json.RawMessage, why string, cut bool) string {
 	return say(nil)
 }
 
+// request is a call of the draft: the instructions, the user's words (the first call's, or with a repair after them) and
+// the one tool.
+func (a draftAsk) request(user string, maxOut int) llm.Request {
+	return llm.Request{System: a.System, MaxOutput: maxOut,
+		Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.Text{Text: user}}}},
+		Tools:    []llm.Tool{{Name: draftTool, Description: draftToolDescription, InputSchema: a.Tool}}}
+}
+
 // draftCriteria asks b's model for a hunt's criteria: the one tool, at most
 // draftCalls calls of at most maxOut tokens, each answer read and checked by
 // parseDraft. The second call is a repair: it carries the first answer's
@@ -361,11 +369,7 @@ func draftRepair(answer json.RawMessage, why string, cut bool) string {
 // It is llm.CallTool, with the second prompt made from the first's refusal:
 // a refusal of the provider is waited out and tried again as there.
 func draftCriteria(ctx context.Context, b llm.Binding, ask draftAsk, maxOut int, wait time.Duration) (res draftResult, cost int64, failure string, refused error) {
-	req := func(user string) llm.Request {
-		return llm.Request{System: ask.System, MaxOutput: maxOut,
-			Messages: []llm.Message{{Role: llm.User, Content: []llm.Block{llm.Text{Text: user}}}},
-			Tools:    []llm.Tool{{Name: draftTool, Description: draftToolDescription, InputSchema: ask.Tool}}}
-	}
+	req := func(user string) llm.Request { return ask.request(user, maxOut) }
 	next, pause := wait, time.Duration(0)
 	world := ask.world
 	calls := 0
