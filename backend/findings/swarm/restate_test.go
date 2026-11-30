@@ -64,6 +64,27 @@ func TestAnInsightWithAnotherNumberIsKept(t *testing.T) {
 	}
 }
 
+// The same share found again over other counts is a restatement; another share is not.
+func TestAnInsightThatFindsTheSignalsShareAgainIsRefused(t *testing.T) {
+	text := func(part, total, share string) findings.Rendered {
+		num := func(s string) findings.Value { return findings.Num{D: decimal.RequireFromString(s)} }
+		return findings.Rendered{Template: "agent.share", Slots: map[string]findings.Slot{
+			"part": {V: num(part), Unit: findings.UnitCount{Type: "Contact"}}, "total": {V: num(total), Unit: findings.UnitCount{Type: "Contact"}},
+			"share": {V: num(share), Unit: findings.UnitPercent{}}}}
+	}
+	sig := flagSignal(t)
+	sig.Text = text("40", "159", "0.2512")
+	sigs := map[string]findings.Signal{"s1": sig}
+	c := findings.Candidate{Signals: []findings.SignalID{sig.ID()}, Body: findings.Insight{}, Proof: findings.Proof{Text: text("93", "371", "0.25067")}}
+	if h, restates := restatesSignal(c, sigs); !restates || h != "s1" {
+		t.Fatalf("25.1%% again: %q %v", h, restates)
+	}
+	c.Proof.Text = text("93", "371", "0.2807")
+	if _, restates := restatesSignal(c, sigs); restates {
+		t.Fatal("another share")
+	}
+}
+
 func TestARestatementIsOnlyAnInsightOrAChange(t *testing.T) {
 	sig := flagSignal(t)
 	sig.Text = countText(1)
