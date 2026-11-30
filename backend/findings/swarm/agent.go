@@ -226,7 +226,19 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 			if a.fatal != "" {
 				return toolResult{end: true}
 			}
-			verdict := env.Gate.Verify(c, a.forbidden)
+			// the decision names its rule and, where the gate lets it, takes its family; the model's own candidate is the
+			// last try, so what a refusal says is about what the model wrote
+			tries := []findings.Candidate{c}
+			if rule, ok := restsOnRule(c); ok {
+				tries = []findings.Candidate{namesRule(c, rule, true), namesRule(c, rule, false), c}
+			}
+			var verdict findings.Verdict
+			for _, t := range tries {
+				verdict = env.Gate.Verify(t, a.forbidden)
+				if _, ok := verdict.(findings.Verified); ok {
+					break
+				}
+			}
 			switch v := verdict.(type) {
 			case findings.Verified:
 				rep.cand, rep.verdict = &v.Candidate, v

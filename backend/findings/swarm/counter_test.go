@@ -147,8 +147,8 @@ func TestAPopulationDecisionGetsRemovalFlipsFromCode(t *testing.T) {
 	if len(why) != 1 || why[0].Evidence != "x1" || !slices.Contains(d.RestsOn, why[0].Claim) {
 		t.Fatalf("the decision rests on the rule's flag, explained by x1: %+v %v", why, d.RestsOn)
 	}
-	// a family is what the model wrote and the plan gives it, not what a scorer looks for
-	if v.Candidate.Family != model.FamilyOutlier || v.Candidate.Tab != findings.FamilyTab(model.FamilyOutlier) {
+	// the decision rests on a rule's flag, which the explain code read proves: its family is flags (about_test.go)
+	if v.Candidate.Family != model.FamilyFlags || v.Candidate.Tab != findings.FamilyTab(model.FamilyFlags) {
 		t.Fatalf("family %s tab %s", v.Candidate.Family, v.Candidate.Tab)
 	}
 	if v.Candidate.Goal != "g1" || len(d.Flips) != 3 {
