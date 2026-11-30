@@ -62,6 +62,9 @@ func (q *draftQuery) conditions(visit func(typ string, w *draftCondition)) {
 // decision to the match, then read from each record that keeps it), then the
 // spellings, then the branches that can't match, then the periods and numbers of the words.
 func (h *draftAnswer) derive(w draftWorld) error {
+	if err := h.expandValueLists(w); err != nil {
+		return err
+	}
 	h.hoistTwins(w)
 	h.readTwins(w)
 	h.dropListBranches(w)

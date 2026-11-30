@@ -68,6 +68,8 @@ type draftCondition struct {
 	Prop  string          `json:"prop"`
 	Op    string          `json:"op"`
 	Value json.RawMessage `json:"value,omitempty"`
+	// Values lists the spellings of a text value the data holds, for "=": code writes the fewest queries that find them.
+	Values []json.RawMessage `json:"values,omitempty"`
 }
 
 // structural are the fields of the grammar that hold a list or an object: a model sometimes writes one as the JSON of it in a string.

@@ -52,7 +52,9 @@ func draftToolSchema(schema findings.Schema, links []draftLink) json.RawMessage 
 	// one shape of condition, kept flat: a model given nested alternatives writes the whole hunt as a string
 	condition := obj{"type": "object", "additionalProperties": false, "required": []string{"prop", "op"}, "properties": obj{
 		"prop": prop, "op": obj{"type": "string", "enum": []string{"=", "!=", "<", "<=", ">", ">=", "contains", "starts_with", "is_null", "not_null"}},
-		"value": obj{"description": "the text, number, bool or day to compare with; none for is_null and not_null"}}}
+		"value": obj{"description": "the text, number, bool or day to compare with; none for is_null and not_null"},
+		"values": obj{"type": "array", "minItems": 1, "maxItems": maxValueList, "items": obj{"type": "string"},
+			"description": "with \"=\" and no \"value\": every listed spelling of a text property that means what the person said"}}}
 	conditions := obj{"type": "array", "items": condition}
 	query := func(dated bool) obj {
 		props := obj{
