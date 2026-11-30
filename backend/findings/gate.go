@@ -347,7 +347,7 @@ func shapeLead(c Candidate, b Lead, run Run) *Rejected {
 	if cite, ok := crit.CiteRead(b, c.Proof.Evidence); ok {
 		cites = append(cites, cite)
 	}
-	matchCites, _ := crit.MatchCiteReads(b.Subject, c.Proof.Evidence)
+	matchCites, _ := crit.MatchCiteReads(b.Subject, c.Proof.Evidence, nil)
 	for _, mc := range matchCites {
 		cites = append(cites, mc.Read)
 	}

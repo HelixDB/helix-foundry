@@ -34,6 +34,35 @@ func TestLeadMatchCite(t *testing.T) {
 		require.False(t, d.Candidate.Facts.DocsOnly, "no answer yet")
 	})
 
+	t.Run("a prop no extraction states is not asked for, and the match is not documents only", func(t *testing.T) {
+		lf := newLeadFixture(t, "c1", "acme.io")
+		for name, tc := range map[string]struct {
+			stated Stated
+			cites  int
+		}{
+			"nothing known":                  {nil, 1},
+			"the prop is stated":             {Stated{"Company": {"sector": true}}, 1},
+			"every prop of the type":         {Stated{"Company": {"*": true}}, 1},
+			"another prop of the type":       {Stated{"Company": {"memo_summary": true}}, 0},
+			"another type":                   {Stated{"Deal": {"*": true}}, 0},
+			"an extraction that states none": {Stated{}, 0},
+		} {
+			in := lf.input()
+			in.Stated = tc.stated
+			d, err := lf.crit.Derive(in)
+			require.NoError(t, err, name)
+			require.Len(t, d.MatchCites, tc.cites, name)
+			require.False(t, d.Candidate.Facts.DocsOnly, name)
+		}
+		// the same candidate, with or without the read: the gate derives it from the proof alone
+		in := lf.input()
+		in.Stated = Stated{}
+		d, err := lf.crit.Derive(in)
+		require.NoError(t, err)
+		_, ok := Gate(*d.Candidate, lf.run).(Verified)
+		require.True(t, ok)
+	})
+
 	t.Run("a match stated by documents alone holds the lead to 0.7", func(t *testing.T) {
 		lf := newLeadFixture(t, "c1", "acme.io")
 		c := lf.matchCited(t, quoteOnly)

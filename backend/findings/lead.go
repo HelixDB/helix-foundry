@@ -110,12 +110,25 @@ type MatchCite struct {
 	Read json.RawMessage
 }
 
+// Stated says which props of each type an extraction of the version may state, so the words behind a prop that no
+// extraction states are never asked for: what a table fills cannot be quoted, and its cite would be dropped as
+// unquoted. A type with no entry has none; the prop "*" stands for every prop of a type. A nil Stated knows nothing,
+// and every prop is cited.
+type Stated map[string]map[string]bool
+
+func (s Stated) may(ty, prop string) bool {
+	if s == nil {
+		return true
+	}
+	return s[ty]["*"] || s[ty][prop]
+}
+
 // MatchCiteReads are the cites of the properties the lead's match rests on, made from the criteria and the
 // answering branch of each match criterion (the proof's evidence of it): one evidence read per property its
 // start filters, in criterion order. whole says every match criterion is a filter on the subject's own
 // properties and every one is cited, so that the match can rest on documents only; a criterion that reaches
 // through a step, or has no filter, says nothing of where its facts come from.
-func (c Criteria) MatchCiteReads(subject EntityRef, evidence []Evidence) (cites []MatchCite, whole bool) {
+func (c Criteria) MatchCiteReads(subject EntityRef, evidence []Evidence, stated Stated) (cites []MatchCite, whole bool) {
 	whole = true
 	for _, m := range c.Match {
 		branch := -1
@@ -145,6 +158,10 @@ func (c Criteria) MatchCiteReads(subject EntityRef, evidence []Evidence) (cites 
 				continue
 			}
 			seen[cond.Prop] = true
+			if !stated.may(c.Subject, cond.Prop) {
+				whole = false // a prop no document states: the match does not rest on documents alone
+				continue
+			}
 			read, err := json.Marshal(map[string]any{"evidence": map[string]any{
 				"entity": map[string]string{"type": subject.Type, "id": subject.ID}, "prop": cond.Prop,
 			}})
@@ -204,6 +221,8 @@ type LeadInput struct {
 	Names    Names
 	Fills    map[string][]string
 	Facts    LeadFacts
+	// Stated is which props the version's extractions may state; nil cites every prop of the match.
+	Stated Stated
 }
 
 // AltResult is how one alternative fared.
@@ -477,7 +496,7 @@ func (c Criteria) Derive(in LeadInput) (Derivation, error) {
 		lead := Lead{Goal: in.Goal, Subject: in.Subject, Identity: identity, CriteriaRev: in.Rev, Alt: uint8(ai), Match: matchIDs, Gap: gap, Success: successID}
 		targetsOf := targets(ev, in.Subject)
 		var matchOnly, successOnly bool
-		d.MatchCites, matchOnly = c.MatchCiteReads(in.Subject, ev)
+		d.MatchCites, matchOnly = c.MatchCiteReads(in.Subject, ev, in.Stated)
 		matchOnly = matchOnly && len(d.MatchCites) > 0
 		// a cite that was read and not answered (failed, or unfilled) leaves it unknown whether documents alone state
 		// the match or the success: no lead until it is read, never one scored as if tables did

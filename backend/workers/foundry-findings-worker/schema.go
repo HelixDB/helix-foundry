@@ -48,3 +48,37 @@ func propType(kind string) findings.PropType {
 	}
 	return findings.PropText
 }
+
+// statedOf is which props of each type the version's extractions may state, from the `[extractions.*.types.T]`
+// scopes of its mappings: a scope without a prop list covers every prop of its type. A version whose mappings do not
+// read, or are not given, say nothing is known (nil), so every prop is cited.
+func statedOf(mappingsTOML string) findings.Stated {
+	if strings.TrimSpace(mappingsTOML) == "" {
+		return nil
+	}
+	var doc struct {
+		Extractions map[string]struct {
+			Types map[string]struct {
+				Props []string `toml:"props"`
+			} `toml:"types"`
+		} `toml:"extractions"`
+	}
+	if _, err := toml.Decode(mappingsTOML, &doc); err != nil {
+		return nil
+	}
+	out := findings.Stated{}
+	for _, ex := range doc.Extractions {
+		for ty, scope := range ex.Types {
+			if out[ty] == nil {
+				out[ty] = map[string]bool{}
+			}
+			if scope.Props == nil {
+				out[ty]["*"] = true
+			}
+			for _, p := range scope.Props {
+				out[ty][p] = true
+			}
+		}
+	}
+	return out
+}

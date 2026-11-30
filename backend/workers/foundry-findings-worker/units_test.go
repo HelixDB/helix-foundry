@@ -412,3 +412,27 @@ func TestTouchKeepsALeadUnderItsSubjectAndCriteriaRevision(t *testing.T) {
 	require.NotNil(t, w.RankValue)
 	assert.InDelta(t, 0.4, *w.RankValue, 1e-9)
 }
+
+// An extraction's scope says which props documents may state: a scope with no list covers its type's every prop, a
+// type with no scope has none, and mappings that do not read say nothing is known.
+func TestStatedOf(t *testing.T) {
+	st := statedOf(`
+[extractions.docs]
+documents = "all"
+
+[extractions.docs.types.Company]
+props = ["press_round_on", "memo_summary"]
+
+[extractions.docs.types.Deal]
+
+[extractions.more.types.Company]
+props = ["note"]
+`)
+	assert.Equal(t, findings.Stated{
+		"Company": {"press_round_on": true, "memo_summary": true, "note": true},
+		"Deal":    {"*": true},
+	}, st)
+	assert.Equal(t, findings.Stated{}, statedOf("version = \"draft\""), "mappings with no extraction: no prop is stated")
+	assert.Nil(t, statedOf(""), "no mappings: nothing is known")
+	assert.Nil(t, statedOf("not = [toml"))
+}

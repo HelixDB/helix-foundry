@@ -141,6 +141,9 @@ type runCtx struct {
 	state findings.LoadState
 	asked findings.Day
 	rd    *background
+	// statedProps is findings.Stated of the load's version, read once (statedKnown).
+	statedProps findings.Stated
+	statedKnown bool
 
 	settings *model.FoundryFindingsSettings
 	goals    []findings.Goal

@@ -709,7 +709,7 @@ func entitiesOf(o findings.Outcome) map[string]bool {
 func (rc *runCtx) leadInput(g findings.Goal, h findings.Hunt, subject string, outcomes map[findings.EvidenceID]findings.Outcome) findings.LeadInput {
 	return findings.LeadInput{
 		Goal: g.ID, Rev: h.Rev, Subject: findings.EntityRef{Type: h.Criteria.Subject, ID: subject}, Stamp: rc.rd.stampAt(rc.asked),
-		Outcomes: outcomes, Names: rc.names, Fills: rc.plan.Fills,
+		Outcomes: outcomes, Names: rc.names, Fills: rc.plan.Fills, Stated: rc.stated(),
 	}
 }
 
@@ -744,6 +744,14 @@ func (rc *runCtx) derive(ctx context.Context, crit findings.Criteria, in finding
 		in.Outcomes[id] = res[i]
 	}
 	return crit.Derive(in)
+}
+
+// stated is what the version's extractions may state, read from its mappings once a run.
+func (rc *runCtx) stated() findings.Stated {
+	if !rc.statedKnown {
+		rc.statedKnown, rc.statedProps = true, statedOf(rc.load.MappingsTOML)
+	}
+	return rc.statedProps
 }
 
 // subjectReads reads every criterion query of a subject (at most 16) at a day, by evidence id.
