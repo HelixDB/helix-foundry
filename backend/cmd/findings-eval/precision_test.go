@@ -13,10 +13,16 @@ import (
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
 )
 
-// judgeModel rates a finding useful when its words say "overdue".
+// judgeModel rates a finding useful when its words say "overdue", and stops a call whose cap a thinking model would
+// use up before it calls the tool.
 type judgeModel struct{}
 
 func (judgeModel) Stream(_ context.Context, r llm.Request) iter.Seq2[llm.Chunk, error] {
+	if r.MaxOutput < 1000 {
+		return func(yield func(llm.Chunk, error) bool) {
+			_ = yield(llm.Usage{In: 100, Out: int64(r.MaxOutput)}, nil) && yield(llm.Stop{Reason: llm.StopMaxTokens}, nil)
+		}
+	}
 	useful := strings.Contains(r.Messages[0].Content[0].(llm.Text).Text, "overdue")
 	return func(yield func(llm.Chunk, error) bool) {
 		input, _ := json.Marshal(map[string]bool{"useful": useful})
@@ -67,5 +73,22 @@ func TestPrecisionJudgesTheTopFiveAndWaitsForLabels(t *testing.T) {
 	}
 	if len(rows) != 2 || rows[0].Status != score.Pending || rows[1].Status != score.Pass || !strings.Contains(rows[1].Measured, "49/50") {
 		t.Fatalf("%+v", rows)
+	}
+	if !strings.Contains(rows[1].Gate, "the hand labels") {
+		t.Fatalf("a person's labels are hand labels: %q", rows[1].Gate)
+	}
+
+	// labels a second model rated are not called hand labels
+	labels.Rater = "second AI model"
+	raw, _ = json.Marshal(labels)
+	if err := os.WriteFile(p.labels(), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = precisionRows(context.Background(), p, "", b, "scripted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rows[1].Gate, "the second AI model labels") || strings.Contains(rows[1].Gate, "hand") {
+		t.Fatalf("%q", rows[1].Gate)
 	}
 }

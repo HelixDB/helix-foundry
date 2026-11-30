@@ -207,6 +207,7 @@
    "useful": true
   }
  ],
+ "rater": "second AI model",
  "to_label": [
   "Invoice take 1 day from due_on to paid_on on average, from -4 days.",
   "active Subscription by started_on: 0 in 30 days against 30.3 expected.",

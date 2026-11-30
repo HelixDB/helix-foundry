@@ -8,7 +8,7 @@
 //	go run ./backend/cmd/findings-eval swarm --validate [--engine bin] [--trace f]   the model's reads held to the engine's parser; every model call written to f
 //	go run ./backend/cmd/findings-eval hunter --fixture vc [--scripted] [--runs 3]
 //	go run ./backend/cmd/findings-eval drafts [--scripted|--live]   score the hunt drafts (replay of the recording by default)
-//	go run ./backend/cmd/findings-eval precision [--findings f.json]   the swarm's precision@5 by an LLM judge, checked against hand labels
+//	go run ./backend/cmd/findings-eval precision [--findings f.json]   the swarm's precision@5 by an LLM judge, checked against labels a person or a second model rated
 //	go run ./backend/cmd/findings-eval record --dump <dir> [--check]   assemble the recordings of a stack run (scripts/findings-record.sh)
 //	go run ./backend/cmd/findings-eval labels   seed tests/findings/acme/labels.json from the plants; list the rest for a person
 //	go run ./backend/cmd/findings-eval labels --worklist <dir> [--also dirs]   the page and CSV a person labels findings in
@@ -56,6 +56,7 @@ func run(args []string) int {
 	worklistDir := fs.String("worklist", "", "labels: write the page and CSV a person labels findings in to this directory")
 	also := fs.String("also", "", "labels --worklist: more recording directories (comma-separated) to take findings from: the model path's Acme and the fund's")
 	apply := fs.String("apply", "", "labels: put the yes and no of this filled worklist CSV into tests/findings/acme/labels.json")
+	rater := fs.String("rater", "", "labels --apply: who rated the CSV, written into labels.json (for example \"second AI model\"); empty is a person, by hand")
 	out := fs.String("out", "", "swarm: write the verified findings' words here, for hand labelling")
 	validate := fs.Bool("validate", false, "swarm: hold each read a model writes to the ontology agent named by --engine, and refuse what it refuses")
 	trace := fs.String("trace", "", "swarm: write every model call (what it was shown, what it wrote, why it stopped) to this file, one JSON line each")
@@ -80,7 +81,7 @@ func run(args []string) int {
 		case *worklistDir != "":
 			return worklistCommand(newPaths(r), *worklistDir, *also)
 		case *apply != "":
-			return applyCommand(newPaths(r), *apply)
+			return applyCommand(newPaths(r), *apply, *rater)
 		}
 		return labelsCommand(newPaths(r))
 	case "replay":

@@ -90,7 +90,7 @@ func TestApplyLabelsTakesYesAndNoAndKeepsWhatIsThere(t *testing.T) {
 		t.Fatal(err)
 	}
 	filled := "id,family,claim,proof,useful,note\n1,a,now labelled,\"p\nq\",Yes,\n2,a,said no,p,no,\n3,a,left blank,p,,\n4,a,skipped,p,skip,\n5,a,kept,p,no,\n"
-	added, skipped, err := applyLabels(p, strings.NewReader(filled))
+	added, skipped, err := applyLabels(p, strings.NewReader(filled), "second AI model")
 	if err != nil || added != 2 || skipped != 2 {
 		t.Fatalf("added %d skipped %d: %v", added, skipped, err)
 	}
@@ -106,8 +106,14 @@ func TestApplyLabelsTakesYesAndNoAndKeepsWhatIsThere(t *testing.T) {
 	if len(got.ToLabel) != 1 || got.ToLabel[0] != "still open" {
 		t.Fatalf("to_label %v", got.ToLabel)
 	}
+	if got.Rater != "second AI model" || got.words() != "second AI model" {
+		t.Fatalf("the file says who rated: %q", got.Rater)
+	}
+	if _, _, err := applyLabels(p, strings.NewReader("id,claim,useful\n1,more,yes\n"), ""); err == nil || !strings.Contains(err.Error(), "second AI model") {
+		t.Fatalf("a person's labels are not put among a model's: %v", err)
+	}
 	for _, bad := range []string{"id,claim\n1,x\n", "id,claim,useful\n1,x,maybe\n", ""} {
-		if _, _, err := applyLabels(p, strings.NewReader(bad)); err == nil {
+		if _, _, err := applyLabels(p, strings.NewReader(bad), "second AI model"); err == nil {
 			t.Fatalf("%q is refused", bad)
 		}
 	}

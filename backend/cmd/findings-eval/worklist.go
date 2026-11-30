@@ -414,9 +414,11 @@ func writeWorklist(dir string, items []workItem, already int) error {
 	return os.WriteFile(filepath.Join(dir, "labels-worklist.html"), []byte(page), 0o644)
 }
 
-// applyLabels puts the yes and no of a filled worklist CSV into the labels file as a person's labels (no source), keeps
-// every label already there, and drops from `to_label` what is labelled now. Rows left blank, or marked skip, are not labels.
-func applyLabels(p paths, filled io.Reader) (added, skipped int, err error) {
+// applyLabels puts the yes and no of a filled worklist CSV into the labels file as rater's labels (no source; an empty
+// rater is a person's, by hand) and records the rater in the file, keeps every label already there, and drops from
+// `to_label` what is labelled now. Rows left blank, or marked skip, are not labels. Labels already there from another
+// rater are refused: the file states one rater for them.
+func applyLabels(p paths, filled io.Reader, rater string) (added, skipped int, err error) {
 	rows, err := csv.NewReader(filled).ReadAll()
 	if err != nil {
 		return 0, 0, err
@@ -447,7 +449,11 @@ func applyLabels(p paths, filled io.Reader) (added, skipped int, err error) {
 	labelled := map[string]bool{}
 	for _, l := range labels.Labels {
 		labelled[l.Text] = true
+		if l.Source == "" && labels.Rater != rater {
+			return 0, 0, fmt.Errorf("%s holds labels rated by %s, not %s", p.labels(), labels.words(), cmp.Or(rater, "a person"))
+		}
 	}
+	labels.Rater = rater
 	for n, row := range rows[1:] {
 		if len(row) <= max(claim, useful) {
 			return 0, 0, fmt.Errorf("row %d is short", n+2)
@@ -581,14 +587,14 @@ func worklistCommand(p paths, dir, also string) int {
 }
 
 // applyCommand reads a filled worklist CSV into the labels file.
-func applyCommand(p paths, file string) int {
+func applyCommand(p paths, file, rater string) int {
 	f, err := os.Open(file)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	defer f.Close()
-	added, skipped, err := applyLabels(p, f)
+	added, skipped, err := applyLabels(p, f, rater)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
