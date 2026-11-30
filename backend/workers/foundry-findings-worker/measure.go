@@ -155,9 +155,10 @@ func (rc *runCtx) measure(ctx context.Context) error {
 }
 
 // maxSegmentKeys bounds the segmented windows and source counts a run reads of those its keys plan, the segments of
-// the totals that show a change among them. It is a second stage with its own 200, after the catalogue's 200 (plan
-// §5, §12): the values that name a segment are known only after the catalogue's reads, and a run's 400 reads stay
-// within §12's 2,000 Helix requests a call. segmentReserve of them are kept for the keys of totals that did not move.
+// the totals that show a change among them. It deviates from the plan's "at most 200 measures" a run (plan §5, §12):
+// a second stage with its own 200, so a run plans up to about 400 (200 catalogue + 200 segment keys). The values that
+// name a segment are known only after the catalogue's reads, so they cannot share its 200, and the 400 stay within
+// §12's 2,000 Helix requests a call. segmentReserve of them are kept for the keys of totals that did not move.
 const (
 	maxSegmentKeys = 200
 	segmentReserve = maxSegmentKeys / 4
