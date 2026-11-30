@@ -215,6 +215,11 @@ func TestCriteriaWords(t *testing.T) {
 			require.Empty(t, v.E, "words of criteria are values without evidence")
 		}
 	}
+	t.Run("a comparison with a day from today says which side", func(t *testing.T) {
+		var q tQuery
+		require.NoError(t, json.Unmarshal([]byte(`{"start":{"type":"Company","where":[{"prop":"created_at","op":">=","value":"today-180d"},{"prop":"closed_at","op":"<","value":"today"},{"prop":"size","op":">=","value":5}]},"steps":[]}`), &q))
+		require.Equal(t, "Company whose created_at is on or after 180 days ago and closed_at is before today and size is at least 5", plainText(queryWords(q, PlainNames{})))
+	})
 	t.Run("relative dates", func(t *testing.T) {
 		require.Equal(t, "30 days ago", valueWords(json.RawMessage(`"today-30d"`)))
 		require.Equal(t, "in 7 days", valueWords(json.RawMessage(`"today+7d"`)))

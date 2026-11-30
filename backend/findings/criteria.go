@@ -699,6 +699,10 @@ var opWords = map[string]string{
 	"contains": "contains", "starts_with": "starts with", "is_null": "is empty", "not_null": "is set",
 }
 
+// relDayOpWords are the words of a comparison with a day counted from today: ">= today-180d" is the last 180 days,
+// which "is at least 180 days ago" would say the other way round.
+var relDayOpWords = map[string]string{"<": "is before", "<=": "is on or before", ">": "is after", ">=": "is on or after"}
+
 func queryWords(q tQuery, names Names) []Segment {
 	var out []Segment
 	text := func(s string) { out = append(out, Text{s}) }
@@ -710,7 +714,12 @@ func queryWords(q tQuery, names Names) []Segment {
 				text(" and ")
 			}
 			out = append(out, SegmentValue{Display: names.Name(NameProp, ty, w.Prop)})
-			text(" " + opWords[w.Op])
+			words := opWords[w.Op]
+			var day string
+			if json.Unmarshal(w.Value, &day) == nil && (day == "today" || relDay.MatchString(day)) && relDayOpWords[w.Op] != "" {
+				words = relDayOpWords[w.Op]
+			}
+			text(" " + words)
 			if w.Op != "is_null" && w.Op != "not_null" {
 				text(" ")
 				out = append(out, SegmentValue{Display: valueWords(w.Value)})
