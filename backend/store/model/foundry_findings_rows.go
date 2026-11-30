@@ -309,7 +309,8 @@ type FoundryHuntDue struct {
 }
 
 // FoundryHuntFinish records a hunt goal's pass. Last is always saved, the
-// pass is no longer due (h1_due_at cleared), and Weekly ends the weekly slot
+// pass is no longer due (h1_due_at cleared) unless StillDue (a pass that
+// could not run, which Last says), and Weekly ends the weekly slot
 // (the next is the goal's weekly slot from a day on). Mark and Cursor, if
 // non-nil, replace the hunter's mark and the keyset cursor (empty clears
 // them). Variants replaces the variants only while they still are
@@ -320,6 +321,7 @@ type FoundryHuntFinish struct {
 	Mark        *json.RawMessage
 	Cursor      *json.RawMessage
 	Weekly      bool
+	StillDue    bool
 	Variants    *json.RawMessage
 	VariantsWas json.RawMessage
 }

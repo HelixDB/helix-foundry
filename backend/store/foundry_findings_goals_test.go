@@ -294,6 +294,14 @@ func TestFoundryHunts(t *testing.T) {
 	assert.Less(t, time.Until(*g.HuntDueAt), 8*24*time.Hour)
 	assert.Equal(t, g.HuntDueAt.UTC().Weekday(), store.FoundryHuntSlot(g.ID, time.Now().Add(24*time.Hour)).Weekday())
 
+	// A pass that could not run says so and stays due.
+	_, err = f.db.FinishFoundryHunt(ctx, "w1", id26("R-HU1"), model.FoundryHuntFinish{GoalID: id26("G-b"), Last: []byte(`{"outcome":"paused"}`), StillDue: true})
+	require.NoError(t, err)
+	g, err = f.db.GetFoundryGoal(ctx, f.ontology.ID, id26("G-b"))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"outcome":"paused"}`, string(g.LastHunt))
+	assert.NotNil(t, g.H1DueAt, "its criteria pass is still owed")
+
 	// A person confirmed a variant meanwhile: theirs stays.
 	_, err = testDB.Exec(`UPDATE foundry_goals SET variants_json='{"pending":[]}' WHERE id=?`, id26("G-a"))
 	require.NoError(t, err)

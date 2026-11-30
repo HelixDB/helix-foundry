@@ -359,7 +359,10 @@ func (s *mysqlDB) FinishFoundryHunt(ctx context.Context, workerID, runID string,
 			}
 			return err
 		}
-		set, args := []string{"last_hunt_run_id=?", "last_hunt=?", "h1_due_at=NULL"}, []any{runID, nullJSON(f.Last)}
+		set, args := []string{"last_hunt_run_id=?", "last_hunt=?"}, []any{runID, nullJSON(f.Last)}
+		if !f.StillDue {
+			set = append(set, "h1_due_at=NULL")
+		}
 		if f.Weekly {
 			set, args = append(set, "hunt_due_at=?"), append(args, FoundryHuntSlot(f.GoalID, time.Now().Add(24*time.Hour)))
 		}

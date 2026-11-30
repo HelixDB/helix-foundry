@@ -153,11 +153,15 @@ func (rc *runCtx) hunts(ctx context.Context) error {
 		if rc.claim.Reason == model.FoundryFindingsHunt {
 			return &stopErr{model.FoundryFindingsDeferred, retryPaused, "the workspace's background Helix requests for today are spent"}
 		}
-		// a run that measured publishes what it found: the passes stay due and coverage says `budget` (plan §12)
+		// a run that measured publishes what it found: the passes stay due and coverage says `budget` (plan §12), as
+		// does each goal's last outcome, so one watching it sees the budget and not a timeout
 		rc.incomplete = true
 		for _, d := range due {
 			huntsTotal.WithLabelValues("paused").Inc()
-			rc.cov.Hunts = append(rc.cov.Hunts, huntOut{Goal: d.Goal.ID, Outcome: "paused", Reason: "budget"})
+			out := huntOut{Goal: d.Goal.ID, Outcome: "paused", Reason: "budget"}
+			rc.cov.Hunts = append(rc.cov.Hunts, out)
+			last := huntLast{Outcome: out.Outcome, Reason: out.Reason, At: rc.now.UTC().Format(time.RFC3339)}
+			rc.huntEnds = append(rc.huntEnds, huntEnd{finish: model.FoundryHuntFinish{GoalID: d.Goal.ID, Last: jsonOf(last), StillDue: true}})
 		}
 		return nil
 	}

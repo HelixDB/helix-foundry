@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +26,8 @@ func TestRequestsAreCountedByPhase(t *testing.T) {
 }
 
 // A run that measured and then found the day spent publishes what it measured: the hunt's pass stays due and
-// coverage says `budget`. Nothing of the pass is recorded as done.
+// coverage says `budget`, and so does the goal's last outcome (a caller watching it sees the budget, not a timeout).
+// Nothing of the pass is recorded as done: no cursor, mark or variants, and it is still due.
 func TestFullRunPublishesWhenTheDayIsSpentBeforeItsHunt(t *testing.T) {
 	fx := huntFixture(t, plantedWorld())
 	fx.db.requestsDay = DailyHelixRequests - 1
@@ -37,7 +39,19 @@ func TestFullRunPublishesWhenTheDayIsSpentBeforeItsHunt(t *testing.T) {
 	require.Len(t, cov.Hunts, 1)
 	assert.Equal(t, "paused", cov.Hunts[0].Outcome)
 	assert.Equal(t, "budget", cov.Hunts[0].Reason)
-	assert.Empty(t, fx.db.huntsDone)
+	require.Len(t, fx.db.huntsDone, 1)
+	done := fx.db.huntsDone[0]
+	assert.True(t, done.StillDue)
+	assert.False(t, done.Weekly)
+	assert.Nil(t, done.Cursor)
+	assert.Nil(t, done.Mark)
+	assert.Nil(t, done.Variants)
+	var last huntLast
+	require.NoError(t, json.Unmarshal(done.Last, &last))
+	assert.Equal(t, "paused", last.Outcome)
+	assert.Equal(t, "budget", last.Reason)
+	_, err := time.Parse(time.RFC3339, last.At)
+	assert.NoError(t, err, "the goal's last.at moves, which is what a caller watching the goal keys on")
 	assert.Empty(t, leadsOf(t, fx))
 }
 
