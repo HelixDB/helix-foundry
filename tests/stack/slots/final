@@ -15,6 +15,7 @@ job() { ssh ddbox "~/slots/job $slot $1 \"$2\""; }
 case "$task" in
   images)
     tag=$1; shift
+    case $tag in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) echo "bad tag '$tag': letters, digits, _ . - and a letter or digit first" >&2; exit 2 ;; esac
     rsync -az --delete --exclude .git --exclude node_modules --exclude .next --exclude test-results "$wtroot/$wt/" "ddbox:img-src/$tag/" --mkpath
     ssh ddbox "HEAD=$(git -C "$wtroot/$wt" rev-parse --short HEAD) ~/slots/images ~/img-src/$tag $tag $*" ;;
   flows) sync; job flows "sh tests/stack/slots/flows.sh $*" ;;

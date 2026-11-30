@@ -6,6 +6,8 @@
 set -euo pipefail
 src=$1; tag=$2; shift 2
 [ "$tag" != stack ] && [ "$tag" != local ] || { echo "use your own tag, not stack/local" >&2; exit 2; }
+# the tag names a directory under ~/img that is removed first, so it is a plain docker tag: no slash, no dots up front
+case $tag in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) echo "bad tag '$tag': letters, digits, _ . - and a letter or digit first" >&2; exit 2 ;; esac
 for s in "$@"; do
   [ -z "$(docker exec "dd-slot-$s" docker ps -q)" ] || { echo "slot $s has running containers" >&2; exit 1; }
 done
