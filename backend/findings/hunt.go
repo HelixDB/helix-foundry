@@ -673,7 +673,7 @@ func MissLevel(p Proof) (int, bool) {
 	return m, m <= math.MaxUint16 && v.D.Equal(stated.D)
 }
 
-// MissPattern is the insight "Passes owned by X became leads 4× as often as the fund's average": a two-proportion test
+// MissPattern is the insight "Passes with owner X became leads 4× as often as the fund's average": a two-proportion test
 // (z ≥ z_open at the Bonferroni level over the groups tested, group n ≥ GroupMin, ≥ 5 leads) of each group's lead
 // rate against the rest, replayable from its two reads and the number of groups tested. The sentence's multiple is
 // the group's lead rate over the whole fund's. It returns the groups that stand out.
@@ -712,6 +712,7 @@ func MissPattern(in MissIn) []Signal {
 			b.minSupport(n2, "group_min")
 			b.claim(TwoProp{X1: x1, N1: n1, X2: x2, N2: n2, AtLeast: b.th.C("z_open"), MinDiff: b.th.C("zero")})
 			rate1, fund := Ratio{x1, n1}, Ratio{sumL, sumM}
+			b.slotName("prop", NameProp, in.Matched.Types[0], in.Prop)
 			b.slot("group", b.ref(in.Matched, false, "/result/groups/"+strconv.Itoa(gi)+"/value"), UnitLabel{})
 			b.slot("times", Ratio{rate1, fund}, UnitTimes{})
 			b.slot("share", rate1, UnitPercent{})

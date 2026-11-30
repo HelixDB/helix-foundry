@@ -479,7 +479,7 @@ var templates = map[TemplateID]template{
 	"long_trend.share_down": tpl("insight", "{segment:label}'s share of {ty:name} by {prop:name} has fallen for {years:number} years, {slope:percent} a year."),
 	"long_trend.step":       tpl("insight", "{prop:name} on {ty:name} stepped from {before:number} to {after:number} a bucket around {at:date}."),
 	"cohort.insight":        tpl("insight", "The {bucket:date} cohort of {ty:name} has {share:percent} {outcome:name}, against {prev:percent} before it and {next:percent} after."),
-	"hunt.miss_pattern":     tpl("insight", "Passes owned by {group:label} became leads {times:times} as often as the fund's average ({share:percent} of {total:count})."),
+	"hunt.miss_pattern":     tpl("insight", "Passes with {prop:name} {group:label} became leads {times:times} as often as the fund's average ({share:percent} of {total:count})."),
 	"emerging.trend":        tpl("emerging", "{what:name} has been moving for {points:count} loads: {slope:points} a week, since {since:date}."),
 	"emerging.shift":        tpl("emerging", "{what:name} sits {pp:points} off where it was before {since:date}, over {points:count} loads."),
 	"emerging.departure":    tpl("emerging", "{what:name} is running at {after:number} a bucket, against {before:number} before {since:date}, over {points:count} new buckets."),

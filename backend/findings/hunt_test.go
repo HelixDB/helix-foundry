@@ -245,7 +245,7 @@ func TestMissPattern(t *testing.T) {
 	}
 	sigs := MissPattern(MissIn{Run: missRun(2), Goal: "g1", Prop: "stage", Matched: matched, Leads: leads})
 	require.Len(t, sigs, 1)
-	require.Equal(t, "Passes owned by Seed became leads 2.8× as often as the fund's average (50% of 20).", textOf(sigs[0]))
+	require.Equal(t, "Passes with stage Seed became leads 2.8× as often as the fund's average (50% of 20).", textOf(sigs[0]))
 	require.Equal(t, GoalID("g1"), sigs[0].Goal)
 	f := newFixture()
 	f.cur[matched.Key], f.cur[leads.Key] = matched, leads
@@ -261,6 +261,7 @@ func TestMissPattern(t *testing.T) {
 		lead := measure("miss|leads|owner", model.FamilyHunt, []string{"Company"}, groupsAnswer(2, "Flint", 19, "Rest", 4), newState, today)
 		sigs := MissPattern(MissIn{Run: missRun(6), Goal: "g1", Prop: "owner", Matched: many, Leads: lead})
 		require.Len(t, sigs, 1)
+		require.Equal(t, "Passes with owner Flint became leads 2× as often as the fund's average (76% of 25).", textOf(sigs[0]), "the sentence names the column the groups are of")
 		f := newFixture()
 		f.cur[many.Key], f.cur[lead.Key] = many, lead
 		r := f.run()

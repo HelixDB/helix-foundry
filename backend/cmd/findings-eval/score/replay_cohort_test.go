@@ -127,7 +127,7 @@ func TestReplayRederivesThePublishedMissPattern(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rep.Observed, 1, "the stale pattern and the lead are not observed")
 	require.True(t, rep.Observed[0].Verified)
-	require.Contains(t, rep.Observed[0].Text, "Passes owned by Flint Partner became leads")
+	require.Contains(t, rep.Observed[0].Text, "Passes with owner Flint Partner became leads")
 }
 
 // A published entry is no evidence: the replay finds a pattern only in the reads the worker made, at the level its own
