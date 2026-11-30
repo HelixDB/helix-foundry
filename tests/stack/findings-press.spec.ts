@@ -22,12 +22,21 @@ import {
 // to /out/findings-press/documents.json, from which scripts/sample-extractions.sh copies the saved extractions out of
 // the stack's store into backend/sample/vc-extractions.
 
+//
+// It runs alone on a fresh stack (FOUNDRY_STACK_PRESS=1): with no provider a sample's document is read from the shipped
+// extraction only while every ontology of the workspace is a sample's, and the whole suite's install makes one that
+// is not, after which the upload is refused, as zz-integrations.spec.ts checks.
+
 const models = !!process.env.FOUNDRY_STACK_MODELS;
 const out = "/out/findings-press";
 const path = (...p: string[]) => join(process.cwd(), ...p);
 
 test.describe.configure({ mode: "serial" });
 test.setTimeout(90 * 60_000);
+test.skip(
+  !process.env.FOUNDRY_STACK_PRESS,
+  "set FOUNDRY_STACK_PRESS=1: the spec needs a stack whose only ontology is the fund's sample",
+);
 
 // upload puts the files of a fixture directory into a set, as the site does: create, PUT to the presigned URL, complete.
 async function upload(s: Sample, setId: string, dir: string, prefix: string) {

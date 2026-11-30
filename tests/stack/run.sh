@@ -24,6 +24,9 @@
 #                               tests/stack/findings-excluded.spec.ts alone.
 #   FOUNDRY_STACK_DBDOWN=1      the database stopping: tests/stack/findings-dbdown.spec.ts alone, in three phases (the
 #                               sample loaded; HelixDB stopped while a findings run is asked for; HelixDB started again).
+#   FOUNDRY_STACK_PRESS=1       the fund's memos and press: tests/stack/findings-press.spec.ts alone, on a stack whose
+#                               only ontology is the fund's sample (with no provider its documents are read from the
+#                               shipped extraction only then; with FOUNDRY_STACK_MODELS=1 it records that extraction).
 # The upgrade of a Foundry volume to this build's HelixDB:
 #   FOUNDRY_STACK_UPGRADE_FROM=<image>  starts the stack on that HelixDB image (a release, as local/compose.yaml pins it
 #                               before a bump), runs tests/stack/upgrade.spec.ts before, stops the stack, starts the
@@ -55,6 +58,9 @@ if [ -z "${FOUNDRY_IMAGE:-}" ]; then
 fi
 if [ -n "${FOUNDRY_STACK_DBDOWN:-}" ]; then
   export FOUNDRY_STACK_SPEC=findings-dbdown.spec.ts
+fi
+if [ -n "${FOUNDRY_STACK_PRESS:-}" ]; then
+  export FOUNDRY_STACK_SPEC=findings-press.spec.ts
 fi
 if [ -n "${FOUNDRY_STACK_UPGRADE_FROM:-}" ]; then
   # the stack starts on the old image; the new one is the compose file's own or FOUNDRY_HELIX_IMAGE as given
@@ -141,7 +147,7 @@ suite() {
 docker run --rm -e FOUNDRY_STACK_PHASE="${1:-}" --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -v "$PWD":/src:ro -v "$PWD/test-results":/out \
     -e FOUNDRY_STACK_OWNER_TOKEN -e FOUNDRY_INTEGRATION_URL=http://localhost:8081 \
-    -e FOUNDRY_URL=http://localhost:3000 -e FOUNDRY_STACK_MODELS="${FOUNDRY_STACK_MODELS:-}" -e FOUNDRY_STACK_EXCLUDED="${FOUNDRY_STACK_EXCLUDED:-}" -e FOUNDRY_STACK_DBDOWN="${FOUNDRY_STACK_DBDOWN:-}" \
+    -e FOUNDRY_URL=http://localhost:3000 -e FOUNDRY_STACK_MODELS="${FOUNDRY_STACK_MODELS:-}" -e FOUNDRY_STACK_EXCLUDED="${FOUNDRY_STACK_EXCLUDED:-}" -e FOUNDRY_STACK_DBDOWN="${FOUNDRY_STACK_DBDOWN:-}" -e FOUNDRY_STACK_PRESS="${FOUNDRY_STACK_PRESS:-}" \
     -e FOUNDRY_STACK_OWN_KEY="${FOUNDRY_STACK_MODELS:+${ANTHROPIC_API_KEY:-}}" \
     -e FOUNDRY_STACK_OLLAMA_MODEL="${FOUNDRY_STACK_OLLAMA:+$FOUNDRY_OLLAMA_MODEL}" $pass \
     mcr.microsoft.com/playwright:v1.62.0-noble \

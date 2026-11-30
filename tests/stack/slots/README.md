@@ -24,7 +24,7 @@ tests/stack/slots/final acme-model  <slot> <wt>                 # Acme model rec
 tests/stack/slots/final vc-noai     <slot> <wt>                 # VC no-AI recording
 tests/stack/slots/final vc-model    <slot> <wt>                 # VC model recording (bills about $0.4-0.8)
 tests/stack/slots/final score       <slot> <wt>                 # gates, recorded detectors, replay, swarm, precision on the tree's recordings
-tests/stack/slots/final flows       <slot> <wt> [full excluded dbdown upgrade models]
+tests/stack/slots/final flows       <slot> <wt> [full press excluded dbdown upgrade models]
 ```
 
 Each syncs `<wt>` into the slot, vendors, and starts a detached job (`rec-<task>`, `score`, `flows`); read it with

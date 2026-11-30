@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sandbox side, the final run: tests/stack/slots/final <task> <slot|-> <worktree> [args]   (one command per slot)
 #   images   -  <wt> <tag> <slot>...  build the foundry and site images from <wt> on the box under <tag> and load them into the slots
-#   flows    <slot> <wt> [flow...]    sync <wt> into the slot, vendor, start the flows job (full excluded dbdown upgrade models)
+#   flows    <slot> <wt> [flow...]    sync <wt> into the slot, vendor, start the flows job (full press excluded dbdown upgrade models)
 #   acme-noai | acme-model | vc-noai | vc-model   <slot> <wt>   sync, vendor, start that recording (job rec-<task>, keep keep-<task>)
 #   score    <slot> <wt>              sync, vendor, start the gate scoring on the tree's recordings (job score)
 #   assemble <slot> <task>            finish a recording whose own assembling failed (on the box); result keep-<task>/testdata-assembled

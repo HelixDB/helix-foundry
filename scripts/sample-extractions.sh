@@ -5,7 +5,7 @@
 #
 #   rm -rf backend/sample/vc-extractions && mkdir backend/sample/vc-extractions && touch backend/sample/vc-extractions/placeholder.txt
 #   docker build -t "$FOUNDRY_IMAGE" backend   # an image that ships none, or the model is not asked for the ones it ships
-#   FOUNDRY_STACK_MODELS=1 FOUNDRY_STACK_SPEC=findings-press.spec.ts sh tests/stack/run.sh
+#   FOUNDRY_STACK_MODELS=1 FOUNDRY_STACK_PRESS=1 sh tests/stack/run.sh
 #   docker compose -p helix-foundry-stack -f local/compose.yaml -f tests/stack/compose.yaml up -d --wait storage
 #   scripts/sample-extractions.sh
 #
