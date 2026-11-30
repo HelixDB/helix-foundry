@@ -120,3 +120,11 @@ func TestAListedHuntIsDraftedWholeFromTheModelsAnswer(t *testing.T) {
 	assert.Equal(t, "Company", res.criteria.Subject)
 	assert.Len(t, res.criteria.Match, 1)
 }
+
+func TestAListOverTheCommonestValuesIsWrittenAgainstThoseShown(t *testing.T) {
+	w := supportWorld("x", draftValues{"Customer": {"area": {Complete: false, Values: []string{"health", "Healthcare", "healthtech", "retail", "retail banking"}}}})
+	h := listHunt(t, valuesOf("area", "health", "Healthcare", "healthtech", "Climate Tech"))
+	require.NoError(t, h.expandValueLists(w))
+	assert.ElementsMatch(t, []string{`Customer[area contains "ealth"]`, `Customer[area = "Climate Tech"]`}, lines(h.Match[0]),
+		"the fragment is checked against what is shown; a value not shown may exist, and stays")
+}

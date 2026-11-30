@@ -163,3 +163,14 @@ func TestAPropertyKeptAsItWasIsNotLookedUp(t *testing.T) {
 	}
 	assert.Zero(t, asked, "the place is read from the records that keep it, in their own spelling")
 }
+
+func TestACategoryOverTheCommonestValuesIsClosedOverThoseShown(t *testing.T) {
+	w := supportWorld("x", draftValues{"Customer": {"area": {Complete: false, Values: []string{"health", "Healthcare", "healthtech", "retail"}}}})
+	w.close = func(_ string, values, chosen []string) []string {
+		assert.Equal(t, []string{"health", "Healthcare", "healthtech", "retail"}, values)
+		return []string{"health", "Healthcare"}
+	}
+	h := categoryHunt(t, oneCond(`{"prop":"area","op":"=","value":"healthtech"}`))
+	require.NoError(t, h.derive(w))
+	assert.Equal(t, []string{`Customer[area contains "ealth"]`}, lines(h.Match[0]))
+}

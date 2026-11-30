@@ -30,8 +30,8 @@ const draftCloseInstructions = `A person described in <goal> what they look for.
 type closeValues func(prop string, values, chosen []string) []string
 
 // category reads a match criterion that says one kind of thing about the subject with one property: every query a single
-// condition on it, by value or by a fragment, with no other record. It returns the property and the values of the data
-// the criterion finds.
+// condition on it, by value or by a fragment, with no other record. It returns the property and the values the data
+// shows that the criterion finds.
 func (c draftCriterion) category(subject string, w draftWorld) (prop string, seeds []string, ok bool) {
 	if len(c.Any) == 0 {
 		return "", nil, false
@@ -42,7 +42,7 @@ func (c draftCriterion) category(subject string, w draftWorld) (prop string, see
 		}
 		cond := q.Start.Where[0]
 		set := w.values[subject][cond.Prop]
-		if (prop != "" && cond.Prop != prop) || w.schema.Types[subject].Props[cond.Prop] != findings.PropText || !set.Complete || len(set.Values) > draftCloseValues {
+		if (prop != "" && cond.Prop != prop) || w.schema.Types[subject].Props[cond.Prop] != findings.PropText || len(set.Values) < 2 || len(set.Values) > draftCloseValues {
 			return "", nil, false
 		}
 		prop = cond.Prop

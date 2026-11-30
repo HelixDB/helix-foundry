@@ -122,21 +122,25 @@ func (c draftCondition) listBranches(w draftWorld, typ string) ([]draftCondition
 	exact := func(v string) draftCondition {
 		return draftCondition{Prop: c.Prop, Op: "=", Value: jsonOfValue(v)}
 	}
-	if !set.Complete {
+	if len(set.Values) == 0 {
 		out := make([]draftCondition, len(wanted))
 		for i, v := range wanted {
 			out[i] = exact(v)
 		}
 		return out, nil
 	}
-	// a value the data does not hold finds nothing; if none is held the first stays, for the grounding to refuse with the values held
-	var held []string
+	// a value that is not among those shown finds nothing when they are all of them, and is kept when they are only the
+	// commonest; if none is held the first stays, for the grounding to refuse with the values held
+	var held, unseen []string
 	for _, v := range wanted {
-		if slices.Contains(set.Values, v) {
+		switch {
+		case slices.Contains(set.Values, v):
 			held = append(held, v)
+		case !set.Complete:
+			unseen = append(unseen, v)
 		}
 	}
-	if len(held) == 0 {
+	if len(held)+len(unseen) == 0 {
 		return []draftCondition{exact(wanted[0])}, nil
 	}
 	var others []string // the held values the person did not list: no fragment may find one
@@ -183,6 +187,9 @@ func (c draftCondition) listBranches(w draftWorld, typ string) ([]draftCondition
 		}
 		out = append(out, draftCondition{Prop: c.Prop, Op: "contains", Value: jsonOfValue(best)})
 		left = slices.DeleteFunc(left, func(v string) bool { return strings.Contains(v, best) })
+	}
+	for _, v := range unseen {
+		out = append(out, exact(v))
 	}
 	return out, nil
 }
