@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // declined is a hunt over companies of a sector that were passed on, with the conditions each branch of its anchor makes.
@@ -26,7 +27,7 @@ func passed(conds string) string {
 func TestAStageOfADecisionDescribesTheCompany(t *testing.T) {
 	w := vcWorld(t, "x", nil)
 	h := huntOf(t, declined(passed(`,{"prop":"stage_at_decision","op":"=","value":"series_a"}`)))
-	h.derive(w)
+	require.NoError(t, h.derive(w))
 	assert.Equal(t, []string{`Company -deal_for in-> Deal[status = "passed"]`}, lines(h.Alternatives[0].Anchor["decided"]), "the decision keeps only what is about the decision")
 	assert.Equal(t, []string{`Company[sector contains "ecurity"]`}, lines(h.Match[0]))
 	assert.Equal(t, []string{
@@ -40,7 +41,7 @@ func TestAStageAndAPlaceOfADecisionAreHoistedTogether(t *testing.T) {
 	h := huntOf(t, declined(
 		passed(`,{"prop":"stage_at_decision","op":"=","value":"seed"},{"prop":"region_at_decision","op":"=","value":"EU"}`),
 		passed(`,{"prop":"stage_at_decision","op":"=","value":"seed"},{"prop":"region_at_decision","op":"=","value":"EU"}`)))
-	h.derive(w)
+	require.NoError(t, h.derive(w))
 	assert.Equal(t, []string{`Company -deal_for in-> Deal[status = "passed"]`}, lines(h.Alternatives[1].Anchor["decided"]))
 	assert.Len(t, h.Match, 2)
 	assert.Equal(t, []string{
@@ -52,7 +53,7 @@ func TestAStageAndAPlaceOfADecisionAreHoistedTogether(t *testing.T) {
 func TestBranchesOfOneAnchorAreEachAPlace(t *testing.T) {
 	w := vcWorld(t, "x", nil)
 	h := huntOf(t, declined(passed(`,{"prop":"region_at_decision","op":"=","value":"EU"}`)+","+passed(`,{"prop":"region_at_decision","op":"=","value":"UK"}`)))
-	h.derive(w)
+	require.NoError(t, h.derive(w))
 	assert.Equal(t, []string{`Company -deal_for in-> Deal[status = "passed"]`}, lines(h.Alternatives[0].Anchor["decided"]), "two branches that differ only in what was moved are one")
 	assert.Equal(t, []string{
 		`Company[region_at_first_seen = "EU"]`,
@@ -82,7 +83,7 @@ func TestAStageTheMatchAlreadyTestsIsNotAskedTwice(t *testing.T) {
 	w := vcWorld(t, "x", nil)
 	h := huntOf(t, `{"subject":"Company","match":[{"name":"stage","any":[{"start":{"type":"Company","where":[{"prop":"stage","op":"=","value":"seed"}]},"steps":[]}]}],
 	 "alternatives":[{"name":"a","anchor":{"decided":{"name":"p","any":[`+passed(`,{"prop":"stage_at_decision","op":"=","value":"seed"}`)+`]}},"absent":[]}]}`)
-	h.derive(w)
+	require.NoError(t, h.derive(w))
 	assert.Len(t, h.Match, 1)
 	assert.Equal(t, []string{`Company -deal_for in-> Deal[status = "passed"]`}, lines(h.Alternatives[0].Anchor["decided"]))
 }
