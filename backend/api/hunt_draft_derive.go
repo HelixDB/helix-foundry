@@ -58,9 +58,11 @@ func (q *draftQuery) conditions(visit func(typ string, w *draftCondition)) {
 	}
 }
 
-// derive reads the hunt against the world, in an order each step relies on: a property kept as it was, then the
+// derive reads the hunt against the world, in an order each step relies on: a property kept as it was (moved from the
+// decision to the match, then read from each record that keeps it), then the
 // spellings, then the branches that can't match, then the periods and numbers of the words.
 func (h *draftAnswer) derive(w draftWorld) error {
+	h.hoistTwins(w)
 	h.readTwins(w)
 	h.dropListBranches(w)
 	h.fixSpellings(w)
