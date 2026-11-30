@@ -1,5 +1,3 @@
-import { expect } from "@playwright/test";
-
 // The REST API of a stack as its owner calls it, for the specs that drive decision discovery without the browser:
 // the integration listener, which serves every route (the site's allowlist leaves out those a browser never calls),
 // with the install's owner token.
@@ -27,7 +25,11 @@ export async function call(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
-  expect(res.status, `${method} ${p}: ${text}`).toBeLessThan(300);
+  // Not expect(status, message): Playwright keeps a step titled with the message for every call, and a recording polls
+  // for hours, so the bodies it was handed (each several MB at 5k) piled up until reporting the test failed with
+  // `RangeError: Invalid string length`.
+  if (res.status >= 300)
+    throw new Error(`${method} ${p}: ${res.status} ${text}`);
   return text ? JSON.parse(text) : {};
 }
 
