@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"iter"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -56,6 +58,8 @@ type recorder struct {
 	inner llm.Model
 	rec   *draftRecord
 	used  map[string]int
+	// last is the tool input of the latest live answer, printed with a draft that failed
+	last json.RawMessage
 }
 
 func requestKey(r llm.Request) string {
@@ -105,6 +109,9 @@ func (m *recorder) Stream(ctx context.Context, r llm.Request) iter.Seq2[llm.Chun
 			case llm.ToolUse:
 				if c.Name == draftTool && rep.Input == nil {
 					rep.Input = c.Input
+					m.mu.Lock()
+					m.last = c.Input
+					m.mu.Unlock()
 				}
 			case llm.Usage:
 				rep.In, rep.Out, rep.CacheRead, rep.CacheWrite = rep.In+c.In, rep.Out+c.Out, rep.CacheRead+c.CacheRead, rep.CacheWrite+c.CacheWrite
@@ -114,6 +121,39 @@ func (m *recorder) Stream(ctx context.Context, r llm.Request) iter.Seq2[llm.Chun
 			}
 		}
 	}
+}
+
+// blame says which criteria of a draft keep a meant subject out: those whose removal lets it in.
+func blame(engine *score.VCEngine, c findings.Criteria, fills map[string][]string, domain string) string {
+	var blamed []string
+	try := func(name string, mod func(c *findings.Criteria)) {
+		cp := c
+		cp.Match, cp.Alts = slices.Clone(c.Match), slices.Clone(c.Alts)
+		mod(&cp)
+		got, err := engine.Leads(cp, fills)
+		if err == nil && slices.Contains(got, domain) {
+			blamed = append(blamed, name)
+		}
+	}
+	for i, m := range c.Match {
+		if len(c.Match) > 1 {
+			try("match "+m.Name, func(c *findings.Criteria) { c.Match = slices.Delete(slices.Clone(c.Match), i, i+1) })
+		}
+	}
+	for i, a := range c.Alts {
+		for j, ab := range a.Absent {
+			try("absent "+ab.Name, func(c *findings.Criteria) {
+				c.Alts[i].Absent = slices.Delete(slices.Clone(a.Absent), j, j+1)
+			})
+		}
+		if a.Success != nil {
+			try("success "+a.Success.Name, func(c *findings.Criteria) { c.Alts[i].Success = nil })
+		}
+	}
+	if len(blamed) == 0 {
+		return "no single criterion"
+	}
+	return strings.Join(blamed, ", ")
 }
 
 func TestDraftScoring(t *testing.T) {
@@ -208,6 +248,9 @@ func TestDraftScoring(t *testing.T) {
 			if refusal != nil {
 				status += ": " + refusal.Error()
 			}
+			if r, ok := binding.Model.(*recorder); ok {
+				fmt.Printf("DRAFT-RAW %s %s\n", d.ID, clip(string(r.last), 3000))
+			}
 		case res.cannot != 0:
 			status = "cannot: " + res.cannot.String()
 		default:
@@ -219,6 +262,13 @@ func TestDraftScoring(t *testing.T) {
 		}
 		want := planted.WithoutDocuments(d.Answer)
 		fmt.Printf("DRAFT-FOUND %s found=%v meant=%v\n", d.ID, got, want)
+		if status == "drafted" {
+			for _, m := range want {
+				if !slices.Contains(got, m) {
+					fmt.Printf("DRAFT-BLAME %s %s: %s\n", d.ID, m, blame(engine, res.criteria, schema.Fills, m))
+				}
+			}
+		}
 		r, p := score.SetScore(got, want)
 		sumR, sumP, spent = sumR+r, sumP+p, spent+cost
 		fmt.Printf("DRAFT-SCORE %s recall=%.4f precision=%.4f found=%d meant=%d cost=%d status=%q\n", d.ID, r, p, len(got), len(want), cost, status)
