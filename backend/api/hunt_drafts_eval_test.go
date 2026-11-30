@@ -274,6 +274,9 @@ func TestDraftScoring(t *testing.T) {
 			}
 		}
 		r, p := score.SetScore(got, want)
+		if rec, ok := binding.Model.(*recorder); ok && status == "drafted" && (r < 1 || p < 1) {
+			fmt.Printf("DRAFT-RAW %s %s\n", d.ID, clip(string(rec.last), 6000))
+		}
 		sumR, sumP, spent = sumR+r, sumP+p, spent+cost
 		fmt.Printf("DRAFT-SCORE %s recall=%.4f precision=%.4f found=%d meant=%d cost=%d status=%q\n", d.ID, r, p, len(got), len(want), cost, status)
 	}
