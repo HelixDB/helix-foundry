@@ -141,6 +141,11 @@ const (
 	// 2004): the factor for an AR(1) process, from the lag-1 autocorrelation of
 	// the residuals, clamped to [1, 4].
 	SerialAR1
+	// SerialAR1Bound is SerialAR1 for a series tested once among many, where the test must hold its level whatever the
+	// dependence: the lag-1 autocorrelation is taken serialMargin standard errors (1/√n) above its estimate. The
+	// sample value of a short series is biased low, and a change point is picked to take the dependence out of the
+	// residuals about it (measured: Pettitt at p < 0.005 on AR(1) levels of 0.5, 36 months, 1000 series: 2.0% with SerialAR1, 0.3% with this).
+	SerialAR1Bound
 )
 
 // Line is a Theil–Sen line: Slope per unit of T, Intercept at T = 0.
@@ -327,6 +332,21 @@ func ar1Inflation(n int, rho float64) float64 {
 	return min(4, max(1, 1+2*sum/(fn*(fn-1)*(fn-2))))
 }
 
+// serialMargin is how many standard errors (1/√n) above the estimate SerialAR1Bound reads the lag-1 autocorrelation.
+const serialMargin = 1.0
+
+// serialInflation is the AR(1) variance factor of the residuals res of the series o (lag-1 autocorrelation over
+// neighbouring positions), read at its upper bound under SerialAR1Bound: serialMargin standard errors above the
+// estimate, which falls short in a short series and where the model fitted to the series has taken the dependence
+// out of its residuals.
+func serialInflation(o Observations, res []float64, serial Serial) float64 {
+	rho := lag1(o, res)
+	if serial == SerialAR1Bound {
+		rho += serialMargin / math.Sqrt(float64(len(res)))
+	}
+	return ar1Inflation(len(res), math.Min(0.95, rho))
+}
+
 // MannKendall is the Mann–Kendall trend test with the Sen line, ties
 // corrected. With SerialAR1 the variance of S is inflated by Yue and Wang's
 // factor for the lag-1 autocorrelation of the Sen-detrended values, clamped
@@ -342,12 +362,12 @@ func mannKendall(o Observations, serial Serial) TrendResult {
 	v := o.Values()
 	line := senLine(o, median(pairSlopes(o, 0)))
 	r := TrendResult{N: len(v), S: kendallScore(v), VarS: kendallVar(v), Inflation: 1, Line: line}
-	if serial == SerialAR1 {
+	if serial != SerialNone {
 		res := make([]float64, len(v))
 		for i, x := range o.obs {
 			res[i] = x.V - line.At(x.T)
 		}
-		r.Inflation = ar1Inflation(len(v), lag1(o, res))
+		r.Inflation = serialInflation(o, res, serial)
 		r.VarS *= r.Inflation
 	}
 	r.Z = kendallZ(r.S, r.VarS)
@@ -379,7 +399,8 @@ const (
 // between seasons (ranks taken over the years both seasons have, per cov),
 // and the seasonal Sen slope, the median of the within-season pair slopes.
 // It needs at least 3 seasons' worth of positions and a season holding a
-// pair. It does not inflate for autocorrelation across years.
+// pair. It does not inflate for autocorrelation across years (the plan has none for it, and a correction that reads
+// the dependence off a series' residuals takes a seasonal share's rounding for it: T1's own series loses its test).
 func SeasonalKendall(o Observations, seasons int, cov Covariance) (TrendResult, error) {
 	if seasons < 2 || seasons > 53 {
 		return TrendResult{}, ErrBadSeasons
@@ -547,7 +568,7 @@ func pettitt(o Observations, serial Serial) StepResult {
 		r.Before, r.AfterMedian = median(v), median(v)
 		r.After = n / 2
 	}
-	if serial == SerialAR1 && at > 0 {
+	if serial != SerialNone && at > 0 {
 		res := make([]float64, n)
 		for i, x := range v {
 			if i < at {
@@ -556,7 +577,7 @@ func pettitt(o Observations, serial Serial) StepResult {
 				res[i] = x - r.AfterMedian
 			}
 		}
-		r.Inflation = ar1Inflation(n, lag1(o, res))
+		r.Inflation = serialInflation(o, res, serial)
 	}
 	fn := float64(n)
 	r.P = min(1, 2*math.Exp(-6*k*k/(r.Inflation*(fn*fn*fn+fn*fn))))
@@ -997,7 +1018,7 @@ func AnalyzeLong(o Observations, c Cadence) (LongAnalysis, error) {
 	}
 	if !a.Seasoned {
 		seasons = 0
-		a.Trend = mannKendall(a.Obs, SerialAR1)
+		a.Trend = mannKendall(a.Obs, SerialAR1Bound)
 	}
 
 	// y: the values less each season's median offset from the Sen line.
@@ -1020,7 +1041,7 @@ func AnalyzeLong(o Observations, c Cadence) (LongAnalysis, error) {
 	for i := range yo.obs {
 		yo.obs[i].V = y[i]
 	}
-	a.Step = pettitt(yo, SerialAR1)
+	a.Step = pettitt(yo, SerialAR1Bound)
 	stepObs := yo
 	if seasons > 0 {
 		if alt, step := stepDeseasonalized(a.Obs, seasons, a.Step); step.After > 0 && stepRSS(alt, step) < stepRSS(yo, a.Step) {
@@ -1035,7 +1056,7 @@ func AnalyzeLong(o Observations, c Cadence) (LongAnalysis, error) {
 	}
 	a.StepRSS = stepRSS(stepObs, a.Step)
 	if a.Step.After >= 2*stepSideMin {
-		lead := pettitt(Observations{obs: stepObs.obs[:a.Step.After]}, SerialAR1)
+		lead := pettitt(Observations{obs: stepObs.obs[:a.Step.After]}, SerialAR1Bound)
 		// six buckets against the rest cannot reach a family-wise level by Pettitt's approximation, which is loose in
 		// samples this small: the leading buckets are tested against every bucket after them, exactly (never by the
 		// normal approximation), and the p is multiplied by the change points Pettitt chose among, as it picked the split
@@ -1094,7 +1115,7 @@ func stepDeseasonalized(o Observations, seasons int, from StepResult) (Observati
 		for i, x := range o.obs {
 			y.obs[i].V = x.V - (median(bySeason[floorMod(x.T, seasons)]) - overall)
 		}
-		next := pettitt(y, SerialAR1)
+		next := pettitt(y, SerialAR1Bound)
 		if next.After == at || next.After == 0 {
 			return y, next
 		}

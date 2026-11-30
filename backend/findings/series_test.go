@@ -1099,3 +1099,63 @@ func TestSeasonalKendallIsTheSameFromAnyMonth(t *testing.T) {
 	assert.Less(t, october.P, 1e-6)
 	assert.Less(t, january.P, 1e-6)
 }
+
+// An AR(1) level is dependent and has no trend and no step: the tests must still hold their level on it. Pettitt's
+// step and the Mann–Kendall trend of a quarterly or short series (SerialAR1Bound) at p < 0.005, 1000 series each.
+// Measured with SerialAR1 alone: Pettitt 2.0%, 1.0%, 0.7% at 36, 60, 84 months for phi 0.5 and 2.4%, 1.6%, 1.2% for 0.7;
+// with SerialAR1Bound 0.3% to 0.5% at every size. The Mann–Kendall of a series of quarters holds 0.0% to 0.9% up to phi 0.5.
+func TestSerialBoundHoldsTheLevelOnAR1Nulls(t *testing.T) {
+	const reps = 1000
+	ar1 := func(rng *rand.Rand, phi float64, n int) []float64 {
+		v := make([]float64, n)
+		e := 0.0
+		for i := range v {
+			e = phi*e + rng.NormFloat64()*6*math.Sqrt(1-phi*phi)
+			v[i] = max(0, math.Round(60+e))
+		}
+		return v
+	}
+	for _, phi := range []float64{0, 0.3, 0.5, 0.7} {
+		for _, n := range []int{36, 60, 84} {
+			rng := rand.New(rand.NewPCG(7, uint64(n)+uint64(phi*100)))
+			var bound, plain int
+			for range reps {
+				o := seq(t, 0, ar1(rng, phi, n))
+				if pettitt(o, SerialAR1Bound).P < 0.005 {
+					bound++
+				}
+				if pettitt(o, SerialAR1).P < 0.005 {
+					plain++
+				}
+			}
+			t.Logf("Pettitt, AR(1) %.1f, %d months: %.1f%% at p < 0.005 (SerialAR1: %.1f%%)", phi, n, 100*float64(bound)/reps, 100*float64(plain)/reps)
+			assert.LessOrEqual(t, bound, plain, "never looser than SerialAR1")
+			assert.LessOrEqual(t, bound, 30, "phi %.1f, %d months", phi, n)
+			if n >= 60 {
+				assert.LessOrEqual(t, bound, 15, "phi %.1f, %d months", phi, n)
+			}
+		}
+		for _, n := range []int{12, 20, 40} { // quarters
+			rng := rand.New(rand.NewPCG(8, uint64(n)+uint64(phi*100)))
+			var bound int
+			for range reps {
+				if mannKendall(seq(t, 0, ar1(rng, phi, n)), SerialAR1Bound).P < 0.005 {
+					bound++
+				}
+			}
+			t.Logf("Mann–Kendall, AR(1) %.1f, %d quarters: %.1f%% at p < 0.005", phi, n, 100*float64(bound)/reps)
+			assert.LessOrEqual(t, bound, 30, "phi %.1f, %d quarters", phi, n)
+		}
+	}
+}
+
+func TestSerialBoundNeverLessThanAR1(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	for range 200 {
+		v := gen(rng, genOpts{n: 48, base: 40, growth: 0.2, noise: 1})
+		o := seq(t, 0, v)
+		assert.GreaterOrEqual(t, pettitt(o, SerialAR1Bound).Inflation, pettitt(o, SerialAR1).Inflation)
+		assert.GreaterOrEqual(t, mannKendall(o, SerialAR1Bound).Inflation, mannKendall(o, SerialAR1).Inflation)
+	}
+	assert.Equal(t, 1.0, mannKendall(seq(t, 0, fill(40, 5)), SerialAR1Bound).P, "an all-equal series has no trend")
+}
