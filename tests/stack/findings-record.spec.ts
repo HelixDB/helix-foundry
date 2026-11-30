@@ -467,12 +467,13 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
   const hunt = readFileSync(path(vcDir, "hunt.json"), "utf8");
   const suffix = model ? "model" : "noai";
   // The fund's ready-made version, as a generation of the sample stores it: the day is pinned, and its memos and press
-  // are in the version's scope. With no AI they are read from the extraction shipped with the sample.
+  // are in the version's scope. With no AI they are read from the extraction shipped with the sample, which an upload
+  // is allowed only once the ontology is the sample's: the draft comes first.
   const documents = await newSet("Fund memos and press");
-  await upload(documents, "tests/findings/vc/memos", "memo");
-  await upload(documents, "tests/findings/vc/press", "press");
   const versionId = await draftSample("vc", documents);
   await call("POST", o(":set-current"), { versionId });
+  await upload(documents, "tests/findings/vc/memos", "memo");
+  await upload(documents, "tests/findings/vc/press", "press");
   const v = await load(null, versionId);
   const goal = (
     await call("POST", o("/goals"), {
