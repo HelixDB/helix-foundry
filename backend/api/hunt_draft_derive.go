@@ -64,6 +64,7 @@ func (q *draftQuery) conditions(visit func(typ string, w *draftCondition)) {
 // decision to the match, then read from each record that keeps it), then the
 // spellings, then the branches that can't match, then the periods and numbers of the words.
 func (h *draftAnswer) derive(w draftWorld) error {
+	h.fixDirections(w)
 	if err := h.readMovingDays(w); err != nil {
 		return err
 	}
@@ -883,6 +884,31 @@ func emptyWarnings(c findings.Criteria, counts []huntCount) []string {
 		}
 	}
 	return out
+}
+
+// fixDirections gives each step the direction its link has between the two types it joins: a link goes one way between
+// two different types, so the types the model named settle it, and a step written the other way would walk the link
+// backwards. A step whose link does not join those types, or a link from a type to itself, is left as written.
+func (h *draftAnswer) fixDirections(w draftWorld) {
+	h.criteria(func(_ string, c *draftCriterion) {
+		for i := range c.Any {
+			q := &c.Any[i]
+			from := q.Start.Type
+			for s := range q.Steps {
+				st := &q.Steps[s]
+				for _, l := range w.links {
+					switch {
+					case l.Name != st.Via || l.From == l.To:
+					case l.From == from && l.To == st.To:
+						st.Dir = "out"
+					case l.To == from && l.From == st.To:
+						st.Dir = "in"
+					}
+				}
+				from = st.To
+			}
+		}
+	})
 }
 
 // fixDatePositions points a query's date at the deepest record of its path that has the date property it names, when it

@@ -520,3 +520,27 @@ func TestWordsThatBoundNoActNeedNotBeWordsOfTheGoal(t *testing.T) {
 	require.Error(t, err, "an act that is tested by when it happened is named by the goal's own words")
 	assert.Contains(t, err.Error(), "are not words of the goal")
 }
+
+func TestAStepWrittenTheWrongWayRoundItsLinkIsTurned(t *testing.T) {
+	w := vcWorld(t, "x", nil)
+	h := huntOf(t, `{"subject":"Company","match":[{"name":"m","any":[
+	  {"start":{"type":"Company","where":[]},"steps":[{"via":"deal_for","dir":"out","to":"Deal","where":[]}]},
+	  {"start":{"type":"Deal","where":[]},"steps":[{"via":"deal_for","dir":"in","to":"Company","where":[]}]},
+	  {"start":{"type":"Company","where":[]},"steps":[{"via":"deal_for","dir":"out","to":"FundingRound","where":[]}]}]}],"alternatives":[]}`)
+	h.fixDirections(w)
+	dirs := []string{}
+	for _, q := range h.Match[0].Any {
+		dirs = append(dirs, q.Steps[0].Dir)
+	}
+	assert.Equal(t, []string{"in", "out", "out"}, dirs, "the types settle the way; a link that does not join them is left as written")
+}
+
+func TestANameBesideTheHuntsFieldsIsNoPartOfIt(t *testing.T) {
+	h, err := decodeDraft(json.RawMessage(`{"name":"a hunt","subject":"Company","match":[],"alternatives":[]}`))
+	require.NoError(t, err)
+	assert.Equal(t, "Company", h.Subject)
+	_, err = decodeDraft(json.RawMessage(`{"name":{"a":1},"subject":"Company","match":[],"alternatives":[]}`))
+	assert.Error(t, err, "only a name written as text")
+	_, err = decodeDraft(json.RawMessage(`{"title":"a hunt","subject":"Company","match":[],"alternatives":[]}`))
+	assert.Error(t, err, "any other field is still refused")
+}

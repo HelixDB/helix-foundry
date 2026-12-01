@@ -163,7 +163,14 @@ func decodeDraft(raw json.RawMessage) (draftAnswer, error) {
 	first := json.NewDecoder(bytes.NewReader(raw))
 	first.UseNumber()
 	if first.Decode(&generic) == nil {
-		if fixed, changed := unstring(generic, ""); changed {
+		// the hunt is named by the person who confirms it: a name written beside its fields is no part of it
+		named := false
+		if m, ok := generic.(map[string]any); ok {
+			if _, named = m["name"].(string); named {
+				delete(m, "name")
+			}
+		}
+		if fixed, changed := unstring(generic, ""); changed || named {
 			if out, err := json.Marshal(fixed); err == nil {
 				raw = out
 			}
