@@ -66,6 +66,13 @@ func (rc *runCtx) hunter(ctx context.Context, d model.FoundryHuntDue, g findings
 	if in.Dismissed, err = rc.dismissedLeads(ctx, h, p.subjects, exclusions); err != nil {
 		return err
 	}
+	matched := 0
+	for _, d := range in.Dismissed {
+		if len(d.Match) > 0 {
+			matched++
+		}
+	}
+	log.From(ctx).Info("hunter context", "goal", g.ID, "dismissed", len(in.Dismissed), "with_values", matched, "subjects", len(p.subjects), "categories", len(in.Categories))
 	began := time.Now()
 	res, err := rc.r.swarm.Hunt(ctx, env, in)
 	var re *ReadError
