@@ -60,6 +60,8 @@ type recorder struct {
 	inner llm.Model
 	rec   *draftRecord
 	used  map[string]int
+	// unanswered counts the requests a replay was asked that the recording holds no answer to
+	unanswered int
 	// last is the tool input of the latest live answer, printed with a draft that failed
 	last json.RawMessage
 }
@@ -77,6 +79,9 @@ func (m *recorder) Stream(ctx context.Context, r llm.Request) iter.Seq2[llm.Chun
 		n := m.used[key]
 		m.used[key]++
 		replies := m.rec.Replies[key]
+		if n >= len(replies) {
+			m.unanswered++
+		}
 		m.mu.Unlock()
 		return func(yield func(llm.Chunk, error) bool) {
 			if n >= len(replies) {
@@ -214,14 +219,20 @@ func (e draftEval) ask(text string) draftAsk {
 	return draftPrompt(text, e.schema, e.notes, values)
 }
 
-// staleDrafts are the texts whose first call is no request the recording holds an answer to: the prompt, the values the
-// data shows or the fixture moved since it was recorded.
+// staleDrafts are the texts that cannot be replayed from the recording: the draft path is run on each against it, and a
+// text is stale when any request of the path (its first call, its repair, the lookup of spellings) has no recorded
+// answer. The prompt, the values the data shows, the fixture or the code that makes a later request moved since it was
+// recorded.
 func staleDrafts(e draftEval, rec draftRecord) []string {
 	var stale []string
 	for _, d := range e.drafts {
 		ask := e.ask(d.Text)
-		maxOut, _ := draftOutput(rec.Pricer, ask)
-		if _, ok := rec.Replies[requestKey(ask.request(ask.User, maxOut))]; !ok {
+		maxOut, fits := draftOutput(rec.Pricer, ask)
+		model := &recorder{rec: &rec, used: map[string]int{}}
+		if fits {
+			draftCriteria(context.Background(), llm.Binding{Model: model, Pricer: rec.Pricer}, ask, maxOut, 0)
+		}
+		if !fits || model.unanswered > 0 {
 			stale = append(stale, d.ID)
 		}
 	}
