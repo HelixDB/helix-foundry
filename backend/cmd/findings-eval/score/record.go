@@ -301,17 +301,39 @@ func attachInputs(rec *Recording, last Phase, plan PlanReader) error {
 			add(m.Base.LoadID)
 		}
 	}
-	if plan != nil && rec.LoadID != "" {
-		l, ok := loads[rec.LoadID]
+	for _, e := range rec.Earlier {
+		add(e.LoadID)
+		for _, m := range e.Measures {
+			add(m.LoadID)
+			if m.Base != nil {
+				add(m.Base.LoadID)
+			}
+		}
+	}
+	// the catalogue of each run: the version its load was read under, the day it asked and the snapshots its load held
+	planOf := func(loadID, asked string) (json.RawMessage, error) {
+		l, ok := loads[loadID]
 		v, haveV := versions[l.VersionID]
 		if !ok || !haveV {
-			return fmt.Errorf("recording %s: the dump has no load %s or its version", rec.Name, rec.LoadID)
+			return nil, fmt.Errorf("recording %s: the dump has no load %s or its version", rec.Name, loadID)
 		}
-		answer, err := plan(PlanVersion{OntologyTOML: v.OntologyTOML, MappingsTOML: v.MappingsTOML}, rec.AskedOn, syncDay[rec.LoadID])
+		answer, err := plan(PlanVersion{OntologyTOML: v.OntologyTOML, MappingsTOML: v.MappingsTOML}, asked, syncDay[loadID])
 		if err != nil {
-			return fmt.Errorf("recording %s: %w", rec.Name, err)
+			return nil, fmt.Errorf("recording %s: %w", rec.Name, err)
+		}
+		return answer, nil
+	}
+	if plan != nil && rec.LoadID != "" {
+		answer, err := planOf(rec.LoadID, rec.AskedOn)
+		if err != nil {
+			return err
 		}
 		rec.Plan = answer
+		for i := range rec.Earlier {
+			if rec.Earlier[i].Plan, err = planOf(rec.Earlier[i].LoadID, rec.Earlier[i].AskedOn); err != nil {
+				return err
+			}
+		}
 	}
 	// every source id the recording holds, in the plan, the keys and the reads, by its table's name
 	doc, err := json.Marshal(rec)
@@ -330,6 +352,16 @@ func attachInputs(rec *Recording, last Phase, plan PlanReader) error {
 	sort.Slice(renamed.Measures, func(i, j int) bool { return renamed.Measures[i].Key < renamed.Measures[j].Key })
 	if renamed.Plan, err = sortedSources(renamed.Plan); err != nil {
 		return fmt.Errorf("recording %s: plan: %w", rec.Name, err)
+	}
+	for i := range renamed.Earlier {
+		e := &renamed.Earlier[i]
+		if e.Plan, err = sortedSources(e.Plan); err != nil {
+			return fmt.Errorf("recording %s: run %d: plan: %w", rec.Name, i+1, err)
+		}
+		// a run planned as the recording is holds no copy of it
+		if bytes.Equal(e.Plan, renamed.Plan) {
+			e.Plan = nil
+		}
 	}
 	*rec = renamed
 	return nil

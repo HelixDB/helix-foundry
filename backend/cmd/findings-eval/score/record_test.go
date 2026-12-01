@@ -620,3 +620,75 @@ func TestPublishedCarriesWhatADecisionsFlipsEnd(t *testing.T) {
 		t.Fatalf("a proof that does not parse shows no explain: %+v", got)
 	}
 }
+
+// Each earlier run holds the catalogue it was planned from, asked over its own load's version and syncs, and the inputs
+// of its own load for the source-change guard; one planned as the recording is holds none.
+func TestAssembleHoldsThePlanAndLoadsOfEachEarlierRun(t *testing.T) {
+	const connector = "01CONNECTOR"
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := func(tables ...string) string {
+		var ts []string
+		for _, tb := range tables {
+			ts = append(ts, `{"connector_id":"`+connector+`","table":"`+tb+`"}`)
+		}
+		return `{"tables":[` + strings.Join(ts, ",") + `]}`
+	}
+	// the last run is on loadB, whose baseline is loadA; the earlier runs are on loadC (another day, under another version)
+	// and on loadA (the baseline's day: planned as the last run is)
+	last := strings.NewReplacer(`"load1"`, `"loadB"`, `"load0"`, `"loadA"`, `"version_id":"v1"`, `"version_id":"vB"`, `"prev_version_id":"v1"`, `"prev_version_id":"vA"`).Replace(dumpMeasureLine)
+	runOf := func(load, asked, version string, rev int) string {
+		return fmt.Sprintf(`{"id":"r-%s","load_id":"%s","load_rev":%d,"version_id":"%s","asked_on":"%s","status":"published","coverage":{}}`, load, load, rev, version, asked)
+	}
+	write("c.measures.jsonl", strings.NewReplacer(`"load1"`, `"loadC"`, `"load0"`, `"loadZ"`, `"asked_on":"2026-11-03"`, `"asked_on":"2026-10-13"`).Replace(dumpMeasureLine))
+	write("c.runs.jsonl", runOf("loadC", "2026-10-13", "vC", 5))
+	write("a.measures.jsonl", strings.NewReplacer(`"load1"`, `"loadA"`, `"load0"`, `"loadZ"`, `"asked_on":"2026-11-03"`, `"asked_on":"2026-10-27"`).Replace(dumpMeasureLine))
+	write("a.runs.jsonl", runOf("loadA", "2026-10-27", "vA", 6))
+	write("p.measures.jsonl", last)
+	write("p.runs.jsonl", runOf("loadB", "2026-11-03", "vB", 7))
+	write("p.versions.jsonl", `{"id":"vA","ontology_toml":"a","mappings_toml":"ma"}`+"\n"+`{"id":"vB","ontology_toml":"b","mappings_toml":"mb"}`+"\n"+`{"id":"vC","ontology_toml":"c","mappings_toml":"mc"}`)
+	write("p.loads.jsonl", `{"id":"loadA","version_id":"vA","input":`+input("accounts")+`,"marked":1,"enriched":0}`+"\n"+
+		`{"id":"loadB","version_id":"vB","input":`+input("accounts", "contacts")+`,"marked":1,"enriched":0}`+"\n"+
+		`{"id":"loadC","version_id":"vC","input":`+input("accounts", "crm")+`,"marked":1,"enriched":0}`)
+	write("p.sources.jsonl", `{"load_id":"loadC","connector_id":"`+connector+`","table":"crm","synced_at":"2026-10-13 10:00:00.000000"}`)
+	write("index.json", `{"fixture":"acme","recordings":[{"name":"w","phases":["c","a","p"]}]}`)
+	idx, err := LoadIndex(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type call struct{ ontology, day string }
+	var calls []call
+	var syncs []map[string]string
+	plan := func(v PlanVersion, day string, s map[string]string) (json.RawMessage, error) {
+		calls, syncs = append(calls, call{v.OntologyTOML, day}), append(syncs, s)
+		end := "2026-11-03"
+		if v.OntologyTOML == "c" {
+			end = day
+		}
+		return json.RawMessage(`{"kind":"measures","measures":[],"fills":{},"ends":{"Account":"` + end + `"},"preds":[],"left_out":0,"refused":[]}`), nil
+	}
+	recs, err := Assemble(dir, idx, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := recs["w"]
+	if want := []call{{"b", "2026-11-03"}, {"c", "2026-10-13"}, {"a", "2026-10-27"}}; !slices.Equal(calls, want) {
+		t.Fatalf("each run is planned over its own load's version and the day it asked: %v", calls)
+	}
+	if got := syncs[1][ontologyagentSource(connector, "crm")]; got != "2026-10-13" || len(syncs[2]) != 0 {
+		t.Fatalf("and over the snapshots its own load held: %v", syncs)
+	}
+	if len(r.Earlier) != 2 || !strings.Contains(string(r.Earlier[0].Plan), `"ends":{"Account":"2026-10-13"}`) {
+		t.Fatalf("the first run holds its own catalogue: %+v", r.Earlier)
+	}
+	if r.Earlier[1].Plan != nil || !strings.Contains(string(r.Plan), `"ends":{"Account":"2026-11-03"}`) {
+		t.Fatalf("a run planned as the recording is holds none: %s", r.Earlier[1].Plan)
+	}
+	if first := r.Loads[r.Earlier[0].LoadID]; first.Version == "" || !slices.Equal(first.Synced, []string{"src_crm"}) || !slices.Equal(first.Tables, []string{"src_accounts", "src_crm"}) {
+		t.Fatalf("the inputs of the first run's own load are held, under the names the recording gives sources: %+v", r.Loads)
+	}
+}

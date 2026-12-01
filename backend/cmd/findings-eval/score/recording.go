@@ -48,13 +48,18 @@ type Recording struct {
 	Variants []VariantEntry `json:"variants,omitempty"`
 }
 
-// RecRun is a run before the last of a recording: the load it was made on and the measures that load read.
+// RecRun is a run before the last of a recording: the load it was made on, the catalogue it was planned from and the
+// measures that load read.
 type RecRun struct {
-	LoadID   string       `json:"load_id"`
-	LoadRev  uint64       `json:"load_rev"`
-	AskedOn  string       `json:"asked_on"`
-	Version  string       `json:"version_id"`
-	Measures []RecMeasure `json:"measures"`
+	LoadID  string `json:"load_id"`
+	LoadRev uint64 `json:"load_rev"`
+	AskedOn string `json:"asked_on"`
+	Version string `json:"version_id"`
+	// Plan is the answer of the catalogue read the run was planned from (its ends, fills and predicates), when it
+	// differs from the recording's: another day asked, another version or other syncs. The run's loads are the
+	// recording's Loads.
+	Plan     json.RawMessage `json:"plan,omitempty"`
+	Measures []RecMeasure    `json:"measures"`
 }
 
 // RecLoad is what a load read, as the worker's guard (access.Inputs) knows it.
@@ -186,53 +191,121 @@ func recState(id string, rev uint64) findings.LoadState {
 }
 
 // Replay runs the detectors over r's runs in order, as the worker's phase C does, and gates each signal. A run's
-// detectors see the measures its own load read and the baselines it held, and what an earlier run of the replay opened
-// is open for the next: a finding is held only by what the detector under test opened, never by what the recording
-// says the stack published. A type is marked
-// changed as the worker's source-change guard marks it (workers/foundry-findings-worker/guard.go): its baseline was
-// measured under another version, or a source that fills it differs between the load the baseline is of and this
-// one, or one that fills it had not synced. The sources come from the recorded Plan and Loads; a recording without
-// them is guarded by the versions alone, and its ends are the day asked.
+// detectors see the measures its own load read and the baselines it held, the catalogue, ends, fills and loads it was
+// planned from, and the findings the replay's earlier runs left open: a finding is held only by what the detector under
+// test opened and what the product's re-check (plan §7) keeps open, never by what the recording says the stack
+// published. A type is marked changed as the worker's source-change guard marks it
+// (workers/foundry-findings-worker/guard.go): its baseline was measured under another version, or a source that fills
+// it differs between the load the baseline is of and this one, or one that fills it had not synced. The sources come
+// from the recorded Plan and Loads; a recording without them is guarded by the versions alone, and its ends are the
+// day asked.
 func (r Recording) Replay() (Replay, error) {
-	open := map[string]bool{}
+	var held []heldFinding
 	var rep Replay
-	var plan findings.Plan
 	var gateRun findings.Run
 	for i := range max(len(r.Runs), len(r.Earlier)+1) {
 		v := r
 		if i < len(r.Earlier) {
 			e := r.Earlier[i]
 			v.LoadID, v.LoadRev, v.AskedOn, v.Version, v.Measures = e.LoadID, e.LoadRev, e.AskedOn, e.Version, e.Measures
+			if len(e.Plan) > 0 {
+				v.Plan = e.Plan
+			}
 		}
 		in, err := v.detectIn()
 		if err != nil {
 			return Replay{}, err
 		}
-		in.Open = open
+		in.Open = openIdentities(held, in.Plan)
 		out := findings.Detect(in)
-		plan, gateRun = in.Plan, in.Run
+		gateRun = in.Run
 		gateRun.Tests = out.Tests
 		rep = Replay{Rec: r, Out: out}
+		emitted := map[string]bool{}
+		var opened []heldFinding
 		for _, s := range out.Signals {
 			v := findings.Gate(s.Candidate(), gateRun)
 			o := Observed{Signal: s, Verdict: v, Key: s.Identities[0], Text: PlainText(s.Text)}
 			if ver, ok := v.(findings.Verified); ok {
 				o.Verified = true
 				rep.Fingerprints = append(rep.Fingerprints, ver.Fingerprint)
-				// an identity open also opens the planned identities it is a variant or the group of (the worker's openIdentities)
-				for _, id := range s.Identities {
-					open[id] = true
-					for _, p := range plan.Measures {
-						if id == p.Identity || strings.HasPrefix(id, p.Identity+"|") || strings.HasPrefix(p.Identity, id+"|") {
-							open[p.Identity] = true
-						}
-					}
-				}
+				emitted[ver.Fingerprint] = true
+				opened = append(opened, heldFinding{fingerprint: ver.Fingerprint, identities: s.Identities})
 			}
 			rep.Observed = append(rep.Observed, o)
 		}
+		held = recheck(held, emitted, in.Cur)
+		for _, h := range opened {
+			if !slices.ContainsFunc(held, func(o heldFinding) bool { return o.fingerprint == h.fingerprint }) {
+				held = append(held, h)
+			}
+		}
 	}
 	return r.observeMiss(rep, gateRun)
+}
+
+// heldFinding is a finding the replay has open: its fingerprint, the identities its signal rests on, and whether a
+// time-dependent one has already been found gone once.
+type heldFinding struct {
+	fingerprint string
+	identities  []string
+	goneOnce    bool
+}
+
+// related says a finding's identity and a planned one are the same measure's: equal, or one a suffixed variant of
+// the other ("|seasonal", "|top5"), or a trend finding's `window|T|P` the group of every window `window|T|P|back`.
+func related(id, planned string) bool {
+	return id == planned || strings.HasPrefix(id, planned+"|") || strings.HasPrefix(planned, id+"|")
+}
+
+// openIdentities are the identities the open findings rest on, and each planned identity they are related to
+// (the worker's openIdentities): what selection puts first and hysteresis keeps.
+func openIdentities(held []heldFinding, plan findings.Plan) map[string]bool {
+	open := map[string]bool{}
+	for _, h := range held {
+		for _, id := range h.identities {
+			open[id] = true
+			for _, p := range plan.Measures {
+				if related(id, p.Identity) {
+					open[p.Identity] = true
+				}
+			}
+		}
+	}
+	return open
+}
+
+// recheck is what stays open after a run, by the product's phase A for detector findings (plan §7: "measured,
+// detector emits f.fingerprint -> Seen; measured, nothing -> Gone -> Stale{NotRefound} (time-dependent: 2nd time);
+// skipped -> no event"): a finding the run made again stays; one whose measures the run read and that it did not make
+// again is lost (a time-dependent one the second time); one whose measures it did not read stays.
+func recheck(held []heldFinding, emitted map[string]bool, cur map[string]findings.Measure) []heldFinding {
+	var kept []heldFinding
+	for _, h := range held {
+		if emitted[h.fingerprint] {
+			h.goneOnce = false
+			kept = append(kept, h)
+			continue
+		}
+		measured, timeDep := true, false
+		for _, id := range h.identities {
+			read := false
+			for _, m := range cur {
+				if _, ok := m.Usable(); ok && related(id, m.Identity) {
+					read, timeDep = true, timeDep || m.TimeDep
+				}
+			}
+			measured = measured && read
+		}
+		switch {
+		case !measured:
+			kept = append(kept, h)
+		case timeDep && !h.goneOnce:
+			h.goneOnce = true
+			kept = append(kept, h)
+		}
+	}
+	return kept
 }
 
 // detectIn is r's load as the detectors take it: its measures and the baselines they held, the worker's source-change
