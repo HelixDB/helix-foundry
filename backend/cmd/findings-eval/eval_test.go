@@ -104,3 +104,32 @@ func TestP8IsReadTheTwoOtherWays(t *testing.T) {
 		t.Fatalf("%+v", rows)
 	}
 }
+
+// Acme has a directory for each path: both are pending when nothing is recorded, never passing and never skipped, and a
+// no-AI recording holds no agent finding.
+func TestAcmeRowsAreOfBothPaths(t *testing.T) {
+	p := newPaths(t.TempDir())
+	p.testdata = t.TempDir()
+	var gates []string
+	for _, r := range acmeRows(p) {
+		if r.Status != score.Pending {
+			t.Errorf("%s: %s", r.Gate, r.Status)
+		}
+		gates = append(gates, r.Gate)
+	}
+	for _, want := range []string{"Planted Acme: recall P1-P5, P9-P13 (no AI)", "Planted Acme: recall P1-P5, P9-P13 (model path)",
+		"Planted Acme: P14 found, and no agent finding published (no AI)", "Planted Acme: P8 decision with a Verified flip, P14 found (model path)",
+		"Planted Acme: fingerprint churn across 5 re-loads (model path)"} {
+		if !slices.Contains(gates, want) {
+			t.Errorf("no row %q in %q", want, gates)
+		}
+	}
+	recs := map[string]score.Recording{"anchor": {Published: []score.Published{{Kind: "insight", Origin: "detector"}}}}
+	if got := agentFindings(recs); len(got) != 0 {
+		t.Fatalf("%v", got)
+	}
+	recs["anchor+7d"] = score.Recording{Published: []score.Published{{Kind: "decision", Origin: "agent", Text: "x"}}}
+	if got := agentFindings(recs); len(got) != 1 || got[0] != "anchor+7d: an agent decision: x" {
+		t.Fatalf("%v", got)
+	}
+}

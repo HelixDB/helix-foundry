@@ -32,10 +32,10 @@ A workspace's background Helix requests are bounded at 20,000 a UTC day (plan §
 
 Each syncs `<wt>` into the slot, vendors, and starts a detached job (`rec-<task>`, `score`, `flows`); read it with
 `ssh ddbox '~/slots/log <slot> <job> 30'` (steps: `grep -a "=== " ~/slots/<slot>/logs/<job>.log`). A recording keeps its dump,
-testdata and foundry log in `~/slots/<slot>/logs/keep-<task>`. Then:
+testdata and foundry log in `~/slots/<slot>/logs/keep-<task>`. Acme is recorded on two paths whose recordings carry the same file names, so each has a directory of its own and `pull` puts them there: `acme-noai` into `backend/findings/testdata/acme/` (no AI: it holds no decision and no agent finding), `acme-model` into `backend/findings/testdata/acme-model/`; the VC recordings differ by name (`vc.noai`, `vc.model`) and share `vc/`. `findings-eval gates` and `TestDetectRecordedAcme` read both directories; a missing `acme-model/` is a pending gate row and a failing test. Then:
 
 ```
-tests/stack/slots/final pull <slot> <task> <wt>          # keep-<task>/testdata[-assembled]/<acme|vc> into <wt>'s backend/findings/testdata
+tests/stack/slots/final pull <slot> <task> <wt>          # keep-<task>/testdata[-assembled]/<acme|vc> into <wt>'s backend/findings/testdata (acme-model into acme-model/)
 ```
 
 The images in use (a8342283d935 foundry, d28a2fd1de3b site) are tagged `:stack` and `:local` in every slot; `FINAL_TAG=<tag>` in

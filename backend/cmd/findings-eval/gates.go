@@ -21,7 +21,7 @@ import (
 // paths are where the fixtures, the generators' truth and the recordings are, from the repository root.
 type paths struct {
 	root string
-	// testdata is backend/findings/testdata: acme/ and vc/ hold the recordings.
+	// testdata is backend/findings/testdata: acme/ (no AI), acme-model/ and vc/ hold the recordings.
 	testdata    string
 	acmeEval    string
 	vcPlanted   string
@@ -174,18 +174,44 @@ func tail(out string, n int) []string {
 
 // ---- Acme ----
 
+// acmePath is one of the two ways Acme is recorded, each in a directory of its own: a no-AI run can never hold a
+// decision (the worker skips the only agent that writes one when no provider is configured), so one directory cannot
+// serve both.
+type acmePath struct {
+	dir, label string
+	model      bool
+}
+
+var acmePaths = []acmePath{{"acme", "no AI", false}, {"acme-model", "model path", true}}
+
+// acmeRows score both recordings of Acme on every deterministic row: recall P1-P5 and P9-P13, P6 and P7, P14 and
+// the churn of re-loads; P8 on the model recording, and on the no-AI one that no agent finding was published.
 func acmeRows(p paths) []score.Row {
-	const recall = "Planted Acme: recall P1-P5, P9-P13"
-	const handled = "Planted Acme: P6 suppressed, P7 retargeted"
-	const decisions = "Planted Acme: P8 decision with a Verified flip, P14 found"
-	const churn = "Planted Acme: fingerprint churn across 5 re-loads"
-	recs, err := score.LoadDir(filepath.Join(p.testdata, "acme"))
+	var rows []score.Row
+	for _, ap := range acmePaths {
+		rows = append(rows, acmeRowsOf(p, ap)...)
+	}
+	return rows
+}
+
+func acmeRowsOf(p paths, ap acmePath) []score.Row {
+	suffix := " (" + ap.label + ")"
+	recall := "Planted Acme: recall P1-P5, P9-P13" + suffix
+	handled := "Planted Acme: P6 suppressed, P7 retargeted" + suffix
+	decisions := "Planted Acme: P8 decision with a Verified flip, P14 found" + suffix
+	noAgent := "Planted Acme: P14 found, and no agent finding published" + suffix
+	churn := "Planted Acme: fingerprint churn across 5 re-loads" + suffix
+	recs, err := score.LoadDir(filepath.Join(p.testdata, ap.dir))
 	if err != nil {
 		return []score.Row{score.Verdict(recall, "100% (10/10)", err.Error(), false)}
 	}
 	if recs["anchor"].Name == "" || recs["anchor+7d"].Name == "" {
-		return []score.Row{score.Waiting(recall, "100% (10/10)", recordHint), score.Waiting(handled, "both", recordHint),
-			score.Waiting(decisions, "2/2", recordHint), score.Waiting(churn, "≤ 5%", recordHint)}
+		hint := recordHint + " (backend/findings/testdata/" + ap.dir + ")"
+		last := score.Waiting(noAgent, "found, 0 agent findings", hint)
+		if ap.model {
+			last = score.Waiting(decisions, "2/2", hint)
+		}
+		return []score.Row{score.Waiting(recall, "100% (10/10)", hint), score.Waiting(handled, "both", hint), last, score.Waiting(churn, "≤ 5%", hint)}
 	}
 	planted, err := score.LoadAcmePlanted(p.acmeEval)
 	if err != nil {
@@ -262,7 +288,10 @@ func acmeRows(p paths) []score.Row {
 	}
 	rows[len(rows)-1].Live, _ = score.LiveShare(live, []string{"P7"})
 
-	pub := append(slices.Clone(recs["anchor"].Published), recs["anchor+7d"].Published...)
+	var pub []score.Published
+	for _, name := range []string{"anchor", "anchor+7d"} {
+		pub = append(pub, recs[name].Published...)
+	}
 	var d3 []string
 	n3 := 0
 	if by["P14"].OK {
@@ -270,9 +299,12 @@ func acmeRows(p paths) []score.Row {
 	} else {
 		d3 = append(d3, "P14: "+by["P14"].Why)
 	}
-	if len(pub) == 0 {
+	switch {
+	case len(pub) == 0 && ap.model:
 		rows = append(rows, score.Waiting(decisions, "2/2", "no published findings recorded (P8 needs the model run of the stack)"))
-	} else {
+	case len(pub) == 0:
+		rows = append(rows, score.Waiting(noAgent, "found, 0 agent findings", "no published findings recorded"))
+	case ap.model:
 		for _, r := range score.ScorePublished(pub) {
 			if r.OK {
 				n3++
@@ -281,8 +313,13 @@ func acmeRows(p paths) []score.Row {
 			}
 		}
 		rows = append(rows, score.Verdict(decisions, "2/2", fmt.Sprintf("%d/2", n3), n3 == 2, d3...))
+	default:
+		agents := agentFindings(recs)
+		rows = append(rows, score.Verdict(noAgent, "found, 0 agent findings", fmt.Sprintf("P14 %v, %d agent findings", by["P14"].OK, len(agents)), by["P14"].OK && len(agents) == 0, append(d3, agents...)...))
 	}
-	rows = append(rows, p8Readings(pub)...)
+	if ap.model {
+		rows = append(rows, p8Readings(pub)...)
+	}
 
 	var names []string
 	for n := range recs {
@@ -302,6 +339,20 @@ func acmeRows(p paths) []score.Row {
 		rows = append(rows, score.Verdict(churn, "≤ 5%", fmt.Sprintf("%.1f%%", 100*c), c <= 0.05))
 	}
 	return rows
+}
+
+// agentFindings are the findings of agent origin the recordings hold, one line each: a run with no AI provider
+// publishes none, for the only agents that write findings are skipped without one.
+func agentFindings(recs map[string]score.Recording) []string {
+	var out []string
+	for _, name := range slices.Sorted(maps.Keys(recs)) {
+		for _, f := range recs[name].Published {
+			if f.Origin == "agent" {
+				out = append(out, fmt.Sprintf("%s: an agent %s: %s", name, f.Kind, f.Text))
+			}
+		}
+	}
+	return out
 }
 
 // p8Readings are the two other ways the plan words P8, reported beside its gate so every recording shows all three.

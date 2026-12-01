@@ -7,7 +7,7 @@
 #   vc-5k    <slot> <wt>             the 5k fund (generate it first: node scripts/vc-fund.mjs --scale 5k), job rec-vc-5k
 #   score    <slot> <wt>              sync, vendor, start the gate scoring on the tree's recordings (job score)
 #   assemble <slot> <task>            finish a recording whose own assembling failed (on the box); result keep-<task>/testdata-assembled
-#   pull     <slot> <task> <wt>       copy the kept recording (assembled one if present) into <wt>'s backend/findings/testdata
+#   pull     <slot> <task> <wt>       copy the kept recording (assembled one if present) into <wt>'s backend/findings/testdata (acme-model's into acme-model/)
 # Read a job: ssh ddbox '~/slots/log <slot> <job> 30' (RC= at the end). Images and tags: tests/stack/slots/README.md.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); wtroot=/tmp/hoplite/workspaces/wt
@@ -36,13 +36,19 @@ case "$task" in
   pull)
     k=ddbox:slots/$slot/logs/keep-$wt
     src=testdata; ssh ddbox "[ -d ~/slots/$slot/logs/keep-$wt/testdata-assembled ]" && src=testdata-assembled
+    # Acme is recorded on two paths whose recordings carry the same file names, so each has a directory of its own: the
+    # no-AI path's is testdata/acme, the model path's testdata/acme-model (a no-AI run can never hold a decision)
+    fx=${wt%%-*}; dest=$fx
+    case $wt in acme-model*) dest=acme-model ;; esac
+    to="$wtroot/${1:?worktree}/backend/findings/testdata"
     # the files the recording wrote (written.txt; every file of its fixture's directory when it is an older keep without one)
     if ssh ddbox "[ -s ~/slots/$slot/logs/keep-$wt/written.txt ]"; then
-      ssh ddbox "cat ~/slots/$slot/logs/keep-$wt/written.txt" | rsync -a --files-from=- "$k/$src/" "$wtroot/${1:?worktree}/backend/findings/testdata/"
-      echo "pulled the files keep-$wt wrote ($src) into $1"
+      written=$(ssh ddbox "cat ~/slots/$slot/logs/keep-$wt/written.txt")
+      printf '%s\n' "$written" | sed -n "s|^$fx/||p" | rsync -a --files-from=- "$k/$src/$fx/" "$to/$dest/"
+      printf '%s\n' "$written" | grep -v "^$fx/" | rsync -a --files-from=- "$k/$src/" "$to/" || true
+      echo "pulled the files keep-$wt wrote ($src) into $1: $fx/ as $dest/"
     else
-      fx=${wt%%-*}  # acme or vc: only that fixture's directory
-      rsync -a "$k/$src/$fx/" "$wtroot/${1:?worktree}/backend/findings/testdata/$fx/"; echo "pulled $src/$fx of keep-$wt into $1"
+      rsync -a "$k/$src/$fx/" "$to/$dest/"; echo "pulled $src/$fx of keep-$wt into $1 as $dest/"
     fi ;;
   *) echo "unknown task $task" >&2; exit 2 ;;
 esac

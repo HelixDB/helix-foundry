@@ -33,8 +33,29 @@ func requireGated(t *testing.T, rep score.Replay) {
 	}
 }
 
+// acmeRecordings are the recordings of an Acme path: a directory of its own for each, because a no-AI recording holds
+// no decision and a model one does. A path with no recording fails: it is never skipped.
+func acmeRecordings(t *testing.T, dir string) map[string]score.Recording {
+	t.Helper()
+	recs, err := score.LoadDir(filepath.Join("testdata", dir))
+	require.NoError(t, err)
+	require.NotEmpty(t, recs, "testdata/%s holds no recording: tests/stack/slots/final pull puts each task's recording in its directory", dir)
+	return recs
+}
+
+// Both recordings of Acme score on every deterministic row (recall P1-P5 and P9-P13, P6, P7, P14, churn); P8 only on the
+// model one, and on the no-AI one no agent finding was published at all.
 func TestDetectRecordedAcme(t *testing.T) {
-	recs := recordings(t, "acme")
+	for _, path := range []struct {
+		dir   string
+		model bool
+	}{{"acme", false}, {"acme-model", true}} {
+		t.Run(path.dir, func(t *testing.T) { detectRecordedAcme(t, path.dir, path.model) })
+	}
+}
+
+func detectRecordedAcme(t *testing.T, dir string, model bool) {
+	recs := acmeRecordings(t, dir)
 	require.Contains(t, recs, "anchor")
 	require.Contains(t, recs, "anchor+7d")
 	require.Contains(t, recs, "anchor+7d.v2", "P6 is scored on the week read under the version that maps contacts_extra")
@@ -66,9 +87,7 @@ func TestDetectRecordedAcme(t *testing.T) {
 				names = append(names, n)
 			}
 		}
-		if len(names) == 0 {
-			t.Skip("no re-load recorded")
-		}
+		require.NotEmpty(t, names, "no re-load recorded")
 		sort.Strings(names)
 		fps := func(r score.Recording) []string {
 			var out []string
@@ -85,16 +104,22 @@ func TestDetectRecordedAcme(t *testing.T) {
 		}
 		require.LessOrEqual(t, score.Churn(all), 0.05)
 	})
-	t.Run("the published decision", func(t *testing.T) {
-		var pub []score.Published
-		for _, r := range recs {
-			pub = append(pub, r.Published...)
-		}
-		if len(pub) == 0 {
-			t.Skip("no published findings recorded")
-		}
-		for _, r := range score.ScorePublished(pub) {
-			require.True(t, r.OK, "%s: %s", r.ID, r.Why)
+	var pub []score.Published
+	for _, r := range recs {
+		pub = append(pub, r.Published...)
+	}
+	require.NotEmpty(t, pub, "no published findings recorded")
+	if model {
+		t.Run("the published decision", func(t *testing.T) {
+			for _, r := range score.ScorePublished(pub) {
+				require.True(t, r.OK, "%s: %s", r.ID, r.Why)
+			}
+		})
+		return
+	}
+	t.Run("no agent finding", func(t *testing.T) {
+		for _, f := range pub {
+			require.NotEqual(t, "agent", f.Origin, "a run with no AI provider published an agent %s: %s", f.Kind, f.Text)
 		}
 	})
 }
@@ -102,20 +127,22 @@ func TestDetectRecordedAcme(t *testing.T) {
 // The replay scores the detectors under test, not the stack that made the recording: the findings it published, even
 // one for every measure, change nothing of what the detectors make of the recorded answers.
 func TestRecordedReplayIgnoresThePublishedRows(t *testing.T) {
-	recs := recordings(t, "acme")
-	for _, name := range []string{"anchor", "anchor+7d"} {
-		rec, ok := recs[name]
-		require.True(t, ok, name)
-		plain, err := rec.Replay()
-		require.NoError(t, err)
-		rec.Published = nil
-		for _, m := range rec.Measures {
-			rec.Published = append(rec.Published, score.Published{Kind: "insight", Family: string(m.Family), Origin: "detector", Status: "new", Identities: []string{m.Key}})
+	for _, dir := range []string{"acme", "acme-model"} {
+		recs := acmeRecordings(t, dir)
+		for _, name := range []string{"anchor", "anchor+7d"} {
+			rec, ok := recs[name]
+			require.True(t, ok, name)
+			plain, err := rec.Replay()
+			require.NoError(t, err)
+			rec.Published = nil
+			for _, m := range rec.Measures {
+				rec.Published = append(rec.Published, score.Published{Kind: "insight", Family: string(m.Family), Origin: "detector", Status: "new", Identities: []string{m.Key}})
+			}
+			forged, err := rec.Replay()
+			require.NoError(t, err)
+			require.Equal(t, plain.Fingerprints, forged.Fingerprints, dir+" "+name)
+			require.Len(t, forged.Observed, len(plain.Observed), dir+" "+name)
 		}
-		forged, err := rec.Replay()
-		require.NoError(t, err)
-		require.Equal(t, plain.Fingerprints, forged.Fingerprints, name)
-		require.Len(t, forged.Observed, len(plain.Observed), name)
 	}
 }
 
