@@ -32,8 +32,9 @@ import (
 //	replay    the recording of a real model's drafts (testdata/drafts/vc.json)
 //	live      the provider in the environment, written to that recording
 //
-// Without it the test is skipped. It prints one DRAFT-SCORE line a text and a DRAFT-AVERAGE line, which the command
-// turns into rows; only the scripted model's numbers are asserted here.
+// Without it the test is skipped. It prints one DRAFT-SCORE line a text, a DRAFT-AVERAGE line, which the command turns
+// into rows, and a DRAFT-AVERAGE-MEANT line: the same mean over the texts whose meant set is not empty, and how many
+// are vacuous. Only the scripted model's numbers are asserted here.
 
 const draftRecordPath = "../findings/testdata/drafts/vc.json"
 
@@ -294,8 +295,9 @@ func TestDraftScoring(t *testing.T) {
 	}
 	fmt.Printf("DRAFT-MODEL %s\n", label)
 
-	var sumR, sumP float64
+	var sumR, sumP, meantR, meantP float64
 	var spent int64
+	meant := 0
 	for _, d := range drafts {
 		ask := eval.ask(d.Text)
 		wait := draftRetryWait
@@ -356,10 +358,20 @@ func TestDraftScoring(t *testing.T) {
 			fmt.Printf("DRAFT-RAW %s %s\n", d.ID, clip(string(rec.last), 6000))
 		}
 		sumR, sumP, spent = sumR+r, sumP+p, spent+cost
+		if len(want) > 0 {
+			meantR, meantP, meant = meantR+r, meantP+p, meant+1
+		}
 		fmt.Printf("DRAFT-SCORE %s recall=%.4f precision=%.4f found=%d meant=%d cost=%d status=%q\n", d.ID, r, p, len(got), len(want), cost, status)
 	}
 	n := float64(len(drafts))
 	fmt.Printf("DRAFT-AVERAGE recall=%.4f precision=%.4f cost=%d drafts=%d\n", sumR/n, sumP/n, spent, len(drafts))
+	// a text that means nothing scores 1.0 and 1.0 whatever the draft does: the mean over the texts that mean something
+	// is the one that can fall
+	if meant > 0 {
+		fmt.Printf("DRAFT-AVERAGE-MEANT recall=%.4f precision=%.4f texts=%d vacuous=%d\n", meantR/float64(meant), meantP/float64(meant), meant, len(drafts)-meant)
+	} else {
+		fmt.Printf("DRAFT-AVERAGE-MEANT none texts=0 vacuous=%d\n", len(drafts))
+	}
 
 	switch mode {
 	case "live":
