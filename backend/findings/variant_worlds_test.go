@@ -45,11 +45,6 @@ func linksOf(t *testing.T, sample string) findings.Links {
 	return out
 }
 
-func rowsOf(start, steps, cols string, at int, prop string) string {
-	return `{"start":{"type":` + start + `,"ids":null,"text":null},"steps":` + steps + `,"return":{"rows":{"columns":` + cols + `,"limit":3,"order_by":{"at":` +
-		itoa(at) + `,"prop":"` + prop + `","desc":true}}}}`
-}
-
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
 // acmeHunt is a hunt over the Acme ontology: enterprise accounts whose subscription was cancelled and that have an

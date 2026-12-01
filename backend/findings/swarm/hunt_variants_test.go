@@ -153,6 +153,7 @@ func TestAnExclusionNamesAValueTheDataHolds(t *testing.T) {
 
 func TestTheOpeningContextListsEveryConditionWithItsAddress(t *testing.T) {
 	env, _, _ := huntEnv(t, nil, nil)
+	env.Scene = linkedScene(t)
 	a := newActor(env, env.Ask, NewPurse(openLedger(), Hunt, CapHunter, HunterCap), &runState{}, hunterLimits)
 	g := huntGoal(t)
 	hunt := g.Kind.(findings.Hunt)
@@ -168,6 +169,9 @@ func TestTheOpeningContextListsEveryConditionWithItsAddress(t *testing.T) {
 		Categories []struct {
 			More int `json:"more_values_not_shown"`
 		}
+		Version struct {
+			Links map[string]map[string][]string
+		}
 	}
 	if err := json.Unmarshal([]byte(msg), &doc); err != nil {
 		t.Fatal(err)
@@ -178,6 +182,9 @@ func TestTheOpeningContextListsEveryConditionWithItsAddress(t *testing.T) {
 	c := doc.Conditions[0]
 	if c.Criterion != "thesis" || c.Role != "match" || c.At.Step != -1 || c.On != "Company.sector" || c.Op != "=" || c.Value["untrusted"] != `"devtools"` {
 		t.Fatalf("%+v", c)
+	}
+	if got := doc.Version.Links["deal_for"]; len(got["from"]) != 1 || got["from"][0] != "Deal" || got["to"][0] != "Company" {
+		t.Fatalf("the links say what they join: %+v", doc.Version.Links)
 	}
 	if doc.Categories[0].More != 3 {
 		t.Fatalf("a prop with more values than shown says so: %+v", doc.Categories)
