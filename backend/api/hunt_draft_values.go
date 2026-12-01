@@ -98,7 +98,8 @@ func (q draftQuery) clone() draftQuery {
 }
 
 // listBranches are the conditions that together find the values c lists of a text property: the fewest, each a
-// `contains` of a fragment that no value the person did not list holds, or an exact value.
+// `contains` of a fragment that no SHOWN value the person did not list holds, or an exact value. Over only the commonest
+// values (a partial set) a fragment is checked against what is shown, so it may match values that are not (warnFragments).
 func (c draftCondition) listBranches(w draftWorld, typ string) ([]draftCondition, error) {
 	switch {
 	case w.schema.Types[typ].Props[c.Prop] != findings.PropText:
@@ -192,4 +193,28 @@ func (c draftCondition) listBranches(w draftWorld, typ string) ([]draftCondition
 		out = append(out, exact(v))
 	}
 	return out, nil
+}
+
+// warnFragments tells the person of each fragment condition (`contains`, `starts_with`) over a category whose values
+// were only partly shown, however it was written: the data's check read the values shown, so values that are not shown
+// may match it too.
+func (h *draftAnswer) warnFragments(w draftWorld) {
+	said := map[string]bool{}
+	h.criteria(func(_ string, c *draftCriterion) {
+		for i := range c.Any {
+			c.Any[i].conditions(func(typ string, cond *draftCondition) {
+				set := w.values[typ][cond.Prop]
+				var f string
+				if (cond.Op != "contains" && cond.Op != "starts_with") || len(set.Values) == 0 || set.Complete || json.Unmarshal(cond.Value, &f) != nil {
+					return
+				}
+				note := fmt.Sprintf("criterion %q: %s %s %q was checked only against the commonest values of %s, so values that are not shown may match it too",
+					c.Name, cond.Prop, strings.ReplaceAll(cond.Op, "_", " "), f, cond.Prop)
+				if !said[note] {
+					said[note] = true
+					h.notes = append(h.notes, note)
+				}
+			})
+		}
+	})
 }

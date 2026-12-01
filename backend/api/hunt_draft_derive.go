@@ -84,6 +84,7 @@ func (h *draftAnswer) derive(w draftWorld) error {
 		return err
 	}
 	h.dropLinkedTwins(w)
+	h.warnFragments(w)
 	if err := h.checkQueryCount(); err != nil {
 		return err
 	}
