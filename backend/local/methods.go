@@ -162,9 +162,12 @@ var methods = map[string]check{
 	foundry("UpdateFoundryAgentRuntime"):     checkWorkspace,
 	foundry("CreateFoundryAgentHostPairing"): checkWorkspace,
 	foundry("RevokeFoundryAgentHost"):        checkWorkspace,
-	// The caller's source grants, which every Founder attempt reads for its
-	// Reach (agent.reachOf): the owner is never a grantee, so it answers so.
-	foundry("GetMyFoundryAccess"): checkWorkspace,
+	// Owners manage service credentials' source grants; grantees read their own.
+	foundry("GetMyFoundryAccess"):         checkWorkspace,
+	foundry("ListFoundryAccess"):          checkWorkspace,
+	foundry("SetFoundryAccessGrants"):     checkWorkspace,
+	foundry("PreviewFoundryAccessChange"): checkWorkspace,
+	foundry("ListFoundrySourceAudiences"): checkWorkspace,
 
 	// Dashboards: each handler reads the workspace's own. An install
 	// publishes no public link (no door serves one).
