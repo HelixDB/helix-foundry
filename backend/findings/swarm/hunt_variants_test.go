@@ -213,3 +213,12 @@ func TestTheHunterGuideNamesNoFixture(t *testing.T) {
 		}
 	}
 }
+
+// A model that writes the delta, or a list in it, as a string of its JSON is understood, not refused.
+func TestAVariantWrittenAsAStringOfItsJSONIsRead(t *testing.T) {
+	asString := use("variant", `{"delta":"{\"kind\":\"add_values\",\"at\":{\"criterion\":\"thesis\",\"branch\":0,\"step\":-1,\"cond\":0},\"values\":\"[\\\"Developer Tools\\\"]\"}","why":"synonym"}`)
+	res, _ := runVariant(t, linkedScene(t), HuntContext{}, newSubjects(2), asString)
+	if len(res.Variants) != 1 || res.Refused != nil {
+		t.Fatalf("%v %v", res.Variants, res.Refused)
+	}
+}

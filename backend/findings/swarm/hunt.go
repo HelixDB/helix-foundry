@@ -149,7 +149,7 @@ type HuntResult struct {
 
 // HunterPromptVersion names the hunter's prompt and tool schemas in the hunter's end record (audit); a change to the
 // guide, the context or the `variant` schema changes it.
-const HunterPromptVersion = "hunter.v2"
+const HunterPromptVersion = "hunter.v3"
 
 const hunterGuide = `You are a hunter for a standing search: a hunt goal with owner-confirmed criteria. Code already screens every
 subject in reach against those criteria and publishes the leads they find. You publish nothing and name no lead.
@@ -165,6 +165,12 @@ say the change in the criteria's terms; code writes the queries:
   links from the subject (for example a person's other company): "via" is the links in order, each {via, dir, to},
   ending at the subject's own type; code keeps the alternative's anchor and success for the end of the path;
 - drop_condition: remove a condition (never of an anchor or a success).
+Look at each of these before you finish, and propose what you find (up to three variants are kept):
+1. "categories" and your reads: another spelling of a value a condition tests (add_values);
+2. "dismissed_leads": a value that most of the leads dismissed as not_a_fit share (exclude_values);
+3. "version" links: a path of links from the subject to another record of its own type, whose anchor would also
+   make the subject a miss (add_alternative).
+Say done with nothing_new only after you have looked at all three.
 "criteria_conditions" lists every condition with the address "at" that names it (criterion, branch, step, cond).
 Each variant is checked and dry-run by code, which tells you how many new subjects it would find; one that adds
 nothing, or that was proposed or dismissed before, is refused with the reason. Read the reason and correct the
@@ -381,6 +387,44 @@ type variantIn struct {
 
 // maxValues is the most values one variant adds or excludes.
 const maxValues = 10
+
+// structural are the fields of a variant that hold an object or a list: a model sometimes writes one as the JSON of it in
+// a string, which says what it meant as well as the field itself.
+var structural = map[string]bool{"delta": true, "at": true, "set": true, "via": true, "values": true, "query": true, "alternative": true}
+
+// unstringed reads each structural field written as a string of its JSON as what it holds.
+func unstringed(raw json.RawMessage) json.RawMessage {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return raw
+	}
+	changed := false
+	var fix func(v any) any
+	fix = func(v any) any {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, f := range v {
+				if str, ok := f.(string); ok && structural[k] {
+					var inner any
+					if t := strings.TrimSpace(str); (strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[")) && json.Unmarshal([]byte(t), &inner) == nil {
+						f, changed = inner, true
+					}
+				}
+				v[k] = fix(f)
+			}
+		case []any:
+			for i, f := range v {
+				v[i] = fix(f)
+			}
+		}
+		return v
+	}
+	out, err := json.Marshal(fix(v))
+	if err != nil || !changed {
+		return raw
+	}
+	return out
+}
 
 // badDelta is a delta of the right shape whose change does not fit the criteria: refused as bad_delta.
 type badDelta struct{ error }
@@ -605,6 +649,7 @@ func (v *variantTool) run(ctx context.Context, input json.RawMessage) toolResult
 	}
 	v.tried++
 	v.kind = "unreadable"
+	input = unstringed(input)
 	if err := checkStrings(input); err != nil {
 		return v.refuse("bad_input", err.Error())
 	}
