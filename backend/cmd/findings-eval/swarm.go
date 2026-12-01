@@ -125,7 +125,7 @@ func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScri
 	}
 	rows := swarmRows("Swarm on "+filepath.Base(path)+", "+set.Label, sr, res)
 	if out != "" {
-		doc, _ := json.MarshalIndent(map[string]any{"provider": set.Label, "verified": sr.Texts, "derived": sr.Derived, "rejected": sr.Rejected, "refuters": sr.Refuters}, "", " ")
+		doc, _ := json.MarshalIndent(map[string]any{"provider": set.Label, "verified": sr.Texts, "cards": sr.Cards, "derived": sr.Derived, "rejected": sr.Rejected, "refuters": sr.Refuters}, "", " ")
 		if err := os.WriteFile(out, doc, 0o644); err != nil {
 			return rows, err
 		}

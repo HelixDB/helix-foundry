@@ -222,6 +222,8 @@ type SwarmReport struct {
 	DirtyText []string
 	// Texts are the verified findings' words, for hand labelling.
 	Texts []string
+	// Cards are the same findings as a person sees them on the finding's page, in the same order.
+	Cards []Card
 	// Derived are the verified decisions whose family or words code took from their explains instead of the model's
 	// choice: the words, and the rule, the explain reads and the family it replaced.
 	Derived []DerivedText
@@ -259,6 +261,7 @@ func reportOf(res swarm.Result, w *world, l *ledger, forbidden findings.Forbidde
 		rep.Verified++
 		text := score.PlainText(v.Candidate.Proof.Text)
 		rep.Texts = append(rep.Texts, text)
+		rep.Cards = append(rep.Cards, cardOf(v.Candidate.Proof.Text.Segments(findings.PlainNames{}), string(v.Candidate.Body.Kind()), string(v.Candidate.Family), v.Candidate.Body))
 		if p.Derived != nil {
 			rep.Derived = append(rep.Derived, DerivedText{Text: text, Derivation: *p.Derived})
 		}
