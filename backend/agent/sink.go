@@ -84,6 +84,30 @@ func (s *actionSink) autoRuns(a integration.PreparedAction) bool {
 	return s.reach == ReachWorkspace && ok && a.Target == "workspace:"+s.turn.WorkspaceID && asked(s.turn)
 }
 
+// Pin fixes what an action leaves to be decided when it runs, as its card
+// reads the workspace (Cards.Pin), before it is checked and confirmed, for
+// a person's card and a bot's proposal alike. What the turn already fixed
+// for the same draft stays as it was fixed (Cards.pinnedBefore), so a
+// replayed attempt prepares the action the first one stored, whatever was
+// made current in between.
+func (s *actionSink) Pin(ctx context.Context, input integration.FoundryOperationInput) (integration.FoundryOperationInput, error) {
+	if s.cards.DB == nil || !leavesBase(input) {
+		return input, nil
+	}
+	actions, err := s.db.ListFoundryAgentActions(ctx, s.turn.ThreadID)
+	if err != nil {
+		return input, err
+	}
+	actions = slices.DeleteFunc(actions, func(a *model.FoundryAgentAction) bool { return a.TurnID != s.turn.ID })
+	if payload, err := s.cards.pinnedBefore(ctx, input, actions); err != nil || payload != nil {
+		if err == nil {
+			input.Payload = payload
+		}
+		return input, err
+	}
+	return s.cards.Pin(ctx, input)
+}
+
 // Allows is Founder's operations, which hold every one an automation's
 // owner may approve for a step (automation.Operations); BotOperations for a
 // Slack install's bot; none for a restricted member's turn.

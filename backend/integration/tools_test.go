@@ -62,7 +62,7 @@ func TestToolsNameAPISourcesOnlyOnAHostWithThem(t *testing.T) {
 		assert.NotContains(t, local, word)
 	}
 	assert.Contains(t, local, `"enum":["create_ontology","add_sample_data","sync_connector",`)
-	assert.Contains(t, local, "- generate_ontology: {goal, connector_ids, document_set_ids, no_connectors, sample}")
+	assert.Contains(t, local, "- generate_ontology: {goal, connector_ids, document_set_ids, no_connectors, sample, base_version_id, from_scratch}")
 	assert.Contains(t, local, "or s3.")
 	hosted := listed(&Service{FoundryURL: "https://foundry.example", Events: true})
 	for _, word := range words {
@@ -920,6 +920,11 @@ type versionBackend struct {
 
 func (b *versionBackend) GetOntologyVersion(context.Context, *foundryv1.GetOntologyVersionRequest, ...grpc.CallOption) (*foundryv1.OntologyVersionResponse, error) {
 	return &foundryv1.OntologyVersionResponse{Version: b.version}, nil
+}
+
+// GetFoundryOntology answers with no current version unless a test set one.
+func (b *versionBackend) GetFoundryOntology(context.Context, *foundryv1.GetFoundryOntologyRequest, ...grpc.CallOption) (*foundryv1.FoundryOntologyResponse, error) {
+	return &foundryv1.FoundryOntologyResponse{Ontology: &foundryv1.FoundryOntology{}}, nil
 }
 
 func (b *versionBackend) GetOntologyGeneration(_ context.Context, req *foundryv1.GetOntologyGenerationRequest, _ ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error) {

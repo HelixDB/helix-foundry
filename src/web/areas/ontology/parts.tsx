@@ -53,6 +53,7 @@ import {
 } from "./model";
 import { ontologyName, useOntology } from "./scope";
 import { useAccessCheck } from "../workspace/access-guard";
+import { RemovedDialog, useComparison } from "./version-changes";
 
 // Pieces several Ontology pages share.
 
@@ -368,7 +369,19 @@ export function MakeCurrent({
     [pending, setPending] = useState(false);
   // Who would stop reading through source grants, asked before it changes.
   const access = useAccessCheck();
-  if (!canManage(role) || version.isCurrent) return null;
+  // What it lacks of the current version, which the confirmation lists:
+  // read while it may be made current here.
+  const manages = canManage(role) && !version.isCurrent;
+  const comparison = useComparison(version, currentId, manages);
+  const removed =
+    comparison.state === "ready" ? comparison.changes.removed : [];
+  // The goal its generation drafted from, to draft again on the current
+  // version with: read once the confirmation lists what it lacks.
+  const goal = useQuery({
+    ...ontologyQueries.generation(id, o, version.generationId || ""),
+    enabled: confirming && removed.length > 0 && !!version.generationId,
+  }).data?.generation?.goal;
+  if (!manages) return null;
   // Lists omit definitions. Open the immutable version to check its rules,
   // instead of fetching a potentially large definition for every list row.
   if (versionFormat(version) === "agent_bundle" && !version.definition)
@@ -421,20 +434,51 @@ export function MakeCurrent({
       >
         Make current
       </Button>
-      {confirming && (
-        <ConfirmDialog
-          title={`Make version ${version.version} current?`}
-          description={
-            currentId
-              ? "The current version is replaced in this ontology. You can switch back at any time."
-              : "The ontology starts using this version."
-          }
-          confirmLabel="Make current"
-          pending={pending}
-          onConfirm={run}
-          onCancel={() => setConfirming(false)}
-        />
-      )}
+      {confirming &&
+        (comparison.state === "ready" && removed.length > 0 ? (
+          <RemovedDialog
+            version={version}
+            current={comparison.against}
+            removed={removed}
+            goal={goal ?? undefined}
+            pending={pending}
+            onConfirm={() => void run()}
+            onCancel={() => setConfirming(false)}
+          />
+        ) : (
+          <ConfirmDialog
+            title={`Make version ${version.version} current?`}
+            description={
+              currentId
+                ? "The current version is replaced in this ontology. You can switch back at any time."
+                : "The ontology starts using this version."
+            }
+            confirmLabel="Make current"
+            // Until it is known what it lacks of the current version.
+            pending={pending || comparison.state === "loading"}
+            onConfirm={run}
+            onCancel={() => setConfirming(false)}
+          >
+            {comparison.state === "loading" && (
+              <p className="on-muted" role="status">
+                Checking what it changes from the current version…
+              </p>
+            )}
+            {comparison.state === "failed" && (
+              <p className="on-muted" role="status">
+                Couldn’t read the current version to check what this one lacks
+                of it.{" "}
+                <button
+                  type="button"
+                  className="on-link"
+                  onClick={comparison.retry}
+                >
+                  Check again
+                </button>
+              </p>
+            )}
+          </ConfirmDialog>
+        ))}
       {access.dialog}
     </>
   );

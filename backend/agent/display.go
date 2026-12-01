@@ -12,6 +12,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/dashboard"
 	"github.com/helixdb/helix-foundry/backend/integration"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -91,6 +92,26 @@ type GenerateDisplay struct {
 	EventSources   []EventSourceDisplay `json:"event_sources,omitempty"`
 	// Sample is "acme" for the sample company's ready-made draft.
 	Sample string `json:"sample,omitempty"`
+	// Base is the version the draft builds on, starting from every item of
+	// it: the base_version_id named, else the current version when it is a
+	// finished ontology agent draft (ontologyagent.Extendable), as the API
+	// decides; nil when the draft starts over from the sources.
+	Base *VersionRef `json:"base,omitempty"`
+	// FromScratch is the action's from_scratch: it starts over, keeping
+	// nothing of any version, because the person asked, or because the
+	// current version couldn't be built on when the card was prepared
+	// (Cards.Pin fixes it so).
+	FromScratch bool `json:"from_scratch,omitempty"`
+	// Current is the ontology's current version, nil when none is: with no
+	// Base, the version the new draft doesn't build on, which stays current
+	// until the person makes the draft current.
+	Current *VersionRef `json:"current,omitempty"`
+	// Newest is the ontology's newest version a draft could build on
+	// (ontologyagent.Extendable) when the card was drawn, when it is newer
+	// than Base: building on Base leaves out what it added. Nil with no
+	// Base, or when Base is the newest. A version newer still appeared
+	// after the card was drawn (NewerBase).
+	Newest *VersionRef `json:"newest,omitempty"`
 }
 
 // EventSourceDisplay is an API source a generation reads, and how.
@@ -105,6 +126,20 @@ type SetCurrentVersionDisplay struct {
 	Ontology Ref         `json:"ontology"`
 	Version  VersionRef  `json:"version"`
 	Current  *VersionRef `json:"current,omitempty"`
+	// Removes are the items Current has and Version lacks, which new loads
+	// stop writing once it is current (ontologyagent.VersionChanges): none
+	// when nothing is current, either isn't an ontology agent draft, or it
+	// lacks nothing.
+	Removes []ItemRef `json:"removes,omitempty"`
+}
+
+// ItemRef is an item of an ontology agent draft: its id (type.Customer),
+// its kind in Foundry's words (type, link, document route...) and its name
+// (ontologyagent.DescribeItem).
+type ItemRef struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	Name string `json:"name"`
 }
 
 // CreateLoadDisplay is create_load's: the version loaded.
@@ -331,6 +366,7 @@ type Reads interface {
 	GetFoundryOntology(ctx context.Context, workspaceID, id string) (*model.FoundryOntology, error)
 	ListFoundryOntologies(ctx context.Context, workspaceID, pageToken string, limit int) ([]*model.FoundryOntology, string, error)
 	GetOntologyVersion(ctx context.Context, ontologyID, id string) (*model.OntologyVersion, error)
+	ListOntologyVersions(ctx context.Context, ontologyID string, limit int) ([]*model.OntologyVersion, error)
 	GetOntologyGeneration(ctx context.Context, ontologyID, id string) (*model.OntologyGeneration, error)
 	GetFoundryLoad(ctx context.Context, ontologyID, id string) (*model.FoundryLoad, error)
 	GetConnector(ctx context.Context, workspaceID, id string) (*model.Connector, error)
@@ -406,6 +442,32 @@ func (c Cards) Draw(ctx context.Context, a integration.PreparedAction) (Card, er
 	}
 	raw, err := json.Marshal(display)
 	return Card{Display: raw, target: t}, err
+}
+
+// removes are the items the version currentID has and nextID lacks, in
+// words; nil when either can't be read or compared, or nothing is lacking.
+func (c Cards) removes(ctx context.Context, ontologyID, currentID, nextID string) []ItemRef {
+	if currentID == nextID {
+		return nil
+	}
+	current, err := c.DB.GetOntologyVersion(ctx, ontologyID, currentID)
+	if err != nil {
+		return nil
+	}
+	next, err := c.DB.GetOntologyVersion(ctx, ontologyID, nextID)
+	if err != nil {
+		return nil
+	}
+	changes, ok := ontologyagent.VersionChanges(current, next)
+	if !ok || len(changes.Removed) == 0 {
+		return nil
+	}
+	out := make([]ItemRef, 0, len(changes.Removed))
+	for _, id := range changes.Removed {
+		kind, name := ontologyagent.DescribeItem(id)
+		out = append(out, ItemRef{ID: id, Kind: kind, Name: name})
+	}
+	return out
 }
 
 // describe is a's display, in the target t names. settle_review is refused
@@ -515,6 +577,34 @@ func (c Cards) describe(ctx context.Context, a integration.PreparedAction, t tar
 		for _, pick := range p.EventSources {
 			out.EventSources = append(out.EventSources, EventSourceDisplay{Connector: connectorOf(pick.ConnectorID), Mode: pick.Mode})
 		}
+		out.FromScratch = p.FromScratch
+		var currentID string
+		if t.ontology != nil && t.ontology.CurrentVersionID != nil {
+			currentID = *t.ontology.CurrentVersionID
+			current := version(currentID)
+			out.Current = &current
+		}
+		// What it builds on, by the API's rule (api.generationBase): the version named,
+		// else the current one when it is a finished draft, unless it starts over.
+		switch {
+		case p.BaseVersionID != "":
+			base := version(p.BaseVersionID)
+			out.Base = &base
+		case currentID != "" && !p.FromScratch && p.Sample == "":
+			if v, err := c.DB.GetOntologyVersion(ctx, t.id, currentID); err == nil {
+				if ok, _ := ontologyagent.Extendable(v); ok {
+					out.Base = out.Current
+				}
+			}
+		}
+		// A base whose number can't be read is no version this ontology holds.
+		if out.Base != nil && out.Base.Number > 0 {
+			newest, err := NewestBase(ctx, c.DB, t.id, out.Base.Number)
+			if err != nil {
+				return nil, err
+			}
+			out.Newest = newest
+		}
 		return out, nil
 	case "set_current_version":
 		var p integration.SetCurrentVersionPayload
@@ -525,6 +615,7 @@ func (c Cards) describe(ctx context.Context, a integration.PreparedAction, t tar
 		if p.ExpectedCurrentVersionID != "" {
 			current := version(p.ExpectedCurrentVersionID)
 			out.Current = &current
+			out.Removes = c.removes(ctx, t.id, p.ExpectedCurrentVersionID, p.VersionID)
 		}
 		return out, nil
 	case "create_load":

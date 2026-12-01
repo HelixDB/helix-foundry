@@ -1074,3 +1074,202 @@ func TestFoundryFileReadProto(t *testing.T) {
 		}
 	}
 }
+
+// A generation builds on a version unless asked to start over: the current
+// version by default, or one the request names, when that is a finished
+// agent draft. The mode and base are fixed on the generation's input.
+func TestGenerateOntologyBase(t *testing.T) {
+	ctx := context.Background()
+	generate := func(s *Service, req *foundryv1.GenerateOntologyRequest) (*foundryv1.OntologyGeneration, error) {
+		resp, err := s.GenerateOntology(ports.WithActor(ctx, person), req)
+		return resp.GetGeneration(), err
+	}
+	sources := map[string]string{}
+	for _, name := range sample.Tables {
+		sources[name] = "src_" + name
+	}
+	finished, err := sample.Draft(sample.Acme, sources, "set-acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var def map[string]json.RawMessage
+	if err := json.Unmarshal(finished, &def); err != nil {
+		t.Fatal(err)
+	}
+	def["status"] = json.RawMessage(`"budget_exhausted"`)
+	unfinished, err := json.Marshal(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// versioned is generationService with ont-1's versions: v-1 a finished
+	// agent draft, v-2 one out of budget, v-3 a hand-written definition, and
+	// ont-3, another ontology of ws-1, with v-9, a finished draft; current
+	// is ont-1's current version, none when "".
+	versioned := func(t *testing.T, current string) (*Service, *generationStore) {
+		t.Helper()
+		s, store := generationService(t, 50)
+		store.ontologies["ont-3"] = &foundrymodel.FoundryOntology{ID: "ont-3", WorkspaceID: "ws-1", Name: "Other", ProjectID: "proj-1", TenantID: "tenant-3"}
+		store.versions = []*foundrymodel.OntologyVersion{
+			{ID: "v-1", OntologyID: "ont-1", WorkspaceID: "ws-1", Version: 1, Format: foundrymodel.OntologyFormatAgentBundle, Definition: finished},
+			{ID: "v-2", OntologyID: "ont-1", WorkspaceID: "ws-1", Version: 2, Format: foundrymodel.OntologyFormatAgentBundle, Definition: unfinished},
+			{ID: "v-3", OntologyID: "ont-1", WorkspaceID: "ws-1", Version: 3, Format: foundrymodel.OntologyFormatFoundryV1, Definition: json.RawMessage(`{}`)},
+			{ID: "v-9", OntologyID: "ont-3", WorkspaceID: "ws-1", Version: 1, Format: foundrymodel.OntologyFormatAgentBundle, Definition: finished},
+		}
+		if current != "" {
+			store.ontologies["ont-1"].CurrentVersionID = &current
+		}
+		return s, store
+	}
+	request := func() *foundryv1.GenerateOntologyRequest {
+		return &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Goal: "add refunds"}
+	}
+
+	t.Run("builds on a current version that is a finished agent draft", func(t *testing.T) {
+		s, store := versioned(t, "v-1")
+		gen, err := generate(s, request())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !gen.GetExtendsBase() || gen.GetBaseVersionId() != "v-1" || !store.generations[0].Input.Extend || store.generations[0].Input.BaseVersionID != "v-1" {
+			t.Fatalf("generation = %+v, input = %+v", gen, store.generations[0].Input)
+		}
+		// Read back, and listed, it says so.
+		got, err := s.GetOntologyGeneration(ctx, &foundryv1.GetOntologyGenerationRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: gen.GetId()})
+		if err != nil || !got.GetGeneration().GetExtendsBase() {
+			t.Fatalf("GetOntologyGeneration = (%+v, %v)", got, err)
+		}
+		list, err := s.ListOntologyGenerations(ctx, &foundryv1.ListOntologyGenerationsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil || !list.GetGenerations()[0].GetExtendsBase() {
+			t.Fatalf("ListOntologyGenerations = (%+v, %v)", list, err)
+		}
+		raw, _ := json.Marshal(store.generations[0].Input)
+		if !strings.Contains(string(raw), `"extend":true`) {
+			t.Fatalf("input = %s", raw)
+		}
+	})
+
+	// Without something to build on, or asked not to, it starts over, still
+	// naming the version that was current; nothing is refused.
+	t.Run("starts over when asked or with nothing to build on", func(t *testing.T) {
+		for name, c := range map[string]struct {
+			current     string
+			fromScratch bool
+		}{
+			"from_scratch":           {"v-1", true},
+			"no current version":     {"", false},
+			"a hand-written current": {"v-3", false},
+			"an unfinished current":  {"v-2", false},
+			"a current gone":         {"v-gone", false},
+		} {
+			s, store := versioned(t, c.current)
+			req := request()
+			req.FromScratch = c.fromScratch
+			gen, err := generate(s, req)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			raw, _ := json.Marshal(store.generations[0].Input)
+			if gen.GetExtendsBase() || store.generations[0].Input.Extend || gen.GetBaseVersionId() != c.current || strings.Contains(string(raw), "extend") {
+				t.Fatalf("%s: generation = %+v, input = %s", name, gen, raw)
+			}
+			// Only a request that asked to start over says so, so asking
+			// again repeats it; one with nothing to build on doesn't.
+			if gen.GetFromScratch() != c.fromScratch || store.generations[0].Input.FromScratch != c.fromScratch || strings.Contains(string(raw), "from_scratch") != c.fromScratch {
+				t.Fatalf("%s: from_scratch = %v, input = %s", name, gen.GetFromScratch(), raw)
+			}
+		}
+	})
+
+	// The person may build on an earlier version, such as one that held
+	// what the current one dropped.
+	t.Run("builds on a version the request names", func(t *testing.T) {
+		for _, current := range []string{"v-3", ""} {
+			s, store := versioned(t, current)
+			req := request()
+			req.BaseVersionId = "v-1"
+			gen, err := generate(s, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !gen.GetExtendsBase() || gen.GetBaseVersionId() != "v-1" || !store.generations[0].Input.Extend {
+				t.Fatalf("current %q: generation = %+v", current, gen)
+			}
+		}
+	})
+
+	t.Run("refuses a version that can't be built on", func(t *testing.T) {
+		s, store := versioned(t, "v-1")
+		for name, c := range map[string]struct {
+			base string
+			code codes.Code
+			want string
+		}{
+			"another ontology's": {"v-9", codes.NotFound, "ontology version not found"},
+			"none":               {"v-gone", codes.NotFound, "ontology version not found"},
+			"unfinished":         {"v-2", codes.FailedPrecondition, "version 2 can't be built on: its draft ended as budget_exhausted, not finished. "},
+			"hand-written":       {"v-3", codes.FailedPrecondition, "version 3 can't be built on: it is a hand-written definition, not an ontology agent draft. "},
+		} {
+			req := request()
+			req.BaseVersionId = c.base
+			_, err := generate(s, req)
+			if status.Code(err) != c.code || !strings.HasPrefix(status.Convert(err).Message(), c.want) {
+				t.Errorf("%s: GenerateOntology = %v, want %s %q", name, err, c.code, c.want)
+			}
+			if c.code == codes.FailedPrecondition && !strings.Contains(status.Convert(err).Message(), "from_scratch") {
+				t.Errorf("%s: %q doesn't say how to start over", name, status.Convert(err).Message())
+			}
+		}
+		// Asking to build on a version and to start over is a mistake.
+		req := request()
+		req.BaseVersionId, req.FromScratch = "v-1", true
+		if _, err := generate(s, req); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("from_scratch beside base_version_id: %v", err)
+		}
+		if len(store.generations) != 0 {
+			t.Fatalf("queued %d generations", len(store.generations))
+		}
+	})
+
+	// The sample is drafted as it comes, whatever is current.
+	t.Run("never builds the sample on a version", func(t *testing.T) {
+		s, store := versioned(t, "v-1")
+		store.sets = []*foundrymodel.FoundryDocumentSet{{ID: "set-k", WorkspaceID: "ws-1", Name: "Acme Corp sample"}}
+		store.rows["conn-k"] = &foundrymodel.Connector{ID: "conn-k", WorkspaceID: "ws-1", Kind: "postgres", Name: "Acme Corp", Config: []byte(`{}`)}
+		for _, name := range sample.Tables {
+			store.tables = append(store.tables, &foundrymodel.ConnectorTable{WorkspaceID: "ws-1", ConnectorID: "conn-k", TableName: name, SyncID: "sync-k"})
+		}
+		req := &foundryv1.GenerateOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", ConnectorIds: []string{"conn-k"},
+			DocumentSetIds: []string{"set-k"}, Sample: sample.Acme}
+		gen, err := generate(s, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gen.GetExtendsBase() || store.generations[0].Input.Extend {
+			t.Fatalf("the sample extends: %+v", gen)
+		}
+		store.generations = nil
+		req.BaseVersionId = "v-1"
+		if _, err := generate(s, req); status.Code(err) != codes.InvalidArgument || len(store.generations) != 0 {
+			t.Fatalf("the sample on a named version: %v", err)
+		}
+	})
+
+	// A current version that can't be read is the server's failure, never a
+	// silent start over.
+	t.Run("fails when the current version can't be read", func(t *testing.T) {
+		s, store := versioned(t, "v-1")
+		s.deps.DB = &versionFailingStore{generationStore: store}
+		if _, err := generate(s, request()); status.Code(err) != codes.Internal || len(store.generations) != 0 {
+			t.Fatalf("GenerateOntology = %v", err)
+		}
+	})
+}
+
+// versionFailingStore fails every version read.
+type versionFailingStore struct {
+	*generationStore
+}
+
+func (s *versionFailingStore) GetOntologyVersion(context.Context, string, string) (*foundrymodel.OntologyVersion, error) {
+	return nil, errors.New("connection reset")
+}

@@ -70,12 +70,17 @@ func TestContract(t *testing.T) {
 				Fingerprint: "cd34"},
 		}
 		state := json.RawMessage(`{"draft":{"rev":3}}`)
+		base, err := BaseOf(acmeDefinition(t))
+		if err != nil {
+			t.Fatal(err)
+		}
 		for name, turn := range map[string]struct {
 			input Input
 			state json.RawMessage
 		}{
-			"a start with goals":    {Start{Workflow: "We bill customers monthly.", Goals: []string{"Which customers churn?"}}, nil},
-			"a start without goals": {Start{Workflow: "We bill customers monthly.", Goals: []string{}}, nil},
+			"a start with goals":               {Start{Workflow: "We bill customers monthly.", Goals: []string{"Which customers churn?"}}, nil},
+			"a start without goals":            {Start{Workflow: "We bill customers monthly.", Goals: []string{}}, nil},
+			"a start that builds on a version": {Start{Workflow: "Add refunds.", Goals: []string{"Add refunds."}, Base: base}, nil},
 			"answers": {Feedback{DraftRev: 3, Answers: []agentquestion.Answer{{QuestionID: "q1", Text: "Yes"}, {QuestionID: "q2", Options: []string{"Monthly", "Yearly"}, Text: "and weekly"},
 				{QuestionID: "q3", Left: true}}}, state},
 			"no answers": {Feedback{DraftRev: 3}, state},
@@ -101,6 +106,22 @@ func TestContract(t *testing.T) {
 		if err := contracttest.Validate(t, schema, []byte(`{"session_id":"s","request_id":"r","sources":[],"input":{"start":{"workflow":"w","goals":[]}},
 			"limits":{"max_usd":1,"max_steps":1,"max_wall_secs":1}}`)); err == nil {
 			t.Error("turn_request.json accepted a turn without its models")
+		}
+	})
+
+	// A start that builds on nothing is sent as before bases; one that does
+	// carries its base whole.
+	t.Run("sends a base only when a start has one", func(t *testing.T) {
+		fresh, err := json.Marshal(Start{Workflow: "w", Goals: []string{"g"}})
+		if err != nil || string(fresh) != `{"start":{"workflow":"w","goals":["g"]}}` {
+			t.Fatalf("a fresh start = %s, %v", fresh, err)
+		}
+		base := &Base{Version: "draft", SHA256: "ab", OntologyTOML: "version = \"draft\"\n", ReviewJSON: "{}", Impact: []json.RawMessage{}}
+		built, err := json.Marshal(Start{Workflow: "w", Goals: []string{}, Base: base})
+		want := `{"start":{"workflow":"w","goals":[],"base":{"version":"draft","parent":null,"sha256":"ab","ontology_toml":"version = \"draft\"\n",` +
+			`"mappings_toml":"","review_json":"{}","impact":[],"agent_version":{"prompt":"","model":"","effort":"","tools":""}}}}`
+		if err != nil || string(built) != want {
+			t.Fatalf("a start with a base = %s, %v\nwant %s", built, err, want)
 		}
 	})
 
@@ -132,7 +153,7 @@ func TestContract(t *testing.T) {
 			`{"model_failed":{"reason":"unavailable"}}`: {Kind: StatusModelFailed, Failure: ModelUnavailable},
 			`{"model_failed":{"reason":"refused"}}`:     {Kind: StatusModelFailed, Failure: ModelRefused},
 			`{"model_failed":{"reason":"quota"}}`:       {Kind: StatusModelFailed, Failure: ModelQuota},
-			`{"invalid_input":{"errors":[]}}`:           {Kind: StatusInvalidInput},
+			`{"invalid_input":{"errors":[]}}`:           {Kind: StatusInvalidInput, Invalid: `{"errors":[]}`},
 		} {
 			got, err := DecodeTurnResult([]byte(testResult(status, 7)))
 			if err != nil {

@@ -613,6 +613,35 @@ func TestAProposalRunsOnceAsTheApprover(t *testing.T) {
 	}
 }
 
+// A proposed draft on an older version than the newest it could build on
+// is reviewed with that version named, and runs only as its approver saw
+// it: a newer one since makes them review it again.
+func TestAProposedDraftRunsOnlyAsTheNewerVersionsItWarnedOf(t *testing.T) {
+	payload := `{"no_connectors":true,"base_version_id":"ver1"}`
+	h, p := proposalHarness(t, "generate_ontology", "ontology:ws1/ont1", payload)
+	h.db.versions = map[string]*model.OntologyVersion{"ver1": draftVersion(1, "done", "type.Customer")}
+	reviewed, err := p.Review(context.Background(), ws, "act1", approver)
+	require.NoError(t, err)
+	assert.Empty(t, reviewed.SpecHash, "v1 is the newest")
+
+	h.db.versions["ver2"] = draftVersion(2, "done", "type.Customer", "type.Order")
+	_, err = p.Run(context.Background(), ws, "act1", strings.Repeat("a", 64), reviewed.SpecHash, approver)
+	var r model.FoundryAgentRefusal
+	require.ErrorAs(t, err, &r)
+	assert.Equal(t, model.FoundryAgentChanged, r.Reason, "v2 appeared since the review")
+	assert.Contains(t, r.Detail, "Review again")
+	assert.Equal(t, model.FoundryAgentActionPrepared, h.db.actions[0].Status, "nothing claimed")
+
+	again, err := p.Review(context.Background(), ws, "act1", approver)
+	require.NoError(t, err)
+	require.Len(t, again.SpecHash, 64)
+	assert.Contains(t, string(again.Display), `"newest":{"id":"ver2","number":2}`)
+	h.db.versions["ver3"] = draftVersion(3, "done", "type.Customer")
+	_, err = p.Run(context.Background(), ws, "act1", strings.Repeat("a", 64), again.SpecHash, approver)
+	require.ErrorAs(t, err, &r)
+	assert.Equal(t, model.FoundryAgentChanged, r.Reason, "v3 is newer than the v2 it warned of")
+}
+
 // A workflow a proposal makes is approved as its approver, at the revision
 // their run wrote, for the steps they reviewed; nothing else is.
 func TestAProposalsWorkflowIsApprovedForTheStepsReviewed(t *testing.T) {

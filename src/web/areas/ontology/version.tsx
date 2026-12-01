@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { FolderOpen, Shapes } from "lucide-react";
+import { FolderOpen, Layers, Shapes } from "lucide-react";
 import type { OntologyEdit, OntologyVersion } from "../../../shared/wfe";
 import { ApiError } from "../../api";
 import {
@@ -19,7 +19,7 @@ import {
   type TabItem,
 } from "../../kit";
 import { paths } from "../../paths";
-import { useWorkspace } from "../../ui";
+import { canManage, useWorkspace } from "../../ui";
 import { documentSetQueries } from "../documents/documents-api";
 import { andList } from "../documents/model";
 import { formatLabel, versionFormat } from "./format";
@@ -27,6 +27,8 @@ import { AgentEdit, type RevisionRun, type TryBase } from "./version-edit";
 import { GraphView } from "./graph";
 import {
   agentGraph,
+  baseRefusal,
+  comparedWith,
   foundryGraph,
   generationTitle,
   readAgentBundle,
@@ -44,6 +46,7 @@ import { MakeCurrent, sourceLabel } from "./parts";
 import { ontologyQueries } from "./queries";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type Sources } from "./sources";
+import { VersionChanges } from "./version-changes";
 import {
   AgentLinks,
   AgentMappings,
@@ -123,7 +126,7 @@ function tabsOf(r: Read): TabItem[] {
 }
 
 export function VersionPage({ versionId }: { versionId: string }) {
-  const { id } = useWorkspace(),
+  const { id, role } = useWorkspace(),
     { id: o, ontology } = useOntology();
   const version = useQuery(ontologyQueries.version(id, o, versionId));
   // The tables its generation drafted from name its agent sources.
@@ -257,6 +260,26 @@ export function VersionPage({ versionId }: { versionId: string }) {
         }
         actions={
           <>
+            {/* An earlier finished draft: draft a new version on it, as it
+                was drafted (its goal and sets), keeping the current one
+                current meanwhile. */}
+            {!isCurrent &&
+              canManage(role) &&
+              baseRefusal(v) === "" &&
+              (!generationId || !generation.isPending) && (
+                <ButtonLink
+                  icon={Layers}
+                  to={paths.generate(o, {
+                    baseVersionId: v.id,
+                    documentSetIds: v.documentSetIds || [],
+                    ...(generation.data?.generation
+                      ? { goal: generation.data.generation.goal ?? "" }
+                      : {}),
+                  })}
+                >
+                  Generate from this version
+                </ButtonLink>
+              )}
             <MakeCurrent version={{ ...v, isCurrent }} currentId={currentId} />
             <LoadButton
               key={v.id}
@@ -267,7 +290,13 @@ export function VersionPage({ versionId }: { versionId: string }) {
         }
         tabs={<Tabs label="Version" items={tabsOf(r)} />}
       />
-      <VersionTabs key={v.id} r={r} v={v} sources={sources} />
+      <VersionTabs
+        key={v.id}
+        r={r}
+        v={v}
+        sources={sources}
+        against={comparedWith(generation.data?.generation)}
+      />
     </Page>
   );
 }
@@ -276,10 +305,13 @@ function VersionTabs({
   r,
   v,
   sources,
+  against,
 }: {
   r: Read;
   v: OntologyVersion;
   sources: Sources;
+  // The version it came from, for its changes.
+  against?: ReturnType<typeof comparedWith>;
 }) {
   // This owner stays mounted when a tab panel is hidden, so the staged
   // edits, a running revision and the base of a staged Enrich people try
@@ -323,6 +355,7 @@ function VersionTabs({
     <>
       <TabPanel id="graph" value={tab}>
         <AgentSummary bundle={bundle} onQuestions={() => setTab("questions")} />
+        <VersionChanges version={v} against={against} />
         {bundle.ontology.ok ? (
           <GraphView
             graph={graph}

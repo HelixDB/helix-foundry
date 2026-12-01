@@ -370,8 +370,21 @@ type FoundryVersionOutput struct {
 	// The description keeps this schema an object: an any's schema without one marshals as true,
 	// which some clients refuse.
 	Definition any `json:"definition,omitempty" jsonschema:"Untrusted ontology definition, in the shape format names. An agent bundle's questions are the draft's open questions: a question's default is the agent's suggestion, not a decision, so read what the draft does from its files and document_reads. Its left_out lists what the draft left out of the sources it was given, each {what, reason} and, when the agent said, because (helix_foundry_get_version gives its three shapes): what starts with a source's id, then names the field when it is one. A synced table's id is src_ and 16 hex digits, and its entry also has connector_id and table (the version's tables lists every one); a table file's is its document id, which helix_foundry_list_documents names; a document set's is the set's id, which helix_foundry_get_ontology names."`
+	// Changes is how the version differs from the ontology's current version, item by item.
+	// Only get_version sets it.
+	Changes *FoundryVersionChangesOutput `json:"changes,omitempty" jsonschema:"How this version differs from the ontology's current version, item by item (type.Customer, link.contact_at, mapping.customers, extraction.contracts, rule.overdue, cq.CQ1...): what it adds, changes and removes. Before making it current, tell the user what it removes: new loads no longer write those, and a generation with base_version_id set to the current version, or to an earlier version that has them, builds on them again. A renamed item is one removed and one added. Only helix_foundry_get_version returns it; absent for the current version, when nothing is current, when either is not an ontology agent draft, and when the caller can't read both drafts."`
 	// definitionBytes is the size of Definition encoded, for get_version's cap.
 	definitionBytes int
+}
+
+// FoundryVersionChangesOutput is a version's items against the current version's
+// (ontologyagent.Changes), each list sorted.
+type FoundryVersionChangesOutput struct {
+	AgainstVersionID string   `json:"against_version_id" jsonschema:"The current version, which it is compared with."`
+	AgainstVersion   int32    `json:"against_version" jsonschema:"The current version's number."`
+	Added            []string `json:"added" jsonschema:"Items this version has and the current version doesn't."`
+	Changed          []string `json:"changed" jsonschema:"Items both have, written differently."`
+	Removed          []string `json:"removed" jsonschema:"Items the current version has and this version doesn't."`
 }
 
 // FoundryVersionReadsOutput splits a version's scope by whether an extraction route of its
@@ -521,6 +534,8 @@ type FoundryGenerationOutput struct {
 	// Files are the sets' table files it drafts from beside the tables.
 	Files           []FoundryFileRefOutput `json:"files"`
 	ResultVersionID string                 `json:"result_version_id,omitempty"`
+	BaseVersionID   string                 `json:"base_version_id,omitempty" jsonschema:"The version it was requested against: the version it builds on when extends_base, else the version that was current when it was requested. Absent with none, and for a revision (revision.parent_version_id)."`
+	ExtendsBase     bool                   `json:"extends_base,omitempty" jsonschema:"The draft builds on base_version_id: it started from every item of that version. False when it started over from the sources (from_scratch, no version to build on, a sample), and for a revision."`
 	Error           string                 `json:"error,omitempty"`
 	Attempts        int32                  `json:"attempts"`
 	CreatedAt       string                 `json:"created_at"`
@@ -957,7 +972,8 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"each with, when the agent said, because: \"not_assessed\" (it ran out of budget before it looked; a new generation can pick it up), "+
 				"{\"user_asked\": {\"said\": the user's own words}} (the user asked to leave it out) or "+
 				"{\"documents_state\": {\"route\", \"item\"}} (documents already state it through the route extraction.<route>; item is a link or Type.prop), "+
-				"but not the agent's working draft: to act on an answer, or to read what it left out, generate again with that in the goal. A definition past 256 KiB is refused, with its load_refusal."), s.GetFoundryVersion)
+				"but not the agent's working draft: to act on an answer, or to read what it left out, generate again with that in the goal. "+
+				"changes compares it with the current version item by item: what it adds, changes and removes; say what it removes before the user makes it current. A definition past 256 KiB is refused, with its load_refusal."), s.GetFoundryVersion)
 		addFoundryTool(s, server, identity, tool(toolFoundryGetContext,
 			"Learn what a business's Foundry ontology holds before you ask or read it: its schema (each type's properties, key, names and identifiers, and its links, rules and constraints) "+
 				"and example questions it answers, the ones Foundry suggests. "+
@@ -967,6 +983,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 			"Describe the reads helix_foundry_read_graph takes: their kinds and JSON Schema."), s.FoundryReadGuide)
 		addFoundryTool(s, server, identity, tool(toolFoundryGetGeneration,
 			"Get one generation of a Foundry ontology, or a revision of one of its versions with the engine's result once it ended. With wait, waits up to 25 s while it runs; call again until it ends. "+
+				"extends_base says the draft built on base_version_id; without it, it started over from the sources. "+
 				"A generation that needs_input waits on the questions it lists: ask the user, then answer with the answer_generation_questions action (Founder, Foundry's own agent, relays them with helix_foundry_ask_person instead)."), s.GetFoundryGeneration)
 		addFoundryTool(s, server, identity, tool(toolFoundryGetLoad,
 			"Get one load of a Foundry ontology with its newest jobs (the load that writes it, and extracts that add documents to it): their status, phase, progress, error and spend. "+
@@ -1405,6 +1422,7 @@ func (s *Service) GetFoundryVersion(
 	// A definition already past the cap is refused as it is: its tables aren't read.
 	if version.definitionBytes <= maxFoundryDefinitionBytes {
 		s.nameVersionTables(ctx, identity, input, &version)
+		version.Changes = s.versionChanges(ctx, identity, input, response.GetVersion())
 	}
 	if version.definitionBytes > maxFoundryDefinitionBytes {
 		message := fmt.Sprintf("the definition is %d KiB, past the %d KiB this tool returns", version.definitionBytes>>10, maxFoundryDefinitionBytes>>10)
@@ -2189,6 +2207,52 @@ func FoundryJobProgress(p *foundryv1.FoundryGraphJobProgress) *FoundryJobProgres
 	return &FoundryJobProgressOutput{ChunksDone: p.GetChunksDone(), DocumentsDone: p.GetDocumentsDone(), DocumentsTotal: p.GetDocumentsTotal()}
 }
 
+// versionChanges is how v differs from its ontology's current version, as the caller reads
+// both: nil for a grantee, when v is current, nothing is, the caller may not read the ontology or the current
+// version, or either definition holds no draft to compare (a hand-written one, or one the
+// backend projected for a restricted reader). It reads what the caller could read already.
+func (s *Service) versionChanges(ctx context.Context, identity *Identity, input GetFoundryVersionInput, v *foundryv1.OntologyVersion) *FoundryVersionChangesOutput {
+	// A grantee reads part of a load, and makes no version current: it is told nothing more.
+	if v.GetIsCurrent() || v.GetFormat() != foundryv1.OntologyFormat_ONTOLOGY_FORMAT_AGENT_BUNDLE || identity.IsGrantee != nil && identity.IsGrantee(ctx) {
+		return nil
+	}
+	req := &foundryv1.GetFoundryOntologyRequest{WorkspaceId: input.WorkspaceID, OntologyId: input.OntologyID}
+	if s.AuthorizeFoundry(ctx, identity, req, QueryRead, "GetFoundryOntology") != nil {
+		return nil
+	}
+	ontology, err := s.Foundry.GetFoundryOntology(ctx, req)
+	currentID := ontology.GetOntology().GetCurrentVersionId()
+	if err != nil || currentID == "" || currentID == v.GetId() {
+		return nil
+	}
+	current, err := s.Foundry.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: input.WorkspaceID, OntologyId: input.OntologyID, Id: currentID})
+	if err != nil {
+		return nil
+	}
+	changes, ok := ontologyagent.VersionChanges(storedVersion(current.GetVersion()), storedVersion(v))
+	if !ok {
+		return nil
+	}
+	return &FoundryVersionChangesOutput{
+		AgainstVersionID: currentID, AgainstVersion: current.GetVersion().GetVersion(),
+		Added: changes.Added, Changed: changes.Changed, Removed: changes.Removed,
+	}
+}
+
+// storedVersion is v as the store holds it, its definition whole, for what reads a stored
+// version (ontologyagent.VersionChanges).
+func storedVersion(v *foundryv1.OntologyVersion) *foundrymodel.OntologyVersion {
+	out := &foundrymodel.OntologyVersion{ID: v.GetId(), Version: int(v.GetVersion()), Format: foundrymodel.OntologyFormatFoundryV1}
+	if v.GetFormat() == foundryv1.OntologyFormat_ONTOLOGY_FORMAT_AGENT_BUNDLE {
+		out.Format = foundrymodel.OntologyFormatAgentBundle
+	}
+	if v.GetDefinition() != nil {
+		// AsMap turns the numbers JSON can't hold into strings, so the definition always encodes.
+		out.Definition, _ = json.Marshal(v.GetDefinition().AsMap())
+	}
+	return out
+}
+
 func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.OntologyVersion, withDefinition bool) FoundryVersionOutput {
 	out := FoundryVersionOutput{
 		ID: v.GetId(), URL: s.FoundryLink(workspaceID, "ontology", ontologyID, "versions", v.GetId()), Version: v.GetVersion(), Format: "foundry_v1", Source: EnumName(v.GetSource().String(), "ONTOLOGY_SOURCE_"),
@@ -2273,7 +2337,8 @@ func (s *Service) FoundryGeneration(workspaceID, ontologyID string, gen *foundry
 		ID: gen.GetId(), URL: s.FoundryLink(workspaceID, "ontology", ontologyID, "generations", gen.GetId()), Status: EnumName(gen.GetStatus().String(), "ONTOLOGY_GENERATION_STATUS_"), Title: gen.GetTitle(), Goal: gen.GetGoal(),
 		Tables: make([]FoundryTableRefOutput, 0, len(gen.GetTables())), DocumentSetIDs: append([]string{}, gen.GetDocumentSetIds()...),
 		Files:           make([]FoundryFileRefOutput, 0, len(gen.GetDocuments())),
-		ResultVersionID: gen.GetResultVersionId(), Error: gen.GetError(), Attempts: gen.GetAttempts(),
+		ResultVersionID: gen.GetResultVersionId(), BaseVersionID: gen.GetBaseVersionId(), ExtendsBase: gen.GetExtendsBase(),
+		Error: gen.GetError(), Attempts: gen.GetAttempts(),
 		CreatedAt: protoTimestamp(gen.GetCreatedAt()), FinishedAt: protoTimestamp(gen.GetFinishedAt()),
 	}
 	if gen.GetStatus() == foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_QUEUED {

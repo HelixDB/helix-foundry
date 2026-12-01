@@ -7786,6 +7786,14 @@
         "loadWhenReady": {
           "type": "boolean",
           "description": "Once the draft is stored, while the ontology still has no current\nversion, make it current and load it, as set-current then create-load\nwould, and email the requester when that load ends; for an ontology's\nfirst draft. The caller must be able to write the ontology's database,\nas create-load needs (PERMISSION_DENIED otherwise); an ontology that\nalready has a current version is FAILED_PRECONDITION, and a sample\nINVALID_ARGUMENT. A draft a load would refuse, or one drafted once the\nworkspace's month of loads is spent, waits for review as without it,\nand the email says so; so does a draft that fails."
+        },
+        "fromScratch": {
+          "type": "boolean",
+          "description": "Draft every item again from the sources and the goal, building on no\nversion. Without it a generation builds on a version of the ontology\n(base_version_id, else the current version): the draft starts from\nevery one of its types, links, mappings, routes and rules and changes\nwhat the goal and the sources need; an item the agent finds no longer\nfits may still be removed. With no base_version_id and a current\nversion that can't be built on (a hand-written definition, a draft that\ndidn't finish) or none, the generation starts over without it\n(OntologyGeneration.extends_base false). A sample never builds on a\nversion. INVALID_ARGUMENT beside base_version_id."
+        },
+        "baseVersionId": {
+          "type": "string",
+          "description": "The version of this ontology to build on, in place of the current one,\nsuch as an earlier version that held what a later one dropped:\nNOT_FOUND for no version of this ontology, FAILED_PRECONDITION for\none that isn't a finished ontology agent draft, and INVALID_ARGUMENT\nfor a sample or beside from_scratch."
         }
       }
     },
@@ -15641,7 +15649,7 @@
         },
         "baseVersionId": {
           "type": "string",
-          "description": "The version that was current when it was requested; the draft extends it.\nUnset for a revision, whose parent is revision.parent_version_id."
+          "description": "The version the generation was requested against: the version it\nbuilds on when extends_base, else the version that was current when it\nwas requested (unset with none). Unset for a revision, whose parent is\nrevision.parent_version_id."
         },
         "attempts": {
           "type": "integer",
@@ -15735,6 +15743,14 @@
           "type": "integer",
           "format": "int32",
           "description": "Which round of questions questions are, from 1 (0 without questions):\neach answer lets the agent ask again. AnswerOntologyGeneration names it."
+        },
+        "extendsBase": {
+          "type": "boolean",
+          "description": "The draft builds on base_version_id, starting from every item of it\n(GenerateOntologyRequest.from_scratch); false for a draft that starts\nover from the sources, a revision, a sample, and every generation\nrequested before generations built on versions."
+        },
+        "fromScratch": {
+          "type": "boolean",
+          "description": "The request asked to start over (GenerateOntologyRequest.from_scratch),\nso asking again starts over too; false when it didn't ask, even if it\nstarted over for want of a version to build on, and for every\ngeneration requested before generations built on versions."
         }
       },
       "description": "OntologyGeneration is one request to draft a version of an ontology."

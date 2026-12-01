@@ -503,3 +503,103 @@ func asking() *model.OntologyGeneration {
 				Choice: &agentquestion.Choice{Options: []agentquestion.Option{{Label: "Active"}, {Label: "Cancelled"}}, Multiple: true}}},
 		}}}
 }
+
+// draftVersion is version n (ver<n>) of ont1, an ontology agent draft of
+// these items, finished unless status says otherwise.
+func draftVersion(n int, status string, items ...string) *model.OntologyVersion {
+	entries := make([]string, 0, len(items))
+	for _, id := range items {
+		entries = append(entries, fmt.Sprintf(`%q:{"toml":"# %s","status":"approved","rationale":"","serves":[]}`, id, id))
+	}
+	def := fmt.Sprintf(`{"format":"agent_bundle","status":%q,"ontology_toml":"version = \"draft\"\n","mappings_toml":"",`+
+		`"draft":{"draft":{"items":{%s},"left_out":[]}},"questions":[]}`, status, strings.Join(entries, ","))
+	return &model.OntologyVersion{ID: fmt.Sprint("ver", n), OntologyID: "ont1", Version: n, Format: model.OntologyFormatAgentBundle, Definition: []byte(def)}
+}
+
+// A generation's card says what it builds on, by the API's rule: the version
+// named, else the current one when it is a finished draft, unless it starts
+// over or is the sample's.
+func TestTheGenerateCardSaysWhatItBuildsOn(t *testing.T) {
+	handwritten := &model.OntologyVersion{ID: "ver5", OntologyID: "ont1", Version: 5, Format: model.OntologyFormatFoundryV1, Definition: []byte(`{}`)}
+	for _, c := range []struct {
+		name, current, payload, want string
+		// stored is the payload the person approves: the current version
+		// it builds on pinned as base_version_id (Cards.Pin).
+		stored string
+	}{
+		{"on the current finished draft", "ver2", `{"connector_ids":["c1"]}`,
+			`"base":{"id":"ver2","number":2},"current":{"id":"ver2","number":2}`,
+			`{"connector_ids":["c1"],"base_version_id":"ver2"}`},
+		{"on a version named, older than a finished draft", "ver2", `{"connector_ids":["c1"],"base_version_id":"ver1"}`,
+			`"base":{"id":"ver1","number":1},"current":{"id":"ver2","number":2},"newest":{"id":"ver2","number":2}`,
+			`{"connector_ids":["c1"],"base_version_id":"ver1"}`},
+		{"on an older current version", "ver1", `{"connector_ids":["c1"]}`,
+			`"base":{"id":"ver1","number":1},"current":{"id":"ver1","number":1},"newest":{"id":"ver2","number":2}`,
+			`{"connector_ids":["c1"],"base_version_id":"ver1"}`},
+		{"starting over", "ver2", `{"connector_ids":["c1"],"from_scratch":true}`,
+			`"from_scratch":true,"current":{"id":"ver2","number":2}`,
+			`{"connector_ids":["c1"],"from_scratch":true}`},
+		// A current version that can't be built on starts over, pinned so: one
+		// made current before the person runs it changes nothing.
+		{"on a draft that didn't finish", "ver4", `{"connector_ids":["c1"]}`,
+			`"from_scratch":true,"current":{"id":"ver4","number":4}`, `{"connector_ids":["c1"],"from_scratch":true}`},
+		{"on a hand-written version", "ver5", `{"connector_ids":["c1"]}`,
+			`"from_scratch":true,"current":{"id":"ver5","number":5}`, `{"connector_ids":["c1"],"from_scratch":true}`},
+		{"with nothing current", "", `{"connector_ids":["c1"]}`, ``, `{"connector_ids":["c1"]}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := workspaceHarness(t)
+			h.db.versions = map[string]*model.OntologyVersion{
+				"ver1": draftVersion(1, "done", "type.Customer"), "ver2": draftVersion(2, "done", "type.Customer"),
+				"ver4": draftVersion(4, "budget_exhausted", "type.Customer"), "ver5": handwritten,
+			}
+			if c.current != "" {
+				h.db.ontologies[0].CurrentVersionID = &c.current
+			}
+			a, result := prepared(t, h, "Draft the Sales graph", "generate_ontology", "ontology:ws1/ont1", c.payload)
+			require.NotNil(t, a, result.Content)
+			want := `{"ontology":{"id":"ont1","name":"Sales graph"},"connectors_read":"chosen",` +
+				`"connectors":[{"id":"c1","name":"Shop database","kind":"postgres"}],"document_sets":[]`
+			if c.want != "" {
+				want += "," + c.want
+			}
+			assert.JSONEq(t, want+"}", string(a.Display))
+			assert.JSONEq(t, c.stored, string(a.Payload))
+		})
+	}
+	t.Run("not both", func(t *testing.T) {
+		h := workspaceHarness(t)
+		a, result := prepared(t, h, "Draft it", "generate_ontology", "ontology:ws1/ont1", `{"base_version_id":"ver1","from_scratch":true}`)
+		assert.Nil(t, a)
+		assert.True(t, result.IsError)
+		assert.Contains(t, result.Content, "base_version_id or from_scratch, not both")
+	})
+}
+
+// Making a version current names what it lacks that the current one has,
+// in Foundry's words; a version that lacks nothing, or one that can't be
+// compared, names nothing.
+func TestTheMakeCurrentCardListsWhatItRemoves(t *testing.T) {
+	h := workspaceHarness(t)
+	h.db.versions = map[string]*model.OntologyVersion{
+		"ver2": draftVersion(2, "done", "type.Customer", "type.Shipment", "link.eta_of.cardinality", "extraction.notes"),
+		"ver3": draftVersion(3, "done", "type.Customer", "type.Order"),
+		"ver4": draftVersion(4, "done", "type.Customer", "type.Shipment", "link.eta_of.cardinality", "extraction.notes", "type.Order"),
+	}
+	a, result := prepared(t, h, "Make v3 current", "set_current_version", "ontology:ws1/ont1", `{"version_id":"ver3","expected_current_version_id":"ver2"}`)
+	require.NotNil(t, a, result.Content)
+	assert.JSONEq(t, `{"ontology":{"id":"ont1","name":"Sales graph"},"version":{"id":"ver3","number":3},"current":{"id":"ver2","number":2},
+		"removes":[{"id":"extraction.notes","kind":"document route","name":"notes"},
+		           {"id":"link.eta_of.cardinality","kind":"link","name":"eta_of (cardinality)"},
+		           {"id":"type.Shipment","kind":"type","name":"Shipment"}]}`, string(a.Display))
+
+	for _, payload := range []string{
+		`{"version_id":"ver4","expected_current_version_id":"ver2"}`, // adds only
+		`{"version_id":"ver3","expected_current_version_id":"ver9"}`, // not a draft
+		`{"version_id":"ver3","expected_current_version_id":""}`,     // nothing current
+	} {
+		a, result := prepared(t, h, "Make it current", "set_current_version", "ontology:ws1/ont1", payload)
+		require.NotNil(t, a, result.Content)
+		assert.NotContains(t, string(a.Display), "removes", payload)
+	}
+}

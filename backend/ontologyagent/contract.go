@@ -251,14 +251,17 @@ type Input interface {
 	input()
 }
 
-// Start is a first build of a draft from the user's brief, with no base
-// bundle.
+// Start builds a draft from the user's brief: a first build, or, with a
+// Base, a new iteration of a stored draft that starts from its items.
 type Start struct {
 	// Workflow is what the user does, in their words.
 	Workflow string `json:"workflow"`
 	// Goals are what they want the graph to answer. Never nil: the schema
 	// needs an array.
 	Goals []string `json:"goals"`
+	// Base is the stored draft the turn builds on (BaseOf); nil for a first
+	// build, which then marshals as it did before bases.
+	Base *Base `json:"base,omitempty"`
 }
 
 // Feedback answers the questions a turn asked of the draft at DraftRev,
@@ -273,7 +276,8 @@ type Feedback struct {
 func (Start) input()    {}
 func (Feedback) input() {}
 
-// MarshalJSON writes {"start": {"workflow": ..., "goals": [...]}}.
+// MarshalJSON writes {"start": {"workflow": ..., "goals": [...]}}, with
+// "base" only when the start builds on one.
 func (s Start) MarshalJSON() ([]byte, error) {
 	type start Start
 	return json.Marshal(struct {
@@ -342,6 +346,9 @@ type Status struct {
 	Source string
 	// Failure is how the model failed, for StatusModelFailed.
 	Failure ModelFailure
+	// Invalid is what the agent found wrong with the input, as it wrote it
+	// ({"errors": [...]}), for StatusInvalidInput: for the logs.
+	Invalid string
 }
 
 // UnmarshalJSON reads a status in either of its forms: a name ("done") or a
@@ -375,7 +382,7 @@ func (s *Status) UnmarshalJSON(data []byte) error {
 	case tagged.ModelFailed != nil && tagged.ModelFailed.Reason != "":
 		*s = Status{Kind: StatusModelFailed, Failure: tagged.ModelFailed.Reason}
 	case tagged.InvalidInput != nil:
-		*s = Status{Kind: StatusInvalidInput}
+		*s = Status{Kind: StatusInvalidInput, Invalid: string(tagged.InvalidInput)}
 	default:
 		return fmt.Errorf("unknown turn status %s", data)
 	}

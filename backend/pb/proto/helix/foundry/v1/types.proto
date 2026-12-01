@@ -901,8 +901,10 @@ message OntologyGeneration {
   string goal = 4;
   // The tables it drafts from.
   repeated OntologyGenerationTable tables = 5;
-  // The version that was current when it was requested; the draft extends it.
-  // Unset for a revision, whose parent is revision.parent_version_id.
+  // The version the generation was requested against: the version it
+  // builds on when extends_base, else the version that was current when it
+  // was requested (unset with none). Unset for a revision, whose parent is
+  // revision.parent_version_id.
   string base_version_id = 6;
   int32 attempts = 7;
   // Why the last attempt failed, written for the customer.
@@ -952,6 +954,16 @@ message OntologyGeneration {
   // Which round of questions questions are, from 1 (0 without questions):
   // each answer lets the agent ask again. AnswerOntologyGeneration names it.
   int32 question_round = 26;
+  // The draft builds on base_version_id, starting from every item of it
+  // (GenerateOntologyRequest.from_scratch); false for a draft that starts
+  // over from the sources, a revision, a sample, and every generation
+  // requested before generations built on versions.
+  bool extends_base = 27;
+  // The request asked to start over (GenerateOntologyRequest.from_scratch),
+  // so asking again starts over too; false when it didn't ask, even if it
+  // started over for want of a version to build on, and for every
+  // generation requested before generations built on versions.
+  bool from_scratch = 28;
 }
 
 message OntologyGenerationTable {

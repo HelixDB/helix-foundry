@@ -54,10 +54,24 @@ var cardsOf = map[string][]any{
 		agent.GenerateDisplay{Ontology: sales, ConnectorsRead: agent.ConnectorsEvery, Connectors: []agent.ConnectorRef{stripe}, DocumentSets: []agent.Ref{}},
 		agent.GenerateDisplay{Ontology: sales, ConnectorsRead: agent.ConnectorsChosen, Connectors: []agent.ConnectorRef{stripe, sampleDB}, DocumentSets: []agent.Ref{}},
 		agent.GenerateDisplay{Ontology: sales, ConnectorsRead: agent.ConnectorsChosen, Connectors: []agent.ConnectorRef{sampleDB}, DocumentSets: []agent.Ref{}, Sample: "acme"},
+		agent.GenerateDisplay{Ontology: sales, Goal: "Add renewals", ConnectorsRead: agent.ConnectorsEvery, Connectors: []agent.ConnectorRef{stripe}, DocumentSets: []agent.Ref{},
+			Base: &v2, Current: &v3},
+		agent.GenerateDisplay{Ontology: sales, ConnectorsRead: agent.ConnectorsEvery, Connectors: []agent.ConnectorRef{stripe}, DocumentSets: []agent.Ref{},
+			FromScratch: true, Current: &v3},
+		agent.GenerateDisplay{Ontology: sales, ConnectorsRead: agent.ConnectorsEvery, Connectors: []agent.ConnectorRef{stripe}, DocumentSets: []agent.Ref{},
+			FromScratch: true},
+		// On an older version than the newest it could build on: the current one, or not.
+		agent.GenerateDisplay{Ontology: sales, ConnectorsRead: agent.ConnectorsEvery, Connectors: []agent.ConnectorRef{stripe}, DocumentSets: []agent.Ref{},
+			Base: &v2, Current: &v3, Newest: &v3},
+		agent.GenerateDisplay{Ontology: sales, ConnectorsRead: agent.ConnectorsEvery, Connectors: []agent.ConnectorRef{stripe}, DocumentSets: []agent.Ref{},
+			Base: &v2, Current: &v2, Newest: &v3},
 	},
 	"set_current_version": {
 		agent.SetCurrentVersionDisplay{Ontology: sales, Version: v3, Current: &v2},
 		agent.SetCurrentVersionDisplay{Ontology: unnamed, Version: agent.VersionRef{ID: "ver_x"}},
+		agent.SetCurrentVersionDisplay{Ontology: sales, Version: v3, Current: &v2, Removes: []agent.ItemRef{
+			{ID: "type.Shipment", Kind: "type", Name: "Shipment"}, {ID: "link.eta_of", Kind: "link", Name: "eta_of"},
+			{ID: "rule.late", Kind: "rule", Name: "late"}}},
 	},
 	"create_load": {agent.CreateLoadDisplay{Ontology: sales, Version: v3}},
 	"set_current_load": {
@@ -232,6 +246,13 @@ func TestCards(t *testing.T) {
 		Name: strings.Repeat("R&D <Q4> ", 14)[:120]}}}), chat, ada, slack.CardOpen{})
 	require.NoError(t, err)
 	cases["a long delete"] = []slack.Message{m}
+	// A version newer than the draft's base appeared after its card was
+	// drawn: it says so, and runs only in Foundry, which asks first.
+	v4 := agent.VersionRef{ID: "ver_4", Number: 4}
+	olderBase := actionCard(t, "generate_ontology", cardsOf["generate_ontology"][len(cardsOf["generate_ontology"])-1])
+	m, err = s.Card(olderBase, chat, ada, slack.CardOpen{NewerBase: &v4})
+	require.NoError(t, err)
+	cases["generate_ontology newer since"] = []slack.Message{m}
 	golden(t, "cards", cases)
 
 	// A delete's Run is red and asks first; any other's is green and doesn't.
@@ -275,6 +296,24 @@ func TestCards(t *testing.T) {
 			require.Nil(t, run.Confirm, operation)
 		}
 	}
+	// A draft on an older version than the newest asks first, saying what
+	// that leaves out; green, as it deletes nothing.
+	n := len(cardsOf["generate_ontology"])
+	for i, current := range map[int]string{n - 2: "v3, the current version, is newer than v2", n - 1: "v3 is newer than v2"} {
+		run := actions(cases[fmt.Sprintf("generate_ontology %d", i)][0]).Elements[0]
+		require.Equal(t, slack.ActionApprove, run.ActionID)
+		require.Equal(t, slack.StylePrimary, run.Style)
+		require.NotNil(t, run.Confirm)
+		require.Equal(t, slack.Plain("Build on an older version?"), run.Confirm.Title)
+		require.Equal(t, slack.Plain("Generate anyway"), run.Confirm.Confirm)
+		require.Equal(t, slack.ButtonStyle(""), run.Confirm.Style)
+		require.LessOrEqual(t, run.Confirm.Text.Len(), slack.MaxConfirmText)
+		require.Contains(t, run.Confirm.Text.String(), "Build on v2, not v3? "+current)
+	}
+	since := actions(cases["generate_ontology newer since"][0]).Elements[0]
+	require.Equal(t, slack.ActionOpen, since.ActionID)
+	require.Equal(t, slack.Plain("Review in Foundry"), since.Text)
+	require.Nil(t, since.Confirm)
 	refresh := actions(cases["create_load expired"][0]).Elements[0]
 	require.Equal(t, slack.Button{ActionID: slack.ActionRefresh, Text: "Prepare again", Value: slack.ButtonValue{Action: cardAction}}, refresh)
 }

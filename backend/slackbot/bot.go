@@ -121,6 +121,8 @@ const (
 // Store is what the bot reads and writes: Slack's tables and Founder's
 // turns, actions and Analyst questions (*store.Store's methods).
 type Store interface {
+	// What a draft builds on, read when its card is run (agent.NewerBase).
+	agent.VersionReads
 	GetFoundrySlackInstallByID(ctx context.Context, id string) (*model.SlackInstall, error)
 	GetFoundrySlackInstallToken(ctx context.Context, installID string) (model.SlackSealedToken, error)
 	ListFoundrySlackUninstalls(ctx context.Context, limit int) ([]*model.SlackInstall, error)

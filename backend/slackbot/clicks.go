@@ -187,13 +187,29 @@ func (b *Bot) cardClick(ctx context.Context, c claim, k slack.Clicked, actionID 
 		}
 		return b.clickTell(ctx, c, k, refusal)
 	}
+	// A draft whose card builds on a version older than one that appeared
+	// since it was drawn: its person never saw that, so it runs only in
+	// Foundry, which asks first.
+	// Only while it waits: one that ran, expired or was dismissed is
+	// redrawn as it stands (a draft it made is no newer version).
+	var newer *agent.VersionRef
+	if run && action.Shown(b.now()) == model.FoundryAgentActionPrepared {
+		if newer, err = agent.NewerBase(ctx, b.db, action.Operation, action.Display); err != nil {
+			return nil, fmt.Errorf("read the ontology's versions: %w", err)
+		}
+	}
 	var resp *foundryv1.FoundryAgentActionResponse
 	reason := ""
-	if run && slack.RunsInFoundry(cardOf(action)) {
+	switch {
+	case newer != nil:
+		if _, err := b.clickTell(ctx, c, k, "A newer version appeared after this card was drawn: review it in Foundry, which says what building on the older version leaves out, and run it there."); err != nil {
+			return nil, err
+		}
+	case run && slack.RunsInFoundry(cardOf(action)):
 		if _, err := b.clickTell(ctx, c, k, "Review this in Foundry and run it there: Slack can't show what it changes."); err != nil {
 			return nil, err
 		}
-	} else {
+	default:
 		session, done, err := b.session(ctx, c, action.Principal, k.UserID, k.ChannelID, threadOf(k))
 		if done || err != nil {
 			return model.SlackIntakeEnded{}, err
@@ -231,6 +247,9 @@ func (b *Bot) cardClick(ctx context.Context, c claim, k slack.Clicked, actionID 
 	state := cardState(action, k.UserID, b.now())
 	if reason == "FOUNDRY_AGENT_ACTION_EXPIRED" {
 		state = slack.CardExpired{}
+	}
+	if _, open := state.(slack.CardOpen); open && newer != nil {
+		state = slack.CardOpen{NewerBase: newer}
 	}
 	if state != nil {
 		msg, err := b.site.Card(cardOf(action), slack.Chat{WorkspaceID: c.install.WorkspaceID, ThreadID: action.ThreadID}, k.UserID, state)

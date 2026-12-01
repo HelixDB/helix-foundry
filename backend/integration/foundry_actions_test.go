@@ -40,6 +40,6 @@ func TestGenerateOntologyTakesTheSampleAsTheBackendDoes(t *testing.T) {
 	} {
 		_, err := prepare(payload)
 		require.Error(t, err, name)
-		assert.Contains(t, err.Error(), `with sample "acme" exactly one connector, one document set and no event_sources`, name)
+		assert.Contains(t, err.Error(), `with sample "acme" exactly one connector, one document set, no event_sources and no base_version_id`, name)
 	}
 }

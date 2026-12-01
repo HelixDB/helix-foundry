@@ -563,6 +563,9 @@ test("generates from an API source beside Stripe, and Try again keeps it", async
   await expect(sourceBox(row)).not.toBeChecked();
   await sourceBox(row).check();
   await expect(row).toContainText(MAPPINGS);
+  // The current version is hand-written, so nothing can be built on and the
+  // page starts over, saying so in the request.
+  await expect(page.getByRole("radio", { name: /Start over/ })).toBeChecked();
   const sent = page.waitForRequest(/ont_acme_contracts:generate$/);
   await page.getByRole("button", { name: "Generate", exact: true }).click();
   expect((await sent).postDataJSON()).toEqual({
@@ -570,6 +573,7 @@ test("generates from an API source beside Stripe, and Try again keeps it", async
     connectorIds: ["conn_acme_stripe"],
     eventSources: [{ connectorId: source, mode: STRUCTURED }],
     documentSetIds: [],
+    fromScratch: true,
   });
 
   await expect(page.getByText("The draft failed")).toBeVisible({
@@ -589,6 +593,7 @@ test("generates from an API source beside Stripe, and Try again keeps it", async
   expect((await again).postDataJSON()).toMatchObject({
     connectorIds: ["conn_acme_stripe"],
     eventSources: [{ connectorId: source, mode: STRUCTURED }],
+    fromScratch: true,
   });
 });
 

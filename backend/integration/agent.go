@@ -42,6 +42,24 @@ func (ConfirmByCaller) confirmMode() {}
 func (ConfirmByPerson) confirmMode() {}
 func (ConfirmByAdmin) confirmMode()  {}
 
+// Pinner is an ActionSink or ProposalSink that fixes, before an action is
+// checked and confirmed, what its payload leaves to be decided when it
+// runs (agent.Cards.Pin: generate_ontology's base, the current version), so
+// what its person approves is what runs. It returns input as it is when
+// nothing is left to decide.
+type Pinner interface {
+	Pin(ctx context.Context, input FoundryOperationInput) (FoundryOperationInput, error)
+}
+
+// pin is input as sink fixes it (Pinner), or as it is.
+func pin(ctx context.Context, sink any, input FoundryOperationInput) (FoundryOperationInput, error) {
+	p, ok := sink.(Pinner)
+	if !ok {
+		return input, nil
+	}
+	return p.Pin(ctx, input)
+}
+
 // PreparedAction is an action prepare checked and confirmed, with its
 // one-time confirmation: Sink keeps the token from the agent.
 type PreparedAction struct {
@@ -292,6 +310,10 @@ func (s *Service) prepareForPerson(ctx context.Context, identity *Identity, call
 		return nil, detailedToolError{code: errCodeInvalidArguments,
 			message: "Founder can't prepare " + input.Operation + " here: tell the person how to do it in Foundry instead"}
 	}
+	input, err := pin(ctx, sink, input)
+	if err != nil {
+		return nil, err
+	}
 	operation, err := s.ValidateFoundryOperation(ctx, identity, input)
 	if err != nil {
 		return nil, err
@@ -419,6 +441,10 @@ func (s *Service) proposeForAdmin(ctx context.Context, identity *Identity, call 
 	if !sink.Allows(input.Operation) {
 		return AwaitingAdmin{}, detailedToolError{code: errCodeInvalidArguments,
 			message: "the bot can't propose " + input.Operation + ": tell them how to do it in Foundry instead"}
+	}
+	input, err := pin(ctx, sink, input)
+	if err != nil {
+		return AwaitingAdmin{}, err
 	}
 	payload, err := json.Marshal(input.Payload)
 	switch {

@@ -1061,6 +1061,68 @@ func TestWorkflowCardsRunOnlyInFoundry(t *testing.T) {
 	assert.Contains(t, updates[len(updates)-1].text(), "Review in Foundry", "the card redrawn with its link")
 }
 
+// A Run of a draft whose card builds on a version older than one that
+// appeared after the card was drawn runs nothing: its person never saw
+// that version, so they are sent to Foundry, which asks first, and the card
+// is redrawn saying so, with its link.
+func TestADraftOnAnOlderBaseThanANewVersionRunsOnlyInFoundry(t *testing.T) {
+	w := newWorld(t)
+	ontology := &model.FoundryOntology{ID: id.New(), WorkspaceID: w.ws, Name: "Sales", ProjectID: "proj", TenantID: id.New(),
+		ClientToken: id.New(), CreatedByUserID: ptr(adaID)}
+	require.NoError(t, w.db.CreateFoundryOntology(w.ctx, ontology))
+	draft := func() *model.OntologyVersion {
+		v := &model.OntologyVersion{ID: id.New(), WorkspaceID: w.ws, OntologyID: ontology.ID, Format: model.OntologyFormatAgentBundle,
+			Source: model.OntologySourceGenerated, CreatedByUserID: ptr(adaID), DocumentSetIDs: &[]string{},
+			Definition: []byte(`{"format":"agent_bundle","status":"done","ontology_toml":"version = \"draft\"\n","mappings_toml":"",` +
+				`"draft":{"draft":{"items":{},"left_out":[]}},"questions":[]}`)}
+		require.NoError(t, w.db.CreateOntologyVersion(w.ctx, v))
+		return v
+	}
+	v1 := draft()
+	w.message(ada, dmAda, ts(1), ts(1), "draft a new version")
+	w.handle()
+	turn := w.only()
+	run := w.claimTurn(turn.ID)
+	base := agent.VersionRef{ID: v1.ID, Number: 1}
+	a := run.prepared("generate_ontology", agent.GenerateDisplay{Ontology: agent.Ref{ID: ontology.ID, Name: "Sales"}, ConnectorsRead: agent.ConnectorsNone,
+		Connectors: []agent.ConnectorRef{}, DocumentSets: []agent.Ref{}, Base: &base, Current: &base}, time.Now().Add(time.Hour))
+	run.finish(agent.StopAnswered, "")
+	w.until("the reply", w.replyDone(turn.ID))
+	r, err := w.db.GetFoundrySlackReply(w.ctx, turn.ID)
+	require.NoError(t, err)
+	draft() // v2, after the card was drawn
+
+	w.click(slack.Approve{Clicked: w.clicked(ada, dmAda, ts(1), r.Posted["a:"+a.ID]), ActionID: a.ID, PayloadHash: a.PayloadHash}, ada)
+	w.settle()
+	assert.True(t, w.told(ada, "A newer version appeared after this card was drawn"))
+	got, err := w.db.GetFoundryAgentAction(w.ctx, w.ws, a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.FoundryAgentActionPrepared, got.Status, "nothing ran")
+	updates := w.slack.of("chat.update")
+	require.NotEmpty(t, updates)
+	last := updates[len(updates)-1].text()
+	assert.Contains(t, last, "Review in Foundry", "the card redrawn with its link")
+	assert.Contains(t, last, "v2 is newer than v1")
+
+	// Once it no longer waits (dismissed here), a Run is answered as the
+	// card stands, not sent to Foundry for a version it can't run on.
+	_, err = w.db.DismissFoundryAgentAction(w.ctx, w.ws, adaID, a.ID)
+	require.NoError(t, err)
+	newerTold := func() int {
+		n := 0
+		for _, c := range append(w.slack.of("chat.postEphemeral"), w.slack.of("chat.postMessage")...) {
+			if strings.Contains(c.text(), "A newer version appeared") {
+				n++
+			}
+		}
+		return n
+	}
+	before := newerTold()
+	w.click(slack.Approve{Clicked: w.clicked(ada, dmAda, ts(1), r.Posted["a:"+a.ID]), ActionID: a.ID, PayloadHash: a.PayloadHash}, ada)
+	w.settle()
+	assert.Equal(t, before, newerTold())
+}
+
 func TestSweepGivesUpOnAnUninstallSlackWontTake(t *testing.T) {
 	uninstalled := func(w *world) bool {
 		got, err := w.db.GetFoundrySlackInstallByID(w.ctx, w.install.ID)

@@ -177,9 +177,14 @@ type memStore struct {
 	// versions and generations are the ontology's, by id.
 	versions    map[string]*model.OntologyVersion
 	generations map[string]*model.OntologyGeneration
+	// versionErr, when set, is every version read's answer.
+	versionErr error
 }
 
 func (s *memStore) GetOntologyVersion(_ context.Context, ontologyID, id string) (*model.OntologyVersion, error) {
+	if s.versionErr != nil {
+		return nil, s.versionErr
+	}
 	if v, ok := s.versions[id]; ok && v.OntologyID == ontologyID {
 		return v, nil
 	}
@@ -752,6 +757,172 @@ func TestGenerator(t *testing.T) {
 			if !strings.Contains(h.agent.calls()[0], `"input":{"start":{"workflow":"customer billing health","goals"`) {
 				t.Fatalf("base %q: request = %s", base, h.agent.calls()[0])
 			}
+		}
+	})
+
+	// A generation that builds on a version starts the agent's turn from
+	// every item of it, and still names the sources new since.
+	t.Run("builds on its base version", func(t *testing.T) {
+		h := newHarness(t, respond(`"done"`))
+		acme := acmeDefinition(t)
+		stored, err := json.Marshal(acme)
+		if err != nil {
+			t.Fatal(err)
+		}
+		drafter := "gen-0"
+		h.store.versions = map[string]*model.OntologyVersion{"v-1": {ID: "v-1", OntologyID: "ont-1", Version: 1, Format: model.OntologyFormatAgentBundle,
+			Definition: stored, GenerationID: &drafter}}
+		h.store.generations = map[string]*model.OntologyGeneration{"gen-0": {ID: "gen-0", OntologyID: "ont-1", Input: model.OntologyGenerationInput{
+			Tables: []model.OntologyGenerationTable{{ConnectorID: "conn-1", Table: "invoices"}},
+		}}}
+		gen := generation()
+		gen.Input.BaseVersionID, gen.Input.Extend = "v-1", true
+		if _, err := h.generator.Run(ctx, gen); err != nil {
+			t.Fatal(err)
+		}
+		request := h.agent.calls()[0]
+		if err := contracttest.Validate(t, contracttest.Schema(t, "turn_request.json"), []byte(request)); err != nil {
+			t.Fatalf("request %.500s: %v", request, err)
+		}
+		base, err := BaseOf(acme)
+		if err != nil {
+			t.Fatal(err)
+		}
+		workflow := "customer billing health" + NewSourcesBrief([]Source{{ID: TableSourceID("conn-1", "customers")}})
+		want, _ := json.Marshal(Start{Workflow: workflow, Goals: []string{"customer billing health"}, Base: base})
+		if !strings.Contains(request, `"input":`+string(want)) {
+			t.Fatalf("request = %.800s\nwant input %.800s", request, want)
+		}
+
+		// The same version, requested against but not built on, sends no base.
+		h = newHarness(t, respond(`"done"`))
+		h.store.versions, h.store.generations = map[string]*model.OntologyVersion{"v-1": {ID: "v-1", OntologyID: "ont-1", Version: 1,
+			Format: model.OntologyFormatAgentBundle, Definition: stored}}, nil
+		gen.Input.Extend = false
+		if _, err := h.generator.Run(ctx, gen); err != nil {
+			t.Fatal(err)
+		}
+		if request := h.agent.calls()[0]; strings.Contains(request, `"base"`) ||
+			!strings.Contains(request, `"input":{"start":{"workflow":"customer billing health","goals":["customer billing health"]}}`) {
+			t.Fatalf("a start from scratch sent %.500s", request)
+		}
+	})
+
+	// A base the generation was to build on and can't fails it for good,
+	// before any file is read or the agent called: it never starts over in
+	// its place.
+	t.Run("fails for good a base it can't build on", func(t *testing.T) {
+		stored, err := json.Marshal(acmeDefinition(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		agentDraft := func(def string) *model.OntologyVersion {
+			return &model.OntologyVersion{ID: "v-1", OntologyID: "ont-1", Version: 3, Format: model.OntologyFormatAgentBundle, Definition: json.RawMessage(def)}
+		}
+		for name, c := range map[string]struct {
+			version *model.OntologyVersion
+			want    string
+		}{
+			"gone":      {nil, "it was deleted"},
+			"another's": {&model.OntologyVersion{ID: "v-1", OntologyID: "ont-2", Version: 3, Format: model.OntologyFormatAgentBundle, Definition: stored}, "it was deleted"},
+			"hand-written": {&model.OntologyVersion{ID: "v-1", OntologyID: "ont-1", Version: 3, Format: model.OntologyFormatFoundryV1, Definition: json.RawMessage(`{}`)},
+				"version 3: it is a hand-written definition"},
+			"unfinished":    {agentDraft(`{"status":"budget_exhausted","draft":{},"questions":[]}`), "version 3: its draft ended as budget_exhausted"},
+			"not buildable": {agentDraft(`{"status":"done","ontology_toml":"[types.X]\n","draft":{"draft":{"items":{}}},"questions":[]}`), "version 3: its draft doesn't read"},
+			"draft unread":  {agentDraft(`{"status":"done","ontology_toml":"version = \"draft\"\n","draft":{"draft":{"items":[]}},"questions":[]}`), "version 3: its draft doesn't read"},
+		} {
+			h := newHarness(t, respond(`"done"`))
+			h.store.versions = map[string]*model.OntologyVersion{}
+			if c.version != nil {
+				h.store.versions["v-1"] = c.version
+			}
+			gen := generation()
+			gen.Input.BaseVersionID, gen.Input.Extend = "v-1", true
+			f := asFailure(t, func() error { _, err := h.generator.Run(ctx, gen); return err }())
+			if !f.Permanent || !strings.Contains(f.Message, c.want) || !strings.HasPrefix(f.Message, "Foundry could not build on ") ||
+				!strings.HasSuffix(f.Message, "Generate again and choose Start over from the sources.") || len(h.agent.calls()) != 0 || h.snapshots.opens != 0 {
+				t.Fatalf("%s: failure %+v after %d calls", name, f, len(h.agent.calls()))
+			}
+		}
+
+		// A base that can't be read now may be read on the next attempt.
+		h := newHarness(t, respond(`"done"`))
+		h.store.versionErr = errors.New("connection reset")
+		gen := generation()
+		gen.Input.BaseVersionID, gen.Input.Extend = "v-1", true
+		if f := asFailure(t, func() error { _, err := h.generator.Run(ctx, gen); return err }()); f.Permanent || len(h.agent.calls()) != 0 {
+			t.Fatalf("an unreadable base: failure %+v", f)
+		}
+		// Only named, it is no version: the start names no source as new.
+		gen.Input.Extend = false
+		if _, err := h.generator.Run(ctx, gen); err != nil {
+			t.Fatalf("a base only named: %v", err)
+		}
+	})
+
+	// The engine refuses a base whose items don't render its files: that
+	// fails the generation saying so, with the engine's errors for the logs.
+	t.Run("says the agent refused the base", func(t *testing.T) {
+		refusal := `{"invalid_input":{"errors":[{"item":null,"kind":"shape","message":"the base's review doesn't render its files (version draft)","fix":"Start from a bundle exactly as an approval emitted it."}]}}`
+		h := newHarness(t, respond(refusal))
+		stored, err := json.Marshal(acmeDefinition(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.store.versions = map[string]*model.OntologyVersion{"v-1": {ID: "v-1", OntologyID: "ont-1", Version: 2, Format: model.OntologyFormatAgentBundle, Definition: stored}}
+		gen := generation()
+		gen.Input.BaseVersionID, gen.Input.Extend = "v-1", true
+		f := asFailure(t, func() error { _, err := h.generator.Run(ctx, gen); return err }())
+		if want := "Foundry could not build on version 2: the ontology agent couldn't start from it. Generate again and choose Start over from the sources."; !f.Permanent ||
+			f.Message != want || f.Err == nil || !strings.Contains(f.Err.Error(), "doesn't render its files") {
+			t.Fatalf("failure %+v", f)
+		}
+		// A refusal of the rest of the request isn't blamed on the base: the
+		// person isn't sent to start over for it.
+		other := `{"invalid_input":{"errors":[{"item":null,"kind":"shape","message":"a document set must use the extraction route","hint":"Use route extraction for Documents."}]}}`
+		h = newHarness(t, respond(other))
+		h.store.versions = map[string]*model.OntologyVersion{"v-1": {ID: "v-1", OntologyID: "ont-1", Version: 2, Format: model.OntologyFormatAgentBundle, Definition: stored}}
+		f = asFailure(t, func() error { _, err := h.generator.Run(ctx, gen); return err }())
+		if !f.Permanent || f.Message != "the ontology agent refused the request" {
+			t.Fatalf("another refusal: failure %+v", f)
+		}
+		// Without a base the refusal reads as before.
+		h = newHarness(t, respond(refusal))
+		f = asFailure(t, func() error { _, err := h.generator.Run(ctx, generation()); return err }())
+		if !f.Permanent || f.Message != "the ontology agent refused the request" {
+			t.Fatalf("failure %+v", f)
+		}
+	})
+
+	t.Run("tells a refused base from a refused request", func(t *testing.T) {
+		for invalid, want := range map[string]bool{
+			`{"errors":[{"item":null,"kind":"shape","message":"the base's review doesn't render its files (version draft)","hint":"Start from a bundle exactly as an approval emitted it."}]}`: true,
+			`{"errors":[{"item":"link.billed_to","kind":"shape","message":"cardinality is an item of its own","hint":"put it separately"}]}`:                                                   true,
+			`{"errors":[{"item":null,"kind":"shape","message":"a document set must use the extraction route","hint":"Use route extraction for Documents."}]}`:                                  false,
+			`{"errors":[]}`: false,
+			`not json`:      false,
+		} {
+			if got := BaseRefused(invalid); got != want {
+				t.Errorf("BaseRefused(%s) = %v, want %v", invalid, got, want)
+			}
+		}
+	})
+
+	// Answers carry on from the asking turn's state, which holds the base:
+	// the version isn't read again.
+	t.Run("reads no base for answers", func(t *testing.T) {
+		h := newHarness(t, respond(`"done"`))
+		h.store.versionErr = errors.New("not to be read")
+		gen := generation()
+		gen.Input.BaseVersionID, gen.Input.Extend = "v-1", true
+		gen.TurnState = json.RawMessage(`{"draft_rev":4}`)
+		gen.Questions = &model.OntologyQuestions{DraftRev: 4, Asked: []model.OntologyQuestion{{Question: agentquestion.Question{ID: "q1", Text: "?", Blocking: true}}},
+			Answers: []agentquestion.Answer{{QuestionID: "q1", Text: "yes"}}}
+		if _, err := h.generator.Run(ctx, gen); err != nil {
+			t.Fatal(err)
+		}
+		if request := h.agent.calls()[0]; strings.Contains(request, `"base"`) || !strings.Contains(request, `"feedback"`) {
+			t.Fatalf("request = %.300s", request)
 		}
 	})
 

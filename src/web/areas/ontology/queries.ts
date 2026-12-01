@@ -285,9 +285,17 @@ export const generateOntology = async (
       trackEvent("generation_refused", { reason: refusalOf(e) });
     throw e;
   });
+  const g = r.generation;
   jobStarted(
-    { job: "generation", source: body.sample ? "sample" : "ai" },
-    r.generation?.id,
+    {
+      job: "generation",
+      source: body.sample ? "sample" : "ai",
+      // Only when a version was current: a first draft builds on nothing.
+      ...(g?.baseVersionId
+        ? { mode: g.extendsBase ? ("extend" as const) : ("scratch" as const) }
+        : {}),
+    },
+    g?.id,
   );
   if (r.generation?.id)
     watchJob(ws, { kind: "generation", ontologyId: o, id: r.generation.id });

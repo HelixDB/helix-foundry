@@ -906,6 +906,18 @@
 .on-generate-foot .hf-form-actions {
   flex-wrap: wrap;
 }
+/* Generate's How to draft: the two choices (minimal.css choice-options,
+   one column on a phone), the version to build on, then what it does. */
+#on-mode .choice-options {
+  margin-bottom: var(--hf-space-2);
+}
+#on-mode .on-base-field {
+  max-width: 480px;
+  margin: 0 0 var(--hf-space-2);
+}
+#on-mode .on-muted + .on-muted {
+  margin-top: 6px;
+}
 
 /* New ontology: its steps in one row along the top, numbered, done ones
    ticked (a click goes back to one), the current one marked; below it the
@@ -1717,4 +1729,79 @@ button.on-stepper-button:hover {
   margin-top: 6px;
   color: var(--hf-accent-text);
   font-weight: 500;
+}
+
+/* A version's Changes from vN: counts as tags, then each list on request,
+   by kind (its name, then its items). What it removed reads apart: struck
+   through in the danger tone. The same list in Make current's
+   confirmation scrolls inside the dialog. */
+.on-changes {
+  margin-bottom: var(--hf-space-3);
+}
+.on-changes-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hf-space-1);
+}
+.on-changes-list > summary {
+  margin-top: var(--hf-space-15);
+}
+.on-changes-groups {
+  display: grid;
+  gap: var(--hf-space-1);
+  margin: 0;
+}
+.on-changes-groups > div {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) 1fr;
+  gap: var(--hf-space-1);
+}
+.on-changes-groups dt {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  font-weight: 500;
+}
+.on-changes-groups dd,
+.on-changes-groups ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.on-changes-groups li {
+  overflow-wrap: anywhere;
+}
+.on-changes-groups.is-removed .on-changes-name {
+  color: var(--hf-danger-text);
+  text-decoration: line-through;
+}
+.on-changes-tag {
+  margin-left: 6px;
+}
+.on-changes-removed {
+  max-height: min(320px, 45dvh);
+  overflow: auto;
+  margin-bottom: var(--hf-space-15);
+}
+.on-changes-line {
+  margin: 6px 0 0;
+  color: var(--hf-text-2);
+}
+.on-changes-lacks {
+  color: var(--hf-danger-text);
+}
+/* Both of Make current's ways are long: they wrap rather than run off a
+   narrow dialog, and stack full width on a phone. */
+.on-removed-dialog .hf-dialog-foot {
+  flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .on-changes-groups > div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .on-removed-dialog .hf-dialog-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }

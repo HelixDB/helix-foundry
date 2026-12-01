@@ -1728,6 +1728,127 @@
       ]
     }
   ],
+  "generate_ontology 10": [
+    {
+      "text": "Draft a new version of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Draft a new version of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\nNone: the agent decides",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Connections*\nEvery connection: Stripe",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Document sets*\nNone",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Builds on*\nv2: keeps its types, links, mappings and rules, and changes what the goal needs",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "The ontology agent drafts a new version from v2 and these sources. Nothing changes until you make the draft current.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "v3 is newer than v2: this draft starts from v2’s types, links, mappings and rules, without what v3 added.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Generate",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary",
+              "confirm": {
+                "title": {
+                  "type": "plain_text",
+                  "text": "Build on an older version?",
+                  "emoji": true
+                },
+                "text": {
+                  "type": "mrkdwn",
+                  "text": "Build on v2, not v3? v3 is newer than v2: this draft starts from v2’s types, links, mappings and rules, without what v3 added.",
+                  "verbatim": true
+                },
+                "confirm": {
+                  "type": "plain_text",
+                  "text": "Generate anyway",
+                  "emoji": true
+                },
+                "deny": {
+                  "type": "plain_text",
+                  "text": "Cancel",
+                  "emoji": true
+                }
+              }
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
   "generate_ontology 2": [
     {
       "text": "Draft a new version of “Sales”",
@@ -2067,6 +2188,493 @@
             {
               "type": "mrkdwn",
               "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "generate_ontology 6": [
+    {
+      "text": "Draft a new version of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Draft a new version of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\nAdd renewals",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Connections*\nEvery connection: Stripe",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Document sets*\nNone",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Builds on*\nv2: keeps its types, links, mappings and rules, and changes what the goal needs",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "The ontology agent drafts a new version from v2 and these sources. Nothing changes until you make the draft current.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Generate",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "generate_ontology 7": [
+    {
+      "text": "Draft a new version of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Draft a new version of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\nNone: the agent decides",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Connections*\nEvery connection: Stripe",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Document sets*\nNone",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Builds on*\nNothing: starts over from the sources, and v3 stays current until you make the draft current",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "The ontology agent drafts a new version from these sources. Nothing changes until you make the draft current.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Generate",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "generate_ontology 8": [
+    {
+      "text": "Draft a new version of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Draft a new version of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\nNone: the agent decides",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Connections*\nEvery connection: Stripe",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Document sets*\nNone",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Builds on*\nNothing: starts over from the sources",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "The ontology agent drafts a new version from these sources. Nothing changes until you make the draft current.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Generate",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "generate_ontology 9": [
+    {
+      "text": "Draft a new version of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Draft a new version of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\nNone: the agent decides",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Connections*\nEvery connection: Stripe",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Document sets*\nNone",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Builds on*\nv2: keeps its types, links, mappings and rules, and changes what the goal needs",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "The ontology agent drafts a new version from v2 and these sources. Nothing changes until you make the draft current.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "v3, the current version, is newer than v2: this draft starts from v2’s types, links, mappings and rules, without what v3 added.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Generate",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary",
+              "confirm": {
+                "title": {
+                  "type": "plain_text",
+                  "text": "Build on an older version?",
+                  "emoji": true
+                },
+                "text": {
+                  "type": "mrkdwn",
+                  "text": "Build on v2, not v3? v3, the current version, is newer than v2: this draft starts from v2’s types, links, mappings and rules, without what v3 added.",
+                  "verbatim": true
+                },
+                "confirm": {
+                  "type": "plain_text",
+                  "text": "Generate anyway",
+                  "emoji": true
+                },
+                "deny": {
+                  "type": "plain_text",
+                  "text": "Cancel",
+                  "emoji": true
+                }
+              }
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "generate_ontology newer since": [
+    {
+      "text": "Draft a new version of “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Draft a new version of “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Goal*\nNone: the agent decides",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Connections*\nEvery connection: Stripe",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Document sets*\nNone",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Builds on*\nv2: keeps its types, links, mappings and rules, and changes what the goal needs",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "The ontology agent drafts a new version from v2 and these sources. Nothing changes until you make the draft current.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "v4 is newer than v2: this draft starts from v2’s types, links, mappings and rules, without what v4 added. v4 appeared after this card was drawn: review it in Foundry before you run it.",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.open",
+              "text": {
+                "type": "plain_text",
+                "text": "Review in Foundry",
+                "emoji": true
+              },
+              "url": "https://foundry.helix-db.com/ask?workspace=01WS\u0026chat=01THREAD",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this, in Foundry.",
               "verbatim": true
             }
           ]
@@ -3836,6 +4444,95 @@
             "text": "New loads write this version from then on. Loads already written stay as they are, and review decisions it doesn’t take are dropped.",
             "verbatim": true
           }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.approve",
+              "text": {
+                "type": "plain_text",
+                "text": "Make current",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Only \u003c@U0ADA0001\u003e can run this.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "set_current_version 2": [
+    {
+      "text": "Make v3 current for “Sales”",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Make v3 current for “Sales”",
+            "emoji": true
+          }
+        },
+        {
+          "type": "section",
+          "fields": [
+            {
+              "type": "mrkdwn",
+              "text": "*Ontology*\nSales",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Version*\nv3",
+              "verbatim": true
+            },
+            {
+              "type": "mrkdwn",
+              "text": "*Current now*\nv2",
+              "verbatim": true
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": {
+            "type": "mrkdwn",
+            "text": "New loads write this version from then on. Loads already written stay as they are, and review decisions it doesn’t take are dropped.",
+            "verbatim": true
+          }
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "v3 lacks the type Shipment, the link eta_of and the rule late that v2 has. New loads no longer write them; keep v2 current to keep them.",
+              "verbatim": true
+            }
+          ]
         },
         {
           "type": "actions",
