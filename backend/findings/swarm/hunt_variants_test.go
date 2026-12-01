@@ -230,3 +230,43 @@ func TestAVariantLabelWrittenInsideTheDeltaIsTheVariantsLabel(t *testing.T) {
 		t.Fatalf("%v %v", res.Variants, res.Refused)
 	}
 }
+
+// A value of a widening that names no new subject of its own is refused, naming it: every value costs one of the
+// 16 queries the criteria may hold, and the variants are confirmed one after another.
+func TestAnIdleValueOfAWideningIsRefused(t *testing.T) {
+	dry := dryFunc(func(context.Context, findings.GoalID, findings.Criteria) (findings.DryRun, error) {
+		return findings.DryRun{Counts: map[string]uint32{"variant": 3}, New: 2, NewBy: []uint32{2, 0}, Samples: []findings.EntityRef{{Type: "Company", ID: "c-7"}}}, nil
+	})
+	call := variantCall("add_values", obj{"at": thesisAt, "values": []any{"Developer Tools", "Devtools"}}, "synonym")
+	res, ask := runVariant(t, linkedScene(t), HuntContext{}, dry, call)
+	if got := ask.resultsAfter(0)[0].Content; !strings.Contains(got, `the value \"Devtools\" names no subject`) || len(res.Variants) != 0 || res.Refused[0] != "idle_value" {
+		t.Fatalf("%s %v", got, res.Refused)
+	}
+	one := variantCall("add_values", obj{"at": thesisAt, "values": []any{"Developer Tools"}}, "synonym")
+	res, _ = runVariant(t, linkedScene(t), HuntContext{}, dry, one)
+	if len(res.Variants) != 1 {
+		t.Fatalf("a single value is judged by what it adds: %v", res.Refused)
+	}
+}
+
+func TestTheOpeningContextSaysHowMuchRoomTheCriteriaHave(t *testing.T) {
+	env, _, _ := huntEnv(t, nil, nil)
+	a := newActor(env, env.Ask, NewPurse(openLedger(), Hunt, CapHunter, HunterCap), &runState{}, hunterLimits)
+	var doc struct {
+		Room struct {
+			Queries          int            `json:"queries"`
+			QueriesMost      int            `json:"queries_most"`
+			PerCriterionMost int            `json:"per_criterion_most"`
+			Alternatives     int            `json:"alternatives"`
+			AlternativesMost int            `json:"alternatives_most"`
+			PerCriterion     map[string]int `json:"per_criterion"`
+		} `json:"criteria_room"`
+	}
+	if err := json.Unmarshal([]byte(huntFirst(a, HuntIn{Goal: huntGoal(t)})), &doc); err != nil {
+		t.Fatal(err)
+	}
+	r := doc.Room
+	if r.Queries != 6 || r.QueriesMost != findings.MaxCriteriaQueries || r.PerCriterion["thesis"] != 1 || r.PerCriterionMost != findings.MaxAnyBranches || r.Alternatives != 2 || r.AlternativesMost != findings.MaxAlternatives {
+		t.Fatalf("%+v", r)
+	}
+}

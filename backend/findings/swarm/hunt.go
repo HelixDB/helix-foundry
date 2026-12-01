@@ -149,7 +149,7 @@ type HuntResult struct {
 
 // HunterPromptVersion names the hunter's prompt and tool schemas in the hunter's end record (audit); a change to the
 // guide, the context or the `variant` schema changes it.
-const HunterPromptVersion = "hunter.v3"
+const HunterPromptVersion = "hunter.v4"
 
 const hunterGuide = `You are a hunter for a standing search: a hunt goal with owner-confirmed criteria. Code already screens every
 subject in reach against those criteria and publishes the leads they find. You publish nothing and name no lead.
@@ -172,6 +172,9 @@ Look at each of these before you finish, and propose what you find (up to three 
    make the subject a miss (add_alternative).
 Say done with nothing_new only after you have looked at all three.
 "criteria_conditions" lists every condition with the address "at" that names it (criterion, branch, step, cond).
+Every query a variant adds counts against "criteria_room": a value costs one query, a path alternative two, and the
+variants are confirmed one after another, so each must leave room for the others you propose: add only the values that
+name subjects, and keep the room a path needs when you propose a widening.
 Each variant is checked and dry-run by code, which tells you how many new subjects it would find; one that adds
 nothing, or that was proposed or dismissed before, is refused with the reason. Read the reason and correct the
 variant: a refusal that names a bound or a value tells you what to change. Keep at most three. You may also register
@@ -303,6 +306,7 @@ func huntFirst(a *actor, in HuntIn) string {
 		"goal":                map[string]any{"id": g.ID, "text": untrusted(g.Text), "criteria_rev": hunt.Rev, "subject": hunt.Criteria.Subject},
 		"criteria":            wrapAll(in.Context.Words),
 		"criteria_conditions": conditions,
+		"criteria_room":       hunt.Criteria.QueryRoom(),
 		"pass":                map[string]any{"counts": in.Context.Counts, "reached": in.Context.Reached, "of": in.Context.Of, "success_coverage": in.Context.SuccessCoverage},
 		"miss_pattern":        wrapAll(in.Context.MissPattern),
 		"categories":          cats,
@@ -717,6 +721,14 @@ func (v *variantTool) run(ctx context.Context, input json.RawMessage) toolResult
 			return toolResult{end: true}
 		}
 		return v.refuse("dry_run", "it could not be dry-run")
+	}
+	if av, isAdd := d.(findings.AddValues); isAdd && len(av.Values) > 1 && len(dry.NewBy) == len(av.Values) {
+		// every value is a query of the few a criterion may hold, and the criteria are confirmed one variant after another
+		for i, n := range dry.NewBy {
+			if n == 0 {
+				return v.refuse("idle_value", fmt.Sprintf("the value %s names no subject the criteria do not already find: leave it out, every value costs a query of the %d the criteria may hold", av.Values[i], findings.MaxCriteriaQueries))
+			}
+		}
 	}
 	if narrows {
 		// a narrowing is worth proposing when it leaves out a subject the criteria find now

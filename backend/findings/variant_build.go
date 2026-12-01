@@ -77,6 +77,17 @@ func (c Criteria) queryCount() (n int) {
 	return n
 }
 
+// QueryRoom says how many queries the criteria hold of the most there can be, per criterion of the most one may hold,
+// and how many alternatives of the most there can be: what a variant has to fit.
+func (c Criteria) QueryRoom() map[string]any {
+	per := map[string]int{}
+	for _, rc := range c.all() {
+		per[rc.Name] = len(rc.Any)
+	}
+	return map[string]any{"queries": c.queryCount(), "queries_most": MaxCriteriaQueries, "per_criterion": per, "per_criterion_most": MaxAnyBranches,
+		"alternatives": len(c.Alts), "alternatives_most": MaxAlternatives}
+}
+
 func (c Criteria) names() map[string]bool {
 	out := map[string]bool{}
 	for _, rc := range c.all() {

@@ -204,6 +204,7 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 		}
 	}
 	// pages reads a query's rows, up to three pages, and names the entities in their first column
+	var named []string // what the query being read names, for the dry run's count by query
 	pages := func(query json.RawMessage) error {
 		for page := range uint(3) {
 			read, err := findings.PageRead(query, findings.SeedPage, page*findings.SeedPage)
@@ -226,6 +227,7 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 				var e findings.EntityRef
 				if len(row) > 0 && json.Unmarshal(row[0], &e) == nil && e.Type == variant.Subject {
 					add(e.ID)
+					named = append(named, e.ID)
 				}
 			}
 			if len(rows) < findings.SeedPage || len(subjects) >= 2*findings.ScreenPage {
@@ -238,7 +240,9 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 	// anchor names the subjects it adds; a narrowing names the rows it leaves out. A changed success, which names every
 	// company with such a round, is seen through the anchors' first pages, as is the change of nothing a query names.
 	seeds := false
+	var namedBy [][]string
 	for _, ch := range variant.ChangesFrom(confirmed) {
+		named = nil
 		switch {
 		case len(ch.Left) > 0:
 			for _, q := range ch.Left {
@@ -253,6 +257,7 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 		case ch.Role == findings.RoleSuccess:
 			seeds = true
 		}
+		namedBy = append(namedBy, named)
 	}
 	if seeds {
 		for ai, alt := range variant.Alts {
@@ -354,6 +359,16 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 				dry.Samples = append(dry.Samples, findings.EntityRef{Type: variant.Subject, ID: id})
 			}
 		}
+	}
+	// the new subjects each changed query names: a value of a widening that names none is a query the criteria need not hold
+	for _, ids := range namedBy {
+		var n uint32
+		for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
+			if withVariant[id] && !withConfirmed[id] {
+				n++
+			}
+		}
+		dry.NewBy = append(dry.NewBy, n)
 	}
 	return dry, nil
 }

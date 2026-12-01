@@ -94,3 +94,11 @@ func TestWithNoDismissedLeadsTheHunterReadsNothingMore(t *testing.T) {
 	fx.run(model.FoundryFindingsHunt)
 	assert.Empty(t, s.lastHunt.Dismissed)
 }
+
+// A dry run says how many new subjects each query a variant adds names, so a value that names none can be told.
+func TestADryRunCountsTheNewSubjectsOfEachAddedQuery(t *testing.T) {
+	w := plantedWorld()
+	w.companies = append(w.companies, company{id: "c7", domain: "seven.example", synonym: true, passed: "2023-05-05", round: "2025-03-03"})
+	dry := dryOf(t, w, findings.AddValues{At: findings.CondAt{Criterion: "thesis", Step: -1}, Values: []json.RawMessage{str("devtools2"), str("nobody")}})
+	assert.Equal(t, []uint32{1, 0}, dry.NewBy)
+}

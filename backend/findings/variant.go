@@ -113,6 +113,9 @@ type DryRun struct {
 	Counts  map[string]uint32
 	New     uint32
 	Samples []EntityRef
+	// NewBy is how many of the new subjects each query the variant changes names, in the order of ChangesFrom (empty
+	// when the dry run does not count them): a value of a widening whose query names none costs a query for nothing.
+	NewBy []uint32
 }
 
 // MaxVariantSamples is how many samples a dry run names.
