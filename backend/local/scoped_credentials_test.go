@@ -185,6 +185,20 @@ func TestScopedCredentialsAcrossLocalTransports(t *testing.T) {
 	require.NoError(t, st.CreateFoundryOntology(ctx, &model.FoundryOntology{ID: privateOntology, WorkspaceID: other, ProjectID: id.New(), TenantID: id.New(), Name: "Other workspace"}))
 	code, _ = httpCall(made.GetToken(), http.MethodPost, "/v1/ontologies/"+privateOntology+"/ask", `{"question":"What is loaded?"}`)
 	require.Equal(t, http.StatusNotFound, code)
+	second, err := directoryClient.CreateServiceCredential(owner, &directoryv1.CreateServiceCredentialRequest{WorkspaceId: ws, Name: "Second reader"})
+	require.NoError(t, err)
+	limited := false
+	for range 200 {
+		if code, _ = httpCall(made.GetToken(), http.MethodGet, "/v1/ontologies", ""); code == http.StatusTooManyRequests {
+			limited = true
+			break
+		}
+	}
+	require.True(t, limited)
+	code, _ = httpCall(second.GetToken(), http.MethodGet, "/v1/ontologies", "")
+	require.Equal(t, http.StatusOK, code, "credentials are separate HTTP callers")
+	_, err = directoryClient.RevokeServiceCredential(owner, &directoryv1.RevokeServiceCredentialRequest{WorkspaceId: ws, Id: second.GetCredential().GetId()})
+	require.NoError(t, err)
 
 	grant.Targets = nil
 	_, err = client.SetFoundryAccessGrants(owner, grant)
@@ -235,8 +249,10 @@ func TestScopedCredentialsAcrossLocalTransports(t *testing.T) {
 	}
 	credentials, err := directoryClient.ListServiceCredentials(owner, &directoryv1.ListServiceCredentialsRequest{WorkspaceId: ws})
 	require.NoError(t, err)
-	require.Len(t, credentials.GetCredentials(), 1)
-	require.NotNil(t, credentials.GetCredentials()[0].RevokedAt)
+	require.Len(t, credentials.GetCredentials(), 2)
+	for _, credential := range credentials.GetCredentials() {
+		require.NotNil(t, credential.RevokedAt)
+	}
 	wire, err := json.Marshal(credentials)
 	require.NoError(t, err)
 	require.False(t, bytes.Contains(wire, []byte(made.GetToken())), "list never reveals a bearer")

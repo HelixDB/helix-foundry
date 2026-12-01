@@ -83,9 +83,12 @@ func IntegrationHandler(auth *Authenticator, dir *directory.Store, conn *grpc.Cl
 	mux.Handle("/mcp", stream)
 	api := integration.NewHTTPHandler(func(r *http.Request, ontologyID string) (integration.HTTPCall, error) {
 		identity := integrationIdentity(auth, r.Context(), only)
+		// Each credential gets its own idempotency keys and rate limits; the owner's stays empty.
+		actor, _ := ports.ActorFrom(r.Context())
+		caller := actor.ServiceCredentialID
 		if ontologyID == "" {
 			if identity.ServiceKey {
-				return integration.HTTPCall{Context: r.Context(), Service: service, Identity: identity, WorkspaceID: identity.WorkspaceID}, nil
+				return integration.HTTPCall{Context: r.Context(), Service: service, Identity: identity, WorkspaceID: identity.WorkspaceID, Caller: caller}, nil
 			}
 			// The routes of the caller's workspace read the install's one workspace.
 			workspaces, err := dir.ListWorkspaces(r.Context(), "", 2)
@@ -107,7 +110,7 @@ func IntegrationHandler(auth *Authenticator, dir *directory.Store, conn *grpc.Cl
 		if err == nil && identity.ServiceKey && workspaceID != identity.WorkspaceID {
 			return integration.HTTPCall{}, status.Error(codes.NotFound, "ontology not found")
 		}
-		return integration.HTTPCall{Context: r.Context(), Service: service, Identity: identity, WorkspaceID: workspaceID}, err
+		return integration.HTTPCall{Context: r.Context(), Service: service, Identity: identity, WorkspaceID: workspaceID, Caller: caller}, err
 	})
 	mux.Handle("/v1/ontologies", api)
 	mux.Handle("/v1/ontologies/", api)
