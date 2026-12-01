@@ -119,7 +119,7 @@ func (v storedVariants) fingerprints() map[string]bool {
 }
 
 // makeRoomForNarrowing frees a place for a variant that narrows the criteria from what people dismissed: when the pending
-// ones are at their most, the widening that finds the fewest new subjects goes (a narrowing finds none, so a person would
+// ones are at their most, the widening that finds the fewest new subjects goes, the newest of equals (a narrowing finds none, so a person would
 // never see it beside three widenings). It says whether there is room now.
 func (v *storedVariants) makeRoomForNarrowing() bool {
 	if v.pendingCount() < maxPendingVariants {
@@ -131,7 +131,7 @@ func (v *storedVariants) makeRoomForNarrowing() bool {
 		if json.Unmarshal(raw, &f) != nil || !f.pending() || f.Why == "narrow" {
 			continue
 		}
-		if weakest < 0 || f.New < fewest {
+		if weakest < 0 || f.New <= fewest { // among equals the newest goes: the older was kept by earlier passes
 			weakest, fewest = i, f.New
 		}
 	}
