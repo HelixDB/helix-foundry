@@ -323,9 +323,12 @@ func TestDraftScoring(t *testing.T) {
 			status = "cannot: " + res.cannot.String()
 		default:
 			got, err = engine.Leads(res.criteria, schema.Fills)
-			require.NoError(t, err, d.ID)
 			for _, line := range res.criteria.Words(findings.PlainNames{}) {
 				fmt.Printf("DRAFT-WORDS %s %v %s: %s\n", d.ID, line.Role, line.Name, findings.SegmentsText(line.Segments))
+			}
+			if err != nil {
+				// the dry run of a draft the engine cannot read refuses it: it finds nothing here, and the run goes on
+				status, got = "failed: the engine cannot read it: "+err.Error(), nil
 			}
 		}
 		want := planted.WithoutDocuments(d.Answer)

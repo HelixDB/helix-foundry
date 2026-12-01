@@ -74,3 +74,21 @@ func TestAMovingWindowDraftFindsWhatTheTextMeans(t *testing.T) {
 	}
 	t.Fatal("no devtools_us_cold draft case")
 }
+
+func TestAMovingDayTheEngineCannotReadIsFixedOrRefused(t *testing.T) {
+	w := supportWorld("x", nil)
+	for value, want := range map[string]string{"today-180": "today-180d", "today": "today", "today-30d": "today-30d", "today+7": "today+7d"} {
+		h := huntOf(t, `{"subject":"Customer","match":[{"name":"fit","any":[{"start":{"type":"Customer","where":[{"prop":"joined_on","op":"<=","value":"`+value+`"}]},"steps":[]}]}],"alternatives":[]}`)
+		require.NoError(t, h.readMovingDays(w), value)
+		assert.Equal(t, `"`+want+`"`, string(h.Match[0].Any[0].Start.Where[0].Value), value)
+	}
+	for _, value := range []string{"today-six months", "today-180 days", "today-6m", "todayish", "today-"} {
+		h := huntOf(t, `{"subject":"Customer","match":[{"name":"fit","any":[{"start":{"type":"Customer","where":[{"prop":"joined_on","op":"<=","value":"`+value+`"}]},"steps":[]}]}],"alternatives":[]}`)
+		err := h.derive(w)
+		require.Error(t, err, value)
+		assert.Contains(t, err.Error(), "is not a day", value)
+	}
+	h := huntOf(t, `{"subject":"Customer","match":[{"name":"fit","any":[{"start":{"type":"Customer","where":[{"prop":"area","op":"=","value":"today-in-history"},{"prop":"employees","op":">=","value":5}]},"steps":[]}]}],"alternatives":[]}`)
+	require.NoError(t, h.readMovingDays(w), "a text that starts with today is no day")
+	assert.Equal(t, `"today-in-history"`, string(h.Match[0].Any[0].Start.Where[0].Value))
+}

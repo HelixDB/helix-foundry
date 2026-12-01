@@ -64,6 +64,9 @@ func (q *draftQuery) conditions(visit func(typ string, w *draftCondition)) {
 // decision to the match, then read from each record that keeps it), then the
 // spellings, then the branches that can't match, then the periods and numbers of the words.
 func (h *draftAnswer) derive(w draftWorld) error {
+	if err := h.readMovingDays(w); err != nil {
+		return err
+	}
 	h.fixDatePositions(w)
 	h.closeCategories(w)
 	if err := h.expandValueLists(w); err != nil {
@@ -563,6 +566,35 @@ func goalPeriods(goal string) []period {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].start < out[j].start })
 	return out
+}
+
+// movingDay is a day counted from today, as the reference engine reads one: today, today-180d, today+30d.
+var movingDay = regexp.MustCompile(`^today(?:[+-]\d+d)?$`)
+
+// readMovingDays settles the values of the hunt that are counted from today: a count of days written without its unit
+// (today-180) is the days it says, and any other value of a date property that starts as one but is not one the engine reads is refused
+// here, in words a repair can use, rather than failing the dry run of a draft that otherwise reads.
+func (h *draftAnswer) readMovingDays(w draftWorld) error {
+	var failure error
+	h.criteria(func(_ string, c *draftCriterion) {
+		for i := range c.Any {
+			c.Any[i].conditions(func(typ string, cond *draftCondition) {
+				var day string
+				if pt := w.schema.Types[typ].Props[cond.Prop]; pt != findings.PropDate && pt != findings.PropDateTime {
+					return
+				}
+				if json.Unmarshal(cond.Value, &day) != nil || !strings.HasPrefix(day, "today") || movingDay.MatchString(day) {
+					return
+				}
+				if fixed := day + "d"; movingDay.MatchString(fixed) {
+					cond.Value, _ = json.Marshal(fixed)
+				} else if failure == nil {
+					failure = fmt.Errorf("criterion %q: %q is not a day: write today, today-180d (days back) or today+30d", c.Name, clip(day, 40))
+				}
+			})
+		}
+	})
+	return failure
 }
 
 // relativeDay reads a moving window's value: today-180d is 180.
