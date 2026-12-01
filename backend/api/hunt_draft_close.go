@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/findings"
@@ -33,8 +32,6 @@ const draftCloseInstructions = `A person described in <goal> what they look for.
 type closeAsk struct {
 	prop                    string
 	values, written, chosen []string
-	// complete says the values are every one the data holds; otherwise they are its most common
-	complete bool
 }
 
 // folded is a value with its capitals, spaces and punctuation taken out: "Dev Tools", "dev-tools" and "DevTools" are one.
@@ -161,48 +158,17 @@ func (h *draftAnswer) closeAsks(w draftWorld) (asks []closeAsk, at []int) {
 				chosen = append(chosen, v)
 			}
 		}
-		asks = append(asks, closeAsk{prop: prop, values: held, written: seeds, chosen: chosen, complete: w.values[h.Subject][prop].Complete})
+		asks = append(asks, closeAsk{prop: prop, values: held, written: seeds, chosen: chosen})
 		at = append(at, i)
 	}
 	return asks, at
-}
-
-// unseenCase is the fragment that finds a word in any capitalisation when the data's values are only its most common
-// (the same word written with another capital may be one of those not shown): every value written is one word, the
-// shown values that hold the fragment are all chosen, and the fragment is the word without its first letter, so that
-// "consumer", "Consumer" and a "consumer apps" the list does not show are one query. Only the words whose first
-// letter has a case, of five letters or more.
-func (a closeAsk) unseenCase(closed []string) (string, bool) {
-	if a.complete || len(a.written) == 0 {
-		return "", false
-	}
-	word := a.written[0]
-	for _, v := range a.written {
-		if folded(v) != folded(word) || strings.ContainsFunc(v, func(r rune) bool { return !unicode.IsLetter(r) }) {
-			return "", false
-		}
-	}
-	first, size := utf8.DecodeRuneInString(word)
-	if !unicode.IsLetter(first) || unicode.ToLower(first) == unicode.ToUpper(first) || utf8.RuneCountInString(word) < 5 {
-		return "", false
-	}
-	if slices.ContainsFunc(closed, func(v string) bool { return folded(v) != folded(word) }) {
-		return "", false // a lookup chose other values too: they are listed, and the fewest queries that find them are written
-	}
-	edge := word[size:]
-	for _, v := range a.values {
-		if strings.Contains(v, edge) && !slices.Contains(closed, v) {
-			return "", false
-		}
-	}
-	return edge, true
 }
 
 // closeCategories widens each criterion that names a kind of thing of the subject by one property (a sector, a kind)
 // to every spelling of it the data holds: the values that differ from a written one only in capitals, spaces and
 // punctuation, and as far as a lookup of the model says they name the same (an abbreviation, a longer name): a
 // person's word is one spelling and the data holds several. The lookup picks among the values shown, so it adds none
-// the data does not hold; what the draft chose stays. Without a lookup, or when it adds nothing, the criterion has the
+// the data does not hold and none it did not show; what the draft chose stays. Without a lookup, or when it adds nothing, the criterion has the
 // spellings of the first kind only. It returns why a lookup the draft needed was not made ("" when it was, or none was
 // needed).
 func (h *draftAnswer) closeCategories(w draftWorld) (skipped string) {
@@ -223,11 +189,6 @@ func (h *draftAnswer) closeCategories(w draftWorld) (skipped string) {
 		}
 		var q draftQuery
 		q.Start.Type = h.Subject
-		if edge, ok := asks[k].unseenCase(closed); ok {
-			q.Start.Where = []draftCondition{{Prop: asks[k].prop, Op: "contains", Value: jsonOfValue(edge)}}
-			h.Match[i].Any = []draftQuery{q}
-			continue
-		}
 		if len(closed) == len(asks[k].written) {
 			continue
 		}
