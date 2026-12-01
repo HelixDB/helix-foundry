@@ -7,8 +7,9 @@
   "CacheWrite": 125
  },
  "replies": {
-  "11dbec0ab0d3779f40ecb7328a5f043d6f2be686ee0cbda43f1fd56af4cc8d0c": [
+  "01a03b46a4f1b2dc0f30ebee88600e14d7f9a82d57a750ffa7a4c65e2f841c98": [
    {
+    "tool": "draft_hunt",
     "input": {
      "name": "climate_europe_passed_later_raised",
      "subject": "Company",
@@ -16,7 +17,6 @@
      "match": [
       {
        "name": "climate_sector",
-       "said": "Climate companies",
        "any": [
         {
          "start": {
@@ -25,7 +25,7 @@
            {
             "prop": "sector",
             "op": "contains",
-            "value": "climate"
+            "value": "limate"
            }
           ]
          },
@@ -39,8 +39,7 @@
        "name": "passed_europe",
        "anchor": {
         "decided": {
-         "name": "passed_eu",
-         "said": "we passed on",
+         "name": "passed_deal",
          "any": [
           {
            "start": {
@@ -105,7 +104,7 @@
        },
        "absent": [
         {
-         "name": "not_invested",
+         "name": "taken_up",
          "any": [
           {
            "start": {
@@ -132,7 +131,6 @@
        ],
        "success": {
         "name": "raised_10m",
-        "said": "later raised 10 million or more",
         "any": [
          {
           "start": {
@@ -227,20 +225,73 @@
      ]
     },
     "In": 4,
-    "Out": 3012,
-    "CacheRead": 8140,
-    "CacheWrite": 1811
+    "Out": 3404,
+    "CacheRead": 10180,
+    "CacheWrite": 0
    }
   ],
-  "12600f7a1d619461805c4901155f604fcd8ccecba160d2b7a84ed1f7cb53f8a0": [
+  "12667d1c88ee971bb53ca61854639885b987611e820b3b33513c2ce3ea773cf1": [
    {
+    "tool": "pick_values",
     "input": {
+     "items": [
+      {
+       "item": 0,
+       "picked": []
+      }
+     ]
+    },
+    "In": 4,
+    "Out": 398,
+    "CacheRead": 1092,
+    "CacheWrite": 0
+   }
+  ],
+  "1b24b6b398de643f282ecc254be1c28504009d2c60bdb05be0545670bbaaf9f7": [
+   {
+    "tool": "pick_values",
+    "input": {
+     "items": [
+      {
+       "item": 0,
+       "picked": []
+      }
+     ]
+    },
+    "In": 4,
+    "Out": 867,
+    "CacheRead": 1112,
+    "CacheWrite": 0
+   }
+  ],
+  "2d428eb7a2401364d14ad98bb0a906729ced92badb5254a8d1bbf45251dd1676": [
+   {
+    "tool": "pick_values",
+    "input": {
+     "items": [
+      {
+       "item": 0,
+       "picked": []
+      }
+     ]
+    },
+    "In": 4,
+    "Out": 355,
+    "CacheRead": 1072,
+    "CacheWrite": 0
+   }
+  ],
+  "38785257b1ae689836f975d00d7e802c995ac9659860287ffcd85a3def31cbab": [
+   {
+    "tool": "draft_hunt",
+    "input": {
+     "name": "devtools_europe_missed",
      "subject": "Company",
      "identity": "domain",
      "match": [
       {
-       "name": "devtools_sector",
-       "said": "Devtools",
+       "name": "devtools",
+       "said": "Devtools companies",
        "any": [
         {
          "start": {
@@ -249,33 +300,7 @@
            {
             "prop": "sector",
             "op": "contains",
-            "value": "evtools"
-           }
-          ]
-         },
-         "steps": []
-        },
-        {
-         "start": {
-          "type": "Company",
-          "where": [
-           {
-            "prop": "sector",
-            "op": "=",
-            "value": "Developer Tools"
-           }
-          ]
-         },
-         "steps": []
-        },
-        {
-         "start": {
-          "type": "Company",
-          "where": [
-           {
-            "prop": "sector",
-            "op": "=",
-            "value": "dev tools"
+            "value": "ools"
            }
           ]
          },
@@ -284,7 +309,7 @@
        ]
       },
       {
-       "name": "europe_region",
+       "name": "europe",
        "said": "in Europe",
        "any": [
         {
@@ -299,19 +324,6 @@
           ]
          },
          "steps": []
-        },
-        {
-         "start": {
-          "type": "Company",
-          "where": [
-           {
-            "prop": "region_at_first_seen",
-            "op": "=",
-            "value": "UK"
-           }
-          ]
-         },
-         "steps": []
         }
        ]
       }
@@ -321,8 +333,8 @@
        "name": "passed_seed",
        "anchor": {
         "decided": {
-         "name": "passed_at_seed",
-         "said": "passed on at seed",
+         "name": "passed_seed",
+         "said": "we passed on at seed",
          "any": [
           {
            "start": {
@@ -384,42 +396,9 @@
         }
        ],
        "success": {
-        "name": "series_a_or_5m",
+        "name": "raised_a",
         "said": "later raised a Series A or at least 5 million",
         "any": [
-         {
-          "start": {
-           "type": "Company",
-           "where": [
-            {
-             "prop": "series_a_on",
-             "op": "not_null"
-            }
-           ]
-          },
-          "steps": [],
-          "date": {
-           "at": 0,
-           "prop": "series_a_on"
-          }
-         },
-         {
-          "start": {
-           "type": "Company",
-           "where": [
-            {
-             "prop": "press_round_usd",
-             "op": "\u003e=",
-             "value": 5000000
-            }
-           ]
-          },
-          "steps": [],
-          "date": {
-           "at": 0,
-           "prop": "press_round_on"
-          }
-         },
          {
           "start": {
            "type": "Company",
@@ -443,12 +422,99 @@
            "at": 1,
            "prop": "announced_on"
           }
+         },
+         {
+          "start": {
+           "type": "Company",
+           "where": []
+          },
+          "steps": [
+           {
+            "via": "raised",
+            "dir": "out",
+            "to": "FundingRound",
+            "where": [
+             {
+              "prop": "amount",
+              "op": "\u003e=",
+              "value": 5000000
+             },
+             {
+              "prop": "amount_currency",
+              "op": "=",
+              "value": "USD"
+             }
+            ]
+           }
+          ],
+          "date": {
+           "at": 1,
+           "prop": "announced_on"
+          }
+         },
+         {
+          "start": {
+           "type": "Company",
+           "where": []
+          },
+          "steps": [
+           {
+            "via": "raised",
+            "dir": "out",
+            "to": "FundingRound",
+            "where": [
+             {
+              "prop": "amount",
+              "op": "\u003e=",
+              "value": 5000000
+             },
+             {
+              "prop": "amount_currency",
+              "op": "=",
+              "value": "EUR"
+             }
+            ]
+           }
+          ],
+          "date": {
+           "at": 1,
+           "prop": "announced_on"
+          }
+         },
+         {
+          "start": {
+           "type": "Company",
+           "where": []
+          },
+          "steps": [
+           {
+            "via": "raised",
+            "dir": "out",
+            "to": "FundingRound",
+            "where": [
+             {
+              "prop": "amount",
+              "op": "\u003e=",
+              "value": 5000000
+             },
+             {
+              "prop": "amount_currency",
+              "op": "=",
+              "value": "GBP"
+             }
+            ]
+           }
+          ],
+          "date": {
+           "at": 1,
+           "prop": "announced_on"
+          }
          }
         ]
        }
       },
       {
-       "name": "crm_untouched",
+       "name": "in_crm_untouched",
        "anchor": {
         "known": {
          "name": "in_crm",
@@ -475,8 +541,8 @@
        },
        "absent": [
         {
-         "name": "decided_on",
-         "said": "decided on",
+         "name": "not_decided",
+         "said": "never decided on",
          "any": [
           {
            "start": {
@@ -500,7 +566,7 @@
          ]
         },
         {
-         "name": "spoke_to",
+         "name": "not_spoke",
          "said": "spoke to",
          "any": [
           {
@@ -526,42 +592,9 @@
         }
        ],
        "success": {
-        "name": "series_a_or_5m_b",
+        "name": "raised_b",
         "said": "later raised a Series A or at least 5 million",
         "any": [
-         {
-          "start": {
-           "type": "Company",
-           "where": [
-            {
-             "prop": "series_a_on",
-             "op": "not_null"
-            }
-           ]
-          },
-          "steps": [],
-          "date": {
-           "at": 0,
-           "prop": "series_a_on"
-          }
-         },
-         {
-          "start": {
-           "type": "Company",
-           "where": [
-            {
-             "prop": "press_round_usd",
-             "op": "\u003e=",
-             "value": 5000000
-            }
-           ]
-          },
-          "steps": [],
-          "date": {
-           "at": 0,
-           "prop": "press_round_on"
-          }
-         },
          {
           "start": {
            "type": "Company",
@@ -585,6 +618,93 @@
            "at": 1,
            "prop": "announced_on"
           }
+         },
+         {
+          "start": {
+           "type": "Company",
+           "where": []
+          },
+          "steps": [
+           {
+            "via": "raised",
+            "dir": "out",
+            "to": "FundingRound",
+            "where": [
+             {
+              "prop": "amount",
+              "op": "\u003e=",
+              "value": 5000000
+             },
+             {
+              "prop": "amount_currency",
+              "op": "=",
+              "value": "USD"
+             }
+            ]
+           }
+          ],
+          "date": {
+           "at": 1,
+           "prop": "announced_on"
+          }
+         },
+         {
+          "start": {
+           "type": "Company",
+           "where": []
+          },
+          "steps": [
+           {
+            "via": "raised",
+            "dir": "out",
+            "to": "FundingRound",
+            "where": [
+             {
+              "prop": "amount",
+              "op": "\u003e=",
+              "value": 5000000
+             },
+             {
+              "prop": "amount_currency",
+              "op": "=",
+              "value": "EUR"
+             }
+            ]
+           }
+          ],
+          "date": {
+           "at": 1,
+           "prop": "announced_on"
+          }
+         },
+         {
+          "start": {
+           "type": "Company",
+           "where": []
+          },
+          "steps": [
+           {
+            "via": "raised",
+            "dir": "out",
+            "to": "FundingRound",
+            "where": [
+             {
+              "prop": "amount",
+              "op": "\u003e=",
+              "value": 5000000
+             },
+             {
+              "prop": "amount_currency",
+              "op": "=",
+              "value": "GBP"
+             }
+            ]
+           }
+          ],
+          "date": {
+           "at": 1,
+           "prop": "announced_on"
+          }
          }
         ]
        }
@@ -592,15 +712,15 @@
      ]
     },
     "In": 4,
-    "Out": 8193,
-    "CacheRead": 0,
-    "CacheWrite": 9985
+    "Out": 8401,
+    "CacheRead": 10214,
+    "CacheWrite": 0
    }
   ],
-  "535dcb9b7ad0a03f5bdcf12ef0a8ae79ceae0d1830eb84b5922198a142d6c06a": [
+  "3f35519bef48d14c4e18d5edd8b127cc3273016d5bc769e59779316c65f9918a": [
    {
+    "tool": "draft_hunt",
     "input": {
-     "name": "passed_infra_europe_later_raised",
      "subject": "Company",
      "identity": "domain",
      "match": [
@@ -614,8 +734,21 @@
           "where": [
            {
             "prop": "sector",
-            "op": "contains",
-            "value": "nfra"
+            "op": "=",
+            "value": "infrastructure"
+           }
+          ]
+         },
+         "steps": []
+        },
+        {
+         "start": {
+          "type": "Company",
+          "where": [
+           {
+            "prop": "sector",
+            "op": "=",
+            "value": "Infra"
            }
           ]
          },
@@ -626,11 +759,11 @@
      ],
      "alternatives": [
       {
-       "name": "passed_on",
+       "name": "passed_europe",
        "anchor": {
         "decided": {
          "name": "passed_on",
-         "said": "passed on",
+         "said": "we passed on",
          "any": [
           {
            "start": {
@@ -721,7 +854,7 @@
         }
        ],
        "success": {
-        "name": "raised_5m",
+        "name": "raised_later",
         "said": "later raised 5 million or more",
         "any": [
          {
@@ -817,21 +950,21 @@
      ]
     },
     "In": 4,
-    "Out": 3564,
-    "CacheRead": 8140,
-    "CacheWrite": 1812
+    "Out": 3377,
+    "CacheRead": 10181,
+    "CacheWrite": 0
    }
   ],
-  "911bd5b8fa1470146625e6917ea776d089680eef065d9adaf1aaf07e519fda11": [
+  "50b0dc0b1292f61cd8df490688d0812188d9268e47ec0d27a183758b7473c400": [
    {
+    "tool": "draft_hunt",
     "input": {
-     "name": "us_fintech_seed_passed_later_raised",
      "subject": "Company",
      "identity": "domain",
      "match": [
       {
-       "name": "region_us",
-       "said": "US",
+       "name": "us_seed",
+       "said": "US fintech seed companies",
        "any": [
         {
          "start": {
@@ -841,21 +974,7 @@
             "prop": "region_at_first_seen",
             "op": "=",
             "value": "US"
-           }
-          ]
-         },
-         "steps": []
-        }
-       ]
-      },
-      {
-       "name": "stage_seed",
-       "said": "seed",
-       "any": [
-        {
-         "start": {
-          "type": "Company",
-          "where": [
+           },
            {
             "prop": "stage_at_first_seen",
             "op": "=",
@@ -866,73 +985,15 @@
          "steps": []
         }
        ]
-      },
-      {
-       "name": "sector_fintech",
-       "said": "fintech",
-       "any": [
-        {
-         "start": {
-          "type": "Company",
-          "where": [
-           {
-            "prop": "sector",
-            "op": "=",
-            "value": "fintech"
-           }
-          ]
-         },
-         "steps": []
-        },
-        {
-         "start": {
-          "type": "Company",
-          "where": [
-           {
-            "prop": "sector",
-            "op": "=",
-            "value": "Fintech"
-           }
-          ]
-         },
-         "steps": []
-        },
-        {
-         "start": {
-          "type": "Company",
-          "where": [
-           {
-            "prop": "sector",
-            "op": "=",
-            "value": "Fin Tech"
-           }
-          ]
-         },
-         "steps": []
-        },
-        {
-         "start": {
-          "type": "Company",
-          "where": [
-           {
-            "prop": "sector",
-            "op": "=",
-            "value": "financial technology"
-           }
-          ]
-         },
-         "steps": []
-        }
-       ]
       }
      ],
      "alternatives": [
       {
-       "name": "passed_on",
+       "name": "passed_fintech",
        "anchor": {
         "decided": {
          "name": "passed",
-         "said": "passed on",
+         "said": "we passed on",
          "any": [
           {
            "start": {
@@ -949,6 +1010,11 @@
                "prop": "status",
                "op": "=",
                "value": "passed"
+              },
+              {
+               "prop": "sector_at_decision",
+               "op": "=",
+               "value": "fintech"
               }
              ]
             }
@@ -963,7 +1029,7 @@
        },
        "absent": [
         {
-         "name": "invested",
+         "name": "not_invested",
          "any": [
           {
            "start": {
@@ -1085,20 +1151,21 @@
      ]
     },
     "In": 4,
-    "Out": 3925,
-    "CacheRead": 8140,
-    "CacheWrite": 1808
+    "Out": 3330,
+    "CacheRead": 10177,
+    "CacheWrite": 0
    }
   ],
-  "91cc3f214c5ad670d36c57666d7e057d9bb20a58d0732aa25793b93663f1d037": [
+  "a6b22077f0b41956c462d486ea242fec58cfe5b678751cca5ad5fe6bc4d558fa": [
    {
+    "tool": "draft_hunt",
     "input": {
-     "name": "devtools_us_crm_missed",
+     "name": "us_devtools_crm_missed_raised",
      "subject": "Company",
      "identity": "domain",
      "match": [
       {
-       "name": "region_us",
+       "name": "us_region",
        "said": "US",
        "any": [
         {
@@ -1117,7 +1184,7 @@
        ]
       },
       {
-       "name": "sector_devtools",
+       "name": "devtools_sector",
        "said": "developer tools",
        "any": [
         {
@@ -1128,6 +1195,19 @@
             "prop": "sector",
             "op": "=",
             "value": "devtools"
+           }
+          ]
+         },
+         "steps": []
+        },
+        {
+         "start": {
+          "type": "Company",
+          "where": [
+           {
+            "prop": "sector",
+            "op": "=",
+            "value": "Devtools"
            }
           ]
          },
@@ -1158,26 +1238,13 @@
           ]
          },
          "steps": []
-        },
-        {
-         "start": {
-          "type": "Company",
-          "where": [
-           {
-            "prop": "sector",
-            "op": "=",
-            "value": "Devtools"
-           }
-          ]
-         },
-         "steps": []
         }
        ]
       }
      ],
      "alternatives": [
       {
-       "name": "crm_missed",
+       "name": "crm_no_pursuit",
        "anchor": {
         "known": {
          "name": "in_crm",
@@ -1186,7 +1253,12 @@
           {
            "start": {
             "type": "Company",
-            "where": []
+            "where": [
+             {
+              "prop": "created_at",
+              "op": "not_null"
+             }
+            ]
            },
            "steps": [],
            "date": {
@@ -1346,9 +1418,26 @@
      ]
     },
     "In": 4,
-    "Out": 4170,
-    "CacheRead": 8140,
-    "CacheWrite": 1827
+    "Out": 3240,
+    "CacheRead": 10196,
+    "CacheWrite": 0
+   }
+  ],
+  "c8d4e2cfaf345fd5884d202ed5f6f0844903ae92aff193c7b18fdde9096915b3": [
+   {
+    "tool": "pick_values",
+    "input": {
+     "items": [
+      {
+       "item": 0,
+       "picked": []
+      }
+     ]
+    },
+    "In": 4,
+    "Out": 329,
+    "CacheRead": 1073,
+    "CacheWrite": 0
    }
   ]
  }
