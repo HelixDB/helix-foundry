@@ -339,6 +339,9 @@ func TestDraftScoring(t *testing.T) {
 			for _, line := range res.criteria.Words(findings.PlainNames{}) {
 				fmt.Printf("DRAFT-WORDS %s %v %s: %s\n", d.ID, line.Role, line.Name, findings.SegmentsText(line.Segments))
 			}
+			for _, w := range res.warnings {
+				fmt.Printf("DRAFT-WARNING %s %s\n", d.ID, w)
+			}
 			if err != nil {
 				// the dry run of a draft the engine cannot read refuses it: it finds nothing here, and the run goes on
 				status, got = "failed: the engine cannot read it: "+err.Error(), nil

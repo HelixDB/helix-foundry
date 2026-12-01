@@ -128,3 +128,40 @@ func TestAListOverTheCommonestValuesIsWrittenAgainstThoseShown(t *testing.T) {
 	assert.ElementsMatch(t, []string{`Customer[area contains "ealth"]`, `Customer[area = "Climate Tech"]`}, lines(h.Match[0]),
 		"the fragment is checked against what is shown; a value not shown may exist, and stays")
 }
+
+// listedSectorDraft drafts a hunt whose one match criterion lists values of the sector, over the given shown values.
+func listedSectorDraft(t *testing.T, set valueSet, listed ...string) draftResult {
+	t.Helper()
+	w := vcWorld(t, "x", draftValues{"Company": {"sector": set}})
+	answer := `{"subject":"Company","match":[{"name":"sector","any":[{"start":{"type":"Company","where":[` + valuesOf("sector", listed...) + `]},"steps":[]}]}],
+	 "alternatives":[{"name":"a","anchor":{"known":{"name":"seen","any":[{"start":{"type":"Company","where":[]},"steps":[],"date":{"at":0,"prop":"first_seen_on"}}]}},"absent":[]}]}`
+	res, err := parseDraft(w, []byte(answer))
+	require.NoError(t, err)
+	return res
+}
+
+func TestAFragmentWrittenOverAPartialListIsWarnedAtConfirm(t *testing.T) {
+	res := listedSectorDraft(t, valueSet{Values: []string{"devtools", "Devtools", "dev tools", "fintech", "health"}}, "devtools", "Devtools", "dev tools")
+	assert.Contains(t, res.warnings,
+		`criterion "sector": sector contains "tools" was checked only against the commonest values of sector, so values that are not shown may match it too`)
+}
+
+func TestAFragmentWrittenOverACompleteListIsNotWarned(t *testing.T) {
+	res := listedSectorDraft(t, valueSet{Complete: true, Values: []string{"devtools", "Devtools", "dev tools", "fintech", "health"}}, "devtools", "Devtools", "dev tools")
+	assert.NotContains(t, strings.Join(res.warnings, "\n"), "not shown")
+}
+
+func TestAnExactListOverAPartialListIsNotWarned(t *testing.T) {
+	res := listedSectorDraft(t, valueSet{Values: []string{"devtools", "Devtools", "dev tools", "fintech", "health"}}, "fintech", "health", "mining")
+	assert.NotContains(t, strings.Join(res.warnings, "\n"), "not shown")
+}
+
+func TestAFragmentTheModelWroteOverAPartialListIsWarnedToo(t *testing.T) {
+	w := vcWorld(t, "x", draftValues{"Company": {"sector": {Values: []string{"devtools", "Devtools", "fintech"}}}})
+	answer := `{"subject":"Company","match":[{"name":"sector","any":[{"start":{"type":"Company","where":[{"prop":"sector","op":"contains","value":"ools"}]},"steps":[]}]}],
+	 "alternatives":[{"name":"a","anchor":{"known":{"name":"seen","any":[{"start":{"type":"Company","where":[]},"steps":[],"date":{"at":0,"prop":"first_seen_on"}}]}},"absent":[]}]}`
+	res, err := parseDraft(w, []byte(answer))
+	require.NoError(t, err)
+	assert.Contains(t, res.warnings,
+		`criterion "sector": sector contains "ools" was checked only against the commonest values of sector, so values that are not shown may match it too`)
+}
