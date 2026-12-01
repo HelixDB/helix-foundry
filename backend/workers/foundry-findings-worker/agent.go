@@ -11,6 +11,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
+	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -78,11 +79,7 @@ func (rc *runCtx) swarm(ctx context.Context) error {
 	// From here the day's swarm is spent, whatever the run's end: its record says so.
 	spent := model.FoundryFindingsAgentRan
 	rc.agent = &spent
-	existing := map[string]bool{}
-	for _, s := range rc.states {
-		existing[s.Fingerprint] = true
-	}
-	out, err := r.swarm.Run(ctx, env, RunIn{Scored: scored, Goals: rc.goals, Existing: existing})
+	out, err := r.swarm.Run(ctx, env, RunIn{Scored: scored, Goals: rc.goals})
 	switch {
 	case errors.Is(err, ErrStale):
 		return ErrStale
@@ -119,7 +116,27 @@ func (rc *runCtx) swarm(ctx context.Context) error {
 	for _, c := range out.Candidates {
 		rc.addAudit(c)
 	}
+	// An agent finding of a detector's fingerprint attaches to that row (its claims are added) and never replaces
+	// it; a stored detector row this run did not detect again is left as it is.
+	detected := map[string]findings.Verified{}
+	for _, it := range rc.verified {
+		if _, ok := it.v.Candidate.Origin.(findings.FromDetector); ok {
+			detected[it.v.Fingerprint] = it.v
+		}
+	}
+	storedDetector := map[string]bool{}
+	for _, s := range rc.states {
+		storedDetector[s.Fingerprint] = len(s.Identities) > 0
+	}
 	for _, v := range out.Verified {
+		if base, ok := detected[v.Fingerprint]; ok {
+			rc.attachTo(ctx, base, v, detected)
+			continue
+		}
+		if storedDetector[v.Fingerprint] {
+			rc.cov.Notes = append(rc.cov.Notes, noteOut{Family: "agent", Identity: v.Fingerprint, Why: "a detector's finding this run did not detect again: the agent's finding was not written"})
+			continue
+		}
 		w, err := rc.writeOf(v, findings.Seen{Strength: findings.Opens{}, Magnitude: v.Candidate.Magnitude, Targets: v.Candidate.Targets})
 		if err != nil {
 			rc.cov.reject("too_large")
@@ -130,6 +147,26 @@ func (rc *runCtx) swarm(ctx context.Context) error {
 		rc.cnt.Verified++
 	}
 	return nil
+}
+
+// attachTo adds an agent finding's claims to the detector finding of its fingerprint (findings.Attach), which
+// keeps its words, scores, origin and event; a finding that cannot join it is left out and said in the coverage.
+func (rc *runCtx) attachTo(ctx context.Context, base, agent findings.Verified, detected map[string]findings.Verified) {
+	old, ok := rc.writes[base.Fingerprint]
+	if !ok {
+		return
+	}
+	merged, err := findings.Attach(base, agent)
+	if err == nil {
+		var w store.FoundryFindingWrite
+		if w, err = rc.writeOf(merged, old.Event); err == nil {
+			rc.writes[base.Fingerprint] = w
+			detected[base.Fingerprint] = merged
+			log.From(ctx).Info("swarm finding attached", "fingerprint", base.Fingerprint, "claims", len(merged.Candidate.Proof.Claims)-len(base.Candidate.Proof.Claims))
+			return
+		}
+	}
+	rc.cov.Notes = append(rc.cov.Notes, noteOut{Family: "agent", Identity: base.Fingerprint, Why: "the agent's claims did not join the detector's finding: " + truncate(err.Error(), 120)})
 }
 
 // resolveAI is the workspace's usable provider; ok is false, with the model half paused for the reason, when

@@ -131,8 +131,6 @@ type DryRunner interface {
 type RunIn struct {
 	Scored []Scored
 	Goals  []findings.Goal
-	// Existing are the fingerprints of findings stored already, which a candidate attaches to.
-	Existing map[string]bool
 }
 
 // Scored is a verified signal's candidate with its score, which routing reads (novelty ≥ 0.6 triggers).
