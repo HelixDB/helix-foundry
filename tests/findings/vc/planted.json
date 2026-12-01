@@ -99,6 +99,131 @@
       ]
     }
   },
+  "coverage_states": {
+    "base": {
+      "applied": [],
+      "rev": 1,
+      "sector": [
+        "contains dev tools",
+        "contains devtools"
+      ],
+      "path": false,
+      "anchor_subjects": 83,
+      "success_subjects": 34,
+      "success_coverage": 0.4096
+    },
+    "V6": {
+      "applied": [
+        "V6"
+      ],
+      "rev": 2,
+      "sector": [
+        "contains dev tools",
+        "contains devtools"
+      ],
+      "path": true,
+      "anchor_subjects": 84,
+      "success_subjects": 35,
+      "success_coverage": 0.4167
+    },
+    "V7": {
+      "applied": [
+        "V7"
+      ],
+      "rev": 2,
+      "sector": [
+        "contains Developer Tools",
+        "contains dev tools",
+        "contains devtools"
+      ],
+      "path": false,
+      "anchor_subjects": 96,
+      "success_subjects": 37,
+      "success_coverage": 0.3854
+    },
+    "V6+V7": {
+      "applied": [
+        "V6",
+        "V7"
+      ],
+      "rev": 3,
+      "sector": [
+        "contains Developer Tools",
+        "contains dev tools",
+        "contains devtools"
+      ],
+      "path": true,
+      "anchor_subjects": 97,
+      "success_subjects": 38,
+      "success_coverage": 0.3918
+    },
+    "X13": {
+      "applied": [
+        "X13"
+      ],
+      "rev": 2,
+      "sector": [
+        "!= crypto devtools",
+        "contains dev tools",
+        "contains devtools"
+      ],
+      "path": false,
+      "anchor_subjects": 78,
+      "success_subjects": 29,
+      "success_coverage": 0.3718
+    },
+    "V6+X13": {
+      "applied": [
+        "V6",
+        "X13"
+      ],
+      "rev": 3,
+      "sector": [
+        "!= crypto devtools",
+        "contains dev tools",
+        "contains devtools"
+      ],
+      "path": true,
+      "anchor_subjects": 79,
+      "success_subjects": 30,
+      "success_coverage": 0.3797
+    },
+    "V7+X13": {
+      "applied": [
+        "V7",
+        "X13"
+      ],
+      "rev": 3,
+      "sector": [
+        "!= crypto devtools",
+        "contains Developer Tools",
+        "contains dev tools",
+        "contains devtools"
+      ],
+      "path": false,
+      "anchor_subjects": 91,
+      "success_subjects": 32,
+      "success_coverage": 0.3516
+    },
+    "V6+V7+X13": {
+      "applied": [
+        "V6",
+        "V7",
+        "X13"
+      ],
+      "rev": 4,
+      "sector": [
+        "!= crypto devtools",
+        "contains Developer Tools",
+        "contains dev tools",
+        "contains devtools"
+      ],
+      "path": true,
+      "anchor_subjects": 92,
+      "success_subjects": 33,
+      "success_coverage": 0.3587
+    }
+  },
   "leads": [
     {
       "domain": "axistacksamplelabs.example",

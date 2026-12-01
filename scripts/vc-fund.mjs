@@ -1740,7 +1740,11 @@ function evaluate(t, pressRows, asof, spec) {
     const deals = dealsBy[c.company_id] ?? [];
     const sector = spec.sectorIn
       ? spec.sectorIn.includes(c.sector)
-      : spec.sectorContains.some((s) => (c.sector ?? "").includes(s));
+      : spec.sectorContains.some(
+          (s, i) =>
+            (c.sector ?? "").includes(s) &&
+            !(i === 0 && (spec.sectorNot ?? []).includes(c.sector)),
+        );
     const fit =
       (want(c.stage_at_first_seen, spec.stage) &&
         want(c.region_at_first_seen, spec.region)) ||
@@ -1758,18 +1762,36 @@ function evaluate(t, pressRows, asof, spec) {
           currencies.includes(r.amount_currency),
       ) ||
       (press && pressBy[c.company_id]?.usd >= spec.floor);
-    const anchoredBy = (alt, dated, currencies, press) => {
-      if (!alt || !dated) return;
+    // a subject is anchored by any alternative's dated anchor row, and has a success row when any alternative's
+    // success query reads one of it (the hunt reads every criterion over every seeded subject)
+    const pathPeople = spec.path
+      ? t.founders
+          .filter((f) => f.company_id === c.company_id)
+          .map((f) => f.person_id)
+      : [];
+    const pathDated =
+      spec.path &&
+      t.founders
+        .filter((f) => pathPeople.includes(f.person_id))
+        .some((f) =>
+          (dealsBy[f.company_id] ?? []).some(
+            (d) => d.status === "passed" && period(d.status_since),
+          ),
+        );
+    const dated =
+      (spec.alt1 &&
+        deals.some((d) => d.status === "passed" && period(d.status_since))) ||
+      (spec.alt2 && period(c.created_at)) ||
+      pathDated;
+    if (dated) {
       out.anchored.add(c.company_id);
-      if (anyRow(currencies, press)) out.withSuccess.add(c.company_id);
-    };
-    anchoredBy(
-      spec.alt1,
-      deals.some((d) => d.status === "passed" && period(d.status_since)),
-      spec.alt1?.currencies,
-      spec.alt1?.press,
-    );
-    anchoredBy(spec.alt2, period(c.created_at), spec.alt2?.currencies, false);
+      if (
+        (spec.alt1 && anyRow(spec.alt1.currencies, spec.alt1.press)) ||
+        (spec.alt2 && anyRow(spec.alt2.currencies, false)) ||
+        (spec.path && anyRow(["USD"], false))
+      )
+        out.withSuccess.add(c.company_id);
+    }
     if (spec.alt1) {
       const anchors = deals
         .filter(
@@ -2416,6 +2438,20 @@ const explainNon = Object.values(plants)
     return { id: p.id, domain: p.domain, why: whyNot(base, press, ANCHOR, c) };
   });
 
+// The planted variants as criteria changes, and every set of them a recording's hunt can have confirmed.
+const variantSpec = (applied) =>
+  specOf({
+    sectorContains: [
+      ...CONFIRMED.sectorContains,
+      ...(applied.includes("V7") ? ["Developer Tools"] : []),
+    ],
+    path: applied.includes("V6"),
+    ...(applied.includes("X13") && { sectorNot: ["crypto devtools"] }),
+  });
+const VARIANT_STATES = [[]];
+for (const id of ["V6", "V7", "X13"])
+  VARIANT_STATES.push(...VARIANT_STATES.map((s) => [...s, id]));
+
 const planted = {
   generator: "scripts/vc-fund.mjs",
   anchor: ANCHOR,
@@ -2438,6 +2474,33 @@ const planted = {
             4,
           ),
           leads: leads.map((l) => l.domain),
+        },
+      ];
+    }),
+  ),
+  // The coverage numbers of every criteria state a recording of the base snapshot can be in: the confirmed hunt with
+  // any of the planted variants applied (key: the variants' ids in order, "+"-joined; "base" for none).
+  coverage_states: Object.fromEntries(
+    VARIANT_STATES.map((applied) => {
+      const r = evaluate(base, press, ANCHOR, variantSpec(applied));
+      return [
+        applied.join("+") || "base",
+        {
+          applied,
+          // the criteria of the state, as a hunt's stored criteria show them: its revision (each confirmed variant
+          // makes the next), the thesis sector's conditions and whether an alternative walks `founded`
+          rev: 1 + applied.length,
+          sector: [
+            ...variantSpec(applied).sectorContains.map((v) => `contains ${v}`),
+            ...(variantSpec(applied).sectorNot ?? []).map((v) => `!= ${v}`),
+          ].sort(),
+          path: applied.includes("V6"),
+          anchor_subjects: r.anchored.size,
+          success_subjects: r.withSuccess.size,
+          success_coverage: round(
+            r.withSuccess.size / Math.max(1, r.anchored.size),
+            4,
+          ),
         },
       ];
     }),
