@@ -39,6 +39,12 @@ test.beforeAll(async () => {
   sample = await sampleOntology("Acme findings", "acme-eval-db");
 });
 
+// A sample's ontology left in the workspace lets zz-integrations.spec.ts's upload of the Acme documents be accepted
+// with no provider, where it expects "No AI provider".
+test.afterAll(async () => {
+  if (sample?.ontologyId) await call("DELETE", sample.o(""));
+});
+
 test("a load's findings run shows insights and Data health, and says why the swarm was left out", async () => {
   const { findings, latestRun, enabled } = await findingsRun(
     sample,
@@ -135,6 +141,10 @@ test("a load that lands while a run reads makes that run stale: it publishes not
 // pass finds every lead the fund's predicate holds, and no model proposes a variant.
 test.describe("the fund's hunt goal", () => {
   test.setTimeout(90 * 60_000);
+  let made: Sample | undefined;
+  test.afterAll(async () => {
+    if (made) await call("DELETE", made.o(""));
+  });
 
   test("gives every lead the predicate holds and no variants", async () => {
     const planted = JSON.parse(
@@ -148,6 +158,7 @@ test.describe("the fund's hunt goal", () => {
       "utf8",
     );
     const fund = await sampleOntology("Fund hunt", "vc-db", "vc");
+    made = fund;
     const loadId = await loadVersion(fund);
     // a hunt's criteria are checked against the loaded ontology
     const { goal } = await call("POST", fund.o("/goals"), {

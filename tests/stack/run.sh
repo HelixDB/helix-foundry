@@ -24,9 +24,10 @@
 #                               tests/stack/findings-excluded.spec.ts alone.
 #   FOUNDRY_STACK_DBDOWN=1      the database stopping: tests/stack/findings-dbdown.spec.ts alone, in three phases (the
 #                               sample loaded; HelixDB stopped while a findings run is asked for; HelixDB started again).
-#   FOUNDRY_STACK_PRESS=1       the fund's memos and press: tests/stack/findings-press.spec.ts alone, on a stack whose
-#                               only ontology is the fund's sample (with no provider its documents are read from the
-#                               shipped extraction only then; with FOUNDRY_STACK_MODELS=1 it records that extraction).
+#   FOUNDRY_STACK_PRESS=1       the fund's memos and press: tests/stack/findings-press.spec.ts alone. The whole suite
+#                               runs it too (it deletes the ontologies it made, so that zz-integrations.spec.ts finds
+#                               no sample's ontology to accept the Acme upload it expects refused); this runs it by
+#                               itself, and with FOUNDRY_STACK_MODELS=1 it records the fund's shipped extraction.
 # The upgrade of a Foundry volume to this build's HelixDB:
 #   FOUNDRY_STACK_UPGRADE_FROM=<image>  starts the stack on that HelixDB image (a release, as local/compose.yaml pins it
 #                               before a bump), runs tests/stack/upgrade.spec.ts before, stops the stack, starts the
