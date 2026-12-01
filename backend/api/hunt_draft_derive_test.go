@@ -449,3 +449,17 @@ func TestSpellingsTheDataLacksDoNotCrowdOutTheRecordsThatKeepAPlace(t *testing.T
 	assert.Contains(t, strings.Join(words, "\n"), "Deal whose region_at_decision is US", "each deal is asked the place too")
 	assert.NotContains(t, strings.Join(got.warnings, "\n"), "own record only")
 }
+
+func TestACriterionOverItsBranchesIsAskedOfTheCompanyAlone(t *testing.T) {
+	w := vcWorld(t, "x", nil)
+	var anys []string
+	for i := range 3 { // three spellings of the place: six queries once each deal is asked too, two over a criterion's four
+		anys = append(anys, fmt.Sprintf(`{"start":{"type":"Company","where":[{"prop":"region_at_first_seen","op":"=","value":"v%d"}]},"steps":[]}`, i))
+	}
+	h := huntOf(t, `{"subject":"Company","match":[{"name":"r","any":[`+strings.Join(anys, ",")+`]}],"alternatives":[]}`)
+	h.readTwins(w)
+	require.Len(t, h.Match[0].Any, 6)
+	h.dropLinkedTwins(w)
+	assert.Len(t, h.Match[0].Any, 3, "the company's own record only, the person told")
+	require.Len(t, h.notes, 1)
+}

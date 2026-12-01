@@ -918,10 +918,11 @@ func (h *draftAnswer) checkQueryCount() error {
 }
 
 // dropLinkedTwins takes out of the match the queries that read a property the subject keeps as it was from a linked
-// record, where the subject's own record is asked too, when the hunt holds more queries than a hunt may: the linked
+// record, where the subject's own record is asked too, when the hunt holds more queries than a hunt may, or a match
+// criterion more than a criterion may (each spelling asked of each record): the linked
 // records are the ones the budget gives up, and the person is told.
 func (h *draftAnswer) dropLinkedTwins(w draftWorld) {
-	if h.queryCount() <= findings.MaxCriteriaQueries {
+	if h.queryCount() <= findings.MaxCriteriaQueries && !slices.ContainsFunc(h.Match, func(c draftCriterion) bool { return len(c.Any) > findings.MaxAnyBranches }) {
 		return
 	}
 	own, linked := twinSources(w, h.Subject)
