@@ -1427,7 +1427,7 @@ func TestLoad(t *testing.T) {
 	// recorded on and with nothing to spend: a call it lacks ends the Extract at its budget and asks no model.
 	t.Run("reads the sample's documents from their shipped extraction with no provider", func(t *testing.T) {
 		h := newHarness(t)
-		h.store.generation.Status, h.store.generation.Input.Sample = model.OntologyGenerationSucceeded, sample.VC
+		h.store.generation.Status, h.store.generation.Input.Sample = model.OntologyGenerationSucceeded, sample.Acme
 		sum, _ := sampleDocument(t)
 		h.store.pending = h.store.pending[:1]
 		h.store.pending[0].SHA256 = sum
@@ -1462,7 +1462,7 @@ func TestLoad(t *testing.T) {
 	// not configured, rather than waiting on a budget that nothing will raise.
 	t.Run("fails as not configured where the shipped extraction lacks a call", func(t *testing.T) {
 		h := newHarness(t)
-		h.store.generation.Status, h.store.generation.Input.Sample = model.OntologyGenerationSucceeded, sample.VC
+		h.store.generation.Status, h.store.generation.Input.Sample = model.OntologyGenerationSucceeded, sample.Acme
 		sum, _ := sampleDocument(t)
 		h.store.pending = h.store.pending[:1]
 		h.store.pending[0].SHA256 = sum
@@ -1519,6 +1519,45 @@ func TestLoad(t *testing.T) {
 		}
 	})
 
+	// A shipped document belongs to one sample: the other sample's ontology, which reads the same sets, skips it with no
+	// provider as a company's own does, while a provider, or its own sample's document, reads it.
+	t.Run("skips a document of the other sample, with no provider", func(t *testing.T) {
+		acme, _ := sampleDocument(t)
+		vc, _ := vcSampleDocument(t)
+		for _, c := range []struct {
+			name, ontology, doc string
+			skipped             bool
+		}{
+			{"Acme's ontology, a VC document", sample.Acme, vc, true},
+			{"VC's ontology, an Acme document", sample.VC, acme, true},
+			{"Acme's ontology, an Acme document", sample.Acme, acme, false},
+			{"VC's ontology, a VC document", sample.VC, vc, false},
+		} {
+			h := newHarness(t)
+			h.store.generation.Status, h.store.generation.Input.Sample = model.OntologyGenerationSucceeded, c.ontology
+			h.store.pending = h.store.pending[:1]
+			h.store.pending[0].SHA256 = c.doc
+			h.task.runner.ai = adviceResolver{err: ai.ErrNotConfigured}
+			h.agent.extract = func(req string, stream agentv1.Agent_ExtractServer) error {
+				if len(decodeExtract(t, req).Documents) == 0 {
+					return extractAll(req, stream)
+				}
+				return extractEvents(stream, nil, `{"status":"budget_exhausted","totals":`+totals+`}`)
+			}
+			outcome := h.run(t, extractJob())
+			e := h.store.extractions["doc-a"]
+			if c.skipped {
+				if outcome.Status != model.FoundryGraphJobSucceeded || e == nil || e.Status != model.FoundryExtractionOutOfScope {
+					t.Fatalf("%s: outcome = %+v, doc-a = %+v, want it skipped out of scope", c.name, outcome, e)
+				}
+				continue
+			}
+			if outcome.Status != model.FoundryGraphJobFailed || !strings.Contains(outcome.Error, ai.ResolveFailure(ai.ErrNotConfigured).Message) {
+				t.Fatalf("%s: outcome = %+v, want the replay's miss to fail as not configured", c.name, outcome)
+			}
+		}
+	})
+
 	// Only the sample's shipped documents are not owed: any other still asks a provider, and a provider reads the
 	// sample's as any document.
 	t.Run("skips only the shipped documents, and only with no provider", func(t *testing.T) {
@@ -1546,7 +1585,7 @@ func TestLoad(t *testing.T) {
 	// The sweep of an attempt with nothing left to read spends nothing and asks no model, so it needs no provider.
 	t.Run("sweeps with no provider when nothing is left to read", func(t *testing.T) {
 		h := newHarness(t)
-		h.store.generation.Status, h.store.generation.Input.Sample = model.OntologyGenerationSucceeded, sample.VC
+		h.store.generation.Status, h.store.generation.Input.Sample = model.OntologyGenerationSucceeded, sample.Acme
 		h.store.pending = nil
 		h.task.runner.ai = adviceResolver{err: ai.ErrNotConfigured}
 		outcome := h.run(t, extractJob())
@@ -4648,6 +4687,21 @@ func sampleDocument(t *testing.T) (string, []byte) {
 	shipped, ok := sample.Extraction(hex.EncodeToString(sum[:]))
 	if !ok {
 		t.Fatal("no extraction is shipped for the sample's document")
+	}
+	return hex.EncodeToString(sum[:]), shipped
+}
+
+// vcSampleDocument is the SHA-256 of a memo of the VC fund's, as uploaded, with the extraction shipped for it.
+func vcSampleDocument(t *testing.T) (string, []byte) {
+	t.Helper()
+	body, err := os.ReadFile("../../../tests/findings/vc/memos/adragate-sample-software.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	shipped, ok := sample.Extraction(hex.EncodeToString(sum[:]))
+	if !ok {
+		t.Fatal("no extraction is shipped for the VC fund's memo")
 	}
 	return hex.EncodeToString(sum[:]), shipped
 }

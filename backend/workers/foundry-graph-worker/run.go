@@ -975,9 +975,9 @@ const reachedBudget = "the load reached its budget; documents it did not finish 
 
 // skipSampleDocuments takes out of pending the sample's shipped documents that this load does not owe, and records each
 // out of scope so the load stops waiting for it. With no provider a shipped document is read by replaying the
-// extraction shipped with it, which holds only the calls of the sample's own types: the workspace's other ontologies
-// read the same sets, and for them every call is a miss that only a model could answer. They skip it, as a version
-// that routes no extraction to it does. With a provider the document is read as any other; a later load of the
+// extraction shipped with it, which holds only the calls of that sample's own types: the workspace's other ontologies
+// (a company's own, or the other sample's) read the same sets, and for them every call is a miss that only a model
+// could answer. They skip it, as a version that routes no extraction to it does. With a provider the document is read as any other; a later load of the
 // ontology, once one is configured, reads it.
 func (r *runner) skipSampleDocuments(ctx context.Context, job *model.FoundryGraphJob, providers []string,
 	pending []*model.FoundryDocument) ([]*model.FoundryDocument, error) {
@@ -992,14 +992,10 @@ func (r *runner) skipSampleDocuments(ctx context.Context, job *model.FoundryGrap
 	if err != nil {
 		return nil, retry("could not read the ontology's generations; Helix will retry", err)
 	}
-	if slices.ContainsFunc(generations, func(g *model.OntologyGeneration) bool {
-		return (g.Input.Sample == sample.Acme || g.Input.Sample == sample.VC) && g.Status == model.OntologyGenerationSucceeded
-	}) {
-		return pending, nil
-	}
+	own := sample.Of(generations)
 	var kept []*model.FoundryDocument
 	for _, doc := range pending {
-		if !sample.Shipped(doc.SHA256) {
+		if of, shipped := sample.OfDocument(doc.SHA256); !shipped || of == own {
 			kept = append(kept, doc)
 			continue
 		}

@@ -412,3 +412,59 @@ func ExampleAskedAt() {
 	// 2026-10-27
 	// 2026-12-03
 }
+
+// A shipped document belongs to the sample it was recorded for, and a document that is none's belongs to none.
+func TestOfDocument(t *testing.T) {
+	acme, err := os.ReadFile("acme/Pinecrest QBR 2026-09-15.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vcMemo, err := os.ReadFile("../../tests/findings/vc/memos/adragate-sample-software.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		body []byte
+		want string
+	}{{"an Acme document", acme, Acme}, {"a VC memo", vcMemo, VC}} {
+		sum := sha256.Sum256(c.body)
+		if got, ok := OfDocument(hex.EncodeToString(sum[:])); !ok || got != c.want {
+			t.Errorf("OfDocument(%s) = %q, %v, want %q", c.name, got, ok, c.want)
+		}
+	}
+	if got, ok := OfDocument(strings.Repeat("0", 64)); ok || got != "" {
+		t.Errorf("OfDocument(another document) = %q, %v", got, ok)
+	}
+	// every shipped extraction names one of the samples
+	for sum := range extractionsBySHA() {
+		if got, ok := OfDocument(sum); !ok || (got != Acme && got != VC) {
+			t.Errorf("OfDocument(%s) = %q, %v", sum, got, ok)
+		}
+	}
+}
+
+// An ontology is the sample of its newest generation that stored a sample's draft and succeeded.
+func TestOf(t *testing.T) {
+	gen := func(sample string, status model.OntologyGenerationStatus) *model.OntologyGeneration {
+		return &model.OntologyGeneration{Status: status, Input: model.OntologyGenerationInput{Sample: sample}}
+	}
+	ok := model.OntologyGenerationSucceeded
+	for _, c := range []struct {
+		name string
+		list []*model.OntologyGeneration
+		want string
+	}{
+		{"none", nil, ""},
+		{"its own drafts", []*model.OntologyGeneration{gen("", ok)}, ""},
+		{"an Acme draft", []*model.OntologyGeneration{gen("", ok), gen(Acme, ok)}, Acme},
+		{"a VC draft", []*model.OntologyGeneration{gen(VC, ok)}, VC},
+		{"the newest of two", []*model.OntologyGeneration{gen(VC, ok), gen(Acme, ok)}, VC},
+		{"a sample draft that failed", []*model.OntologyGeneration{gen(VC, model.OntologyGenerationFailed), gen(Acme, ok)}, Acme},
+		{"a name no sample has", []*model.OntologyGeneration{gen("globex", ok)}, ""},
+	} {
+		if got := Of(c.list); got != c.want {
+			t.Errorf("Of(%s) = %q, want %q", c.name, got, c.want)
+		}
+	}
+}

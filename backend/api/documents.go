@@ -248,16 +248,18 @@ func (s *Service) moveFoundryDocument(ctx context.Context, ontologyID string, re
 
 // requireDocumentAI is requireAI for reading doc, except that a local install with no provider reads a sample's
 // document from the extraction shipped with it, which asks no provider. Only the missing provider is excused: a plan
-// check still refuses. The shipped extraction replays only for the sample's own ontology, so the workspace needs a
-// live ontology that is the sample's, a generation of it having stored the sample's draft. The workspace's other
-// ontologies, which read the same sets, skip the document with no provider (the graph worker's skipSampleDocuments):
-// their loads neither fail on it nor wait for it.
+// check still refuses. The shipped extraction replays only for the ontology of the sample the document belongs to
+// (sample.OfDocument), so the workspace needs a live ontology that is that sample's, a generation of it having stored
+// the sample's draft. The workspace's other ontologies, which read the same sets (a company's own, or the other
+// sample's), skip the document with no provider (the graph worker's skipSampleDocuments): their loads neither fail on
+// it nor wait for it.
 func (s *Service) requireDocumentAI(ctx context.Context, doc *foundrymodel.FoundryDocument) error {
 	usable := s.aiUsable(ctx, doc.WorkspaceID)
-	if !errors.Is(usable, ai.ErrNotConfigured) || !sample.Shipped(doc.SHA256) {
+	of, shipped := sample.OfDocument(doc.SHA256)
+	if !errors.Is(usable, ai.ErrNotConfigured) || !shipped {
 		return aiRefusal(doc.WorkspaceID, usable)
 	}
-	has, err := s.hasSampleOntology(ctx, doc.WorkspaceID)
+	has, err := s.hasSampleOntology(ctx, doc.WorkspaceID, of)
 	if err != nil {
 		return err
 	}
@@ -267,8 +269,8 @@ func (s *Service) requireDocumentAI(ctx context.Context, doc *foundrymodel.Found
 	return nil
 }
 
-// hasSampleOntology says one of the workspace's live ontologies is a sample's.
-func (s *Service) hasSampleOntology(ctx context.Context, workspaceID string) (bool, error) {
+// hasSampleOntology says one of the workspace's live ontologies is the named sample's.
+func (s *Service) hasSampleOntology(ctx context.Context, workspaceID, name string) (bool, error) {
 	for page := ""; ; {
 		ontologies, next, err := s.deps.DB.ListFoundryOntologies(ctx, workspaceID, page, foundryPageSize)
 		if err != nil {
@@ -279,9 +281,7 @@ func (s *Service) hasSampleOntology(ctx context.Context, workspaceID string) (bo
 			if err != nil {
 				return false, status.Errorf(codes.Internal, "list generations: %v", err)
 			}
-			if slices.ContainsFunc(generations, func(g *foundrymodel.OntologyGeneration) bool {
-				return (g.Input.Sample == sample.Acme || g.Input.Sample == sample.VC) && g.Status == foundrymodel.OntologyGenerationSucceeded
-			}) {
+			if sample.Of(generations) == name {
 				return true, nil
 			}
 		}

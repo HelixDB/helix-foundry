@@ -88,20 +88,26 @@ var RDSCA string
 //go:embed acme-extractions vc-extractions
 var extractions embed.FS
 
+// shippedExtraction is a document's artifact in extractions and the sample the document belongs to.
+type shippedExtraction struct {
+	name   string
+	sample string
+}
+
 // extractionsBySHA names each document's artifact by the SHA-256 of the document's bytes.
-var extractionsBySHA = sync.OnceValue(func() map[string]string {
+var extractionsBySHA = sync.OnceValue(func() map[string]shippedExtraction {
 	files, err := fs.ReadDir(Documents, "acme")
 	if err != nil {
 		panic(err) // embedded: can't fail
 	}
-	by := map[string]string{}
+	by := map[string]shippedExtraction{}
 	for _, f := range files {
 		body, err := fs.ReadFile(Documents, "acme/"+f.Name())
 		if err != nil {
 			panic(err)
 		}
 		sum := sha256.Sum256(body)
-		by[hex.EncodeToString(sum[:])] = "acme-extractions/" + f.Name() + ".json.gz"
+		by[hex.EncodeToString(sum[:])] = shippedExtraction{"acme-extractions/" + f.Name() + ".json.gz", Acme}
 	}
 	vc, err := fs.ReadDir(extractions, "vc-extractions")
 	if err != nil {
@@ -109,7 +115,7 @@ var extractionsBySHA = sync.OnceValue(func() map[string]string {
 	}
 	for _, f := range vc {
 		if sum, ok := strings.CutSuffix(f.Name(), ".json.gz"); ok {
-			by[sum] = "vc-extractions/" + f.Name()
+			by[sum] = shippedExtraction{"vc-extractions/" + f.Name(), VC}
 		}
 	}
 	return by
@@ -119,6 +125,16 @@ var extractionsBySHA = sync.OnceValue(func() map[string]string {
 func Shipped(sum string) bool {
 	_, ok := extractionsBySHA()[sum]
 	return ok
+}
+
+// OfDocument names the sample (Acme or VC) a shipped document belongs to, by the SHA-256 of its bytes; false for a
+// document no extraction is shipped for. Its extraction holds only the calls of that sample's own types, so it
+// replays for that sample's ontology and for no other.
+//
+//	name, ok := sample.OfDocument(doc.SHA256)
+func OfDocument(sum string) (string, bool) {
+	e, ok := extractionsBySHA()[sum]
+	return e.sample, ok
 }
 
 // Extraction is the saved model work shipped for the sample document whose bytes hash to sum
@@ -143,10 +159,11 @@ func Shipped(sum string) bool {
 //
 //	json, ok := sample.Extraction(doc.SHA256)
 func Extraction(sum string) ([]byte, bool) {
-	name, ok := extractionsBySHA()[sum]
+	e, ok := extractionsBySHA()[sum]
 	if !ok {
 		return nil, false
 	}
+	name := e.name
 	// Every document has one, embedded (TestExtractions): none of these can fail.
 	f, err := extractions.Open(name)
 	if err != nil {
@@ -288,10 +305,30 @@ func AskedAt(ctx context.Context, db Generations, ontologyID string, now time.Ti
 	if err != nil {
 		return time.Time{}, fmt.Errorf("sample: list generations: %w", err)
 	}
-	for _, g := range generations {
-		if (g.Input.Sample == Acme || g.Input.Sample == VC) && g.Status == model.OntologyGenerationSucceeded {
-			return AsOfDay(g.Input.AsOf)
-		}
+	if g := sampleDraft(generations); g != nil {
+		return AsOfDay(g.Input.AsOf)
 	}
 	return now.UTC(), nil
+}
+
+// sampleDraft is the newest of generations (newest first) that stored a sample's draft and succeeded; nil if none.
+func sampleDraft(generations []*model.OntologyGeneration) *model.OntologyGeneration {
+	for _, g := range generations {
+		if (g.Input.Sample == Acme || g.Input.Sample == VC) && g.Status == model.OntologyGenerationSucceeded {
+			return g
+		}
+	}
+	return nil
+}
+
+// Of names the sample an ontology is, from its generations (newest first, as Generations lists them): the sample of the
+// newest that stored a sample's draft and succeeded, which a name or a connector can't fake (as AskedAt reads it); empty
+// when it is none's.
+//
+//	name := sample.Of(generations)
+func Of(generations []*model.OntologyGeneration) string {
+	if g := sampleDraft(generations); g != nil {
+		return g.Input.Sample
+	}
+	return ""
 }

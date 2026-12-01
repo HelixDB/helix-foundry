@@ -750,7 +750,7 @@ func TestRequireAI(t *testing.T) {
 	}
 	base := docs.deps.DB
 	docStore.ontologies["ont-own"] = &foundrymodel.FoundryOntology{ID: "ont-own", WorkspaceID: "ws-1", Name: "Own", ProjectID: "proj-1", TenantID: "tenant-9"}
-	// in order: a document accepted once is not asked again
+	// in order: a document accepted once is not asked again (the refusals come first)
 	for _, c := range []struct {
 		name string
 		by   map[string]string
@@ -758,9 +758,12 @@ func TestRequireAI(t *testing.T) {
 	}{
 		// the replay misses on every call of an ontology that is no sample's
 		{"no sample's ontology", map[string]string{"ont-1": "", "ont-own": ""}, false},
-		{"the sample's ontology", map[string]string{"ont-1": sample.VC, "ont-own": sample.VC}, true},
-		{"the sample's beside one of its own", map[string]string{"ont-1": sample.VC, "ont-own": ""}, true},
-		{"one of its own listed first", map[string]string{"ont-1": "", "ont-own": sample.VC}, true},
+		// the document's own sample's ontology, not just any sample's: the other's calls are all misses
+		{"only the other sample's ontology", map[string]string{"ont-1": sample.VC, "ont-own": sample.VC}, false},
+		{"the sample's ontology", map[string]string{"ont-1": sample.Acme, "ont-own": sample.Acme}, true},
+		{"the sample's beside one of its own", map[string]string{"ont-1": sample.Acme, "ont-own": ""}, true},
+		{"one of its own listed first", map[string]string{"ont-1": "", "ont-own": sample.Acme}, true},
+		{"the other sample's beside the document's", map[string]string{"ont-1": sample.VC, "ont-own": sample.Acme}, true},
 	} {
 		name := c.name
 		docs.deps.DB = sampleGenerations{Store: base, by: c.by}
@@ -770,12 +773,12 @@ func TestRequireAI(t *testing.T) {
 		}
 	}
 	// any other document is asked of a provider whatever the workspace holds
-	docs.deps.DB = sampleGenerations{Store: base, sample: sample.VC}
+	docs.deps.DB = sampleGenerations{Store: base, sample: sample.Acme}
 	if reason(complete(created.GetDocument().GetId())) != "FOUNDRY_AI_NOT_CONFIGURED" {
 		t.Fatal("a document that is no sample's was accepted with no provider")
 	}
 	// It excuses the missing provider and nothing else: a hosted workspace's own key off Pro is still refused.
-	hosted.deps.DB = sampleGenerations{Store: hostedStore, sample: sample.VC}
+	hosted.deps.DB = sampleGenerations{Store: hostedStore, sample: sample.Acme}
 	hostedStore.view.Active = savedClaude(t, hosted.deps.ConnectorKeys, "cfg-1", ownKey)
 	onPlans(hosted, &stubFoundryPlans{status: held("free")})
 	if err := hosted.requireDocumentAI(ctx, &foundrymodel.FoundryDocument{WorkspaceID: "ws-1", SHA256: hex.EncodeToString(sum[:])}); reason(err) != "FOUNDRY_PRO_REQUIRED" {
