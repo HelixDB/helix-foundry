@@ -1,0 +1,294 @@
+{
+  "note": "Held-out goal texts, written in round 5 after the third set was partly read (an engine error on one of its texts led to the day-unit fix) and before any later draft change; different wording from the first three sets. Never read per text. Each answer is the set of company domains matching the intent at the fixture anchor. Not used by any gate.",
+  "drafts": [
+    {
+      "id": "cyber_europe_said_goodbye",
+      "text": "Cyber security companies in Europe that we said goodbye to, with any later funding in any currency.",
+      "intent": {
+        "sectorIn": [
+          "security",
+          "Cybersecurity",
+          "cyber security"
+        ],
+        "stage": "*",
+        "region": "EU",
+        "floor": 0,
+        "alt1": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
+      "answer": [
+        "brackdocksampleworks.example",
+        "brynifysampleworks.example",
+        "eloexsamplelabs.example"
+      ]
+    },
+    {
+      "id": "health_seed_half_million",
+      "text": "Health tech businesses that were at the seed stage when we declined them and later raised at least half a million dollars.",
+      "intent": {
+        "sectorIn": [
+          "health",
+          "Healthcare",
+          "healthtech",
+          "Health Tech"
+        ],
+        "stage": "seed",
+        "region": "*",
+        "floor": 500000,
+        "alt1": {
+          "currencies": [
+            "USD"
+          ]
+        }
+      },
+      "answer": [
+        "moxwaresampleworks.example",
+        "xenolinesampleinc.example",
+        "xenoquaysampleworks.example"
+      ]
+    },
+    {
+      "id": "consumer_europe_rejected",
+      "text": "Consumer companies from Europe that we rejected and that have since announced any round, in dollars, euros or pounds.",
+      "intent": {
+        "sectorIn": [
+          "consumer",
+          "Consumer",
+          "consumer apps"
+        ],
+        "stage": "*",
+        "region": "EU",
+        "floor": 0,
+        "alt1": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
+      "answer": [
+        "eloarcsampleinc.example",
+        "glimcoresampleinc.example",
+        "vexlysampleworks.example"
+      ]
+    },
+    {
+      "id": "climate_turned_away_any",
+      "text": "Climate tech names we turned away, wherever they are, that went on to close any kind of round.",
+      "intent": {
+        "sectorIn": [
+          "climate",
+          "Climate Tech",
+          "climatetech"
+        ],
+        "stage": "*",
+        "region": "*",
+        "floor": 0,
+        "alt1": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
+      "answer": [
+        "cyradocksamplelabs.example",
+        "ibexgatesampleworks.example",
+        "tarnarcsamplesystems.example"
+      ]
+    },
+    {
+      "id": "devtools_eu_forgotten",
+      "text": "European developer tools in the CRM that we never made a decision on and haven't contacted in the past six months, which have since raised a round of any size.",
+      "intent": {
+        "sectorIn": [
+          "devtools",
+          "Devtools",
+          "dev tools",
+          "DevTools",
+          "Developer Tools",
+          "developer tools",
+          "crypto devtools"
+        ],
+        "stage": "*",
+        "region": "EU",
+        "floor": 0,
+        "alt2": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
+      "answer": [
+        "glimstersamplesystems.example",
+        "ionoorasamplelabs.example",
+        "kalascalesampleinc.example",
+        "nimexsamplesoftware.example",
+        "zorbbitsampleworks.example"
+      ]
+    },
+    {
+      "id": "devtools_big_cheques",
+      "text": "Dev tools companies we declined that later raised ten million or more, in any of the three currencies.",
+      "intent": {
+        "sectorIn": [
+          "devtools",
+          "Devtools",
+          "dev tools",
+          "DevTools",
+          "Developer Tools",
+          "developer tools",
+          "crypto devtools"
+        ],
+        "stage": "*",
+        "region": "*",
+        "floor": 10000000,
+        "alt1": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
+      "answer": [
+        "drevcoresamplelabs.example",
+        "eskportsampleworks.example",
+        "glimbitsamplesystems.example",
+        "gryphstersampleinc.example",
+        "krynflowsampleworks.example",
+        "pyxstersamplelabs.example",
+        "quillloopsamplesystems.example",
+        "tarnjetsamplesystems.example",
+        "veloflowsampleinc.example",
+        "xenonodesamplesoftware.example",
+        "zorbpacksampleworks.example"
+      ]
+    },
+    {
+      "id": "fintech_passed_later_funded",
+      "text": "Financial technology companies we passed on, wherever based, that have been funded since, in any currency.",
+      "intent": {
+        "sectorIn": [
+          "fintech",
+          "Fintech",
+          "Fin Tech",
+          "financial technology"
+        ],
+        "stage": "*",
+        "region": "*",
+        "floor": 0,
+        "alt1": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
+      "answer": [
+        "hexlysamplesystems.example",
+        "zetacosamplelabs.example"
+      ]
+    },
+    {
+      "id": "devtools_us_nobody_touched",
+      "text": "US developer tools sitting in our CRM that nobody has decided on or been in contact with for six months, with a later round in any currency.",
+      "intent": {
+        "sectorIn": [
+          "devtools",
+          "Devtools",
+          "dev tools",
+          "DevTools",
+          "Developer Tools",
+          "developer tools",
+          "crypto devtools"
+        ],
+        "stage": "*",
+        "region": "US",
+        "floor": 0,
+        "alt2": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
+      "answer": [
+        "nimexsamplesoftware.example",
+        "umbralinesamplesystems.example",
+        "zorbbitsampleworks.example"
+      ]
+    },
+    {
+      "id": "security_either_way",
+      "text": "Security companies we either declined or left in the CRM untouched with no decision and no contact for six months, that later raised any round.",
+      "intent": {
+        "sectorIn": [
+          "security",
+          "Cybersecurity",
+          "cyber security"
+        ],
+        "stage": "*",
+        "region": "*",
+        "floor": 0,
+        "alt1": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        },
+        "alt2": {
+          "currencies": [
+            "USD",
+            "EUR",
+            "GBP"
+          ]
+        }
+      },
+      "answer": [
+        "brackdocksampleworks.example",
+        "brynifysampleworks.example",
+        "eloexsamplelabs.example",
+        "lumokitsamplesystems.example",
+        "opalmintsamplesystems.example"
+      ]
+    },
+    {
+      "id": "health_euro_round_million",
+      "text": "Healthcare companies that we said no to and that later raised one million euros or more.",
+      "intent": {
+        "sectorIn": [
+          "health",
+          "Healthcare",
+          "healthtech",
+          "Health Tech"
+        ],
+        "stage": "*",
+        "region": "*",
+        "floor": 1000000,
+        "alt1": {
+          "currencies": [
+            "EUR"
+          ]
+        }
+      },
+      "answer": [
+        "moxwaresampleworks.example",
+        "nimkeepsamplesoftware.example",
+        "xenoquaysampleworks.example"
+      ]
+    }
+  ]
+}
