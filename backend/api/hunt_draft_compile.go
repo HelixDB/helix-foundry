@@ -96,7 +96,9 @@ func unstring(v any) (any, bool) {
 				var inner any
 				dec := json.NewDecoder(strings.NewReader(s))
 				dec.UseNumber()
-				if trimmed := strings.TrimSpace(s); (strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{")) && dec.Decode(&inner) == nil && !dec.More() {
+				// closers left over after the value (the hunt's own, written inside the string) are no part of it
+				if trimmed := strings.TrimSpace(s); (strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{")) && dec.Decode(&inner) == nil &&
+					strings.Trim(s[dec.InputOffset():], " \t\r\n}]") == "" {
 					f, changed = inner, true
 				}
 			}

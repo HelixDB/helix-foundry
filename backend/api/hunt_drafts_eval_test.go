@@ -317,7 +317,7 @@ func TestDraftScoring(t *testing.T) {
 				status += ": " + refusal.Error()
 			}
 			if r, ok := binding.Model.(*recorder); ok {
-				fmt.Printf("DRAFT-RAW %s %s\n", d.ID, clip(string(r.last), 3000))
+				fmt.Printf("DRAFT-RAW %s %s\n", d.ID, clip(string(r.last), 20000))
 			}
 		case res.cannot != 0:
 			status = "cannot: " + res.cannot.String()

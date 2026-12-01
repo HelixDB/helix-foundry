@@ -127,6 +127,13 @@ func TestPeriodsOfTheWords(t *testing.T) {
 	assert.Equal(t, []int{90}, days("nobody replied within 90 days"))
 	assert.Equal(t, []int{14}, days("no contact in the last 2 weeks"))
 	assert.Equal(t, []int{180, 180}, days("six months ago, and in six months"), "an ago and an in are a period each")
+	assert.Equal(t, []int{180}, days("no contact from us for half a year"))
+	assert.Equal(t, []int{180}, days("silent in the last half-year"))
+	assert.Equal(t, []int{180}, days("nobody has been in touch in the past half year"))
+	assert.Equal(t, []int{90}, days("no reply in the last quarter"))
+	assert.Equal(t, []int{14}, days("untouched for a fortnight"))
+	assert.Empty(t, days("a quarter of our companies, and half a year of runway"), "a span is a period when it is in, for, within or the last of something")
+	assert.Equal(t, []int{180, 365}, days("no contact for half a year and no deal in the past year"))
 	assert.Empty(t, days("never decided on"))
 	assert.Empty(t, days("companies founded in 2024 with 5 months of runway left in the account"))
 }
@@ -352,6 +359,16 @@ func TestAListOfWhatACompanyTouchesIsNotWhatItIs(t *testing.T) {
 	assert.Equal(t, []string{`Company[sector = "infra"]`}, lines(h.Match[0]))
 	assert.Equal(t, []string{`Company[sectors contains "infra"]`}, lines(h.Match[1]), "the list alone is what the model chose")
 	assert.Len(t, h.Match[2].Any, 2, "a branch that says another thing than the single-valued one stays")
+}
+
+func TestAFieldWrittenAsItsJSONWithAStrayCloserIsRead(t *testing.T) {
+	for name, tail := range map[string]string{"a brace": `}`, "brackets": `]}`, "spaces": ` `} {
+		h, err := decodeDraft(json.RawMessage(`{"subject":"Company","match":[{"name":"m","any":[{"start":{"type":"Company","where":[]},"steps":[]}]}],"alternatives":"[]` + tail + `"}`))
+		require.NoError(t, err, name)
+		assert.Empty(t, h.Alternatives, name)
+	}
+	_, err := decodeDraft(json.RawMessage(`{"subject":"Company","match":[],"alternatives":"[] and then some words"}`))
+	assert.Error(t, err, "words after the value are no closers")
 }
 
 func TestAFieldWrittenAsItsJSONIsRead(t *testing.T) {

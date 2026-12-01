@@ -528,6 +528,9 @@ var (
 	// "in the last six months", "past year", "within 90 days", "six months ago"
 	periodWords = regexp.MustCompile(`(?i)\b(?:(?:in|within|over|for|during)\s+)?(?:the\s+)?(?:(?:last|past|previous)\s+(?:` + number + `\s+)?` + unit + `|` + number + `[\s-]+` + unit + `\s+ago)\b`)
 	periodIn    = regexp.MustCompile(`(?i)\b(?:in|within|over|for|during)\s+(?:the\s+)?` + number + `\s+` + unit + `\b`)
+	// a span with a name of its own: "for half a year", "in the last quarter", "past fortnight"
+	periodNamed = regexp.MustCompile(`(?i)\b(?:(?:in|within|over|for|during)\s+(?:(?:the|a)\s+)?(?:(?:last|past|previous)\s+)?|(?:last|past|previous)\s+)(half(?:\s+a)?[\s-]+year|quarter|fortnight)\b`)
+	namedDays   = map[string]int{"half year": 180, "quarter": 90, "fortnight": 14}
 )
 
 // goalPeriods are the periods the person's words name: in the last six months (180 days: a month is 30), within a
@@ -561,6 +564,13 @@ func goalPeriods(goal string) []period {
 			if p.days = n * unitDays[unitWord]; p.days <= 0 || slices.ContainsFunc(out, func(o period) bool { return o.start < p.end && p.start < o.end }) {
 				continue
 			}
+			out = append(out, p)
+		}
+	}
+	for _, m := range periodNamed.FindAllStringSubmatchIndex(goal, -1) {
+		p := period{start: m[0], end: m[1]}
+		name := strings.Join(strings.Fields(strings.NewReplacer("-", " ", " a ", " ").Replace(strings.ToLower(goal[m[2]:m[3]]))), " ")
+		if p.days = namedDays[name]; p.days > 0 && !slices.ContainsFunc(out, func(o period) bool { return o.start < p.end && p.start < o.end }) {
 			out = append(out, p)
 		}
 	}

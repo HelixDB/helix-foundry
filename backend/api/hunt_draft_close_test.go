@@ -206,3 +206,31 @@ func TestACategoryOverTheCommonestValuesIsClosedOverThoseShown(t *testing.T) {
 	require.NoError(t, h.derive(w))
 	assert.Equal(t, []string{`Customer[area contains "ealth"]`}, lines(h.Match[0]))
 }
+
+func TestAWordOfTheCommonestValuesIsFoundInAnyCapitalisation(t *testing.T) {
+	// a longer list than is shown: "Retail" and "retail apps" may be in the data though they are not listed
+	w := supportWorld("x", draftValues{"Customer": {"area": {Complete: false, Values: []string{"retail", "Healthcare", "logistics", "retail banking"}}}})
+	h := categoryHunt(t, oneCond(`{"prop":"area","op":"=","value":"logistics"}`))
+	require.NoError(t, h.derive(w))
+	assert.Equal(t, []string{`Customer[area contains "ogistics"]`}, lines(h.Match[0]), "one query for the capital the data may spell it with")
+
+	h = categoryHunt(t, oneCond(`{"prop":"area","op":"=","value":"retail"}`))
+	require.NoError(t, h.derive(w))
+	assert.Equal(t, []string{`Customer[area = "retail"]`}, lines(h.Match[0]), "a shown value of another kind holds the fragment: the lookup is the one to say")
+
+	for name, tc := range map[string]struct {
+		values draftValues
+		cond   string
+	}{
+		"every value is listed": {draftValues{"Customer": {"area": {Complete: true, Values: []string{"logistics", "Healthcare"}}}}, `{"prop":"area","op":"=","value":"logistics"}`},
+		"a short word":          {draftValues{"Customer": {"area": {Complete: false, Values: []string{"tech", "Healthcare"}}}}, `{"prop":"area","op":"=","value":"tech"}`},
+		"a word of two parts":   {draftValues{"Customer": {"area": {Complete: false, Values: []string{"back office", "Healthcare"}}}}, `{"prop":"area","op":"=","value":"back office"}`},
+		"no capital to have":    {draftValues{"Customer": {"area": {Complete: false, Values: []string{"12345", "Healthcare"}}}}, `{"prop":"area","op":"=","value":"12345"}`},
+	} {
+		w := supportWorld("x", tc.values)
+		h := categoryHunt(t, oneCond(tc.cond))
+		before := lines(h.Match[0])
+		require.NoError(t, h.derive(w), name)
+		assert.Equal(t, before, lines(h.Match[0]), name)
+	}
+}
