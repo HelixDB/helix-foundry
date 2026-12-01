@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -557,18 +558,65 @@ func TestAssembleKeepsTheMeasuresOfEarlierRuns(t *testing.T) {
 	}
 }
 
-// A decision's published form says what each verified removal flip ends, which the P8 scorer reads.
+// A decision's published form says what each verified removal flip ends and what the explains behind its claims prove,
+// which the P8 scorer reads.
 func TestPublishedCarriesWhatADecisionsFlipsEnd(t *testing.T) {
-	body, err := findings.MarshalBody(findings.Decision{Goal: "g", RestsOn: []findings.ClaimID{"c1"}, Flips: []findings.Flip{
+	explain := func(pred string) json.RawMessage {
+		return json.RawMessage(`{"kind":"explain","root":1,"steps":[{"pred":"link:x","args":[{"type":"Subscription","id":"s1"}],"via":"stated"},{"pred":"` + pred + `","args":[{"type":"Subscription","id":"s1"}],"via":"derived"}]}`)
+	}
+	proof := func(claims ...findings.Claim) string {
+		var p findings.Proof
+		for i, c := range claims {
+			id, ev := findings.ClaimID("c"+strconv.Itoa(i+1)), findings.EvidenceID("x"+strconv.Itoa(i+1))
+			e, err := findings.NewEvidence(ev, json.RawMessage(`{"explain":{}}`), findings.AtLive{}, explain("derived:renewal_due"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.Evidence = append(p.Evidence, e)
+			p.Claims = append(p.Claims, findings.Named[findings.Claim]{ID: id, V: c})
+			p.Why = append(p.Why, findings.WhyChain{Claim: id, Evidence: ev})
+		}
+		raw, err := findings.MarshalProof(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	flips := []findings.Flip{
 		findings.ThresholdFlip{Claim: "c1", Margin: findings.Const{V: findings.NumInt(1)}},
 		findings.RemovalFlip{Change: findings.UnsetProp{Entity: findings.EntityRef{Type: "Subscription", ID: "s1"}, Prop: "status"}, Impact: "i1", Pred: "derived:renewal_due"},
 		findings.RemovalFlip{Change: findings.UnsetProp{Entity: findings.EntityRef{Type: "Subscription", ID: "s2"}, Prop: "status"}, Impact: "i2", Pred: "derived:renewal_due"},
-	}})
-	if err != nil {
-		t.Fatal(err)
 	}
-	got := dumpFinding{Fingerprint: "f", Kind: "decision", Family: "flags", Origin: "agent", Status: "new", Body: body}.published()
-	if got.FlipsVerified != 2 || !slices.Equal(got.FlipPreds, []string{"derived:renewal_due"}) {
-		t.Fatalf("%+v", got)
+	decision := func(rests ...findings.ClaimID) json.RawMessage {
+		body, err := findings.MarshalBody(findings.Decision{Goal: "g", RestsOn: rests, Flips: flips})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	f := dumpFinding{Fingerprint: "f", Kind: "decision", Family: "flags", Origin: "agent", Status: "new", Body: decision("c1")}
+	if got := f.published(); got.FlipsVerified != 2 || !slices.Equal(got.FlipPreds, []string{"derived:renewal_due"}) || got.ExplainPreds != nil {
+		t.Fatalf("a dump with no proof of the decision shows no explain: %+v", got)
+	}
+	stored := proof(findings.Holds{E: "x1"})
+	f.Proof = json.RawMessage(stored)
+	if got := f.published(); !slices.Equal(got.ExplainPreds, []string{"derived:renewal_due"}) {
+		t.Fatalf("the proof as an object: %+v", got)
+	}
+	f.Proof, _ = json.Marshal(stored)
+	if got := f.published(); !slices.Equal(got.ExplainPreds, []string{"derived:renewal_due"}) {
+		t.Fatalf("the proof as the stored text: %+v", got)
+	}
+	f.Body = decision("c2")
+	if got := f.published(); got.ExplainPreds != nil {
+		t.Fatalf("a claim the decision does not rest on proves nothing of it: %+v", got)
+	}
+	f.Body, f.Proof = decision("c1"), json.RawMessage(proof(findings.Compare{L: findings.Const{V: findings.NumInt(2)}, Op: findings.Ge, R: findings.Const{V: findings.NumInt(1)}}))
+	if got := f.published(); got.ExplainPreds != nil {
+		t.Fatalf("only a Holds claim rests on an explain: %+v", got)
+	}
+	f.Proof = json.RawMessage(`{"evidence":[`)
+	if got := f.published(); got.ExplainPreds != nil || got.FlipsVerified != 2 {
+		t.Fatalf("a proof that does not parse shows no explain: %+v", got)
 	}
 }

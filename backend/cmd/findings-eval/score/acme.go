@@ -485,24 +485,65 @@ func Churn(reloads [][]string) float64 {
 	return float64(changed) / float64(len(first))
 }
 
-// ScorePublished scores P8: a decision with at least one Verified removal flip that ends the derived rule renewal_due,
-// among the findings a stack run published. P15 and P16 need 50 daily loads, which the history goldens replay
-// (TestHistoryGolden), not a stack.
+// renewalRule is the predicate P8's decision rests on and its removal flips end.
+const renewalRule = "derived:renewal_due"
+
+// ScorePublished scores P8, the gate: among the findings a stack run published, a decision that names `renewal_due`
+// in its words or is of family flags, with at least one verified removal flip that ends the derived rule renewal_due
+// and an explain read of that rule behind a claim it rests on. P15 and P16 need 50 daily loads, which the history
+// goldens replay (TestHistoryGolden), not a stack.
 //
-// The plan's P8 row (§14 line 1407) is "contact at-risk renewals" on `renewal_due` + explain + a verified removal flip,
-// so the decision must rest on that rule: its removal flips are checked, each rests on an impact read of the predicate
-// its Holds claim's explain proves. Neither the decision's family nor its words say what it rests on.
+// The plan's P8 row (§14 line 1407) is "contact at-risk renewals" on `renewal_due` + explain + a verified removal
+// flip. The gate is the conjunction of what both earlier rules asked (words or family) and what the flips and the
+// proof show (the rule), so it passes only what each of them passed. A recording made before the dump held a
+// decision's flips' predicates or its proof has none, and scores false. PublishedReadings are the plan's two other
+// readings, reported beside it.
 func ScorePublished(pub []Published) []PlantResult {
-	p8 := PlantResult{ID: "P8", Expect: ExpectFound, Why: "no decision on renewal_due"}
+	p8 := PlantResult{ID: "P8", Expect: ExpectFound, Why: "no decision"}
 	for _, d := range pub {
 		if d.Kind != "decision" {
 			continue
 		}
-		if slices.Contains(d.FlipPreds, "derived:renewal_due") {
+		switch {
+		case !strings.Contains(d.Text, "renewal_due") && d.Family != "flags":
+			p8.Why = "no decision names renewal_due or is of family flags"
+		case !slices.Contains(d.FlipPreds, renewalRule):
+			p8.Why = "no verified removal flip of a decision ends renewal_due"
+		case !slices.Contains(d.ExplainPreds, renewalRule):
+			p8.Why = "no explain read of renewal_due behind a claim the decision rests on"
+		default:
 			p8.Matched, p8.OK, p8.Why = d.FlipsVerified, true, ""
-			break
+			return []PlantResult{p8}
 		}
-		p8.Why = "no verified removal flip of a decision ends renewal_due"
 	}
 	return []PlantResult{p8}
+}
+
+// PublishedReadings are P8 read the two other ways the plan words it, which the gate does not count:
+//   - §15 line 1525, "P8 found as a decision with >= 1 Verified flip": a decision with a verified removal flip (§6 gate
+//     step 9: a removal whose impact read shows the predicate lost is "Verified"), whatever it rests on;
+//   - §14 line 1407, "on `renewal_due` + explain + a verified removal flip": a decision whose proof holds an explain
+//     read of renewal_due behind a claim it rests on and that has a verified removal flip ending it, whatever its
+//     words and family.
+func PublishedReadings(pub []Published) (flip, rule PlantResult) {
+	flip = PlantResult{ID: "P8", Expect: ExpectFound, Why: "no decision with a verified flip"}
+	rule = PlantResult{ID: "P8", Expect: ExpectFound, Why: "no decision"}
+	for _, d := range pub {
+		if d.Kind != "decision" {
+			continue
+		}
+		if d.FlipsVerified >= 1 && !flip.OK {
+			flip.Matched, flip.OK, flip.Why = d.FlipsVerified, true, ""
+		}
+		switch {
+		case rule.OK:
+		case !slices.Contains(d.FlipPreds, renewalRule):
+			rule.Why = "no verified removal flip of a decision ends renewal_due"
+		case !slices.Contains(d.ExplainPreds, renewalRule):
+			rule.Why = "no explain read of renewal_due behind a claim the decision rests on"
+		default:
+			rule.Matched, rule.OK, rule.Why = d.FlipsVerified, true, ""
+		}
+	}
+	return flip, rule
 }

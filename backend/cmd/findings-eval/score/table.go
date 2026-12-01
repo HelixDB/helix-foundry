@@ -10,13 +10,16 @@ import (
 	"unicode/utf8"
 )
 
-// Status is how a gate ended: Pass, Fail, or Pending when what it scores has not been recorded or run yet.
+// Status is how a gate ended: Pass, Fail, or Pending when what it scores has not been recorded or run yet. A row that is
+// not a gate is Reported: it shows a number the owner reads and never counts as a pass or a fail.
 type Status string
 
 const (
 	Pass    Status = "PASS"
 	Fail    Status = "FAIL"
 	Pending Status = "PENDING"
+	// Reported rows are not gates.
+	Reported Status = "REPORTED"
 )
 
 // Row is one line of the gates table.
@@ -45,6 +48,11 @@ func Waiting(gate, threshold, why string) Row {
 	return Row{Gate: gate, Threshold: threshold, Measured: why, Status: Pending}
 }
 
+// Report makes a row that is not a gate: what a plan reading finds, shown beside the gates and counted by none.
+func Report(gate, measured string, detail ...string) Row {
+	return Row{Gate: gate, Threshold: "reported, not a gate", Measured: measured, Status: Reported, Detail: detail}
+}
+
 // Print writes the table and the detail of every row that did not pass, and reports whether every row passed
 // (a pending row is not a pass).
 func Print(w io.Writer, rows []Row) (allPass bool) {
@@ -52,7 +60,7 @@ func Print(w io.Writer, rows []Row) (allPass bool) {
 	gw, tw, mw, sw := n("gate"), n("threshold (plan §14)"), n("measured"), n(string(Pending))
 	live := false
 	for _, r := range rows {
-		gw, tw, mw = max(gw, n(r.Gate)), max(tw, n(r.Threshold)), max(mw, n(r.Measured))
+		gw, tw, mw, sw = max(gw, n(r.Gate)), max(tw, n(r.Threshold)), max(mw, n(r.Measured)), max(sw, n(string(r.Status)))
 		live = live || r.Live != ""
 	}
 	line := func(a, b, c, d, e string) {
@@ -69,9 +77,13 @@ func Print(w io.Writer, rows []Row) (allPass bool) {
 	for _, r := range rows {
 		line(r.Gate, r.Threshold, r.Measured, string(r.Status), r.Live)
 		counts[r.Status]++
-		allPass = allPass && r.Status == Pass
+		allPass = allPass && (r.Status == Pass || r.Status == Reported)
 	}
-	fmt.Fprintf(w, "\n%d pass, %d fail, %d pending\n", counts[Pass], counts[Fail], counts[Pending])
+	fmt.Fprintf(w, "\n%d pass, %d fail, %d pending", counts[Pass], counts[Fail], counts[Pending])
+	if counts[Reported] > 0 {
+		fmt.Fprintf(w, ", %d reported", counts[Reported])
+	}
+	fmt.Fprintln(w)
 	for _, r := range rows {
 		if r.Status == Pass || len(r.Detail) == 0 {
 			continue

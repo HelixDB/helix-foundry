@@ -450,6 +450,7 @@ func (f dumpFinding) published() Published {
 						}
 					}
 				}
+				p.ExplainPreds = explainedBy(d, f.Proof)
 			}
 		}
 	}
@@ -467,6 +468,57 @@ func (f dumpFinding) published() Published {
 		}
 	}
 	return p
+}
+
+// explainedBy are the predicates the explain reads behind the Holds claims a decision rests on prove, from the stored
+// proof (a JSON string, or an object): none when the proof is absent or does not parse.
+func explainedBy(d findings.Decision, stored json.RawMessage) []string {
+	if len(stored) == 0 || string(stored) == "null" {
+		return nil
+	}
+	text := []byte(stored)
+	if stored[0] == '"' {
+		var s string
+		if json.Unmarshal(stored, &s) != nil {
+			return nil
+		}
+		text = []byte(s)
+	}
+	proof, err := findings.ParseProof(text)
+	if err != nil {
+		return nil
+	}
+	var preds []string
+	for _, id := range d.RestsOn {
+		if c, ok := proof.ClaimByID(id); !ok {
+			continue
+		} else if _, holds := c.(findings.Holds); !holds {
+			continue
+		}
+		i := slices.IndexFunc(proof.Why, func(w findings.WhyChain) bool { return w.Claim == id })
+		if i < 0 {
+			continue
+		}
+		ev, ok := proof.EvidenceByID(proof.Why[i].Evidence)
+		if !ok {
+			continue
+		}
+		// the step at an explain answer's root is the predicate it proves (swarm's explainPred)
+		var a struct {
+			Kind  string `json:"kind"`
+			Root  *int   `json:"root"`
+			Steps []struct {
+				Pred string `json:"pred"`
+			} `json:"steps"`
+		}
+		if json.Unmarshal(ev.Answer, &a) != nil || a.Kind != "explain" || a.Root == nil || *a.Root < 0 || *a.Root >= len(a.Steps) {
+			continue
+		}
+		if pred := a.Steps[*a.Root].Pred; pred != "" && !slices.Contains(preds, pred) {
+			preds = append(preds, pred)
+		}
+	}
+	return preds
 }
 
 // leadIdentity is the identity a lead is about: the value of the goal's identifier prop (a domain) that the lead's own

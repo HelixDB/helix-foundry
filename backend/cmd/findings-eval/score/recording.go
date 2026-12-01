@@ -120,6 +120,9 @@ type Published struct {
 	FlipsVerified int `json:"flips_verified,omitempty"`
 	// FlipPreds are the predicates those flips end, each once (derived:<rule>, link:<name>, violation:<name>).
 	FlipPreds []string `json:"flip_preds,omitempty"`
+	// ExplainPreds are the predicates the explain reads behind the Holds claims a decision rests on prove, each once
+	// (the step at an explain's root): what its stored proof says it rests on.
+	ExplainPreds []string `json:"explain_preds,omitempty"`
 	// Series names an emerging finding's history series.
 	Series string `json:"series,omitempty"`
 	// Proof is a hunt insight's stored proof: the two reads and answers its miss pattern rests on.

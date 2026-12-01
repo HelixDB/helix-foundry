@@ -118,7 +118,7 @@ dump_phase() {
     'targets_json', targets_json, 'quoted_docs', quoted_docs, 'identities', identities,
     'proof', (SELECT p.proof_json FROM foundry_finding_proofs p WHERE p.ontology_id = f.ontology_id AND p.fingerprint = f.fingerprint
       AND p.expired_at IS NULL AND f.status IN ('new', 'acknowledged', 'accepted')
-      AND ((f.kind = 'change' AND f.origin = 'detector') OR (f.kind = 'insight' AND f.family = 'hunt'))))
+      AND ((f.kind = 'change' AND f.origin = 'detector') OR (f.kind = 'insight' AND f.family = 'hunt') OR f.kind = 'decision')))
     FROM foundry_findings f WHERE f.ontology_id = '$ont' ORDER BY f.fingerprint" | query findings
   echo "SELECT JSON_OBJECT('id', id, 'load_id', load_id, 'load_rev', load_rev, 'version_id', version_id, 'asked_on', CAST(asked_on AS CHAR),
     'status', status, 'coverage', coverage) FROM foundry_finding_runs WHERE ontology_id = '$ont' ORDER BY started_at" | query runs

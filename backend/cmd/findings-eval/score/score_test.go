@@ -80,6 +80,8 @@ func TestHunterVariantIdentity(t *testing.T) {
 }
 
 func TestPublishedPlants(t *testing.T) {
+	const rule = "derived:renewal_due"
+	other := []string{"derived:late_payer"}
 	p8 := func(pub ...Published) PlantResult {
 		rs := ScorePublished(append(pub, Published{Kind: "emerging", Text: "ticket_closed_after_opened breaks are rising", Series: "ticket_closed_after_opened"}))
 		if len(rs) != 1 || rs[0].ID != "P8" {
@@ -87,24 +89,72 @@ func TestPublishedPlants(t *testing.T) {
 		}
 		return rs[0]
 	}
-	renewal := Published{Kind: "decision", Family: "outlier", Text: "x", FlipsVerified: 2, FlipPreds: []string{"link:subscription_of", "derived:renewal_due"}}
-	if r := p8(renewal); !r.OK || r.Matched != 2 {
-		t.Fatalf("a decision with a removal flip that ends renewal_due is P8, whatever its family and words: %+v", r)
+	// what the commit before this one passed: any decision with a removal flip on the rule, whatever its words and family
+	outlier := Published{Kind: "decision", Family: "outlier", Text: "61 Subscriptions Subscription.", FlipsVerified: 2, FlipPreds: []string{"link:subscription_of", rule}, ExplainPreds: []string{rule}}
+	if r := p8(outlier); r.OK {
+		t.Fatalf("a decision of another family that does not name the rule is not P8, whatever its flips end: %+v", r)
 	}
-	// the family says what the decision claims to be, not what it rests on
-	late := Published{Kind: "decision", Family: "flags", Text: "Contact the renewal_due accounts", FlipsVerified: 1, FlipPreds: []string{"derived:late_payer"}}
+	// what the commit before that one passed: words or family, and any removal flip
+	late := Published{Kind: "decision", Family: "flags", Text: "Contact the renewal_due accounts", FlipsVerified: 1, FlipPreds: other, ExplainPreds: other}
 	if r := p8(late); r.OK {
-		t.Fatalf("a flags decision on another rule is not P8: %+v", r)
+		t.Fatalf("a flags decision whose words name the rule and whose flip ends another is not P8: %+v", r)
 	}
-	if r := p8(Published{Kind: "decision", Family: "flags", Text: "renewal_due", FlipsVerified: 1}); r.OK {
-		t.Fatalf("words that name the rule are not a flip that ends it: %+v", r)
+	flags := Published{Kind: "decision", Family: "flags", Text: "61 Subscriptions renewal_due.", FlipsVerified: 2, FlipPreds: []string{rule}, ExplainPreds: []string{rule}}
+	if r := p8(flags); !r.OK || r.Matched != 2 {
+		t.Fatalf("a flags decision whose flips end the rule, on an explain of it, is P8: %+v", r)
 	}
-	if r := p8(late, renewal); !r.OK {
+	words := flags
+	words.Family = "outlier"
+	if r := p8(words); !r.OK {
+		t.Fatalf("words that name the rule are enough with the flips: %+v", r)
+	}
+	if r := p8(late, outlier, flags); !r.OK {
 		t.Fatalf("one decision on the rule is enough: %+v", r)
 	}
-	renewal.FlipsVerified, renewal.FlipPreds = 0, nil
-	if r := p8(renewal); r.OK {
+	noPreds := flags
+	noPreds.FlipPreds = nil
+	if r := p8(noPreds); r.OK {
+		t.Fatalf("a recording with no flip_preds scores false: %+v", r)
+	}
+	noExplain := flags
+	noExplain.ExplainPreds = nil
+	if r := p8(noExplain); r.OK || !strings.Contains(r.Why, "explain") {
+		t.Fatalf("a decision whose proof shows no explain of the rule is not P8: %+v", r)
+	}
+	noFlip := flags
+	noFlip.FlipsVerified, noFlip.FlipPreds = 0, nil
+	if r := p8(noFlip); r.OK {
 		t.Fatalf("a decision with no verified flip is not P8: %+v", r)
+	}
+	if r := p8(Published{Kind: "insight", Family: "flags", Text: "renewal_due", FlipsVerified: 1, FlipPreds: []string{rule}, ExplainPreds: []string{rule}}); r.OK {
+		t.Fatalf("only a decision is P8: %+v", r)
+	}
+}
+
+func TestPublishedReadings(t *testing.T) {
+	const rule = "derived:renewal_due"
+	read := func(pub ...Published) (flip, byRule bool) {
+		f, r := PublishedReadings(pub)
+		return f.OK, r.OK
+	}
+	outlier := Published{Kind: "decision", Family: "outlier", Text: "61 Subscriptions Subscription.", FlipsVerified: 2, FlipPreds: []string{rule}, ExplainPreds: []string{rule}}
+	if f, r := read(outlier); !f || !r {
+		t.Fatalf("by plan line 1525 and line 1407, a decision with verified flips on an explain of the rule is found, whatever its words: %v %v", f, r)
+	}
+	late := Published{Kind: "decision", Family: "flags", Text: "renewal_due", FlipsVerified: 1, FlipPreds: []string{"derived:late_payer"}, ExplainPreds: []string{"derived:late_payer"}}
+	if f, r := read(late); !f || r {
+		t.Fatalf("a verified flip on another rule is line 1525's and not line 1407's: %v %v", f, r)
+	}
+	noExplain := outlier
+	noExplain.ExplainPreds = nil
+	if f, r := read(noExplain); !f || r {
+		t.Fatalf("line 1407 asks for an explain: %v %v", f, r)
+	}
+	if f, r := read(Published{Kind: "decision", Family: "flags", Text: "renewal_due"}); f || r {
+		t.Fatalf("a decision with no verified flip is neither: %v %v", f, r)
+	}
+	if f, r := read(); f || r {
+		t.Fatalf("no decision is neither: %v %v", f, r)
 	}
 }
 
@@ -115,6 +165,18 @@ func TestPrint(t *testing.T) {
 		t.Fatal("a failing row is not a pass")
 	}
 	for _, want := range []string{"PASS", "PENDING", "FAIL", "1 pass, 1 fail, 1 pending", "case 1"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in\n%s", want, b.String())
+		}
+	}
+}
+
+func TestPrintReportsRowsThatAreNotGates(t *testing.T) {
+	var b strings.Builder
+	if !Print(&b, []Row{Verdict("a", "100%", "100%", true), Report("a reading", "not found", "why not")}) {
+		t.Fatal("a reported row is neither a pass nor a fail")
+	}
+	for _, want := range []string{"REPORTED", "reported, not a gate", "1 pass, 0 fail, 0 pending, 1 reported", "why not"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("missing %q in\n%s", want, b.String())
 		}

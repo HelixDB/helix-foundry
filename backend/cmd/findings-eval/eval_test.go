@@ -82,3 +82,25 @@ func TestVerifiedFindingsAreWrittenBestFirst(t *testing.T) {
 		t.Fatalf("order %v, want %v", order, want)
 	}
 }
+
+// Every recording shows P8 under the plan's three wordings: the gate and two reported readings, which never fail a run.
+func TestP8IsReadTheTwoOtherWays(t *testing.T) {
+	const rule = "derived:renewal_due"
+	pub := []score.Published{{Kind: "decision", Family: "outlier", Text: "61 Subscriptions Subscription.", FlipsVerified: 2, FlipPreds: []string{rule}, ExplainPreds: []string{rule}}}
+	rows := p8Readings(pub)
+	if len(rows) != 2 || rows[0].Status != score.Reported || rows[1].Status != score.Reported ||
+		rows[0].Gate != "P8 by plan line 1525: a decision with >= 1 Verified flip" ||
+		rows[1].Gate != "P8 by plan line 1407: a decision on renewal_due with an explain and a verified removal flip" {
+		t.Fatalf("%+v", rows)
+	}
+	if rows[0].Measured != "found (2 verified removal flips)" || rows[1].Measured != "found (2 verified removal flips)" {
+		t.Fatalf("%+v", rows)
+	}
+	pub[0].ExplainPreds = nil
+	if rows = p8Readings(pub); rows[0].Measured[:5] != "found" || rows[1].Measured != "not found" || len(rows[1].Detail) != 1 {
+		t.Fatalf("%+v", rows)
+	}
+	if rows = p8Readings(nil); len(rows) != 2 || rows[0].Status != score.Reported || rows[0].Measured != "no published findings recorded" {
+		t.Fatalf("%+v", rows)
+	}
+}

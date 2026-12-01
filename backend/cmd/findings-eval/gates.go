@@ -282,6 +282,7 @@ func acmeRows(p paths) []score.Row {
 		}
 		rows = append(rows, score.Verdict(decisions, "2/2", fmt.Sprintf("%d/2", n3), n3 == 2, d3...))
 	}
+	rows = append(rows, p8Readings(pub)...)
 
 	var names []string
 	for n := range recs {
@@ -301,6 +302,23 @@ func acmeRows(p paths) []score.Row {
 		rows = append(rows, score.Verdict(churn, "≤ 5%", fmt.Sprintf("%.1f%%", 100*c), c <= 0.05))
 	}
 	return rows
+}
+
+// p8Readings are the two other ways the plan words P8, reported beside its gate so every recording shows all three.
+func p8Readings(pub []score.Published) []score.Row {
+	const byFlip = "P8 by plan line 1525: a decision with >= 1 Verified flip"
+	const byRule = "P8 by plan line 1407: a decision on renewal_due with an explain and a verified removal flip"
+	if len(pub) == 0 {
+		return []score.Row{score.Report(byFlip, "no published findings recorded"), score.Report(byRule, "no published findings recorded")}
+	}
+	flip, rule := score.PublishedReadings(pub)
+	reading := func(gate string, r score.PlantResult) score.Row {
+		if r.OK {
+			return score.Report(gate, fmt.Sprintf("found (%d verified removal flips)", r.Matched))
+		}
+		return score.Report(gate, "not found", r.Why)
+	}
+	return []score.Row{reading(byFlip, flip), reading(byRule, rule)}
 }
 
 // ---- VC ----
