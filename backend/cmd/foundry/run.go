@@ -361,6 +361,16 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 		f.turns = turns
 	}
 	integrations := local.IntegrationHandler(auth, dir, ep.GatewayConn, fcfg.Foundry.Documents, fcfg.Foundry.Automations.Enabled, cfg.Local.SiteOrigin, turns, logger.With("component", "integration"))
+	for _, pattern := range []string{
+		"POST /v1/workspaces/{workspaceId}/service-credentials",
+		"GET /v1/workspaces/{workspaceId}/service-credentials",
+		"DELETE /v1/workspaces/{workspaceId}/service-credentials/{id}",
+	} {
+		ep.RegisterHTTPHandler(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			ep.Gateway.ServeHTTP(w, r)
+		}))
+	}
 	ep.RegisterHTTPHandler("/mcp", integrations)
 	ep.RegisterHTTPHandler("/v1/ontologies/", integrations)
 	ep.RegisterHTTPHandler("/agent-host/", integrations)

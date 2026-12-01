@@ -28,6 +28,7 @@ test("local service credentials expose only their granted document sets", async 
     },
   });
   expect(made.status()).toBe(200);
+  expect(made.headers()["cache-control"]).toBe("no-store");
   const credential = await made.json();
   const key = { Authorization: `Bearer ${credential.token}` };
   const docs: string[] = [];
@@ -139,6 +140,7 @@ test("local service credentials expose only their granted document sets", async 
     headers: owner,
   });
   expect(listed.status()).toBe(200);
+  expect(listed.headers()["cache-control"]).toBe("no-store");
   const saved = await listed.json();
   expect(saved.credentials[0].revokedAt).toBeTruthy();
   expect(JSON.stringify(saved)).not.toContain(credential.token);
