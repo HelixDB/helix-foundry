@@ -12,6 +12,8 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/findings"
+	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
+	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // rankedSketch is a hunt over the VC sample whose success is a round of a company, with the rank written as given.
@@ -152,4 +154,75 @@ func TestADraftWithARankFixesItsScaleFromTheRowsItReads(t *testing.T) {
 	assert.Equal(t, 2, wire.Rank.Col)
 	assert.Equal(t, "4000000", wire.Rank.Scale, "the median of the rows the dry run read")
 	assert.Contains(t, strings.Join(d.GetWarnings(), "\n"), "ordered by the greatest amount_usd")
+}
+
+// rankedHunt is the hunt of huntCriteria written with the builder, the order by the number of its success's round
+// given a scale of its own.
+func rankedHunt(scale, sector string) string {
+	c := huntCriteria("Company", sector)
+	c = strings.Replace(c, `{"at":1,"prop":"announced_on"}]`, `{"at":1,"prop":"announced_on"},{"at":1,"prop":"amount_usd"}]`, 1)
+	return strings.TrimSuffix(c, `}`) + `,"rank":{"criterion":"later_round","col":2,"scale":"` + scale + `"}}`
+}
+
+// The scale of a rank is fixed where a person confirms, whoever wrote the hunt: a hunt written with the builder is
+// saved, edited and confirmed as a variant with the median of the rows its dry run reads, not the scale it was
+// written with.
+func TestABuilderHuntsRankScaleIsTheDryRunsMedianAtConfirm(t *testing.T) {
+	s, store, reader := goalsService(t)
+	reader.answer = func(item string) string {
+		if strings.Contains(item, `"rows"`) && strings.Contains(item, `"FundingRound"`) {
+			return `{"ok":{"kind":"query","result":{"kind":"rows","rows":[{"cells":[{"type":"Company","id":"c1","name":"Ada Co"},"2022-01-01",8000000],"edges":[]},{"cells":[{"type":"Company","id":"c2","name":"Bo Inc"},"2022-02-01",2000000],"edges":[]},{"cells":[{"type":"Company","id":"c3","name":"Cy Inc"},"2022-02-01",4000000],"edges":[]}],"total":3}}}`
+		}
+		return huntAnswers(item)
+	}
+	c, ctx := client(t, s, fOwner)
+	scaleOf := func(raw string) string {
+		var wire struct {
+			Rank struct {
+				Scale string `json:"scale"`
+			} `json:"rank"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(raw), &wire))
+		return wire.Rank.Scale
+	}
+
+	var saved string
+	t.Run("saving the hunt, whatever scale it was written with", func(t *testing.T) {
+		got, err := createGoal(c, ctx, hunt(rankedHunt("250", "devtools")))
+		require.NoError(t, err)
+		saved = got.GetGoal().GetId()
+		assert.Equal(t, "4000000", scaleOf(got.GetGoal().GetHunt().GetCriteriaJson()))
+		assert.Equal(t, "4000000", scaleOf(string(store.goals[saved].Kind.(foundrymodel.GoalHunt).CriteriaJSON)), "what is stored")
+	})
+	t.Run("editing the hunt", func(t *testing.T) {
+		made, err := createGoal(c, ctx, hunt(huntCriteria("Company", "bio")))
+		require.NoError(t, err)
+		got, err := c.UpdateFoundryGoal(ctx, &foundryv1.UpdateFoundryGoalRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", GoalId: made.GetGoal().GetId(),
+			Kind: &foundryv1.UpdateFoundryGoalRequest_Hunt{Hunt: &foundryv1.FoundryGoalHuntInput{CriteriaJson: rankedHunt("1", "bio")}}})
+		require.NoError(t, err)
+		assert.Equal(t, "4000000", scaleOf(got.GetGoal().GetHunt().GetCriteriaJson()))
+	})
+	t.Run("confirming a suggested change", func(t *testing.T) {
+		id := saved
+		store.goals[id].Variants = variantsJSON(t, 1, rankedHunt("1", "Artificial Intelligence"))
+		got, err := c.ConfirmFoundryHuntVariant(ctx, &foundryv1.ConfirmFoundryHuntVariantRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", GoalId: id, Variant: "v-widen", Rev: 1})
+		require.NoError(t, err)
+		assert.Contains(t, got.GetGoal().GetHunt().GetCriteriaJson(), "Artificial Intelligence")
+		assert.Equal(t, "4000000", scaleOf(got.GetGoal().GetHunt().GetCriteriaJson()))
+	})
+	t.Run("the dry run's words and warnings", func(t *testing.T) {
+		got, err := c.DryRunFoundryHunt(ctx, &foundryv1.DryRunFoundryHuntRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", CriteriaJson: rankedHunt("1", "devtools")})
+		require.NoError(t, err)
+		assert.Empty(t, got.GetWarnings(), "a scale that could be set is nothing to warn of")
+	})
+	t.Run("no number to take it from keeps what was written, and says so", func(t *testing.T) {
+		reader.answer = huntAnswers
+		got, err := c.DryRunFoundryHunt(ctx, &foundryv1.DryRunFoundryHuntRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", CriteriaJson: rankedHunt("250", "devtools")})
+		require.NoError(t, err)
+		require.Len(t, got.GetWarnings(), 1)
+		assert.Contains(t, got.GetWarnings()[0], "the scale is 250")
+		made, err := createGoal(c, ctx, hunt(rankedHunt("250", "fintech")))
+		require.NoError(t, err)
+		assert.Equal(t, "250", scaleOf(made.GetGoal().GetHunt().GetCriteriaJson()))
+	})
 }

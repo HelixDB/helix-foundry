@@ -98,6 +98,8 @@ func criterionQueries(c findings.Criteria) []struct {
 // (INVALID_ARGUMENT in the words of ParseCriteria), fit the ontology's version
 // (Check, in its words), and every criterion must read (dry run). It returns
 // the criteria, what Check warns of, and each criterion's count and samples.
+// A rank's scale is the dry run's median, whatever the criteria said (withRankScale), so what a person confirms, a
+// hunt a person wrote and a draft alike, holds the scale of the rows the dry run just read.
 func (s *Service) checkedHunt(ctx context.Context, o *foundrymodel.FoundryOntology, raw string) (findings.Criteria, []string, []huntCount, error) {
 	if raw == "" || len(raw) > maxGoalCriteriaBytes {
 		return findings.Criteria{}, nil, nil, status.Errorf(codes.InvalidArgument, "criteria_json is 1 to %d bytes", maxGoalCriteriaBytes)
@@ -122,11 +124,12 @@ func (s *Service) checkedHunt(ctx context.Context, o *foundrymodel.FoundryOntolo
 	if err != nil {
 		return c, nil, nil, err
 	}
-	out := make([]string, len(warnings))
+	c, rankWarnings := withRankScale(c, counts)
+	out := make([]string, len(warnings), len(warnings)+len(rankWarnings))
 	for i, w := range warnings {
 		out[i] = w.Message
 	}
-	return c, out, counts, nil
+	return c, append(out, rankWarnings...), counts, nil
 }
 
 // dryRun reads each query of each criterion once, as the caller on the
