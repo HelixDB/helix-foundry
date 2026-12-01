@@ -9,13 +9,15 @@ import (
 )
 
 // pinnedPrompts is the digest of every prompt a version names, by version: an audit row says which words a model was
-// given by PromptVersion alone, so a version must name one set of bytes.
+// given by its version alone (PromptVersion on a candidate, HunterPromptVersion on a hunter's end record), so a version
+// must name one set of bytes.
 var pinnedPrompts = map[string]string{
-	"swarm.v2": "d1f98dec5cf566c8928d63d6927f0bb6f555f201066d6e2a91588bfc5a16edd5",
+	"swarm.v2":  "81ef5634d8a33b6d41ec864e5367f0a743cb88505567e29487f34b59737c3411",
+	"hunter.v5": "6d76a88ccac9899d4477f8c41c8a165fd47ebb91dd3e883ded4919ea27dc8434",
 }
 
-// promptDigest is a digest of what a model is told before any data: each lens's system prompt and tool schemas, the
-// refuters' and the hunter's.
+// promptDigest is a digest of what a lens or a refuter is told before any data: each lens's system prompt and tool
+// schemas, and the refuters' guides.
 func promptDigest() string {
 	h := sha256.New()
 	part := func(label, s string) { h.Write([]byte(label + "\x00" + s + "\x00")) }
@@ -27,19 +29,28 @@ func promptDigest() string {
 	}
 	part("refuter", refuterGuide)
 	part("lead refuter", leadRefuterGuide)
-	part("hunter", hunterSystem())
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// A change to any prompt is a change of PromptVersion: bump the constant and pin the new digest below.
+// hunterPromptDigest is a digest of what the hunter is told before any data: its system prompt and the `variant` schema.
+func hunterPromptDigest() string {
+	h := sha256.New()
+	part := func(label, s string) { h.Write([]byte(label + "\x00" + s + "\x00")) }
+	part("hunter", hunterSystem())
+	part("variant", string(variantSchema()))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// A change to any prompt is a change of the version that names it: bump the constant and pin the new digest above.
 func TestThePromptVersionNamesTheseBytes(t *testing.T) {
-	got := promptDigest()
-	want, pinned := pinnedPrompts[PromptVersion]
-	switch {
-	case !pinned:
-		t.Fatalf("no digest is pinned for %s: add %q", PromptVersion, got)
-	case got != want:
-		t.Fatalf("the prompts changed (digest %s) and PromptVersion is still %s: bump it, and pin the new digest", got, PromptVersion)
+	for _, c := range []struct{ version, got string }{{PromptVersion, promptDigest()}, {HunterPromptVersion, hunterPromptDigest()}} {
+		want, pinned := pinnedPrompts[c.version]
+		switch {
+		case !pinned:
+			t.Errorf("no digest is pinned for %s: add %q", c.version, c.got)
+		case c.got != want:
+			t.Errorf("the prompts changed (digest %s) and the version is still %s: bump it, and pin the new digest", c.got, c.version)
+		}
 	}
 }
 
