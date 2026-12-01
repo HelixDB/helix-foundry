@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
@@ -62,5 +63,22 @@ func TestRepoRootFindsTheBackend(t *testing.T) {
 	}
 	if filepath.Base(root) == "" {
 		t.Fatal(root)
+	}
+}
+
+// `swarm --out` writes what `precision` reads as the top five: the verified findings by their score, not in the
+// order the lenses finished.
+func TestVerifiedFindingsAreWrittenBestFirst(t *testing.T) {
+	verified := func(fp string, value float64) swarm.Proposal {
+		return swarm.Proposal{Verdict: findings.Verified{Fingerprint: fp, Scores: findings.Scores{Relevance: 1, Magnitude: value, Confidence: 1, Novelty: 1}}}
+	}
+	rejected := swarm.Proposal{Verdict: findings.Rejected{Reason: findings.SmallSample}}
+	got := bestFirst([]swarm.Proposal{verified("low", 0.1), rejected, verified("high", 0.9), verified("tie-a", 0.5), verified("tie-b", 0.5)})
+	var order []string
+	for _, p := range got {
+		order = append(order, p.Verdict.(findings.Verified).Fingerprint)
+	}
+	if want := []string{"high", "tie-a", "tie-b", "low"}; !slices.Equal(order, want) {
+		t.Fatalf("order %v, want %v", order, want)
 	}
 }

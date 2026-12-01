@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"iter"
+	"slices"
 	"sync"
 	"time"
 
@@ -236,22 +238,38 @@ func runSwarm(ctx context.Context, env swarm.Env, w *world, l *ledger, signals [
 		Reserved: l.calls, Settled: len(l.settled), Reads: w.Reads, Misses: w.Misses}
 	for _, p := range res.Proposals {
 		rep.Refuters[p.Refuter.Outcome]++
-		switch v := p.Verdict.(type) {
-		case findings.Verified:
-			rep.Verified++
-			text := score.PlainText(v.Candidate.Proof.Text)
-			rep.Texts = append(rep.Texts, text)
-			if bad := dirtyText(v.Candidate.Proof.Text, forbidden); bad != "" {
-				rep.DirtyText = append(rep.DirtyText, text+": "+bad)
-			}
-		case findings.Rejected:
+		if v, ok := p.Verdict.(findings.Rejected); ok {
 			rep.Rejected[string(v.Reason)]++
+		}
+	}
+	for _, p := range bestFirst(res.Proposals) {
+		v := p.Verdict.(findings.Verified)
+		rep.Verified++
+		text := score.PlainText(v.Candidate.Proof.Text)
+		rep.Texts = append(rep.Texts, text)
+		if bad := dirtyText(v.Candidate.Proof.Text, forbidden); bad != "" {
+			rep.DirtyText = append(rep.DirtyText, text+": "+bad)
 		}
 	}
 	if rep.Verified > 0 {
 		rep.CostPerVerified = res.Spent / int64(rep.Verified)
 	}
 	return rep, res, err
+}
+
+// bestFirst is the verified proposals by the score the gate gave them, highest first, ties in lens order: the order a
+// run's findings are ranked in, so the first five are the top five.
+func bestFirst(props []swarm.Proposal) []swarm.Proposal {
+	var out []swarm.Proposal
+	for _, p := range props {
+		if _, ok := p.Verdict.(findings.Verified); ok {
+			out = append(out, p)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b swarm.Proposal) int {
+		return cmp.Compare(b.Verdict.(findings.Verified).Scores.Value(), a.Verdict.(findings.Verified).Scores.Value())
+	})
+	return out
 }
 
 // dirtyText says whether the plain words of a finding (the segments that are not value chips) hold a digit or a
