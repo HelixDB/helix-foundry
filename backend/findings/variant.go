@@ -189,10 +189,27 @@ func (d AddValues) apply(c Criteria) (Criteria, error) {
 		if err != nil {
 			return err
 		}
+		room := min(MaxAnyBranches-len(rc.Any), MaxCriteriaQueries-c.queryCount())
+		if len(d.Values) > room {
+			return fmt.Errorf("every value adds a query to %q, which holds %d of at most %d (the criteria %d of %d): add %s", rc.Name, len(rc.Any), MaxAnyBranches, c.queryCount(), MaxCriteriaQueries,
+				map[bool]string{true: "no value, there is no room", false: fmt.Sprintf("at most %d values", room)}[room <= 0])
+		}
+		held := map[string]bool{}
+		for _, q := range rc.Any {
+			if cq, err := Canonical(q); err == nil {
+				held[string(cq)] = true
+			}
+		}
 		for _, v := range d.Values {
 			q, err := setCond(base, d.At, func(cond map[string]json.RawMessage) { cond["value"] = v })
 			if err != nil {
 				return err
+			}
+			if cq, err := Canonical(q); err == nil {
+				if held[string(cq)] {
+					return fmt.Errorf("criterion %q already holds a query for %s", rc.Name, v)
+				}
+				held[string(cq)] = true
 			}
 			rc.Any = append(rc.Any, q)
 		}
