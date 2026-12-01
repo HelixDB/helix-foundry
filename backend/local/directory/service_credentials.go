@@ -87,7 +87,7 @@ func (s *Store) CreateServiceCredential(ctx context.Context, workspaceID, name, 
 	if err != nil {
 		return ServiceCredential{}, "", err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var status string
 	var deleted sql.NullTime
 	if err := tx.QueryRowContext(ctx, `SELECT status, deleted_at FROM workspaces WHERE id=? FOR UPDATE`, workspaceID).Scan(&status, &deleted); err != nil {

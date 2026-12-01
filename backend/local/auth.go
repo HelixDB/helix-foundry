@@ -110,8 +110,14 @@ func (a *Authenticator) authenticate(ctx context.Context) (context.Context, erro
 	md, _ := metadata.FromIncomingContext(ctx)
 	values := md.Get("authorization")
 	const prefix = "bearer "
-	if len(values) != 1 || len(values[0]) < len(prefix) || !strings.EqualFold(values[0][:len(prefix)], prefix) {
+	if len(values) == 0 || len(values[0]) < len(prefix) || !strings.EqualFold(values[0][:len(prefix)], prefix) {
 		return nil, rejected("invalid token")
+	}
+	// grpc-gateway forwards Authorization twice; differing bearers are ambiguous.
+	for _, value := range values[1:] {
+		if value != values[0] {
+			return nil, rejected("invalid token")
+		}
 	}
 	token := strings.TrimSpace(values[0][len(prefix):])
 	got := sha256.Sum256([]byte(token))

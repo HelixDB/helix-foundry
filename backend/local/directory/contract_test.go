@@ -136,8 +136,8 @@ func TestServesTheWFEsRoutes(t *testing.T) {
 			}
 		}
 	}
-	if ops != 9 {
-		t.Errorf("the directory has %d operations, want 9", ops)
+	if ops != 12 {
+		t.Errorf("the directory has %d operations, want 12", ops)
 	}
 
 	// And it has what the site reads of each answer.

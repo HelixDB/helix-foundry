@@ -40,6 +40,9 @@ func foundry(name string) string { return "/helix.foundry.v1.FoundryService/" + 
 // being listed here or refused for a reason. It fails closed: a new method is
 // refused until it is listed.
 var methods = map[string]check{
+	directoryv1.DirectoryService_CreateServiceCredential_FullMethodName:  checkWorkspace,
+	directoryv1.DirectoryService_ListServiceCredentials_FullMethodName:   checkWorkspace,
+	directoryv1.DirectoryService_RevokeServiceCredential_FullMethodName:  checkWorkspace,
 	directoryv1.DirectoryService_Whoami_FullMethodName:                   checkHandler,
 	directoryv1.DirectoryService_ListWorkspaces_FullMethodName:           checkHandler,
 	directoryv1.DirectoryService_CreateWorkspace_FullMethodName:          checkHandler,

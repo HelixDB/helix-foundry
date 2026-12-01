@@ -81,8 +81,6 @@ func IntegrationHandler(auth *Authenticator, dir *directory.Store, conn *grpc.Cl
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: maxMCPRequestBytes, PropagateRequestCancellation: true, Logger: logger})
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", stream)
-	foundryClient := foundryv1.NewFoundryServiceClient(conn)
-	mux.Handle("/v1/workspaces/", serviceCredentialsHTTPHandler(dir, foundryClient))
 	api := integration.NewHTTPHandler(func(r *http.Request, ontologyID string) (integration.HTTPCall, error) {
 		identity := integrationIdentity(auth, r.Context(), only)
 		if ontologyID == "" {

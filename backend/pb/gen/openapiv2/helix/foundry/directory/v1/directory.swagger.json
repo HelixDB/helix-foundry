@@ -318,9 +318,133 @@
           "DirectoryService"
         ]
       }
+    },
+    "/v1/workspaces/{workspaceId}/service-credentials": {
+      "get": {
+        "operationId": "DirectoryService_ListServiceCredentials",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1ListServiceCredentialsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "DirectoryService"
+        ]
+      },
+      "post": {
+        "summary": "Owner-managed agent keys, restricted to Foundry source grants.",
+        "operationId": "DirectoryService_CreateServiceCredential",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1CreateServiceCredentialResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/DirectoryServiceCreateServiceCredentialBody"
+            }
+          }
+        ],
+        "tags": [
+          "DirectoryService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/service-credentials/{id}": {
+      "delete": {
+        "operationId": "DirectoryService_RevokeServiceCredential",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "type": "object",
+              "properties": {}
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "DirectoryService"
+        ]
+      }
     }
   },
   "definitions": {
+    "DirectoryServiceCreateServiceCredentialBody": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1ServiceCredentialGrant"
+          },
+          "description": "Local keys have no project grants; use SetFoundryAccessGrants instead."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
     "protobufAny": {
       "type": "object",
       "properties": {
@@ -360,6 +484,18 @@
         },
         "displayName": {
           "type": "string"
+        }
+      }
+    },
+    "v1CreateServiceCredentialResponse": {
+      "type": "object",
+      "properties": {
+        "credential": {
+          "$ref": "#/definitions/v1ServiceCredential"
+        },
+        "token": {
+          "type": "string",
+          "description": "Returned once; the store retains only its hash."
         }
       }
     },
@@ -453,6 +589,18 @@
         }
       }
     },
+    "v1ListServiceCredentialsResponse": {
+      "type": "object",
+      "properties": {
+        "credentials": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1ServiceCredential"
+          }
+        }
+      }
+    },
     "v1ListTenantsResponse": {
       "type": "object",
       "properties": {
@@ -524,6 +672,51 @@
         "RESOURCE_STATUS_DELETED"
       ],
       "default": "RESOURCE_STATUS_UNSPECIFIED"
+    },
+    "v1ServiceCredential": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "tokenPrefix": {
+          "type": "string"
+        },
+        "workspaceOwner": {
+          "$ref": "#/definitions/v1WorkspaceServiceCredentialOwner"
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "revokedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "timestamps": {
+          "$ref": "#/definitions/v1Timestamps"
+        }
+      }
+    },
+    "v1ServiceCredentialGrant": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     },
     "v1Tenant": {
       "type": "object",
@@ -662,6 +855,14 @@
         "WORKSPACE_ROLE_OWNER"
       ],
       "default": "WORKSPACE_ROLE_UNSPECIFIED"
+    },
+    "v1WorkspaceServiceCredentialOwner": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        }
+      }
     }
   }
 }

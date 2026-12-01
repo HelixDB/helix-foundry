@@ -8,6 +8,7 @@ syntax = "proto3";
 package helix.foundry.directory.v1;
 
 import "google/api/annotations.proto";
+import "google/protobuf/empty.proto";
 import "google/protobuf/timestamp.proto";
 
 service DirectoryService {
@@ -47,6 +48,19 @@ service DirectoryService {
       post: "/v1/tenants"
       body: "*"
     };
+  }
+  // Owner-managed agent keys, restricted to Foundry source grants.
+  rpc CreateServiceCredential(CreateServiceCredentialRequest) returns (CreateServiceCredentialResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/service-credentials"
+      body: "*"
+    };
+  }
+  rpc ListServiceCredentials(ListServiceCredentialsRequest) returns (ListServiceCredentialsResponse) {
+    option (google.api.http) = {get: "/v1/workspaces/{workspace_id}/service-credentials"};
+  }
+  rpc RevokeServiceCredential(RevokeServiceCredentialRequest) returns (google.protobuf.Empty) {
+    option (google.api.http) = {delete: "/v1/workspaces/{workspace_id}/service-credentials/{id}"};
   }
   // Runs a read query on a database and returns its answer as it gave it.
   rpc ExecuteDatabaseReadQuery(ExecuteDatabaseReadQueryRequest) returns (ExecuteDatabaseReadQueryResponse) {
@@ -207,4 +221,47 @@ message ExecuteDatabaseReadQueryResponse {
   bytes response_json = 1;
   int32 status_code = 2;
   string content_type = 3;
+}
+
+message WorkspaceServiceCredentialOwner {
+  string workspace_id = 1;
+}
+
+message ServiceCredentialGrant {
+  string project_id = 1;
+  repeated string permissions = 2;
+}
+
+message ServiceCredential {
+  string id = 1;
+  string name = 2;
+  string token_prefix = 3;
+  WorkspaceServiceCredentialOwner workspace_owner = 4;
+  string created_by = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  google.protobuf.Timestamp revoked_at = 7;
+  Timestamps timestamps = 8;
+}
+
+message CreateServiceCredentialRequest {
+  string workspace_id = 1;
+  string name = 2;
+  // Local keys have no project grants; use SetFoundryAccessGrants instead.
+  repeated ServiceCredentialGrant grants = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+message CreateServiceCredentialResponse {
+  ServiceCredential credential = 1;
+  // Returned once; the store retains only its hash.
+  string token = 2;
+}
+message ListServiceCredentialsRequest {
+  string workspace_id = 1;
+}
+message ListServiceCredentialsResponse {
+  repeated ServiceCredential credentials = 1;
+}
+message RevokeServiceCredentialRequest {
+  string workspace_id = 1;
+  string id = 2;
 }

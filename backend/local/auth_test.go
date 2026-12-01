@@ -283,3 +283,12 @@ func TestAuthenticatorRefusesMultipleBearers(t *testing.T) {
 		t.Fatalf("multiple bearers: %v", err)
 	}
 }
+
+func TestAuthenticatorAcceptsTheGatewaysRepeatedBearer(t *testing.T) {
+	a := newAuth(t, testDirectory())
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token, "authorization", "Bearer "+token))
+	_, err := call(a, ctx, foundry("ListFoundryDocuments"), request{workspace: "ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

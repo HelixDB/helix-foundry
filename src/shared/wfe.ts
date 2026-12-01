@@ -6104,7 +6104,6 @@ export type ListServiceCredentialsResponse = {
  */
 export type CreateServiceCredentialRequest = {
   name: string;
-  expiresAt?: string;
   grants?: ServiceCredentialGrant[];
 };
 /** helixwfev1CreateServiceCredentialResponse: `token` is shown once. */
