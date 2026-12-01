@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/shopspring/decimal"
-
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/findings"
 )
@@ -225,9 +223,6 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 			if err != nil {
 				return a.refused(&rep, proposals, "bad_proposal", err)
 			}
-			if h, restates := restatesSignal(c, sigs); restates {
-				return a.refused(&rep, proposals, "restates_signal", &Refusal{"it shows only the numbers routed signal " + h + " already shows, which its detector publishes with its own words: say what they do not (an action, a cause, a comparison from a read of yours) or end with nothing"})
-			}
 			a.impacts = 0
 			a.addRemovalFlips(ctx, &c)
 			if a.fatal != "" {
@@ -279,50 +274,6 @@ func runAgent(ctx context.Context, env Env, parent *Purse, run *runState, l Lens
 		rep.Starve = &Starve{PartAgent, a.starve}
 	}
 	return a, rep, nil
-}
-
-// restatesSignal says an insight or a change adds no number to the signals it cites: it would sit beside the detector's
-// own finding with fewer words, since an agent's template names less of what is counted than a detector's. It adds none
-// when every number it shows is one of a signal's, or when every percentage it shows is a signal's to the displayed tenth
-// (the same share found again over other counts). A decision is an action, and says more than its numbers.
-func restatesSignal(c findings.Candidate, sigs map[string]findings.Signal) (string, bool) {
-	if c.Body.Kind() == "decision" {
-		return "", false
-	}
-	// numbers are a text's values by decimal; shares by the tenth of a percent they are shown at
-	numbers := func(r findings.Rendered) (all, shares map[string]bool) {
-		all, shares = map[string]bool{}, map[string]bool{}
-		for _, s := range r.Slots {
-			n, isNum := s.V.(findings.Num)
-			if !isNum {
-				continue
-			}
-			all[n.D.String()] = true
-			if _, pct := s.Unit.(findings.UnitPercent); pct {
-				shares[n.D.Mul(decimal.NewFromInt(100)).Round(1).String()] = true
-			}
-		}
-		return all, shares
-	}
-	shown, shownShares := numbers(c.Proof.Text)
-	for h, sig := range sigs {
-		if !slices.Contains(c.Signals, sig.ID()) || len(shown) == 0 {
-			continue
-		}
-		own, ownShares := numbers(sig.Text)
-		within := func(a, b map[string]bool) bool {
-			for k := range a {
-				if !b[k] {
-					return false
-				}
-			}
-			return len(a) > 0
-		}
-		if within(shown, own) || within(shownShares, ownShares) {
-			return h, true
-		}
-	}
-	return "", false
 }
 
 // refused is a proposal that did not pass, as the tool's error: the model may try again until it is out of proposals.
