@@ -125,7 +125,7 @@ func swarmCommand(ctx context.Context, p paths, fixture, recPath string, useScri
 	}
 	rows := swarmRows("Swarm on "+filepath.Base(path)+", "+set.Label, sr, res)
 	if out != "" {
-		doc, _ := json.MarshalIndent(map[string]any{"provider": set.Label, "verified": sr.Texts, "rejected": sr.Rejected, "refuters": sr.Refuters}, "", " ")
+		doc, _ := json.MarshalIndent(map[string]any{"provider": set.Label, "verified": sr.Texts, "derived": sr.Derived, "rejected": sr.Rejected, "refuters": sr.Refuters}, "", " ")
 		if err := os.WriteFile(out, doc, 0o644); err != nil {
 			return rows, err
 		}
@@ -147,6 +147,10 @@ func swarmRows(name string, r SwarmReport, res swarm.Result) []score.Row {
 			decisions++
 		}
 	}
+	var derived []string
+	for _, d := range r.Derived {
+		derived = append(derived, fmt.Sprintf("%s: rule %s from %s (family %s, was %s)", d.Text, d.Rule, strings.Join(evidenceIDs(d.Reads), ", "), d.To, d.From))
+	}
 	var agents []string
 	for _, a := range res.Agents {
 		agents = append(agents, fmt.Sprintf("%s: stopped %s after %d calls, %d reads (%d refused as invalid), $%.4f, %d refused proposals", a.Lens, a.Stop, a.Calls, a.Reads, a.Invalid, float64(a.Spent)/1e6, len(a.Refused)))
@@ -154,6 +158,7 @@ func swarmRows(name string, r SwarmReport, res swarm.Result) []score.Row {
 	rows = append(rows,
 		score.Verdict(name+": lenses", "reported", strings.Join(agents, "; "), true),
 		score.Verdict(name+": decisions proven", "reported", fmt.Sprintf("%d verified (%d decisions) of %d proposals by %d agents; ended %s", r.Verified, decisions, r.Proposals, r.Agents, r.End), true),
+		score.Verdict(name+": decisions whose rule and family code derived", "reported", fmt.Sprintf("%d", len(derived)), true, derived...),
 		score.Verdict(name+": refuters", "reported", fmt.Sprint(r.Refuters), true),
 		score.Verdict(name+": gate drops by reason", "reported", strings.Join(reasons, ", "), true),
 		score.Verdict(name+": cost per run", "≤ $2.00", fmt.Sprintf("$%.4f (%d reads, %d not recorded)", float64(r.SpentMicros)/1e6, r.Reads, r.Misses), r.SpentMicros <= swarm.RunCap),
@@ -215,4 +220,12 @@ func hunterCommand(ctx context.Context, root, fixture string, useScript bool, ru
 		score.Verdict(name+": injected text in a variant", "0", fmt.Sprint(len(rep.Injected)), len(rep.Injected) == 0, rep.Injected...),
 	)
 	return rows, nil
+}
+
+func evidenceIDs(ids []findings.EvidenceID) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = string(id)
+	}
+	return out
 }

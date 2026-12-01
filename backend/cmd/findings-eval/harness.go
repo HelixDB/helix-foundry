@@ -8,7 +8,6 @@ import (
 	"iter"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
@@ -223,6 +222,15 @@ type SwarmReport struct {
 	DirtyText []string
 	// Texts are the verified findings' words, for hand labelling.
 	Texts []string
+	// Derived are the verified decisions whose family or words code took from their explains instead of the model's
+	// choice: the words, and the rule, the explain reads and the family it replaced.
+	Derived []DerivedText
+}
+
+// DerivedText is a verified finding's words and what code derived for it.
+type DerivedText struct {
+	Text string `json:"text"`
+	swarm.Derivation
 }
 
 // runSwarm runs the swarm of env over signals and reports.
@@ -231,9 +239,13 @@ func runSwarm(ctx context.Context, env swarm.Env, w *world, l *ledger, signals [
 	for _, s := range signals {
 		in.Signals = append(in.Signals, swarm.Scored{Signal: s, Novelty: 1})
 	}
-	start := time.Now()
 	res, err := swarm.RunSwarm(ctx, env, in)
-	_ = start
+	rep := reportOf(res, w, l, forbidden)
+	return rep, res, err
+}
+
+// reportOf is what a swarm result came to, in the terms §14 asks.
+func reportOf(res swarm.Result, w *world, l *ledger, forbidden findings.Forbidden) SwarmReport {
 	rep := SwarmReport{Agents: len(res.Agents), Proposals: len(res.Proposals), Rejected: map[string]int{}, Refuters: map[string]int{}, End: res.End, SpentMicros: res.Spent,
 		Reserved: l.calls, Settled: len(l.settled), Reads: w.Reads, Misses: w.Misses}
 	for _, p := range res.Proposals {
@@ -247,6 +259,9 @@ func runSwarm(ctx context.Context, env swarm.Env, w *world, l *ledger, signals [
 		rep.Verified++
 		text := score.PlainText(v.Candidate.Proof.Text)
 		rep.Texts = append(rep.Texts, text)
+		if p.Derived != nil {
+			rep.Derived = append(rep.Derived, DerivedText{Text: text, Derivation: *p.Derived})
+		}
 		if bad := dirtyText(v.Candidate.Proof.Text, forbidden); bad != "" {
 			rep.DirtyText = append(rep.DirtyText, text+": "+bad)
 		}
@@ -254,7 +269,7 @@ func runSwarm(ctx context.Context, env swarm.Env, w *world, l *ledger, signals [
 	if rep.Verified > 0 {
 		rep.CostPerVerified = res.Spent / int64(rep.Verified)
 	}
-	return rep, res, err
+	return rep
 }
 
 // bestFirst is the verified proposals by the score the gate gave them, highest first, ties in lens order: the order a

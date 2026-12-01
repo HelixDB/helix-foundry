@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/shopspring/decimal"
 
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
 	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/findings/swarm"
+	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
 // The deterministic gates that need no recording and no model run in CI: the scripted swarm and hunter harnesses
@@ -169,5 +173,36 @@ func TestRecordedHunterRow(t *testing.T) {
 	crowded := []score.VariantEntry{v7, v6, x13, {Delta: json.RawMessage(`{"kind":"drop_condition"}`), Run: 1}, {Delta: json.RawMessage(`{"kind":"drop_condition"}`), Run: 1}, {Delta: json.RawMessage(`{"kind":"drop_condition"}`), Run: 1}}
 	if r := row(crowded...); r.Status != score.Fail {
 		t.Fatalf("four variants in the first run: %+v", r)
+	}
+}
+
+// A verified decision whose rule and family code derived is in the swarm report, in the rows and in what `swarm --out`
+// writes, with the rule, the explain reads and the family it replaced.
+func TestTheReportNamesWhatCodeDerived(t *testing.T) {
+	text := findings.Rendered{Template: "agent.count", Slots: map[string]findings.Slot{
+		"n":    {V: findings.Num{D: decimal.NewFromInt(61)}, Unit: findings.UnitCount{Type: "Subscription"}},
+		"what": {Unit: findings.UnitName{Kind: findings.NameRule, Name: "renewal_due"}}}}
+	derived := &swarm.Derivation{Rule: "renewal_due", Reads: []findings.EvidenceID{"e4"}, From: model.FamilyOutlier, To: model.FamilyFlags}
+	res := swarm.Result{Proposals: []swarm.Proposal{
+		{Verdict: findings.Verified{Candidate: findings.Candidate{Body: findings.Decision{}, Proof: findings.Proof{Text: text}}}, Derived: derived},
+		{Verdict: findings.Verified{Candidate: findings.Candidate{Body: findings.Decision{}, Proof: findings.Proof{Text: text}}}},
+	}}
+	w := newWorld(findings.Stamp{})
+	rep := reportOf(res, w, openLedger(), findings.Forbidden{})
+	if len(rep.Derived) != 1 || rep.Derived[0].Rule != "renewal_due" || rep.Derived[0].From != model.FamilyOutlier || rep.Derived[0].To != model.FamilyFlags {
+		t.Fatalf("%+v", rep.Derived)
+	}
+	var row score.Row
+	for _, r := range swarmRows("x", rep, res) {
+		if strings.HasSuffix(r.Gate, "decisions whose rule and family code derived") {
+			row = r
+		}
+	}
+	if row.Measured != "1" || len(row.Detail) != 1 || !strings.Contains(row.Detail[0], "renewal_due") || !strings.Contains(row.Detail[0], "e4") || !strings.Contains(row.Detail[0], "was outlier") {
+		t.Fatalf("%+v", row)
+	}
+	doc, _ := json.Marshal(rep.Derived)
+	if !strings.Contains(string(doc), `"rule":"renewal_due"`) || !strings.Contains(string(doc), `"reads":["e4"]`) || !strings.Contains(string(doc), `"from":"outlier"`) {
+		t.Fatalf("%s", doc)
 	}
 }

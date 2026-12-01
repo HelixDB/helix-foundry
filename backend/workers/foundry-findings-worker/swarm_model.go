@@ -93,20 +93,33 @@ func (m *ModelHalf) Run(ctx context.Context, e Env, in RunIn) (RunOut, error) {
 		out.Starved = res.Starve.String()
 	}
 	for i, p := range res.Proposals {
-		cand := model.FoundryFindingsCandidate{Lens: p.Lens, Seq: uint32(i), USDMicros: p.Refuter.Spent, PromptVersion: swarm.PromptVersion, Model: env.Scene.Model}
-		switch v := p.Verdict.(type) {
-		case findings.Verified:
+		cand := candidateRow(p, i, env.Scene.Model)
+		if v, ok := p.Verdict.(findings.Verified); ok {
 			out.Verified = append(out.Verified, v)
-			cand.Verdict = "verified"
-			cand.JSON = jsonOf(map[string]any{"fingerprint": v.Fingerprint, "refuter": p.Refuter.Outcome})
-		case findings.Rejected:
-			cand.Verdict, cand.Reason = rejectionVerdict(v.Reason), string(v.Reason)
-			cand.JSON = jsonOf(map[string]any{"reason": string(v.Reason), "detail": truncate(v.Detail, 300), "refuter": p.Refuter.Outcome})
 		}
 		out.Candidates = append(out.Candidates, cand)
 		out.Invalid += p.Refuter.Invalid
 	}
 	return out, nil
+}
+
+// candidateRow is a proposal's stored row. A verified decision whose family or words code took from the explains
+// behind its claims says what it took, so a person reading the row can see why they differ from what the model wrote.
+func candidateRow(p swarm.Proposal, seq int, modelName string) model.FoundryFindingsCandidate {
+	cand := model.FoundryFindingsCandidate{Lens: p.Lens, Seq: uint32(seq), USDMicros: p.Refuter.Spent, PromptVersion: swarm.PromptVersion, Model: modelName}
+	switch v := p.Verdict.(type) {
+	case findings.Verified:
+		cand.Verdict = "verified"
+		body := map[string]any{"fingerprint": v.Fingerprint, "refuter": p.Refuter.Outcome}
+		if p.Derived != nil {
+			body["derived"] = p.Derived
+		}
+		cand.JSON = jsonOf(body)
+	case findings.Rejected:
+		cand.Verdict, cand.Reason = rejectionVerdict(v.Reason), string(v.Reason)
+		cand.JSON = jsonOf(map[string]any{"reason": string(v.Reason), "detail": truncate(v.Detail, 300), "refuter": p.Refuter.Outcome})
+	}
+	return cand
 }
 
 // Hunt is the weekly hunter of one goal.

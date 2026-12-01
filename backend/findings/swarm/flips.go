@@ -103,12 +103,13 @@ func (a *actor) addRemovalFlips(ctx context.Context, c *findings.Candidate) {
 // Derivation is what code took from the explains behind a decision's Holds claims in place of what the model wrote.
 type Derivation struct {
 	// Rule is the derived rule every Holds claim's explain proves, as the version names it.
-	Rule string
+	Rule string `json:"rule"`
 	// Reads are the explain evidence the rule was read from, in the proof.
-	Reads []findings.EvidenceID
+	Reads []findings.EvidenceID `json:"reads"`
 	// From and To are the family the candidate had and has; they differ only when the gate let flags hold the claims'
 	// thresholds. The words always name the rule when a derivation is recorded.
-	From, To model.FindingFamily
+	From model.FindingFamily `json:"from"`
+	To   model.FindingFamily `json:"to"`
 }
 
 // restsOnRule is the one derived rule the explains behind every Holds claim of a decision prove, as the version names it,
