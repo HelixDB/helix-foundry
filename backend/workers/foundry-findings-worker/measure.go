@@ -192,16 +192,31 @@ const (
 // budget. A refusal or a failed plan leaves that read's keys out, as measures the run could not read; a stale load,
 // a paused or busy database ends the run as any read does.
 func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.Measure, byKey map[string]findings.Planned, sel *findings.Selection) error {
-	// a total that shows a change is retargeted to its segment only if its segments' windows and its type's values are
-	// read on this load: the values come first (they name the segments), then the windows
+	// a segment's windows and the values that name it are read on one load, or a finding on the segment is refused as
+	// stale: the values come first, then the windows. The values read are those of the type whose total shows a change,
+	// and those of every prop that has segments to plan (stored values and the type's five windows), whichever load the
+	// last measure of either is on, so a run that never stored a segment reads the values the segments of its first
+	// reads need.
 	moved := findings.MovedWindows(fresh)
+	seen := make(map[string]findings.Measure, len(last)+len(fresh))
+	maps.Copy(seen, last)
+	maps.Copy(seen, fresh)
+	segmentable := map[string]bool{}
+	segmentWindows, _ := findings.SegmentKeys(seen)
+	for _, w := range segmentWindows {
+		if seg, ok := findings.ParseSegmented(w); ok {
+			if of := findings.KeyParts(seg.Of); len(of) > 1 {
+				segmentable["values|"+of[1]+"|"+seg.Prop] = true
+			}
+		}
+	}
 	var values []findings.Planned
 	for _, p := range rc.plan.Measures {
 		parts := findings.KeyParts(p.Key)
 		if p.Family != model.FamilyMix || len(parts) != 3 || parts[0] != "values" {
 			continue
 		}
-		if _, usable := fresh[p.Key].Usable(); !usable && slices.ContainsFunc(slices.Collect(maps.Keys(moved)), func(pair string) bool { return strings.HasPrefix(pair, parts[1]+"|") }) {
+		if _, usable := fresh[p.Key].Usable(); !usable && (segmentable[p.Key] || slices.ContainsFunc(slices.Collect(maps.Keys(moved)), func(pair string) bool { return strings.HasPrefix(pair, parts[1]+"|") })) {
 			values = append(values, p)
 		}
 	}

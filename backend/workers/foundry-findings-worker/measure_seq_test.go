@@ -86,3 +86,35 @@ func TestTheRunAfterTheFirstGoesOnWithWhatWasNotMeasured(t *testing.T) {
 	assert.Equal(t, 100, got["volume"])
 	assert.Less(t, got["outlier"], 80, "the spreads read the first time wait their turn")
 }
+
+// The values that name a type's segments are read on the load that reads its windows, so a segment's finding rests on
+// one load: the catalogue's 10 shares a run leave the values of the other props where an earlier load left them, and the
+// segment stage reads those it needs.
+func TestTheValuesOfWindowedTypesAreReadOnTheLoadOfTheirWindows(t *testing.T) {
+	fx := newFixture(t)
+	values := `{"kind":"query","query_echo":{},"result":{"kind":"group_count","groups":[{"value":"a","count":90},{"value":"b","count":30}],"total_groups":2},"stats":{"matched":0,"patterns":0,"terminal":"store"}}`
+	var keys []string
+	for i := range 8 {
+		ty := fmt.Sprintf("T%d", i)
+		for _, back := range []string{"0", "1", "2", "3", "364"} {
+			key := "window|" + ty + "|made_on|" + back
+			fx.measure(planEntry{key: key, family: "trend", types: []string{ty}, query: countQuery(ty, key), answer: countAnswer(40)})
+		}
+		for _, prop := range []string{"kind", "tier"} {
+			key := "values|" + ty + "|" + prop
+			fx.measure(planEntry{key: key, family: "mix", types: []string{ty}, query: countQuery(ty, key), answer: values})
+			fx.storedMeasure(key, values, oldState, testNow.AddDate(0, 0, -7))
+			keys = append(keys, key)
+		}
+	}
+	end := fx.run(model.FoundryFindingsFull)
+	require.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
+	require.Len(t, fx.db.saved, 1)
+	rev := map[string]uint64{}
+	for _, m := range fx.db.saved[0].Measures {
+		rev[m.Key] = m.LoadRev
+	}
+	for _, key := range keys {
+		assert.Equal(t, fx.db.state.Rev, rev[key], "%s is read on this load", key)
+	}
+}
