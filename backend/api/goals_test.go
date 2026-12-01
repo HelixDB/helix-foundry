@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -866,6 +867,20 @@ func TestHuntVariants(t *testing.T) {
 		assert.EqualValues(t, 1, *last.ExpectRev)
 		_, err = confirm(c, ctx, "v-widen", 1)
 		assert.Equal(t, codes.NotFound, status.Code(err), "gone with the old revision")
+	})
+	t.Run("confirming one of two suggestions drops the other: a second confirm is not found", func(t *testing.T) {
+		g := store.goals[id]
+		g.Kind = foundrymodel.GoalHunt{CriteriaJSON: g.Kind.(foundrymodel.GoalHunt).CriteriaJSON, Rev: 1}
+		var both []map[string]any
+		require.NoError(t, json.Unmarshal(variantsJSON(t, 1, widened), &both))
+		sibling := maps.Clone(both[0])
+		sibling["fingerprint"] = "v-path"
+		g.Variants = mustJSON(t, append(both, sibling))
+		_, err := confirm(c, ctx, "v-widen", 1)
+		require.NoError(t, err)
+		_, err = confirm(c, ctx, "v-path", 1)
+		assert.Equal(t, codes.NotFound, status.Code(err), "proposed on the revision the first confirm moved")
+		assert.EqualValues(t, 2, store.goals[id].Kind.(foundrymodel.GoalHunt).Rev, "the second confirm changed nothing")
 	})
 	t.Run("a variant proposed on another revision is refused", func(t *testing.T) {
 		store.goals[id].Variants = variantsJSON(t, 1, huntCriteria("Company", "x"))

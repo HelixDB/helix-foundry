@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { call, foundry, type Json, postgres, until } from "./findings-api";
+import { nextPlanted, PLANTED_VARIANTS } from "./findings-variants";
 
 // Records the findings fixtures for backend/findings/testdata (scripts/findings-record.sh runs it, and dumps the
 // stack's MySQL while it waits at each phase). FINDINGS_RECORD is acme or vc; without it every test skips.
@@ -590,24 +591,36 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
       });
       await phase("vc.variants");
       const confirmed: string[] = [];
-      for (const variant of pending) {
-        const id = variant.criteriaJson?.includes("Developer Tools")
-          ? "V7"
-          : variant.criteriaJson?.includes('"founded"')
-            ? "V6"
-            : "";
-        if (!id) continue;
-        await call(
-          "POST",
-          o(`/goals/${goalId}/variants/${variant.variant}:confirm`),
-          { rev: variant.baseRev },
-        );
-        confirmed.push(id);
-      }
-      await dayRoom();
-      const after = await load(null, v.versionId);
-      await published(after.loadId);
-      await discover(goalId);
+      const huntNow = async () =>
+        (await call("GET", o("/goals"))).goals.find(
+          (x: Json) => x.id === goalId,
+        ).hunt;
+      // a confirm moves the criteria's revision and drops the other suggestions, so one is confirmed a pass: the
+      // hunter's pass on the new revision proposes the next planted one again
+      let next = nextPlanted(
+        pending,
+        (await huntNow()).criteriaJson,
+        confirmed,
+      );
+      do {
+        if (next) {
+          await call(
+            "POST",
+            o(`/goals/${goalId}/variants/${next.variant.variant}:confirm`),
+            { rev: next.variant.baseRev },
+          );
+          confirmed.push(next.id);
+        }
+        await dayRoom();
+        const after = await load(null, v.versionId);
+        await published(after.loadId);
+        await discover(goalId);
+        const hunt = await huntNow();
+        next =
+          next && confirmed.length < PLANTED_VARIANTS.length
+            ? nextPlanted(hunt.variants ?? [], hunt.criteriaJson, confirmed)
+            : undefined;
+      } while (next);
       await phase("vc.confirmed");
       entry.phases = [...mine, "vc.confirmed"];
       entry.variants_phase = "vc.variants";
