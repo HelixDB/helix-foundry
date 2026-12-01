@@ -3,6 +3,7 @@ package foundryfindingsworker
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -331,4 +332,94 @@ func TestValuesOfAMovedTotalsTypeAreReadOnTheLoadItMovedOn(t *testing.T) {
 	assert.NotContains(t, fresh, "values|Ty00|kind", "a type whose totals did not move has none read for it")
 	require.NotEmpty(t, sel.Picked)
 	assert.Equal(t, "values|Ty01|kind", sel.Picked[0].Key)
+}
+
+// wideValues is segmentWorld's catalogue planning the values of every type's prop, all measured on an older load, the
+// older the lower the type's number: each of them is read by the segment stage or by no stage.
+func wideValues(t *testing.T, types int) (fx *fixture, rc *runCtx, last map[string]findings.Measure) {
+	t.Helper()
+	fx, rc, windows, _ := segmentWorld(t, types)
+	last = map[string]findings.Measure{}
+	for k, m := range windows {
+		m.State = findings.LoadState{LoadID: "01OLDLOAD00000000000000AAA", Rev: 1}
+		last[k] = m
+	}
+	for i := range types {
+		ty := fmt.Sprintf("Ty%02d", i)
+		key := "values|" + ty + "|kind"
+		rc.plan.Measures = append(rc.plan.Measures, findings.Planned{Key: key, Identity: key, Family: model.FamilyMix, Types: []string{ty}, Query: json.RawMessage(countQuery("Invoice", ty)), Terminal: findings.TerminalStore})
+	}
+	rc.open = map[string]bool{}
+	return fx, rc, last
+}
+
+func valuesOf(picked []findings.Planned) (keys []string) {
+	for _, p := range picked {
+		if strings.HasPrefix(p.Key, "values|") {
+			keys = append(keys, p.Key)
+		}
+	}
+	return keys
+}
+
+// The values of the props that have segments count inside the segment stage's limit with the segments: a catalogue
+// with more of them than the limit reads the limit less its reserve, and the stage never reads more than the limit.
+func TestSegmentValuesAreReadWithinTheStageLimit(t *testing.T) {
+	_, rc, last := wideValues(t, 220)
+	sel := findings.Selection{}
+	require.NoError(t, rc.segments(t.Context(), last, map[string]findings.Measure{}, map[string]findings.Planned{}, &sel))
+	assert.Equal(t, maxSegmentKeys-segmentReserve, len(valuesOf(sel.Picked)), "the values leave the windows their reserve")
+	assert.Equal(t, maxSegmentKeys, len(sel.Picked), "values and windows are the stage's limit together")
+	assert.Equal(t, len(sel.Picked), rc.cnt.Selected)
+}
+
+// Every values key is read within ceil(keys / (limit - reserve)) runs on new loads, the least recently read first, and
+// none is read twice before all are read once.
+func TestEverySegmentValuesKeyIsReadWithinKnownRuns(t *testing.T) {
+	const types = 400
+	_, rc, last := wideValues(t, types)
+	perRun := maxSegmentKeys - segmentReserve
+	runs := (types + perRun - 1) / perRun
+	read := map[string]int{}
+	for run := range runs {
+		rc.state.Rev++
+		fresh := map[string]findings.Measure{}
+		sel := findings.Selection{}
+		require.NoError(t, rc.segments(t.Context(), last, fresh, map[string]findings.Planned{}, &sel))
+		require.LessOrEqual(t, len(sel.Picked), maxSegmentKeys, "run %d", run)
+		for _, k := range valuesOf(sel.Picked) {
+			read[k]++
+			assert.Equal(t, 1, read[k], "%s is read again before every key was read once", k)
+		}
+		maps.Copy(last, fresh)
+	}
+	assert.Equal(t, types, len(read), "every values key is read within %d runs", runs)
+}
+
+// A type behind an open finding and a type whose total moved have their values read first, whichever was read
+// last, so the segments of a change are retargeted on one load.
+func TestSegmentValuesOfOpenAndMovedTypesComeFirst(t *testing.T) {
+	_, rc, last := wideValues(t, 220)
+	newer := findings.LoadState{LoadID: "01OLDLOAD00000000000000BBB", Rev: 2}
+	for _, ty := range []string{"Ty218", "Ty219"} {
+		m := last["values|"+ty+"|kind"]
+		m.State = newer
+		last["values|"+ty+"|kind"] = m
+	}
+	rc.open["values|Ty219|kind"] = true
+	fresh := map[string]findings.Measure{}
+	for _, back := range []string{"0", "1", "2", "3", "364"} {
+		k := "window|Ty218|ended_on|" + back
+		m := last[k]
+		m.State = rc.state
+		if back == "0" {
+			m.Outcome = findings.Answered{Answer: json.RawMessage(countAnswer(30))}
+		}
+		fresh[k] = m
+	}
+	sel := findings.Selection{}
+	require.NoError(t, rc.segments(t.Context(), last, fresh, map[string]findings.Planned{}, &sel))
+	picked := valuesOf(sel.Picked)
+	require.Equal(t, maxSegmentKeys-segmentReserve, len(picked))
+	assert.Equal(t, []string{"values|Ty219|kind", "values|Ty218|kind"}, picked[:2], "the open type, then the moved one, ahead of the keys read longer ago")
 }

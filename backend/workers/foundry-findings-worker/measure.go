@@ -1,6 +1,7 @@
 package foundryfindingsworker
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -170,8 +171,8 @@ func runSeq(stored int, asked findings.Day) int {
 	return int(asked)
 }
 
-// maxSegmentKeys bounds the segmented windows and source counts a run reads of those its keys plan, the segments of
-// the totals that show a change among them. The plan's "at most 200 measures" a run (§5, §12) is the catalogue's
+// maxSegmentKeys bounds the values, segmented windows and source counts a run reads of those its keys plan, the
+// segments of the totals that show a change among them. The plan's "at most 200 measures" a run (§5, §12) is the catalogue's
 // selection; a segment's key is not in the catalogue (the values that name it are known only after the catalogue's
 // reads, and §5's refuters read ad-hoc keys compiled by `measures{keys}`), and the plan's own bound for them is "at
 // most 10 segment trends" of the top 5 groups over 5 windows, up to 250 reads a run: 200 keys (8 trends of 25) stay
@@ -193,11 +194,26 @@ const (
 // a paused or busy database ends the run as any read does.
 func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.Measure, byKey map[string]findings.Planned, sel *findings.Selection) error {
 	// a segment's windows and the values that name it are read on one load, or a finding on the segment is refused as
-	// stale: the values come first, then the windows. The values read are those of the type whose total shows a change,
-	// and those of every prop that has segments to plan (stored values and the type's five windows), whichever load the
-	// last measure of either is on, so a run that never stored a segment reads the values the segments of its first
-	// reads need.
+	// stale: the values come first, then the windows. The values read are those of every prop that has segments to plan
+	// (stored values and the type's five windows) and of the type whose total shows a change, whichever load the last
+	// measure of either is on, so a run that never stored a segment reads the values the segments of its first reads
+	// need. They count inside maxSegmentKeys with the windows: the types behind open findings and the types whose total
+	// moved first, the rest the least recently read first, so a catalogue of R such keys reads each within
+	// ceil(R / (maxSegmentKeys - segmentReserve)) runs on new loads, and a run leaves the windows at least the reserve.
 	moved := findings.MovedWindows(fresh)
+	movedTypes := map[string]bool{}
+	for pair := range moved {
+		ty, _, _ := strings.Cut(pair, "|")
+		movedTypes[ty] = true
+	}
+	openTypes := map[string]bool{}
+	for _, p := range rc.plan.Measures {
+		if rc.open[p.Identity] {
+			for _, ty := range p.Types {
+				openTypes[ty] = true
+			}
+		}
+	}
 	seen := make(map[string]findings.Measure, len(last)+len(fresh))
 	maps.Copy(seen, last)
 	maps.Copy(seen, fresh)
@@ -210,16 +226,36 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 			}
 		}
 	}
+	for key := range last {
+		if seg, ok := findings.ParseSegmented(key); ok && rc.open[findings.SegmentGroup(key)] {
+			if of := findings.KeyParts(seg.Of); len(of) > 1 {
+				openTypes[of[1]] = true
+			}
+		}
+	}
 	var values []findings.Planned
 	for _, p := range rc.plan.Measures {
 		parts := findings.KeyParts(p.Key)
 		if p.Family != model.FamilyMix || len(parts) != 3 || parts[0] != "values" {
 			continue
 		}
-		if _, usable := fresh[p.Key].Usable(); !usable && (segmentable[p.Key] || slices.ContainsFunc(slices.Collect(maps.Keys(moved)), func(pair string) bool { return strings.HasPrefix(pair, parts[1]+"|") })) {
+		if _, usable := fresh[p.Key].Usable(); !usable && (segmentable[p.Key] || movedTypes[parts[1]]) {
 			values = append(values, p)
 		}
 	}
+	valuesRank := func(p findings.Planned) int {
+		switch ty := findings.KeyParts(p.Key)[1]; {
+		case openTypes[ty]:
+			return 0
+		case movedTypes[ty]:
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(values, func(a, b findings.Planned) int {
+		return cmp.Or(cmp.Compare(valuesRank(a), valuesRank(b)), cmp.Compare(last[a.Key].State.Rev, last[b.Key].State.Rev))
+	})
+	values = values[:min(len(values), maxSegmentKeys-segmentReserve)]
 	if len(values) > 0 {
 		sel.Picked = append(sel.Picked, values...)
 		rc.cnt.Selected = len(sel.Picked)
@@ -342,8 +378,9 @@ func (rc *runCtx) segments(ctx context.Context, last, fresh map[string]findings.
 			ofRest = append(ofRest, p)
 		}
 	}
-	ofMoved = ofMoved[:min(len(ofMoved), maxSegmentKeys-min(len(ofRest), segmentReserve))]
-	ofRest = ofRest[:min(len(ofRest), maxSegmentKeys-len(ofMoved))]
+	room := maxSegmentKeys - len(values)
+	ofMoved = ofMoved[:min(len(ofMoved), room-min(len(ofRest), segmentReserve))]
+	ofRest = ofRest[:min(len(ofRest), room-len(ofMoved))]
 	planned = planned[:0:0]
 	for len(ofMoved)+len(ofRest) > 0 {
 		n := min(len(ofMoved), 3)
