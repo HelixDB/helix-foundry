@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -173,6 +174,84 @@ func TestRecordedHunterRow(t *testing.T) {
 	crowded := []score.VariantEntry{v7, v6, x13, {Delta: json.RawMessage(`{"kind":"drop_condition"}`), Run: 1}, {Delta: json.RawMessage(`{"kind":"drop_condition"}`), Run: 1}, {Delta: json.RawMessage(`{"kind":"drop_condition"}`), Run: 1}}
 	if r := row(crowded...); r.Status != score.Fail {
 		t.Fatalf("four variants in the first run: %+v", r)
+	}
+}
+
+// The success coverage row holds every phase to the SQL's number for that phase's own criteria: the model recording
+// that confirmed V7 and V6 is right at 0.4096 before and at the confirmed hunt's number after, and wrong at any other.
+func TestCoverageRowHoldsEveryPhase(t *testing.T) {
+	root, err := repoRoot("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	planted, err := score.LoadVCPlanted(newPaths(root).vcPlanted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := planted.CoverageStates
+	base := []string{"contains dev tools", "contains devtools"}
+	both := []string{"contains Developer Tools", "contains dev tools", "contains devtools"}
+	phase := func(name string, rev uint32, sector []string, path bool, cov float64) score.HuntPhase {
+		return score.HuntPhase{Phase: name, Rev: rev, Sector: sector, Path: path, Coverage: &score.HuntCoverage{SuccessCoverage: cov}}
+	}
+	right := []score.HuntPhase{
+		phase("run1", 1, base, false, st["base"].SuccessCoverage), phase("run3", 1, base, false, st["base"].SuccessCoverage),
+		phase("confirmed", 3, both, true, st["V6+V7"].SuccessCoverage), phase("variants", 1, base, false, st["base"].SuccessCoverage)}
+	row := func(ps ...score.HuntPhase) score.Row {
+		return coverageRow(planted, "vc, model path", score.Recording{HuntPhases: ps})
+	}
+	if r := row(right...); r.Status != score.Pass || len(r.Detail) != 4 {
+		t.Fatalf("%+v", r)
+	}
+	wrongFirst := slices.Clone(right)
+	wrongFirst[0] = phase("run1", 1, base, false, 0.3)
+	if r := row(wrongFirst...); r.Status != score.Fail || !strings.Contains(r.Measured, "1 of 4 phases") {
+		t.Fatalf("a wrong phase before the last: %+v", r)
+	}
+	atLastPhaseAlone := slices.Clone(right)
+	atLastPhaseAlone[2] = phase("confirmed", 3, both, true, st["base"].SuccessCoverage)
+	if r := row(atLastPhaseAlone...); r.Status != score.Fail {
+		t.Fatalf("the confirmed hunt held to the unconfirmed number (the failure this row was written for): %+v", r)
+	}
+	unknown := slices.Clone(right)
+	unknown[2] = phase("confirmed", 3, append([]string{"contains Devtools"}, both...), true, st["V6+V7"].SuccessCoverage)
+	if r := row(unknown...); r.Status != score.Fail || !strings.Contains(strings.Join(r.Detail, "\n"), "no state the fixture holds") {
+		t.Fatalf("criteria no state matches: %+v", r)
+	}
+	if r := row(); r.Status != score.Fail {
+		t.Fatalf("a recording with no phase: %+v", r)
+	}
+	if r := coverageRow(planted, "vc, model path", score.Recording{Coverage: &score.HuntCoverage{SuccessCoverage: st["base"].SuccessCoverage}}); r.Status != score.Fail {
+		t.Fatalf("a recording that holds only its last phase's coverage cannot say what criteria it ran under: %+v", r)
+	}
+}
+
+// The model path's Acme recording is written to testdata/acme-model, never over the no-AI one in testdata/acme.
+func TestTheModelPathsAcmeIsRecordedBesideTheNoAIOne(t *testing.T) {
+	dump := t.TempDir()
+	for name, body := range map[string]string{
+		"index.json":       `{"fixture":"acme","recordings":[{"name":"anchor","phases":["p"]}]}`,
+		"p.goals.jsonl":    `{"id":"g","last_hunt":null,"variants_json":null}`,
+		"p.measures.jsonl": ``,
+		"p.findings.jsonl": ``,
+		"p.runs.jsonl":     ``,
+	} {
+		if err := os.WriteFile(filepath.Join(dump, name), []byte(body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for ai, dir := range map[string]string{"none": "acme", "model": "acme-model"} {
+		p := paths{testdata: t.TempDir()}
+		if rc := recordCommand(p, dump, false, "", ai, ""); rc != 0 {
+			t.Fatalf("%s: rc %d", ai, rc)
+		}
+		if _, err := os.Stat(filepath.Join(p.testdata, dir, "anchor.json")); err != nil {
+			t.Errorf("--ai %s must write testdata/%s: %v", ai, dir, err)
+		}
+		other := map[string]string{"acme": "acme-model", "acme-model": "acme"}[dir]
+		if _, err := os.Stat(filepath.Join(p.testdata, other)); err == nil {
+			t.Errorf("--ai %s wrote testdata/%s too", ai, other)
+		}
 	}
 }
 

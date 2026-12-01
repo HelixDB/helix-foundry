@@ -68,6 +68,16 @@ describe("the snapshots to record", () => {
   });
 });
 
+describe("the path a recording is made on", () => {
+  it("is told to the assembler, which keeps the model path's Acme recording out of the no-AI one's directory", () => {
+    const line = (args: string[]) =>
+      run(["--dry-run", "--fixture", "acme", ...args]).stdout;
+    expect(line(["--ai", "model"])).toContain("record --dump ../");
+    expect(line(["--ai", "model"])).toContain("--ai model --engine");
+    expect(line([])).toContain("--ai none --engine");
+  });
+});
+
 describe("the day's room, which the recording waits for and never makes", () => {
   let dump = "";
   let rows = "";
@@ -137,6 +147,20 @@ describe("what it dumps and how it reads the stack's MySQL", () => {
     expect(r.status).toBe(0);
     expect(readFileSync(sql, "utf8")).toContain("'identities', identities");
     expect(existsSync(join(dump, "p1.done"))).toBe(true);
+  });
+  it("dumps each hunt goal's stored criteria and their revision, which say what state its coverage is of", () => {
+    const dump = join(tree, "dump");
+    mkdirSync(dump);
+    writeFileSync(join(dump, "p1.ready"), '{"ontologyId":"ont1"}');
+    const sql = join(tree, "sql");
+    run([], {
+      FINDINGS_RECORD_DUMP_ONLY: "p1",
+      FINDINGS_RECORD_DUMP_DIR: dump,
+      FINDINGS_RECORD_MYSQL: `cat >>${sql}`,
+    });
+    expect(readFileSync(sql, "utf8")).toContain(
+      "'criteria', criteria_json, 'criteria_rev', criteria_rev",
+    );
   });
   it("talks to the MySQL container in utf8mb4, so a finding's text keeps its non-Latin-1 characters", () => {
     const bin = join(tree, "bin");

@@ -13,6 +13,8 @@ python3 "$(dirname "$0")/splice.py" "$w/test-results/findings-record"
 # the agent the stack ran (env.sh's default, or the FOUNDRY_AGENT_IMAGE the job was given): it plans each recording's catalogue
 dir=$(mktemp -d); c=$(docker create "${FOUNDRY_AGENT_IMAGE:-dd/ontology-agent:findings-reads}")
 docker cp "$c:/usr/local/bin/ontology-agent" "$dir/ontology-agent" >/dev/null; docker rm "$c" >/dev/null
-(cd "$w/backend" && go run ./cmd/findings-eval record --dump ../test-results/findings-record --engine "$dir/ontology-agent")
+# a model path's Acme recording is written to testdata/acme-model, as the recorder's own assembling does
+ai=none; case $keep in *-model*) ai=model ;; esac
+(cd "$w/backend" && go run ./cmd/findings-eval record --dump ../test-results/findings-record --ai "$ai" --engine "$dir/ontology-agent")
 rm -rf "$k/testdata-assembled"; cp -r "$w/backend/findings/testdata" "$k/testdata-assembled"; rm -rf "$dir"
 echo "assembled: $k/testdata-assembled"

@@ -1,12 +1,13 @@
 #!/bin/sh
-# Records the findings fixtures' answers into backend/findings/testdata/{acme,vc}: runs tests/stack/findings-record.spec.ts
+# Records the findings fixtures' answers into backend/findings/testdata/{acme,acme-model,vc}: runs tests/stack/findings-record.spec.ts
 # on a fresh local stack (tests/stack/run.sh, whose images must exist: it builds foundry's from backend/ and takes the
 # site's and the agent's as they are), dumps what the worker measured and published from the stack's MySQL at each phase
 # the spec signals, and assembles the recordings with `findings-eval record`. The detectors and the gate replay them in
 # `go test ./findings` (detect_recorded_test.go) and `findings-eval gates`.
 #
 #   scripts/findings-record.sh                    acme and vc, the no-AI path
-#   scripts/findings-record.sh --ai model         the model path: needs ANTHROPIC_API_KEY in this shell (never printed)
+#   scripts/findings-record.sh --ai model         the model path: needs ANTHROPIC_API_KEY in this shell (never printed); its Acme
+#                                                 recording goes to testdata/acme-model, the no-AI one stays in testdata/acme
 #   scripts/findings-record.sh --fixture vc --scale 5k
 #                                                 the 5k fund (node scripts/vc-fund.mjs --scale 5k first): the passes the plan's
 #                                                 row counts, ⌈hits/20⌉ of them, each a phase of its own (the spec reads the hits)
@@ -122,7 +123,7 @@ dump_phase() {
     FROM foundry_findings f WHERE f.ontology_id = '$ont' ORDER BY f.fingerprint" | query findings
   echo "SELECT JSON_OBJECT('id', id, 'load_id', load_id, 'load_rev', load_rev, 'version_id', version_id, 'asked_on', CAST(asked_on AS CHAR),
     'status', status, 'coverage', coverage) FROM foundry_finding_runs WHERE ontology_id = '$ont' ORDER BY started_at" | query runs
-  echo "SELECT JSON_OBJECT('id', id, 'last_hunt', last_hunt, 'variants_json', variants_json) FROM foundry_goals
+  echo "SELECT JSON_OBJECT('id', id, 'last_hunt', last_hunt, 'variants_json', variants_json, 'criteria', criteria_json, 'criteria_rev', criteria_rev) FROM foundry_goals
     WHERE ontology_id = '$ont' AND kind = 'hunt'" | query goals
   # What the engine plans the catalogue from and what the worker's source-change guard compares: the ontology's versions,
   # and per load its generation's tables, the snapshots it holds, the document sets it holds and whether it was enriched.
@@ -270,7 +271,7 @@ record_one() {
     echo "would run: FINDINGS_RECORD=$f FINDINGS_RECORD_AI=$ai FINDINGS_RECORD_RUNS=$runs FINDINGS_RECORD_SNAPSHOTS=$snapshots ${vcsql:+FINDINGS_EVAL_VC_SQL=$vcsql }\\"
     echo "  FOUNDRY_STACK_SPEC=findings-record.spec.ts FOUNDRY_STACK_PROFILES=eval ${ai:+$( [ "$ai" = model ] && echo FOUNDRY_STACK_MODELS=1 )} sh tests/stack/run.sh"
     echo "would dump the MySQL of each phase the spec signals into $dump, then:"
-    echo "  (cd backend && go run ./cmd/findings-eval record --dump ../$dump --engine docker:<FOUNDRY_AGENT_IMAGE> ${check:+$check }$prefix)"
+    echo "  (cd backend && go run ./cmd/findings-eval record --dump ../$dump --ai $ai --engine docker:<FOUNDRY_AGENT_IMAGE> ${check:+$check }$prefix)"
     return 0
   fi
   rm -rf "$dump"
@@ -295,7 +296,7 @@ record_one() {
   [ -e "$dump/index.json" ] || { echo "the spec wrote no index.json: it did not finish" >&2; return 1; }
   engine=$(engine_name) || return 1
   # shellcheck disable=SC2086
-  (cd backend && go run ./cmd/findings-eval record --dump "../$dump" --engine "$engine" $check $prefix) || return 1
+  (cd backend && go run ./cmd/findings-eval record --dump "../$dump" --ai "$ai" --engine "$engine" $check $prefix) || return 1
 }
 
 if [ -n "${FINDINGS_RECORD_SERVE_ONLY:-}" ]; then

@@ -41,11 +41,13 @@ type Recording struct {
 	Earlier []RecRun `json:"earlier,omitempty"`
 	// Published are the findings the run stored, as the API lists them (optional).
 	Published []Published `json:"published,omitempty"`
-	// Leads, Runs, Coverage and Variants are a hunt's record (optional).
-	Leads    []Lead         `json:"leads,omitempty"`
-	Runs     []RunLeads     `json:"runs,omitempty"`
-	Coverage *HuntCoverage  `json:"coverage,omitempty"`
-	Variants []VariantEntry `json:"variants,omitempty"`
+	// Leads, Runs, Coverage, HuntPhases and Variants are a hunt's record (optional). Coverage is the last phase's;
+	// HuntPhases hold every phase's, each with the criteria it ran under.
+	Leads      []Lead         `json:"leads,omitempty"`
+	Runs       []RunLeads     `json:"runs,omitempty"`
+	Coverage   *HuntCoverage  `json:"coverage,omitempty"`
+	HuntPhases []HuntPhase    `json:"hunt_phases,omitempty"`
+	Variants   []VariantEntry `json:"variants,omitempty"`
 }
 
 // RecRun is a run before the last of a recording: the load it was made on, the catalogue it was planned from and the

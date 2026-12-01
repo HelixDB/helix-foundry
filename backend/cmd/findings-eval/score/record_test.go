@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -729,5 +730,66 @@ func TestAssembleMapsAVariantsSubjectsToDomainsAndRuns(t *testing.T) {
 	}
 	if !slices.Equal(vs[1].NewDomains, []string{"sC-00099"}) || vs[1].Run != 2 || vs[2].Run != 4 {
 		t.Fatalf("a subject with no lead keeps its id and name; a variant only the variants phase lists is of a run after the last: %+v %+v", vs[1], vs[2])
+	}
+}
+
+// criteriaJSON is a hunt's stored criteria with the thesis sector's branches (each a condition `op value`) and, when
+// founder is set, the founder alternative beside the two the hunt starts with.
+func criteriaJSON(branches []string, founder bool) string {
+	var qs []string
+	for _, b := range branches {
+		op, val, _ := strings.Cut(b, " ")
+		qs = append(qs, fmt.Sprintf(`{"start":{"type":"Company","where":[{"op":%q,"prop":"sector","value":%q}]},"steps":[]}`, op, val))
+	}
+	alts := `{"anchor":{"decided":{"any":[{"start":{"type":"Company","where":[]},"steps":[{"via":"deal_for","to":"Deal","where":[{"op":"=","prop":"status","value":"passed"}]}]}]}}}`
+	if founder {
+		alts += `,{"anchor":{"decided":{"any":[{"start":{"type":"Company","where":[]},"steps":[{"via":"founded"},{"via":"founded"},{"via":"deal_for"}]}]}}}`
+	}
+	return fmt.Sprintf(`{"match":[{"any":[%s],"name":"thesis_sector"},{"any":[{"start":{"type":"Company","where":[{"op":"=","prop":"stage_at_first_seen","value":"seed"}]},"steps":[]}],"name":"seed_eu"}],"alternatives":[%s]}`, strings.Join(qs, ","), alts)
+}
+
+// Every phase of a recording keeps the criteria its hunt ran under (revision, thesis sector conditions, founder path)
+// and its own coverage, the variants phase's too; a dump that holds no criteria reads as criteria no state matches.
+func TestAssembleHoldsEachPhasesHuntCriteria(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goal := func(rev int, criteria string, cov float64) string {
+		return fmt.Sprintf(`{"id":"g","last_hunt":{"outcome":"ran","reached":40,"of":50,"success_coverage":%v},"variants_json":null,"criteria":%s,"criteria_rev":%d}`, cov, criteria, rev)
+	}
+	base := []string{"contains devtools", "contains dev tools"}
+	write("run1.goals.jsonl", goal(1, criteriaJSON(base, false), 0.4096))
+	write("run2.goals.jsonl", goal(3, criteriaJSON(append([]string{"contains Developer Tools", "!= crypto devtools"}, base...), true), 0.3918))
+	write("old.goals.jsonl", `{"id":"g","last_hunt":{"outcome":"ran","success_coverage":0.4096},"variants_json":null}`)
+	write("index.json", `{"fixture":"vc","recordings":[{"name":"vc.model","phases":["run1","run2"],"variants_phase":"run1"},{"name":"vc.old","phases":["old"]}]}`)
+	idx, err := LoadIndex(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, err := Assemble(dir, idx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := recs["vc.model"].HuntPhases
+	want := []HuntPhase{
+		{Phase: "run1", Rev: 1, Sector: []string{"contains dev tools", "contains devtools"}, Coverage: &HuntCoverage{SuccessCoverage: 0.4096, Reached: 40, Of: 50}},
+		{Phase: "run2", Rev: 3, Sector: []string{"!= crypto devtools", "contains Developer Tools", "contains dev tools", "contains devtools"}, Path: true, Coverage: &HuntCoverage{SuccessCoverage: 0.3918, Reached: 40, Of: 50}},
+		{Phase: "run1", Rev: 1, Sector: []string{"contains dev tools", "contains devtools"}, Coverage: &HuntCoverage{SuccessCoverage: 0.4096, Reached: 40, Of: 50}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v\nwant %+v", got, want)
+	}
+	if c := recs["vc.model"].Coverage; c == nil || c.SuccessCoverage != 0.3918 {
+		t.Fatalf("the recording's coverage is the last phase's: %+v", c)
+	}
+	old := recs["vc.old"].HuntPhases
+	if len(old) != 1 || old[0].Rev != 0 || len(old[0].Sector) != 0 {
+		t.Fatalf("a dump with no criteria: %+v", old)
+	}
+	if p := plantedFile(t).CoverageByPhase(old); p[0].OK() || p[0].State != "" {
+		t.Fatalf("a phase whose criteria were not recorded matches no state: %+v", p)
 	}
 }

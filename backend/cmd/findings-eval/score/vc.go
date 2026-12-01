@@ -3,6 +3,7 @@ package score
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -42,6 +43,18 @@ type HuntCoverage struct {
 	MissTests uint32 `json:"miss_tests,omitempty"`
 }
 
+// HuntPhase is the hunt as one phase of a recording left it: the criteria it ran under, read for what the planted
+// variants change, and the success coverage its last pass published.
+type HuntPhase struct {
+	Phase string `json:"phase"`
+	// Rev is the criteria's revision: a hunt starts at 1 and each confirmed variant makes the next.
+	Rev uint32 `json:"rev"`
+	// Sector are the thesis sector's conditions, "<op> <value>", sorted; Path says an alternative's anchor walks `founded`.
+	Sector   []string      `json:"sector,omitempty"`
+	Path     bool          `json:"path,omitempty"`
+	Coverage *HuntCoverage `json:"coverage,omitempty"`
+}
+
 // VariantEntry is a variant a hunter proposed, with the harness's confirmation and dry-run of it.
 type VariantEntry struct {
 	Why        string          `json:"why"`
@@ -71,12 +84,16 @@ type VCPlanted struct {
 	Snapshots map[string]struct {
 		AsOf            string   `json:"asof"`
 		LeadCount       int      `json:"lead_count"`
+		AnchorSubjects  int      `json:"anchor_subjects"`
 		MissShare       float64  `json:"miss_share"`
 		SuccessCoverage float64  `json:"success_coverage"`
 		Leads           []string `json:"leads"`
 	} `json:"snapshots"`
-	Leads  []PlantedLead `json:"leads"`
-	Plants map[string]struct {
+	// CoverageStates are the base snapshot's anchor subjects and success coverage under each criteria state a hunt of a
+	// recording can be in: the confirmed hunt with any of the planted variants applied.
+	CoverageStates map[string]CoverageState `json:"coverage_states"`
+	Leads          []PlantedLead            `json:"leads"`
+	Plants         map[string]struct {
 		Domain string `json:"domain"`
 		Lead   bool   `json:"lead"`
 		Twin   string `json:"twin,omitempty"`
@@ -103,6 +120,17 @@ type VCPlanted struct {
 		Domain string `json:"domain"`
 	} `json:"high_value"`
 	Series map[string]json.RawMessage `json:"series"`
+}
+
+// CoverageState is one criteria state of the base snapshot, as the generator's SQL counts it.
+type CoverageState struct {
+	Applied         []string `json:"applied"`
+	Rev             uint32   `json:"rev"`
+	Sector          []string `json:"sector"`
+	Path            bool     `json:"path"`
+	AnchorSubjects  int      `json:"anchor_subjects"`
+	SuccessSubjects int      `json:"success_subjects"`
+	SuccessCoverage float64  `json:"success_coverage"`
 }
 
 // LoadVCPlanted reads planted.json.
@@ -258,12 +286,56 @@ func QuoteCited(rec Recording, domain string) bool {
 	return slices.ContainsFunc(rec.Leads, func(l Lead) bool { return l.Domain == domain && l.CitesQuote })
 }
 
-// CoverageDiff is how far the run's success coverage is from the SQL's (NaN when none was recorded).
-func CoverageDiff(p VCPlanted, snapshot string, c *HuntCoverage) float64 {
-	if c == nil {
+// CoverageLimit is how far a phase's success coverage may be from the SQL's.
+const CoverageLimit = 0.005
+
+// PhaseCoverage is one phase's success coverage against the SQL's for the criteria that phase ran under.
+type PhaseCoverage struct {
+	Phase string
+	// State names the planted state the phase's criteria are ("base", "V7", "V6+V7", ...), "" when they are none.
+	State     string
+	Want, Got float64
+	// Why is set when the phase cannot be compared: its criteria are no known state or it recorded no coverage.
+	Why string
+}
+
+// Diff is how far the phase is from the SQL (NaN when it cannot be compared).
+func (c PhaseCoverage) Diff() float64 {
+	if c.Why != "" {
 		return math.NaN()
 	}
-	return math.Abs(c.SuccessCoverage - p.Snapshots[snapshot].SuccessCoverage)
+	return math.Abs(c.Got - c.Want)
+}
+
+// OK says the phase can be compared and is within CoverageLimit.
+func (c PhaseCoverage) OK() bool { return c.Why == "" && c.Diff() < CoverageLimit }
+
+// CoverageByPhase compares every phase's published success coverage with the SQL's for that phase's own criteria: the
+// state whose revision, thesis sector conditions and founder path are the phase's. A phase whose criteria are none of
+// the states (another value, another variant, an edit) or that recorded no coverage cannot be compared and fails; so
+// does a recording that holds no phase.
+func (p VCPlanted) CoverageByPhase(phases []HuntPhase) []PhaseCoverage {
+	out := make([]PhaseCoverage, 0, len(phases))
+	for _, h := range phases {
+		c := PhaseCoverage{Phase: h.Phase}
+		key := ""
+		for _, k := range slices.Sorted(maps.Keys(p.CoverageStates)) {
+			st := p.CoverageStates[k]
+			if st.Rev == h.Rev && st.Path == h.Path && slices.Equal(st.Sector, h.Sector) {
+				key, c.Want = k, st.SuccessCoverage
+			}
+		}
+		switch {
+		case key == "":
+			c.Why = fmt.Sprintf("its criteria (revision %d, sector %v, founder path %t) are no state the fixture holds", h.Rev, h.Sector, h.Path)
+		case h.Coverage == nil:
+			c.State, c.Why = key, "no coverage recorded"
+		default:
+			c.State, c.Got = key, h.Coverage.SuccessCoverage
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // RunsToCover is the first run after which every expected lead has been published, 0 when one never was; and

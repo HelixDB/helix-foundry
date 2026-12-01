@@ -112,6 +112,9 @@ type dumpGoal struct {
 	ID       string          `json:"id"`
 	LastHunt json.RawMessage `json:"last_hunt"`
 	Variants json.RawMessage `json:"variants_json"`
+	// Criteria and CriteriaRev are the hunt's stored criteria and their revision at the phase.
+	Criteria    json.RawMessage `json:"criteria"`
+	CriteriaRev uint32          `json:"criteria_rev"`
 }
 
 // dumpVersion is a version's definition: what the engine plans the catalogue from.
@@ -601,6 +604,74 @@ type variantItem struct {
 	} `json:"state"`
 }
 
+// huntPhase reads a phase's hunt goal (the last of them, as the recording's own coverage always was): the criteria it
+// ran under and the coverage its last pass published. False when the phase holds no hunt goal.
+func huntPhase(name string, goals []dumpGoal) (HuntPhase, bool) {
+	var out HuntPhase
+	for _, g := range goals {
+		out = HuntPhase{Phase: name, Rev: g.CriteriaRev}
+		var lh struct {
+			SuccessCoverage float64 `json:"success_coverage"`
+			Reached         uint32  `json:"reached"`
+			Of              uint32  `json:"of"`
+			MissTests       uint32  `json:"miss_tests"`
+		}
+		if json.Unmarshal(g.LastHunt, &lh) == nil && len(g.LastHunt) > 2 {
+			out.Coverage = &HuntCoverage{SuccessCoverage: lh.SuccessCoverage, Reached: lh.Reached, Of: lh.Of, MissTests: lh.MissTests}
+		}
+		out.Sector, out.Path = criteriaShape(g.Criteria)
+	}
+	return out, out.Phase != ""
+}
+
+// criteriaShape reads what the planted variants change out of a hunt's stored criteria: the conditions on the thesis
+// sector ("<op> <value>", sorted, once each) in its Match criteria, and whether an alternative's anchor walks `founded`.
+func criteriaShape(raw json.RawMessage) (sector []string, path bool) {
+	type query struct {
+		Start struct {
+			Where []struct {
+				Op, Prop string
+				Value    json.RawMessage
+			}
+		}
+		Steps []struct{ Via string }
+	}
+	var c struct {
+		Match []struct{ Any []query }
+		Alts  []struct {
+			Anchor map[string]struct{ Any []query }
+		} `json:"alternatives"`
+	}
+	if json.Unmarshal(raw, &c) != nil {
+		return nil, false
+	}
+	for _, m := range c.Match {
+		for _, q := range m.Any {
+			for _, w := range q.Start.Where {
+				if w.Prop == "sector" {
+					v := string(w.Value)
+					var str string
+					if json.Unmarshal(w.Value, &str) == nil {
+						v = str
+					}
+					sector = append(sector, w.Op+" "+v)
+				}
+			}
+		}
+	}
+	for _, a := range c.Alts {
+		for _, anchor := range a.Anchor {
+			for _, q := range anchor.Any {
+				for _, st := range q.Steps {
+					path = path || st.Via == "founded"
+				}
+			}
+		}
+	}
+	sort.Strings(sector)
+	return slices.Compact(sector), path
+}
+
 func variantItems(g dumpGoal) []variantItem {
 	var items []variantItem
 	if json.Unmarshal(g.Variants, &items) != nil {
@@ -794,21 +865,21 @@ func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, err
 				}
 			}
 		}
-		for _, g := range last.Goals {
-			var lh struct {
-				SuccessCoverage float64 `json:"success_coverage"`
-				Reached         uint32  `json:"reached"`
-				Of              uint32  `json:"of"`
-				MissTests       uint32  `json:"miss_tests"`
+		for i, p := range phases {
+			if h, ok := huntPhase(e.Phases[i], p.Goals); ok {
+				rec.HuntPhases = append(rec.HuntPhases, h)
 			}
-			if json.Unmarshal(g.LastHunt, &lh) == nil && len(g.LastHunt) > 2 {
-				rec.Coverage = &HuntCoverage{SuccessCoverage: lh.SuccessCoverage, Reached: lh.Reached, Of: lh.Of, MissTests: lh.MissTests}
-			}
+		}
+		if h, ok := huntPhase(e.Phases[len(phases)-1], last.Goals); ok {
+			rec.Coverage = h.Coverage
 		}
 		if e.VariantsPhase != "" {
 			vp, err := LoadPhase(dir, e.VariantsPhase)
 			if err != nil {
 				return nil, err
+			}
+			if h, ok := huntPhase(e.VariantsPhase, vp.Goals); ok {
+				rec.HuntPhases = append(rec.HuntPhases, h)
 			}
 			// the run a variant was first pending in: the first phase whose goal row lists it (a variant only the variants
 			// phase lists was proposed after the last)

@@ -252,19 +252,19 @@ func HunterSelfTest(ctx context.Context, root string) score.Row {
 }
 
 // hunterRecordedRow scores the hunter on the VC model recording, where the harness above scores a scripted one: V6, V7
-// and X13 each proposed with the no-op hunter at 0 (plan §15 line 1527 "hunter V6, V7 and X13 variants proposed with the
-// no-op baseline at 0"), at least half of each proposed variant's new subjects in the planted intent (§14 line 1474), and
-// at most 3 variants proposed by a run. A recording with no variants scores 0 and fails. Precision is over the new
-// subjects the dry run sampled (findings.MaxVariantSamples of them at most).
+// and X13 each proposed (plan §15 line 1527), at least half of each proposed variant's new subjects in the planted
+// intent (§14 line 1474), and at most 3 variants proposed by a run. The no-op baseline at 0 is the harness's row: a
+// recording with no variants proposes none of the three and fails here. Precision is over the new subjects the dry run
+// sampled (findings.MaxVariantSamples of them at most).
 func hunterRecordedRow(planted score.VCPlanted, recs map[string]score.Recording) score.Row {
 	const gate = "Hunter, recorded model run: V6, V7, X13 proposed, >= 50% of new subjects in the intent, <= 3 variants a run"
-	const threshold = "all three proposed; >= 50%; <= 3 a run; no-op baseline 0"
+	const threshold = "all three proposed; >= 50%; <= 3 a run"
 	rec, ok := recs["vc.model"]
 	if !ok {
 		return score.Waiting(gate, threshold, recordHint+" (vc.model.json: the VC model recording)")
 	}
-	got, base := score.ScoreHunter(planted, rec.Variants), score.ScoreHunter(planted, nil)
-	pass := !base.Found["V6"] && !base.Found["V7"] && !base.Found["X13"] && !got.Excess
+	got := score.ScoreHunter(planted, rec.Variants)
+	pass := !got.Excess
 	var parts, detail []string
 	for _, id := range []string{"V6", "V7", "X13"} {
 		switch {

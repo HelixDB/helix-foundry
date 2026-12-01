@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -429,16 +428,40 @@ func vcLeadRows(planted score.VCPlanted, snapKey, label string, rec score.Record
 	rows = append(rows, score.Verdict("VC X-plants and dismissals not raised ("+label+")", "0", fmt.Sprint(len(hits)), len(hits) == 0, hits...))
 	if base {
 		quote := score.QuoteCited(rec, "eskmintsampleworks.example")
-		dc := score.CoverageDiff(planted, snapKey, rec.Coverage)
 		rows = append(rows, score.Verdict("VC V3 cites a Press span ("+label+")", "yes", fmt.Sprint(quote), quote))
-		ok := !math.IsNaN(dc) && dc < 0.005
-		measured := "no coverage recorded"
-		if !math.IsNaN(dc) {
-			measured = fmt.Sprintf("success coverage off by %.4f", dc)
-		}
-		rows = append(rows, score.Verdict("VC success coverage = SQL ("+label+")", "equal", measured, ok))
+		rows = append(rows, coverageRow(planted, label, rec))
 	}
 	return rows
+}
+
+// coverageRow holds every phase of a recording to the SQL's success coverage for that phase's own criteria: a hunt that
+// has confirmed a variant counts more anchor subjects than the one before it.
+func coverageRow(planted score.VCPlanted, label string, rec score.Recording) score.Row {
+	const gate = "VC success coverage = SQL ("
+	phases := planted.CoverageByPhase(rec.HuntPhases)
+	if len(phases) == 0 {
+		return score.Verdict(gate+label+")", "equal", "no phase with a hunt recorded", false)
+	}
+	var detail []string
+	off, worst := 0, 0.0
+	for _, c := range phases {
+		switch {
+		case c.Why != "":
+			off++
+			detail = append(detail, fmt.Sprintf("%s: %s", c.Phase, c.Why))
+		default:
+			worst = max(worst, c.Diff())
+			if !c.OK() {
+				off++
+			}
+			detail = append(detail, fmt.Sprintf("%s: criteria %s, success coverage %.4f, SQL %.4f", c.Phase, c.State, c.Got, c.Want))
+		}
+	}
+	measured := fmt.Sprintf("success coverage within %.4f of the SQL in all %d phases", worst, len(phases))
+	if off > 0 {
+		measured = fmt.Sprintf("%d of %d phases off the SQL's success coverage (largest difference %.4f)", off, len(phases), worst)
+	}
+	return score.Verdict(gate+label+")", "equal", measured, off == 0, detail...)
 }
 
 func vcSeriesRow(planted score.VCPlanted, rec score.Recording) score.Row {

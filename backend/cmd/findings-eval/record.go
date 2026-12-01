@@ -9,9 +9,9 @@ import (
 	"github.com/helixdb/helix-foundry/backend/cmd/findings-eval/score"
 )
 
-// recordCommand assembles the recordings of a stack run's dump into backend/findings/testdata/<fixture>, or with
+// recordCommand assembles the recordings of a stack run's dump into backend/findings/testdata/<fixture> (acme-model for the model path's Acme), or with
 // check compares them with what is there. It returns the process exit code.
-func recordCommand(p paths, dump string, check bool, prefix, engine string) int {
+func recordCommand(p paths, dump string, check bool, prefix, ai, engine string) int {
 	if dump == "" {
 		fmt.Fprintln(os.Stderr, "record needs --dump <directory>")
 		return 64
@@ -39,7 +39,11 @@ func recordCommand(p paths, dump string, check bool, prefix, engine string) int 
 		}
 		recs = renamed
 	}
-	changed, err := score.Write(filepath.Join(p.testdata, idx.Fixture), recs, check)
+	dir := idx.Fixture
+	if dir == "acme" && ai == "model" {
+		dir = "acme-model"
+	}
+	changed, err := score.Write(filepath.Join(p.testdata, dir), recs, check)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1

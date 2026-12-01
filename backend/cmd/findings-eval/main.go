@@ -50,6 +50,7 @@ func run(args []string) int {
 	runs := fs.Int("runs", 3, "hunter: runs allowed to propose the planted variants")
 	dump := fs.String("dump", "", "record: the directory the stack run dumped its phases to (index.json and <phase>.*.jsonl)")
 	check := fs.Bool("check", false, "record: compare with the recordings in testdata and write nothing; exit 1 when they differ")
+	ai := fs.String("ai", "none", "record: none or model, the path the dump was recorded on: the model path's Acme recording goes to testdata/acme-model, never over the no-AI one")
 	prefix := fs.String("prefix", "", "record: name the vc recordings from this prefix (5k for the 5k fixture) instead of vc")
 	only := fs.String("only", "", "replay: print only the signals whose family, key or words hold this text")
 	engine := fs.String("engine", cmp.Or(os.Getenv("FINDINGS_RECORD_ENGINE"), "ontology-agent"), "record: the ontology agent that plans each recording's catalogue (the build the stack ran): a binary, or docker:<image> to run that image's agent in a container")
@@ -75,7 +76,7 @@ func run(args []string) int {
 	case "swarm":
 		rows, err = swarmCommand(ctx, newPaths(r), *fixture, *rec, *scripted, *out, *trace, engineOf(*validate, *engine))
 	case "record":
-		return recordCommand(newPaths(r), *dump, *check, *prefix, *engine)
+		return recordCommand(newPaths(r), *dump, *check, *prefix, *ai, *engine)
 	case "labels":
 		switch {
 		case *worklistDir != "":
