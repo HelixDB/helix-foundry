@@ -231,7 +231,7 @@ func staleDrafts(e draftEval, rec draftRecord) []string {
 		maxOut, fits := draftOutput(rec.Pricer, ask)
 		model := &recorder{rec: &rec, used: map[string]int{}}
 		if fits {
-			draftCriteria(context.Background(), llm.Binding{Model: model, Pricer: rec.Pricer}, ask, maxOut, 0)
+			_, _, _, _ = draftCriteria(context.Background(), llm.Binding{Model: model, Pricer: rec.Pricer}, ask, maxOut, 0)
 		}
 		if !fits || model.unanswered > 0 {
 			stale = append(stale, d.ID)
