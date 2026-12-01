@@ -368,3 +368,15 @@ func TestAPathPastTheQueryBoundSaysHowManyThereAre(t *testing.T) {
 	_, err = findings.PathAlternative(c, from, "x", path, w.links)
 	require.ErrorContains(t, err, "16 queries")
 }
+
+func TestAPathStartsFromAnAlternativeNamedByItsAnchorToo(t *testing.T) {
+	for _, w := range worlds(t) {
+		from, path := pathOf(w)
+		anchor := map[string]string{"vc": "passed_deal", "acme": "cancelled_sub"}[w.name]
+		byName, err := findings.PathAlternative(w.crit, from, "x", path, w.links)
+		require.NoError(t, err)
+		byAnchor, err := findings.PathAlternative(w.crit, anchor, "x", path, w.links)
+		require.NoError(t, err)
+		require.Equal(t, byName, byAnchor, w.name)
+	}
+}

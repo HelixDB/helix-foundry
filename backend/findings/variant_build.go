@@ -99,7 +99,8 @@ func PathAlternative(c Criteria, from, name string, path []PathStep, links Links
 	var have []string
 	for i := range c.Alts {
 		have = append(have, c.Alts[i].Name)
-		if c.Alts[i].Name == from {
+		// the alternative by its name, or by the name of its anchor (a model often names the one it read)
+		if c.Alts[i].Name == from || c.Alts[i].Anchor.criterion().Name == from {
 			base = &c.Alts[i]
 		}
 	}
