@@ -42,7 +42,9 @@ type SelectIn struct {
 	Goals []Goal
 	// Open are identities with an open finding: their keys are measured first.
 	Open map[string]bool
-	// RunSeq rotates which family starts, so a wide catalogue is covered over runs.
+	// RunSeq is the plan's run_seq: it rotates which family starts (RunSeq mod 17, in the column order of
+	// model.FindingFamilies), so a wide catalogue is covered over runs. 0 starts at the first family: the first run of an
+	// ontology reads a catalogue in the plan's own order, whatever day it is asked on.
 	RunSeq int
 	// Last holds each key's newest stored measure (what Unchanged compares with).
 	Last  map[string]Measure
@@ -108,6 +110,11 @@ func BucketRollover(g Grain, last, asOf Day, ontologyID string) bool {
 //  4. the cycle times whose stored windows show a change (Shown);
 //  5. keys never measured, measured ones not read on the asked day, and those that were, each in families in a
 //     rotation starting at RunSeq mod 17, the cheapest first within a family.
+//
+// Any catalogue is covered in at most ceil(its keys within the per-family bounds / Max) runs of one load state after
+// another: a run goes on where the last stopped (keys never measured, then those not read on the asked day), so no
+// family waits more than that, whatever starts the rotation. With nothing measured yet the first run is the first Max
+// keys in the rotation's order, and RunSeq 0 makes that the families' column order.
 //
 // Per-family bounds hold; a measure whose load state is unchanged, and which is neither time-dependent nor
 // windowed, is Unchanged; series and cohorts re-measure only on a new load state or a bucket rollover.

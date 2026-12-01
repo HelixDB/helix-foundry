@@ -93,7 +93,7 @@ func (rc *runCtx) measure(ctx context.Context) error {
 		return err
 	}
 	sel := findings.Select(findings.SelectIn{
-		Guarded: guarded, Plan: candidates, Goals: rc.goals, Open: rc.open, RunSeq: int(rc.asked), Last: last, Shown: findings.ShownSpans(last, rc.open), State: rc.state, AsOf: rc.asked, OntologyID: rc.ont, Max: max,
+		Guarded: guarded, Plan: candidates, Goals: rc.goals, Open: rc.open, RunSeq: runSeq(len(pairs), rc.asked), Last: last, Shown: findings.ShownSpans(last, rc.open), State: rc.state, AsOf: rc.asked, OntologyID: rc.ont, Max: max,
 	})
 	rc.cnt.Selected = len(sel.Picked)
 	byKey := map[string]findings.Planned{}
@@ -156,6 +156,18 @@ func (rc *runCtx) measure(ctx context.Context) error {
 		return stopped
 	}
 	return nil
+}
+
+// runSeq is the plan's run_seq (§5 Selection), the number that rotates a run's family start: 0 for the first run of an
+// ontology, which has stored no measure yet, so every catalogue is read from its first family on, wherever the asked day
+// falls; the asked day after, which moves with each daily load. The sample company is always asked at its anchor, and
+// its later runs go on where the first stopped through the keys never measured, which come before the measured ones.
+// The plan's own counter of an ontology's runs is not stored.
+func runSeq(stored int, asked findings.Day) int {
+	if stored == 0 {
+		return 0
+	}
+	return int(asked)
 }
 
 // maxSegmentKeys bounds the segmented windows and source counts a run reads of those its keys plan, the segments of
