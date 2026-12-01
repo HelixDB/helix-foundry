@@ -154,8 +154,15 @@ func TestVariantSchemaHoldsTheFieldsTheParserDecodes(t *testing.T) {
 	delta := s["properties"].(map[string]any)["delta"].(map[string]any)
 	for name, c := range map[string]struct{ node, want any }{
 		"variant": {s, variantIn{}}, "delta": {delta, deltaIn{}}, "at": {delta["properties"].(map[string]any)["at"], condIn{}},
+		"set": {delta["properties"].(map[string]any)["set"].(map[string]any)["items"], setIn{}},
+		"via": {delta["properties"].(map[string]any)["via"].(map[string]any)["items"], viaIn{}},
 	} {
-		if got, want := propertyNames(t, c.node), jsonFields(c.want); !slices.Equal(got, want) {
+		want := jsonFields(c.want)
+		if name == "delta" {
+			// the stored deltas' whole query and alternative are written by code and scripts, never offered to a model
+			want = slices.DeleteFunc(want, func(f string) bool { return f == "query" || f == "alternative" })
+		}
+		if got := propertyNames(t, c.node); !slices.Equal(got, want) {
 			t.Errorf("%s: the schema has %v, the parser takes %v", name, got, want)
 		}
 	}

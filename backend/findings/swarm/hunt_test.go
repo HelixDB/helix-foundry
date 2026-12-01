@@ -117,9 +117,6 @@ func TestHunterRefusals(t *testing.T) {
 		{"a narrowing adds nothing by design", variantCall("exclude_values", obj{"at": thesisAt, "values": []any{"crypto devtools"}}, "narrow"), newSubjects(0), `"new":0`, ""},
 		{"a kind of its own", variantCall("add_lead", obj{"at": thesisAt}, "widen"), newSubjects(5), "kind is", "bad_input"},
 		{"a why of its own", variantCall("add_values", obj{"at": thesisAt, "values": []any{"x"}}, "because"), newSubjects(5), "why is", "bad_input"},
-		{"narrow on a widening", variantCall("add_values", obj{"at": thesisAt, "values": []any{"x"}}, "narrow"), newSubjects(5), "does not fit", "bad_input"},
-		{"path on a widening", variantCall("add_values", obj{"at": thesisAt, "values": []any{"x"}}, "path"), newSubjects(5), "does not fit", "bad_input"},
-		{"widening that narrows", variantCall("exclude_values", obj{"at": thesisAt, "values": []any{"x"}}, "widen"), newSubjects(5), "does not fit", "bad_input"},
 		{"no place", variantCall("add_values", obj{"values": []any{"x"}}, "widen"), newSubjects(5), "needs at", "bad_input"},
 		{"no values", variantCall("add_values", obj{"at": thesisAt, "values": []any{}}, "widen"), newSubjects(5), "values", "bad_input"},
 		{"eleven values", variantCall("add_values", obj{"at": thesisAt, "values": []any{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}}, "widen"), newSubjects(5), "values", "bad_input"},
@@ -128,9 +125,10 @@ func TestHunterRefusals(t *testing.T) {
 		{"a condition that does not exist", variantCall("add_values", obj{"at": obj{"criterion": "thesis", "branch": 0, "step": -1, "cond": 9}, "values": []any{"x"}}, "widen"), newSubjects(5), "refused", "bad_delta"},
 		{"dropping an anchor's condition", variantCall("drop_condition", obj{"at": obj{"criterion": "passed_deal", "branch": 0, "step": 0, "cond": 0}}, "widen"), newSubjects(5), "refused", "bad_delta"},
 		{"a query that is not the criterion's shape", variantCall("add_any", obj{"criterion": "thesis", "query": json.RawMessage(round)}, "widen"), newSubjects(5), "refused", "check"},
-		{"add_any needs a query", variantCall("add_any", obj{"criterion": "thesis"}, "widen"), newSubjects(5), "needs a criterion", "bad_input"},
+		{"add_any needs a criterion", variantCall("add_any", obj{"set": []any{}}, "widen"), newSubjects(5), "needs a criterion", "bad_input"},
+		{"add_any needs conditions to set", variantCall("add_any", obj{"criterion": "thesis"}, "widen"), newSubjects(5), "sets 1 to 4 conditions", "bad_delta"},
 		{"an alternative that is not one", variantCall("add_alternative", obj{"alternative": obj{"name": "x"}}, "path"), newSubjects(5), "not one", "bad_input"},
-		{"add_alternative needs one", variantCall("add_alternative", obj{}, "path"), newSubjects(5), "needs an alternative", "bad_input"},
+		{"add_alternative needs an alternative to start from", variantCall("add_alternative", obj{}, "path"), newSubjects(5), "no alternative", "bad_delta"},
 		{"a query that duplicates one", variantCall("add_any", obj{"criterion": "thesis", "query": json.RawMessage(thesisQuery)}, "widen"), newSubjects(0), "adds no subject", "adds_nothing"},
 		{"unknown fields", use("variant", `{"delta":{"kind":"add_values"},"why":"widen","lead":"c-1"}`), newSubjects(5), "not what the tool takes", "bad_input"},
 		{"a dry run that fails", variantCall("add_values", obj{"at": thesisAt, "values": []any{"x"}}, "widen"), dryFunc(func(context.Context, findings.GoalID, findings.Criteria) (findings.DryRun, error) {
@@ -156,6 +154,31 @@ func TestHunterRefusals(t *testing.T) {
 			}
 			if len(res.Variants) != 0 || len(res.Refused) != 1 || res.Refused[0] != tt.reason {
 				t.Fatalf("variants %d refused %v", len(res.Variants), res.Refused)
+			}
+		})
+	}
+}
+
+// The label of a variant is code's, from the kind of its delta: a model that writes a label that does not fit is not refused
+// for it.
+func TestAVariantIsLabelledByItsKind(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		call llm.ToolUse
+		want findings.VariantWhy
+	}{
+		{"narrow on a widening", variantCall("add_values", obj{"at": thesisAt, "values": []any{"x"}}, "narrow"), findings.WhyWiden},
+		{"path on a widening", variantCall("add_values", obj{"at": thesisAt, "values": []any{"x"}}, "path"), findings.WhyWiden},
+		{"a synonym stays one", variantCall("add_values", obj{"at": thesisAt, "values": []any{"x"}}, "synonym"), findings.WhySynonym},
+		{"widen on an exclusion", variantCall("exclude_values", obj{"at": thesisAt, "values": []any{"x"}}, "widen"), findings.WhyNarrow},
+		{"no label", use("variant", `{"delta":{"kind":"add_values","at":{"criterion":"thesis","branch":0,"step":-1,"cond":0},"values":["x"]}}`), findings.WhyWiden},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ask := &scripted{steps: []step{turn(1, 1, tt.call), turn(1, 1, use("done", `{"reason":"found"}`))}}
+			env, _, _ := huntEnv(t, ask, newSubjects(5))
+			res, err := hunt(t, env, HuntContext{})
+			if err != nil || len(res.Variants) != 1 || res.Variants[0].Why != tt.want {
+				t.Fatalf("%+v %v", res.Variants, err)
 			}
 		})
 	}
