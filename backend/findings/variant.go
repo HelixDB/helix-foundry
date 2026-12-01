@@ -116,6 +116,9 @@ type DryRun struct {
 	// NewBy is how many of the new subjects each query the variant changes names, in the order of ChangesFrom (empty
 	// when the dry run does not count them): a value of a widening whose query names none costs a query for nothing.
 	NewBy []uint32
+	// Cut says, per changed query like NewBy, that the dry run did not read every subject the query names (its pages or the
+	// subjects it may screen ran out, or the query names nothing it reads): a NewBy of 0 there is unknown, not none.
+	Cut []bool
 }
 
 // MaxVariantSamples is how many samples a dry run names.

@@ -323,46 +323,21 @@ func TestHunterCadence(t *testing.T) {
 		fx.run(model.FoundryFindingsHunt)
 		assert.Zero(t, s.hunts)
 	})
-	t.Run("a narrowing takes the place of the widening that finds the fewest new subjects when three are pending", func(t *testing.T) {
+	t.Run("a pending variant is never removed to make room for a narrowing", func(t *testing.T) {
 		fx := huntFixture(t, plantedWorld())
 		week(fx)
 		pending := func(fp string, n int) string {
 			return fmt.Sprintf(`{"fingerprint":%q,"why":"widen","new":%d,"state":{"k":"pending"}}`, fp, n)
 		}
-		fx.db.hunts[0].Goal.Variants = json.RawMessage("[" + pending("a", 5) + "," + pending("b", 1) + "," + pending("c", 3) + "]")
+		held := "[" + pending("a", 5) + "," + pending("b", 1) + "," + pending("c", 3) + "]"
+		fx.db.hunts[0].Goal.Variants = json.RawMessage(held)
 		s := allowedAI(fx)
-		s.hunt = func(context.Context, Env, HuntIn) (HuntOut, error) {
-			return HuntOut{Variants: []StoredVariant{{Fingerprint: "n", Doc: json.RawMessage(`{"fingerprint":"n","why":"narrow","new":0}`)}, {Fingerprint: "w", Doc: json.RawMessage(`{"fingerprint":"w","why":"widen","new":9}`)}}, End: "done"}, nil
-		}
-		fx.run(model.FoundryFindingsHunt)
-		require.NotNil(t, fx.db.huntsDone[0].Variants)
-		var held storedVariants
-		require.NoError(t, json.Unmarshal(*fx.db.huntsDone[0].Variants, &held))
-		var got []string
-		for _, f := range held.fields() {
-			got = append(got, f.Fingerprint)
-		}
-		assert.Equal(t, []string{"a", "c", "n"}, got, "b (1 new) made room for the narrowing; the widening w finds no place beside three")
-	})
-	t.Run("of two widenings that find as few, the newer makes room for the narrowing", func(t *testing.T) {
-		fx := huntFixture(t, plantedWorld())
-		week(fx)
-		pending := func(fp string, n int) string {
-			return fmt.Sprintf(`{"fingerprint":%q,"why":"widen","new":%d,"state":{"k":"pending"}}`, fp, n)
-		}
-		fx.db.hunts[0].Goal.Variants = json.RawMessage("[" + pending("a", 2) + "," + pending("b", 1) + "," + pending("c", 1) + "]")
-		s := allowedAI(fx)
-		s.hunt = func(context.Context, Env, HuntIn) (HuntOut, error) {
+		s.hunt = func(_ context.Context, _ Env, in HuntIn) (HuntOut, error) {
+			assert.Equal(t, []string{"a", "b", "c"}, in.Pending, "the hunter is told which places are held")
 			return HuntOut{Variants: []StoredVariant{{Fingerprint: "n", Doc: json.RawMessage(`{"fingerprint":"n","why":"narrow","new":0}`)}}, End: "done"}, nil
 		}
 		fx.run(model.FoundryFindingsHunt)
-		var held storedVariants
-		require.NoError(t, json.Unmarshal(*fx.db.huntsDone[0].Variants, &held))
-		var got []string
-		for _, f := range held.fields() {
-			got = append(got, f.Fingerprint)
-		}
-		assert.Equal(t, []string{"a", "b", "n"}, got)
+		assert.Nil(t, fx.db.huntsDone[0].Variants, "the goal's variants are not rewritten: none of the three is removed, the narrowing is not stored")
 	})
 	t.Run("a variant already held is not kept again, and three are the most pending", func(t *testing.T) {
 		fx := huntFixture(t, plantedWorld())

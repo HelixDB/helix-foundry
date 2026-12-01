@@ -149,6 +149,9 @@ func PathAlternative(c Criteria, from, name string, path []PathStep, links Links
 	if base.Success != nil {
 		extra++
 	}
+	for _, ab := range base.Absent {
+		extra += len(ab.Any)
+	}
 	if len(c.Alts) >= MaxAlternatives {
 		return AddAlternative{}, fmt.Errorf("the criteria hold %d alternatives, the most there can be", MaxAlternatives)
 	}
@@ -193,6 +196,9 @@ func PathAlternative(c Criteria, from, name string, path []PathStep, links Links
 	}
 	if base.Success != nil {
 		alt.Success = &Success{Criterion{Name: unique(alt.Name + "_success"), Any: []json.RawMessage{slices.Clone(base.Success.Any[0])}}, base.Success.Date}
+	}
+	for _, ab := range base.Absent {
+		alt.Absent = append(alt.Absent, Criterion{Name: unique(alt.Name + "_" + ab.Name), Any: slices.Clone(ab.Any)})
 	}
 	return AddAlternative{Alternative: alt}, nil
 }

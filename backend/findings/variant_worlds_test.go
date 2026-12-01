@@ -178,25 +178,57 @@ func TestEveryDeltaKindCompilesToCriteriaCheckAccepts(t *testing.T) {
 	}
 }
 
-// The VC hunt holds 13 of the 16 queries a criteria may hold: a synonym (+1) and a path (+2) both fit, in either order.
-func TestAPathAndASynonymFitBesideEachOther(t *testing.T) {
-	w := worlds(t)[0]
-	from, path := pathOf(w)
-	synonym := findings.AddValues{At: findings.CondAt{Criterion: "thesis_sector", Step: -1}, Values: []json.RawMessage{str("Developer Tools")}}
-	pathD, err := findings.PathAlternative(w.crit, from, "founder_path", path, w.links)
-	require.NoError(t, err)
-	for name, order := range map[string][]findings.Delta{"synonym first": {synonym, pathD}, "path first": {pathD, synonym}} {
-		t.Run(name, func(t *testing.T) {
-			c := w.crit
-			for _, d := range order {
-				var err error
-				c, err = d.Apply(c)
-				require.NoError(t, err)
+// A path copies the absences of the alternative it walks, so a confirmed route never raises a subject the original
+// would have set aside (a company the fund invested in).
+func TestAPathCarriesTheAbsencesOfTheAlternativeItCopies(t *testing.T) {
+	for _, w := range worlds(t) {
+		t.Run(w.name, func(t *testing.T) {
+			from, path := pathOf(w)
+			d, err := findings.PathAlternative(w.crit, from, "other", path, w.links)
+			require.NoError(t, err)
+			var base findings.Alternative
+			for _, a := range w.crit.Alts {
+				if a.Name == from {
+					base = a
+				}
 			}
-			_, err = c.Check(w.schema)
+			got := d.Alternative
+			require.NotEmpty(t, base.Absent)
+			require.Len(t, got.Absent, len(base.Absent))
+			for i, ab := range base.Absent {
+				require.Equal(t, ab.Any, got.Absent[i].Any, "the same queries: they start at the subject, whatever path reached it")
+				require.NotEqual(t, ab.Name, got.Absent[i].Name)
+			}
+			out, err := d.Apply(w.crit)
+			require.NoError(t, err)
+			_, err = out.Check(w.schema)
 			require.NoError(t, err)
 		})
 	}
+}
+
+// The VC hunt holds 13 of the 16 queries a criteria may hold: a synonym is +1 (14), a path with the absence of the
+// alternative it copies +3 (16), and both are 17: whichever is confirmed first, the other is refused, saying what it
+// needs, and nothing is trimmed to make it fit.
+func TestAPathAndASynonymDoNotBothFitTheVCHunt(t *testing.T) {
+	w := worlds(t)[0]
+	from, path := pathOf(w)
+	queries := func(c findings.Criteria) int { return int(c.QueryRoom()["queries"].(int)) }
+	synonym := findings.AddValues{At: findings.CondAt{Criterion: "thesis_sector", Step: -1}, Values: []json.RawMessage{str("Developer Tools")}}
+	pathD, err := findings.PathAlternative(w.crit, from, "founder_path", path, w.links)
+	require.NoError(t, err)
+	require.Equal(t, 13, queries(w.crit))
+	withSynonym, err := synonym.Apply(w.crit)
+	require.NoError(t, err)
+	require.Equal(t, 14, queries(withSynonym))
+	withPath, err := pathD.Apply(w.crit)
+	require.NoError(t, err)
+	require.Equal(t, 16, queries(withPath))
+
+	_, err = findings.PathAlternative(withSynonym, from, "founder_path", path, w.links)
+	require.ErrorContains(t, err, "the criteria hold 14 queries of at most 16, and a path alternative needs 3 more")
+	_, err = synonym.Apply(withPath)
+	require.ErrorContains(t, err, "no value, there is no room")
 }
 
 func TestADeltaThatPassesABoundIsRefusedWithTheRoom(t *testing.T) {
@@ -357,7 +389,7 @@ func TestLinksComeFromTheCatalogue(t *testing.T) {
 	require.Equal(t, findings.Links{"founded": {From: []string{"Person"}, To: []string{"Company"}}}, links)
 }
 
-// Two synonyms (+2) leave the VC hunt 15 queries: a path needs 2 more, past the 16 a criteria may hold.
+// Two synonyms (+2) and a region (+1) leave the VC hunt 16 queries: a path needs 3 more, past the 16 a criteria may hold.
 func TestAPathPastTheQueryBoundSaysHowManyThereAre(t *testing.T) {
 	w := worlds(t)[0]
 	from, path := pathOf(w)

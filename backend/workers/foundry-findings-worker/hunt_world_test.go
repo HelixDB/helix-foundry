@@ -59,6 +59,7 @@ type company struct {
 	devtools   bool
 	sub        string // a sub-sector of devtools the thesis can name ("=") or leave out ("!=")
 	synonym    bool   // fits when the thesis also names "devtools2"
+	synonym3   bool   // fits when the thesis also names "devtools3"
 	passed     string // the day it was passed on, or ""
 	known      string // the day the fund's CRM first held it, or ""
 	deal       bool   // whether a deal exists (for "never met")
@@ -129,7 +130,7 @@ func criterion(item string) string {
 func (c company) presence(crit, value string) (string, bool) {
 	switch crit {
 	case "thesis":
-		return "2022-01-01", c.devtools && value != "devtools2" || c.synonym && value == "devtools2"
+		return "2022-01-01", c.devtools && value != "devtools2" && value != "devtools3" || c.synonym && value == "devtools2" || c.synonym3 && value == "devtools3"
 	case "passed_deal":
 		return c.passed, c.passed != ""
 	case "later_round", "later_round_known":
@@ -235,7 +236,7 @@ func (w *world) answer(item string) (string, bool) {
 	thesis := func(c company) bool {
 		for _, wc := range read.Query.Start.Where {
 			v := fmt.Sprint(wc.Value)
-			holds := v == "devtools" && c.devtools || v == "devtools2" && c.synonym || v != "" && v == c.sub && c.devtools
+			holds := v == "devtools" && c.devtools || v == "devtools2" && c.synonym || v == "devtools3" && c.synonym3 || v != "" && v == c.sub && c.devtools
 			if wc.Op == "!=" {
 				holds = !(v != "" && v == c.sub)
 			}

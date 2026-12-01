@@ -252,8 +252,9 @@ const maxMatchSubjects = 1000
 // pass screened, the values of the props its Match conditions test ("sector: <value>"). A dismissed lead keeps only
 // the hash of its identity (plan §3), so the values are read again: the screened subjects are read in pages of a
 // hundred, their identity hashed as a lead's is, and those whose hash is a dismissed lead's say what they match on.
-// The pass's reads are the same load's. A read that fails leaves the leads with their reason only.
-func (rc *runCtx) dismissedLeads(ctx context.Context, h findings.Hunt, subjects []string, ex []model.FoundryLeadExclusion) ([]DismissedLead, error) {
+// The pass's reads are the same load's, and count in the hunter's request budget. A read that fails, or that the budget
+// refuses, leaves the leads with their reason only.
+func (rc *runCtx) dismissedLeads(ctx context.Context, h findings.Hunt, subjects []string, ex []model.FoundryLeadExclusion, dry *dryRunner) ([]DismissedLead, error) {
 	out := make([]DismissedLead, len(ex))
 	at := map[string][]int{}
 	for i, e := range ex {
@@ -287,7 +288,7 @@ func (rc *runCtx) dismissedLeads(ctx context.Context, h findings.Hunt, subjects 
 			"return": map[string]any{"rows": map[string]any{"columns": columns, "limit": findings.ScreenPage, "order_by": map[string]any{"at": 0, "prop": orderBy, "desc": true}}},
 		}}))
 	}
-	res, err := rc.readAll(ctx, items)
+	res, err := dry.read(ctx, items)
 	var re *ReadError
 	switch {
 	case errors.Is(err, ErrStale):

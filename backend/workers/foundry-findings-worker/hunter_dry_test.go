@@ -101,6 +101,21 @@ func TestADryRunCountsTheNewSubjectsOfEachAddedQuery(t *testing.T) {
 	w.companies = append(w.companies, company{id: "c7", domain: "seven.example", synonym: true, passed: "2023-05-05", round: "2025-03-03"})
 	dry := dryOf(t, w, findings.AddValues{At: findings.CondAt{Criterion: "thesis", Step: -1}, Values: []json.RawMessage{str("devtools2"), str("nobody")}})
 	assert.Equal(t, []uint32{1, 0}, dry.NewBy)
+	assert.Equal(t, []bool{false, false}, dry.Cut, "both queries were read in full: the second names nothing new")
+}
+
+// The dry run screens at most 200 subjects. A value whose query names more than were screened, or names subjects past the
+// cap, is cut: its count of new subjects is a floor and a 0 there is unknown, not idle.
+func TestADryRunMarksTheQueriesItDidNotReadInFull(t *testing.T) {
+	w := plantedWorld()
+	for i := range 230 { // the first value names more subjects than the dry run screens
+		w.companies = append(w.companies, company{id: fmt.Sprintf("s%03d", i), domain: fmt.Sprintf("s%03d.example", i), synonym: true})
+	}
+	w.companies = append(w.companies, company{id: "c7", domain: "seven.example", synonym3: true, passed: "2023-05-05", round: "2025-03-03"})
+	dry := dryOf(t, w, findings.AddValues{At: findings.CondAt{Criterion: "thesis", Step: -1}, Values: []json.RawMessage{str("devtools2"), str("devtools3")}})
+	require.Len(t, dry.NewBy, 2)
+	assert.Equal(t, uint32(0), dry.NewBy[1], "the second value's subject was never screened")
+	assert.Equal(t, []bool{true, true}, dry.Cut)
 }
 
 // A widening costs the requests of the variant's screen of the subjects its new query names and the confirmed criteria's screen of those that pass.
@@ -127,4 +142,25 @@ func TestAWideningsDryRunReadsLittle(t *testing.T) {
 	}
 	fx.run(model.FoundryFindingsHunt)
 	assert.LessOrEqual(t, used, 40, "two pages of the variant's screen, one of the confirmed criteria's")
+}
+
+// Every Helix request the hunter makes counts in its budget and in what it reports: the reads that tell it what dismissed
+// leads matched on, and its own reads, beside its dry runs'.
+func TestTheHuntersContextAndOwnReadsCountAsItsRequests(t *testing.T) {
+	w := plantedWorld()
+	w.get("c1").sub = "crypto"
+	fx := huntFixture(t, w)
+	fx.db.hunts[0].Weekly = true
+	fx.db.exclusions = []model.FoundryLeadExclusion{{GoalID: huntGoalID, SubjectHash: store.FoundrySubjectHash("Company", "one.example"), Reason: model.DismissNotAFit}}
+	s := withSwarm(fx, &scriptedSwarm{})
+	var opening, afterReads int
+	s.hunt = func(ctx context.Context, env Env, in HuntIn) (HuntOut, error) {
+		opening = env.Dry.(*dryRunner).Requests()
+		_, _ = env.Reader.Read(ctx, []json.RawMessage{json.RawMessage(`{"query":{}}`), json.RawMessage(`{"query":{}}`), json.RawMessage(`{"query":{}}`)})
+		afterReads = env.Dry.(*dryRunner).Requests()
+		return HuntOut{End: "done"}, nil
+	}
+	fx.run(model.FoundryFindingsHunt)
+	assert.Equal(t, 1, opening, "the one page of subjects read for what the dismissed lead matched on")
+	assert.Equal(t, opening+3, afterReads, "three items of the hunter's own read")
 }

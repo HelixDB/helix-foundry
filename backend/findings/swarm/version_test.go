@@ -13,7 +13,7 @@ import (
 // must name one set of bytes.
 var pinnedPrompts = map[string]string{
 	"swarm.v2":  "81ef5634d8a33b6d41ec864e5367f0a743cb88505567e29487f34b59737c3411",
-	"hunter.v5": "6d76a88ccac9899d4477f8c41c8a165fd47ebb91dd3e883ded4919ea27dc8434",
+	"hunter.v6": "f5429d72e1b26ca0420c9eab2a04ecdc6474839ac4e07e25b20a28484f975c84",
 }
 
 // promptDigest is a digest of what a lens or a refuter is told before any data: each lens's system prompt and tool

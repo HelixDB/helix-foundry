@@ -148,7 +148,7 @@ func TestAHunterThatKeptNoVariantSaysWhy(t *testing.T) {
 	end := fx.db.lastFinish(t)
 	require.Equal(t, model.FoundryFindingsPublished, end.Status, end.Error)
 
-	want := `"hunter":{"stop":"answered","done":"nothing_new","calls":2,"reads":0,"tried":1,"refused":["bad_input"],"prompt":"hunter.v5","attempts":[{"kind":"unreadable","outcome":"bad_input"}]}`
+	want := `"hunter":{"stop":"answered","done":"nothing_new","calls":2,"reads":0,"tried":1,"refused":["bad_input"],"prompt":"hunter.v6","attempts":[{"kind":"unknown","outcome":"bad_input"}]}`
 	assert.Contains(t, string(end.Coverage), want)
 	require.Len(t, fx.db.huntsDone, 1)
 	assert.Contains(t, string(fx.db.huntsDone[0].Last), want)

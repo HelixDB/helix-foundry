@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/findings/swarm"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -86,7 +87,6 @@ type storedVariants []json.RawMessage
 type variantFields struct {
 	Fingerprint string          `json:"fingerprint"`
 	Why         string          `json:"why"`
-	New         uint32          `json:"new"`
 	Words       json.RawMessage `json:"words"`
 	State       struct {
 		K string `json:"k"`
@@ -106,8 +106,9 @@ func (v storedVariants) fields() []variantFields {
 	return out
 }
 
-// maxPendingVariants is how many variants a goal holds pending.
-const maxPendingVariants = 3
+// maxPendingVariants is how many variants a goal holds pending (§6: at most three kept). A pending variant leaves only by
+// a person's confirm or dismissal, or because the criteria it was proposed on are gone.
+const maxPendingVariants = swarm.MaxVariantsKept
 
 // fingerprints are those of every variant the goal holds, in whatever state: none is proposed twice.
 func (v storedVariants) fingerprints() map[string]bool {
@@ -116,30 +117,6 @@ func (v storedVariants) fingerprints() map[string]bool {
 		out[f.Fingerprint] = true
 	}
 	return out
-}
-
-// makeRoomForNarrowing frees a place for a variant that narrows the criteria from what people dismissed: when the pending
-// ones are at their most, the widening that finds the fewest new subjects goes, the newest of equals (a narrowing finds none, so a person would
-// never see it beside three widenings). It says whether there is room now.
-func (v *storedVariants) makeRoomForNarrowing() bool {
-	if v.pendingCount() < maxPendingVariants {
-		return true
-	}
-	weakest, fewest := -1, uint32(0)
-	for i, raw := range *v {
-		var f variantFields
-		if json.Unmarshal(raw, &f) != nil || !f.pending() || f.Why == "narrow" {
-			continue
-		}
-		if weakest < 0 || f.New <= fewest { // among equals the newest goes: the older was kept by earlier passes
-			weakest, fewest = i, f.New
-		}
-	}
-	if weakest < 0 {
-		return false
-	}
-	*v = slices.Delete(slices.Clone(*v), weakest, weakest+1)
-	return true
 }
 
 // pendingCount is how many variants wait for a person.

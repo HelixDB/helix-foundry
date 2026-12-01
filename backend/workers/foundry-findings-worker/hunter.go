@@ -63,7 +63,10 @@ func (rc *runCtx) hunter(ctx context.Context, d model.FoundryHuntDue, g findings
 	if err != nil {
 		return err
 	}
-	if in.Dismissed, err = rc.dismissedLeads(ctx, h, p.subjects, exclusions); err != nil {
+	// every Helix request of the hunter, the context's and the model's own reads included, counts against its budget
+	dry := env.Dry.(*dryRunner)
+	env.Reader = countedReader{inner: env.Reader, d: dry}
+	if in.Dismissed, err = rc.dismissedLeads(ctx, h, p.subjects, exclusions, dry); err != nil {
 		return err
 	}
 	matched := 0
@@ -108,10 +111,8 @@ func (rc *runCtx) hunter(ctx context.Context, d model.FoundryHuntDue, g findings
 		if known := held.fingerprints(); known[v.Fingerprint] {
 			continue
 		}
-		var f variantFields
-		_ = json.Unmarshal(v.Doc, &f)
-		if f.Why == "narrow" && !held.makeRoomForNarrowing() || f.Why != "narrow" && held.pendingCount() >= maxPendingVariants {
-			continue
+		if held.pendingCount() >= maxPendingVariants {
+			continue // the hunter was told there was no room; a pending variant is never removed to make one
 		}
 		held = append(held, v.Doc)
 		out.Variants++
@@ -184,14 +185,7 @@ func (rc *runCtx) refuteLeads(ctx context.Context, g findings.Goal, p *pass) err
 // criteria do not; at most five are named.
 func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant findings.Criteria) (findings.DryRun, error) {
 	rc := d.rc
-	// readItems is rc.readAll within the hunter's request budget: a dry run that would pass it reads nothing more
-	readItems := func(items []json.RawMessage) ([]findings.Outcome, error) {
-		if d.used+len(items) > cmp.Or(d.limit, swarm.MaxHunterRequests) {
-			return nil, swarm.ErrDryBudget
-		}
-		d.used += len(items)
-		return rc.readAll(ctx, items)
-	}
+	readItems := func(items []json.RawMessage) ([]findings.Outcome, error) { return d.read(ctx, items) }
 	g, ok := rc.goalOf(string(goal))
 	if !ok {
 		return findings.DryRun{}, fmt.Errorf("goal %s is not an active hunt", goal)
@@ -205,25 +199,26 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 			subjects = append(subjects, id)
 		}
 	}
-	// pages reads a query's rows, up to three pages, and names the entities in their first column
+	// pages reads a query's rows, up to three pages, and names the entities in their first column; it says whether it
+	// read them all (a short page ends the query)
 	var named []string // what the query being read names, for the dry run's count by query
-	pages := func(query json.RawMessage) error {
+	pages := func(query json.RawMessage) (bool, error) {
 		for page := range uint(3) {
 			read, err := findings.PageRead(query, findings.SeedPage, page*findings.SeedPage)
 			if err != nil {
-				return err
+				return false, err
 			}
 			res, err := readItems([]json.RawMessage{read})
 			if err != nil {
-				return err
+				return false, err
 			}
 			a, ok := res[0].(findings.Answered)
 			if !ok {
-				return nil
+				return false, nil
 			}
 			rows, _, err := a.Rows()
 			if err != nil {
-				return nil
+				return false, nil
 			}
 			for _, row := range rows {
 				var e findings.EntityRef
@@ -232,36 +227,48 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 					named = append(named, e.ID)
 				}
 			}
-			if len(rows) < findings.SeedPage || len(subjects) >= 2*findings.ScreenPage {
-				return nil
+			if len(rows) < findings.SeedPage {
+				return true, nil
+			}
+			if len(subjects) >= 2*findings.ScreenPage {
+				return false, nil
 			}
 		}
-		return nil
+		return false, nil
 	}
 	// The subjects a variant can change the verdict of are those its changed queries name: a new query of a match or an
 	// anchor names the subjects it adds; a narrowing names the rows it leaves out. A changed success, which names every
 	// company with such a round, is seen through the anchors' first pages, as is the change of nothing a query names.
 	changedSuccess := map[string]bool{}
-	var namedBy [][]string
+	type queryNamed struct {
+		ids []string
+		cut bool // the query's rows were not all read: what it names is a floor
+	}
+	var namedBy []queryNamed
 	narrowing := false
 	for _, ch := range variant.ChangesFrom(confirmed) {
 		named = nil
 		narrowing = narrowing || len(ch.Left) > 0
+		whole := false
 		switch {
 		case len(ch.Left) > 0:
+			whole = true
 			for _, q := range ch.Left {
-				if err := pages(q); err != nil {
+				all, err := pages(q)
+				if err != nil {
 					return findings.DryRun{}, err
 				}
+				whole = whole && all
 			}
 		case ch.Role == findings.RoleMatch || ch.Role == findings.RoleAnchor:
-			if err := pages(ch.Query); err != nil {
+			var err error
+			if whole, err = pages(ch.Query); err != nil {
 				return findings.DryRun{}, err
 			}
 		case ch.Role == findings.RoleSuccess:
 			changedSuccess[ch.Criterion] = true
 		}
-		namedBy = append(namedBy, named)
+		namedBy = append(namedBy, queryNamed{named, !whole})
 	}
 	// a success that changed in an alternative the confirmed criteria hold is seen through that alternative's anchors; one
 	// that came with a new alternative is seen through the new anchor's own rows
@@ -378,15 +385,20 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 			}
 		}
 	}
-	// the new subjects each changed query names: a value of a widening that names none is a query the criteria need not hold
-	for _, ids := range namedBy {
+	// the new subjects each changed query names: a value of a widening that names none is a query the criteria need not
+	// hold, unless some of what it names was not read or not screened, which leaves its count a floor
+	for _, q := range namedBy {
 		var n uint32
-		for _, id := range slices.Compact(slices.Sorted(slices.Values(ids))) {
-			if withVariant[id] && !withConfirmed[id] {
+		cut := q.cut
+		for _, id := range slices.Compact(slices.Sorted(slices.Values(q.ids))) {
+			switch {
+			case !seen[id]:
+				cut = true
+			case withVariant[id] && !withConfirmed[id]:
 				n++
 			}
 		}
-		dry.NewBy = append(dry.NewBy, n)
+		dry.NewBy, dry.Cut = append(dry.NewBy, n), append(dry.Cut, cut)
 	}
 	return dry, nil
 }
@@ -400,8 +412,28 @@ type dryRunner struct {
 	confirmed map[string]bool
 }
 
-// Requests is how many Helix requests the dry runs made (swarm.RequestCounter).
+// Requests is how many Helix requests the hunter made: its dry runs', its context's and its own reads' (swarm.RequestCounter).
 func (d *dryRunner) Requests() int { return d.used }
+
+// read is rc.readAll within the hunter's request budget: a read that would pass it reads nothing more.
+func (d *dryRunner) read(ctx context.Context, items []json.RawMessage) ([]findings.Outcome, error) {
+	if d.used+len(items) > cmp.Or(d.limit, swarm.MaxHunterRequests) {
+		return nil, swarm.ErrDryBudget
+	}
+	d.used += len(items)
+	return d.rc.readAll(ctx, items)
+}
+
+// countedReader is the hunter's Reader: the requests of its own reads count in its budget.
+type countedReader struct {
+	inner Reader
+	d     *dryRunner
+}
+
+func (r countedReader) Read(ctx context.Context, items []json.RawMessage) (Reply, error) {
+	r.d.used += len(items)
+	return r.inner.Read(ctx, items)
+}
 
 // attemptLines are the hunter's variant calls for the log, with what the model was told of each.
 func attemptLines(as []HunterAttempt) []string {
