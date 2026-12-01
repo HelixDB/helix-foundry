@@ -102,3 +102,29 @@ func TestADryRunCountsTheNewSubjectsOfEachAddedQuery(t *testing.T) {
 	dry := dryOf(t, w, findings.AddValues{At: findings.CondAt{Criterion: "thesis", Step: -1}, Values: []json.RawMessage{str("devtools2"), str("nobody")}})
 	assert.Equal(t, []uint32{1, 0}, dry.NewBy)
 }
+
+// A widening costs the requests of the variant's screen of the subjects its new query names and the confirmed criteria's screen of those that pass.
+// screen of those that pass; and a new alternative is seen through its own anchor, not by seeding every anchor again.
+func TestAWideningsDryRunReadsLittle(t *testing.T) {
+	w := plantedWorld()
+	w.companies = append(w.companies, company{id: "c7", domain: "seven.example", synonym: true, passed: "2023-05-05", round: "2025-03-03"})
+	for i := range 130 { // named by the new query and passing nothing: the confirmed criteria need not screen them
+		w.companies = append(w.companies, company{id: fmt.Sprintf("s%03d", i), domain: fmt.Sprintf("s%03d.example", i), synonym: true})
+	}
+	fx := huntFixture(t, w)
+	fx.db.hunts[0].Weekly = true
+	s := withSwarm(fx, &scriptedSwarm{})
+	var used int
+	s.hunt = func(ctx context.Context, env Env, in HuntIn) (HuntOut, error) {
+		confirmed, err := findings.ParseCriteria([]byte(vcCriteria()))
+		require.NoError(t, err)
+		variant, err := findings.AddValues{At: findings.CondAt{Criterion: "thesis", Step: -1}, Values: []json.RawMessage{str("devtools2")}}.Apply(confirmed)
+		require.NoError(t, err)
+		_, err = env.Dry.DryRun(ctx, in.Goal.ID, variant)
+		require.NoError(t, err)
+		used = env.Dry.(*dryRunner).Requests()
+		return HuntOut{End: "done"}, nil
+	}
+	fx.run(model.FoundryFindingsHunt)
+	assert.LessOrEqual(t, used, 40, "two pages of the variant's screen, one of the confirmed criteria's")
+}

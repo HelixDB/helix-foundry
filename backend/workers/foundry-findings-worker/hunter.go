@@ -241,10 +241,12 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 	// The subjects a variant can change the verdict of are those its changed queries name: a new query of a match or an
 	// anchor names the subjects it adds; a narrowing names the rows it leaves out. A changed success, which names every
 	// company with such a round, is seen through the anchors' first pages, as is the change of nothing a query names.
-	seeds := false
+	changedSuccess := map[string]bool{}
 	var namedBy [][]string
+	narrowing := false
 	for _, ch := range variant.ChangesFrom(confirmed) {
 		named = nil
+		narrowing = narrowing || len(ch.Left) > 0
 		switch {
 		case len(ch.Left) > 0:
 			for _, q := range ch.Left {
@@ -257,33 +259,36 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 				return findings.DryRun{}, err
 			}
 		case ch.Role == findings.RoleSuccess:
-			seeds = true
+			changedSuccess[ch.Criterion] = true
 		}
 		namedBy = append(namedBy, named)
 	}
-	if seeds {
-		for ai, alt := range variant.Alts {
-			cr, date := anchorOf(alt.Anchor)
-			for bi := range cr.Any {
-				read, err := variant.SeedRead(ai, bi, findings.SeedCursor{})
-				if err != nil {
-					return findings.DryRun{}, err
-				}
-				res, err := readItems([]json.RawMessage{read})
-				if err != nil {
-					return findings.DryRun{}, err
-				}
-				a, ok := res[0].(findings.Answered)
-				if !ok {
-					continue
-				}
-				_, subs, err := findings.ApplySeedPage(findings.SeedCursor{}, a, date)
-				if err != nil {
-					return findings.DryRun{}, err
-				}
-				for _, sub := range subs {
-					add(sub)
-				}
+	// a success that changed in an alternative the confirmed criteria hold is seen through that alternative's anchors; one
+	// that came with a new alternative is seen through the new anchor's own rows
+	for ai, alt := range variant.Alts {
+		if alt.Success == nil || !changedSuccess[alt.Success.Name] || !slices.ContainsFunc(confirmed.Alts, func(c findings.Alternative) bool { return c.Name == alt.Name }) {
+			continue
+		}
+		cr, date := anchorOf(alt.Anchor)
+		for bi := range cr.Any {
+			read, err := variant.SeedRead(ai, bi, findings.SeedCursor{})
+			if err != nil {
+				return findings.DryRun{}, err
+			}
+			res, err := readItems([]json.RawMessage{read})
+			if err != nil {
+				return findings.DryRun{}, err
+			}
+			a, ok := res[0].(findings.Answered)
+			if !ok {
+				continue
+			}
+			_, subs, err := findings.ApplySeedPage(findings.SeedCursor{}, a, date)
+			if err != nil {
+				return findings.DryRun{}, err
+			}
+			for _, sub := range subs {
+				add(sub)
 			}
 		}
 	}
@@ -341,7 +346,18 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 	if d.confirmed == nil {
 		d.confirmed = map[string]bool{}
 	}
-	withConfirmed, err := passing(confirmed, subjects, d.confirmed)
+	// a widening is new only where the variant passes, so the confirmed criteria screen those alone; a narrowing leaves out
+	// what the confirmed criteria pass, so they screen every subject
+	toConfirm := subjects
+	if !narrowing {
+		toConfirm = nil
+		for _, id := range subjects {
+			if withVariant[id] {
+				toConfirm = append(toConfirm, id)
+			}
+		}
+	}
+	withConfirmed, err := passing(confirmed, toConfirm, d.confirmed)
 	if err != nil {
 		return findings.DryRun{}, err
 	}
