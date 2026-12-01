@@ -106,8 +106,10 @@ func NormalizeIdentity(s string) string {
 }
 
 // AgentSubject is what an agent candidate without signals rests on: the start type and
-// the sorted conditions of its queries, without limit, order or columns, so rewording
-// the same claim keeps its fingerprint. Lossy: different thresholds on one prop are one subject.
+// the sorted conditions and filters of its queries (§3: "the start type and the sorted filters"), without limit, order or
+// columns, so rewording the same claim keeps its fingerprint. Lossy: different thresholds on one prop are one subject.
+// A filter (a rule a record holds, a link it has or lacks) is part of it: two decisions about different sets of one type
+// are two subjects.
 func AgentSubject(queries []json.RawMessage) (string, error) {
 	parts := make([]string, 0, len(queries))
 	for _, raw := range queries {
@@ -116,6 +118,7 @@ func AgentSubject(queries []json.RawMessage) (string, error) {
 				Type  string            `json:"type"`
 				Where []json.RawMessage `json:"where"`
 			} `json:"start"`
+			Filters []json.RawMessage `json:"filters"`
 		}
 		if err := json.Unmarshal(raw, &q); err != nil || q.Start.Type == "" {
 			return "", fmt.Errorf("a query with no start type")
@@ -127,6 +130,13 @@ func AgentSubject(queries []json.RawMessage) (string, error) {
 				return "", err
 			}
 			conds = append(conds, string(c))
+		}
+		for _, f := range q.Filters {
+			c, err := Canonical(f)
+			if err != nil {
+				return "", err
+			}
+			conds = append(conds, "filter:"+string(c))
 		}
 		slices.Sort(conds)
 		parts = append(parts, q.Start.Type+"{"+strings.Join(conds, ",")+"}")
