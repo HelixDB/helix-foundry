@@ -270,3 +270,19 @@ func TestTheOpeningContextSaysHowMuchRoomTheCriteriaHave(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// A delta that is not an object is refused with what it was, so the model and the log can tell what it wrote.
+func TestADeltaThatIsNotAnObjectIsRefusedWithWhatItWas(t *testing.T) {
+	for name, input := range map[string]string{"a word": `{"delta":"add_values","why":"synonym"}`, "text that is no JSON": `{"delta":"{kind: add_values"}`} {
+		t.Run(name, func(t *testing.T) {
+			res, ask := runVariant(t, linkedScene(t), HuntContext{}, newSubjects(2), use("variant", input))
+			got := ask.resultsAfter(0)[0].Content
+			if !strings.Contains(got, "delta is an object") || !strings.Contains(got, "not ") || len(res.Refused) != 1 || res.Refused[0] != "bad_input" {
+				t.Fatalf("%s %v", got, res.Refused)
+			}
+			if len(res.Attempts) != 1 || !strings.Contains(res.Attempts[0].Detail, "add_values") && !strings.Contains(res.Attempts[0].Detail, "kind:") {
+				t.Fatalf("%+v", res.Attempts)
+			}
+		})
+	}
+}

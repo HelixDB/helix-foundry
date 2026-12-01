@@ -86,6 +86,7 @@ type storedVariants []json.RawMessage
 type variantFields struct {
 	Fingerprint string          `json:"fingerprint"`
 	Why         string          `json:"why"`
+	New         uint32          `json:"new"`
 	Words       json.RawMessage `json:"words"`
 	State       struct {
 		K string `json:"k"`
@@ -115,6 +116,30 @@ func (v storedVariants) fingerprints() map[string]bool {
 		out[f.Fingerprint] = true
 	}
 	return out
+}
+
+// makeRoomForNarrowing frees a place for a variant that narrows the criteria from what people dismissed: when the pending
+// ones are at their most, the widening that finds the fewest new subjects goes (a narrowing finds none, so a person would
+// never see it beside three widenings). It says whether there is room now.
+func (v *storedVariants) makeRoomForNarrowing() bool {
+	if v.pendingCount() < maxPendingVariants {
+		return true
+	}
+	weakest, fewest := -1, uint32(0)
+	for i, raw := range *v {
+		var f variantFields
+		if json.Unmarshal(raw, &f) != nil || !f.pending() || f.Why == "narrow" {
+			continue
+		}
+		if weakest < 0 || f.New < fewest {
+			weakest, fewest = i, f.New
+		}
+	}
+	if weakest < 0 {
+		return false
+	}
+	*v = slices.Delete(slices.Clone(*v), weakest, weakest+1)
+	return true
 }
 
 // pendingCount is how many variants wait for a person.

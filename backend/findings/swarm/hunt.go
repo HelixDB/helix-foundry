@@ -149,7 +149,7 @@ type HuntResult struct {
 
 // HunterPromptVersion names the hunter's prompt and tool schemas in the hunter's end record (audit); a change to the
 // guide, the context or the `variant` schema changes it.
-const HunterPromptVersion = "hunter.v4"
+const HunterPromptVersion = "hunter.v5"
 
 const hunterGuide = `You are a hunter for a standing search: a hunt goal with owner-confirmed criteria. Code already screens every
 subject in reach against those criteria and publishes the leads they find. You publish nothing and name no lead.
@@ -669,6 +669,12 @@ func (v *variantTool) run(ctx context.Context, input json.RawMessage) toolResult
 	input = unstringed(input)
 	if err := checkStrings(input); err != nil {
 		return v.refuse("bad_input", err.Error())
+	}
+	var shape struct {
+		Delta json.RawMessage `json:"delta"`
+	}
+	if json.Unmarshal(input, &shape) == nil && len(shape.Delta) > 0 && shape.Delta[0] != '{' {
+		return v.refuse("bad_input", fmt.Sprintf("delta is an object {kind, at, values, ...}, not %s", clip(string(shape.Delta), 120)))
 	}
 	var in variantIn
 	if err := decode(input, &in); err != nil {

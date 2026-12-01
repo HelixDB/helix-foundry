@@ -323,6 +323,27 @@ func TestHunterCadence(t *testing.T) {
 		fx.run(model.FoundryFindingsHunt)
 		assert.Zero(t, s.hunts)
 	})
+	t.Run("a narrowing takes the place of the widening that finds the fewest new subjects when three are pending", func(t *testing.T) {
+		fx := huntFixture(t, plantedWorld())
+		week(fx)
+		pending := func(fp string, n int) string {
+			return fmt.Sprintf(`{"fingerprint":%q,"why":"widen","new":%d,"state":{"k":"pending"}}`, fp, n)
+		}
+		fx.db.hunts[0].Goal.Variants = json.RawMessage("[" + pending("a", 5) + "," + pending("b", 1) + "," + pending("c", 3) + "]")
+		s := allowedAI(fx)
+		s.hunt = func(context.Context, Env, HuntIn) (HuntOut, error) {
+			return HuntOut{Variants: []StoredVariant{{Fingerprint: "n", Doc: json.RawMessage(`{"fingerprint":"n","why":"narrow","new":0}`)}, {Fingerprint: "w", Doc: json.RawMessage(`{"fingerprint":"w","why":"widen","new":9}`)}}, End: "done"}, nil
+		}
+		fx.run(model.FoundryFindingsHunt)
+		require.NotNil(t, fx.db.huntsDone[0].Variants)
+		var held storedVariants
+		require.NoError(t, json.Unmarshal(*fx.db.huntsDone[0].Variants, &held))
+		var got []string
+		for _, f := range held.fields() {
+			got = append(got, f.Fingerprint)
+		}
+		assert.Equal(t, []string{"a", "c", "n"}, got, "b (1 new) made room for the narrowing; the widening w finds no place beside three")
+	})
 	t.Run("a variant already held is not kept again, and three are the most pending", func(t *testing.T) {
 		fx := huntFixture(t, plantedWorld())
 		week(fx)

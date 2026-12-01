@@ -105,10 +105,12 @@ func (rc *runCtx) hunter(ctx context.Context, d model.FoundryHuntDue, g findings
 	m := jsonOf(markOf(mark))
 	end.finish.Mark = &m
 	for _, v := range res.Variants {
-		if held.pendingCount() >= maxPendingVariants {
-			break
-		}
 		if known := held.fingerprints(); known[v.Fingerprint] {
+			continue
+		}
+		var f variantFields
+		_ = json.Unmarshal(v.Doc, &f)
+		if f.Why == "narrow" && !held.makeRoomForNarrowing() || f.Why != "narrow" && held.pendingCount() >= maxPendingVariants {
 			continue
 		}
 		held = append(held, v.Doc)
