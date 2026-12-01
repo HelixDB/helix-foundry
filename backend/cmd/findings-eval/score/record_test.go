@@ -692,3 +692,42 @@ func TestAssembleHoldsThePlanAndLoadsOfEachEarlierRun(t *testing.T) {
 		t.Fatalf("the inputs of the first run's own load are held, under the names the recording gives sources: %+v", r.Loads)
 	}
 }
+
+// A variant's new subjects are the dry run's entities, named by the engine's id (sC-00008); the planted intent is a set
+// of domains. The recording tells the domain of an entity by the lead the stack made of it (its subject_id and the
+// identity its body carries), and the run a variant was first pending in by the phases' goal rows.
+func TestAssembleMapsAVariantsSubjectsToDomainsAndRuns(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	variant := func(fp, sector, id, name string) string {
+		return `{"fingerprint":"` + fp + `","why":"synonym","new":1,"state":{"k":"pending"},"samples":[{"id":"` + id + `","name":"` + name + `","type":"Company"}],"criteria":{"x":"` + sector + `"}}`
+	}
+	write("run1.goals.jsonl", `{"id":"g","last_hunt":null,"variants_json":[`+variant("fp1", "Developer Tools", "sC-00008", "Tarnjet Sample Systems")+`]}`)
+	write("run2.goals.jsonl", `{"id":"g","last_hunt":null,"variants_json":[`+variant("fp1", "Developer Tools", "sC-00008", "Tarnjet Sample Systems")+`,`+variant("fp2", "crypto devtools", "sC-00099", "Zeta Co")+`]}`)
+	write("vars.goals.jsonl", `{"id":"g","last_hunt":null,"variants_json":[`+variant("fp1", "Developer Tools", "sC-00008", "Tarnjet Sample Systems")+`,`+variant("fp2", "crypto devtools", "sC-00099", "Zeta Co")+`,`+variant("fp3", "founded", "sC-00042", "Nobody Inc")+`]}`)
+	// the domain of sC-00008 is told by the lead the stack made of it, in a phase after the variants
+	write("done.findings.jsonl", `{"fingerprint":"f1","kind":"lead","status":"new","goal_id":"g","subject_id":"sC-00008","text_json":[],"body_json":`+leadBody(t, "sC-00008", "tarnjetsamplesystems.example")+`,"targets_json":[],"quoted_docs":[]}`)
+	write("index.json", `{"fixture":"vc","recordings":[{"name":"vc.model","phases":["run1","run2","done"],"variants_phase":"vars"}]}`)
+	idx, err := LoadIndex(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, err := Assemble(dir, idx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vs := recs["vc.model"].Variants
+	if len(vs) != 3 {
+		t.Fatalf("%+v", vs)
+	}
+	if !slices.Equal(vs[0].NewDomains, []string{"tarnjetsamplesystems.example"}) || !slices.Equal(vs[0].NewNames, []string{"Tarnjet Sample Systems"}) || vs[0].Run != 1 {
+		t.Fatalf("a subject the stack made a lead of is its domain, and the variant is of the first run that listed it: %+v", vs[0])
+	}
+	if !slices.Equal(vs[1].NewDomains, []string{"sC-00099"}) || vs[1].Run != 2 || vs[2].Run != 4 {
+		t.Fatalf("a subject with no lead keeps its id and name; a variant only the variants phase lists is of a run after the last: %+v %+v", vs[1], vs[2])
+	}
+}

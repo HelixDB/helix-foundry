@@ -584,21 +584,25 @@ func (p Phase) openLeads() ([]string, error) {
 	return out, nil
 }
 
-// variantsOf reads a goal's variants_json: `[{"fingerprint", "why", "new", "samples":[{"id"}], "delta"?, "criteria", "state":{"k"}}]`.
-// A variant with no `delta` is named from its criteria: the planted variants are told by what they add.
-func variantsOf(g dumpGoal) []VariantEntry {
-	var items []struct {
-		Why      string          `json:"why"`
-		New      int             `json:"new"`
-		Delta    json.RawMessage `json:"delta"`
-		Criteria json.RawMessage `json:"criteria"`
-		Samples  []struct {
-			ID string `json:"id"`
-		} `json:"samples"`
-		State struct {
-			K string `json:"k"`
-		} `json:"state"`
-	}
+// variantItem is a variant of a goal's variants_json: `[{"fingerprint", "why", "new", "samples":[{"id", "name"}], "delta"?,
+// "criteria", "state":{"k"}}]`, or the same list as `{"pending": [...]}`.
+type variantItem struct {
+	Fingerprint string          `json:"fingerprint"`
+	Why         string          `json:"why"`
+	New         int             `json:"new"`
+	Delta       json.RawMessage `json:"delta"`
+	Criteria    json.RawMessage `json:"criteria"`
+	Samples     []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"samples"`
+	State struct {
+		K string `json:"k"`
+	} `json:"state"`
+}
+
+func variantItems(g dumpGoal) []variantItem {
+	var items []variantItem
 	if json.Unmarshal(g.Variants, &items) != nil {
 		var wrapped struct {
 			Pending []json.RawMessage `json:"pending"`
@@ -607,11 +611,21 @@ func variantsOf(g dumpGoal) []VariantEntry {
 			return nil
 		}
 	}
+	return items
+}
+
+// variantsOf reads a goal's variants_json. A variant with no `delta` is named from its criteria: the planted variants are
+// told by what they add. A sample is an entity of the dry run, named by the engine's id (sC-00008), which is not the
+// domain the planted intent is a set of: domainOf says which domain each entity id is, from the leads the recording's
+// phases hold (a lead's subject_id column and the identity its body carries), and a sample with no lead keeps its id and
+// its name, which the scorer reads against the generator's names. firstRun says the run a variant was first pending in.
+func variantsOf(g dumpGoal, domainOf map[string]string, firstRun map[string]int) []VariantEntry {
 	var out []VariantEntry
-	for _, it := range items {
-		e := VariantEntry{Why: it.Why, New: it.New, State: it.State.K, Delta: it.Delta}
+	for _, it := range variantItems(g) {
+		e := VariantEntry{Why: it.Why, New: it.New, State: it.State.K, Delta: it.Delta, Run: firstRun[it.Fingerprint]}
 		for _, s := range it.Samples {
-			e.NewDomains = append(e.NewDomains, s.ID)
+			e.NewDomains = append(e.NewDomains, cmpOr(domainOf[s.ID], s.ID))
+			e.NewNames = append(e.NewNames, s.Name)
 		}
 		if len(e.Delta) == 0 {
 			c := string(it.Criteria)
@@ -625,6 +639,22 @@ func variantsOf(g dumpGoal) []VariantEntry {
 			}
 		}
 		out = append(out, e)
+	}
+	return out
+}
+
+// leadDomains are the domains of the entities the leads of phases are about, by the engine's entity id.
+func leadDomains(phases ...Phase) map[string]string {
+	out := map[string]string{}
+	for _, p := range phases {
+		for _, f := range p.Findings {
+			if f.Kind != "lead" || f.SubjectID == nil {
+				continue
+			}
+			if id, err := f.leadIdentity(); err == nil {
+				out[*f.SubjectID] = id
+			}
+		}
 	}
 	return out
 }
@@ -780,8 +810,28 @@ func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, err
 			if err != nil {
 				return nil, err
 			}
+			// the run a variant was first pending in: the first phase whose goal row lists it (a variant only the variants
+			// phase lists was proposed after the last)
+			firstRun := map[string]int{}
+			for i, p := range phases {
+				for _, g := range p.Goals {
+					for _, it := range variantItems(g) {
+						if firstRun[it.Fingerprint] == 0 {
+							firstRun[it.Fingerprint] = i + 1
+						}
+					}
+				}
+			}
 			for _, g := range vp.Goals {
-				rec.Variants = append(rec.Variants, variantsOf(g)...)
+				for _, it := range variantItems(g) {
+					if firstRun[it.Fingerprint] == 0 {
+						firstRun[it.Fingerprint] = len(phases) + 1
+					}
+				}
+			}
+			domainOf := leadDomains(append(slices.Clone(phases), vp)...)
+			for _, g := range vp.Goals {
+				rec.Variants = append(rec.Variants, variantsOf(g, domainOf, firstRun)...)
 			}
 			for i := range rec.Variants {
 				if id := VariantID(rec.Variants[i]); id != "" && slices.Contains(e.Confirmed, id) {

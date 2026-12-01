@@ -402,6 +402,7 @@ func vcRows(p paths) []score.Row {
 	} else {
 		rows = append(rows, score.Waiting("VC T1-T6 exact", "6/6", recordHint))
 	}
+	rows = append(rows, hunterRecordedRow(planted, recs))
 	rows = append(rows, vc5kRows(p, recs)...)
 	return rows
 }

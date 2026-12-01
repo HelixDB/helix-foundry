@@ -182,3 +182,40 @@ func TestPrintReportsRowsThatAreNotGates(t *testing.T) {
 		}
 	}
 }
+
+// The planted intent is a set of domains with names; a variant's subjects are read by the domain the recording holds
+// for them, and by the dry run's name where it holds none, so a correct V7 is not scored 0 for carrying engine ids.
+func TestHunterPrecisionReadsTheIntentByDomainOrName(t *testing.T) {
+	var p VCPlanted
+	if err := json.Unmarshal([]byte(`{"variants":{"V7":{"new_leads":[{"domain":"tarnjet.example","name":"Tarnjet"},{"domain":"pyx.example","name":"Pyxster"}]}}}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	v7 := json.RawMessage(`{"kind":"add_values","values":["Developer Tools"]}`)
+	for name, tt := range map[string]struct {
+		v    VariantEntry
+		want float64
+	}{
+		"an engine id, no name (what the recorder wrote before)": {VariantEntry{Delta: v7, NewDomains: []string{"sC-00008"}}, 0},
+		"an engine id and the generator's name":                  {VariantEntry{Delta: v7, NewDomains: []string{"sC-00008"}, NewNames: []string{"Tarnjet"}}, 1},
+		"the domain the recording holds":                         {VariantEntry{Delta: v7, NewDomains: []string{"tarnjet.example"}, NewNames: []string{"Other"}}, 1},
+		"one in, one out":                                        {VariantEntry{Delta: v7, NewDomains: []string{"pyx.example", "z.example"}, NewNames: []string{"Pyxster", "Z"}}, 0.5},
+		"neither":                                                {VariantEntry{Delta: v7, NewDomains: []string{"sC-1"}, NewNames: []string{"Nobody"}}, 0},
+	} {
+		if got := ScoreHunter(p, []VariantEntry{tt.v}).Precision["V7"]; got != tt.want {
+			t.Errorf("%s: precision %v, want %v", name, got, tt.want)
+		}
+	}
+	perRun := func(runs ...int) HunterScore {
+		var vs []VariantEntry
+		for _, r := range runs {
+			vs = append(vs, VariantEntry{Run: r})
+		}
+		return ScoreHunter(p, vs)
+	}
+	if s := perRun(1, 1, 1, 2, 2, 3); s.PerRunMax != 3 || s.Excess {
+		t.Fatalf("three in a run is within the limit: %+v", s)
+	}
+	if s := perRun(1, 1, 1, 1, 2); s.PerRunMax != 4 || !s.Excess {
+		t.Fatalf("four in one run is over it: %+v", s)
+	}
+}

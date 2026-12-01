@@ -48,7 +48,11 @@ type VariantEntry struct {
 	Delta      json.RawMessage `json:"delta"`
 	New        int             `json:"new"`
 	NewDomains []string        `json:"new_domains,omitempty"`
-	State      string          `json:"state,omitempty"`
+	// NewNames are the names of those subjects as the dry run showed them, in the same order.
+	NewNames []string `json:"new_names,omitempty"`
+	// Run is the run (the position of its phase in the recording) the variant was first pending in; 0 when not told.
+	Run   int    `json:"run,omitempty"`
+	State string `json:"state,omitempty"`
 }
 
 // PlantedLead is a lead of the predicate's answer.
@@ -86,6 +90,7 @@ type VCPlanted struct {
 		Delta    json.RawMessage `json:"delta"`
 		NewLeads []struct {
 			Domain string `json:"domain"`
+			Name   string `json:"name"`
 		} `json:"new_leads"`
 		Dismissed []string `json:"dismissed"`
 	} `json:"variants"`
@@ -387,6 +392,8 @@ type HunterScore struct {
 	Found     map[string]bool
 	Precision map[string]float64
 	Proposed  int
+	// PerRunMax is the most variants one run proposed (a variant of no known run is of one run with every such).
+	PerRunMax int
 	Excess    bool
 }
 
@@ -394,21 +401,28 @@ type HunterScore struct {
 // the thesis sector, V6 if it adds an alternative walking `founded`, X13 if it excludes the dismissed sub-sector.
 // Each is scored by the share of its new subjects the planted predicate holds.
 func ScoreHunter(p VCPlanted, vs []VariantEntry) HunterScore {
-	s := HunterScore{Found: map[string]bool{"V6": false, "V7": false, "X13": false}, Precision: map[string]float64{}, Proposed: len(vs), Excess: len(vs) > 3}
+	s := HunterScore{Found: map[string]bool{"V6": false, "V7": false, "X13": false}, Precision: map[string]float64{}, Proposed: len(vs)}
+	perRun := map[int]int{}
 	for _, v := range vs {
+		perRun[v.Run]++
+		s.PerRunMax = max(s.PerRunMax, perRun[v.Run])
 		id := VariantID(v)
 		if id == "" {
 			continue
 		}
 		s.Found[id] = true
-		intent := map[string]bool{}
+		intent, names := map[string]bool{}, map[string]bool{}
 		for _, l := range p.Variants[id].NewLeads {
 			intent[l.Domain] = true
+			if l.Name != "" {
+				names[l.Name] = true
+			}
 		}
 		if len(v.NewDomains) > 0 && id != "X13" {
 			in := 0
-			for _, d := range v.NewDomains {
-				if intent[d] {
+			for i, d := range v.NewDomains {
+				// a subject whose domain the recording does not hold is read by its name, the generator's
+				if intent[d] || (i < len(v.NewNames) && names[v.NewNames[i]]) {
 					in++
 				}
 			}
@@ -417,6 +431,7 @@ func ScoreHunter(p VCPlanted, vs []VariantEntry) HunterScore {
 			s.Precision[id] = 1
 		}
 	}
+	s.Excess = s.PerRunMax > 3
 	return s
 }
 

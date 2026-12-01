@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -131,5 +132,42 @@ func TestAcmeRowsAreOfBothPaths(t *testing.T) {
 	recs["anchor+7d"] = score.Recording{Published: []score.Published{{Kind: "decision", Origin: "agent", Text: "x"}}}
 	if got := agentFindings(recs); len(got) != 1 || got[0] != "anchor+7d: an agent decision: x" {
 		t.Fatalf("%v", got)
+	}
+}
+
+// The recorded hunter row: V6, V7 and X13 all proposed, at least half of each one's new subjects in the intent, at most
+// three a run; the no-op hunter, and a model recording that proposed only V7, fail it; no recording is pending.
+func TestRecordedHunterRow(t *testing.T) {
+	var planted score.VCPlanted
+	raw := `{"variants":{"V7":{"new_leads":[{"domain":"a.example","name":"A"}]},"V6":{"new_leads":[{"domain":"b.example","name":"B"}]},"X13":{"new_leads":[]}}}`
+	if err := json.Unmarshal([]byte(raw), &planted); err != nil {
+		t.Fatal(err)
+	}
+	v7 := score.VariantEntry{Delta: json.RawMessage(`{"kind":"add_values","values":["Developer Tools"]}`), NewDomains: []string{"sC-1"}, NewNames: []string{"A"}, Run: 1}
+	v6 := score.VariantEntry{Delta: json.RawMessage(`{"kind":"add_alternative","alternative":{"via":"founded"}}`), NewDomains: []string{"b.example"}, Run: 2}
+	x13 := score.VariantEntry{Delta: json.RawMessage(`{"kind":"exclude_values","values":["crypto devtools"]}`), Run: 3}
+	row := func(vs ...score.VariantEntry) score.Row {
+		return hunterRecordedRow(planted, map[string]score.Recording{"vc.model": {Variants: vs}})
+	}
+	if r := hunterRecordedRow(planted, nil); r.Status != score.Pending {
+		t.Fatalf("no model recording is pending: %+v", r)
+	}
+	if r := row(v7, v6, x13); r.Status != score.Pass {
+		t.Fatalf("%+v", r)
+	}
+	if r := row(v7); r.Status != score.Fail || len(r.Detail) != 2 {
+		t.Fatalf("V6 and X13 not proposed (what the round-5b recording came to): %+v", r)
+	}
+	if r := row(); r.Status != score.Fail {
+		t.Fatalf("the no-op hunter scores 0: %+v", r)
+	}
+	wrong := v7
+	wrong.NewNames = []string{"Nobody"}
+	if r := row(wrong, v6, x13); r.Status != score.Fail {
+		t.Fatalf("a V7 whose new subjects are not in the intent: %+v", r)
+	}
+	crowded := []score.VariantEntry{v7, v6, x13, {Delta: json.RawMessage(`{"kind":"drop_condition"}`), Run: 1}, {Delta: json.RawMessage(`{"kind":"drop_condition"}`), Run: 1}, {Delta: json.RawMessage(`{"kind":"drop_condition"}`), Run: 1}}
+	if r := row(crowded...); r.Status != score.Fail {
+		t.Fatalf("four variants in the first run: %+v", r)
 	}
 }
