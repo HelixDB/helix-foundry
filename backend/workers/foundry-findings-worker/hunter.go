@@ -63,7 +63,9 @@ func (rc *runCtx) hunter(ctx context.Context, d model.FoundryHuntDue, g findings
 	if err != nil {
 		return err
 	}
-	in.Dismissed = exclusions
+	if in.Dismissed, err = rc.dismissedLeads(ctx, h, p.subjects, exclusions); err != nil {
+		return err
+	}
 	began := time.Now()
 	res, err := rc.r.swarm.Hunt(ctx, env, in)
 	var re *ReadError
@@ -82,7 +84,8 @@ func (rc *runCtx) hunter(ctx context.Context, d model.FoundryHuntDue, g findings
 		e.Seconds = int(time.Since(began).Seconds())
 		out.Hunter = e
 		log.From(ctx).Info("hunter ended", "goal", g.ID, "stop", e.Stop, "done", e.Done, "calls", e.Calls, "reads", e.Reads, "tried", e.Tried,
-			"refused", e.Refused, "kept", len(res.Variants), "last_refusal", e.Refusal, "requests", e.Requests, "seconds", e.Seconds, "dry_budget", e.DryBudget)
+			"refused", e.Refused, "kept", len(res.Variants), "last_refusal", e.Refusal, "requests", e.Requests, "seconds", e.Seconds, "dry_budget", e.DryBudget,
+			"prompt", e.Prompt, "attempts", attemptLines(e.Attempts))
 	}
 	switch res.End {
 	case "stale":
@@ -187,29 +190,85 @@ func (d *dryRunner) DryRun(ctx context.Context, goal findings.GoalID, variant fi
 	confirmed := g.Kind.(findings.Hunt).Criteria
 	var subjects []string
 	seen := map[string]bool{}
-	for ai, alt := range variant.Alts {
-		cr, date := anchorOf(alt.Anchor)
-		for bi := range cr.Any {
-			read, err := variant.SeedRead(ai, bi, findings.SeedCursor{})
+	add := func(id string) {
+		if !seen[id] && len(subjects) < 2*findings.ScreenPage {
+			seen[id] = true
+			subjects = append(subjects, id)
+		}
+	}
+	// pages reads a query's rows, up to three pages, and names the entities in their first column
+	pages := func(query json.RawMessage) error {
+		for page := range uint(3) {
+			read, err := findings.PageRead(query, findings.SeedPage, page*findings.SeedPage)
 			if err != nil {
-				return findings.DryRun{}, err
+				return err
 			}
 			res, err := readItems([]json.RawMessage{read})
 			if err != nil {
-				return findings.DryRun{}, err
+				return err
 			}
 			a, ok := res[0].(findings.Answered)
 			if !ok {
-				continue
+				return nil
 			}
-			_, subs, err := findings.ApplySeedPage(findings.SeedCursor{}, a, date)
+			rows, _, err := a.Rows()
 			if err != nil {
+				return nil
+			}
+			for _, row := range rows {
+				var e findings.EntityRef
+				if len(row) > 0 && json.Unmarshal(row[0], &e) == nil && e.Type == variant.Subject {
+					add(e.ID)
+				}
+			}
+			if len(rows) < findings.SeedPage || len(subjects) >= 2*findings.ScreenPage {
+				return nil
+			}
+		}
+		return nil
+	}
+	// The subjects a variant can change the verdict of are those its changed queries name: a new query of a match or an
+	// anchor names the subjects it adds; a narrowing names the rows it leaves out. A changed success, which names every
+	// company with such a round, is seen through the anchors' first pages, as is the change of nothing a query names.
+	seeds := false
+	for _, ch := range variant.ChangesFrom(confirmed) {
+		switch {
+		case len(ch.Left) > 0:
+			for _, q := range ch.Left {
+				if err := pages(q); err != nil {
+					return findings.DryRun{}, err
+				}
+			}
+		case ch.Role == findings.RoleMatch || ch.Role == findings.RoleAnchor:
+			if err := pages(ch.Query); err != nil {
 				return findings.DryRun{}, err
 			}
-			for _, s := range subs {
-				if !seen[s] && len(subjects) < 2*findings.ScreenPage {
-					seen[s] = true
-					subjects = append(subjects, s)
+		case ch.Role == findings.RoleSuccess:
+			seeds = true
+		}
+	}
+	if seeds {
+		for ai, alt := range variant.Alts {
+			cr, date := anchorOf(alt.Anchor)
+			for bi := range cr.Any {
+				read, err := variant.SeedRead(ai, bi, findings.SeedCursor{})
+				if err != nil {
+					return findings.DryRun{}, err
+				}
+				res, err := readItems([]json.RawMessage{read})
+				if err != nil {
+					return findings.DryRun{}, err
+				}
+				a, ok := res[0].(findings.Answered)
+				if !ok {
+					continue
+				}
+				_, subs, err := findings.ApplySeedPage(findings.SeedCursor{}, a, date)
+				if err != nil {
+					return findings.DryRun{}, err
+				}
+				for _, sub := range subs {
+					add(sub)
 				}
 			}
 		}
@@ -303,3 +362,17 @@ type dryRunner struct {
 
 // Requests is how many Helix requests the dry runs made (swarm.RequestCounter).
 func (d *dryRunner) Requests() int { return d.used }
+
+// attemptLines are the hunter's variant calls for the log, with what the model was told of each.
+func attemptLines(as []HunterAttempt) []string {
+	out := make([]string, len(as))
+	for i, a := range as {
+		out[i] = fmt.Sprintf("%s: %s", a.Kind, a.Outcome)
+		if a.Outcome == "kept" {
+			out[i] += fmt.Sprintf(" (%d new)", a.New)
+		} else if a.Detail != "" {
+			out[i] += ": " + truncate(a.Detail, 200)
+		}
+	}
+	return out
+}

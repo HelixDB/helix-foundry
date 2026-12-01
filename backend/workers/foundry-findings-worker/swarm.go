@@ -188,8 +188,9 @@ type HuntIn struct {
 	Anchors, Leads  int
 	SuccessCoverage float64
 	Reached, Of     uint32
-	// Dismissed are the goal's dismissed leads (newest 200): their reasons and subject hashes.
-	Dismissed []model.FoundryLeadExclusion
+	// Dismissed are the goal's dismissed leads (newest 200): why, and the values of the subject's props the criteria's
+	// Match conditions test, for the ones whose subject the pass reached (a dismissed lead keeps only a hash).
+	Dismissed []DismissedLead
 	// Pending and DismissedVariants are the fingerprints of the variants the goal holds, which are never proposed twice;
 	// Variants says them in words.
 	Pending, DismissedVariants []string
@@ -205,10 +206,18 @@ type HuntIn struct {
 	Profile     []string
 }
 
-// Category is a categorical property's most common values.
+// DismissedLead is a dismissed lead as the hunter is told of it: its reason and "prop: value" for each prop of the
+// subject a Match condition tests.
+type DismissedLead struct {
+	Reason string
+	Match  []string
+}
+
+// Category is a categorical property's most common values; More are the values it holds beyond them.
 type Category struct {
 	Type, Prop string
 	Values     []string
+	More       int
 }
 
 // VariantNote is a variant the goal holds, in words.
@@ -244,9 +253,22 @@ type HunterEnd struct {
 	Requests  int  `json:"requests,omitempty"`
 	DryBudget bool `json:"dry_budget,omitempty"`
 	Seconds   int  `json:"seconds,omitempty"`
+	// Prompt names the hunter's prompt and tool schemas (swarm.HunterPromptVersion).
+	Prompt string `json:"prompt,omitempty"`
+	// Attempts are the variant calls and how each came out (kept or the reason code refused it).
+	Attempts []HunterAttempt `json:"attempts,omitempty"`
 	// Refusal is the last refusal in the words the model was told. It can echo what the model wrote, so it goes to the
 	// log and never to coverage or the goal.
 	Refusal string `json:"-"`
+}
+
+// HunterAttempt is one call of the hunter's `variant` tool: the kind of delta, kept or why not, and the new subjects
+// it found. Detail is what the model was told, for the log only: it can echo what the model wrote.
+type HunterAttempt struct {
+	Kind    string `json:"kind"`
+	Outcome string `json:"outcome"`
+	New     uint32 `json:"new,omitempty"`
+	Detail  string `json:"-"`
 }
 
 // StoredVariant is a variant as the goal keeps it pending: its fingerprint, and Doc, the JSON the API serves

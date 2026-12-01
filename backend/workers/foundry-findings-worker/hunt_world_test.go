@@ -57,6 +57,7 @@ func vcCriteria() string {
 type company struct {
 	id, domain string
 	devtools   bool
+	sub        string // a sub-sector of devtools the thesis can name ("=") or leave out ("!=")
 	synonym    bool   // fits when the thesis also names "devtools2"
 	passed     string // the day it was passed on, or ""
 	known      string // the day the fund's CRM first held it, or ""
@@ -202,6 +203,25 @@ func (w *world) answer(item string) (string, bool) {
 		}
 		return queryAnswer(fmt.Sprintf(`{"kind":"group_count","groups":[%s],"total_groups":%d}`, strings.Join(groups, ","), len(groups))), true
 	}
+	if rows := read.Query.Return["rows"]; rows != nil && len(read.Query.Start.IDs) > 0 && len(read.Query.Start.Where) == 0 && strings.Contains(string(rows), `"prop":"sector"`) {
+		// the identity and sector of each subject: what a dismissed lead's hash is read back from
+		var out []string
+		for _, id := range read.Query.Start.IDs {
+			c := w.get(id)
+			if c == nil {
+				continue
+			}
+			sector := "null"
+			switch {
+			case c.sub != "":
+				sector = fmt.Sprintf("%q", c.sub)
+			case c.devtools:
+				sector = `"devtools"`
+			}
+			out = append(out, fmt.Sprintf(`{"cells":[%s,%q,%s],"edges":[]}`, ent(c.id), c.domain, sector))
+		}
+		return queryAnswer(fmt.Sprintf(`{"kind":"rows","rows":[%s],"total":%d}`, strings.Join(out, ","), len(out))), true
+	}
 	crit := criterion(item)
 	if crit == "" {
 		return "", false
@@ -211,8 +231,28 @@ func (w *world) answer(item string) (string, bool) {
 	if crit == "thesis" && len(read.Query.Start.Where) > 0 {
 		value = fmt.Sprint(read.Query.Start.Where[0].Value)
 	}
+	// the thesis holds when every condition on the sector does
+	thesis := func(c company) bool {
+		for _, wc := range read.Query.Start.Where {
+			v := fmt.Sprint(wc.Value)
+			holds := v == "devtools" && c.devtools || v == "devtools2" && c.synonym || v != "" && v == c.sub && c.devtools
+			if wc.Op == "!=" {
+				holds = !(v != "" && v == c.sub)
+			}
+			if !holds {
+				return false
+			}
+		}
+		return true
+	}
+	has := func(c company) (string, bool) {
+		if crit == "thesis" {
+			return "2022-01-01", thesis(c)
+		}
+		return c.presence(crit, value)
+	}
 	cellsOf := func(c company) string {
-		date, _ := c.presence(crit, value)
+		date, _ := has(c)
 		if crit == "thesis" {
 			return fmt.Sprintf(`{"cells":[%s,%q,%q],"edges":[]}`, ent(c.id), c.domain, date)
 		}
@@ -227,13 +267,13 @@ func (w *world) answer(item string) (string, bool) {
 		_ = json.Unmarshal(read.Query.Return["rows"], &rows)
 		var matching []company
 		for _, c := range w.companies {
-			if _, ok := c.presence(crit, value); ok && (crit == "passed_deal" || crit == "crm_known") {
+			if _, ok := has(c); ok && (crit == "passed_deal" || crit == "crm_known" || crit == "thesis") {
 				matching = append(matching, c)
 			}
 		}
 		sort.SliceStable(matching, func(i, j int) bool {
-			a, _ := matching[i].presence(crit, value)
-			b, _ := matching[j].presence(crit, value)
+			a, _ := has(matching[i])
+			b, _ := has(matching[j])
 			return a > b
 		})
 		// the keyset condition the cursor adds: date <= last
@@ -244,7 +284,7 @@ func (w *world) answer(item string) (string, bool) {
 		for _, wc := range wheres {
 			if wc.Op == "<=" {
 				last := fmt.Sprint(wc.Value)
-				matching = filterCompanies(matching, func(c company) bool { d, _ := c.presence(crit, value); return d <= last })
+				matching = filterCompanies(matching, func(c company) bool { d, _ := has(c); return d <= last })
 			}
 		}
 		total := len(matching) // the rows that match the seed (and its keyset condition), before the page
@@ -265,7 +305,7 @@ func (w *world) answer(item string) (string, bool) {
 		var out []string
 		for _, id := range ids {
 			if c := w.get(id); c != nil {
-				if _, ok := c.presence(crit, value); ok {
+				if _, ok := has(*c); ok {
 					out = append(out, cellsOf(*c))
 				}
 			}
@@ -275,7 +315,7 @@ func (w *world) answer(item string) (string, bool) {
 		var groups []string
 		for _, id := range ids {
 			if c := w.get(id); c != nil {
-				if d, ok := c.presence(crit, value); ok {
+				if d, ok := has(*c); ok {
 					groups = append(groups, fmt.Sprintf(`{"key":%s,"results":{"max":%q},"values":1}`, ent(id), d))
 				}
 			}
@@ -285,7 +325,7 @@ func (w *world) answer(item string) (string, bool) {
 		var groups []string
 		for _, id := range ids {
 			if c := w.get(id); c != nil {
-				if _, ok := c.presence(crit, value); ok {
+				if _, ok := has(*c); ok {
 					groups = append(groups, fmt.Sprintf(`{"key":%s,"results":{"count":1},"values":1}`, ent(id)))
 				}
 			}

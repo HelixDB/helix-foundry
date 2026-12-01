@@ -133,14 +133,13 @@ func (m *ModelHalf) Hunt(ctx context.Context, e Env, in HuntIn) (HuntOut, error)
 		Reach: in.Reach, Profile: in.Profile,
 	}
 	for _, c := range in.Categories {
-		hctx.Categories = append(hctx.Categories, swarm.Category{Type: c.Type, Prop: c.Prop, Values: c.Values})
+		hctx.Categories = append(hctx.Categories, swarm.Category{Type: c.Type, Prop: c.Prop, Values: c.Values, More: c.More})
 	}
 	for _, v := range in.Variants {
 		hctx.Variants = append(hctx.Variants, swarm.VariantNote{State: v.State, Why: v.Why, Words: v.Words})
 	}
 	for _, d := range in.Dismissed {
-		// a dismissed lead keeps no subject, only why: what it matched on is not stored
-		hctx.Dismissed = append(hctx.Dismissed, swarm.DismissedLead{Reason: string(d.Reason)})
+		hctx.Dismissed = append(hctx.Dismissed, swarm.DismissedLead{Reason: d.Reason, Match: d.Match})
 	}
 	entries, err := e.Notebook.Entries(ctx, &in.Goal.ID)
 	if err != nil {
@@ -163,7 +162,10 @@ func (m *ModelHalf) Hunt(ctx context.Context, e Env, in HuntIn) (HuntOut, error)
 	}
 	out := HuntOut{Registered: len(res.Registered), End: string(res.End), Ended: &HunterEnd{
 		Stop: string(res.Stop), Done: string(res.Done), Calls: res.Calls, Reads: res.Reads, Tried: res.Tried, Refused: res.Refused, Refusal: res.Refusal,
-		Requests: res.Requests, DryBudget: res.DryBudget}}
+		Requests: res.Requests, DryBudget: res.DryBudget, Prompt: res.Prompt}}
+	for _, a := range res.Attempts {
+		out.Ended.Attempts = append(out.Ended.Attempts, HunterAttempt{Kind: a.Kind, Outcome: a.Outcome, New: a.New, Detail: a.Detail})
+	}
 	if res.Starve != nil {
 		out.Starved = res.Starve.String()
 	}

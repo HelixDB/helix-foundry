@@ -283,6 +283,8 @@ type pass struct {
 	published map[string]findings.Candidate
 	// held are the subjects of the open leads the pass's re-check kept.
 	held map[string]bool
+	// subjects are the subjects the pass screened (seeded, and the open leads').
+	subjects []string
 	// unproven is how many survivors of the screen the proof did not reach: past the run's cap of new leads, past the
 	// rounds, or on a read that failed.
 	unproven int
@@ -448,6 +450,7 @@ func (rc *runCtx) criteriaPass(ctx context.Context, g findings.Goal, h findings.
 			subjects = append(subjects, l.subject)
 		}
 	}
+	p.subjects = subjects
 	if p.skip == nil && allDone(p.cursor.Seeds, crit) {
 		// the rows a branch's last page leaves are the undated ones, which are no anchor: the cycle has reached all
 		p.cursor.Reached = p.cursor.Of

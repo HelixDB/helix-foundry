@@ -206,7 +206,7 @@ func TestLeadRefuterBluffIsIgnored(t *testing.T) {
 	}
 }
 
-// The hunter's dry run is H1's screen of the variant's seed against the confirmed criteria's.
+// The hunter's dry run is H1's screen of the subjects the variant's changed queries name, against the confirmed criteria's.
 func TestVariantDryRunCountsNewSubjects(t *testing.T) {
 	w := plantedWorld()
 	w.companies = append(w.companies, company{id: "c7", domain: "seven.example", synonym: true, passed: "2023-05-05", round: "2025-03-03"})
@@ -238,8 +238,8 @@ func TestVariantDryRunCountsNewSubjects(t *testing.T) {
 	fx.run(model.FoundryFindingsHunt)
 	assert.Equal(t, uint32(1), dry.New, "c7 fits only the widened thesis")
 	assert.Equal(t, []findings.EntityRef{{Type: "Company", ID: "c7"}}, dry.Samples)
-	assert.Equal(t, uint32(2), dry.Counts["confirmed"])
-	assert.Equal(t, uint32(3), dry.Counts["variant"])
+	assert.Equal(t, uint32(0), dry.Counts["confirmed"], "of the subjects the new query names, the confirmed criteria find none")
+	assert.Equal(t, uint32(1), dry.Counts["variant"])
 	assert.Positive(t, first)
 	assert.Less(t, second, first, "the confirmed criteria's verdicts on the subjects already screened are not read again")
 	assert.ErrorIs(t, budgetErr, swarm.ErrDryBudget, "a dry run that would pass the request budget reads nothing more")
