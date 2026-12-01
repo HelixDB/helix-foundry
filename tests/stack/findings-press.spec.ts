@@ -165,17 +165,22 @@ async function fund(label: string) {
   return { s, setId, documents };
 }
 
-// forget leaves the workspace as it was found: the goals archived, the ontology and the documents and set deleted.
+// forget leaves the workspace as it was found: the goals archived, the ontology and the documents and set deleted. What
+// it can't delete is left, so that a test's own failure is not hidden by it (zz-integrations.spec.ts fails on a
+// sample's ontology left behind).
 async function forget(
   s: Sample,
   setId: string,
   documentIds: string[],
   goalIds: string[] = [],
 ) {
-  for (const id of goalIds) await call("POST", s.o(`/goals/${id}:archive`), {});
-  await call("DELETE", s.o(""));
-  for (const id of documentIds) await call("DELETE", s.f(`/documents/${id}`));
-  await call("DELETE", s.f(`/document-sets/${setId}`));
+  const quietly = (p: Promise<unknown>) => p.catch(() => undefined);
+  for (const id of goalIds)
+    await quietly(call("POST", s.o(`/goals/${id}:archive`), {}));
+  await quietly(call("DELETE", s.o("")));
+  for (const id of documentIds)
+    await quietly(call("DELETE", s.f(`/documents/${id}`)));
+  await quietly(call("DELETE", s.f(`/document-sets/${setId}`)));
 }
 
 test("the memos and press are read, and the hunt's lead cites a Press span", async () => {
@@ -337,7 +342,7 @@ test("a sample's documents beside the other sample's ontology are skipped, not f
       }
     }
   } finally {
-    if (acmeOntology) await call("DELETE", acmeOntology.o(""));
+    if (acmeOntology) await call("DELETE", acmeOntology.o("")).catch(() => {});
     await forget(vc, setId, documentIds);
   }
 });
