@@ -70,6 +70,7 @@ const recordings: {
   phases: string[];
   variants_phase?: string;
   confirmed?: string[];
+  unconfirmed?: string[];
 }[] = [];
 
 let ws = "";
@@ -625,6 +626,11 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
       entry.phases = [...mine, "vc.confirmed"];
       entry.variants_phase = "vc.variants";
       entry.confirmed = confirmed;
+      // the planted change the criteria had no room for after the first (a path needs 3 more queries of the 16, a synonym
+      // 1) is not proposed again, and the hunter's last pass holds the refusal it was told (hunter attempts, in the dump)
+      entry.unconfirmed = PLANTED_VARIANTS.filter(
+        (id) => !confirmed.includes(id),
+      );
     }
     recordings.push(entry);
   }

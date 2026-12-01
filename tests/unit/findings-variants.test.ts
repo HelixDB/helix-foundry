@@ -28,6 +28,17 @@ describe("nextPlanted", () => {
       variant: pending[0],
     });
   });
+  it("takes the variants in the order the hunter proposed them", () => {
+    const pending = [v6("p"), v7("a", "Developer Tools")];
+    expect(nextPlanted(pending, crit("devtools"), [])).toEqual({
+      id: "V6",
+      variant: pending[0],
+    });
+    expect(nextPlanted(pending, crit("devtools"), ["V6"])).toEqual({
+      id: "V7",
+      variant: pending[1],
+    });
+  });
   it("takes the others once their change is not in the criteria and the first is confirmed", () => {
     const pending = [v7("a", "Developer Tools"), v6("p")];
     expect(nextPlanted(pending, crit("devtools"), ["V7"])?.id).toBe("V6");
