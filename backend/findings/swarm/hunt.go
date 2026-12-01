@@ -419,7 +419,20 @@ func unstringed(raw json.RawMessage) json.RawMessage {
 		}
 		return v
 	}
-	out, err := json.Marshal(fix(v))
+	v = fix(v)
+	// the label is the variant's, though a model often writes it inside the delta
+	if top, ok := v.(map[string]any); ok {
+		if d, ok := top["delta"].(map[string]any); ok {
+			if why, has := d["why"]; has {
+				if _, set := top["why"]; !set {
+					top["why"] = why
+				}
+				delete(d, "why")
+				changed = true
+			}
+		}
+	}
+	out, err := json.Marshal(v)
 	if err != nil || !changed {
 		return raw
 	}

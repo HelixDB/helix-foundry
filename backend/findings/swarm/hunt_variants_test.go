@@ -222,3 +222,11 @@ func TestAVariantWrittenAsAStringOfItsJSONIsRead(t *testing.T) {
 		t.Fatalf("%v %v", res.Variants, res.Refused)
 	}
 }
+
+func TestAVariantLabelWrittenInsideTheDeltaIsTheVariantsLabel(t *testing.T) {
+	call := use("variant", `{"delta":{"kind":"add_values","at":{"criterion":"thesis","branch":0,"step":-1,"cond":0},"values":["x"],"why":"synonym"}}`)
+	res, _ := runVariant(t, linkedScene(t), HuntContext{}, newSubjects(2), call)
+	if len(res.Variants) != 1 || res.Variants[0].Why != findings.WhySynonym {
+		t.Fatalf("%v %v", res.Variants, res.Refused)
+	}
+}
