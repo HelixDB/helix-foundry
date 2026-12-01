@@ -119,6 +119,25 @@ func unstring(v any) (any, bool) {
 	return v, false
 }
 
+// brokenString says which field was written as text that holds JSON that does not parse, so a repair can be told to
+// write the field itself and where the text broke ("" when none was).
+func brokenString(v any) string {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return ""
+	}
+	for k, f := range m {
+		s, ok := f.(string)
+		if trimmed := strings.TrimSpace(s); ok && structural[k] && (strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{")) {
+			var inner any
+			if err := json.Unmarshal([]byte(s), &inner); err != nil {
+				return fmt.Sprintf("%q is written as a string of JSON that does not parse (%v): write the field itself, not inside quotes, with its brackets and braces matched", k, err)
+			}
+		}
+	}
+	return ""
+}
+
 // decodeDraft reads a tool call's input, closed: a field of no grammar is refused.
 func decodeDraft(raw json.RawMessage) (draftAnswer, error) {
 	var h draftAnswer
@@ -135,6 +154,9 @@ func decodeDraft(raw json.RawMessage) (draftAnswer, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&h); err != nil {
+		if bad := brokenString(generic); bad != "" {
+			return draftAnswer{}, fmt.Errorf("the answer is not a hunt or a cannot: %s", bad)
+		}
 		return draftAnswer{}, fmt.Errorf("the answer is not a hunt or a cannot: %w", err)
 	}
 	if dec.More() {

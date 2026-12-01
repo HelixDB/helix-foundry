@@ -371,6 +371,16 @@ func TestAFieldWrittenAsItsJSONWithAStrayCloserIsRead(t *testing.T) {
 	assert.Error(t, err, "words after the value are no closers")
 }
 
+func TestAFieldWrittenAsBrokenJSONIsNamedForTheRepair(t *testing.T) {
+	_, err := decodeDraft(json.RawMessage(`{"subject":"Company","match":[],"alternatives":"[{\"name\":\"a\"}}]"}`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"alternatives" is written as a string of JSON that does not parse`)
+	assert.Contains(t, err.Error(), "write the field itself")
+	_, err = decodeDraft(json.RawMessage(`{"subject":"Company","match":[],"alternatives":"words"}`))
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "does not parse", "text that is no JSON at all keeps the decoder's words")
+}
+
 func TestAFieldWrittenAsItsJSONIsRead(t *testing.T) {
 	h, err := decodeDraft(json.RawMessage(`{"subject":"Company","match":"[{\"name\":\"m\",\"any\":[{\"start\":{\"type\":\"Company\",\"where\":[{\"prop\":\"sector\",\"op\":\">=\",\"value\":5000000}]},\"steps\":[]}]}]","alternatives":"[]"}`))
 	require.NoError(t, err)
