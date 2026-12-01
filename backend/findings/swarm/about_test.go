@@ -114,9 +114,10 @@ func TestADecisionWithoutAnExplainKeepsItsWords(t *testing.T) {
 	}
 }
 
-// A template with no name slot has nowhere to say the rule: its family stays the routed signal's, since a flags
-// decision whose words do not name the rule says less than its proof does.
-func TestATemplateWithNoNameSlotKeepsItsFamily(t *testing.T) {
+// A decision on a template that says what the numbers are about (every agent.* template does) names the rule its explain
+// proves there, in place of the property the model chose, and is a flags decision; a text with no name slot has nowhere to
+// say the rule, so namesRule leaves it and its family alone.
+func TestADecisionOnTheChangeTemplateNamesTheRuleItsExplainProves(t *testing.T) {
 	p := aboutRun(t, true, "n_min", true, func(d obj) {
 		before, after := ref("r3", "/result/count"), ref("r1", "/result/count")
 		d["template"] = "agent.change"
@@ -129,10 +130,16 @@ func TestATemplateWithNoNameSlotKeepsItsFamily(t *testing.T) {
 			"before": obj{"operand": before, "type": "Invoice"},
 			"after":  obj{"operand": after, "type": "Invoice"},
 			"rel":    obj{"operand": obj{"rel_change": []any{before, after}}},
+			"what":   obj{"name": obj{"kind": "prop", "type": "Invoice", "name": "status"}},
 		}
 	})
-	if p.Candidate.Family != model.FamilyOutlier || p.Derived != nil || strings.Contains(words(p), "late_payer") {
-		t.Fatalf("family %s, %+v: %q", p.Candidate.Family, p.Derived, words(p))
+	if got := words(p); !strings.HasPrefix(got, "late_payer: ") || strings.Contains(got, "status") || p.Candidate.Family != model.FamilyFlags || p.Derived == nil || p.Derived.Rule != "late_payer" {
+		t.Fatalf("family %s, %+v: %q", p.Candidate.Family, p.Derived, got)
+	}
+	c := p.Candidate
+	c.Proof.Text = findings.Rendered{Template: "agent.count", Slots: map[string]findings.Slot{"n": c.Proof.Text.Slots["before"]}}
+	if got, named := namesRule(c, "late_payer", true); named || got.Family != c.Family {
+		t.Fatalf("a text with no name slot is named: %+v", got.Proof.Text)
 	}
 }
 

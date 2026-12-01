@@ -84,6 +84,7 @@ func selfProposal(mutate func(obj)) string {
 			"before": obj{"operand": before, "type": "Invoice"},
 			"after":  obj{"operand": after, "type": "Invoice"},
 			"rel":    obj{"operand": obj{"rel_change": []any{before, after}}},
+			"what":   obj{"name": obj{"kind": "prop", "type": "Invoice", "name": "status"}},
 		},
 	}
 	if mutate != nil {

@@ -87,7 +87,7 @@ func TestSchemasHoldTheFieldsTheParserDecodes(t *testing.T) {
 func TestTheProposalExampleParses(t *testing.T) {
 	p, _ := parserFixture(t)
 	p.Signals = map[string]findings.Signal{"s1": flagSignal(t)}
-	raw := strings.ReplaceAll(proposalExample, "<a type of the version>", "Invoice")
+	raw := strings.NewReplacer("<a type of the version>", "Invoice", "<a property of that type>", "status").Replace(proposalExample)
 	var shown, used obj
 	if err := json.Unmarshal([]byte(raw), &shown); err != nil {
 		t.Fatal(err)

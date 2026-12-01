@@ -11,7 +11,7 @@ import (
 )
 
 // PromptVersion names the prompts below on every candidate they produce (audit).
-const PromptVersion = "swarm.v1"
+const PromptVersion = "swarm.v2"
 
 // Everything replayed from MySQL or read from the graph reaches a model wrapped {"untrusted": …}: the goal
 // text, the notebook, dismissed subjects, variant values, measure labels, names and every answer string. The
@@ -54,7 +54,9 @@ code does the rest:
   {"kind":"min_support","n":O,"at_least":{"const":"n_min"}} or {"kind":"two_prop","x1":..,"n1":..,"x2":..,"n2":..,
   "at_least":..,"min_diff":..}. Any ratio, relative change or comparison of counts needs a min_support claim
   on its reads. Claims are named c1, c2, ... in the order you write them.
-- The sentence is a template; its slots are bound to operands over the reads your claims cite, with a unit.
+- The sentence is a template; its slots are bound to operands over the reads your claims cite, with a unit. Its
+  "what" slot is a name that says what the numbers are about: a property or a rule your reads measure, with its
+  type, never only a type that the counts already name.
 - Entities are handles (n1, n2, ...). Aim "targets" only at a handle that a read you cite shows: cite that
   read in a claim or in provenance, or leave the entity out.
 - A decision has 1 to 3 options (a label, a cost, optionally the goal it serves) and a tradeoff. Their words
@@ -79,7 +81,7 @@ Typed queries: {"start":{"type":T,"where":[{"prop":P,"op":O,"value":V}],"ids":[.
 
 // proposalExample is a well-formed `propose` input, shown to every lens: an insight on a routed signal over two reads, with
 // every slot of its template bound by name. A test parses it.
-const proposalExample = `{"kind":"insight","signals":["s1"],"claims":[{"kind":"min_support","n":{"ref":{"e":"r1","pointer":"/result/count"}},"at_least":{"const":"n_min"}},{"kind":"compare","l":{"diff":[{"ref":{"e":"r1","pointer":"/result/count"}},{"ref":{"e":"r2","pointer":"/result/count"}}]},"op":">","r":{"const":"zero"}}],"template":"agent.change","slots":{"before":{"operand":{"ref":{"e":"r2","pointer":"/result/count"}},"type":"<a type of the version>"},"after":{"operand":{"ref":{"e":"r1","pointer":"/result/count"}},"type":"<a type of the version>"},"rel":{"operand":{"rel_change":[{"ref":{"e":"r2","pointer":"/result/count"}},{"ref":{"e":"r1","pointer":"/result/count"}}]}}}}`
+const proposalExample = `{"kind":"insight","signals":["s1"],"claims":[{"kind":"min_support","n":{"ref":{"e":"r1","pointer":"/result/count"}},"at_least":{"const":"n_min"}},{"kind":"compare","l":{"diff":[{"ref":{"e":"r1","pointer":"/result/count"}},{"ref":{"e":"r2","pointer":"/result/count"}}]},"op":">","r":{"const":"zero"}}],"template":"agent.change","slots":{"before":{"operand":{"ref":{"e":"r2","pointer":"/result/count"}},"type":"<a type of the version>"},"after":{"operand":{"ref":{"e":"r1","pointer":"/result/count"}},"type":"<a type of the version>"},"rel":{"operand":{"rel_change":[{"ref":{"e":"r2","pointer":"/result/count"}},{"ref":{"e":"r1","pointer":"/result/count"}}]}},"what":{"name":{"kind":"prop","type":"<a type of the version>","name":"<a property of that type>"}}}}`
 
 // decisionExample is a well-formed decision, shown to a goal lens: a rule's flag held for an entity a rows query showed
 // (r3, explained by r4), over a count of what it flags (r2). A test parses it.

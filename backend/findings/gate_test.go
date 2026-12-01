@@ -67,7 +67,7 @@ func decisionCase(t *testing.T) (Candidate, Run) {
 	c, r := volumeCase(t)
 	s := c.Proof.Text.Slots
 	c.Origin = FromAgent{Lens: "risk", PromptVersion: "v1"}
-	c.Proof.Text = Rendered{Template: "agent.change", Slots: map[string]Slot{"before": s["before"], "after": s["after"], "rel": s["rel"]}}
+	c.Proof.Text = Rendered{Template: "agent.change", Slots: map[string]Slot{"before": s["before"], "after": s["after"], "rel": s["rel"], "what": {Unit: UnitName{Kind: NameType, Name: "Invoice"}}}}
 	g := Goal{ID: "g1", OntologyID: "o", Text: "Grow", Status: GoalActive, Kind: Unmeasured{}}
 	r.Goals["g1"] = g
 	serves := GoalID("g1")

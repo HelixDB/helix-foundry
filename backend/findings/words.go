@@ -483,11 +483,11 @@ var templates = map[TemplateID]template{
 	"emerging.trend":        tpl("emerging", "{what:name} has been moving for {points:count} loads: {slope:points} a week, since {since:date}."),
 	"emerging.shift":        tpl("emerging", "{what:name} sits {pp:points} off where it was before {since:date}, over {points:count} loads."),
 	"emerging.departure":    tpl("emerging", "{what:name} is running at {after:number} a bucket, against {before:number} before {since:date}, over {points:count} new buckets."),
-	// agents' insights and decisions: slots bound to claims of their evidence
+	// agents' insights and decisions: numbers bound to claims of their evidence, and the name of what they are about
 	"agent.count":  tpl("insight change decision emerging", "{n:count} {what:name}."),
-	"agent.share":  tpl("insight change decision emerging", "{part:count} of {total:count}, {share:percent}."),
-	"agent.change": tpl("insight change decision emerging", "{before:count} before, {after:count} now ({rel:percent})."),
-	"agent.gap":    tpl("insight change decision emerging", "{a:count} against {b:count}, a gap of {gap:count}."),
+	"agent.share":  tpl("insight change decision emerging", "{what:name}: {part:count} of {total:count}, {share:percent}."),
+	"agent.change": tpl("insight change decision emerging", "{what:name}: {before:count} before, {after:count} now ({rel:percent})."),
+	"agent.gap":    tpl("insight change decision emerging", "{what:name}: {a:count} against {b:count}, a gap of {gap:count}."),
 	// a lead (§3)
 	"lead.v1":          tpl("lead", "{subject:entity} fits: {fits:label}. Missed: {how:label} {anchor:date} ({anchor_type:name}){gap:label}; {success_type:name} {success:date}, after it."),
 	"lead.not_pursued": tpl("lead", "{subject:entity} fits: {fits:label}. Not pursued: {how:label} {anchor:date} ({anchor_type:name}){gap:label}."),

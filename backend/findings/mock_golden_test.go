@@ -528,7 +528,7 @@ func (r *mockRuns) makeDecision(t *testing.T, w mockWorld, found []mockFinding, 
 		c.Proof.Claims = append([]Named[Claim](nil), c.Proof.Claims...)
 		s := c.Proof.Text.Slots
 		c.Origin = FromAgent{Lens: "risk", PromptVersion: "v1"}
-		c.Proof.Text = Rendered{Template: "agent.change", Slots: map[string]Slot{"before": s["before"], "after": s["after"], "rel": s["rel"]}}
+		c.Proof.Text = Rendered{Template: "agent.change", Slots: map[string]Slot{"before": s["before"], "after": s["after"], "rel": s["rel"], "what": {Unit: UnitName{Kind: NameType, Name: "Invoice"}}}}
 		serves := metric.ID
 		rests := []ClaimID{"c3"}
 		d := Decision{
