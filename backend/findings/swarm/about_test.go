@@ -263,3 +263,39 @@ func TestRestsOnRule(t *testing.T) {
 		})
 	}
 }
+
+// The parser's slot check follows the template: a sentence that says what its numbers are about must have that slot bound,
+// to a name the version has; and the prompt lists the slot for every template, which is all a schema says of slots.
+func TestTheWhatSlotIsBoundToANameOfTheVersion(t *testing.T) {
+	p, _ := parserFixture(t)
+	for name, tt := range map[string]struct {
+		what any
+		want string
+	}{
+		"missing":             {nil, `slot "what" of "agent.change" is not bound`},
+		"a prop of no type":   {obj{"name": obj{"kind": "prop", "type": "Invoice", "name": "no_such_prop"}}, `"no_such_prop" is not a property of "Invoice"`},
+		"a rule of no rule":   {obj{"name": obj{"kind": "rule", "name": "no_such_rule"}}, `"no_such_rule" is not a rule of the version`},
+		"a count, not a name": {obj{"operand": ref("r1", "/result/count"), "type": "Invoice"}, `slot what: a name slot takes name`},
+		"a prop of the type":  {obj{"name": obj{"kind": "prop", "type": "Invoice", "name": "status"}}, ""},
+		"a type":              {obj{"name": obj{"kind": "type", "name": "Invoice"}}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := validInsight()
+			if tt.what == nil {
+				delete(in["slots"].(obj), "what")
+			} else {
+				in["slots"].(obj)["what"] = tt.what
+			}
+			_, err := p.Propose(json.RawMessage(mustJSON(t, in)))
+			if (tt.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tt.want)) {
+				t.Fatalf("%v, want %q", err, tt.want)
+			}
+		})
+	}
+	s := agentSystem(Lens{Name: "risk"}, agentLimits)
+	for _, id := range agentTemplates {
+		if !strings.Contains(s, string(id)+" {") || !strings.Contains(strings.SplitN(strings.SplitN(s, string(id)+" {", 2)[1], "}", 2)[0], "what:name") {
+			t.Errorf("the prompt does not list the what slot of %s", id)
+		}
+	}
+}
