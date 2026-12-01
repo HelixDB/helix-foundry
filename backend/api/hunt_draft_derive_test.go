@@ -361,14 +361,39 @@ func TestAListOfWhatACompanyTouchesIsNotWhatItIs(t *testing.T) {
 	assert.Len(t, h.Match[2].Any, 2, "a branch that says another thing than the single-valued one stays")
 }
 
-func TestAFieldWrittenAsItsJSONWithAStrayCloserIsRead(t *testing.T) {
-	for name, tail := range map[string]string{"a brace": `}`, "brackets": `]}`, "spaces": ` `} {
-		h, err := decodeDraft(json.RawMessage(`{"subject":"Company","match":[{"name":"m","any":[{"start":{"type":"Company","where":[]},"steps":[]}]}],"alternatives":"[]` + tail + `"}`))
+func TestAFieldWrittenAsItsJSONWithTheHuntsOwnClosersIsRead(t *testing.T) {
+	const query = `{"start":{"type":"Company","where":[]},"steps":[]}`
+	for name, tc := range map[string]struct{ answer, tail string }{
+		"a brace":                         {`{"subject":"Company","match":[{"name":"m","any":[` + query + `]}],"alternatives":"[]%s"}`, `}`},
+		"spaces":                          {`{"subject":"Company","match":[{"name":"m","any":[` + query + `]}],"alternatives":"[]%s"}`, ` `},
+		"a field of an alternative":       {`{"subject":"Company","match":[],"alternatives":[{"name":"a","absent":"[]%s"}]}`, `}`},
+		"the closers of the whole answer": {`{"subject":"Company","match":[],"alternatives":[{"name":"a","absent":"[]%s"}]}`, `} ] }`},
+	} {
+		h, err := decodeDraft(json.RawMessage(strings.Replace(tc.answer, "%s", tc.tail, 1)))
 		require.NoError(t, err, name)
-		assert.Empty(t, h.Alternatives, name)
+		for _, a := range h.Alternatives {
+			assert.Empty(t, a.Absent, name)
+		}
+		assert.Equal(t, strings.Contains(name, "alternative") || strings.Contains(name, "whole"), len(h.Alternatives) == 1, name)
 	}
-	_, err := decodeDraft(json.RawMessage(`{"subject":"Company","match":[],"alternatives":"[] and then some words"}`))
-	assert.Error(t, err, "words after the value are no closers")
+}
+
+// What follows a string-written value is read only when it can add nothing to it: the closers the hunt has at that
+// place, in order. Anything else is a malformed answer, for the repair, not a different hunt.
+func TestAFieldWrittenAsJSONWithAnythingElseAfterItIsNotRead(t *testing.T) {
+	const alt = `{"name":"a","absent":"[]%s"}`
+	for name, answer := range map[string]string{
+		"words":                             `{"subject":"Company","match":[],"alternatives":"[] and then some words"}`,
+		"a bracket where the hunt has none": `{"subject":"Company","match":[],"alternatives":"[]]"}`,
+		"a brace and a bracket at the top":  `{"subject":"Company","match":[],"alternatives":"[]}]"}`,
+		"more braces than the hunt has":     `{"subject":"Company","match":[],"alternatives":"[]}}"}`,
+		"a brace where a bracket closes":    `{"subject":"Company","match":[],"alternatives":[` + strings.Replace(alt, "%s", "]", 1) + `]}`,
+		"another value after the first":     `{"subject":"Company","match":[],"alternatives":"[], [{\"name\":\"b\"}]"}`,
+		"the rest of the hunt after it":     `{"subject":"Company","match":"[]}, \"alternatives\": []"}`,
+	} {
+		_, err := decodeDraft(json.RawMessage(answer))
+		assert.Error(t, err, name)
+	}
 }
 
 func TestAFieldWrittenAsBrokenJSONIsNamedForTheRepair(t *testing.T) {
@@ -462,4 +487,18 @@ func TestACriterionOverItsBranchesIsAskedOfTheCompanyAlone(t *testing.T) {
 	h.dropLinkedTwins(w)
 	assert.Len(t, h.Match[0].Any, 3, "the company's own record only, the person told")
 	require.Len(t, h.notes, 1)
+}
+
+func TestTheRepairNamesEveryBrokenFieldInTheSameOrder(t *testing.T) {
+	answer := json.RawMessage(`{"subject":"Company","match":"[{\"name\":}","alternatives":"[{\"name\":\"a\"}}]"}`)
+	_, first := decodeDraft(answer)
+	require.Error(t, first)
+	assert.Regexp(t, `"alternatives" is written as a string of JSON that does not parse.*"match" is written as a string of JSON that does not parse`, first.Error(), "all of them, by field name")
+	for range 30 {
+		_, err := decodeDraft(answer)
+		assert.Equal(t, first.Error(), err.Error(), "the same words every time")
+	}
+	_, err := decodeDraft(json.RawMessage(`{"subject":"Company","match":[],"alternatives":[{"name":"a","absent":"[{"}]}`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"alternatives[0].absent" is written as a string of JSON that does not parse`, "a field of an alternative is named by its place")
 }

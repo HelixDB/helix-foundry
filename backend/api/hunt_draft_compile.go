@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -86,8 +87,11 @@ var structural = map[string]bool{"match": true, "alternatives": true, "absent": 
 	"steps": true, "where": true, "start": true, "date": true, "rank": true}
 
 // unstring reads each structural field written as a string of its JSON as what it holds, so that the model's meaning
-// isn't lost to how it wrote it. It reports whether anything changed.
-func unstring(v any) (any, bool) {
+// isn't lost to how it wrote it. It reports whether anything changed. enclosing is the closers of the containers around
+// v, innermost first, v's own excluded. What may follow the value in the string is a left-over of those closers, in
+// order (the hunt's own, written inside the string): any other text, or a closer the hunt does not have there, is not
+// read, for the repair to name.
+func unstring(v any, enclosing string) (any, bool) {
 	changed := false
 	switch v := v.(type) {
 	case map[string]any:
@@ -96,13 +100,12 @@ func unstring(v any) (any, bool) {
 				var inner any
 				dec := json.NewDecoder(strings.NewReader(s))
 				dec.UseNumber()
-				// closers left over after the value (the hunt's own, written inside the string) are no part of it
 				if trimmed := strings.TrimSpace(s); (strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{")) && dec.Decode(&inner) == nil &&
-					strings.Trim(s[dec.InputOffset():], " \t\r\n}]") == "" {
+					strings.HasPrefix("}"+enclosing, strings.Join(strings.Fields(s[dec.InputOffset():]), "")) {
 					f, changed = inner, true
 				}
 			}
-			if g, c := unstring(f); c {
+			if g, c := unstring(f, "}"+enclosing); c {
 				f, changed = g, true
 			}
 			v[k] = f
@@ -110,7 +113,7 @@ func unstring(v any) (any, bool) {
 		return v, changed
 	case []any:
 		for i, f := range v {
-			if g, c := unstring(f); c {
+			if g, c := unstring(f, "]"+enclosing); c {
 				v[i], changed = g, true
 			}
 		}
@@ -119,23 +122,38 @@ func unstring(v any) (any, bool) {
 	return v, false
 }
 
-// brokenString says which field was written as text that holds JSON that does not parse, so a repair can be told to
-// write the field itself and where the text broke ("" when none was).
-func brokenString(v any) string {
-	m, ok := v.(map[string]any)
-	if !ok {
-		return ""
-	}
-	for k, f := range m {
-		s, ok := f.(string)
-		if trimmed := strings.TrimSpace(s); ok && structural[k] && (strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{")) {
-			var inner any
-			if err := json.Unmarshal([]byte(s), &inner); err != nil {
-				return fmt.Sprintf("%q is written as a string of JSON that does not parse (%v): write the field itself, not inside quotes, with its brackets and braces matched", k, err)
+// brokenStrings says which fields were written as text that holds JSON that does not parse, all of them in the order
+// of their places, so a repair can be told to write each field itself and where its text broke ("" when none was).
+func brokenStrings(v any, path string) string {
+	var out []string
+	switch v := v.(type) {
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			at := k
+			if path != "" {
+				at = path + "." + k
+			}
+			if s, ok := v[k].(string); ok {
+				if trimmed := strings.TrimSpace(s); structural[k] && (strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{")) {
+					var inner any
+					if err := json.Unmarshal([]byte(s), &inner); err != nil {
+						out = append(out, fmt.Sprintf("%q is written as a string of JSON that does not parse (%v): write the field itself, not inside quotes, with its brackets and braces matched", at, err))
+					}
+				}
+				continue
+			}
+			if inner := brokenStrings(v[k], at); inner != "" {
+				out = append(out, inner)
+			}
+		}
+	case []any:
+		for i, f := range v {
+			if inner := brokenStrings(f, fmt.Sprintf("%s[%d]", path, i)); inner != "" {
+				out = append(out, inner)
 			}
 		}
 	}
-	return ""
+	return strings.Join(out, "; ")
 }
 
 // decodeDraft reads a tool call's input, closed: a field of no grammar is refused.
@@ -145,7 +163,7 @@ func decodeDraft(raw json.RawMessage) (draftAnswer, error) {
 	first := json.NewDecoder(bytes.NewReader(raw))
 	first.UseNumber()
 	if first.Decode(&generic) == nil {
-		if fixed, changed := unstring(generic); changed {
+		if fixed, changed := unstring(generic, ""); changed {
 			if out, err := json.Marshal(fixed); err == nil {
 				raw = out
 			}
@@ -154,7 +172,7 @@ func decodeDraft(raw json.RawMessage) (draftAnswer, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&h); err != nil {
-		if bad := brokenString(generic); bad != "" {
+		if bad := brokenStrings(generic, ""); bad != "" {
 			return draftAnswer{}, fmt.Errorf("the answer is not a hunt or a cannot: %s", bad)
 		}
 		return draftAnswer{}, fmt.Errorf("the answer is not a hunt or a cannot: %w", err)
