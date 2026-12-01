@@ -17,9 +17,12 @@ cd backend
 step build go build -o /logs/findings-eval ./cmd/findings-eval || exit 1
 step detect sh -c "go test ./findings -run TestDetectRecorded -v -count=1 2>&1 | grep -v '^=== ' | cut -c1-300 > $out/detect.txt"
 replay() {
-  for r in findings/testdata/acme/*.json findings/testdata/vc/*.json; do
-    /logs/findings-eval replay --recording "$r" > "$out/replay.$(basename "$r").txt" 2>&1
-    echo "$r: $(grep -a -c '^true ' "$out/replay.$(basename "$r").txt") of $(grep -a -c -E '^(true|false) ' "$out/replay.$(basename "$r").txt") signals verified"
+  # the two Acme paths' recordings carry the same file names: an output is named by its directory too
+  for r in findings/testdata/acme/*.json findings/testdata/acme-model/*.json findings/testdata/vc/*.json; do
+    [ -f "$r" ] || continue
+    o="$out/replay.$(basename "$(dirname "$r")").$(basename "$r").txt"
+    /logs/findings-eval replay --recording "$r" > "$o" 2>&1
+    echo "$r: $(grep -a -c '^true ' "$o") of $(grep -a -c -E '^(true|false) ' "$o") signals verified"
   done > "$out/replay.txt"
 }
 step replay replay
