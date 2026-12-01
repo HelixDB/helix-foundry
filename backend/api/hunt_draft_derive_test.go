@@ -502,3 +502,21 @@ func TestTheRepairNamesEveryBrokenFieldInTheSameOrder(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `"alternatives[0].absent" is written as a string of JSON that does not parse`, "a field of an alternative is named by its place")
 }
+
+func TestWordsThatBoundNoActNeedNotBeWordsOfTheGoal(t *testing.T) {
+	const goal = "Companies that we passed on at seed, that later raised 5 million"
+	w := vcWorld(t, goal, nil)
+	taken := absence("taken_up", "taken up", `{"prop":"status","op":"=","value":"invested"}`)
+	h, err := windowed(goal, taken)
+	require.NoError(t, err)
+	require.NoError(t, h.bindPeriods(w), "the opposite result is the hunt's own, not the goal's: its words are dropped")
+	assert.Empty(t, h.Alternatives[0].Absent[0].Said)
+	assert.Equal(t, []string{`Company -deal_for in-> Deal[status = "invested"]`}, lines(h.Alternatives[0].Absent[0]))
+
+	heard := absence("no_contact", "spoke to", `{"prop":"last_interaction_on","op":"not_null"}`)
+	h, err = windowed(goal, heard)
+	require.NoError(t, err)
+	err = h.bindPeriods(w)
+	require.Error(t, err, "an act that is tested by when it happened is named by the goal's own words")
+	assert.Contains(t, err.Error(), "are not words of the goal")
+}

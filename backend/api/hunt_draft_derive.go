@@ -656,6 +656,10 @@ func (h *draftAnswer) bindPeriods(w draftWorld) error {
 			return
 		}
 		at := strings.Index(strings.ToLower(w.goal), strings.ToLower(said))
+		if at < 0 && !recency {
+			c.Said = "" // words that bound no act (the opposite result a hunt adds, such as "taken up") are no part of the goal
+			return
+		}
 		if at < 0 {
 			failure = fmt.Errorf("criterion %q: %q are not words of the goal; copy the words that name it exactly", c.Name, clip(said, 80))
 			return
