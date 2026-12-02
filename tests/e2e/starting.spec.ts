@@ -11,7 +11,7 @@ import {
 } from "./support/mock";
 
 // A new database the gateway hasn't taken on yet answers reads with 503
-// rate_limit_unavailable for its first minutes. Within 15 minutes of its
+// tenant_not_provisioned for its first minutes. Within 15 minutes of its
 // ontology's creation the pages say it is starting and read it again by
 // themselves until it answers; an older ontology's database answering so
 // keeps the error card. A database of any age still building its indexes

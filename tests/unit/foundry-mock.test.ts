@@ -402,8 +402,8 @@ describe("mock Helix projects and databases", () => {
     const refused = {
       statusCode: 503,
       body: {
-        error: "rate_limit_unavailable",
-        msg: "tenant rate limit is unavailable",
+        error: "tenant_not_provisioned",
+        msg: "this database is not provisioned on the gateway yet; retry shortly",
       },
     };
     expect(await read("ten_acme_orders", count("Account"))).toEqual(refused);
