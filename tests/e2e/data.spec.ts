@@ -819,16 +819,29 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
     page.getByRole("heading", { level: 1, name: "PostHog" }),
   ).toBeVisible();
   await expect(header(page)).toContainText("US Cloud · project 12345");
+  // A table over the row limit fails the sync for good: automatic syncs
+  // pause, and editing the connection takes Sync now's place.
   await expect(
-    page.getByRole("alert").filter({ hasText: "The last sync failed." }),
+    page.getByRole("alert").filter({
+      hasText: "Automatic syncs are paused until this is fixed",
+    }),
   ).toContainText(
-    "table events has more than 2000000 rows; choose fewer tables",
+    "Table events has more than 2,000,000 rows, the most one table may hold.",
     SYNCED,
   );
-  await expect(header(page).getByText("Failed", { exact: true })).toBeVisible();
+  await expect(header(page).getByText("Paused", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Edit connection" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sync now" })).toHaveCount(0);
+  await expect(
+    page.getByRole("alert").filter({ hasText: "The last sync failed." }),
+  ).toHaveCount(0);
 
-  // Sync again; while it runs, a second sync and deleting are refused.
-  await page.getByRole("button", { name: "Sync now" }).click();
+  // Sync again from its menu; while it runs, a second sync and deleting are
+  // refused.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Sync now" }).click();
   await expect(page.getByRole("button", { name: "Syncing…" })).toBeDisabled();
   const id = new URL(page.url()).pathname.split("/").pop()!;
   const again = await page.request.post(
@@ -859,8 +872,9 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
     .getByRole("button", { name: "Cancel" })
     .click();
 
-  // Once it has ended, the connection deletes and leaves the Data page.
-  await expect(header(page).getByText("Failed", { exact: true })).toBeVisible(
+  // Once it has ended, paused again, the connection deletes and leaves the
+  // Data page.
+  await expect(header(page).getByText("Paused", { exact: true })).toBeVisible(
     SYNCED,
   );
   await expect(
@@ -883,6 +897,68 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
   await expect(
     tree(page).getByRole("link", { name: "Stripe", exact: true }),
   ).toBeVisible();
+});
+
+test("warns of a table past the row limit, pauses on it and edits in the fix", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openPicker(page);
+  await dialog(page)
+    .getByRole("button", { name: "PostgreSQL", exact: true })
+    .click();
+  const form = dialog(page);
+  await form.getByLabel("Host", { exact: true }).fill("db.example.com");
+  await form.getByLabel("Database", { exact: true }).fill("bigshop");
+  await form.getByLabel("Username", { exact: true }).fill("foundry");
+  await form.getByLabel("Password", { exact: true }).fill("secret");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  // The database's own estimates, and the table past the limit.
+  await expect(form).toContainText(
+    "About 3.1M rows, over the 2,000,000 limit. A sync that includes it fails.",
+  );
+  await expect(form).toContainText("about 412 rows");
+  // A hint: Connect stays open.
+  await form.getByRole("button", { name: /^Connect and sync/ }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+  const name = (await page.getByRole("heading", { level: 1 }).textContent())!;
+
+  // Its sync stops at orders, for good: paused until the connection changes.
+  await expect(
+    page.getByRole("alert").filter({
+      hasText: "Automatic syncs are paused until this is fixed",
+    }),
+  ).toContainText(
+    "Table orders has more than 2,000,000 rows, the most one table may hold.",
+    SYNCED,
+  );
+  await expect(header(page).getByText("Paused", { exact: true })).toBeVisible();
+  await expect(item(page, name)).toHaveAccessibleName(`${name}, Paused`);
+
+  // Its fix in Sync now's place: the edit, with the key field focused.
+  await page.getByRole("button", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", { name: `Edit ${name}` });
+  await expect(edit.getByLabel("Password", { exact: true })).toBeFocused();
+  await edit.getByRole("button", { name: "Test connection" }).click();
+  await edit.getByRole("button", { name: "Clear" }).click();
+  await edit.getByRole("checkbox", { name: /^accounts/ }).check();
+  await edit.getByRole("checkbox", { name: /^users/ }).check();
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+
+  // Saving cleared the pause; leaving orders out syncs the rest.
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByRole("alert").filter({
+      hasText: "Automatic syncs are paused until this is fixed",
+    }),
+  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
+  await expect(item(page, name)).toHaveAccessibleName(`${name}, Synced`);
 });
 
 test("edits a connection and keeps its stored credential", async ({ page }) => {
@@ -1601,12 +1677,15 @@ test("previews S3 tables, warns of a problem and holds Connect over the size lim
     .getByRole("button", { name: /^Open / })
     .click();
 
-  // events is in the sync, so it fails on the record the test sampled.
+  // events is in the sync, so it fails on the record the test sampled: for
+  // good, so automatic syncs pause until the connection changes.
   await expect(
     page.getByRole("heading", { level: 1, name: "bad-records/e2e" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("alert").filter({ hasText: "The last sync failed." }),
+    page.getByRole("alert").filter({
+      hasText: "Automatic syncs are paused until this is fixed",
+    }),
   ).toContainText(
     "events/2026-10-02.jsonl.zst record 12: not a JSON object",
     SYNCED,

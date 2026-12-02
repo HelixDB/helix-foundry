@@ -382,7 +382,13 @@ test("freezes a connector whose account breaks until someone signs it in again",
       .getByRole("alert")
       .filter({ hasText: "GitHub needs signing in again" }),
   ).toContainText("Ada Lovelace, who connected it, left the workspace.");
-  await expect(page.getByRole("button", { name: "Sync now" })).toBeDisabled();
+  // Its fix takes Sync now's place.
+  await expect(page.getByRole("button", { name: "Sync now" })).toHaveCount(0);
+  await expect(
+    page
+      .locator(".hf-page-header")
+      .getByRole("button", { name: "Sign in again" }),
+  ).toBeVisible();
 
   // A member: the banner, without the button.
   const alan = await as(browser, "alan@example.com");
