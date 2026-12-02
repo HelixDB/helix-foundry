@@ -49,9 +49,7 @@ import { refreshSummary } from "../reviews/cards-api";
 // through one shared limiter (useTenantReads()). When a job ends,
 // everything read under the ontology is read again: an extract may have
 // written into a load that is no longer current. The scope also remembers
-// the ontology last opened in this browser, which /explore and /ask open,
-// and, under them, that the ontology was explored, for where its setup is
-// (useOntologySetup, for the overview).
+// the ontology last opened in this browser, which /explore and /ask open.
 
 export type OntologyScopeValue = {
   // The ontology's id, as in the URL.
@@ -99,20 +97,12 @@ export const ontologyName = (o: FoundryOntology) => o.name || o.id;
 const lastKey = (ws: string) => "foundry.ontology.last.v1:" + ws;
 /** The id of the ontology last opened in this browser, or "". */
 export const lastOntology = (ws: string) => readStorage(lastKey(ws));
-const exploredKey = (ws: string, o: string) =>
-  `foundry.ontology.explored.v1:${ws}:${o}`;
-/**
- * Whether this browser opened the Explorer or Ask on the ontology while it
- * had a load: its setup ticks Explore or ask from it.
- */
-export const wasExplored = (ws: string, o: string) =>
-  readStorage(exploredKey(ws, o)) === "1";
-
 /**
  * Where `o`'s setup is (ontologySetup), for its overview: its versions and
- * generations only while no version is current, and its questions only
- * while it has a load this browser hasn't explored. Undefined while the
- * lists it reads are first read. A list that failed reads as empty, and setup holds
+ * generations only while no version is current, and its questions once it
+ * has a load: Explore or ask is done only once it has a question, so its
+ * one-click questions stay until someone asks. Undefined while the lists it
+ * reads are first read. A list that failed reads as empty, and setup holds
  * still while it is read again: what setup shows reads the same lists, so a
  * setup that went back to loading would unmount them, and mounting them
  * again would read a failed list again, without end.
@@ -131,8 +121,7 @@ export function useOntologySetup(
       ...ontologyQueries.generations(ws, oid),
       enabled: drafting,
     });
-  const opened = wasExplored(ws, oid),
-    asking = !!o.currentLoad && !opened;
+  const asking = !!o.currentLoad;
   const questions = useQuery({
     ...questionQueries.list(ws, oid),
     enabled: asking,
@@ -149,12 +138,11 @@ export function useOntologySetup(
     ontology: o,
     versions: versions.data?.versions || [],
     generations: generations.data?.generations || [],
-    explored: opened || !!questions.data?.questions?.length,
+    asked: !!questions.data?.questions?.length,
   });
 }
 
-/** `explores`: the Explorer's and Ask's scope, which tick Explore or Ask. */
-export function OntologyScope({ explores = false }: { explores?: boolean }) {
+export function OntologyScope() {
   const { id: ws } = useWorkspace();
   const { ontologyId = "" } = useParams();
   const query = useQuery(ontologyQueries.ontology(ws, ontologyId));
@@ -200,14 +188,10 @@ export function OntologyScope({ explores = false }: { explores?: boolean }) {
         },
     );
   }, [fresh, ws]);
-  const found = !!query.data,
-    loaded = !!query.data?.ontology.currentLoad;
+  const found = !!query.data;
   useEffect(() => {
     if (found) writeStorage(lastKey(ws), ontologyId);
   }, [found, ws, ontologyId]);
-  useEffect(() => {
-    if (explores && loaded) writeStorage(exploredKey(ws, ontologyId), "1");
-  }, [explores, loaded, ws, ontologyId]);
   if (query.isPending)
     return (
       <Page>

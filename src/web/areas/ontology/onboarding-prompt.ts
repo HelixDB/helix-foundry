@@ -145,7 +145,7 @@ function standing(o: OnboardingOntology): string {
         ? `its current version${named(o.currentVersionId)} is loading now${o.activeJob?.loadId ? `, as load \`${o.activeJob.loadId}\`` : ""}.`
         : `its current version${named(o.currentVersionId)} isn’t loaded yet.${o.lastLoad?.status === "failed" ? " Its last load failed." : ""}`;
     case "explore":
-      return "it’s loaded, and nobody has explored it or asked it anything yet.";
+      return "it’s loaded, and nobody has asked it anything yet.";
   }
 }
 

@@ -19,6 +19,7 @@ import { useReadAccess, useReadsPart } from "../explore/graph-reader";
 import { PartNote } from "../explore/part-note";
 import { AskPage, ChatBar, ThreadView } from "./ask";
 import { askSuggestions, threadsOf } from "./ask-model";
+import { AskStart } from "./ask-start";
 import { founderView } from "./founder-model";
 import { FounderSuggestions } from "./founder-suggestions";
 import { FounderThreads } from "./founder-threads";
@@ -47,10 +48,15 @@ import { OntologyPicker, ontologyName, useOntology } from "./scope";
 // Ontologies, Workflows) over its 2 cards, which preview their prompt as
 // the composer's placeholder and fill it on a click (a grantee's: the
 // load's competency questions, as cards); `?about=` (an entity page's Ask about this) starts its
-// message. The shell shows no dock here. Where the WFE has Founder off, the
-// Analyst's page. A grantee's Founder only reads and asks, about the load its
-// grants cover (no Load picker, no cards); where its grants don't cover the
-// ontology's current load, the page says so in place of any composer.
+// message. While the ontology has no question yet, the new chat also offers
+// the load's competency questions as one-click asks (./ask-start.tsx; not a
+// grantee's, whose cards are those questions): an Analyst question answered
+// in place, not a turn of Founder's, so no model spend but the question's;
+// the answer stays once asked. The shell shows no dock here. Where the WFE
+// has Founder off, the Analyst's page. A grantee's Founder only reads and
+// asks, about the load its grants cover (no Load picker, no cards); where
+// its grants don't cover the ontology's current load, the page says so in
+// place of any composer.
 
 export function FounderPage() {
   const { id: ws, grantee } = useWorkspace(),
@@ -94,11 +100,18 @@ export function FounderPage() {
     setStored("");
     go({ new: true }, true);
   }, [gone]);
-  // An Analyst thread's questions, and its asker's budget.
+  // An Analyst thread's questions, and its asker's budget; in a new chat,
+  // whether the ontology has a question yet (its one-click asks until then).
   const questions = useQuery({
     ...questionQueries.list(ws, o),
-    enabled: view.kind === "analyst" && access !== "none",
+    enabled:
+      (view.kind === "analyst" ||
+        (view.kind === "new" && !grantee && !!load)) &&
+      access !== "none",
   });
+  // The question a one-click ask asked here, by ontology: the picker opens
+  // another on this page.
+  const [asked, setAsked] = useState<{ o: string; id: string } | null>(null);
   // A grantee's suggestions are the competency questions of the version
   // the load holds. A version can be large: it is read for them only while
   // Founder has no thread yet, else only if a page already read it.
@@ -280,6 +293,16 @@ export function FounderPage() {
             minRows={3}
             onSent={sent}
           />
+          {!grantee &&
+            load &&
+            (asked?.o === o || questions.data?.questions?.length === 0) && (
+              <AskStart
+                load={load}
+                where="founder"
+                asked={asked?.o === o ? asked.id : null}
+                onAsked={(id) => setAsked({ o, id })}
+              />
+            )}
           <FounderSuggestions
             ontologyId={o}
             name={name}
