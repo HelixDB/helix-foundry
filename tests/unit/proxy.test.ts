@@ -50,7 +50,6 @@ describe("proxy", () => {
     const { config } = await load("client-test");
     expect(config.matcher).toEqual([
       "/",
-      "/login",
       "/index.md",
       "/llms.txt",
       "/llms-full.txt",

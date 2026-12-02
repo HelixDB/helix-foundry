@@ -41,6 +41,12 @@ function fakeStorage(blocked = false) {
   };
 }
 
+/** A browser of its own, and X's built-in browser on Android. */
+const CHROME =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+const X_ANDROID =
+  "Mozilla/5.0 (Linux; Android 14; Pixel 7 Build/TQ3A.230805.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.6099.144 Mobile Safari/537.36 TwitterAndroid";
+
 let local: ReturnType<typeof fakeStorage>,
   session: ReturnType<typeof fakeStorage>;
 
@@ -55,6 +61,7 @@ const load = async (clientId = "client-test", blocked = false) => {
     origin: "https://foundry.helix-db.com",
     pathname: "/login",
   });
+  vi.stubGlobal("navigator", { userAgent: CHROME });
   vi.resetModules();
   return import("@/web/analytics");
 };
@@ -114,10 +121,21 @@ describe("sign-in", () => {
     a.signedIn("onboarding");
     a.signedIn("onboarding");
     expect(sent()).toEqual([
-      ["sign_in_started", { method: "google" }],
-      ["login_completed", { destination: "onboarding" }],
+      ["sign_in_started", { method: "google", in_app: "none" }],
+      ["login_completed", { destination: "onboarding", in_app: "none" }],
     ]);
     expect(session.values.size).toBe(0);
+  });
+
+  it("says which app's built-in browser the sign-in ran in", async () => {
+    const a = await load();
+    vi.stubGlobal("navigator", { userAgent: X_ANDROID });
+    await a.signInStarted("password");
+    a.signedIn("workspace");
+    expect(sent()).toEqual([
+      ["sign_in_started", { method: "password", in_app: "x" }],
+      ["login_completed", { destination: "workspace", in_app: "x" }],
+    ]);
   });
 
   it("reports nothing for a session the tab didn't start", async () => {
@@ -146,8 +164,11 @@ describe("sign-in", () => {
     a.signedIn("onboarding");
     a.trackEvent("workspace_created", a.firstTouch());
     expect(sent()).toEqual([
-      ["sign_in_started", { method: "github", ...touch }],
-      ["login_completed", { destination: "onboarding", ...touch }],
+      ["sign_in_started", { method: "github", in_app: "none", ...touch }],
+      [
+        "login_completed",
+        { destination: "onboarding", in_app: "none", ...touch },
+      ],
       ["workspace_created", touch],
     ]);
   });
@@ -156,7 +177,9 @@ describe("sign-in", () => {
     const a = await load("client-test", true);
     await a.signInStarted("microsoft");
     a.signedIn("workspace");
-    expect(sent()).toEqual([["sign_in_started", { method: "microsoft" }]]);
+    expect(sent()).toEqual([
+      ["sign_in_started", { method: "microsoft", in_app: "none" }],
+    ]);
   });
 });
 
@@ -287,6 +310,7 @@ describe("trackBeforeLeaving", () => {
   const beacon = (queued = true) => {
     const beacons: { url: string; body: Blob }[] = [];
     vi.stubGlobal("navigator", {
+      userAgent: CHROME,
       sendBeacon: (url: string, body: Blob) => (
         beacons.push({ url, body }),
         queued
@@ -308,7 +332,7 @@ describe("trackBeforeLeaving", () => {
     expect(JSON.parse(await beacons[0].body.text())).toEqual({
       eventId: expect.any(String),
       name: "sign_in_started",
-      properties: { method: "github" },
+      properties: { method: "github", in_app: "none" },
       anonymousId: "anon_1",
       sessionId: "sess_1",
       anonymizeVisitorIds: true,
@@ -370,8 +394,13 @@ describe("trackBeforeLeaving", () => {
   it("goes through the tracker when the beacon is refused", async () => {
     const a = await load();
     beacon(false);
-    await a.trackBeforeLeaving("sign_in_started", { method: "github" });
-    expect(sent()).toEqual([["sign_in_started", { method: "github" }]]);
+    await a.trackBeforeLeaving("sign_in_started", {
+      method: "github",
+      in_app: "none",
+    });
+    expect(sent()).toEqual([
+      ["sign_in_started", { method: "github", in_app: "none" }],
+    ]);
   });
 
   // The tracker, which drops it, has no visitor while the visitor opts out.
@@ -379,9 +408,14 @@ describe("trackBeforeLeaving", () => {
     const a = await load();
     const beacons = beacon();
     sdk.ids = { anonId: null, sessionId: null };
-    await a.trackBeforeLeaving("sign_in_started", { method: "google" });
+    await a.trackBeforeLeaving("sign_in_started", {
+      method: "google",
+      in_app: "none",
+    });
     expect(beacons).toEqual([]);
-    expect(sent()).toEqual([["sign_in_started", { method: "google" }]]);
+    expect(sent()).toEqual([
+      ["sign_in_started", { method: "google", in_app: "none" }],
+    ]);
   });
 
   // Never a visitor id the SDK reads from storage, which it would before the
@@ -416,7 +450,9 @@ describe("trackBeforeLeaving", () => {
     sdk.isTrackerAvailable.mockReturnValue(true);
     await vi.advanceTimersByTimeAsync(50);
     expect(left).toBe(true);
-    expect(sent()).toEqual([["sign_in_started", { method: "github" }]]);
+    expect(sent()).toEqual([
+      ["sign_in_started", { method: "github", in_app: "none" }],
+    ]);
   });
 
   it("lets the page leave after a second without the tracker", async () => {

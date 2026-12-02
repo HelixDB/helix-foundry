@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chromeIntent, inAppBrowser } from "@/web/in-app-browser";
+import { chromeIntent, inAppBrowser, safariLink } from "@/web/in-app-browser";
 
 // Real User-Agents of apps' built-in browsers, and of browsers of their own,
 // which must never be told to leave.
@@ -192,19 +192,53 @@ describe("inAppBrowser", () => {
 });
 
 describe("chromeIntent", () => {
-  it("opens the same page, query and all, in Chrome", () => {
-    expect(
-      chromeIntent(
-        new URL("https://foundry.helix-db.com/login?return_to=%2Fask&x=1#h"),
-      ),
-    ).toBe(
-      "intent://foundry.helix-db.com/login?return_to=%2Fask&x=1#Intent;scheme=https;package=com.android.chrome;end",
+  it("opens the same page, query and all, in Chrome, else loads the fallback", () => {
+    const page = new URL(
+      "https://foundry.helix-db.com/login?return_to=%2Fask&x=1#h",
+    );
+    expect(chromeIntent(page, page)).toBe(
+      "intent://foundry.helix-db.com/login?return_to=%2Fask&x=1#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=https%3A%2F%2Ffoundry.helix-db.com%2Flogin%3Freturn_to%3D%252Fask%26x%3D1%23h;end",
     );
   });
 
+  it("opens one page and falls back to another", () => {
+    const intent = chromeIntent(
+      new URL("https://foundry.helix-db.com/auth/login?provider=google"),
+      new URL("https://foundry.helix-db.com/login"),
+    );
+    expect(intent).toBe(
+      "intent://foundry.helix-db.com/auth/login?provider=google#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=https%3A%2F%2Ffoundry.helix-db.com%2Flogin;end",
+    );
+    // The fallback is one extra: an encoded value holds no ; or #.
+    const extras = intent.slice(intent.indexOf("#Intent;") + 8).split(";");
+    expect(extras).toEqual([
+      "scheme=https",
+      "package=com.android.chrome",
+      "S.browser_fallback_url=https%3A%2F%2Ffoundry.helix-db.com%2Flogin",
+      "end",
+    ]);
+  });
+
   it("keeps the port and scheme of a loopback site", () => {
-    expect(chromeIntent(new URL("http://localhost:3000/login"))).toBe(
-      "intent://localhost:3000/login#Intent;scheme=http;package=com.android.chrome;end",
+    const page = new URL("http://localhost:3000/login");
+    expect(chromeIntent(page, page)).toBe(
+      "intent://localhost:3000/login#Intent;scheme=http;package=com.android.chrome;S.browser_fallback_url=http%3A%2F%2Flocalhost%3A3000%2Flogin;end",
+    );
+  });
+});
+
+describe("safariLink", () => {
+  it("opens the same page, query and all, in Safari", () => {
+    expect(
+      safariLink(
+        new URL("https://foundry.helix-db.com/auth/login?provider=google"),
+      ),
+    ).toBe("x-safari-https://foundry.helix-db.com/auth/login?provider=google");
+  });
+
+  it("keeps the port and scheme of a loopback site", () => {
+    expect(safariLink(new URL("http://localhost:3000/login"))).toBe(
+      "x-safari-http://localhost:3000/login",
     );
   });
 });
