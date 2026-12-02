@@ -32,7 +32,7 @@ const facts = (
   ontology: { id: "o", ...ontology },
   versions: [],
   generations: [],
-  explored: false,
+  asked: false,
   ...more,
 });
 const generation = (
@@ -164,14 +164,14 @@ describe("ontologySetup", () => {
     expect(
       ontologySetup(facts({ ...current, lastLoad: { status: "failed" } })),
     ).toEqual({ step: "load", state: "todo" });
-    // Explored before, but not loaded now: loading comes first.
-    expect(ontologySetup(facts(current, { explored: true }))).toEqual({
+    // Asked before, but not loaded now: loading comes first.
+    expect(ontologySetup(facts(current, { asked: true }))).toEqual({
       step: "load",
       state: "todo",
     });
   });
 
-  it("is done once a loaded ontology was explored", () => {
+  it("is done once a loaded ontology has a question", () => {
     const loaded = {
       ...current,
       currentLoad: { id: "l", version: "foundry-v1" },
@@ -180,7 +180,7 @@ describe("ontologySetup", () => {
       step: "explore",
       state: "todo",
     });
-    expect(ontologySetup(facts(loaded, { explored: true }))).toEqual({
+    expect(ontologySetup(facts(loaded, { asked: true }))).toEqual({
       step: "done",
     });
   });

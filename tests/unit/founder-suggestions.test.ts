@@ -200,6 +200,27 @@ describe("founderSuggestionsView", () => {
     wire("WORKFLOW", "MODEL", "Every day 4"),
   ]);
 
+  it("offers no Questions tab while the page asks the load's questions in one click", () => {
+    const rest = ["dashboard", "ontology", "workflow"];
+    // Pending: placeholders of the other kinds.
+    expect(
+      kinds(founderSuggestionsView({ ...base, asking: true, pending: true })),
+    ).toEqual(rest);
+    expect(
+      kinds(founderSuggestionsView({ ...base, asking: true, data: all })),
+    ).toEqual(rest);
+    expect(
+      kinds(founderSuggestionsView({ ...base, asking: true, refused: true })),
+    ).toEqual(["dashboard", "ontology"]);
+    expect(
+      kinds(founderSuggestionsView({ ...base, asking: true, failed: true })),
+    ).toEqual(rest);
+    expect(kinds(founderSuggestionsView({ ...base, data: all }))).toEqual([
+      "question",
+      ...rest,
+    ]);
+  });
+
   it("gives a grantee the load's competency questions, else nothing", () => {
     expect(
       founderSuggestionsView({ ...base, grantee: true, data: all }),

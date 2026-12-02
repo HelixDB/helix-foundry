@@ -61,6 +61,8 @@ const load = async (clientId = "client-test", blocked = false) => {
 
 const sent = () => sdk.track.mock.calls;
 const PENDING = "foundry.analytics.pending.v1";
+const NOW = Date.parse("2026-12-01T09:00:00Z"),
+  DAY_MS = 24 * 60 * 60 * 1000;
 
 beforeEach(() => {
   sdk.track.mockReset();
@@ -496,6 +498,269 @@ describe("jobs", () => {
     ]);
   });
 
+  it("follows the questions Founder asks in a turn this browser started, and no other", async () => {
+    vi.useFakeTimers({ now: NOW });
+    const a = await load();
+    a.jobStarted(
+      { job: "agent_turn", section: "ask", runtime: "api" },
+      "turn_1",
+    );
+    a.founderAsked("turn_1", "q_f1");
+    a.founderAsked("turn_1", "q_f2");
+    // The same question again (its get_question, a re-read) is one question.
+    a.founderAsked("turn_1", "q_f1");
+    // A turn this browser didn't start: an old thread's asks ended long ago.
+    a.founderAsked("turn_other", "q_old");
+    a.jobSeen("question", [
+      { id: "q_f1", status: "answered" },
+      { id: "q_f2", status: "cannot_answer" },
+      { id: "q_old", status: "answered" },
+    ]);
+    // Ended, its question is still the turn's: a reload mid-turn reads the
+    // turn's events from the start again, and counts it no second time.
+    a.founderAsked("turn_1", "q_f1");
+    a.jobSeen("question", [{ id: "q_f1", status: "answered" }]);
+    a.jobSeen("agent_turn", [{ id: "turn_1", status: "done", steps: 2 }]);
+    expect(JSON.parse(local.values.get(PENDING)!)).toEqual({
+      turn_1: { job: "ended_turn", asked: ["q_f1", "q_f2"], at: NOW },
+    });
+    // Seen to end before its events were read (the tab left mid-turn): an
+    // ask they hold is still this browser's, once, for a day.
+    a.founderAsked("turn_1", "q_f3");
+    a.founderAsked("turn_1", "q_f2");
+    a.jobSeen("question", [
+      { id: "q_f3", status: "answered" },
+      { id: "q_f2", status: "answered" },
+    ]);
+    a.jobSeen("agent_turn", [{ id: "turn_1", status: "done", steps: 2 }]);
+    // Something else under the turn's id isn't a turn.
+    a.jobStarted({ job: "load" }, "load_x");
+    a.founderAsked("load_x", "q_f4");
+    expect(sent()).toEqual([
+      ["agent_turn_started", { section: "ask" }],
+      ["question_asked", { via: "founder" }],
+      ["question_asked", { via: "founder" }],
+      ["question_ended", { status: "answered", via: "founder" }],
+      ["question_answered", { via: "founder" }],
+      ["question_ended", { status: "cannot_answer", via: "founder" }],
+      ["question_unanswered", { status: "cannot_answer", via: "founder" }],
+      [
+        "agent_turn_ended",
+        { runtime: "api", section: "ask", status: "done", steps: 2 },
+      ],
+      ["question_asked", { via: "founder" }],
+      ["question_ended", { status: "answered", via: "founder" }],
+      ["question_answered", { via: "founder" }],
+      ["load_started", undefined],
+    ]);
+  });
+
+  it("forgets an ended turn after a day, and reads its asks from storage without trusting them", async () => {
+    vi.useFakeTimers({ now: NOW });
+    const a = await load();
+    local.values.set(
+      PENDING,
+      JSON.stringify({
+        old: { job: "ended_turn", asked: [], at: NOW - DAY_MS },
+        bad: { job: "ended_turn", asked: "q_1", at: NOW },
+        live: {
+          job: "agent_turn",
+          section: "ask",
+          runtime: "api",
+          asked: { q_2: true },
+          at: NOW,
+        },
+      }),
+    );
+    a.founderAsked("old", "q_0");
+    a.founderAsked("bad", "q_1");
+    a.founderAsked("live", "q_2");
+    const kept = JSON.parse(local.values.get(PENDING)!);
+    expect(Object.keys(kept).sort()).toEqual(["bad", "live", "q_1", "q_2"]);
+    expect(kept.bad.asked).toEqual(["q_1"]);
+    expect(kept.live.asked).toEqual(["q_2"]);
+    // The old turn was dropped: none of its asks is this browser's.
+    expect(sent()).toEqual([
+      ["question_asked", { via: "founder" }],
+      ["question_asked", { via: "founder" }],
+    ]);
+  });
+
+  it("reads a question's `via` from storage without trusting it", async () => {
+    const a = await load();
+    local.values.set(
+      PENDING,
+      JSON.stringify({
+        q1: { job: "question", via: "<b>", at: Date.now() },
+        q2: { job: "question", via: "founder", at: Date.now() },
+      }),
+    );
+    a.jobSeen("question", [
+      { id: "q1", status: "failed" },
+      { id: "q2", status: "failed" },
+    ]);
+    expect(sent()).toEqual([
+      ["question_unanswered", { status: "failed", via: "site" }],
+      ["question_unanswered", { status: "failed", via: "founder" }],
+    ]);
+  });
+
+  it("takes up the load a first draft started here queued, by its version and time, once a read of loads names it", async () => {
+    const a = await load();
+    const done = "2026-12-01T09:00:00.000Z",
+      soon = "2026-12-01T09:00:01.000Z",
+      later = "2026-12-01T10:00:00.000Z";
+    a.jobStarted({ job: "generation", source: "ai" }, "gen_1");
+    // A draft that loads nothing, one without its time, and one this
+    // browser didn't start.
+    a.jobStarted({ job: "generation", source: "ai" }, "gen_2");
+    a.jobStarted({ job: "generation", source: "ai" }, "gen_4");
+    a.jobSeen("generation", [
+      {
+        id: "gen_1",
+        status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+        loadWhenReady: true,
+        resultVersionId: "v1",
+        finishedAt: done,
+      },
+      {
+        id: "gen_2",
+        status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+        resultVersionId: "v2",
+        finishedAt: done,
+      },
+      {
+        id: "gen_4",
+        status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+        loadWhenReady: true,
+        resultVersionId: "v4",
+        finishedAt: null,
+      },
+      {
+        id: "gen_3",
+        status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
+        loadWhenReady: true,
+        resultVersionId: "v3",
+        finishedAt: done,
+      },
+    ]);
+    expect(JSON.parse(local.values.get(PENDING)!)).toEqual({
+      "first-draft:gen_1": {
+        job: "first_draft_load",
+        versionId: "v1",
+        finishedAt: done,
+        at: expect.any(Number),
+      },
+    });
+    // A read before the load exists, and one of another version's loads.
+    a.jobSeen("load", []);
+    a.jobSeen("load", [
+      { id: "load_v3", versionId: "v3", status: "ready", createdAt: soon },
+    ]);
+    // Newest first: the oldest of its version's made with the draft is the
+    // draft's, which may have ended already.
+    a.jobSeen("load", [
+      {
+        id: "load_later",
+        versionId: "v1",
+        status: "writing",
+        createdAt: later,
+      },
+      { id: "load_first", versionId: "v1", status: "partial", createdAt: soon },
+    ]);
+    a.jobSeen("load", [
+      { id: "load_later", versionId: "v1", status: "ready", createdAt: later },
+      { id: "load_first", versionId: "v1", status: "partial", createdAt: soon },
+    ]);
+    expect(sent()).toEqual([
+      ["generation_started", { source: "ai" }],
+      ["generation_started", { source: "ai" }],
+      ["generation_started", { source: "ai" }],
+      ["generation_succeeded", { source: "ai" }],
+      ["generation_succeeded", { source: "ai" }],
+      ["generation_succeeded", { source: "ai" }],
+      ["load_started", undefined],
+      ["load_ready", { status: "partial" }],
+    ]);
+    expect(local.values.has(PENDING)).toBe(false);
+  });
+
+  it("drops a first draft's entry once its version's loads hold none made with it", async () => {
+    const a = await load();
+    local.values.set(
+      PENDING,
+      JSON.stringify({
+        "first-draft:gen_1": {
+          job: "first_draft_load",
+          versionId: "v1",
+          finishedAt: "2026-12-01T09:00:00.000Z",
+          at: Date.now(),
+        },
+        "first-draft:gen_2": {
+          job: "first_draft_load",
+          versionId: "v2",
+          finishedAt: "not a time",
+          at: Date.now(),
+        },
+      }),
+    );
+    // The backend queued none (a load would refuse the draft, or the month
+    // was spent): a load of the version made later is someone else's.
+    a.jobSeen("load", [
+      {
+        id: "load_1",
+        versionId: "v1",
+        status: "writing",
+        createdAt: "2026-12-01T09:02:01.000Z",
+      },
+      {
+        id: "load_2",
+        versionId: "v2",
+        status: "writing",
+        createdAt: "2026-12-01T09:00:00.000Z",
+      },
+    ]);
+    a.jobSeen("load", [
+      { id: "load_1", versionId: "v1", status: "ready" },
+      { id: "load_2", versionId: "v2", status: "ready" },
+    ]);
+    expect(sent()).toEqual([]);
+    expect(local.values.has(PENDING)).toBe(false);
+  });
+
+  it("takes up a first draft's load only once, keeping one this browser started itself", async () => {
+    const a = await load();
+    a.jobStarted({ job: "load" }, "load_1");
+    local.values.set(
+      PENDING,
+      JSON.stringify({
+        ...JSON.parse(local.values.get(PENDING)!),
+        "first-draft:gen_1": {
+          job: "first_draft_load",
+          versionId: "v1",
+          finishedAt: "2026-12-01T09:00:00.000Z",
+          at: Date.now(),
+        },
+      }),
+    );
+    a.jobSeen("load", [
+      {
+        id: "load_1",
+        versionId: "v1",
+        status: "writing",
+        createdAt: "2026-12-01T09:00:01.000Z",
+      },
+    ]);
+    expect(Object.keys(JSON.parse(local.values.get(PENDING)!))).toEqual([
+      "load_1",
+    ]);
+    a.jobSeen("load", [{ id: "load_1", versionId: "v1", status: "ready" }]);
+    expect(sent()).toEqual([
+      ["load_started", undefined],
+      ["load_ready", { status: "ready" }],
+    ]);
+  });
+
   it("reports a generation that asks, then its end once answered here; a cancel ends it quietly", async () => {
     const a = await load();
     a.jobStarted({ job: "generation", source: "ai" }, "gen_1");
@@ -628,11 +893,14 @@ describe("jobs", () => {
         "sample_loaded",
         { seconds: 300, queued_seconds: 2, total_seconds: 360 },
       ],
-      ["question_answered", undefined],
+      ["question_ended", { status: "answered", via: "site" }],
+      ["question_answered", { via: "site" }],
       ["sample_answered", { seconds: 30, total_seconds: 400 }],
-      ["question_unanswered", { status: "cannot_answer" }],
+      ["question_ended", { status: "cannot_answer", via: "site" }],
+      ["question_unanswered", { status: "cannot_answer", via: "site" }],
       ["sample_answered", { seconds: undefined, total_seconds: undefined }],
-      ["question_answered", undefined],
+      ["question_ended", { status: "answered", via: "site" }],
+      ["question_answered", { via: "site" }],
     ]);
   });
 
@@ -662,11 +930,11 @@ describe("jobs", () => {
         },
       ],
       ["load_ready", { status: "ready" }],
-      ["question_unanswered", { status: "failed" }],
+      ["question_unanswered", { status: "failed", via: "site" }],
     ]);
   });
 
-  it("reports an answered question, and nothing for one that wasn't", async () => {
+  it("reports a question's end, answered or not, and nothing for a cancelled one", async () => {
     const a = await load();
     a.jobStarted({ job: "question" }, "q_1");
     a.jobStarted({ job: "question" }, "q_2");
@@ -682,13 +950,15 @@ describe("jobs", () => {
       { id: "q_4", status: "cancelled" },
     ]);
     expect(sent()).toEqual([
-      ["question_asked", undefined],
-      ["question_asked", undefined],
-      ["question_unanswered", { status: "cannot_answer" }],
-      ["question_answered", undefined],
-      ["question_asked", undefined],
-      ["question_asked", undefined],
-      ["question_unanswered", { status: "failed" }],
+      ["question_asked", { via: "site" }],
+      ["question_asked", { via: "site" }],
+      ["question_ended", { status: "cannot_answer", via: "site" }],
+      ["question_unanswered", { status: "cannot_answer", via: "site" }],
+      ["question_ended", { status: "answered", via: "site" }],
+      ["question_answered", { via: "site" }],
+      ["question_asked", { via: "site" }],
+      ["question_asked", { via: "site" }],
+      ["question_unanswered", { status: "failed", via: "site" }],
     ]);
   });
 
@@ -715,7 +985,7 @@ describe("jobs", () => {
     ]);
     expect(sent().at(-1)).toEqual([
       "question_unanswered",
-      { status: "cannot_answer", kind },
+      { status: "cannot_answer", kind, via: "site" },
     ]);
     a.jobSeen("question", [
       {
@@ -724,7 +994,7 @@ describe("jobs", () => {
         resultJson: JSON.stringify({ status: "cannot_answer", kind }),
       },
     ]);
-    expect(sent()).toHaveLength(2);
+    expect(sent()).toHaveLength(3);
   });
 
   it.each([
@@ -743,7 +1013,7 @@ describe("jobs", () => {
     ]);
     expect(sent().at(-1)).toEqual([
       "question_unanswered",
-      { status: "cannot_answer" },
+      { status: "cannot_answer", via: "site" },
     ]);
   });
 
@@ -865,9 +1135,15 @@ describe("jobs", () => {
     // Entries that aren't jobs are dropped, never read.
     local.values.set(
       PENDING,
-      JSON.stringify({ a: null, b: 5, c: { job: "load" }, d: [] }),
+      JSON.stringify({
+        a: null,
+        b: 5,
+        c: { job: "load" },
+        d: [],
+        "first-draft:g": { job: "first_draft_load", versionId: 7 },
+      }),
     );
-    a.jobSeen("load", [{ id: "a", status: "ready" }]);
+    a.jobSeen("load", [{ id: "a", versionId: "7", status: "ready" }]);
     a.jobStarted({ job: "load" }, "load_2");
     expect(Object.keys(JSON.parse(local.values.get(PENDING)!))).toEqual([
       "load_2",
@@ -899,7 +1175,7 @@ describe("jobs", () => {
     const a = await load("client-test", true);
     a.jobStarted({ job: "question" }, "q_1");
     a.jobSeen("question", [{ id: "q_1", status: "answered" }]);
-    expect(sent()).toEqual([["question_asked", undefined]]);
+    expect(sent()).toEqual([["question_asked", { via: "site" }]]);
   });
 });
 

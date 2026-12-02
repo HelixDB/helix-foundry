@@ -363,6 +363,9 @@ const final = (x: FounderSuggestion) =>
  * per kind the response holds, a question, dashboard or change it lacks
  * filled from the fixed examples, each its first 2; while Founder writes
  * them (`generating`), a kind whose cards aren't all final is placeholders.
+ * While the page offers the load's questions as one-click asks above
+ * (`asking`, ./ask-start.tsx), there is no Questions tab: its cards would
+ * repeat them as Founder turns.
  *
  * @example
  * founderSuggestionsView({ grantee: true, questions: [], name: "R", versioned: true, pending: false, failed: false }).kind; // "none"
@@ -377,6 +380,7 @@ export function founderSuggestionsView(q: {
   pending: boolean;
   failed: boolean;
   refused?: boolean;
+  asking?: boolean;
   data?: ListAutomationSuggestionsResponse;
 }): FounderSuggestionsView {
   if (q.grantee)
@@ -392,7 +396,8 @@ export function founderSuggestionsView(q: {
           })),
         }
       : { kind: "none" };
-  const fixed = founderSuggestions(q.name, q.versioned);
+  const fixed = founderSuggestions(q.name, q.versioned),
+    kinds = SUGGESTION_KINDS.filter((k) => !q.asking || k !== "question");
   const tab = (
     kind: SuggestionKind,
     from: readonly FounderSuggestion[],
@@ -403,20 +408,20 @@ export function founderSuggestionsView(q: {
   if (q.refused || (q.failed && !q.data))
     return {
       kind: "tabs",
-      tabs: SUGGESTION_KINDS.filter((k) => !q.refused || k !== "workflow").map(
-        (k) => tab(k, fixed),
-      ),
+      tabs: kinds
+        .filter((k) => !q.refused || k !== "workflow")
+        .map((k) => tab(k, fixed)),
     };
   if (!q.data)
     return {
       kind: "tabs",
-      tabs: SUGGESTION_KINDS.map((kind) => ({ kind, cards: undefined })),
+      tabs: kinds.map((kind) => ({ kind, cards: undefined })),
     };
   const read = readFounderSuggestions(q.data),
     generating = q.data.generating === true;
   return {
     kind: "tabs",
-    tabs: SUGGESTION_KINDS.flatMap((kind): SuggestionTab[] => {
+    tabs: kinds.flatMap((kind): SuggestionTab[] => {
       const own = tab(kind, read).cards!;
       if (kind === "workflow" && !own.length) return [];
       if (generating && !(own.length && own.every(final)))

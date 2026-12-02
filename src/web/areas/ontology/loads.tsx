@@ -1195,11 +1195,19 @@ export function LoadPage({ loadId }: { loadId: string }) {
                 </ButtonLink>
               )}
               <ButtonLink
-                variant="primary"
-                iconRight={ArrowRight}
                 to={withLoad(paths.explore(o), l.current ? null : l.id)}
               >
                 Open Explorer
+              </ButtonLink>
+              <ButtonLink
+                variant="primary"
+                iconRight={ArrowRight}
+                to={withLoad(
+                  paths.ask(o, { new: true }),
+                  l.current ? null : l.id,
+                )}
+              >
+                Ask a question
               </ButtonLink>
             </>
           )

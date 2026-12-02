@@ -49,6 +49,7 @@ import {
   ontologyQueries,
 } from "./queries";
 import { AnsweredQuestions, GenerationQuestions } from "./questions";
+import { AskStart } from "./ask-start";
 import { ontologyName, useOntology } from "./scope";
 import { useSources } from "./sources";
 
@@ -58,7 +59,10 @@ import { useSources } from "./sources";
 // it shows them to answer (./questions.tsx), and once answered, carries on
 // polled again, showing what was answered. Generations are listed among the versions (versions.tsx), named
 // by their one-line title (generationTitle); the goal shows whole only on a
-// generation's own page.
+// generation's own page. A first draft (loadWhenReady) follows the load it
+// queued (the oldest of its version's, from the loads list the scope polls):
+// loading, then its one-click questions once it is ready (./ask-start.tsx),
+// or why it failed.
 
 const duration = (g: OntologyGeneration, now: number) => {
   if (!g.startedAt) return "";
@@ -93,6 +97,20 @@ export function GenerationPage({ generationId }: { generationId: string }) {
     ...ontologyQueries.version(id, o, g?.resultVersionId || ""),
     enabled: !!g?.resultVersionId,
   });
+  // A first draft's load: queued as the draft was stored, the oldest of its
+  // version's (the loads list is newest first).
+  const firstDraft =
+    g?.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" &&
+    !!g.loadWhenReady &&
+    !!g.resultVersionId;
+  const loads = useQuery({
+    ...ontologyQueries.loads(id, o),
+    enabled: firstDraft,
+  });
+  const firstLoad = firstDraft
+    ? loads.data?.loads?.findLast((l) => l.versionId === g.resultVersionId)
+    : undefined;
+  const [askedHere, setAskedHere] = useState<string | null>(null);
   // A generation that just finished changes the versions and the list.
   const wasLive = useRef(false);
   useEffect(() => {
@@ -357,7 +375,44 @@ export function GenerationPage({ generationId }: { generationId: string }) {
             text="Once the draft is ready, Foundry makes it current and loads it, then emails you when you can ask it questions. You can leave this page."
           />
         )}
-        {loading ? (
+        {loading &&
+        (firstLoad?.status === "ready" || firstLoad?.status === "partial") ? (
+          <>
+            <Callout
+              icon={CircleCheck}
+              tone="muted"
+              title={`Drafted version ${result.data?.version?.version ?? ""}, now current and loaded`}
+              text="Ask it the questions it was drafted to answer."
+            />
+            <Panel title="Ask about your data">
+              <AskStart
+                load={firstLoad}
+                where="generation"
+                asked={askedHere}
+                onAsked={setAskedHere}
+              />
+            </Panel>
+          </>
+        ) : loading && firstLoad?.status === "failed" ? (
+          <Callout
+            icon={TriangleAlert}
+            tone="danger"
+            title="The load failed"
+            text={
+              firstLoad.jobs?.[0]?.error ? (
+                // The WFE's copy may say where an owner fixes it.
+                <SettingsLinked text={sentence(firstLoad.jobs[0].error)} />
+              ) : (
+                "It stopped without saying why."
+              )
+            }
+            action={
+              <ButtonLink size="sm" to={paths.load(o, firstLoad.id)}>
+                See why
+              </ButtonLink>
+            }
+          />
+        ) : loading ? (
           <Callout
             icon={CircleCheck}
             tone="muted"

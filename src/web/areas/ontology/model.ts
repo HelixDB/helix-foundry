@@ -4010,14 +4010,14 @@ export type OntologyStepId = (typeof ONTOLOGY_STEPS)[number];
 /**
  * What an ontology's setup is read from: the ontology, its versions and
  * generations, newest first (they matter only while no version is current,
- * so they may be empty then), and whether anyone explored it: it has a
- * question, or this browser opened its Explorer or Ask on a load.
+ * so they may be empty then), and whether it has a question: opening its
+ * Explorer or Ask isn't asking, so its one-click questions stay till then.
  */
 export type SetupFacts = {
   ontology: FoundryOntology;
   versions: readonly OntologyVersion[];
   generations: readonly OntologyGeneration[];
-  explored: boolean;
+  asked: boolean;
 };
 
 /**
@@ -4030,7 +4030,7 @@ export type SetupFacts = {
  * - current: drafted, no version current; `versionId` is the newest draft.
  * - load: a version is current, but no load is current and the last one
  *   didn't succeed; running while a load job runs.
- * - explore: loaded, and nobody has explored it or asked about it.
+ * - explore: loaded, and nobody has asked about it yet.
  */
 export type OntologySetup =
   | { step: "draft"; state: "todo" }
@@ -4050,7 +4050,7 @@ export type OntologySetup =
  * drafted, even with a newer one live.
  *
  * @example
- * const o = { id: "o" }, none = { versions: [], generations: [], explored: false };
+ * const o = { id: "o" }, none = { versions: [], generations: [], asked: false };
  * ontologySetup({ ontology: o, ...none }); // { step: "draft", state: "todo" }
  * ontologySetup({ ontology: o, ...none, generations: [{ id: "g", status: "ONTOLOGY_GENERATION_STATUS_RUNNING" }] });
  * // { step: "draft", state: "running", generation: { id: "g", ... } }
@@ -4068,7 +4068,7 @@ export function ontologySetup({
   ontology: o,
   versions,
   generations,
-  explored,
+  asked,
 }: SetupFacts): OntologySetup {
   if (!o.currentVersionId) {
     const draft =
@@ -4090,7 +4090,7 @@ export function ontologySetup({
       step: "load",
       state: o.activeJob?.kind === "load" ? "running" : "todo",
     };
-  return explored ? { step: "done" } : { step: "explore", state: "todo" };
+  return asked ? { step: "done" } : { step: "explore", state: "todo" };
 }
 
 // Why the model left documents unread, by the reason a load gives
