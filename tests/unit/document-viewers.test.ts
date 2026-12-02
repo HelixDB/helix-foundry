@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FoundryDocument } from "@/shared/wfe";
 import { Delimited } from "@/web/areas/documents/delimited";
 import {
@@ -12,7 +12,7 @@ import {
 import { documentQueries } from "@/web/areas/documents/documents-api";
 import { JsonTree } from "@/web/areas/documents/json-tree";
 import { readParquet } from "@/web/areas/documents/parquet";
-import { Pdf } from "@/web/areas/documents/pdf";
+import { openPdf, Pdf } from "@/web/areas/documents/pdf";
 import { Jsonl } from "@/web/areas/documents/table-preview";
 
 // The Data document page's viewers: JSON as a tree that renders only what
@@ -142,6 +142,95 @@ describe("PDF", () => {
         }),
       ),
     ).toBe("");
+  });
+});
+
+describe("opening a PDF", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("opens every PDF on one worker, and opens again at once after a destroy", () => {
+    // A worker that never answers: the opens wait, as a slow one's do.
+    const workers: { terminated: boolean }[] = [];
+    vi.stubGlobal(
+      "Worker",
+      class {
+        terminated = false;
+        constructor() {
+          workers.push(this);
+        }
+        postMessage() {}
+        addEventListener() {}
+        removeEventListener() {}
+        terminate() {
+          this.terminated = true;
+        }
+      },
+    );
+    const bytes = new TextEncoder().encode("%PDF-1.7");
+    // A render that opens the PDF again (new bytes from a refetch, or the
+    // Pages view shown again) destroys the last open first, without
+    // waiting: pdf.js once refused that open ("the worker is being
+    // destroyed"), and the page crashed.
+    const first = openPdf(bytes);
+    first.destroy().catch(() => {});
+    const second = openPdf(bytes);
+    second.destroy().catch(() => {});
+    const third = openPdf(bytes);
+    expect(third.destroyed).toBe(false);
+    third.destroy().catch(() => {});
+    // One worker for the tab, which no document's destroy ends.
+    expect(workers).toEqual([{ terminated: false }]);
+    // The caller's bytes are copied, never moved to the worker.
+    expect(new TextDecoder().decode(bytes)).toBe("%PDF-1.7");
+  });
+
+  it("ends a worker that errors, and opens the next PDF on a new one", async () => {
+    // A fresh module, so its worker is this test's.
+    vi.resetModules();
+    const workers: {
+      terminated: boolean;
+      errors: (() => void)[];
+    }[] = [];
+    vi.stubGlobal(
+      "Worker",
+      class {
+        terminated = false;
+        errors: (() => void)[] = [];
+        constructor() {
+          workers.push(this);
+        }
+        postMessage() {}
+        addEventListener(type: string, listener: () => void) {
+          if (type === "error") this.errors.push(listener);
+        }
+        removeEventListener() {}
+        terminate() {
+          this.terminated = true;
+        }
+      },
+    );
+    const { openPdf: open } = await import("@/web/areas/documents/pdf"),
+      bytes = new TextEncoder().encode("%PDF-1.7");
+    open(bytes)
+      .destroy()
+      .catch(() => {});
+    open(bytes)
+      .destroy()
+      .catch(() => {});
+    expect(workers).toHaveLength(1);
+    // Its script failed to load (a missing chunk, a CSP refusal).
+    workers[0].errors.forEach((listener) => listener());
+    expect(workers[0].terminated).toBe(true);
+    const next = open(bytes);
+    expect(next.destroyed).toBe(false);
+    next.destroy().catch(() => {});
+    expect(workers.map((w) => w.terminated)).toEqual([true, false]);
+    // A late error from the ended worker leaves the new one be.
+    workers[0].errors.forEach((listener) => listener());
+    open(bytes)
+      .destroy()
+      .catch(() => {});
+    expect(workers.map((w) => w.terminated)).toEqual([true, false]);
   });
 });
 
