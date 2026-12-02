@@ -1,12 +1,15 @@
 import {
+  CONTRACT,
   createFirstOntology,
   expect,
+  file,
   makeContractsCurrent,
   mock,
   signIn,
   signInToNewWorkspace,
   startContractsLoad,
   test,
+  uploadInData,
 } from "./support/mock";
 
 // A job's bar (src/web/areas/ontology/job-progress.tsx): the step it is
@@ -24,6 +27,9 @@ test("follows a load from any page with its step and bar, then says it ended", a
 }) => {
   await signIn(page);
   await mock.configure({ loadStepMs: 2500 });
+  // The contract in General gives the Analyst the facts its first question
+  // asks about.
+  await uploadInData(page, [file("contract.md", CONTRACT)]);
   await makeContractsCurrent(page);
   await startContractsLoad(page);
   await expect(page).toHaveURL(/\/loads\/load_/);
@@ -74,12 +80,12 @@ test("follows a load from any page with its step and bar, then says it ended", a
     .getByRole("group", { name: "Suggested questions" })
     .getByRole("button", { name: suggested })
     .click();
-  // An Analyst question, ended in place; the questions stay with it. The
-  // load holds no document, so the version's signed_with has nothing to
-  // answer from: the Analyst says what the ontology lacks.
+  // An Analyst question, answered in place; the questions stay with it.
   await expect(
-    page.getByRole("article", { name: `Question: ${suggested}` }),
-  ).toContainText("This ontology can’t answer that", { timeout: 20_000 });
+    page
+      .getByRole("article", { name: `Question: ${suggested}` })
+      .getByRole("region", { name: "Answer" }),
+  ).toBeVisible({ timeout: 20_000 });
   await expect(
     page.getByRole("group", { name: "Suggested questions" }),
   ).toBeVisible();
