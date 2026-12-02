@@ -1695,6 +1695,7 @@ function evaluate(t, pressRows, asof, spec) {
     // without the proof's import-day and absence rules, and those of them with any success row before the date test
     anchored: new Set(),
     withSuccess: new Set(),
+    withAnySuccess: new Set(),
   };
   const successRows = (c, currencies, press) => {
     const rows = [];
@@ -1762,35 +1763,45 @@ function evaluate(t, pressRows, asof, spec) {
           currencies.includes(r.amount_currency),
       ) ||
       (press && pressBy[c.company_id]?.usd >= spec.floor);
-    // a subject is anchored by any alternative's dated anchor row, and has a success row when any alternative's
-    // success query reads one of it (the hunt reads every criterion over every seeded subject)
+    // a subject is anchored by any alternative's dated anchor row. It has a success row (withSuccess) when an
+    // alternative that anchors it reads one with its own success query: the number the snapshots hold. The hunt reads
+    // every criterion over every seeded subject, so its success coverage counts a row of any alternative's success
+    // query (withAnySuccess), which is what the plan's "any success row" and the worker compute.
     const pathPeople = spec.path
       ? t.founders
           .filter((f) => f.company_id === c.company_id)
           .map((f) => f.person_id)
       : [];
-    const pathDated =
-      spec.path &&
-      t.founders
-        .filter((f) => pathPeople.includes(f.person_id))
-        .some((f) =>
-          (dealsBy[f.company_id] ?? []).some(
-            (d) => d.status === "passed" && period(d.status_since),
+    const datedBy = {
+      alt1:
+        spec.alt1 &&
+        deals.some((d) => d.status === "passed" && period(d.status_since)),
+      alt2: spec.alt2 && period(c.created_at),
+      path:
+        spec.path &&
+        t.founders
+          .filter((f) => pathPeople.includes(f.person_id))
+          .some((f) =>
+            (dealsBy[f.company_id] ?? []).some(
+              (d) => d.status === "passed" && period(d.status_since),
+            ),
           ),
-        );
-    const dated =
-      (spec.alt1 &&
-        deals.some((d) => d.status === "passed" && period(d.status_since))) ||
-      (spec.alt2 && period(c.created_at)) ||
-      pathDated;
-    if (dated) {
+    };
+    const succeeds = {
+      alt1: spec.alt1 && anyRow(spec.alt1.currencies, spec.alt1.press),
+      alt2: spec.alt2 && anyRow(spec.alt2.currencies, false),
+      path: spec.path && anyRow(["USD"], false),
+    };
+    if (datedBy.alt1 || datedBy.alt2 || datedBy.path) {
       out.anchored.add(c.company_id);
       if (
-        (spec.alt1 && anyRow(spec.alt1.currencies, spec.alt1.press)) ||
-        (spec.alt2 && anyRow(spec.alt2.currencies, false)) ||
-        (spec.path && anyRow(["USD"], false))
+        (datedBy.alt1 && succeeds.alt1) ||
+        (datedBy.alt2 && succeeds.alt2) ||
+        (datedBy.path && succeeds.path)
       )
         out.withSuccess.add(c.company_id);
+      if (succeeds.alt1 || succeeds.alt2 || succeeds.path)
+        out.withAnySuccess.add(c.company_id);
     }
     if (spec.alt1) {
       const anchors = deals
@@ -2496,9 +2507,9 @@ const planted = {
           ].sort(),
           path: applied.includes("V6"),
           anchor_subjects: r.anchored.size,
-          success_subjects: r.withSuccess.size,
+          success_subjects: r.withAnySuccess.size,
           success_coverage: round(
-            r.withSuccess.size / Math.max(1, r.anchored.size),
+            r.withAnySuccess.size / Math.max(1, r.anchored.size),
             4,
           ),
         },

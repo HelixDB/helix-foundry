@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { describe, expect, it } from "vitest";
@@ -689,5 +697,50 @@ describe("the VC fixture is what its generator writes", () => {
           stdio: "pipe",
         },
       );
+  }, 120_000);
+});
+
+describe("the VC fixture at 5k", () => {
+  // The snapshots' success coverage counts a success row of the alternative that anchors the subject (what every
+  // earlier round pinned); the plan's and the worker's "any success row" is the coverage_states' number. Both are held.
+  it("keeps the snapshots' numbers and holds the hunt's own in coverage_states", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vc-fund-5k-"));
+    try {
+      mkdirSync(join(dir, "scripts"));
+      cpSync(
+        join(ROOT, "scripts", "vc-fund.mjs"),
+        join(dir, "scripts", "vc-fund.mjs"),
+      );
+      execFileSync(
+        process.execPath,
+        [join(dir, "scripts", "vc-fund.mjs"), "--scale", "5k"],
+        { stdio: "pipe" },
+      );
+      const big = JSON.parse(
+        readFileSync(
+          join(dir, "tests", "findings", "vc", "5k", "planted.json"),
+          "utf8",
+        ),
+      ) as {
+        snapshots: Record<
+          string,
+          { anchor_subjects: number; success_coverage: number }
+        >;
+        coverage_states: Record<string, object>;
+      };
+      expect(
+        SNAPSHOTS.map(({ file }) => big.snapshots[file]!.success_coverage),
+      ).toEqual([0.4182, 0.4215, 0.4249]);
+      expect(
+        SNAPSHOTS.map(({ file }) => big.snapshots[file]!.anchor_subjects),
+      ).toEqual([892, 892, 892]);
+      expect(big.coverage_states["base"]).toMatchObject({
+        anchor_subjects: 892,
+        success_subjects: 376,
+        success_coverage: 0.4215,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }, 120_000);
 });
