@@ -793,3 +793,47 @@ func TestAssembleHoldsEachPhasesHuntCriteria(t *testing.T) {
 		t.Fatalf("a phase whose criteria were not recorded matches no state: %+v", p)
 	}
 }
+
+// A phase whose dump holds no hunt goal row is an entry of its own, never left out: a phase before the last, the last,
+// and the variants phase.
+func TestAssembleKeepsEveryPhaseEvenWithoutAHuntGoalRow(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goal := `{"id":"g","last_hunt":{"outcome":"ran","success_coverage":0.4096},"variants_json":null,"criteria":` + criteriaJSON([]string{"contains devtools", "contains dev tools"}, false) + `,"criteria_rev":1}`
+	write("a.goals.jsonl", goal)
+	write("b.goals.jsonl", goal)
+	write("none.goals.jsonl", ``)
+	write("index.json", `{"fixture":"vc","recordings":[`+
+		`{"name":"last","phases":["a","b","none"]},{"name":"middle","phases":["a","none","b"]},{"name":"variants","phases":["a","b"],"variants_phase":"none"}]}`)
+	idx, err := LoadIndex(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, err := Assemble(dir, idx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string][]string{"last": {"a", "b", "none"}, "middle": {"a", "none", "b"}, "variants": {"a", "b", "none"}} {
+		var got []string
+		for _, h := range recs[name].HuntPhases {
+			got = append(got, h.Phase)
+			if h.NoHunt != (h.Phase == "none") {
+				t.Errorf("%s: phase %s NoHunt = %t", name, h.Phase, h.NoHunt)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: phases %v, want %v", name, got, want)
+		}
+	}
+	if recs["last"].Coverage != nil {
+		t.Fatalf("a last phase with no hunt row has no coverage: %+v", recs["last"].Coverage)
+	}
+	p := plantedFile(t).CoverageByPhase(recs["last"].HuntPhases)
+	if len(p) != 3 || p[2].OK() || p[2].Why == "" || !p[0].OK() {
+		t.Fatalf("%+v", p)
+	}
+}

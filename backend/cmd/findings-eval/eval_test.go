@@ -198,7 +198,11 @@ func TestCoverageRowHoldsEveryPhase(t *testing.T) {
 		phase("run1", 1, base, false, st["base"].SuccessCoverage), phase("run3", 1, base, false, st["base"].SuccessCoverage),
 		phase("confirmed", 3, both, true, st["V6+V7"].SuccessCoverage), phase("variants", 1, base, false, st["base"].SuccessCoverage)}
 	row := func(ps ...score.HuntPhase) score.Row {
-		return coverageRow(planted, "vc, model path", score.Recording{HuntPhases: ps})
+		var last *score.HuntCoverage
+		if len(ps) > 0 {
+			last = ps[len(ps)-1].Coverage
+		}
+		return coverageRow(planted, "vc, model path", score.Recording{HuntPhases: ps, Coverage: last})
 	}
 	if r := row(right...); r.Status != score.Pass || len(r.Detail) != 4 {
 		t.Fatalf("%+v", r)
@@ -223,6 +227,51 @@ func TestCoverageRowHoldsEveryPhase(t *testing.T) {
 	}
 	if r := coverageRow(planted, "vc, model path", score.Recording{Coverage: &score.HuntCoverage{SuccessCoverage: st["base"].SuccessCoverage}}); r.Status != score.Fail {
 		t.Fatalf("a recording that holds only its last phase's coverage cannot say what criteria it ran under: %+v", r)
+	}
+}
+
+// A recording may not pass the row on the phases it has a hunt for alone: a phase with no hunt goal row, a recording with
+// no coverage of its own, or fewer hunts than phases fails it, as "no coverage recorded" always did.
+func TestCoverageRowFailsWhatItCannotCompare(t *testing.T) {
+	root, err := repoRoot("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	planted, err := score.LoadVCPlanted(newPaths(root).vcPlanted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"contains dev tools", "contains devtools"}
+	cov := &score.HuntCoverage{SuccessCoverage: planted.CoverageStates["base"].SuccessCoverage}
+	phase := func(name string) score.HuntPhase {
+		return score.HuntPhase{Phase: name, Rev: 1, Sector: base, Coverage: cov}
+	}
+	runs := []score.RunLeads{{}, {}, {}}
+	ok := score.Recording{HuntPhases: []score.HuntPhase{phase("a"), phase("b"), phase("c")}, Coverage: cov, Runs: runs}
+	if r := coverageRow(planted, "vc", ok); r.Status != score.Pass {
+		t.Fatalf("%+v", r)
+	}
+	cases := map[string]func(r score.Recording) score.Recording{
+		"the last phase has no hunt goal row": func(r score.Recording) score.Recording {
+			r.HuntPhases[2], r.Coverage = score.HuntPhase{Phase: "c", NoHunt: true}, nil
+			return r
+		},
+		"a phase before the last has none": func(r score.Recording) score.Recording {
+			r.HuntPhases[1] = score.HuntPhase{Phase: "b", NoHunt: true}
+			return r
+		},
+		"the variants phase has none": func(r score.Recording) score.Recording {
+			r.HuntPhases = append(r.HuntPhases, score.HuntPhase{Phase: "v", NoHunt: true})
+			return r
+		},
+		"no coverage of its own": func(r score.Recording) score.Recording { r.Coverage = nil; return r },
+		"a hunt phase missing":   func(r score.Recording) score.Recording { r.HuntPhases = r.HuntPhases[:2]; return r },
+	}
+	for name, mutate := range cases {
+		r := coverageRow(planted, "vc", mutate(score.Recording{HuntPhases: slices.Clone(ok.HuntPhases), Coverage: cov, Runs: runs}))
+		if r.Status != score.Fail {
+			t.Errorf("%s: %+v", name, r)
+		}
 	}
 }
 

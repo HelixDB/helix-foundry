@@ -439,8 +439,13 @@ func vcLeadRows(planted score.VCPlanted, snapKey, label string, rec score.Record
 func coverageRow(planted score.VCPlanted, label string, rec score.Recording) score.Row {
 	const gate = "VC success coverage = SQL ("
 	phases := planted.CoverageByPhase(rec.HuntPhases)
-	if len(phases) == 0 {
+	switch {
+	case len(phases) == 0:
 		return score.Verdict(gate+label+")", "equal", "no phase with a hunt recorded", false)
+	case rec.Coverage == nil:
+		return score.Verdict(gate+label+")", "equal", "no coverage recorded", false)
+	case len(phases) < len(rec.Runs):
+		return score.Verdict(gate+label+")", "equal", fmt.Sprintf("%d phases recorded, a hunt of only %d", len(rec.Runs), len(phases)), false)
 	}
 	var detail []string
 	off, worst := 0, 0.0

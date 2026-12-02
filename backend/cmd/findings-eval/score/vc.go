@@ -53,6 +53,8 @@ type HuntPhase struct {
 	Sector   []string      `json:"sector,omitempty"`
 	Path     bool          `json:"path,omitempty"`
 	Coverage *HuntCoverage `json:"coverage,omitempty"`
+	// NoHunt says the phase's dump held no hunt goal row: nothing of it can be compared, and it fails.
+	NoHunt bool `json:"no_hunt,omitempty"`
 }
 
 // VariantEntry is a variant a hunter proposed, with the harness's confirmation and dry-run of it.
@@ -313,7 +315,7 @@ func (c PhaseCoverage) OK() bool { return c.Why == "" && c.Diff() < CoverageLimi
 // CoverageByPhase compares every phase's published success coverage with the SQL's for that phase's own criteria: the
 // state whose revision, thesis sector conditions and founder path are the phase's. A phase whose criteria are none of
 // the states (another value, another variant, an edit) or that recorded no coverage cannot be compared and fails; so
-// does a recording that holds no phase.
+// does a recording that holds no phase. A phase with no hunt goal row (NoHunt) fails too.
 func (p VCPlanted) CoverageByPhase(phases []HuntPhase) []PhaseCoverage {
 	out := make([]PhaseCoverage, 0, len(phases))
 	for _, h := range phases {
@@ -326,6 +328,8 @@ func (p VCPlanted) CoverageByPhase(phases []HuntPhase) []PhaseCoverage {
 			}
 		}
 		switch {
+		case h.NoHunt:
+			c.Why = "the phase's dump holds no hunt goal row"
 		case key == "":
 			c.Why = fmt.Sprintf("its criteria (revision %d, sector %v, founder path %t) are no state the fixture holds", h.Rev, h.Sector, h.Path)
 		case h.Coverage == nil:

@@ -624,6 +624,15 @@ func huntPhase(name string, goals []dumpGoal) (HuntPhase, bool) {
 	return out, out.Phase != ""
 }
 
+// huntOrMissing is the hunt of a phase, or, for a phase whose dump holds no hunt goal row, an entry saying so: every phase
+// of a recording is compared, none is left out.
+func huntOrMissing(h HuntPhase, ok bool, phase string) HuntPhase {
+	if ok {
+		return h
+	}
+	return HuntPhase{Phase: phase, NoHunt: true}
+}
+
 // criteriaShape reads what the planted variants change out of a hunt's stored criteria: the conditions on the thesis
 // sector ("<op> <value>", sorted, once each) in its Match criteria, and whether an alternative's anchor walks `founded`.
 func criteriaShape(raw json.RawMessage) (sector []string, path bool) {
@@ -866,9 +875,8 @@ func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, err
 			}
 		}
 		for i, p := range phases {
-			if h, ok := huntPhase(e.Phases[i], p.Goals); ok {
-				rec.HuntPhases = append(rec.HuntPhases, h)
-			}
+			h, ok := huntPhase(e.Phases[i], p.Goals)
+			rec.HuntPhases = append(rec.HuntPhases, huntOrMissing(h, ok, e.Phases[i]))
 		}
 		if h, ok := huntPhase(e.Phases[len(phases)-1], last.Goals); ok {
 			rec.Coverage = h.Coverage
@@ -878,9 +886,8 @@ func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, err
 			if err != nil {
 				return nil, err
 			}
-			if h, ok := huntPhase(e.VariantsPhase, vp.Goals); ok {
-				rec.HuntPhases = append(rec.HuntPhases, h)
-			}
+			h, ok := huntPhase(e.VariantsPhase, vp.Goals)
+			rec.HuntPhases = append(rec.HuntPhases, huntOrMissing(h, ok, e.VariantsPhase))
 			// the run a variant was first pending in: the first phase whose goal row lists it (a variant only the variants
 			// phase lists was proposed after the last)
 			firstRun := map[string]int{}
