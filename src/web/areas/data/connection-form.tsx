@@ -34,6 +34,7 @@ import {
   hasCredential,
   hasTableChoice,
   isDatabase,
+  tlsHint,
   keySummary,
   relatedTables,
   signInConfig,
@@ -1216,6 +1217,12 @@ export function ConnectionForm({
         ) : (
           <p role="alert" className="error-box">
             {error.message}
+            {database && tlsHint(error.message) && (
+              <>
+                <br />
+                {tlsHint(error.message)}
+              </>
+            )}
           </p>
         ))}
     </div>

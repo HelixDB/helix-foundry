@@ -58,7 +58,8 @@ import { layout, type Listed } from "./data-files";
 //   task_records can't be read (each saying which scope it lacks) and
 //   nothing is a document.
 // - Databases: the password "wrong" fails authentication, a host ending in
-//   ".invalid" cannot be reached, and private or loopback hosts are refused
+//   ".invalid" cannot be reached, a host containing "selfsigned" fails TLS
+//   verification unless the form asks for No TLS, and private or loopback hosts are refused
 //   as the connector guard refuses them. Every database holds the same small
 //   shop schema (in `public` for PostgreSQL); other schemas are empty. But
 //   the database named acme, the sample company's (a local stack's
@@ -2907,6 +2908,10 @@ function discoverDatabase(
   if (password === "wrong")
     return refused(
       "authentication failed; check the username, password and read permissions, then test again",
+    );
+  if (s.host!.includes("selfsigned") && !s.disableTls)
+    return refused(
+      "TLS verification failed; check the CA certificate and server name, then test again",
     );
   const all =
     kind === "mysql" || s.schema === "public"

@@ -140,8 +140,14 @@ VALUES `+strings.Join(rows, ", "), args...)
 // workspace, and its Workflows permission being off: the host calls it when
 // it revokes a service credential, in its own transaction or not.
 func (s *mysqlDB) DeleteFoundryAccessPrincipal(ctx context.Context, workspaceID string, principal access.Principal) error {
+	return DeleteFoundryAccessPrincipal(ctx, s.db, workspaceID, principal)
+}
+
+// DeleteFoundryAccessPrincipal removes a revoked host credential's grants using
+// the host's database or transaction, without needing a workspace adapter.
+func DeleteFoundryAccessPrincipal(ctx context.Context, db Executor, workspaceID string, principal access.Principal) error {
 	for _, table := range []string{"foundry_access_grants", "foundry_access_workflows_off"} {
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE workspace_id=? AND principal_kind=? AND principal_id=?`,
+		if _, err := db.ExecContext(ctx, `DELETE FROM `+table+` WHERE workspace_id=? AND principal_kind=? AND principal_id=?`,
 			workspaceID, principal.Kind.String(), principal.ID); err != nil {
 			return err
 		}

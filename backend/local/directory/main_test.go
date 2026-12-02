@@ -75,7 +75,7 @@ func needDB(t *testing.T) *directory.Store {
 	if testDB == nil {
 		t.Skip("no test MySQL: set HELIX_TEST_ROOT_DSN")
 	}
-	for _, table := range []string{"tenants", "projects", "workspaces", "users"} {
+	for _, table := range []string{"foundry_local_service_credentials", "tenants", "projects", "workspaces", "users"} {
 		if _, err := testDB.Exec("DELETE FROM " + table); err != nil {
 			t.Fatal(err)
 		}

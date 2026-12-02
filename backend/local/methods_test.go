@@ -62,15 +62,10 @@ var refused = map[string]string{
 	"/helix.foundry.v1.FoundryEventsService/GetSharedFoundryDashboard": noPublicLinks,
 	foundry("GetFoundryDashboardSettings"):                             noPublicLinks,
 	foundry("UpdateFoundryDashboardSettings"):                          noPublicLinks,
-
-	foundry("ListFoundryAccess"):          noGrantees,
-	foundry("SetFoundryAccessGrants"):     noGrantees,
-	foundry("PreviewFoundryAccessChange"): noGrantees,
-	foundry("ListFoundrySourceAudiences"): noGrantees,
-	foundry("SetFoundryMemberRestricted"): noGrantees,
-	foundry("CreateFoundryTeam"):          noGrantees,
-	foundry("UpdateFoundryTeam"):          noGrantees,
-	foundry("DeleteFoundryTeam"):          noGrantees,
+	foundry("SetFoundryMemberRestricted"):                              noMembers,
+	foundry("CreateFoundryTeam"):                                       noMembers,
+	foundry("UpdateFoundryTeam"):                                       noMembers,
+	foundry("DeleteFoundryTeam"):                                       noMembers,
 
 	foundry("CreateOntologyVersion"): notCalled,
 	foundry("UpdateFoundryOntology"): notCalled,
@@ -100,7 +95,7 @@ const (
 	noLookups      = "an install has no lookup provider"
 	noSenders      = "an API source's senders reach it through a door an install doesn't run"
 	noReminders    = "reminders come from the hosted site's landing page, through a door an install doesn't run"
-	noGrantees     = "an install has one owner, so no one to grant sources to"
+	noMembers      = "an install has one owner, so no other members or teams"
 	noPublicLinks  = "public dashboard links are hosted only, served by a door an install doesn't run"
 	notCalled      = "the local site doesn't call it"
 	noOntologySets = "documents are the workspace's: the site calls the workspace's routes"

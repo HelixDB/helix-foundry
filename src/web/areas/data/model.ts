@@ -63,6 +63,23 @@ export type CredentialKind = ConnectionForm["kind"];
 export const isKnownKind = (kind: string): kind is ConnectorKindName =>
   (KINDS as readonly string[]).includes(kind);
 /**
+ * What to try when a database's test fails TLS verification: the backend's
+ * words name the CA and server name, but not that a database with no
+ * certificate (a self-hosted or sample one) connects with No TLS, which
+ * sits under Connection options. Undefined for any other failure.
+ *
+ * ```ts
+ * tlsHint("TLS verification failed; check the CA certificate and server name, then test again");
+ * // "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS, both under Connection options › Encryption."
+ * tlsHint("authentication failed; …"); // undefined
+ * ```
+ */
+export const tlsHint = (message: string): string | undefined =>
+  /^TLS verification failed/i.test(message)
+    ? "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS, both under Connection options › Encryption."
+    : undefined;
+
+/**
  * An API source (kind events): people and their agents send it pieces of
  * data, which it keeps in one table, `events`. It has no credential, test or
  * schedule: it syncs when pieces arrive.

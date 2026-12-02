@@ -944,6 +944,29 @@ func TestPostOfSeveralMessagesGoesOnWhereItStopped(t *testing.T) {
 	assert.True(t, model.ValidSlackTS(r.Posted[key+".1"]))
 }
 
+func TestPostCutShortByTheFollowStoppingIsPostedOnce(t *testing.T) {
+	w := newWorld(t)
+	w.message(ada, dmAda, ts(1), ts(1), "set up my ontology")
+	w.settle()
+	turn := w.only()
+	run := w.claimTurn(turn.ID)
+	run.ask("Which region?")
+	run.finish(agent.StopAsked, "")
+	// Slack takes the questions but answers after the follow stopped (each
+	// of the world's follows stops after 300 ms): the post still counts.
+	var slow atomic.Bool
+	w.slack.mu.Lock()
+	w.slack.onCall = func(c call) {
+		if c.method == "chat.postMessage" && strings.Contains(c.text(), "Which region?") && !slow.Swap(true) {
+			time.Sleep(time.Second)
+		}
+	}
+	w.slack.mu.Unlock()
+	w.until("the reply", w.replyDone(turn.ID))
+	require.True(t, slow.Load())
+	assert.Len(t, w.slack.posts("Which region?"), 1)
+}
+
 func TestSlackRefusingAPostForGoodDropsIt(t *testing.T) {
 	w := newWorld(t)
 	w.message(ada, dmAda, ts(1), ts(1), "load Sales")

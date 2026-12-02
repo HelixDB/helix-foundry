@@ -89,7 +89,7 @@ To change one, add its variable to foundry's `environment` in `local/compose.yam
 
 Upgrading from HelixDB v0.0.16 (`foundry` 0.1.4 and earlier) changes the stored data, once, on the first start: HelixDB rewrites its label index and turns stored RFC 3339 strings into typed datetimes in the background (a property under a text or vector index keeps its strings), and Foundry then loads every ontology's current load again, so its datetimes are written as the new agent writes them. Date filters may miss until that reload finishes. An install can't go back to v0.0.16 or older images afterwards: back up the volumes first if you might need to.
 
-An older `FOUNDRY_IMAGE` or `FOUNDRY_AGENT_IMAGE` left in `local/.env` still starts, and then fails every draft, load and question with a contract mismatch (`the ontology agent speaks contract 4.16.0, not 4.30.0`). Remove the override, or set both to one release's images, and run `docker compose up -d` again.
+An older `FOUNDRY_IMAGE` or `FOUNDRY_AGENT_IMAGE` left in `local/.env` still starts, and then fails every draft, load and question with a contract mismatch (`the ontology agent speaks contract 4.16.0, not 4.30.0`). `foundry` checks this once at start and logs `ontology agent: speaks another contract` with both versions (`docker compose logs foundry`). Remove the override, or set both to one release's images, and run `docker compose up -d` again.
 
 ## Back up and restore
 
@@ -211,6 +211,34 @@ export FOUNDRY_LOCAL_TOKEN="$(docker compose exec -T foundry cat /secrets/site-t
 Configure the MCP client to read `FOUNDRY_LOCAL_TOKEN` and send `Authorization: Bearer <token>`. The token acts as the owner of every local workspace. Keep it in the client’s environment, out of prompts and browser code. No OAuth sign-in is required. The API port is published only on loopback; tools run on this computer.
 
 Changes use `helix_foundry_prepare_operation` followed by `helix_foundry_execute_operation` after confirmation. The confirmation lasts five minutes, binds the exact operation and payload, and can be consumed once: one that has expired or doesn't match fails with `failed_precondition`, so prepare it again. After a lost response or an already-consumed confirmation, read the current state before retrying: token consumption does not prove the operation finished.
+
+## Scoped credentials for agents
+
+Use a service credential instead of the owner token when an agent should read only selected document sets. Each credential belongs to one workspace, starts with no source grants, and never gets raw database access or permission to change the install. Both MCP and HTTP Ask accept it as a bearer. The owner token remains unrestricted.
+
+With the owner token loaded as above, create a credential through the local REST API:
+
+```sh
+curl --fail-with-body http://localhost:8081/v1/workspaces/WORKSPACE_ID/service-credentials \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Read-only agent"}'
+```
+
+The response contains `credential.id` and `token`. Save the token in the agent's environment: it is returned only once. You may include an optional future RFC 3339 `expiresAt` in the request. Do not send database or project grants; local credentials use Foundry source grants instead.
+
+Grant the chosen document sets using the owner's bearer and the credential's ID:
+
+```sh
+curl --fail-with-body -X PUT http://localhost:8081/v1/workspaces/WORKSPACE_ID/foundry/access/grants \
+  -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"principal":{"kind":"KIND_SERVICE_CREDENTIAL","id":"CREDENTIAL_ID"},"targets":[{"kind":"KIND_DOCUMENT_SET","documentSetId":"DOCUMENT_SET_ID"}],"workflows":false}'
+```
+
+This replaces the credential's source grants; list every set it should retain. Set `workflows:false` for a read-and-ask-only agent; otherwise the workspace's Usage default applies (on for a new credential). A `KIND_WORKSPACE` target grants all sources in this workspace, including future ones. Source restrictions apply to graph reads, questions and document text, including reads by a known document ID. Ontology reads require a current load that the grants cover; restricted credentials cannot browse the owner's workspaces or create or upload documents.
+
+List credentials with `GET /v1/workspaces/WORKSPACE_ID/service-credentials`. Revoke one with `DELETE /v1/workspaces/WORKSPACE_ID/service-credentials/CREDENTIAL_ID`, using the owner's bearer. Revocation, expiration and source-grant changes are checked on subsequent calls; removing every grant does not restore owner access. No restart is needed.
 
 ## The Assistant on your Claude or ChatGPT subscription
 

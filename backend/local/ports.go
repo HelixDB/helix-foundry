@@ -16,6 +16,7 @@ import (
 // Directory is what the ports read of the install's directory;
 // *directory.Store is it.
 type Directory interface {
+	AuthenticateServiceCredential(ctx context.Context, token string) (directory.ServiceCredential, error)
 	Owner(ctx context.Context) (directory.User, error)
 	User(ctx context.Context, id string) (directory.User, error)
 	Workspace(ctx context.Context, id string) (directory.Workspace, error)

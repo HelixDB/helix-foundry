@@ -109,7 +109,9 @@ var slackWorker = foundryslackworker.New
 //  3. Build the link to Helix's Slack relay (with foundry.slack.enabled),
 //     the front end (the directory and FoundryService, behind the site
 //     token), foundry-read and the workers.
-//  4. Start them, then report ready on the health listener.
+//  4. Start them, then report ready on the health listener. Beside them,
+//     check once that the ontology agent speaks this build's contract
+//     (checkAgentContract), logging what it finds.
 //  5. On shutdown, stop the workers, then the front end, within shutdownGrace.
 func run(parent context.Context, cfg *Config) error {
 	ctx, stop := signal.NotifyContext(parent, syscall.SIGINT, syscall.SIGTERM)
@@ -190,6 +192,7 @@ func run(parent context.Context, cfg *Config) error {
 		_ = f.Stop(ctx)
 		return fmt.Errorf("health listen %s: %w", cfg.Local.Listen.Health, err)
 	}
+	go checkAgentContract(ctx, fcfg.Foundry.Ontology.Agent.Addr, logger)
 	return serve(ctx, logger, probes, healthLn, append([]component{f}, parts...))
 }
 
@@ -361,6 +364,16 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 		f.turns = turns
 	}
 	integrations := local.IntegrationHandler(auth, dir, ep.GatewayConn, fcfg.Foundry.Documents, fcfg.Foundry.Automations.Enabled, cfg.Local.SiteOrigin, turns, logger.With("component", "integration"))
+	for _, pattern := range []string{
+		"POST /v1/workspaces/{workspaceId}/service-credentials",
+		"GET /v1/workspaces/{workspaceId}/service-credentials",
+		"DELETE /v1/workspaces/{workspaceId}/service-credentials/{id}",
+	} {
+		ep.RegisterHTTPHandler(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			ep.Gateway.ServeHTTP(w, r)
+		}))
+	}
 	ep.RegisterHTTPHandler("/mcp", integrations)
 	ep.RegisterHTTPHandler("/v1/ontologies/", integrations)
 	ep.RegisterHTTPHandler("/agent-host/", integrations)

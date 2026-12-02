@@ -1,8 +1,8 @@
 // Package local runs Foundry on one machine: a standalone install, with one
 // owner and one HelixDB, and no billing. It implements the ports Foundry
 // needs of its host (package ports) over the install's directory (package
-// directory), and its front end: the site token that authenticates every
-// call as the owner, and the API's methods the install serves.
+// directory), and its front end: the owner's site token, scoped service
+// credentials for agents, and the API's methods the install serves.
 //
 // What a standalone install has:
 //

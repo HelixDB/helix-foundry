@@ -258,12 +258,14 @@ func (f *follower) step(ctx context.Context) (bool, error) {
 		if err := first.Check(); err != nil {
 			return false, fmt.Errorf("%w: %w", errUnsendable, err)
 		}
-		ts, err := b.slack.PostMessage(ctx, f.bot, slack.Post{Channel: f.r.ChannelID, ThreadTS: f.r.ThreadTS, Message: first})
+		// As in posting: a post sent is recorded, however the follow stops.
+		sending := context.WithoutCancel(ctx)
+		ts, err := b.slack.PostMessage(sending, f.bot, slack.Post{Channel: f.r.ChannelID, ThreadTS: f.r.ThreadTS, Message: first})
 		if err != nil {
 			return false, err
 		}
-		b.posted(ctx, f.install.ID, f.r.ChannelID, f.r.ThreadTS, ts)
-		if err := f.update(ctx, model.SlackReplyUpdate{MessageTS: &ts}); err != nil {
+		b.posted(sending, f.install.ID, f.r.ChannelID, f.r.ThreadTS, ts)
+		if err := f.update(sending, model.SlackReplyUpdate{MessageTS: &ts}); err != nil {
 			return false, err
 		}
 		f.r.MessageTS = &ts
@@ -393,12 +395,15 @@ func (f *follower) posting(ctx context.Context, key string, msgs []slack.Message
 			if err := f.update(ctx, model.SlackReplyUpdate{Posted: map[string]string{part: model.SlackPostPending}}); err != nil {
 				return err
 			}
+			// Once sent, the post and its ts's record aren't cut short (the
+			// worker stopping): a part left pending is posted again.
+			sending := context.WithoutCancel(ctx)
 			var err error
-			if ts, err = f.b.slack.PostMessage(ctx, f.bot, slack.Post{Channel: f.r.ChannelID, ThreadTS: f.r.ThreadTS, Message: m}); err != nil {
+			if ts, err = f.b.slack.PostMessage(sending, f.bot, slack.Post{Channel: f.r.ChannelID, ThreadTS: f.r.ThreadTS, Message: m}); err != nil {
 				return err
 			}
-			f.b.posted(ctx, f.install.ID, f.r.ChannelID, f.r.ThreadTS, ts)
-			if err := f.update(ctx, model.SlackReplyUpdate{Posted: map[string]string{part: ts}}); err != nil {
+			f.b.posted(sending, f.install.ID, f.r.ChannelID, f.r.ThreadTS, ts)
+			if err := f.update(sending, model.SlackReplyUpdate{Posted: map[string]string{part: ts}}); err != nil {
 				return err
 			}
 			f.posted[part] = ts

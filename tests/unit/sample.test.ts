@@ -168,6 +168,24 @@ describe("the sample company", () => {
     }
   });
 
+  it("declares a column nullable only when some row leaves it empty", () => {
+    for (const [, name, body] of SQL.matchAll(
+      /CREATE TABLE (\w+) \(\n([\s\S]*?)\n\);/g,
+    )) {
+      const rows = table(name!);
+      const declared = body!
+        .split(",\n")
+        .map((l) => l.trim())
+        .filter((l) => !/^(PRIMARY|FOREIGN) KEY/.test(l))
+        .map((l) => [l.split(" ")[0]!, !l.endsWith(" NOT NULL")] as const);
+      expect(declared.length, name).toBe(Object.keys(rows[0]!).length);
+      for (const [column, nullable] of declared)
+        expect(nullable, `${name}.${column}`).toBe(
+          rows.some((r) => r[column] === null),
+        );
+    }
+  });
+
   it("has tables whose ids are unique and whose references resolve", () => {
     const [accounts, contacts, subscriptions, invoices, tickets, usage] = [
       "accounts",

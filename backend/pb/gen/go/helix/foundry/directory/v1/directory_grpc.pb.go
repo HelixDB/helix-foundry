@@ -17,6 +17,7 @@ import (
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
+	emptypb "google.golang.org/protobuf/types/known/emptypb"
 )
 
 // This is a compile-time assertion to ensure that this generated file
@@ -33,6 +34,9 @@ const (
 	DirectoryService_CreateProject_FullMethodName            = "/helix.foundry.directory.v1.DirectoryService/CreateProject"
 	DirectoryService_ListTenants_FullMethodName              = "/helix.foundry.directory.v1.DirectoryService/ListTenants"
 	DirectoryService_CreateTenant_FullMethodName             = "/helix.foundry.directory.v1.DirectoryService/CreateTenant"
+	DirectoryService_CreateServiceCredential_FullMethodName  = "/helix.foundry.directory.v1.DirectoryService/CreateServiceCredential"
+	DirectoryService_ListServiceCredentials_FullMethodName   = "/helix.foundry.directory.v1.DirectoryService/ListServiceCredentials"
+	DirectoryService_RevokeServiceCredential_FullMethodName  = "/helix.foundry.directory.v1.DirectoryService/RevokeServiceCredential"
 	DirectoryService_ExecuteDatabaseReadQuery_FullMethodName = "/helix.foundry.directory.v1.DirectoryService/ExecuteDatabaseReadQuery"
 )
 
@@ -52,6 +56,10 @@ type DirectoryServiceClient interface {
 	// A project's databases, newest first, deleted ones included.
 	ListTenants(ctx context.Context, in *ListTenantsRequest, opts ...grpc.CallOption) (*ListTenantsResponse, error)
 	CreateTenant(ctx context.Context, in *CreateTenantRequest, opts ...grpc.CallOption) (*CreateTenantResponse, error)
+	// Owner-managed agent keys, restricted to Foundry source grants.
+	CreateServiceCredential(ctx context.Context, in *CreateServiceCredentialRequest, opts ...grpc.CallOption) (*CreateServiceCredentialResponse, error)
+	ListServiceCredentials(ctx context.Context, in *ListServiceCredentialsRequest, opts ...grpc.CallOption) (*ListServiceCredentialsResponse, error)
+	RevokeServiceCredential(ctx context.Context, in *RevokeServiceCredentialRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	// Runs a read query on a database and returns its answer as it gave it.
 	ExecuteDatabaseReadQuery(ctx context.Context, in *ExecuteDatabaseReadQueryRequest, opts ...grpc.CallOption) (*ExecuteDatabaseReadQueryResponse, error)
 }
@@ -144,6 +152,36 @@ func (c *directoryServiceClient) CreateTenant(ctx context.Context, in *CreateTen
 	return out, nil
 }
 
+func (c *directoryServiceClient) CreateServiceCredential(ctx context.Context, in *CreateServiceCredentialRequest, opts ...grpc.CallOption) (*CreateServiceCredentialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateServiceCredentialResponse)
+	err := c.cc.Invoke(ctx, DirectoryService_CreateServiceCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *directoryServiceClient) ListServiceCredentials(ctx context.Context, in *ListServiceCredentialsRequest, opts ...grpc.CallOption) (*ListServiceCredentialsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListServiceCredentialsResponse)
+	err := c.cc.Invoke(ctx, DirectoryService_ListServiceCredentials_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *directoryServiceClient) RevokeServiceCredential(ctx context.Context, in *RevokeServiceCredentialRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, DirectoryService_RevokeServiceCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *directoryServiceClient) ExecuteDatabaseReadQuery(ctx context.Context, in *ExecuteDatabaseReadQueryRequest, opts ...grpc.CallOption) (*ExecuteDatabaseReadQueryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ExecuteDatabaseReadQueryResponse)
@@ -170,6 +208,10 @@ type DirectoryServiceServer interface {
 	// A project's databases, newest first, deleted ones included.
 	ListTenants(context.Context, *ListTenantsRequest) (*ListTenantsResponse, error)
 	CreateTenant(context.Context, *CreateTenantRequest) (*CreateTenantResponse, error)
+	// Owner-managed agent keys, restricted to Foundry source grants.
+	CreateServiceCredential(context.Context, *CreateServiceCredentialRequest) (*CreateServiceCredentialResponse, error)
+	ListServiceCredentials(context.Context, *ListServiceCredentialsRequest) (*ListServiceCredentialsResponse, error)
+	RevokeServiceCredential(context.Context, *RevokeServiceCredentialRequest) (*emptypb.Empty, error)
 	// Runs a read query on a database and returns its answer as it gave it.
 	ExecuteDatabaseReadQuery(context.Context, *ExecuteDatabaseReadQueryRequest) (*ExecuteDatabaseReadQueryResponse, error)
 }
@@ -204,6 +246,15 @@ func (UnimplementedDirectoryServiceServer) ListTenants(context.Context, *ListTen
 }
 func (UnimplementedDirectoryServiceServer) CreateTenant(context.Context, *CreateTenantRequest) (*CreateTenantResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateTenant not implemented")
+}
+func (UnimplementedDirectoryServiceServer) CreateServiceCredential(context.Context, *CreateServiceCredentialRequest) (*CreateServiceCredentialResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateServiceCredential not implemented")
+}
+func (UnimplementedDirectoryServiceServer) ListServiceCredentials(context.Context, *ListServiceCredentialsRequest) (*ListServiceCredentialsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListServiceCredentials not implemented")
+}
+func (UnimplementedDirectoryServiceServer) RevokeServiceCredential(context.Context, *RevokeServiceCredentialRequest) (*emptypb.Empty, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RevokeServiceCredential not implemented")
 }
 func (UnimplementedDirectoryServiceServer) ExecuteDatabaseReadQuery(context.Context, *ExecuteDatabaseReadQueryRequest) (*ExecuteDatabaseReadQueryResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ExecuteDatabaseReadQuery not implemented")
@@ -372,6 +423,60 @@ func _DirectoryService_CreateTenant_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DirectoryService_CreateServiceCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateServiceCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DirectoryServiceServer).CreateServiceCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DirectoryService_CreateServiceCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DirectoryServiceServer).CreateServiceCredential(ctx, req.(*CreateServiceCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DirectoryService_ListServiceCredentials_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListServiceCredentialsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DirectoryServiceServer).ListServiceCredentials(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DirectoryService_ListServiceCredentials_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DirectoryServiceServer).ListServiceCredentials(ctx, req.(*ListServiceCredentialsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DirectoryService_RevokeServiceCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RevokeServiceCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DirectoryServiceServer).RevokeServiceCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DirectoryService_RevokeServiceCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DirectoryServiceServer).RevokeServiceCredential(ctx, req.(*RevokeServiceCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DirectoryService_ExecuteDatabaseReadQuery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ExecuteDatabaseReadQueryRequest)
 	if err := dec(in); err != nil {
@@ -428,6 +533,18 @@ var DirectoryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateTenant",
 			Handler:    _DirectoryService_CreateTenant_Handler,
+		},
+		{
+			MethodName: "CreateServiceCredential",
+			Handler:    _DirectoryService_CreateServiceCredential_Handler,
+		},
+		{
+			MethodName: "ListServiceCredentials",
+			Handler:    _DirectoryService_ListServiceCredentials_Handler,
+		},
+		{
+			MethodName: "RevokeServiceCredential",
+			Handler:    _DirectoryService_RevokeServiceCredential_Handler,
 		},
 		{
 			MethodName: "ExecuteDatabaseReadQuery",
