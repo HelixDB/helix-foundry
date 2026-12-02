@@ -19,7 +19,7 @@ import { useReadAccess, useReadsPart } from "../explore/graph-reader";
 import { PartNote } from "../explore/part-note";
 import { AskPage, ChatBar, ThreadView } from "./ask";
 import { askSuggestions, threadsOf } from "./ask-model";
-import { AskStart } from "./ask-start";
+import { AskStart, asksInOneClick } from "./ask-start";
 import { founderView } from "./founder-model";
 import { FounderSuggestions } from "./founder-suggestions";
 import { FounderThreads } from "./founder-threads";
@@ -112,11 +112,11 @@ export function FounderPage() {
   // The question a one-click ask asked here, by ontology: the picker opens
   // another on this page.
   const [asked, setAsked] = useState<{ o: string; id: string } | null>(null);
-  // Its one-click asks show for a ready load, in place of the suggestions'
-  // Questions tab.
+  // Its one-click asks show for a ready load the user can ask about, in
+  // place of the suggestions' Questions tab.
   const starting =
     !grantee &&
-    (load?.status === "ready" || load?.status === "partial") &&
+    asksInOneClick(load, access, ontology) &&
     (asked?.o === o || questions.data?.questions?.length === 0);
   // A grantee's suggestions are the competency questions of the version
   // the load holds. A version can be large: it is read for them only while

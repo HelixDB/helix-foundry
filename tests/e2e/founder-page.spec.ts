@@ -3,6 +3,7 @@ import type { FoundryAgentThread, FoundryQuestion } from "@/shared/wfe";
 import {
   choose,
   expect,
+  loadContracts,
   loadVersion3,
   makeContractsCurrent,
   mock,
@@ -159,6 +160,30 @@ test("opens / on Founder's page, which offers the load's questions, and the thre
   await expect(
     page.getByRole("menuitemradio", { name: question }),
   ).toHaveAttribute("aria-checked", "true");
+});
+
+test("keeps the Questions tab for a member who can't ask about the load in one click", async ({
+  page,
+}) => {
+  await fast();
+  await signIn(page);
+  await loadContracts(page);
+  // A member who can't read the database's project gets the ontology
+  // without its database: no one-click asks, though the list answers that
+  // the ontology has no question yet.
+  await mock.configure({ ontologyDatabaseHidden: true });
+  await listQuestions(page, []);
+  await page.goto("/ask/ont_acme_contracts");
+  await expect(
+    page.getByRole("heading", { level: 1, name: HELLO }),
+  ).toBeVisible();
+  const kinds = page.getByRole("tablist", { name: "Suggestions" });
+  await expect(
+    kinds.getByRole("tab", { name: "Questions", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("group", { name: "Suggested questions" }),
+  ).toHaveCount(0);
 });
 
 test("opens a thread started in the dock, and shows no dock of its own", async ({
