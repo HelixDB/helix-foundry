@@ -140,6 +140,52 @@ describe("a document's bytes", () => {
     ]);
   });
 
+  it("reads them once: neither an invalidation nor a focus reads them again", async () => {
+    reply = Response.json({
+      mediaType: "application/pdf",
+      data: Buffer.from("%PDF-1.7").toString("base64"),
+    });
+    const [{ documentQueries }, { focusManager, QueryClient, QueryObserver }] =
+      await Promise.all([
+        import("@/web/areas/documents/documents-api"),
+        import("@tanstack/react-query"),
+      ]);
+    // The app's default: other queries go stale in 5 s.
+    const qc = new QueryClient({
+        defaultOptions: { queries: { staleTime: 5000 } },
+      }),
+      observer = new QueryObserver(qc, documentQueries.bytes("ws_1", "d")),
+      stop = observer.subscribe(() => {});
+    await vi.waitFor(() =>
+      expect(observer.getCurrentResult().isSuccess).toBe(true),
+    );
+    const first = observer.getCurrentResult().data!.bytes;
+    // A rename or move refreshes every document query, and useAction
+    // every query; the window regains focus.
+    await qc.invalidateQueries({ queryKey: ["ws_1", "documents"] });
+    await qc.invalidateQueries();
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await qc.refetchQueries({ stale: true });
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => String(url).endsWith(":bytes")),
+    ).toHaveLength(1);
+    // The viewer keeps the same bytes, so it opens nothing again.
+    expect(observer.getCurrentResult().data!.bytes).toBe(first);
+    // Its Retry still reads them.
+    await observer.refetch();
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => String(url).endsWith(":bytes")),
+    ).toHaveLength(2);
+    stop();
+    focusManager.setFocused(undefined);
+    qc.clear();
+  });
+
   it("passes on the WFE's refusal", async () => {
     reply = Response.json(
       {
