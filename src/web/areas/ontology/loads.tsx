@@ -59,6 +59,7 @@ import { andList, formatBytes, formatUsd, liveRead } from "../documents/model";
 import { loadCountsQuery } from "../explore/load-counts";
 import { rulesOf } from "../explore/graph-read";
 import { startingOf } from "../explore/reads";
+import { DatabasePaused } from "../explore/starting";
 import { useTenantReads } from "../explore/tenant-reads";
 import { SettingsLinked } from "../workspace/ai-gate";
 import {
@@ -79,6 +80,7 @@ import {
   loadActions,
   loadBadge,
   loadRefusal,
+  loadPaused,
   loadRetry,
   loadDocumentPlan,
   loadDocumentTotals,
@@ -449,7 +451,8 @@ export function LiveLoad() {
   const { job } = live;
   const retry = loadRetry(job, ontology.createdAt, now)?.kind,
     starting = retry === "starting",
-    indexing = retry === "indexing";
+    indexing = retry === "indexing",
+    paused = retry === "paused";
   // Parked while its people are looked up: the tables load next.
   if (lookingUp(job, live.load.enrichment))
     return (
@@ -476,38 +479,42 @@ export function LiveLoad() {
       icon={LoaderCircle}
       live
       title={
-        starting
-          ? job.kind === "extract"
-            ? "New documents are waiting for the new database"
-            : job.kind === "resend"
-              ? "Decisions are waiting for the new database"
-              : "A load is waiting for the new database"
-          : indexing
+        paused
+          ? "Helix has paused this database’s queries"
+          : starting
             ? job.kind === "extract"
-              ? "New documents are waiting for the database’s indexes"
+              ? "New documents are waiting for the new database"
               : job.kind === "resend"
-                ? "Decisions are waiting for the database’s indexes"
-                : "A load is waiting for the database’s indexes"
-            : job.status === "queued"
+                ? "Decisions are waiting for the new database"
+                : "A load is waiting for the new database"
+            : indexing
               ? job.kind === "extract"
-                ? "New documents are queued for reading"
+                ? "New documents are waiting for the database’s indexes"
                 : job.kind === "resend"
-                  ? "Decisions are queued for this load"
-                  : "A load is queued"
-              : job.kind === "extract"
-                ? `Reading new documents into ${loadVersion(live.load)}`
-                : job.kind === "resend"
-                  ? `Applying decisions to ${loadVersion(live.load)}`
-                  : `Loading the database: ${phaseLabel(job).toLowerCase()}`
+                  ? "Decisions are waiting for the database’s indexes"
+                  : "A load is waiting for the database’s indexes"
+              : job.status === "queued"
+                ? job.kind === "extract"
+                  ? "New documents are queued for reading"
+                  : job.kind === "resend"
+                    ? "Decisions are queued for this load"
+                    : "A load is queued"
+                : job.kind === "extract"
+                  ? `Reading new documents into ${loadVersion(live.load)}`
+                  : job.kind === "resend"
+                    ? `Applying decisions to ${loadVersion(live.load)}`
+                    : `Loading the database: ${phaseLabel(job).toLowerCase()}`
       }
       text={
-        starting
-          ? `Your new database is starting. ${work} tries again automatically once it’s ready.`
-          : indexing
-            ? `Helix builds the database’s indexes before it writes. ${work} carries on by itself once they’re ready.`
-            : job.kind === "resend"
-              ? "Approved claims are written from their documents’ saved readings, and chosen values are sent, at no model cost."
-              : "What it writes shows in the Explorer as it goes."
+        paused
+          ? `${work} tries again a few times, then stops, unless the workspace’s Helix billing lets its queries run again.`
+          : starting
+            ? `Your new database is starting. ${work} tries again automatically once it’s ready.`
+            : indexing
+              ? `Helix builds the database’s indexes before it writes. ${work} carries on by itself once they’re ready.`
+              : job.kind === "resend"
+                ? "Approved claims are written from their documents’ saved readings, and chosen values are sent, at no model cost."
+                : "What it writes shows in the Explorer as it goes."
       }
       action={
         <ButtonLink size="sm" to={paths.load(o, live.load.id)}>
@@ -515,7 +522,7 @@ export function LiveLoad() {
         </ButtonLink>
       }
     >
-      {progress && !starting && !indexing && (
+      {progress && !starting && !indexing && !paused && (
         <ProgressBar
           progress={progress}
           label={`Progress of ${ontologyName(ontology)}’s load`}
@@ -654,15 +661,17 @@ function jobsText(
   const total = jobTotals(l);
   const retry = loadRetry(shown, ontologyCreatedAt, now)?.kind;
   const step =
-    retry === "starting"
-      ? `${kindLabel(shown)}: database starting`
-      : retry === "indexing"
-        ? `${kindLabel(shown)}: building indexes`
-        : lookingUp(shown, l.enrichment)
-          ? `${kindLabel(shown)}: looking up people`
-          : isLiveJob(shown)
-            ? `${kindLabel(shown)}: ${phaseLabel(shown).toLowerCase()}${p.documentsTotal ? ` ${p.documentsDone || 0}/${p.documentsTotal}` : ""}`
-            : `${kindLabel(shown)}: ${jobBadge(shown).label.toLowerCase()}`;
+    retry === "paused"
+      ? `${kindLabel(shown)}: queries paused`
+      : retry === "starting"
+        ? `${kindLabel(shown)}: database starting`
+        : retry === "indexing"
+          ? `${kindLabel(shown)}: building indexes`
+          : lookingUp(shown, l.enrichment)
+            ? `${kindLabel(shown)}: looking up people`
+            : isLiveJob(shown)
+              ? `${kindLabel(shown)}: ${phaseLabel(shown).toLowerCase()}${p.documentsTotal ? ` ${p.documentsDone || 0}/${p.documentsTotal}` : ""}`
+              : `${kindLabel(shown)}: ${jobBadge(shown).label.toLowerCase()}`;
   return `${step} · ${plural(total.count, "job")} · ${formatUsd(total.usdMicros)}`;
 }
 
@@ -1160,6 +1169,8 @@ export function LoadPage({ loadId }: { loadId: string }) {
     j.error || "",
   );
   const retry = loadRetry(j, ontology.createdAt, now);
+  // Helix's billing gate turned it away, waiting to try again or for good.
+  const paused = loadPaused(j);
   const loadBadgeShown = loadBadge(l);
   const unread = loadUnreadText(l, now);
   return (
@@ -1268,6 +1279,9 @@ export function LoadPage({ loadId }: { loadId: string }) {
             text="Helix builds the database’s indexes before it writes. The load carries on by itself once they’re ready."
           />
         )}
+        {paused && (j.status === "queued" || j.status === "failed") && (
+          <DatabasePaused failure={paused} />
+        )}
         {retry?.kind === "failed" && (
           <Callout
             icon={RotateCcw}
@@ -1277,7 +1291,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
             }
           />
         )}
-        {j.status === "failed" && (
+        {j.status === "failed" && !paused && (
           <Callout
             icon={TriangleAlert}
             tone="danger"
@@ -1530,8 +1544,16 @@ export function LoadPage({ loadId }: { loadId: string }) {
                 width: 220,
                 sortable: false,
                 render: (x) => {
-                  const waits = loadRetry(x, ontology.createdAt, now)?.kind;
-                  return waits === "starting" ? (
+                  const waits = loadRetry(x, ontology.createdAt, now)?.kind,
+                    paused = loadPaused(x);
+                  return paused ? (
+                    <span
+                      className="on-error-text on-cell-text"
+                      title={paused.message}
+                    >
+                      Queries paused
+                    </span>
+                  ) : waits === "starting" ? (
                     <span
                       className="on-muted on-cell-text"
                       title="Your new database is starting. The load tries again automatically once it’s ready."

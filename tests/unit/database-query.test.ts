@@ -305,6 +305,31 @@ describe("queriesPaused", () => {
     ).toBe("billing");
   });
 
+  it("reads the WFE's paused words, wherever they were kept", async () => {
+    const { pausedFailure, queriesPaused } = await load();
+    const noPlan = pausedFailure(
+      "queries are paused: the workspace has no active plan; choose a plan to resume",
+    );
+    expect(noPlan).toMatchObject({
+      ok: false,
+      kind: "disabled",
+      status: 400,
+      message:
+        "Queries are paused: the workspace has no active plan; choose a plan to resume.",
+    });
+    expect(queriesPaused(noPlan!)).toBe("no_plan");
+    expect(
+      pausedFailure(
+        "queries for this database are paused; check the workspace's billing status or contact support",
+      )?.kind,
+    ).toBe("disabled");
+    expect(pausedFailure("Tenant queries are disabled")?.message).toBe(
+      "Queries are paused for this database because of the workspace’s Helix billing. Check Billing in the Helix dashboard to resume.",
+    );
+    expect(pausedFailure("the database refused a write")).toBeNull();
+    expect(pausedFailure("")).toBeNull();
+  });
+
   it("is null for any other failure, whatever its message says", async () => {
     const { queriesPaused } = await load();
     expect(queriesPaused(refused("invalid", "bad shape"))).toBeNull();

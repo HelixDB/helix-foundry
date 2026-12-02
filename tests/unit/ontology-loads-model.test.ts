@@ -11,6 +11,7 @@ import { ApiError } from "@/web/api";
 import {
   LOAD_LIMITS,
   budgetStopText,
+  DATABASE_GATES,
   databaseChoices,
   isNoSubscription,
   chooseLoad,
@@ -25,6 +26,7 @@ import {
   withLoad,
   jobDuration,
   kindLabel,
+  loadPaused,
   loadRefusal,
   loadRetry,
   loadSources,
@@ -103,6 +105,76 @@ describe("databases", () => {
       ["Staging", "sandbox", undefined],
     ]);
     expect(databaseChoices([], [])).toEqual([]);
+  });
+
+  it("says why Helix pauses a database's queries, from its tenant's gate", () => {
+    const paused = (t: Partial<Tenant>) =>
+      databaseChoices(
+        [
+          {
+            project: { id: "p1", displayName: "Production" },
+            databases: [
+              {
+                id: "t1",
+                name: "orders",
+                status: "RESOURCE_STATUS_ACTIVE",
+                ...t,
+              },
+            ],
+          },
+        ],
+        [],
+      )[0]!.paused;
+    const disabled = "TENANT_QUERY_STATE_DISABLED";
+    expect(paused({})).toBeUndefined();
+    expect(
+      paused({
+        queryState: "TENANT_QUERY_STATE_ENABLED",
+        gateReason: "WORKSPACE_GATE_REASON_NO_SUBSCRIPTION",
+      }),
+    ).toBeUndefined();
+    expect(paused({ queryState: "TENANT_QUERY_STATE_UNSPECIFIED" })).toBe(
+      undefined,
+    );
+    for (const [reason, gate] of [
+      ["WORKSPACE_GATE_REASON_NO_SUBSCRIPTION", "no_plan"],
+      ["WORKSPACE_GATE_REASON_SUBSCRIPTION_UNPAID", "unpaid"],
+      ["WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED", "quota"],
+      ["WORKSPACE_GATE_REASON_CREDIT_EXHAUSTED", "credit"],
+      ["WORKSPACE_GATE_REASON_WORKSPACE_DELINQUENT", "billing"],
+      ["WORKSPACE_GATE_REASON_WORKSPACE_OVER_LIMIT", "billing"],
+      ["WORKSPACE_GATE_REASON_UNSPECIFIED", "billing"],
+    ] as const)
+      expect(paused({ queryState: disabled, gateReason: reason })).toBe(gate);
+    // Disabled with no reason given is still paused, for billing.
+    expect(paused({ queryState: disabled })).toBe("billing");
+    // A deleted database isn't listed, paused or not.
+    expect(
+      databaseChoices(
+        [
+          {
+            project: { id: "p1" },
+            databases: [
+              {
+                id: "t1",
+                status: "RESOURCE_STATUS_DELETED",
+                queryState: disabled,
+              },
+            ],
+          },
+        ],
+        [],
+      ),
+    ).toEqual([]);
+    // Only a lapsed plan (none, or unpaid) offers a new Foundry workspace:
+    // a quota or a credit is lifted in the dashboard, never by moving.
+    expect(
+      Object.entries(DATABASE_GATES)
+        .filter(([, g]) => g.lapsed)
+        .map(([k]) => k),
+    ).toEqual(["no_plan", "unpaid"]);
+    expect(DATABASE_GATES.no_plan.action).toBe("Choose a plan");
+    expect(DATABASE_GATES.quota.text).toContain("Turn on overage");
   });
 
   it("knows the WFE's refusal for want of a Helix subscription", () => {
@@ -364,6 +436,63 @@ describe("loads", () => {
     expect(kindLabel(job({ kind: "extract" }))).toBe("New documents");
     expect(kindLabel(job({ kind: "load" }))).toBe("Tables and documents");
     expect(kindLabel(job({}))).toBe("Tables and documents");
+  });
+
+  it("says a load Helix's billing gate turned away is paused, waiting or failed", () => {
+    const words =
+      "queries are paused: the workspace's plan payment is overdue; update the payment method to resume";
+    const created = "2026-10-19T08:13:15.000Z",
+      t = Date.parse(created);
+    const waiting = job({ status: "queued", error: words });
+    // Waiting to try again: paused, before anything else, in the window too.
+    expect(loadRetry(waiting, created, t)).toMatchObject({
+      kind: "paused",
+      failure: {
+        kind: "disabled",
+        message:
+          "Queries are paused: the workspace's plan payment is overdue; update the payment method to resume.",
+      },
+    });
+    // Failed for good: the worker's count of attempts is left out.
+    const failed = job({
+      status: "failed",
+      error: `${words} (gave up after 5 attempts)`,
+    });
+    expect(loadPaused(failed)?.message).toBe(
+      "Queries are paused: the workspace's plan payment is overdue; update the payment method to resume.",
+    );
+    expect(loadRetry(failed, created, t)).toBeNull();
+    expect(
+      loadPaused(
+        job({ status: "failed", error: "tenant queries are disabled" }),
+      )?.kind,
+    ).toBe("disabled");
+    expect(
+      loadPaused(
+        job({
+          status: "failed",
+          error:
+            "queries for this database are paused; check the workspace's billing status or contact support (gave up after 1 attempt)",
+        }),
+      )?.message,
+    ).toBe(
+      "Queries for this database are paused; check the workspace's billing status or contact support.",
+    );
+    // Any other error, or none, isn't paused.
+    expect(loadPaused(job({ status: "failed" }))).toBeNull();
+    expect(
+      loadPaused(job({ status: "failed", error: "the load spent its cap" })),
+    ).toBeNull();
+    expect(
+      loadRetry(
+        job({
+          status: "queued",
+          error: "the database refused a write; Helix will retry",
+        }),
+        created,
+        t,
+      )?.kind,
+    ).toBe("starting");
   });
 
   it("says a load waiting on a new database is waiting for it to start", () => {

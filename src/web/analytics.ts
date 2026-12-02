@@ -24,7 +24,7 @@ import type {
 } from "../shared/wfe";
 import { cannotAnswerKind } from "../shared/foundry-ask";
 import { LOCAL } from "../shared/deployment";
-import type { WizardStepId } from "./areas/ontology/model";
+import type { DatabaseGate, WizardStepId } from "./areas/ontology/model";
 import { sampleAnswerTiming, sampleLoadTiming } from "./areas/ontology/sample";
 import type { AgentOperation } from "./areas/agent/model";
 import type { TemplateId } from "./areas/automations/model";
@@ -210,6 +210,9 @@ export type AnalyticsEvents = {
   // of its own, or another), and why creating it failed.
   ontology_step_shown: { step: WizardStepId; first: boolean };
   ontology_create_failed: { reason: "no_subscription" | Refusal };
+  // Its review found the workspace's databases paused by Helix's billing
+  // (its gate), so it offered billing, never a new database.
+  ontology_database_paused: { gate: DatabaseGate };
   // Its company step: a site researched, with whether a page could be read
   // and how many questions came back, or why not; then a goal drafted from
   // it, or why not. Never the domain, the answers or the goal.
@@ -278,7 +281,9 @@ export type AnalyticsEvents = {
   generation_cancelled: undefined;
   load_started: undefined;
   load_ready: { status: "ready" | "partial" };
-  load_failed: { reason: "budget" | "sources_changed" | "error" };
+  load_failed: {
+    reason: "budget" | "sources_changed" | "billing_paused" | "error";
+  };
   load_refused: { reason: Refusal };
   question_asked: undefined;
   question_answered: undefined;
@@ -982,7 +987,8 @@ const ENDS: {
     ready: (p, l) => loadReady(p, l, "ready"),
     partial: (p, l) => loadReady(p, l, "partial"),
     // Its newest job says why: a spending cap, its tables synced again
-    // while it ran (the WFE's words, as loads.tsx reads them), or else.
+    // while it ran, Helix's billing gate pausing its database's queries
+    // (the WFE's words, as loads.tsx reads them), or else.
     failed: (_, l) => {
       const job = l.jobs?.[0];
       trackEvent("load_failed", {
@@ -991,7 +997,11 @@ const ENDS: {
             ? "budget"
             : /synced again while this load was written/i.test(job?.error || "")
               ? "sources_changed"
-              : "error",
+              : /queries (for this database )?are paused|tenant queries are disabled/i.test(
+                    job?.error || "",
+                  )
+                ? "billing_paused"
+                : "error",
       });
     },
   },

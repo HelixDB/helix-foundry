@@ -747,6 +747,60 @@ describe("newOntologyWizard", () => {
     ).toEqual({ kind: "blocked", reason: "Finish the steps above." });
   });
 
+  it("refuses a database Helix pauses, and a new one while the workspace's are paused", () => {
+    const paused = {
+      tenantId: "t3",
+      projectId: "p1",
+      project: "Production",
+      name: "ledger",
+      paused: "unpaid" as const,
+    };
+    const withPaused = { databases: [...facts.databases!, paused] };
+    // A paused database can't be chosen.
+    expect(
+      state({ database: { kind: "existing", tenantId: "t3" } }, withPaused),
+    ).toEqual({
+      kind: "blocked",
+      reason:
+        "ledger’s queries are paused: Helix plan payment overdue. Choose another.",
+    });
+    // Nor a new one, by default or named: the gate is the workspace's.
+    const gated = {
+      kind: "blocked",
+      reason:
+        "Helix has paused this workspace’s queries (Helix plan payment overdue), so a new database here would take none.",
+    };
+    expect(state({}, withPaused)).toEqual(gated);
+    expect(
+      state(
+        {
+          database: {
+            kind: "new",
+            project: { kind: "existing", id: "p1" },
+            name: "crm",
+          },
+        },
+        withPaused,
+      ),
+    ).toEqual(gated);
+    expect(
+      wiz(draft, { ...facts, ...withPaused }, "review").request,
+    ).toBeNull();
+    // A database still taking queries goes as it is.
+    expect(
+      wiz(
+        { ...draft, database: { kind: "existing", tenantId: "t1" } },
+        { ...facts, ...withPaused },
+        "review",
+      ).request?.database,
+    ).toEqual({ kind: "existing", tenantId: "t1" });
+    // A new one waits for the databases, which say whether it may be.
+    expect(state({}, { databases: undefined })).toEqual({ kind: "loading" });
+    expect(
+      wiz(draft, { ...facts, databases: undefined }, "review").request,
+    ).toBeNull();
+  });
+
   it("sends what every step chose, trimmed", () => {
     const sets = [set("g", "General"), set("b", "Board")];
     const w = wiz(

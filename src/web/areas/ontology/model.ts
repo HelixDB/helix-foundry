@@ -23,6 +23,7 @@ import type {
   OntologyVersion,
   Project,
   Tenant,
+  WorkspaceGateReason,
 } from "../../../shared/wfe";
 import { LOCAL } from "../../../shared/deployment";
 import { NO_WORKSPACE_SUBSCRIPTION } from "../../../shared/wfe";
@@ -43,7 +44,11 @@ import {
   readsAsText,
   setLabel,
 } from "../documents/model";
-import { mayBeStarting } from "../explore/database-query";
+import {
+  mayBeStarting,
+  pausedFailure,
+  type DatabaseQueryFailure,
+} from "../explore/database-query";
 import { versionFormat } from "./format";
 import { EVENT_SOURCE_MODE_WORDS } from "./paths";
 import { isLive, isWaiting } from "./queries";
@@ -2360,6 +2365,7 @@ export function jobBadge(
 export type LoadRetry =
   | { kind: "indexing" }
   | { kind: "starting" }
+  | { kind: "paused"; failure: DatabaseQueryFailure }
   | { kind: "failed"; reason: string };
 
 // The worker's words for an attempt that found an index still building.
@@ -2372,10 +2378,12 @@ const AT_THE_DATABASE = /rate_limit_unavailable|database refused a write/i;
 
 /**
  * What a load waiting to be tried again says; null for one that isn't.
+ * One whose database's queries Helix paused (loadPaused) says so first.
  *
  * @example
  * loadRetry({ id: "j", status: "queued", error: "the database is still indexing its data; Helix will retry" }, createdAt, now); // { kind: "indexing" }
  * loadRetry({ id: "j", status: "queued", error: "the database refused a write; Helix will retry" }, createdAt, now); // { kind: "starting" } in the window
+ * loadRetry({ id: "j", status: "queued", error: "queries are paused: the workspace has no active plan" }, createdAt, now)?.kind; // "paused"
  */
 export function loadRetry(
   j: GraphJob,
@@ -2383,10 +2391,30 @@ export function loadRetry(
   now: number,
 ): LoadRetry | null {
   if (j.status !== "queued" || !j.error) return null;
+  const paused = loadPaused(j);
+  if (paused) return { kind: "paused", failure: paused };
   if (STILL_INDEXING.test(j.error)) return { kind: "indexing" };
   return AT_THE_DATABASE.test(j.error) && mayBeStarting(ontologyCreatedAt, now)
     ? { kind: "starting" }
     : { kind: "failed", reason: j.error };
+}
+
+/**
+ * A load's job that Helix's billing gate turned away, waiting to try again
+ * or failed for good, as the paused failure its database's reads report
+ * (DatabasePaused shows it): the worker keeps the WFE's words as the job's
+ * error, then adds "(gave up after N attempts)" once it stops. Null for a
+ * job without them.
+ *
+ * @example
+ * loadPaused({ id: "j", status: "failed", error: "queries are paused: the workspace's plan payment is overdue (gave up after 5 attempts)" })?.message;
+ * // "Queries are paused: the workspace's plan payment is overdue."
+ * loadPaused({ id: "j", status: "failed", error: "the load spent its cap" }); // null
+ */
+export function loadPaused(j: GraphJob): DatabaseQueryFailure | null {
+  return j.error
+    ? pausedFailure(j.error.replace(/\s*\(gave up after \d+ attempts?\)$/, ""))
+    : null;
 }
 
 /**
@@ -2675,6 +2703,71 @@ export function slugify(name: string, fallback = "ontology") {
   return slug || fallback;
 }
 
+/**
+ * Why Helix runs none of a database's queries, from its tenant's gate: the
+ * workspace has no active Helix plan (`no_plan`), its plan's payment is
+ * overdue (`unpaid`), it used its plan's query quota (`quota`), overage is
+ * on but its credit is spent (`credit`), or another billing gate
+ * (`billing`). Every gate is the workspace's, so a new database there takes
+ * no queries either.
+ */
+export type DatabaseGate =
+  | "no_plan"
+  | "unpaid"
+  | "quota"
+  | "credit"
+  | "billing";
+
+const GATES: Partial<Record<WorkspaceGateReason, DatabaseGate>> = {
+  WORKSPACE_GATE_REASON_NO_SUBSCRIPTION: "no_plan",
+  WORKSPACE_GATE_REASON_SUBSCRIPTION_UNPAID: "unpaid",
+  WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED: "quota",
+  WORKSPACE_GATE_REASON_CREDIT_EXHAUSTED: "credit",
+};
+
+/**
+ * What each gate says: in a database's line (`line`), in a sentence with
+ * what lifts it (`text`), the Helix dashboard's billing action (`action`),
+ * and whether the plan has lapsed (`lapsed`), when a new Foundry workspace,
+ * which comes with its own free Helix plan, is the other way on. A quota or
+ * credit is lifted by overage or a top-up, never by another workspace.
+ */
+export const DATABASE_GATES: Record<
+  DatabaseGate,
+  { line: string; text: string; action: string; lapsed: boolean }
+> = {
+  no_plan: {
+    line: "no active Helix plan",
+    text: "This workspace has no active Helix plan, so Helix runs none of its databases’ queries, and a new database would take none either. Choose a plan in the Helix dashboard, or create a new Foundry workspace, which comes with a free Helix plan.",
+    action: "Choose a plan",
+    lapsed: true,
+  },
+  unpaid: {
+    line: "Helix plan payment overdue",
+    text: "This workspace’s Helix plan payment is overdue, so Helix runs none of its databases’ queries, and a new database would take none either. Update the payment method in the Helix dashboard, or create a new Foundry workspace, which comes with a free Helix plan.",
+    action: "Open Helix billing",
+    lapsed: true,
+  },
+  quota: {
+    line: "Helix query quota used",
+    text: "This workspace has used its Helix plan’s query quota, so Helix runs none of its databases’ queries, and a new database would take none either. Turn on overage or upgrade the plan in the Helix dashboard.",
+    action: "Open Helix billing",
+    lapsed: false,
+  },
+  credit: {
+    line: "Helix credit spent",
+    text: "Overage is on but this workspace’s Helix credit is spent, so Helix runs none of its databases’ queries, and a new database would take none either. Top up in the Helix dashboard.",
+    action: "Open Helix billing",
+    lapsed: false,
+  },
+  billing: {
+    line: "paused for billing",
+    text: "Helix has paused this workspace’s queries for billing, so a new database would take none either. Check Billing in the Helix dashboard.",
+    action: "Open Helix billing",
+    lapsed: false,
+  },
+};
+
 /** One live database an ontology can bind to, with the ontology using it. */
 export type DatabaseChoice = {
   tenantId: string;
@@ -2684,11 +2777,19 @@ export type DatabaseChoice = {
   createdAt?: string;
   // The ontology already on it: one ontology per database.
   usedBy?: string;
+  // Why Helix runs none of its queries, while it doesn't: a load of it
+  // would fail.
+  paused?: DatabaseGate;
 };
 
 /**
  * Every live database of the workspace's projects, by project then name,
- * with the ontology each one backs, if any.
+ * with the ontology each one backs, if any, and why its queries are paused
+ * (its tenant's query state disabled), if they are.
+ *
+ * @example
+ * const project = { id: "p1", displayName: "Production" };
+ * databaseChoices([{ project, databases: [{ id: "t1", name: "sales", status: "RESOURCE_STATUS_ACTIVE", queryState: "TENANT_QUERY_STATE_DISABLED", gateReason: "WORKSPACE_GATE_REASON_NO_SUBSCRIPTION" }] }], [])[0].paused; // "no_plan"
  */
 export function databaseChoices(
   projects: { project: Project; databases: Tenant[] }[],
@@ -2706,6 +2807,9 @@ export function databaseChoices(
           name: t.name || t.slug || t.id,
           createdAt: t.timestamps?.createdAt,
           usedBy: used.get(t.id),
+          ...(t.queryState === "TENANT_QUERY_STATE_DISABLED" && {
+            paused: (t.gateReason && GATES[t.gateReason]) || "billing",
+          }),
         })),
     )
     .sort(
@@ -3808,8 +3912,10 @@ function walk<Id extends string>(
  * - Goal: optional; at most MAX_GOAL characters.
  * - Review: Advanced's name ("" for the derived one) and database (null for
  *   a new one, newDatabase, which waits for the projects to be read): an
- *   existing one free and live, or a new one named, in a project the
- *   workspace has or a new one, named. What blocks it says why there.
+ *   existing one free, live and taking queries, or a new one named, in a
+ *   project the workspace has or a new one, named, while no database of the
+ *   workspace is paused (its gate is the workspace's: a new database would
+ *   be paused too). What blocks it says why there.
  *
  * The derived name is the one a goal drafted from the research came with,
  * else the research's suggestion, else the goal's title (titleFromGoal),
@@ -3874,8 +3980,20 @@ export function newOntologyWizard(
       if (!c) return blocked("That database is gone. Choose another.");
       if (c.usedBy)
         return blocked(`${c.name} is used by ${c.usedBy}. Choose another.`);
+      if (c.paused)
+        return blocked(
+          `${c.name}’s queries are paused: ${DATABASE_GATES[c.paused].line}. Choose another.`,
+        );
       return ready(`${c.name} in ${c.project}`);
     }
+    // The workspace's gate pauses a new database's queries too, or
+    // CreateTenant refuses it.
+    if (!facts.databases) return loading;
+    const gate = facts.databases.find((x) => x.paused)?.paused;
+    if (gate)
+      return blocked(
+        `Helix has paused this workspace’s queries (${DATABASE_GATES[gate].line}), so a new database here would take none.`,
+      );
     if (d.project.kind === "new" && !d.project.name.trim())
       return blocked("Name the new project.");
     if (!d.name.trim()) return blocked("Name the new database.");
