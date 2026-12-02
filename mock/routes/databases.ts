@@ -188,9 +188,12 @@ export function startingRefuses(tenantId: string): boolean {
 }
 /**
  * The WFE's words for a query a gate pauses (helixgateway's
- * GatedQueryMessage), by gate reason; another reason gets its default.
+ * GatedQueryMessage), by gate reason: UNSPECIFIED is its nil reason, a
+ * staff disable or a gate whose reason isn't written yet.
  */
-const GATED_QUERY_MESSAGES: Partial<Record<WorkspaceGateReason, string>> = {
+const GATED_QUERY_MESSAGES: Record<WorkspaceGateReason, string> = {
+  WORKSPACE_GATE_REASON_UNSPECIFIED:
+    "queries for this database are paused; check the workspace's billing status or contact support",
   WORKSPACE_GATE_REASON_NO_SUBSCRIPTION:
     "queries are paused: the workspace has no active plan; choose a plan to resume",
   WORKSPACE_GATE_REASON_SUBSCRIPTION_UNPAID:
@@ -199,18 +202,17 @@ const GATED_QUERY_MESSAGES: Partial<Record<WorkspaceGateReason, string>> = {
     "queries are paused: the workspace has used its plan's query quota; turn on overage or upgrade the plan to resume",
   WORKSPACE_GATE_REASON_CREDIT_EXHAUSTED:
     "queries are paused: overage is on but the credit balance is spent; top up to resume",
+  WORKSPACE_GATE_REASON_WORKSPACE_DELINQUENT:
+    "queries are paused: the workspace's balance is overdue; top up and reactivate to resume",
+  WORKSPACE_GATE_REASON_WORKSPACE_OVER_LIMIT:
+    "queries are paused: the workspace has reached its credit limit; settle the balance or contact support",
 };
 /**
  * Why the WFE refuses a query of any database while `helixGate` gates every
  * workspace, in its words; undefined while none does.
  */
 export function gatedQueries(): string | undefined {
-  const gate = knobs.helixGate;
-  if (!gate) return undefined;
-  return (
-    GATED_QUERY_MESSAGES[gate] ||
-    "queries for this database are paused; check the workspace's billing status or contact support"
-  );
+  return knobs.helixGate && GATED_QUERY_MESSAGES[knobs.helixGate];
 }
 
 /** The gateway's answer while it has no rate limit for a database. */

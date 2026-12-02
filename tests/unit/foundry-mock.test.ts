@@ -403,8 +403,8 @@ describe("mock Helix projects and databases", () => {
       queryState: "TENANT_QUERY_STATE_DISABLED",
       gateReason: "WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED",
     });
-    // Each gate's reads are refused in GatedQueryMessage's words; one
-    // without words of its own gets the default.
+    // Each gate's reads are refused in GatedQueryMessage's words;
+    // UNSPECIFIED is its nil reason's.
     for (const [gate, words] of [
       [
         "WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED",
@@ -424,6 +424,14 @@ describe("mock Helix projects and databases", () => {
       ],
       [
         "WORKSPACE_GATE_REASON_WORKSPACE_DELINQUENT",
+        "queries are paused: the workspace's balance is overdue; top up and reactivate to resume",
+      ],
+      [
+        "WORKSPACE_GATE_REASON_WORKSPACE_OVER_LIMIT",
+        "queries are paused: the workspace has reached its credit limit; settle the balance or contact support",
+      ],
+      [
+        "WORKSPACE_GATE_REASON_UNSPECIFIED",
         "queries for this database are paused; check the workspace's billing status or contact support",
       ],
     ]) {
