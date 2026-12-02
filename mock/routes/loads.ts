@@ -80,7 +80,12 @@ import { aiModel } from "./ai";
 import { isFoundryPro } from "./billing";
 import { storedConnector, workspaceConnectors } from "./data";
 import { slackTableRows } from "./data-sources";
-import { beforeRead, startingRefuses, tenantGraph } from "./databases";
+import {
+  beforeRead,
+  gatedQueries,
+  startingRefuses,
+  tenantGraph,
+} from "./databases";
 import {
   dropExtractions,
   joinLoad,
@@ -237,8 +242,6 @@ type Knobs = {
   readsBusy?: number;
   // The next n ingests find an index still building.
   indexesPending?: number;
-  // Reads are refused as a database whose queries are paused, in these words.
-  readsPaused?: string;
   // ./ontologies.ts: the caller can't read the ontology's database.
   ontologyDatabaseHidden?: boolean;
   // How many customers only Stripe's invoices table states: a load written
@@ -257,7 +260,10 @@ const STEP_MS = 1200,
   // A load's cap (foundry.graph.max_job_usd): dev's $20, or prod's $10.
   LOAD_CAP_MICROS = PROD_STAMP ? 10_000_000 : 20_000_000,
   // The current load and the newest others, in all (foundry.graph.retain_loads).
-  RETAIN_LOADS = 5;
+  RETAIN_LOADS = 5,
+  // The attempts a job gets at a failure a retry may fix
+  // (foundry.graph.max_attempts).
+  MAX_ATTEMPTS = 5;
 
 /** A foundry_loads row; a deleted one stays for the month's spend. */
 type StoredLoad = {
@@ -352,6 +358,8 @@ type StoredJob = {
   queue: string[];
   usdMicros: number;
   error: string;
+  // The attempts Helix's billing gate turned away (./databases.ts helixGate).
+  gated: number;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -415,7 +423,6 @@ onReset(() => {
   delete knobs.readErrors;
   delete knobs.readsBusy;
   delete knobs.indexesPending;
-  delete knobs.readsPaused;
   delete knobs.invoiceOnlyCustomers;
   delete knobs.nameInPlace;
 });
@@ -2050,7 +2057,27 @@ function advance(j: StoredJob) {
     if (Date.now() < due) return;
     j.at = due;
     switch (j.status === "queued" ? "queued" : j.phase) {
-      case "queued":
+      case "queued": {
+        // Every attempt binds the database first, which a gated one refuses
+        // in the gate's words: the job waits to try again, until its
+        // MAX_ATTEMPTS-th such attempt fails it (a delete leaves its load
+        // delete_failed), as the worker retries a FAILED_PRECONDITION.
+        const gated = gatedQueries();
+        if (gated) {
+          j.gated += 1;
+          if (j.gated < MAX_ATTEMPTS) {
+            Object.assign(j, { error: gated, at: due + 2 * step });
+            break;
+          }
+          const l = loadById(j.loadId);
+          if (j.kind === "delete" && l) l.status = "delete_failed";
+          return finish(
+            j,
+            "failed",
+            due,
+            `${gated} (gave up after ${MAX_ATTEMPTS} attempts)`,
+          );
+        }
         // A job picked up again keeps when it first started.
         Object.assign(j, {
           status: "running",
@@ -2061,6 +2088,7 @@ function advance(j: StoredJob) {
           j.documentsTotal = j.queue.length;
         }
         break;
+      }
       case "provisioning": {
         // A version with People enrichment plans its step, and parks when
         // there are people to look up.
@@ -2232,6 +2260,7 @@ function create(
     queue: [],
     usdMicros: 0,
     error: "",
+    gated: 0,
     createdAt: iso(at),
     startedAt: null,
     finishedAt: null,
@@ -2631,7 +2660,9 @@ export function readLoad(req: MockRequest, readsJson: unknown): MockReply {
       "the workspace already runs 4 graph reads; try again when one ends",
     );
   }
-  if (knobs.readsPaused) return fail("FAILED_PRECONDITION", knobs.readsPaused);
+  // A gated database's reads are refused in the gate's words.
+  const gated = gatedQueries();
+  if (gated) return fail("FAILED_PRECONDITION", gated);
   // A database still starting reaches the WFE only as a failed read.
   if (startingRefuses(l.tenantId))
     return fail("UNAVAILABLE", "the graph reader failed; try again");

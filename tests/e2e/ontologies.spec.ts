@@ -6,14 +6,17 @@ import {
   createdOntology,
   csrfToken,
   expect,
+  file,
   finishOntology,
   mock,
   openAdvanced,
   reviewOntology,
   signIn,
   signInToNewWorkspace,
+  startFirstOntology,
   startOntology,
   test,
+  uploadCard,
 } from "./support/mock";
 
 // The workspace's ontologies: the Ontologies panel beside the sidebar (rows,
@@ -498,34 +501,40 @@ test("fits the new-ontology form on a phone", async ({ page }) => {
   }
 });
 
-test("says a new database needs a Helix plan, and offers one the workspace has", async ({
+test("says a new database needs a Helix plan once it lapsed, and offers a new Foundry workspace", async ({
   page,
 }) => {
-  await mock.configure({ helixSubscription: false });
-  await signIn(page);
-  await startOntology(page);
-  await reviewOntology(page, "Pipeline");
-  // A new database, named as the ontology, by default.
-  await expect(page.getByLabel("Database name")).toHaveValue("Pipeline");
+  // A workspace with no database yet: nothing lists as paused, so the
+  // refusal says it.
+  await signInToNewWorkspace(page);
+  await mock.configure({ helixGate: "WORKSPACE_GATE_REASON_NO_SUBSCRIPTION" });
+  await startFirstOntology(page);
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Upload documents" }).click();
+  await (await chooser).setFiles([file("notes.md", "# Notes\n")]);
+  await expect(uploadCard(page, "notes.md")).toContainText("Uploaded");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "Skip" }).click();
   await finishOntology(page);
   const callout = page.getByRole("alert").filter({
     hasText: "A new database needs a Helix plan",
   });
   await expect(callout).toBeVisible();
   await expect(
-    callout.getByRole("link", { name: "Open Helix billing" }),
-  ).toHaveAttribute("href", /\/acme\/billing$/);
-  // Nothing was created but the refusal.
+    callout.getByRole("link", { name: "Choose a plan" }),
+  ).toHaveAttribute("href", /\/globex[\w-]*\/billing$/);
+  // Nothing was created but the refusal, and no database to use instead.
   expect(
     (await mock.stats()).requests.filter((r) => r.startsWith("POST /v1/")),
   ).toContain("POST /v1/tenants 400");
-  // Advanced's existing databases, the other choices kept.
-  await callout.getByRole("button", { name: "Use an existing one" }).click();
-  await page.getByRole("radio", { name: "sandbox in Staging" }).check();
-  await finishOntology(page);
-  await page.goto(await createdOntology(page));
   await expect(
-    page.getByRole("heading", { level: 1, name: "Pipeline" }),
+    callout.getByRole("button", { name: "Use an existing one" }),
+  ).toHaveCount(0);
+  await callout
+    .getByRole("button", { name: "Create a new Foundry workspace" })
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "Create a workspace" }),
   ).toBeVisible();
 });
 

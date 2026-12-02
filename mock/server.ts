@@ -46,7 +46,7 @@ import { handleWorkos } from "./workos";
 // with { refuseLocalToken, accessTokenTtlSeconds, allowedRegions, checkoutCardOnFile,
 // allowedEmails, ontologyStepMs, ontologyOutcome, agentStepMs, agentOutcome,
 // agentActionTtlMs, agentHosts, documentUploadFailures,
-// loadStepMs, loadOutcome, documentOutcome, helixSubscription,
+// loadStepMs, loadOutcome, documentOutcome, helixGate,
 // ontologyDatabaseHidden, startingQueries, indexesPending, readErrors,
 // s3RoleAccess, legacyDocumentSets, dataLayoutConflicts, enrichmentStepMs,
 // enrichmentOutcome, documentsPerStream, eventSyncMs, eventCaps,

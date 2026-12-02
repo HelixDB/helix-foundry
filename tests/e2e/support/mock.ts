@@ -111,10 +111,17 @@ export const mock = {
     // Acme holds more document sets, by these names, as a legacy merge may
     // have left it: past the 20 a create allows, or a name another has.
     legacyDocumentSets?: string[];
-    // Every workspace's Helix plan, which a new database needs, has lapsed
-    // and is not granted again. By default every workspace has one: a new
-    // workspace gets its free plan with its first database.
-    helixSubscription?: false;
+    // Helix's billing gates every workspace's queries for this reason: its
+    // databases list as paused, and their reads and loads are refused.
+    // WORKSPACE_GATE_REASON_NO_SUBSCRIPTION is a lapsed plan, which a new
+    // database needs and is not granted again. By default every workspace
+    // has a plan: a new workspace gets its free one with its first database.
+    helixGate?:
+      | "WORKSPACE_GATE_REASON_NO_SUBSCRIPTION"
+      | "WORKSPACE_GATE_REASON_SUBSCRIPTION_UNPAID"
+      | "WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED"
+      | "WORKSPACE_GATE_REASON_CREDIT_EXHAUSTED"
+      | "WORKSPACE_GATE_REASON_WORKSPACE_DELINQUENT";
     // Ontologies come without their project, tenant and database name, as
     // for a member who can't read the database's project.
     ontologyDatabaseHidden?: boolean;
@@ -127,7 +134,6 @@ export const mock = {
     // written from now on: Customer then has two sources.
     invoiceOnlyCustomers?: number;
     readsBusy?: number;
-    readsPaused?: string;
     // A load's reads with rules: parts that fail in entity reads, by pred
     // ("derived:x", or "violations") and code (budget, hub or invalid).
     readErrors?: Record<string, "budget" | "hub" | "invalid">;

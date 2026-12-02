@@ -846,7 +846,7 @@ describe("jobs", () => {
 
   it("reports a ready or partial load, and a failed one with why", async () => {
     const a = await load();
-    const ids = ["load_1", "load_2", "load_3", "load_4", "load_5"];
+    const ids = ["load_1", "load_2", "load_3", "load_4", "load_5", "load_6"];
     for (const id of ids) a.jobStarted({ job: "load" }, id);
     a.jobSeen("load", [
       { id: "load_1", status: "ready" },
@@ -868,6 +868,17 @@ describe("jobs", () => {
           },
         ],
       },
+      {
+        id: "load_6",
+        status: "failed",
+        jobs: [
+          {
+            status: "failed",
+            error:
+              "queries are paused: the workspace has no active plan; choose a plan to resume (gave up after 5 attempts)",
+          },
+        ],
+      },
     ]);
     expect(sent().slice(ids.length)).toEqual([
       ["load_ready", { status: "ready" }],
@@ -875,9 +886,10 @@ describe("jobs", () => {
       ["load_failed", { reason: "error" }],
       ["load_failed", { reason: "budget" }],
       ["load_failed", { reason: "sources_changed" }],
+      ["load_failed", { reason: "billing_paused" }],
     ]);
     a.jobSeen("load", [{ id: "load_3", status: "ready" }]);
-    expect(sent()).toHaveLength(ids.length + 5);
+    expect(sent()).toHaveLength(ids.length + 6);
   });
 
   it("reports the sample's load and first answer once, timed by Helix, from any later read", async () => {

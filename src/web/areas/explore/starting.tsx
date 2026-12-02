@@ -1,5 +1,6 @@
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { CreditCard, LoaderCircle } from "lucide-react";
+import type { ReactNode } from "react";
 import { Button, ButtonAnchor, EmptyState } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
@@ -56,7 +57,15 @@ export function DatabaseStarting({
   );
 }
 
-export function DatabasePaused({ failure }: { failure: DatabaseQueryFailure }) {
+// `then`: what to do once queries resume, beside billing (a failed load's
+// Load again).
+export function DatabasePaused({
+  failure,
+  then,
+}: {
+  failure: DatabaseQueryFailure;
+  then?: ReactNode;
+}) {
   const { slug } = useWorkspace();
   const noPlan = queriesPaused(failure) === "no_plan";
   return (
@@ -73,15 +82,18 @@ export function DatabasePaused({ failure }: { failure: DatabaseQueryFailure }) {
           : failure.message
       }
       action={
-        <ButtonAnchor
-          variant="primary"
-          icon={CreditCard}
-          href={`${DASHBOARD_URL}/${encodeURIComponent(slug)}/billing`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          {noPlan ? "Choose a plan" : "Open Helix billing"}
-        </ButtonAnchor>
+        <>
+          <ButtonAnchor
+            variant="primary"
+            icon={CreditCard}
+            href={`${DASHBOARD_URL}/${encodeURIComponent(slug)}/billing`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {noPlan ? "Choose a plan" : "Open Helix billing"}
+          </ButtonAnchor>
+          {then}
+        </>
       }
     />
   );

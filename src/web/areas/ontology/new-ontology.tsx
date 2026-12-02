@@ -6,6 +6,7 @@ import {
   Check,
   CreditCard,
   Database,
+  Plus,
   RotateCcw,
   Shapes,
   Sparkles,
@@ -44,6 +45,7 @@ import {
 } from "../documents/documents-api";
 import { AiGate, useAiConfigured } from "../workspace/ai-gate";
 import { DASHBOARD_URL } from "../workspace/members";
+import { CreateWorkspaceDialog } from "../workspace/switcher";
 import { AgentSetup } from "./agent-setup";
 import { CompanyPanel } from "./company-step";
 import { createDatabase, createProject, databasesQuery } from "./databases-api";
@@ -55,6 +57,7 @@ import {
 } from "./generate-parts";
 import { goalData } from "./goal-prompt";
 import {
+  WORKSPACE_GATES,
   STEP_COPY,
   companyDomain,
   companyFlow,
@@ -63,9 +66,12 @@ import {
   isNoSubscription,
   newDatabase,
   newOntologyWizard,
+  pausedLine,
   slugify,
   stepSummary,
+  workspaceGate,
   type CompanyFlow,
+  type WorkspaceGate,
   type DatabasePick,
   type MadeResources,
   type WizardStepId,
@@ -337,7 +343,7 @@ export const forgetNewOntology = (ws: string) => {
 };
 
 export function NewOntologyPage() {
-  const { id, slug, role, onboarding, name: workspace, user } = useWorkspace(),
+  const { id, role, onboarding, name: workspace, user } = useWorkspace(),
     navigate = useNavigate(),
     qc = useQueryClient(),
     [params, setParams] = useSearchParams();
@@ -385,6 +391,9 @@ export function NewOntologyPage() {
         : undefined,
     [databases.data, ontologies.data],
   );
+  // Helix's billing gate on the workspace, from its databases: a new one
+  // would be paused too, so the review offers billing instead.
+  const gate = choices && workspaceGate(choices);
   // A read the review's database waits for that failed, for it to say so.
   const readFailed =
     (!databases.data && databases.error) ||
@@ -633,6 +642,23 @@ export function NewOntologyPage() {
   useEffect(() => {
     if (shown) trackEvent("ontology_step_shown", { step: shown, first });
   }, [shown, first]);
+  // The review in a workspace Helix's billing gate pauses, its database not
+  // yet one that takes queries (a new one, none chosen, or a paused one
+  // restored): it offers billing, or a new Foundry workspace.
+  const gated: WorkspaceGate | null =
+    (shown === "review" &&
+      gate &&
+      !(
+        database?.kind === "existing" &&
+        choices?.some(
+          (c) => c.tenantId === database.tenantId && !c.usedBy && !c.paused,
+        )
+      ) &&
+      gate) ||
+    null;
+  useEffect(() => {
+    if (gated) trackEvent("ontology_database_paused", { gate: gated });
+  }, [gated]);
   const crumbs = onboarding
       ? undefined
       : [{ label: "Ontologies", to: paths.ontologies() }],
@@ -1048,10 +1074,26 @@ export function NewOntologyPage() {
             </header>
             {body()}
             <div className="on-generate-foot">
-              {step.state.kind === "blocked" && (
+              {step.state.kind === "blocked" && !gated && (
                 <p className="on-muted" role="status">
                   {step.state.reason}
                 </p>
+              )}
+              {gated && (
+                <BillingCallout
+                  title="Helix has paused this workspace’s queries"
+                  text={WORKSPACE_GATES[gated].text}
+                  action={WORKSPACE_GATES[gated].action}
+                  lapsed={WORKSPACE_GATES[gated].lapsed}
+                  onExisting={
+                    choices?.some((c) => !c.usedBy && !c.paused)
+                      ? () => {
+                          setDatabase({ kind: "existing", tenantId: "" });
+                          setAdvanced(true);
+                        }
+                      : undefined
+                  }
+                />
               )}
               {step.state.kind === "ready" && step.state.note && (
                 <p className="on-muted" role="status">
@@ -1085,37 +1127,19 @@ export function NewOntologyPage() {
               {step.id === "review" &&
                 error !== null &&
                 (isNoSubscription(error) ? (
-                  <Callout
-                    icon={CreditCard}
-                    tone="danger"
+                  <BillingCallout
                     title="A new database needs a Helix plan"
-                    text="This workspace has no active Helix subscription, which a database on the shared cluster needs. Choose a plan in the Helix dashboard, or use a database you already have."
-                    action={
-                      <span className="on-card-actions">
-                        <a
-                          className="hf-btn hf-btn--secondary hf-btn--sm"
-                          href={`${DASHBOARD_URL}/${encodeURIComponent(slug)}/billing`}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          Open Helix billing
-                        </a>
-                        {choices?.some((c) => !c.usedBy) && (
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                              setDatabase({
-                                kind: "existing",
-                                tenantId: "",
-                              });
-                              setAdvanced(true);
-                              setError(null);
-                            }}
-                          >
-                            Use an existing one
-                          </Button>
-                        )}
-                      </span>
+                    text="This workspace has no active Helix plan, which a database on the shared cluster needs. Choose a plan in the Helix dashboard, or create a new Foundry workspace, which comes with a free Helix plan."
+                    action={WORKSPACE_GATES.no_plan.action}
+                    lapsed
+                    onExisting={
+                      choices?.some((c) => !c.usedBy && !c.paused)
+                        ? () => {
+                            setDatabase({ kind: "existing", tenantId: "" });
+                            setAdvanced(true);
+                            setError(null);
+                          }
+                        : undefined
                     }
                   />
                 ) : (
@@ -1173,6 +1197,74 @@ export function NewOntologyPage() {
   );
 }
 
+/**
+ * What the review offers when Helix's billing keeps this workspace from a
+ * database that takes queries: the Helix dashboard's billing (`action`), a
+ * database of the workspace that still takes them (`onExisting`, when there
+ * is one) and, when its plan has lapsed (`lapsed`), a new Foundry
+ * workspace, which comes with a free Helix plan: the wizard starts afresh
+ * there. Never a new database here: Helix refuses it, or pauses it too.
+ */
+function BillingCallout({
+  title,
+  text,
+  action,
+  lapsed,
+  onExisting,
+}: {
+  title: string;
+  text: string;
+  action: string;
+  lapsed: boolean;
+  onExisting?: () => void;
+}) {
+  const { slug } = useWorkspace(),
+    navigate = useNavigate(),
+    [creating, setCreating] = useState(false);
+  return (
+    <>
+      <Callout
+        icon={CreditCard}
+        tone="danger"
+        title={title}
+        text={text}
+        action={
+          <span className="on-card-actions">
+            <a
+              className="hf-btn hf-btn--secondary hf-btn--sm"
+              href={`${DASHBOARD_URL}/${encodeURIComponent(slug)}/billing`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {action}
+            </a>
+            {lapsed && !LOCAL && (
+              <Button size="sm" icon={Plus} onClick={() => setCreating(true)}>
+                Create a new Foundry workspace
+              </Button>
+            )}
+            {onExisting && (
+              <Button size="sm" onClick={onExisting}>
+                Use an existing one
+              </Button>
+            )}
+          </span>
+        }
+      />
+      {creating && (
+        <CreateWorkspaceDialog
+          onClose={() => setCreating(false)}
+          onCreated={(id) =>
+            navigate(
+              `${paths.newOntology()}?workspace=${encodeURIComponent(id)}`,
+            )
+          }
+        />
+      )}
+    </>
+  );
+}
+
 // What the steps along the top are called: short enough for one row.
 const STEP_LABELS: Record<WizardStepId, string> = {
   company: "Your company",
@@ -1188,7 +1280,10 @@ const NEW_PROJECT = "__new";
  * as the ontology, in the workspace's first project or a new one named as
  * the workspace, newDatabase), its project and name editable, or a live
  * database of the workspace's not used by another ontology (an existing
- * pick with no tenant until one is chosen).
+ * pick with no tenant until one is chosen). A database whose queries
+ * Helix's billing pauses shows why, and can't be chosen; while the
+ * workspace's are paused, a new one isn't offered: it would be paused too,
+ * or Helix refuses it.
  */
 function DatabasePanel({
   ontology,
@@ -1208,7 +1303,8 @@ function DatabasePanel({
     [databases.data, ontologies.data],
   );
   const projects = (databases.data || []).map((p) => p.project);
-  const shown = pick?.kind ?? "new";
+  const gated = !!workspaceGate(choices);
+  const shown = gated ? "existing" : (pick?.kind ?? "new");
   // The new database's fields, as typed or as they start.
   const fresh =
     pick?.kind === "new" ? pick : newDatabase(ontology, name, projects);
@@ -1220,17 +1316,19 @@ function DatabasePanel({
       subtitle="Loads write the ontology’s entities and facts into it, beside anything it already holds. Foundry never deletes it."
       padded={false}
       actions={
-        <Segmented
-          label="Database"
-          value={shown}
-          onChange={(v) =>
-            onPick(v === "new" ? null : { kind: "existing", tenantId: "" })
-          }
-          options={[
-            { value: "existing", label: "Use an existing one" },
-            { value: "new", label: "Create a new one" },
-          ]}
-        />
+        !gated && (
+          <Segmented
+            label="Database"
+            value={shown}
+            onChange={(v) =>
+              onPick(v === "new" ? null : { kind: "existing", tenantId: "" })
+            }
+            options={[
+              { value: "existing", label: "Use an existing one" },
+              { value: "new", label: "Create a new one" },
+            ]}
+          />
+        )
       }
     >
       {databases.isPending ? (
@@ -1247,7 +1345,10 @@ function DatabasePanel({
             {choices.map((c) => (
               <li
                 key={c.tenantId}
-                className={cx("on-connector", c.usedBy && "is-off")}
+                className={cx(
+                  "on-connector",
+                  (c.usedBy || c.paused) && "is-off",
+                )}
               >
                 <div className="on-connector-row">
                   <label className="on-check">
@@ -1259,7 +1360,7 @@ function DatabasePanel({
                         pick?.kind === "existing" &&
                         pick.tenantId === c.tenantId
                       }
-                      disabled={!!c.usedBy}
+                      disabled={!!c.usedBy || !!c.paused}
                       aria-label={`${c.name} in ${c.project}`}
                       onChange={() =>
                         onPick({ kind: "existing", tenantId: c.tenantId })
@@ -1272,9 +1373,11 @@ function DatabasePanel({
                         {c.project}
                         {c.usedBy
                           ? ` · used by ${c.usedBy}`
-                          : c.createdAt
-                            ? ` · created ${formatRelative(c.createdAt)}`
-                            : ""}
+                          : c.paused
+                            ? ` · queries paused: ${pausedLine(c.paused)}`
+                            : c.createdAt
+                              ? ` · created ${formatRelative(c.createdAt)}`
+                              : ""}
                       </small>
                     </span>
                   </label>
