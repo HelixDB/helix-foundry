@@ -30,6 +30,10 @@ test("offers billing or a new Foundry workspace, never a new database, while a l
   await expect(callout).toContainText(
     "This workspace has no active Helix plan",
   );
+  // No new database while the gate holds, so the summary promises none.
+  await expect(page.getByRole("main")).toContainText(
+    "Foundry creates Pipeline on a database that takes queries",
+  );
   await expect(
     callout.getByRole("link", { name: "Choose a plan" }),
   ).toHaveAttribute("href", /\/acme\/billing$/);

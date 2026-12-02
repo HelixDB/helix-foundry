@@ -901,7 +901,9 @@ export function NewOntologyPage() {
               Foundry creates {ontologyName || "the ontology"} on{" "}
               {database?.kind === "existing"
                 ? "the database you chose"
-                : "a new Helix database"}
+                : gate
+                  ? "a database that takes queries"
+                  : "a new Helix database"}
               , then its agent drafts it from what you chose. Once the draft is
               ready, Foundry makes it current and loads it, and emails you when
               you can ask it questions.
