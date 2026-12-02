@@ -416,6 +416,8 @@ describe("sentence()", () => {
       "user@example.com is not a member",
       "claude-opus-5-5 can’t call tools",
       "contract.md: no text to read",
+      "localhost:5432 refused the connection",
+      "postgres:5432 is not reachable",
       "Stripe rejected this key",
     ])
       expect(sentence(fragment)).toBe(`${fragment}.`);
@@ -445,12 +447,14 @@ describe("capitalised()", () => {
     const { capitalised } = await load();
     expect(capitalised("the version moved")).toBe("The version moved");
     expect(capitalised("timeout (after 30 s)")).toBe("Timeout (after 30 s)");
+    expect(capitalised("it stopped.")).toBe("It stopped.");
+    expect(capitalised("postgres: refused")).toBe("Postgres: refused");
     for (const written of [
       "contract.md: no text to read",
       "https://example.com is not reachable",
       "rk_live keys can’t read payouts",
       "claude-opus-5-5 can’t call tools.",
-      "it stopped.",
+      "localhost:5432 refused the connection",
       "",
     ])
       expect(capitalised(written)).toBe(written);

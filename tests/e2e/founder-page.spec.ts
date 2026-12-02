@@ -169,8 +169,9 @@ test("keeps the Questions tab for a member who can't ask about the load in one c
   await signIn(page);
   await loadContracts(page);
   // A member who can't read the database's project gets the ontology
-  // without its database: no one-click asks, though the list answers that
-  // the ontology has no question yet.
+  // without its database: no one-click asks. The mock refuses this member
+  // the question list, which already keeps the tab; the stub stands in for
+  // a WFE that lists no question for them, so only the read access decides.
   await mock.configure({ ontologyDatabaseHidden: true });
   await listQuestions(page, []);
   await page.goto("/ask/ont_acme_contracts");
