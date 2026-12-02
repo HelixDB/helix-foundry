@@ -42,6 +42,34 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(tree, { recursive: true, force: true }));
 
+describe("the planted variant the harness confirms first", () => {
+  it("is passed to the spec when named, and shown in the dry run", () => {
+    const r = run(["--dry-run", "--fixture", "vc", "--ai", "model"], {
+      FINDINGS_RECORD_CONFIRM_FIRST: "V6",
+      ANTHROPIC_API_KEY: "x",
+    });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("FINDINGS_RECORD_CONFIRM_FIRST=V6 ");
+    expect(
+      run(["--dry-run", "--fixture", "vc"], {
+        FINDINGS_RECORD_CONFIRM_FIRST: "",
+      }).stdout,
+    ).not.toContain("CONFIRM_FIRST");
+  });
+  it("is forwarded into the stack the script starts", () => {
+    expect(readFileSync(script(), "utf8")).toMatch(
+      /FOUNDRY_STACK_PASS=[^\n]*FINDINGS_RECORD_CONFIRM_FIRST/,
+    );
+  });
+  it("is V6 or V7", () => {
+    const r = run(["--dry-run", "--fixture", "vc"], {
+      FINDINGS_RECORD_CONFIRM_FIRST: "V8",
+    });
+    expect(r.status).toBe(64);
+    expect(r.stderr).toContain("FINDINGS_RECORD_CONFIRM_FIRST is V6 or V7");
+  });
+});
+
 describe("the snapshots to record", () => {
   it("are named to the spec, and only those", () => {
     const r = run(["--dry-run", "--fixture", "vc", "--snapshots", "vc+7d"]);

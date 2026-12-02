@@ -3,14 +3,15 @@
 #   images   -  <wt> <tag> <slot>...  build the foundry and site images from <wt> on the box under <tag> and load them into the slots
 #   flows    <slot> <wt> [flow...]    sync <wt> into the slot, vendor, start the flows job (full press excluded dbdown upgrade models)
 #   acme-noai | acme-model | vc-noai | vc-model   <slot> <wt>   sync, vendor, start that recording (job rec-<task>, keep keep-<task>)
-#   vc-noai-base|7d|14d, vc-model-base|7d|14d  <slot> <wt>   one snapshot of the fund, in a stack of its own (the three together do not fit a day's 20,000 requests)
+#   vc-noai-base|7d|14d, vc-model-base|7d|14d  <slot> <wt>   one snapshot of the fund, in a stack of its own (the three together do not fit a day's 20,000 requests);
+#                                     vc-model-base confirms V7 first, vc-model-7d V6 first (FINDINGS_RECORD_CONFIRM_FIRST), vc-model-14d the hunter's order
 #   vc-5k    <slot> <wt>             the 5k fund (generate it first: node scripts/vc-fund.mjs --scale 5k), job rec-vc-5k
 #   score    <slot> <wt>              sync, vendor, start the gate scoring on the tree's recordings (job score)
 #   assemble <slot> <task>            finish a recording whose own assembling failed (on the box); result keep-<task>/testdata-assembled
 #   pull     <slot> <task> <wt>       copy the kept recording (assembled one if present) into <wt>'s backend/findings/testdata (acme-model's into acme-model/)
 # Read a job: ssh ddbox '~/slots/log <slot> <job> 30' (RC= at the end). Images and tags: tests/stack/slots/README.md.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd); wtroot=/tmp/hoplite/workspaces/wt
+here=$(cd "$(dirname "$0")" && pwd); wtroot=${FINAL_WTROOT:-/tmp/hoplite/workspaces/wt}
 task=$1; slot=$2; wt=$3; shift 3 || true
 sync() { "$wtroot/env/ddslotsync" "$slot" "$wt"; ssh ddbox "~/slots/prep $slot"; }
 job() { ssh ddbox "~/slots/job $slot $1 \"$2\""; }
@@ -25,7 +26,10 @@ case "$task" in
   vc-noai-base|vc-noai-7d|vc-noai-14d|vc-model-base|vc-model-7d|vc-model-14d)
     case $task in *-base) snap=vc ;; *-7d) snap=vc+7d ;; *-14d) snap=vc+14d ;; esac
     case $task in vc-noai-*) ai=none ;; *) ai=model ;; esac
-    sync; job "rec-$task" "sh tests/stack/slots/record.sh vc $ai $task --snapshots $snap" ;;
+    # the plan's 16 queries hold the planted synonym (V7) or the planted path (V6) beside the base, not both: the base
+    # snapshot's recording confirms V7 first, the week's V6 first, the two weeks' the hunter's own order
+    case $task in vc-model-base) first=V7 ;; vc-model-7d) first=V6 ;; *) first= ;; esac
+    sync; job "rec-$task" "${first:+FINDINGS_RECORD_CONFIRM_FIRST=$first }sh tests/stack/slots/record.sh vc $ai $task --snapshots $snap" ;;
   vc-5k) (cd "$wtroot/$wt" && node scripts/vc-fund.mjs --scale 5k --check >/dev/null) || (cd "$wtroot/$wt" && node scripts/vc-fund.mjs --scale 5k >/dev/null); sync; job rec-vc-5k "sh tests/stack/slots/record.sh vc none vc-5k --scale 5k" ;;
   acme-noai) sync; job rec-acme-noai "sh tests/stack/slots/record.sh acme none acme-noai" ;;
   acme-model) sync; job rec-acme-model "sh tests/stack/slots/record.sh acme model acme-model" ;;

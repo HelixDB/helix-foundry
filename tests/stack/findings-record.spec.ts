@@ -9,7 +9,15 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { call, foundry, type Json, postgres, until } from "./findings-api";
-import { nextPlanted, PLANTED_VARIANTS } from "./findings-variants";
+import {
+  attemptsOf,
+  nextPlanted,
+  PLANTED_VARIANTS,
+  proposedIn,
+  type PlantedVariant,
+  type Reason,
+  unconfirmedReasons,
+} from "./findings-variants";
 
 // Records the findings fixtures for backend/findings/testdata (scripts/findings-record.sh runs it, and dumps the
 // stack's MySQL while it waits at each phase). FINDINGS_RECORD is acme or vc; without it every test skips.
@@ -34,6 +42,15 @@ const reloads = Number(process.env.FINDINGS_RECORD_RELOADS || 5);
 // FINDINGS_RECORD_SAME_LOAD=1 makes each further run of a snapshot another run over the load the first made, not a new
 // load of the same data: a run measures the next of the catalogue's keys either way, and the load's minutes are saved.
 const sameLoad = process.env.FINDINGS_RECORD_SAME_LOAD === "1";
+// FINDINGS_RECORD_CONFIRM_FIRST=V6|V7 (model path) names the planted variant the harness confirms first; the others are
+// then tried in the order the hunter proposed them. The plan's bound of 16 queries holds V7 (14) or V6 (16) beside the
+// base, not both (17), so one recording confirms each.
+const confirmFirst = (process.env.FINDINGS_RECORD_CONFIRM_FIRST ||
+  undefined) as PlantedVariant | undefined;
+if (confirmFirst && !PLANTED_VARIANTS.includes(confirmFirst))
+  throw new Error(
+    `FINDINGS_RECORD_CONFIRM_FIRST is V6 or V7, not ${confirmFirst}`,
+  );
 // The fund's snapshots to record (the 5k fund has only its base one) and where its generator wrote the fixture.
 const vcSnapshots = (
   process.env.FINDINGS_RECORD_SNAPSHOTS || "vc,vc+7d,vc+14d"
@@ -70,7 +87,7 @@ const recordings: {
   phases: string[];
   variants_phase?: string;
   confirmed?: string[];
-  unconfirmed?: string[];
+  unconfirmed?: Record<string, Reason>;
 }[] = [];
 
 let ws = "";
@@ -592,45 +609,72 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
       });
       await phase("vc.variants");
       const confirmed: string[] = [];
+      const refusedConfirm: Partial<Record<PlantedVariant, number>> = {};
+      const everProposed = new Set<string>();
       const huntNow = async () =>
         (await call("GET", o("/goals"))).goals.find(
           (x: Json) => x.id === goalId,
         ).hunt;
       // a confirm moves the criteria's revision and drops the other suggestions, so one is confirmed a pass: the
-      // hunter's pass on the new revision proposes the next planted one again
-      let next = nextPlanted(
-        pending,
-        (await huntNow()).criteriaJson,
-        confirmed,
-      );
-      do {
-        if (next) {
+      // hunter's pass on the new revision proposes the next planted one again. A confirm code refuses leaves the
+      // suggestions as they were: the next planted one is tried from the same list.
+      let hunt = {
+        variants: pending,
+        criteriaJson: (await huntNow()).criteriaJson,
+      };
+      for (;;) {
+        for (const id of proposedIn(hunt.variants, hunt.criteriaJson))
+          everProposed.add(id);
+        const next = nextPlanted(
+          hunt.variants,
+          hunt.criteriaJson,
+          [...confirmed, ...Object.keys(refusedConfirm)],
+          confirmFirst,
+        );
+        if (!next) break;
+        try {
           await call(
             "POST",
             o(`/goals/${goalId}/variants/${next.variant.variant}:confirm`),
             { rev: next.variant.baseRev },
           );
-          confirmed.push(next.id);
+        } catch (e) {
+          refusedConfirm[next.id] = Number(
+            /: (\d{3}) /.exec(String(e))?.[1] ?? 0,
+          );
+          continue;
         }
+        confirmed.push(next.id);
         await dayRoom();
         const after = await load(null, v.versionId);
         await published(after.loadId);
         await discover(goalId);
-        const hunt = await huntNow();
-        next =
-          next && confirmed.length < PLANTED_VARIANTS.length
-            ? nextPlanted(hunt.variants ?? [], hunt.criteriaJson, confirmed)
-            : undefined;
-      } while (next);
+        const now = await huntNow();
+        hunt = { variants: now.variants ?? [], criteriaJson: now.criteriaJson };
+      }
+      if (!confirmed.length) {
+        await dayRoom();
+        const after = await load(null, v.versionId);
+        await published(after.loadId);
+        await discover(goalId);
+      }
       await phase("vc.confirmed");
       entry.phases = [...mine, "vc.confirmed"];
       entry.variants_phase = "vc.variants";
       entry.confirmed = confirmed;
       // the planted change the criteria had no room for after the first (a path needs 3 more queries of the 16, a synonym
-      // 1) is not proposed again, and the hunter's last pass holds the refusal it was told (hunter attempts, in the dump)
-      entry.unconfirmed = PLANTED_VARIANTS.filter(
-        (id) => !confirmed.includes(id),
-      );
+      // 1) is refused by the hunter and never appears: the index says why each unconfirmed one was not, from the
+      // hunter's stored attempts (the dump of the last pass), the confirm calls and the room the criteria left
+      const goalsDump = join(out, "vc.confirmed.goals.jsonl");
+      entry.unconfirmed = unconfirmedReasons(confirmed, {
+        everProposed: [...everProposed],
+        pending: hunt.variants,
+        criteriaJson: hunt.criteriaJson,
+        attempts: existsSync(goalsDump)
+          ? attemptsOf(readFileSync(goalsDump, "utf8"), goalId)
+          : [],
+        refusedConfirm,
+      });
     }
     recordings.push(entry);
   }

@@ -20,6 +20,10 @@
 #                                                 20,000 background Helix requests, and three a snapshot can pass it
 #                                                 FINDINGS_RECORD_RUNS (and so --runs) at 5k replaces the loops the hits give
 #                                                 (⌈hits/20⌉ - 2): it bypasses that derivation and is for a short try only
+#   FINDINGS_RECORD_CONFIRM_FIRST=V6|V7 scripts/findings-record.sh --ai model --fixture vc
+#                                                 the model path confirms that planted variant first (default: the order the
+#                                                 hunter proposed them); the other is then tried and, if the criteria have no room,
+#                                                 refused and recorded in the index as unconfirmed with its reason
 #   scripts/findings-record.sh --fixture vc --snapshots vc+7d
 #                                                 only these snapshots of the fund (vc, vc+7d, vc+14d, comma separated), each
 #                                                 recorded as its own run of the recorder: a workspace's day is 20,000 requests
@@ -65,6 +69,7 @@ case "$scale" in 400|5k) ;; *) echo "--scale is 400 or 5k" >&2; exit 64 ;; esac
 case "$snaps_arg" in ''|vc|vc+7d|vc+14d|vc,vc+7d|vc,vc+14d|vc+7d,vc+14d|vc,vc+7d,vc+14d) ;; *) echo "--snapshots is some of vc, vc+7d, vc+14d, comma separated, in that order" >&2; exit 64 ;; esac
 [ -n "$snaps_arg" ] && [ "$scale" = 5k ] && { echo "--snapshots: the 5k fund has only its base snapshot" >&2; exit 64; }
 case "$runs_arg" in ''|[1-9]) ;; *) echo "--runs is 1 to 9" >&2; exit 64 ;; esac
+case "${FINDINGS_RECORD_CONFIRM_FIRST:-}" in ''|V6|V7) ;; *) echo "FINDINGS_RECORD_CONFIRM_FIRST is V6 or V7" >&2; exit 64 ;; esac
 [ "$scale" = 5k ] && [ "$fixture" = all ] && fixture=vc
 fixtures=$fixture
 [ "$fixture" = all ] && fixtures="acme vc"
@@ -268,7 +273,7 @@ record_one() {
   prefix=
   [ "$scale" = 5k ] && prefix=--prefix=5k
   if [ -n "$dry" ]; then
-    echo "would run: FINDINGS_RECORD=$f FINDINGS_RECORD_AI=$ai FINDINGS_RECORD_RUNS=$runs FINDINGS_RECORD_SNAPSHOTS=$snapshots ${vcsql:+FINDINGS_EVAL_VC_SQL=$vcsql }\\"
+    echo "would run: FINDINGS_RECORD=$f FINDINGS_RECORD_AI=$ai FINDINGS_RECORD_RUNS=$runs FINDINGS_RECORD_SNAPSHOTS=$snapshots ${vcsql:+FINDINGS_EVAL_VC_SQL=$vcsql }${FINDINGS_RECORD_CONFIRM_FIRST:+FINDINGS_RECORD_CONFIRM_FIRST=$FINDINGS_RECORD_CONFIRM_FIRST }\\"
     echo "  FOUNDRY_STACK_SPEC=findings-record.spec.ts FOUNDRY_STACK_PROFILES=eval ${ai:+$( [ "$ai" = model ] && echo FOUNDRY_STACK_MODELS=1 )} sh tests/stack/run.sh"
     echo "would dump the MySQL of each phase the spec signals into $dump, then:"
     echo "  (cd backend && go run ./cmd/findings-eval record --dump ../$dump --ai $ai --engine docker:<FOUNDRY_AGENT_IMAGE> ${check:+$check }$prefix)"
@@ -278,7 +283,7 @@ record_one() {
   mkdir -p "$dump"
   export FINDINGS_RECORD=$f FINDINGS_RECORD_AI=$ai FINDINGS_RECORD_RUNS=$runs FINDINGS_RECORD_SNAPSHOTS=$snapshots FINDINGS_RECORD_SCALE=$scale
   export FOUNDRY_STACK_SPEC=findings-record.spec.ts FOUNDRY_STACK_PROFILES=eval
-  export FOUNDRY_STACK_PASS=FINDINGS_RECORD,FINDINGS_RECORD_AI,FINDINGS_RECORD_RUNS,FINDINGS_RECORD_SNAPSHOTS,FINDINGS_RECORD_SCALE,FINDINGS_RECORD_SAME_LOAD
+  export FOUNDRY_STACK_PASS=FINDINGS_RECORD,FINDINGS_RECORD_AI,FINDINGS_RECORD_RUNS,FINDINGS_RECORD_SNAPSHOTS,FINDINGS_RECORD_SCALE,FINDINGS_RECORD_SAME_LOAD,FINDINGS_RECORD_CONFIRM_FIRST
   [ "$ai" = model ] && export FOUNDRY_STACK_MODELS=1
   [ -n "$vcsql" ] && export FINDINGS_EVAL_VC_SQL=$vcsql
   sh tests/stack/run.sh &
