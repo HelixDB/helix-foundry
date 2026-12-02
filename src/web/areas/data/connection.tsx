@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Cable,
+  CirclePause,
   Folder,
   KeyRound,
   MoreHorizontal,
@@ -13,7 +14,7 @@ import {
 } from "lucide-react";
 import { LOCAL } from "../../../shared/deployment";
 import type { Connector, ConnectorSync } from "../../../shared/wfe";
-import { ApiError } from "../../api";
+import { ApiError, sentence } from "../../api";
 import { paths } from "../../paths";
 import {
   Loading,
@@ -49,6 +50,7 @@ import {
 import { documentSetQueries } from "../documents/documents-api";
 import { readersText } from "../documents/model";
 import { useOntologyNames } from "../documents/sets";
+import { Callout } from "../ontology/parts";
 import { ProGate } from "../workspace/pro-gate";
 import { Modal } from "./connect-data";
 import { ConnectionForm } from "./connection-form";
@@ -75,6 +77,7 @@ import {
   isLiveSync,
   keyLabel,
   lastSyncedAt,
+  pausedReason,
   readsThroughApp,
   sourceSummary,
   syncBadge,
@@ -83,6 +86,7 @@ import { SlackNotices, SlackStatusLine } from "./slack-status";
 import { useAccessCheck } from "../workspace/access-guard";
 import {
   AccountNotices,
+  SignInAgainButton,
   useSignInStart,
   type SignedInArrival,
 } from "./sign-in";
@@ -331,7 +335,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     });
     if (ended) void qc.invalidateQueries({ queryKey: [id, "document-sets"] });
   }, [polledStatus]);
-  const [editing, setEditing] = useState(false),
+  // Editing its settings, or to enter another key (the fix of a pause).
+  const [editing, setEditing] = useState<"settings" | "credential" | null>(
+      null,
+    ),
     [deleting, setDeleting] = useState<"confirm" | "pending" | null>(null);
   // Who would stop reading through source grants, asked before it goes.
   const access = useAccessCheck();
@@ -396,10 +403,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     broken = needsSignIn(c),
     // Through Helix's Slack app, Slack sends its messages: no Sync.
     pushed = readsThroughApp(c),
-    badge =
-      broken || pushed
-        ? connectorBadge({ ...c, lastSync: current })
-        : syncBadge(current),
+    badge = connectorBadge({ ...c, lastSync: current }),
+    // Automatic syncs stopped on a failure that comes back until someone
+    // changes the connection: Sync now would only fail again.
+    paused = pausedReason({ ...c, lastSync: current }),
     refreshed = lastSyncedAt(c),
     tables = c.tables || [],
     own = (sets.data || []).filter((s) => s.connector?.connectorId === c.id),
@@ -425,7 +432,17 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       current?.status === "CONNECTOR_SYNC_STATUS_FAILED" &&
       needsGitHubInstall(current.error),
     installShown =
-      installAfterSync && needsGitHubInstall(arrival.discoveryProblem);
+      installAfterSync && needsGitHubInstall(arrival.discoveryProblem),
+    // Paused, editing the connection is the fix, unless another is: signing
+    // in again, adding Helix's Slack app again (its notices say how), a
+    // plan's gate or GitHub's install step.
+    fixByEdit =
+      !!paused &&
+      !broken &&
+      !pushed &&
+      !gated &&
+      !installAfterSync &&
+      isKnownKind(c.kind);
   return (
     <Page>
       <PageHeader
@@ -449,29 +466,61 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         actions={
           manage && (
             <>
-              {!pushed && (
-                <Button
-                  icon={RefreshCw}
-                  pending={action.pending}
-                  disabled={live || gated || broken}
-                  onClick={() =>
-                    action.run(
-                      () => syncConnector(id, c.id, "connection"),
-                      "Sync queued",
-                    )
-                  }
-                >
-                  {live ? "Syncing…" : "Sync now"}
-                </Button>
-              )}
+              {/* Stopped until someone fixes it, its fix takes Sync now's
+                  place: signing in again, or editing the connection with
+                  its key field focused. A plan's gate has its own way. */}
+              {!pushed &&
+                (broken ? (
+                  <SignInAgainButton connector={c} size="md" />
+                ) : fixByEdit ? (
+                  <Button
+                    variant="primary"
+                    icon={Pencil}
+                    onClick={() => setEditing("credential")}
+                  >
+                    Edit connection
+                  </Button>
+                ) : (
+                  <Button
+                    icon={RefreshCw}
+                    pending={action.pending}
+                    disabled={live || gated}
+                    onClick={() =>
+                      action.run(
+                        () => syncConnector(id, c.id, "connection"),
+                        "Sync queued",
+                      )
+                    }
+                  >
+                    {live ? "Syncing…" : "Sync now"}
+                  </Button>
+                ))}
               <DropdownMenu
                 label="Connection actions"
                 align="end"
                 trigger={<MoreHorizontal size={16} aria-hidden />}
               >
                 {isKnownKind(c.kind) && !isEventSource(c.kind) && (
-                  <MenuItem icon={Pencil} onSelect={() => setEditing(true)}>
+                  <MenuItem
+                    icon={Pencil}
+                    onSelect={() => setEditing("settings")}
+                  >
                     Edit connection
+                  </MenuItem>
+                )}
+                {/* Paused, a sync once it's fixed at the source. */}
+                {fixByEdit && (
+                  <MenuItem
+                    icon={RefreshCw}
+                    disabled={action.pending}
+                    onSelect={() =>
+                      action.run(
+                        () => syncConnector(id, c.id, "connection"),
+                        "Sync queued",
+                      )
+                    }
+                  >
+                    Sync now
                   </MenuItem>
                 )}
                 {/* Signed in: anyone who manages it may sign it in again
@@ -519,8 +568,17 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
           install={install}
         />
       )}
+      {fixByEdit && (
+        <Callout
+          icon={CirclePause}
+          tone="danger"
+          title="Automatic syncs are paused until this is fixed"
+          text={`${sentence(paused)} Its tables keep what its last sync read. ${manage ? "Edit the connection to fix it: saving it syncs again." : "Ask an owner or admin to fix it."}`}
+        />
+      )}
       {current?.status === "CONNECTOR_SYNC_STATUS_FAILED" &&
         current.error &&
+        !fixByEdit &&
         !broken &&
         !installAfterSync &&
         // What keeps Slack's app from reading says it already.
@@ -697,7 +755,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         </Section>
       )}
       {editing && isKnownKind(c.kind) && !isEventSource(c.kind) && (
-        <Modal title={`Edit ${name}`} onClose={() => setEditing(false)}>
+        <Modal title={`Edit ${name}`} onClose={() => setEditing(null)}>
           <div className="pad connection-dialog">
             {/* The kind's S3 setup decides the form's access choices, and
                 Slack's whether it may read through Helix's app, so those
@@ -708,9 +766,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                 connector={c}
                 setup={kind?.s3}
                 slack={kind?.slack}
+                focusCredential={editing === "credential"}
                 onDone={async (_, message) => {
                   await qc.invalidateQueries({ queryKey: [id, "connectors"] });
-                  setEditing(false);
+                  setEditing(null);
                   notify(message);
                 }}
               />

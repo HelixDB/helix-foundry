@@ -1444,6 +1444,9 @@ type slackClient struct {
 	send func(ctx context.Context, method string, query url.Values) (status int, header http.Header, body []byte, err error)
 	// ours is a message of Helix Foundry's own bot, kept without its text.
 	ours func(slackMessage) bool
+	// app is a read through Helix's Slack app, whose token no one enters:
+	// its rejection asks for the app again.
+	app bool
 }
 
 // slackPace paces each method of one read under its own limit.
@@ -1480,7 +1483,7 @@ func (k *slackKind) client(secret string) *slackClient {
 // calls are, and retrying a rate limit or an outage as fetch does.
 func (k *slackKind) appClient(app *SlackApp) *slackClient {
 	pace := slackPace()
-	return &slackClient{ours: slackOurs(*app, k.helixAppID), send: func(ctx context.Context, method string, query url.Values) (int, http.Header, []byte, error) {
+	return &slackClient{app: true, ours: slackOurs(*app, k.helixAppID), send: func(ctx context.Context, method string, query url.Values) (int, http.Header, []byte, error) {
 		for attempt := 0; ; attempt++ {
 			if err := pace[method].Wait(ctx); err != nil {
 				return 0, nil, nil, err
@@ -1639,6 +1642,8 @@ func (c *slackClient) call(ctx context.Context, method string, query url.Values)
 		return nil, nil, fmt.Errorf("decode slack %s: %w", method, decodeErr)
 	case answer.OK:
 		return fields, header, nil
+	case slackRejected[answer.Error] && c.app:
+		return nil, nil, rejectedCredential("Slack", nil, "Slack no longer accepts Helix's Slack app here; add it again in Settings › Slack")
 	case slackRejected[answer.Error]:
 		return nil, nil, rejectedCredential("Slack", nil, "Slack rejected this token; check it and enter it again")
 	case answer.Error == "missing_scope":

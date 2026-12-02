@@ -12,6 +12,7 @@ import {
   KINDS,
   MAX_NAME_BYTES,
   configKind,
+  connectorBadge,
   databuddyWebsites,
   emptyForm,
   eventCapacity,
@@ -34,6 +35,7 @@ import {
   kindFolders,
   lastSyncedAt,
   parseS3Uri,
+  pausedReason,
   picked,
   piecesSet,
   previewGrid,
@@ -49,6 +51,7 @@ import {
   suggestedName,
   signInConfig,
   syncBadge,
+  tableRows,
   tableSelection,
   textFieldChoices,
   textFieldConfirm,
@@ -178,6 +181,46 @@ describe("syncs", () => {
     expect(syncBadge({ ...waiting, nextAttemptAt: null }, now).label).toBe(
       "Queued",
     );
+  });
+
+  it("says a connector is paused until fixed, but not while a sync of it is live", () => {
+    const why =
+      "table orders has more than 2,000,000 rows, the most one table may hold";
+    const failed = sync({ status: "CONNECTOR_SYNC_STATUS_FAILED", error: why });
+    const paused = connector({
+      lastSync: failed,
+      schedule: { pausedReason: why },
+    });
+    expect(pausedReason(paused)).toBe(why);
+    expect(connectorBadge(paused)).toEqual({
+      status: "stale",
+      label: "Paused",
+    });
+    // A sync now may clear it: live, it says so.
+    const retrying = {
+      ...paused,
+      lastSync: sync({ status: "CONNECTOR_SYNC_STATUS_RUNNING" }),
+    };
+    expect(pausedReason(retrying)).toBe("");
+    expect(connectorBadge(retrying).label).toBe("Syncing");
+    // Running, or never paused: no reason; a failure that will be retried
+    // stays Failed.
+    expect(pausedReason(connector({ schedule: { pausedReason: "" } }))).toBe(
+      "",
+    );
+    expect(pausedReason(connector({ schedule: null }))).toBe("");
+    expect(pausedReason(connector({}))).toBe("");
+    expect(connectorBadge(connector({ lastSync: failed }))).toEqual({
+      status: "failed",
+      label: "Failed",
+    });
+    // Signing in again is the first thing to fix.
+    expect(
+      connectorBadge({
+        ...paused,
+        account: { state: "CONNECTOR_ACCOUNT_STATE_NEEDS_SIGN_IN" },
+      }).label,
+    ).toBe("Needs signing in again");
   });
 
   it("dates a connector by its newest table and totals its rows", () => {
@@ -1922,6 +1965,36 @@ describe("table selection and keys", () => {
       "No primary key · 1 link",
     );
     expect(keySummary({})).toBe("No primary key");
+  });
+});
+
+describe("row estimates", () => {
+  it("says a database's estimate, and warns past the row limit", () => {
+    expect(tableRows({ estimatedRows: "3100000" }, "2000000")).toEqual({
+      text: "About 3.1M rows, over the 2,000,000 limit",
+      over: true,
+    });
+    expect(tableRows({ estimatedRows: "412" }, "2000000")).toEqual({
+      text: "about 412 rows",
+      over: false,
+    });
+    expect(tableRows({ estimatedRows: "22417" }, "2000000")?.text).toBe(
+      "about 22.4K rows",
+    );
+    expect(tableRows({ estimatedRows: "1" }, "2000000")?.text).toBe(
+      "about 1 row",
+    );
+    expect(tableRows({ estimatedRows: "0" }, "2000000")?.text).toBe(
+      "about 0 rows",
+    );
+    // At the limit is within it.
+    expect(tableRows({ estimatedRows: "2000000" }, "2000000")?.over).toBe(
+      false,
+    );
+    // Without a limit nothing is over it; without an estimate, nothing.
+    expect(tableRows({ estimatedRows: "3100000" })?.over).toBe(false);
+    expect(tableRows({ estimatedRows: "3100000" }, "0")?.over).toBe(false);
+    expect(tableRows({}, "2000000")).toBeUndefined();
   });
 });
 

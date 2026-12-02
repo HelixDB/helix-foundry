@@ -22,6 +22,8 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+	"golang.org/x/text/language"
+	"golang.org/x/text/message"
 )
 
 // Failure is why a sync stopped. Message is written for the customer; Err
@@ -900,7 +902,8 @@ func (r *run) readChanges(ctx context.Context, reader connector.ChangeReader, ta
 func (r *run) limitFailure(table string, err error) error {
 	switch {
 	case errors.Is(err, snapshot.ErrRowLimit):
-		return &Failure{Message: fmt.Sprintf("table %s has more than %d rows; choose fewer tables", table, r.s.MaxRows), Permanent: true, Err: err}
+		return &Failure{Message: message.NewPrinter(language.English).Sprintf("table %s has more than %d rows, the most one table may hold", table, r.s.MaxRows),
+			Permanent: true, Err: err}
 	case errors.Is(err, snapshot.ErrByteLimit):
 		return &Failure{Message: fmt.Sprintf("table %s holds more than %s, the most one table may hold", table, connector.FormatBytes(r.s.MaxBytes)),
 			Permanent: true, Err: err}
@@ -1268,18 +1271,23 @@ func selected(d connector.Discovery, choice []string) []connector.Table {
 }
 
 // classify gives a connector error its customer message. A refusal can be a
-// blip or a revoked key, so it is retried until attempts run out.
+// blip, so it is retried until attempts run out; one of the credential
+// itself (a connector.AuthError: a key the provider rejects) comes back
+// every time until someone enters another, so it is for good, which pauses
+// the schedule. A signed-in connector's Run still finds the AuthError
+// through the Failure and asks for a fresh token first.
 func classify(err error) error {
 	var invalidErr *connector.InvalidError
 	var refusedErr *connector.RefusedError
 	var documentErr *connector.DocumentError
+	var rejected *connector.AuthError
 	switch {
 	case errors.As(err, &documentErr):
 		return documentFailure(documentErr)
 	case errors.As(err, &invalidErr):
 		return &Failure{Message: invalidErr.Message, Permanent: true, Err: err}
 	case errors.As(err, &refusedErr):
-		return &Failure{Message: refusedErr.Message, Err: err}
+		return &Failure{Message: refusedErr.Message, Permanent: errors.As(err, &rejected), Err: err}
 	case errors.Is(err, context.DeadlineExceeded):
 		return &Failure{Message: "the sync took too long; Helix will retry", Err: err}
 	}

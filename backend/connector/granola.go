@@ -469,7 +469,7 @@ func (c *granolaClient) get(ctx context.Context, path string, query url.Values) 
 func granolaStatus(status int, path string) error {
 	switch {
 	case status == http.StatusUnauthorized:
-		return refused(nil, "Granola rejected this key; check it and enter it again")
+		return rejectedCredential("Granola", nil, "Granola rejected this key; check it and enter it again")
 	case status == http.StatusForbidden || status == http.StatusNotFound:
 		return refused(nil, "this key cannot read %s; check its access in Granola and test again", path)
 	case status >= 300:

@@ -187,14 +187,14 @@ func TestS3Discovery(t *testing.T) {
 			{Key: "e2e/orders/b.json", Size: 50, Format: filesource.FormatJSON},
 		},
 		Preview: []json.RawMessage{json.RawMessage(`{"id":1}`), json.RawMessage(`{"id":2}`)},
-	}}})
+	}}}, 0)
 	table := out.GetTables()[0]
 	if out.GetMaxBytes() != 20<<30 || table.GetFormat() != "json" || table.GetFileCount() != 2 || table.GetBytes() != 150 ||
 		strings.Join(table.GetPreview(), ",") != `{"id":1},{"id":2}` || table.GetProblem() != "orders/p.json record 2: not a JSON object" {
 		t.Fatalf("discovery = %+v", out)
 	}
-	api := discoveryToProto(connector.Discovery{Tables: []connector.Table{{Name: "customers"}}}).GetTables()[0]
-	if api.GetFormat() != "" || api.GetFileCount() != 0 || api.GetBytes() != 0 || api.GetPreview() != nil {
+	api := discoveryToProto(connector.Discovery{Tables: []connector.Table{{Name: "customers"}}}, 0).GetTables()[0]
+	if api.GetFormat() != "" || api.GetFileCount() != 0 || api.GetBytes() != 0 || api.GetPreview() != nil || api.EstimatedRows != nil {
 		t.Fatalf("an API table = %+v", api)
 	}
 }
@@ -226,7 +226,7 @@ func TestS3DiscoveryWorstCaseSize(t *testing.T) {
 	for i := range 51 {
 		d.Unavailable = append(d.Unavailable, connector.Unavailable{Name: strings.Repeat("u", 1024) + fmt.Sprint(i), Reason: "is 3.1 GB, over the 2 GB limit"})
 	}
-	if size := proto.Size(discoveryToProto(d)); size >= 2<<20 {
+	if size := proto.Size(discoveryToProto(d, 2_000_000)); size >= 2<<20 {
 		t.Fatalf("the largest test answer is %d bytes", size)
 	}
 }

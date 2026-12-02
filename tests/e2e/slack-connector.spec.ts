@@ -293,6 +293,39 @@ test("says when Slack held back events, days may miss messages, and the app was 
     gone.getByRole("link", { name: "Settings › Slack" }),
   ).toBeVisible();
   await expect(header(page)).toContainText("Removed from Slack");
+
+  // Its next sync fails for good, which pauses it; the fix is still adding
+  // the app again, so the page offers no edit or Sync now for it.
+  await postToWfe(
+    page,
+    `/v1/workspaces/ws_acme/foundry/connectors/${id}:sync`,
+    {},
+  );
+  await expect
+    .poll(
+      async () =>
+        (
+          await (
+            await page.request.get(
+              `/papi/v1/workspaces/ws_acme/foundry/connectors/${id}`,
+            )
+          ).json()
+        ).connector.schedule?.pausedReason,
+      { timeout: 15_000 },
+    )
+    .toContain("Helix Foundry was removed from Acme Slack");
+  await page.reload();
+  await expect(header(page)).toContainText("Removed from Slack");
+  await expect(
+    page.getByRole("alert").filter({
+      hasText: "Automatic syncs are paused until this is fixed",
+    }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Edit connection" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Sync now" })).toHaveCount(0);
 });
 
 test("members see a connection through the app without its actions", async ({

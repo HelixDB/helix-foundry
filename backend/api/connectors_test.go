@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
@@ -275,6 +276,22 @@ func TestFoundryConnectorRPCs(t *testing.T) {
 		}
 		if len(store.rows) != 0 {
 			t.Fatalf("stored %d connectors", len(store.rows))
+		}
+	})
+
+	// A test says the most rows one table may hold (foundry.sync), for the
+	// form to hold a database's estimates against; none without a config.
+	t.Run("says the row limit a test's tables are held to", func(t *testing.T) {
+		s, _, _ := connectorService(t, "http://unused", proPlan)
+		resp, err := s.TestConnector(ctx, &foundryv1.TestConnectorRequest{WorkspaceId: "ws-1", Config: mysqlConfig("helix")})
+		if err != nil || resp.GetDiscovery().GetMaxRows() != 0 {
+			t.Fatalf("TestConnector = (%v, %v)", resp, err)
+		}
+		s.deps.Cfg = &config.Config{}
+		s.deps.Cfg.Foundry.Sync.MaxRowsPerTable = 2_000_000
+		resp, err = s.TestConnector(ctx, &foundryv1.TestConnectorRequest{WorkspaceId: "ws-1", Config: mysqlConfig("helix")})
+		if err != nil || resp.GetDiscovery().GetMaxRows() != 2_000_000 {
+			t.Fatalf("TestConnector = (%v, %v)", resp, err)
 		}
 	})
 
@@ -952,7 +969,7 @@ func TestGoogleConnectorConfig(t *testing.T) {
 func TestDiscoveryUnavailable(t *testing.T) {
 	out := discoveryToProto(connector.Discovery{Unavailable: []connector.Unavailable{
 		{Name: "balance_transactions"}, {Name: "notes.xlsx", Reason: "unsupported file type"},
-	}})
+	}}, 0)
 	if got := out.GetUnavailable(); len(got) != 2 || got[0] != "balance_transactions" || got[1] != "notes.xlsx: unsupported file type" {
 		t.Fatalf("unavailable = %q", got)
 	}
@@ -960,8 +977,22 @@ func TestDiscoveryUnavailable(t *testing.T) {
 
 func TestDiscoveryWarnings(t *testing.T) {
 	warning := "no index starts with cursor column events.updated_at"
-	if got := discoveryToProto(connector.Discovery{Warnings: []string{warning}}).GetWarnings(); len(got) != 1 || got[0] != warning {
+	if got := discoveryToProto(connector.Discovery{Warnings: []string{warning}}, 0).GetWarnings(); len(got) != 1 || got[0] != warning {
 		t.Fatalf("warnings = %q", got)
+	}
+}
+
+// A database's estimate rides with its table, an empty table's 0 included,
+// and a table it keeps none of has none; the row limit rides with the test.
+func TestDiscoveryRowEstimates(t *testing.T) {
+	big, empty := int64(3_100_000), int64(0)
+	out := discoveryToProto(connector.Discovery{Tables: []connector.Table{
+		{Name: "ARInvoice", EstimatedRows: &big}, {Name: "drafts", EstimatedRows: &empty}, {Name: "fresh"},
+	}}, 2_000_000)
+	tables := out.GetTables()
+	if out.GetMaxRows() != 2_000_000 || tables[0].GetEstimatedRows() != big || tables[1].EstimatedRows == nil ||
+		tables[1].GetEstimatedRows() != 0 || tables[2].EstimatedRows != nil {
+		t.Fatalf("discovery = %+v", out)
 	}
 }
 
