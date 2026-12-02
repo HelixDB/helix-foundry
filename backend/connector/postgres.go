@@ -99,10 +99,22 @@ func (k *postgresKind) Discover(ctx context.Context, src Source) (Discovery, err
 	}
 	defer conn.Close(context.Background())
 
-	// reltuples is what the planner last counted, -1 for a table never
-	// vacuumed or analyzed (0 before PostgreSQL 14): a hint, never a count.
+	// reltuples is what the planner last counted, a hint, never a count: -1
+	// for a table never vacuumed or analyzed, and before PostgreSQL 14 0 with
+	// no pages, so 0 over no pages is unknown too. A partitioned table counts
+	// nothing itself (autovacuum never analyzes one): its estimate is its leaf
+	// partitions' known ones summed, at any depth, unknown when none is known.
 	tables := newTableSet()
-	if err := pgRows(ctx, conn, `SELECT t.table_name, c.reltuples::bigint FROM information_schema.tables t
+	if err := pgRows(ctx, conn, `SELECT t.table_name, (CASE
+  WHEN c.relkind = 'p' THEN (
+    WITH RECURSIVE tree(relid) AS (
+      SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid
+      UNION ALL SELECT i.inhrelid FROM tree JOIN pg_inherits i ON i.inhparent = tree.relid)
+    SELECT SUM(p.reltuples) FROM tree JOIN pg_class p ON p.oid = tree.relid
+    WHERE p.relkind <> 'p' AND p.reltuples >= 0 AND NOT (p.reltuples = 0 AND p.relpages = 0))
+  WHEN c.reltuples < 0 OR c.reltuples = 0 AND c.relpages = 0 THEN NULL
+  ELSE c.reltuples END)::bigint
+FROM information_schema.tables t
 LEFT JOIN pg_namespace n ON n.nspname::text=t.table_schema::text
 LEFT JOIN pg_class c ON c.relnamespace=n.oid AND c.relname::text=t.table_name::text
 WHERE t.table_schema=$1 AND t.table_type='BASE TABLE'`, []any{s.Schema}, func(r pgx.Rows) error {
@@ -110,9 +122,6 @@ WHERE t.table_schema=$1 AND t.table_type='BASE TABLE'`, []any{s.Schema}, func(r 
 		var estimate *int64
 		if err := r.Scan(&name, &estimate); err != nil {
 			return err
-		}
-		if estimate != nil && *estimate < 0 {
-			estimate = nil
 		}
 		tables.table(name).EstimatedRows = estimate
 		return nil

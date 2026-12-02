@@ -248,6 +248,35 @@ func TestPostgresConnector(t *testing.T) {
 			t.Fatalf("estimates: customers %v, orders %v, notes %v", customers.EstimatedRows, orders.EstimatedRows, notes.EstimatedRows)
 		}
 	})
+	// An analyzed empty table reads 0 over no pages, as a never-analyzed one
+	// did before PostgreSQL 14: unknown, never "about 0 rows". A partitioned
+	// table sums its leaf partitions' estimates, at any depth, leaving out
+	// the ones never analyzed, and is unknown while none is known.
+	t.Run("estimates partitioned tables from their partitions, and no pages as unknown", func(t *testing.T) {
+		schema := postgresFixture(t)
+		seedPostgres(t, schema, `CREATE TABLE events (id INT PRIMARY KEY) PARTITION BY RANGE (id);
+CREATE TABLE events_low PARTITION OF events FOR VALUES FROM (0) TO (100);
+CREATE TABLE events_high PARTITION OF events FOR VALUES FROM (100) TO (1000) PARTITION BY RANGE (id);
+CREATE TABLE events_high_a PARTITION OF events_high FOR VALUES FROM (100) TO (500);
+CREATE TABLE events_high_b PARTITION OF events_high FOR VALUES FROM (500) TO (1000);
+CREATE TABLE events_later PARTITION OF events FOR VALUES FROM (1000) TO (2000);
+CREATE TABLE fresh (id INT PRIMARY KEY) PARTITION BY RANGE (id);
+CREATE TABLE fresh_all PARTITION OF fresh FOR VALUES FROM (0) TO (100);
+INSERT INTO events SELECT generate_series(0, 99); INSERT INTO events SELECT generate_series(100, 149); INSERT INTO events SELECT generate_series(500, 524);
+INSERT INTO fresh VALUES (1);
+ANALYZE events_low; ANALYZE events_high_a; ANALYZE events_high_b; ANALYZE customers`)
+		d, err := discoverDatabase(t, kindOf(t, local, "postgres"), base(schema), "helix")
+		if err != nil {
+			t.Fatal(err)
+		}
+		events, high, later, fresh, customers := findTable(t, d, "events"), findTable(t, d, "events_high"), findTable(t, d, "events_later"),
+			findTable(t, d, "fresh"), findTable(t, d, "customers")
+		if events.EstimatedRows == nil || *events.EstimatedRows != 175 || high.EstimatedRows == nil || *high.EstimatedRows != 75 ||
+			later.EstimatedRows != nil || fresh.EstimatedRows != nil || customers.EstimatedRows != nil {
+			t.Fatalf("estimates: events %v, events_high %v, events_later %v, fresh %v, customers %v",
+				events.EstimatedRows, high.EstimatedRows, later.EstimatedRows, fresh.EstimatedRows, customers.EstimatedRows)
+		}
+	})
 	// TLS is on unless turned off; a server without it must fail, never fall back to plaintext.
 	t.Run("does not fall back to plaintext when tls is on", func(t *testing.T) {
 		settings := base(postgresFixture(t))

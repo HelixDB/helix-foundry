@@ -471,6 +471,21 @@ func TestSlackAppKind(t *testing.T) {
 			t.Fatal("a cancelled call succeeded")
 		}
 	})
+
+	// No one enters the app's token, so its rejection asks for the app
+	// again; it is still the credential's own, which pauses the schedule.
+	t.Run("asks for the app again when Slack rejects its token", func(t *testing.T) {
+		app := &SlackApp{Caller: slackRoutesCaller{routes: map[string]func(*http.Request) (int, string){"auth.test": func(*http.Request) (int, string) {
+			return http.StatusOK, `{"ok":false,"error":"token_revoked"}`
+		}}, calls: &slackCalls{}}}
+		_, err := a.poll.appClient(app).auth(ctx)
+		var refusedErr *RefusedError
+		var rejected *AuthError
+		if !errors.As(err, &refusedErr) || refusedErr.Message != "Slack no longer accepts Helix's Slack app here; add it again in Settings › Slack" ||
+			!errors.As(err, &rejected) {
+			t.Fatalf("auth error = %v", err)
+		}
+	})
 }
 
 // failingCaller gets no answer.
