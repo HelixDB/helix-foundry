@@ -101,9 +101,10 @@ func (c Criteria) names() map[string]bool {
 
 // PathAlternative makes the alternative "the same as `from`, but its anchor is reached over path from the subject":
 // the founder's other company, the co-investor's portfolio. The path must end at the subject's own type, for the
-// anchor's query to go on from there. The new alternative holds the anchor's queries and the first query of
-// from's success (the later fact, about the subject itself); from's absences are not copied, as the criteria hold
-// at most MaxCriteriaQueries queries and a variant that cannot be confirmed beside another is no use to a person.
+// anchor's query to go on from there. The new alternative holds the anchor's queries, the first query of from's
+// success (the later fact, about the subject itself) and every absence of from, copied as they are (they start at the
+// subject), so that a route that raises a subject `from` rules out does not raise it; all of them count against
+// MaxCriteriaQueries.
 // links says what the version's links join (nil skips the check of the path against them).
 func PathAlternative(c Criteria, from, name string, path []PathStep, links Links) (AddAlternative, error) {
 	var base *Alternative

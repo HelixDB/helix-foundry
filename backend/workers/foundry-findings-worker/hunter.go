@@ -11,6 +11,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/findings"
 	"github.com/helixdb/helix-foundry/backend/findings/swarm"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -64,8 +65,8 @@ func (rc *runCtx) hunter(ctx context.Context, d model.FoundryHuntDue, g findings
 		return err
 	}
 	// every Helix request of the hunter, the context's and the model's own reads included, counts against its budget
-	dry := env.Dry.(*dryRunner)
-	env.Reader = countedReader{inner: env.Reader, d: dry}
+	dry := &dryRunner{rc: rc}
+	env.Dry, env.Reader = dry, countedReader{inner: env.Reader, d: dry}
 	if in.Dismissed, err = rc.dismissedLeads(ctx, h, p.subjects, exclusions, dry); err != nil {
 		return err
 	}
@@ -424,13 +425,21 @@ func (d *dryRunner) read(ctx context.Context, items []json.RawMessage) ([]findin
 	return d.rc.readAll(ctx, items)
 }
 
-// countedReader is the hunter's Reader: the requests of its own reads count in its budget.
+// countedReader is the hunter's Reader: the requests of its own reads count in its budget, and a read that does not
+// fit in what is left is refused whole as the engine refuses a read past its budget, so the model goes on without it.
 type countedReader struct {
 	inner Reader
 	d     *dryRunner
 }
 
 func (r countedReader) Read(ctx context.Context, items []json.RawMessage) (Reply, error) {
+	if r.d.used+len(items) > cmp.Or(r.d.limit, swarm.MaxHunterRequests) {
+		refused := Reply{Stamp: r.d.rc.rd.stampAt(r.d.rc.asked), Requests: make([]uint32, len(items))}
+		for range items {
+			refused.Outcomes = append(refused.Outcomes, findings.Failed{Code: string(ontologyagent.ReadBudgetExceeded)})
+		}
+		return refused, nil
+	}
 	r.d.used += len(items)
 	return r.inner.Read(ctx, items)
 }

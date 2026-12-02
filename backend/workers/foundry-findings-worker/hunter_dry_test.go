@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/helixdb/helix-foundry/backend/findings"
+	"github.com/helixdb/helix-foundry/backend/findings/swarm"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -163,4 +165,47 @@ func TestTheHuntersContextAndOwnReadsCountAsItsRequests(t *testing.T) {
 	fx.run(model.FoundryFindingsHunt)
 	assert.Equal(t, 1, opening, "the one page of subjects read for what the dismissed lead matched on")
 	assert.Equal(t, opening+3, afterReads, "three items of the hunter's own read")
+}
+
+// The model's own reads keep to the same 200 as the dry runs: a read that does not fit in what is left is refused whole,
+// as the engine refuses a read past its budget, and nothing is counted or raised.
+func TestAHunterReadThatDoesNotFitIsRefusedWhole(t *testing.T) {
+	fx := huntFixture(t, plantedWorld())
+	fx.db.hunts[0].Weekly = true
+	s := withSwarm(fx, &scriptedSwarm{})
+	var left, afterFive, afterTwo, afterOne int
+	var five, two, one Reply
+	s.hunt = func(ctx context.Context, env Env, in HuntIn) (HuntOut, error) {
+		d := env.Dry.(*dryRunner)
+		read := func(n int) (Reply, error) {
+			items := make([]json.RawMessage, n)
+			for i := range items {
+				items[i] = json.RawMessage(`{"query":{}}`)
+			}
+			return env.Reader.Read(ctx, items)
+		}
+		d.used = swarm.MaxHunterRequests - 2
+		var err error
+		five, err = read(5)
+		require.NoError(t, err)
+		afterFive = d.Requests()
+		two, err = read(2)
+		require.NoError(t, err)
+		afterTwo = d.Requests()
+		one, err = read(1)
+		require.NoError(t, err)
+		afterOne = d.Requests()
+		left = swarm.MaxHunterRequests
+		return HuntOut{End: "done"}, nil
+	}
+	fx.run(model.FoundryFindingsHunt)
+	budget := findings.Failed{Code: string(ontologyagent.ReadBudgetExceeded)}
+	assert.Equal(t, []findings.Outcome{budget, budget, budget, budget, budget}, five.Outcomes, "a read of five at 198 is refused whole")
+	assert.Equal(t, left-2, afterFive, "a refused read counts nothing")
+	assert.Len(t, two.Outcomes, 2)
+	assert.NotContains(t, two.Outcomes, findings.Outcome(budget), "a read that fits the last two is read")
+	assert.Equal(t, left, afterTwo)
+	assert.Equal(t, []findings.Outcome{budget}, one.Outcomes)
+	assert.Equal(t, left, afterOne, "the bound is never passed")
+	assert.Equal(t, five.Stamp, one.Stamp)
 }
