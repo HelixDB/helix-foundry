@@ -218,16 +218,21 @@ export const relative = (date: string) => {
  * A WFE message as a sentence. The WFE's own messages are lowercase
  * fragments, which get a capital and a period. Copy it writes as a full
  * sentence (ending in . ! or ?), as for a workspace's own AI provider,
- * stays as written: it may start with a model's name.
+ * stays as written: it may start with a model's name. A fragment whose
+ * first word is no plain lowercase word (a file path, a table, a key's
+ * prefix, an identifier) keeps that word as written and only gets its period.
  *
  * @example
  * sentence("the load is gone"); // "The load is gone."
+ * sentence("events/a.jsonl record 12: not a JSON object"); // "events/a.jsonl record 12: not a JSON object."
  * sentence("claude-opus-5-5 can’t do what this task needs (tool calls or structured answers)."); // unchanged
  */
 export const sentence = (message: string) =>
   /[.!?]$/.test(message)
     ? message
-    : message.charAt(0).toUpperCase() + message.slice(1) + ".";
+    : /^[a-z][a-z'’-]*(?=[\s,:;]|$)/.test(message)
+      ? message.charAt(0).toUpperCase() + message.slice(1) + "."
+      : message + ".";
 
 /** Ends the session here and at WorkOS, then lands on the sign-in page. */
 export async function signOut() {

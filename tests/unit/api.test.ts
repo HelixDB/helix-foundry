@@ -401,4 +401,22 @@ describe("sentence()", () => {
     ])
       expect(sentence(written)).toBe(written);
   });
+
+  it("never capitalises a fragment that starts with a path or an identifier", async () => {
+    const { sentence } = await load();
+    for (const fragment of [
+      "events/2026-10-02.jsonl.zst record 12: not a JSON object",
+      "public.orders has more rows than one table may hold",
+      "rk_live keys can’t read payouts",
+      "s3 refused the request",
+      "maxBytes is over the limit",
+      "Stripe rejected this key",
+    ])
+      expect(sentence(fragment)).toBe(`${fragment}.`);
+    expect(sentence("postgres: connection refused")).toBe(
+      "Postgres: connection refused.",
+    );
+    expect(sentence("can’t reach the host")).toBe("Can’t reach the host.");
+    expect(sentence("timeout")).toBe("Timeout.");
+  });
 });

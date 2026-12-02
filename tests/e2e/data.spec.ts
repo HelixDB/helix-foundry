@@ -923,7 +923,12 @@ test("warns of a table past the row limit, pauses on it and edits in the fix", a
   await dialog(page)
     .getByRole("button", { name: /^Open / })
     .click();
-  const name = (await page.getByRole("heading", { level: 1 }).textContent())!;
+  // Named after its database; wait for its page, since /data's own heading
+  // shows until the link opens it.
+  const name = "bigshop";
+  await expect(
+    page.getByRole("heading", { level: 1, name, exact: true }),
+  ).toBeVisible();
 
   // Its sync stops at orders, for good: paused until the connection changes.
   await expect(
@@ -940,7 +945,10 @@ test("warns of a table past the row limit, pauses on it and edits in the fix", a
   // Its fix in Sync now's place: the edit, with the key field focused.
   await page.getByRole("button", { name: "Edit connection" }).click();
   const edit = page.getByRole("dialog", { name: `Edit ${name}` });
-  await expect(edit.getByLabel("Password", { exact: true })).toBeFocused();
+  const password = edit.getByLabel("Password", { exact: true });
+  await expect(password).toBeFocused();
+  // Choosing tables takes a test, which takes the password.
+  await password.fill("secret");
   await edit.getByRole("button", { name: "Test connection" }).click();
   await edit.getByRole("button", { name: "Clear" }).click();
   await edit.getByRole("checkbox", { name: /^accounts/ }).check();
