@@ -185,11 +185,14 @@ export function Shell({
   const [palette, setPalette] = useState<{ query: string } | null>(null),
     [drawer, setDrawer] = useState(false);
   const { pathname } = useLocation();
-  // The open section's panel, if it has one. It shows beside the sidebar;
-  // the Explorer's [ (useShell().togglePanel) hides and shows it for the
-  // visit, so another section, or a reload, has it back.
+  // The open section's panel, if it has one and it shows on this path. It
+  // shows beside the sidebar; the Explorer's [ (useShell().togglePanel)
+  // hides and shows it for the visit, so another section, or a reload, has
+  // it back.
   const section = activeSection(pathname),
-    panel = onboarding ? undefined : section && sectionPanels[section];
+    given = onboarding ? undefined : section && sectionPanels[section],
+    panel =
+      given && (!given.shows || given.shows(pathname)) ? given : undefined;
   const [panelHidden, setPanelHidden] = useState(false),
     panelOpen = !panelHidden;
   useEffect(() => setPanelHidden(false), [section]);

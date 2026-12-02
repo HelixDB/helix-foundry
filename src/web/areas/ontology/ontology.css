@@ -1564,6 +1564,42 @@ button.on-stepper-button:hover {
   font-weight: 600;
 }
 
+/* The tour's ontology (step 3), its height held before the schema arrives.
+   The schema (suggested-ontology.tsx) is its stats line (19px), 12px, then
+   its frame, as wide as this box. The sample's nine types draw 638px tall
+   at 810px wide, or as wide as the frame's inside (its width less a 1px
+   border and 24px padding a side) up to 1080px, scaled to fit that inside;
+   the frame is at most the window less 200px (frameMax), within 320px and
+   900px. So the inside is 0.788 as tall as it is wide below 810px, 638px
+   up to 1080px, then 0.591 as tall. Until the schema arrives, a box the
+   frame's size holds the place, saying what comes. */
+.on-tour-schema {
+  container-type: inline-size;
+}
+.on-tour-schema-frame {
+  display: grid;
+  grid-template-rows: 1fr;
+  min-height: calc(
+    min(
+        clamp(320px, 100dvh - 200px, 900px),
+        max(min((100cqi - 50px) * 0.788, 638px), (100cqi - 50px) * 0.591) + 48px
+      ) +
+      31px
+  );
+}
+.on-tour-schema-wait {
+  display: grid;
+  place-items: center;
+  margin: 31px 0 0;
+  padding: var(--hf-space-4);
+  border: 1px dashed var(--hf-border);
+  border-radius: var(--hf-radius-xl);
+  background: var(--hf-sunken);
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  text-align: center;
+}
+
 /* The tour's first answer, as Ask shows it, and the questions to ask next. */
 .on-tour-answer {
   margin: 4px 0 14px;
@@ -1572,11 +1608,8 @@ button.on-stepper-button:hover {
 .ak-suggestions.on-tour-asks {
   margin: 0 0 14px;
 }
-/* The tour's question while its load runs (./sample-ask.tsx): Ask's
-   composer, or the question held until the load is ready. */
-.on-tour-wait {
-  margin-bottom: 20px;
-}
+/* The tour's question while its load runs (./sample-ask.tsx), in step 5:
+   Ask's composer, or the question held until the load is ready. */
 .on-tour-wait .ak-suggestions {
   margin-top: 10px;
 }

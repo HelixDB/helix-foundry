@@ -125,4 +125,15 @@ describe("what a section shows beside the page", () => {
     ]);
     expect(sectionPanels.ask).toBeUndefined();
   });
+
+  it("keeps the Ontologies panel off the sample's tour, and every other panel on every path", () => {
+    const shows = sectionPanels.ontology!.shows!;
+    expect(activeSection("/ontology/sample")).toBe("ontology");
+    expect(shows("/ontology/sample")).toBe(false);
+    expect(shows("/ontology")).toBe(true);
+    expect(shows("/ontology/new")).toBe(true);
+    expect(shows("/ontology/o_1/loads")).toBe(true);
+    expect(sectionPanels.data!.shows).toBeUndefined();
+    expect(sectionPanels.explore!.shows).toBeUndefined();
+  });
 });
