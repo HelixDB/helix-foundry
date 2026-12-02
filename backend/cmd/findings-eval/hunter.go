@@ -279,6 +279,10 @@ func hunterRecordedRow(planted score.VCPlanted, recs map[string]score.Recording)
 		default:
 			parts = append(parts, fmt.Sprintf("%s proposed, %.0f%% in the intent", id, 100*got.Precision[id]))
 		}
+		if why, ok := rec.Unconfirmed[id]; ok {
+			parts[len(parts)-1] += ", not confirmed: " + string(why)
+			detail = append(detail, fmt.Sprintf("%s was not confirmed by the recorder: %s", id, why))
+		}
 	}
 	if got.Excess {
 		detail = append(detail, fmt.Sprintf("a run proposed %d variants", got.PerRunMax))

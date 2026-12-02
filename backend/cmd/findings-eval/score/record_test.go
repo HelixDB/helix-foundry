@@ -837,3 +837,65 @@ func TestAssembleKeepsEveryPhaseEvenWithoutAHuntGoalRow(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+// The index says why each planted variant the recorder did not confirm was not: a closed reason, read from the index
+// the spec writes (a bare list, as the recorder wrote before, reads as not told), and kept in the recording.
+func TestAnIndexKeepsWhyAPlantedVariantWasNotConfirmed(t *testing.T) {
+	var idx Index
+	raw := `{"fixture":"vc","recordings":[{"name":"a","phases":["p"],"confirmed":["V7"],"unconfirmed":{"V6":"refused_for_room"}},{"name":"b","phases":["p"],"unconfirmed":["V6","V7"]}]}`
+	if err := json.Unmarshal([]byte(raw), &idx); err != nil {
+		t.Fatal(err)
+	}
+	if got := idx.Recordings[0].Unconfirmed; !reflect.DeepEqual(got, Unconfirmed{"V6": RefusedForRoom}) {
+		t.Fatalf("%v", got)
+	}
+	if got := idx.Recordings[1].Unconfirmed; !reflect.DeepEqual(got, Unconfirmed{"V6": NotTold, "V7": NotTold}) {
+		t.Fatalf("%v", got)
+	}
+	for _, reason := range []Reason{NotProposed, RefusedForRoom, Refused, Undecided} {
+		var u Unconfirmed
+		if err := json.Unmarshal([]byte(`{"V6":"`+string(reason)+`"}`), &u); err != nil || u["V6"] != reason {
+			t.Errorf("%s: %v %v", reason, u, err)
+		}
+	}
+	var u Unconfirmed
+	if err := json.Unmarshal([]byte(`{"V6":"the model said it would not fit"}`), &u); err == nil {
+		t.Fatalf("a reason outside the closed set was read: %v", u)
+	}
+
+	dir := t.TempDir()
+	for name, body := range map[string]string{"p.goals.jsonl": `{"id":"g","last_hunt":null,"variants_json":null}`, "index.json": raw} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loaded, err := LoadIndex(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs, err := Assemble(dir, loaded, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := recs["a"].Unconfirmed; !reflect.DeepEqual(got, Unconfirmed{"V6": RefusedForRoom}) {
+		t.Fatalf("the recording does not keep the reason: %v", got)
+	}
+	out := t.TempDir()
+	if _, err := Write(out, recs, false); err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := os.ReadFile(filepath.Join(out, "a.json"))
+	if !strings.Contains(string(doc), `"unconfirmed": {`) || !strings.Contains(string(doc), `"V6": "refused_for_room"`) {
+		t.Fatalf("%s", doc)
+	}
+	back, err := LoadDir(out)
+	if err != nil || !reflect.DeepEqual(back["a"].Unconfirmed, Unconfirmed{"V6": RefusedForRoom}) {
+		t.Fatalf("%v %v", back["a"].Unconfirmed, err)
+	}
+
+	both := idx
+	both.Recordings = []IndexEntry{{Name: "c", Phases: []string{"p"}, Confirmed: []string{"V6"}, Unconfirmed: Unconfirmed{"V6": Refused}}}
+	if _, err := Assemble(dir, both, nil); err == nil || !strings.Contains(err.Error(), "both confirmed and unconfirmed") {
+		t.Fatalf("a variant both confirmed and unconfirmed: %v", err)
+	}
+}

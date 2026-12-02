@@ -48,6 +48,8 @@ type Recording struct {
 	Coverage   *HuntCoverage  `json:"coverage,omitempty"`
 	HuntPhases []HuntPhase    `json:"hunt_phases,omitempty"`
 	Variants   []VariantEntry `json:"variants,omitempty"`
+	// Unconfirmed is why each planted variant the recorder did not confirm was not.
+	Unconfirmed Unconfirmed `json:"unconfirmed,omitempty"`
 }
 
 // RecRun is a run before the last of a recording: the load it was made on, the catalogue it was planned from and the

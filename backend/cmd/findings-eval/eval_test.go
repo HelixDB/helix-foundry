@@ -275,6 +275,92 @@ func TestCoverageRowFailsWhatItCannotCompare(t *testing.T) {
 	}
 }
 
+// The plan's bound of 16 queries holds the planted path or the planted synonym beside the base, not both, so a model
+// recording may confirm V6 alone: it is scored against the leads and the success coverage of that state, and neither
+// the unconfirmed base's nor V7's.
+func TestARecordingThatConfirmedOnlyV6IsScoredAgainstThatState(t *testing.T) {
+	root, err := repoRoot("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	planted, err := score.LoadVCPlanted(newPaths(root).vcPlanted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v6 := score.VariantEntry{Delta: json.RawMessage(`{"kind":"add_alternative","alternative":{"via":"founded"}}`), State: "confirmed", Run: 1}
+	v7 := score.VariantEntry{Delta: json.RawMessage(`{"kind":"add_values","values":["Developer Tools"]}`), Run: 1}
+	leads := func(ids []string) []score.Lead {
+		var out []score.Lead
+		for _, d := range ids {
+			out = append(out, score.Lead{Domain: d})
+		}
+		return out
+	}
+	st := planted.CoverageStates
+	phase := func(name, state string, cov float64) score.HuntPhase {
+		return score.HuntPhase{Phase: name, Rev: st[state].Rev, Sector: st[state].Sector, Path: st[state].Path, Coverage: &score.HuntCoverage{SuccessCoverage: cov}}
+	}
+	rec := func(want []string, state string, cov float64) score.Recording {
+		ps := []score.HuntPhase{phase("run1", "base", st["base"].SuccessCoverage), phase("confirmed", state, cov)}
+		return score.Recording{Variants: []score.VariantEntry{v6, v7}, Leads: leads(want), HuntPhases: ps, Coverage: ps[1].Coverage, Runs: []score.RunLeads{{}, {}}}
+	}
+	rowOf := func(rows []score.Row, gate string) score.Row {
+		for _, r := range rows {
+			if strings.HasPrefix(r.Gate, gate) {
+				return r
+			}
+		}
+		t.Fatalf("no row %q in %+v", gate, rows)
+		return score.Row{}
+	}
+	withV6 := planted.Expected("vc.sql", "V6")
+	if got := planted.Expected("vc.sql"); len(withV6) != len(got)+1 {
+		t.Fatalf("V6 adds one lead: %v against %v", withV6, got)
+	}
+	rows := vcLeadRows(planted, "vc.sql", "vc, model path", rec(withV6, "V6", st["V6"].SuccessCoverage), true)
+	for _, gate := range []string{"VC leads = predicate", "VC X-plants and dismissals not raised", "VC success coverage = SQL"} {
+		if r := rowOf(rows, gate); r.Status != score.Pass {
+			t.Errorf("a recording in the state V6 only fails %q: %+v", gate, r)
+		}
+	}
+	rows = vcLeadRows(planted, "vc.sql", "vc, model path", rec(planted.Expected("vc.sql", "V7"), "V6", st["V6"].SuccessCoverage), true)
+	if r := rowOf(rows, "VC leads = predicate"); r.Status != score.Fail {
+		t.Errorf("V7's leads in a V6-only recording: %+v", r)
+	}
+	rows = vcLeadRows(planted, "vc.sql", "vc, model path", rec(withV6, "V6", st["V7"].SuccessCoverage), true)
+	if r := rowOf(rows, "VC success coverage = SQL"); r.Status != score.Fail {
+		t.Errorf("V7's coverage number under V6's criteria: %+v", r)
+	}
+	rows = vcLeadRows(planted, "vc+7d.sql", "vc+7d, model path", rec(planted.Expected("vc+7d.sql", "V6"), "V6", st["V6"].SuccessCoverage), false)
+	if r := rowOf(rows, "VC leads = predicate"); r.Status != score.Pass {
+		t.Errorf("the week-on snapshot with V6 confirmed: %+v", r)
+	}
+}
+
+// The recorder's reason a planted variant was not confirmed is in the hunter's row, whether proposed or not.
+func TestRecordedHunterRowPrintsWhyAVariantWasNotConfirmed(t *testing.T) {
+	var planted score.VCPlanted
+	raw := `{"variants":{"V7":{"new_leads":[{"domain":"a.example","name":"A"}]},"V6":{"new_leads":[{"domain":"b.example","name":"B"}]},"X13":{"new_leads":[]}}}`
+	if err := json.Unmarshal([]byte(raw), &planted); err != nil {
+		t.Fatal(err)
+	}
+	v7 := score.VariantEntry{Delta: json.RawMessage(`{"kind":"add_values","values":["Developer Tools"]}`), NewDomains: []string{"sC-1"}, NewNames: []string{"A"}, Run: 1, State: "confirmed"}
+	v6 := score.VariantEntry{Delta: json.RawMessage(`{"kind":"add_alternative","alternative":{"via":"founded"}}`), NewDomains: []string{"b.example"}, Run: 1}
+	x13 := score.VariantEntry{Delta: json.RawMessage(`{"kind":"exclude_values","values":["crypto devtools"]}`), Run: 1}
+	rec := score.Recording{Variants: []score.VariantEntry{v7, v6, x13}, Unconfirmed: score.Unconfirmed{"V6": score.RefusedForRoom}}
+	r := hunterRecordedRow(planted, map[string]score.Recording{"vc.model": rec})
+	if r.Status != score.Pass || !strings.Contains(r.Measured, "V6 proposed, 100% in the intent, not confirmed: refused_for_room") ||
+		!slices.Contains(r.Detail, "V6 was not confirmed by the recorder: refused_for_room") || strings.Contains(r.Measured, "V7 proposed, 100% in the intent, not confirmed") {
+		t.Fatalf("%+v", r)
+	}
+	rec.Variants = []score.VariantEntry{v7}
+	rec.Unconfirmed = score.Unconfirmed{"V6": score.NotProposed}
+	r = hunterRecordedRow(planted, map[string]score.Recording{"vc.model": rec})
+	if r.Status != score.Fail || !strings.Contains(r.Measured, "V6 not proposed, not confirmed: not_proposed") {
+		t.Fatalf("a variant not proposed stays a failure and says why: %+v", r)
+	}
+}
+
 // The model path's Acme recording is written to testdata/acme-model, never over the no-AI one in testdata/acme.
 func TestTheModelPathsAcmeIsRecordedBesideTheNoAIOne(t *testing.T) {
 	dump := t.TempDir()

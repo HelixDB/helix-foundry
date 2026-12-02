@@ -36,6 +36,54 @@ type IndexEntry struct {
 	Phases        []string `json:"phases"`
 	VariantsPhase string   `json:"variants_phase,omitempty"`
 	Confirmed     []string `json:"confirmed,omitempty"`
+	// Unconfirmed says, for each planted variant the recorder did not confirm, why not.
+	Unconfirmed Unconfirmed `json:"unconfirmed,omitempty"`
+}
+
+// Reason is why a planted variant was not confirmed, as the recorder knew it from the hunter's stored attempts and the
+// confirm call. Closed: no model text is ever kept in it.
+type Reason string
+
+const (
+	// NotProposed: no pending variant and no hunter attempt carried the planted change.
+	NotProposed Reason = "not_proposed"
+	// RefusedForRoom: code refused the hunter's attempt (or the confirm call) because the criteria had no room for it.
+	RefusedForRoom Reason = "refused_for_room"
+	// Refused: code refused every attempt for another reason (adds nothing, idle value, a delta that does not read).
+	Refused Reason = "refused"
+	// Undecided: the variant is still pending, neither confirmed nor refused.
+	Undecided Reason = "pending"
+	// NotTold: a recording made before the recorder said why.
+	NotTold Reason = "not_told"
+)
+
+// Unconfirmed is the reason of each planted variant ("V6", "V7") that was not confirmed.
+type Unconfirmed map[string]Reason
+
+// UnmarshalJSON reads {"V6": "<reason>"}; a value outside the closed set is an error. A bare list of ids, as the
+// recorder wrote before it said why, reads as NotTold.
+func (u *Unconfirmed) UnmarshalJSON(raw []byte) error {
+	var ids []string
+	if json.Unmarshal(raw, &ids) == nil {
+		*u = Unconfirmed{}
+		for _, id := range ids {
+			(*u)[id] = NotTold
+		}
+		return nil
+	}
+	var m map[string]Reason
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return err
+	}
+	for id, r := range m {
+		switch r {
+		case NotProposed, RefusedForRoom, Refused, Undecided, NotTold:
+		default:
+			return fmt.Errorf("planted variant %s is unconfirmed for %q, which is no reason of the closed set", id, r)
+		}
+	}
+	*u = m
+	return nil
 }
 
 type dumpMeasure struct {
@@ -840,6 +888,12 @@ func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, err
 		}
 		last := phases[len(phases)-1]
 		rec := Recording{Name: e.Name, Ends: nil}
+		for id := range e.Unconfirmed {
+			if slices.Contains(e.Confirmed, id) {
+				return nil, fmt.Errorf("recording %s: variant %s is both confirmed and unconfirmed", e.Name, id)
+			}
+		}
+		rec.Unconfirmed = maps.Clone(e.Unconfirmed)
 		if n := len(last.Runs); n > 0 {
 			r := last.Runs[n-1]
 			rec.AskedOn, rec.LoadID, rec.LoadRev, rec.Version = r.AskedOn, r.LoadID, r.LoadRev, r.Version
