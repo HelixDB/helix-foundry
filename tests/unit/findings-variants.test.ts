@@ -154,25 +154,41 @@ describe("unconfirmedReasons", () => {
       unconfirmedReasons(["V7"], seen({ criteriaJson: crit("devtools") })),
     ).toEqual({ V6: "not_proposed" });
   });
-  it("says a change the hunter's attempt was refused for room, or the confirm call, was refused for room", () => {
+  it("says a change the criteria had no room for was refused for room: the hunter's attempt or the confirm call", () => {
+    for (const outcome of ["bad_delta", "check"])
+      expect(
+        unconfirmedReasons(
+          ["V7"],
+          seen({ attempts: [{ kind: "add_alternative", outcome }] }),
+        ),
+      ).toEqual({ V6: "refused_for_room" });
     expect(
       unconfirmedReasons(
         ["V7"],
-        seen({ attempts: [{ kind: "add_alternative", outcome: "bad_delta" }] }),
+        seen({ refusedConfirm: { V6: { status: 400, queries: 14 } } }),
       ),
     ).toEqual({ V6: "refused_for_room" });
+  });
+  // the hunter's `no_room` is its three places for variants, not the criteria's 16 queries
+  it("does not call the hunter's full variant places the criteria's room", () => {
+    for (const criteriaJson of [base, crit("devtools")])
+      expect(
+        unconfirmedReasons(
+          ["V7"],
+          seen({
+            criteriaJson,
+            attempts: [{ kind: "add_alternative", outcome: "no_room" }],
+          }),
+        ),
+      ).toEqual({ V6: "refused" });
+  });
+  it("says a confirm refused while the criteria had room was refused, whatever room is left at the end", () => {
     expect(
       unconfirmedReasons(
         ["V7"],
-        seen({
-          criteriaJson: crit("devtools"),
-          attempts: [{ kind: "add_alternative", outcome: "no_room" }],
-        }),
+        seen({ refusedConfirm: { V6: { status: 400, queries: 13 } } }),
       ),
-    ).toEqual({ V6: "refused_for_room" });
-    expect(
-      unconfirmedReasons(["V7"], seen({ refusedConfirm: { V6: 400 } })),
-    ).toEqual({ V6: "refused_for_room" });
+    ).toEqual({ V6: "refused" });
   });
   it("says a change proposed earlier that the criteria have no room for was refused for room", () => {
     expect(unconfirmedReasons(["V7"], seen({ everProposed: ["V6"] }))).toEqual({
@@ -185,7 +201,10 @@ describe("unconfirmedReasons", () => {
         ["V7"],
         seen({
           criteriaJson: crit("devtools"),
-          attempts: [{ kind: "add_alternative", outcome: "bad_delta" }],
+          attempts: [
+            { kind: "add_alternative", outcome: "bad_delta" },
+            { kind: "add_alternative", outcome: "check" },
+          ],
         }),
       ),
     ).toEqual({ V6: "refused" });
@@ -203,7 +222,10 @@ describe("unconfirmedReasons", () => {
     expect(
       unconfirmedReasons(
         ["V7"],
-        seen({ criteriaJson: crit("devtools"), refusedConfirm: { V6: 409 } }),
+        seen({
+          criteriaJson: crit("devtools"),
+          refusedConfirm: { V6: { status: 409, queries: 14 } },
+        }),
       ),
     ).toEqual({ V6: "pending" });
   });

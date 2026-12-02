@@ -14,8 +14,10 @@ import {
   nextPlanted,
   PLANTED_VARIANTS,
   proposedIn,
+  queryCount,
   type PlantedVariant,
   type Reason,
+  type RefusedConfirm,
   unconfirmedReasons,
 } from "./findings-variants";
 
@@ -609,7 +611,8 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
       });
       await phase("vc.variants");
       const confirmed: string[] = [];
-      const refusedConfirm: Partial<Record<PlantedVariant, number>> = {};
+      const refusedConfirm: Partial<Record<PlantedVariant, RefusedConfirm>> =
+        {};
       const everProposed = new Set<string>();
       const huntNow = async () =>
         (await call("GET", o("/goals"))).goals.find(
@@ -639,9 +642,14 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
             { rev: next.variant.baseRev },
           );
         } catch (e) {
-          refusedConfirm[next.id] = Number(
-            /: (\d{3}) /.exec(String(e))?.[1] ?? 0,
-          );
+          // code refuses a confirm with 400 (the criteria's own check, the bound of 16 queries among them) or 409 (the
+          // revision moved); anything else is a failed call and fails the recording
+          const status = Number(/: (\d{3}) /.exec(String(e))?.[1] ?? 0);
+          if (status !== 400 && status !== 409) throw e;
+          refusedConfirm[next.id] = {
+            status,
+            queries: queryCount(hunt.criteriaJson),
+          };
           continue;
         }
         confirmed.push(next.id);

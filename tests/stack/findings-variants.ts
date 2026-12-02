@@ -107,9 +107,16 @@ export function attemptsOf(
   return [];
 }
 
+// RefusedConfirm is a confirm call code refused: its HTTP status and the queries the criteria held when it was made.
+export type RefusedConfirm = { status: number; queries: number };
+
 // unconfirmedReasons says, for each planted variant that is not confirmed, why, from what the recorder saw: the confirm
-// calls code refused (by HTTP status: 400 is the criteria's own check, the bound of 16 queries among them), the variants
-// still pending, the hunter's stored attempts and the room the final criteria leave. Closed values, never model text.
+// calls code refused, the variants still pending, the hunter's stored attempts and the room the final criteria leave.
+// `refused_for_room` is the bound of 16 queries only: a confirm refused 400, or an attempt refused as `bad_delta` or
+// `check` (where the hunter's apply and the criteria's own check hold the bound), while the criteria had no room for
+// the change's queries. The hunter's `no_room` is the three places for variants, not the criteria's queries, so it is
+// `refused` like any other refusal; a confirm refused 409 (the revision moved) leaves the variant `pending`.
+// Closed values, never model text.
 export function unconfirmedReasons(
   confirmed: string[],
   seen: {
@@ -117,24 +124,29 @@ export function unconfirmedReasons(
     pending: Json[];
     criteriaJson: string;
     attempts: { kind: string; outcome: string }[];
-    refusedConfirm: Partial<Record<PlantedVariant, number>>;
+    refusedConfirm: Partial<Record<PlantedVariant, RefusedConfirm>>;
   },
 ): Record<string, Reason> {
   const out: Record<string, Reason> = {};
   for (const id of PLANTED_VARIANTS) {
     if (confirmed.includes(id)) continue;
-    const status = seen.refusedConfirm[id];
+    const call = seen.refusedConfirm[id];
     const mine = seen.attempts.filter((a) => a.kind === costs[id].kind);
     const noRoom =
       queryCount(seen.criteriaJson) + costs[id].queries > MAX_QUERIES;
-    if (status !== undefined)
-      out[id] = status === 400 ? "refused_for_room" : "pending";
+    if (call !== undefined)
+      out[id] =
+        call.status !== 400
+          ? "pending"
+          : call.queries + costs[id].queries > MAX_QUERIES
+            ? "refused_for_room"
+            : "refused";
     else if (seen.pending.some((v) => v.criteriaJson?.includes(marks[id])))
       out[id] = "pending";
     else if (mine.length)
       out[id] =
-        mine.some((a) => a.outcome === "no_room") ||
-        (noRoom && mine.some((a) => a.outcome === "bad_delta"))
+        noRoom &&
+        mine.some((a) => a.outcome === "bad_delta" || a.outcome === "check")
           ? "refused_for_room"
           : "refused";
     else
