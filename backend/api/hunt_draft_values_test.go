@@ -156,6 +156,23 @@ func TestAnExactListOverAPartialListIsNotWarned(t *testing.T) {
 	assert.NotContains(t, strings.Join(res.warnings, "\n"), "not shown")
 }
 
+func TestAFragmentTheModelWroteOverACategoryWithNoShownValuesIsWarned(t *testing.T) {
+	for name, values := range map[string]draftValues{
+		"an empty partial set": {"Company": {"sector": {}}},
+		"no set at all":        {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := vcWorld(t, "x", values)
+			answer := `{"subject":"Company","match":[{"name":"sector","any":[{"start":{"type":"Company","where":[{"prop":"sector","op":"contains","value":"ools"}]},"steps":[]}]}],
+	 "alternatives":[{"name":"a","anchor":{"known":{"name":"seen","any":[{"start":{"type":"Company","where":[]},"steps":[],"date":{"at":0,"prop":"first_seen_on"}}]}},"absent":[]}]}`
+			res, err := parseDraft(w, []byte(answer))
+			require.NoError(t, err)
+			assert.Contains(t, res.warnings,
+				`criterion "sector": sector contains "ools" was checked only against the commonest values of sector, so values that are not shown may match it too`)
+		})
+	}
+}
+
 func TestAFragmentTheModelWroteOverAPartialListIsWarnedToo(t *testing.T) {
 	w := vcWorld(t, "x", draftValues{"Company": {"sector": {Values: []string{"devtools", "Devtools", "fintech"}}}})
 	answer := `{"subject":"Company","match":[{"name":"sector","any":[{"start":{"type":"Company","where":[{"prop":"sector","op":"contains","value":"ools"}]},"steps":[]}]}],
