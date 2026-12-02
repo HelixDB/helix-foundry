@@ -842,6 +842,7 @@ type Seen = {
     status?: OntologyGenerationStatus;
     loadWhenReady?: boolean;
     resultVersionId?: string;
+    finishedAt?: string | null;
   };
   revision: { id?: string; status?: OntologyGenerationStatus };
   // A connector's newest sync, with the connector's kind.
@@ -882,21 +883,37 @@ type Seen = {
 };
 type Status = { [J in Job]: NonNullable<Seen[J]["status"]> };
 
-/** A job this browser started, until a read of it sees it end. */
-type Pending = Started & { at: number };
+/**
+ * A job this browser started, until a read of it sees it end. An agent turn
+ * also lists the questions its helix_foundry_ask calls asked (`asked`, by
+ * founderAsked), so a second read of its events counts none twice.
+ */
+type Pending = Started & { at: number; asked?: string[] };
+/**
+ * An agent turn this browser started that a read saw end, with the
+ * questions it asked, for a day: its events may be read after its end (the
+ * tab left mid-turn), and an ask they hold is still this browser's.
+ */
+type EndedTurn = { job: "ended_turn"; asked: string[]; at: number };
+const ENDED_TURN_MS = 24 * 60 * 60 * 1000;
 /**
  * The load a first draft this browser started queued once it was stored,
  * under the key "first-draft:<generation id>" (the backend's client token
  * for it, which reads of loads don't carry): until a read of loads names
- * it, by its version.
+ * it, by its version and its creation with the draft (`finishedAt`, the
+ * generation's: the backend stores both at once). A draft the backend
+ * queued no load for (one a load refuses, a spent month) leaves loads of
+ * its version made later, which aren't this browser's.
  */
 type FirstDraftLoad = {
   job: "first_draft_load";
   versionId: string;
+  finishedAt: string;
   at: number;
 };
-type Entry = Pending | FirstDraftLoad;
+type Entry = Pending | EndedTurn | FirstDraftLoad;
 const FIRST_DRAFT = "first-draft:";
+const FIRST_DRAFT_MS = 2 * 60 * 1000;
 
 // Read back from storage, so `source` and `mode` are checked, not trusted.
 const sourceOf = (p: Pending): GenerationSource =>
@@ -947,17 +964,26 @@ function reportStart(s: Started) {
   }
 }
 
-const agentTurnEnded = (
+function agentTurnEnded(
   p: Pending,
   t: Seen["agent_turn"],
   status: AnalyticsEvents["agent_turn_ended"]["status"],
-) =>
+): Record<string, EndedTurn> | void {
   trackEvent("agent_turn_ended", {
     runtime: runtimeOf(p),
     section: sectionOf(p),
     status,
     steps: t.steps || 0,
   });
+  if (t.id)
+    return {
+      [t.id]: {
+        job: "ended_turn",
+        asked: Array.isArray(p.asked) ? p.asked : [],
+        at: Date.now(),
+      },
+    };
+}
 
 function loadReady(p: Pending, l: Seen["load"], status: "ready" | "partial") {
   trackEvent("load_ready", { status });
@@ -984,11 +1010,12 @@ const ENDS: { [J in Job]: Partial<Record<Status[J], End<J> | null>> } = {
   generation: {
     ONTOLOGY_GENERATION_STATUS_SUCCEEDED: (p, g) => {
       trackEvent("generation_succeeded", { source: sourceOf(p) });
-      if (g.loadWhenReady && g.id && g.resultVersionId)
+      if (g.loadWhenReady && g.id && g.resultVersionId && g.finishedAt)
         return {
           [FIRST_DRAFT + g.id]: {
             job: "first_draft_load",
             versionId: g.resultVersionId,
+            finishedAt: g.finishedAt,
             at: Date.now(),
           },
         };
@@ -1085,24 +1112,25 @@ const ENDS: { [J in Job]: Partial<Record<Status[J], End<J> | null>> } = {
 const PENDING = "foundry.analytics.pending.v1";
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** What storage holds, but entries that aren't jobs or are too old. */
 function readPending(): Record<string, Entry> {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(PENDING) || "{}");
-    return value && typeof value === "object"
-      ? (value as Record<string, Entry>)
-      : {};
+    if (!value || typeof value !== "object") return {};
+    const now = Date.now();
+    return Object.fromEntries(
+      Object.entries(value as Record<string, Entry>).filter(
+        ([, p]) =>
+          typeof p?.at === "number" &&
+          now - p.at < (p.job === "ended_turn" ? ENDED_TURN_MS : KEEP_MS),
+      ),
+    );
   } catch {
     return {};
   }
 }
 
-function writePending(pending: Record<string, Entry>) {
-  const now = Date.now();
-  const kept = Object.fromEntries(
-    Object.entries(pending).filter(
-      ([, p]) => typeof p?.at === "number" && now - p.at < KEEP_MS,
-    ),
-  );
+function writePending(kept: Record<string, Entry>) {
   try {
     if (Object.keys(kept).length)
       localStorage.setItem(PENDING, JSON.stringify(kept));
@@ -1132,12 +1160,23 @@ export function jobStarted(
 
 /**
  * A Founder turn's ask: a question of its own (`via` founder), whose end the
- * question's read reports, but only in a turn this browser started and
- * hasn't seen end. An old thread's asks ended long ago: registering them
- * would report them at once.
+ * question's read reports, but only in a turn this browser started (still
+ * pending, or seen to end within the day) and once per turn: a reload, or a
+ * read of its events from the start again, lists the ask again. An old
+ * thread's asks aren't this browser's, or ended long ago.
  */
 export function founderAsked(turnId: string, questionId: string) {
-  if (!sending() || readPending()[turnId]?.job !== "agent_turn") return;
+  if (!sending()) return;
+  const pending = readPending(),
+    turn = pending[turnId];
+  if (turn?.job !== "agent_turn" && turn?.job !== "ended_turn") return;
+  // Read back from storage: a list that isn't one asked nothing yet.
+  const asked = Array.isArray(turn.asked) ? turn.asked : [];
+  if (asked.includes(questionId)) return;
+  writePending({
+    ...pending,
+    [turnId]: { ...turn, asked: [...asked, questionId] },
+  });
   jobStarted({ job: "question", via: "founder" }, questionId);
 }
 
@@ -1145,7 +1184,9 @@ export function founderAsked(turnId: string, questionId: string) {
  * A read of jobs: reports how each one this browser started has ended, the
  * first time a read sees it, and forgets it. A read of loads first takes up
  * the load a first draft queued (FirstDraftLoad): the oldest of its
- * version's, whose start is reported then.
+ * version's made with the draft, whose start is reported then; a read
+ * holding its version's loads but none made with it drops the entry (the
+ * backend queued none).
  */
 export function jobSeen<J extends Job>(
   job: J,
@@ -1162,13 +1203,21 @@ export function jobSeen<J extends Job>(
         typeof entry.versionId !== "string"
       )
         continue;
-      const load = (seen as readonly (Seen["load"] | null | undefined)[])
-        .filter((l) => l?.id && l.versionId === entry.versionId)
+      const finished = Date.parse(entry.finishedAt),
+        ofVersion = (
+          seen as readonly (Seen["load"] | null | undefined)[]
+        ).filter((l) => l?.id && l.versionId === entry.versionId);
+      if (!ofVersion.length) continue;
+      const load = ofVersion
+        .filter(
+          (l) =>
+            Math.abs(Date.parse(l?.createdAt || "") - finished) <=
+            FIRST_DRAFT_MS,
+        )
         .at(-1);
-      if (!load?.id) continue;
       delete pending[key];
       changed = true;
-      if (pending[load.id]) continue;
+      if (!load?.id || pending[load.id]) continue;
       pending[load.id] = { job: "load", at: Date.now() };
       reportStart({ job: "load" });
     }
