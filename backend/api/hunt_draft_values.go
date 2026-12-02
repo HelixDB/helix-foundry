@@ -196,8 +196,8 @@ func (c draftCondition) listBranches(w draftWorld, typ string) ([]draftCondition
 }
 
 // warnFragments tells the person of each fragment condition (`contains`, `starts_with`) over a category whose values
-// were only partly shown, however it was written: the data's check read the values shown, so values that are not shown
-// may match it too.
+// were only partly shown or not shown at all, however it was written: the data's check read the values shown (none, for
+// a category without any), so values that are not shown may match it too.
 func (h *draftAnswer) warnFragments(w draftWorld) {
 	said := map[string]bool{}
 	h.criteria(func(_ string, c *draftCriterion) {
@@ -205,7 +205,7 @@ func (h *draftAnswer) warnFragments(w draftWorld) {
 			c.Any[i].conditions(func(typ string, cond *draftCondition) {
 				set := w.values[typ][cond.Prop]
 				var f string
-				if (cond.Op != "contains" && cond.Op != "starts_with") || len(set.Values) == 0 || set.Complete || json.Unmarshal(cond.Value, &f) != nil {
+				if (cond.Op != "contains" && cond.Op != "starts_with") || set.Complete || json.Unmarshal(cond.Value, &f) != nil {
 					return
 				}
 				note := fmt.Sprintf("criterion %q: %s %s %q was checked only against the commonest values of %s, so values that are not shown may match it too",
