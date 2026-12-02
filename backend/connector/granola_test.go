@@ -193,7 +193,8 @@ func TestGranolaConnector(t *testing.T) {
 			"/v1/notes": unauthorized, "/v1/folders": unauthorized, "/v1/spaces": unauthorized,
 		}).Discover(ctx, Source{Secret: granolaTestKey})
 		var refusedErr *RefusedError
-		if !errors.As(err, &refusedErr) || refusedErr.Message != "Granola rejected this key; check it and enter it again" {
+		var rejected *AuthError
+		if !errors.As(err, &refusedErr) || refusedErr.Message != "Granola rejected this key; check it and enter it again" || !errors.As(err, &rejected) {
 			t.Fatalf("Discover error = %v, want a rejected key", err)
 		}
 	})

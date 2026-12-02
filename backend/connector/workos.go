@@ -92,7 +92,7 @@ func (k *workosKind) Discover(ctx context.Context, src Source) (Discovery, error
 		case err != nil:
 			return false, refused(err, "could not reach WorkOS; try again")
 		case status == http.StatusUnauthorized:
-			return false, refused(nil, "WorkOS rejected this key; check it and test again")
+			return false, rejectedCredential("WorkOS", nil, "WorkOS rejected this key; check it and test again")
 		case status == http.StatusForbidden || status == http.StatusNotFound:
 			return false, nil
 		case status >= 300:
@@ -223,7 +223,7 @@ func workosRefusal(status int, err error, path string) error {
 	case err != nil:
 		return refused(err, "could not reach WorkOS; the sync will retry")
 	case status == http.StatusUnauthorized:
-		return refused(nil, "WorkOS rejected this key; update the connector")
+		return rejectedCredential("WorkOS", nil, "WorkOS rejected this key; update the connector")
 	case status == http.StatusForbidden || status == http.StatusNotFound:
 		return refused(nil, "this key can no longer read %s; check the WorkOS environment", path)
 	case status >= 300:

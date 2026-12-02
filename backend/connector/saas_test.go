@@ -204,6 +204,17 @@ func TestWorkOSConnector(t *testing.T) {
 			t.Fatalf("organization_memberships = %+v", memberships)
 		}
 	})
+	// WorkOS answers a revoked key with 401: the credential's own refusal,
+	// which a sync stops on for good.
+	t.Run("reports a rejected key", func(t *testing.T) {
+		api := newAPIServer(t, map[string]int{"/organizations": http.StatusUnauthorized}, nil)
+		_, err := kindOf(t, catalogFor(api.url), "workos").Discover(context.Background(), Source{Secret: "sk_test_abc"})
+		var refusedErr *RefusedError
+		var rejected *AuthError
+		if !errors.As(err, &refusedErr) || refusedErr.Message != "WorkOS rejected this key; check it and test again" || !errors.As(err, &rejected) {
+			t.Fatalf("Discover error = %v, want a rejected key", err)
+		}
+	})
 	// WorkOS answers 422 for /directory_groups without a directory or user.
 	t.Run("never lists directory groups without a directory", func(t *testing.T) {
 		api := newAPIServer(t, map[string]int{"/directory_groups": http.StatusUnprocessableEntity}, nil)
