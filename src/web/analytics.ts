@@ -22,9 +22,10 @@ import type {
   OntologyGenerationStatus,
   QuestionStatus,
 } from "../shared/wfe";
+import { PAUSED_QUERIES } from "../shared/wfe";
 import { cannotAnswerKind } from "../shared/foundry-ask";
 import { LOCAL } from "../shared/deployment";
-import type { DatabaseGate, WizardStepId } from "./areas/ontology/model";
+import type { WizardStepId, WorkspaceGate } from "./areas/ontology/model";
 import { sampleAnswerTiming, sampleLoadTiming } from "./areas/ontology/sample";
 import type { AgentOperation } from "./areas/agent/model";
 import type { TemplateId } from "./areas/automations/model";
@@ -212,7 +213,7 @@ export type AnalyticsEvents = {
   ontology_create_failed: { reason: "no_subscription" | Refusal };
   // Its review found the workspace's databases paused by Helix's billing
   // (its gate), so it offered billing, never a new database.
-  ontology_database_paused: { gate: DatabaseGate };
+  ontology_database_paused: { gate: WorkspaceGate };
   // Its company step: a site researched, with whether a page could be read
   // and how many questions came back, or why not; then a goal drafted from
   // it, or why not. Never the domain, the answers or the goal.
@@ -988,7 +989,7 @@ const ENDS: {
     partial: (p, l) => loadReady(p, l, "partial"),
     // Its newest job says why: a spending cap, its tables synced again
     // while it ran, Helix's billing gate pausing its database's queries
-    // (the WFE's words, as loads.tsx reads them), or else.
+    // (the WFE's words, PAUSED_QUERIES, as loadPaused reads them), or else.
     failed: (_, l) => {
       const job = l.jobs?.[0];
       trackEvent("load_failed", {
@@ -997,9 +998,7 @@ const ENDS: {
             ? "budget"
             : /synced again while this load was written/i.test(job?.error || "")
               ? "sources_changed"
-              : /queries (for this database )?are paused|tenant queries are disabled/i.test(
-                    job?.error || "",
-                  )
+              : PAUSED_QUERIES.test(job?.error || "")
                 ? "billing_paused"
                 : "error",
       });

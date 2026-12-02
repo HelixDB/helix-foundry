@@ -2,6 +2,7 @@ import type {
   ExecuteDatabaseQueryRequest,
   ExecuteDatabaseQueryResponse,
 } from "../../../shared/wfe";
+import { PAUSED_QUERIES } from "../../../shared/wfe";
 import { LOCAL } from "../../../shared/deployment";
 import { ApiError, api } from "../../api";
 import { isRecord } from "../../../shared/json";
@@ -597,7 +598,7 @@ export function queriesPaused(
 export function pausedFailure(message: string): DatabaseQueryFailure | null {
   if (/tenant queries are disabled/i.test(message))
     return failure("disabled", 400, MESSAGES.billingDisabled, 0);
-  return /queries (for this database )?are paused/i.test(message)
+  return PAUSED_QUERIES.test(message)
     ? failure(
         "disabled",
         400,

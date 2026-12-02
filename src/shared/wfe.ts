@@ -4526,6 +4526,15 @@ export type CreateTenantResponse = { tenant?: Tenant };
 /** The ErrorInfo reason of a CreateTenant refused for want of a subscription. */
 export const NO_WORKSPACE_SUBSCRIPTION = "NO_WORKSPACE_SUBSCRIPTION";
 
+/**
+ * The WFE's words for a query Helix's billing gate pauses: helixgateway's
+ * GatedQueryMessage ("queries … are paused…") or "tenant queries are
+ * disabled". It sends no reason code, so the words are the contract; a
+ * load's job keeps them as its error.
+ */
+export const PAUSED_QUERIES =
+  /queries (for this database )?are paused|tenant queries are disabled/i;
+
 /** v1DatabaseReference: a tenant (Foundry never sends a cluster). */
 export type DatabaseReference = { tenantId: string };
 

@@ -1280,7 +1280,20 @@ export function LoadPage({ loadId }: { loadId: string }) {
           />
         )}
         {paused && (j.status === "queued" || j.status === "failed") && (
-          <DatabasePaused failure={paused} />
+          <DatabasePaused
+            failure={paused}
+            then={
+              // Once queries resume, a load that gave up is loaded again.
+              j.status === "failed" &&
+              version.data?.version?.isCurrent && (
+                <LoadButton
+                  version={version.data.version}
+                  variant="secondary"
+                  label="Load again"
+                />
+              )
+            }
+          />
         )}
         {retry?.kind === "failed" && (
           <Callout

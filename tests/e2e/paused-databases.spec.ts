@@ -146,6 +146,8 @@ test("says a load's database is paused, with billing, while it waits and once it
   await expect(page.getByText(why)).toBeVisible();
   await expect(page.getByText("The load failed")).toHaveCount(0);
   await expect(page.getByText(/gave up after/)).toHaveCount(0);
+  // Once queries resume, it can be loaded again from here.
+  await expect(page.getByRole("button", { name: "Load again" })).toBeVisible();
   await expect(
     page.getByRole("grid", { name: "Jobs" }).getByText("Queries paused"),
   ).toBeVisible();

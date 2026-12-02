@@ -11,7 +11,10 @@ import { ApiError } from "@/web/api";
 import {
   LOAD_LIMITS,
   budgetStopText,
-  DATABASE_GATES,
+  WORKSPACE_GATES,
+  pausedLine,
+  workspaceGate,
+  type DatabaseGate,
   databaseChoices,
   isNoSubscription,
   chooseLoad,
@@ -143,11 +146,19 @@ describe("databases", () => {
       ["WORKSPACE_GATE_REASON_CREDIT_EXHAUSTED", "credit"],
       ["WORKSPACE_GATE_REASON_WORKSPACE_DELINQUENT", "billing"],
       ["WORKSPACE_GATE_REASON_WORKSPACE_OVER_LIMIT", "billing"],
-      ["WORKSPACE_GATE_REASON_UNSPECIFIED", "billing"],
+      // No reason is helixgateway's nil: staff paused that one database,
+      // or the enforcer hasn't written the reason yet.
+      ["WORKSPACE_GATE_REASON_UNSPECIFIED", "database"],
     ] as const)
       expect(paused({ queryState: disabled, gateReason: reason })).toBe(gate);
-    // Disabled with no reason given is still paused, for billing.
-    expect(paused({ queryState: disabled })).toBe("billing");
+    expect(paused({ queryState: disabled })).toBe("database");
+    // A reason the site doesn't know yet pauses that database alone.
+    expect(
+      paused({
+        queryState: disabled,
+        gateReason: "WORKSPACE_GATE_REASON_NEW" as Tenant["gateReason"],
+      }),
+    ).toBe("database");
     // A deleted database isn't listed, paused or not.
     expect(
       databaseChoices(
@@ -169,12 +180,29 @@ describe("databases", () => {
     // Only a lapsed plan (none, or unpaid) offers a new Foundry workspace:
     // a quota or a credit is lifted in the dashboard, never by moving.
     expect(
-      Object.entries(DATABASE_GATES)
+      Object.entries(WORKSPACE_GATES)
         .filter(([, g]) => g.lapsed)
         .map(([k]) => k),
     ).toEqual(["no_plan", "unpaid"]);
-    expect(DATABASE_GATES.no_plan.action).toBe("Choose a plan");
-    expect(DATABASE_GATES.quota.text).toContain("Turn on overage");
+    expect(WORKSPACE_GATES.no_plan.action).toBe("Choose a plan");
+    expect(WORKSPACE_GATES.quota.text).toContain("Turn on overage");
+    expect(pausedLine("credit")).toBe("Helix credit spent");
+    expect(pausedLine("database")).toBe("check billing or contact support");
+  });
+
+  it("tells the workspace's gate from a database paused alone", () => {
+    const db = (tenantId: string, paused?: DatabaseGate) => ({
+      tenantId,
+      projectId: "p1",
+      project: "Production",
+      name: tenantId,
+      ...(paused && { paused }),
+    });
+    expect(workspaceGate([])).toBeUndefined();
+    expect(workspaceGate([db("a"), db("b", "database")])).toBeUndefined();
+    expect(
+      workspaceGate([db("a", "database"), db("b", "credit"), db("c", "quota")]),
+    ).toBe("credit");
   });
 
   it("knows the WFE's refusal for want of a Helix subscription", () => {

@@ -57,7 +57,7 @@ import {
 } from "./generate-parts";
 import { goalData } from "./goal-prompt";
 import {
-  DATABASE_GATES,
+  WORKSPACE_GATES,
   STEP_COPY,
   companyDomain,
   companyFlow,
@@ -66,10 +66,12 @@ import {
   isNoSubscription,
   newDatabase,
   newOntologyWizard,
+  pausedLine,
   slugify,
   stepSummary,
+  workspaceGate,
   type CompanyFlow,
-  type DatabaseGate,
+  type WorkspaceGate,
   type DatabasePick,
   type MadeResources,
   type WizardStepId,
@@ -391,7 +393,7 @@ export function NewOntologyPage() {
   );
   // Helix's billing gate on the workspace, from its databases: a new one
   // would be paused too, so the review offers billing instead.
-  const gate = choices?.find((c) => c.paused)?.paused;
+  const gate = choices && workspaceGate(choices);
   // A read the review's database waits for that failed, for it to say so.
   const readFailed =
     (!databases.data && databases.error) ||
@@ -640,10 +642,20 @@ export function NewOntologyPage() {
   useEffect(() => {
     if (shown) trackEvent("ontology_step_shown", { step: shown, first });
   }, [shown, first]);
-  // The review's database is a new one in a workspace Helix's billing
-  // gate pauses: it offers billing, or a new Foundry workspace.
-  const gated: DatabaseGate | null =
-    (shown === "review" && database?.kind !== "existing" && gate) || null;
+  // The review in a workspace Helix's billing gate pauses, its database not
+  // yet one that takes queries (a new one, none chosen, or a paused one
+  // restored): it offers billing, or a new Foundry workspace.
+  const gated: WorkspaceGate | null =
+    (shown === "review" &&
+      gate &&
+      !(
+        database?.kind === "existing" &&
+        choices?.some(
+          (c) => c.tenantId === database.tenantId && !c.usedBy && !c.paused,
+        )
+      ) &&
+      gate) ||
+    null;
   useEffect(() => {
     if (gated) trackEvent("ontology_database_paused", { gate: gated });
   }, [gated]);
@@ -1070,9 +1082,9 @@ export function NewOntologyPage() {
               {gated && (
                 <BillingCallout
                   title="Helix has paused this workspace’s queries"
-                  text={DATABASE_GATES[gated].text}
-                  action={DATABASE_GATES[gated].action}
-                  lapsed={DATABASE_GATES[gated].lapsed}
+                  text={WORKSPACE_GATES[gated].text}
+                  action={WORKSPACE_GATES[gated].action}
+                  lapsed={WORKSPACE_GATES[gated].lapsed}
                   onExisting={
                     choices?.some((c) => !c.usedBy && !c.paused)
                       ? () => {
@@ -1118,7 +1130,7 @@ export function NewOntologyPage() {
                   <BillingCallout
                     title="A new database needs a Helix plan"
                     text="This workspace has no active Helix plan, which a database on the shared cluster needs. Choose a plan in the Helix dashboard, or create a new Foundry workspace, which comes with a free Helix plan."
-                    action="Open Helix billing"
+                    action={WORKSPACE_GATES.no_plan.action}
                     lapsed
                     onExisting={
                       choices?.some((c) => !c.usedBy && !c.paused)
@@ -1291,7 +1303,7 @@ function DatabasePanel({
     [databases.data, ontologies.data],
   );
   const projects = (databases.data || []).map((p) => p.project);
-  const gated = choices.some((c) => c.paused);
+  const gated = !!workspaceGate(choices);
   const shown = gated ? "existing" : (pick?.kind ?? "new");
   // The new database's fields, as typed or as they start.
   const fresh =
@@ -1362,7 +1374,7 @@ function DatabasePanel({
                         {c.usedBy
                           ? ` · used by ${c.usedBy}`
                           : c.paused
-                            ? ` · queries paused: ${DATABASE_GATES[c.paused].line}`
+                            ? ` · queries paused: ${pausedLine(c.paused)}`
                             : c.createdAt
                               ? ` · created ${formatRelative(c.createdAt)}`
                               : ""}

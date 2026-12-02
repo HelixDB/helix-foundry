@@ -521,7 +521,7 @@ test("says a new database needs a Helix plan once it lapsed, and offers a new Fo
   });
   await expect(callout).toBeVisible();
   await expect(
-    callout.getByRole("link", { name: "Open Helix billing" }),
+    callout.getByRole("link", { name: "Choose a plan" }),
   ).toHaveAttribute("href", /\/globex[\w-]*\/billing$/);
   // Nothing was created but the refusal, and no database to use instead.
   expect(

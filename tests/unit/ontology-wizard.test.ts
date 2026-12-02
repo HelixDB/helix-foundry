@@ -799,6 +799,46 @@ describe("newOntologyWizard", () => {
     expect(
       wiz(draft, { ...facts, databases: undefined }, "review").request,
     ).toBeNull();
+    // While gated, none chosen yet asks for an existing one only.
+    expect(
+      state({ database: { kind: "existing", tenantId: "" } }, withPaused),
+    ).toEqual({ kind: "blocked", reason: "Choose a database." });
+    expect(state({ database: { kind: "existing", tenantId: "" } })).toEqual({
+      kind: "blocked",
+      reason: "Choose a database, or create a new one.",
+    });
+  });
+
+  it("refuses a database paused alone, and nothing else for it", () => {
+    const alone = {
+      databases: [
+        ...facts.databases!,
+        {
+          tenantId: "t3",
+          projectId: "p1",
+          project: "Production",
+          name: "ledger",
+          paused: "database" as const,
+        },
+      ],
+    };
+    expect(
+      state({ database: { kind: "existing", tenantId: "t3" } }, alone),
+    ).toEqual({
+      kind: "blocked",
+      reason:
+        "ledger’s queries are paused: check billing or contact support. Choose another.",
+    });
+    // A new database isn't gated by it.
+    expect(
+      wiz(draft, { ...facts, ...alone }, "review").request?.database.kind,
+    ).toBe("new");
+    expect(
+      state({ database: { kind: "existing", tenantId: "" } }, alone),
+    ).toEqual({
+      kind: "blocked",
+      reason: "Choose a database, or create a new one.",
+    });
   });
 
   it("sends what every step chose, trimmed", () => {
