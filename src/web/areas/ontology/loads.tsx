@@ -22,7 +22,7 @@ import type {
   GraphJob,
   OntologyVersion,
 } from "../../../shared/wfe";
-import { ApiError, sentence } from "../../api";
+import { ApiError, capitalised, sentence } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -292,8 +292,7 @@ export function LoadButton({
       setOpen(false);
       navigate(paths.load(o, load.id));
     } catch (e) {
-      const message = (e as Error).message;
-      setError(message.charAt(0).toUpperCase() + message.slice(1) + ".");
+      setError(sentence((e as Error).message));
     } finally {
       setPending(false);
     }
@@ -722,8 +721,7 @@ export function LoadsSection() {
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
       setPending(null);
     } catch (e) {
-      const message = (e as Error).message;
-      setError(message.charAt(0).toUpperCase() + message.slice(1) + ".");
+      setError(sentence((e as Error).message));
     } finally {
       setBusy("");
     }
@@ -1104,8 +1102,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
       notify("Stopping the lookups");
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
     } catch (err) {
-      const message = (err as Error).message;
-      notify(message.charAt(0).toUpperCase() + message.slice(1), true);
+      notify(capitalised((err as Error).message), true);
     } finally {
       setStopping(false);
     }
@@ -1307,9 +1304,7 @@ export function LoadPage({ loadId }: { loadId: string }) {
           <Callout
             icon={RotateCcw}
             title="An attempt failed. Helix will try again"
-            text={
-              retry.reason.charAt(0).toUpperCase() + retry.reason.slice(1) + "."
-            }
+            text={sentence(retry.reason)}
           />
         )}
         {j.status === "failed" && !paused && (

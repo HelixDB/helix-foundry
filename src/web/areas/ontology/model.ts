@@ -27,7 +27,7 @@ import type {
 } from "../../../shared/wfe";
 import { LOCAL } from "../../../shared/deployment";
 import { NO_WORKSPACE_SUBSCRIPTION } from "../../../shared/wfe";
-import { ApiError } from "../../api";
+import { ApiError, sentence } from "../../api";
 import type { Status } from "../../kit";
 import { formatNumber, plural } from "../../kit/util";
 import {
@@ -1874,7 +1874,7 @@ export const LOAD_LIMITS = {
  * // "The load spent its $20.00 cap."
  */
 export function budgetStopText(j: GraphJob): string {
-  if (j.error) return j.error.charAt(0).toUpperCase() + j.error.slice(1) + ".";
+  if (j.error) return sentence(j.error);
   return `It read ${plural(j.progress?.documentsDone || 0, "document")} before reaching a spending cap ($${LOAD_LIMITS.jobUsd} a load, $${LOAD_LIMITS.monthUsd} a workspace a month). What it read is in the database; the documents it didn’t reach are read once it is current and the month has budget.`;
 }
 

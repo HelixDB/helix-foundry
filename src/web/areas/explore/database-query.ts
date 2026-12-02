@@ -4,7 +4,7 @@ import type {
 } from "../../../shared/wfe";
 import { PAUSED_QUERIES } from "../../../shared/wfe";
 import { LOCAL } from "../../../shared/deployment";
-import { ApiError, api } from "../../api";
+import { ApiError, api, sentence } from "../../api";
 import { isRecord } from "../../../shared/json";
 
 // Runs v3 dynamic read queries against an ontology's database with the
@@ -599,12 +599,7 @@ export function pausedFailure(message: string): DatabaseQueryFailure | null {
   if (/tenant queries are disabled/i.test(message))
     return failure("disabled", 400, MESSAGES.billingDisabled, 0);
   return PAUSED_QUERIES.test(message)
-    ? failure(
-        "disabled",
-        400,
-        `${message.charAt(0).toUpperCase()}${message.slice(1)}.`,
-        0,
-      )
+    ? failure("disabled", 400, sentence(message), 0)
     : null;
 }
 

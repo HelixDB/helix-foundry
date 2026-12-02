@@ -470,7 +470,7 @@ export function SampleTour() {
       await qc.invalidateQueries({ queryKey: [id, "ontologies"] });
     } catch (e) {
       const message = (e as Error).message || "it stopped";
-      setError(message.charAt(0).toUpperCase() + message.slice(1) + ".");
+      setError(sentence(message));
     }
   };
   const run = () => {

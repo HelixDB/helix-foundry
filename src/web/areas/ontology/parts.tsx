@@ -30,7 +30,7 @@ import {
   useNow,
   type Status,
 } from "../../kit";
-import { sentence } from "../../api";
+import { capitalised, sentence } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { SettingsLinked } from "../workspace/ai-gate";
@@ -405,8 +405,7 @@ export function MakeCurrent({
       setConfirming(false);
     } catch (e) {
       // A stale pointer (someone moved it) says so; the reload shows why.
-      const message = (e as Error).message;
-      notify(message.charAt(0).toUpperCase() + message.slice(1), true);
+      notify(capitalised((e as Error).message), true);
       setConfirming(false);
     } finally {
       setPending(false);

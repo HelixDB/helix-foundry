@@ -1208,7 +1208,7 @@ export function ConnectionForm({
         {!!discovered?.warnings?.length && (
           <ul className="span2 small dc-warnings" aria-label="Warnings">
             {discovered.warnings.map((w) => (
-              <li key={w}>{w.charAt(0).toUpperCase() + w.slice(1)}.</li>
+              <li key={w}>{sentence(w)}</li>
             ))}
           </ul>
         )}

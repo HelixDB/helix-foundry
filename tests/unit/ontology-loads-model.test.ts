@@ -314,6 +314,15 @@ describe("loads", () => {
     ).toBe(
       "The API source Support notes spent its $5.00 of this month's extraction by work no one started; its newest pieces wait for next month or a load a person starts.",
     );
+    // An error that starts with a file's name keeps it as written.
+    expect(
+      budgetStopText(
+        job({
+          status: "budget_exhausted",
+          error: "contract.md: reading it would pass the load's $20.00 cap",
+        }),
+      ),
+    ).toBe("contract.md: reading it would pass the load's $20.00 cap.");
     // A job that says nothing (an older backend) gets the caps it may have
     // reached, with what it read.
     const caps = (documentsDone?: number) =>
