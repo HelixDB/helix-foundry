@@ -31,13 +31,16 @@ const assets = `/pdfjs/${version}`;
 // GlobalWorkerOptions.workerPort) is the document's: its destroy marks the
 // worker as being destroyed, and pdf.js throws on the next open until that
 // is done, which a new render opening the PDF again at once always hit.
+// A worker that fails to load or errors is dropped and ended, so the next
+// PDF starts another instead of waiting on it for the life of the tab.
 let worker: PDFWorker | undefined;
 
 /**
  * Opens a PDF's bytes on the tab's one pdf.js worker. The task's destroy
  * ends this document and never the worker, so another open may follow it at
  * once. pdf.js moves what it is given to its worker, so it gets a copy:
- * bytes stay the caller's (the query cache's).
+ * bytes stay the caller's (the query cache's). A worker that errors (its
+ * script failed to load, say) is ended, and the next open starts another.
  *
  * @example
  * const task = openPdf(bytes);
@@ -45,12 +48,19 @@ let worker: PDFWorker | undefined;
  * void task.destroy().catch(() => {}); // openPdf(bytes) works again at once
  */
 export function openPdf(bytes: Uint8Array): PDFDocumentLoadingTask {
-  worker ??= PDFWorker.create({
-    port: new Worker(
-      new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url),
-      { type: "module" },
-    ),
-  });
+  if (!worker) {
+    const port = new Worker(
+        new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url),
+        { type: "module" },
+      ),
+      opened = PDFWorker.create({ port });
+    port.addEventListener("error", () => {
+      if (worker === opened) worker = undefined;
+      opened.destroy();
+      port.terminate();
+    });
+    worker = opened;
+  }
   return getDocument({
     data: bytes.slice(),
     worker,

@@ -183,6 +183,55 @@ describe("opening a PDF", () => {
     // The caller's bytes are copied, never moved to the worker.
     expect(new TextDecoder().decode(bytes)).toBe("%PDF-1.7");
   });
+
+  it("ends a worker that errors, and opens the next PDF on a new one", async () => {
+    // A fresh module, so its worker is this test's.
+    vi.resetModules();
+    const workers: {
+      terminated: boolean;
+      errors: (() => void)[];
+    }[] = [];
+    vi.stubGlobal(
+      "Worker",
+      class {
+        terminated = false;
+        errors: (() => void)[] = [];
+        constructor() {
+          workers.push(this);
+        }
+        postMessage() {}
+        addEventListener(type: string, listener: () => void) {
+          if (type === "error") this.errors.push(listener);
+        }
+        removeEventListener() {}
+        terminate() {
+          this.terminated = true;
+        }
+      },
+    );
+    const { openPdf: open } = await import("@/web/areas/documents/pdf"),
+      bytes = new TextEncoder().encode("%PDF-1.7");
+    open(bytes)
+      .destroy()
+      .catch(() => {});
+    open(bytes)
+      .destroy()
+      .catch(() => {});
+    expect(workers).toHaveLength(1);
+    // Its script failed to load (a missing chunk, a CSP refusal).
+    workers[0].errors.forEach((listener) => listener());
+    expect(workers[0].terminated).toBe(true);
+    const next = open(bytes);
+    expect(next.destroyed).toBe(false);
+    next.destroy().catch(() => {});
+    expect(workers.map((w) => w.terminated)).toEqual([true, false]);
+    // A late error from the ended worker leaves the new one be.
+    workers[0].errors.forEach((listener) => listener());
+    open(bytes)
+      .destroy()
+      .catch(() => {});
+    expect(workers.map((w) => w.terminated)).toEqual([true, false]);
+  });
 });
 
 describe("a PDF's text", () => {

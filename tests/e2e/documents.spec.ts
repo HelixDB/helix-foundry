@@ -503,8 +503,8 @@ test("keeps a PDF's pages through a rename and quick switches between its text a
   await expect(firstPage).toBeVisible();
   await expect(page.getByRole("img", { name: "Page 2 of 2" })).toBeVisible();
 
-  // A rename refreshes every query while the pages are open; the pages
-  // stay, opened on the same worker.
+  // A rename refreshes every query while the pages are open; the bytes are
+  // static, so nothing is fetched or opened again and the pages stay.
   await dataTree(page)
     .getByRole("button", { name: "Rename terms.pdf" })
     .click();
@@ -515,8 +515,9 @@ test("keeps a PDF's pages through a rename and quick switches between its text a
   ).toBeVisible();
   await expect(firstPage).toBeVisible();
 
-  // Each switch back to Pages opens the PDF again, while the last open's
-  // teardown may still be running: nothing crashes.
+  // Each switch back to Pages opens the PDF again: nothing crashes. Clicks
+  // are slower than a teardown, so this doesn't race the worker; the unit
+  // test "opening a PDF" (document-viewers.test.ts) opens again at once.
   for (const name of ["Text", "Pages", "Text", "Pages", "Text", "Pages"])
     await view.getByRole("radio", { name }).click();
   await expect(page).toHaveURL(/[?&]view=pages$/);
