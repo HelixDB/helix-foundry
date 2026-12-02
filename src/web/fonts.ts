@@ -7,11 +7,15 @@ import localFont from "next/font/local";
  * a root layout puts it on <html>.
  *
  * Only the faces the CSS asks for, each preloaded so it is in before the
- * client-only app paints: 400, 500, 600 and 700 (the CSS's in-between
- * weights, 350 to 650, take the nearest by CSS's matching), and 400 italic. Each file is cut to the Latin script and the
- * punctuation, arrows and symbols the app writes (U+0000-024F, U+0300-036F,
- * U+1E00-1EFF, U+2000-206F and a few signs), about 15 KB a face; any other
- * character falls back to the system monospace. Without the metric-adjusted
+ * client-only app paints: 400, 500, 600 and 700, and 400 italic. The CSS's
+ * in-between weights draw with a face by CSS's font matching: 350 with 400,
+ * 450 with 500, 550 with 600 and 650 with 700. A heavier italic (bold
+ * emphasis in a rendered Markdown document) is the browser's bold made from
+ * 400 italic: rare enough not to preload a face for. Each file is cut to the
+ * Latin script and the punctuation, arrows and symbols the app writes
+ * (U+0000-024F, U+0300-036F, U+1E00-1EFF, U+2000-206F and a few signs),
+ * about 15 KB a face; any other character falls back to the system
+ * monospace. Without the metric-adjusted
  * Arial next/font adds by default, workspace.css's `ui-monospace, Menlo, …`
  * is the fallback, so a late face swaps one monospace for another and text
  * keeps its wrapping.
