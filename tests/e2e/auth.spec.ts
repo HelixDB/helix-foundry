@@ -18,6 +18,16 @@ import {
 /** What the main page, Founder's, asks of a new chat on Customer contracts. */
 const HELLO = "What do you want to know about Customer contracts?";
 
+/**
+ * The page's own alert. Next's route announcer is a role=alert too, empty on
+ * a client navigation and holding the page's title after a reload.
+ */
+const pageAlert = (page: Page) =>
+  page
+    .getByRole("alert")
+    .and(page.locator(":not(#__next-route-announcer__)"))
+    .filter({ hasText: /./ });
+
 test("signs in and returns to the page it came from", async ({ page }) => {
   await page.goto("/data");
   await expect(page).toHaveURL(/\/login\?return_to=%2Fdata$/);
@@ -87,13 +97,12 @@ test("explains a sign-in that did not finish", async ({ page }) => {
   // A browser that lost the sign-in's cookie: an app's built-in browser, often.
   await page.goto("/login/callback?code=nope&state=unknown");
   await expect(page).toHaveURL(/\/login\?error=missing_flow_cookie$/);
-  // (Next's route announcer is an empty role=alert too.)
-  await expect(page.getByRole("alert").filter({ hasText: /./ })).toContainText(
+  await expect(pageAlert(page)).toContainText(
     "This browser lost the sign-in it started",
   );
   // An exchange the WFE refuses says so in its own words.
   await page.goto("/login?error=code_exchange_failed");
-  await expect(page.getByRole("alert").filter({ hasText: /./ })).toContainText(
+  await expect(pageAlert(page)).toContainText(
     "The sign-in link expired or was already used",
   );
   // And the sign-in page still works from there: it opens the main page,
@@ -178,9 +187,7 @@ test.describe("in an app's built-in browser", () => {
 test("explains a sign-in that could not start", async ({ page }) => {
   await page.goto("/auth/login?provider=nope&return_to=%2Fdata");
   await expect(page).toHaveURL(/\/login\?error=request$/);
-  await expect(page.getByRole("alert").filter({ hasText: /./ })).toContainText(
-    "Sign-in couldn’t start",
-  );
+  await expect(pageAlert(page)).toContainText("Sign-in couldn’t start");
   await expect(
     page.getByRole("button", { name: "Continue with GitHub" }),
   ).toBeEnabled();
@@ -213,7 +220,7 @@ test("says when this environment refuses the account", async ({ page }) => {
   await page.getByLabel("Email").fill("ada@example.com");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page).toHaveURL(/\/login\?error=denied$/);
-  await expect(page.getByRole("alert").filter({ hasText: /./ })).toContainText(
+  await expect(pageAlert(page)).toContainText(
     "This account can’t sign in here",
   );
   expect(await sessionCookie(page)).toBeUndefined();
@@ -262,9 +269,7 @@ test("asks for the code WorkOS emailed before signing in an unverified address",
     submit = page.getByRole("button", { name: "Verify email" });
   await code.fill("111111");
   await submit.click();
-  await expect(page.getByRole("alert").filter({ hasText: /./ })).toContainText(
-    "That code isn’t right",
-  );
+  await expect(pageAlert(page)).toContainText("That code isn’t right");
   await code.fill("424242");
   await submit.click();
   // Signed in, back where it started: a new user, so with no workspace yet.
@@ -300,9 +305,7 @@ test("starts again once the sign-in waiting for its code has ended", async ({
   await page.context().clearCookies();
   await page.reload();
   await expect(page).toHaveURL(/\/login\?error=verify$/);
-  await expect(page.getByRole("alert").filter({ hasText: /./ })).toContainText(
-    "Your email isn’t verified yet.",
-  );
+  await expect(pageAlert(page)).toContainText("Your email isn’t verified yet.");
 
   // The WFE forgot it (its ten minutes ran out): the same, keeping where to
   // land, and a new sign-in from there asks for a new code.
@@ -389,14 +392,14 @@ test("creates an account with a password, verifying its email", async ({
   await email.fill("ada@example.com");
   await password.fill("a-long-password");
   await create.click();
-  await expect(page.getByRole("alert").filter({ hasText: /./ })).toHaveText(
+  await expect(pageAlert(page)).toHaveText(
     "An account already uses this email. Sign in instead, or reset its password.",
   );
   // WorkOS's rules, in its words.
   await email.fill("grace@example.com");
   await password.fill("short");
   await create.click();
-  await expect(page.getByRole("alert").filter({ hasText: /./ })).toHaveText(
+  await expect(pageAlert(page)).toHaveText(
     "Password must be at least 10 characters long.",
   );
   await password.fill("a-long-password");
@@ -458,9 +461,7 @@ test("resets a password from the emailed link", async ({ page }) => {
   await expect(page).toHaveURL(/\/login\/reset$/);
   await page.getByLabel("New password").fill("a-brand-new-password");
   await page.getByRole("button", { name: "Change password" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: /./ })).toHaveText(
-    "Reset link is invalid or expired.",
-  );
+  await expect(pageAlert(page)).toHaveText("Reset link is invalid or expired.");
 
   // The emailed one: its token never shows in the page's URL.
   await page.goto(`/reset-password?token=${resets[0]!.token}`);
@@ -472,7 +473,7 @@ test("resets a password from the emailed link", async ({ page }) => {
   // Too short, in WorkOS's words; the token stays for another try.
   await page.getByLabel("New password").fill("short");
   await page.getByRole("button", { name: "Change password" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: /./ })).toHaveText(
+  await expect(pageAlert(page)).toHaveText(
     "Password must be at least 10 characters long.",
   );
   await page.getByLabel("New password").fill("a-brand-new-password");
@@ -658,8 +659,7 @@ test("signs out from the workspace picker and a failed load", async ({
     route.fulfill({ status: 503, body: "{}" }),
   );
   await page.reload();
-  // (Next's route announcer is an empty role=alert too.)
-  await expect(page.getByRole("alert").filter({ hasText: /./ })).toContainText(
+  await expect(pageAlert(page)).toContainText(
     "Couldn’t load your workspaces.",
     { timeout: 10_000 },
   );

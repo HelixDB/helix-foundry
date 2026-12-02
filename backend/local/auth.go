@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/local/directory"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/store"
@@ -29,21 +30,9 @@ type Ontologies interface {
 	GetFoundryOntology(ctx context.Context, workspaceID, id string) (*model.FoundryOntology, error)
 }
 
-// Authenticator is a standalone install's front end, as a gRPC interceptor
-// (endpoint.ServerInterceptors). Its callers are the Foundry site and the
-// owner's agents, through MCP and HTTP Ask (IntegrationHandler): each sends
-// the site token as its bearer for the install's owner. For each call it:
-//
-//  1. lets the health service's methods through, as they are;
-//  2. refuses a call without the site token: Unauthenticated, before any
-//     handler runs;
-//  3. refuses a method the install does not serve (methods): FailedPrecondition,
-//     reason LOCAL_MODE_UNSUPPORTED;
-//  4. checks what the method's request names, as a hosted front end's
-//     authorization does: a workspace the owner has (PermissionDenied
-//     otherwise), and a database or ontology of it (NotFound otherwise);
-//  5. runs the handler as the owner: a ports.Actor of SourceUser, with every
-//     project of the request's workspace in its query scopes.
+// Authenticator authenticates the site token as the owner and service
+// credentials as source grantees. Each RPC is checked against the install's
+// allowlist and workspace; Foundry checks source grants in its handlers.
 type Authenticator struct {
 	digest     [sha256.Size]byte
 	directory  Directory
@@ -51,8 +40,8 @@ type Authenticator struct {
 	logger     *slog.Logger
 }
 
-// NewAuthenticator accepts exactly token, at least MinSiteToken bytes, as
-// the owner of directory's workspaces.
+// NewAuthenticator accepts token, at least MinSiteToken bytes, as the owner
+// of directory's workspaces, and the directory's scoped service credentials.
 func NewAuthenticator(token string, directory Directory, ontologies Ontologies, logger *slog.Logger) (*Authenticator, error) {
 	if len(token) < MinSiteToken {
 		return nil, errors.New("local: the site token must be at least 32 bytes")
@@ -93,43 +82,67 @@ func (a *Authenticator) gate(ctx context.Context, method string, req any) (conte
 	if healthMethods[method] {
 		return ctx, nil
 	}
-	if !a.verify(ctx) {
-		a.logger.Warn("local: the call has no site token", "method", method)
-		return nil, rejected("invalid token")
-	}
-	owner, err := a.directory.Owner(ctx)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, rejected("identity no longer exists")
-	}
+	ctx, err := a.authenticate(ctx)
 	if err != nil {
-		a.logger.Error("local: read the owner", "method", method, "err", err)
-		return nil, status.Error(codes.Internal, "auth hydrate failed")
+		return nil, err
 	}
 	check, served := methods[method]
 	if !served {
 		return nil, unsupported(method)
 	}
+	actor, _ := ports.ActorFrom(ctx)
+	if actor.Source == ports.SourceGrantee {
+		r, ok := req.(interface{ GetWorkspaceId() string })
+		if !access.GranteeAdmits(method) || !ok || r.GetWorkspaceId() != actor.WorkspaceID {
+			return nil, status.Error(codes.PermissionDenied, "source grants don't allow this call")
+		}
+	}
 	workspaceID, err := a.authorize(ctx, check, req)
 	if err != nil {
 		return nil, err
 	}
-	return ports.WithActor(ctx, ports.Actor{
-		Source: ports.SourceUser, UserID: owner.ID, WorkspaceID: workspaceID,
-		QueryRead: ports.AllProjects(), QueryWrite: ports.AllProjects(),
-	}), nil
+	actor.WorkspaceID = workspaceID
+	return ports.WithActor(ctx, actor), nil
 }
 
-// verify compares the bearer's digest with the token's in constant time, so
-// a wrong token reveals neither the right one's length nor a shared prefix.
-func (a *Authenticator) verify(ctx context.Context) bool {
+// authenticate discards any supplied actor and resolves only the bearer.
+func (a *Authenticator) authenticate(ctx context.Context) (context.Context, error) {
 	md, _ := metadata.FromIncomingContext(ctx)
 	values := md.Get("authorization")
 	const prefix = "bearer "
 	if len(values) == 0 || len(values[0]) < len(prefix) || !strings.EqualFold(values[0][:len(prefix)], prefix) {
-		return false
+		return nil, rejected("invalid token")
 	}
-	got := sha256.Sum256([]byte(strings.TrimSpace(values[0][len(prefix):])))
-	return subtle.ConstantTimeCompare(got[:], a.digest[:]) == 1
+	// grpc-gateway forwards Authorization twice; differing bearers are ambiguous.
+	for _, value := range values[1:] {
+		if value != values[0] {
+			return nil, rejected("invalid token")
+		}
+	}
+	token := strings.TrimSpace(values[0][len(prefix):])
+	got := sha256.Sum256([]byte(token))
+	if subtle.ConstantTimeCompare(got[:], a.digest[:]) != 1 {
+		credential, err := a.directory.AuthenticateServiceCredential(ctx, token)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			return nil, rejected("invalid token")
+		case err != nil:
+			a.logger.Error("local: authenticate service credential", "err", err)
+			return nil, status.Error(codes.Internal, "auth hydrate failed")
+		}
+		return ports.WithActor(ctx, ports.Actor{Source: ports.SourceGrantee,
+			ServiceCredentialID: credential.ID, WorkspaceID: credential.WorkspaceID}), nil
+	}
+	owner, err := a.directory.Owner(ctx)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, rejected("identity no longer exists")
+	case err != nil:
+		a.logger.Error("local: read the owner", "err", err)
+		return nil, status.Error(codes.Internal, "auth hydrate failed")
+	}
+	return ports.WithActor(ctx, ports.Actor{Source: ports.SourceUser, UserID: owner.ID,
+		QueryRead: ports.AllProjects(), QueryWrite: ports.AllProjects()}), nil
 }
 
 // authorize checks what req names for check, and returns its workspace.

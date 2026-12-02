@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/helixdb/helix-foundry/backend/local/directory"
 	directoryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/directory/v1"
 	"github.com/helixdb/helix-foundry/backend/ports"
 )
@@ -234,5 +235,60 @@ func TestMethods(t *testing.T) {
 		if !directory && c == checkHandler {
 			t.Errorf("%s checks nothing", method)
 		}
+	}
+}
+
+func TestAuthenticatorServiceCredentials(t *testing.T) {
+	dir := testDirectory()
+	dir.credentials = map[string]directory.ServiceCredential{"scoped-token": {ID: "credential-1", WorkspaceID: "ws"}}
+	a := newAuth(t, dir)
+	ctx := bearer("Bearer scoped-token")
+	ctx = ports.WithActor(ctx, ports.Actor{Source: ports.SourceUser, UserID: "owner", QueryRead: ports.AllProjects()})
+	got, err := call(a, ctx, foundry("ListFoundryDocuments"), request{workspace: "ws"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Source != ports.SourceGrantee || got.ServiceCredentialID != "credential-1" || got.UserID != "" || got.WorkspaceID != "ws" ||
+		got.QueryRead.All() || got.QueryWrite.All() || len(got.QueryRead.Projects()) != 0 || len(got.QueryWrite.Projects()) != 0 {
+		t.Fatalf("credential acquired owner scopes: %+v", got)
+	}
+	for name, tc := range map[string]struct {
+		method string
+		req    any
+	}{
+		"another workspace": {foundry("ListFoundryDocuments"), request{workspace: "gone"}},
+		"no workspace":      {foundry("ListFoundryDocuments"), request{}},
+		"mutation":          {foundry("CreateFoundryDocument"), request{workspace: "ws"}},
+		"raw queries":       {directoryv1.DirectoryService_ExecuteDatabaseReadQuery_FullMethodName, request{workspace: "ws"}},
+		"owner discovery":   {directoryv1.DirectoryService_Whoami_FullMethodName, &directoryv1.WhoamiRequest{}},
+		"grant mutation":    {foundry("SetFoundryAccessGrants"), request{workspace: "ws"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := call(a, ctx, tc.method, tc.req)
+			if status.Code(err) != codes.PermissionDenied {
+				t.Fatalf("credential was not denied: %v", err)
+			}
+		})
+	}
+	delete(dir.credentials, "scoped-token")
+	if _, err := call(a, ctx, foundry("ListFoundryDocuments"), request{workspace: "ws"}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("revoked credential: %v", err)
+	}
+}
+
+func TestAuthenticatorRefusesMultipleBearers(t *testing.T) {
+	a := newAuth(t, testDirectory())
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token, "authorization", "Bearer other"))
+	if _, err := call(a, ctx, foundry("ListFoundryDocuments"), request{workspace: "ws"}); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("multiple bearers: %v", err)
+	}
+}
+
+func TestAuthenticatorAcceptsTheGatewaysRepeatedBearer(t *testing.T) {
+	a := newAuth(t, testDirectory())
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+token, "authorization", "Bearer "+token))
+	_, err := call(a, ctx, foundry("ListFoundryDocuments"), request{workspace: "ws"})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

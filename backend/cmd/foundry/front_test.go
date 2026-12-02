@@ -381,3 +381,44 @@ func TestFrontHealth(t *testing.T) {
 		t.Fatalf("health = %v, %v", resp, err)
 	}
 }
+
+func TestFrontCredentialsNeverCache(t *testing.T) {
+	rest, _, _, _ := startFront(t, "http://helix")
+	var workspace struct{ ID string }
+	if code := call(t, "POST", rest+"/v1/workspaces", siteToken, map[string]any{"slug": "credentials", "region": "local"}, &workspace); code != http.StatusOK {
+		t.Fatalf("create workspace: %d", code)
+	}
+	root := rest + "/v1/workspaces/" + workspace.ID + "/service-credentials"
+	var credential struct{ Credential struct{ ID string } }
+	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
+		url := root
+		var body io.Reader
+		if method == http.MethodPost {
+			body = strings.NewReader(`{"name":"Cache test"}`)
+		}
+		if method == http.MethodDelete {
+			url += "/" + credential.Credential.ID
+		}
+		req, err := http.NewRequest(method, url, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+siteToken)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != "no-store" {
+			_ = resp.Body.Close()
+			t.Fatalf("%s: status %d, Cache-Control %q", method, resp.StatusCode, resp.Header.Get("Cache-Control"))
+		}
+		if method == http.MethodPost {
+			if err := json.NewDecoder(resp.Body).Decode(&credential); err != nil {
+				_ = resp.Body.Close()
+				t.Fatal(err)
+			}
+		}
+		_ = resp.Body.Close()
+	}
+}

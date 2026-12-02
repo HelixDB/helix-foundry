@@ -340,6 +340,109 @@
           "WfeService"
         ]
       }
+    },
+    "/v1/workspaces/{workspaceId}/service-credentials": {
+      "get": {
+        "operationId": "WfeService_ListServiceCredentials",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/helixwfev1ListServiceCredentialsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "WfeService"
+        ]
+      },
+      "post": {
+        "operationId": "WfeService_CreateServiceCredential",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/helixwfev1CreateServiceCredentialResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/v1WfeServiceCreateServiceCredentialBody"
+            }
+          }
+        ],
+        "tags": [
+          "WfeService"
+        ]
+      }
+    },
+    "/v1/workspaces/{workspaceId}/service-credentials/{id}": {
+      "delete": {
+        "operationId": "WfeService_RevokeServiceCredential",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "type": "object",
+              "properties": {}
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "WfeService"
+        ]
+      }
     }
   },
   "definitions": {
@@ -868,6 +971,154 @@
         "aiInsightsEnabled": {
           "type": "boolean",
           "description": "Deterministic query diagnostics remain available when disabled. This\nsetting only controls creation of new AI recommendations."
+        }
+      }
+    },
+    "v1WfeServiceCreateServiceCredentialBody": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1ServiceCredentialGrant"
+          }
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "v1ServiceCredentialGrant": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/v1ServiceCredentialPermission"
+          }
+        }
+      }
+    },
+    "v1ServiceCredentialPermission": {
+      "type": "string",
+      "enum": [
+        "SERVICE_CREDENTIAL_PERMISSION_UNSPECIFIED",
+        "SERVICE_CREDENTIAL_PERMISSION_PROJECT_READ",
+        "SERVICE_CREDENTIAL_PERMISSION_PROJECT_WRITE",
+        "SERVICE_CREDENTIAL_PERMISSION_DATABASE_QUERY_READ",
+        "SERVICE_CREDENTIAL_PERMISSION_DATABASE_QUERY_WRITE"
+      ],
+      "default": "SERVICE_CREDENTIAL_PERMISSION_UNSPECIFIED"
+    },
+    "helixwfev1CreateServiceCredentialResponse": {
+      "type": "object",
+      "properties": {
+        "credential": {
+          "$ref": "#/definitions/v1ServiceCredential"
+        },
+        "token": {
+          "type": "string"
+        }
+      }
+    },
+    "v1ServiceCredential": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "tokenPrefix": {
+          "type": "string"
+        },
+        "workspaceOwner": {
+          "$ref": "#/definitions/v1WorkspaceServiceCredentialOwner"
+        },
+        "legacyReportOwner": {
+          "$ref": "#/definitions/v1LegacyReportServiceCredentialOwner"
+        },
+        "grants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1ServiceCredentialGrant"
+          }
+        },
+        "createdBy": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "revokedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastUsedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "timestamps": {
+          "$ref": "#/definitions/v1Timestamps"
+        }
+      }
+    },
+    "v1LegacyReportServiceCredentialOwner": {
+      "type": "object",
+      "properties": {
+        "createdBy": {
+          "type": "string"
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1ReportKeyScope"
+          }
+        }
+      },
+      "description": "LegacyReportServiceCredentialOwner describes old multi-workspace report\ntokens. No API may mint this owner variant or expand its read-only scopes."
+    },
+    "v1ReportKeyScope": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        }
+      },
+      "description": "ReportKeyScope is one grant on a report API key. An empty project_id\nmeans every project in the workspace."
+    },
+    "v1WorkspaceServiceCredentialOwner": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        }
+      }
+    },
+    "helixwfev1ListServiceCredentialsResponse": {
+      "type": "object",
+      "properties": {
+        "credentials": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1ServiceCredential"
+          }
         }
       }
     }

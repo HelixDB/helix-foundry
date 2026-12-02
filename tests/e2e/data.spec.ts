@@ -373,7 +373,7 @@ test("connects Databuddy with the websites chosen and its days of history", asyn
   await websites.fill("web_acme");
   await dialog(page).getByLabel("Days of history").fill("30");
   await dialog(page).getByRole("button", { name: "Test connection" }).click();
-  await expect(objects.getByRole("listitem")).toHaveCount(7);
+  await expect(objects.getByRole("listitem")).toHaveCount(9);
   await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
   await dialog(page)
     .getByRole("button", { name: /^Open / })
@@ -390,7 +390,7 @@ test("connects Databuddy with the websites chosen and its days of history", asyn
   );
   await expect(
     page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
-  ).toHaveCount(7);
+  ).toHaveCount(9);
   for (const body of bodies) expect(body).not.toContain(key);
 });
 

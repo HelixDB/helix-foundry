@@ -246,3 +246,15 @@ func TestLocalMCPDeclaresAndAnswersTasks(t *testing.T) {
 	unknown := call("tasks/get", map[string]any{"taskId": "nothing"})["error"].(map[string]any)
 	assert.EqualValues(t, -32602, unknown["code"])
 }
+
+func TestIntegrationHandlerRefusesMultipleBearers(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	auth := newAuth(t, testDirectory())
+	handler := IntegrationHandler(auth, nil, nil, config.DocumentsConfig{}, true, "http://localhost:3000", nil, logger)
+	r := httptest.NewRequest("POST", "http://localhost:8081/mcp", nil)
+	r.Header.Add("Authorization", "Bearer "+token)
+	r.Header.Add("Authorization", "Bearer another-token")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	assertRefusal(t, w, http.StatusUnauthorized, "unauthenticated")
+}

@@ -286,8 +286,8 @@ test("makes an API source in the onboarding wizard and drafts from its pieces", 
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Skip" }).click();
   await expect(
-    page.getByText("Order lines (mappings)", { exact: true }),
-  ).toBeVisible();
+    page.getByRole("button", { name: "Edit Your data" }),
+  ).toHaveAttribute("title", "Order lines (mappings)");
   const sent = page.waitForRequest(/:generate$/);
   await page.getByRole("button", { name: "Create and generate" }).click();
   const body = (await sent).postDataJSON();
@@ -691,8 +691,8 @@ test("chooses an API source's text field in the onboarding wizard, and drafts fr
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Skip" }).click();
   await expect(
-    page.getByText("Replies (extraction)", { exact: true }),
-  ).toBeVisible();
+    page.getByRole("button", { name: "Edit Your data" }),
+  ).toHaveAttribute("title", "Replies (extraction)");
   const sent = page.waitForRequest(/:generate$/);
   await page.getByRole("button", { name: "Create and generate" }).click();
   const body = (await sent).postDataJSON();
