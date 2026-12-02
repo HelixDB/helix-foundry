@@ -26,9 +26,9 @@ test("follows a load from any page with its step and bar, then says it ended", a
   page,
 }) => {
   await signIn(page);
-  await mock.configure({ loadStepMs: 2500 });
+  await mock.configure({ loadStepMs: 2500, askStepMs: 150 });
   // The contract in General gives the Analyst the facts its first question
-  // asks about.
+  // asks about, and the answer reads them in several steps.
   await uploadInData(page, [file("contract.md", CONTRACT)]);
   await makeContractsCurrent(page);
   await startContractsLoad(page);
