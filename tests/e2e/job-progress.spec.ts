@@ -74,12 +74,12 @@ test("follows a load from any page with its step and bar, then says it ended", a
     .getByRole("group", { name: "Suggested questions" })
     .getByRole("button", { name: suggested })
     .click();
-  // An Analyst question, answered in place; the questions stay with it.
+  // An Analyst question, ended in place; the questions stay with it. The
+  // load holds no document, so the version's signed_with has nothing to
+  // answer from: the Analyst says what the ontology lacks.
   await expect(
-    page
-      .getByRole("article", { name: `Question: ${suggested}` })
-      .getByRole("region", { name: "Answer" }),
-  ).toBeVisible({ timeout: 20_000 });
+    page.getByRole("article", { name: `Question: ${suggested}` }),
+  ).toContainText("This ontology can’t answer that", { timeout: 20_000 });
   await expect(
     page.getByRole("group", { name: "Suggested questions" }),
   ).toBeVisible();

@@ -248,8 +248,12 @@ test.describe("in an app's built-in browser", () => {
 
     test("locks Google while another provider starts", async ({ page }) => {
       await page.goto("/login?return_to=%2Fdata");
-      // Hold the sign-in's start, so the page stays on its pending state.
-      await page.route("**/auth/login?**", () => {});
+      // Keep the sign-in's start from leaving, so the page stays on its
+      // pending state: a 204 ends the navigation where it is (a request
+      // never answered would hold every action after it).
+      await page.route("**/auth/login?**", (route) =>
+        route.fulfill({ status: 204 }),
+      );
       await page.getByRole("button", { name: "Continue with GitHub" }).click();
       await expect(
         page.getByRole("button", {
