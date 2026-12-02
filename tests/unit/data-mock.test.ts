@@ -1462,7 +1462,8 @@ describe("syncs", () => {
     expect(syncs.map((s) => s.id)).toEqual([second.id, first.id]);
     expect(syncs[0]).toMatchObject({
       status: "CONNECTOR_SYNC_STATUS_FAILED",
-      error: "table events has more than 2000000 rows; choose fewer tables",
+      error:
+        "table events has more than 2,000,000 rows, the most one table may hold",
     });
     expect(
       ok<{ syncs: ConnectorSync[] }>(
@@ -1473,6 +1474,100 @@ describe("syncs", () => {
       ok<{ connector: Connector }>(call("GET", `${base()}/connectors/${c.id}`))
         .connector.tables,
     ).toEqual([]);
+  });
+
+  it("estimates a database's rows at a test, against the row limit", () => {
+    const body = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: pg({ database: "bigshop" }),
+      }),
+    );
+    expect(body.discovery.maxRows).toBe("2000000");
+    const rows = Object.fromEntries(
+      body.discovery.tables.map(
+        (t: { name: string; estimatedRows: string }) => [
+          t.name,
+          t.estimatedRows,
+        ],
+      ),
+    );
+    expect(rows).toMatchObject({ orders: "3100000", accounts: "412" });
+    // An API source's tables carry no estimate.
+    const stripe = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: { stripe: { apiKey: stripeKey } },
+      }),
+    );
+    expect(stripe.discovery.tables[0]).not.toHaveProperty("estimatedRows");
+  });
+
+  it("pauses a connector whose sync fails for good, until its settings change", () => {
+    const c = create(pg({ database: "bigshop" }), "Big shop");
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const failed = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    const why =
+      "table orders has more than 2,000,000 rows, the most one table may hold";
+    expect(failed.lastSync).toMatchObject({
+      status: "CONNECTOR_SYNC_STATUS_FAILED",
+      error: why,
+    });
+    expect(failed.schedule?.pausedReason).toBe(why);
+    // Its tables keep nothing of the failed sync, nor do they take an
+    // estimate.
+    expect(failed.tables).toEqual([]);
+    // Saving settings clears the pause; leaving the table out syncs the rest.
+    const saved = ok<{ connector: Connector }>(
+      call("PATCH", `${base()}/connectors/${c.id}`, {
+        config: pg({
+          database: "bigshop",
+          password: "",
+          tables: ["accounts", "users"],
+        }),
+      }),
+    ).connector;
+    expect(saved.schedule?.pausedReason).toBe("");
+    vi.advanceTimersByTime(3000);
+    const synced = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(synced.lastSync?.status).toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
+    expect(synced.tables!.map((t) => t.name)).toEqual(["accounts", "users"]);
+    expect(synced.tables![0]).not.toHaveProperty("estimatedRows");
+  });
+
+  it("keeps a pause through a sync now that fails again", () => {
+    const c = create(pg({ database: "bigshop" }), "Big shop");
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const why = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector.schedule?.pausedReason;
+    expect(why).toContain("table orders has more than");
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const again = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(again.lastSync?.status).toBe("CONNECTOR_SYNC_STATUS_FAILED");
+    expect(again.schedule?.pausedReason).toBe(why);
+    // A rename alone keeps it.
+    expect(
+      ok<{ connector: Connector }>(
+        call("PATCH", `${base()}/connectors/${c.id}`, { name: "Orders" }),
+      ).connector.schedule?.pausedReason,
+    ).toBe(why);
+    // A connector whose syncs succeed has none.
+    const shop = create(pg(), "Shop");
+    syncOf(shop.id);
+    vi.advanceTimersByTime(3000);
+    expect(
+      ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${shop.id}`),
+      ).connector.schedule?.pausedReason,
+    ).toBe("");
   });
 
   it("refuses a database sync once the workspace leaves Pro", () => {

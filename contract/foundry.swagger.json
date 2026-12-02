@@ -8739,6 +8739,11 @@
             "type": "string"
           },
           "description": "Settings that work but cost the customer, each worded with its fix."
+        },
+        "maxRows": {
+          "type": "string",
+          "format": "int64",
+          "description": "The most rows one table may hold: a sync fails at a table past it.\nCompare estimated_rows."
         }
       },
       "description": "ConnectorDiscovery is what a source exposes to the connector's credential."
@@ -9097,6 +9102,11 @@
         "problem": {
           "type": "string",
           "description": "Why a sample could not be read; the sync fails until it is fixed."
+        },
+        "estimatedRows": {
+          "type": "string",
+          "format": "int64",
+          "description": "Database tests only: the database's own estimate of the table's rows\n(PostgreSQL's pg_class.reltuples, MySQL's TABLE_ROWS), a hint that may\nbe well off; unset when the database keeps none, such as a PostgreSQL\ntable never analyzed."
         }
       }
     },

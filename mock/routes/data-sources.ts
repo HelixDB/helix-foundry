@@ -2832,9 +2832,24 @@ const acme: DbTable[] = (() => {
   );
 })();
 
+// A database whose name contains "big" is the Shop database grown past the
+// row limit: its orders hold about 3.1M rows.
+const bigShop: DbTable[] = shop.map((t) =>
+  t.name === "orders" ? { ...t, rows: 3_100_000 } : t,
+);
+/** The tables a database's settings name. */
+const databaseTables = (db: DatabaseConnectorConfig) =>
+  db.database === ACME_DATABASE
+    ? acme
+    : db.database?.includes("big")
+      ? bigShop
+      : shop;
+
+// A table as a test lists it, with the database's estimate of its rows.
 function dbTable(t: DbTable, kind: "postgres" | "mysql"): ConnectorTable {
   return {
     name: t.name,
+    estimatedRows: String(t.rows),
     columns: t.columns.map(
       ([name, pg, my, nullable]): ConnectorColumn => ({
         name,
@@ -2915,7 +2930,7 @@ function discoverDatabase(
     );
   const all =
     kind === "mysql" || s.schema === "public"
-      ? (s.database === ACME_DATABASE ? acme : shop)
+      ? databaseTables(s)
           .map((t) => dbTable(t, kind))
           .sort((a, b) => a.name.localeCompare(b.name))
       : [];
@@ -3959,25 +3974,44 @@ export function hint(src: Source) {
 
 /** One table a sync wrote: its schema and row count. */
 export type SyncedSnapshot = ConnectorTable & { rows: number };
+/**
+ * Why a sync failed, and whether for good (the syncer's Failure.Permanent:
+ * a setting to change, data it can't read, a table over a limit), which
+ * pauses the connector's schedule; a refusal is retried.
+ */
+export type SyncFailure = { error: string; permanent: boolean };
+
+/** foundry.sync.max_rows_per_table: the most rows one table may hold. */
+export const MAX_ROWS_PER_TABLE = 2_000_000;
+/** The syncer's failure of a table past MAX_ROWS_PER_TABLE. */
+const rowLimitFailure = (table: string): SyncFailure => ({
+  error: `table ${table} has more than ${MAX_ROWS_PER_TABLE.toLocaleString("en-US")} rows, the most one table may hold`,
+  permanent: true,
+});
 
 /**
  * What a sync of `src` writes, or why it fails. API tables gain their column
  * names from the rows; database tables keep their discovered columns; file
  * tables get the columns and key the sync measures.
  */
-export function syncTables(src: Source): SyncedSnapshot[] | string {
+export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
   const found = discover(src);
-  if ("code" in found) return found.message;
+  if ("code" in found)
+    return {
+      error: found.message,
+      permanent: found.code === "INVALID_ARGUMENT",
+    };
   const s = src.settings;
-  if ("s3" in s) return syncS3(s.s3, found.discovery);
+  if ("s3" in s) {
+    const read = syncS3(s.s3, found.discovery);
+    return typeof read === "string" ? { error: read, permanent: true } : read;
+  }
   if ("posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays)
-    return "table events has more than 2000000 rows; choose fewer tables";
+    return rowLimitFailure("events");
   const db = "postgres" in s ? s.postgres : "mysql" in s ? s.mysql : undefined;
   const chosen = db?.tables?.length ? new Set(db.tables) : undefined;
   const objects = db
-    ? db.database === ACME_DATABASE
-      ? acme
-      : shop
+    ? databaseTables(db)
     : (
         {
           stripe: stripeObjects,
@@ -4007,12 +4041,14 @@ export function syncTables(src: Source): SyncedSnapshot[] | string {
             ...(src.secret.includes("lonely") ? { channel_members: 0 } : {}),
           }
         : {};
-  return (found.discovery.tables || [])
+  const written = (found.discovery.tables || [])
     .filter((t) => !chosen || chosen.has(t.name))
     .map((t) => {
       const fake = objects.find((o) => o.name === t.name)!;
+      // A test's estimate is no snapshot's.
+      const { estimatedRows: _, ...table } = t;
       return {
-        ...t,
+        ...table,
         columns: t.columns?.length
           ? t.columns
           : (fake as ApiObject).columns.map((name) => ({ name })),
@@ -4020,4 +4056,7 @@ export function syncTables(src: Source): SyncedSnapshot[] | string {
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
+  // The first table, in name order, past the limit stops the sync.
+  const over = written.find((t) => t.rows > MAX_ROWS_PER_TABLE);
+  return over ? rowLimitFailure(over.name) : written;
 }

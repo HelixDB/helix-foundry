@@ -42,6 +42,7 @@ import { isFoundryPro, proRequired } from "./billing";
 import { dropConnectorDocuments, writeConnectorDocuments } from "./documents";
 import {
   GITHUB_APP_INSTALL_URL,
+  MAX_ROWS_PER_TABLE,
   addSlackFeedMessage,
   discover,
   documentStreams,
@@ -161,6 +162,9 @@ export type StoredConnector = {
   updatedAt: string;
   // Set when it was connected by signing in.
   account?: StoredAccount;
+  // Why its automatic syncs are paused (the schedule's pausedReason): a
+  // sync failed for good. A sync that succeeds, or saved settings, clears it.
+  paused?: string;
   // Set for a Slack connection bound to Helix's Slack app: the Slack
   // workspace it reads, the storage notice accepted, and when its backfill
   // started. While it switches from its token (`staged`: the settings it
@@ -446,15 +450,19 @@ function advance(s: StoredSync) {
   }
   const gone = c.slackApp && !c.slackApp.staged ? slackAppFailure(c) : "";
   const written = gone
-    ? gone
+    ? { error: gone, permanent: true }
     : c.kind === "events"
       ? syncEventSource(c.id)
       : syncTables(c.source);
-  if (typeof written === "string") {
+  if ("error" in written) {
     s.status = "CONNECTOR_SYNC_STATUS_FAILED";
-    s.error = written;
+    s.error = written.error;
+    // A failure for good pauses its schedule, as the worker's outcome does,
+    // until someone changes the connection.
+    if (written.permanent) c.paused = written.error;
     return;
   }
+  delete c.paused;
   s.status = "CONNECTOR_SYNC_STATUS_SUCCEEDED";
   s.rowsSynced = written.reduce((n, t) => n + t.rows, 0);
   // A successful sync drops the tables it did not write.
@@ -722,7 +730,7 @@ function toConnector(c: StoredConnector): Connector {
             everySeconds: "-1",
             effectiveEverySeconds: "0",
             nextSyncAt: null,
-            pausedReason: "",
+            pausedReason: c.paused || "",
           },
     account: c.account ? toAccount(c, c.account) : null,
     slackStatus: c.slackApp ? slackStatusOf(c) : null,
@@ -1034,10 +1042,14 @@ const discoveryJson = (d: ConnectorDiscovery): ConnectorDiscovery => ({
     bytes: t.bytes || "0",
     preview: t.preview || [],
     problem: t.problem || "",
+    ...(t.estimatedRows === undefined
+      ? {}
+      : { estimatedRows: t.estimatedRows }),
   })),
   unavailable: d.unavailable || [],
   maxBytes: d.maxBytes || "0",
   warnings: d.warnings || [],
+  maxRows: String(MAX_ROWS_PER_TABLE),
 });
 
 const sourceFailure = (e: SourceError) => fail(e.code, e.message);
@@ -1437,7 +1449,11 @@ export const dataRoutes: MockRoute[] = [
         !!source &&
         JSON.stringify(source.settings) !== JSON.stringify(c.source.settings);
       if (name !== undefined) c.name = name;
-      if (source) c.source = source;
+      // Saving settings or a credential clears a pause.
+      if (source) {
+        c.source = source;
+        delete c.paused;
+      }
       if (slackApp !== undefined) c.slackApp = slackApp || undefined;
       lock?.();
       c.updatedAt = now();
