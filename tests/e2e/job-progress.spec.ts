@@ -55,6 +55,21 @@ test("follows a load from any page with its step and bar, then says it ended", a
   await expect(dock(page)).toHaveCount(0);
   const suggested =
     "Which customers are under contract, and which contracts are they signed with?";
+  const kinds = page.getByRole("tablist", { name: "Suggestions" });
+  await expect(
+    page.getByRole("group", { name: "Suggested questions" }),
+  ).toBeVisible();
+  // Founder's suggestions offer no Questions tab beside them, so each
+  // question shows once.
+  await expect(
+    kinds.getByRole("tab", { name: "Dashboards", exact: true }),
+  ).toBeVisible();
+  await expect(
+    kinds.getByRole("tab", { name: "Questions", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("main").getByText(suggested, { exact: true }),
+  ).toHaveCount(1);
   await page
     .getByRole("group", { name: "Suggested questions" })
     .getByRole("button", { name: suggested })
@@ -76,6 +91,9 @@ test("follows a load from any page with its step and bar, then says it ended", a
   await expect(
     page.getByRole("group", { name: "Suggested questions" }),
   ).toHaveCount(0);
+  await expect(
+    kinds.getByRole("tab", { name: "Questions", exact: true }),
+  ).toBeVisible();
 });
 
 test("follows a draft and its bar, and stops following one that's dismissed", async ({

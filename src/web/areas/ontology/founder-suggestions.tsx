@@ -29,6 +29,8 @@ import {
 // composer's placeholder (`onPreview`), and a click puts it in the composer
 // (`onPick`), never sends it. The kind chosen is kept per browser. A
 // grantee never reads the route: the load's competency questions, as cards.
+// While the page asks the load's questions in one click (`asking`), no
+// Questions tab.
 // founder-model.ts decides what shows (founderSuggestionsView).
 
 const LABEL: Record<SuggestionKind, string> = {
@@ -49,6 +51,7 @@ export function FounderSuggestions({
   name,
   versioned,
   questions,
+  asking,
   onPreview,
   onPick,
 }: {
@@ -59,6 +62,8 @@ export function FounderSuggestions({
   versioned: boolean;
   // The load's competency questions: a grantee's cards.
   questions: readonly string[];
+  // The page shows the load's questions as one-click asks above.
+  asking: boolean;
   onPreview: (prompt: string) => void;
   onPick: (prompt: string) => void;
 }) {
@@ -75,6 +80,7 @@ export function FounderSuggestions({
     pending: read.isPending,
     failed: read.isError,
     refused: automationRefusal(read.error) === "FOUNDRY_AUTOMATIONS_DISABLED",
+    asking,
     data: read.data,
   });
   const [stored, setStored] = useState(() => readStorage(SUGGESTION_KIND_KEY));

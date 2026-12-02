@@ -112,6 +112,12 @@ export function FounderPage() {
   // The question a one-click ask asked here, by ontology: the picker opens
   // another on this page.
   const [asked, setAsked] = useState<{ o: string; id: string } | null>(null);
+  // Its one-click asks show for a ready load, in place of the suggestions'
+  // Questions tab.
+  const starting =
+    !grantee &&
+    (load?.status === "ready" || load?.status === "partial") &&
+    (asked?.o === o || questions.data?.questions?.length === 0);
   // A grantee's suggestions are the competency questions of the version
   // the load holds. A version can be large: it is read for them only while
   // Founder has no thread yet, else only if a page already read it.
@@ -293,21 +299,20 @@ export function FounderPage() {
             minRows={3}
             onSent={sent}
           />
-          {!grantee &&
-            load &&
-            (asked?.o === o || questions.data?.questions?.length === 0) && (
-              <AskStart
-                load={load}
-                where="founder"
-                asked={asked?.o === o ? asked.id : null}
-                onAsked={(id) => setAsked({ o, id })}
-              />
-            )}
+          {starting && load && (
+            <AskStart
+              load={load}
+              where="founder"
+              asked={asked?.o === o ? asked.id : null}
+              onAsked={(id) => setAsked({ o, id })}
+            />
+          )}
           <FounderSuggestions
             ontologyId={o}
             name={name}
             versioned={!!ontology?.currentVersionId}
             questions={suggestions}
+            asking={starting}
             onPreview={setPreview}
             onPick={(prompt) => {
               setPreview("");
