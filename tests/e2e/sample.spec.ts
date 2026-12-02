@@ -65,7 +65,7 @@ test("walks a new workspace through the sample company, from its database to Ask
   await expect(steps).toContainText("6 tables, 1,121 rows", {
     timeout: 30_000,
   });
-  await expect(steps).toContainText("Foundry models Acme Corp as 9 types", {
+  await expect(steps).toContainText("9 types and 11 links", {
     timeout: 30_000,
   });
   await page.reload();
@@ -156,6 +156,10 @@ test("says it is sample data, and its link back to the tour shows every step don
   await expect(back).toHaveCount(0);
   await expect(others).toBeVisible({ timeout: 60_000 });
   await expect(back).toHaveCount(0);
+  // The tour runs as a page of its own: the Ontologies panel never arrives
+  // beside it, even once the workspace has an ontology.
+  const panel = page.getByRole("complementary", { name: "Ontologies" });
+  await expect(panel).toHaveCount(0);
   // Nor is Getting into production, which is the Analyst's.
   const production = page.getByRole("region", {
     name: "Getting into production",
@@ -183,13 +187,14 @@ test("says it is sample data, and its link back to the tour shows every step don
       "Now connect your own data",
     );
     await expect(steps).toContainText("6 tables, 1,121 rows");
-    await expect(steps).toContainText("Foundry models Acme Corp as 9 types");
+    await expect(steps).toContainText("9 types and 11 links");
     await expect(asked).toHaveCount(1);
   };
 
   // The load's page, where the tour's link leaves the reader, has the way back.
   await steps.getByRole("link", { name: "See the load" }).click();
   await expect(page).toHaveURL(/\/ontology\/[^/]+\/loads\/[^/]+$/);
+  await expect(panel).toBeVisible();
   await back.click();
   await expect(page).toHaveURL(/\/ontology\/sample#own-data$/);
   await everyStepDone();
@@ -197,6 +202,7 @@ test("says it is sample data, and its link back to the tour shows every step don
   await expect(
     page.getByRole("link", { name: "Connect your own data" }),
   ).toBeInViewport();
+  await expect(panel).toHaveCount(0);
 
   // Opened afresh, with nothing in the cache.
   await page.reload();

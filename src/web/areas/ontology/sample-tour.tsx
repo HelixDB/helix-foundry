@@ -544,21 +544,20 @@ export function SampleTour() {
         .map((d) => d.name),
     ),
     unread = failed.size;
+  // The sample's tables, whatever the connector reports, so the feed keeps
+  // its rows; each counted once its sync has.
   const feed: FeedItem[] = [
-    ...(connector?.tables?.length
-      ? connector.tables.map((t) => ({
-          name: t.name || "",
-          rows: Number(t.rowCount || 0),
-        }))
-      : SAMPLE.database.tables.map((name) => ({ name, rows: undefined }))
-    ).map((t) => ({
-      id: t.name,
-      name: t.name,
-      source: "postgres",
-      group: SAMPLE.database.name,
-      rows: t.rows,
-      status: feedStatus("ingest"),
-    })),
+    ...SAMPLE.database.tables.map((name) => {
+      const synced = connector?.tables?.find((t) => t.name === name);
+      return {
+        id: name,
+        name,
+        source: "postgres",
+        group: SAMPLE.database.name,
+        rows: synced && Number(synced.rowCount || 0),
+        status: feedStatus("ingest"),
+      };
+    }),
     ...SAMPLE.documents.map((name) => ({
       id: name,
       name,
@@ -747,7 +746,7 @@ export function SampleTour() {
                 <small>
                   {connector?.tables?.length
                     ? `Customers, contacts, subscriptions, invoices, support tickets and usage: ${plural(connector.tables.length, "table")}, ${formatNumber(rows)} rows.`
-                    : dataDone
+                    : dataDone || stage === "checking"
                       ? "Customers, contacts, subscriptions, invoices, support tickets and usage."
                       : "Connecting to Acme Corp’s database and syncing its tables…"}
                 </small>
@@ -758,7 +757,7 @@ export function SampleTour() {
               <span>
                 <strong>Documents</strong>
                 <small>
-                  {dataDone
+                  {dataDone || stage === "checking"
                     ? `${plural(SAMPLE.documents.length, "document")}: contracts, call notes, a support escalation, an incident report and the price list.`
                     : uploaded < SAMPLE.documents.length
                       ? `Uploading: ${uploaded} of ${SAMPLE.documents.length}…`
@@ -786,17 +785,15 @@ export function SampleTour() {
           summary="The kinds of things in Acme Corp’s data, and how they link."
           kept
         >
+          <p className="on-muted">
+            To answer that goal, Foundry models Acme Corp as types and the links
+            between them, from a ready-made draft. The database’s rows become
+            accounts, contacts, subscriptions, invoices, tickets and usage; the
+            documents add the conversations held and the commitments made.
+          </p>
           <div className="on-tour-schema">
-            {graph ? (
-              <>
-                <p className="on-muted">
-                  To answer that goal, Foundry models Acme Corp as{" "}
-                  {plural(graph.nodes.length, "type")} and{" "}
-                  {plural(graph.edges.length, "link")} between them. The
-                  database’s rows become accounts, contacts, subscriptions,
-                  invoices, tickets and usage; the documents add the
-                  conversations held and the commitments made.
-                </p>
+            <div className="on-tour-schema-frame">
+              {graph ? (
                 <OntologySchema
                   entities={graph.nodes.map((n) => ({
                     id: n.name,
@@ -820,17 +817,16 @@ export function SampleTour() {
                     description: e.description || undefined,
                   }))}
                 />
-              </>
-            ) : (
-              <>
-                <p className="on-muted">
+              ) : (
+                <p className="on-tour-schema-wait">
                   {stage === "ontology"
-                    ? "Creating the ontology from Acme Corp’s ready-made draft…"
-                    : "Made from Acme Corp’s ready-made draft once its data is in."}
+                    ? "Creating the ontology…"
+                    : stage === "checking"
+                      ? "Checking what an earlier visit made…"
+                      : "Made once its data is in."}
                 </p>
-                <div className="on-tour-schema-wait" aria-hidden />
-              </>
-            )}
+              )}
+            </div>
           </div>
         </FlowStep>
         <FlowStep
@@ -864,7 +860,9 @@ export function SampleTour() {
                     ? "Writing the records and their links…"
                     : stage === "load"
                       ? "Starting the load…"
-                      : "Starts once the ontology is made."}{" "}
+                      : stage === "checking"
+                        ? "Checking what an earlier visit made…"
+                        : "Starts once the ontology is made."}{" "}
             {load && <Link to={paths.load(o, load.id)}>See the load</Link>}
           </p>
           {load?.status !== "failed" && (
@@ -876,7 +874,11 @@ export function SampleTour() {
                     remainingMs: null,
                     overdue: false,
                     elapsedMs: 0,
-                    step: loaded ? "Loaded" : "Not started",
+                    step: loaded
+                      ? "Loaded"
+                      : stage === "checking"
+                        ? "Checking…"
+                        : "Not started",
                   }
                 }
                 label="Progress of the sample’s load"

@@ -36,6 +36,9 @@ export const ontologyShell: AreaShell = {
       kind: "component",
       label: "Ontologies",
       component: OntologiesPanel,
+      // The sample's tour runs by itself: the panel arriving beside it as
+      // the workspace stops onboarding (its load) would move the tour.
+      shows: (pathname) => pathname !== paths.sampleTour(),
     },
     explore: {
       kind: "page",

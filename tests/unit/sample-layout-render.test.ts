@@ -7,6 +7,7 @@ import { FlowStep } from "@/web/areas/ontology/parts";
 import { ontologyQueries } from "@/web/areas/ontology/queries";
 import { SAMPLE } from "@/web/areas/ontology/sample";
 import { SampleBanner } from "@/web/areas/ontology/sample-banner";
+import { SampleTour } from "@/web/areas/ontology/sample-tour";
 import { WorkspaceContext } from "@/web/ui";
 
 // The sample tour holds still while it runs: its banner shows on its own page
@@ -108,5 +109,38 @@ describe("FlowStep", () => {
     expect(step("running")).toBe(true);
     expect(step("done")).toBe(false);
     expect(step("upcoming")).toBe(false);
+  });
+});
+
+describe("SampleTour, before its first reads end", () => {
+  const html = render(createElement(SampleTour), {});
+
+  it("says nothing is being made while it checks what an earlier visit made", () => {
+    expect(html).toContain(
+      "Customers, contacts, subscriptions, invoices, support tickets and usage.",
+    );
+    expect(html).toContain(`${SAMPLE.documents.length} documents: contracts`);
+    expect(html).not.toContain("Connecting to Acme Corp’s database");
+    expect(html).not.toContain("Uploading:");
+    expect(html).toContain("Checking…");
+    expect(html).not.toContain("Not started");
+  });
+
+  it("lays out the ontology's paragraph and holds the schema's place", () => {
+    expect(html).toContain("models Acme Corp as types and the");
+    expect(html).toMatch(
+      /class="on-tour-schema"><div class="on-tour-schema-frame"><p class="on-tour-schema-wait">Checking what an earlier visit made…<\/p>/,
+    );
+  });
+
+  it("lists every one of the sample's tables and documents in the load's feed", () => {
+    const items = [
+      ...html.matchAll(/class="feed-item-name" title="([^"]+)"/g),
+    ].map((m) => m[1]);
+    expect(items).toEqual([...SAMPLE.database.tables, ...SAMPLE.documents]);
+  });
+
+  it("offers no question yet", () => {
+    expect(html).not.toContain("Ask once loaded");
   });
 });
