@@ -128,6 +128,10 @@ test("walks from the dock's Review N: Enter accepts, Z takes it back, S skips, a
   await page.goto("/data");
   const dock = page.getByRole("region", { name: "Jobs in progress" });
   await expect(dock).toContainText("Data loaded", { timeout: 30_000 });
+  // Asking comes first; the review is the quieter link beside it.
+  await expect(
+    dock.getByRole("link", { name: "Ask about it" }),
+  ).toHaveAttribute("href", "/ask/ont_acme_contracts?new=1");
   await dock.getByRole("link", { name: "Review 4", exact: true }).click();
   await expect(page).toHaveURL(
     new RegExp(`${O}/review(\\?card=[0-9a-f]{64})?$`),
@@ -236,6 +240,10 @@ test("walks from the dock's Review N: Enter accepts, Z takes it back, S skips, a
     "href",
     `${O}?new-load=1`,
   );
+  // And asking about what the current load holds now.
+  await expect(
+    done.getByRole("link", { name: "Ask about it" }),
+  ).toHaveAttribute("href", "/ask/ont_acme_contracts?new=1");
   // A workflow to be emailed when cards pile up again, on this ontology.
   await expect(
     done.getByRole("link", { name: "Email me when reviews wait" }),

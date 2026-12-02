@@ -1712,9 +1712,17 @@ button.on-stepper-button:hover {
 .on-job-card .on-progress {
   margin-top: 6px;
 }
+.on-job-card-links {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
 .on-job-card-link {
   justify-self: start;
   margin-top: 6px;
   color: var(--hf-accent-text);
   font-weight: 500;
+}
+.on-job-card-link.is-quiet {
+  color: var(--hf-muted);
 }

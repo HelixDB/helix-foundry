@@ -70,6 +70,8 @@ type Ending = {
   title: string;
   go: string;
   label: string;
+  // A quieter second link beside it.
+  also?: { go: string; label: string };
 };
 
 function Card({
@@ -119,14 +121,27 @@ function Card({
         <strong>{ending ? ending.title : title}</strong>
         <span className="on-job-card-name">{name}</span>
         {!ending && children}
-        <Link
-          className="on-job-card-link"
-          to={ending ? ending.go : jobPath(job)}
-          // Following it opens another page, which the keys then reach.
-          onClick={ending ? () => unwatchJob(ws, job.kind, job.id) : undefined}
-        >
-          {ending ? ending.label : "View progress"}
-        </Link>
+        <span className="on-job-card-links">
+          <Link
+            className="on-job-card-link"
+            to={ending ? ending.go : jobPath(job)}
+            // Following it opens another page, which the keys then reach.
+            onClick={
+              ending ? () => unwatchJob(ws, job.kind, job.id) : undefined
+            }
+          >
+            {ending ? ending.label : "View progress"}
+          </Link>
+          {ending?.also && (
+            <Link
+              className="on-job-card-link is-quiet"
+              to={ending.also.go}
+              onClick={() => unwatchJob(ws, job.kind, job.id)}
+            >
+              {ending.also.label}
+            </Link>
+          )}
+        </span>
       </div>
       <button
         type="button"
@@ -274,11 +289,11 @@ function LoadCard({
   );
 }
 
-// A load with cards to decide points at the Review page, else, current, at
-// its page, which asks about it in one click (./ask-start.tsx), else at the
-// Explorer. The count is the review cards index's (`counted`, the summary
-// of this load, less the walk's own choices); while the index is still
-// sorting its reviews, the link names none.
+// A current load points at asking about it (a new chat on the ontology's
+// Ask), else at the Explorer; cards to decide add a quieter link to the
+// Review page. The count is the review cards index's (`counted`, the
+// summary of this load, less the walk's own choices); while the index is
+// still sorting its reviews, the link names none.
 function loadEnding(
   l: FoundryLoad,
   o: string,
@@ -299,10 +314,9 @@ function loadEnding(
   return {
     tone: "done",
     title: l.status === "ready" ? "Data loaded" : "Data loaded, in part",
-    ...(review
-      ? { go: paths.review(o), label: review }
-      : l.current
-        ? { go: paths.load(o, l.id), label: "Ask about it" }
-        : { go: paths.explore(o), label: "Explore it" }),
+    ...(l.current
+      ? { go: paths.ask(o, { new: true }), label: "Ask about it" }
+      : { go: paths.explore(o), label: "Explore it" }),
+    ...(review && { also: { go: paths.review(o), label: review } }),
   };
 }
