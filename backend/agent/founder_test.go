@@ -272,7 +272,7 @@ func TestAHelpersTurnRunsAsTheWorkersDo(t *testing.T) {
 }
 
 func TestFounderIsToldWhatItRunsAtOnce(t *testing.T) {
-	assert.Equal(t, "assistant-20", PromptVersion)
+	assert.Equal(t, "assistant-21", PromptVersion)
 	assert.True(t, strings.HasPrefix(systemPrompt, "You are Founder in Helix Foundry"))
 	assert.NotContains(t, systemPrompt, "Assistant", "it names itself Founder")
 	assert.Contains(t, systemPrompt, "You change nothing yourself, with one exception: a new dashboard the person asked for")
@@ -281,4 +281,18 @@ func TestFounderIsToldWhatItRunsAtOnce(t *testing.T) {
 	assert.Contains(t, systemPrompt, "don't repeat or paraphrase it")
 	assert.Contains(t, systemPrompt, "it is the limit on questions about the data, not your own budget")
 	assert.Contains(t, systemPrompt, "never call it the Analyst's", "people never read the name Analyst")
+}
+
+// An answer that can't be given because the ontology lacks a property or link is
+// met with the fix that adds it: a generation that keeps the current draft's goal
+// and sources and names the field, then making it current, loading and asking
+// again, each the person's click.
+func TestFounderOffersTheFixForAnOntologyGap(t *testing.T) {
+	assert.Contains(t, systemPrompt, "When helix_foundry_ask ends cannot_answer with kind undeclared_property or undeclared_relation")
+	assert.Contains(t, systemPrompt, "name only a field left_out or the version's tables name, never a column you guess")
+	assert.Contains(t, systemPrompt, "its goal is the generation's goal, then a sentence naming what to add")
+	assert.Contains(t, systemPrompt, "so the new draft keeps what the current version does")
+	assert.Contains(t, systemPrompt, "each the person's click, as building does: once the generation is done, set_current_version with the version it drafted, then create_load; once that load is ready, ask the question again with helix_foundry_ask on that load")
+	assert.Contains(t, systemPrompt, "When they can't prepare generate_ontology, say an owner or admin can add it in Foundry")
+	assert.Contains(t, systemPrompt, "Other kinds aren't fixed this way")
 }
