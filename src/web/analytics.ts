@@ -41,7 +41,7 @@ import type {
 } from "./areas/workspace/relay-api";
 import type { FeedbackKind } from "./feedback";
 import type { SignInError } from "./sign-in";
-import type { InApp, InAppBrowser } from "./in-app-browser";
+import { inAppBrowser, type InApp, type InAppBrowser } from "./in-app-browser";
 import type { ShellWorkspace, WorkspaceRole } from "./ui";
 import type { SignInFailureCode } from "./areas/data/sign-ins";
 import * as localUsage from "./local-usage";
@@ -168,19 +168,23 @@ export const sizeBucket = (n: number): SizeBucket =>
  * tags, a referring host and a masked path.
  */
 export type AnalyticsEvents = {
-  // Sign-in (src/web/sign-in.tsx, main.tsx).
+  // Sign-in (src/web/sign-in.tsx, main.tsx), each with the app whose
+  // built-in browser it ran in (./in-app-browser.ts), else "none".
   sign_in_started: {
     method: "github" | "google" | "microsoft" | "password" | "password_sign_up";
+    in_app: InApp | "none";
   } & FirstTouchProperties;
   sign_in_failed: { reason: SignInError };
   // The sign-in page in an app's built-in browser (./in-app-browser.ts):
   // shown (`failed` when a sign-in came back failed), and left for the
-  // phone's browser by Chrome's intent or a copied link.
+  // phone's browser by Chrome's intent, Safari's scheme or a copied link,
+  // to the sign-in page or straight to Google's sign-in.
   in_app_browser_shown: { app: InApp; os: InAppBrowser["os"]; failed: boolean };
   in_app_browser_left: {
     app: InApp;
     os: InAppBrowser["os"];
-    via: "chrome" | "copy_link";
+    via: "chrome" | "safari" | "copy_link";
+    target: "page" | "google";
   };
   // Sign-in's "See it without an account": the stamp's public demo.
   demo_clicked: undefined;
@@ -199,6 +203,7 @@ export type AnalyticsEvents = {
   password_reset: undefined;
   login_completed: {
     destination: "workspace" | "onboarding";
+    in_app: InApp | "none";
   } & FirstTouchProperties;
   workspace_created: FirstTouchProperties;
   // A workspace with no ontology shows only the new-ontology wizard, which
@@ -637,6 +642,10 @@ const SIGNING_IN = "foundry.analytics.signing-in";
 export const firstTouch = (): FirstTouchProperties =>
   LOCAL ? {} : storedFirstTouch();
 
+/** The app whose built-in browser this tab is in, for the sign-in's events. */
+const inApp = (): InApp | "none" =>
+  inAppBrowser(navigator.userAgent)?.app ?? "none";
+
 /**
  * The sign-in page's provider button, before the page leaves for WorkOS:
  * remembered until the user is signed in. Resolves once it may leave.
@@ -650,7 +659,11 @@ export async function signInStarted(
   } catch {
     // Storage blocked: login_completed goes unreported.
   }
-  await trackBeforeLeaving("sign_in_started", { method, ...firstTouch() });
+  await trackBeforeLeaving("sign_in_started", {
+    method,
+    in_app: inApp(),
+    ...firstTouch(),
+  });
 }
 
 /** The app signed in, with its workspaces read: reports a sign-in this tab started, once. */
@@ -663,7 +676,11 @@ export function signedIn(
   } catch {
     return;
   }
-  trackEvent("login_completed", { destination, ...firstTouch() });
+  trackEvent("login_completed", {
+    destination,
+    in_app: inApp(),
+    ...firstTouch(),
+  });
 }
 
 // Helix's own people: a browser signed in with a company email, or marked

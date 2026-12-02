@@ -45,14 +45,20 @@
 .hf-gate-body .hf-btn {
   width: 100%;
 }
-/* Provider buttons: logo on the left, label centred. */
+/* Provider buttons: logo on the left, label centred. A long label (Google
+   in the phone's browser) wraps on a narrow phone. */
 .hf-gate-body .hf-provider-button {
   justify-content: flex-start;
+  height: auto;
+  min-height: 40px;
+  padding-block: 8px;
 }
 .hf-provider-button > span {
   flex: 1;
   margin-right: 16px;
   text-align: center;
+  white-space: normal;
+  line-height: 1.3;
 }
 .hf-gate-alert {
   display: grid;
