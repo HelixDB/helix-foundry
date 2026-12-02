@@ -1,5 +1,11 @@
 import "./sign-in.css";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Check } from "lucide-react";
@@ -24,7 +30,8 @@ import { parseReturnPath, signInPath } from "../shared/return-path";
 // on /login/verify when WorkOS emailed a code to check the address first, or
 // goes through the company's single sign-on when it requires it. In an app's
 // built-in browser (./in-app-browser.ts) the email form comes first and
-// Google opens in the phone's browser (InAppSignIn).
+// Google opens in the phone's browser (InAppSignIn), on this page with
+// ?start=google, which starts it at once.
 
 type Provider = { id: "github" | "google" | "microsoft"; label: string };
 const providers: Provider[] = [
@@ -221,7 +228,7 @@ export function GatePage({
 }
 
 export function SignInPage() {
-  const [params] = useSearchParams(),
+  const [params, setParams] = useSearchParams(),
     [pending, setPending] = useState<Provider["id"] | null>(null);
   const code = params.get("error"),
     error = isSignInError(code) ? errors[code] : undefined,
@@ -243,12 +250,30 @@ export function SignInPage() {
   }, [inApp, code]);
   // Already signed in: go straight on.
   const me = useQuery(whoamiQuery);
-  if (me.data) return <Navigate to={returnTo || "/"} replace />;
   const start = async (id: Provider["id"]) => {
     setPending(id);
     await signInStarted(id);
     window.location.assign(loginPath(id, returnTo));
   };
+  // ?start=google: an app's built-in browser handed Google's sign-in to
+  // this browser (InAppSignIn), so start it once whoami says no one is
+  // signed in, here and not in an app, where Google refuses it. Reported
+  // here, so login_completed follows. Strict mode runs effects twice.
+  const autoStart = useRef(params.get("start") === "google");
+  useEffect(() => {
+    if (!autoStart.current || me.isPending) return;
+    autoStart.current = false;
+    if (me.data) return;
+    setParams(
+      (p) => {
+        p.delete("start");
+        return p;
+      },
+      { replace: true },
+    );
+    if (!inApp) void start("google");
+  });
+  if (me.data) return <Navigate to={returnTo || "/"} replace />;
   const button = (p: Provider) => (
     <Button
       key={p.id}
@@ -324,8 +349,9 @@ function loginPath(provider: Provider["id"], returnTo: string | null) {
  * The sign-in in an app's built-in browser: a notice offering this page in
  * the phone's browser (Chrome's intent on Android, Safari's scheme on iOS,
  * or the copied link), the email form first, as it never leaves the site,
- * then Google in the phone's browser, since Google refuses to sign in
- * inside an app, and the other providers (`children`).
+ * then Google in the phone's browser (this page with ?start=google, which
+ * starts it there at once), since Google refuses to sign in inside an app,
+ * and the other providers (`children`). `disabled` while one of them starts.
  */
 function InAppSignIn({
   inApp,
@@ -338,40 +364,63 @@ function InAppSignIn({
   disabled: boolean;
   children: ReactNode;
 }) {
-  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
+  type Target = "page" | "google";
+  const [copy, setCopy] = useState<{
+    target: Target;
+    state: "copied" | "failed";
+  } | null>(null);
   // This page, without the failure it came back with, and Google's sign-in
-  // from it. A phone without Chrome falls back to this page, which is safe
-  // to load in the app; Google's sign-in isn't.
+  // from it. A phone without Chrome falls back to this page without
+  // ?start=google, since Google's sign-in can't run in the app.
   const here = new URL(location.href);
   here.searchParams.delete("error");
-  const google = new URL(loginPath("google", returnTo), location.origin);
-  const left = (
-    via: "chrome" | "safari" | "copy_link",
-    target: "page" | "google",
-  ) =>
+  here.searchParams.delete("start");
+  const google = new URL(here);
+  google.searchParams.set("start", "google");
+  const links = { page: here, google };
+  const left = (via: "chrome" | "safari" | "copy_link", target: Target) =>
     trackBeforeLeaving("in_app_browser_left", {
       app: inApp.app,
       os: inApp.os,
       via,
       target,
     });
-  const copyLink = () =>
+  const copyLink = (target: Target) =>
     // A web view may have no clipboard at all.
     void Promise.resolve()
-      .then(() => navigator.clipboard.writeText(here.href))
+      .then(() => navigator.clipboard.writeText(links[target].href))
       .then(
         () => {
-          setCopy("copied");
-          void left("copy_link", "page");
+          setCopy({ target, state: "copied" });
+          void left("copy_link", target);
         },
-        () => setCopy("failed"),
+        () => setCopy({ target, state: "failed" }),
       );
+  const copied = (target: Target) =>
+    copy?.target === target && copy.state === "copied";
+  const typeIt = (target: Target) =>
+    copy?.target === target &&
+    copy.state === "failed" && (
+      <span>
+        Copy this address into your browser: <code>{links[target].href}</code>
+      </span>
+    );
   const googleLabel = (
     <>
       <ProviderLogo id="google" />
-      <span>Continue with Google in your browser</span>
+      <span>
+        {copied("google")
+          ? "Link copied: paste it into your browser"
+          : "Continue with Google in your browser"}
+      </span>
     </>
   );
+  const googleOpen =
+    inApp.os === "android"
+      ? { href: chromeIntent(google, here), via: "chrome" as const }
+      : inApp.os === "ios"
+        ? { href: safariLink(google), via: "safari" as const }
+        : null;
   return (
     <>
       <div role="status" className="hf-gate-notice">
@@ -404,45 +453,40 @@ function InAppSignIn({
               Open in Safari
             </ButtonAnchor>
           )}
-          <Button size="sm" onClick={copyLink}>
-            {copy === "copied" ? "Link copied" : "Copy link"}
+          <Button size="sm" onClick={() => copyLink("page")}>
+            {copied("page") ? "Link copied" : "Copy link"}
           </Button>
         </div>
-        {copy === "failed" && (
-          <span>
-            Copy this address into your browser: <code>{here.href}</code>
-          </span>
-        )}
+        {typeIt("page")}
       </div>
       <PasswordSignIn returnTo={returnTo} disabled={disabled} lead />
       <p className="hf-gate-or" aria-hidden>
         <span>or</span>
       </p>
       <div className="hf-gate-body">
-        {inApp.os === "android" ? (
+        {googleOpen && !disabled ? (
           <ButtonAnchor
             size="lg"
             className="hf-provider-button"
-            href={chromeIntent(google, here)}
-            onClick={() => void left("chrome", "google")}
-          >
-            {googleLabel}
-          </ButtonAnchor>
-        ) : inApp.os === "ios" ? (
-          <ButtonAnchor
-            size="lg"
-            className="hf-provider-button"
-            href={safariLink(google)}
-            onClick={() => void left("safari", "google")}
+            href={googleOpen.href}
+            onClick={() => void left(googleOpen.via, "google")}
           >
             {googleLabel}
           </ButtonAnchor>
         ) : (
-          // Neither phone OS: nothing opens the browser, so copy the page.
-          <Button size="lg" className="hf-provider-button" onClick={copyLink}>
+          // Neither phone OS, so nothing opens the browser: copy the link
+          // that starts Google there. Disabled, as every provider is, while
+          // another one starts.
+          <Button
+            size="lg"
+            className="hf-provider-button"
+            disabled={disabled}
+            onClick={() => copyLink("google")}
+          >
             {googleLabel}
           </Button>
         )}
+        {typeIt("google")}
         {children}
       </div>
     </>

@@ -172,10 +172,11 @@ test.describe("in an app's built-in browser", () => {
       await expect(
         page.getByRole("link", { name: "Open in Safari" }),
       ).toHaveCount(0);
-      // Google's sign-in, falling back to this page: never Google's in the app.
+      // This page starting Google's sign-in, falling back to this page
+      // without it: never Google's in the app.
       await expect(await leadsWithEmail(page)).toHaveAttribute(
         "href",
-        `intent://${host}/auth/login?provider=google&return_to=%2Fdata#Intent;scheme=http;package=com.android.chrome;${fallback("/login?return_to=%2Fdata")};end`,
+        `intent://${host}/login?return_to=%2Fdata&start=google#Intent;scheme=http;package=com.android.chrome;${fallback("/login?return_to=%2Fdata")};end`,
       );
     });
   });
@@ -208,7 +209,7 @@ test.describe("in an app's built-in browser", () => {
       ).toHaveCount(0);
       await expect(await leadsWithEmail(page)).toHaveAttribute(
         "href",
-        `x-safari-${APP_ORIGIN}/auth/login?provider=google&return_to=%2Fdata`,
+        `x-safari-${APP_ORIGIN}/login?return_to=%2Fdata&start=google`,
       );
       await page.getByRole("button", { name: "Copy link" }).click();
       await expect(
@@ -231,6 +232,108 @@ test.describe("in an app's built-in browser", () => {
       // Never through WorkOS's pages, which the app's browser can lose.
       expect((await mock.stats()).loginStarts).toBe(0);
     });
+
+    test("never starts Google's sign-in in the app", async ({ page }) => {
+      // Google's handoff link, pasted into the app's own browser.
+      await page.goto("/login?return_to=%2Fdata&start=google");
+      await expect(page).toHaveURL(/\/login\?return_to=%2Fdata$/);
+      await expect(notice(page)).toBeVisible();
+      await expect(
+        page.getByRole("link", {
+          name: "Continue with Google in your browser",
+        }),
+      ).toBeEnabled();
+      expect((await mock.stats()).loginStarts).toBe(0);
+    });
+
+    test("locks Google while another provider starts", async ({ page }) => {
+      await page.goto("/login?return_to=%2Fdata");
+      // Hold the sign-in's start, so the page stays on its pending state.
+      await page.route("**/auth/login?**", () => {});
+      await page.getByRole("button", { name: "Continue with GitHub" }).click();
+      await expect(
+        page.getByRole("button", {
+          name: "Continue with Google in your browser",
+        }),
+      ).toBeDisabled();
+      await expect(
+        page.getByRole("link", {
+          name: "Continue with Google in your browser",
+        }),
+      ).toHaveCount(0);
+    });
+  });
+
+  test.describe("on neither phone OS", () => {
+    test.use({
+      userAgent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/81.0.4044.138 Safari/537.36 NetType/WIFI MicroMessenger/7.0.20.1781(0x6700143B) WindowsWechat(0x63090a13)",
+    });
+
+    test("copies the link that starts Google in the browser", async ({
+      page,
+      context,
+    }) => {
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await page.goto("/login?return_to=%2Fdata");
+      await expect(notice(page)).toContainText(
+        "Google doesn’t allow sign-in inside WeChat’s built-in browser",
+      );
+      await expect(page.getByRole("link", { name: /^Open in / })).toHaveCount(
+        0,
+      );
+      await page
+        .getByRole("button", { name: "Continue with Google in your browser" })
+        .click();
+      await expect(
+        page.getByRole("button", {
+          name: "Link copied: paste it into your browser",
+        }),
+      ).toBeVisible();
+      // The notice's own Copy link is untouched.
+      await expect(
+        page.getByRole("button", { name: "Copy link" }),
+      ).toBeVisible();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+        `${APP_ORIGIN}/login?return_to=%2Fdata&start=google`,
+      );
+      expect((await mock.stats()).loginStarts).toBe(0);
+    });
+
+    test("shows the address when there is no clipboard", async ({ page }) => {
+      await page.addInitScript(() =>
+        Object.defineProperty(navigator, "clipboard", { value: undefined }),
+      );
+      await page.goto("/login?return_to=%2Fdata");
+      await page
+        .getByRole("button", { name: "Continue with Google in your browser" })
+        .click();
+      await expect(
+        page.getByText(
+          `Copy this address into your browser: ${APP_ORIGIN}/login?return_to=%2Fdata&start=google`,
+        ),
+      ).toBeVisible();
+    });
+  });
+
+  test("starts Google's sign-in handed over from an app's browser", async ({
+    page,
+  }) => {
+    await page.goto("/login?return_to=%2Fdata&start=google");
+    await page.waitForURL(/\/mock\/authorize\?.*provider=AUTH_PROVIDER_GOOGLE/);
+    await page.getByLabel("Email").fill("ada@example.com");
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page).toHaveURL(/\/data$/);
+    expect((await mock.stats()).loginStarts).toBe(1);
+  });
+
+  test("never starts Google's sign-in when already signed in", async ({
+    page,
+  }) => {
+    await signIn(page);
+    await page.goto("/login?return_to=%2Fdata&start=google");
+    await expect(page).toHaveURL(/\/data$/);
+    expect((await mock.stats()).loginStarts).toBe(1);
   });
 
   test("never shows in a browser of its own", async ({ page }) => {
