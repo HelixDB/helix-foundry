@@ -280,19 +280,27 @@ export type AnalyticsEvents = {
   load_ready: { status: "ready" | "partial" };
   load_failed: { reason: "budget" | "sources_changed" | "error" };
   load_refused: { reason: Refusal };
-  question_asked: undefined;
-  question_answered: undefined;
+  // A question, `via` the site (asked here) or Founder (its ask in a turn
+  // this browser started). Ended (question_ended) is the funnel's step: an
+  // answer, or the engine saying it can't answer from the load; answered
+  // and unanswered (a cannot_answer with its gap's kind, or failed) split it.
+  question_asked: { via: QuestionVia };
+  question_ended: { status: "answered" | "cannot_answer"; via: QuestionVia };
+  question_answered: { via: QuestionVia };
   question_unanswered: {
     status: "cannot_answer" | "failed";
     kind?: CannotAnswerKind;
+    via: QuestionVia;
   };
   question_refused: { reason: Refusal };
   question_cancelled: undefined;
   // A suggested question asked with one click once a load is ready (the
-  // setup's Explore or ask step, or the current load's page), and where the
-  // suggestions came from: the version's competency questions, or its schema.
+  // setup's Explore or ask step, the current load's page, a first draft's
+  // generation page once its load is ready, or Founder's new chat while the
+  // ontology has no question), and where the suggestions came from: the
+  // version's competency questions, or its schema.
   start_question_asked: {
-    where: "setup" | "load";
+    where: "setup" | "load" | "generation" | "founder";
     source: "competency" | "schema";
   };
   // Add <property or link> to the ontology, under a question it couldn't
@@ -814,19 +822,27 @@ export type Started =
   | { job: "read" }
   // The sample's tour's load and first question carry `sample`, with when
   // its database was connected, so their ends also report sample_loaded and
-  // sample_answered.
+  // sample_answered. A question Founder asked carries `via`.
   | { job: "load"; sample?: SampleJob }
-  | { job: "question"; sample?: SampleJob }
+  | { job: "question"; sample?: SampleJob; via?: "founder" }
   // A message to the Assistant, from the section it was sent in, and where
   // its thread runs.
   | { job: "agent_turn"; section: AgentSection; runtime: AgentRuntime };
 type Job = Started["job"];
 /** The sample's job: `since`, when its database was connected (Helix's time). */
 export type SampleJob = { since?: string };
+/** Who asked a question: the site, or Founder in a turn this browser started. */
+export type QuestionVia = "site" | "founder";
 
 /** What a read of each job gives: its status, and what its end reports. */
 type Seen = {
-  generation: { id?: string; status?: OntologyGenerationStatus };
+  // A first draft that queues its load (loadWhenReady) names its version.
+  generation: {
+    id?: string;
+    status?: OntologyGenerationStatus;
+    loadWhenReady?: boolean;
+    resultVersionId?: string;
+  };
   revision: { id?: string; status?: OntologyGenerationStatus };
   // A connector's newest sync, with the connector's kind.
   sync: {
@@ -843,6 +859,7 @@ type Seen = {
   };
   load: {
     id?: string;
+    versionId?: string;
     status?: LoadStatus;
     createdAt?: string | null;
     finishedAt?: string | null;
@@ -867,6 +884,19 @@ type Status = { [J in Job]: NonNullable<Seen[J]["status"]> };
 
 /** A job this browser started, until a read of it sees it end. */
 type Pending = Started & { at: number };
+/**
+ * The load a first draft this browser started queued once it was stored,
+ * under the key "first-draft:<generation id>" (the backend's client token
+ * for it, which reads of loads don't carry): until a read of loads names
+ * it, by its version.
+ */
+type FirstDraftLoad = {
+  job: "first_draft_load";
+  versionId: string;
+  at: number;
+};
+type Entry = Pending | FirstDraftLoad;
+const FIRST_DRAFT = "first-draft:";
 
 // Read back from storage, so `source` and `mode` are checked, not trusted.
 const sourceOf = (p: Pending): GenerationSource =>
@@ -877,6 +907,8 @@ const sampleOf = (p: Pending): SampleJob | undefined => {
   const since: unknown = p.sample.since;
   return typeof since === "string" ? { since } : {};
 };
+const viaOf = (p: Pending): QuestionVia =>
+  "via" in p && p.via === "founder" ? "founder" : "site";
 const modeOf = (p: Pending): RevisionMode =>
   "mode" in p && p.mode === "preview" ? "preview" : "save";
 const SECTIONS: readonly AgentSection[] = [
@@ -907,7 +939,9 @@ function reportStart(s: Started) {
     case "load":
       return trackEvent("load_started");
     case "question":
-      return trackEvent("question_asked");
+      return trackEvent("question_asked", {
+        via: s.via === "founder" ? "founder" : "site",
+      });
     case "agent_turn":
       return trackEvent("agent_turn_started", { section: s.section });
   }
@@ -939,16 +973,26 @@ function sampleAnswered(p: Pending, q: Seen["question"]) {
 
 /**
  * What each job's statuses report once it has ended: an event, or nothing
- * (null). A status not listed is a job still running.
+ * (null), and what to follow next (a first draft's load). A status not
+ * listed is a job still running.
  */
-const ENDS: {
-  [J in Job]: Partial<
-    Record<Status[J], ((p: Pending, seen: Seen[J]) => void) | null>
-  >;
-} = {
+type End<J extends Job> = (
+  p: Pending,
+  seen: Seen[J],
+) => Record<string, Entry> | void;
+const ENDS: { [J in Job]: Partial<Record<Status[J], End<J> | null>> } = {
   generation: {
-    ONTOLOGY_GENERATION_STATUS_SUCCEEDED: (p) =>
-      trackEvent("generation_succeeded", { source: sourceOf(p) }),
+    ONTOLOGY_GENERATION_STATUS_SUCCEEDED: (p, g) => {
+      trackEvent("generation_succeeded", { source: sourceOf(p) });
+      if (g.loadWhenReady && g.id && g.resultVersionId)
+        return {
+          [FIRST_DRAFT + g.id]: {
+            job: "first_draft_load",
+            versionId: g.resultVersionId,
+            at: Date.now(),
+          },
+        };
+    },
     ONTOLOGY_GENERATION_STATUS_FAILED: (p) =>
       trackEvent("generation_failed", { source: sourceOf(p) }),
     // Answering it starts reporting it again (answerGeneration).
@@ -997,7 +1041,8 @@ const ENDS: {
   },
   question: {
     answered: (p, q) => {
-      trackEvent("question_answered");
+      trackEvent("question_ended", { status: "answered", via: viaOf(p) });
+      trackEvent("question_answered", { via: viaOf(p) });
       sampleAnswered(p, q);
     },
     cannot_answer: (p, q) => {
@@ -1015,13 +1060,16 @@ const ENDS: {
       } catch {
         // Older or unreadable results carry no classification.
       }
+      trackEvent("question_ended", { status: "cannot_answer", via: viaOf(p) });
       trackEvent("question_unanswered", {
         status: "cannot_answer",
         ...(kind ? { kind } : {}),
+        via: viaOf(p),
       });
       sampleAnswered(p, q);
     },
-    failed: () => trackEvent("question_unanswered", { status: "failed" }),
+    failed: (p) =>
+      trackEvent("question_unanswered", { status: "failed", via: viaOf(p) }),
     cancelled: null,
   },
   agent_turn: {
@@ -1037,18 +1085,18 @@ const ENDS: {
 const PENDING = "foundry.analytics.pending.v1";
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
-function readPending(): Record<string, Pending> {
+function readPending(): Record<string, Entry> {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(PENDING) || "{}");
     return value && typeof value === "object"
-      ? (value as Record<string, Pending>)
+      ? (value as Record<string, Entry>)
       : {};
   } catch {
     return {};
   }
 }
 
-function writePending(pending: Record<string, Pending>) {
+function writePending(pending: Record<string, Entry>) {
   const now = Date.now();
   const kept = Object.fromEntries(
     Object.entries(pending).filter(
@@ -1083,8 +1131,21 @@ export function jobStarted(
 }
 
 /**
+ * A Founder turn's ask: a question of its own (`via` founder), whose end the
+ * question's read reports, but only in a turn this browser started and
+ * hasn't seen end. An old thread's asks ended long ago: registering them
+ * would report them at once.
+ */
+export function founderAsked(turnId: string, questionId: string) {
+  if (!sending() || readPending()[turnId]?.job !== "agent_turn") return;
+  jobStarted({ job: "question", via: "founder" }, questionId);
+}
+
+/**
  * A read of jobs: reports how each one this browser started has ended, the
- * first time a read sees it, and forgets it.
+ * first time a read sees it, and forgets it. A read of loads first takes up
+ * the load a first draft queued (FirstDraftLoad): the oldest of its
+ * version's, whose start is reported then.
  */
 export function jobSeen<J extends Job>(
   job: J,
@@ -1092,17 +1153,34 @@ export function jobSeen<J extends Job>(
 ): void {
   if (!sending()) return;
   const pending = readPending();
-  const ends = ENDS[job] as Partial<
-    Record<Status[J], ((p: Pending, seen: Seen[J]) => void) | null>
-  >;
+  let changed = false;
+  if (job === "load")
+    for (const [key, entry] of Object.entries(pending)) {
+      // Read back from storage: an entry that isn't one is no draft's.
+      if (
+        entry?.job !== "first_draft_load" ||
+        typeof entry.versionId !== "string"
+      )
+        continue;
+      const load = (seen as readonly (Seen["load"] | null | undefined)[])
+        .filter((l) => l?.id && l.versionId === entry.versionId)
+        .at(-1);
+      if (!load?.id) continue;
+      delete pending[key];
+      changed = true;
+      if (pending[load.id]) continue;
+      pending[load.id] = { job: "load", at: Date.now() };
+      reportStart({ job: "load" });
+    }
+  const ends = ENDS[job] as Partial<Record<Status[J], End<J> | null>>;
   const ended = seen.filter(
     (s): s is Seen[J] & { id: string; status: Status[J] } =>
       !!s?.id && pending[s.id]?.job === job && !!s.status && s.status in ends,
   );
-  if (!ended.length) return;
   for (const s of ended) {
-    ends[s.status]?.(pending[s.id]!, s);
+    const next = ends[s.status]?.(pending[s.id] as Pending, s);
     delete pending[s.id];
+    Object.assign(pending, next);
   }
-  writePending(pending);
+  if (changed || ended.length) writePending(pending);
 }
