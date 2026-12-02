@@ -34,7 +34,8 @@ import {
 //   acme: anchor (eval-v1), anchor+7d (eval-v2, the connector pointed at the week's database), reload-1..5 (the
 //         same version loaded again);
 //   vc:   the fund's ready-made version drafted as the vc sample (with the model, its memos and press uploaded), the hunt goal confirmed, the seeded dismissals (X6, X13) made, then three runs of each snapshot (the fund
-//         as it was, a week on, two weeks on); with the model, the hunter's variants confirmed (V6, V7) and a run.
+//         as it was, a week on, two weeks on); with the model, after the runs of the recording's first snapshot, the
+//         hunter's variants confirmed (V6, V7) and a run.
 
 const record = process.env.FINDINGS_RECORD || "";
 const model = process.env.FINDINGS_RECORD_AI === "model";
@@ -600,8 +601,9 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
       name: `${name}.${suffix}`,
       phases: mine,
     };
-    if (model && name === "vc") {
-      // the hunter's weekly pass, then the variants the generator planted confirmed, and a run with them
+    if (model && name === snapshots[0][0]) {
+      // the hunter's weekly pass, then the variants the generator planted confirmed, and a run with them: on the first
+      // snapshot the recording holds (a recording of one snapshot is in a stack of its own, so each has this stage)
       await discover(goalId, true);
       const pending = await until("the hunter's variants", 20, async () => {
         const g = (await call("GET", o("/goals"))).goals.find(
@@ -609,7 +611,7 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
         );
         return g?.hunt?.variants?.length ? g.hunt.variants : undefined;
       });
-      await phase("vc.variants");
+      await phase(`${name}.variants`);
       const confirmed: string[] = [];
       const refusedConfirm: Partial<Record<PlantedVariant, RefusedConfirm>> =
         {};
@@ -666,14 +668,14 @@ test("vc: the hunt, the dismissals, the snapshots", async () => {
         await published(after.loadId);
         await discover(goalId);
       }
-      await phase("vc.confirmed");
-      entry.phases = [...mine, "vc.confirmed"];
-      entry.variants_phase = "vc.variants";
+      await phase(`${name}.confirmed`);
+      entry.phases = [...mine, `${name}.confirmed`];
+      entry.variants_phase = `${name}.variants`;
       entry.confirmed = confirmed;
       // the planted change the criteria had no room for after the first (a path needs 3 more queries of the 16, a synonym
       // 1) is refused by the hunter and never appears: the index says why each unconfirmed one was not, from the
       // hunter's stored attempts (the dump of the last pass), the confirm calls and the room the criteria left
-      const goalsDump = join(out, "vc.confirmed.goals.jsonl");
+      const goalsDump = join(out, `${name}.confirmed.goals.jsonl`);
       entry.unconfirmed = unconfirmedReasons(confirmed, {
         everProposed: [...everProposed],
         pending: hunt.variants,
