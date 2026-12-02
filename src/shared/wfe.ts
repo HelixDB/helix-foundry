@@ -1397,9 +1397,21 @@ export type OntologyGeneration = {
   // when the generation is created. Older generations have none.
   title?: string;
   tables?: OntologyGenerationTable[];
-  // The version that was current when it was requested; the draft extends
-  // it. Unset for a revision, whose parent is revision.parentVersionId.
+  // The version the generation was requested against: the version it
+  // builds on when extendsBase, else the version that was current when it
+  // was requested (unset with none). Unset for a revision, whose parent is
+  // revision.parentVersionId.
   baseVersionId?: string;
+  // The draft builds on baseVersionId, starting from every item of it;
+  // false (or missing) for a draft that starts over from the sources, a
+  // revision, a sample, and generations from before drafts built on
+  // versions.
+  extendsBase?: boolean;
+  // The request asked to start over (GenerateOntologyRequest.fromScratch),
+  // so asking again starts over too; false (or missing) when it didn't ask,
+  // even if it started over for want of a version to build on, and for
+  // generations from before drafts built on versions.
+  fromScratch?: boolean;
   attempts?: number;
   // Why the last attempt failed, written for the customer.
   error?: string;
@@ -1527,6 +1539,17 @@ export type GenerateOntologyRequest = {
   // would, and email the requester when that load ends. The new-ontology
   // wizard's first ontology sets it. Not with `sample`.
   loadWhenReady?: boolean;
+  // Draft every item again from the sources and the goal, building on no
+  // version. Without it a generation builds on baseVersionId, else the
+  // current version when that is a finished agent draft (else it starts
+  // over, extendsBase false). A sample never builds on a version.
+  // INVALID_ARGUMENT beside baseVersionId.
+  fromScratch?: boolean;
+  // The version of this ontology to build on in place of the current one:
+  // NOT_FOUND for no version of it, FAILED_PRECONDITION for one that isn't
+  // a finished agent draft, INVALID_ARGUMENT for a sample or beside
+  // fromScratch.
+  baseVersionId?: string;
 };
 
 /**
@@ -3288,6 +3311,12 @@ export type AgentDecision =
   | { kind: "approve" }
   | { kind: "reject" };
 
+/**
+ * An item of an agent draft (ItemRef): its id (type.Customer), its kind in
+ * Foundry's words (type, link, document route...) and its name.
+ */
+export type AgentItemRef = { id: string; kind: string; name: string };
+
 /** Each operation's display, by operation. */
 export type AgentActionDisplays = {
   // Exactly one of database (an existing one) and new_database.
@@ -3311,12 +3340,27 @@ export type AgentActionDisplays = {
     event_sources?: { connector: AgentConnectorRef; mode: string }[];
     // "acme": the sample company's ready-made draft.
     sample?: string;
+    // The version the draft builds on, starting from every item of it;
+    // missing when it starts over from the sources.
+    base?: AgentVersionRef;
+    // The person asked to start over, keeping nothing of any version.
+    from_scratch?: boolean;
+    // The ontology's current version; missing when none is.
+    current?: AgentVersionRef;
+    // The newest version a draft could build on when the card was drawn,
+    // when it is newer than base (building on base leaves out what it
+    // added); missing with no base, or when base is the newest. One newer
+    // still appeared after the card was drawn.
+    newest?: AgentVersionRef;
   };
-  // current: the version current now; missing when none is.
+  // current: the version current now; missing when none is. removes: the
+  // items current has and version lacks (none when either isn't an agent
+  // draft, or nothing is lacking).
   set_current_version: {
     ontology: AgentRef;
     version: AgentVersionRef;
     current?: AgentVersionRef;
+    removes?: AgentItemRef[];
   };
   create_load: { ontology: AgentRef; version: AgentVersionRef };
   set_current_load: {

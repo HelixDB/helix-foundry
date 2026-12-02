@@ -209,12 +209,18 @@ func LoadRefusal(v *model.OntologyVersion) (string, error) {
 //     never reads, so the draft may propose an [enrichments] item.
 //  3. Run a turn on those models, the key in the call's metadata, with the
 //     generation's id as the session. A generation the agent has asked
-//     nothing of sends a start: the goal is the brief, with the sources the
-//     ontology's current version wasn't drafted from named (NewSources),
-//     and the request id is the generation's. One whose questions were
-//     answered (gen.Questions.Answers) sends the asking turn's state
-//     (gen.TurnState) and feedback on the draft revision asked of, with the
-//     answers, as request id "<generation>.<revision>". The call ends at the
+//     nothing of sends a start: the goal is the brief, with the sources its
+//     base version (the version it was requested against) wasn't drafted
+//     from named (NewSources), and the request id is the generation's. One
+//     that builds on its base (Input.Extend) sends that version as the
+//     start's base (BaseOf), read before anything is staged: a base that
+//     is gone, isn't a finished agent draft or doesn't build, and a start
+//     the agent refuses (invalid_input) with a base, fail the generation
+//     for good, never drafting from scratch in its place. One whose
+//     questions were answered (gen.Questions.Answers) sends the asking
+//     turn's state (gen.TurnState), which holds its base, and feedback on
+//     the draft revision asked of, with the answers, as request id
+//     "<generation>.<revision>". The call ends at the
 //     agent's wall-time cap plus TurnTail. A retry sends the same request
 //     and pays again. The result records the model the turn started on, and
 //     its provider.
@@ -244,6 +250,15 @@ func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration) (ont
 	}
 	if err != nil {
 		return result, &ontologygen.Failure{Message: "could not read the synced data; Helix will retry", Err: fmt.Errorf("load workspace: %w", err)}
+	}
+	// Answers carry on from the asking turn's state, which holds the base.
+	answering := gen.Questions != nil && gen.Questions.Answers != nil
+	var baseVersion *model.OntologyVersion
+	var base *Base
+	if !answering {
+		if baseVersion, base, err = g.base(ctx, gen); err != nil {
+			return result, err
+		}
 	}
 	draft, err := g.AI.Draft(ctx, gen.WorkspaceID, info.GetProviders())
 	if err != nil {
@@ -275,7 +290,7 @@ func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration) (ont
 	}
 	sources = append(sources, profiles...)
 	request := TurnRequest{SessionID: gen.ID, RequestID: gen.ID, Sources: sources, Limits: g.Limits, Models: draft.Models}
-	if asked := gen.Questions; asked != nil && asked.Answers != nil {
+	if asked := gen.Questions; answering {
 		if len(gen.TurnState) == 0 {
 			return result, &ontologygen.Failure{Permanent: true, Message: "the ontology agent's session for these answers was lost; generate again"}
 		}
@@ -286,9 +301,10 @@ func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration) (ont
 		if gen.Goal != nil && *gen.Goal != "" {
 			start = Start{Workflow: *gen.Goal, Goals: []string{*gen.Goal}}
 		}
-		if drafted, ok := g.draftedFrom(ctx, gen); ok {
+		if drafted, ok := g.draftedFrom(ctx, gen, baseVersion); ok {
 			start.Workflow += NewSourcesBrief(NewSources(sources, drafted))
 		}
+		start.Base = base
 		request.Input = start
 	}
 	body, err := json.Marshal(request)
@@ -360,7 +376,12 @@ func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration) (ont
 		return result, &ontologygen.Failure{Message: "the ontology agent could not read a synced table; Helix will retry",
 			Err: fmt.Errorf("source %s unavailable", turn.Status.Source)}
 	case StatusInvalidInput:
-		return result, &ontologygen.Failure{Message: "the ontology agent refused the request", Permanent: true}
+		refused := fmt.Errorf("invalid_input: %s", turn.Status.Invalid)
+		if base != nil && BaseRefused(turn.Status.Invalid) {
+			return result, &ontologygen.Failure{Permanent: true, Err: refused,
+				Message: cannotBuildOn(baseVersion.Version, "the ontology agent couldn't start from it")}
+		}
+		return result, &ontologygen.Failure{Message: "the ontology agent refused the request", Permanent: true, Err: refused}
 	default:
 		return result, &ontologygen.Failure{Message: "the ontology agent ended a draft's turn as " + string(turn.Status.Kind), Permanent: true}
 	}
@@ -414,7 +435,8 @@ func NewSources(sources []Source, drafted model.OntologyGenerationInput) []Sourc
 }
 
 // NewSourcesBrief follows the workflow of a start drafting a new version of
-// an ontology whose current version was drafted without fresh, so the agent
+// an ontology after a version (its base, or the version current when it was
+// requested) that was drafted without fresh, so the agent
 // asks what it must about those: "" for none. It names them by their source
 // ids alone, at most maxNamedSources: their names are the connections',
 // sets' and files', which members and synced sources choose, and the
@@ -433,24 +455,92 @@ func NewSourcesBrief(fresh []Source) string {
 	if n := len(fresh) - len(ids); n > 0 {
 		more = fmt.Sprintf(" and %d more", n)
 	}
-	return fmt.Sprintf("\n\nThe ontology's current version was drafted without these sources, which are new (by source id): %s%s. "+
+	return fmt.Sprintf("\n\nThe version of the ontology this draft follows was drafted without these sources, which are new (by source id): %s%s. "+
 		"Fit them into the ontology; if how they relate to the rest is unclear from the data and this brief, ask about them first.",
 		strings.Join(ids, ", "), more)
 }
 
-// draftedFrom is the input of the generation that drafted gen's base
-// version, the ontology's current version when gen was requested; false
-// for a first draft, a version no generation drafted, and one that can't be
-// read, whose start names no source as new.
-func (g *Generator) draftedFrom(ctx context.Context, gen *model.OntologyGeneration) (model.OntologyGenerationInput, bool) {
-	if gen.Input.BaseVersionID == "" {
-		return model.OntologyGenerationInput{}, false
+// BaseRefused reports whether an invalid_input ({"errors": [...]}, as the
+// engine writes it) refused a start's base rather than the rest of the
+// request: an error naming an item (a start names items only in its base),
+// or one of bundle::seed's own, which name none and say to start from a
+// bundle as an approval emitted it. Anything else, or errors that don't
+// read, is the request's, so the person isn't sent to start over (losing
+// what the base holds) for a refusal that would come back anyway.
+func BaseRefused(invalid string) bool {
+	var refusal struct {
+		Errors []struct {
+			Item    *string `json:"item"`
+			Message string  `json:"message"`
+			Hint    string  `json:"hint"`
+			Fix     string  `json:"fix"`
+		} `json:"errors"`
 	}
-	base, err := g.DB.GetOntologyVersion(ctx, gen.OntologyID, gen.Input.BaseVersionID)
-	if err != nil || base.GenerationID == nil {
-		if err != nil && !errors.Is(err, foundrystore.ErrNotFound) {
+	if json.Unmarshal([]byte(invalid), &refusal) != nil {
+		return false
+	}
+	for _, e := range refusal.Errors {
+		if e.Item != nil && *e.Item != "" || strings.HasPrefix(e.Message, "the base's ") ||
+			strings.HasPrefix(e.Hint+e.Fix, "Start from a bundle") {
+			return true
+		}
+	}
+	return false
+}
+
+// cannotBuildOn is the failure of a generation that was to build on
+// version n and can't, for why, written for the person.
+func cannotBuildOn(n int, why string) string {
+	return fmt.Sprintf("Foundry could not build on version %d: %s. Generate again and choose Start over from the sources.", n, why)
+}
+
+// base reads gen's base version (Input.BaseVersionID), nil when it has
+// none, and, when gen builds on it (Input.Extend), the bundle its start
+// sends (BaseOf). A base the generation builds on that is gone, or isn't a
+// finished agent draft that builds, fails it for good: it never drafts
+// from scratch in its place. A version it only names new sources against
+// that can't be read is no version, whose start names no source as new.
+func (g *Generator) base(ctx context.Context, gen *model.OntologyGeneration) (*model.OntologyVersion, *Base, error) {
+	if gen.Input.BaseVersionID == "" {
+		if gen.Input.Extend {
+			return nil, nil, &ontologygen.Failure{Permanent: true,
+				Message: "Foundry could not build on a version: the generation names none. Generate again and choose Start over from the sources."}
+		}
+		return nil, nil, nil
+	}
+	v, err := g.DB.GetOntologyVersion(ctx, gen.OntologyID, gen.Input.BaseVersionID)
+	switch {
+	case err == nil:
+	case !gen.Input.Extend:
+		if !errors.Is(err, foundrystore.ErrNotFound) {
 			log.From(ctx).Warn("read the current version failed; the brief names no new source", "generation", gen.ID, "err", err)
 		}
+		return nil, nil, nil
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return nil, nil, &ontologygen.Failure{Permanent: true, Err: err,
+			Message: "Foundry could not build on the version chosen: it was deleted. Generate again and choose Start over from the sources."}
+	default:
+		return nil, nil, &ontologygen.Failure{Message: "could not read the version to build on; Helix will retry", Err: fmt.Errorf("read base version: %w", err)}
+	}
+	if !gen.Input.Extend {
+		return v, nil, nil
+	}
+	def, why, err := FinishedDraft(v)
+	if why != "" {
+		return nil, nil, &ontologygen.Failure{Permanent: true, Err: err, Message: cannotBuildOn(v.Version, why)}
+	}
+	base, err := BaseOf(def)
+	if err != nil {
+		return nil, nil, &ontologygen.Failure{Permanent: true, Err: err, Message: cannotBuildOn(v.Version, "its draft doesn't read")}
+	}
+	return v, base, nil
+}
+
+// draftedFrom is the input of the generation that drafted base, gen's base
+// version; false for a first draft, a version no generation drafted, and
+// one that can't be read, whose start names no source as new.
+func (g *Generator) draftedFrom(ctx context.Context, gen *model.OntologyGeneration, base *model.OntologyVersion) (model.OntologyGenerationInput, bool) {
+	if base == nil || base.GenerationID == nil {
 		return model.OntologyGenerationInput{}, false
 	}
 	drafted, err := g.DB.GetOntologyGeneration(ctx, gen.OntologyID, *base.GenerationID)

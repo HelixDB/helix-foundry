@@ -212,3 +212,27 @@ func TestRunSlackApprovedPreparesAndRunsOnceAsTheApprover(t *testing.T) {
 		"the bot's own identity never runs it")
 	assert.Equal(t, 1, actions.calls)
 }
+
+// pinningProposals pins what memProposals keeps (Pinner).
+type pinningProposals struct{ memProposals }
+
+func (s *pinningProposals) Pin(_ context.Context, input FoundryOperationInput) (FoundryOperationInput, error) {
+	input.Payload = map[string]any{"version_id": "ver2"}
+	return input, nil
+}
+
+// A bot's proposal is pinned too, before it is kept: the owner or admin
+// who runs it runs what was pinned.
+func TestABotsProposalIsPinned(t *testing.T) {
+	sink := &pinningProposals{memProposals{allow: map[string]bool{"create_load": true}}}
+	s := (&Service{Foundry: botReads{}, Confirmations: &memConfirmations{}, Actions: &loadActions{}}).ForAgent()
+	session := connect(t, s, botIdentity(sink))
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: toolPrepareFoundry, Arguments: map[string]any{
+		"operation": "create_load", "target": "ontology:ws1/ont1", "payload": map[string]any{"version_id": "ver1"},
+	}})
+	require.NoError(t, err)
+	require.False(t, result.IsError, "%v", result.Content)
+	require.Len(t, sink.proposed, 1)
+	assert.Equal(t, `{"version_id":"ver2"}`, string(sink.proposed[0].Payload))
+	assert.Equal(t, confirmationPayloadHash("foundry:create_load", "ontology:ws1/ont1", sink.proposed[0].Payload), sink.proposed[0].PayloadHash)
+}

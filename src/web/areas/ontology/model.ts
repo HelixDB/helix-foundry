@@ -16,6 +16,7 @@ import type {
   FoundryEventSourcePick,
   FoundryLoad,
   FoundryLoadEnrichment,
+  GenerateOntologyRequest,
   GraphJob,
   JobPhase,
   OntologyGeneration,
@@ -3721,6 +3722,603 @@ export function startingEventSources(
         wanted.findIndex(([other]) => other === id) === i &&
         connectors.some((c) => c.id === id && isEventSource(c.kind)),
     ),
+  );
+}
+
+// ---------------------------------------------------------------- Building on a version
+
+/**
+ * Why a generation can't build on a version, in words that finish "it can't
+ * be built on: …", or "" when it can: a finished agent draft (an
+ * agent_bundle whose turn ended done, with its draft), as the WFE's
+ * ontologyagent.FinishedDraft decides. A version read without its
+ * definition (a list's) can't be told: undefined.
+ *
+ * @example
+ * baseRefusal({ id: "v", format: "ONTOLOGY_FORMAT_FOUNDRY_V1", definition: {} }); // "it is a hand-written definition, not an agent draft"
+ * baseRefusal({ id: "v", format: "ONTOLOGY_FORMAT_AGENT_BUNDLE", definition: { status: "budget_exhausted", draft: {} } }); // "its draft ran out of budget before it finished"
+ * baseRefusal({ id: "v", format: "ONTOLOGY_FORMAT_AGENT_BUNDLE", definition: { status: "done", draft: { draft: { items: {} } } } }); // ""
+ * baseRefusal({ id: "v", format: "ONTOLOGY_FORMAT_AGENT_BUNDLE" }); // undefined
+ */
+export function baseRefusal(v: OntologyVersion): string | undefined {
+  if (versionFormat(v) !== "agent_bundle")
+    return "it is a hand-written definition, not an agent draft";
+  const def = v.definition;
+  if (!isRecord(def)) return undefined;
+  if (def.status === "budget_exhausted")
+    return "its draft ran out of budget before it finished";
+  if (def.status === "needs_input")
+    return "its draft stopped to ask questions and never finished";
+  if (def.status !== "done") return "its draft didn’t finish";
+  return isRecord(def.draft) ? "" : "its draft doesn’t read";
+}
+
+/** A version Generate may build on: a finished agent draft of the ontology. */
+export type BaseChoice = {
+  id: string;
+  version: number;
+  // "v3 · Customer contracts and billing", the current one tagged.
+  label: string;
+  current: boolean;
+};
+
+/**
+ * The versions Generate offers to build on, newest first: those of
+ * `versions` (a list, newest first) that `read` holds with their
+ * definition and that baseRefusal passes. A version not read yet, or read
+ * as one that can't be built on, isn't offered. Each is labelled vN and the
+ * title of the generation that drafted it, the current one tagged.
+ *
+ * @example
+ * baseChoices(
+ *   [{ id: "v2", version: 2, isCurrent: true, generationId: "g2" }, { id: "v1", version: 1 }],
+ *   new Map([["v2", { id: "v2", format: "ONTOLOGY_FORMAT_AGENT_BUNDLE", definition: { status: "done", draft: {} } }]]),
+ *   [{ id: "g2", title: "Orders and returns" }],
+ * );
+ * // [{ id: "v2", version: 2, label: "v2 · Orders and returns (current)", current: true }]
+ */
+export function baseChoices(
+  versions: readonly OntologyVersion[],
+  read: ReadonlyMap<string, OntologyVersion>,
+  generations: readonly OntologyGeneration[],
+): BaseChoice[] {
+  return versions.flatMap((v) => {
+    const full = read.get(v.id);
+    if (!full || baseRefusal(full) !== "") return [];
+    const g = generations.find((x) => x.id === v.generationId),
+      current = !!v.isCurrent,
+      title = g ? generationTitle(g) : "";
+    return [
+      {
+        id: v.id,
+        version: v.version || 0,
+        label: `v${v.version || 0}${title ? ` · ${title}` : ""}${current ? " (current)" : ""}`,
+        current,
+      },
+    ];
+  });
+}
+
+/**
+ * How Generate drafts: building on a version of the ontology (its id), or
+ * starting over from the sources and the goal.
+ */
+export type GenerateMode =
+  | { kind: "extend"; baseId: string }
+  | { kind: "scratch" };
+
+/**
+ * The mode Generate starts in, once the versions it may build on are
+ * known: a link's (`?from_scratch=1`, else `?base=<id>` while that version
+ * is offered), else building on the current version when it is offered,
+ * else starting over, as the WFE does with nothing named. A link's base
+ * that isn't offered gives way to that default, with `note` saying so.
+ *
+ * @example
+ * const choices = [{ id: "v2", version: 2, label: "v2", current: true }, { id: "v1", version: 1, label: "v1", current: false }];
+ * startingMode({ base: null, fromScratch: false }, choices).mode; // { kind: "extend", baseId: "v2" }
+ * startingMode({ base: "v1", fromScratch: false }, choices).mode; // { kind: "extend", baseId: "v1" }
+ * startingMode({ base: null, fromScratch: true }, choices).mode; // { kind: "scratch" }
+ * startingMode({ base: null, fromScratch: false }, [choices[1]]).mode; // { kind: "scratch" }
+ * startingMode({ base: "v9", fromScratch: false }, choices).note; // "The version the link asked to build on can’t be built on, so Generate starts from the current version."
+ */
+export function startingMode(
+  link: { base: string | null; fromScratch: boolean },
+  choices: readonly BaseChoice[],
+): { mode: GenerateMode; note?: string } {
+  if (link.fromScratch) return { mode: { kind: "scratch" } };
+  const current = choices.find((c) => c.current),
+    fallback: GenerateMode = current
+      ? { kind: "extend", baseId: current.id }
+      : { kind: "scratch" };
+  if (link.base === null) return { mode: fallback };
+  if (choices.some((c) => c.id === link.base))
+    return { mode: { kind: "extend", baseId: link.base } };
+  return {
+    mode: fallback,
+    note: `The version the link asked to build on can’t be built on, so Generate ${
+      current
+        ? "starts from the current version"
+        : "starts over from the sources"
+    }.`,
+  };
+}
+
+/**
+ * What Generate sends for its mode, always saying it, so the generation
+ * does what the page showed whatever the page could read and whatever
+ * became current meanwhile: `fromScratch` to start over (the WFE takes it
+ * with or without a version to build on), else the `baseVersionId` built
+ * on, the current version's id too.
+ *
+ * @example
+ * modeRequest({ kind: "scratch" }); // { fromScratch: true }
+ * modeRequest({ kind: "extend", baseId: "v1" }); // { baseVersionId: "v1" }
+ */
+export function modeRequest(
+  mode: GenerateMode,
+): Pick<GenerateOntologyRequest, "fromScratch" | "baseVersionId"> {
+  return mode.kind === "scratch"
+    ? { fromScratch: true }
+    : { baseVersionId: mode.baseId };
+}
+
+/**
+ * The mode a generation was asked in, as Try again asks for it again:
+ * building on the version it built on, starting over when it asked to, and
+ * nothing otherwise (a first draft, a sample's, one that started over for
+ * want of a version to build on, and one from before drafts built on
+ * versions), which takes the WFE's default now.
+ *
+ * @example
+ * generationMode({ extendsBase: true, baseVersionId: "v1" }); // { baseVersionId: "v1" }
+ * generationMode({ fromScratch: true, baseVersionId: "v1" }); // { fromScratch: true }
+ * generationMode({ baseVersionId: "v1" }); // {}
+ */
+export function generationMode(
+  g: Pick<
+    OntologyGeneration,
+    "extendsBase" | "baseVersionId" | "sample" | "fromScratch"
+  >,
+): Pick<GenerateOntologyRequest, "fromScratch" | "baseVersionId"> {
+  if (g.sample) return {};
+  if (g.extendsBase && g.baseVersionId)
+    return { baseVersionId: g.baseVersionId };
+  return g.fromScratch ? { fromScratch: true } : {};
+}
+
+/**
+ * What a mode does, in words for the line under the choice: building on vN
+ * keeps what it has and changes what the goal and sources ask for, and
+ * says the current version (number `current`) stays current when vN isn't
+ * it; starting over drafts it all again. The agent may still drop an item
+ * that no longer fits, so it asks for a look before making it current.
+ *
+ * @example
+ * modeText({ kind: "extend", baseId: "v2" }, { id: "v2", version: 2, label: "", current: true }, 2);
+ * // "The draft starts from everything v2 has (its types, links, mappings, document routes and rules) and changes only what your goal and sources ask for. Check what it changed before you make it current."
+ * modeText({ kind: "scratch" }, undefined, 2);
+ * // "The agent drafts every type, link, mapping, document route and rule again from your sources and goal, keeping nothing of earlier versions. v2 stays current until you make the new draft current."
+ */
+export function modeText(
+  mode: GenerateMode,
+  base: BaseChoice | undefined,
+  current: number | undefined,
+): string {
+  const stays = current
+    ? ` v${current} stays current until you make the new draft current.`
+    : "";
+  if (mode.kind === "scratch")
+    return `The agent drafts every type, link, mapping, document route and rule again from your sources and goal, keeping nothing of earlier versions.${stays}`;
+  const name = base ? `v${base.version}` : "that version";
+  return `The draft starts from everything ${name} has (its types, links, mappings, document routes and rules) and changes only what your goal and sources ask for.${
+    base?.current ? "" : stays
+  } Check what it changed before you make it current.`;
+}
+
+/** A source the base version reads that the person has unticked. */
+export type DroppedSource = {
+  kind: "connector" | "set";
+  id: string;
+  name: string;
+  // The types and links it fills in the base, as their names.
+  fills: string[];
+};
+
+/**
+ * What a draft building on `base` loses for the sources unticked: each
+ * connector whose tables the base maps (`connectorOf` names a source id's
+ * connector) and each set its routes name, that the workspace still holds
+ * and isn't chosen now, with the types the mappings create and the types
+ * and links the routes fill. A connector is chosen while `connectorIds` is
+ * null (every synced one) or holds it, or it is a chosen API source; a set
+ * while `setIds` holds it. A route reading every set loses nothing with
+ * one, so it names none.
+ *
+ * @example
+ * droppedSources(
+ *   readAgentBundle({ mappings_toml: '[mappings.c]\nsource = "src_1"\nrow_key = ["id"]\n[mappings.c.bind.c]\ntype = "Customer"\nkey = { id = "id" }' }),
+ *   [],
+ *   { connectorIds: new Set(), eventSources: new Map(), setIds: new Set() },
+ *   { connectors: [{ id: "c1", name: "Stripe" }], sets: [] },
+ *   (s) => (s === "src_1" ? "c1" : undefined),
+ * );
+ * // [{ kind: "connector", id: "c1", name: "Stripe", fills: ["Customer"] }]
+ */
+export function droppedSources(
+  base: AgentBundle,
+  scope: readonly string[],
+  chosen: {
+    connectorIds: ReadonlySet<string> | null;
+    eventSources: ReadonlyMap<string, unknown>;
+    setIds: ReadonlySet<string>;
+  },
+  facts: {
+    connectors: readonly Pick<Connector, "id" | "name" | "kind">[];
+    sets: readonly FoundryDocumentSet[];
+  },
+  connectorOf: (sourceId: string) => string | undefined,
+): DroppedSource[] {
+  const mappings = base.mappings.ok ? base.mappings.value : [],
+    routes = base.routes.ok ? base.routes.value : [];
+  const isChosen = (id: string) =>
+    chosen.eventSources.has(id) ||
+    (chosen.connectorIds === null
+      ? !isEventSource(facts.connectors.find((c) => c.id === id)?.kind || "")
+      : chosen.connectorIds.has(id));
+  const fills = new Map<string, Set<string>>();
+  for (const m of mappings) {
+    const source = mappingSource(mappings, m),
+      connector = source && connectorOf(source);
+    if (!connector) continue;
+    const names = fills.get(connector) || new Set<string>();
+    for (const b of m.bindings) if (b.missing === "create") names.add(b.type);
+    fills.set(connector, names);
+  }
+  const connectors = facts.connectors
+    .filter((c) => fills.has(c.id) && !isChosen(c.id))
+    .map(
+      (c): DroppedSource => ({
+        kind: "connector",
+        id: c.id,
+        name: c.name || c.kind || c.id,
+        fills: [...fills.get(c.id)!].sort(),
+      }),
+    );
+  const sets = facts.sets
+    .filter((s) => scope.includes(s.id) && !chosen.setIds.has(s.id))
+    .map((s): DroppedSource => {
+      const named = routes.filter(
+        (r) => r.documents.kind === "sets" && r.documents.ids.includes(s.id),
+      );
+      return {
+        kind: "set",
+        id: s.id,
+        name: setLabel(s),
+        fills: [
+          ...new Set(
+            named.flatMap((r) => [
+              ...r.types.map((t) => t.name),
+              ...r.links.map(linkWords),
+            ]),
+          ),
+        ].sort(),
+      };
+    });
+  return [...connectors, ...sets];
+}
+
+/**
+ * The warning for sources a draft building on vN would lose: "v3 reads
+ * Stripe (Customer, Invoice), which you’ve unticked: the draft will drop
+ * what it fills." Empty with none.
+ *
+ * @example
+ * droppedText(3, [{ kind: "connector", id: "c1", name: "Stripe", fills: ["Customer"] }]);
+ * // "v3 reads Stripe (Customer), which you’ve unticked: the draft drops what it fills unless you tick it again."
+ */
+export function droppedText(
+  version: number,
+  dropped: readonly DroppedSource[],
+): string {
+  if (!dropped.length) return "";
+  const named = dropped.map(
+    (d) => `${d.name}${d.fills.length ? ` (${listText(d.fills)})` : ""}`,
+  );
+  const one = dropped.length === 1;
+  return `v${version} reads ${listText(named)}, which you’ve unticked: the draft drops what ${one ? "it fills" : "they fill"} unless you tick ${one ? "it" : "them"} again.`;
+}
+
+// ---------------------------------------------------------------- What a version changed
+
+/** The kinds of a draft's item, by the prefix of its id. */
+export type ItemKind =
+  | "type"
+  | "link"
+  | "relation"
+  | "mapping"
+  | "route"
+  | "enrichment"
+  | "rule"
+  | "constraint"
+  | "question"
+  | "gap"
+  | "other";
+
+/**
+ * Each kind of item in the order pages list them, with its id's prefix and
+ * its name in words, one and many (the backend's ontologyagent.DescribeItem
+ * words them the same).
+ */
+export const ITEM_KINDS: readonly {
+  kind: ItemKind;
+  prefix: string;
+  one: string;
+  many: string;
+}[] = [
+  { kind: "type", prefix: "type", one: "type", many: "Types" },
+  { kind: "link", prefix: "link", one: "link", many: "Links" },
+  { kind: "relation", prefix: "relation", one: "relation", many: "Relations" },
+  {
+    kind: "mapping",
+    prefix: "mapping",
+    one: "table mapping",
+    many: "Table mappings",
+  },
+  {
+    kind: "route",
+    prefix: "extraction",
+    one: "document route",
+    many: "Document routes",
+  },
+  {
+    kind: "enrichment",
+    prefix: "enrichment",
+    one: "People enrichment",
+    many: "People enrichment",
+  },
+  { kind: "rule", prefix: "rule", one: "rule", many: "Rules" },
+  {
+    kind: "constraint",
+    prefix: "constraint",
+    one: "constraint",
+    many: "Constraints",
+  },
+  {
+    kind: "question",
+    prefix: "cq",
+    one: "competency question",
+    many: "Competency questions",
+  },
+  { kind: "gap", prefix: "gap", one: "gap", many: "Gaps" },
+  { kind: "other", prefix: "", one: "item", many: "Other items" },
+];
+
+/** One item a version added, changed or removed, in words. */
+export type ItemChange = {
+  id: string;
+  kind: ItemKind;
+  // Its name as pages show it: "Customer", "works at", a question's words.
+  name: string;
+  // A document route the agent found in sample documents (isProbeRoute).
+  probe?: true;
+};
+
+/** What a version changed from another, by item id. */
+export type BundleChanges = {
+  added: ItemChange[];
+  // The same id with other TOML.
+  changed: ItemChange[];
+  removed: ItemChange[];
+};
+
+/**
+ * A draft's item in words, read from `bundle` (the one that holds it): its
+ * kind by its id's prefix and its name, a link's or rule's with spaces for
+ * underscores, a competency question's or gap's own words. A setting of an
+ * item (link.ships_to.cardinality) reads as its item's name and the
+ * setting: "ships to: how many", "ships to: required". An id of no kind
+ * this site knows is "other", named by the id.
+ *
+ * @example
+ * itemChange("type.Order", readAgentBundle({})); // { id: "type.Order", kind: "type", name: "Order" }
+ * itemChange("link.ships_to.cardinality", readAgentBundle({})).name; // "ships to: how many"
+ * itemChange("extraction.contract_terms", readAgentBundle({})); // { id: "extraction.contract_terms", kind: "route", name: "contract terms" }
+ * itemChange("note.x", readAgentBundle({})); // { id: "note.x", kind: "other", name: "note.x" }
+ */
+export function itemChange(id: string, bundle: AgentBundle): ItemChange {
+  const dot = id.indexOf("."),
+    prefix = dot > 0 ? id.slice(0, dot) : "",
+    rest = dot > 0 ? id.slice(dot + 1) : "",
+    known = ITEM_KINDS.find((k) => k.prefix && k.prefix === prefix);
+  if (!known || !rest) return { id, kind: "other", name: id };
+  const kind = known.kind;
+  const sub = rest.indexOf("."),
+    head = sub > 0 ? rest.slice(0, sub) : rest,
+    tail = sub > 0 ? rest.slice(sub + 1) : "";
+  let name: string;
+  if (kind === "question")
+    name = bundle.competency.find((q) => q.id === rest)?.question || rest;
+  else if (kind === "gap")
+    name = bundle.gaps.find((g) => g.id === rest)?.description || rest;
+  else if (kind === "type" || kind === "mapping" || kind === "enrichment")
+    name = rest;
+  else {
+    const words = linkWords(head);
+    name = !tail
+      ? words
+      : tail === "cardinality"
+        ? `${words}: how many`
+        : tail === "required"
+          ? `${words}: required`
+          : `${words} (${linkWords(tail)})`;
+  }
+  return {
+    id,
+    kind,
+    name,
+    ...(kind === "route" && isProbeRoute(bundle.items[id])
+      ? { probe: true as const }
+      : {}),
+  };
+}
+
+// The ids of `ids`, less the settings of an item also among them: a link
+// removed with its cardinality reads as the link alone.
+const folded = (ids: string[]) => {
+  const all = new Set(ids);
+  return ids.filter((id) => {
+    const at = id.indexOf(".", id.indexOf(".") + 1);
+    return at < 0 || !all.has(id.slice(0, at));
+  });
+};
+
+// By kind, in ITEM_KINDS' order, then by name.
+const kindAt = (kind: ItemKind) => ITEM_KINDS.findIndex((k) => k.kind === kind);
+const byName = (a: ItemChange, b: ItemChange) =>
+  kindAt(a.kind) - kindAt(b.kind) ||
+  a.name.localeCompare(b.name, undefined, { numeric: true }) ||
+  a.id.localeCompare(b.id);
+
+/**
+ * What `next` changed from `base`, two agent drafts read by
+ * readAgentBundle, by their items' ids: those only `next` has (added),
+ * those both have with other TOML, spaces at either end aside (changed),
+ * and those only `base` has (removed), each worded by itemChange from the
+ * draft that holds it, sorted by kind and name, and an item's settings folded into
+ * it when it is among them. A rename reads as one removed and one added.
+ * Undefined when either holds no items: a draft that doesn't read, or a
+ * definition projected for a restricted reader, which keeps only its
+ * files, can't be compared.
+ *
+ * @example
+ * const v1 = readAgentBundle({ draft: { draft: { items: { "type.Order": { toml: "[types.Order]" }, "rule.late": { toml: "a" } } } } });
+ * const v2 = readAgentBundle({ draft: { draft: { items: { "type.Order": { toml: "[types.Order]\nx = 1" }, "type.Shipment": { toml: "[types.Shipment]" } } } } });
+ * bundleChanges(v1, v2);
+ * // { added: [{ id: "type.Shipment", kind: "type", name: "Shipment" }],
+ * //   changed: [{ id: "type.Order", kind: "type", name: "Order" }],
+ * //   removed: [{ id: "rule.late", kind: "rule", name: "late" }] }
+ * bundleChanges(v1, readAgentBundle({})); // undefined
+ */
+export function bundleChanges(
+  base: AgentBundle,
+  next: AgentBundle,
+): BundleChanges | undefined {
+  const before = Object.keys(base.items),
+    after = Object.keys(next.items);
+  if (!before.length || !after.length) return undefined;
+  const words = (ids: string[], bundle: AgentBundle) =>
+    folded(ids)
+      .map((id) => itemChange(id, bundle))
+      .sort(byName);
+  return {
+    added: words(
+      after.filter((id) => !base.items[id]),
+      next,
+    ),
+    changed: words(
+      after.filter(
+        (id) =>
+          base.items[id] &&
+          base.items[id].toml.trim() !== next.items[id]!.toml.trim(),
+      ),
+      next,
+    ),
+    removed: words(
+      before.filter((id) => !next.items[id]),
+      base,
+    ),
+  };
+}
+
+/**
+ * The version a generated one is compared with, and how it came from it:
+ * the version its generation built on (`built`), the one current when it
+ * started over (`scratch`), or the version a revision edited (`edited`).
+ * Undefined for a first draft, which had nothing before it.
+ *
+ * @example
+ * comparedWith({ baseVersionId: "v2", extendsBase: true }); // { id: "v2", how: "built" }
+ * comparedWith({ baseVersionId: "v2" }); // { id: "v2", how: "scratch" }
+ * comparedWith({ revision: { parentVersionId: "v3" } }); // { id: "v3", how: "edited" }
+ * comparedWith({}); // undefined
+ */
+export function comparedWith(
+  g?: Pick<
+    OntologyGeneration,
+    "baseVersionId" | "extendsBase" | "revision"
+  > | null,
+): { id: string; how: "built" | "scratch" | "edited" } | undefined {
+  if (!g) return undefined;
+  if (g.revision)
+    return g.revision.parentVersionId
+      ? { id: g.revision.parentVersionId, how: "edited" }
+      : undefined;
+  if (!g.baseVersionId) return undefined;
+  return { id: g.baseVersionId, how: g.extendsBase ? "built" : "scratch" };
+}
+
+/** How many items `changes` counts, all three lists. */
+export const changeCount = (changes: BundleChanges) =>
+  changes.added.length + changes.changed.length + changes.removed.length;
+
+/**
+ * Changes grouped by kind, in ITEM_KINDS' order, each group with its name
+ * in words ("Types", "Document routes"); kinds with none are left out.
+ *
+ * @example
+ * changeGroups([{ id: "rule.late", kind: "rule", name: "late" }, { id: "type.A", kind: "type", name: "A" }]);
+ * // [{ kind: "type", label: "Types", items: [{ id: "type.A", kind: "type", name: "A" }] },
+ * //  { kind: "rule", label: "Rules", items: [{ id: "rule.late", kind: "rule", name: "late" }] }]
+ */
+export function changeGroups(
+  items: readonly ItemChange[],
+): { kind: ItemKind; label: string; items: ItemChange[] }[] {
+  return ITEM_KINDS.flatMap((k) => {
+    const of = items.filter((i) => i.kind === k.kind);
+    return of.length ? [{ kind: k.kind, label: k.many, items: of }] : [];
+  });
+}
+
+/**
+ * The changes in a line: "3 added, 1 changed, and 2 removed", only the
+ * lists that hold some, or "No changes".
+ *
+ * @example
+ * changesText({ added: [a, b, c], changed: [d], removed: [] }); // "3 added and 1 changed"
+ * changesText({ added: [], changed: [], removed: [] }); // "No changes"
+ */
+export function changesText(changes: BundleChanges): string {
+  const parts = [
+    changes.added.length && `${formatNumber(changes.added.length)} added`,
+    changes.changed.length && `${formatNumber(changes.changed.length)} changed`,
+    changes.removed.length && `${formatNumber(changes.removed.length)} removed`,
+  ].filter((p): p is string => !!p);
+  return parts.length
+    ? new Intl.ListFormat("en", { type: "conjunction" }).format(parts)
+    : "No changes";
+}
+
+/**
+ * Removed items in a sentence for the Make current confirmation, at most
+ * `max` named and then how many more: "the type Shipment, the link eta of,
+ * and 3 more".
+ *
+ * @example
+ * removedText([{ id: "type.Shipment", kind: "type", name: "Shipment" }, { id: "rule.late", kind: "rule", name: "late" }]);
+ * // "the type Shipment and the rule late"
+ */
+export function removedText(items: readonly ItemChange[], max = 5): string {
+  const one = (i: ItemChange) =>
+      i.kind === "question"
+        ? `the competency question “${i.name}”`
+        : i.kind === "enrichment"
+          ? `the People enrichment ${i.name}`
+          : `the ${ITEM_KINDS.find((k) => k.kind === i.kind)!.one} ${i.name}`,
+    shown = items.slice(0, max).map(one),
+    more = items.length - shown.length;
+  return new Intl.ListFormat("en", { type: "conjunction" }).format(
+    more > 0 ? [...shown, `${formatNumber(more)} more`] : shown,
   );
 }
 

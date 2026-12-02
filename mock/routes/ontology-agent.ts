@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { stringify } from "smol-toml";
+import { parse, stringify } from "smol-toml";
 import type {
   AgentBundleDefinition,
   AgentDraftItem,
@@ -572,4 +572,169 @@ export function draftTitle(goal: string): string {
     .join("")
     .replace(DANGLING, "");
   return kept.charAt(0).toUpperCase() + kept.slice(1);
+}
+
+// Where each kind of item sits: its file and its table there. Competency
+// questions and gaps are review data, in no file.
+const ITEM_TABLES: Record<string, ["ontology" | "mappings", string]> = {
+  type: ["ontology", "types"],
+  link: ["ontology", "links"],
+  relation: ["ontology", "relations"],
+  rule: ["ontology", "rules"],
+  constraint: ["ontology", "constraints"],
+  mapping: ["mappings", "mappings"],
+  extraction: ["mappings", "extractions"],
+  enrichment: ["mappings", "enrichments"],
+};
+
+type TomlTable = Record<string, Record<string, unknown>>;
+const tomlTables = (doc: Record<string, unknown>, key: string): TomlTable =>
+  (doc[key] && typeof doc[key] === "object" ? doc[key] : {}) as TomlTable;
+
+/**
+ * The mock agent building on a version, as a seeded start does: every item
+ * of `base` (a finished agent_bundle definition) kept as it was, then what
+ * `fresh` (draftFromTables of the tables the base doesn't map, or nothing)
+ * drafts that the base lacks by name: its types, links and mappings, and
+ * their items. `drop` names items (type.Shipment, link.eta_of…) the agent
+ * leaves out all the same, which the `ontologyDropOnExtend` knob sets, as a
+ * real agent may drop an item that no longer fits: they go from the items
+ * and the files. With nothing added or dropped the files are the base's,
+ * byte for byte.
+ */
+export function extendDraft(
+  base: Record<string, unknown>,
+  fresh: AgentBundleDefinition | undefined,
+  goal: string,
+  drop: readonly string[] = [],
+): AgentBundleDefinition {
+  const def = structuredClone(base) as AgentBundleDefinition;
+  // A revision's mark: an extended draft is told by its generation.
+  delete def.parent_version_id;
+  const items: Record<string, AgentDraftItem> = {
+    ...(def.draft?.draft?.items || {}),
+  };
+  const ontology = parse(def.ontology_toml || "") as Record<string, unknown>,
+    mappings = parse(def.mappings_toml || "") as Record<string, unknown>;
+  const files = { ontology, mappings };
+  let changed = false;
+  // What fresh drafts that the base lacks, by name.
+  if (fresh) {
+    const freshFiles = {
+      ontology: parse(fresh.ontology_toml || "") as Record<string, unknown>,
+      mappings: parse(fresh.mappings_toml || "") as Record<string, unknown>,
+    };
+    for (const [kind, [file, table]] of Object.entries(ITEM_TABLES)) {
+      const into = tomlTables(files[file], table),
+        from = tomlTables(freshFiles[file], table);
+      for (const [name, value] of Object.entries(from)) {
+        if (name in into) continue;
+        into[name] = value;
+        files[file][table] = into;
+        const item = fresh.draft?.draft?.items?.[`${kind}.${name}`];
+        if (item) items[`${kind}.${name}`] = item;
+        changed = true;
+      }
+    }
+  }
+  for (const id of drop) {
+    if (!(id in items)) continue;
+    delete items[id];
+    changed = true;
+    const dot = id.indexOf("."),
+      where = ITEM_TABLES[id.slice(0, dot)];
+    if (!where) continue;
+    const [file, table] = where,
+      name = id.slice(dot + 1);
+    const tables = tomlTables(files[file], table);
+    delete tables[name];
+    if (!Object.keys(tables).length) delete files[file][table];
+  }
+  if (changed) {
+    // Version first, as the agent renders its files.
+    const render = (doc: Record<string, unknown>, head: string[]) =>
+      toml({
+        ...Object.fromEntries(
+          head.filter((k) => k in doc).map((k) => [k, doc[k]]),
+        ),
+        ...Object.fromEntries(
+          Object.entries(doc).filter(([k]) => !head.includes(k)),
+        ),
+      });
+    def.ontology_toml = render(ontology, ["version"]);
+    def.mappings_toml = render(mappings, ["version", "ontology"]);
+  }
+  const questions = [...(def.questions || []), ...(fresh?.questions || [])];
+  const leftOut = [
+    ...(def.draft?.draft?.left_out || []),
+    ...(fresh?.draft?.draft?.left_out || []),
+  ];
+  return {
+    ...def,
+    status: fresh?.status === "needs_input" ? "needs_input" : "done",
+    rules: def.rules ?? { count: 0, evaluated: 0 },
+    draft: {
+      ...def.draft,
+      ontology_toml: def.ontology_toml,
+      mappings_toml: def.mappings_toml,
+      draft: {
+        ...def.draft?.draft,
+        items,
+        left_out: leftOut,
+        questions,
+      },
+    },
+    questions,
+    summary: `Built on the version it was asked to keep: every type, link, mapping and rule it had${
+      fresh ? ", with what the new tables hold" : ""
+    }${drop.length ? `, less ${drop.join(", ")}` : ""}${goal ? `, for: “${goal}”` : ""}.`,
+  } as AgentBundleDefinition;
+}
+
+// The kinds of item by their id's prefix, in Foundry's words, as the
+// backend's ontologyagent.DescribeItem names them.
+const ITEM_KINDS: Record<string, string> = {
+  type: "type",
+  link: "link",
+  relation: "relation",
+  mapping: "table mapping",
+  extraction: "document route",
+  enrichment: "People enrichment",
+  rule: "rule",
+  constraint: "constraint",
+  cq: "competency question",
+};
+
+/** An item id in words, as ontologyagent.DescribeItem: its kind and name. */
+export function describeItem(id: string): { kind: string; name: string } {
+  const dot = id.indexOf("."),
+    kind = dot > 0 ? ITEM_KINDS[id.slice(0, dot)] : undefined,
+    rest = dot > 0 ? id.slice(dot + 1) : "";
+  if (!kind || !rest) return { kind: "item", name: id };
+  const inner = rest.indexOf(".");
+  return inner > 0 && inner < rest.length - 1
+    ? { kind, name: `${rest.slice(0, inner)} (${rest.slice(inner + 1)})` }
+    : { kind, name: rest };
+}
+
+/**
+ * The items `current` has and `next` lacks, sorted by id and in words, as
+ * ontologyagent.VersionChanges' removed: none unless both are agent drafts
+ * with their items.
+ */
+export function removedItems(
+  current: Record<string, unknown> | undefined,
+  next: Record<string, unknown> | undefined,
+): { id: string; kind: string; name: string }[] {
+  const items = (d: Record<string, unknown> | undefined) =>
+    d?.format === "agent_bundle"
+      ? (d as AgentBundleDefinition).draft?.draft?.items
+      : undefined;
+  const before = items(current),
+    after = items(next);
+  if (!before || !after) return [];
+  return Object.keys(before)
+    .filter((id) => !(id in after))
+    .sort()
+    .map((id) => ({ id, ...describeItem(id) }));
 }

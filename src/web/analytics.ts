@@ -71,6 +71,12 @@ export function stopSending() {
 /** Where a generation's draft comes from: the ontology agent, or the sample's ready-made one. */
 export type GenerationSource = "ai" | "sample";
 
+/**
+ * How a generation drafts when a version was current: building on a
+ * version, or starting over from the sources. A first draft has none.
+ */
+export type GenerationMode = "extend" | "scratch";
+
 /** A revision of a version's edits: a preview (a dry run), or one that saves them as a version. */
 export type RevisionMode = "preview" | "save";
 
@@ -265,7 +271,7 @@ export type AnalyticsEvents = {
   // Jobs: reported when they start and, by whichever read of them sees it
   // first, when they end (jobStarted, jobSeen); `*_refused` when the WFE
   // won't start one.
-  generation_started: { source: GenerationSource };
+  generation_started: { source: GenerationSource; mode?: GenerationMode };
   generation_succeeded: { source: GenerationSource };
   generation_failed: { source: GenerationSource };
   generation_refused: { reason: Refusal };
@@ -807,7 +813,7 @@ export function pageCrashed(error: Error, staleBuild: boolean) {
 
 /** A job this browser started, by kind, with what its events say of it. */
 export type Started =
-  | { job: "generation"; source: GenerationSource }
+  | { job: "generation"; source: GenerationSource; mode?: GenerationMode }
   | { job: "revision"; mode: RevisionMode }
   | { job: "sync"; from: SyncFrom }
   // An uploaded table file or PDF that Foundry reads.
@@ -897,7 +903,10 @@ const runtimeOf = (p: Pending): AgentRuntime =>
 function reportStart(s: Started) {
   switch (s.job) {
     case "generation":
-      return trackEvent("generation_started", { source: s.source });
+      return trackEvent(
+        "generation_started",
+        s.mode ? { source: s.source, mode: s.mode } : { source: s.source },
+      );
     case "revision":
       return trackEvent("revision_started", { mode: s.mode });
     case "sync":

@@ -1547,6 +1547,23 @@ message GenerateOntologyRequest {
   // workspace's month of loads is spent, waits for review as without it,
   // and the email says so; so does a draft that fails.
   bool load_when_ready = 9;
+  // Draft every item again from the sources and the goal, building on no
+  // version. Without it a generation builds on a version of the ontology
+  // (base_version_id, else the current version): the draft starts from
+  // every one of its types, links, mappings, routes and rules and changes
+  // what the goal and the sources need; an item the agent finds no longer
+  // fits may still be removed. With no base_version_id and a current
+  // version that can't be built on (a hand-written definition, a draft that
+  // didn't finish) or none, the generation starts over without it
+  // (OntologyGeneration.extends_base false). A sample never builds on a
+  // version. INVALID_ARGUMENT beside base_version_id.
+  bool from_scratch = 10;
+  // The version of this ontology to build on, in place of the current one,
+  // such as an earlier version that held what a later one dropped:
+  // NOT_FOUND for no version of this ontology, FAILED_PRECONDITION for
+  // one that isn't a finished ontology agent draft, and INVALID_ARGUMENT
+  // for a sample or beside from_scratch.
+  string base_version_id = 11;
 }
 message OntologyGenerationResponse {
   OntologyGeneration generation = 1;

@@ -67,7 +67,9 @@ export const ontologyPaths = {
   // none; the current version's generation's when left out), connectors
   // (none for an empty list; every synced one when left out),
   // API sources with their modes (none for an empty list; the current
-  // version's generation's when left out) and document sets.
+  // version's generation's when left out) and document sets, and how it
+  // drafts: building on a version (`base=`; the current one when left out)
+  // or starting over from the sources (`from_scratch=1`).
   generate: (
     ontologyId: string,
     prefill?: {
@@ -75,9 +77,13 @@ export const ontologyPaths = {
       connectorIds?: string[];
       eventSources?: FoundryEventSourcePick[];
       documentSetIds?: string[];
+      baseVersionId?: string;
+      fromScratch?: boolean;
     },
   ) => {
     const q = new URLSearchParams();
+    if (prefill?.fromScratch) q.set("from_scratch", "1");
+    else if (prefill?.baseVersionId) q.set("base", prefill.baseVersionId);
     if (prefill?.goal !== undefined) q.set("goal", prefill.goal);
     if (prefill?.connectorIds)
       q.set("connectors", prefill.connectorIds.join(","));

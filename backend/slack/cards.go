@@ -23,8 +23,12 @@ import (
 // CardState is where a card stands: a closed set.
 type CardState interface{ cardState() }
 
-// CardOpen is a card waiting for its person: Run and Dismiss.
-type CardOpen struct{}
+// CardOpen is a card waiting for its person: Run and Dismiss. NewerBase,
+// when set, is a version a generate_ontology card's draft could build on
+// that appeared after the card was drawn (agent.NewerBase): the card says
+// so, and Run gives way to Review in Foundry, which asks before it builds
+// on the older version.
+type CardOpen struct{ NewerBase *agent.VersionRef }
 
 // CardRan is a card that ran: clicked by By (a Slack user id; "" when not
 // clicked in Slack), failed with Error when Failed.
@@ -71,6 +75,10 @@ type cardView struct {
 	// inFoundry is a card that runs only in Foundry: its Run approves
 	// workflow steps, which show only there.
 	inFoundry bool
+	// confirm, when set, is what Run asks before it runs (Slack's confirm
+	// dialog): a generate_ontology that builds on a version older than the
+	// newest it could build on.
+	confirm string
 }
 
 // fact is one thing a card names: a label and its value.
@@ -104,11 +112,40 @@ func quoted(r agent.Ref) string {
 	return r.ID
 }
 
+// newerBaseText says that newest is newer than base, which a draft builds
+// on, and current now when current names it.
+func newerBaseText(base, newest agent.VersionRef, current *agent.VersionRef) string {
+	what := vN(newest) + " is newer than " + vN(base)
+	if current != nil && current.ID == newest.ID {
+		what = vN(newest) + ", the current version, is newer than " + vN(base)
+	}
+	return what + ": this draft starts from " + vN(base) + "’s types, links, mappings and rules, without what " + vN(newest) + " added."
+}
+
 func vN(v agent.VersionRef) string {
 	if v.Number > 0 {
 		return "v" + strconv.Itoa(v.Number)
 	}
 	return "a version"
+}
+
+// maxItems is how many items a card names; the rest it counts.
+const maxItems = 10
+
+// itemsOf names a draft's items: "the type Customer, the link contact_at
+// and 3 more".
+func itemsOf(items []agent.ItemRef) string {
+	words := make([]string, 0, min(len(items), maxItems)+1)
+	for _, item := range items[:min(len(items), maxItems)] {
+		words = append(words, "the "+item.Kind+" "+item.Name)
+	}
+	if rest := len(items) - len(words); rest > 0 {
+		words = append(words, strconv.Itoa(rest)+" more")
+	}
+	if len(words) == 1 {
+		return words[0]
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
 }
 
 func listOf[R any](rs []R, name func(R) string) string {
@@ -256,11 +293,27 @@ var cardViews = map[string]func(json.RawMessage) (cardView, error){
 			}
 		}
 		switch {
+		case d.Base != nil:
+			out.facts = append(out.facts, fact{"Builds on", vN(*d.Base) + ": keeps its types, links, mappings and rules, and changes what the goal needs"})
+			out.does = "The ontology agent drafts a new version from " + vN(*d.Base) + " and these sources. Nothing changes until you make the draft current."
+		case d.Sample == "" && (d.Current != nil || d.FromScratch):
+			startsOver := "Nothing: starts over from the sources"
+			if d.Current != nil {
+				startsOver += ", and " + vN(*d.Current) + " stays current until you make the draft current"
+			}
+			out.facts = append(out.facts, fact{"Builds on", startsOver})
+		}
+		switch {
 		case d.Sample != "":
 			out.title = "Draft the sample company’s version of " + quoted(d.Ontology)
 			out.does = "Takes the sample company’s ready-made draft as a new version, in seconds, with no AI. Nothing changes until you make it current."
 		case len(samples) > 0:
 			out.caution = listOf(samples, connectorName) + " is the made-up sample company’s data: this draft would hold its records beside yours."
+		}
+		if d.Base != nil && d.Newest != nil && d.Sample == "" {
+			newer := newerBaseText(*d.Base, *d.Newest, d.Current)
+			out.caution = strings.TrimSpace(out.caution + " " + newer)
+			out.confirm = "Build on " + vN(*d.Base) + ", not " + vN(*d.Newest) + "? " + newer
 		}
 		return out
 	}),
@@ -269,9 +322,14 @@ var cardViews = map[string]func(json.RawMessage) (cardView, error){
 		if d.Current != nil {
 			current = vN(*d.Current)
 		}
-		return cardView{title: "Make " + vN(d.Version) + " current for " + quoted(d.Ontology), run: "Make current",
+		out := cardView{title: "Make " + vN(d.Version) + " current for " + quoted(d.Ontology), run: "Make current",
 			facts: []fact{{"Ontology", nameOf(d.Ontology)}, {"Version", vN(d.Version)}, {"Current now", current}},
 			does:  "New loads write this version from then on. Loads already written stay as they are, and review decisions it doesn’t take are dropped."}
+		if len(d.Removes) > 0 && d.Current != nil {
+			out.caution = vN(d.Version) + " lacks " + itemsOf(d.Removes) + " that " + vN(*d.Current) + " has. New loads no longer write them; keep " +
+				vN(*d.Current) + " current to keep them."
+		}
+		return out
 	}),
 	"create_load": view(func(d agent.CreateLoadDisplay) cardView {
 		return cardView{title: "Load " + vN(d.Version) + " of " + quoted(d.Ontology), run: "Load",
@@ -646,6 +704,13 @@ func RunsInFoundry(c agent.ActionCard) bool {
 	return err != nil || v.inFoundry
 }
 
+// olderBaseConfirm is what Run asks before a draft builds on a version
+// older than the newest it could build on (cardView.confirm).
+func olderBaseConfirm(s Site, v cardView) *Confirm {
+	return &Confirm{Title: "Build on an older version?", Text: Cut(s.Text(v.confirm), MaxConfirmText), Confirm: cutPlain(v.run+" anyway", MaxConfirmButton),
+		Deny: "Cancel"}
+}
+
 // Card draws an action's card for its person (a Slack user id) as it
 // stands: its title, its facts, the document's words a review was read
 // from, what running it does, its cost and caution; then Run and Dismiss
@@ -675,6 +740,18 @@ func (s Site) Card(c agent.ActionCard, chat Chat, person string, state CardState
 	if _, review := state.(CardReview); review && v.inFoundry {
 		// No thread in Foundry shows a bot's proposal either.
 		v.caution = stepsUnshown
+	}
+	if open, ok := state.(CardOpen); ok && open.NewerBase != nil {
+		var d agent.GenerateDisplay
+		if json.Unmarshal(c.Display, &d) == nil && d.Base != nil {
+			// It replaces what the card said of a newer version it knew of.
+			if d.Newest != nil {
+				v.caution = strings.TrimSpace(strings.Replace(v.caution, newerBaseText(*d.Base, *d.Newest, d.Current), "", 1))
+			}
+			v.caution = strings.TrimSpace(v.caution + " " + newerBaseText(*d.Base, *open.NewerBase, nil) +
+				" " + vN(*open.NewerBase) + " appeared after this card was drawn: review it in Foundry before you run it.")
+			v.inFoundry, v.confirm = true, ""
+		}
 	}
 	var notes []Mrkdwn
 	for _, note := range []string{v.cost, v.caution} {
@@ -716,6 +793,8 @@ func (s Site) Card(c agent.ActionCard, chat Chat, person string, state CardState
 			run.Style = StyleDanger
 			run.Confirm = &Confirm{Title: "Run this?", Text: Cut(s.Text(v.title+"? "+v.does), MaxConfirmText), Confirm: cutPlain(v.run, MaxConfirmButton),
 				Deny: "Cancel", Style: StyleDanger}
+		case v.confirm != "":
+			run.Confirm = olderBaseConfirm(s, v)
 		}
 		blocks = append(blocks, Actions{Elements: []Button{run, {ActionID: ActionDismiss, Text: "Dismiss", Value: ButtonValue{Action: c.ActionID}}}},
 			Context{Elements: []Mrkdwn{who}})
@@ -725,10 +804,13 @@ func (s Site) Card(c agent.ActionCard, chat Chat, person string, state CardState
 		}
 		run := Button{ActionID: ActionRun, Text: cutPlain(v.run, MaxButtonText),
 			Value: ButtonValue{Action: c.ActionID, PayloadHash: c.PayloadHash, SpecHash: state.SpecHash}, Style: StylePrimary}
-		if danger {
+		switch {
+		case danger:
 			run.Style = StyleDanger
 			run.Confirm = &Confirm{Title: "Run this?", Text: Cut(s.Text(v.title+"? "+v.does), MaxConfirmText), Confirm: cutPlain(v.run, MaxConfirmButton),
 				Deny: "Cancel", Style: StyleDanger}
+		case v.confirm != "":
+			run.Confirm = olderBaseConfirm(s, v)
 		}
 		as := "Runs as you"
 		if name := strings.TrimSpace(state.As); name != "" {

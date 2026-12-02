@@ -1909,19 +1909,52 @@ describe("operations", () => {
       connectors_read: "chosen",
       connectors: [{ id: "conn_acme_stripe", kind: "stripe" }],
     });
+    // The current version it builds on is pinned as the card is prepared
+    // (agent.Cards.Pin), so another made current meanwhile changes nothing.
     expect(JSON.parse(chosen.action.payloadJson)).toEqual({
       connector_ids: ["conn_acme_stripe"],
+      base_version_id: "ver_sales_2",
     });
+    expect(chosen.display).toMatchObject({
+      base: { id: "ver_sales_2", number: 2 },
+    });
+    expect(chosen.display).not.toHaveProperty("newest");
     const docs = await card("Draft Sales graph from General, documents only");
     expect(JSON.parse(docs.action.payloadJson)).toEqual({
       document_set_ids: ["set_acme_general"],
       no_connectors: true,
+      base_version_id: "ver_sales_2",
     });
     expect(docs.display).toMatchObject({
       connectors_read: "none",
       connectors: [],
       document_sets: [{ id: "set_acme_general", name: "General" }],
     });
+  });
+
+  it("pins an older base it is asked to build on, naming the newer version it leaves out", async () => {
+    const c = await card(
+      "Generate a draft of Sales graph from Stripe, build on v1",
+    );
+    expect(JSON.parse(c.action.payloadJson)).toMatchObject({
+      base_version_id: "ver_sales_1",
+    });
+    expect(c.display).toMatchObject({
+      base: { id: "ver_sales_1", number: 1 },
+      current: { id: "ver_sales_2", number: 2 },
+      newest: { id: "ver_sales_2", number: 2 },
+    });
+    // Starting over builds on nothing, so nothing is newer than its base.
+    const over = await card(
+      "Generate a draft of Sales graph from Stripe, start over",
+    );
+    expect(JSON.parse(over.action.payloadJson)).toMatchObject({
+      from_scratch: true,
+    });
+    expect(JSON.parse(over.action.payloadJson)).not.toHaveProperty(
+      "base_version_id",
+    );
+    expect(over.display).not.toHaveProperty("newest");
   });
 
   it("makes a version current, against the current one", async () => {

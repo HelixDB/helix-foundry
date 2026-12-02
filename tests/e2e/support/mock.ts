@@ -55,6 +55,9 @@ export const mock = {
     ontologyOutcome?: "succeed" | "fail" | "retry" | "auth";
     // A new generation's agent asks three questions before it drafts.
     ontologyQuestions?: boolean | "time_zone";
+    // Items (type.Contract, rule.late…) a draft building on a version
+    // leaves out all the same, as a real agent may.
+    ontologyDropOnExtend?: string[];
     // A revision measuring rules on a comparable load is over its budget.
     reviseOutcome?: "budget";
     // A load's step, how it ends, and whether reading a document fails.

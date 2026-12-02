@@ -87,8 +87,8 @@ func (r *reviser) run(ctx context.Context, gen *model.OntologyGeneration) (revis
 	if err != nil {
 		return out, err
 	}
-	var def ontologyagent.Definition
-	if err := json.Unmarshal(parent.Definition, &def); err != nil || parent.Format != model.OntologyFormatAgentBundle || def.Status != ontologyagent.StatusDone || !json.Valid(def.Draft) || !json.Valid(def.Questions) {
+	def, why, err := ontologyagent.FinishedDraft(parent)
+	if why != "" {
 		return out, permanent("the parent is not a finished agent draft", err)
 	}
 	request := ontologyagent.ReviseRequest{Definition: ontologyagent.ReviseDefinition{OntologyTOML: def.OntologyTOML, MappingsTOML: def.MappingsTOML, DraftJSON: string(def.Draft), QuestionsJSON: string(def.Questions)}, Edits: rev.Edits}

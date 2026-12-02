@@ -1,7 +1,12 @@
 import "./agent.css";
 import { Fragment, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import {
   CircleAlert,
   LoaderCircle,
@@ -15,7 +20,14 @@ import type { FoundryAgentAction } from "../../../shared/wfe";
 import { LOCAL } from "../../../shared/deployment";
 import { isRecord } from "../../../shared/json";
 import { ApiError, sentence } from "../../api";
-import { Button, ButtonLink, StatusBadge, formatDate, useNow } from "../../kit";
+import {
+  Button,
+  ButtonLink,
+  Dialog,
+  StatusBadge,
+  formatDate,
+  useNow,
+} from "../../kit";
 import { useWorkspace } from "../../ui";
 import { automationPaths } from "../automations/paths";
 import { parseSpec } from "../automations/model";
@@ -24,17 +36,25 @@ import { announceSettled, settledDecision } from "../reviews/settled";
 import { useNames } from "../automations/queries";
 import { dashboardPaths } from "../dashboards/paths";
 import { dashboardQueries } from "../dashboards/queries";
+import { ontologyQueries } from "../ontology/queries";
 import {
   autoState,
   cardState,
   cardView,
+  generateOnNewest,
   madeDashboard,
+  olderBase,
+  olderBaseCandidates,
+  olderBaseText,
   parseCard,
   payloadText,
   resultLink,
+  type AgentCard,
   type AutoState,
   type CardState,
   type CardView,
+  type OlderBase,
+  vN,
 } from "./model";
 import {
   dismissAgentAction,
@@ -84,6 +104,131 @@ export function ActionCard(props: {
 }
 
 /**
+ * Whether a generate card's draft builds on a version older than the newest
+ * it could build on, as the ontology's versions read now (`olderBase`):
+ * while the card waits, its versions are listed (read again every 30 s and
+ * on coming back to the tab) and those above its base read whole. Until the
+ * list answers, the card's own `newest` stands.
+ */
+function useOlderBase(
+  card: AgentCard | undefined,
+  waiting: boolean,
+): OlderBase | undefined {
+  const { id: ws } = useWorkspace();
+  const o =
+    card?.operation === "generate_ontology" && card.display.base
+      ? card.display.ontology.id
+      : "";
+  const listed = useQuery({
+    ...ontologyQueries.versions(ws, o),
+    enabled: waiting && !!o,
+    refetchInterval: 30_000,
+  });
+  const ids = olderBaseCandidates(card, listed.data?.versions);
+  const reads = useQueries({
+    queries: ids.map((id) => ({
+      ...ontologyQueries.version(ws, o, id),
+      enabled: waiting,
+    })),
+  });
+  if (!card || !o) return undefined;
+  const read = new Map(
+    reads.flatMap((r) =>
+      r.data?.version ? [[r.data.version.id, r.data.version] as const] : [],
+    ),
+  );
+  return olderBase(card, listed.data?.versions, read);
+}
+
+/**
+ * The same as `useOlderBase`, read fresh as its person clicks Run: the
+ * versions listed now, and those above the base read whole.
+ */
+async function olderBaseNow(
+  qc: QueryClient,
+  ws: string,
+  card: AgentCard,
+): Promise<OlderBase | undefined> {
+  if (card.operation !== "generate_ontology" || !card.display.base)
+    return undefined;
+  const o = card.display.ontology.id;
+  const listed = await qc.fetchQuery({
+    ...ontologyQueries.versions(ws, o),
+    staleTime: 0,
+  });
+  const ids = olderBaseCandidates(card, listed.versions);
+  const read = new Map(
+    (
+      await Promise.all(
+        ids.map((id) => qc.fetchQuery(ontologyQueries.version(ws, o, id))),
+      )
+    ).flatMap((r) => (r.version ? [[r.version.id, r.version] as const] : [])),
+  );
+  return olderBase(card, listed.versions ?? [], read);
+}
+
+/**
+ * Asks before a draft builds on a version older than the newest it could
+ * build on: what that leaves out, whether the newer one appeared after the
+ * card was drawn, and the ways on: Cancel (focused), Generate on the newer
+ * version (Generate, with the card's goal and sources) or run it anyway.
+ */
+function OlderBaseDialog({
+  older,
+  display,
+  onCancel,
+  onRun,
+  onNavigate,
+}: {
+  older: OlderBase;
+  display: Extract<AgentCard, { operation: "generate_ontology" }>["display"];
+  onCancel: () => void;
+  onRun: () => void;
+  onNavigate?: () => void;
+}) {
+  const base = vN(older.base),
+    newest = vN(older.newest);
+  return (
+    <Dialog
+      title={`Build on ${base}, not ${newest}?`}
+      size="sm"
+      onClose={onCancel}
+      footer={
+        <>
+          <Button data-autofocus="" onClick={onCancel}>
+            Cancel
+          </Button>
+          <ButtonLink
+            to={generateOnNewest(display, older.newest)}
+            onClick={() => {
+              onCancel();
+              onNavigate?.();
+            }}
+          >
+            Generate on {newest} instead
+          </ButtonLink>
+          <Button variant="primary" icon={Play} onClick={onRun}>
+            Generate on {base} anyway
+          </Button>
+        </>
+      }
+    >
+      <p>{olderBaseText(older.base, older.newest)}</p>
+      {older.since && (
+        <p>
+          {newest} appeared after Founder prepared this, so the card didn’t say
+          so.
+        </p>
+      )}
+      <p>
+        To build on {newest}, ask Founder to prepare the draft again, or open
+        Generate on {newest} with this card’s goal and sources.
+      </p>
+    </Dialog>
+  );
+}
+
+/**
  * An action Founder prepared, as its person decides on it: the fixed
  * words of its operation (cardView), what Foundry names it acts on, what it
  * costs where it costs, a warning when the person never named that
@@ -112,7 +257,11 @@ function PreparedCard({
   const [pending, setPending] = useState<"run" | "refresh" | "dismiss" | null>(
       null,
     ),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    // A draft on an older version than the newest it could build on: shown
+    // while it waits, and asked about before it runs.
+    older = useOlderBase(card, state.kind === "waiting"),
+    [confirming, setConfirming] = useState<OlderBase | null>(null);
   const settle = () =>
     qc.invalidateQueries({
       queryKey: [ws, "agent", "thread", action.threadId],
@@ -197,6 +346,22 @@ function PreparedCard({
       setPending(null);
     }
   };
+  // Run, unless a draft builds on an older version than the newest it could
+  // build on now: then ask first (OlderBaseDialog). A failed read asks with
+  // what the card last read.
+  const runOrAsk = async () => {
+    if (card?.operation !== "generate_ontology") return act("run");
+    setPending("run");
+    let found: OlderBase | undefined;
+    try {
+      found = await olderBaseNow(qc, ws, card);
+    } catch {
+      found = older;
+    }
+    setPending(null);
+    if (found) setConfirming(found);
+    else await act("run");
+  };
   const link = resultLink(action);
   const title = view
     ? view.title
@@ -249,6 +414,26 @@ function PreparedCard({
           <span>{view.caution}</span>
         </p>
       )}
+      {older &&
+        state.kind === "waiting" &&
+        card?.operation === "generate_ontology" && (
+          <p className="ag-card-warn" role="note">
+            <CircleAlert size={14} aria-hidden />
+            <span>
+              {older.since
+                ? `No longer the newest version: ${vN(older.newest)} appeared after Founder prepared this. `
+                : ""}
+              {olderBaseText(older.base, older.newest)}{" "}
+              <Link
+                className="ag-link"
+                to={generateOnNewest(card.display, older.newest)}
+                onClick={onNavigate}
+              >
+                Generate on {vN(older.newest)} instead
+              </Link>
+            </span>
+          </p>
+        )}
       {(action.operation === "create_workflow" ||
         action.operation === "update_workflow") && (
         <AutomationProposal payloadJson={action.payloadJson || ""} />
@@ -263,7 +448,7 @@ function PreparedCard({
               icon={Play}
               pending={pending === "run"}
               disabled={busy || !!pending}
-              onClick={() => void act("run")}
+              onClick={() => void runOrAsk()}
             >
               {cardView(state.card).run}
             </Button>
@@ -337,6 +522,18 @@ function PreparedCard({
         <p className="ag-card-error" role="alert">
           {error}
         </p>
+      )}
+      {confirming && card?.operation === "generate_ontology" && (
+        <OlderBaseDialog
+          older={confirming}
+          display={card.display}
+          onCancel={() => setConfirming(null)}
+          onRun={() => {
+            setConfirming(null);
+            void act("run");
+          }}
+          onNavigate={onNavigate}
+        />
       )}
     </section>
   );

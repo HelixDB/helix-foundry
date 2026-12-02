@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
   Link,
   useLocation,
   useNavigate,
   useSearchParams,
 } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Sparkles } from "lucide-react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Layers, RotateCcw, Sparkles, TriangleAlert } from "lucide-react";
 import { ApiError, sentence } from "../../api";
 import {
   Button,
@@ -15,6 +15,8 @@ import {
   Page,
   PageHeader,
   Section,
+  Select,
+  SkeletonText,
 } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
@@ -30,15 +32,28 @@ import {
   SettingsLinked,
   useAiConfigured,
 } from "../workspace/ai-gate";
+import { ChoiceCard } from "../workspace/choice-card";
+import { versionFormat } from "./format";
 import { GoalPanel, SourcesPicker, type EventChoices } from "./generate-parts";
 import {
   MAX_GOAL,
   STEP_COPY,
+  baseChoices,
+  baseRefusal,
+  droppedSources,
+  droppedText,
   generationSources,
+  modeRequest,
+  modeText,
+  readAgentBundle,
   startingEventSources,
   startingGoal,
+  startingMode,
   startingSets,
+  type BaseChoice,
+  type GenerateMode,
 } from "./model";
+import { Callout } from "./parts";
 import {
   generateOntology,
   isUnderWay,
@@ -47,6 +62,7 @@ import {
 } from "./queries";
 import { isSampleConnector, isSampleSet } from "./sample";
 import { ontologyName, useOntology } from "./scope";
+import { useSources } from "./sources";
 import { useSampleOntology } from "./use-sample-ontology";
 
 // /ontology/:ontologyId/generate: a new version of an ontology, drafted from
@@ -77,6 +93,22 @@ import { useSampleOntology } from "./use-sample-ontology";
 // drafted the current version (startingGoal), so a new draft carries on
 // from it; until that generation is read (or can't be), the goal waits and
 // nothing is generated.
+//
+// An ontology with versions chooses how the agent drafts (ModeChoice):
+// building on a version, the current one unless a link (`base=`) or the
+// person names another, or starting over from the sources
+// (`from_scratch=1`). Only finished agent drafts can be built on
+// (baseRefusal, the WFE's rule): the agent-draft versions are read for
+// their definitions, the newest BASE_READS of them, the current version and
+// a link's base, and those that can't be built on aren't offered. With
+// none, building is off, saying why, and the draft starts over. The choice
+// is always sent (modeRequest: the base's id, or `fromScratch`), so the
+// generation does what the page showed; the current version's read must
+// answer first, since the default hangs on it. Unticking a source the base
+// reads warns that the draft drops what it fills (droppedSources).
+
+// How many agent-draft versions, newest first, are read to offer as bases.
+const BASE_READS = 20;
 
 export function GeneratePage() {
   const { id, role } = useWorkspace(),
@@ -99,6 +131,68 @@ export function GeneratePage() {
       enabled: !!ontology.currentVersionId,
     });
   const setChoices = sets.data?.filter((s) => keepSample || !isSampleSet(s));
+  // How it drafts: the versions it may build on, read for their definitions.
+  const baseLink = params.get("base"),
+    scratchLink = params.get("from_scratch") === "1";
+  const versions = useQuery(ontologyQueries.versions(id, o)),
+    listed = versions.data?.versions || [];
+  const toRead = useMemo(() => {
+    const ids = listed
+      .filter((v) => versionFormat(v) === "agent_bundle")
+      .slice(0, BASE_READS)
+      .map((v) => v.id);
+    // The current version, however old: the default is to build on it.
+    const currentId = ontology.currentVersionId;
+    if (currentId && !ids.includes(currentId)) ids.push(currentId);
+    if (
+      baseLink &&
+      listed.some((v) => v.id === baseLink) &&
+      !ids.includes(baseLink)
+    )
+      ids.push(baseLink);
+    return ids;
+  }, [versions.data, baseLink, ontology.currentVersionId]);
+  const reads = useQueries({
+    queries: toRead.map((v) => ontologyQueries.version(id, o, v)),
+  });
+  const read = new Map(
+    reads.flatMap((r) =>
+      r.data?.version ? [[r.data.version.id, r.data.version] as const] : [],
+    ),
+  );
+  // The current version's read, which must answer: whether the draft builds
+  // on it by default hangs on it.
+  const currentRead = ontology.currentVersionId
+      ? reads[toRead.indexOf(ontology.currentVersionId)]
+      : undefined,
+    currentFailed = !!currentRead?.error && !currentRead.data;
+  // Known once the list and every read have answered (a failed read isn't
+  // offered, but the current version's is retried first; generations that
+  // can't be read only leave the labels short).
+  const basesKnown =
+    !currentFailed &&
+    !!versions.data &&
+    (!!generations.data || !!generations.error) &&
+    reads.every((r) => !r.isPending);
+  const bases = basesKnown
+    ? baseChoices(listed, read, generations.data?.generations || [])
+    : [];
+  const [mode, setMode] = useState<GenerateMode | null>(null),
+    [modeNote, setModeNote] = useState("");
+  useEffect(() => {
+    if (!basesKnown || mode) return;
+    const start = startingMode(
+      { base: baseLink, fromScratch: scratchLink },
+      bases,
+    );
+    setMode(start.mode);
+    setModeNote(start.note || "");
+  }, [basesKnown]);
+  const hasVersions = !!listed.length,
+    // No version yet: nothing to choose, and nothing to send.
+    modeReady = versions.data
+      ? !hasVersions || !!mode
+      : !ontology.currentVersionId;
   // The chosen sets start as before a sign-in's round trip, else the
   // prefill's, else the current version's, once what they come from has
   // loaded; null until then.
@@ -194,6 +288,41 @@ export function GeneratePage() {
     },
   );
   const live = generations.data?.generations?.find(isUnderWay);
+  // The version built on, and what the sources unticked would drop of it.
+  const base =
+      mode?.kind === "extend"
+        ? bases.find((b) => b.id === mode.baseId)
+        : undefined,
+    baseVersion = base && read.get(base.id),
+    baseDrafted = generations.data?.generations?.find(
+      (g) => g.id === baseVersion?.generationId,
+    ),
+    named = useSources(baseDrafted?.tables);
+  const dropped =
+    baseVersion && setChoices && connectors.data
+      ? droppedSources(
+          readAgentBundle(baseVersion.definition),
+          baseVersion.documentSetIds || [],
+          {
+            connectorIds: chosen,
+            eventSources: chosenEvents || new Map(),
+            setIds: chosenSets || new Set(),
+          },
+          {
+            connectors: (connectors.data.connectors || []).filter(
+              (c) => keepSample || !isSampleConnector(c),
+            ),
+            sets: setChoices,
+          },
+          (sourceId) => {
+            const found = named.byAgentId(sourceId);
+            return found?.source === "connector"
+              ? found.connectorId
+              : undefined;
+          },
+        )
+      : [];
+  const currentNumber = listed.find((v) => v.isCurrent)?.version;
   const crumbs = [
     { label: "Ontologies", to: paths.ontologies() },
     { label: ontologyName(ontology), to: paths.ontology(o) },
@@ -221,6 +350,7 @@ export function GeneratePage() {
       const res = await generateOntology(id, o, {
         goal: goal.trim() || undefined,
         ...sources.request,
+        ...(hasVersions && mode ? modeRequest(mode) : {}),
       });
       await qc.invalidateQueries({ queryKey: [id, "ontology", o] });
       navigate(paths.generation(o, res.generation!.id));
@@ -255,9 +385,53 @@ export function GeneratePage() {
         <PageHeader
           breadcrumbs={crumbs}
           title="Generate an ontology"
-          subtitle="Foundry’s agent reads your synced tables and documents and drafts the types, links and mappings between them. The draft becomes a new version; your current one stays until you choose otherwise."
+          subtitle={
+            base
+              ? `Foundry’s agent drafts a new version starting from v${base.version} and changes what your goal and sources ask for; check what it changed before you make it current. Your current version stays until you choose otherwise.`
+              : "Foundry’s agent reads your synced tables and documents and drafts the types, links and mappings between them. The draft becomes a new version; your current one stays until you choose otherwise."
+          }
         />
         <div className="on-stack">
+          {hasVersions || (!versions.data && !!ontology.currentVersionId) ? (
+            <ModeChoice
+              mode={mode}
+              setMode={setMode}
+              bases={bases}
+              known={basesKnown && !!mode}
+              failed={
+                versions.error
+                  ? {
+                      what: "this ontology’s versions",
+                      error: versions.error,
+                      retry: () => void versions.refetch(),
+                    }
+                  : currentFailed
+                    ? {
+                        what: `the current version${currentNumber ? ` (v${currentNumber})` : ""} to see whether it can be built on`,
+                        error: currentRead!.error,
+                        retry: () => void currentRead!.refetch(),
+                      }
+                    : null
+              }
+              note={modeNote}
+              current={
+                ontology.currentVersionId
+                  ? {
+                      version: currentNumber,
+                      refusal: (() => {
+                        const v = read.get(ontology.currentVersionId);
+                        if (v) return baseRefusal(v);
+                        const listedCurrent = listed.find((x) => x.isCurrent);
+                        return listedCurrent &&
+                          versionFormat(listedCurrent) !== "agent_bundle"
+                          ? baseRefusal(listedCurrent)
+                          : undefined;
+                      })(),
+                    }
+                  : undefined
+              }
+            />
+          ) : null}
           <GoalPanel
             goal={goalText}
             setGoal={setGoal}
@@ -289,6 +463,13 @@ export function GeneratePage() {
               }
               keepSample={keepSample}
             />
+            {base && dropped.length > 0 && (
+              <Callout
+                icon={TriangleAlert}
+                title={`Some sources of v${base.version} are unticked`}
+                text={droppedText(base.version, dropped)}
+              />
+            )}
           </Section>
           <div className="on-generate-foot">
             <p className="on-muted" role="status">
@@ -338,6 +519,7 @@ export function GeneratePage() {
                   goalText === null ||
                   chosenSets === null ||
                   chosenEvents === null ||
+                  !modeReady ||
                   aiReady === false
                 }
                 onClick={() => void submit()}
@@ -349,5 +531,115 @@ export function GeneratePage() {
         </div>
       </Page>
     </SignInReturn.Provider>
+  );
+}
+
+/**
+ * How the agent drafts: building on a version (a finished agent draft,
+ * chosen from `bases`) or starting over from the sources. With nothing to
+ * build on, building is off and says why: the current version's refusal,
+ * else that no version is a finished draft.
+ */
+function ModeChoice({
+  mode,
+  setMode,
+  bases,
+  known,
+  failed,
+  note,
+  current,
+}: {
+  mode: GenerateMode | null;
+  setMode: (mode: GenerateMode) => void;
+  bases: BaseChoice[];
+  known: boolean;
+  // What couldn't be read, in words after "Couldn't read".
+  failed: { what: string; error: unknown; retry: () => void } | null;
+  // Why a link's base gave way, if it did.
+  note: string;
+  // The current version: its number, and why it can't be built on ("" when
+  // it can; undefined until known).
+  current?: { version?: number; refusal?: string };
+}) {
+  const textId = useId();
+  const base =
+    mode?.kind === "extend"
+      ? bases.find((b) => b.id === mode.baseId)
+      : undefined;
+  const currentName = current?.version
+    ? `v${current.version}`
+    : "The current version";
+  // Why the current version isn't the default base, when it isn't.
+  const currentWhy = current?.refusal
+    ? `${currentName} can’t be built on: ${current.refusal}.`
+    : "";
+  return (
+    <Section
+      id="on-mode"
+      title="How to draft"
+      description="Build on a version to start from what it has, or start over from your sources."
+    >
+      {failed ? (
+        <p className="hf-form-error" role="alert">
+          Couldn’t read {failed.what}:{" "}
+          {sentence((failed.error as Error).message)}{" "}
+          <Button size="sm" onClick={failed.retry}>
+            Retry
+          </Button>
+        </p>
+      ) : !known ? (
+        <SkeletonText lines={3} />
+      ) : (
+        <fieldset className="plain-fieldset" aria-describedby={textId}>
+          <legend className="hf-sr-only">How the agent drafts</legend>
+          <div className="choice-options provider-options">
+            <ChoiceCard
+              name="generate-mode"
+              title="Build on a version"
+              description={
+                bases.length
+                  ? "Start from its types, links, mappings, document routes and rules, and change what your goal and sources ask for."
+                  : `${currentWhy || "No version is a finished agent draft."} Only a finished agent draft can be built on.`
+              }
+              icon={<Layers size={20} />}
+              checked={mode?.kind === "extend"}
+              disabled={!bases.length}
+              onChange={() => {
+                const pick = bases.find((b) => b.current) || bases[0];
+                if (pick) setMode({ kind: "extend", baseId: pick.id });
+              }}
+            />
+            <ChoiceCard
+              name="generate-mode"
+              title="Start over from the sources"
+              description="Draft every type, link and mapping again from your sources and goal, keeping nothing of earlier versions."
+              icon={<RotateCcw size={20} />}
+              checked={mode?.kind === "scratch"}
+              onChange={() => setMode({ kind: "scratch" })}
+            />
+          </div>
+          {mode?.kind === "extend" && (
+            <label className="hf-field on-base-field">
+              Version to build on
+              <Select
+                label="Version to build on"
+                value={mode.baseId}
+                onChange={(baseId) => setMode({ kind: "extend", baseId })}
+                options={bases.map((b) => ({ value: b.id, label: b.label }))}
+              />
+            </label>
+          )}
+          <p id={textId} className="on-muted on-mode-text" aria-live="polite">
+            {mode ? modeText(mode, base, current?.version) : ""}
+          </p>
+          {note && <p className="on-muted">{note}</p>}
+          {!note && bases.length > 0 && currentWhy && (
+            <p className="on-muted">
+              {currentWhy} Choose another version to build on, or start over.
+            </p>
+          )}
+        </fieldset>
+      )}
+    </Section>
   );
 }

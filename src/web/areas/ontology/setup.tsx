@@ -55,6 +55,7 @@ import {
   ONTOLOGY_STEPS,
   STEP_COPY,
   draftWizard,
+  generationMode,
   generationPicks,
   generationTitle,
   loadRefusal,
@@ -352,7 +353,12 @@ export function SetupFlow({
     setPending(true);
     setError(null);
     try {
-      await generateOntology(id, o, wizard.request);
+      await generateOntology(id, o, {
+        ...wizard.request,
+        // Carrying on from the newest generation, as its Try again: drafted
+        // the way it was (on its base, or over again).
+        ...(!saved && latest ? generationMode(latest) : {}),
+      });
       if (saved) forgetNewOntology(id);
       setParams({}, { replace: true });
     } catch (e) {

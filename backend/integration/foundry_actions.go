@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 
 	"github.com/helixdb/helix-foundry/backend/document"
@@ -348,10 +349,20 @@ func (s *Service) PrepareFoundryOperation(
 	if err != nil {
 		return confirmationOutput{}, 0, FoundryError(err)
 	}
-	return confirmationOutput{
+	out := confirmationOutput{
 		ConfirmationID: prepared.ID, ConfirmationToken: prepared.Token, PayloadHash: payloadHash,
 		ExpiresAt: prepared.ExpiresAt.UTC().Format(time.RFC3339Nano),
-	}, 1, nil
+	}
+	if noted, ok := operation.(notedOperation); ok {
+		out.Note = noted.note(ctx, s)
+	}
+	return out, 1, nil
+}
+
+// notedOperation is an operation whose confirmation tells the user something before they run
+// it: read when it is prepared, as the caller may read it, never when it runs.
+type notedOperation interface {
+	note(ctx context.Context, s *Service) string
 }
 
 func (s *Service) ExecuteFoundryOperation(
@@ -543,22 +554,27 @@ func (s *Service) ValidateFoundryOperation(ctx context.Context, identity *Identi
 		return AddSampleDataOperation{workspaceID: workspaceID, ontologyID: ontologyID}, nil
 	case "generate_ontology":
 		var payload GenerateOntologyPayload
-		malformed := invalid("generate_ontology takes payload {goal, connector_ids, document_set_ids, no_connectors, sample}, a goal of at most 2000 characters, no connector_ids with no_connectors, " +
-			"and with sample \"acme\" exactly one connector and one document set")
+		malformed := invalid("generate_ontology takes payload {goal, connector_ids, document_set_ids, no_connectors, sample, base_version_id, from_scratch}, a goal of at most 2000 characters, no connector_ids with no_connectors, " +
+			"base_version_id or from_scratch, not both, " +
+			"and with sample \"acme\" exactly one connector and one document set and no base_version_id")
 		if s.Events {
-			malformed = invalid("generate_ontology takes payload {goal, connector_ids, document_set_ids, no_connectors, event_sources, sample}, a goal of at most 2000 characters, " +
+			malformed = invalid("generate_ontology takes payload {goal, connector_ids, document_set_ids, no_connectors, event_sources, sample, base_version_id, from_scratch}, a goal of at most 2000 characters, " +
 				"no connector_ids with no_connectors, event_sources naming each API source once as {connector_id, mode}, mode structured or extraction, " +
-				"and with sample \"acme\" exactly one connector, one document set and no event_sources")
+				"base_version_id or from_scratch, not both, " +
+				"and with sample \"acme\" exactly one connector, one document set, no event_sources and no base_version_id")
 		}
 		if decodeStrict(raw, &payload) != nil || utf8.RuneCountInString(payload.Goal) > maxFoundryGoalChars ||
 			!ValidIDs(payload.ConnectorIDs) || !ValidIDs(payload.DocumentSetIDs) || payload.NoConnectors && len(payload.ConnectorIDs) > 0 ||
-			// The sample's ready-made draft maps its one database and reads its one set, as the backend checks.
-			payload.Sample != "" && (payload.Sample != sample.Acme || len(payload.ConnectorIDs) != 1 || len(payload.DocumentSetIDs) != 1 || len(payload.EventSources) > 0) {
+			!ValidIDs(nil, payload.BaseVersionID) || payload.FromScratch && payload.BaseVersionID != "" ||
+			// The sample's ready-made draft maps its one database and reads its one set, and builds on no version, as the backend checks.
+			payload.Sample != "" && (payload.Sample != sample.Acme || len(payload.ConnectorIDs) != 1 || len(payload.DocumentSetIDs) != 1 || len(payload.EventSources) > 0 ||
+				payload.BaseVersionID != "") {
 			return nil, malformed
 		}
 		req := &foundryv1.GenerateOntologyRequest{
 			WorkspaceId: workspaceID, OntologyId: ontologyID, Goal: payload.Goal,
 			ConnectorIds: payload.ConnectorIDs, DocumentSetIds: payload.DocumentSetIDs, NoConnectors: payload.NoConnectors, Sample: payload.Sample,
+			FromScratch: payload.FromScratch, BaseVersionId: payload.BaseVersionID,
 		}
 		if !s.Events && len(payload.EventSources) > 0 {
 			return nil, status.Error(codes.FailedPrecondition, "API sources are not available in local mode")
@@ -1026,6 +1042,13 @@ type GenerateOntologyPayload struct {
 	// Sample "acme" takes the sample company's ready-made draft in place of the ontology agent's:
 	// no model is called, and it is done in seconds.
 	Sample string `json:"sample,omitempty"`
+	// BaseVersionID is the finished draft of the ontology to build on, in place of its current
+	// version: such as an earlier version that held what a later one dropped.
+	BaseVersionID string `json:"base_version_id,omitempty"`
+	// FromScratch drafts every item again from the sources, building on no version. Without
+	// it, and without BaseVersionID, the draft builds on the current version when it is a
+	// finished ontology agent draft.
+	FromScratch bool `json:"from_scratch,omitempty"`
 }
 
 // EventSourcePickPayload is an API source a generation drafts from; mode is a key of
@@ -1068,6 +1091,67 @@ type SetCurrentVersionOperation struct {
 }
 
 func (o SetCurrentVersionOperation) CanonicalPayload() []byte { return mustCanonical(o.payload) }
+
+// note names what the version lacks that the version current now has (expected current
+// version), which new loads stop writing once it is current: nothing when nothing is current,
+// when either isn't an ontology agent draft or can't be read, or when it lacks nothing.
+func (o SetCurrentVersionOperation) note(ctx context.Context, s *Service) string {
+	if o.payload.ExpectedCurrentVersionID == "" || o.payload.ExpectedCurrentVersionID == o.payload.VersionID {
+		return ""
+	}
+	read := func(id string) *foundryv1.OntologyVersion {
+		response, err := s.Foundry.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{
+			WorkspaceId: o.req.GetWorkspaceId(), OntologyId: o.req.GetOntologyId(), Id: id,
+		})
+		if err != nil {
+			return nil
+		}
+		return response.GetVersion()
+	}
+	next, current := read(o.payload.VersionID), read(o.payload.ExpectedCurrentVersionID)
+	if next == nil || current == nil {
+		return ""
+	}
+	changes, ok := ontologyagent.VersionChanges(storedVersion(current), storedVersion(next))
+	if !ok || len(changes.Removed) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Version %d lacks %s that version %d, the current version, has: %s. "+
+		"Once it is current, new loads no longer write them. Tell the user before they run it; to keep them, "+
+		"generate again with base_version_id %s, or keep version %d current.",
+		next.GetVersion(), plural(len(changes.Removed), "item"), current.GetVersion(), itemsText(changes.Removed, maxNotedItems),
+		current.GetId(), current.GetVersion())
+}
+
+// maxNotedItems is how many items a note names; the rest it counts.
+const maxNotedItems = 30
+
+// itemsText names item ids in words (ontologyagent.DescribeItem), the first limit of them and a
+// count of the rest: "the type Customer, the link contact_at and 2 more".
+func itemsText(ids []string, limit int) string {
+	words := make([]string, 0, min(len(ids), limit))
+	for _, id := range ids[:min(len(ids), limit)] {
+		kind, name := ontologyagent.DescribeItem(id)
+		words = append(words, "the "+kind+" "+name)
+	}
+	if rest := len(ids) - len(words); rest > 0 {
+		words = append(words, fmt.Sprintf("%d more", rest))
+	}
+	switch len(words) {
+	case 1:
+		return words[0]
+	default:
+		return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+	}
+}
+
+// plural is n things, as "1 item" or "3 items".
+func plural(n int, thing string) string {
+	if n == 1 {
+		return "1 " + thing
+	}
+	return fmt.Sprintf("%d %ss", n, thing)
+}
 func (o SetCurrentVersionOperation) Execute(ctx context.Context, s *Service, _ *Identity, _ string) (any, error) {
 	response, err := s.Actions.SetCurrentOntologyVersion(ctx, o.req)
 	if err != nil {

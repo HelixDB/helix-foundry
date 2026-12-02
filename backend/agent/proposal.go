@@ -55,10 +55,13 @@ type ProposalReview struct {
 	Action *model.FoundryAgentAction
 	// Display is its card, drawn as the approver now (Cards.Draw).
 	Display json.RawMessage
-	// SpecHash is the SHA-256, in hex, of the workflow steps the card
-	// shows: a create_workflow's, or an update_workflow's that carries
-	// steps; empty for every other. Run takes it back, so a run approves
-	// the steps reviewed.
+	// SpecHash is the SHA-256, in hex, of what the card shows that its
+	// payload doesn't fix: the workflow steps of a create_workflow, or of an
+	// update_workflow that carries steps, and for a generate_ontology the
+	// newer version it says its base leaves out (GenerateDisplay.Newest);
+	// empty for every other, and for a draft that builds on the newest
+	// version or none. Run takes it back, so a run approves the steps
+	// reviewed, and a draft runs only as the newer versions it warned of.
 	SpecHash string
 }
 
@@ -111,7 +114,7 @@ func (p Proposals) Run(ctx context.Context, workspaceID, actionID, payloadHash, 
 	ctx = context.WithoutCancel(ctx)
 	runCtx, cancel := context.WithTimeout(context.WithoutCancel(session.Ctx), model.FoundryAgentExecutingFor-approvedRunMargin)
 	end := actionEnd(session.Service.RunSlackApproved(runCtx, session.Identity, input))
-	if end.Status == model.FoundryAgentActionSucceeded && reviewed.SpecHash != "" {
+	if end.Status == model.FoundryAgentActionSucceeded && reviewed.SpecHash != "" && isWorkflowSave(a.Operation) {
 		var ran struct {
 			Result struct {
 				ID       string `json:"id"`
@@ -210,7 +213,16 @@ func (p Proposals) review(ctx context.Context, workspaceID, actionID, approverID
 		return ProposalReview{}, integration.Session{}, none, err
 	}
 	out := ProposalReview{Action: a, Display: card.Display}
-	if a.Operation == "create_workflow" || a.Operation == "update_workflow" {
+	if a.Operation == "generate_ontology" {
+		var d GenerateDisplay
+		// A display Draw wrote: it reads.
+		_ = json.Unmarshal(card.Display, &d)
+		if d.Newest != nil {
+			sum := sha256.Sum256([]byte("newest:" + d.Newest.ID))
+			out.SpecHash = hex.EncodeToString(sum[:])
+		}
+	}
+	if isWorkflowSave(a.Operation) {
 		var steps struct {
 			Spec json.RawMessage `json:"spec"`
 		}
@@ -222,4 +234,10 @@ func (p Proposals) review(ctx context.Context, workspaceID, actionID, approverID
 		}
 	}
 	return out, session, input, nil
+}
+
+// isWorkflowSave is an operation that saves a workflow's steps, which the
+// approver's run approves.
+func isWorkflowSave(operation string) bool {
+	return operation == "create_workflow" || operation == "update_workflow"
 }

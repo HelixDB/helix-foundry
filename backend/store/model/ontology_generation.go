@@ -184,9 +184,19 @@ type OntologyGenerationInput struct {
 	// beside the synced tables. Loads of its versions read those still
 	// uploaded in the version's sets. A revision's are its parent's.
 	Documents []OntologyGenerationDocument `json:"documents,omitempty"`
-	// BaseVersionID is the version that was current when the generation was
-	// requested; the draft extends it.
+	// BaseVersionID is the version the generation was requested against:
+	// the version it builds on when Extend, else the version that was
+	// current when it was requested ("" with none).
 	BaseVersionID string `json:"base_version_id,omitempty"`
+	// Extend has the draft build on BaseVersionID, a finished agent draft:
+	// the agent's turn starts from every item of it. Fixed when the
+	// generation is requested, so every attempt drafts the same way, and a
+	// generation queued before generations built on versions starts over.
+	Extend bool `json:"extend,omitempty"`
+	// FromScratch records that the request asked to start over
+	// (from_scratch), so asking again does too. False for one that started
+	// over only for want of a version to build on.
+	FromScratch bool `json:"from_scratch,omitempty"`
 	// Sample is the sample company (sample.Acme) whose ready-made draft
 	// the generation stores in place of the AI's, mapped to Documents; empty
 	// for an AI draft.

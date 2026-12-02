@@ -319,8 +319,19 @@ test("generates an ontology and follows it to the new version", async ({
     sets.getByRole("checkbox", { name: /General/ }),
   ).not.toBeChecked();
   await expect(sets).toContainText("No documents yet");
-  // The agent drafts afresh, so nothing claims it builds on the current one.
-  await expect(page.getByText(/extends version/)).toHaveCount(0);
+  // Version 1, current, is hand-written: the draft starts over by default,
+  // and an earlier finished draft may be built on instead.
+  await expect(
+    page.getByRole("radio", { name: "Start over from the sources" }),
+  ).toBeChecked();
+  await expect(
+    page.getByRole("radio", { name: "Build on a version" }),
+  ).toBeEnabled();
+  await expect(
+    page.getByText(
+      "v1 can’t be built on: it is a hand-written definition, not an agent draft. Choose another version to build on, or start over.",
+    ),
+  ).toBeVisible();
   await page
     .getByRole("button", { name: "Show Shop database’s tables" })
     .click();
@@ -331,10 +342,12 @@ test("generates an ontology and follows it to the new version", async ({
   ).toHaveCount(6);
   const sent = page.waitForRequest(/ont_acme_contracts:generate$/);
   await page.getByRole("button", { name: "Generate", exact: true }).click();
+  // Starting over is sent as chosen, whatever the WFE's default would be.
   expect((await sent).postDataJSON()).toEqual({
     goal: "Trace orders through shipments and returns",
     connectorIds: ["conn_acme_shop"],
     documentSetIds: [],
+    fromScratch: true,
   });
   await expect(page).toHaveURL(
     /\/ontology\/ont_acme_contracts\/generations\/gen_/,
@@ -363,7 +376,11 @@ test("generates an ontology and follows it to the new version", async ({
     timeout: 15_000,
   });
   await expect(page.getByText("Stored as version 4").first()).toBeVisible();
-  await expect(page.getByText("Current when requested")).toBeVisible();
+  // Version 1, current, is hand-written: the draft started over.
+  await expect(page.getByText("Started over from the sources")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "v1", exact: true }),
+  ).toBeVisible();
   await page.getByRole("link", { name: "Review version 4" }).click();
   await expect(
     page.getByRole("heading", { level: 1, name: "Version 4" }),
@@ -796,4 +813,70 @@ test("offers Retry when a list couldn't be loaded", async ({ page }) => {
   await expect(grid.getByRole("row").nth(1)).toContainText(
     "Customer contracts and billing",
   );
+});
+
+test("builds a new version on the current one, or on another, or starts over", async ({
+  page,
+}) => {
+  await signIn(page);
+  // The Sales graph's current version 2 is a finished draft.
+  const S = "/ontology/ont_acme_sales";
+  await page.goto(`${S}/generate`);
+  const build = page.getByRole("radio", { name: "Build on a version" });
+  await expect(build).toBeChecked();
+  const base = page.getByRole("combobox", { name: "Version to build on" });
+  await expect(base).toContainText("(current)");
+  await expect(page.getByText(/starts from everything v2 has/)).toBeVisible();
+  // Building on the current version names it.
+  let sent = page.waitForRequest(/ont_acme_sales:generate$/);
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  const body = (await sent).postDataJSON();
+  // The base shown is sent, so a version made current meanwhile changes
+  // nothing.
+  expect(body).toEqual(
+    expect.objectContaining({ baseVersionId: "ver_sales_2" }),
+  );
+  expect(body).not.toHaveProperty("fromScratch");
+  await expect(page).toHaveURL(/\/generations\/gen_/);
+  await expect(page.getByText("Built on", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "v2", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Succeeded", { exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+
+  // Version 1 holds what a later draft dropped: build on it again.
+  await page.goto(`${S}/versions/ver_sales_1`);
+  await page.getByRole("link", { name: "Generate from this version" }).click();
+  await expect(page).toHaveURL(/base=ver_sales_1/);
+  await expect(build).toBeChecked();
+  await expect(base).toContainText("v1");
+  await expect(
+    page.getByText(/v2 stays current until you make the new draft current/),
+  ).toBeVisible();
+  sent = page.waitForRequest(/ont_acme_sales:generate$/);
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    baseVersionId: "ver_sales_1",
+  });
+  await expect(
+    page.getByRole("link", { name: "v1", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Succeeded", { exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+
+  // Starting over, chosen by the person.
+  await page.goto(`${S}/generate`);
+  await page
+    .getByRole("radio", { name: "Start over from the sources" })
+    .check();
+  await expect(base).toHaveCount(0);
+  sent = page.waitForRequest(/ont_acme_sales:generate$/);
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ fromScratch: true });
+  await expect(
+    page.getByText("Started over from the sources", { exact: true }),
+  ).toBeVisible();
 });

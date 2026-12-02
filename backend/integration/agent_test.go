@@ -287,3 +287,46 @@ func TestFounderAPIIsFoundersOwnRoutesAlone(t *testing.T) {
 	assert.ElementsMatch(t, []string{"SendFoundryAgentMessage", "ListFoundryAgentTurnEvents", "ExecuteFoundryAgentAction",
 		"DismissFoundryAgentAction", "RefreshFoundryAgentAction", "CancelFoundryAgentTurn", "ApproveFoundryAutomation"}, names)
 }
+
+// pinningSink pins what memSink keeps (Pinner): version_id ver2, or err.
+type pinningSink struct {
+	memSink
+	err error
+}
+
+func (s *pinningSink) Pin(_ context.Context, input FoundryOperationInput) (FoundryOperationInput, error) {
+	if s.err != nil {
+		return input, s.err
+	}
+	input.Payload = map[string]any{"version_id": "ver2"}
+	return input, nil
+}
+
+// A sink that pins fixes the payload before it is checked and confirmed:
+// what the person approves, its hash and its confirmation's, is the pinned
+// one; a pin that fails prepares nothing.
+func TestAPinningSinkFixesThePayloadBeforeItIsConfirmed(t *testing.T) {
+	confirmations, sink := &memConfirmations{}, &pinningSink{}
+	s := (&Service{Confirmations: confirmations, Actions: &loadActions{}}).ForAgent()
+	session := connect(t, s, personIdentity(sink))
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: toolPrepareFoundry, Arguments: map[string]any{
+		"operation": loadInput.Operation, "target": loadInput.Target, "payload": loadInput.Payload,
+	}})
+	require.NoError(t, err)
+	require.False(t, result.IsError, "%v", result.Content)
+	require.Len(t, sink.recorded, 1)
+	kept := sink.recorded[0]
+	assert.JSONEq(t, `{"version_id":"ver2"}`, string(kept.Payload))
+	hash := confirmationPayloadHash(foundryOperationPrefix+loadInput.Operation, loadInput.Target, kept.Payload)
+	assert.Equal(t, hash, kept.PayloadHash)
+	assert.Equal(t, hash, confirmations.bindings[kept.Confirmation.ID].PayloadHash)
+
+	sink.err = errors.New("the store is away")
+	failed, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: toolPrepareFoundry, Arguments: map[string]any{
+		"operation": loadInput.Operation, "target": loadInput.Target, "payload": loadInput.Payload,
+	}})
+	require.NoError(t, err)
+	assert.True(t, failed.IsError)
+	assert.Len(t, sink.recorded, 1)
+	assert.Equal(t, 1, confirmations.prepared, "no confirmation spent")
+}

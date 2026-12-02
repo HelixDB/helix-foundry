@@ -15,6 +15,7 @@ import type {
   AgentReviewEntity,
   AgentReviewSettle,
   AgentSpecDisplay,
+  AgentItemRef,
   AgentVersionRef,
   AgentEvent,
   AgentPageContext,
@@ -27,6 +28,7 @@ import type {
   FoundryAgentTurnStatus,
   FoundryAgentAction,
   ListAgentTurnEventsResponse,
+  OntologyVersion,
 } from "../../../shared/wfe";
 import { AGENT_REFUSALS } from "../../../shared/wfe";
 import { isRecord } from "../../../shared/json";
@@ -39,7 +41,7 @@ import { dataPaths } from "../data/paths";
 import { reviewCopy } from "../documents/model";
 import { aType, notInDataText } from "../reviews/choices";
 import { entityId } from "../explore/model";
-import { LOAD_LIMITS } from "../ontology/model";
+import { LOAD_LIMITS, baseRefusal } from "../ontology/model";
 import { ontologyPaths } from "../ontology/paths";
 import { workspacePaths } from "../workspace/paths";
 
@@ -877,6 +879,13 @@ function connectorRef(x: unknown): AgentConnectorRef | undefined {
       }
     : r;
 }
+function itemRef(x: unknown): AgentItemRef | undefined {
+  if (!isRecord(x)) return undefined;
+  const id = str(x.id),
+    kind = str(x.kind),
+    name = str(x.name);
+  return id && kind && name ? { id, kind, name } : undefined;
+}
 function versionRef(x: unknown): AgentVersionRef | undefined {
   if (!isRecord(x)) return undefined;
   const id = ids(x.id),
@@ -1100,7 +1109,25 @@ const DISPLAYS: {
               const mode = isRecord(e) ? str(e.mode) : undefined;
               return c && mode ? { connector: c, mode } : undefined;
             });
-    if (!ontology || !read || !connectors || !sets || !sources)
+    // Either is missing, or must read as a version.
+    const base = d.base === undefined ? null : versionRef(d.base),
+      current = d.current === undefined ? null : versionRef(d.current),
+      newest = d.newest === undefined ? null : versionRef(d.newest);
+    if (
+      !ontology ||
+      !read ||
+      !connectors ||
+      !sets ||
+      !sources ||
+      base === undefined ||
+      current === undefined ||
+      newest === undefined ||
+      (d.from_scratch !== undefined && typeof d.from_scratch !== "boolean") ||
+      // Starting over builds on nothing.
+      (d.from_scratch === true && base) ||
+      // A newer version is newer than the base the draft builds on.
+      (newest && !base)
+    )
       return undefined;
     return {
       ontology,
@@ -1110,14 +1137,25 @@ const DISPLAYS: {
       document_sets: sets,
       ...opt("event_sources", sources.length ? sources : undefined),
       ...opt("sample", str(d.sample) || undefined),
+      ...opt("base", base ?? undefined),
+      ...opt("from_scratch", d.from_scratch === true ? true : undefined),
+      ...opt("current", current ?? undefined),
+      ...opt("newest", newest ?? undefined),
     };
   },
   set_current_version: (d) => {
     const ontology = ref(d.ontology),
       version = versionRef(d.version),
-      current = d.current === undefined ? null : versionRef(d.current);
-    if (!ontology || !version || current === undefined) return undefined;
-    return { ontology, version, ...opt("current", current ?? undefined) };
+      current = d.current === undefined ? null : versionRef(d.current),
+      removes = d.removes === undefined ? [] : list(d.removes, itemRef);
+    if (!ontology || !version || current === undefined || !removes)
+      return undefined;
+    return {
+      ontology,
+      version,
+      ...opt("current", current ?? undefined),
+      ...opt("removes", removes.length ? removes : undefined),
+    };
   },
   create_load: (d) => {
     const ontology = ref(d.ontology),
@@ -1353,7 +1391,8 @@ export type CardView = {
 
 const nameOf = (r: AgentRef) => r.name || r.id;
 const quoted = (r: AgentRef) => (r.name ? `“${r.name}”` : r.id);
-const vN = (v: AgentVersionRef) => (v.number ? `v${v.number}` : "a version");
+export const vN = (v: AgentVersionRef) =>
+  v.number ? `v${v.number}` : "a version";
 const listOf = (rs: AgentRef[]) => rs.map(nameOf).join(", ");
 // As the payload names them (generate_ontology's event_sources mode).
 const MODES: Record<string, string> = {
@@ -1455,6 +1494,175 @@ export function reviewEntity(
   };
 }
 
+/**
+ * Items of a draft in words, at most 10 then how many more: "the type
+ * Shipment, the link eta_of and the rule late".
+ */
+export function itemsText(items: readonly AgentItemRef[]): string {
+  const shown = items.slice(0, 10).map((i) => `the ${i.kind} ${i.name}`),
+    more = items.length - shown.length;
+  return new Intl.ListFormat("en", { type: "conjunction" }).format(
+    more > 0 ? [...shown, `${more} more`] : shown,
+  );
+}
+
+/**
+ * A version a generate card's draft could build on that is newer than the
+ * one it builds on (its base): the newest such version, whether it is
+ * current, and whether it appeared after the card was drawn (`since`: the
+ * card's own display didn't name it). Undefined when the draft builds on
+ * the newest version, on none, or the card isn't a draft's.
+ */
+export type OlderBase = {
+  base: AgentVersionRef;
+  newest: AgentVersionRef & { current: boolean };
+  since: boolean;
+};
+
+/**
+ * Whether a generate card builds on a version older than the newest it
+ * could build on, from the ontology's versions as listed now (`listed`,
+ * newest first or not) and those read whole (`read`, by id): the newest
+ * listed version above the base that reads as a finished agent draft
+ * (`baseRefusal` ""). Until a version above the base is read, it isn't
+ * counted; with nothing listed yet, the card's own `newest` stands.
+ *
+ * olderBase(card, [], new Map()); // the display's newest, if any
+ */
+export function olderBase(
+  card: AgentCard,
+  listed: readonly OntologyVersion[] | undefined,
+  read: ReadonlyMap<string, OntologyVersion>,
+): OlderBase | undefined {
+  if (card.operation !== "generate_ontology") return undefined;
+  const d = card.display;
+  if (!d.base?.number || d.sample) return undefined;
+  const base = d.base,
+    known = Math.max(base.number ?? 0, d.newest?.number ?? 0);
+  const found = (listed ?? [])
+    .filter((v) => (v.version ?? 0) > (base.number ?? 0))
+    .sort((a, b) => (b.version ?? 0) - (a.version ?? 0))
+    .find((v) => {
+      const full = read.get(v.id);
+      return full !== undefined && baseRefusal(full) === "";
+    });
+  if (found)
+    return {
+      base,
+      newest: {
+        id: found.id,
+        number: found.version ?? 0,
+        current: !!found.isCurrent,
+      },
+      since: (found.version ?? 0) > known,
+    };
+  // The newest version the card named stands until a read says otherwise:
+  // while the list or its read is on the way, or failed.
+  if (d.newest && !read.has(d.newest.id)) {
+    const now = listed?.find((v) => v.id === d.newest?.id);
+    return {
+      base,
+      newest: {
+        ...d.newest,
+        current: now ? !!now.isCurrent : d.current?.id === d.newest.id,
+      },
+      since: false,
+    };
+  }
+  return undefined;
+}
+
+/**
+ * The versions above a generate card's base that `olderBase` must read
+ * whole: those listed numbered above it, newest first, up to `limit`, and
+ * always the newest version the card named (a draft may sit under several
+ * that can't be built on).
+ */
+export function olderBaseCandidates(
+  card: AgentCard | undefined,
+  listed: readonly OntologyVersion[] | undefined,
+  limit = 5,
+): string[] {
+  if (card?.operation !== "generate_ontology") return [];
+  const n = card.display.base?.number;
+  if (!n || card.display.sample || !listed) return [];
+  const ids = listed
+    .filter((v) => (v.version ?? 0) > n)
+    .sort((a, b) => (b.version ?? 0) - (a.version ?? 0))
+    .slice(0, limit)
+    .map((v) => v.id);
+  const named = card.display.newest?.id;
+  return named && !ids.includes(named) && listed.some((v) => v.id === named)
+    ? [...ids, named]
+    : ids;
+}
+
+/**
+ * Generate, opened on `newest` with a generate card's goal and sources: the
+ * page where its person builds on the newer version instead, choosing again
+ * what the card chose.
+ */
+export function generateOnNewest(
+  d: AgentActionDisplays["generate_ontology"],
+  newest: AgentVersionRef,
+): string {
+  return ontologyPaths.generate(d.ontology.id, {
+    baseVersionId: newest.id,
+    goal: d.goal ?? "",
+    ...(d.connectors_read === "every"
+      ? {}
+      : { connectorIds: d.connectors.map((c) => c.id) }),
+    // Always named, none included: left out, Generate would tick the API
+    // sources the current version's generation read.
+    eventSources: (d.event_sources ?? []).map((e) => ({
+      connectorId: e.connector.id,
+      mode:
+        e.mode === "extraction"
+          ? ("FOUNDRY_EVENT_SOURCE_MODE_EXTRACTION" as const)
+          : ("FOUNDRY_EVENT_SOURCE_MODE_STRUCTURED" as const),
+    })),
+    documentSetIds: d.document_sets.map((s) => s.id),
+  });
+}
+
+/** What building on an older version leaves out, in a sentence. */
+export function olderBaseText(
+  base: AgentVersionRef,
+  newest: AgentVersionRef & { current: boolean },
+): string {
+  return `${vN(newest)}${newest.current ? ", the current version," : ""} is newer than ${vN(base)}: this draft starts from ${vN(base)}’s types, links, mappings and rules, without what ${vN(newest)} added.`;
+}
+
+// What a generation does, by what it builds on.
+function generateDoes(d: AgentActionDisplays["generate_ontology"]): string {
+  const stays =
+    d.current && d.current.id !== d.base?.id
+      ? ` ${vN(d.current)} stays current until you make the draft current.`
+      : " Nothing changes until you make the draft current.";
+  if (d.base)
+    return `The ontology agent drafts a new version on ${vN(d.base)}, starting from everything it has and changing what the goal and these sources ask for.${stays}`;
+  if (d.current)
+    return `The ontology agent drafts every type, link and mapping again from these sources, keeping nothing of ${vN(d.current)}.${stays}`;
+  return "The ontology agent drafts a new version from these sources. Nothing changes until you make the draft current.";
+}
+
+// What to check before generating: the sample's records among a draft of
+// one's own data, and what starting over may lose.
+function generateCaution(
+  d: AgentActionDisplays["generate_ontology"],
+): string | undefined {
+  const cautions = [
+    // The sample's made-up records are only for the sample's own draft.
+    !d.sample && d.connectors.some((c) => c.sample)
+      ? `${listOf(d.connectors.filter((c) => c.sample))} is the made-up sample company’s data: this draft would hold its records beside yours.`
+      : "",
+    d.from_scratch && d.current
+      ? `Starting over may leave out types, links or rules ${vN(d.current)} has: check what the draft lacks before you make it current.`
+      : "",
+  ].filter(Boolean);
+  return cautions.length ? cautions.join(" ") : undefined;
+}
+
 const LOAD_CAPS = `Reading documents costs at most $${LOAD_LIMITS.jobUsd} for this load and $${LOAD_LIMITS.monthUsd} a month for the workspace.`;
 
 /** Each operation's card, in the app's words; the run button names what it does. */
@@ -1527,17 +1735,28 @@ const VIEWS: {
             },
           ]
         : []),
+      ...(d.sample
+        ? []
+        : d.base
+          ? [
+              {
+                label: "Builds on",
+                value: `${vN(d.base)}: keeps its types, links, mappings and rules`,
+              },
+            ]
+          : d.current
+            ? [
+                {
+                  label: "Builds on",
+                  value: "Nothing: starts over from the sources",
+                },
+              ]
+            : []),
     ],
     does: d.sample
       ? "Takes the sample company’s ready-made draft as a new version, in seconds, with no AI. Nothing changes until you make it current."
-      : "The ontology agent drafts a new version from these sources. Nothing changes until you make the draft current.",
-    // The sample's made-up records are only for the sample's own draft.
-    ...opt(
-      "caution",
-      !d.sample && d.connectors.some((c) => c.sample)
-        ? `${listOf(d.connectors.filter((c) => c.sample))} is the made-up sample company’s data: this draft would hold its records beside yours.`
-        : undefined,
-    ),
+      : generateDoes(d),
+    ...opt("caution", generateCaution(d)),
     run: "Generate",
     target: nameOf(d.ontology),
   }),
@@ -1549,6 +1768,12 @@ const VIEWS: {
       { label: "Current now", value: d.current ? vN(d.current) : "None yet" },
     ],
     does: "New loads write this version from then on. Loads already written stay as they are, and review decisions it doesn’t take are dropped.",
+    ...opt(
+      "caution",
+      d.removes && d.current
+        ? `${vN(d.version)} lacks ${itemsText(d.removes)} that ${vN(d.current)} has: new loads stop writing ${d.removes.length === 1 ? "it" : "them"} once it is current.`
+        : undefined,
+    ),
     run: "Make current",
     target: nameOf(d.ontology),
   }),

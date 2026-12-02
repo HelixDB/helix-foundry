@@ -66,6 +66,9 @@ type memStore struct {
 	lost    bool
 	// versionReads counts the versions and loads read.
 	versionReads int
+	// versions are versions a test stores whole, by id; any other is
+	// GetOntologyVersion's made-up one.
+	versions map[string]*model.OntologyVersion
 	// deltas are every text_delta event appended, though a step's final
 	// text dropped it since.
 	deltas []json.RawMessage
@@ -369,6 +372,18 @@ func (s *memStore) GetFoundryAgentActionByPayload(_ context.Context, turnID, pay
 	return nil, foundrystore.ErrNotFound
 }
 
+func (s *memStore) ListFoundryAgentActions(_ context.Context, threadID string) ([]*model.FoundryAgentAction, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []*model.FoundryAgentAction
+	for _, a := range s.actions {
+		if a.ThreadID == threadID {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
 func (s *memStore) GetFoundryAgentAction(_ context.Context, _, id string) (*model.FoundryAgentAction, error) {
 	for _, a := range s.actions {
 		if a.ID == id {
@@ -417,11 +432,32 @@ func (s *memStore) GetOntologyVersion(_ context.Context, _, id string) (*model.O
 	if id == "gone" {
 		return nil, foundrystore.ErrNotFound
 	}
+	if v, ok := s.versions[id]; ok {
+		return v, nil
+	}
 	n, err := strconv.Atoi(strings.TrimPrefix(id, "ver"))
 	if err != nil {
 		n = 3
 	}
 	return &model.OntologyVersion{ID: id, Version: n}, nil
+}
+
+// ListOntologyVersions lists the versions a test stores whole of ontologyID,
+// newest first, without their definitions.
+func (s *memStore) ListOntologyVersions(_ context.Context, ontologyID string, limit int) ([]*model.OntologyVersion, error) {
+	var out []*model.OntologyVersion
+	for _, v := range s.versions {
+		if v.OntologyID == ontologyID {
+			listed := *v
+			listed.Definition = nil
+			out = append(out, &listed)
+		}
+	}
+	slices.SortFunc(out, func(a, b *model.OntologyVersion) int { return b.Version - a.Version })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func (s *memStore) GetOntologyGeneration(_ context.Context, ontologyID, id string) (*model.OntologyGeneration, error) {
@@ -1272,7 +1308,7 @@ func TestPromptKeepsWhatAModelNeeds(t *testing.T) {
 func TestPromptOffersEveryRuntimeAnOwnerMayChoose(t *testing.T) {
 	// An owner who confirmed Codex asks for it: the Assistant must know it is a runtime.
 	assert.Contains(t, systemPrompt, "{runtime}: api, claude_code or codex (codex only once the owner confirmed it in Settings › AI models")
-	assert.Equal(t, "assistant-20", PromptVersion)
+	assert.Equal(t, "assistant-21", PromptVersion)
 }
 
 func TestTitle(t *testing.T) {

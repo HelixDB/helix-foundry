@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DatabaseZap, UserSearch } from "lucide-react";
 import * as toml from "smol-toml";
 import type * as wfe from "../../../shared/wfe";
-import { Button, ButtonLink, Select, Tag } from "../../kit";
+import { Button, ButtonLink, ConfirmDialog, Select, Tag } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { enrichmentQuery } from "../workspace/enrichment-api";
@@ -69,6 +69,7 @@ import {
   AddLinkSaved,
   addLinkAsk,
 } from "../suggestions/add-link-form";
+import { RemovedDialog, useComparison } from "./version-changes";
 import { useAccessCheck } from "../workspace/access-guard";
 
 /**
@@ -603,11 +604,20 @@ function SavedVersion({ versionId }: { versionId: string }) {
     qc = useQueryClient(),
     navigate = useNavigate();
   const version = useQuery(ontologyQueries.version(ws, o, versionId));
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState(false),
+    [confirming, setConfirming] = useState(false);
   // Who would stop reading through source grants, asked before it changes.
   const access = useAccessCheck();
   const n = version.data?.version?.version;
+  // What it lacks of the current version: asked about before it changes.
+  const comparison = useComparison(
+    version.data?.version ?? undefined,
+    ontology.currentVersionId || "",
+  );
+  const removed =
+    comparison.state === "ready" ? comparison.changes.removed : [];
   const makeCurrent = async () => {
+    setConfirming(false);
     setPending(true);
     if (!(await access.check({ loadVersion: { ontologyId: o, versionId } })))
       return setPending(false);
@@ -634,8 +644,14 @@ function SavedVersion({ versionId }: { versionId: string }) {
         <Button
           variant="primary"
           icon={DatabaseZap}
-          pending={pending}
-          onClick={() => void makeCurrent()}
+          pending={pending || comparison.state === "loading"}
+          onClick={() =>
+            // What it lacks is asked about; so is a check that couldn't
+            // run, rather than going ahead unchecked.
+            removed.length || comparison.state === "failed"
+              ? setConfirming(true)
+              : void makeCurrent()
+          }
         >
           Make current and load
         </Button>
@@ -643,6 +659,50 @@ function SavedVersion({ versionId }: { versionId: string }) {
           View version {n ?? ""}
         </ButtonLink>
       </div>
+      {confirming &&
+      comparison.state === "ready" &&
+      removed.length > 0 &&
+      version.data?.version ? (
+        <RemovedDialog
+          version={version.data.version}
+          current={comparison.against}
+          removed={removed}
+          pending={pending}
+          confirmLabel="Make current and load"
+          onConfirm={() => void makeCurrent()}
+          onCancel={() => setConfirming(false)}
+        />
+      ) : (
+        confirming && (
+          <ConfirmDialog
+            title={`Make version ${n ?? "?"} current?`}
+            description="The current version is replaced in this ontology. You can switch back at any time."
+            confirmLabel="Make current and load"
+            pending={pending || comparison.state === "loading"}
+            onConfirm={() => void makeCurrent()}
+            onCancel={() => setConfirming(false)}
+          >
+            {comparison.state === "loading" && (
+              <p className="on-muted" role="status">
+                Checking what it changes from the current version…
+              </p>
+            )}
+            {comparison.state === "failed" && (
+              <p className="on-muted" role="status">
+                Couldn’t read the current version to check what this one lacks
+                of it.{" "}
+                <button
+                  type="button"
+                  className="on-link"
+                  onClick={comparison.retry}
+                >
+                  Check again
+                </button>
+              </p>
+            )}
+          </ConfirmDialog>
+        )
+      )}
       {access.dialog}
     </div>
   );

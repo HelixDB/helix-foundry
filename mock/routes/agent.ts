@@ -114,11 +114,13 @@ import {
   type StoredOntology,
 } from "./ontologies";
 import {
+  baseRefusal,
   currentVersionOf,
   ontologyRoutes,
   ontologyVersion,
   ontologyVersions,
 } from "./ontology";
+import { removedItems } from "./ontology-agent";
 import {
   askQuestion,
   listed,
@@ -180,7 +182,9 @@ import { decisionTypes } from "../review-decisions";
 //   database Y" makes it in the workspace's first project);
 // - "generate" or "draft" (generate_ontology: the connections and sets the
 //   message names, else every connection; "documents only" reads none; a
-//   quoted text is the goal);
+//   quoted text is the goal; it builds on the current version when that is
+//   a finished draft, on vN with "build on vN", and on none with "start
+//   over" or "from scratch", as its card says);
 // - "help me set up an ontology" asks the person three questions of its
 //   own through helix_foundry_ask_person (the goal, a choice of one; the
 //   data, a choice of several from the workspace's connections; what to
@@ -193,7 +197,8 @@ import { decisionTypes } from "../review-decisions";
 //   go to it as they send them (use_defaults for a question left out),
 //   before the answers turn, which says so: the Assistant never answers a
 //   draft itself;
-// - "make v3 current" (set_current_version: else the newest finished draft);
+// - "make v3 current" (set_current_version: else the newest finished draft;
+//   its card lists what the version lacks that the current one has);
 // - "load" (create_load: the current version if it loads, else the newest
 //   finished draft); "make the previous load current" (set_current_load);
 // - "preview" or "revise" (revise_version: removes the draft's items the
@@ -991,6 +996,18 @@ const vref = (ontologyId: string, versionId: string) => ({
   id: versionId,
   number: versionNumber(ontologyId, versionId),
 });
+/**
+ * The newest version of `ontologyId` a draft could build on numbered above
+ * `baseId`'s, as agent.NewestBase reads it: what a generate card says its
+ * base leaves out (`newest`).
+ */
+function newestBase(ontologyId: string, baseId: string) {
+  const above = versionNumber(ontologyId, baseId) ?? 0;
+  const v = ontologyVersions(ontologyId)
+    .filter((x) => (x.version ?? 0) > above && !baseRefusal(x))
+    .sort((x, y) => (y.version ?? 0) - (x.version ?? 0))[0];
+  return v ? vref(ontologyId, v.id) : undefined;
+}
 function lref(ontologyId: string, loadId: string): AgentLoadRef {
   const l = ontologyLoad(ontologyId, loadId);
   return {
@@ -1410,7 +1427,7 @@ function generatePlan(
   o: StoredOntology,
   named: boolean,
   goal?: string,
-): Plan {
+): Plan | string {
   const connectors = workspaceConnectors(a.ws).filter(
       (c) => c.kind !== "events",
     ),
@@ -1431,6 +1448,29 @@ function generatePlan(
       : "every";
   const shown = read === "none" ? [] : read === "chosen" ? chosen : connectors;
   if (read === "chosen" && !chosen.length) shown.push(...own);
+  // What it builds on, by the API's rule: "build on v1" names a version,
+  // "start over" or "from scratch" builds on none, else the current version
+  // when it is a finished draft.
+  const current = currentVersionOf(o.id),
+    fromScratch = /\b(start(?:ing)? over|from scratch)\b/i.test(a.text),
+    wanted = /\bbuild(?:ing)? on v(\d+)\b/i.exec(a.text)?.[1],
+    baseNamed = wanted
+      ? ontologyVersions(o.id).find((v) => String(v.version) === wanted)
+      : undefined;
+  if (wanted && !baseNamed) return `${o.name} has no v${wanted} to build on.`;
+  if (baseNamed && baseRefusal(baseNamed))
+    return `v${baseNamed.version} of ${o.name} can't be built on: ${baseRefusal(baseNamed)}. Ask me to start over from the sources instead.`;
+  const currentVersion = current ? ontologyVersion(o.id, current) : undefined,
+    base = baseNamed
+      ? baseNamed.id
+      : !fromScratch && currentVersion && !baseRefusal(currentVersion)
+        ? current
+        : undefined;
+  // A current version that can't be built on: it starts over, pinned so
+  // (agent.Cards.Pin), whatever is made current before it runs.
+  const startsOver =
+    fromScratch || (!baseNamed && !base && currentVersion !== undefined);
+  const newest = base ? newestBase(o.id, base) : undefined;
   return onOntology(
     a.ws,
     o,
@@ -1441,6 +1481,10 @@ function generatePlan(
       ...(read === "chosen" && { connector_ids: shown.map((c) => c.id) }),
       ...(picked.length && { document_set_ids: picked.map((s) => s.id) }),
       ...(none && { no_connectors: true }),
+      // The base is pinned as the card is prepared, the current version's
+      // too (agent.Cards.Pin): what the person runs is what the card says.
+      ...(base && { base_version_id: base }),
+      ...(startsOver && { from_scratch: true }),
     },
     {
       ontology: ref(o),
@@ -1453,8 +1497,12 @@ function generatePlan(
         ...(isSample(c) && { sample: true as const }),
       })),
       document_sets: picked.map((s) => ({ id: s.id, name: s.name })),
+      ...(base && { base: vref(o.id, base) }),
+      ...(startsOver && { from_scratch: true }),
+      ...(current && { current: vref(o.id, current) }),
+      ...(newest && { newest }),
     },
-    `I've prepared a draft of ${o.name} from ${read === "none" ? "its documents alone" : read === "every" ? "every connection" : shown.map((c) => c.name).join(" and ")}. Run it from the card, and I'll offer to make it current once it's done.`,
+    `I've prepared a draft of ${o.name} from ${read === "none" ? "its documents alone" : read === "every" ? "every connection" : shown.map((c) => c.name).join(" and ")}${base ? `, building on v${versionNumber(o.id, base)}` : current ? ", starting over from the sources" : ""}. Run it from the card, and I'll offer to make it current once it's done.`,
   );
 }
 
@@ -1467,6 +1515,13 @@ const currentPlan = (
 ): Plan => {
   const current = currentVersionOf(o.id);
   const number = versionNumber(o.id, versionId);
+  // What it lacks that the current version has, as the backend's card.
+  const removes = current
+    ? removedItems(
+        ontologyVersion(o.id, current)?.definition,
+        ontologyVersion(o.id, versionId)?.definition,
+      )
+    : [];
   return onOntology(
     ws,
     o,
@@ -1477,8 +1532,13 @@ const currentPlan = (
       ontology: ref(o),
       version: vref(o.id, versionId),
       ...(current && { current: vref(o.id, current) }),
+      ...(removes.length && { removes }),
     },
-    `I've prepared making v${number} current for ${o.name}. Run it from the card, and I'll offer to load it next.`,
+    `I've prepared making v${number} current for ${o.name}.${
+      removes.length
+        ? ` It lacks ${removes.length === 1 ? "one item" : `${removes.length} items`} v${versionNumber(o.id, current || "")} has: the card lists ${removes.length === 1 ? "it" : "them"}.`
+        : ""
+    } Run it from the card, and I'll offer to load it next.`,
   );
 };
 
@@ -4303,6 +4363,8 @@ function run(a: StoredAction, userId: string): MockReply {
         connectorIds: p.connector_ids || [],
         documentSetIds: p.document_set_ids || [],
         ...(p.no_connectors && { noConnectors: true }),
+        ...(p.base_version_id && { baseVersionId: p.base_version_id }),
+        ...(p.from_scratch && { fromScratch: true }),
       });
     case "set_current_version":
       return wfe(userId, "POST", `${at}:set-current`, {
@@ -4711,6 +4773,16 @@ function redraw(a: StoredAction) {
     const current = currentLoadId(o.id);
     if (current) a.display.current = lref(o.id, current);
     else delete a.display.current;
+  }
+  // Its base stays as its payload pins it; what is current and newer is
+  // read again, as Cards.describe draws it.
+  if (a.operation === "generate_ontology") {
+    const current = currentVersionOf(o.id),
+      newest = a.display.base ? newestBase(o.id, a.display.base.id) : undefined;
+    if (current) a.display.current = vref(o.id, current);
+    else delete a.display.current;
+    if (newest) a.display.newest = newest;
+    else delete a.display.newest;
   }
 }
 

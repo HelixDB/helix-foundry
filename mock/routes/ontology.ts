@@ -27,6 +27,7 @@ import contractsBundle from "../fixtures/agent-bundle-contracts.json";
 import foundryDefinition from "../fixtures/foundry-definition.json";
 // The Sales graph: public.people, and version 2 enriching its people.
 import { PEOPLE, salesGraphBundle } from "../fixtures/sales-graph";
+import { parse as parseToml } from "smol-toml";
 import { viewOf } from "../graph/view";
 import { fail, id, now, ok, type MockRoute } from "../http";
 import { pruneDecisions } from "../review-decisions";
@@ -57,6 +58,7 @@ import {
 import {
   draftFromTables,
   draftTitle,
+  extendDraft,
   fileTable,
   sourceId,
   type DraftTable,
@@ -83,6 +85,16 @@ import {
 // generation's sets, a revised one's its parent version's scope plus the
 // sets its routes name; storing a version keeps the live ones, once each.
 // A generation reads at most 20 sets.
+//
+// As the backend's generationBase, a generation builds on a version unless
+// it starts over (`fromScratch`): the `baseVersionId` named (NOT_FOUND for
+// none of this ontology's, FAILED_PRECONDITION for one that isn't a
+// finished agent draft, baseRefusal; INVALID_ARGUMENT beside fromScratch or
+// for a sample), else the current version when it is a finished agent
+// draft, else nothing (recording the version that was current, extendsBase
+// false). Its draft is then the base's items, with what draftFromTables
+// drafts for the tables the base doesn't map (extendDraft), less the items
+// `ontologyDropOnExtend` names, which a real agent may still drop.
 // It is queued for `ontologyStepMs`, runs for as long again, then
 // succeeds or fails as `ontologyOutcome` says. "retry" fails the first attempt
 // in a way Helix retries, as the worker does: queued again with the error and
@@ -131,6 +143,10 @@ type Knobs = {
   // as a test's ontology would: what the site reads, and what loads and
   // settles check.
   oneValuedLinks?: string[];
+  // Items (type.Shipment, link.eta_of…) a draft that builds on a version
+  // leaves out all the same, as a real agent may: for the Make current
+  // confirmation's list of what a version lacks.
+  ontologyDropOnExtend?: string[];
 };
 const knobs = config as typeof config & Knobs;
 const STEP_MS = 1500,
@@ -141,6 +157,23 @@ const STEP_MS = 1500,
   LIVE_GENERATION =
     "an ontology generation is already queued, running or waiting for answers: answer or cancel it first",
   MODEL = "claude-opus-5-5";
+
+/**
+ * Why a generation can't build on a version, in the backend's words
+ * (ontologyagent.FinishedDraft), or "" when it can: an agent_bundle whose
+ * turn ended done, with a draft and questions.
+ */
+export function baseRefusal(v: Pick<OntologyVersion, "format" | "definition">) {
+  if (v.format !== "ONTOLOGY_FORMAT_AGENT_BUNDLE")
+    return "it is a hand-written definition, not an ontology agent draft";
+  const def = v.definition;
+  if (!def || typeof def !== "object") return "its definition doesn't read";
+  if (def.status !== "done")
+    return `its draft ended as ${String(def.status ?? "")}, not finished`;
+  if (!def.draft || def.questions === undefined)
+    return "its draft doesn't read";
+  return "";
+}
 
 /** When a waiting generation's questions take the agent's defaults. */
 const answersDue = (g: OntologyGeneration) =>
@@ -164,6 +197,8 @@ type Plan = {
   // When its run is timed from: its creation, else when it was answered.
   from?: number;
   revision?: ReviseOntologyVersionRequest & { overBudget: boolean };
+  // What a draft building on a version leaves out (ontologyDropOnExtend).
+  drop?: string[];
 };
 
 const state = {
@@ -393,7 +428,9 @@ function seed() {
       goal,
       title,
       tables: people,
-      ...(n === 2 ? { baseVersionId: "ver_sales_1" } : {}),
+      // Version 2 built on version 1: it keeps its people and adds their
+      // enrichment.
+      ...(n === 2 ? { baseVersionId: "ver_sales_1", extendsBase: true } : {}),
       attempts: 1,
       resultVersionId: `ver_sales_${n}`,
       model: MODEL,
@@ -454,6 +491,7 @@ function seed() {
   delete knobs.ontologyOutcome;
   delete knobs.reviseOutcome;
   delete knobs.oneValuedLinks;
+  delete knobs.ontologyDropOnExtend;
 }
 onReset(seed);
 
@@ -773,6 +811,47 @@ function advance(g: StoredGeneration) {
     });
     return;
   }
+  // Building on a version: its items, then what the tables it doesn't map
+  // draft. As the worker, a base gone or no longer a finished draft fails
+  // for good, never drafting afresh instead.
+  const base = g.extendsBase
+    ? state.versions.find(
+        (v) => v.ontologyId === g.ontologyId && v.id === g.baseVersionId,
+      )
+    : undefined;
+  if (g.extendsBase && (!base || baseRefusal(base))) {
+    Object.assign(g, {
+      status: "ONTOLOGY_GENERATION_STATUS_FAILED",
+      error: base
+        ? `Foundry could not build on version ${base.version}: ${baseRefusal(base)}. Generate again and choose Start over from the sources.`
+        : "Foundry could not build on the version chosen: it was deleted. Generate again and choose Start over from the sources.",
+      finishedAt,
+    });
+    return;
+  }
+  const enrich = enrichmentFlagOn() && enrichmentAllowed(g.workspaceId!);
+  let definition: Record<string, unknown>;
+  if (g.sample) definition = sampleDraft(g.tables || [], scope[0] || "");
+  else if (base) {
+    const mapped = new Set(
+      Object.values(
+        (parseToml(String(base.definition.mappings_toml || "")).mappings ||
+          {}) as Record<string, { source?: unknown }>,
+      ).map((m) => String(m.source || "")),
+    );
+    const unmapped = picked.filter(
+      (p) =>
+        !mapped.has(p.source || sourceId(p.connector.id, p.table.name || "")),
+    );
+    definition = extendDraft(
+      base.definition,
+      unmapped.length
+        ? draftFromTables(unmapped, g.goal || "", [], enrich)
+        : undefined,
+      g.goal || "",
+      plan?.drop,
+    );
+  } else definition = draftFromTables(picked, g.goal || "", texts, enrich);
   const version: StoredVersion = {
     id: id("ver"),
     workspaceId: g.workspaceId!,
@@ -787,14 +866,7 @@ function advance(g: StoredGeneration) {
     format: "ONTOLOGY_FORMAT_AGENT_BUNDLE",
     // With the operators' flag and the owner's consent, the agent sees
     // People enrichment. A sample's draft is ready-made.
-    definition: g.sample
-      ? sampleDraft(g.tables || [], scope[0] || "")
-      : draftFromTables(
-          picked,
-          g.goal || "",
-          texts,
-          enrichmentFlagOn() && enrichmentAllowed(g.workspaceId!),
-        ),
+    definition,
     source: "ONTOLOGY_SOURCE_GENERATED",
     generationId: g.id,
     createdByUserId: g.requestedByUserId,
@@ -879,6 +951,8 @@ const generationOut = (
   title: g.title || "",
   tables: (g.tables || []).map((t) => ({ ...t })),
   baseVersionId: g.baseVersionId || "",
+  extendsBase: !!g.extendsBase,
+  fromScratch: !!g.fromScratch,
   attempts: g.attempts || 0,
   error: g.error || "",
   resultVersionId: g.resultVersionId || "",
@@ -1159,6 +1233,16 @@ export const ontologyRoutes: MockRoute[] = [
           "INVALID_ARGUMENT",
           "a sample is drafted from its database and its documents: name its one connector and its one document set, and no event source",
         );
+      if (sample && body.baseVersionId)
+        return fail(
+          "INVALID_ARGUMENT",
+          "a sample is drafted as it comes and builds on no version: leave base_version_id unset",
+        );
+      if (body.fromScratch && body.baseVersionId)
+        return fail(
+          "INVALID_ARGUMENT",
+          "from_scratch starts over from the sources and base_version_id builds on a version: send one or the other",
+        );
       // As the WFE checks: a live generation, the connectors and their
       // tables, then the sets.
       const mine = state.generations.filter((g) => g.ontologyId === o.id);
@@ -1284,6 +1368,29 @@ export const ontologyRoutes: MockRoute[] = [
           "INVALID_ARGUMENT",
           `these connectors and sets have ${count} tables (${tables.length} synced, ${documents.length} files) and one generation covers at most ${MAX_TABLES}; choose fewer connectors or sets`,
         );
+      // What it builds on, fixed now (the backend's generationBase): the
+      // version named, which must be a finished agent draft; else the
+      // current version when it is one, unless it starts over or is the
+      // sample's; else nothing, recording the version that was current.
+      const current = state.current.get(o.id) || "";
+      let baseVersionId = current,
+        extendsBase = false;
+      if (body.baseVersionId) {
+        const v = state.versions.find(
+          (x) => x.ontologyId === o.id && x.id === body.baseVersionId,
+        );
+        if (!v) return fail("NOT_FOUND", "ontology version not found");
+        const why = baseRefusal(v);
+        if (why)
+          return fail(
+            "FAILED_PRECONDITION",
+            `version ${v.version} can't be built on: ${why}. Choose a finished draft to build on, or start over from the sources (from_scratch)`,
+          );
+        [baseVersionId, extendsBase] = [v.id, true];
+      } else if (current && !body.fromScratch && !sample) {
+        const v = state.versions.find((x) => x.id === current);
+        extendsBase = !!v && !baseRefusal(v);
+      }
       const createdAt = now();
       const g: StoredGeneration = {
         id: id("gen"),
@@ -1296,7 +1403,9 @@ export const ontologyRoutes: MockRoute[] = [
         tables,
         documentSetIds,
         documents,
-        baseVersionId: state.current.get(o.id) || "",
+        baseVersionId,
+        ...(extendsBase ? { extendsBase } : {}),
+        ...(body.fromScratch && !sample ? { fromScratch: true } : {}),
         attempts: 0,
         requestedByUserId: req.principal.user.id,
         createdAt,
@@ -1313,6 +1422,9 @@ export const ontologyRoutes: MockRoute[] = [
           (knobs.ontologyQuestions === "time_zone"
             ? ZONE_QUESTIONS
             : ENGINE_QUESTIONS),
+        ...(extendsBase && knobs.ontologyDropOnExtend
+          ? { drop: [...knobs.ontologyDropOnExtend] }
+          : {}),
       });
       return ok({
         generation: generationOut(g),

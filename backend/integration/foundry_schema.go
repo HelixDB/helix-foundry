@@ -54,8 +54,8 @@ var foundryOperationDocs = []foundryOperationDoc{
 			"The draft calls no model, but loads read the documents with the workspace's model, so adding them is refused (FOUNDRY_AI_NOT_CONFIGURED) on a local install with no AI provider."},
 	{name: "sync_connector", doc: "{}.", events: "{}. An API source syncs when pieces arrive, so it needs none."},
 	{name: "generate_ontology",
-		doc: "{goal, connector_ids, document_set_ids, no_connectors, sample}, each optional. " + generateReads,
-		events: "{goal, connector_ids, document_set_ids, no_connectors, event_sources, sample}, each optional. " + generateReads +
+		doc: "{goal, connector_ids, document_set_ids, no_connectors, sample, base_version_id, from_scratch}, each optional. " + generateReads + generateBuildsOn,
+		events: "{goal, connector_ids, document_set_ids, no_connectors, event_sources, sample, base_version_id, from_scratch}, each optional. " + generateReads + generateBuildsOn +
 			" event_sources are the API sources to read, each {connector_id, mode}: connector_ids never names one, and no connector_ids reads none. " +
 			"Mode structured reads its table through mappings, and its pieces reach the graph when the ontology refreshes; it needs pieces synced into its table first. " +
 			"Mode extraction reads the source's newest 500 pieces as Markdown documents of its own set (one of the 20 sets; document_set_ids never names it), extracted as they arrive, about 1 cent a piece for each ontology that reads it; " +
@@ -69,7 +69,8 @@ var foundryOperationDocs = []foundryOperationDoc{
 			"Ask the user, never answer for them: show each question with its options, the recommended one marked, and let them answer in their own words too. " +
 			"Every blocking question needs an answer unless use_defaults, which answers each question left out with its recommended answer (or leaves it to the agent); " +
 			"questions no one answers take those at the generation's answers_due_at."},
-	{name: "set_current_version", doc: "{version_id, expected_current_version_id}: the current version as you read it, empty when there is none."},
+	{name: "set_current_version", doc: "{version_id, expected_current_version_id}: the current version as you read it, empty when there is none. " +
+		"Preparing it says, in note, what the version lacks that the current version has: tell the user before they run it."},
 	{name: "create_load", doc: "{version_id}."},
 	{name: "set_current_load", doc: "{load_id}."},
 	{name: "revise_version", doc: "{version_id, edits, dry_run}: 1 to 100 edits, each {put: {item_id, toml}} with the item's whole TOML (such as item rule.overdue) or {remove: {item_id}}; dry_run previews without storing a version."},
@@ -136,6 +137,14 @@ const generateReads = "No connector_ids reads every connector unless no_connecto
 	"its Markdown, MDX, text, WebVTT transcripts and read PDFs are text the agent reads and loads extract (a PDF still being read is left out; a scan has no text). " +
 	"A generation needs at least one table, table file or set holding text. " +
 	"sample \"acme\" drafts the Acme Corp sample company from its connector, with its six tables synced, and its document set, as its one connector_ids and document_set_ids: a ready-made draft, in seconds and with no model."
+
+// generateBuildsOn is what a generation builds on, on every host.
+const generateBuildsOn = " A generation builds on a version: by default the ontology's current version, when it is a finished ontology agent draft. " +
+	"The draft starts from every one of its types, links, mappings, routes and rules and changes what the goal and the sources need, so to add to an ontology, generate with the goal saying what to add. " +
+	"base_version_id builds on another finished draft of the ontology instead, such as an earlier version that held what a later one dropped (helix_foundry_get_version's changes say what a version removes). " +
+	"from_scratch drafts every item again from the sources, keeping nothing: only when the user asks to start over. Not both. " +
+	"With no current version, or one that can't be built on (a hand-written definition, a draft that didn't finish), the generation starts over; its extends_base says which it did. " +
+	"An item the agent finds no longer fits may still be removed: before making the new version current, read its changes against the current version."
 
 // foundryOperations is each operation the host offers and allows lets the caller prepare, in
 // order, and what its payload is: those of API sources only with events, of the Assistant's

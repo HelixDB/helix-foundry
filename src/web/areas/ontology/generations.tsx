@@ -30,7 +30,13 @@ import { canManage, useWorkspace } from "../../ui";
 import { connectorsQuery } from "../data/data-api";
 import { documentSetQueries } from "../documents/documents-api";
 import { SettingsLinked } from "../workspace/ai-gate";
-import { generationPicks, generationTitle } from "./model";
+import {
+  comparedWith,
+  generationMode,
+  generationPicks,
+  generationTitle,
+} from "./model";
+import { ChangesLine } from "./version-changes";
 import { RevisionEvidence } from "./version-edit";
 import { ProgressBar, useGenerationProgress } from "./job-progress";
 import { DataFeed, type FeedItem, type FeedStep } from "./ontology-scene";
@@ -88,7 +94,9 @@ export function GenerationPage({ generationId }: { generationId: string }) {
     // Try again tells API sources from connectors by their kind, and their
     // own sets from other sets.
     connectors = useQuery(connectorsQuery(id)),
-    sets = useQuery(documentSetQueries.list(id));
+    sets = useQuery(documentSetQueries.list(id)),
+    // To name the version it was requested against.
+    versions = useQuery(ontologyQueries.versions(id, o));
   const result = useQuery({
     ...ontologyQueries.version(id, o, g?.resultVersionId || ""),
     enabled: !!g?.resultVersionId,
@@ -147,6 +155,11 @@ export function GenerationPage({ generationId }: { generationId: string }) {
         )}
       </Page>
     );
+  // The version it was requested against, by its number once listed.
+  const baseNumber = versions.data?.versions?.find(
+      (v) => v.id === g.baseVersionId,
+    )?.version,
+    baseName = baseNumber ? `v${baseNumber}` : "That version";
   const failed = g.status === "ONTOLOGY_GENERATION_STATUS_FAILED",
     cancelled = g.status === "ONTOLOGY_GENERATION_STATUS_CANCELLED",
     succeeded = g.status === "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
@@ -309,6 +322,8 @@ export function GenerationPage({ generationId }: { generationId: string }) {
                   connectors.data.connectors || [],
                   sets.data,
                 ),
+                // As it drafted: on the version it built on, or over again.
+                ...generationMode(g),
               })}
             >
               {failed ? "Try again" : "Generate again"}
@@ -371,7 +386,12 @@ export function GenerationPage({ generationId }: { generationId: string }) {
               tone="muted"
               title={`Drafted version ${result.data?.version?.version ?? ""}`}
               text="It isn’t current yet. Review it, then make it current to use it in this workspace."
-            />
+            >
+              <ChangesLine
+                version={result.data?.version ?? undefined}
+                against={comparedWith(g)}
+              />
+            </Callout>
           )
         )}
         {progress && (
@@ -397,17 +417,31 @@ export function GenerationPage({ generationId }: { generationId: string }) {
                 value: g.finishedAt && formatDate(g.finishedAt),
               },
               { label: "Took", value: duration(g, now) },
-              {
-                // The agent drafts afresh: it does not build on this version.
-                label: "Current when requested",
-                value: g.baseVersionId ? (
-                  <Link to={paths.version(o, g.baseVersionId)}>
-                    See that version
-                  </Link>
-                ) : (
-                  "No version was current"
-                ),
-              },
+              g.extendsBase && g.baseVersionId
+                ? {
+                    label: "Built on",
+                    value: (
+                      <Link to={paths.version(o, g.baseVersionId)}>
+                        {baseName}
+                      </Link>
+                    ),
+                  }
+                : g.baseVersionId
+                  ? {
+                      label: "Started over from the sources",
+                      value: (
+                        <>
+                          <Link to={paths.version(o, g.baseVersionId)}>
+                            {baseName}
+                          </Link>{" "}
+                          was current
+                        </>
+                      ),
+                    }
+                  : {
+                      label: "Built on",
+                      value: "Nothing: no version was current",
+                    },
               { label: "Model", value: g.model, mono: true },
               { label: "Generation ID", value: g.id, mono: true },
             ]}

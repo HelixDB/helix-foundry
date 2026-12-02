@@ -74,6 +74,9 @@ type confirmationOutput struct {
 	ConfirmationToken string `json:"confirmation_token"`
 	PayloadHash       string `json:"payload_hash"`
 	ExpiresAt         string `json:"expires_at"`
+	// Note is what the user should know before they run it, in Foundry's words; empty when
+	// nothing (set_current_version: what the version lacks that the current one has).
+	Note string `json:"note,omitempty"`
 }
 
 func tool(name, description string) *mcp.Tool {

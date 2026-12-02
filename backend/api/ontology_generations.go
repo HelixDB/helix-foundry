@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/helixdb/helix-foundry/backend/connector"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
 	"github.com/helixdb/helix-foundry/backend/pkg/log"
@@ -68,6 +69,16 @@ const generationLive = "an ontology generation is already queued, running or wai
 // alone, so the actor's query_write scope is checked here. The sample's
 // draft is not loaded this way, and an ontology with a current version has
 // had its first draft.
+//
+// A generation builds on a version unless the request starts over
+// (from_scratch): base_version_id, any finished agent draft of the
+// ontology, else its current version when that is one. The worker then
+// starts the agent's turn from every item of that version
+// (ontologyagent.BaseOf), so the draft keeps what it has and changes what
+// the goal and the sources need. With no base_version_id and nothing to
+// build on (no current version, a hand-written one, a draft that didn't
+// finish) the generation starts over, and says so (extends_base false). A
+// sample builds on nothing.
 func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateOntologyRequest) (*foundryv1.OntologyGenerationResponse, error) {
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
@@ -88,6 +99,12 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 		return nil, status.Error(codes.InvalidArgument, "a sample is drafted from its database and its documents: name its one connector and its one document set, and no event source")
 	case req.GetLoadWhenReady():
 		return nil, status.Error(codes.InvalidArgument, "load_when_ready is for a first draft of your own data, not the sample: leave it unset")
+	case req.GetBaseVersionId() != "":
+		return nil, status.Error(codes.InvalidArgument, "a sample is drafted as it comes and builds on no version: leave base_version_id unset")
+	}
+	if req.GetFromScratch() && req.GetBaseVersionId() != "" {
+		return nil, status.Error(codes.InvalidArgument,
+			"from_scratch starts over from the sources and base_version_id builds on a version: send one or the other")
 	}
 	if req.GetLoadWhenReady() {
 		if _, write := actor(ctx).Scope(ws); !write.Allows(o.ProjectID) {
@@ -251,8 +268,8 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 			"these connectors and sets have %d tables (%d synced, %d files) and one generation covers at most %d; choose fewer connectors or sets",
 			tables, len(gen.Input.Tables), len(gen.Input.Documents), limit)
 	}
-	if o.CurrentVersionID != nil {
-		gen.Input.BaseVersionID = *o.CurrentVersionID
+	if err := s.generationBase(ctx, o, req, gen); err != nil {
+		return nil, err
 	}
 	gen.Input.LoadWhenReady = req.GetLoadWhenReady()
 	if goal := req.GetGoal(); goal != "" {
@@ -303,6 +320,45 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 	}
 	// Just queued: no result to withhold.
 	return s.ontologyGenerationResponse(ctx, o.ID, gen.ID, false)
+}
+
+// generationBase sets what gen builds on, fixed now so every attempt
+// drafts the same way. A base_version_id names a version of o to build on,
+// which must be a finished agent draft (ontologyagent.Extendable). Else gen
+// is requested against o's current version, and builds on it when that is a
+// finished agent draft, unless the request starts over (from_scratch) or is
+// the sample's, which builds on nothing: with nothing to build on it starts
+// over, as from_scratch would.
+func (s *Service) generationBase(ctx context.Context, o *foundrymodel.FoundryOntology, req *foundryv1.GenerateOntologyRequest, gen *foundrymodel.OntologyGeneration) error {
+	if id := req.GetBaseVersionId(); id != "" {
+		v, err := s.loadOntologyVersion(ctx, o.ID, id)
+		if err != nil {
+			return err
+		}
+		if ok, why := ontologyagent.Extendable(v); !ok {
+			return status.Errorf(codes.FailedPrecondition,
+				"version %d can't be built on: %s. Choose a finished draft to build on, or start over from the sources (from_scratch)", v.Version, why)
+		}
+		gen.Input.BaseVersionID, gen.Input.Extend = v.ID, true
+		return nil
+	}
+	gen.Input.FromScratch = req.GetFromScratch() && req.GetSample() == ""
+	if o.CurrentVersionID == nil {
+		return nil
+	}
+	gen.Input.BaseVersionID = *o.CurrentVersionID
+	if req.GetFromScratch() || req.GetSample() != "" {
+		return nil
+	}
+	v, err := s.deps.DB.GetOntologyVersion(ctx, o.ID, *o.CurrentVersionID)
+	switch {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return nil
+	case err != nil:
+		return status.Errorf(codes.Internal, "get current ontology version: %v", err)
+	}
+	gen.Input.Extend, _ = ontologyagent.Extendable(v)
+	return nil
 }
 
 func (s *Service) GetOntologyGeneration(ctx context.Context, req *foundryv1.GetOntologyGenerationRequest) (*foundryv1.OntologyGenerationResponse, error) {
@@ -453,6 +509,8 @@ func ontologyGenerationToProto(gen *foundrymodel.OntologyGeneration, evidence bo
 		Id: gen.ID, WorkspaceId: gen.WorkspaceID, OntologyId: gen.OntologyID, Status: generationStatusToProto[gen.Status],
 		Attempts:      int32(gen.Attempts),
 		BaseVersionId: gen.Input.BaseVersionID,
+		ExtendsBase:   gen.Input.Extend,
+		FromScratch:   gen.Input.FromScratch,
 		Sample:        gen.Input.Sample,
 		LoadWhenReady: gen.Input.LoadWhenReady,
 		CreatedAt:     timestamppb.New(gen.CreatedAt), NextAttemptAt: timestamppb.New(gen.NextAttemptAt),
