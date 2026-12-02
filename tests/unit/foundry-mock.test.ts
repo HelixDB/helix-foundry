@@ -321,7 +321,9 @@ describe("mock Helix projects and databases", () => {
   });
 
   it("refuses a database once every Helix plan lapsed, with its ErrorInfo, granting none", async () => {
-    Object.assign(config, { helixSubscription: false });
+    Object.assign(config, {
+      helixGate: "WORKSPACE_GATE_REASON_NO_SUBSCRIPTION",
+    });
     const ws = (
       await call("POST", "/v1/workspaces", {
         slug: "globex",
@@ -365,6 +367,77 @@ describe("mock Helix projects and databases", () => {
         listed.body.tenants.map((t: { slug: string }) => t.slug),
       ).not.toContain("pipeline");
     }
+  });
+
+  it("pauses every database under a billing gate: listed, read and made as Helix does", async () => {
+    const tenants = async () =>
+      (await call("GET", "/v1/tenants?projectId=prj_acme_prod")).body
+        .tenants as Record<string, string>[];
+    const query = () =>
+      call("POST", "/v1/databases:query-read", {
+        database: { tenantId: "ten_acme_orders" },
+        queryJson: Buffer.from(JSON.stringify(count("Account"))).toString(
+          "base64",
+        ),
+      });
+    expect((await tenants())[0]).toMatchObject({
+      queryState: "TENANT_QUERY_STATE_ENABLED",
+      gateReason: "WORKSPACE_GATE_REASON_UNSPECIFIED",
+    });
+    Object.assign(config, {
+      helixGate: "WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED",
+    });
+    for (const t of await tenants())
+      expect(t).toMatchObject({
+        queryState: "TENANT_QUERY_STATE_DISABLED",
+        gateReason: "WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED",
+      });
+    // The workspace keeps its plan: a new database is made, paused too.
+    const made = await call("POST", "/v1/tenants", {
+      projectId: "prj_acme_prod",
+      name: "Pipeline",
+      slug: "pipeline",
+    });
+    expect(made.body.tenant).toMatchObject({
+      slug: "pipeline",
+      queryState: "TENANT_QUERY_STATE_DISABLED",
+      gateReason: "WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED",
+    });
+    // Each gate's reads are refused in GatedQueryMessage's words; one
+    // without words of its own gets the default.
+    for (const [gate, words] of [
+      [
+        "WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED",
+        "queries are paused: the workspace has used its plan's query quota; turn on overage or upgrade the plan to resume",
+      ],
+      [
+        "WORKSPACE_GATE_REASON_NO_SUBSCRIPTION",
+        "queries are paused: the workspace has no active plan; choose a plan to resume",
+      ],
+      [
+        "WORKSPACE_GATE_REASON_SUBSCRIPTION_UNPAID",
+        "queries are paused: the workspace's plan payment is overdue; update the payment method to resume",
+      ],
+      [
+        "WORKSPACE_GATE_REASON_CREDIT_EXHAUSTED",
+        "queries are paused: overage is on but the credit balance is spent; top up to resume",
+      ],
+      [
+        "WORKSPACE_GATE_REASON_WORKSPACE_DELINQUENT",
+        "queries for this database are paused; check the workspace's billing status or contact support",
+      ],
+    ]) {
+      Object.assign(config, { helixGate: gate });
+      expect(refusal(await query())).toEqual([400, words]);
+    }
+    // A reset forgets it.
+    resetState();
+    expect((await tenants())[0]).toMatchObject({
+      queryState: "TENANT_QUERY_STATE_ENABLED",
+    });
+    expect((await read("ten_acme_orders", count("Account"))).statusCode).toBe(
+      200,
+    );
   });
 
   it("answers query-read over a database's graph, for its workspace only", async () => {
@@ -1887,6 +1960,41 @@ describe("mock documents and loads", () => {
       progress: { chunksDone: 2 },
     });
     expect(config).toMatchObject({ startingQueries: { contracts: 0 } });
+  });
+
+  it("retries a load's attempts while a billing gate pauses its database, then gives up in the worker's words", async () => {
+    Object.assign(config, {
+      loadStepMs: 100,
+      helixGate: "WORKSPACE_GATE_REASON_SUBSCRIPTION_UNPAID",
+    });
+    const id = (
+      await call("POST", `${O}/loads`, {
+        versionId: "ver_seed_3",
+        clientToken: "go",
+      })
+    ).body.load.id;
+    const at = async (ms: number) => {
+      vi.setSystemTime(Date.now() + ms);
+      return (await call("GET", `${O}/loads/${id}`)).body.load;
+    };
+    const words =
+      "queries are paused: the workspace's plan payment is overdue; update the payment method to resume";
+    // Its first attempt binds the database, which the gate refuses: it
+    // waits, queued, to try again, having written nothing.
+    expect((await at(150)).jobs[0]).toMatchObject({
+      status: "queued",
+      error: words,
+      startedAt: null,
+    });
+    expect((await at(300)).jobs[0].status).toBe("queued");
+    // Its fifth such attempt fails it.
+    const failed = await at(10_000);
+    expect(failed.status).toBe("failed");
+    expect(failed.jobs[0]).toMatchObject({
+      status: "failed",
+      error: `${words} (gave up after 5 attempts)`,
+      startedAt: null,
+    });
   });
 
   it("retries a load's attempt while its database builds its indexes", async () => {
