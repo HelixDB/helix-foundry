@@ -99,14 +99,22 @@ func (k *postgresKind) Discover(ctx context.Context, src Source) (Discovery, err
 	}
 	defer conn.Close(context.Background())
 
+	// reltuples is what the planner last counted, -1 for a table never
+	// vacuumed or analyzed (0 before PostgreSQL 14): a hint, never a count.
 	tables := newTableSet()
-	if err := pgRows(ctx, conn, `SELECT table_name FROM information_schema.tables
-WHERE table_schema=$1 AND table_type='BASE TABLE'`, []any{s.Schema}, func(r pgx.Rows) error {
+	if err := pgRows(ctx, conn, `SELECT t.table_name, c.reltuples::bigint FROM information_schema.tables t
+LEFT JOIN pg_namespace n ON n.nspname::text=t.table_schema::text
+LEFT JOIN pg_class c ON c.relnamespace=n.oid AND c.relname::text=t.table_name::text
+WHERE t.table_schema=$1 AND t.table_type='BASE TABLE'`, []any{s.Schema}, func(r pgx.Rows) error {
 		var name string
-		if err := r.Scan(&name); err != nil {
+		var estimate *int64
+		if err := r.Scan(&name, &estimate); err != nil {
 			return err
 		}
-		tables.table(name)
+		if estimate != nil && *estimate < 0 {
+			estimate = nil
+		}
+		tables.table(name).EstimatedRows = estimate
 		return nil
 	}); err != nil {
 		return Discovery{}, connectFailure(err)

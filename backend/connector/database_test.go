@@ -138,6 +138,24 @@ func TestMySQLConnector(t *testing.T) {
 		}
 		assertCustomersAndOrders(t, d)
 	})
+	// InnoDB always estimates, 0 for an empty table; ANALYZE refreshes the
+	// estimate information_schema caches.
+	t.Run("reports each table's row estimate", func(t *testing.T) {
+		database := mysqlFixture(t)
+		seedMySQL(t, database, "INSERT INTO customers VALUES (1, 'a@x'), (2, 'b@x'); INSERT INTO orders VALUES (1, 1, 5), (2, 2, 7), (3, 1, 9); ANALYZE TABLE customers, orders")
+		d, err := discoverDatabase(t, kindOf(t, local, "mysql"), base(database), "helix")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, table := range d.Tables {
+			if table.EstimatedRows == nil {
+				t.Fatalf("%s has no estimate", table.Name)
+			}
+		}
+		if orders := findTable(t, d, "orders"); *orders.EstimatedRows < 1 {
+			t.Fatalf("orders estimate = %d", *orders.EstimatedRows)
+		}
+	})
 	// A chosen table must exist, so a typo fails at setup rather than at the first sync.
 	t.Run("rejects a chosen table the database lacks", func(t *testing.T) {
 		settings := base(mysqlFixture(t))
@@ -212,6 +230,23 @@ func TestPostgresConnector(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertCustomersAndOrders(t, d)
+	})
+	// A table never analyzed has no estimate (reltuples -1), not an estimate
+	// of none; once analyzed, a reader sees what the planner counted.
+	t.Run("reports a row estimate only once the table is analyzed", func(t *testing.T) {
+		schema := postgresFixture(t)
+		seedPostgres(t, schema, "INSERT INTO customers VALUES (1, 'a@x'), (2, 'b@x'); INSERT INTO orders VALUES (1, 1, 5), (2, 2, 7), (3, 1, 9); ANALYZE customers; ANALYZE orders")
+		settings := base(schema)
+		settings["user"] = postgresReader(t, schema)
+		d, err := discoverDatabase(t, kindOf(t, local, "postgres"), settings, "reader")
+		if err != nil {
+			t.Fatal(err)
+		}
+		customers, orders, notes := findTable(t, d, "customers"), findTable(t, d, "orders"), findTable(t, d, "notes")
+		if customers.EstimatedRows == nil || *customers.EstimatedRows != 2 || orders.EstimatedRows == nil || *orders.EstimatedRows != 3 ||
+			notes.EstimatedRows != nil {
+			t.Fatalf("estimates: customers %v, orders %v, notes %v", customers.EstimatedRows, orders.EstimatedRows, notes.EstimatedRows)
+		}
 	})
 	// TLS is on unless turned off; a server without it must fail, never fall back to plaintext.
 	t.Run("does not fall back to plaintext when tls is on", func(t *testing.T) {
