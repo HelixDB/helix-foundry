@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { textPdf } from "../../mock/pdf-text";
 import {
   APP_ORIGIN,
   CONTRACT,
@@ -480,6 +481,49 @@ test("shows a WebVTT transcript as its turns, and a load reads them", async ({
     "Globex Corporation",
     "Initech LLC",
   ]);
+});
+
+test("keeps a PDF's pages through a rename and quick switches between its text and pages", async ({
+  page,
+}) => {
+  await signIn(page);
+  await uploadInData(page, [
+    file("terms.pdf", textPdf([["Globex renews in January."], ["Notice"]])),
+  ]);
+  await dataTree(page).getByRole("link", { name: "terms.pdf" }).click();
+  const view = page.getByRole("radiogroup", { name: "View" }),
+    firstPage = page.getByRole("img", { name: "Page 1 of 2" }),
+    crashed = page.getByText("This page hit a problem");
+  // Once read (in 1.5 s), its text first, its pages a click away.
+  await expect(page.getByLabel("Document text")).toContainText(
+    "Globex renews in January.",
+  );
+  await view.getByRole("radio", { name: "Pages" }).click();
+  await expect(page).toHaveURL(/[?&]view=pages$/);
+  await expect(firstPage).toBeVisible();
+  await expect(page.getByRole("img", { name: "Page 2 of 2" })).toBeVisible();
+
+  // A rename refreshes every query while the pages are open; the pages
+  // stay, opened on the same worker.
+  await dataTree(page)
+    .getByRole("button", { name: "Rename terms.pdf" })
+    .click();
+  await page.getByLabel("Name for terms.pdf").fill("renewal terms.pdf");
+  await page.getByLabel("Name for terms.pdf").press("Enter");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "renewal terms.pdf" }),
+  ).toBeVisible();
+  await expect(firstPage).toBeVisible();
+
+  // Each switch back to Pages opens the PDF again, while the last open's
+  // teardown may still be running: nothing crashes.
+  for (const name of ["Text", "Pages", "Text", "Pages", "Text", "Pages"])
+    await view.getByRole("radio", { name }).click();
+  await expect(page).toHaveURL(/[?&]view=pages$/);
+  await expect(firstPage).toBeVisible();
+  await expect(page.getByText("Page 1", { exact: true })).toBeVisible();
+  await expect(page.getByText(/couldn’t be (read|drawn)/)).toHaveCount(0);
+  await expect(crashed).toHaveCount(0);
 });
 
 test("says nothing was read from a document a load couldn't read", async ({
