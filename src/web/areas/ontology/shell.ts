@@ -4,6 +4,7 @@ import { FOUNDER } from "../../../shared/deployment";
 import type { AreaShell } from "../../shell/types";
 import { ontologyPaths as paths } from "./paths";
 import { ontologyQueries } from "./queries";
+import { SampleBanner } from "./sample-banner";
 
 // The Ontologies and Explorer panels, Ask's threads and command palette
 // groups for the Ontology area. Each panel sits beside the sidebar, loaded
@@ -13,7 +14,9 @@ import { ontologyQueries } from "./queries";
 // sidebar itself, under the sections: Founder's (with the Analyst's older
 // threads under them) where the build has Founder, a grantee's included,
 // else the Analyst's (founder-threads.tsx AskSidebar decides). The sample
-// company's banner sits across the top.
+// company's banner sits across the top, loaded with the shell: on the
+// sample's own page it shows at once, and a chunk arriving later would move
+// the page down.
 
 const OntologiesPanel = lazy(() =>
   import("./ontologies-panel").then((m) => ({ default: m.OntologiesPanel })),
@@ -25,9 +28,6 @@ const AskSidebar = lazy(() =>
 // types); this shows the ontology and load meanwhile.
 const ExplorerContext = lazy(() =>
   import("../explore/panel").then((m) => ({ default: m.ExplorerContext })),
-);
-const SampleBanner = lazy(() =>
-  import("./sample-banner").then((m) => ({ default: m.SampleBanner })),
 );
 
 export const ontologyShell: AreaShell = {

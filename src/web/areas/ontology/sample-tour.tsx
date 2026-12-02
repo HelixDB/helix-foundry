@@ -6,7 +6,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { Database, FileText, RotateCcw, TriangleAlert } from "lucide-react";
-import type { JobPhase } from "../../../shared/wfe";
+import type { GraphJob, JobPhase } from "../../../shared/wfe";
 import {
   Button,
   ButtonLink,
@@ -516,22 +516,47 @@ export function SampleTour() {
     progress = useLoadJobProgress(
       !loaded && job && isLiveJob(job) ? job : undefined,
     );
-  // What the load reads, as it goes: the tables, then the documents.
-  const at = PHASES.indexOf(job?.phase || "provisioning"),
+  // What the load reads, as it goes: the tables, then the documents. Shown
+  // from the start, every table and document waiting, and kept once loaded,
+  // every one read, so the step is the same height throughout (a later job,
+  // an extract, doesn't change what the load read).
+  const feedJob: GraphJob = loaded
+      ? { id: "", status: "succeeded" }
+      : (job ?? { id: "", status: "queued" }),
+    at = PHASES.indexOf(feedJob.phase || "provisioning"),
     feedStatus = (p: "ingest" | "documents"): FeedItem["status"] =>
-      job?.status === "succeeded" ||
-      (job?.status === "running" && at > PHASES.indexOf(p))
+      feedJob.status === "succeeded" ||
+      (feedJob.status === "running" && at > PHASES.indexOf(p))
         ? "ready"
-        : job?.status === "running" && at === PHASES.indexOf(p)
+        : feedJob.status === "running" && at === PHASES.indexOf(p)
           ? "loading"
           : "pending";
+  // What the load made of each document: read, or failed and why.
+  const documents =
+    useQuery({ ...documentQueries.list(id, o), enabled: loaded }).data
+      ?.documents || [];
+  const read = documents.filter(
+      (d) => d.extraction?.status === "extracted",
+    ).length,
+    failed = new Set(
+      documents
+        .filter((d) => d.extraction?.status === "failed")
+        .map((d) => d.name),
+    ),
+    unread = failed.size;
   const feed: FeedItem[] = [
-    ...(connector?.tables || []).map((t) => ({
-      id: t.name || "",
-      name: t.name || "",
+    ...(connector?.tables?.length
+      ? connector.tables.map((t) => ({
+          name: t.name || "",
+          rows: Number(t.rowCount || 0),
+        }))
+      : SAMPLE.database.tables.map((name) => ({ name, rows: undefined }))
+    ).map((t) => ({
+      id: t.name,
+      name: t.name,
       source: "postgres",
       group: SAMPLE.database.name,
-      rows: Number(t.rowCount || 0),
+      rows: t.rows,
       status: feedStatus("ingest"),
     })),
     ...SAMPLE.documents.map((name) => ({
@@ -539,7 +564,7 @@ export function SampleTour() {
       name,
       source: "upload",
       group: "Documents",
-      status: feedStatus("documents"),
+      status: failed.has(name) ? "unread" : feedStatus("documents"),
     })),
   ];
   // The load against its usual time, by the minute.
@@ -665,13 +690,6 @@ export function SampleTour() {
       window.addEventListener(input, stop, { signal });
     return stop;
   }, [toOwnData]);
-  // What the load made of each document: read, or failed and why.
-  const extractions = (
-    useQuery({ ...documentQueries.list(id, o), enabled: loaded }).data
-      ?.documents || []
-  ).map((d) => d.extraction?.status);
-  const read = extractions.filter((x) => x === "extracted").length,
-    unread = extractions.filter((x) => x === "failed").length;
 
   if (!canManage(role))
     return (
@@ -684,7 +702,10 @@ export function SampleTour() {
         />
       </Page>
     );
-  const dataDone = STAGES.indexOf(stage) > STAGES.indexOf("data");
+  const dataDone = STAGES.indexOf(stage) > STAGES.indexOf("data"),
+    // A question to hold until the load is ready: step 5's, open meanwhile.
+    askWhileLoading =
+      stage !== "checking" && !loaded && load?.status !== "failed";
   return (
     <Page width="wide">
       <PageHeader
@@ -705,17 +726,6 @@ export function SampleTour() {
               Try again
             </Button>
           }
-        />
-      )}
-      {stage !== "checking" && !loaded && load?.status !== "failed" && (
-        <SampleAskWhileLoading
-          held={held?.question}
-          suggestions={suggestions}
-          wait={wait}
-          onHold={(question) =>
-            keepHeld({ question, clientToken: crypto.randomUUID() })
-          }
-          onDrop={() => keepHeld(undefined)}
         />
       )}
       <ol className="on-wizard" aria-label="Steps">
@@ -776,45 +786,52 @@ export function SampleTour() {
           summary="The kinds of things in Acme Corp’s data, and how they link."
           kept
         >
-          {graph ? (
-            <>
-              <p className="on-muted">
-                To answer that goal, Foundry models Acme Corp as{" "}
-                {plural(graph.nodes.length, "type")} and{" "}
-                {plural(graph.edges.length, "link")} between them. The
-                database’s rows become accounts, contacts, subscriptions,
-                invoices, tickets and usage; the documents add the conversations
-                held and the commitments made.
-              </p>
-              <OntologySchema
-                entities={graph.nodes.map((n) => ({
-                  id: n.name,
-                  name: n.name,
-                  description: n.description,
-                  kind: "record",
-                  key: n.key.join(", "),
-                  rows: 0,
-                  members: [],
-                  properties: n.props.map((p) => p.name),
-                }))}
-                links={graph.edges.map((e) => ({
-                  id: e.name,
-                  name: e.name,
-                  from: e.from,
-                  to: e.to,
-                  facts:
-                    e.cardinality === "one" || e.cardinality === "many"
-                      ? `${e.cardinality}${e.required ? " · required" : ""}`
-                      : e.cardinality,
-                  description: e.description || undefined,
-                }))}
-              />
-            </>
-          ) : (
-            <p className="on-muted">
-              Creating the ontology from Acme Corp’s ready-made draft…
-            </p>
-          )}
+          <div className="on-tour-schema">
+            {graph ? (
+              <>
+                <p className="on-muted">
+                  To answer that goal, Foundry models Acme Corp as{" "}
+                  {plural(graph.nodes.length, "type")} and{" "}
+                  {plural(graph.edges.length, "link")} between them. The
+                  database’s rows become accounts, contacts, subscriptions,
+                  invoices, tickets and usage; the documents add the
+                  conversations held and the commitments made.
+                </p>
+                <OntologySchema
+                  entities={graph.nodes.map((n) => ({
+                    id: n.name,
+                    name: n.name,
+                    description: n.description,
+                    kind: "record",
+                    key: n.key.join(", "),
+                    rows: 0,
+                    members: [],
+                    properties: n.props.map((p) => p.name),
+                  }))}
+                  links={graph.edges.map((e) => ({
+                    id: e.name,
+                    name: e.name,
+                    from: e.from,
+                    to: e.to,
+                    facts:
+                      e.cardinality === "one" || e.cardinality === "many"
+                        ? `${e.cardinality}${e.required ? " · required" : ""}`
+                        : e.cardinality,
+                    description: e.description || undefined,
+                  }))}
+                />
+              </>
+            ) : (
+              <>
+                <p className="on-muted">
+                  {stage === "ontology"
+                    ? "Creating the ontology from Acme Corp’s ready-made draft…"
+                    : "Made from Acme Corp’s ready-made draft once its data is in."}
+                </p>
+                <div className="on-tour-schema-wait" aria-hidden />
+              </>
+            )}
+          </div>
         </FlowStep>
         <FlowStep
           number={4}
@@ -845,21 +862,31 @@ export function SampleTour() {
                   ? `Reading the documents with AI: ${job.progress?.documentsDone ?? 0} of ${job.progress?.documentsTotal ?? SAMPLE.documents.length}…`
                   : job?.phase === "ingest"
                     ? "Writing the records and their links…"
-                    : "Starting the load…"}{" "}
+                    : stage === "load"
+                      ? "Starting the load…"
+                      : "Starts once the ontology is made."}{" "}
             {load && <Link to={paths.load(o, load.id)}>See the load</Link>}
           </p>
-          {progress && (
-            <ProgressBar
-              progress={progress}
-              label="Progress of the sample’s load"
-            />
-          )}
-          {job && !loaded && load?.status !== "failed" && (
-            <DataFeed
-              items={feed}
-              steps={loadSteps(job, connector?.tables?.length || 0)}
-              unit={{ one: "source", many: "sources" }}
-            />
+          {load?.status !== "failed" && (
+            <>
+              <ProgressBar
+                progress={
+                  progress ?? {
+                    fraction: loaded ? 1 : 0,
+                    remainingMs: null,
+                    overdue: false,
+                    elapsedMs: 0,
+                    step: loaded ? "Loaded" : "Not started",
+                  }
+                }
+                label="Progress of the sample’s load"
+              />
+              <DataFeed
+                items={feed}
+                steps={loadSteps(feedJob, SAMPLE.database.tables.length)}
+                unit={{ one: "source", many: "sources" }}
+              />
+            </>
           )}
         </FlowStep>
         <FlowStep
@@ -871,13 +898,24 @@ export function SampleTour() {
               ? "done"
               : loaded && (first || asking)
                 ? "running"
-                : loaded
+                : loaded || askWhileLoading
                   ? "current"
                   : "upcoming"
           }
           summary="Questions about Acme Corp in plain words, answered from what the load wrote, with the records and documents each answer comes from."
           kept
         >
+          {askWhileLoading && (
+            <SampleAskWhileLoading
+              held={held?.question}
+              suggestions={suggestions}
+              wait={wait}
+              onHold={(question) =>
+                keepHeld({ question, clientToken: crypto.randomUUID() })
+              }
+              onDrop={() => keepHeld(undefined)}
+            />
+          )}
           {first && ontology ? (
             <div className="on-tour-answer">
               <InOntology ontology={ontology}>
@@ -937,15 +975,17 @@ export function SampleTour() {
               </div>
             </>
           )}
-          <span className="on-card-actions">
-            <ButtonLink
-              to={paths.ask(o, { new: true })}
-              onClick={() => trackEvent("sample_ask_opened")}
-            >
-              Ask your own question
-            </ButtonLink>
-            <ButtonLink to={paths.explore(o)}>See the records</ButtonLink>
-          </span>
+          {loaded && (
+            <span className="on-card-actions">
+              <ButtonLink
+                to={paths.ask(o, { new: true })}
+                onClick={() => trackEvent("sample_ask_opened")}
+              >
+                Ask your own question
+              </ButtonLink>
+              <ButtonLink to={paths.explore(o)}>See the records</ButtonLink>
+            </span>
+          )}
         </FlowStep>
         <FlowStep
           id="own-data"

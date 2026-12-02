@@ -1564,6 +1564,30 @@ button.on-stepper-button:hover {
   font-weight: 600;
 }
 
+/* The tour's ontology (step 3), its height held before the schema arrives:
+   the schema's frame is as tall as the drawn schema, up to the window's
+   height less 200px (frameMax, suggested-ontology.tsx), and the sample's nine
+   types draw about 0.79 as tall as the frame (--so-canvas) is wide, less its
+   padding; the line above it and the schema's own stats line take the rest.
+   Until then a frame-shaped box holds the place. */
+.on-tour-schema {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: var(--hf-space-2);
+  min-height: calc(
+    min(
+        clamp(320px, 100dvh - 200px, 900px),
+        (min(1120px, 100vw - 64px) - 48px) * 0.79 + 48px
+      ) +
+      120px
+  );
+}
+.on-tour-schema-wait {
+  border: 1px dashed var(--hf-border);
+  border-radius: var(--hf-radius-xl);
+  background: var(--hf-sunken);
+}
+
 /* The tour's first answer, as Ask shows it, and the questions to ask next. */
 .on-tour-answer {
   margin: 4px 0 14px;
@@ -1572,11 +1596,8 @@ button.on-stepper-button:hover {
 .ak-suggestions.on-tour-asks {
   margin: 0 0 14px;
 }
-/* The tour's question while its load runs (./sample-ask.tsx): Ask's
-   composer, or the question held until the load is ready. */
-.on-tour-wait {
-  margin-bottom: 20px;
-}
+/* The tour's question while its load runs (./sample-ask.tsx), in step 5:
+   Ask's composer, or the question held until the load is ready. */
 .on-tour-wait .ak-suggestions {
   margin-top: 10px;
 }
