@@ -113,3 +113,72 @@ func TestAnAgentFindingNeverTakesOverAStoredDetectorRow(t *testing.T) {
 	assert.Equal(t, model.OriginAgent, written["stored-agent"].Origin)
 	assert.Contains(t, string(end.Coverage), "stored-detector", "the coverage says what was left out")
 }
+
+// detected is a run on the fixture taken through its detect phase, before the swarm.
+func (fx *fixture) detected(t *testing.T) *runCtx {
+	t.Helper()
+	ctx := context.Background()
+	rc := fx.rcFor()
+	rc.replayCtx = ctx
+	require.NoError(t, rc.prelude(ctx))
+	require.NoError(t, rc.replays(ctx))
+	require.NoError(t, rc.measure(ctx))
+	require.NoError(t, rc.detect(ctx))
+	require.Len(t, rc.verified, 1)
+	return rc
+}
+
+// Twin detector rows of one fingerprint (put keeps the higher scoring): an agent finding joins that one, never the
+// lower scoring twin that was verified last, so the row written is never replaced by a lower scored one (plan line 13).
+func TestAnAgentFindingJoinsTheHigherScoringOfTwinDetectorRows(t *testing.T) {
+	for name, lowerLast := range map[string]bool{"the lower twin was verified last": true, "the lower twin was verified first": false} {
+		t.Run(name, func(t *testing.T) {
+			fx := breaksFixture(t)
+			s := withSwarm(fx, &scriptedSwarm{})
+			rc := fx.detected(t)
+			high := rc.verified[0]
+			low := high
+			low.v.Scores.Magnitude = 0.0001
+			require.Less(t, low.v.Scores.Value(), high.v.Scores.Value())
+			want := rc.writes[high.v.Fingerprint]
+			if lowerLast {
+				rc.verified = append(rc.verified, low)
+			} else {
+				rc.verified = []verifiedItem{low, high}
+			}
+			s.run = func(ctx context.Context, env Env, in RunIn) (RunOut, error) {
+				return RunOut{Verified: []findings.Verified{agentTwin(t, high.v, 0.5)}, Lenses: 1, End: "done"}, nil
+			}
+			require.NoError(t, rc.swarm(context.Background()))
+
+			got := rc.writes[high.v.Fingerprint]
+			assert.Equal(t, want.Score, got.Score, "the higher scoring twin's row stays")
+			assert.Equal(t, want.Text, got.Text)
+			assert.Equal(t, model.OriginDetector, got.Origin)
+			proof, err := findings.ParseProof(got.Proof)
+			require.NoError(t, err)
+			base, err := findings.ParseProof(want.Proof)
+			require.NoError(t, err)
+			assert.Len(t, proof.Claims, len(base.Claims)+1, "the agent's claim joined it")
+			assert.Empty(t, rc.cov.Notes)
+		})
+	}
+}
+
+// A detector's finding with no write this run takes no agent claims, and the coverage says so rather than leaving
+// the agent's finding without a trace.
+func TestAnAgentFindingOfADetectorRowWithNoWriteIsSaidInTheCoverage(t *testing.T) {
+	fx := breaksFixture(t)
+	s := withSwarm(fx, &scriptedSwarm{})
+	rc := fx.detected(t)
+	v := rc.verified[0].v
+	delete(rc.writes, v.Fingerprint)
+	s.run = func(ctx context.Context, env Env, in RunIn) (RunOut, error) {
+		return RunOut{Verified: []findings.Verified{agentTwin(t, v, 1)}, Lenses: 1, End: "done"}, nil
+	}
+	require.NoError(t, rc.swarm(context.Background()))
+
+	assert.NotContains(t, rc.writes, v.Fingerprint, "nothing is written for it")
+	require.Len(t, rc.cov.Notes, 1)
+	assert.Equal(t, noteOut{Family: "agent", Identity: v.Fingerprint, Why: "a detector's finding with no write this run: the agent's claims were not added"}, rc.cov.Notes[0])
+}

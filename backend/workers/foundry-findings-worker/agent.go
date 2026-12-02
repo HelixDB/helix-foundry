@@ -120,9 +120,14 @@ func (rc *runCtx) swarm(ctx context.Context) error {
 	// it; a stored detector row this run did not detect again is left as it is.
 	detected := map[string]findings.Verified{}
 	for _, it := range rc.verified {
-		if _, ok := it.v.Candidate.Origin.(findings.FromDetector); ok {
-			detected[it.v.Fingerprint] = it.v
+		if _, ok := it.v.Candidate.Origin.(findings.FromDetector); !ok {
+			continue
 		}
+		// Of twins the row put kept is the higher scoring (the first of equals): that is the one the agent joins.
+		if twin, ok := detected[it.v.Fingerprint]; ok && twin.Scores.Value() >= it.v.Scores.Value() {
+			continue
+		}
+		detected[it.v.Fingerprint] = it.v
 	}
 	storedDetector := map[string]bool{}
 	for _, s := range rc.states {
@@ -154,6 +159,7 @@ func (rc *runCtx) swarm(ctx context.Context) error {
 func (rc *runCtx) attachTo(ctx context.Context, base, agent findings.Verified, detected map[string]findings.Verified) {
 	old, ok := rc.writes[base.Fingerprint]
 	if !ok {
+		rc.cov.Notes = append(rc.cov.Notes, noteOut{Family: "agent", Identity: base.Fingerprint, Why: "a detector's finding with no write this run: the agent's claims were not added"})
 		return
 	}
 	merged, err := findings.Attach(base, agent)
