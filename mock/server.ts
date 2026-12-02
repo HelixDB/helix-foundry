@@ -54,6 +54,7 @@ import { handleWorkos } from "./workos";
 // aiDefaultKind, aiDefaultNamed, aiDetect, ollamaBundled, aiKinds,
 // memberQueryRead, invoiceOnlyCustomers, healEnabled, healRun, healDismiss,
 // healRowsMeasured, freshInstall, signIn, signInsRunOut, accountBroken,
+// rejectStoredKeys,
 // githubInstalled, directoryTeams, directoryEntitled, directoryIssues,
 // directorySyncMs, assessEnabled,
 // assessMs, assessOutcome, automationClockMs, automationStepMs,

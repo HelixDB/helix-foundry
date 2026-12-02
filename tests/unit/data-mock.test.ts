@@ -1570,6 +1570,43 @@ describe("syncs", () => {
     ).toBe("");
   });
 
+  it("pauses an API connector whose stored key the provider rejects, until a new key is saved", () => {
+    const c = create({ stripe: { apiKey: stripeKey } }, "Stripe");
+    const shop = create(pg(), "Shop");
+    Object.assign(config, { rejectStoredKeys: true });
+    syncOf(c.id);
+    syncOf(shop.id);
+    vi.advanceTimersByTime(3000);
+    const why = "Stripe rejected this key; check it and test again";
+    const rejected = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(rejected.lastSync).toMatchObject({
+      status: "CONNECTOR_SYNC_STATUS_FAILED",
+      error: why,
+    });
+    expect(rejected.schedule?.pausedReason).toBe(why);
+    // A database's password is no API key: it syncs on.
+    expect(
+      ok<{ connector: Connector }>(
+        call("GET", `${base()}/connectors/${shop.id}`),
+      ).connector.schedule?.pausedReason,
+    ).toBe("");
+    // A new key resumes it.
+    Object.assign(config, { rejectStoredKeys: false });
+    const saved = ok<{ connector: Connector }>(
+      call("PATCH", `${base()}/connectors/${c.id}`, {
+        config: { stripe: { apiKey: "sk_test_51AnotherMockKeyEfgh" } },
+      }),
+    ).connector;
+    expect(saved.schedule?.pausedReason).toBe("");
+    vi.advanceTimersByTime(3000);
+    expect(
+      ok<{ connector: Connector }>(call("GET", `${base()}/connectors/${c.id}`))
+        .connector.lastSync?.status,
+    ).toBe("CONNECTOR_SYNC_STATUS_SUCCEEDED");
+  });
+
   it("refuses a database sync once the workspace leaves Pro", () => {
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
     const c = create(pg(), "Shop", GLOBEX);

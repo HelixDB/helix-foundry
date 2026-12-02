@@ -116,7 +116,9 @@ export const GITHUB_APP_INSTALL_URL =
 
 /** Why a source was refused: a setting to fix, or the source saying no. */
 export type Refusal = { code: "INVALID_ARGUMENT" | "FAILED_PRECONDITION" };
-export type SourceError = Refusal & { message: string };
+// `rejected`: the provider rejected the credential itself (the backend's
+// connector.AuthError), which a sync stops on for good.
+export type SourceError = Refusal & { message: string; rejected?: true };
 
 export type MockKind = {
   name: ConnectorKindName;
@@ -3695,26 +3697,30 @@ export function discover(
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if (src.secret.includes("bad"))
-    return refused(
-      (
-        {
-          stripe: "Stripe rejected this key; check it and test again",
-          workos: "WorkOS rejected this key; check it and test again",
-          posthog:
-            "PostHog rejected this key; check it and the region, then test again",
-          github: "GitHub rejected this token; check it and enter it again",
-          linear: "Linear rejected this key; check it and enter it again",
-          calcom: "Cal.com rejected this key; check it and enter it again",
-          granola: "Granola rejected this key; check it and enter it again",
-          slack: "Slack rejected this token; check it and enter it again",
-          notion: "Notion rejected this secret; check it and enter it again",
-          google:
-            "Google rejected this service account key; check it and paste it again",
-          databuddy: "Databuddy rejected this key; check it and enter it again",
-          attio: "Attio rejected this token; check it and enter it again",
-        } as Partial<Record<ConnectorKindName, string>>
-      )[src.kind]!,
-    );
+    return {
+      ...refused(
+        (
+          {
+            stripe: "Stripe rejected this key; check it and test again",
+            workos: "WorkOS rejected this key; check it and test again",
+            posthog:
+              "PostHog rejected this key; check it and the region, then test again",
+            github: "GitHub rejected this token; check it and enter it again",
+            linear: "Linear rejected this key; check it and enter it again",
+            calcom: "Cal.com rejected this key; check it and enter it again",
+            granola: "Granola rejected this key; check it and enter it again",
+            slack: "Slack rejected this token; check it and enter it again",
+            notion: "Notion rejected this secret; check it and enter it again",
+            google:
+              "Google rejected this service account key; check it and paste it again",
+            databuddy:
+              "Databuddy rejected this key; check it and enter it again",
+            attio: "Attio rejected this token; check it and enter it again",
+          } as Partial<Record<ConnectorKindName, string>>
+        )[src.kind]!,
+      ),
+      rejected: true,
+    };
   if ("stripe" in s)
     return {
       discovery: apiDiscovery(
@@ -3976,8 +3982,9 @@ export function hint(src: Source) {
 export type SyncedSnapshot = ConnectorTable & { rows: number };
 /**
  * Why a sync failed, and whether for good (the syncer's Failure.Permanent:
- * a setting to change, data it can't read, a table over a limit), which
- * pauses the connector's schedule; a refusal is retried.
+ * a setting to change, a key the provider rejects, data it can't read, a
+ * table over a limit), which pauses the connector's schedule; any other
+ * refusal is retried.
  */
 export type SyncFailure = { error: string; permanent: boolean };
 
@@ -3999,7 +4006,7 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
   if ("code" in found)
     return {
       error: found.message,
-      permanent: found.code === "INVALID_ARGUMENT",
+      permanent: found.code === "INVALID_ARGUMENT" || !!found.rejected,
     };
   const s = src.settings;
   if ("s3" in s) {

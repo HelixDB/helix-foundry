@@ -96,7 +96,11 @@ import {
 // PostHog is US Cloud's: Pipes' PostHog has no region. `{"accountBroken": {"<connectorId>":
 // "member_left"}}` (or access_revoked, expired, account_missing) breaks its
 // account as the WFE does when the member leaves: it needs signing in
-// again, its live syncs fail, and Sync now is refused until then.
+// again, its live syncs fail (a running one pauses its schedule, as its next
+// attempt fails for good), and Sync now is refused until then.
+// `{"rejectStoredKeys": true}` has the providers reject every API
+// connector's stored key from then on: its next sync fails for good and
+// pauses it, until a new key is saved and the knob is off again.
 //
 // Slack through Helix's Slack app (where ./slack.ts has the feed on): the
 // Slack kind carries its setup (the workspace's install, whether the
@@ -134,6 +138,7 @@ type Knobs = {
   eventSyncMs?: number;
   signIn?: boolean;
   accountBroken?: Record<string, BreakReason>;
+  rejectStoredKeys?: boolean;
   slackBackfillMs?: number;
   slackLossyDays?: number;
 };
@@ -352,6 +357,9 @@ function applyBreaks() {
         s.status = "CONNECTOR_SYNC_STATUS_FAILED";
         s.error = brokenMessage(c);
         s.finishedAt = at;
+        // A running sync's next attempt fails for good on the account
+        // (the syncer's accountFailure), which pauses its schedule.
+        if (s.startedAt) c.paused = s.error;
       }
   }
 }
@@ -418,6 +426,8 @@ export function signConnectorInAgain(
     !!account.label &&
     was.toLowerCase() !== account.label.toLowerCase();
   c.account = { ...account, generation: (c.account?.generation || 0) + 1 };
+  // Signing in again resumes its schedule.
+  delete c.paused;
   c.updatedAt = now();
   if (!syncsOf(c.id).some(live)) queueSync(c, false);
   return changed;
@@ -453,7 +463,13 @@ function advance(s: StoredSync) {
     ? { error: gone, permanent: true }
     : c.kind === "events"
       ? syncEventSource(c.id)
-      : syncTables(c.source);
+      : // rejectStoredKeys: the provider now rejects an API connector's
+        // stored key, as one revoked at the source.
+        syncTables(
+          knobs.rejectStoredKeys && !c.source.signIn
+            ? { ...c.source, secret: `bad${c.source.secret}` }
+            : c.source,
+        );
   if ("error" in written) {
     s.status = "CONNECTOR_SYNC_STATUS_FAILED";
     s.error = written.error;
@@ -723,11 +739,13 @@ function toConnector(c: StoredConnector): Connector {
     // The mock never syncs by itself: every connection is manual only, and
     // an API source, which syncs as its pieces arrive, has no schedule, nor
     // has Slack through Helix's app.
+    // Through Helix's Slack app, Slack's messages queue its syncs: no
+    // interval, but a failure for good pauses it as any other.
     schedule:
-      c.kind === "events" || (c.slackApp && !c.slackApp.staged)
+      c.kind === "events"
         ? null
         : {
-            everySeconds: "-1",
+            everySeconds: c.slackApp && !c.slackApp.staged ? "0" : "-1",
             effectiveEverySeconds: "0",
             nextSyncAt: null,
             pausedReason: c.paused || "",
@@ -738,6 +756,20 @@ function toConnector(c: StoredConnector): Connector {
 }
 
 // ---------------------------------------------------------------- Slack through Helix's app
+
+/**
+ * Adding the app to the same Slack workspace again (./slack.ts) resumes its
+ * connections through the app, as the WFE's repoint of their feeds does:
+ * the pause cleared, and a sync now.
+ */
+export function resumeSlackConnections(workspaceId: string, teamId: string) {
+  for (const c of connectors.values()) {
+    if (c.workspaceId !== workspaceId || c.slackApp?.teamId !== teamId)
+      continue;
+    delete c.paused;
+    if (!syncsOf(c.id).some(live)) queueSync(c, false);
+  }
+}
 
 /** How a Slack connection through the app reads, as the WFE says it. */
 function slackStatusOf(c: StoredConnector): ConnectorSlackStatus {
@@ -1449,7 +1481,9 @@ export const dataRoutes: MockRoute[] = [
         !!source &&
         JSON.stringify(source.settings) !== JSON.stringify(c.source.settings);
       if (name !== undefined) c.name = name;
-      // Saving settings or a credential clears a pause.
+      // Saving settings or a credential clears a pause, and resumes the
+      // connector at once (its next sync due now), as the WFE does.
+      const resumed = !!source && !!c.paused;
       if (source) {
         c.source = source;
         delete c.paused;
@@ -1457,9 +1491,10 @@ export const dataRoutes: MockRoute[] = [
       if (slackApp !== undefined) c.slackApp = slackApp || undefined;
       lock?.();
       c.updatedAt = now();
-      // Settings that point elsewhere queue a sync, as does an API source's
-      // new text field: its one full sync, no other being live.
-      if ((moved && !syncsOf(c.id).some(live)) || textChanged)
+      // Settings that point elsewhere queue a sync, as does a resumed pause
+      // and an API source's new text field: its one full sync, no other
+      // being live.
+      if (((moved || resumed) && !syncsOf(c.id).some(live)) || textChanged)
         queueSync(c, true);
       return ok({
         connector: toConnector(c),
@@ -1556,6 +1591,7 @@ function seed() {
   delete knobs.eventSyncMs;
   delete knobs.signIn;
   delete knobs.accountBroken;
+  delete knobs.rejectStoredKeys;
   delete knobs.slackBackfillMs;
   delete knobs.slackLossyDays;
   const sources: [string, string, unknown][] = [

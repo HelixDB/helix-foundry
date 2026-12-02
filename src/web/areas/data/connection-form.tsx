@@ -146,7 +146,7 @@ export function ConnectionForm({
   // Editing this connector rather than creating one.
   connector?: Connector;
   // Opened to enter another key: the credential field takes the focus as
-  // the dialog opens (the kit Modal's data-autofocus).
+  // the dialog opens (the Data area's Modal focuses data-autofocus).
   focusCredential?: boolean;
   // The kind's S3 role setup, where role access is configured.
   setup?: S3ConnectorSetup | null;

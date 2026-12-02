@@ -961,6 +961,42 @@ test("warns of a table past the row limit, pauses on it and edits in the fix", a
   await expect(item(page, name)).toHaveAccessibleName(`${name}, Synced`);
 });
 
+test("pauses a connection whose key the provider rejects until a new key is saved", async ({
+  page,
+}) => {
+  await signIn(page);
+  await mock.configure({ rejectStoredKeys: true });
+  await page.goto("/data/connections/conn_acme_stripe");
+  await page.getByRole("button", { name: "Sync now" }).click();
+  // The key's own refusal comes back every time: paused, not retried daily.
+  await expect(
+    page.getByRole("alert").filter({
+      hasText: "Automatic syncs are paused until this is fixed",
+    }),
+  ).toContainText("Stripe rejected this key; check it and test again.", SYNCED);
+  await expect(header(page).getByText("Paused", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sync now" })).toHaveCount(0);
+
+  // Edit connection opens on the key; a new one resumes it.
+  await page.getByRole("button", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Stripe" });
+  const key = edit.getByLabel("Restricted API key");
+  await expect(key).toBeFocused();
+  await mock.configure({ rejectStoredKeys: false });
+  await key.fill("rk_test_51E2eAnotherKeyQ7r2");
+  await edit.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.locator(".hf-toast")).toContainText("Connection saved");
+  await expect(
+    page.getByRole("alert").filter({
+      hasText: "Automatic syncs are paused until this is fixed",
+    }),
+  ).toHaveCount(0);
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
+});
+
 test("edits a connection and keeps its stored credential", async ({ page }) => {
   await signIn(page);
   await page.goto("/data");

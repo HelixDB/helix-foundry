@@ -433,9 +433,16 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       needsGitHubInstall(current.error),
     installShown =
       installAfterSync && needsGitHubInstall(arrival.discoveryProblem),
-    // Paused, editing the connection is the fix, unless a plan's gate or
-    // GitHub's install step says another.
-    fixByEdit = !!paused && !gated && !installAfterSync && isKnownKind(c.kind);
+    // Paused, editing the connection is the fix, unless another is: signing
+    // in again, adding Helix's Slack app again (its notices say how), a
+    // plan's gate or GitHub's install step.
+    fixByEdit =
+      !!paused &&
+      !broken &&
+      !pushed &&
+      !gated &&
+      !installAfterSync &&
+      isKnownKind(c.kind);
   return (
     <Page>
       <PageHeader

@@ -234,6 +234,8 @@ export const mock = {
       string,
       "member_left" | "access_revoked" | "expired" | "account_missing"
     >;
+    // The providers reject every API connector's stored key from now on.
+    rejectStoredKeys?: boolean;
     // false: Helix Foundry's GitHub App is installed nowhere, so a signed-in
     // GitHub connector naming no repository reads none until true.
     githubInstalled?: boolean;
