@@ -21,12 +21,12 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
 }
 
 // `/` (src/app/(app)/page.tsx, or foundry.new's setup prompt) and its
-// Markdown (src/app/index.md), sign-in and the files written for agents and
-// crawlers: the rest of the site is the signed-in app.
+// Markdown (src/app/index.md), and the files written for agents and
+// crawlers: the rest of the site is the signed-in app, and sign-in a page
+// for people, so their navigations take no extra function hop.
 export const config = {
   matcher: [
     "/",
-    "/login",
     "/index.md",
     "/llms.txt",
     "/llms-full.txt",

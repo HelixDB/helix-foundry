@@ -17,9 +17,11 @@ import {
 // documents, shows the goal and the ontology made from its ready-made draft
 // on a new Helix database, loads it, asks its first question and answers
 // it, then offers its other questions and the user's own data. A reload
-// carries on with what it made, and nothing is made or asked twice. Once the
-// sample exists a banner says so, and links back to that page: to its last
-// step, the user's own data, once its question has ended. Its data is its own
+// carries on with what it made, and nothing is made or asked twice. A banner
+// says it is sample data, on that page from the start (it never moves the
+// tour down), and elsewhere once the sample exists, where it links back to
+// that page: to its last step, the user's own data, once its question has
+// ended. Its data is its own
 // ontology's alone: making or drafting one of the user's own never offers it.
 
 /** A new workspace, on the plan the mock sells databases with, on the sample's page. */
@@ -63,7 +65,7 @@ test("walks a new workspace through the sample company, from its database to Ask
   await expect(steps).toContainText("6 tables, 1,121 rows", {
     timeout: 30_000,
   });
-  await expect(steps).toContainText("Foundry models Acme Corp as 9 types", {
+  await expect(steps).toContainText("9 types and 11 links", {
     timeout: 30_000,
   });
   await page.reload();
@@ -106,7 +108,12 @@ test("holds a question asked while the sample loads, asks it the moment it is re
   // Slow enough to ask while it loads.
   await mock.configure({ loadStepMs: 1500 });
   const question = "Which accounts have the most open support tickets?";
-  const ask = page.getByRole("form", { name: "Ask once loaded" });
+  // Asked in its own step, the fifth, open while the load runs.
+  const ask = page
+    .getByRole("list", { name: "Steps" })
+    .getByRole("listitem")
+    .filter({ hasText: "Ask about the sample" })
+    .getByRole("form", { name: "Ask once loaded" });
   await ask.getByRole("textbox", { name: "Question" }).fill(question);
   await ask.getByRole("button", { name: "Ask once loaded" }).click();
   const held = page.getByText(`“${question}”`);
@@ -142,14 +149,17 @@ test("says it is sample data, and its link back to the tour shows every step don
     back = banner.getByRole("link", { name: "Get started with your own data" }),
     steps = page.getByRole("list", { name: "Steps" }),
     others = steps.getByRole("group", { name: "Suggested questions" });
-  // Nothing to say until the sample exists.
-  await expect(banner).toHaveCount(0);
-  await expect(others).toBeVisible({ timeout: 60_000 });
-  // On the tour itself it has nowhere to go back to.
+  // On the tour itself it shows from the start, with nowhere to go back to.
   await expect(banner).toHaveText(
     "Sample data: you’re exploring Acme Corp, a made-up company.",
   );
   await expect(back).toHaveCount(0);
+  await expect(others).toBeVisible({ timeout: 60_000 });
+  await expect(back).toHaveCount(0);
+  // The tour runs as a page of its own: the Ontologies panel never arrives
+  // beside it, even once the workspace has an ontology.
+  const panel = page.getByRole("complementary", { name: "Ontologies" });
+  await expect(panel).toHaveCount(0);
   // Nor is Getting into production, which is the Analyst's.
   const production = page.getByRole("region", {
     name: "Getting into production",
@@ -170,18 +180,21 @@ test("says it is sample data, and its link back to the tour shows every step don
   const asked = steps.getByRole("article", { name: /^Question: / });
   const everyStepDone = async () => {
     await expect(others).toBeVisible({ timeout: 30_000 });
-    await expect(steps.getByText("(done)")).toHaveCount(5);
+    await expect(
+      steps.locator(".on-wizard-head").getByText("(done)"),
+    ).toHaveCount(5);
     await expect(steps.locator('[aria-current="step"]')).toContainText(
       "Now connect your own data",
     );
     await expect(steps).toContainText("6 tables, 1,121 rows");
-    await expect(steps).toContainText("Foundry models Acme Corp as 9 types");
+    await expect(steps).toContainText("9 types and 11 links");
     await expect(asked).toHaveCount(1);
   };
 
   // The load's page, where the tour's link leaves the reader, has the way back.
   await steps.getByRole("link", { name: "See the load" }).click();
   await expect(page).toHaveURL(/\/ontology\/[^/]+\/loads\/[^/]+$/);
+  await expect(panel).toBeVisible();
   await back.click();
   await expect(page).toHaveURL(/\/ontology\/sample#own-data$/);
   await everyStepDone();
@@ -189,6 +202,7 @@ test("says it is sample data, and its link back to the tour shows every step don
   await expect(
     page.getByRole("link", { name: "Connect your own data" }),
   ).toBeInViewport();
+  await expect(panel).toHaveCount(0);
 
   // Opened afresh, with nothing in the cache.
   await page.reload();

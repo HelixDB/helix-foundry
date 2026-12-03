@@ -15,6 +15,7 @@ import type {
 import { api, refusalOf } from "../../api";
 import { validZone } from "../automations/model";
 import {
+  founderAsked,
   jobSeen,
   jobStarted,
   trackEvent,
@@ -101,7 +102,9 @@ export const agentQueries = {
 /**
  * A turn's events after `prev`, folded in. A card that shows while the turn
  * runs reports its preparing, and an action that ran at once (`auto`) how
- * it ended; a turn read once it ended reports nothing.
+ * it ended; a turn read once it ended reports nothing. Each Analyst question
+ * the turn asked (helix_foundry_ask) is a question this browser follows when
+ * it started the turn (founderAsked).
  */
 export async function turnEvents(
   ws: string,
@@ -111,27 +114,33 @@ export async function turnEvents(
   const page = await api<ListAgentTurnEventsResponse>(
     `${at(ws)}/turns/${enc(turnId)}/events?afterSeq=${prev.lastSeq}`,
   );
-  if (prev.lastSeq > 0 || isLiveTurn(page))
-    for (const e of page.events || []) {
-      const ev =
-        e.seq > prev.lastSeq ? parseAgentEvent(e.eventJson) : undefined;
-      if (ev?.type === "action_card" && !ev.auto)
-        trackEvent("agent_action_prepared", {
-          operation: isAgentOperation(ev.operation) ? ev.operation : "other",
-          target_named_by_user: ev.target_named_by_user,
-        });
-      if (
-        ev?.type === "action_result" &&
-        ev.auto &&
-        (ev.status === "succeeded" ||
-          ev.status === "failed" ||
-          ev.status === "unknown")
-      )
-        trackEvent("agent_action_auto_ran", {
-          operation: isAgentOperation(ev.operation) ? ev.operation : "other",
-          outcome: ev.status,
-        });
-    }
+  const live = prev.lastSeq > 0 || isLiveTurn(page);
+  for (const e of page.events || []) {
+    const ev = e.seq > prev.lastSeq ? parseAgentEvent(e.eventJson) : undefined;
+    if (
+      ev?.type === "tool_result" &&
+      ev.name === "helix_foundry_ask" &&
+      ev.question
+    )
+      founderAsked(turnId, ev.question.id);
+    if (live && ev?.type === "action_card" && !ev.auto)
+      trackEvent("agent_action_prepared", {
+        operation: isAgentOperation(ev.operation) ? ev.operation : "other",
+        target_named_by_user: ev.target_named_by_user,
+      });
+    if (
+      live &&
+      ev?.type === "action_result" &&
+      ev.auto &&
+      (ev.status === "succeeded" ||
+        ev.status === "failed" ||
+        ev.status === "unknown")
+    )
+      trackEvent("agent_action_auto_ran", {
+        operation: isAgentOperation(ev.operation) ? ev.operation : "other",
+        outcome: ev.status,
+      });
+  }
   return reduceTurnEvents(prev, page);
 }
 
@@ -170,7 +179,11 @@ export const cancelAgentTurn = (ws: string, turnId: string) =>
 export const deleteAgentThread = (ws: string, id: string) =>
   api(`${at(ws)}/threads/${enc(id)}`, undefined, "DELETE");
 
-/** Runs the action as shown: its payload's hash. The agent goes on from it in `continuation`. */
+/**
+ * Runs the action as shown: its payload's hash. The agent goes on from it in
+ * `continuation`, a turn this browser follows as its own, so the questions
+ * it asks count (founderAsked).
+ */
 export async function executeAgentAction(ws: string, a: FoundryAgentAction) {
   const r = await api<AgentActionResponse>(
     `${at(ws)}/actions/${enc(a.id)}:execute`,
@@ -186,6 +199,7 @@ export async function executeAgentAction(ws: string, a: FoundryAgentAction) {
       outcome: status,
       target_named_by_user: !!a.targetNamedByUser,
     });
+  jobStarted({ job: "agent_turn", continued: true }, r.continuation?.id, false);
   return r;
 }
 

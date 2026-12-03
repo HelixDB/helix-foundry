@@ -515,8 +515,14 @@ func (c *googleClient) tokenRefusal(api googleAPI, answer *oauth2.RetrieveError)
 	case reply.Error == "invalid_grant" && (strings.Contains(reply.Description, "Invalid email or User ID") ||
 		strings.Contains(strings.ToLower(reply.Description), subject)):
 		return refused(nil, "Google has no user %s, or the service account may not act as them; check the email", subject)
-	case reply.Error == "invalid_grant" || reply.Error == "invalid_client":
-		return refused(nil, "Google rejected this service account key; check it and paste it again")
+	// A deleted service account (invalid_client) or a deleted or wrong key
+	// (invalid_grant, "Invalid JWT Signature.") is refused every time until
+	// someone pastes another key. Google words a clock out of step with its
+	// own as invalid_grant too ("Invalid JWT: Token must be a short-lived
+	// token…"), which passes, so any other invalid_grant stays a refusal a
+	// sync retries.
+	case reply.Error == "invalid_client" || reply.Error == "invalid_grant" && strings.Contains(reply.Description, "Invalid JWT Signature"):
+		return rejectedCredential("Google", nil, "Google rejected this service account key; check it and paste it again")
 	}
 	return refused(answer, "Google refused the service account a token (%s); check its key and domain-wide delegation",
 		cmp.Or(reply.Error, answer.Response.Status))

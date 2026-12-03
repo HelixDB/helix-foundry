@@ -629,6 +629,11 @@ message ConnectorTable {
   repeated string preview = 8;
   // Why a sample could not be read; the sync fails until it is fixed.
   string problem = 9;
+  // Database tests only: the database's own estimate of the table's rows
+  // (PostgreSQL's pg_class.reltuples, MySQL's TABLE_ROWS), a hint that may
+  // be well off; unset when the database keeps none, such as a PostgreSQL
+  // table never analyzed.
+  optional int64 estimated_rows = 10;
 }
 
 // ConnectorDiscovery is what a source exposes to the connector's credential.
@@ -641,6 +646,9 @@ message ConnectorDiscovery {
   int64 max_bytes = 3;
   // Settings that work but cost the customer, each worded with its fix.
   repeated string warnings = 4;
+  // The most rows one table may hold: a sync fails at a table past it.
+  // Compare estimated_rows.
+  int64 max_rows = 5;
 }
 
 // EventSourceCapacity is how full an event source's table is, against the

@@ -2,8 +2,9 @@ import type {
   ExecuteDatabaseQueryRequest,
   ExecuteDatabaseQueryResponse,
 } from "../../../shared/wfe";
+import { PAUSED_QUERIES } from "../../../shared/wfe";
 import { LOCAL } from "../../../shared/deployment";
-import { ApiError, api } from "../../api";
+import { ApiError, api, sentence } from "../../api";
 import { isRecord } from "../../../shared/json";
 
 // Runs v3 dynamic read queries against an ontology's database with the
@@ -409,22 +410,16 @@ function outerFailure(e: ApiError, elapsedMs: number): DatabaseQueryFailure {
   if (e.code === "CSRF_REJECTED")
     return fail("unavailable", MESSAGES.csrfRejected);
   switch (status) {
-    case 400:
-      if (/tenant queries are disabled/i.test(message))
-        return fail("disabled", MESSAGES.billingDisabled);
-      // The WFE's FAILED_PRECONDITION for a paused database says why in
-      // words (it sends no reason code), which the message keeps.
-      if (/queries (for this database )?are paused/i.test(message))
-        return fail(
-          "disabled",
-          `${message.charAt(0).toUpperCase()}${message.slice(1)}.`,
-        );
+    case 400: {
+      const paused = pausedFailure(message);
+      if (paused) return fail("disabled", paused.message);
       return fail(
         "invalid",
         message
           ? `Helix refused the query: ${message}.`
           : "Helix refused the query.",
       );
+    }
     case 403:
       return fail("forbidden", MESSAGES.forbidden);
     case 404:
@@ -590,6 +585,26 @@ export function queriesPaused(
 ): "no_plan" | "billing" | null {
   if (failure.kind !== "disabled") return null;
   return /no active plan/i.test(failure.message) ? "no_plan" : "billing";
+}
+
+/**
+ * The WFE's words for a database whose queries are paused, as its
+ * "disabled" failure: "tenant queries are disabled", or its
+ * FAILED_PRECONDITION's "queries … are paused: <why>" (it sends no reason
+ * code), whose words the message keeps. Null for any other words. A load's
+ * job keeps them as its error (ontology/model.ts loadPaused).
+ *
+ * @example
+ * pausedFailure("queries are paused: the workspace has no active plan")?.message; // "Queries are paused: the workspace has no active plan."
+ * pausedFailure("tenant queries are disabled")?.kind; // "disabled"
+ * pausedFailure("the database refused a write"); // null
+ */
+export function pausedFailure(message: string): DatabaseQueryFailure | null {
+  if (/tenant queries are disabled/i.test(message))
+    return failure("disabled", 400, MESSAGES.billingDisabled, 0);
+  return PAUSED_QUERIES.test(message)
+    ? failure("disabled", 400, sentence(message), 0)
+    : null;
 }
 
 // ============ A database that is still starting ============

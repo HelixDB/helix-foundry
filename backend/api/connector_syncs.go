@@ -198,7 +198,7 @@ func syncedTableToProto(t *foundrymodel.ConnectorTable) (*foundryv1.SyncedTable,
 	}
 	d := discoveryToProto(connector.Discovery{Tables: []connector.Table{{
 		Name: t.TableName, Columns: columns, PrimaryKey: primaryKey, ForeignKeys: foreignKeys,
-	}}}).GetTables()[0]
+	}}}, 0).GetTables()[0]
 	out := &foundryv1.SyncedTable{
 		Name: t.TableName, RowCount: t.RowCount, SyncedAt: timestamppb.New(t.SyncedAt), SyncId: t.SyncID,
 		Columns: d.GetColumns(), PrimaryKey: d.GetPrimaryKey(), ForeignKeys: d.GetForeignKeys(),

@@ -12,6 +12,7 @@ import {
   PageHeader,
   SkeletonText,
 } from "../../kit";
+import { capitalised } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { readAccess } from "../workspace/access-model";
@@ -126,8 +127,7 @@ export function DeleteOntology() {
       await qc.invalidateQueries({ queryKey: [id, "ontologies"] });
       qc.removeQueries({ queryKey: [id, "ontology", o] });
     } catch (e) {
-      const message = (e as Error).message;
-      notify(message.charAt(0).toUpperCase() + message.slice(1), true);
+      notify(capitalised((e as Error).message), true);
       setConfirming(false);
     } finally {
       setPending(false);

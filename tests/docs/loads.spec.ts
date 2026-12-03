@@ -70,7 +70,7 @@ test("loads: upload a document, load a version and explore it", async ({
   await makeVersion3Current(page);
   const first = await load(page);
   await mock.configure({ documentOutcome: "succeed" });
-  await load(page, true);
+  const second = await load(page, true);
   await shot(page, "ontology", "load");
   await page.goto(`${O}#loads`);
   await expect(page.getByRole("grid", { name: "Loads" })).toBeVisible();
@@ -151,8 +151,21 @@ test("loads: upload a document, load a version and explore it", async ({
   await page.getByTestId("diff-keys-Contract").scrollIntoViewIfNeeded();
   await shot(page, "explore", "compare-diff");
 
-  // Loaded and explored, the ontology is set up: its overview is the
-  // current version's schema alone.
+  // Loaded and asked, the ontology is set up: its overview is the current
+  // version's schema alone. Opening the Explorer isn't asking, so ask one
+  // of the current load's suggested questions on its page.
+  await page.goto(`${O}/loads/${second}`);
+  const suggested =
+    "Which customers are under contract, and which contracts are they signed with?";
+  await page
+    .getByRole("region", { name: "Ask about your data" })
+    .getByRole("button", { name: suggested })
+    .click();
+  await expect(
+    page
+      .getByRole("article", { name: `Question: ${suggested}` })
+      .getByRole("region", { name: "Answer" }),
+  ).toBeVisible({ timeout: 20_000 });
   await page.goto(O);
   await expect(
     page.getByRole("heading", { level: 2, name: "Version 3" }),

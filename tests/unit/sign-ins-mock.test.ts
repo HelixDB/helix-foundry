@@ -586,6 +586,34 @@ describe("a signed-in connector", () => {
     ).toEqual([]);
   });
 
+  it("pauses a connector whose account breaks mid-sync, until it is signed in again", async () => {
+    const { connectorId } = await connectGitHub();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 1000);
+    expect(connector(connectorId!).lastSync?.status).toBe(
+      "CONNECTOR_SYNC_STATUS_RUNNING",
+    );
+    Object.assign(config, { accountBroken: { [connectorId!]: "member_left" } });
+    const c = connector(connectorId!);
+    expect(c.lastSync?.status).toBe("CONNECTOR_SYNC_STATUS_FAILED");
+    expect(c.schedule?.pausedReason).toBe(c.lastSync?.error);
+    expect(c.schedule?.pausedReason).toMatch(/^GitHub needs signing in again/);
+
+    const again = started({ kind: "github", connectorId });
+    ok(authorize(again.id));
+    const code = (await consent(again.id)).searchParams.get("connect_code");
+    ok(finish(again.id, { connectCode: code }));
+    expect(connector(connectorId!).schedule?.pausedReason).toBe("");
+  });
+
+  it("breaks a queued sync without pausing: no attempt failed", async () => {
+    const { connectorId } = await connectGitHub();
+    Object.assign(config, { accountBroken: { [connectorId!]: "member_left" } });
+    const c = connector(connectorId!);
+    expect(c.lastSync?.status).toBe("CONNECTOR_SYNC_STATUS_FAILED");
+    expect(c.schedule?.pausedReason).toBe("");
+  });
+
   it("is a key connector's to keep: signing one in again is refused", () => {
     expect(
       refusal(start({ kind: "github", connectorId: "conn_acme_stripe" }))

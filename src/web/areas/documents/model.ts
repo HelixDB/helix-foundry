@@ -13,6 +13,7 @@ import type {
   FoundryReadKind,
   GraphJob,
 } from "../../../shared/wfe";
+import { capitalised } from "../../api";
 import type { Status } from "../../kit";
 import { plural } from "../../kit/util";
 import type { Span } from "../explore/model";
@@ -312,9 +313,7 @@ export function fileRead(d: FoundryDocument): FileRead {
         // The WFE writes a clause ("the file is damaged or is not a PDF"):
         // shown as a sentence.
         message: message
-          ? message.charAt(0).toUpperCase() +
-            message.slice(1) +
-            (/[.!?]$/.test(message) ? "" : ".")
+          ? capitalised(message) + (/[.!?]$/.test(message) ? "" : ".")
           : code === "too_large"
             ? "It is past a limit of what Foundry reads. Split it into smaller files."
             : `It isn’t ${formatOf(d.mediaType)?.name || "what its type says"}. ${

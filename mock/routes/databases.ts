@@ -5,6 +5,7 @@ import type {
   Project,
   ResourceStatus,
   Tenant,
+  WorkspaceGateReason,
 } from "../../src/shared/wfe";
 import { runQuery } from "../graph/query";
 import { MockGraph } from "../graph/store";
@@ -25,12 +26,18 @@ import { manages, queryReads } from "./workspaces";
 // - CreateTenant puts the database on the shared cluster, which needs a Helix
 //   subscription. Acme has one, and a workspace that has never had one gets
 //   its free Helix plan first, as CreateTenant grants a Foundry workspace's
-//   (grantFoundryHelixPlan), so every workspace has one. `POST /__mock/config
-//   {"helixSubscription": false}` lapses them all: a lapsed plan is a paid
-//   decision, never granted again, so CreateTenant is FAILED_PRECONDITION
-//   with ErrorInfo NO_WORKSPACE_SUBSCRIPTION (state "expired"), as
-//   requireTenantSubscription answers. A local API (mock/state.ts) has no
-//   subscriptions and never asks.
+//   (grantFoundryHelixPlan), so every workspace has one. A local API
+//   (mock/state.ts) has no subscriptions and never asks.
+// - `POST /__mock/config {"helixGate": "<WorkspaceGateReason>"}` gates every
+//   workspace's queries as Helix's billing enforcer does: each tenant lists
+//   query state DISABLED with that gate reason, query-read and a load's
+//   attempts (./loads.ts) are FAILED_PRECONDITION in GatedQueryMessage's
+//   words (GATED_QUERY_MESSAGES). WORKSPACE_GATE_REASON_NO_SUBSCRIPTION is a
+//   lapsed plan: a paid decision, never granted again, so CreateTenant is
+//   FAILED_PRECONDITION with ErrorInfo NO_WORKSPACE_SUBSCRIPTION (state
+//   "expired"), as requireTenantSubscription answers. Under any other gate
+//   the workspace keeps its plan, so CreateTenant makes the database, which
+//   the gate pauses too.
 // - query-read needs membership of the database's workspace with query
 //   access (./workspaces.ts queryReads); a cluster reference is refused, as
 //   the broker refuses a shared cluster's.
@@ -40,7 +47,7 @@ import { manages, queryReads } from "./workspaces";
 //   for each it starts (./loads.ts).
 
 type Knobs = {
-  helixSubscription?: false;
+  helixGate?: WorkspaceGateReason;
   startingQueries?: Record<string, number>;
 };
 const knobs = config as typeof config & Knobs;
@@ -148,7 +155,7 @@ function seed() {
     ["ten_acme_orders", teamData()],
     ["ten_acme_sandbox", new MockGraph()],
   ]);
-  delete knobs.helixSubscription;
+  delete knobs.helixGate;
   delete knobs.startingQueries;
 }
 onReset(seed);
@@ -179,6 +186,35 @@ export function startingRefuses(tenantId: string): boolean {
   knobs.startingQueries = { ...knobs.startingQueries, [slug]: left - 1 };
   return true;
 }
+/**
+ * The WFE's words for a query a gate pauses (helixgateway's
+ * GatedQueryMessage), by gate reason: UNSPECIFIED is its nil reason, a
+ * staff disable or a gate whose reason isn't written yet.
+ */
+const GATED_QUERY_MESSAGES: Record<WorkspaceGateReason, string> = {
+  WORKSPACE_GATE_REASON_UNSPECIFIED:
+    "queries for this database are paused; check the workspace's billing status or contact support",
+  WORKSPACE_GATE_REASON_NO_SUBSCRIPTION:
+    "queries are paused: the workspace has no active plan; choose a plan to resume",
+  WORKSPACE_GATE_REASON_SUBSCRIPTION_UNPAID:
+    "queries are paused: the workspace's plan payment is overdue; update the payment method to resume",
+  WORKSPACE_GATE_REASON_QUOTA_EXHAUSTED:
+    "queries are paused: the workspace has used its plan's query quota; turn on overage or upgrade the plan to resume",
+  WORKSPACE_GATE_REASON_CREDIT_EXHAUSTED:
+    "queries are paused: overage is on but the credit balance is spent; top up to resume",
+  WORKSPACE_GATE_REASON_WORKSPACE_DELINQUENT:
+    "queries are paused: the workspace's balance is overdue; top up and reactivate to resume",
+  WORKSPACE_GATE_REASON_WORKSPACE_OVER_LIMIT:
+    "queries are paused: the workspace has reached its credit limit; settle the balance or contact support",
+};
+/**
+ * Why the WFE refuses a query of any database while `helixGate` gates every
+ * workspace, in its words; undefined while none does.
+ */
+export function gatedQueries(): string | undefined {
+  return knobs.helixGate && GATED_QUERY_MESSAGES[knobs.helixGate];
+}
+
 /** The gateway's answer while its keys don't list a database yet. */
 export const TENANT_NOT_PROVISIONED = {
   error: "tenant_not_provisioned",
@@ -204,8 +240,12 @@ const toTenant = (t: StoredTenant): Tenant => ({
   slug: t.slug,
   status: t.status,
   timestamps: { createdAt: t.createdAt, updatedAt: t.createdAt },
-  queryState: "TENANT_QUERY_STATE_ENABLED",
-  gateReason: "WORKSPACE_GATE_REASON_UNSPECIFIED",
+  ...(knobs.helixGate
+    ? { queryState: "TENANT_QUERY_STATE_DISABLED", gateReason: knobs.helixGate }
+    : {
+        queryState: "TENANT_QUERY_STATE_ENABLED",
+        gateReason: "WORKSPACE_GATE_REASON_UNSPECIFIED",
+      }),
 });
 // ListProjects and ListTenants page with page.size (default 50) and an
 // opaque page.token, newest first.
@@ -344,7 +384,10 @@ export const databaseRoutes: MockRoute[] = [
       const m = membership(p.workspaceId, user.id);
       if (isReply(m)) return m;
       if (!manages(m)) return fail("PERMISSION_DENIED", "permission denied");
-      if (LOCAL_TOKEN === null && knobs.helixSubscription === false)
+      if (
+        LOCAL_TOKEN === null &&
+        knobs.helixGate === "WORKSPACE_GATE_REASON_NO_SUBSCRIPTION"
+      )
         return noSubscription(p.workspaceId);
       if (!SLUG.test(slug))
         return fail(
@@ -406,6 +449,8 @@ export const databaseRoutes: MockRoute[] = [
       } catch {
         return fail("INVALID_ARGUMENT", "query_json is not a JSON request");
       }
+      const gated = gatedQueries();
+      if (gated) return fail("FAILED_PRECONDITION", gated);
       beforeRead.forEach((hook) => hook(t.id));
       const answer = startingRefuses(t.id)
         ? { status: 503, body: TENANT_NOT_PROVISIONED }

@@ -41,6 +41,7 @@ import {
   slackAppStep,
   slackNotice,
   suggestedName,
+  tableRows,
   tableSelection,
   toConfig,
   type ConnectionForm as Form,
@@ -138,11 +139,15 @@ export function ConnectionForm({
   signIn = false,
   installUrl,
   returnPath,
+  focusCredential = false,
   onDone,
 }: {
   kind: CredentialKind;
   // Editing this connector rather than creating one.
   connector?: Connector;
+  // Opened to enter another key: the credential field takes the focus as
+  // the dialog opens (the Data area's Modal focuses data-autofocus).
+  focusCredential?: boolean;
   // The kind's S3 role setup, where role access is configured.
   setup?: S3ConnectorSetup | null;
   // Slack's setup, where a connection may read through Helix's Slack app.
@@ -252,6 +257,7 @@ export function ConnectionForm({
   };
   // Another name is another sign-in, as other settings are (change()).
   useEffect(() => void renew(), [name, renew]);
+  const keyFocus = focusCredential ? { "data-autofocus": "" } : {};
   const label = connectorLabel(kind),
     database = isDatabase(kind),
     choice = hasTableChoice(kind),
@@ -487,6 +493,7 @@ export function ConnectionForm({
             <label className="span2">
               {keyFields[form.kind][0]}
               <input
+                {...keyFocus}
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
@@ -548,6 +555,7 @@ export function ConnectionForm({
               <label className="span2">
                 Bot token
                 <input
+                  {...keyFocus}
                   type="password"
                   autoComplete="off"
                   spellCheck={false}
@@ -668,6 +676,7 @@ export function ConnectionForm({
           <label className="span2">
             Integration secret
             <input
+              {...keyFocus}
               type="password"
               autoComplete="off"
               spellCheck={false}
@@ -697,6 +706,7 @@ export function ConnectionForm({
                         ? `Leave blank to keep ${secretHint}`
                         : '{"type": "service_account", …}'
                     }
+                    {...keyFocus}
                     value={form.serviceAccountKey}
                     onChange={(e) =>
                       update("serviceAccountKey", e.target.value)
@@ -734,6 +744,7 @@ export function ConnectionForm({
             <label className="span2">
               API key
               <input
+                {...keyFocus}
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
@@ -776,6 +787,7 @@ export function ConnectionForm({
               <label className="span2">
                 Personal access token
                 <input
+                  {...keyFocus}
                   type="password"
                   autoComplete="off"
                   spellCheck={false}
@@ -823,6 +835,7 @@ export function ConnectionForm({
               <label className="span2">
                 Personal API key
                 <input
+                  {...keyFocus}
                   type="password"
                   autoComplete="off"
                   spellCheck={false}
@@ -926,6 +939,7 @@ export function ConnectionForm({
                     ? "Leave blank to keep the stored password"
                     : placeholder
                 }
+                {...(key === "password" ? keyFocus : {})}
                 value={value(key)}
                 onChange={(e) => update(key, e.target.value)}
               />
@@ -1082,47 +1096,61 @@ export function ConnectionForm({
               </div>
             )}
             <div className="table-selection">
-              {tables.map((t) => (
-                <div
-                  className={"selection-row" + (t.format ? " dc-file-row" : "")}
-                  key={t.name}
-                  role={t.format ? "group" : undefined}
-                  aria-label={t.format ? t.name : undefined}
-                >
-                  <label className="checkbox">
-                    <input
-                      type="checkbox"
-                      checked={chosen.has(t.name)}
-                      onChange={(e) =>
-                        setChosen((s) => {
-                          const next = new Set(s);
-                          if (e.target.checked) next.add(t.name);
-                          else next.delete(t.name);
-                          return next;
-                        })
-                      }
-                    />
-                    <span>
-                      {t.name}
-                      {t.format && (
-                        <Tag className="dc-format">
-                          {t.format.toUpperCase()}
-                        </Tag>
-                      )}
-                      <small>
-                        {t.format ? fileSummary(t) : keySummary(t)}
-                        {related.has(t.name) && " · Related to your selection"}
-                      </small>
-                      {t.problem && (
-                        <small className="dc-problem">
-                          {t.problem}. The sync will fail until this is fixed.
+              {tables.map((t) => {
+                // A database's own estimate, a hint: the sync's row limit
+                // is what holds.
+                const rows = tableRows(t, discovered.maxRows);
+                return (
+                  <div
+                    className={
+                      "selection-row" + (t.format ? " dc-file-row" : "")
+                    }
+                    key={t.name}
+                    role={t.format ? "group" : undefined}
+                    aria-label={t.format ? t.name : undefined}
+                  >
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={chosen.has(t.name)}
+                        onChange={(e) =>
+                          setChosen((s) => {
+                            const next = new Set(s);
+                            if (e.target.checked) next.add(t.name);
+                            else next.delete(t.name);
+                            return next;
+                          })
+                        }
+                      />
+                      <span>
+                        {t.name}
+                        {t.format && (
+                          <Tag className="dc-format">
+                            {t.format.toUpperCase()}
+                          </Tag>
+                        )}
+                        <small>
+                          {t.format ? fileSummary(t) : keySummary(t)}
+                          {rows && !rows.over && ` · ${rows.text}`}
+                          {related.has(t.name) &&
+                            " · Related to your selection"}
                         </small>
-                      )}
-                    </span>
-                  </label>
-                  {t.format && <FileTableDetails table={t} />}
-                </div>
-              ))}
+                        {t.problem && (
+                          <small className="dc-problem">
+                            {t.problem}. The sync will fail until this is fixed.
+                          </small>
+                        )}
+                        {rows?.over && (
+                          <small className="dc-problem">
+                            {rows.text}. A sync that includes it fails.
+                          </small>
+                        )}
+                      </span>
+                    </label>
+                    {t.format && <FileTableDetails table={t} />}
+                  </div>
+                );
+              })}
             </div>
             {maxBytes > 0 && (
               <p
@@ -1180,7 +1208,7 @@ export function ConnectionForm({
         {!!discovered?.warnings?.length && (
           <ul className="span2 small dc-warnings" aria-label="Warnings">
             {discovered.warnings.map((w) => (
-              <li key={w}>{w.charAt(0).toUpperCase() + w.slice(1)}.</li>
+              <li key={w}>{sentence(w)}</li>
             ))}
           </ul>
         )}

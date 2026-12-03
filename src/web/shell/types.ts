@@ -56,9 +56,12 @@ type PanelComponent = ComponentType<{ onNavigate?: () => void }>;
 //   its own), through <PanelContent> (shell/context.ts), which portals into
 //   the panel while it shows and names it; `fallback`, a component as
 //   above, shows while no page does (loading, or a page with nothing there).
-export type SectionPanel =
+// `shows`, given, keeps it to the paths it accepts (the Ontologies panel,
+// off the sample's tour, which runs as a page of its own).
+export type SectionPanel = (
   | { kind: "component"; label: string; component: PanelComponent }
-  | { kind: "page"; label: string; fallback: PanelComponent };
+  | { kind: "page"; label: string; fallback: PanelComponent }
+) & { shows?: (pathname: string) => boolean };
 
 // What a section shows in the sidebar itself, under the sections, while it
 // is open (Ask's threads): `component`, rendered outside the page's routes

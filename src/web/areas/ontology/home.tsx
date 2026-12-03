@@ -280,7 +280,6 @@ function OntologyOverview() {
         {setup?.step !== "draft" && <LiveGeneration />}
         {setup?.step !== "load" && <LiveLoad />}
         {v && setup?.step !== "load" && <NotLoaded version={v} />}
-        <ReviewNotice key={o} />
         {review && setup?.step !== "current" && (
           <ReadyToReview versionId={review.id} current={v} />
         )}
@@ -295,6 +294,8 @@ function OntologyOverview() {
         {asked && setup?.step === "done" && (
           <Panel title="Ask about your data">{ask}</Panel>
         )}
+        {/* Asking comes first: what the load asks a person to decide, after. */}
+        <ReviewNotice key={o} />
         {current.data && <RefreshFailed query={current} />}
         {currentId && current.isPending ? (
           <SkeletonText lines={6} />

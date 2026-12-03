@@ -393,11 +393,11 @@ export function SetupFlow({
       // Until the current load is read, its links.
       (ask || (
         <span className="on-card-actions">
-          <ButtonLink variant="primary" size="sm" to={paths.explore(o)}>
-            Open the Explorer
-          </ButtonLink>
-          <ButtonLink size="sm" to={paths.ask(o)}>
+          <ButtonLink variant="primary" size="sm" to={paths.ask(o)}>
             Ask a question
+          </ButtonLink>
+          <ButtonLink size="sm" to={paths.explore(o)}>
+            Open the Explorer
           </ButtonLink>
         </span>
       ))

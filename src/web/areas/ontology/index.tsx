@@ -175,7 +175,7 @@ export function ExploreRoutes() {
         index
         element={<OpenOntology title="Explorer" to={paths.explore} reads />}
       />
-      <Route path=":ontologyId" element={<OntologyScope explores />}>
+      <Route path=":ontologyId" element={<OntologyScope />}>
         <Route index element={<ExplorerPage />} />
         <Route path="records" element={<RecordsPage />} />
         <Route path="entities/:entityId" element={<EntityPage />} />
@@ -204,7 +204,7 @@ export function AskRoutes() {
           />
         }
       />
-      <Route path=":ontologyId" element={<OntologyScope explores />}>
+      <Route path=":ontologyId" element={<OntologyScope />}>
         <Route index element={FOUNDER ? <FounderPage /> : <AskPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>

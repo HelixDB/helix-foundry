@@ -1,12 +1,15 @@
 import {
+  CONTRACT,
   createFirstOntology,
   expect,
+  file,
   makeContractsCurrent,
   mock,
   signIn,
   signInToNewWorkspace,
   startContractsLoad,
   test,
+  uploadInData,
 } from "./support/mock";
 
 // A job's bar (src/web/areas/ontology/job-progress.tsx): the step it is
@@ -23,7 +26,10 @@ test("follows a load from any page with its step and bar, then says it ended", a
   page,
 }) => {
   await signIn(page);
-  await mock.configure({ loadStepMs: 2500 });
+  await mock.configure({ loadStepMs: 2500, askStepMs: 150 });
+  // The contract in General gives the Analyst the facts its first question
+  // asks about, and the answer reads them in several steps.
+  await uploadInData(page, [file("contract.md", CONTRACT)]);
   await makeContractsCurrent(page);
   await startContractsLoad(page);
   await expect(page).toHaveURL(/\/loads\/load_/);
@@ -46,15 +52,54 @@ test("follows a load from any page with its step and bar, then says it ended", a
     card.getByRole("link", { name: "View progress" }),
   ).toHaveAttribute("href", /\/ontology\/ont_acme_contracts\/loads\/load_/);
 
-  // It ends there, pointing at its page, which asks about the load in one
-  // click; following it stops following the load.
+  // It ends there, pointing at a new chat on Ask, which asks the load's
+  // questions in one click while the ontology has none; following it stops
+  // following the load.
   await expect(card).toContainText("Data loaded", { timeout: 30_000 });
   await card.getByRole("link", { name: "Ask about it" }).click();
-  await expect(page).toHaveURL(/\/ontology\/ont_acme_contracts\/loads\/load_/);
+  await expect(page).toHaveURL(/\/ask\/ont_acme_contracts\?new=1$/);
+  await expect(dock(page)).toHaveCount(0);
+  const suggested =
+    "Which customers are under contract, and which contracts are they signed with?";
+  const kinds = page.getByRole("tablist", { name: "Suggestions" });
   await expect(
     page.getByRole("group", { name: "Suggested questions" }),
   ).toBeVisible();
-  await expect(dock(page)).toHaveCount(0);
+  // Founder's suggestions offer no Questions tab beside them, so each
+  // question shows once.
+  await expect(
+    kinds.getByRole("tab", { name: "Dashboards", exact: true }),
+  ).toBeVisible();
+  await expect(
+    kinds.getByRole("tab", { name: "Questions", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("main").getByText(suggested, { exact: true }),
+  ).toHaveCount(1);
+  await page
+    .getByRole("group", { name: "Suggested questions" })
+    .getByRole("button", { name: suggested })
+    .click();
+  // An Analyst question, answered in place; the questions stay with it.
+  await expect(
+    page
+      .getByRole("article", { name: `Question: ${suggested}` })
+      .getByRole("region", { name: "Answer" }),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect(
+    page.getByRole("group", { name: "Suggested questions" }),
+  ).toBeVisible();
+  // Once the ontology has a question, a new chat offers none.
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: /What do you want to know about/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("group", { name: "Suggested questions" }),
+  ).toHaveCount(0);
+  await expect(
+    kinds.getByRole("tab", { name: "Questions", exact: true }),
+  ).toBeVisible();
 });
 
 test("follows a draft and its bar, and stops following one that's dismissed", async ({
@@ -136,4 +181,47 @@ test("follows a first draft into the load it queues, from any page", async ({
     card.getByRole("link", { name: "View progress" }),
   ).toHaveAttribute("href", /\/loads\/load_/);
   await expect(card).toContainText("Data loaded", { timeout: 60_000 });
+});
+
+test("a first draft's page follows the load it queued, then offers asking, or says why it failed", async ({
+  page,
+}) => {
+  await signInToNewWorkspace(page);
+  await mock.configure({ ontologyStepMs: 300, loadStepMs: 300 });
+  await createFirstOntology(page);
+  await expect(page.getByText(/now current and loaded$/)).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByText(/Foundry is loading it/)).toHaveCount(0);
+  const start = page.getByRole("region", { name: "Ask about your data" });
+  await expect(
+    start.getByRole("link", { name: "Ask your own question" }),
+  ).toHaveAttribute("href", /^\/ask\/ont_\w+$/);
+  await expect(
+    start.getByRole("link", { name: "Open the Explorer" }),
+  ).toBeVisible();
+});
+
+test("a first draft's page says why the load it queued failed", async ({
+  page,
+}) => {
+  await signInToNewWorkspace(page);
+  await mock.configure({
+    ontologyStepMs: 300,
+    loadStepMs: 300,
+    loadOutcome: "fail",
+  });
+  await createFirstOntology(page);
+  // The page's own callout (the dock may say so too).
+  const main = page.getByRole("main");
+  await expect(main.getByText("The load failed")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(main.getByRole("link", { name: "See why" })).toHaveAttribute(
+    "href",
+    /\/loads\/load_/,
+  );
+  await expect(
+    page.getByRole("region", { name: "Ask about your data" }),
+  ).toHaveCount(0);
 });

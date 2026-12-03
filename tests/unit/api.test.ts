@@ -401,4 +401,62 @@ describe("sentence()", () => {
     ])
       expect(sentence(written)).toBe(written);
   });
+
+  it("never capitalises a fragment that starts with a path or an identifier", async () => {
+    const { sentence } = await load();
+    for (const fragment of [
+      "events/2026-10-02.jsonl.zst record 12: not a JSON object",
+      "public.orders has more rows than one table may hold",
+      "rk_live keys can’t read payouts",
+      "s3 refused the request",
+      "maxBytes is over the limit",
+      "gmail.com addresses are skipped",
+      "https://example.com is not reachable",
+      "http://10.0.0.1:8080/v1 is a private address",
+      "user@example.com is not a member",
+      "claude-opus-5-5 can’t call tools",
+      "contract.md: no text to read",
+      "localhost:5432 refused the connection",
+      "postgres:5432 is not reachable",
+      "Stripe rejected this key",
+    ])
+      expect(sentence(fragment)).toBe(`${fragment}.`);
+    expect(sentence("postgres: connection refused")).toBe(
+      "Postgres: connection refused.",
+    );
+    expect(sentence("can’t reach the host")).toBe("Can’t reach the host.");
+    expect(sentence("timeout")).toBe("Timeout.");
+  });
+
+  it("capitalises a plain first word whatever punctuation follows it", async () => {
+    const { sentence } = await load();
+    for (const [fragment, written] of [
+      ["timeout (after 30 s)", "Timeout (after 30 s)."],
+      ["refused — the key is revoked", "Refused — the key is revoked."],
+      ["refused—the key is revoked", "Refused—the key is revoked."],
+      ["waiting… the host is slow", "Waiting… the host is slow."],
+      ['denied" by the bucket policy', 'Denied" by the bucket policy.'],
+      ["self-hosted servers need a key", "Self-hosted servers need a key."],
+    ])
+      expect(sentence(fragment)).toBe(written);
+  });
+});
+
+describe("capitalised()", () => {
+  it("capitalises as sentence() does, with no period", async () => {
+    const { capitalised } = await load();
+    expect(capitalised("the version moved")).toBe("The version moved");
+    expect(capitalised("timeout (after 30 s)")).toBe("Timeout (after 30 s)");
+    expect(capitalised("it stopped.")).toBe("It stopped.");
+    expect(capitalised("postgres: refused")).toBe("Postgres: refused");
+    for (const written of [
+      "contract.md: no text to read",
+      "https://example.com is not reachable",
+      "rk_live keys can’t read payouts",
+      "claude-opus-5-5 can’t call tools.",
+      "localhost:5432 refused the connection",
+      "",
+    ])
+      expect(capitalised(written)).toBe(written);
+  });
 });

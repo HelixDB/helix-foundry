@@ -34,6 +34,7 @@ import {
 } from "../state";
 import { liveKey, makeBotKey, revokeKey } from "./access";
 import { foundryPrecondition } from "./ai";
+import { resumeSlackConnections } from "./data";
 import { relayLinked } from "./relay";
 
 // Helix Foundry for Slack as the backend serves it (backend api/slack.go),
@@ -338,9 +339,10 @@ function install(workspaceId: string, userId: string) {
   const ws = db.workspaces.get(workspaceId),
     user = db.users.get(userId),
     at = now(),
-    was = state.installs.get(workspaceId);
+    was = state.installs.get(workspaceId),
+    teamId = was?.teamId || "T0" + workspaceId.toUpperCase().slice(3, 9);
   state.installs.set(workspaceId, {
-    teamId: was?.teamId || "T0" + workspaceId.toUpperCase().slice(3, 9),
+    teamId,
     teamName: `${ws?.displayName || ws?.slug || "Mock"} Slack`,
     botUserId: "U0HELIXBOT",
     installedByUserId: userId,
@@ -348,6 +350,7 @@ function install(workspaceId: string, userId: string) {
     createdAt: was?.createdAt || at,
     updatedAt: at,
   });
+  resumeSlackConnections(workspaceId, teamId);
 }
 
 /**
