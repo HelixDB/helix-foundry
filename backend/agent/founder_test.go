@@ -272,13 +272,38 @@ func TestAHelpersTurnRunsAsTheWorkersDo(t *testing.T) {
 }
 
 func TestFounderIsToldWhatItRunsAtOnce(t *testing.T) {
-	assert.Equal(t, "assistant-20", PromptVersion)
+	assert.Equal(t, "assistant-21", PromptVersion)
 	assert.True(t, strings.HasPrefix(systemPrompt, "You are Founder in Helix Foundry"))
 	assert.NotContains(t, systemPrompt, "Assistant", "it names itself Founder")
 	assert.Contains(t, systemPrompt, "You change nothing yourself, with one exception: a new dashboard the person asked for")
 	assert.Contains(t, systemPrompt, "A new dashboard the person asked for runs at once, without a card")
 	assert.Contains(t, systemPrompt, "Updating, pinning, publishing or deleting a dashboard stays a card")
-	assert.Contains(t, systemPrompt, "don't repeat or paraphrase it")
+	assert.Contains(t, systemPrompt, "don't repeat, paraphrase or point back at it")
 	assert.Contains(t, systemPrompt, "it is the limit on questions about the data, not your own budget")
 	assert.Contains(t, systemPrompt, "never call it the Analyst's", "people never read the name Analyst")
+}
+
+// Founder's voice, as the voice eval (voice_eval_test.go) measures it: the
+// rules its checks count, so a change to them is a change of both.
+func TestFounderIsToldHowItSounds(t *testing.T) {
+	assert.Equal(t, "assistant-21", PromptVersion)
+	for _, rule := range []string{
+		"direct, dry, terse, never sycophantic",
+		"Most replies are one to three sentences",
+		`never with "I can't", "Unfortunately" or an apology`,
+		"isn't yours to describe again",
+		"report the result, not the stumble",
+		"Leave Foundry's machinery out",
+		"Markdown shows as raw symbols",
+		"no emoji, no em or en dashes",
+		"Name things by their names, never their ids",
+		"open with where in Foundry it is done, not with what you can't do",
+		"Then say in a sentence that it's built, with its link, and nothing of its tiles, its load, pinning or publishing unless they ask",
+		"never list what it holds",
+		"Don't explain your own tools or limits",
+		"Asked what you can do, give the short version",
+	} {
+		assert.Contains(t, systemPrompt, rule)
+	}
+	assert.NotContains(t, systemPrompt, "—")
 }
