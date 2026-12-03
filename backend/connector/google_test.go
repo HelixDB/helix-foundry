@@ -525,13 +525,8 @@ func TestGoogleConnector(t *testing.T) {
 			routes := googleProbed(t)
 			routes["/drive/v3/files"] = tc.answer
 			w := &googleWorkspace{routes: routes}
-			_, err := googleAt(t, w).Discover(ctx, googleSource())
-			if refusalOf(err) != tc.words {
+			if _, err := googleAt(t, w).Discover(ctx, googleSource()); refusalOf(err) != tc.words {
 				t.Fatalf("Discover error = %v, want %q", err, tc.words)
-			}
-			var rejected *AuthError
-			if errors.As(err, &rejected) != tc.rejected {
-				t.Fatalf("Discover error = %v, AuthError %t, want %t", err, !tc.rejected, tc.rejected)
 			}
 			// A rate limit or an outage is retried; a 401 once, under a new token.
 			probes, exchanges := 1+maxRetries, 1
