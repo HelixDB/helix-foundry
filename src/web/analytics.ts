@@ -177,15 +177,14 @@ export type AnalyticsEvents = {
   } & FirstTouchProperties;
   sign_in_failed: { reason: SignInError };
   // The sign-in page in an app's built-in browser (./in-app-browser.ts):
-  // shown (`failed` when a sign-in came back failed), and left for the
-  // phone's browser by Chrome's intent, Safari's scheme or a copied link,
-  // to the sign-in page or straight to Google's sign-in.
+  // shown (`failed` when a sign-in came back failed), and left for Google's
+  // sign-in in the phone's browser by Chrome's intent, Safari's scheme or a
+  // copied link.
   in_app_browser_shown: { app: InApp; os: InAppBrowser["os"]; failed: boolean };
   in_app_browser_left: {
     app: InApp;
     os: InAppBrowser["os"];
     via: "chrome" | "safari" | "copy_link";
-    target: "page" | "google";
   };
   // Sign-in's "See it without an account": the stamp's public demo.
   demo_clicked: undefined;

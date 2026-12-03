@@ -122,32 +122,37 @@ test("offers the demo without an account", async ({ page }) => {
 });
 
 test.describe("in an app's built-in browser", () => {
-  const notice = (page: Page) =>
-    page.getByRole("status").filter({ hasText: "Open in your browser" });
   const host = new URL(APP_ORIGIN).host;
   const fallback = (path: string) =>
     `S.browser_fallback_url=${encodeURIComponent(APP_ORIGIN + path)}`;
-  /** The email form comes first, sign-up named, Google never in the app. */
-  const leadsWithEmail = async (page: Page) => {
-    const form = page.getByRole("form", { name: "Sign in" });
+  const dialog = (page: Page) =>
+    page.getByRole("dialog", { name: /^Continue with Google in / });
+  /**
+   * The page as anywhere else: Google, GitHub and Microsoft, then the email
+   * form; Google a link to the phone's browser. Apps hand its scheme to the
+   * system, which a test's browser can't: it stays on the page.
+   */
+  const googleLink = async (page: Page) => {
+    await page.evaluate(() =>
+      document.addEventListener("click", (e) => {
+        const a = (e.target as Element).closest("a");
+        if (a && /^(intent|x-safari-https?):/.test(a.href)) e.preventDefault();
+      }),
+    );
     await expect(
-      form.getByRole("link", { name: "Create an account" }),
-    ).toHaveAttribute("href", "/login/sign-up?return_to=%2Fdata");
-    await expect(
-      page.getByRole("button", { name: "Continue with Google", exact: true }),
+      page.getByRole("status").filter({ hasText: "Open in your browser" }),
     ).toHaveCount(0);
-    const google = page.getByRole("link", {
-      name: "Continue with Google in your browser",
-    });
-    const github = page.getByRole("button", { name: "Continue with GitHub" });
-    await expect(github).toBeEnabled();
-    const [email, googleBox, githubBox] = await Promise.all([
-      form.getByLabel("Email").boundingBox(),
+    const google = page.getByRole("link", { name: "Continue with Google" });
+    const [googleBox, githubBox, emailBox] = await Promise.all([
       google.boundingBox(),
-      github.boundingBox(),
+      page.getByRole("button", { name: "Continue with GitHub" }).boundingBox(),
+      page
+        .getByRole("form", { name: "Sign in" })
+        .getByLabel("Email")
+        .boundingBox(),
     ]);
-    expect(email!.y).toBeLessThan(googleBox!.y);
     expect(googleBox!.y).toBeLessThan(githubBox!.y);
+    expect(githubBox!.y).toBeLessThan(emailBox!.y);
     return google;
   };
 
@@ -157,27 +162,25 @@ test.describe("in an app's built-in browser", () => {
         "Mozilla/5.0 (Linux; Android 14; Pixel 7 Build/TQ3A.230805.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.6099.144 Mobile Safari/537.36 TwitterAndroid",
     });
 
-    test("opens the page, or Google's sign-in, in Chrome", async ({ page }) => {
+    test("opens Google's sign-in in Chrome, and says so", async ({ page }) => {
       await page.goto("/login?error=missing_flow_cookie&return_to=%2Fdata");
-      await expect(notice(page)).toContainText(
-        "Google doesn’t allow sign-in inside X’s built-in browser",
+      // This page starting Google's sign-in, without its failure, falling
+      // back to the page without ?start=google: never Google's in the app.
+      const intent = `intent://${host}/login?return_to=%2Fdata&start=google#Intent;scheme=http;package=com.android.chrome;${fallback("/login?return_to=%2Fdata")};end`;
+      const google = await googleLink(page);
+      await expect(google).toHaveAttribute("href", intent);
+      await google.click();
+      await expect(dialog(page)).toHaveAccessibleName(
+        "Continue with Google in Chrome",
       );
-      // This page, without its failure, else the same page in the app.
+      await expect(dialog(page)).toContainText(
+        "Google doesn’t allow sign-in inside X’s built-in browser, so its sign-in opens in Chrome.",
+      );
       await expect(
-        page.getByRole("link", { name: "Open in Chrome" }),
-      ).toHaveAttribute(
-        "href",
-        `intent://${host}/login?return_to=%2Fdata#Intent;scheme=http;package=com.android.chrome;${fallback("/login?return_to=%2Fdata")};end`,
-      );
-      await expect(
-        page.getByRole("link", { name: "Open in Safari" }),
-      ).toHaveCount(0);
-      // This page starting Google's sign-in, falling back to this page
-      // without it: never Google's in the app.
-      await expect(await leadsWithEmail(page)).toHaveAttribute(
-        "href",
-        `intent://${host}/login?return_to=%2Fdata&start=google#Intent;scheme=http;package=com.android.chrome;${fallback("/login?return_to=%2Fdata")};end`,
-      );
+        dialog(page).getByRole("link", { name: "Open in Chrome" }),
+      ).toHaveAttribute("href", intent);
+      await expect(dialog(page)).not.toContainText("Nothing opened?");
+      expect((await mock.stats()).loginStarts).toBe(0);
     });
   });
 
@@ -187,37 +190,43 @@ test.describe("in an app's built-in browser", () => {
         "Mozilla/5.0 (iPhone; CPU iPhone OS 17_1_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [LinkedInApp]/9.29.6406",
     });
 
-    test("opens the page, or Google's sign-in, in Safari, and copies its link", async ({
+    test("opens Google's sign-in in Safari, copies its link, and closes to sign in here", async ({
       page,
       context,
     }) => {
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       await page.goto("/login?return_to=%2Fdata");
-      await expect(notice(page)).toContainText(
+      const safari = `x-safari-${APP_ORIGIN}/login?return_to=%2Fdata&start=google`;
+      const google = await googleLink(page);
+      await expect(google).toHaveAttribute("href", safari);
+      await google.click();
+      await expect(dialog(page)).toHaveAccessibleName(
+        "Continue with Google in Safari",
+      );
+      await expect(dialog(page)).toContainText(
         "Google doesn’t allow sign-in inside LinkedIn’s built-in browser",
       );
       // The app's menu, should it swallow the scheme.
-      await expect(notice(page)).toContainText("tap ··· or the share button");
-      await expect(
-        page.getByRole("link", { name: "Open in Safari" }),
-      ).toHaveAttribute(
-        "href",
-        `x-safari-${APP_ORIGIN}/login?return_to=%2Fdata`,
+      await expect(dialog(page)).toContainText(
+        "Nothing opened? Tap ··· or the share button",
       );
       await expect(
-        page.getByRole("link", { name: "Open in Chrome" }),
-      ).toHaveCount(0);
-      await expect(await leadsWithEmail(page)).toHaveAttribute(
-        "href",
-        `x-safari-${APP_ORIGIN}/login?return_to=%2Fdata&start=google`,
-      );
-      await page.getByRole("button", { name: "Copy link" }).click();
+        dialog(page).getByRole("link", { name: "Open in Safari" }),
+      ).toHaveAttribute("href", safari);
+      await dialog(page).getByRole("button", { name: "Copy link" }).click();
       await expect(
-        page.getByRole("button", { name: "Link copied" }),
+        dialog(page).getByRole("button", { name: "Link copied" }),
       ).toBeVisible();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-        `${APP_ORIGIN}/login?return_to=%2Fdata`,
+        `${APP_ORIGIN}/login?return_to=%2Fdata&start=google`,
       );
+      // Closed, the page is there to sign in another way.
+      await dialog(page).getByRole("button", { name: "Close" }).click();
+      await expect(dialog(page)).toHaveCount(0);
+      await expect(
+        page.getByRole("form", { name: "Sign in" }).getByLabel("Email"),
+      ).toBeVisible();
+      expect((await mock.stats()).loginStarts).toBe(0);
     });
 
     test("signs in with an email and password without leaving", async ({
@@ -237,12 +246,12 @@ test.describe("in an app's built-in browser", () => {
       // Google's handoff link, pasted into the app's own browser.
       await page.goto("/login?return_to=%2Fdata&start=google");
       await expect(page).toHaveURL(/\/login\?return_to=%2Fdata$/);
-      await expect(notice(page)).toBeVisible();
       await expect(
-        page.getByRole("link", {
-          name: "Continue with Google in your browser",
-        }),
-      ).toBeEnabled();
+        page.getByRole("link", { name: "Continue with Google" }),
+      ).toHaveAttribute(
+        "href",
+        `x-safari-${APP_ORIGIN}/login?return_to=%2Fdata&start=google`,
+      );
       expect((await mock.stats()).loginStarts).toBe(0);
     });
 
@@ -256,14 +265,10 @@ test.describe("in an app's built-in browser", () => {
       );
       await page.getByRole("button", { name: "Continue with GitHub" }).click();
       await expect(
-        page.getByRole("button", {
-          name: "Continue with Google in your browser",
-        }),
+        page.getByRole("button", { name: "Continue with Google" }),
       ).toBeDisabled();
       await expect(
-        page.getByRole("link", {
-          name: "Continue with Google in your browser",
-        }),
+        page.getByRole("link", { name: "Continue with Google" }),
       ).toHaveCount(0);
     });
   });
@@ -280,23 +285,20 @@ test.describe("in an app's built-in browser", () => {
     }) => {
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       await page.goto("/login?return_to=%2Fdata");
-      await expect(notice(page)).toContainText(
-        "Google doesn’t allow sign-in inside WeChat’s built-in browser",
+      // Nothing opens the browser here: the button opens the dialog alone.
+      await page.getByRole("button", { name: "Continue with Google" }).click();
+      await expect(dialog(page)).toHaveAccessibleName(
+        "Continue with Google in your browser",
       );
-      await expect(page.getByRole("link", { name: /^Open in / })).toHaveCount(
-        0,
+      await expect(dialog(page)).toContainText(
+        "Google doesn’t allow sign-in inside WeChat’s built-in browser, so copy this page’s link into your browser",
       );
-      await page
-        .getByRole("button", { name: "Continue with Google in your browser" })
-        .click();
       await expect(
-        page.getByRole("button", {
-          name: "Link copied: paste it into your browser",
-        }),
-      ).toBeVisible();
-      // The notice's own Copy link is untouched.
+        dialog(page).getByRole("link", { name: /^Open in / }),
+      ).toHaveCount(0);
+      await dialog(page).getByRole("button", { name: "Copy link" }).click();
       await expect(
-        page.getByRole("button", { name: "Copy link" }),
+        dialog(page).getByRole("button", { name: "Link copied" }),
       ).toBeVisible();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
         `${APP_ORIGIN}/login?return_to=%2Fdata&start=google`,
@@ -309,11 +311,10 @@ test.describe("in an app's built-in browser", () => {
         Object.defineProperty(navigator, "clipboard", { value: undefined }),
       );
       await page.goto("/login?return_to=%2Fdata");
-      await page
-        .getByRole("button", { name: "Continue with Google in your browser" })
-        .click();
+      await page.getByRole("button", { name: "Continue with Google" }).click();
+      await dialog(page).getByRole("button", { name: "Copy link" }).click();
       await expect(
-        page.getByText(
+        dialog(page).getByText(
           `Copy this address into your browser: ${APP_ORIGIN}/login?return_to=%2Fdata&start=google`,
         ),
       ).toBeVisible();
@@ -342,14 +343,14 @@ test.describe("in an app's built-in browser", () => {
 
   test("never shows in a browser of its own", async ({ page }) => {
     await page.goto("/login");
+    // Google starts here, with no link to another browser or dialog.
     await expect(
       page.getByRole("button", { name: "Continue with Google", exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByRole("link", { name: "Continue with Google in your browser" }),
+      page.getByRole("link", { name: "Continue with Google" }),
     ).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Create one" })).toBeVisible();
-    await expect(notice(page)).toHaveCount(0);
   });
 });
 

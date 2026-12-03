@@ -97,19 +97,13 @@ function RefusalText({ refused }: { refused: Refusal | null }) {
   );
 }
 
-/**
- * The sign-in page's email and password form: under the providers, or
- * first (`lead`) in an app's built-in browser, where it is the way that
- * never leaves the site, with Create an account as a button of its own.
- */
+/** The sign-in page's email and password form, under the providers. */
 export function PasswordSignIn({
   returnTo,
   disabled,
-  lead = false,
 }: {
   returnTo: string | null;
   disabled: boolean;
-  lead?: boolean;
 }) {
   const [email, setEmail] = useState(""),
     [password, setPassword] = useState("");
@@ -125,11 +119,9 @@ export function PasswordSignIn({
   const forgot = new URLSearchParams(email.includes("@") ? { email } : {});
   return (
     <>
-      {!lead && (
-        <p className="hf-gate-or" aria-hidden>
-          <span>or</span>
-        </p>
-      )}
+      <p className="hf-gate-or" aria-hidden>
+        <span>or</span>
+      </p>
       <form
         className="hf-gate-body hf-gate-form"
         aria-label="Sign in"
@@ -179,18 +171,9 @@ export function PasswordSignIn({
         >
           Sign in
         </Button>
-        {lead && (
-          <ButtonLink size="lg" to={`/login/sign-up?${q}`}>
-            Create an account
-          </ButtonLink>
-        )}
       </form>
       <p className="hf-gate-fine">
-        {!lead && (
-          <>
-            No account? <Link to={`/login/sign-up?${q}`}>Create one</Link>.{" "}
-          </>
-        )}
+        No account? <Link to={`/login/sign-up?${q}`}>Create one</Link>.{" "}
         <Link to={`/login/forgot?${forgot}`}>Forgot your password?</Link>
       </p>
     </>
