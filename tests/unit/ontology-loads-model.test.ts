@@ -377,16 +377,17 @@ describe("loads", () => {
     expect(loadRetry(refused, created, t + 9 * 60_000)).toEqual({
       kind: "starting",
     });
-    expect(
-      loadRetry(
-        job({
-          status: "queued",
-          error: "building the graph's indexes: rate_limit_unavailable",
-        }),
-        created,
-        t,
-      ),
-    ).toEqual({ kind: "starting" });
+    for (const code of ["tenant_not_provisioned", "rate_limit_unavailable"])
+      expect(
+        loadRetry(
+          job({
+            status: "queued",
+            error: `building the graph's indexes: ${code}`,
+          }),
+          created,
+          t,
+        ),
+      ).toEqual({ kind: "starting" });
     // Helix failing to read its own records of the database is not its start.
     for (const error of [
       "the ontology's database can't be reached; Helix will retry",

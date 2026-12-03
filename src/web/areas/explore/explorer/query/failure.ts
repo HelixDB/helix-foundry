@@ -72,6 +72,11 @@ const DATABASE_CODES: Record<string, FailureDescription> = {
     hint: "Its gateway can't reach it; it may be starting or failing over. This is a platform problem, not your query. Try again in a minute.",
     tone: "amber",
   },
+  tenant_not_provisioned: {
+    title: "The database isn't set up on its gateway yet",
+    hint: "This is a platform problem, not your query. Try again in a few minutes, and contact support if it keeps happening.",
+    tone: "amber",
+  },
   rate_limit_unavailable: {
     title: "The database's gateway is refusing queries",
     hint: "This is a platform problem, not your query. Try again in a few minutes, and contact support if it keeps happening.",

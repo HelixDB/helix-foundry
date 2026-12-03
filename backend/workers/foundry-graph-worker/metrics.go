@@ -19,7 +19,7 @@ var refreshLag = promauto.NewHistogram(prometheus.HistogramOpts{
 var startingRetries = promauto.NewCounter(prometheus.CounterOpts{
 	Name: "helix_foundry_graph_starting_retries_total",
 	Help: "Graph job attempts tried again soon, uncounted, because the gateway had not taken their new database on yet " +
-		"(rate_limit_unavailable) and none of their queries reached it.",
+		"(tenant_not_provisioned or rate_limit_unavailable) and none of their queries reached it.",
 })
 
 var loadDeletes = promauto.NewCounterVec(prometheus.CounterOpts{
