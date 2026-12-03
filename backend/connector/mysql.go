@@ -82,7 +82,9 @@ func (k *mysqlKind) Discover(ctx context.Context, src Source) (Discovery, error)
 	}
 
 	// TABLE_ROWS is InnoDB's sampled estimate, often off by half and cached
-	// for a day (information_schema_stats_expiry): a hint, never a count.
+	// for a day (information_schema_stats_expiry): a hint, never a count. A 0
+	// may be a table filled since the cache was taken, so it is no estimate,
+	// as Postgres's never-analyzed 0 is not.
 	tables := newTableSet()
 	if err := sqlRows(ctx, db, `SELECT TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES
 WHERE TABLE_SCHEMA=? AND TABLE_TYPE='BASE TABLE'`, []any{s.Database}, func(r *sql.Rows) error {
@@ -92,7 +94,7 @@ WHERE TABLE_SCHEMA=? AND TABLE_TYPE='BASE TABLE'`, []any{s.Database}, func(r *sq
 			return err
 		}
 		t := tables.table(name)
-		if estimate.Valid {
+		if estimate.Valid && estimate.Int64 > 0 {
 			t.EstimatedRows = &estimate.Int64
 		}
 		return nil

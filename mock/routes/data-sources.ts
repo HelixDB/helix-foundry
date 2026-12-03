@@ -2847,11 +2847,12 @@ const databaseTables = (db: DatabaseConnectorConfig) =>
       ? bigShop
       : shop;
 
-// A table as a test lists it, with the database's estimate of its rows.
+// A table as a test lists it, with the database's estimate of its rows: none
+// for an empty one, as neither database's 0 is an estimate.
 function dbTable(t: DbTable, kind: "postgres" | "mysql"): ConnectorTable {
   return {
     name: t.name,
-    estimatedRows: String(t.rows),
+    ...(t.rows > 0 ? { estimatedRows: String(t.rows) } : {}),
     columns: t.columns.map(
       ([name, pg, my, nullable]): ConnectorColumn => ({
         name,

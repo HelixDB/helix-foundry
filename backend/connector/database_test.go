@@ -139,21 +139,19 @@ func TestMySQLConnector(t *testing.T) {
 		assertCustomersAndOrders(t, d)
 	})
 	// InnoDB always estimates, 0 for an empty table; ANALYZE refreshes the
-	// estimate information_schema caches.
+	// estimate information_schema caches. A 0 may be a cached estimate of a
+	// table filled since, so it is no estimate.
 	t.Run("reports each table's row estimate", func(t *testing.T) {
 		database := mysqlFixture(t)
-		seedMySQL(t, database, "INSERT INTO customers VALUES (1, 'a@x'), (2, 'b@x'); INSERT INTO orders VALUES (1, 1, 5), (2, 2, 7), (3, 1, 9); ANALYZE TABLE customers, orders")
+		seedMySQL(t, database, "INSERT INTO customers VALUES (1, 'a@x'), (2, 'b@x'); INSERT INTO orders VALUES (1, 1, 5), (2, 2, 7), (3, 1, 9); ANALYZE TABLE customers, orders, notes")
 		d, err := discoverDatabase(t, kindOf(t, local, "mysql"), base(database), "helix")
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, table := range d.Tables {
-			if table.EstimatedRows == nil {
-				t.Fatalf("%s has no estimate", table.Name)
-			}
-		}
-		if orders := findTable(t, d, "orders"); *orders.EstimatedRows < 1 {
-			t.Fatalf("orders estimate = %d", *orders.EstimatedRows)
+		customers, orders, notes := findTable(t, d, "customers"), findTable(t, d, "orders"), findTable(t, d, "notes")
+		if customers.EstimatedRows == nil || *customers.EstimatedRows < 1 || orders.EstimatedRows == nil || *orders.EstimatedRows < 1 ||
+			notes.EstimatedRows != nil {
+			t.Fatalf("estimates: customers %v, orders %v, notes %v", customers.EstimatedRows, orders.EstimatedRows, notes.EstimatedRows)
 		}
 	})
 	// A chosen table must exist, so a typo fails at setup rather than at the first sync.
