@@ -268,9 +268,10 @@ type PlanVersion struct{ OntologyTOML, MappingsTOML string }
 // source last synced, by source id: the answer of the `measures` read, as the worker's phase B asks it.
 type PlanReader func(v PlanVersion, asked string, syncs map[string]string) (json.RawMessage, error)
 
-// attachInputs gives rec the plan answer and the inputs of the loads it was measured over, from the last phase's
-// dump of the ontology's versions, loads and sources, and names every table's source src_<table> (the ids hash the
-// connector's id, which differs on every stack run) so that a recording made again is the same file.
+// attachInputs gives rec the plan answer and the inputs of the loads it was measured over, from the dumped versions,
+// loads and sources of the ontology (last: the last phase's, and what earlier phases held of loads since removed), and
+// names every table's source src_<table> (the ids hash the connector's id, which differs on every stack run) so that
+// a recording made again is the same file.
 func attachInputs(rec *Recording, last Phase, plan PlanReader) error {
 	versions := map[string]dumpVersion{}
 	for _, v := range last.Versions {
@@ -972,7 +973,42 @@ func Assemble(dir string, idx Index, plan PlanReader) (map[string]Recording, err
 			}
 		}
 		if len(last.Loads) > 0 {
-			if err := attachInputs(&rec, last, plan); err != nil {
+			// an ontology retains its newest loads only (foundry.graph.retain_loads), so a recording of more loads than
+			// that has runs on loads the last phase's dump no longer holds: each is read from the last phase that held it
+			inputs := Phase{Versions: slices.Clone(last.Versions), Loads: slices.Clone(last.Loads), Sources: slices.Clone(last.Sources), Sets: slices.Clone(last.Sets)}
+			heldLoads, heldVersions := map[string]bool{}, map[string]bool{}
+			for _, l := range inputs.Loads {
+				heldLoads[l.ID] = true
+			}
+			for _, v := range inputs.Versions {
+				heldVersions[v.ID] = true
+			}
+			for _, p := range slices.Backward(phases[:len(phases)-1]) {
+				gone := map[string]bool{}
+				for _, l := range p.Loads {
+					if !heldLoads[l.ID] {
+						heldLoads[l.ID], gone[l.ID] = true, true
+						inputs.Loads = append(inputs.Loads, l)
+					}
+				}
+				for _, src := range p.Sources {
+					if gone[src.LoadID] {
+						inputs.Sources = append(inputs.Sources, src)
+					}
+				}
+				for _, set := range p.Sets {
+					if gone[set.LoadID] {
+						inputs.Sets = append(inputs.Sets, set)
+					}
+				}
+				for _, v := range p.Versions {
+					if !heldVersions[v.ID] {
+						heldVersions[v.ID] = true
+						inputs.Versions = append(inputs.Versions, v)
+					}
+				}
+			}
+			if err := attachInputs(&rec, inputs, plan); err != nil {
 				return nil, err
 			}
 		}

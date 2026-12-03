@@ -694,6 +694,84 @@ func TestAssembleHoldsThePlanAndLoadsOfEachEarlierRun(t *testing.T) {
 	}
 }
 
+// An ontology retains its newest loads only, so a recording of more loads than that has an earlier run whose load the
+// last phase's dump no longer holds: its version, tables and syncs are read from the last phase that still held it.
+func TestAssembleHoldsTheLoadsTheLastPhaseNoLongerHolds(t *testing.T) {
+	const connector = "01CONNECTOR"
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	measuresOn := func(load, asked string) string {
+		return strings.NewReplacer(`"load1"`, `"`+load+`"`, `"load0"`, `"loadZ"`, `"asked_on":"2026-11-03"`, `"asked_on":"`+asked+`"`).Replace(dumpMeasureLine)
+	}
+	runOf := func(load, asked, version string, rev int) string {
+		return fmt.Sprintf(`{"id":"r-%s","load_id":"%s","load_rev":%d,"version_id":"%s","asked_on":"%s","status":"published","coverage":{}}`, load, load, rev, version, asked)
+	}
+	loadOf := func(load, version, table string) string {
+		return `{"id":"` + load + `","version_id":"` + version + `","input":{"tables":[{"connector_id":"` + connector + `","table":"` + table + `"}]},"marked":1,"enriched":0}`
+	}
+	sourceOf := func(load, table, synced string) string {
+		return `{"load_id":"` + load + `","connector_id":"` + connector + `","table":"` + table + `","synced_at":"` + synced + ` 10:00:00.000000"}`
+	}
+	// the first phase holds loadA under vA; by the second, a stale copy of loadA's rows is still held; the last holds
+	// neither loadA nor its version
+	write("a.measures.jsonl", measuresOn("loadA", "2026-10-13"))
+	write("a.runs.jsonl", runOf("loadA", "2026-10-13", "vA", 5))
+	write("a.versions.jsonl", `{"id":"vA","ontology_toml":"first","mappings_toml":"m"}`)
+	write("a.loads.jsonl", loadOf("loadA", "vA", "old"))
+	write("a.sources.jsonl", sourceOf("loadA", "old", "2026-10-01"))
+	write("b.measures.jsonl", measuresOn("loadB", "2026-10-27"))
+	write("b.runs.jsonl", runOf("loadB", "2026-10-27", "vB", 6))
+	write("b.versions.jsonl", `{"id":"vA","ontology_toml":"a","mappings_toml":"m"}`+"\n"+`{"id":"vB","ontology_toml":"b","mappings_toml":"m"}`)
+	write("b.loads.jsonl", loadOf("loadA", "vA", "crm")+"\n"+loadOf("loadB", "vB", "accounts"))
+	write("b.sources.jsonl", sourceOf("loadA", "crm", "2026-10-13")+"\n"+sourceOf("loadB", "accounts", "2026-10-27"))
+	write("b.sets.jsonl", `{"load_id":"loadA","set_id":"01SET"}`)
+	write("p.measures.jsonl", measuresOn("loadC", "2026-11-03"))
+	write("p.runs.jsonl", runOf("loadC", "2026-11-03", "vC", 7))
+	write("p.versions.jsonl", `{"id":"vB","ontology_toml":"b","mappings_toml":"m"}`+"\n"+`{"id":"vC","ontology_toml":"c","mappings_toml":"m"}`)
+	write("p.loads.jsonl", loadOf("loadB", "vB", "contacts")+"\n"+loadOf("loadC", "vC", "accounts"))
+	write("p.sources.jsonl", sourceOf("loadB", "contacts", "2026-10-28")+"\n"+sourceOf("loadC", "accounts", "2026-11-03"))
+	write("index.json", `{"fixture":"acme","recordings":[{"name":"w","phases":["a","b","p"]}]}`)
+	idx, err := LoadIndex(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type call struct{ ontology, day string }
+	var calls []call
+	var syncs []map[string]string
+	plan := func(v PlanVersion, day string, s map[string]string) (json.RawMessage, error) {
+		calls, syncs = append(calls, call{v.OntologyTOML, day}), append(syncs, s)
+		return json.RawMessage(`{"kind":"measures","measures":[],"fills":{},"ends":{"Account":"` + day + `"},"preds":[],"left_out":0,"refused":[]}`), nil
+	}
+	recs, err := Assemble(dir, idx, plan)
+	if err != nil {
+		t.Fatalf("a load the last phase no longer holds is read from the last phase that held it: %v", err)
+	}
+	r := recs["w"]
+	if want := []call{{"c", "2026-11-03"}, {"a", "2026-10-13"}, {"b", "2026-10-27"}}; !slices.Equal(calls, want) {
+		t.Fatalf("the removed load is planned over its version as the last phase that held it dumped it: %v", calls)
+	}
+	if got := syncs[1]; len(got) != 1 || got[ontologyagentSource(connector, "crm")] != "2026-10-13" {
+		t.Fatalf("and over the snapshots that phase dumped of it, no earlier phase's: %v", got)
+	}
+	if got := syncs[2]; len(got) != 1 || got[ontologyagentSource(connector, "contacts")] != "2026-10-28" {
+		t.Fatalf("a load the last phase holds is read from the last phase alone: %v", got)
+	}
+	first := r.Loads[r.Earlier[0].LoadID]
+	if first.Version == "" || !slices.Equal(first.Tables, []string{"src_crm"}) || !slices.Equal(first.Synced, []string{"src_crm"}) || !slices.Equal(first.Sets, []string{"set-1"}) {
+		t.Fatalf("the removed load's inputs are held: %+v", r.Loads)
+	}
+	if second := r.Loads[r.Earlier[1].LoadID]; !slices.Equal(second.Tables, []string{"src_contacts"}) {
+		t.Fatalf("a load the last phase holds keeps the last phase's inputs: %+v", second)
+	}
+	if len(r.Loads) != 3 {
+		t.Fatalf("each run's load is held once: %+v", r.Loads)
+	}
+}
+
 // A variant's new subjects are the dry run's entities, named by the engine's id (sC-00008); the planted intent is a set
 // of domains. The recording tells the domain of an entity by the lead the stack made of it (its subject_id and the
 // identity its body carries), and the run a variant was first pending in by the phases' goal rows.

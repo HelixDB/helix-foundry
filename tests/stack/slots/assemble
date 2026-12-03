@@ -15,6 +15,8 @@ dir=$(mktemp -d); c=$(docker create "${FOUNDRY_AGENT_IMAGE:-dd/ontology-agent:fi
 docker cp "$c:/usr/local/bin/ontology-agent" "$dir/ontology-agent" >/dev/null; docker rm "$c" >/dev/null
 # a model path's Acme recording is written to testdata/acme-model, as the recorder's own assembling does
 ai=none; case $keep in *-model*) ai=model ;; esac
-(cd "$w/backend" && go run ./cmd/findings-eval record --dump ../test-results/findings-record --ai "$ai" --engine "$dir/ontology-agent")
+# the 5k fund's recording is named 5k.*, as the recorder names it (scripts/findings-record.sh)
+prefix=; case $keep in *-5k*) prefix=--prefix=5k ;; esac
+(cd "$w/backend" && go run ./cmd/findings-eval record --dump ../test-results/findings-record --ai "$ai" --engine "$dir/ontology-agent" $prefix)
 rm -rf "$k/testdata-assembled"; cp -r "$w/backend/findings/testdata" "$k/testdata-assembled"; rm -rf "$dir"
 echo "assembled: $k/testdata-assembled"
