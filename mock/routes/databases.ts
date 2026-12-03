@@ -42,8 +42,8 @@ import { manages, queryReads } from "./workspaces";
 //   access (./workspaces.ts queryReads); a cluster reference is refused, as
 //   the broker refuses a shared cluster's.
 // - `{"startingQueries": {"<slug>": n}}`: that database refuses its next n
-//   requests with the gateway's 503 rate_limit_unavailable, as a database
-//   does until the gateway has its rate limit: n reads, and an attempt of a load
+//   requests with the gateway's 503 tenant_not_provisioned, as a database
+//   does until the gateway has its keys: n reads, and an attempt of a load
 //   for each it starts (./loads.ts).
 
 type Knobs = {
@@ -215,10 +215,10 @@ export function gatedQueries(): string | undefined {
   return knobs.helixGate && GATED_QUERY_MESSAGES[knobs.helixGate];
 }
 
-/** The gateway's answer while it has no rate limit for a database. */
-export const RATE_LIMIT_UNAVAILABLE = {
-  error: "rate_limit_unavailable",
-  msg: "tenant rate limit is unavailable",
+/** The gateway's answer while its keys don't list a database yet. */
+export const TENANT_NOT_PROVISIONED = {
+  error: "tenant_not_provisioned",
+  msg: "this database is not provisioned on the gateway yet; retry shortly",
 };
 
 /** Hooks the loads run before a database is read: they write as they go. */
@@ -453,7 +453,7 @@ export const databaseRoutes: MockRoute[] = [
       if (gated) return fail("FAILED_PRECONDITION", gated);
       beforeRead.forEach((hook) => hook(t.id));
       const answer = startingRefuses(t.id)
-        ? { status: 503, body: RATE_LIMIT_UNAVAILABLE }
+        ? { status: 503, body: TENANT_NOT_PROVISIONED }
         : runQuery(tenantGraph(t.id), request);
       return ok({
         responseJson: Buffer.from(JSON.stringify(answer.body), "utf8").toString(

@@ -14,9 +14,10 @@
 // attempt ends, or its lease may lapse, nothing more reaches the database
 // through it, so a replacement worker is never a second writer.
 //
-// A query the gateway turns away before running it, rate limited (429) or
-// with no limit it can charge (503 rate_limit_unavailable: the tenant's not
-// loaded yet, or the limiter unreachable), is sent again with backoff for a
+// A query the gateway turns away before running it, rate limited (429), for
+// a tenant it has not taken on (503 tenant_not_provisioned) or with no limit
+// it can charge (503 rate_limit_unavailable: the tenant's limit not loaded yet,
+// or the limiter unreachable), is sent again with backoff for a
 // while before the refusal reaches the agent: it never ran, so it can't apply
 // twice, and a bucket refills, or a gateway pod loads the tenant's
 // limits.json, in the meantime more often than not. A proxy whose attempt
@@ -79,7 +80,7 @@ const (
 
 var admissionRetries = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "helix_foundry_graph_proxy_admission_retries_total",
-	Help: "Queries the graph proxy sent again after the gateway turned them away before running them, by reason: rate_limited or rate_limit_unavailable.",
+	Help: "Queries the graph proxy sent again after the gateway turned them away before running them, by reason: rate_limited, tenant_not_provisioned or rate_limit_unavailable.",
 }, []string{"reason"})
 
 // passThrough are the client headers forwarded: the agent asks for the writer
@@ -167,12 +168,14 @@ type Proxy struct {
 	// answered it other than by turning it away, or its answer never came.
 	reached atomic.Bool
 	// unknownTenant is set once the agent was answered that the gateway has
-	// not taken the database on (rate_limit_unavailable).
+	// not taken the database on (tenant_not_provisioned or
+	// rate_limit_unavailable).
 	unknownTenant atomic.Bool
 }
 
 // Starting reports whether the gateway turned a query away because it has
-// not taken the database on yet (503 rate_limit_unavailable, past
+// not taken the database on yet (503 tenant_not_provisioned or
+// rate_limit_unavailable, past
 // admissionWait), as it answers for a new database's first minutes, while
 // no query reached the database. Such an attempt left nothing in flight to
 // settle: it can be tried again as soon as the database may take queries,
@@ -241,7 +244,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch refusal, reached := f.forward(r.Context(), w, refuse, p.binding, body, extra, p.stillBound); {
 	case reached:
 		p.reached.Store(true)
-	case refusal == unknownTenant:
+	case refusal == tenantNotProvisioned || refusal == rateLimitUnavailable:
 		p.unknownTenant.Store(true)
 	}
 }
@@ -359,14 +362,18 @@ func (f forwarder) forward(ctx context.Context, w http.ResponseWriter, refuse fu
 	return refusal, refusal == ""
 }
 
-// unknownTenant is the gateway's refusal of a tenant it has no limit loaded
-// for: a new database it has not taken on yet, or a limiter it can't reach.
-const unknownTenant = "rate_limit_unavailable"
+// The gateway's 503 refusals of a tenant it can't admit yet. It answers
+// tenant_not_provisioned for a tenant its keys do not list, a new database
+// whose access has not synced. It answers rate_limit_unavailable for a listed
+// tenant whose limit a pod has not loaded, or when it can't reach its limiter.
+const (
+	tenantNotProvisioned = "tenant_not_provisioned"
+	rateLimitUnavailable = "rate_limit_unavailable"
+)
 
 // admissionRefusal names why the gateway turned a query away before running
-// it: rate_limited, or rate_limit_unavailable (unknownTenant) when it has no
-// limit loaded for the tenant or can't reach its limiter. It is empty for any
-// other answer, which may come from a query that ran.
+// it: rate_limited, tenant_not_provisioned, or rate_limit_unavailable. It is
+// empty for any other answer, which may come from a query that ran.
 func admissionRefusal(resp helixgateway.Response) string {
 	switch resp.StatusCode {
 	case http.StatusTooManyRequests:
@@ -375,7 +382,8 @@ func admissionRefusal(resp helixgateway.Response) string {
 		var refusal struct {
 			Error string `json:"error"`
 		}
-		if json.Unmarshal(resp.Body, &refusal) == nil && refusal.Error == unknownTenant {
+		if json.Unmarshal(resp.Body, &refusal) == nil &&
+			(refusal.Error == tenantNotProvisioned || refusal.Error == rateLimitUnavailable) {
 			return refusal.Error
 		}
 	}

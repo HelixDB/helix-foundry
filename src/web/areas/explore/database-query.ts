@@ -341,6 +341,8 @@ const MESSAGES = {
     "The gateway can’t reach this database (backend_unavailable). It may be starting or failing over. Try again in a few minutes.",
   gatewayRefusing:
     "This database’s gateway is refusing queries (rate_limit_unavailable). Try again in a few minutes.",
+  gatewayNotProvisioned:
+    "This database isn’t set up on its gateway yet (tenant_not_provisioned). Try again in a few minutes.",
   platformAuthorization:
     "The database rejected the Helix platform’s own credentials. This is a problem on Helix’s side. Try again later or contact support.",
   databaseInternal:
@@ -498,6 +500,8 @@ function databaseMessage(
       return MESSAGES.backendUnavailable;
     case "rate_limit_unavailable":
       return MESSAGES.gatewayRefusing;
+    case "tenant_not_provisioned":
+      return MESSAGES.gatewayNotProvisioned;
     case "internal_error":
       return MESSAGES.databaseInternal;
   }
@@ -638,13 +642,15 @@ export function mayBeStarting(
 
 /**
  * Whether the gateway answered as it does for a tenant it hasn't taken on
- * yet: 503 `rate_limit_unavailable` (no rate limit for it yet). The broker's
- * platform key is cluster-scoped, so a new tenant passes the gateway's key
- * check and is stopped only at its rate limiter. Every other answer (401, 403,
- * `backend_unavailable`) is about the platform or the shared cluster, not
- * the database's age, and stays the failure it is.
+ * yet: 503 `tenant_not_provisioned` (its keys don't list the tenant yet), or
+ * 503 `rate_limit_unavailable` (a gateway pod hasn't loaded its rate limit
+ * yet). The broker's platform key is cluster-scoped, so it is never refused
+ * as a key. Every other answer (401, 403, `backend_unavailable`) is about the
+ * platform or the shared cluster, not the database's age, and stays the
+ * failure it is.
  *
  * @example
+ * isNewDatabaseAnswer({ kind: "database", status: 503, code: "tenant_not_provisioned", ... }); // true
  * isNewDatabaseAnswer({ kind: "database", status: 503, code: "rate_limit_unavailable", ... }); // true
  * isNewDatabaseAnswer({ kind: "database", status: 503, code: "backend_unavailable", ... }); // false
  */
@@ -652,7 +658,8 @@ export function isNewDatabaseAnswer(failure: DatabaseQueryFailure): boolean {
   return (
     failure.kind === "database" &&
     failure.status === 503 &&
-    failure.code === "rate_limit_unavailable"
+    (failure.code === "tenant_not_provisioned" ||
+      failure.code === "rate_limit_unavailable")
   );
 }
 
@@ -698,7 +705,8 @@ export function startingOr(
  * What the WFE's refusal of a typed read (.../loads/{id}:read) says of the
  * database, when it says anything: its queries are paused, or, within a new
  * database's window, the reader couldn't read it (503: the gateway's
- * rate_limit_unavailable reaches the WFE only as a failed read). Null for
+ * tenant_not_provisioned or rate_limit_unavailable reaches the WFE only as a
+ * failed read). Null for
  * anything else, which keeps the WFE's own words.
  *
  * @example

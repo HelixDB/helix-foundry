@@ -126,7 +126,7 @@ export const mock = {
     // for a member who can't read the database's project.
     ontologyDatabaseHidden?: boolean;
     // The database with that slug refuses its next n requests with the
-    // gateway's 503 rate_limit_unavailable, as a new database does.
+    // gateway's 503 tenant_not_provisioned, as a new database does.
     startingQueries?: Record<string, number>;
     // The next n load ingests find an index still building.
     indexesPending?: number;

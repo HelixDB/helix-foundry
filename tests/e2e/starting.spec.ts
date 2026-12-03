@@ -11,7 +11,7 @@ import {
 } from "./support/mock";
 
 // A new database the gateway hasn't taken on yet answers reads with 503
-// rate_limit_unavailable for its first minutes. Within 15 minutes of its
+// tenant_not_provisioned for its first minutes. Within 15 minutes of its
 // ontology's creation the pages say it is starting and read it again by
 // themselves until it answers; an older ontology's database answering so
 // keeps the error card. A database of any age still building its indexes
@@ -95,7 +95,7 @@ test("says a new database is starting, and shows what it holds once it answers",
     .poll(async () => (await mock.settings()).startingQueries?.sandbox)
     .toBe(0);
   await expect(starting).toBeVisible();
-  await expect(page.getByText(/refusing queries/)).toHaveCount(0);
+  await expect(page.getByText(/isn't set up on its gateway/)).toHaveCount(0);
   await expect(page.locator("#main").getByRole("alert")).toHaveCount(0);
 
   // It reads again by itself, 5 s later, and shows what the database holds.
@@ -116,12 +116,12 @@ test("keeps the error card for an older ontology's database", async ({
   await mock.configure({ startingQueries: { contracts: 1 } });
   await page.goto("/explore/ont_acme_contracts/records");
   await expect(
-    page.getByText("The database's gateway is refusing queries"),
+    page.getByText("The database isn't set up on its gateway yet"),
   ).toBeVisible();
   await expect(page.getByText("Your new database is starting")).toHaveCount(0);
   await page.waitForTimeout(6_000);
   await expect(
-    page.getByText("The database's gateway is refusing queries"),
+    page.getByText("The database isn't set up on its gateway yet"),
   ).toBeVisible();
   await page.getByRole("button", { name: "Retry" }).click();
   await expect(page.getByRole("list", { name: "Types" })).toBeVisible();

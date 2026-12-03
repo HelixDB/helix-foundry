@@ -2359,8 +2359,8 @@ export function jobBadge(
  * the database's first minutes (mayBeStarting, from its ontology's
  * creation); otherwise why it failed.
  * The worker words a write the gateway refused as starting
- * (rate_limit_unavailable) as any refused write, so the words alone can't
- * tell; the window can.
+ * (tenant_not_provisioned or rate_limit_unavailable) as any refused write,
+ * so the words alone can't tell; the window can.
  */
 export type LoadRetry =
   | { kind: "indexing" }
@@ -2374,7 +2374,8 @@ const STILL_INDEXING = /still indexing/i;
 // The worker's words for an attempt the database refused. Its "database
 // can't be reached" is about Helix's own records of the database (it never
 // asks the gateway), so it is not the database starting.
-const AT_THE_DATABASE = /rate_limit_unavailable|database refused a write/i;
+const AT_THE_DATABASE =
+  /tenant_not_provisioned|rate_limit_unavailable|database refused a write/i;
 
 /**
  * What a load waiting to be tried again says; null for one that isn't.
