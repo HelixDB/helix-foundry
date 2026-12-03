@@ -443,25 +443,29 @@ func TestGoogleConnector(t *testing.T) {
 		}
 	})
 	// What the token endpoint says of the user or the key is the same for every scope.
+	// Only a key Google rejects is an AuthError, which a sync fails for good.
 	for name, tc := range map[string]struct {
 		status        int
 		answer, words string
+		rejected      bool
 	}{
 		// A 429 or a 5xx is retried, then refused.
 		"an unknown user": {http.StatusBadRequest, `{"error":"invalid_grant","error_description":"Invalid email or User ID"}`,
-			"Google has no user ada@acme.com, or the service account may not act as them; check the email"},
+			"Google has no user ada@acme.com, or the service account may not act as them; check the email", false},
 		"a user the grant names": {http.StatusBadRequest, `{"error":"invalid_grant","error_description":"Not a valid user: Ada@Acme.com"}`,
-			"Google has no user ada@acme.com, or the service account may not act as them; check the email"},
+			"Google has no user ada@acme.com, or the service account may not act as them; check the email", false},
 		"a deleted key": {http.StatusBadRequest, `{"error":"invalid_grant","error_description":"Invalid JWT Signature."}`,
-			"Google rejected this service account key; check it and paste it again"},
+			"Google rejected this service account key; check it and paste it again", true},
 		"a deleted service account": {http.StatusUnauthorized, `{"error":"invalid_client","error_description":"The OAuth client was not found."}`,
-			"Google rejected this service account key; check it and paste it again"},
+			"Google rejected this service account key; check it and paste it again", true},
+		"a clock out of step": {http.StatusBadRequest, `{"error":"invalid_grant","error_description":"Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim."}`,
+			"Google refused the service account a token (invalid_grant); check its key and domain-wide delegation", false},
 		"another refusal": {http.StatusBadRequest, `{"error":"access_denied","error_description":"Requested client not authorized."}`,
-			"Google refused the service account a token (access_denied); check its key and domain-wide delegation"},
+			"Google refused the service account a token (access_denied); check its key and domain-wide delegation", false},
 		"a refusal that is not JSON": {http.StatusBadRequest, `<html>Bad request</html>`,
-			"Google refused the service account a token (400 Bad Request); check its key and domain-wide delegation"},
-		"an outage":    {http.StatusServiceUnavailable, `{}`, "could not reach Google; try again"},
-		"a rate limit": {http.StatusTooManyRequests, `{"error":"rate_limit_exceeded"}`, "could not reach Google; try again"},
+			"Google refused the service account a token (400 Bad Request); check its key and domain-wide delegation", false},
+		"an outage":    {http.StatusServiceUnavailable, `{}`, "could not reach Google; try again", false},
+		"a rate limit": {http.StatusTooManyRequests, `{"error":"rate_limit_exceeded"}`, "could not reach Google; try again", false},
 	} {
 		t.Run("refuses "+name+" at the token endpoint", func(t *testing.T) {
 			noBackoff(t)
@@ -469,8 +473,13 @@ func TestGoogleConnector(t *testing.T) {
 			w := &googleWorkspace{routes: googleProbed(t), tokens: map[string]func() (int, string){
 				googleDirectory.scope: answer, googleDrive.scope: answer, googleCalendar.scope: answer,
 			}}
-			if _, err := googleAt(t, w).Discover(ctx, googleSource()); refusalOf(err) != tc.words {
+			_, err := googleAt(t, w).Discover(ctx, googleSource())
+			if refusalOf(err) != tc.words {
 				t.Fatalf("Discover error = %v, want %q", err, tc.words)
+			}
+			var rejected *AuthError
+			if errors.As(err, &rejected) != tc.rejected {
+				t.Fatalf("Discover error = %v, AuthError %t, want %t", err, !tc.rejected, tc.rejected)
 			}
 			exchanges := 1
 			if tc.status == http.StatusTooManyRequests || tc.status >= 500 {
@@ -516,8 +525,13 @@ func TestGoogleConnector(t *testing.T) {
 			routes := googleProbed(t)
 			routes["/drive/v3/files"] = tc.answer
 			w := &googleWorkspace{routes: routes}
-			if _, err := googleAt(t, w).Discover(ctx, googleSource()); refusalOf(err) != tc.words {
+			_, err := googleAt(t, w).Discover(ctx, googleSource())
+			if refusalOf(err) != tc.words {
 				t.Fatalf("Discover error = %v, want %q", err, tc.words)
+			}
+			var rejected *AuthError
+			if errors.As(err, &rejected) != tc.rejected {
+				t.Fatalf("Discover error = %v, AuthError %t, want %t", err, !tc.rejected, tc.rejected)
 			}
 			// A rate limit or an outage is retried; a 401 once, under a new token.
 			probes, exchanges := 1+maxRetries, 1
