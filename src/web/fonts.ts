@@ -13,8 +13,9 @@ import localFont from "next/font/local";
  * emphasis in a rendered Markdown document) is the browser's bold made from
  * 400 italic: rare enough not to preload a face for. Each file is cut to the
  * Latin script and the punctuation, arrows and symbols the app writes
- * (U+0000-024F, U+0300-036F, U+1E00-1EFF, U+2000-206F and a few signs),
- * about 15 KB a face; any other character falls back to the system
+ * (U+0000-024F, U+0300-036F, U+1E00-1EFF, U+2000-206F, the block elements
+ * U+2580-259F, such as the streaming caret's ▍, and a few signs), about
+ * 15 KB a face; any other character falls back to the system
  * monospace. Without the metric-adjusted
  * Arial next/font adds by default, workspace.css's `ui-monospace, Menlo, …`
  * is the fallback, so a late face swaps one monospace for another and text

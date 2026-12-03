@@ -21,10 +21,19 @@ const files = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)],
   );
+// Each source's text, a stylesheet's escapes (`content: "\258D"`) written
+// out as the characters they draw.
 const sources = ["src/web", "src/shared", "src/app"]
   .flatMap((d) => files(join(ROOT, d)))
   .filter((f) => /\.(tsx?|css)$/.test(f))
-  .map((f) => readFileSync(f, "utf8"));
+  .map((f) => {
+    const text = readFileSync(f, "utf8");
+    return f.endsWith(".css")
+      ? text.replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_, hex: string) =>
+          String.fromCodePoint(parseInt(hex, 16)),
+        )
+      : text;
+  });
 
 /** The code points a WOFF2 file's cmap maps to a glyph. */
 function woff2Coverage(file: string): Set<number> {
@@ -131,9 +140,10 @@ describe("Helix Mono", () => {
   });
 
   it("has a glyph in every face for each character the app writes", () => {
-    // In regular expressions and a doc comment's example, never shown; and
-    // ↵, which Helix Mono never had (the system monospace draws it).
-    const NOT_SHOWN = new Set(["σ", "ς", "\u202e", "\u036f", "↵"]);
+    // In regular expressions and a doc comment's example, never shown; ↵,
+    // which Helix Mono never had (the system monospace draws it); and the
+    // word joiner, which draws nothing.
+    const NOT_SHOWN = new Set(["σ", "ς", "\u202e", "\u036f", "↵", "\u2060"]);
     const written = new Set(
       sources.flatMap((s) =>
         [...s].filter((ch) => ch.codePointAt(0)! > 0x7e && !NOT_SHOWN.has(ch)),
@@ -151,6 +161,8 @@ describe("Helix Mono", () => {
         expect(covered.has(ch.codePointAt(0)!), `${face.file} ${ch}`).toBe(
           true,
         );
+      // The streaming caret, which only a stylesheet's escape writes.
+      expect(covered.has(0x258d), `${face.file} ▍`).toBe(true);
       // Cut: no Cyrillic, nor box drawing.
       expect(covered.has(0x0416) || covered.has(0x2500), face.file).toBe(false);
     }
