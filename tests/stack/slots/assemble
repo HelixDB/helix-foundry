@@ -18,5 +18,6 @@ ai=none; case $keep in *-model*) ai=model ;; esac
 # the 5k fund's recording is named 5k.*, as the recorder names it (scripts/findings-record.sh)
 prefix=; case $keep in *-5k*) prefix=--prefix=5k ;; esac
 (cd "$w/backend" && go run ./cmd/findings-eval record --dump ../test-results/findings-record --ai "$ai" --engine "$dir/ontology-agent" $prefix)
-rm -rf "$k/testdata-assembled"; cp -r "$w/backend/findings/testdata" "$k/testdata-assembled"; rm -rf "$dir"
+# the keep is the slot container's (root's)
+sudo rm -rf "$k/testdata-assembled"; sudo cp -r "$w/backend/findings/testdata" "$k/testdata-assembled"; sudo chown -R "$USER:$USER" "$k/testdata-assembled"; rm -rf "$dir"
 echo "assembled: $k/testdata-assembled"
