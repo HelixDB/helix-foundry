@@ -179,7 +179,11 @@ export const cancelAgentTurn = (ws: string, turnId: string) =>
 export const deleteAgentThread = (ws: string, id: string) =>
   api(`${at(ws)}/threads/${enc(id)}`, undefined, "DELETE");
 
-/** Runs the action as shown: its payload's hash. The agent goes on from it in `continuation`. */
+/**
+ * Runs the action as shown: its payload's hash. The agent goes on from it in
+ * `continuation`, a turn this browser follows as its own, so the questions
+ * it asks count (founderAsked).
+ */
 export async function executeAgentAction(ws: string, a: FoundryAgentAction) {
   const r = await api<AgentActionResponse>(
     `${at(ws)}/actions/${enc(a.id)}:execute`,
@@ -195,6 +199,7 @@ export async function executeAgentAction(ws: string, a: FoundryAgentAction) {
       outcome: status,
       target_named_by_user: !!a.targetNamedByUser,
     });
+  jobStarted({ job: "agent_turn", continued: true }, r.continuation?.id, false);
   return r;
 }
 

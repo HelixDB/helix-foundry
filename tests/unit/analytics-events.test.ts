@@ -497,6 +497,20 @@ describe("Founder's events", () => {
     ]);
   });
 
+  it("follows the turn a run goes on in as this browser's, once it ran", async () => {
+    call.mockResolvedValueOnce({
+      action: { ...action, status: "succeeded" },
+      continuation: { id: "turn_c" },
+    });
+    await executeAgentAction("ws", action);
+    call.mockResolvedValueOnce({ action: { ...action, status: "dismissed" } });
+    await executeAgentAction("ws", action);
+    expect(vi.mocked(jobStarted).mock.calls).toEqual([
+      [{ job: "agent_turn", continued: true }, "turn_c", false],
+      [{ job: "agent_turn", continued: true }, undefined, false],
+    ]);
+  });
+
   it("reports where Founder runs once chosen, and its helpers paired and revoked, never when refused", async () => {
     call.mockResolvedValueOnce({ runtime: { runtime: "claude_code" } });
     expect(await setAgentRuntime("ws", "claude_code")).toEqual({

@@ -849,7 +849,11 @@ export type Started =
   | { job: "question"; sample?: SampleJob; via?: "founder" }
   // A message to the Assistant, from the section it was sent in, and where
   // its thread runs.
-  | { job: "agent_turn"; section: AgentSection; runtime: AgentRuntime };
+  | { job: "agent_turn"; section: AgentSection; runtime: AgentRuntime }
+  // The turn the agent goes on in after a card this browser ran: no
+  // message, so neither its start nor its end is a message's turn's event,
+  // but the questions it asks are this browser's (founderAsked).
+  | { job: "agent_turn"; continued: true };
 type Job = Started["job"];
 /** The sample's job: `since`, when its database was connected (Helix's time). */
 export type SampleJob = { since?: string };
@@ -982,7 +986,9 @@ function reportStart(s: Started) {
         via: s.via === "founder" ? "founder" : "site",
       });
     case "agent_turn":
-      return trackEvent("agent_turn_started", { section: s.section });
+      return "continued" in s
+        ? undefined
+        : trackEvent("agent_turn_started", { section: s.section });
   }
 }
 
@@ -991,12 +997,13 @@ function agentTurnEnded(
   t: Seen["agent_turn"],
   status: AnalyticsEvents["agent_turn_ended"]["status"],
 ): Record<string, EndedTurn> | void {
-  trackEvent("agent_turn_ended", {
-    runtime: runtimeOf(p),
-    section: sectionOf(p),
-    status,
-    steps: t.steps || 0,
-  });
+  if (!("continued" in p && p.continued === true))
+    trackEvent("agent_turn_ended", {
+      runtime: runtimeOf(p),
+      section: sectionOf(p),
+      status,
+      steps: t.steps || 0,
+    });
   if (t.id)
     return {
       [t.id]: {

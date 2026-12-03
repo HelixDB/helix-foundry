@@ -591,6 +591,26 @@ describe("jobs", () => {
     ]);
   });
 
+  it("follows the questions of the turn a card run goes on in, without counting it a message's turn", async () => {
+    vi.useFakeTimers({ now: NOW });
+    const a = await load();
+    a.jobStarted({ job: "agent_turn", continued: true }, "turn_c", false);
+    a.founderAsked("turn_c", "q_c1");
+    a.founderAsked("turn_c", "q_c1");
+    a.jobSeen("agent_turn", [{ id: "turn_c", status: "done", steps: 4 }]);
+    // Read after it ended, its ask is still this browser's, once.
+    a.founderAsked("turn_c", "q_c1");
+    a.jobSeen("question", [{ id: "q_c1", status: "answered" }]);
+    expect(sent()).toEqual([
+      ["question_asked", { via: "founder" }],
+      ["question_ended", { status: "answered", via: "founder" }],
+      ["question_answered", { via: "founder" }],
+    ]);
+    expect(JSON.parse(local.values.get(PENDING)!)).toEqual({
+      turn_c: { job: "ended_turn", asked: ["q_c1"], at: NOW },
+    });
+  });
+
   it("forgets an ended turn after a day, and reads its asks from storage without trusting them", async () => {
     vi.useFakeTimers({ now: NOW });
     const a = await load();
