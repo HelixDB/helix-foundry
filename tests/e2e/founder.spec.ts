@@ -161,7 +161,7 @@ test("answers a data question with the Analyst's answer, which opens in full on 
   ).not.toHaveCount(0);
   // Copy, and how long the turn took.
   await expect(
-    dock.getByRole("button", { name: "Copy the answer" }).last(),
+    dock.getByRole("button", { name: "Copy Founder’s reply" }),
   ).toBeVisible();
   await expect(dock.getByText(/^Answered in \d+\.\ds$/)).toBeVisible();
   // The table, and the chart with its Chart/Table toggle.

@@ -800,6 +800,7 @@ function TurnView({
           <AnswerFoot
             text={turnCopy(stream.blocks)}
             took={answeredIn(turn.startedAt, turn.finishedAt)}
+            label="Copy Founder’s reply"
           />
         )}
       </div>
@@ -810,6 +811,8 @@ function TurnView({
 /**
  * A live turn's work: "Working" and the time since it started, ticking, or
  * what it waits for while queued; then its steps on the rail as they come.
+ * Only the words are a live region: the time ticks outside it, so a screen
+ * reader isn't told it every second.
  */
 function Working({
   turn,
@@ -832,19 +835,17 @@ function Working({
         : "";
   return (
     <section className="ag-work is-live" aria-label="Founder’s steps">
-      <p className="ag-work-head" role="status">
+      <p className="ag-work-head">
         <span className="ag-work-mark" aria-hidden>
           {Array.from({ length: 9 }, (_, i) => (
             <i key={i} />
           ))}
         </span>
-        {waiting || (
-          <>
-            Working{" "}
-            <span className="ag-work-time">
-              {since ? workedFor(since, new Date(now).toISOString()) : ""}
-            </span>
-          </>
+        <span role="status">{waiting || "Working"}</span>
+        {!waiting && since && (
+          <span className="ag-work-time">
+            {workedFor(since, new Date(now).toISOString())}
+          </span>
         )}
       </p>
       {steps.length > 0 && <StepRail steps={steps} live />}

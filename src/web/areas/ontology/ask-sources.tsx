@@ -194,15 +194,18 @@ export function CiteChip({
 
 /**
  * Under an answer: Copy (its words, without chips) and how long it took
- * ("Answered in 3.4s"), each when known.
+ * ("Answered in 3.4s"), each when known. `label` names Copy where a Founder
+ * turn shows two: the Analyst's answer and Founder's reply.
  */
 export function AnswerFoot({
   text,
   took,
+  label = "Copy the answer",
   className,
 }: {
   text: string;
   took?: string;
+  label?: string;
   className?: string;
 }) {
   const { notify } = useWorkspace();
@@ -213,7 +216,7 @@ export function AnswerFoot({
           size="sm"
           variant="ghost"
           icon={Copy}
-          aria-label="Copy the answer"
+          aria-label={label}
           title="Copy"
           onClick={() =>
             void navigator.clipboard

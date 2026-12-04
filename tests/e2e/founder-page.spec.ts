@@ -623,9 +623,9 @@ test("an answer on Founder's page: the question as its heading, Working with its
   ).toBeVisible();
   // While it runs: Working, the time since it started, and its steps on a
   // rail in words from their inputs.
-  await expect(
-    log.getByRole("status").filter({ hasText: /^Working \d+s$/ }),
-  ).toBeVisible();
+  const head = log.locator("p.ag-work-head");
+  await expect(head.getByRole("status")).toHaveText("Working");
+  await expect(head).toHaveText(/^Working\s*\d+s$/);
   await expect(log.getByText(/^List(ing|ed) the ontologies$/)).toBeVisible();
 
   await expect(log.getByText(ANSWERED)).toBeVisible({ timeout: 30_000 });
@@ -658,7 +658,7 @@ test("an answer on Founder's page: the question as its heading, Working with its
   await page.goBack();
   // The turn's footer: Copy, and how long it took.
   await expect(
-    log.getByRole("button", { name: "Copy the answer" }).last(),
+    log.getByRole("button", { name: "Copy Founder’s reply" }),
   ).toBeVisible();
   await expect(
     log.getByText(/^Answered in \d+(\.\d)?s|^Answered in \d+m/),

@@ -110,7 +110,7 @@ export default function InlineQuestion({
         />
       </InOntology>
       <div className="ak-inline-foot">
-        <AnswerFoot text={copy} />
+        <AnswerFoot text={copy} label="Copy the Analyst’s answer" />
         <ButtonLink
           size="sm"
           className="ak-open"
