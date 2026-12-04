@@ -151,7 +151,7 @@
   border-top: 1px solid var(--hf-border);
 }
 .dc-mark {
-  border-radius: var(--hf-radius-sm);
+  border-radius: 0;
   background: transparent;
   color: inherit;
   scroll-margin: 96px;
@@ -312,7 +312,7 @@
   flex: none;
   width: 10px;
   height: 10px;
-  border-radius: var(--hf-radius-sm);
+  border-radius: 50%;
   background: var(--hf-faint);
 }
 @media (max-width: 1000px) {

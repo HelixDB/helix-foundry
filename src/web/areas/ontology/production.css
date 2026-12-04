@@ -118,6 +118,8 @@
     right: var(--hf-space-3);
     width: 260px;
     border: 1px solid var(--hf-border-strong);
+    border-radius: var(--hf-radius-lg);
+    overflow: clip;
     background: var(--hf-raised);
     box-shadow: var(--hf-shadow-2);
   }

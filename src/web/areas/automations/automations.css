@@ -325,6 +325,7 @@
   height: 9px;
   border: 1.5px solid var(--hf-border-strong);
   background: var(--hf-surface);
+  border-radius: 50%;
 }
 .au-flow.is-editable .react-flow__handle {
   width: 12px;

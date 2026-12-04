@@ -140,14 +140,14 @@ html {
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: var(--hf-radius);
+  border-radius: var(--hf-radius-sm);
   background: var(--hf-accent-soft);
   color: var(--hf-accent-text);
   font-size: var(--hf-text-sm);
   font-weight: 650;
 }
 .hf-avatar {
-  border-radius: var(--hf-radius-sm);
+  border-radius: 50%;
   background: var(--hf-ink);
   color: var(--hf-on-ink);
   font-size: var(--hf-text-xs);
@@ -438,7 +438,7 @@ html {
   flex: none;
   width: 7px;
   height: 7px;
-  border-radius: var(--hf-radius-sm);
+  border-radius: 50%;
   background: var(--hf-info);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--hf-info) 20%, transparent);
   animation: hf-pulse 1.6s ease-in-out infinite;
@@ -549,7 +549,7 @@ html {
   right: 6px;
   width: 7px;
   height: 7px;
-  border-radius: var(--hf-radius-sm);
+  border-radius: 50%;
   background: var(--hf-danger);
   box-shadow: 0 0 0 2px var(--hf-sidebar);
 }
@@ -686,7 +686,7 @@ html {
   left: -10px;
   width: 3px;
   height: 20px;
-  border-radius: var(--hf-radius-sm);
+  border-radius: 0 var(--hf-radius-sm) var(--hf-radius-sm) 0;
   background: var(--hf-accent);
 }
 .hf-rail-foot {
@@ -840,7 +840,7 @@ main.hf-main:focus {
 .hf-live-dot {
   width: 7px;
   height: 7px;
-  border-radius: var(--hf-radius-sm);
+  border-radius: 50%;
   background: var(--hf-faint);
 }
 .hf-live-dot.is-on {

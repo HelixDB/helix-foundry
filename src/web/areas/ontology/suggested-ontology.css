@@ -432,7 +432,7 @@
   left: 2px;
   width: 14px;
   height: 14px;
-  border-radius: var(--hf-radius-sm);
+  border-radius: 50%;
   background: var(--hf-raised);
   box-shadow: 0 1px 2px
     color-mix(in srgb, var(--hf-shadow-color) 30%, transparent);

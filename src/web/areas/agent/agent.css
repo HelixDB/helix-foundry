@@ -455,7 +455,7 @@
   height: 36px;
   padding: 0;
   border: 0;
-  border-radius: var(--hf-radius-lg);
+  border-radius: var(--hf-radius);
   background: none;
   color: var(--hf-text);
   cursor: pointer;
