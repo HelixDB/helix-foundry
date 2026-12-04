@@ -95,6 +95,23 @@ func TestFormatNumberFigures(t *testing.T) {
 	}
 }
 
+// A least or greatest time (contract 4.38.0) is its figure as written; a
+// grouped one opens in Foundry, as every grouped aggregate does.
+func TestTimeFigures(t *testing.T) {
+	s := site(t)
+	result := answeredResult(`[{"para":"x"}]`, `[]`,
+		`[{"evidence_id":"e1","query":{"start":{}},"output":{"kind":"aggregate","value":"2026-03-14T08:30:00Z","values":3}},`+
+			`{"evidence_id":"e2","query":{"start":{}},"output":{"kind":"grouped_aggregate","groups":[{"value":"2026-Q1","aggregate":"2026-03","values":2}],"total_groups":1}}]`,
+		`[{"evidence_id":"e1","title":"Last closed"},{"evidence_id":"e2","title":"Last closed by quarter"}]`)
+	blocks := s.Answer(asked(model.FoundryQuestionAnswered, result))[0].Blocks
+	section, ok := blocks[2].(slack.Section)
+	require.True(t, ok)
+	require.Equal(t, "*Last closed*: 2026-03-14T08:30:00Z", section.Text.String())
+	grouped, ok := blocks[4].(slack.Context)
+	require.True(t, ok)
+	require.Contains(t, grouped.Elements[0].String(), "Open in Foundry")
+}
+
 func ExampleSite_Answer() {
 	s, _ := slack.NewSite("https://foundry.helix-db.com")
 	result := `{"status":"answered","answer":{"blocks":[{"para":"Globex renewed [c1]."}]},` +

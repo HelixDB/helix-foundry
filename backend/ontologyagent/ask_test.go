@@ -655,7 +655,8 @@ func TestDecodeAskResult(t *testing.T) {
 		groups := func(n int) string {
 			return `{"kind":"group_count","groups":[` + strings.Repeat(group+",", n-1) + group + `],"total_groups":300}`
 		}
-		for _, raw := range []string{rows(maxOutputRows), groups(maxOutputGroups), `{"kind":"aggregate","value":2.5,"values":2}`} {
+		for _, raw := range []string{rows(maxOutputRows), groups(maxOutputGroups), `{"kind":"aggregate","value":2.5,"values":2}`,
+			`{"kind":"aggregate","value":"2026-03-14","values":2}`} {
 			if _, err := DecodeAskResult([]byte(withOutput(raw))); err != nil {
 				t.Fatalf("%.80s: %v", raw, err)
 			}
@@ -676,7 +677,7 @@ func TestDecodeAskResult(t *testing.T) {
 			"a count with no count":           `{"kind":"count"}`,
 			"a fractional count":              `{"kind":"count","count":1.5}`,
 			"an aggregate with no value":      `{"kind":"aggregate","values":1}`,
-			"an aggregate of text":            `{"kind":"aggregate","value":"12","values":1}`,
+			"an aggregate of a boolean":       `{"kind":"aggregate","value":true,"values":1}`,
 			"an aggregate with no values":     `{"kind":"aggregate","value":1}`,
 			"groups with no total":            `{"kind":"group_count","groups":[]}`,
 			"too many groups":                 groups(maxOutputGroups + 1),

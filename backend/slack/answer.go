@@ -147,7 +147,7 @@ func (s Site) answerBlocks(p QuestionPage, r ontologyagent.AskResult) []Block {
 }
 
 // visualBlocks draw a visual: a count or an aggregate as its title and its
-// figure, with what it is over and what was cut in a line under it; any
+// figure (a least or greatest time as written), with what it is over and what was cut in a line under it; any
 // other a line opening the thread in Foundry, where it is drawn.
 func (s Site) visualBlocks(p QuestionPage, v ontologyagent.AskVisual, raw json.RawMessage) []Block {
 	title := strings.TrimSpace(v.Title)
@@ -163,6 +163,9 @@ func (s Site) visualBlocks(p QuestionPage, v ontologyagent.AskVisual, raw json.R
 		figure, cut = "none", o.Cut
 		if o.Value != nil {
 			figure = formatNumber(*o.Value)
+		}
+		if o.Time != "" {
+			figure = o.Time
 		}
 		detail = "Over " + plural(int(min(o.Values, math.MaxInt32)), "value")
 		if o.Skipped > 0 {

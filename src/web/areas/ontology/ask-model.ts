@@ -13,6 +13,7 @@ import type {
   OntologyVersion,
   QuestionBudget,
   QuestionStatus,
+  QueryBucket,
   QueryExpr,
   QueryMeasure,
   QueryOutput,
@@ -343,6 +344,14 @@ function parseMeasure(x: Record<string, unknown>): QueryMeasure | undefined {
   return str(x.prop) ? { prop: x.prop as string } : undefined;
 }
 
+const BUCKETS = new Set<QueryBucket>([
+  "day",
+  "week",
+  "month",
+  "quarter",
+  "year",
+]);
+
 function parseReturn(x: unknown): OntologyQuery["return"] | undefined {
   if (!isRecord(x)) return undefined;
   if (isRecord(x.rows) && Array.isArray(x.rows.columns)) {
@@ -381,6 +390,11 @@ function parseReturn(x: unknown): OntologyQuery["return"] | undefined {
       : position(x.count.distinct_at) !== undefined
         ? { count: { distinct_at: x.count.distinct_at as number } }
         : undefined;
+  // A bucket (contract 4.38.0) is kept when it is one the engine names.
+  const bucket = (g: Record<string, unknown>) =>
+    BUCKETS.has(g.bucket as QueryBucket)
+      ? { bucket: g.bucket as QueryBucket }
+      : {};
   if (
     isRecord(x.group_count) &&
     position(x.group_count.at) !== undefined &&
@@ -390,6 +404,7 @@ function parseReturn(x: unknown): OntologyQuery["return"] | undefined {
       group_count: {
         at: x.group_count.at as number,
         prop: x.group_count.prop as string,
+        ...bucket(x.group_count),
         ...(num(x.group_count.limit) !== undefined
           ? { limit: x.group_count.limit as number }
           : {}),
@@ -411,7 +426,7 @@ function parseReturn(x: unknown): OntologyQuery["return"] | undefined {
         ...measure,
         group_by:
           isRecord(g) && position(g.at) !== undefined && str(g.prop)
-            ? { at: g.at as number, prop: g.prop as string }
+            ? { at: g.at as number, prop: g.prop as string, ...bucket(g) }
             : null,
         ...(num(a.limit) !== undefined ? { limit: a.limit as number } : {}),
       },
@@ -457,8 +472,12 @@ export function parseAskEvent(eventJson: string): AskEvent | undefined {
   }
 }
 
-/** A number or null, as an aggregate is; undefined for anything else. */
-const numberOrNull = (x: unknown) => (x === null ? null : num(x));
+/**
+ * A number, a time (a string: the least or greatest of dates or datetimes,
+ * contract 4.38.0) or null, as an aggregate is; undefined for anything else.
+ */
+const aggregateOf = (x: unknown) =>
+  x === null ? null : typeof x === "string" && x !== "" ? x : num(x);
 
 /**
  * An aggregate's `skipped` (contract 4.26.0) as it is kept: left out when
@@ -510,7 +529,7 @@ export function parseOutput(x: unknown): QueryOutput | undefined {
       return count === undefined ? undefined : { kind: "count", count, ...cut };
     }
     case "aggregate": {
-      const value = numberOrNull(x.value),
+      const value = aggregateOf(x.value),
         values = position(x.values),
         skipped = skippedOf(x);
       return value === undefined || values === undefined || !skipped
@@ -533,7 +552,7 @@ export function parseOutput(x: unknown): QueryOutput | undefined {
         );
       }
       const groups = list(x.groups, (g) => {
-        const aggregate = numberOrNull(g.aggregate),
+        const aggregate = aggregateOf(g.aggregate),
           values = position(g.values),
           skipped = skippedOf(g);
         return "value" in g &&
@@ -1558,6 +1577,17 @@ export const AGGREGATE_FN = {
 } as const;
 
 /**
+ * The words a bucketed group (contract 4.38.0) puts before what it groups
+ * by: "month of " for a group by month; nothing without a bucket.
+ *
+ * @example
+ * periodOf("month"); // "month of "
+ * periodOf(undefined); // ""
+ */
+const periodOf = (bucket: QueryBucket | undefined) =>
+  bucket ? `${bucket} of ` : "";
+
+/**
  * A typed query as a readable path, with its filters and what it returns,
  * named as queryNames names them.
  *
@@ -1608,12 +1638,14 @@ export function queryText(q: OntologyQuery): QueryText {
       : "count" in r
         ? `Count of distinct ${at(r.count.distinct_at ?? last)}`
         : "group_count" in r
-          ? `Count by ${at(r.group_count.at)}.${r.group_count.prop}` +
+          ? `Count by ${periodOf(r.group_count.bucket)}${at(r.group_count.at)}.${r.group_count.prop}` +
             (r.group_count.limit !== undefined
               ? ` · top ${r.group_count.limit}`
               : "")
           : `${AGGREGATE_FN[r.aggregate.fn]} of ${col(r.aggregate)}` +
-            (r.aggregate.group_by ? ` by ${col(r.aggregate.group_by)}` : "");
+            (r.aggregate.group_by
+              ? ` by ${periodOf(r.aggregate.group_by.bucket)}${col(r.aggregate.group_by)}`
+              : "");
   return { path, filters, returns };
 }
 
