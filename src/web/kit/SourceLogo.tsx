@@ -1,6 +1,7 @@
 import {
   Braces,
   Database,
+  FileStack,
   FileUp,
   Globe2,
   Workflow,
@@ -65,8 +66,10 @@ const labels: Record<string, string> = {
   snowflake: "Snowflake",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
+  microsoft365: "Microsoft 365",
 };
-// Kinds without a logo file draw these.
+// Kinds without a logo file draw these; Microsoft's marks aren't vendored
+// (its brand guidelines license them case by case).
 const generic: Record<string, LucideIcon> = {
   events: Braces,
   neo4j: Waypoints,
@@ -74,6 +77,7 @@ const generic: Record<string, LucideIcon> = {
   rest: Globe2,
   api: Braces,
   pipeline: Workflow,
+  microsoft365: FileStack,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",

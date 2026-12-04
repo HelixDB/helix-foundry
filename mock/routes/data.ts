@@ -693,6 +693,16 @@ function responseConfig(
         historyDays: settings.databuddy.historyDays || 0,
       },
     };
+  if ("microsoft365" in settings)
+    return {
+      microsoft365: {
+        tenantId: settings.microsoft365.tenantId || "",
+        clientId: settings.microsoft365.clientId || "",
+        clientSecret: "",
+        sites: settings.microsoft365.sites || [],
+        oneDrive: !!settings.microsoft365.oneDrive,
+      },
+    };
   if ("google" in settings)
     return {
       google: {
@@ -1473,6 +1483,8 @@ export const dataRoutes: MockRoute[] = [
                         ? "consumerSecret"
                       : c.kind === "atlassian"
                         ? "apiToken"
+                      : c.kind === "microsoft365"
+                        ? "clientSecret"
                         : "apiKey";
             kept = !part[field];
             if (kept) part[field] = c.source.secret;
@@ -1482,7 +1494,8 @@ export const dataRoutes: MockRoute[] = [
           // As the backend's connector.Targeted: a kept credential goes only
           // to the server it was entered for (a database's host, port, TLS
           // and CA, PostHog's region and host, a Snowflake account,
-          // Salesforce's org and app, an Atlassian site).
+          // Salesforce's org and app, an Atlassian site, Microsoft 365's
+          // tenant and app).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, unknown> = Object.values(settings)[0] || {};
             return JSON.stringify([
@@ -1495,6 +1508,8 @@ export const dataRoutes: MockRoute[] = [
               s.myDomain,
               s.consumerKey,
               s.siteUrl,
+              s.tenantId,
+              s.clientId,
             ]);
           };
           if (

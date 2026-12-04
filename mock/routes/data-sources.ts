@@ -163,6 +163,7 @@ export const kinds: MockKind[] = [
   { name: "snowflake", displayName: "Snowflake", requiresPro: true },
   { name: "salesforce", displayName: "Salesforce", requiresPro: false },
   { name: "atlassian", displayName: "Atlassian", requiresPro: false },
+  { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
 ];
 /** An API source's description, in characters. */
@@ -2380,6 +2381,319 @@ const attioNotes = Array.from({ length: 24 }, (_, i) => {
   };
 });
 
+// ---------------------------------------------------------------- Microsoft 365
+
+// A Microsoft 365 tenant, as microsoft365.go reads it through Graph with the
+// customer's own Entra app: the Sales site, its Documents library and its
+// Customers list, the directory's users and groups, and Ada's OneDrive. The
+// app's client secret is the credential; its tenant and client IDs are
+// settings. A secret containing "nousers" lacks User.Read.All, one
+// containing "nogroups" GroupMember.Read.All, and one containing
+// "selected" was granted Sites.Selected only, so it lists no site unless
+// the settings name some; a site whose address contains "missing" can't be
+// read, and a tenant containing "missing" doesn't exist.
+const M365_SITE =
+  "contoso.sharepoint.com,7d4f1c2a-3b5e-4f60-8a71-92b3c4d5e6f7,1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+// The list's table, named as microsoft365.go names it: its slug, two
+// underscores and 4 bytes of the SHA-256 of its site's and its own id.
+const M365_LIST = `list_customers__${createHash("sha256")
+  .update(`${M365_SITE}/b1f2c3d4-0000-4000-8000-00000000c001`)
+  .digest("hex")
+  .slice(0, 8)}`;
+const m365Objects = [
+  object(
+    "sites",
+    "site_id",
+    [
+      "site_id",
+      "name",
+      "display_name",
+      "web_url",
+      "description",
+      "created_at",
+      "modified_at",
+    ],
+    3,
+  ),
+  object(
+    "drives",
+    "drive_id",
+    [
+      "drive_id",
+      "site_id",
+      "name",
+      "drive_type",
+      "web_url",
+      "created_at",
+      "modified_at",
+      "owner_user_id",
+      "owner_email",
+      "owner_group_id",
+    ],
+    5,
+  ),
+  object(
+    "files",
+    "file_id",
+    [
+      "file_id",
+      "drive_id",
+      "item_id",
+      "site_id",
+      "parent_id",
+      "path",
+      "name",
+      "is_folder",
+      "size",
+      "mime_type",
+      "web_url",
+      "created_at",
+      "created_by_email",
+      "created_by_name",
+      "modified_at",
+      "modified_by_email",
+      "modified_by_name",
+    ],
+    486,
+  ),
+  object(
+    "users",
+    "user_id",
+    [
+      "user_id",
+      "display_name",
+      "email",
+      "user_principal_name",
+      "given_name",
+      "surname",
+      "job_title",
+      "department",
+      "office_location",
+      "account_enabled",
+      "user_type",
+      "created_at",
+    ],
+    41,
+  ),
+  object(
+    "groups",
+    "group_id",
+    [
+      "group_id",
+      "display_name",
+      "description",
+      "mail",
+      "mail_enabled",
+      "security_enabled",
+      "group_types",
+      "visibility",
+      "created_at",
+    ],
+    9,
+  ),
+  object(
+    "group_members",
+    ["group_id", "member_id"],
+    ["group_id", "member_id", "member_type", "display_name", "email"],
+    87,
+  ),
+  object(
+    M365_LIST,
+    "item_id",
+    [
+      "item_id",
+      "site_id",
+      "list_id",
+      "web_url",
+      "created_at",
+      "created_by_email",
+      "modified_at",
+      "modified_by_email",
+      "title",
+      "region",
+      "annual_revenue",
+      "account_owner",
+    ],
+    24,
+  ),
+];
+const m365ForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  drives: [fk("site_id", "sites")],
+  files: [fk("drive_id", "drives"), fk("site_id", "sites")],
+  group_members: [fk("group_id", "groups")],
+  [M365_LIST]: [fk("site_id", "sites")],
+};
+// The application permission each table needs, by what the secret lacks.
+const m365Needs: Record<string, [lacks: string, permission: string]> = {
+  users: ["nousers", "User.Read.All"],
+  groups: ["nogroups", "GroupMember.Read.All"],
+  group_members: ["nogroups", "GroupMember.Read.All"],
+};
+const m365Streams: MockStream[] = [
+  {
+    name: "files",
+    table: "files",
+    title: "Files",
+    description:
+      "Each PDF and Office document (Word, PowerPoint, Excel, RTF and OpenDocument) in the SharePoint sites' document " +
+      "libraries, as a PDF: a PDF as it is stored, of at most 3 MiB, and an Office file of at most 50 MiB as Microsoft 365 " +
+      "converts it. Its text is read once, page by page, as an uploaded PDF's is (up to 150 pages).",
+    mediaType: "application/pdf",
+  },
+  {
+    name: "files_text",
+    table: "files",
+    title: "Text files",
+    description:
+      "Each Markdown (.md) and plain text (.txt) file in the SharePoint sites' document libraries: its name, path, " +
+      "last modified time and editor, then its text.",
+    mediaType: "text/markdown",
+  },
+  {
+    name: "onedrive",
+    table: "files",
+    title: "OneDrive",
+    description:
+      "Each PDF and Office document in the users' OneDrives, as a PDF: a PDF as it is stored, of at most 3 MiB, and an " +
+      "Office file of at most 50 MiB as Microsoft 365 converts it. Its text is read once, page by page, as an uploaded PDF's is.",
+    mediaType: "application/pdf",
+  },
+  {
+    name: "onedrive_text",
+    table: "files",
+    title: "OneDrive text files",
+    description:
+      "Each Markdown (.md) and plain text (.txt) file in the users' OneDrives: its name, path, last modified time and " +
+      "editor, then its text.",
+    mediaType: "text/markdown",
+  },
+];
+// The documents of each stream, newest first: Office files as the PDFs
+// Graph converts them to, PDFs as stored, and text files with
+// microsoft365.go's head.
+const m365Files: {
+  stream: string;
+  drive: string;
+  path: string;
+  editor: string;
+  modifiedAt: string;
+  pages?: string[][];
+  text?: string;
+}[] = [
+  {
+    stream: "files",
+    drive: "b!mockSalesDocuments",
+    path: "/Contracts/Globex MSA.docx",
+    editor: "ada@example.com",
+    modifiedAt: "2026-11-04T10:00:00Z",
+    pages: [
+      [
+        "Master services agreement",
+        "Customer: Globex",
+        "Term: three years from 1 January 2027.",
+      ],
+    ],
+  },
+  {
+    stream: "files",
+    drive: "b!mockSalesDocuments",
+    path: "/Pipeline/Q4 forecast.xlsx",
+    editor: "grace@example.com",
+    modifiedAt: "2026-11-02T16:30:00Z",
+    pages: [
+      [
+        "Q4 forecast",
+        "Initech: renewal, 120,000 USD",
+        "Umbrella Holdings: new, 45,000 USD",
+      ],
+    ],
+  },
+  {
+    stream: "files",
+    drive: "b!mockSalesDocuments",
+    path: "/Contracts/Initech order form.pdf",
+    editor: "alan@example.com",
+    modifiedAt: "2026-10-28T09:15:00Z",
+    pages: [["Order form", "Customer: Initech", "Pays annually in advance."]],
+  },
+  {
+    stream: "files_text",
+    drive: "b!mockSalesDocuments",
+    path: "/Notes/Globex renewal.md",
+    editor: "ada@example.com",
+    modifiedAt: "2026-11-03T12:00:00Z",
+    text: "## Renewal\n\n- Globex wants a three year renewal.\n- Same discount as Initech.",
+  },
+  {
+    stream: "files_text",
+    drive: "b!mockSalesDocuments",
+    path: "/Notes/Initech call.txt",
+    editor: "grace@example.com",
+    modifiedAt: "2026-10-30T15:45:00Z",
+    text: "Initech signed the expansion on Monday.",
+  },
+  {
+    stream: "onedrive",
+    drive: "b!mockAdaOneDrive",
+    path: "/Board/Board pack.pptx",
+    editor: "ada@example.com",
+    modifiedAt: "2026-11-05T08:00:00Z",
+    pages: [
+      ["Board pack", "Revenue from Globex and Initech grew this quarter."],
+    ],
+  },
+  {
+    stream: "onedrive_text",
+    drive: "b!mockAdaOneDrive",
+    path: "/To do.md",
+    editor: "ada@example.com",
+    modifiedAt: "2026-11-05T18:20:00Z",
+    text: "- Send Globex the order form",
+  },
+];
+
+/** The Microsoft 365 documents of a sync's streams, by stream name. */
+function m365Documents(
+  src: Source,
+): { stream: MockStream; documents: MockSourceDocument[] | null }[] {
+  const oneDrive =
+    "microsoft365" in src.settings && !!src.settings.microsoft365.oneDrive;
+  return m365Streams
+    .filter((stream) => oneDrive || !stream.name.startsWith("onedrive"))
+    .map((stream) => ({
+      stream,
+      documents: m365Files
+        .filter((f) => f.stream === stream.name)
+        .map((f, i) => {
+          const name = f.path.split("/").at(-1)!,
+            item = `01MOCK${sha(f.path, 26).toUpperCase()}`,
+            link = `https://contoso.sharepoint.com/${f.drive === "b!mockAdaOneDrive" ? "personal/ada" : "sites/sales"}${f.path}`;
+          return {
+            externalId: `${f.drive}:${item}`,
+            // microsoft365.go's version: "1|", the item's eTag, its
+            // modified time, then 16 hex digits of a hash of what a text
+            // document shows beside its bytes.
+            version: `1|"{${item}},${i + 2}"|${f.modifiedAt}|${sha(`${name}\0${f.path}\0${f.editor}\0${link}`, 16)}`,
+            at: f.modifiedAt,
+            title: name,
+            url: link,
+            text: f.pages
+              ? textPdf(f.pages)
+              : [
+                  `# ${name}`,
+                  "",
+                  `Path: ${f.path}`,
+                  `Last modified by: ${f.editor}`,
+                  `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+                  "",
+                  f.text,
+                  "",
+                ].join("\n"),
+          };
+        }),
+    }));
+}
+
 /**
  * A source's permissions at one read (connector.Audiences): its people by
  * email, trimmed and lowercased, with its guests, and each item by key with
@@ -2683,6 +2997,7 @@ export function documentStreams(
         ]
       : [];
   }
+  if ("microsoft365" in s) return m365Documents(src);
   if (!("granola" in s)) return [];
   const transcripts = !!s.granola.transcripts;
   return granolaStreams.map((stream) => ({
@@ -4540,6 +4855,84 @@ export function prepare(
       return prepareS3(raw, workspaceId);
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
+    case "microsoft365": {
+      // microsoft365.go's checks: a client secret's value, a tenant's GUID or
+      // domain, the app's GUID, and each site as its address or Graph id.
+      const secret = String(raw.clientSecret || "").trim(),
+        tenantId = String(raw.tenantId || "")
+          .trim()
+          .toLowerCase(),
+        clientId = String(raw.clientId || "")
+          .trim()
+          .toLowerCase(),
+        guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+      if (
+        secret.length < 16 ||
+        secret.length > 256 ||
+        /[^\x21-\x7e]/.test(secret)
+      )
+        return invalid(
+          "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+        );
+      if (
+        !guid.test(tenantId) &&
+        !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(
+          tenantId,
+        )
+      )
+        return invalid(
+          "enter the directory (tenant) ID from the app registration's Overview",
+        );
+      if (!guid.test(clientId))
+        return invalid(
+          "enter the application (client) ID from the app registration's Overview",
+        );
+      const sites: string[] = [];
+      for (const given of (raw.sites || []) as string[]) {
+        const site = String(given).trim().toLowerCase();
+        let normal = "";
+        if (
+          /^[a-z0-9.-]+\.sharepoint\.com,[0-9a-f-]{36},[0-9a-f-]{36}$/.test(
+            site,
+          )
+        )
+          normal = site;
+        else {
+          const u = URL.canParse(site) ? new URL(site) : undefined;
+          if (u?.hostname.endsWith("-my.sharepoint.com"))
+            return invalid(
+              `"${given}" is a OneDrive; read OneDrive instead of naming it as a site`,
+            );
+          if (
+            u?.protocol === "https:" &&
+            u.hostname.endsWith(".sharepoint.com") &&
+            !u.port &&
+            !u.search &&
+            !u.hash &&
+            !u.username &&
+            !u.pathname.includes(":")
+          )
+            normal = `https://${u.hostname}${u.pathname.replace(/\/+$/, "")}`;
+        }
+        if (!normal)
+          return invalid(
+            `enter each site as its address, such as https://contoso.sharepoint.com/sites/sales, or its Graph site id ("${given}" is neither)`,
+          );
+        if (!sites.includes(normal)) sites.push(normal);
+      }
+      if (sites.length > 100)
+        return invalid(
+          "name at most 100 sites, or none to read every site the app may",
+        );
+      return {
+        kind,
+        settings: {
+          microsoft365: { tenantId, clientId, sites, oneDrive: !!raw.oneDrive },
+        },
+        secret,
+        workspaceId,
+      };
+    }
     case "events": {
       // A description and a text field, each only when sent (null is not
       // sent, as protojson reads it), so an update that leaves one out
@@ -4625,6 +5018,8 @@ export function discover(
             attio: "Attio rejected this token; check it and enter it again",
             salesforce:
               "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
+            microsoft365:
+              "Microsoft rejected this client secret; check it and paste it again",
           } as Partial<Record<ConnectorKindName, string>>
         )[src.kind]!,
       ),
@@ -4841,6 +5236,40 @@ export function discover(
       );
     return { discovery: discoverSalesforce(src.secret), settings: s };
   }
+  if ("microsoft365" in s) {
+    const m = s.microsoft365,
+      selected = src.secret.includes("selected") && !m.sites?.length,
+      missing = (m.sites || []).find((site) => site.includes("missing"));
+    if (m.tenantId?.includes("missing"))
+      return refused(
+        `Microsoft has no tenant ${m.tenantId}; check the directory (tenant) ID`,
+      );
+    if (missing)
+      return refused(
+        `the app can't read site ${missing}: check its address, and grant the app Sites.Read.All, or Sites.Selected with read access to it`,
+      );
+    if (m.oneDrive && src.secret.includes("nousers"))
+      return refused(
+        "reading OneDrive needs the User.Read.All application permission, to list the users whose OneDrives it reads; grant it, or turn OneDrive off",
+      );
+    const unreadable = (name: string) =>
+      selected && ["sites", "drives", "files", M365_LIST].includes(name)
+        ? "needs Sites.Read.All to list every site; with Sites.Selected, name the sites it was granted"
+        : m365Needs[name] && src.secret.includes(m365Needs[name][0])
+          ? `needs ${m365Needs[name][1]}`
+          : "";
+    const discovery = apiDiscovery(
+      m365Objects.filter((o) => o.name !== M365_LIST || !selected),
+      m365ForeignKeys,
+      (name) => !unreadable(name),
+      unreadable,
+    );
+    if (!discovery.tables?.length)
+      return refused(
+        "the app may read none of the tenant's sites, users or groups; grant it Sites.Read.All, User.Read.All and GroupMember.Read.All with admin consent, then test again",
+      );
+    return { discovery, settings: s };
+  }
   if ("databuddy" in s) {
     const lost = (s.databuddy.websiteIds || []).find(
       (id) => !databuddySites.includes(id),
@@ -4893,6 +5322,9 @@ export function hint(src: Source) {
   // A consumer secret has no prefix either, nor an Atlassian API token.
   if (src.kind === "salesforce" || src.kind === "atlassian")
     return keyHint(src.secret, 0);
+  // A client secret's first three characters, as Entra shows it.
+  if (src.kind === "microsoft365")
+    return src.secret.length < 16 ? "…" : src.secret.slice(0, 3) + "…";
   return (databaseKinds as string[]).includes(src.kind)
     ? "password set"
     : keyHint(
@@ -4981,6 +5413,7 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
                 ),
               ).flat(),
             }),
+            microsoft365: m365Objects,
           } as Partial<Record<ConnectorKindName, ApiObject[]>>
         )[src.kind]!;
   // Slack's history is what its days hold: two messages each (a fed day

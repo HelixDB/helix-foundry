@@ -562,6 +562,84 @@ test("connects Atlassian's Jira and Confluence with an API token, and says what 
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects Microsoft 365 with an app registration and says which permission it lacks", async ({
+  page,
+}) => {
+  const secret = (word = "") =>
+    "abC8Q~" + word + "x".repeat(28 - word.length) + "WXYZ";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=microsoft365");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Microsoft 365");
+  const guide = dialog(page).locator(".connection-guide");
+  await expect(guide).toContainText("New registration");
+  await expect(guide).toContainText("Grant admin consent for");
+  await expect(guide.locator("code")).toContainText([
+    "Sites.Read.All",
+    "Files.Read.All",
+    "User.Read.All",
+    "GroupMember.Read.All",
+  ]);
+  await dialog(page)
+    .getByLabel("Directory (tenant) ID")
+    .fill("contoso.onmicrosoft.com");
+  await dialog(page)
+    .getByLabel("Application (client) ID")
+    .fill("00000000-0000-0000-0000-000000000001");
+  const secretField = dialog(page).getByLabel("Client secret value");
+  const test = () =>
+    dialog(page).getByRole("button", { name: "Test connection" }).click();
+  await secretField.fill("short");
+  await test();
+  await expect(dialog(page).getByRole("alert")).toHaveText(
+    "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+  );
+  await secretField.fill(secret("bad"));
+  await test();
+  await expect(dialog(page).getByRole("alert")).toHaveText(
+    "Microsoft rejected this client secret; check it and paste it again",
+  );
+  // A secret without User.Read.All reads the rest, and says what users need.
+  await secretField.fill(secret("nousers"));
+  await test();
+  const objects = dialog(page).getByRole("group", {
+    name: "Microsoft 365 objects this key can read",
+  });
+  const listed = objects.locator(".table-selection > [role=listitem]");
+  await expect(listed).toHaveCount(6);
+  await expect(dialog(page).locator(".dc-unavailable li")).toHaveText([
+    "users: needs User.Read.All",
+  ]);
+  await secretField.fill(secret());
+  await dialog(page)
+    .getByRole("checkbox", { name: /OneDrive/ })
+    .check();
+  await test();
+  await expect(listed).toHaveCount(7);
+  await expect(objects).toContainText("list_customers__");
+  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Microsoft 365" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("abC…");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  // Each PDF, Office and text file is a document of its set.
+  const documents = page.getByRole("region", { name: "Documents" });
+  await expect(
+    documents.getByRole("listitem", { name: "Files" }),
+  ).toContainText("3 documents", SYNCED);
+  await expect(
+    documents.getByRole("listitem", { name: "OneDrive text files" }),
+  ).toContainText("1 document", SYNCED);
+  for (const body of bodies) expect(body).not.toContain(secret());
+});
+
 test("connects a PostgreSQL database with the tables chosen", async ({
   page,
 }) => {

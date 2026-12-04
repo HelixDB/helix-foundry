@@ -97,12 +97,15 @@ describe("kinds and roles", () => {
       "snowflake",
       "salesforce",
       "atlassian",
+      "microsoft365",
       "events",
     ]);
     expect(isKnownKind("salesforce")).toBe(true);
     expect(isDatabase("salesforce")).toBe(false);
     expect(isKnownKind("atlassian")).toBe(true);
     expect(isDatabase("atlassian")).toBe(false);
+    expect(isKnownKind("microsoft365")).toBe(true);
+    expect(isDatabase("microsoft365")).toBe(false);
     expect(isKnownKind("databuddy")).toBe(true);
     expect(isDatabase("databuddy")).toBe(false);
     expect(isKnownKind("attio")).toBe(true);
@@ -1310,6 +1313,97 @@ describe("credential forms", () => {
         eventDays: 30,
       },
     });
+  });
+
+  it("sends a Microsoft 365 app with its sites and OneDrive", () => {
+    expect(emptyForm("microsoft365")).toEqual({
+      kind: "microsoft365",
+      tenantId: "",
+      clientId: "",
+      clientSecret: "",
+      sites: "",
+      oneDrive: false,
+    });
+    // A site id holds commas, so sites are one per line.
+    const site =
+      "contoso.sharepoint.com,11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222";
+    expect(
+      toConfig({
+        kind: "microsoft365",
+        tenantId: " contoso.onmicrosoft.com ",
+        clientId: " 00000000-0000-0000-0000-000000000001\n",
+        clientSecret: " abC8Q~secret \n",
+        sites: `https://contoso.sharepoint.com/sites/sales\n\n ${site} `,
+        oneDrive: true,
+      }),
+    ).toEqual({
+      microsoft365: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-000000000001",
+        clientSecret: "abC8Q~secret",
+        sites: ["https://contoso.sharepoint.com/sites/sales", site],
+        oneDrive: true,
+      },
+    });
+    expect(toConfig(emptyForm("microsoft365"))).toEqual({
+      microsoft365: {
+        tenantId: "",
+        clientId: "",
+        clientSecret: "",
+        sites: [],
+        oneDrive: false,
+      },
+    });
+    // An edit's blank secret is sent blank, so the WFE keeps the stored one.
+    const edit = formFromConfig("microsoft365", {
+      microsoft365: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-000000000001",
+        clientSecret: "",
+        sites: ["https://contoso.sharepoint.com/sites/sales", site],
+        oneDrive: true,
+      },
+    });
+    expect(edit).toEqual({
+      kind: "microsoft365",
+      tenantId: "contoso.onmicrosoft.com",
+      clientId: "00000000-0000-0000-0000-000000000001",
+      clientSecret: "",
+      sites: `https://contoso.sharepoint.com/sites/sales\n${site}`,
+      oneDrive: true,
+    });
+    expect(toConfig(edit)).toEqual({
+      microsoft365: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-000000000001",
+        clientSecret: "",
+        sites: ["https://contoso.sharepoint.com/sites/sales", site],
+        oneDrive: true,
+      },
+    });
+    expect(formFromConfig("microsoft365", { microsoft365: {} })).toEqual(
+      emptyForm("microsoft365"),
+    );
+    expect(hasCredential(emptyForm("microsoft365"))).toBe(false);
+    expect(
+      hasCredential({ ...edit, clientSecret: "abC8Q~x" } as ConnectionForm),
+    ).toBe(true);
+    expect(suggestedName(edit)).toBe("Microsoft 365");
+    // It connects with the customer's own app only.
+    expect(signInConfig(edit)).toBeUndefined();
+    const summary = (sites?: string[], oneDrive?: boolean) =>
+      sourceSummary(
+        connector({
+          kind: "microsoft365",
+          config: { microsoft365: { sites, oneDrive } },
+        }),
+      );
+    expect(summary()).toBe("Every site");
+    expect(summary([], true)).toBe("Every site · OneDrive");
+    expect(summary(["https://contoso.sharepoint.com/sites/a"])).toBe(
+      "https://contoso.sharepoint.com/sites/a",
+    );
+    expect(summary(["a", "b", "c"], true)).toBe("3 sites · OneDrive");
   });
 
   it("sends a Databuddy key with its websites and days of history", () => {

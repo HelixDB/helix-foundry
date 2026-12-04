@@ -1,0 +1,266 @@
+package connector
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/url"
+	"slices"
+	"strings"
+)
+
+// m365Cursor is each drive's delta link, by drive id, and the settings it
+// was taken under: another tenant, other sites or OneDrive turned on or off
+// are not this read's drives.
+type m365Cursor struct {
+	TenantID string            `json:"tenant_id"`
+	Sites    []string          `json:"sites"`
+	OneDrive bool              `json:"one_drive"`
+	Drives   map[string]string `json:"drives"`
+}
+
+// Capture follows files through each drive's delta query. Graph keeps no
+// change feed of sites, users, groups or list items that a read of them in
+// full doesn't cost the same as, so every sync reads them in full.
+func (k *m365Kind) Capture(_ Source, table string) Capture {
+	if table == "files" {
+		return CaptureCursor
+	}
+	return CaptureFull
+}
+
+// Start takes each drive's delta link as of now, before the full read lists
+// anything: a delta query with token=latest answers its link and no items.
+func (k *m365Kind) Start(ctx context.Context, src Source, tables []Table) (Start, error) {
+	c, err := k.client(src)
+	if err != nil {
+		return Start{}, err
+	}
+	cursor := m365Cursor{TenantID: c.settings.TenantID, Sites: c.settings.Sites, OneDrive: c.settings.OneDrive, Drives: map[string]string{}}
+	if slices.ContainsFunc(tables, func(t Table) bool { return t.Name == "files" }) {
+		drives, err := c.allDrives(ctx)
+		if err != nil {
+			return Start{}, err
+		}
+		for _, d := range drives {
+			link, err := c.pages(ctx, "/drives/"+m365Escape(d.ID)+"/root/delta?token=latest", "the files of drive "+d.ID, m365FilesPermission,
+				func(json.RawMessage) error { return nil })
+			switch {
+			case err != nil:
+				return Start{}, err
+			case link == "":
+				return Start{}, fmt.Errorf("microsoft365 drive %s: the latest delta has no link", d.ID)
+			}
+			cursor.Drives[d.ID] = link
+		}
+	}
+	b, err := json.Marshal(cursor)
+	return Start{Cursor: b}, err
+}
+
+// allDrives lists the drives a full read lists: each site's document
+// libraries, and each user's OneDrive when on.
+func (c *m365Client) allDrives(ctx context.Context) ([]m365Drive, error) {
+	sites, _, err := c.sites(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var users []m365User
+	if c.settings.OneDrive {
+		if users, err = c.users(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return c.drives(ctx, sites, users)
+}
+
+// Changes reads each drive's changes after its delta link, one page each
+// when nothing changed: a deleted item loses its row, and the syncer its
+// document; any other changed item gets its row, as a full read writes it,
+// the last change to an item winning. Once every drive is read, the
+// documents of the files shown are offered, newest first: a changed one is
+// fetched again; one now over its format's cap, or of no stream's type, loses
+// the document its stream holds.
+//
+// The cursor expires, and every table is read in full, when it was taken
+// under other settings, when the drives changed (a site, library or OneDrive
+// added or gone: a full read lists them as they are), when Graph no longer
+// takes a delta link (410 Gone, resyncRequired), and when a folder is
+// deleted, whose items' deletions Graph may not report one by one.
+//
+// A changed item's path is its parent's, from the folders the changes show,
+// else from Graph's own path of the parent, read once per parent. A folder
+// renamed or moved shows alone in the changes, so the paths of the items
+// under it are as they were until the next full read.
+func (k *m365Kind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
+	var prev m365Cursor
+	if err := json.Unmarshal(cursor, &prev); err != nil {
+		return nil, fmt.Errorf("decode microsoft365 change cursor: %w", ErrCursorExpired)
+	}
+	c, err := k.client(src)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range tables {
+		if k.Capture(src, t.Name) != CaptureCursor {
+			return nil, invalid("Microsoft 365 can't follow the changes of %q", t.Name)
+		}
+	}
+	if prev.TenantID != c.settings.TenantID || !slices.Equal(prev.Sites, c.settings.Sites) || prev.OneDrive != c.settings.OneDrive {
+		return nil, fmt.Errorf("the microsoft365 change cursor was taken under other settings: %w", ErrCursorExpired)
+	}
+	drives, err := c.allDrives(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(drives))
+	for i, d := range drives {
+		ids[i] = d.ID
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(ids)), slices.Sorted(maps.Keys(prev.Drives))) {
+		return nil, fmt.Errorf("the tenant's drives changed since the cursor: %w", ErrCursorExpired)
+	}
+	next := m365Cursor{TenantID: prev.TenantID, Sites: prev.Sites, OneDrive: prev.OneDrive, Drives: map[string]string{}}
+	// pending are the documents to offer, by file id, as last shown.
+	pending := map[string][]m365Doc{}
+	for _, drive := range drives {
+		if next.Drives[drive.ID], err = c.driveChanges(ctx, drive, prev.Drives[drive.ID], w, pending); err != nil {
+			return nil, err
+		}
+	}
+	docs := slices.SortedFunc(slices.Values(slices.Concat(slices.Collect(maps.Values(pending))...)), func(a, b m365Doc) int {
+		return cmp.Or(b.modified.Compare(a.modified), strings.Compare(a.id, b.id), strings.Compare(a.stream, b.stream))
+	})
+	fetcher := m365Fetcher{c: c, docs: w}
+	for _, doc := range docs {
+		if !doc.withheld {
+			err = fetcher.offer(ctx, doc)
+		} else if _, held := w.Held(doc.stream, doc.id); held && w.Want(doc.stream, doc.id, doc.version) {
+			err = w.Drop(doc.stream, doc.id)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(next)
+}
+
+// m365NotOfStream is the version of a document taken back from a stream
+// that holds a file no longer of its type: no document's version.
+const m365NotOfStream = "0|not-of-stream"
+
+// driveChanges reads drive's changes from link to the end, writing each
+// item's row and noting its documents in pending, and returns the next link.
+func (c *m365Client) driveChanges(ctx context.Context, drive m365Drive, link string, w ChangeWriter, pending map[string][]m365Doc) (string, error) {
+	var items []m365Item
+	next, err := c.pages(ctx, link, "the changes of drive "+drive.ID, m365FilesPermission, func(raw json.RawMessage) error {
+		var it m365Item
+		if err := json.Unmarshal(raw, &it); err != nil || it.ID == "" {
+			return fmt.Errorf("microsoft365 drive %s: a change names no item", drive.ID)
+		}
+		items = append(items, it)
+		return nil
+	})
+	switch {
+	case errors.Is(err, errM365DeltaGone), errors.Is(err, errM365Gone):
+		return "", fmt.Errorf("microsoft365 drive %s: %w", drive.ID, ErrCursorExpired)
+	case err != nil:
+		return "", err
+	case next == "":
+		return "", fmt.Errorf("microsoft365 drive %s: the changes end without a delta link", drive.ID)
+	}
+	folders := map[string]m365Item{}
+	for _, it := range items {
+		if it.Deleted != nil && it.Folder != nil {
+			return "", fmt.Errorf("microsoft365 drive %s: folder %s was deleted: %w", drive.ID, it.ID, ErrCursorExpired)
+		}
+		if it.Deleted == nil && (it.Folder != nil || it.Root != nil) {
+			folders[it.ID] = it
+		}
+	}
+	paths := m365Paths{folders: folders, known: map[string]any{}}
+	for _, it := range items {
+		id := m365FileID(drive.ID, it.ID)
+		switch {
+		case it.Root != nil:
+			continue
+		case it.Deleted != nil:
+			delete(pending, id)
+			if err := w.Delete("files", map[string]any{"file_id": id}); err != nil {
+				return "", err
+			}
+			continue
+		}
+		path := paths.of(it)
+		if path == nil {
+			parent, err := c.folderPath(ctx, drive, it.Parent.ID, paths)
+			if err != nil {
+				return "", err
+			}
+			if parent != nil {
+				path = parent.(string) + "/" + it.Name
+			}
+		}
+		row, doc := m365File(drive, it, path)
+		var docs []m365Doc
+		if doc != nil {
+			docs = append(docs, *doc)
+		}
+		for _, s := range m365StreamsOf(drive) {
+			if _, held := w.Held(s, id); held && (doc == nil || doc.stream != s) {
+				docs = append(docs, m365Doc{stream: s, id: id, version: m365NotOfStream, withheld: true})
+			}
+		}
+		if delete(pending, id); len(docs) > 0 {
+			pending[id] = docs
+		}
+		if err := w.Upsert("files", row); err != nil {
+			return "", err
+		}
+	}
+	return next, nil
+}
+
+// m365StreamsOf are the streams drive's files may be documents of.
+func m365StreamsOf(drive m365Drive) []string {
+	if drive.oneDrive() {
+		return []string{m365OneDriveStream.Name, m365OneDriveTextsStream.Name}
+	}
+	return []string{m365FilesStream.Name, m365FileTextsStream.Name}
+}
+
+// folderPath is the path of folder id of drive, which the changes don't
+// show, from Graph's own path of it, and remembers it in paths; nil when
+// the folder is gone.
+func (c *m365Client) folderPath(ctx context.Context, drive m365Drive, id string, paths m365Paths) (any, error) {
+	if id == "" {
+		return nil, nil
+	}
+	if got, ok := paths.known[id]; ok && got != nil {
+		return got, nil
+	}
+	var f m365Item
+	err := c.get(ctx, "/drives/"+m365Escape(drive.ID)+"/items/"+m365Escape(id)+"?$select=id,name,root,parentReference",
+		"a folder of drive "+drive.ID, m365FilesPermission, &f)
+	switch {
+	case errors.Is(err, errM365Gone):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	var got any = ""
+	if f.Root == nil {
+		// Graph's path of the parent: /drives/<id>/root:/Folder, or /drive/root: for the root.
+		_, under, found := strings.Cut(f.Parent.Path, "root:")
+		if !found {
+			return nil, nil
+		}
+		under, _ = url.PathUnescape(under)
+		got = under + "/" + f.Name
+	}
+	paths.known[id] = got
+	return got, nil
+}

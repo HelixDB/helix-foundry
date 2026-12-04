@@ -16,6 +16,7 @@ import type {
   FoundryDocumentSet,
   GitHubConnectorConfig,
   GoogleWorkspaceConnectorConfig,
+  Microsoft365ConnectorConfig,
   GranolaConnectorConfig,
   ListFoundryEventBatchesResponse,
   PostHogConnectorConfig,
@@ -65,6 +66,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "snowflake",
   "salesforce",
   "atlassian",
+  "microsoft365",
   "events",
 ];
 /**
@@ -972,6 +974,18 @@ export type ConnectionForm =
       myDomain: string;
       consumerKey: string;
       consumerSecret: string;
+    }
+  | {
+      kind: "microsoft365";
+      // The customer's own Entra app registration.
+      tenantId: string;
+      clientId: string;
+      clientSecret: string;
+      // Site addresses or Graph site ids, one per line (a site id holds
+      // commas); blank reads every site the app may.
+      sites: string;
+      // Every user's OneDrive too.
+      oneDrive: boolean;
     };
 
 export function emptyForm(kind: CredentialKind): ConnectionForm {
@@ -1060,6 +1074,15 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       };
     case "salesforce":
       return { kind, myDomain: "", consumerKey: "", consumerSecret: "" };
+    case "microsoft365":
+      return {
+        kind,
+        tenantId: "",
+        clientId: "",
+        clientSecret: "",
+        sites: "",
+        oneDrive: false,
+      };
   }
 }
 
@@ -1204,6 +1227,17 @@ export function formFromConfig(
         confluence: !!a.confluence,
         projects: (a.projectKeys || []).join("\n"),
         spaces: (a.spaceKeys || []).join("\n"),
+      };
+    }
+    case "microsoft365": {
+      const m = (config as { microsoft365: Microsoft365ConnectorConfig })
+        .microsoft365;
+      return {
+        ...form,
+        tenantId: m.tenantId || "",
+        clientId: m.clientId || "",
+        sites: (m.sites || []).join("\n"),
+        oneDrive: !!m.oneDrive,
       };
     }
     default:
@@ -1445,6 +1479,16 @@ export function toConfig(
           consumerSecret: form.consumerSecret.trim(),
         },
       };
+    case "microsoft365":
+      return {
+        microsoft365: {
+          tenantId: form.tenantId.trim(),
+          clientId: form.clientId.trim(),
+          clientSecret: form.clientSecret.trim(),
+          sites: form.sites.split(/\s+/).filter(Boolean),
+          oneDrive: form.oneDrive,
+        },
+      };
   }
 }
 
@@ -1531,6 +1575,8 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.consumerSecret.trim();
     case "atlassian":
       return !!form.apiToken.trim();
+    case "microsoft365":
+      return !!form.clientSecret.trim();
     default:
       return !!form.apiKey.trim();
   }
@@ -1622,6 +1668,8 @@ export function suggestedName(form: ConnectionForm) {
     }
     case "salesforce":
       return "Salesforce";
+    case "microsoft365":
+      return "Microsoft 365";
   }
 }
 
@@ -1681,6 +1729,18 @@ export function sourceSummary(c: Connector): string {
       a.jira && `Jira: ${keys(a.projectKeys, "project", "every project")}`,
       a.confluence &&
         `Confluence: ${keys(a.spaceKeys, "space", "every space")}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  if ("microsoft365" in config) {
+    const m = config.microsoft365,
+      sites = m.sites || [];
+    return [
+      sites.length > 2
+        ? `${sites.length} sites`
+        : sites.join(", ") || "Every site",
+      m.oneDrive && "OneDrive",
     ]
       .filter(Boolean)
       .join(" · ");

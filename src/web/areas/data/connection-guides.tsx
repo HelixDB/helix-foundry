@@ -402,6 +402,45 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  microsoft365: () => (
+    <ol>
+      <li>
+        In the{" "}
+        <External href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade">
+          Microsoft Entra admin center
+        </External>
+        , open Identity › Applications › <strong>App registrations</strong> and
+        click <strong>New registration</strong>. Name it “Helix Foundry”, keep{" "}
+        <strong>Accounts in this organizational directory only</strong>, leave
+        the redirect URI blank and click <strong>Register</strong>. Copy its{" "}
+        <strong>Application (client) ID</strong> and{" "}
+        <strong>Directory (tenant) ID</strong> from its Overview.
+      </li>
+      <li>
+        Under <strong>API permissions</strong>, click{" "}
+        <strong>Add a permission</strong> › <strong>Microsoft Graph</strong> ›{" "}
+        <strong>Application permissions</strong> and add{" "}
+        <code>Sites.Read.All</code>, <code>Files.Read.All</code>,{" "}
+        <code>User.Read.All</code> and <code>GroupMember.Read.All</code>. Then
+        click <strong>Grant admin consent for</strong> your organization (a
+        Global or Privileged Role Administrator can). To read only some sites,
+        add <code>Sites.Selected</code> in place of <code>Sites.Read.All</code>,
+        grant the app read access to each site, and list them below.
+      </li>
+      <li>
+        Under <strong>Certificates &amp; secrets</strong> ›{" "}
+        <strong>Client secrets</strong>, click{" "}
+        <strong>New client secret</strong>, choose when it expires and copy its{" "}
+        <strong>Value</strong> (shown once) into Client secret value. Before it
+        expires, add a new one and paste it here.
+      </li>
+      <li>
+        Foundry reads the sites’ document libraries and lists, and with OneDrive
+        on every user’s OneDrive. Each PDF (up to 3 MiB), Office document (as a
+        PDF) and Markdown or text file becomes a document.
+      </li>
+    </ol>
+  ),
   postgres: () => (
     <>
       <p>Run this as an administrator, replacing the database and password:</p>

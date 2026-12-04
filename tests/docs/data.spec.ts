@@ -272,6 +272,7 @@ test("data: each connector's form", async ({ page }) => {
     "Cal.com": "calcom",
     "Google Workspace": "google",
     "SQL Server": "sqlserver",
+    "Microsoft 365": "microsoft365",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -294,6 +295,13 @@ test("data: each connector's form", async ({ page }) => {
       {
         "My Domain URL": "https://acme.my.salesforce.com",
         "Consumer key": "3MVG9DocsExample",
+      },
+    ],
+    [
+      "Microsoft 365",
+      {
+        "Directory (tenant) ID": "contoso.onmicrosoft.com",
+        "Application (client) ID": "00000000-0000-0000-0000-000000000000",
       },
     ],
     [

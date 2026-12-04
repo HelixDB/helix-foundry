@@ -68,6 +68,11 @@ const appChoices: [ConnectorKindName, string, string][] = [
     "CRM: accounts, contacts, opportunities, cases and custom objects",
   ],
   ["atlassian", "Atlassian", "Jira issues and Confluence pages"],
+  [
+    "microsoft365",
+    "Microsoft 365",
+    "SharePoint and OneDrive files, lists, people and groups",
+  ],
 ];
 const databaseChoices: [ConnectorKindName, string, string][] = [
   ["postgres", "PostgreSQL", "Import tables from your database."],
