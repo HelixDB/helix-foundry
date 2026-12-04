@@ -48,6 +48,7 @@ import {
 } from "./parts";
 import { useStepEvents, type useNames } from "./queries";
 import {
+  UNNAMED_TARGET,
   USE_TEXT,
   mentions,
   nodeTargets,
@@ -129,15 +130,7 @@ export function Workbench({
     docIds = event?.document_ids || [];
   const state = states?.get(node.id) ?? "waiting",
     working = state === "running";
-  const targets = specTargets(spec),
-    nameOf = (t: Target) =>
-      (t.kind === "connector"
-        ? lists.names.connector(t.id)
-        : t.kind === "ontology"
-          ? lists.names.ontology(t.id)
-          : t.kind === "dashboard"
-            ? lists.names.dashboard(t.id)
-            : lists.names.set(t.id)) || "Gone";
+  const targets = specTargets(spec);
   // In use: an action step on it running now, or a call open on it.
   const busy = (t: Target) =>
     spec.nodes.some(
@@ -313,7 +306,9 @@ export function Workbench({
                     size={18}
                   />
                   <span className="au-wb-title">
-                    <strong>{nameOf(t)}</strong>
+                    <strong>
+                      {lists.names[t.kind](t.id) || UNNAMED_TARGET[t.kind]}
+                    </strong>
                     <small>{t.uses.map((u) => USE_TEXT[u]).join(" · ")}</small>
                   </span>
                   <StatusBadge

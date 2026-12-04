@@ -10,6 +10,7 @@ import type { StepState } from "@/web/areas/automations/model";
 import {
   askModel,
   NO_STEP_EVENTS,
+  UNNAMED_TARGET,
   clock,
   fleetCounts,
   foldStepEvents,
@@ -96,6 +97,15 @@ const joiningOrder = ["start", "sync", "tell", "publish", "load", "ask"];
 const states = (entries: [string, StepState][]) => new Map(entries);
 
 describe("targets", () => {
+  it("words a target the lists don't name as the area does, never as gone", () => {
+    expect(UNNAMED_TARGET).toEqual({
+      connector: "A connection",
+      ontology: "An ontology",
+      dashboard: "A dashboard",
+      set: "A document set",
+    });
+  });
+
   it("says what each kind of step works on", () => {
     expect(nodeTargets(manual)).toEqual([]);
     expect(nodeTargets(tell)).toEqual([]);

@@ -49,6 +49,7 @@ import {
   useStepEvents,
 } from "./queries";
 import {
+  UNNAMED_TARGET,
   askModel,
   clock,
   fleetCounts,
@@ -384,14 +385,6 @@ function StepCard({
       start === undefined || state === "skipped" || state === "blocked"
         ? undefined
         : (end ?? (state === "running" ? now : start)) - start;
-  const named = (kind: string, id: string) =>
-    (kind === "connector"
-      ? lists.names.connector(id)
-      : kind === "ontology"
-        ? lists.names.ontology(id)
-        : kind === "dashboard"
-          ? lists.names.dashboard(id)
-          : lists.names.set(id)) || "Gone";
   return (
     <div
       className={cx(
@@ -428,7 +421,7 @@ function StepCard({
                 }
                 size={14}
               />
-              {named(t.kind, t.id)}
+              {lists.names[t.kind](t.id) || UNNAMED_TARGET[t.kind]}
             </span>
           ))}
         </span>

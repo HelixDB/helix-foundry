@@ -40,6 +40,17 @@ const ACTION_KINDS: Record<AutomationAction["operation"], TargetKind> = {
   publish_dashboard: "dashboard",
 };
 
+/**
+ * A target the lists don't name, as the area words one: they are still
+ * loading, or it is one the person can't list (a grantee's).
+ */
+export const UNNAMED_TARGET: Record<TargetKind, string> = {
+  connector: "A connection",
+  ontology: "An ontology",
+  dashboard: "A dashboard",
+  set: "A document set",
+};
+
 /** A use in words, as a target's card says it. */
 export const USE_TEXT: Record<TargetUse, string> = {
   trigger: "Starts it",
