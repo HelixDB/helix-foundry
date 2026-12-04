@@ -95,7 +95,7 @@ func TestFormatNumberFigures(t *testing.T) {
 	}
 }
 
-// A least or greatest time (contract 4.36.0) is its figure as written; a
+// A least or greatest time (contract 4.37.0) is its figure as written; a
 // grouped one opens in Foundry, as every grouped aggregate does.
 func TestTimeFigures(t *testing.T) {
 	s := site(t)

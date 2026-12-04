@@ -390,7 +390,7 @@ function parseReturn(x: unknown): OntologyQuery["return"] | undefined {
       : position(x.count.distinct_at) !== undefined
         ? { count: { distinct_at: x.count.distinct_at as number } }
         : undefined;
-  // A bucket (contract 4.36.0) is kept when it is one the engine names.
+  // A bucket (contract 4.37.0) is kept when it is one the engine names.
   const bucket = (g: Record<string, unknown>) =>
     BUCKETS.has(g.bucket as QueryBucket)
       ? { bucket: g.bucket as QueryBucket }
@@ -474,7 +474,7 @@ export function parseAskEvent(eventJson: string): AskEvent | undefined {
 
 /**
  * A number, a time (a string: the least or greatest of dates or datetimes,
- * contract 4.36.0) or null, as an aggregate is; undefined for anything else.
+ * contract 4.37.0) or null, as an aggregate is; undefined for anything else.
  */
 const aggregateOf = (x: unknown) =>
   x === null ? null : typeof x === "string" && x !== "" ? x : num(x);
@@ -1559,7 +1559,7 @@ export const AGGREGATE_FN = {
 } as const;
 
 /**
- * The words a bucketed group (contract 4.36.0) puts before what it groups
+ * The words a bucketed group (contract 4.37.0) puts before what it groups
  * by: "month of " for a group by month; nothing without a bucket.
  *
  * @example

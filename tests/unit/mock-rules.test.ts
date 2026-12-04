@@ -644,7 +644,7 @@ key = ["deal_id"]
       });
   });
 
-  it("takes dates' least and greatest, and groups by calendar period, as the engine does (contract 4.36.0)", () => {
+  it("takes dates' least and greatest, and groups by calendar period, as the engine does (contract 4.37.0)", () => {
     const g = new MockGraph().view("load_1");
     const deal = (k: string, props: Record<string, unknown>) =>
       g.addNode("Deal", { entity_key: k, deal_id: k, name: k, ...props });

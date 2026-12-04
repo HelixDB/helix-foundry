@@ -145,7 +145,7 @@ const timeOf = (text: string) =>
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const DAY = 86_400_000;
 /**
- * A calendar period's start in ms (contract 4.36.0's bucket labels: a year
+ * A calendar period's start in ms (contract 4.37.0's bucket labels: a year
  * "2026", a quarter "2026-Q1", an ISO week "2026-W11", or a month or day as
  * a date), NaN for text that isn't one. Read only for a bucketed group's
  * values, where "2026" is a year and not a number.
@@ -306,7 +306,7 @@ export function columnHeadings(q: OntologyQuery, naming: Naming = NO_NAMING) {
  * columns headed by columnHeadings with `naming`, the version's.
  *
  * - count, aggregate: a figure, a least or greatest time (contract
- *   4.36.0) as its text;
+ *   4.37.0) as its text;
  * - groups (group_count, grouped_aggregate): bars, most first as the
  *   output orders them, or a line when every value is a date, or a
  *   calendar period of a `bucket` (in time order as the engine orders
