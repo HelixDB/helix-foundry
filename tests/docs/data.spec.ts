@@ -298,6 +298,15 @@ test("data: each connector's form", async ({ page }) => {
         Username: "foundry_readonly",
       },
     ],
+    [
+      "Snowflake",
+      {
+        "Account identifier": "myorg-myaccount",
+        Username: "FOUNDRY",
+        Warehouse: "FOUNDRY_XS",
+        Database: "ANALYTICS",
+      },
+    ],
     ["Amazon S3", { Bucket: "acme-exports", "Folder (optional)": "exports/" }],
   ] as const) {
     await openPicker(page);

@@ -568,6 +568,7 @@ export type ConnectorKindName =
   | "mysql"
   | "s3"
   | "sqlserver"
+  | "snowflake"
   | "events";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
@@ -748,6 +749,27 @@ export type DatabaseConnectorConfig = {
   // PEM bundle trusted besides the system roots.
   ca?: string;
 };
+/**
+ * v1SnowflakeConnectorConfig: one database's tables through the SQL API, as
+ * a user signing in with an RSA key pair, on the warehouse named.
+ */
+export type SnowflakeConnectorConfig = {
+  // orgname-accountname, or a locator with its region (xy12345.us-east-2.aws).
+  account?: string;
+  user?: string;
+  // Write-only: unencrypted PKCS#8 PEM.
+  privateKey?: string;
+  // Empty uses the user's default role.
+  role?: string;
+  warehouse?: string;
+  database?: string;
+  // Empty reads every schema the role can see.
+  schemas?: string[];
+  // SCHEMA.TABLE; empty means every table.
+  tables?: string[];
+  // SCHEMA.TABLE to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -832,6 +854,7 @@ export type ConnectorConfig =
   | { mysql: DatabaseConnectorConfig }
   | { s3: S3ConnectorConfig }
   | { sqlserver: DatabaseConnectorConfig }
+  | { snowflake: SnowflakeConnectorConfig }
   | { events: EventsConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */

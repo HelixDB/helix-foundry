@@ -176,9 +176,11 @@ export function ConnectionForm({
             ? stored.mysql.tables
             : "sqlserver" in stored
               ? stored.sqlserver.tables
-              : "s3" in stored
-                ? stored.s3.tables
-                : undefined)) ||
+              : "snowflake" in stored
+                ? stored.snowflake.tables
+                : "s3" in stored
+                  ? stored.s3.tables
+                  : undefined)) ||
       [],
     storedKey = !!stored && "s3" in stored && "keys" in stored.s3;
   const roleOff = !setup?.principalArn;
@@ -906,6 +908,100 @@ export function ConnectionForm({
                 max={365}
                 value={form.eventDays}
                 onChange={(e) => update("eventDays", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {form.kind === "snowflake" && (
+          <>
+            <label className="span2">
+              Account identifier
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="myorg-myaccount"
+                value={form.account}
+                onChange={(e) => update("account", e.target.value)}
+              />
+            </label>
+            <label>
+              Username
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FOUNDRY"
+                value={form.user}
+                onChange={(e) => update("user", e.target.value)}
+              />
+            </label>
+            <label>
+              Role (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FOUNDRY_READER"
+                value={form.role}
+                onChange={(e) => update("role", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Private key
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint
+                    ? `Leave blank to keep the key ${secretHint}`
+                    : "-----BEGIN PRIVATE KEY-----"
+                }
+                {...keyFocus}
+                value={form.privateKey}
+                onChange={(e) => update("privateKey", e.target.value)}
+              />
+            </label>
+            <label>
+              Warehouse
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FOUNDRY_XS"
+                value={form.warehouse}
+                onChange={(e) => update("warehouse", e.target.value)}
+              />
+            </label>
+            <label>
+              Database
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="ANALYTICS"
+                value={form.database}
+                onChange={(e) => update("database", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Schemas (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every schema the role can read"
+                value={form.schemas}
+                onChange={(e) => update("schemas", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Cursor columns (optional)
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="SALES.ORDERS UPDATED_AT"
+                value={form.cursorColumns}
+                onChange={(e) => update("cursorColumns", e.target.value)}
               />
             </label>
           </>

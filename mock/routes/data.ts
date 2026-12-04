@@ -681,6 +681,17 @@ function responseConfig(
         eventDays: settings.google.eventDays || 0,
       },
     };
+  if ("snowflake" in settings)
+    return {
+      snowflake: {
+        privateKey: "",
+        role: "",
+        schemas: [],
+        tables: [],
+        cursorColumns: {},
+        ...settings.snowflake,
+      },
+    };
   if ("s3" in settings) {
     const s = settings.s3;
     return {
@@ -1436,7 +1447,9 @@ export const dataRoutes: MockRoute[] = [
                     ? "botToken"
                     : c.kind === "google"
                       ? "serviceAccountKey"
-                      : "apiKey";
+                      : c.kind === "snowflake"
+                        ? "privateKey"
+                        : "apiKey";
             kept = !part[field];
             if (kept) part[field] = c.source.secret;
           }
@@ -1444,7 +1457,7 @@ export const dataRoutes: MockRoute[] = [
           if ("status" in tested) return tested;
           // As the backend's connector.Targeted: a kept credential goes only
           // to the server it was entered for (a database's host, port, TLS
-          // and CA, PostHog's region and host).
+          // and CA, PostHog's region and host, a Snowflake account).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, unknown> = Object.values(settings)[0] || {};
             return JSON.stringify([
@@ -1453,6 +1466,7 @@ export const dataRoutes: MockRoute[] = [
               s.disableTls,
               s.ca,
               s.region,
+              s.account,
             ]);
           };
           if (

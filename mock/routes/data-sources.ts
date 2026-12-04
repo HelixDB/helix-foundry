@@ -11,6 +11,7 @@ import type {
   PostHogConnectorConfig,
   S3ConnectorConfig,
   S3ConnectorSetup,
+  SnowflakeConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -143,6 +144,7 @@ export const kinds: MockKind[] = [
   { name: "mysql", displayName: "MySQL", requiresPro: true },
   { name: "s3", displayName: "Amazon S3", requiresPro: true },
   { name: "sqlserver", displayName: "SQL Server", requiresPro: true },
+  { name: "snowflake", displayName: "Snowflake", requiresPro: true },
   { name: "events", displayName: "API source", requiresPro: false },
 ];
 /** An API source's description, in characters. */
@@ -2873,9 +2875,39 @@ const sqlserverType = (pg: string) =>
     "timestamp without time zone": "datetime2",
   })[pg] || (/^numeric/.test(pg) ? "decimal" : pg);
 
+// A PostgreSQL column type as Snowflake's INFORMATION_SCHEMA names it, a
+// NUMBER with its precision and scale (connector/snowflake.go).
+const snowflakeType = (pg: string) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  return numeric
+    ? `NUMBER(${numeric[1]},${numeric[2]})`
+    : {
+        integer: "NUMBER(38,0)",
+        bigint: "NUMBER(38,0)",
+        boolean: "BOOLEAN",
+        date: "DATE",
+        "timestamp with time zone": "TIMESTAMP_TZ",
+        "timestamp without time zone": "TIMESTAMP_NTZ",
+      }[pg] || "TEXT";
+};
+
+// The Shop database as a Snowflake database holds it: its tables in the
+// SALES schema, named SCHEMA.TABLE, in upper case.
+const snowflakeShop: DbTable[] = shop.map((t) => ({
+  ...t,
+  name: "SALES." + t.name.toUpperCase(),
+  columns: t.columns.map(([name, ...rest]) => [name.toUpperCase(), ...rest]),
+  primaryKey: t.primaryKey.map((k) => k.toUpperCase()),
+  foreignKeys: t.foreignKeys.map(([column, table, referenced]) => [
+    column.toUpperCase(),
+    "SALES." + table.toUpperCase(),
+    referenced.toUpperCase(),
+  ]),
+}));
+
 // A table as a test lists it, with the database's estimate of its rows: none
 // for an empty one, as neither database's 0 is an estimate.
-function dbTable(t: DbTable, kind: DatabaseKind): ConnectorTable {
+function dbTable(t: DbTable, kind: DatabaseKind | "snowflake"): ConnectorTable {
   return {
     name: t.name,
     ...(t.rows > 0 ? { estimatedRows: String(t.rows) } : {}),
@@ -2883,7 +2915,13 @@ function dbTable(t: DbTable, kind: DatabaseKind): ConnectorTable {
       ([name, pg, my, nullable]): ConnectorColumn => ({
         name,
         type:
-          kind === "postgres" ? pg : kind === "mysql" ? my : sqlserverType(pg),
+          kind === "postgres"
+            ? pg
+            : kind === "mysql"
+              ? my
+              : kind === "sqlserver"
+                ? sqlserverType(pg)
+                : snowflakeType(pg),
         ...(nullable ? { nullable } : {}),
       }),
     ),
@@ -3003,6 +3041,60 @@ function discoverDatabase(
         unavailable: ["orders: the user may not SELECT from it"],
       }
     : { tables: all };
+}
+
+// Snowflake's words (connector/snowflake.go): a key containing "bad" is a
+// key pair it rejects, a database whose name contains "noaccess" one the role
+// can't use, a schema other than SALES holds no table the role can read, and
+// a test warns of the tables read in full on every sync.
+function discoverSnowflake(
+  s: SnowflakeConnectorConfig,
+  key: string,
+): ConnectorDiscovery | SourceError {
+  if (key.includes("bad"))
+    return {
+      ...refused(
+        "Snowflake rejected the key pair; check the account identifier, the user, and that the user's RSA_PUBLIC_KEY matches this private key",
+      ),
+      rejected: true,
+    };
+  if (s.database!.toLowerCase().includes("noaccess"))
+    return refused(
+      `Snowflake: SQL compilation error: Database '${s.database}' does not exist or not authorized; grant the role USAGE on the database and schemas and SELECT on the tables`,
+    );
+  const schemas = s.schemas?.length ? s.schemas : ["SALES"],
+    tables = schemas.includes("SALES")
+      ? snowflakeShop.map((t) => dbTable(t, "snowflake"))
+      : [];
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  const full = tables.filter(
+    (t) =>
+      (!s.tables?.length || s.tables.includes(t.name)) &&
+      !s.cursorColumns?.[t.name],
+  ).length;
+  const unavailable = schemas
+    .filter((schema) => schema !== "SALES")
+    .map(
+      (schema) =>
+        `${schema}: no table the role can read; grant it USAGE on the schema and SELECT on its tables`,
+    );
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(full
+      ? {
+          warnings: [
+            `${full} tables have no cursor column, so every sync reads them in full on the warehouse, at most every 6h0m0s: give the large ones a cursor column (a timestamp the application sets on every write) to read only their changes`,
+          ],
+        }
+      : {}),
+  };
 }
 
 // ---------------------------------------------------------------- S3
@@ -3698,6 +3790,82 @@ export function prepare(
         workspaceId,
       };
     }
+    case "snowflake": {
+      // As connector/snowflake.go's Prepare: the account may be pasted as
+      // its URL, and the key must be unencrypted PKCS#8.
+      const account = String(raw.account || "")
+          .trim()
+          .toLowerCase()
+          .replace(/\/$/, "")
+          .replace(/^https:\/\//, "")
+          .replace(/\.snowflakecomputing\.com$/, ""),
+        key = String(raw.privateKey || "").trim(),
+        text = (v: unknown) => String(v || "").trim(),
+        list = (v: unknown) => [
+          ...new Set(((v as string[]) || []).map(text).filter(Boolean)),
+        ];
+      if (
+        !/^[A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?(\.[A-Za-z0-9-]+)*$/.test(
+          account,
+        )
+      )
+        return invalid(
+          "enter the account identifier, such as myorg-myaccount (Admin › Accounts in Snowsight)",
+        );
+      if (!text(raw.user)) return invalid("enter the Snowflake user");
+      if (!text(raw.warehouse))
+        return invalid("enter the warehouse the reads run on");
+      if (!text(raw.database)) return invalid("enter the database to read");
+      if (key.startsWith("-----BEGIN ENCRYPTED PRIVATE KEY-----"))
+        return invalid(
+          "the private key is encrypted; make an unencrypted one with openssl pkcs8 -topk8 -nocrypt",
+        );
+      if (key.startsWith("-----BEGIN RSA PRIVATE KEY-----"))
+        return invalid(
+          "the private key must be PKCS#8 (BEGIN PRIVATE KEY); convert it with openssl pkcs8 -topk8 -nocrypt",
+        );
+      if (!key.startsWith("-----BEGIN PRIVATE KEY-----"))
+        return invalid(
+          "paste the private key in PEM, from -----BEGIN PRIVATE KEY----- to -----END PRIVATE KEY-----",
+        );
+      const schemas = list(raw.schemas),
+        tables = list(raw.tables);
+      for (const t of tables) {
+        const schema = t.split(".")[0]!;
+        if (!t.includes(".") || !schema || t.endsWith("."))
+          return invalid(`name table ${t} as SCHEMA.TABLE`);
+        if (schemas.length && !schemas.includes(schema))
+          return invalid(
+            `table ${t} is in schema ${schema}, which is not chosen`,
+          );
+      }
+      const cursorColumns: Record<string, string> = {};
+      for (const [table, column] of Object.entries(raw.cursorColumns || {})) {
+        if (!text(table) || !text(column)) continue;
+        if (tables.length && !tables.includes(text(table)))
+          return invalid(
+            `cursor column ${text(column)} names table ${text(table)}, which is not chosen`,
+          );
+        cursorColumns[text(table)] = text(column);
+      }
+      return {
+        kind,
+        settings: {
+          snowflake: {
+            account,
+            user: text(raw.user),
+            ...(text(raw.role) ? { role: text(raw.role) } : {}),
+            warehouse: text(raw.warehouse),
+            database: text(raw.database),
+            ...(schemas.length ? { schemas } : {}),
+            ...(tables.length ? { tables } : {}),
+            ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+          },
+        },
+        secret: key,
+        workspaceId,
+      };
+    }
     case "s3":
       return prepareS3(raw, workspaceId);
     case "events": {
@@ -3749,6 +3917,10 @@ export function discover(
       },
       settings: s,
     };
+  if ("snowflake" in s) {
+    const d = discoverSnowflake(s.snowflake, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   const db = databaseOf(s);
   if (db) {
     const kind = databaseKinds.find((k) => k in s)!,
@@ -4023,6 +4195,9 @@ export function hint(src: Source) {
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   // An Attio token has no prefix: only its last four characters.
   if (src.kind === "attio") return keyHint(src.secret, 0);
+  // The public key's fingerprint, as DESC USER shows it.
+  if (src.kind === "snowflake")
+    return "SHA256:" + createHash("sha256").update(src.secret).digest("base64");
   return (databaseKinds as string[]).includes(src.kind)
     ? "password set"
     : keyHint(
@@ -4074,26 +4249,29 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
   }
   if ("posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays)
     return rowLimitFailure("events");
-  const db = databaseOf(s);
-  const chosen = db?.tables?.length ? new Set(db.tables) : undefined;
+  const db = databaseOf(s),
+    scoped = db ?? ("snowflake" in s ? s.snowflake : undefined);
+  const chosen = scoped?.tables?.length ? new Set(scoped.tables) : undefined;
   const objects = db
     ? databaseTables(db)
-    : (
-        {
-          stripe: stripeObjects,
-          workos: workosObjects,
-          posthog: posthogObjects,
-          github: githubObjects,
-          linear: linearObjects,
-          calcom: calcomObjects,
-          granola: granolaObjects,
-          slack: slackObjects,
-          notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
-          google: googleObjects,
-          databuddy: databuddyObjects,
-          attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
-        } as Partial<Record<ConnectorKindName, ApiObject[]>>
-      )[src.kind]!;
+    : "snowflake" in s
+      ? snowflakeShop
+      : (
+          {
+            stripe: stripeObjects,
+            workos: workosObjects,
+            posthog: posthogObjects,
+            github: githubObjects,
+            linear: linearObjects,
+            calcom: calcomObjects,
+            granola: granolaObjects,
+            slack: slackObjects,
+            notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
+            google: googleObjects,
+            databuddy: databuddyObjects,
+            attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
+          } as Partial<Record<ConnectorKindName, ApiObject[]>>
+        )[src.kind]!;
   // Slack's history is what its days hold: two messages each (a fed day
   // its own), as history lists them (a thread's reply is no row), and none
   // (nor members) where

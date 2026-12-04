@@ -292,6 +292,31 @@ function details(
             : "TLS, verified",
       },
     );
+  if (config && "snowflake" in config) {
+    const s = config.snowflake,
+      cursors = Object.entries(s.cursorColumns || {});
+    items.push(
+      { label: "Account", value: s.account, mono: true },
+      { label: "User", value: s.user, mono: true },
+      { label: "Role", value: s.role || "The user’s default", mono: !!s.role },
+      { label: "Warehouse", value: s.warehouse, mono: true },
+      { label: "Database", value: s.database, mono: true },
+      {
+        label: "Schemas",
+        value: s.schemas?.length ? s.schemas.join(", ") : "Every schema",
+      },
+      {
+        label: "Tables",
+        value: s.tables?.length ? s.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
   items.push({
     label: "Created",
     value: c.createdAt && formatDate(c.createdAt),

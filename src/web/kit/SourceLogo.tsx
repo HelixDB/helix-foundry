@@ -32,6 +32,7 @@ const logoFiles: Record<string, string> = {
   neon: "neon",
   supabase: "supabase",
   sqlserver: "sqlserver",
+  snowflake: "snowflake",
 };
 const labels: Record<string, string> = {
   planetscale: "PlanetScale",
@@ -59,6 +60,7 @@ const labels: Record<string, string> = {
   api: "Ingestion API",
   pipeline: "Pipeline output",
   sqlserver: "SQL Server",
+  snowflake: "Snowflake",
 };
 // Kinds without a logo file draw these.
 const generic: Record<string, LucideIcon> = {

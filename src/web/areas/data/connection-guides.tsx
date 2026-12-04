@@ -449,6 +449,51 @@ GRANT SELECT ON SCHEMA::dbo TO foundry_readonly;`}</pre>
       <DatabaseReach />
     </>
   ),
+  snowflake: () => (
+    <>
+      <p>
+        Helix signs in as a user with an RSA key pair and reads through
+        Snowflake’s SQL API. Make the key pair, without a passphrase:
+      </p>
+      <pre>{`openssl genrsa 2048 | openssl pkcs8 -topk8 -nocrypt -out foundry_key.p8
+openssl rsa -in foundry_key.p8 -pubout -out foundry_key.pub`}</pre>
+      <p>
+        Then, as an administrator, make a small warehouse that suspends itself,
+        a read-only role and its user, pasting the public key without its BEGIN
+        and END lines:
+      </p>
+      <pre>{`CREATE WAREHOUSE FOUNDRY_XS WAREHOUSE_SIZE = XSMALL
+  AUTO_SUSPEND = 60 AUTO_RESUME = TRUE INITIALLY_SUSPENDED = TRUE;
+CREATE ROLE FOUNDRY_READER;
+GRANT USAGE ON WAREHOUSE FOUNDRY_XS TO ROLE FOUNDRY_READER;
+GRANT USAGE ON DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
+GRANT USAGE ON ALL SCHEMAS IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
+GRANT SELECT ON ALL TABLES IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
+GRANT SELECT ON FUTURE TABLES IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
+CREATE USER FOUNDRY TYPE = SERVICE DEFAULT_ROLE = FOUNDRY_READER
+  DEFAULT_WAREHOUSE = FOUNDRY_XS RSA_PUBLIC_KEY = 'MIIBIjANBgkqh…';
+GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
+      <p>
+        Paste the private key (<code>foundry_key.p8</code>) here. Every read
+        runs on the warehouse and spends its credits: a table without a cursor
+        column is read in full, so such a connection syncs at most every six
+        hours. Give large tables a cursor column, a timestamp or number the
+        application sets on every write, to read only their changes.
+      </p>
+      {!LOCAL && EGRESS_IPS.length > 0 && (
+        <p>
+          If a network policy limits the account, allow{" "}
+          {EGRESS_IPS.map((ip, i) => (
+            <span key={ip}>
+              {i > 0 && ", "}
+              <code>{ip}</code>
+            </span>
+          ))}
+          .
+        </p>
+      )}
+    </>
+  ),
   s3: () => (
     <>
       <p>
