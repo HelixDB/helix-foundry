@@ -4,9 +4,11 @@ import { cx } from "../../kit";
 // The soft connectors between cards (the Board's workflow and its steps,
 // the Workbench's cards): cubic curves in one SVG that fills its
 // positioned ancestor, the cards' container. Each end is an element inside it marked
-// data-wire="<key>"; the curves are measured from where those sit and
-// measured again whenever the container or an end changes size. Decoration: the
-// cards say what they join in their own words, so the SVG is aria-hidden.
+// data-wire="<key>"; the curves are measured from where those sit, again
+// whenever the container or an end changes size, and after every render, since
+// an end can move without changing size (the Board's steps follow the card
+// selected). Decoration: the cards say what they join in their own words, so
+// the SVG is aria-hidden.
 
 /** A connector from one marked element to another; `lit` while it is in use. */
 export type Wire = { from: string; to: string; lit?: boolean };
@@ -23,6 +25,7 @@ export function Wires({
   dir?: "x" | "y";
 }) {
   const svg = useRef<SVGSVGElement>(null),
+    measured = useRef<() => void>(undefined),
     [drawn, setDrawn] = useState<Drawn[]>([]);
   const key = wires.map((w) => `${w.from}>${w.to}:${!!w.lit}`).join("|");
   useLayoutEffect(() => {
@@ -47,8 +50,7 @@ export function Wires({
                 x: r.left + r.width / 2 - box.left,
                 y: (side === "end" ? r.bottom : r.top) - box.top,
               };
-      setDrawn(
-        wires.flatMap((w) => {
+      const next = wires.flatMap((w) => {
           const from = find(w.from),
             to = find(w.to);
           // An end that isn't shown (hidden on a phone) draws nothing.
@@ -61,8 +63,11 @@ export function Wires({
               : `M${a.x},${a.y} C${a.x},${(a.y + b.y) / 2} ${b.x},${(a.y + b.y) / 2} ${b.x},${b.y}`;
           return [{ key: `${w.from}>${w.to}`, d, lit: !!w.lit, a, b }];
         }),
-      );
+        same = (ws: Drawn[]) => ws.map((w) => `${w.d}:${w.lit}`).join("|");
+      // Unchanged, keep what is drawn: no render, so no measuring loop.
+      setDrawn((prev) => (same(prev) === same(next) ? prev : next));
     };
+    measured.current = measure;
     measure();
     const seen = new ResizeObserver(measure);
     seen.observe(el);
@@ -73,6 +78,8 @@ export function Wires({
       }
     return () => seen.disconnect();
   }, [key, dir]);
+  // After every render: an end may have moved without changing size.
+  useLayoutEffect(() => measured.current?.());
   return (
     <svg ref={svg} className="au-wires" aria-hidden focusable="false">
       {drawn.map((w) => (
