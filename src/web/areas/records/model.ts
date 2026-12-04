@@ -15,7 +15,9 @@ import {
 } from "../explore/load-scope";
 import { entityRow, type EntityIdentity } from "../explore/model";
 import {
+  NO_NAMING,
   isInternal,
+  nameRank,
   normalizeName,
   readable,
   type Naming,
@@ -227,9 +229,9 @@ const folded = (t: TypeNaming, prop: string) =>
 
 /**
  * The properties a column sorts by: a names prop's normalized form, the
- * record column's first names prop (or its key, or the normalized name of a
- * type known by its name), or the prop itself. Empty for a column the type
- * doesn't have.
+ * record column's first names prop (or the first string prop naming it, as
+ * readable() reads it, or its key, or the normalized name of a type known by
+ * its name), or the prop itself. Empty for a column the type doesn't have.
  *
  * @example
  * sortProperties({ name: "Customer", props: [], key: ["id"], names: ["company_name"] }, "$record"); // ["company_name__nn"]
@@ -238,6 +240,11 @@ export function sortProperties(t: TypeNaming, column: string): string[] {
   if (column === RECORD_COLUMN) {
     const first = t.names[0];
     if (first) return [folded(t, first) || first];
+    // Its own name or title never depends on the other types (nameRank).
+    const own = t.props.find(
+      (p) => p.type === "string" && nameRank(NO_NAMING, t.name, p.name) === 0,
+    );
+    if (own) return [own.name];
     return t.key.length ? [...t.key] : ["norm_name"];
   }
   if (!columnsOf(t).some((c) => c.key === column)) return [];

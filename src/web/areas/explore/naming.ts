@@ -8,11 +8,14 @@ import { readAgentBundle, readFoundry } from "../ontology/model";
 // search, Records, an entity's page, a document's view) labels it with
 // readable() and leaves out what isInternal() says the layout keeps for
 // itself. Nothing here reads the database: the rules come from the version
-// alone, and a label the version doesn't know keeps its raw label and id.
+// alone, and a label the version doesn't know keeps its raw label and is
+// named by the same rules over the props it holds.
 //
 // A readable name is, in order: the first non-empty `names` prop of the
-// type, else its key props joined, else the stored `name` (a type known by
-// its name has nothing else), else a short id.
+// type, else a prop that names it (`title`, `full_name`), else its key props
+// joined while they read as more than ids, else a way to reach it (`email`)
+// or another name, else the stored `name`, else its key, else a short id
+// (readable() has the details).
 
 /** A type as the version declares it: its props, key props and names props. */
 export type TypeNaming = {
@@ -103,7 +106,8 @@ export type Readable = {
   // The type the version names, or the raw label it doesn't know.
   type: string;
   known: boolean;
-  by: "names" | "key" | "name" | "id";
+  // `prop`: a prop whose name says it names the node (nameRank).
+  by: "names" | "prop" | "key" | "name" | "id";
 };
 
 /** A node's short id, for a node with nothing better to show. */
@@ -118,13 +122,114 @@ const text = (v: unknown) =>
       : "";
 
 /**
+ * Whether a value identifies rather than names: a bare number, a UUID or
+ * hash, a prefixed token (`cus_GLOBEX01`), an all-caps code with digits
+ * (`U024BE7LH`) or any long run of letters and digits. A code people read
+ * (`ORD-1001`, `SKU 12`) is not.
+ *
+ * @example
+ * opaque("cus_GLOBEX01"); // true
+ * opaque("ORD-1001"); // false
+ */
+export function opaque(value: string): boolean {
+  const mixed = /\d/.test(value) && /[a-z]/i.test(value);
+  return (
+    /^\d+$/.test(value) ||
+    (/^[\da-f-]{16,}$/i.test(value) && /\d/.test(value)) ||
+    (/^[a-z]{1,8}_[a-z\d]{6,}$/i.test(value) && /\d/.test(value)) ||
+    (/^[A-Z\d]{8,}$/.test(value) && mixed) ||
+    (/^[\w-]{20,}$/.test(value) && mixed)
+  );
+}
+
+// A prop or type name without case or separators: `Display-Name` is
+// `displayname`.
+const compact = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+// Props that name the node they're on.
+const OWN = new Set([
+  "name",
+  "displayname",
+  "fullname",
+  "preferredname",
+  "legalname",
+  "nickname",
+  "title",
+  "subject",
+  "headline",
+  "label",
+]);
+// Props that reach the node: on a person, often all there is to go by.
+const CONTACT = new Set([
+  "email",
+  "emailaddress",
+  "username",
+  "handle",
+  "login",
+  "slug",
+  "domain",
+]);
+// A name's parts, which say nothing alone; FIRST and LAST read together.
+const FIRST = new Set(["firstname", "givenname"]);
+const LAST = new Set(["lastname", "familyname", "surname"]);
+const PARTS = new Set([...FIRST, ...LAST, "middlename", "normname"]);
+
+// nameRank's answers per version, so a canvas of nodes ranks each prop once.
+const ranks = new WeakMap<Naming, Map<string, 0 | 1 | 2 | null>>();
+
+/**
+ * What a prop's name says about it naming a node of `label`, best first:
+ * 0 its own name or title (`name`, `title`, a Customer's `customer_name`),
+ * 1 a way to reach it (`email`, `handle`), 2 some other name (`file_name`),
+ * null none. A prop named after another of the version's types (an Order's
+ * `customer_name`) names that one, not this, so it is none.
+ *
+ * @example
+ * nameRank(NO_NAMING, "Customer", "customer_name"); // 0
+ * nameRank(NO_NAMING, "Person", "email"); // 1
+ */
+export function nameRank(
+  naming: Naming,
+  label: string,
+  prop: string,
+): 0 | 1 | 2 | null {
+  const cache = ranks.get(naming) ?? new Map<string, 0 | 1 | 2 | null>();
+  if (!ranks.has(naming)) ranks.set(naming, cache);
+  const id = `${label}\0${prop}`;
+  const hit = cache.get(id);
+  if (hit !== undefined) return hit;
+  const p = compact(prop),
+    own = compact(label);
+  const another = [...naming.types.keys()]
+    .map(compact)
+    .some((t) => t !== own && t.length >= 3 && p.startsWith(t));
+  const rank =
+    OWN.has(p) || p === `${own}name` || p === `${own}title`
+      ? 0
+      : another
+        ? null
+        : CONTACT.has(p)
+          ? 1
+          : !PARTS.has(p) && /(name|title)$/.test(p)
+            ? 2
+            : null;
+  cache.set(id, rank);
+  return rank;
+}
+
+/**
  * A node's readable name by the version's rules, from its label, its stored
- * properties and its database id.
+ * properties and its database id. In order: the type's first non-empty
+ * `names` prop; its own name or title (nameRank 0), or its first and last
+ * names; its key props joined, while one of them reads as more than an id
+ * (opaque); a way to reach it (1); another name (2); its stored `name`; its
+ * key however it reads; a short id. A label the version doesn't know goes
+ * by the same rules over the string props it holds, with no names or key.
  *
  * @example
  * const naming = { ...NO_NAMING, version: "v", types: new Map([["OrderLine", { name: "OrderLine", props: [], key: ["order_number", "line_no"], names: [] }]]) };
  * readable(naming, "OrderLine", { order_number: "ORD-1001", line_no: 2 }, 7).name; // "ORD-1001 · 2"
- * readable(naming, "Account", { email: "ada@acme.example" }, 3); // { name: "#3", type: "Account", known: false, by: "id" }
+ * readable(naming, "Account", { email: "ada@acme.example" }, 3); // { name: "ada@acme.example", type: "Account", known: false, by: "prop" }
+ * readable(naming, "Account", { account_id: "acct_9fQ2x81" }, 3); // { name: "#3", type: "Account", known: false, by: "id" }
  */
 export function readable(
   naming: Naming,
@@ -133,21 +238,48 @@ export function readable(
   dbId: number,
 ): Readable {
   const t = naming.types.get(label);
-  const stored = text(props.name);
-  if (!t)
-    return stored
-      ? { name: stored, type: label, known: false, by: "name" }
-      : { name: shortId(dbId), type: label, known: false, by: "id" };
-  for (const n of t.names) {
+  const known = t !== undefined;
+  const read = (name: string, by: Readable["by"]): Readable => ({
+    name,
+    type: label,
+    known,
+    by,
+  });
+  for (const n of t?.names ?? []) {
     const value = text(props[n]);
-    if (value) return { name: value, type: label, known: true, by: "names" };
+    if (value) return read(value, "names");
   }
-  const key = t.key.map((k) => text(props[k])).filter(Boolean);
-  if (key.length)
-    return { name: key.join(" · "), type: label, known: true, by: "key" };
-  return stored
-    ? { name: stored, type: label, known: true, by: "name" }
-    : { name: shortId(dbId), type: label, known: true, by: "id" };
+  // The props that may name it: a known type's declared strings, which reads
+  // project (namingKeys); else the strings it holds that aren't the layout's.
+  const candidates = t
+    ? t.props.filter((p) => p.type === "string").map((p) => p.name)
+    : Object.keys(props).filter(
+        (k) =>
+          typeof props[k] === "string" && !isInternal(naming, "node", label, k),
+      );
+  const named = (k: string) => {
+    const value = text(props[k]);
+    return value && !opaque(value) ? value : "";
+  };
+  const ranked = (rank: 0 | 1 | 2) =>
+    candidates
+      .filter((k) => nameRank(naming, label, k) === rank)
+      .map(named)
+      .find(Boolean);
+  const [first, last] = [FIRST, LAST].map((parts) => {
+    const k = candidates.find((c) => parts.has(compact(c)));
+    return k ? named(k) : "";
+  });
+  const person = first && last ? `${first} ${last}` : "";
+  const own = ranked(0) || person;
+  if (own) return read(own, "prop");
+  const key = (t?.key ?? []).map((k) => text(props[k])).filter(Boolean);
+  if (key.some((k) => !opaque(k))) return read(key.join(" · "), "key");
+  const other = ranked(1) || ranked(2);
+  if (other) return read(other, "prop");
+  const stored = text(props.name);
+  if (stored) return read(stored, "name");
+  return key.length ? read(key.join(" · "), "key") : read(shortId(dbId), "id");
 }
 
 // What the layout keeps on an entity of the version's types: its identity
@@ -196,18 +328,34 @@ export function isInternal(
 export const MAX_NAMING_KEYS = 100;
 
 /**
- * Every key and names prop of the version's types, so a read of nodes of
- * any type carries what their names are made of. At most MAX_NAMING_KEYS.
+ * Every prop readable() may name a node of the version's types by: their
+ * names and key props first, then the declared string props nameRank ranks
+ * (and a name's first and last parts), so a read of nodes of any type
+ * carries what their names are made of. At most MAX_NAMING_KEYS, keeping
+ * names and keys before the rest.
  *
  * @example
  * namingKeys(NO_NAMING); // []
  */
 export function namingKeys(naming: Naming): string[] {
-  const keys = new Set<string>();
-  for (const t of naming.types.values())
-    for (const k of [...t.names, ...t.key])
-      if (k !== "name" && !k.startsWith("$")) keys.add(k);
-  return [...keys].sort().slice(0, MAX_NAMING_KEYS);
+  const types = [...naming.types.values()];
+  const named = types.flatMap((t) =>
+    t.props
+      .filter(
+        (p) =>
+          p.type === "string" &&
+          (nameRank(naming, t.name, p.name) !== null ||
+            FIRST.has(compact(p.name)) ||
+            LAST.has(compact(p.name))),
+      )
+      .map((p) => p.name),
+  );
+  const keys = new Set(
+    [...types.flatMap((t) => [...t.names, ...t.key]), ...named].filter(
+      (k) => k !== "name" && !k.startsWith("$"),
+    ),
+  );
+  return [...keys].slice(0, MAX_NAMING_KEYS).sort();
 }
 
 /**

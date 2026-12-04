@@ -406,6 +406,22 @@ describe("columns and sorts", () => {
     expect(sortProperties(type("Contract"), RECORD_COLUMN)).toEqual([
       "norm_name",
     ]);
+    // No names, but a prop naming it: records sort by what they read as.
+    expect(
+      sortProperties(
+        {
+          name: "Customer",
+          props: [
+            { name: "customer_id", type: "string" },
+            { name: "title", type: "integer" },
+            { name: "display_name", type: "string" },
+          ],
+          key: ["customer_id"],
+          names: [],
+        },
+        RECORD_COLUMN,
+      ),
+    ).toEqual(["display_name"]);
     // A type known by its name keeps no normalized names beside them.
     expect(
       sortProperties(
