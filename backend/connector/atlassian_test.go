@@ -766,6 +766,49 @@ func TestAtlassianChanges(t *testing.T) {
 			t.Fatalf("start = %s, %v", start.Cursor, err)
 		}
 	})
+	// Each chunk of projects measures its window when it searches: one
+	// measured before the first would start after the cursor by the time a
+	// later chunk searched, and miss what changed in between.
+	t.Run("measures each chunk's window when it searches", func(t *testing.T) {
+		fake := newAtlassianFake()
+		k, src := atlassianTest(t, fake, atlassianBoth)
+		since := time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
+		clock := since.Add(30 * time.Minute)
+		saved := atlassianNow
+		atlassianNow = func() time.Time {
+			now := clock
+			clock = clock.Add(20 * time.Minute) // each chunk's search takes 20 minutes
+			return now
+		}
+		t.Cleanup(func() { atlassianNow = saved })
+		s, err := k.settings(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := k.client(s, src.Secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		projects := make([]jiraProject, jiraProjectChunk+1)
+		for i := range projects {
+			projects[i] = jiraProject{id: strconv.Itoa(10000 + i), key: fmt.Sprintf("P%d", i)}
+		}
+		err = c.jiraSearch(context.Background(), projects, since, "updated ASC", nil, func(jiraIssue) error { return nil })
+		if err != nil || len(fake.searches) < 2 {
+			t.Fatalf("searches = %d, %v", len(fake.searches), err)
+		}
+		var windows []string
+		for _, search := range fake.searches {
+			if search["nextPageToken"] == nil {
+				m := regexp.MustCompile(`updated >= "-(\d+)m"`).FindStringSubmatch(fmt.Sprint(search["jql"]))
+				windows = append(windows, m[1])
+			}
+		}
+		if !slices.Equal(windows, []string{"31", "51"}) {
+			t.Fatalf("windows = %v", windows)
+		}
+	})
+
 	t.Run("writes what changed since the cursor and moves it", func(t *testing.T) {
 		fake := newAtlassianFake()
 		k, src := atlassianTest(t, fake, atlassianBoth)

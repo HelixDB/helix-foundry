@@ -102,7 +102,7 @@ func (c *atlassianClient) syncJira(ctx context.Context, j AtlassianJira, rows ma
 		}
 	}
 	written := map[string]bool{}
-	return c.jiraSearch(ctx, projects, "", "created ASC", custom, func(issue jiraIssue) error {
+	return c.jiraSearch(ctx, projects, time.Time{}, "created ASC", custom, func(issue jiraIssue) error {
 		if issues != nil {
 			if err := issues.Write(issue.row(c.site, custom)); err != nil {
 				return err
@@ -234,11 +234,17 @@ type jiraIssue struct {
 	fields  map[string]any
 }
 
-// jiraSearch passes each issue of projects matching clause (empty, or
-// " AND …") to each, in order, a chunk of projects at a time. A page
-// without its issues fails the read: ending early would publish part of
-// a table.
-func (c *atlassianClient) jiraSearch(ctx context.Context, projects []jiraProject, clause, order string, custom []jiraColumn,
+// atlassianNow is the clock a change read measures its window by; tests
+// move it.
+var atlassianNow = time.Now
+
+// jiraSearch passes each issue of projects updated from since (all of them
+// for a zero since) to each, in order, a chunk of projects at a time. A
+// change's window is relative ("-Nm", the site's clock), so each chunk
+// measures it when its search starts: one measured once would start later
+// for every chunk searched after it. A page without its issues fails the
+// read: ending early would publish part of a table.
+func (c *atlassianClient) jiraSearch(ctx context.Context, projects []jiraProject, since time.Time, order string, custom []jiraColumn,
 	each func(jiraIssue) error) error {
 	fields := slices.Clone(jiraIssueFields)
 	for _, col := range custom {
@@ -249,7 +255,11 @@ func (c *atlassianClient) jiraSearch(ctx context.Context, projects []jiraProject
 		for i, p := range chunk {
 			ids[i] = p.id
 		}
-		jql := "project in (" + strings.Join(ids, ",") + ")" + clause + " ORDER BY " + order
+		jql := "project in (" + strings.Join(ids, ",") + ")"
+		if !since.IsZero() {
+			jql += fmt.Sprintf(` AND updated >= "-%dm"`, int(atlassianNow().Sub(since)/time.Minute)+1)
+		}
+		jql += " ORDER BY " + order
 		token := ""
 		for page := 0; ; page++ {
 			if page == maxAtlassianPages {
@@ -463,9 +473,7 @@ func (c *atlassianClient) jiraChanges(ctx context.Context, j AtlassianJira, sinc
 			return err
 		}
 	}
-	minutes := int(time.Since(since)/time.Minute) + 1
-	clause := fmt.Sprintf(` AND updated >= "-%dm"`, minutes)
-	return c.jiraSearch(ctx, projects, clause, "updated ASC", custom, func(issue jiraIssue) error {
+	return c.jiraSearch(ctx, projects, since, "updated ASC", custom, func(issue jiraIssue) error {
 		if follow["issues"] {
 			if err := w.Upsert("issues", issue.row(c.site, custom)); err != nil {
 				return err
