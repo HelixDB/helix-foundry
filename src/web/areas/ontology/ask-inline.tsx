@@ -2,6 +2,7 @@ import "./ask.css";
 import { useEffect, useMemo, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { Copy } from "lucide-react";
 import { ApiError, sentence } from "../../api";
 import { Button, ButtonLink, SkeletonText } from "../../kit";
 import { paths } from "../../paths";
@@ -9,7 +10,6 @@ import { useWorkspace } from "../../ui";
 import { readAccess } from "../workspace/access-model";
 import { QuestionCard } from "./ask";
 import { answerCopy, answerView, questionView } from "./ask-model";
-import { AnswerFoot } from "./ask-sources";
 import { withLoad } from "./model";
 import { ontologyQueries, questionQueries } from "./queries";
 import { InOntology } from "./scope";
@@ -18,7 +18,8 @@ import { InOntology } from "./scope";
  * One Analyst question as /ask shows it, anywhere in the app (Founder's
  * dock, under the step that asked it): its steps, answer, citations and
  * visuals, without what was asked or the avatar, which the conversation
- * shows, then Copy and Open the full answer: its thread on Founder's page, read only
+ * shows, then Open the full answer (its thread on Founder's page, read only)
+ * and Copy the answer, in words: the Founder turn's own Copy is an icon
  * (founder-page.tsx `?thread=`). Read with GET of one, which
  * keeps the queries' outputs, and polled while it is live; `compact` in the
  * dock (chips, no source cards). `onNavigate`
@@ -110,7 +111,6 @@ export default function InlineQuestion({
         />
       </InOntology>
       <div className="ak-inline-foot">
-        <AnswerFoot text={copy} label="Copy the Analyst’s answer" />
         <ButtonLink
           size="sm"
           className="ak-open"
@@ -121,6 +121,21 @@ export default function InlineQuestion({
         >
           Open the full answer
         </ButtonLink>
+        {copy && (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={Copy}
+            onClick={() =>
+              void navigator.clipboard
+                .writeText(copy)
+                .then(() => me.notify("Copied the answer."))
+                .catch(() => me.notify("Couldn’t copy the answer.", true))
+            }
+          >
+            Copy the answer
+          </Button>
+        )}
       </div>
     </div>
   );

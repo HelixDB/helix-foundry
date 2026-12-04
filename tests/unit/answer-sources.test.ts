@@ -127,7 +127,7 @@ describe("sourceCard", () => {
     ).toEqual({
       mark: { icon: "fact" },
       app: "Customer",
-      title: "Customer Globex SIGNED Contract k",
+      title: "Globex signed k",
     });
     expect(
       sourceCard({ derived: { pred: "flag:late", args: [globex] } }, ctx),

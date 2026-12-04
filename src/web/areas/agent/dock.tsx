@@ -752,7 +752,12 @@ function TurnView({
           </p>
         )}
         {live && !read.failed ? (
-          <Working turn={turn} helper={helper} steps={steps} />
+          <Working
+            turn={turn}
+            helper={helper}
+            steps={steps}
+            writing={!!stream.live}
+          />
         ) : (
           steps.length > 0 && <Worked turn={turn} steps={steps} />
         )}
@@ -810,18 +815,22 @@ function TurnView({
 
 /**
  * A live turn's work: "Working" and the time since it started, ticking, or
- * what it waits for while queued; then its steps on the rail as they come.
- * Only the words are a live region: the time ticks outside it, so a screen
- * reader isn't told it every second.
+ * what it waits for while queued; then its steps on the rail as they come,
+ * and, while it runs between steps without writing (`writing`: its text
+ * streams below), "Thinking" shimmering as the step it is on. Only the
+ * words are a live region: the time ticks outside it, so a screen reader
+ * isn't told it every second.
  */
 function Working({
   turn,
   helper,
   steps,
+  writing,
 }: {
   turn: FoundryAgentTurn;
   helper: boolean;
   steps: readonly AgentStep[];
+  writing: boolean;
 }) {
   const now = useNow(1000);
   const since = turn.startedAt || turn.createdAt;
@@ -833,6 +842,8 @@ function Working({
           ? "Waiting for the helper on your computer to take it…"
           : "Waiting to start…"
         : "";
+  const thinking =
+    turn.status === "running" && !writing && steps.every((s) => !!s.result);
   return (
     <section className="ag-work is-live" aria-label="Founder’s steps">
       <p className="ag-work-head">
@@ -848,7 +859,9 @@ function Working({
           </span>
         )}
       </p>
-      {steps.length > 0 && <StepRail steps={steps} live />}
+      {(steps.length > 0 || thinking) && (
+        <StepRail steps={steps} live thinking={thinking} />
+      )}
     </section>
   );
 }
@@ -880,14 +893,17 @@ function Worked({
 /**
  * Steps on a vertical rail, one line each in words from its input, the
  * one running marked (`live`: the turn still runs); each opens on its raw
- * input and what it returned.
+ * input and what it returned. `thinking` adds the model's call between
+ * steps as the one running, which has nothing to open.
  */
 function StepRail({
   steps,
   live,
+  thinking = false,
 }: {
   steps: readonly AgentStep[];
   live: boolean;
+  thinking?: boolean;
 }) {
   return (
     <ol className="ag-rail">
@@ -943,6 +959,13 @@ function StepRail({
           </li>
         );
       })}
+      {thinking && (
+        <li className="ag-rail-step is-running">
+          <span className="ag-rail-thinking">
+            <span className="ag-rail-text">Thinking…</span>
+          </span>
+        </li>
+      )}
     </ol>
   );
 }
@@ -1462,10 +1485,13 @@ export function Composer({
             maxRows={8}
             value={text}
             placeholder={
-              placeholder ??
-              (grantee
-                ? "Ask about the data shared with you…"
-                : "Ask about your workspace, or ask it to do something…")
+              // While a turn runs, the caption says when it can be sent.
+              live
+                ? "Founder is working…"
+                : (placeholder ??
+                  (grantee
+                    ? "Ask about the data shared with you…"
+                    : "Ask about your workspace, or ask it to do something…"))
             }
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {

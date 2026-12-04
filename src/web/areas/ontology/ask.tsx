@@ -933,9 +933,12 @@ export function QuestionCard({
   const known = knownOf(steps, citations, named);
   // Closed, the trace says how long the question worked once it ended, and
   // the step it is on while it runs. Under a Founder turn (`asked` false),
-  // whose own steps read "Worked for", it says what it did instead.
+  // whose own steps say how long it worked, it says what it did and in how
+  // many steps instead, so one line tells the time.
   const worked = live ? "" : workedFor(q.startedAt, q.finishedAt),
-    workedLine = `${asked ? "Worked" : "Searched the data"} for ${worked}`;
+    workedLine = asked
+      ? `Worked for ${worked}`
+      : `Searched the data · ${plural(steps.length, "step")}`;
   const current = live ? steps[steps.length - 1] : undefined;
   const ctx: CitationContext = {
     ...links,

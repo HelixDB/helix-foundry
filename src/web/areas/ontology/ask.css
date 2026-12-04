@@ -90,10 +90,12 @@
 .ak-thread.is-active .ak-thread-title {
   font-weight: 550;
 }
+/* Its tag and when, the when wrapping under a long tag rather than cut. */
 .ak-thread small {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 2px 6px;
   min-width: 0;
   overflow: hidden;
   color: var(--hf-muted);
@@ -686,10 +688,17 @@ button.ak-card:hover {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+/* "+N more": one line, centred in the row's height. */
 .ak-card-more {
-  align-content: space-between;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
 }
 .ak-card-more-n {
+  color: var(--hf-text);
   font-size: var(--hf-text-md);
   font-weight: 600;
 }
@@ -897,15 +906,12 @@ button.ak-card:hover {
 .ak-open {
   justify-self: start;
 }
-/* Under an answer shown inline: Copy, then Open the full answer. */
+/* Under an answer shown inline: Open the full answer, then Copy the answer. */
 .ak-inline-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--hf-space-1);
-}
-.ak-inline-foot .ak-answer-foot {
-  margin: 0 0 0 -6px;
 }
 /* An Analyst thread from before Founder, on Founder's page: read only, a
    note where the composer was. */

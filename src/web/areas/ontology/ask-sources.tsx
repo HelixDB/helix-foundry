@@ -127,7 +127,7 @@ export function SourceCards({
             onClick={() => setAll(true)}
           >
             <span className="ak-card-more-n">+{sources.length - cut}</span>
-            <span className="ak-card-app">more</span>
+            more
           </button>
         </li>
       )}
@@ -194,8 +194,8 @@ export function CiteChip({
 
 /**
  * Under an answer: Copy (its words, without chips) and how long it took
- * ("Answered in 3.4s"), each when known. `label` names Copy where a Founder
- * turn shows two: the Analyst's answer and Founder's reply.
+ * ("Answered in 3.4s"), each when known. `label` names Copy: a Founder
+ * turn's is Founder's reply.
  */
 export function AnswerFoot({
   text,

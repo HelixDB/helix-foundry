@@ -348,6 +348,13 @@ summary.ag-work-head:focus-visible {
   outline-offset: 1px;
   border-radius: var(--hf-radius-sm);
 }
+/* The model's call between steps: a step's line, with nothing to open. */
+.ag-rail-thinking {
+  display: flex;
+  min-width: 0;
+  padding: 1px 0;
+  line-height: 20px;
+}
 .ag-rail-text {
   min-width: 0;
   overflow: hidden;

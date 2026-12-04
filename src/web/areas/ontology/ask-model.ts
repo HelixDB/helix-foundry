@@ -1966,11 +1966,13 @@ export function sourceCard(
       app: t.entity.type,
       title: ctx.name(t.entity),
     };
+  // A fact by its ends' names and its link in words: the card's app is the
+  // subject's type already.
   if ("fact" in t)
     return {
       mark: { icon: "fact" },
       app: t.fact.subject.type,
-      title: citationText(t, ctx),
+      title: `${ctx.name(t.fact.subject)} ${t.fact.link.replace(/_/g, " ").toLowerCase()} ${ctx.name(t.fact.object)}`,
     };
   if ("derived" in t)
     return t.derived.pred.startsWith("violation:")
