@@ -2060,8 +2060,7 @@
   position: absolute;
   inset: 0;
   overflow-y: auto;
-  padding: calc(var(--hf-space-2) + 44px) var(--hf-space-2)
-    var(--hf-space-3);
+  padding: calc(var(--hf-space-2) + 44px) var(--hf-space-2) var(--hf-space-3);
 }
 .au-timeline {
   display: grid;
