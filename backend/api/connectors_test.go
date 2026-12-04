@@ -1219,3 +1219,50 @@ func TestAttioConnectorConfig(t *testing.T) {
 		t.Fatal("Prepare took a token that is not 64 characters")
 	}
 }
+
+// An Atlassian connector stores its site, email and products with their
+// keys, never its token: the config rebuilt from what it stores says the
+// same, with the site normalized. Keys of a product that is off are refused.
+func TestAtlassianConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	const token = "ATATT3xFfGF0-example-token"
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Atlassian{
+		Atlassian: &foundryv1.AtlassianConnectorConfig{SiteUrl: "acme", Email: "ada@acme.com", ApiToken: " " + token + "\n",
+			Jira: true, ProjectKeys: []string{"eng"}, Confluence: true}}})
+	if err != nil || kind.Name() != "atlassian" || kind.DisplayName() != "Atlassian" || secretless || src.Secret != token {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"site":"https://acme.atlassian.net","email":"ada@acme.com","jira":{"projects":["ENG"]},"confluence":{}}` {
+		t.Fatalf("prepare = (%s, %v)", settings, err)
+	}
+	got, err := configToProto("atlassian", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Atlassian{Atlassian: &foundryv1.AtlassianConnectorConfig{
+		SiteUrl: "https://acme.atlassian.net", Email: "ada@acme.com", Jira: true, ProjectKeys: []string{"ENG"}, Confluence: true}}}
+	if err != nil || !proto.Equal(got, want) || got.GetAtlassian().GetApiToken() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if target, err := kind.(connector.Targeted).Target(settings); err != nil || target != "https://acme.atlassian.net" {
+		t.Fatalf("target = (%q, %v)", target, err)
+	}
+	for name, cfg := range map[string]*foundryv1.AtlassianConnectorConfig{
+		"project keys with Jira off":     {SiteUrl: "acme", Email: "ada@acme.com", Confluence: true, ProjectKeys: []string{"ENG"}},
+		"space keys with Confluence off": {SiteUrl: "acme", Email: "ada@acme.com", Jira: true, SpaceKeys: []string{"DOCS"}},
+	} {
+		_, _, _, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Atlassian{Atlassian: cfg}})
+		if status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+	kind, src, _, err = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Atlassian{
+		Atlassian: &foundryv1.AtlassianConnectorConfig{SiteUrl: "acme", Email: "ada@acme.com", ApiToken: token}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kind.Prepare(src); err == nil {
+		t.Fatal("Prepare took a connector with neither product on")
+	}
+	if _, err := configToProto("atlassian", json.RawMessage(`[`)); err == nil {
+		t.Fatal("configToProto read settings Prepare never stores")
+	}
+}

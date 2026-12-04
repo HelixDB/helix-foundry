@@ -351,7 +351,8 @@ type Catalog struct {
 
 // NewCatalog wires the kinds to the network: fixed SaaS hosts through http,
 // customer-chosen hosts through guard, and event sources to what Helix holds
-// of them through pushed. Kinds added after the events kind follow it.
+// of them through pushed. The events kind comes last, so the display order
+// of every other kind stays as it was.
 func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOptions) *Catalog {
 	saas := &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirects}
 	// PostHog's export mode reads the customer's bucket the way the s3 kind does.
@@ -374,9 +375,9 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&postgresKind{guard: guard},
 		&mysqlKind{guard: guard},
 		files,
-		&eventsKind{pushed},
 		// A site is the customer's, so its requests go through guard.
 		&atlassianKind{sites: endpoints.Atlassian, http: guard.HTTPClient()},
+		&eventsKind{pushed},
 	}}
 }
 

@@ -39,6 +39,9 @@ var (
 	// confluenceSelfClosing is an empty ac: or ri: element written
 	// <x/>, which an HTML parser reads as left open: it is closed first.
 	confluenceSelfClosing = regexp.MustCompile(`<((?:ac|ri):[a-z-]+)((?:\s[^<>]*?)?)\s*/>`)
+	// confluenceEmptyQuote is a quote's blank line, which the converter
+	// writes with a trailing space.
+	confluenceEmptyQuote = regexp.MustCompile(`(?m)^(>+) +$`)
 )
 
 // confluenceQuoteMacros are the macros that become quotes.
@@ -58,7 +61,7 @@ func confluenceMarkdown(storage, site string) (string, error) {
 	conv := converter.NewConverter(converter.WithPlugins(base.NewBasePlugin(), commonmark.NewCommonmarkPlugin(),
 		table.NewTablePlugin(), strikethrough.NewStrikethroughPlugin()))
 	out, err := conv.ConvertNode(doc, converter.WithDomain(site))
-	return string(out), err
+	return confluenceEmptyQuote.ReplaceAllString(string(out), "$1"), err
 }
 
 // confluenceRewrite replaces every ac: and ri: element under n with the

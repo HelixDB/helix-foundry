@@ -92,7 +92,7 @@ func (c *atlassianClient) syncJira(ctx context.Context, j AtlassianJira, rows ma
 			}
 		}
 	}
-	if issues == nil && comments == nil && links == nil {
+	if len(projects) == 0 || issues == nil && comments == nil && links == nil {
 		return nil
 	}
 	var custom []jiraColumn
@@ -454,7 +454,7 @@ func (c *atlassianClient) jiraUsers(ctx context.Context, w RowWriter) error {
 // zone, which an absolute time in JQL would be read in.
 func (c *atlassianClient) jiraChanges(ctx context.Context, j AtlassianJira, since time.Time, follow map[string]bool, w ChangeWriter) error {
 	projects, _, err := c.jiraProjects(ctx, j)
-	if err != nil {
+	if err != nil || len(projects) == 0 {
 		return err
 	}
 	var custom []jiraColumn

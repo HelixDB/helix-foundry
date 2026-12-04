@@ -36,7 +36,7 @@ var (
 	jiraProjectKeyRE     = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,254}$`)
 	confluenceSpaceKeyRE = regexp.MustCompile(`^~?[A-Za-z0-9_:-]{1,255}$`)
 	// atlassianTokenRE takes any API token: printable ASCII without spaces.
-	atlassianTokenRE = regexp.MustCompile(`^[\x21-\x7e]{16,1024}$`)
+	atlassianTokenRE = regexp.MustCompile(`^[\x21-\x7e]{16,1000}$`)
 )
 
 // atlassianMaxKeys is the most projects or spaces the settings name.
