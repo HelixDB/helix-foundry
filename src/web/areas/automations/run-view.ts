@@ -8,6 +8,7 @@ import type {
   FoundryAi,
   FoundryAutomation,
   FoundryAutomationRun,
+  FoundryAutomationRunNode,
   ListAgentTurnEventsResponse,
 } from "../../../shared/wfe";
 import { TOOL_LABELS, isLiveTurn, parseAgentEvent } from "../agent/model";
@@ -418,6 +419,76 @@ export function askModel(ai: FoundryAi | undefined): {
             ? "claude"
             : undefined;
   return { ...(vendor && { vendor }), ...(model && { model }) };
+}
+
+/**
+ * Whose model one is, by its name, when Foundry has a mark for its maker:
+ * a Founder step's model as its turn recorded it carries no provider kind.
+ *
+ * @example
+ * modelVendor("claude-sonnet-5-5"); // "claude"
+ * modelVendor("llama3.1"); // undefined
+ */
+export function modelVendor(model: string): Vendor | undefined {
+  if (/claude|anthropic/i.test(model)) return "claude";
+  if (/^(gpt|o\d|chatgpt)|openai/i.test(model)) return "openai";
+  if (/^command|cohere/i.test(model)) return "cohere";
+  return undefined;
+}
+
+/**
+ * A count of tokens in a few characters: as it is under a thousand, then
+ * in thousands (k) or millions (M) to one decimal, a trailing .0 dropped.
+ *
+ * @example
+ * compactTokens(820); // "820"
+ * compactTokens(12_400); // "12.4k"
+ * compactTokens(2_000_000); // "2M"
+ */
+export function compactTokens(n: number): string {
+  const v = Math.max(0, Math.round(n)),
+    one = (x: number) => x.toFixed(1).replace(/\.0$/, "");
+  if (v < 1000) return String(v);
+  return v < 999_950 ? `${one(v / 1000)}k` : `${one(v / 1_000_000)}M`;
+}
+
+export type StepUsage = { model?: string; calls: number; tokens?: string };
+
+/**
+ * What a Founder step's turn recorded, as a run got alone carries it to
+ * whoever may see its output: the model it ran, its tool calls, and its
+ * tokens ("12.4k in · 1.1k out") once its settled attempts read or wrote
+ * any (a live turn's lag behind). Undefined for any other step, and for a
+ * member who doesn't see its output: the WFE sends them none of it.
+ *
+ * @example
+ * stepUsage({ nodeId: "ask", model: "claude-sonnet-5-5", calls: 4, inputTokens: "12400", outputTokens: "1100" });
+ * // { model: "claude-sonnet-5-5", calls: 4, tokens: "12.4k in · 1.1k out" }
+ */
+export function stepUsage(
+  step?: FoundryAutomationRunNode,
+): StepUsage | undefined {
+  if (
+    !step ||
+    (!step.model &&
+      step.calls === undefined &&
+      step.inputTokens === undefined &&
+      step.outputTokens === undefined)
+  )
+    return undefined;
+  const count = (s?: string) => {
+    const n = Number(s || 0);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const input = count(step.inputTokens),
+    output = count(step.outputTokens);
+  return {
+    ...(step.model && { model: step.model }),
+    calls: step.calls ?? 0,
+    ...((input > 0 || output > 0) && {
+      tokens: `${compactTokens(input)} in · ${compactTokens(output)} out`,
+    }),
+  };
 }
 
 // ---------------------------------------------------------------- tool calls

@@ -12,11 +12,13 @@ import {
   NO_STEP_EVENTS,
   UNNAMED_TARGET,
   clock,
+  compactTokens,
   fleetCounts,
   foldStepEvents,
   forkCounts,
   laneState,
   mentions,
+  modelVendor,
   nodeTargets,
   placeSteps,
   runDuration,
@@ -24,6 +26,7 @@ import {
   spanOf,
   specTargets,
   spendShares,
+  stepUsage,
   ticks,
   toolSteps,
   typicalDuration,
@@ -470,6 +473,69 @@ describe("figures", () => {
         },
       }),
     ).toEqual({ model: "qwen3" });
+  });
+
+  it("names a recorded model's maker by its name, when Foundry has a mark", () => {
+    expect(modelVendor("claude-sonnet-5-5")).toBe("claude");
+    expect(modelVendor("global.anthropic.claude-opus-5")).toBe("claude");
+    expect(modelVendor("gpt-6")).toBe("openai");
+    expect(modelVendor("o4-mini")).toBe("openai");
+    expect(modelVendor("command-a")).toBe("cohere");
+    expect(modelVendor("qwen3")).toBeUndefined();
+    expect(modelVendor("")).toBeUndefined();
+  });
+
+  it("counts tokens in a few characters", () => {
+    expect(compactTokens(0)).toBe("0");
+    expect(compactTokens(820)).toBe("820");
+    expect(compactTokens(999)).toBe("999");
+    expect(compactTokens(1000)).toBe("1k");
+    expect(compactTokens(1_049)).toBe("1k");
+    expect(compactTokens(12_400)).toBe("12.4k");
+    expect(compactTokens(999_949)).toBe("999.9k");
+    // Rounding up to a thousand thousands reads as millions.
+    expect(compactTokens(999_950)).toBe("1M");
+    expect(compactTokens(2_000_000)).toBe("2M");
+    expect(compactTokens(1_250_000)).toBe("1.3M");
+    expect(compactTokens(-5)).toBe("0");
+  });
+
+  it("reads what a Founder step's turn recorded, for whoever sees it", () => {
+    expect(
+      stepUsage({
+        nodeId: "ask",
+        model: "claude-sonnet-5-5",
+        calls: 4,
+        inputTokens: "12400",
+        outputTokens: "1100",
+      }),
+    ).toEqual({
+      model: "claude-sonnet-5-5",
+      calls: 4,
+      tokens: "12.4k in · 1.1k out",
+    });
+    // A member who doesn't see its output, another step, or no step: none.
+    expect(stepUsage({ nodeId: "ask", status: "succeeded" })).toBeUndefined();
+    expect(stepUsage(undefined)).toBeUndefined();
+    // Default values may be missing: no calls is none, and a live turn's
+    // tokens (0, they lag) say nothing.
+    expect(
+      stepUsage({
+        nodeId: "ask",
+        model: "claude-sonnet-5-5",
+        inputTokens: "0",
+        outputTokens: "0",
+      }),
+    ).toEqual({ model: "claude-sonnet-5-5", calls: 0 });
+    // One side alone still reads both.
+    expect(stepUsage({ nodeId: "ask", outputTokens: "300" })).toEqual({
+      calls: 0,
+      tokens: "0 in · 300 out",
+    });
+    // An empty model is none; a count that isn't one reads as 0.
+    expect(
+      stepUsage({ nodeId: "ask", model: "", calls: 2, inputTokens: "x" }),
+    ).toEqual({ calls: 2 });
   });
 });
 
