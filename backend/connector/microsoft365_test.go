@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -1071,12 +1072,12 @@ func TestMicrosoft365Audiences(t *testing.T) {
 	}
 
 	for stream, want := range map[string]bool{"files": true, "files_text": true, "onedrive": true, "onedrive_text": true, "notes": false} {
-		if item, ok := k.ItemOfDocument(stream, "b!sales:i-docx"); ok != want || ok && item != "b!sales:i-docx" {
+		if item, ok := k.ItemOfDocument(access.DocumentRef{Stream: stream, ExternalID: "b!sales:i-docx"}); ok != want || ok && item != "b!sales:i-docx" {
 			t.Errorf("ItemOfDocument(%s) = %q, %v", stream, item, ok)
 		}
 	}
 	for _, id := range []string{"b!sales", ":i", "b!sales:"} {
-		if _, ok := k.ItemOfDocument("files", id); ok {
+		if _, ok := k.ItemOfDocument(access.DocumentRef{Stream: "files", ExternalID: id}); ok {
 			t.Errorf("ItemOfDocument(%q) found an item", id)
 		}
 	}

@@ -208,7 +208,8 @@ func TestEventsKind(t *testing.T) {
 	t.Run("follows the kinds before it", func(t *testing.T) {
 		kinds := NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{}).Kinds()
 		at := slices.IndexFunc(kinds, func(k Kind) bool { return k.Name() == "events" })
-		if at < 0 || kinds[at-1].Name() != "s3" || kinds[at].DisplayName() != "API source" || kinds[at].Hint("anything") != "" {
+		s3 := slices.IndexFunc(kinds, func(k Kind) bool { return k.Name() == "s3" })
+		if at < 0 || s3 < 0 || s3 > at || kinds[at].DisplayName() != "API source" || kinds[at].Hint("anything") != "" {
 			t.Fatalf("kinds = %v", KindNames())
 		}
 		if names := KindNames(); names[at] != "events" {

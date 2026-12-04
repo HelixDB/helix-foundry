@@ -33,13 +33,13 @@ var m365TableRows = map[string]access.RowRule{
 func (k *m365Kind) TableRows(table string) access.RowRule { return m365TableRows[table] }
 
 // ItemOfDocument is a document's file: its external id is its file_id.
-func (k *m365Kind) ItemOfDocument(stream, externalID string) (string, bool) {
-	drive, item, found := strings.Cut(externalID, ":")
+func (k *m365Kind) ItemOfDocument(doc access.DocumentRef) (string, bool) {
+	drive, item, found := strings.Cut(doc.ExternalID, ":")
 	if !found || drive == "" || item == "" || !slices.Contains([]string{m365FilesStream.Name, m365FileTextsStream.Name,
-		m365OneDriveStream.Name, m365OneDriveTextsStream.Name}, stream) {
+		m365OneDriveStream.Name, m365OneDriveTextsStream.Name}, doc.Stream) {
 		return "", false
 	}
-	return externalID, true
+	return doc.ExternalID, true
 }
 
 // m365Permission is one of a drive item's permissions: whom it is granted
