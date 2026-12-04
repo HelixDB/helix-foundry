@@ -2102,8 +2102,19 @@ export function parseEvent(json?: string): AutomationTriggerEvent | undefined {
     ...(Number.isSafeInteger(x.count) && { count: x.count as number }),
     ...(Number.isSafeInteger(x.rows) && { rows: x.rows as number }),
     ...(typeof x.by_user_id === "string" && { by_user_id: x.by_user_id }),
+    ...(strings(x.document_ids) && { document_ids: x.document_ids }),
+    ...(strings(x.caused_by_automations) && {
+      caused_by_automations: x.caused_by_automations,
+    }),
+    ...(Number.isSafeInteger(x.chain_depth) && {
+      chain_depth: x.chain_depth as number,
+    }),
   };
 }
+
+/** Whether a value is a list of strings. */
+const strings = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((s) => typeof s === "string");
 
 /**
  * What fired a run, in words, from its event and the trigger of the spec

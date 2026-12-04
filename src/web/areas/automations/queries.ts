@@ -1,11 +1,18 @@
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useMemo } from "react";
 import type {
   ApproveAutomationRequest,
   AutomationResponse,
   AutomationRunResponse,
   CreateAutomationRequest,
+  FoundryAgentEvent,
+  FoundryAgentTurnStatus,
   FoundryAutomation,
+  ListAgentTurnEventsResponse,
   ListAutomationRunsResponse,
   ListAutomationSuggestionsResponse,
   ListAutomationsResponse,
@@ -14,6 +21,7 @@ import type {
 } from "../../../shared/wfe";
 import { api, refusalOf } from "../../api";
 import { trackEvent, type AutomationCall } from "../../analytics";
+import { isLiveTurn } from "../agent/model";
 import { connectorsQuery } from "../data/data-api";
 import { documentSetQueries } from "../documents/documents-api";
 import { setLabel } from "../documents/model";
@@ -297,7 +305,13 @@ export async function cancelAutomationRun(
 export function useNames(ws: string): {
   names: Names;
   ready: boolean;
-  connectors: { id: string; name: string }[];
+  // With its kind (its logo) and when its last sync ended.
+  connectors: {
+    id: string;
+    name: string;
+    kind?: string;
+    lastSyncAt?: string;
+  }[];
   ontologies: { id: string; name: string }[];
   sets: { id: string; name: string }[];
   dashboards: { id: string; name: string; published: boolean }[];
@@ -319,6 +333,8 @@ export function useNames(ws: string): {
       connectors: (connectors.data?.connectors || []).map((c) => ({
         id: c.id,
         name: c.name || c.kind || c.id,
+        ...(c.kind && { kind: c.kind }),
+        ...(c.lastSync?.finishedAt && { lastSyncAt: c.lastSync.finishedAt }),
       })),
       ontologies: (ontologies.data?.ontologies || []).map((o) => ({
         id: o.id,
@@ -344,4 +360,45 @@ export function useNames(ws: string): {
       ready,
     };
   }, [connectors.data, ontologies.data, sets.data, dashboards.data, ready]);
+}
+
+/** A Founder step's turn's events, with their times, as read so far. */
+export type StepEvents = {
+  events: FoundryAgentEvent[];
+  lastSeq: number;
+  status?: FoundryAgentTurnStatus;
+};
+
+/**
+ * The events of a Founder step's turn (`turnId`, its owner's alone: another
+ * member's run has none), read after the last one read, again every
+ * RUN_POLL_MS while the turn is live, and not again once it ended. Only the
+ * step open reads them: never one call per step or per workflow.
+ */
+export function useStepEvents(ws: string, turnId: string | undefined) {
+  const qc = useQueryClient();
+  const key = [ws, "automations", "turn", turnId || ""];
+  return useQuery({
+    queryKey: key,
+    queryFn: async (): Promise<StepEvents> => {
+      const prev = qc.getQueryData<StepEvents>(key) ?? {
+        events: [],
+        lastSeq: 0,
+      };
+      const page = await api<ListAgentTurnEventsResponse>(
+        `/v1/workspaces/${enc(ws)}/foundry/agent/turns/${enc(turnId || "")}/events?afterSeq=${prev.lastSeq}`,
+      );
+      const fresh = (page.events || []).filter((e) => e.seq > prev.lastSeq);
+      return {
+        events: [...prev.events, ...fresh],
+        lastSeq: Math.max(prev.lastSeq, ...fresh.map((e) => e.seq)),
+        ...(page.status && { status: page.status }),
+      };
+    },
+    enabled: !!turnId,
+    refetchInterval: (q) =>
+      q.state.error || !isLiveTurn(q.state.data) ? false : RUN_POLL_MS,
+    staleTime: (q) =>
+      q.state.data && !isLiveTurn(q.state.data) ? Infinity : 0,
+  });
 }
