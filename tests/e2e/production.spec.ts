@@ -98,8 +98,9 @@ test("the card is a box in the top right on a laptop, and a row on a phone", asy
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${A}?new=1`);
   await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
-  const closed = (await composer.boundingBox())!;
-  expect((await production(page).boundingBox())!.width).toBeLessThan(300);
+  const closed = (await composer.boundingBox())!,
+    chip = (await production(page).boundingBox())!;
+  expect(chip.x).toBeGreaterThanOrEqual(closed.x + closed.width);
   await toggle(page).click();
   await expect(copy).toBeVisible();
   expect((await composer.boundingBox())!.y).toBe(closed.y);
@@ -142,6 +143,7 @@ test("only /ask shows it, reading past a value it can't read", async ({
 
 test("a member copies the prompt too", async ({ page }) => {
   await signIn(page, "alan@example.com");
+  await page.setViewportSize({ width: 1800, height: 900 });
   await page.goto(A);
   await expect(
     production(page).getByRole("button", { name: "Copy prompt" }),

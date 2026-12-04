@@ -109,9 +109,15 @@
   font-size: var(--hf-text-sm);
   line-height: 1.4;
 }
-/* Anywhere wider, a box under the bar's right, open over the conversation as
-   a popover. */
-@container pd-room (min-width: 640px) {
+.pd-card-icon {
+  flex: none;
+  color: var(--hf-muted);
+}
+/* Where a minimised box clears the conversation's 760px column (ask.css
+   `--ak-col`): the column centred, the box's inset, the chip below and a gap,
+   (760 / 2 + 24 + 120 + 16) x 2. Narrower, it is a row, as on a phone. Wider,
+   a box under the bar's right, open over the conversation as a popover. */
+@container pd-room (min-width: 1080px) {
   .pd-card {
     position: absolute;
     top: var(--hf-space-15);
@@ -127,6 +133,21 @@
   .pd-steps {
     padding-right: var(--hf-space-15);
     padding-left: var(--hf-space-15);
+  }
+}
+/* Minimised where the whole box would cover the column: its icon and count
+   only, the title kept for screen readers. */
+@container pd-room (min-width: 1080px) and (max-width: 1359.98px) {
+  .pd-card.is-minimised {
+    width: auto;
+  }
+  .pd-card.is-minimised .pd-card-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 /* Room to start open: production.tsx reads this. It fits beside the
