@@ -476,6 +476,8 @@ type world struct {
 	install  *model.SlackInstall
 	events   atomic.Int64
 	clicks   atomic.Int64
+	// followFor is how long until gives each follow before it stops it.
+	followFor time.Duration
 }
 
 // slackTables and agentTables are cleared before each test, so a test's
@@ -535,7 +537,8 @@ func newWorld(t *testing.T, with ...func(*Options)) *world {
 			return model.SlackSealedToken{Sealed: sealed, KeyID: keyID}, err
 		})
 	require.NoError(t, err)
-	w := &world{t: t, ctx: ctx, db: db, slack: fake, keys: keys, founder: f, sessions: s, bot: b, cfg: o.Cfg, ws: ws, install: install}
+	w := &world{t: t, ctx: ctx, db: db, slack: fake, keys: keys, founder: f, sessions: s, bot: b, cfg: o.Cfg, ws: ws, install: install,
+		followFor: 300 * time.Millisecond}
 	w.link(ada, adaID)
 	w.link(grace, graceID)
 	return w
@@ -646,8 +649,8 @@ func (w *world) follow(d time.Duration) int {
 	return n
 }
 
-// until handles and follows until done says so, or fails the test after a
-// while.
+// until handles and follows, each follow for at most w.followFor, until done
+// says so, or fails the test after a while.
 func (w *world) until(what string, done func() bool) {
 	w.t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
@@ -655,7 +658,7 @@ func (w *world) until(what string, done func() bool) {
 		if time.Now().After(deadline) {
 			w.t.Fatalf("timed out waiting for %s", what)
 		}
-		if w.handle()+w.follow(300*time.Millisecond) == 0 {
+		if w.handle()+w.follow(w.followFor) == 0 {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
