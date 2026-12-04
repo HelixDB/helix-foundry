@@ -567,6 +567,7 @@ export type ConnectorKindName =
   | "postgres"
   | "mysql"
   | "s3"
+  | "sqlserver"
   | "events";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
@@ -730,7 +731,7 @@ export type AttioConnectorConfig = {
   // Write-only.
   apiKey?: string;
 };
-/** v1DatabaseConnectorConfig: PostgreSQL and MySQL. */
+/** v1DatabaseConnectorConfig: PostgreSQL, MySQL and SQL Server. */
 export type DatabaseConnectorConfig = {
   host?: string;
   // 0 means the database's default port.
@@ -738,7 +739,8 @@ export type DatabaseConnectorConfig = {
   database?: string;
   user?: string;
   password?: string;
-  // PostgreSQL only; empty means public.
+  // PostgreSQL and SQL Server only; empty means public (PostgreSQL) or dbo
+  // (SQL Server).
   schema?: string;
   // Tables to sync; empty means every table.
   tables?: string[];
@@ -829,6 +831,7 @@ export type ConnectorConfig =
   | { postgres: DatabaseConnectorConfig }
   | { mysql: DatabaseConnectorConfig }
   | { s3: S3ConnectorConfig }
+  | { sqlserver: DatabaseConnectorConfig }
   | { events: EventsConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */

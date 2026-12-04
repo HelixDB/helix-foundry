@@ -58,6 +58,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "postgres",
   "mysql",
   "s3",
+  "sqlserver",
   "events",
 ];
 /**
@@ -91,12 +92,22 @@ export const tlsHint = (message: string): string | undefined =>
  */
 export const isEventSource = (kind: string): kind is "events" =>
   kind === "events";
-export const isDatabase = (kind: string): kind is "postgres" | "mysql" =>
-  kind === "postgres" || kind === "mysql";
+/** The kinds that share the database form and config (host, port, password). */
+export type DatabaseKind = "postgres" | "mysql" | "sqlserver";
+export const isDatabase = (kind: string): kind is DatabaseKind =>
+  kind === "postgres" || kind === "mysql" || kind === "sqlserver";
+/** A database's default port and schema (none: the database is the scope). */
+export const DATABASE_DEFAULTS: Record<
+  DatabaseKind,
+  { port: string; schema?: string }
+> = {
+  postgres: { port: "5432", schema: "public" },
+  mysql: { port: "3306" },
+  sqlserver: { port: "1433", schema: "dbo" },
+};
 /** Kinds whose test lists tables to choose from: the databases and S3. */
-export const hasTableChoice = (
-  kind: string,
-): kind is "postgres" | "mysql" | "s3" => isDatabase(kind) || kind === "s3";
+export const hasTableChoice = (kind: string): kind is DatabaseKind | "s3" =>
+  isDatabase(kind) || kind === "s3";
 
 // ---------------------------------------------------------------- Syncs
 
@@ -895,7 +906,7 @@ export type ConnectionForm =
       eventDays: string;
     }
   | {
-      kind: "postgres" | "mysql";
+      kind: DatabaseKind;
       host: string;
       port: string;
       database: string;
@@ -958,10 +969,11 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       };
     case "postgres":
     case "mysql":
+    case "sqlserver":
       return {
         kind,
         host: "",
-        port: kind === "postgres" ? "5432" : "3306",
+        port: DATABASE_DEFAULTS[kind].port,
         database: "",
         user: "",
         password: "",
@@ -997,7 +1009,9 @@ function databaseOf(
     ? config.postgres
     : "mysql" in config
       ? config.mysql
-      : undefined;
+      : "sqlserver" in config
+        ? config.sqlserver
+        : undefined;
 }
 
 /**
@@ -1061,7 +1075,8 @@ export function formFromConfig(
       };
     }
     case "postgres":
-    case "mysql": {
+    case "mysql":
+    case "sqlserver": {
       const d = databaseOf(config)!;
       return {
         ...form,
@@ -1069,7 +1084,7 @@ export function formFromConfig(
         port: d.port ? String(d.port) : form.port,
         database: d.database || "",
         user: d.user || "",
-        schema: form.kind === "postgres" ? d.schema || "" : "",
+        schema: DATABASE_DEFAULTS[form.kind].schema ? d.schema || "" : "",
         tls: d.disableTls ? "disable" : "verify",
         ca: d.ca || "",
       };
@@ -1205,7 +1220,8 @@ export function toConfig(
         },
       };
     case "postgres":
-    case "mysql": {
+    case "mysql":
+    case "sqlserver": {
       const db: DatabaseConnectorConfig = {
         host: form.host.trim(),
         port: Number(form.port) || 0,
@@ -1213,14 +1229,18 @@ export function toConfig(
         user: form.user.trim(),
         // Sent byte for byte: a password may start or end with spaces.
         password: form.password,
-        ...(form.kind === "postgres" && form.schema.trim()
+        ...(DATABASE_DEFAULTS[form.kind].schema && form.schema.trim()
           ? { schema: form.schema.trim() }
           : {}),
         ...(tables.length ? { tables } : {}),
         ...(form.tls === "disable" ? { disableTls: true } : {}),
         ...(form.ca.trim() ? { ca: form.ca } : {}),
       };
-      return form.kind === "postgres" ? { postgres: db } : { mysql: db };
+      return form.kind === "postgres"
+        ? { postgres: db }
+        : form.kind === "mysql"
+          ? { mysql: db }
+          : { sqlserver: db };
     }
     case "s3": {
       const prefix = form.prefix.trim(),
@@ -1309,6 +1329,7 @@ export function hasCredential(form: ConnectionForm) {
   switch (form.kind) {
     case "postgres":
     case "mysql":
+    case "sqlserver":
       return !!form.password;
     case "s3":
       return form.access === "role"
@@ -1375,6 +1396,8 @@ export function suggestedName(form: ConnectionForm) {
       return form.database.trim() || "PostgreSQL";
     case "mysql":
       return form.database.trim() || "MySQL";
+    case "sqlserver":
+      return form.database.trim() || "SQL Server";
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),

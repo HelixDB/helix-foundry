@@ -8707,6 +8707,9 @@
         },
         "attio": {
           "$ref": "#/definitions/v1AttioConnectorConfig"
+        },
+        "sqlserver": {
+          "$ref": "#/definitions/v1DatabaseConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -9258,7 +9261,7 @@
         },
         "schema": {
           "type": "string",
-          "description": "PostgreSQL only; empty means public."
+          "description": "PostgreSQL and SQL Server only; empty means public (PostgreSQL) or dbo\n(SQL Server)."
         },
         "tables": {
           "type": "array",
@@ -9283,7 +9286,7 @@
         },
         "cdc": {
           "$ref": "#/definitions/v1DatabaseCDCConfig",
-          "description": "Change data capture from the database's log; plans with log capture only."
+          "description": "Change data capture from the database's log; plans with log capture\nonly. Not SQL Server, which follows tables by cursor column."
         }
       }
     },

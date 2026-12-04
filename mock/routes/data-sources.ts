@@ -142,6 +142,7 @@ export const kinds: MockKind[] = [
   { name: "postgres", displayName: "PostgreSQL", requiresPro: true },
   { name: "mysql", displayName: "MySQL", requiresPro: true },
   { name: "s3", displayName: "Amazon S3", requiresPro: true },
+  { name: "sqlserver", displayName: "SQL Server", requiresPro: true },
   { name: "events", displayName: "API source", requiresPro: false },
 ];
 /** An API source's description, in characters. */
@@ -2847,16 +2848,42 @@ const databaseTables = (db: DatabaseConnectorConfig) =>
       ? bigShop
       : shop;
 
+/** The kinds that read a database's tables with DatabaseConnectorConfig. */
+type DatabaseKind = "postgres" | "mysql" | "sqlserver";
+const databaseKinds: DatabaseKind[] = ["postgres", "mysql", "sqlserver"];
+const databaseOf = (s: ConnectorConfig) =>
+  "postgres" in s
+    ? s.postgres
+    : "mysql" in s
+      ? s.mysql
+      : "sqlserver" in s
+        ? s.sqlserver
+        : undefined;
+
+// A PostgreSQL column type as SQL Server's INFORMATION_SCHEMA names it.
+const sqlserverType = (pg: string) =>
+  ({
+    uuid: "uniqueidentifier",
+    text: "nvarchar",
+    integer: "int",
+    bigint: "bigint",
+    boolean: "bit",
+    date: "date",
+    "timestamp with time zone": "datetimeoffset",
+    "timestamp without time zone": "datetime2",
+  })[pg] || (/^numeric/.test(pg) ? "decimal" : pg);
+
 // A table as a test lists it, with the database's estimate of its rows: none
 // for an empty one, as neither database's 0 is an estimate.
-function dbTable(t: DbTable, kind: "postgres" | "mysql"): ConnectorTable {
+function dbTable(t: DbTable, kind: DatabaseKind): ConnectorTable {
   return {
     name: t.name,
     ...(t.rows > 0 ? { estimatedRows: String(t.rows) } : {}),
     columns: t.columns.map(
       ([name, pg, my, nullable]): ConnectorColumn => ({
         name,
-        type: kind === "postgres" ? pg : my,
+        type:
+          kind === "postgres" ? pg : kind === "mysql" ? my : sqlserverType(pg),
         ...(nullable ? { nullable } : {}),
       }),
     ),
@@ -2873,23 +2900,32 @@ function dbTable(t: DbTable, kind: "postgres" | "mysql"): ConnectorTable {
 const PRIVATE_HOST =
   /^(localhost|.*\.localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.|\[?::1\]?$|\[?f[cd])/i;
 
+// Each kind's default port and schema (none: the database is the scope).
+const DATABASE_DEFAULTS: Record<DatabaseKind, [port: number, schema?: string]> =
+  { postgres: [5432, "public"], mysql: [3306], sqlserver: [1433, "dbo"] };
+
 function prepareDatabase(
-  kind: "postgres" | "mysql",
+  kind: DatabaseKind,
   c: DatabaseConnectorConfig,
 ): DatabaseConnectorConfig | SourceError {
   const host = (c.host || "").trim(),
     database = (c.database || "").trim(),
-    user = (c.user || "").trim();
+    user = (c.user || "").trim(),
+    [defaultPort, defaultSchema] = DATABASE_DEFAULTS[kind];
   if (!host || /[/\s]/.test(host))
     return invalid("enter the database server's host name or IP address");
   if (!database) return invalid("enter the database name");
   if (!user) return invalid("enter the database user");
   if (!c.password) return invalid("enter the database password");
-  const port = c.port || (kind === "postgres" ? 5432 : 3306);
+  if (kind === "sqlserver" && host.includes("\\"))
+    return invalid(
+      "enter the server's host name without an instance name (host\\instance); give a named instance's TCP port instead",
+    );
+  const port = c.port || defaultPort;
   if (port < 1 || port > 65535)
     return invalid("the database port must be between 1 and 65535");
   const schema = (c.schema || "").trim();
-  if (kind === "mysql" && schema)
+  if (!defaultSchema && schema)
     return invalid(
       "this database has no schema setting; use the database name",
     );
@@ -2903,7 +2939,7 @@ function prepareDatabase(
     port,
     database,
     user,
-    ...(kind === "postgres" ? { schema: schema || "public" } : {}),
+    ...(defaultSchema ? { schema: schema || defaultSchema } : {}),
     ...(tables.length ? { tables } : {}),
     ...(c.disableTls ? { disableTls: true } : {}),
     ...(c.ca ? { ca: c.ca } : {}),
@@ -2911,7 +2947,7 @@ function prepareDatabase(
 }
 
 function discoverDatabase(
-  kind: "postgres" | "mysql",
+  kind: DatabaseKind,
   s: DatabaseConnectorConfig,
   password: string,
 ): ConnectorDiscovery | SourceError {
@@ -2923,6 +2959,21 @@ function discoverDatabase(
     return refused(
       "could not connect; check the host, port and connection settings, then test again",
     );
+  // SQL Server's own words (connector/sqlserver.go): a refused login is the
+  // credential itself; a database the login can't open is not.
+  if (kind === "sqlserver") {
+    if (password === "wrong" || password.includes("bad"))
+      return {
+        ...refused(
+          "SQL Server refused the login; check the user and password, then test again",
+        ),
+        rejected: true,
+      };
+    if (s.database!.includes("noaccess"))
+      return refused(
+        `the login can't open database ${s.database}; check its name and that the user is mapped to it`,
+      );
+  }
   if (password === "wrong")
     return refused(
       "authentication failed; check the username, password and read permissions, then test again",
@@ -2931,18 +2982,27 @@ function discoverDatabase(
     return refused(
       "TLS verification failed; check the CA certificate and server name, then test again",
     );
-  const all =
-    kind === "mysql" || s.schema === "public"
+  const listed =
+    s.schema === DATABASE_DEFAULTS[kind][1]
       ? databaseTables(s)
           .map((t) => dbTable(t, kind))
           .sort((a, b) => a.name.localeCompare(b.name))
       : [];
+  // A SQL Server database whose name contains "partial" lets the login see
+  // orders but not SELECT from it.
+  const partial = kind === "sqlserver" && s.database!.includes("partial"),
+    all = partial ? listed.filter((t) => t.name !== "orders") : listed;
   const missing = (s.tables || []).find((t) => !all.some((x) => x.name === t));
   if (missing)
     return invalid(
       `table "${missing}" is not in this database, or the user cannot read it`,
     );
-  return { tables: all };
+  return partial
+    ? {
+        tables: all,
+        unavailable: ["orders: the user may not SELECT from it"],
+      }
+    : { tables: all };
 }
 
 // ---------------------------------------------------------------- S3
@@ -3626,10 +3686,11 @@ export function prepare(
       };
     }
     case "postgres":
-    case "mysql": {
+    case "mysql":
+    case "sqlserver": {
       const s = prepareDatabase(kind, raw);
       if ("code" in s) return s;
-      const settings = kind === "postgres" ? { postgres: s } : { mysql: s };
+      const settings = { [kind]: s } as ConnectorConfig;
       return {
         kind,
         settings,
@@ -3688,13 +3749,10 @@ export function discover(
       },
       settings: s,
     };
-  if ("postgres" in s || "mysql" in s) {
-    const kind = "postgres" in s ? "postgres" : "mysql",
-      d = discoverDatabase(
-        kind,
-        "postgres" in s ? s.postgres : s.mysql,
-        src.secret,
-      );
+  const db = databaseOf(s);
+  if (db) {
+    const kind = databaseKinds.find((k) => k in s)!,
+      d = discoverDatabase(kind, db, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if (src.secret.includes("bad"))
@@ -3965,7 +4023,7 @@ export function hint(src: Source) {
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   // An Attio token has no prefix: only its last four characters.
   if (src.kind === "attio") return keyHint(src.secret, 0);
-  return src.kind === "postgres" || src.kind === "mysql"
+  return (databaseKinds as string[]).includes(src.kind)
     ? "password set"
     : keyHint(
         src.secret,
@@ -4016,7 +4074,7 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
   }
   if ("posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays)
     return rowLimitFailure("events");
-  const db = "postgres" in s ? s.postgres : "mysql" in s ? s.mysql : undefined;
+  const db = databaseOf(s);
   const chosen = db?.tables?.length ? new Set(db.tables) : undefined;
   const objects = db
     ? databaseTables(db)

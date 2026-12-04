@@ -91,6 +91,7 @@ describe("kinds and roles", () => {
       "postgres",
       "mysql",
       "s3",
+      "sqlserver",
       "events",
     ]);
     expect(isKnownKind("databuddy")).toBe(true);
@@ -111,7 +112,13 @@ describe("kinds and roles", () => {
     expect(isDatabase("postgres")).toBe(true);
     expect(isDatabase("stripe")).toBe(false);
     expect(isDatabase("s3")).toBe(false);
-    expect(KINDS.filter(hasTableChoice)).toEqual(["postgres", "mysql", "s3"]);
+    expect(isDatabase("sqlserver")).toBe(true);
+    expect(KINDS.filter(hasTableChoice)).toEqual([
+      "postgres",
+      "mysql",
+      "s3",
+      "sqlserver",
+    ]);
   });
 
   it("knows an API source by its kind alone", () => {
@@ -1359,6 +1366,57 @@ describe("credential forms", () => {
     expect(summary()).toBe("Every website");
     expect(summary(["web_a", "web_b"])).toBe("web_a, web_b");
     expect(summary(["a", "b", "c"])).toBe("3 websites");
+  });
+
+  // SQL Server shares the database form: port 1433 and a schema (dbo
+  // unless typed); the password never comes back, so an edit starts blank.
+  it("round-trips a SQL Server form through its config", () => {
+    expect(emptyForm("sqlserver")).toMatchObject({ port: "1433", schema: "" });
+    const form = {
+      ...emptyForm("sqlserver"),
+      host: " sql.example.com ",
+      database: "Sales",
+      user: "foundry_readonly",
+      password: " p w ",
+      schema: " crm ",
+    } as ConnectionForm;
+    expect(toConfig(form, ["Customers"])).toEqual({
+      sqlserver: {
+        host: "sql.example.com",
+        port: 1433,
+        database: "Sales",
+        user: "foundry_readonly",
+        password: " p w ",
+        schema: "crm",
+        tables: ["Customers"],
+      },
+    });
+    const stored = {
+      sqlserver: {
+        host: "sql.example.com",
+        port: 1433,
+        database: "Sales",
+        user: "foundry_readonly",
+        password: "",
+        schema: "crm",
+        tables: ["Customers"],
+        disableTls: true,
+        ca: "",
+      },
+    };
+    expect(formFromConfig("sqlserver", stored)).toEqual({
+      ...form,
+      host: "sql.example.com",
+      password: "",
+      schema: "crm",
+      tls: "disable",
+    });
+    expect(hasCredential(emptyForm("sqlserver"))).toBe(false);
+    expect(suggestedName(emptyForm("sqlserver"))).toBe("SQL Server");
+    expect(suggestedName(form)).toBe("Sales");
+    expect(
+      sourceSummary(connector({ kind: "sqlserver", config: stored })),
+    ).toBe("foundry_readonly@sql.example.com:1433/Sales");
   });
 
   it("sends an Attio access token, trimmed, and nothing else", () => {

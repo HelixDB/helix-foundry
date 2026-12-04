@@ -271,6 +271,7 @@ test("data: each connector's form", async ({ page }) => {
     "Amazon S3": "s3",
     "Cal.com": "calcom",
     "Google Workspace": "google",
+    "SQL Server": "sqlserver",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -285,6 +286,14 @@ test("data: each connector's form", async ({ page }) => {
       "PostgreSQL",
       {
         Host: "db.example.com",
+        Database: "app",
+        Username: "foundry_readonly",
+      },
+    ],
+    [
+      "SQL Server",
+      {
+        Host: "sql.example.com",
         Database: "app",
         Username: "foundry_readonly",
       },

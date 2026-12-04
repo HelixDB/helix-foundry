@@ -71,7 +71,9 @@ import {
   syncConnector,
 } from "./data-api";
 import {
+  DATABASE_DEFAULTS,
   connectorBadge,
+  isDatabase,
   isEventSource,
   isKnownKind,
   isLiveSync,
@@ -256,7 +258,9 @@ function details(
       ? config.postgres
       : config && "mysql" in config
         ? config.mysql
-        : undefined;
+        : config && "sqlserver" in config
+          ? config.sqlserver
+          : undefined;
   if (d)
     items.push(
       {
@@ -266,8 +270,14 @@ function details(
       },
       { label: "Database", value: d.database, mono: true },
       { label: "User", value: d.user, mono: true },
-      ...(c.kind === "postgres"
-        ? [{ label: "Schema", value: d.schema || "public", mono: true }]
+      ...(isDatabase(c.kind) && DATABASE_DEFAULTS[c.kind].schema
+        ? [
+            {
+              label: "Schema",
+              value: d.schema || DATABASE_DEFAULTS[c.kind].schema,
+              mono: true,
+            },
+          ]
         : []),
       {
         label: "Tables",

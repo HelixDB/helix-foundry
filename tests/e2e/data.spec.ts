@@ -556,6 +556,74 @@ test("connects a PostgreSQL database with the tables chosen", async ({
   for (const body of bodies) expect(body).not.toContain(password);
 });
 
+test("connects a SQL Server database, saying what a login can't read", async ({
+  page,
+}) => {
+  const password = "e2e-sqlserver-password-42";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=sqlserver");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "SQL Server");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("GRANT SELECT ON SCHEMA::dbo");
+  await expect(guide).toContainText("rowversion");
+  await expect(form.getByLabel("Port", { exact: true })).toHaveAttribute(
+    "placeholder",
+    "1433",
+  );
+  await expect(form.getByLabel("Schema", { exact: true })).toHaveAttribute(
+    "placeholder",
+    "dbo",
+  );
+  await form.getByLabel("Host", { exact: true }).fill("sql.example.com");
+  await form.getByLabel("Database", { exact: true }).fill("partial_sales");
+  await form.getByLabel("Username", { exact: true }).fill("foundry_readonly");
+  await form.getByLabel("Password", { exact: true }).fill("wrong");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "SQL Server refused the login; check the user and password, then test again",
+  );
+  // The login may see orders but not read it: the test says so.
+  await form.getByLabel("Password", { exact: true }).fill(password);
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "orders: the user may not SELECT from it",
+  ]);
+  await form.getByLabel("Database", { exact: true }).fill("sales");
+  await test();
+  await expect(form.locator(".dc-unavailable li")).toHaveCount(0);
+  await form
+    .getByRole("button", { name: "Connect and sync every table" })
+    .click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "sales" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "foundry_readonly@sql.example.com:1433/sales",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await page
+    .getByRole("list", { name: "Synced tables" })
+    .getByRole("link", { name: /^orders/ })
+    .click();
+  await expect(
+    page
+      .getByRole("grid", { name: "Columns" })
+      .getByRole("row", { name: /placed_at/ }),
+  ).toContainText("datetimeoffset");
+  for (const body of bodies) expect(body).not.toContain(password);
+});
+
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
   page,
 }) => {

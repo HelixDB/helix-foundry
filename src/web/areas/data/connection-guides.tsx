@@ -424,6 +424,31 @@ GRANT SELECT ON app.* TO 'foundry'@'%';`}</pre>
       <DatabaseReach />
     </>
   ),
+  sqlserver: () => (
+    <>
+      <p>
+        Run this as an administrator, replacing the database and password (in
+        Azure SQL, run <code>CREATE LOGIN</code> in <code>master</code>):
+      </p>
+      <pre>{`CREATE LOGIN foundry_readonly WITH PASSWORD = 'choose-a-password';
+USE app;
+CREATE USER foundry_readonly FOR LOGIN foundry_readonly;
+GRANT SELECT ON SCHEMA::dbo TO foundry_readonly;`}</pre>
+      <p>
+        Enter the host name alone: for a named instance, give its TCP port. To
+        read a table’s changes instead of all of it on every sync, give it a{" "}
+        <code>rowversion</code> column, which SQL Server updates on every write.
+        A database with snapshot isolation allowed is read at one moment per
+        table.
+      </p>
+      <p>
+        SQL Server’s default certificate is self-signed: paste it as the CA
+        certificate under Connection options, or choose No TLS on a private
+        network.
+      </p>
+      <DatabaseReach />
+    </>
+  ),
   s3: () => (
     <>
       <p>

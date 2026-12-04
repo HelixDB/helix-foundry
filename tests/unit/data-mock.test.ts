@@ -141,6 +141,7 @@ describe("connector kinds", () => {
       "postgres:true",
       "mysql:true",
       "s3:true",
+      "sqlserver:true",
       "events:true",
     ]);
     expect(kinds(GLOBEX)).toEqual([
@@ -159,6 +160,7 @@ describe("connector kinds", () => {
       "postgres:false",
       "mysql:false",
       "s3:false",
+      "sqlserver:false",
       "events:true",
     ]);
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
@@ -189,6 +191,7 @@ describe("connector kinds", () => {
       posthog: undefined,
       postgres: undefined,
       mysql: undefined,
+      sqlserver: undefined,
       s3: {
         principalArn:
           "arn:aws:iam::000000000000:role/helix-mock-foundry-connector",
@@ -1307,6 +1310,75 @@ describe("testing and creating", () => {
       "char(36)",
     );
     expect(tables(pg({ schema: "analytics" }))).toEqual([]);
+  });
+
+  // SQL Server shares the database form: port 1433 and schema dbo by
+  // default, its own words for a refused login (a rejected credential) and a
+  // database the login can't open, and a table it may see but not read.
+  it("tests a SQL Server database with its defaults and triggers", () => {
+    const ms = (extra: object = {}) => ({
+      sqlserver: { ...pg().postgres, ...extra },
+    });
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, { config: ms() }),
+    );
+    expect(tested.discovery.tables[0].columns[0]).toEqual({
+      name: "id",
+      type: "uniqueidentifier",
+      nullable: false,
+    });
+    expect(
+      tested.discovery.tables.find((t: any) => t.name === "orders").columns,
+    ).toContainEqual({ name: "total", type: "decimal", nullable: false });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(ms({ host: "sql.example.com\\SQLEXPRESS" })).message).toBe(
+      "enter the server's host name without an instance name (host\\instance); give a named instance's TCP port instead",
+    );
+    for (const password of ["wrong", "a-bad-one"])
+      expect(test(ms({ password })).message).toBe(
+        "SQL Server refused the login; check the user and password, then test again",
+      );
+    expect(test(ms({ database: "noaccess" })).message).toBe(
+      "the login can't open database noaccess; check its name and that the user is mapped to it",
+    );
+    const partial = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: ms({ database: "partial" }),
+      }),
+    ).discovery;
+    expect(partial.unavailable).toEqual([
+      "orders: the user may not SELECT from it",
+    ]);
+    expect(partial.tables.map((t: any) => t.name)).not.toContain("orders");
+    expect(
+      ok<any>(
+        call("POST", `${base()}/connectors:test`, {
+          config: ms({ schema: "sales" }),
+        }),
+      ).discovery.tables,
+    ).toEqual([]);
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, { name: "Sales", config: ms() }),
+    ).connector;
+    expect(created.config).toEqual({
+      sqlserver: {
+        host: "db.example.com",
+        port: 1433,
+        database: "app",
+        user: "ro",
+        password: "",
+        schema: "dbo",
+        tables: [],
+        disableTls: false,
+        ca: "",
+      },
+    });
+    expect(created.secretHint).toBe("password set");
+    expect(
+      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: ms() }))
+        .message,
+    ).toBe("SQL Server connectors need Foundry Pro");
   });
 
   it("gates the database kinds on Foundry Pro with the billing reason", () => {
