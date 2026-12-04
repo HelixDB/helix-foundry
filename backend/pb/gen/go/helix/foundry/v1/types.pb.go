@@ -2549,7 +2549,7 @@ type ConnectorKind struct {
 	unknownFields protoimpl.UnknownFields
 
 	// stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
-	// google, databuddy, attio, postgres, mysql, s3, events or salesforce.
+	// google, databuddy, attio, salesforce, postgres, mysql, s3 or events.
 	Kind        string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	DisplayName string `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	RequiresPro bool   `protobuf:"varint,3,opt,name=requires_pro,json=requiresPro,proto3" json:"requires_pro,omitempty"`

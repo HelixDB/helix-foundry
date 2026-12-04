@@ -553,7 +553,9 @@ func TestSalesforceRefusals(t *testing.T) {
 	} {
 		t.Run("fails "+name, func(t *testing.T) {
 			o := acmeOrg(t)
-			o.answer = func(r *http.Request) (int, string, bool) { return http.StatusOK, body, r.URL.Path == "/services/data/v62.0/sobjects" }
+			o.answer = func(r *http.Request) (int, string, bool) {
+				return http.StatusOK, body, r.URL.Path == "/services/data/v62.0/sobjects"
+			}
 			if _, err := sfKind(t, o.serve()).Discover(ctx, sfSource()); err == nil {
 				t.Fatal("Discover read a malformed answer")
 			}
@@ -680,7 +682,9 @@ func TestSalesforceSync(t *testing.T) {
 		t.Run("fails "+name, func(t *testing.T) {
 			o := newSFOrg(t)
 			leads(o, 1)
-			o.answer = func(r *http.Request) (int, string, bool) { return http.StatusOK, body, r.URL.Path == "/services/data/v62.0/query" }
+			o.answer = func(r *http.Request) (int, string, bool) {
+				return http.StatusOK, body, r.URL.Path == "/services/data/v62.0/query"
+			}
 			sink := &rowSink{}
 			if _, err := sfKind(t, o.serve()).Sync(ctx, sfSource(), table, sink); err == nil || len(sink.rows) != 0 {
 				t.Fatalf("Sync = %v, rows = %v", err, sink.rows)
@@ -690,7 +694,9 @@ func TestSalesforceSync(t *testing.T) {
 	t.Run("fails a page that ends where the one before did", func(t *testing.T) {
 		o := newSFOrg(t)
 		page := `{"done":true,"records":[` + strings.Repeat(`{"Id":"00Q000000000000001"},`, 1999) + `{"Id":"00Q000000000000001"}]}`
-		o.answer = func(r *http.Request) (int, string, bool) { return http.StatusOK, page, r.URL.Path == "/services/data/v62.0/query" }
+		o.answer = func(r *http.Request) (int, string, bool) {
+			return http.StatusOK, page, r.URL.Path == "/services/data/v62.0/query"
+		}
 		if _, err := sfKind(t, o.serve()).Sync(ctx, sfSource(), table, &rowSink{}); err == nil || !strings.Contains(err.Error(), "ends where") {
 			t.Fatalf("Sync error = %v", err)
 		}

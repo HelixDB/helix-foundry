@@ -336,8 +336,8 @@ type salesforceClient struct {
 	// org is the My Domain as stored; origin is where requests go, the same
 	// unless a test replaces it.
 	org, origin, key, secret string
-	mu                  sync.Mutex
-	session             string
+	mu                       sync.Mutex
+	session                  string
 }
 
 func (k *salesforceKind) client(src Source) (*salesforceClient, error) {

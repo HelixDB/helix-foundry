@@ -230,7 +230,9 @@ func TestSalesforceChanges(t *testing.T) {
 				}
 				path, body = "/query", `{"done":true,"records":[`+strings.Join(records, ",")+`]}`
 			}
-			o.answer = func(r *http.Request) (int, string, bool) { return http.StatusOK, body, strings.HasSuffix(r.URL.Path, path) }
+			o.answer = func(r *http.Request) (int, string, bool) {
+				return http.StatusOK, body, strings.HasSuffix(r.URL.Path, path)
+			}
 			_, err := sfKind(t, o.serve()).Changes(ctx, sfSource(), []Table{lead},
 				sfCursor(t, sfDomain, map[string]time.Time{"Lead": since}, map[string]time.Time{"Lead": since}), &sfChanges{})
 			if err == nil || errors.Is(err, ErrCursorExpired) {
