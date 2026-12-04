@@ -444,10 +444,7 @@ function ToolPills({
   const { id: ws } = useWorkspace();
   const events = useStepEvents(ws, turnId);
   const calls = events.data
-    ? toolSteps(
-        events.data.events,
-        events.data.status === "queued" || events.data.status === "running",
-      )
+    ? toolSteps(events.data.events, !events.data.complete)
     : [];
   if (!calls.length) return <span className="au-pill-text">{title}</span>;
   return (

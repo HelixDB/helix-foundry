@@ -122,10 +122,7 @@ export function Workbench({
     ownerOf = useOwners();
   const events = useStepEvents(ws, step?.turnId),
     calls = events.data
-      ? toolSteps(
-          events.data.events,
-          events.data.status === "queued" || events.data.status === "running",
-        )
+      ? toolSteps(events.data.events, !events.data.complete)
       : [];
   const event = parseEvent(run.triggerEventJson),
     by = event?.kind === "manual" ? event.by_user_id : undefined,

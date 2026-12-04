@@ -4,11 +4,13 @@ import type {
   AutomationRunCounts,
   AutomationSpec,
   FoundryAgentEvent,
+  FoundryAgentTurnStatus,
   FoundryAi,
   FoundryAutomation,
   FoundryAutomationRun,
+  ListAgentTurnEventsResponse,
 } from "../../../shared/wfe";
-import { TOOL_LABELS, parseAgentEvent } from "../agent/model";
+import { TOOL_LABELS, isLiveTurn, parseAgentEvent } from "../agent/model";
 import {
   actionTarget,
   edgesInto,
@@ -408,6 +410,57 @@ export function askModel(ai: FoundryAi | undefined): {
 }
 
 // ---------------------------------------------------------------- tool calls
+
+/**
+ * A Founder step's turn's events as read so far. `complete` once the turn
+ * ended and every event up to its `lastSeq` has been read: the WFE sends at
+ * most 200 a page, so an ended turn may still have events to read.
+ */
+export type StepEvents = {
+  events: FoundryAgentEvent[];
+  lastSeq: number;
+  status?: FoundryAgentTurnStatus;
+  complete: boolean;
+};
+
+export const NO_STEP_EVENTS: StepEvents = {
+  events: [],
+  lastSeq: 0,
+  complete: false,
+};
+
+/**
+ * Folds one page of a turn's events (read after `prev.lastSeq`) into what
+ * was read before, dropping events already read. An ended turn is complete
+ * once its events reach the page's `lastSeq`, or when a page after the last
+ * one read holds none (nothing is left to read).
+ *
+ * ```ts
+ * const s = foldStepEvents(NO_STEP_EVENTS, {
+ *   status: "done",
+ *   lastSeq: 400,
+ *   events: [{ seq: 1, eventJson: "{}", createdAt: "" }],
+ * });
+ * [s.lastSeq, s.complete]; // [1, false]: 399 more to read
+ * ```
+ */
+export function foldStepEvents(
+  prev: StepEvents,
+  page: ListAgentTurnEventsResponse,
+): StepEvents {
+  const fresh = (page.events || []).filter((e) => e.seq > prev.lastSeq);
+  const lastSeq = Math.max(prev.lastSeq, ...fresh.map((e) => e.seq));
+  const status = page.status ?? prev.status;
+  return {
+    events: [...prev.events, ...fresh],
+    lastSeq,
+    ...(status && { status }),
+    complete:
+      !!status &&
+      !isLiveTurn({ status }) &&
+      (!fresh.length || lastSeq >= (page.lastSeq || 0)),
+  };
+}
 
 /** One tool call of a Founder step's turn: its owner's alone to read. */
 export type ToolStep = {

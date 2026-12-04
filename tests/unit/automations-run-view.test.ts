@@ -9,8 +9,10 @@ import type {
 import type { StepState } from "@/web/areas/automations/model";
 import {
   askModel,
+  NO_STEP_EVENTS,
   clock,
   fleetCounts,
+  foldStepEvents,
   forkCounts,
   laneState,
   mentions,
@@ -571,5 +573,60 @@ describe("tool calls", () => {
         status: "not_run",
       },
     ]);
+  });
+});
+
+describe("a turn's events, page by page", () => {
+  const evs = (from: number, to: number): FoundryAgentEvent[] =>
+    Array.from({ length: to - from + 1 }, (_, i) => ({
+      seq: from + i,
+      eventJson: "{}",
+    }));
+
+  it("is not complete while an ended turn's events are behind its lastSeq", () => {
+    const first = foldStepEvents(NO_STEP_EVENTS, {
+      status: "done",
+      lastSeq: 250,
+      events: evs(1, 200),
+    });
+    expect([first.lastSeq, first.events.length, first.complete]).toEqual([
+      200,
+      200,
+      false,
+    ]);
+    const rest = foldStepEvents(first, {
+      status: "done",
+      lastSeq: 250,
+      events: evs(150, 250),
+    });
+    expect([rest.lastSeq, rest.events.length, rest.complete]).toEqual([
+      250,
+      250,
+      true,
+    ]);
+  });
+
+  it("is never complete while the turn is live, and keeps its status", () => {
+    const live = foldStepEvents(NO_STEP_EVENTS, {
+      status: "running",
+      lastSeq: 2,
+      events: evs(1, 2),
+    });
+    expect([live.status, live.complete]).toEqual(["running", false]);
+    const kept = foldStepEvents(live, { events: [] });
+    expect([kept.status, kept.lastSeq, kept.complete]).toEqual([
+      "running",
+      2,
+      false,
+    ]);
+    expect(foldStepEvents(NO_STEP_EVENTS, {}).complete).toBe(false);
+  });
+
+  it("is complete once an ended turn has nothing left after the last read", () => {
+    const s = foldStepEvents(
+      { events: evs(1, 3), lastSeq: 3, status: "running", complete: false },
+      { status: "failed", lastSeq: 9, events: [] },
+    );
+    expect([s.status, s.lastSeq, s.complete]).toEqual(["failed", 3, true]);
   });
 });

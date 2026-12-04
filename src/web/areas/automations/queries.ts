@@ -9,8 +9,6 @@ import type {
   AutomationResponse,
   AutomationRunResponse,
   CreateAutomationRequest,
-  FoundryAgentEvent,
-  FoundryAgentTurnStatus,
   FoundryAutomation,
   ListAgentTurnEventsResponse,
   ListAutomationRunsResponse,
@@ -21,7 +19,6 @@ import type {
 } from "../../../shared/wfe";
 import { api, refusalOf } from "../../api";
 import { trackEvent, type AutomationCall } from "../../analytics";
-import { isLiveTurn } from "../agent/model";
 import { connectorsQuery } from "../data/data-api";
 import { documentSetQueries } from "../documents/documents-api";
 import { setLabel } from "../documents/model";
@@ -39,6 +36,7 @@ import {
   type Places,
   type TemplateId,
 } from "./model";
+import { NO_STEP_EVENTS, foldStepEvents, type StepEvents } from "./run-view";
 
 // The automations' WFE calls (src/shared/wfe.ts "Automations"), and the
 // analytics each reports once the WFE accepts it, or why it refused: never
@@ -362,17 +360,11 @@ export function useNames(ws: string): {
   }, [connectors.data, ontologies.data, sets.data, dashboards.data, ready]);
 }
 
-/** A Founder step's turn's events, with their times, as read so far. */
-export type StepEvents = {
-  events: FoundryAgentEvent[];
-  lastSeq: number;
-  status?: FoundryAgentTurnStatus;
-};
-
 /**
  * The events of a Founder step's turn (`turnId`, its owner's alone: another
- * member's run has none), read after the last one read, again every
- * RUN_POLL_MS while the turn is live, and not again once it ended. Only the
+ * member's run has none), read after the last one read, page after page
+ * until they reach the turn's `lastSeq`, again every RUN_POLL_MS while the
+ * turn is live, and not again once it ended and all were read. Only the
  * step open reads them: never one call per step or per workflow.
  */
 export function useStepEvents(ws: string, turnId: string | undefined) {
@@ -381,24 +373,22 @@ export function useStepEvents(ws: string, turnId: string | undefined) {
   return useQuery({
     queryKey: key,
     queryFn: async (): Promise<StepEvents> => {
-      const prev = qc.getQueryData<StepEvents>(key) ?? {
-        events: [],
-        lastSeq: 0,
+      // A page holds at most 200 events: read on while each page brings
+      // new ones and they haven't reached the turn's lastSeq.
+      const read = async (prev: StepEvents): Promise<StepEvents> => {
+        const page = await api<ListAgentTurnEventsResponse>(
+          `/v1/workspaces/${enc(ws)}/foundry/agent/turns/${enc(turnId || "")}/events?afterSeq=${prev.lastSeq}`,
+        );
+        const next = foldStepEvents(prev, page);
+        return next.lastSeq > prev.lastSeq && next.lastSeq < (page.lastSeq || 0)
+          ? read(next)
+          : next;
       };
-      const page = await api<ListAgentTurnEventsResponse>(
-        `/v1/workspaces/${enc(ws)}/foundry/agent/turns/${enc(turnId || "")}/events?afterSeq=${prev.lastSeq}`,
-      );
-      const fresh = (page.events || []).filter((e) => e.seq > prev.lastSeq);
-      return {
-        events: [...prev.events, ...fresh],
-        lastSeq: Math.max(prev.lastSeq, ...fresh.map((e) => e.seq)),
-        ...(page.status && { status: page.status }),
-      };
+      return read(qc.getQueryData<StepEvents>(key) ?? NO_STEP_EVENTS);
     },
     enabled: !!turnId,
     refetchInterval: (q) =>
-      q.state.error || !isLiveTurn(q.state.data) ? false : RUN_POLL_MS,
-    staleTime: (q) =>
-      q.state.data && !isLiveTurn(q.state.data) ? Infinity : 0,
+      q.state.error || q.state.data?.complete ? false : RUN_POLL_MS,
+    staleTime: (q) => (q.state.data?.complete ? Infinity : 0),
   });
 }
