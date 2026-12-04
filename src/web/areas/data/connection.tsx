@@ -204,6 +204,30 @@ function details(
         value: plural(config.databuddy.historyDays || 90, "day"),
       },
     );
+  if (config && "microsoft365" in config)
+    items.push(
+      { label: "Tenant", value: config.microsoft365.tenantId, mono: true },
+      { label: "App", value: config.microsoft365.clientId, mono: true },
+      {
+        label: "Sites",
+        value: (config.microsoft365.sites || []).join(", ") || "Every site",
+        mono: !!config.microsoft365.sites?.length,
+      },
+      {
+        label: "OneDrive",
+        value: config.microsoft365.oneDrive ? "Every user’s" : "Not read",
+      },
+      // Hosted, a grant of it gives someone restricted only the files
+      // shared with them (Settings › Access › Source permissions).
+      ...(LOCAL
+        ? []
+        : [
+            {
+              label: "Permissions",
+              value: "Follows file sharing in Microsoft 365",
+            },
+          ]),
+    );
   if (config && "google" in config)
     items.push(
       // Signed in, it reads as the person who signed in (Access).

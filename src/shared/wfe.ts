@@ -567,7 +567,8 @@ export type ConnectorKindName =
   | "postgres"
   | "mysql"
   | "s3"
-  | "events";
+  | "events"
+  | "microsoft365";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -730,6 +731,23 @@ export type AttioConnectorConfig = {
   // Write-only.
   apiKey?: string;
 };
+/**
+ * v1Microsoft365ConnectorConfig: the customer's own Entra app registration,
+ * which reads the tenant through Microsoft Graph under its application
+ * permissions.
+ */
+export type Microsoft365ConnectorConfig = {
+  // The directory (tenant) ID, or one of the tenant's domains.
+  tenantId?: string;
+  // The application (client) ID.
+  clientId?: string;
+  // A client secret's value. Write-only.
+  clientSecret?: string;
+  // Site addresses or Graph site ids; empty reads every site the app may.
+  sites?: string[];
+  // Read every user's OneDrive too.
+  oneDrive?: boolean;
+};
 /** v1DatabaseConnectorConfig: PostgreSQL and MySQL. */
 export type DatabaseConnectorConfig = {
   host?: string;
@@ -829,7 +847,8 @@ export type ConnectorConfig =
   | { postgres: DatabaseConnectorConfig }
   | { mysql: DatabaseConnectorConfig }
   | { s3: S3ConnectorConfig }
-  | { events: EventsConnectorConfig };
+  | { events: EventsConnectorConfig }
+  | { microsoft365: Microsoft365ConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

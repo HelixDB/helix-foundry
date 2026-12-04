@@ -673,6 +673,16 @@ function responseConfig(
         historyDays: settings.databuddy.historyDays || 0,
       },
     };
+  if ("microsoft365" in settings)
+    return {
+      microsoft365: {
+        tenantId: settings.microsoft365.tenantId || "",
+        clientId: settings.microsoft365.clientId || "",
+        clientSecret: "",
+        sites: settings.microsoft365.sites || [],
+        oneDrive: !!settings.microsoft365.oneDrive,
+      },
+    };
   if ("google" in settings)
     return {
       google: {
@@ -1424,7 +1434,9 @@ export const dataRoutes: MockRoute[] = [
                     ? "botToken"
                     : c.kind === "google"
                       ? "serviceAccountKey"
-                      : "apiKey";
+                      : c.kind === "microsoft365"
+                        ? "clientSecret"
+                        : "apiKey";
             kept = !part[field];
             if (kept) part[field] = c.source.secret;
           }
@@ -1432,7 +1444,7 @@ export const dataRoutes: MockRoute[] = [
           if ("status" in tested) return tested;
           // As the backend's connector.Targeted: a kept credential goes only
           // to the server it was entered for (a database's host, port, TLS
-          // and CA, PostHog's region and host).
+          // and CA, PostHog's region and host, Microsoft 365's tenant and app).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, unknown> = Object.values(settings)[0] || {};
             return JSON.stringify([
@@ -1441,6 +1453,8 @@ export const dataRoutes: MockRoute[] = [
               s.disableTls,
               s.ca,
               s.region,
+              s.tenantId,
+              s.clientId,
             ]);
           };
           if (

@@ -781,6 +781,83 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "microsoft365" && (
+          <>
+            <label>
+              Directory (tenant) ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="contoso.onmicrosoft.com"
+                value={form.tenantId}
+                onChange={(e) => update("tenantId", e.target.value)}
+              />
+            </label>
+            <label>
+              Application (client) ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="00000000-0000-0000-0000-000000000000"
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Client secret value
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint
+                    ? `Leave blank to keep ${secretHint}`
+                    : "The secret’s Value, not its ID"
+                }
+                value={form.clientSecret}
+                onChange={(e) => update("clientSecret", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Sites (optional)
+              <textarea
+                spellCheck={false}
+                placeholder={"https://contoso.sharepoint.com/sites/sales"}
+                value={form.sites}
+                onChange={(e) => update("sites", e.target.value)}
+              />
+              <small className="muted">
+                One site address per line. Leave blank to sync every site the
+                app can read; with Sites.Selected, list the sites it was
+                granted.
+              </small>
+            </label>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.oneDrive}
+                  onChange={(e) => {
+                    const oneDrive = e.target.checked;
+                    setForm((f) => ({ ...f, oneDrive }) as Form);
+                    setDirty(true);
+                  }}
+                />
+                <span>
+                  OneDrive
+                  <small>
+                    Every user’s OneDrive too: its files, and its PDFs, Office
+                    and text files as documents in OneDrive sets.
+                  </small>
+                </span>
+              </label>
+            </div>
+          </>
+        )}
         {form.kind === "github" && (
           <>
             {!noKey && (

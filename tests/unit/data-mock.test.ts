@@ -6,7 +6,7 @@ import type { MockReply } from "../../mock/http";
 import { setFoundryPlan } from "../../mock/routes/billing";
 import { dataRoutes } from "../../mock/routes/data";
 import { layout, type Listed } from "../../mock/routes/data-files";
-import { keyHint } from "../../mock/routes/data-sources";
+import { documentStreams, keyHint } from "../../mock/routes/data-sources";
 import { config, db, resetState } from "../../mock/state";
 
 // The mock WFE's Data routes behave as the WFE's connector and sync RPCs
@@ -141,6 +141,7 @@ describe("connector kinds", () => {
       "postgres:true",
       "mysql:true",
       "s3:true",
+      "microsoft365:true",
       "events:true",
     ]);
     expect(kinds(GLOBEX)).toEqual([
@@ -159,6 +160,7 @@ describe("connector kinds", () => {
       "postgres:false",
       "mysql:false",
       "s3:false",
+      "microsoft365:true",
       "events:true",
     ]);
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
@@ -720,6 +722,185 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key);
+  });
+
+  it("checks a Microsoft 365 app, lists its tables, says which permission it lacks and keeps its documents", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const secret = (word = "") =>
+      "abC8Q~" + word + "x".repeat(32 - word.length);
+    const app = (extra: object = {}) => ({
+      microsoft365: {
+        tenantId: " Contoso.onmicrosoft.com ",
+        clientId: "00000000-0000-0000-0000-00000000000A",
+        clientSecret: ` ${secret()}\n`,
+        ...extra,
+      },
+    });
+    for (const clientSecret of ["", "short", "abC8Q~ 0123456789abcdef"])
+      expect(test(app({ clientSecret })).message).toBe(
+        "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+      );
+    expect(test(app({ tenantId: "contoso" })).message).toBe(
+      "enter the directory (tenant) ID from the app registration's Overview",
+    );
+    expect(test(app({ clientId: "my-app" })).message).toBe(
+      "enter the application (client) ID from the app registration's Overview",
+    );
+    for (const site of [
+      "http://contoso.sharepoint.com/sites/a",
+      "https://contoso.example.com/sites/a",
+      "sales",
+    ])
+      expect(test(app({ sites: [site] })).message).toMatch(
+        /^enter each site as its address/,
+      );
+    expect(
+      test(app({ sites: ["https://contoso-my.sharepoint.com/personal/ada"] }))
+        .message,
+    ).toMatch(/is a OneDrive; read OneDrive instead/);
+    expect(test(app({ clientSecret: secret("bad") }))).toEqual({
+      status: 400,
+      message:
+        "Microsoft rejected this client secret; check it and paste it again",
+    });
+    expect(test(app({ tenantId: "missing.onmicrosoft.com" })).message).toBe(
+      "Microsoft has no tenant missing.onmicrosoft.com; check the directory (tenant) ID",
+    );
+    expect(
+      test(app({ sites: ["https://contoso.sharepoint.com/sites/missing"] }))
+        .message,
+    ).toMatch(
+      /^the app can't read site https:\/\/contoso\.sharepoint\.com\/sites\/missing/,
+    );
+    expect(
+      test(app({ clientSecret: secret("nousers"), oneDrive: true })).message,
+    ).toMatch(/^reading OneDrive needs the User\.Read\.All/);
+
+    const all = tested(
+      app({
+        sites: [
+          "https://Contoso.SharePoint.com/sites/Sales/",
+          "https://contoso.sharepoint.com/sites/sales",
+        ],
+      }),
+    );
+    expect(all.config).toEqual({
+      microsoft365: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-00000000000a",
+        clientSecret: "",
+        sites: ["https://contoso.sharepoint.com/sites/sales"],
+        oneDrive: false,
+      },
+    });
+    const list = Object.keys(keys(all)).find((t) => t.startsWith("list_"))!;
+    expect(list).toMatch(/^list_customers__[0-9a-f]{8}$/);
+    expect(keys(all)).toEqual({
+      sites: "site_id",
+      drives: "drive_id",
+      files: "file_id",
+      users: "user_id",
+      groups: "group_id",
+      group_members: "group_id+member_id",
+      [list]: "item_id",
+    });
+    expect(links(all, "files")).toEqual([
+      "drive_id>drives.drive_id",
+      "site_id>sites.site_id",
+    ]);
+    expect(
+      tested(app({ clientSecret: secret("nousers") })).discovery.unavailable,
+    ).toEqual(["users: needs User.Read.All"]);
+    expect(
+      tested(app({ clientSecret: secret("nogroups") })).discovery.unavailable,
+    ).toEqual([
+      "groups: needs GroupMember.Read.All",
+      "group_members: needs GroupMember.Read.All",
+    ]);
+    const selected = tested(app({ clientSecret: secret("selected") }));
+    expect(Object.keys(keys(selected))).toEqual([
+      "users",
+      "groups",
+      "group_members",
+    ]);
+    expect(selected.discovery.unavailable[0]).toBe(
+      "sites: needs Sites.Read.All to list every site; with Sites.Selected, name the sites it was granted",
+    );
+
+    const c = create(app({ oneDrive: true }));
+    expect(c.secretHint).toBe("abC…");
+    expect(JSON.stringify(c)).not.toContain(secret());
+    // A kept secret goes only to the tenant and app it was entered for.
+    expect(
+      refusal(
+        call("PATCH", `${base()}/connectors/${c.id}`, {
+          name: c.name,
+          config: app({
+            tenantId: "fabrikam.onmicrosoft.com",
+            clientSecret: "",
+          }),
+        }),
+      ).message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toEqual([
+      "drives",
+      "files",
+      "group_members",
+      "groups",
+      list,
+      "sites",
+      "users",
+    ]);
+    const streams = documentStreams(
+      {
+        kind: "microsoft365",
+        settings: {
+          microsoft365: { tenantId: "t", clientId: "c", oneDrive: true },
+        },
+        secret: secret(),
+        workspaceId: ACME,
+      },
+      new Date().toISOString(),
+    );
+    expect(
+      streams.map((s) => [
+        s.stream.name,
+        s.stream.mediaType,
+        s.documents!.length,
+      ]),
+    ).toEqual([
+      ["files", "application/pdf", 3],
+      ["files_text", "text/markdown", 2],
+      ["onedrive", "application/pdf", 1],
+      ["onedrive_text", "text/markdown", 1],
+    ]);
+    const note = streams[1]!.documents![0]!;
+    expect(note.externalId).toMatch(/^b!mockSalesDocuments:01MOCK/);
+    expect(note.text).toContain("Path: /Notes/Globex renewal.md\n");
+    expect(String(streams[0]!.documents![0]!.text).startsWith("%PDF-")).toBe(
+      true,
+    );
+    expect(
+      documentStreams(
+        {
+          kind: "microsoft365",
+          settings: { microsoft365: { tenantId: "t", clientId: "c" } },
+          secret: secret(),
+          workspaceId: ACME,
+        },
+        new Date().toISOString(),
+      ).map((s) => s.stream.name),
+    ).toEqual(["files", "files_text"]);
   });
 
   it("syncs Cal.com and Granola tables with their key hints, never the key", () => {
