@@ -839,6 +839,9 @@ type FoundryTableOutput struct {
 	Name     string `json:"name"`
 	RowCount int64  `json:"row_count"`
 	SyncedAt string `json:"synced_at,omitempty"`
+	// Columns are the names its last sync read: what a revision may bind a
+	// new prop to in a mapping of the table.
+	Columns []string `json:"columns,omitempty" jsonschema:"The column names the table's last sync read: a revision binds a new prop only to one of these."`
 }
 
 type FoundryConnectorOutput struct {
@@ -1537,8 +1540,12 @@ func (s *Service) FoundryConnector(workspaceID string, c *foundryv1.Connector) F
 		Tables: make([]FoundryTableOutput, 0, len(c.GetTables())), Account: FoundryConnectorAccount(c.GetAccount()),
 	}
 	for _, table := range c.GetTables() {
+		columns := make([]string, 0, len(table.GetColumns()))
+		for _, c := range table.GetColumns() {
+			columns = append(columns, c.GetName())
+		}
 		connector.Tables = append(connector.Tables, FoundryTableOutput{
-			Name: table.GetName(), RowCount: table.GetRowCount(), SyncedAt: protoTimestamp(table.GetSyncedAt()),
+			Name: table.GetName(), RowCount: table.GetRowCount(), SyncedAt: protoTimestamp(table.GetSyncedAt()), Columns: columns,
 		})
 	}
 	if c.GetLastSync() != nil {
