@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
+	"github.com/BurntSushi/toml"
+
 	agentv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
+	"github.com/helixdb/helix-foundry/backend/snapshot"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -47,6 +52,79 @@ type ReviseRequest struct {
 	Definition ReviseDefinition    `json:"definition"`
 	Edits      model.OntologyEdits `json:"edits"`
 	Eval       *ReviseEval         `json:"eval,omitempty"`
+	// Columns are the columns of each table the definition's mappings read,
+	// by source id (MappedColumns): the engine has no catalog, and refuses a
+	// mapping put that binds a column its table lacks, or one of a table
+	// whose columns aren't given, since a load would refuse that mapping.
+	Columns map[string][]string `json:"columns,omitempty"`
+}
+
+// MappedColumns are the columns of each connector table the mappings in
+// mappingsTOML read, by the table's source id (TableSourceID), for
+// ReviseRequest.Columns: the top-level fields of its newest snapshot's first
+// CatalogRows rows, as the engine's catalog of the table's file lists them
+// when a load reads it (a field the sync declares but those rows lack isn't
+// one a load accepts). Tables read is the mappings' sources; a table file of
+// a document set, or a table that is gone or has no snapshot, has no entry,
+// so the engine refuses a new column of it. Mappings that don't parse read
+// nothing.
+func MappedColumns(ctx context.Context, db ColumnStore, snapshots snapshot.Store, workspaceID, mappingsTOML string) (map[string][]string, error) {
+	var file struct {
+		Mappings map[string]struct {
+			Source string `toml:"source"`
+		} `toml:"mappings"`
+	}
+	if _, err := toml.Decode(mappingsTOML, &file); err != nil || len(file.Mappings) == 0 {
+		return nil, nil
+	}
+	read := map[string]bool{}
+	for _, m := range file.Mappings {
+		read[m.Source] = true
+	}
+	connectors, err := db.ListConnectors(ctx, workspaceID)
+	if err != nil {
+		return nil, fmt.Errorf("list connectors: %w", err)
+	}
+	columns := map[string][]string{}
+	for _, c := range connectors {
+		tables, err := db.ListConnectorTables(ctx, workspaceID, c.ID)
+		if err != nil {
+			return nil, fmt.Errorf("list connector %s's tables: %w", c.ID, err)
+		}
+		for _, t := range tables {
+			id := TableSourceID(c.ID, t.TableName)
+			if !read[id] || t.S3Key == "" {
+				continue
+			}
+			rows, err := snapshot.Head(ctx, snapshots, t.S3Key, CatalogRows)
+			if errors.Is(err, snapshot.ErrMissing) {
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("read table %s's snapshot: %w", t.TableName, err)
+			}
+			seen := map[string]bool{}
+			for _, row := range rows {
+				for field := range row {
+					seen[field] = true
+				}
+			}
+			columns[id] = slices.Sorted(maps.Keys(seen))
+		}
+	}
+	return columns, nil
+}
+
+// CatalogRows is how many records the engine reads a JSONL file's fields
+// from (crates/sources: a file catalog is the union of the top-level fields
+// of its first 1000 records).
+const CatalogRows = 1000
+
+// ColumnStore is what MappedColumns reads: a workspace's connectors and
+// their synced tables.
+type ColumnStore interface {
+	ListConnectors(ctx context.Context, workspaceID string) ([]*model.Connector, error)
+	ListConnectorTables(ctx context.Context, workspaceID, connectorID string) ([]*model.ConnectorTable, error)
 }
 
 // ReviseStatus is how a revision ended: revised, with a complete definition

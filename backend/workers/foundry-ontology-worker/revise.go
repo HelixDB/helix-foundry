@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -16,6 +18,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/ontologygen"
 	agentv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
 	"github.com/helixdb/helix-foundry/backend/ports"
+	"github.com/helixdb/helix-foundry/backend/snapshot"
 	"github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -30,6 +33,7 @@ type revisionStore interface {
 	GetFoundryOntology(context.Context, string, string) (*model.FoundryOntology, error)
 	GetOntologyVersion(context.Context, string, string) (*model.OntologyVersion, error)
 	GetFoundryLoad(context.Context, string, string) (*model.FoundryLoad, error)
+	ontologyagent.ColumnStore
 }
 
 // reviser runs only inside a leased ontology job. openEvaluation binds a
@@ -39,6 +43,7 @@ type revisionStore interface {
 // Unavailable) or the boost's and proxy's own.
 type reviser struct {
 	db             revisionStore
+	snapshots      snapshot.Store
 	agent          reviseAgent
 	openEvaluation func(context.Context, *model.OntologyGeneration, *model.FoundryLoad) (ontologyagent.ReviseEval, func(), error)
 }
@@ -92,6 +97,16 @@ func (r *reviser) run(ctx context.Context, gen *model.OntologyGeneration) (revis
 		return out, permanent("the parent is not a finished agent draft", err)
 	}
 	request := ontologyagent.ReviseRequest{Definition: ontologyagent.ReviseDefinition{OntologyTOML: def.OntologyTOML, MappingsTOML: def.MappingsTOML, DraftJSON: string(def.Draft), QuestionsJSON: string(def.Questions)}, Edits: rev.Edits}
+	// A mapping put's new column is checked against the columns a load of
+	// its table will read; only a revision that puts a mapping needs them.
+	if slices.ContainsFunc(rev.Edits, func(e model.OntologyEdit) bool {
+		_, put := e.(model.OntologyPut)
+		return put && strings.HasPrefix(e.Item(), "mapping.")
+	}) {
+		if request.Columns, err = ontologyagent.MappedColumns(ctx, r.db, r.snapshots, gen.WorkspaceID, def.MappingsTOML); err != nil {
+			return out, err
+		}
+	}
 	if o.CurrentLoadID != nil {
 		load, err := r.db.GetFoundryLoad(ctx, o.ID, *o.CurrentLoadID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -187,8 +202,8 @@ func (r *reviser) run(ctx context.Context, gen *model.OntologyGeneration) (revis
 // lease beside any load's or question's; the gateway's sync is not waited
 // for, the proxy sends a turned-away read again. The cleanup ends the
 // registration, then releases the boost.
-func newReviser(db store.Store, dbs ports.Databases, boosts ports.Boosts, cfg *config.Config, workerID string, agent reviseAgent, proxy *graphproxy.ReadProxy) *reviser {
-	return &reviser{db: db, agent: agent, openEvaluation: func(ctx context.Context, gen *model.OntologyGeneration, load *model.FoundryLoad) (ontologyagent.ReviseEval, func(), error) {
+func newReviser(db store.Store, snapshots snapshot.Store, dbs ports.Databases, boosts ports.Boosts, cfg *config.Config, workerID string, agent reviseAgent, proxy *graphproxy.ReadProxy) *reviser {
+	return &reviser{db: db, snapshots: snapshots, agent: agent, openEvaluation: func(ctx context.Context, gen *model.OntologyGeneration, load *model.FoundryLoad) (ontologyagent.ReviseEval, func(), error) {
 		var evaluation ontologyagent.ReviseEval
 		bind := func(ctx context.Context) (graphproxy.Binding, error) {
 			return graphproxy.BindRead(ctx, db, dbs, gen.WorkspaceID, gen.OntologyID)

@@ -10,7 +10,7 @@ import (
 
 // PromptVersion names the system prompt, so a change to it is a change of
 // version: transcripts don't record which prompt they ran under.
-const PromptVersion = "assistant-23"
+const PromptVersion = "assistant-24"
 
 // systemPrompt is Founder's standing instructions. It names nothing of
 // a workspace, so every workspace's turns share one cached prefix up to it.
@@ -43,7 +43,7 @@ The actions you can prepare (target, then payload; the tool's schema says each p
 - generate_ontology: ontology:<workspace_id>/<ontology_id>, {goal, connector_ids, document_set_ids, no_connectors}. It drafts a new version; read it with helix_foundry_get_generation until it ends. An empty connector_ids reads every connector; while the workspace holds the made-up sample company's connection, name connector_ids without it for any ontology but the sample's own.
 - set_current_version: {version_id, expected_current_version_id} (the current version as you read it, empty when none).
 - create_load: {version_id}, a version that is current and done. set_current_load: {load_id}.
-- revise_version: {version_id, edits, dry_run}. A revision edits only document routes, rules, constraints and the People enrichment item; of an existing type it changes only its identifiers and adds only the props People enrichment fills, and adds only a link People enrichment states or a route reads. It adds no type, prop from a table or table mapping, and changes or removes no type or link: for those, prepare generate_ontology instead, which builds on the current version when that is a finished draft, keeping its items unless its goal asks to change them. Say so before you prepare anything, never a revision that would be refused.
+- revise_version: {version_id, edits, dry_run}. A revision edits only document routes, rules, constraints and the People enrichment item; of an existing type it changes only its identifiers and adds only props that People enrichment, a route or a table mapping of the revision fills; and it adds only a link People enrichment states or a route reads. To add a column of a table the version already maps, put the type with the new prop and the mapping with that prop bound to the column (a column helix_foundry_list_connectors lists for that table, never one you guess; helix_foundry_get_version's tables say which connector table a mapping's source is), and nothing else of the mapping changed; once it is current, create_load fills it. It adds no type or table mapping, removes none, changes a type or mapping only as said here and changes no link: for anything else, prepare generate_ontology instead, which builds on the current version when that is a finished draft, keeping its items unless its goal asks to change them. Say so before you prepare anything, never a revision that would be refused.
 - sync_connector: target connector:<workspace_id>/<connector_id>, payload {}.
 - add_sample_data: {} on an ontology, for the made-up Acme Corp sample company.
 - create_document_set: {name, description}; update_document_set: {set_id, name, description}; move_document: {document_id, set_id}.
