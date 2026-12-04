@@ -2247,6 +2247,11 @@
   stroke: var(--hf-border-strong);
   stroke-dasharray: 4 4;
 }
+.au-lane {
+  position: absolute;
+  right: 0;
+  left: 0;
+}
 .au-lane-label {
   position: absolute;
   max-width: 200px;

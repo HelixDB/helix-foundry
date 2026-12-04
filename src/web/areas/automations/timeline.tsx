@@ -219,6 +219,9 @@ export function Timeline({
                   style={
                     {
                       "--au-lane": `var(--hf-chart-${(l.id % 6) + 1})`,
+                      // Its row of the track, so the group has a box.
+                      top: AXIS + l.id * LANE,
+                      height: LANE,
                     } as CSSProperties
                   }
                 >
@@ -227,7 +230,7 @@ export function Timeline({
                     style={{
                       // Over its first step, kept on the track.
                       left: PAD + Math.min(first.x, Math.max(0, width - 200)),
-                      top: AXIS + l.id * LANE,
+                      top: 0,
                     }}
                   >
                     {label(l)}
@@ -242,7 +245,7 @@ export function Timeline({
                       step={steps.get(id)}
                       state={states.get(id) ?? "waiting"}
                       place={places.get(id)!}
-                      top={AXIS + l.id * LANE + PILL_TOP}
+                      top={PILL_TOP}
                       fork={forks.get(id)}
                       names={names}
                       email={email}
