@@ -1032,28 +1032,60 @@ func TestMicrosoft365Audiences(t *testing.T) {
 	if got := members("b!sales:i-docx"); got != "ada@contoso.com grace@contoso.com owner@contoso.com x@contoso.com" {
 		t.Fatalf("MSA = %s", got)
 	}
-	if got := members("b!sales:i-md"); got != "ada@contoso.com grace@contoso.com owner@contoso.com partner@other.com x@contoso.com" {
+	// The group's owners' claim (_o) is its owners only, not its members.
+	if got := members("b!sales:i-md"); got != "grace@contoso.com owner@contoso.com partner@other.com" {
 		t.Fatalf("notes = %s", got)
 	}
 	if members("b!ada:i-plan") != "everyone" || len(a.Items) != 3 {
 		t.Fatalf("items = %v", a.Items)
 	}
-	// One read of each group, however many files name it.
-	if n := len(f.requested("/groups/g1/transitiveMembers")); n != 1 {
-		t.Fatalf("g1 read %d times", n)
+	// One read of each group's members and owners, however many files name it.
+	if n, o := len(f.requested("/groups/g1/transitiveMembers")), len(f.requested("/groups/g1/owners")); n != 1 || o != 1 {
+		t.Fatalf("g1 read %d and %d times", n, o)
 	}
 
-	// Links to anyone and to the organization; a site group of a site no
-	// group owns; a file gone.
+	// A link to anyone is everyone; one to the organization only those who
+	// opened it; a file gone stays unknown.
 	f.routes["/drives/b!sales/items/i-docx/permissions"] = perms(`{"link":{"scope":"organization","type":"view"}}`)
 	f.routes["/drives/b!sales/items/i-md/permissions"] = perms(`{"link":{"scope":"anonymous"}}`)
 	f.routes["/drives/b!ada/items/i-plan/permissions"] = m365Fail(http.StatusNotFound, "itemNotFound")
-	if a, err = k.Audiences(context.Background(), m365Source(true)); err != nil || members("b!sales:i-docx") != "everyone" ||
+	if a, err = k.Audiences(context.Background(), m365Source(true)); err != nil || members("b!sales:i-docx") != "" ||
 		members("b!sales:i-md") != "everyone" || members("b!ada:i-plan") != "unknown" {
 		t.Fatalf("items = %v, %v", a.Items, err)
 	}
+	f.routes["/drives/b!sales/items/i-docx/permissions"] = perms(`{"link":{"scope":"organization","type":"view"},"grantedToIdentitiesV2":[{"user":{"id":"u2"}}]}`)
+	if a, err = k.Audiences(context.Background(), m365Source(true)); err != nil || members("b!sales:i-docx") != "grace@contoso.com" {
+		t.Fatalf("items = %v, %v", a.Items, err)
+	}
+
+	// Of a group-connected site's own groups, Owners is the group's owners
+	// and Members its members and owners; any other shares with no one.
+	for group, want := range map[string]string{
+		"Sales Owners":   "owner@contoso.com",
+		"sales members":  "ada@contoso.com owner@contoso.com x@contoso.com",
+		"Sales Visitors": "",
+		"HR Reviewers":   "",
+	} {
+		f.routes["/drives/b!sales/items/i-docx/permissions"] = perms(`{"grantedToV2":{"siteGroup":{"id":"7","displayName":"` + group + `"}}}`)
+		if a, err = k.Audiences(context.Background(), m365Source(true)); err != nil || members("b!sales:i-docx") != want {
+			t.Errorf("%s: %q, %v, want %q", group, members("b!sales:i-docx"), err, want)
+		}
+	}
+
+	// A disabled user (u4, old@contoso.com) is no one, whether named by id,
+	// address, claim or through a group.
+	f.routes["/groups/g1/transitiveMembers/microsoft.graph.user"] = m365OK(`{"value":[{"id":"u1"},{"id":"u4","mail":"old@contoso.com"}]}`)
+	f.routes["/drives/b!sales/items/i-docx/permissions"] = perms(`{"grantedToV2":{"user":{"id":"u4","email":"old@contoso.com"}}}`,
+		`{"grantedToV2":{"user":{"email":"Old@contoso.com"}}}`, `{"grantedToV2":{"siteUser":{"loginName":"i:0#.f|membership|old@contoso.com"}}}`,
+		`{"grantedToV2":{"group":{"id":"g1"}}}`)
+	if a, err = k.Audiences(context.Background(), m365Source(true)); err != nil || members("b!sales:i-docx") != "ada@contoso.com" {
+		t.Fatalf("disabled: %q, %v", members("b!sales:i-docx"), err)
+	}
+	f.routes["/groups/g1/transitiveMembers/microsoft.graph.user"] = m365OK(`{"value":[{"id":"u1"},{"id":"ux","mail":"x@contoso.com"}]}`)
+
+	// A site group of a site no group owns shares with no one.
 	f.routes["/sites/"+m365TestSite+"/drives"] = m365OK(`{"value":[{"id":"b!sales","name":"Documents"}]}`)
-	f.routes["/drives/b!sales/items/i-docx/permissions"] = perms(`{"grantedToV2":{"siteGroup":{"displayName":"Visitors"}}}`)
+	f.routes["/drives/b!sales/items/i-docx/permissions"] = perms(`{"grantedToV2":{"siteGroup":{"displayName":"Sales Members"}}}`)
 	if a, err = k.Audiences(context.Background(), m365Source(false)); err != nil || members("b!sales:i-docx") != "" {
 		t.Fatalf("items = %v, %v", a.Items, err)
 	}

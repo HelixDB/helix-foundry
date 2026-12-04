@@ -59,16 +59,20 @@ type m365Permission struct {
 // stream may keep (config.MaxDocumentsPerStream), so every file a stream
 // holds is among them; each one's permissions are read in batches.
 //
-// A file shared by a link to anyone, or to the organization, is shared with
-// everyone; else with the people its permissions name: users by their
-// directory id or email, Entra groups (and a site user that is one) by
-// their members, transitively, a group's owners too when the claim is its
-// owners', and SharePoint's own site groups, by the members and owners of
-// the Microsoft 365 group the drive belongs to. "Everyone" and "Everyone
-// except external users" are everyone. A site group of a site no Microsoft
-// 365 group owns can't be read through Graph: it shares with no one, so only
-// full readers read what it alone is shared with. A file gone since it was
-// listed stays unknown.
+// A file shared by a link to anyone is shared with everyone; else with the
+// people its permissions name: users by their directory id or email, Entra
+// groups (and a site user that is one) by their members, transitively, or
+// only its owners when the claim is its owners' (_o), and the people a link
+// to the organization or to chosen people names (an organization link's
+// are those who have opened it: SharePoint lets no one else in by it).
+// SharePoint's own site groups can't be read through Graph: on a site a
+// Microsoft 365 group owns, the site's Owners group ("<group> Owners") is
+// the group's owners and its Members group ("<group> Members") its members
+// and owners, as SharePoint connects them; any other site group, or one of a
+// site no group owns, shares with no one, so only full readers read what it
+// alone is shared with. "Everyone" and "Everyone except external users" are
+// everyone. A disabled directory user is no one, however a permission names
+// them. A file gone since it was listed stays unknown.
 func (k *m365Kind) Audiences(ctx context.Context, src Source) (Audiences, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -81,11 +85,20 @@ func (k *m365Kind) Audiences(ctx context.Context, src Source) (Audiences, error)
 	if err != nil {
 		return Audiences{}, err
 	}
-	r := m365Sharing{c: c, emails: map[string]Email{}, groups: map[string][]Email{}}
+	r := m365Sharing{c: c, emails: map[string]Email{}, known: map[string]bool{}, disabled: map[Email]bool{}, groups: map[string][]Email{}}
 	a := Audiences{People: map[Email]Person{}, Items: map[string]Audience{}}
 	for _, u := range users {
+		r.known[u.ID] = true
 		email, ok := ParseEmail(cmp.Or(u.Mail, u.UserPrincipalName))
-		if !ok || u.AccountEnabled != nil && !*u.AccountEnabled {
+		if u.AccountEnabled != nil && !*u.AccountEnabled {
+			for _, address := range []string{u.Mail, u.UserPrincipalName} {
+				if e, ok := ParseEmail(address); ok {
+					r.disabled[e] = true
+				}
+			}
+			continue
+		}
+		if !ok {
 			continue
 		}
 		r.emails[u.ID] = email
@@ -168,11 +181,38 @@ func (k *m365Kind) Audiences(ctx context.Context, src Source) (Audiences, error)
 }
 
 // m365Sharing reads whom permissions name: users' emails by their directory
-// id, and each group's members as first read.
+// id, and each group's members and owners as first read.
 type m365Sharing struct {
-	c      *m365Client
-	emails map[string]Email
-	groups map[string][]Email // by id, then "+owners" for a group with its owners
+	c *m365Client
+	// emails are the enabled directory users' emails by id; known every
+	// directory user's id, and disabled the addresses of those disabled.
+	emails   map[string]Email
+	known    map[string]bool
+	disabled map[Email]bool
+	groups   map[string][]Email // by id and relation (m365GroupRelation)
+}
+
+// m365GroupRelation is whom of a group a permission names.
+type m365GroupRelation int
+
+const (
+	m365GroupMembers m365GroupRelation = iota + 1
+	m365GroupOwners
+	m365GroupMembersAndOwners
+)
+
+// person is the email of a user named by directory id and, for one outside
+// the directory, the addresses Graph gives: none for a disabled user, or one
+// the directory lists without an email.
+func (s *m365Sharing) person(id string, addresses ...string) (Email, bool) {
+	if email, ok := s.emails[id]; ok {
+		return email, true
+	}
+	if id != "" && s.known[id] {
+		return Email{}, false
+	}
+	email, ok := ParseEmail(cmp.Or(addresses...))
+	return email, ok && !s.disabled[email]
 }
 
 // m365Everyone are the claims SharePoint grants every member of the tenant
@@ -183,7 +223,7 @@ var m365Everyone = []string{"spo-grid-all-users", "c:0(.s|true"}
 func (s *m365Sharing) audience(ctx context.Context, drive m365Drive, perms []m365Permission) (Audience, error) {
 	var members []Email
 	for _, p := range perms {
-		if p.Link != nil && (p.Link.Scope == "anonymous" || p.Link.Scope == "organization") {
+		if p.Link != nil && p.Link.Scope == "anonymous" {
 			return EveryoneAudience(), nil
 		}
 		grantees := p.GrantedToIdentitiesV2
@@ -192,12 +232,10 @@ func (s *m365Sharing) audience(ctx context.Context, drive m365Drive, perms []m36
 		}
 		for _, g := range grantees {
 			var group string
-			owners := false
+			relation := m365GroupMembers
 			switch {
 			case g.User != nil:
-				if email, ok := s.emails[g.User.ID]; ok {
-					members = append(members, email)
-				} else if email, ok := ParseEmail(g.User.Email); ok {
+				if email, ok := s.person(g.User.ID, g.User.Email); ok {
 					members = append(members, email)
 				}
 				continue
@@ -213,18 +251,32 @@ func (s *m365Sharing) audience(ctx context.Context, drive m365Drive, perms []m36
 				// (c:0t.c|tenant|) with its id, and _o for its owners.
 				claim := login[strings.LastIndexByte(login, '|')+1:]
 				if !strings.Contains(login, "federateddirectoryclaimprovider|") && !strings.Contains(login, "c:0t.c|tenant|") {
-					if email, ok := ParseEmail(cmp.Or(g.SiteUser.Email, claim)); ok {
+					if email, ok := s.person("", g.SiteUser.Email, claim); ok {
 						members = append(members, email)
 					}
 					continue
 				}
-				group, owners = strings.CutSuffix(claim, "_o")
+				var owners bool
+				if group, owners = strings.CutSuffix(claim, "_o"); owners {
+					relation = m365GroupOwners
+				}
 			case g.SiteGroup != nil && drive.Owner.Group != nil:
-				group, owners = drive.Owner.Group.ID, true
+				name, owner := cmp.Or(g.SiteGroup.DisplayName, g.SiteGroup.LoginName), drive.Owner.Group.DisplayName
+				switch {
+				case owner == "":
+					continue
+				case strings.EqualFold(name, owner+" Owners"):
+					relation = m365GroupOwners
+				case strings.EqualFold(name, owner+" Members"):
+					relation = m365GroupMembersAndOwners
+				default:
+					continue
+				}
+				group = drive.Owner.Group.ID
 			default:
 				continue
 			}
-			emails, err := s.group(ctx, group, owners)
+			emails, err := s.group(ctx, group, relation)
 			if err != nil {
 				return Audience{}, err
 			}
@@ -234,48 +286,49 @@ func (s *m365Sharing) audience(ctx context.Context, drive m365Drive, perms []m36
 	return MembersAudience(members...), nil
 }
 
-// group is the users in group, transitively, and its owners with owners:
-// each by their directory email, else the address Graph gives. A group gone
-// has none.
-func (s *m365Sharing) group(ctx context.Context, id string, owners bool) ([]Email, error) {
-	key := id
-	if owners {
-		key += "+owners"
+// group is whom of group relation names: its users, transitively, its
+// owners, or both; each read once. A group gone has none.
+func (s *m365Sharing) group(ctx context.Context, id string, relation m365GroupRelation) ([]Email, error) {
+	switch relation {
+	case m365GroupMembers:
+		return s.read(ctx, id, "transitiveMembers")
+	case m365GroupOwners:
+		return s.read(ctx, id, "owners")
 	}
+	members, err := s.read(ctx, id, "transitiveMembers")
+	if err != nil {
+		return nil, err
+	}
+	owners, err := s.read(ctx, id, "owners")
+	return append(slices.Clone(members), owners...), err
+}
+
+// read is the users of group id's relation (transitiveMembers or owners),
+// each as person words them, read once.
+func (s *m365Sharing) read(ctx context.Context, id, relation string) ([]Email, error) {
+	key := id + "/" + relation
 	if emails, ok := s.groups[key]; ok {
 		return emails, nil
 	}
 	var emails []Email
-	read := func(relation string) error {
-		_, err := s.c.pages(ctx, "/groups/"+m365Escape(id)+"/"+relation+"/microsoft.graph.user?$top=999&$select=id,mail,userPrincipalName",
-			"the members of group "+id, m365GroupsPermission, func(raw json.RawMessage) error {
-				var u m365User
-				if err := json.Unmarshal(raw, &u); err != nil || u.ID == "" {
-					return fmt.Errorf("microsoft365 group %s: a member has no id", id)
-				}
-				if email, ok := s.emails[u.ID]; ok {
-					emails = append(emails, email)
-				} else if email, ok := ParseEmail(cmp.Or(u.Mail, u.UserPrincipalName)); ok {
-					emails = append(emails, email)
-				}
-				return nil
-			})
-		if errors.Is(err, errM365Gone) {
+	_, err := s.c.pages(ctx, "/groups/"+m365Escape(id)+"/"+relation+"/microsoft.graph.user?$top=999&$select=id,mail,userPrincipalName",
+		"the members of group "+id, m365GroupsPermission, func(raw json.RawMessage) error {
+			var u m365User
+			if err := json.Unmarshal(raw, &u); err != nil || u.ID == "" {
+				return fmt.Errorf("microsoft365 group %s: a member has no id", id)
+			}
+			if email, ok := s.person(u.ID, u.Mail, u.UserPrincipalName); ok {
+				emails = append(emails, email)
+			}
 			return nil
-		}
-		if errors.Is(err, errM365Denied) {
-			return refused(err, "following who each file is shared with needs the %s application permission, to read groups' members; "+
-				"grant it with admin consent", m365GroupsPermission)
-		}
-		return err
-	}
-	if err := read("transitiveMembers"); err != nil {
+		})
+	switch {
+	case errors.Is(err, errM365Gone):
+	case errors.Is(err, errM365Denied):
+		return nil, refused(err, "following who each file is shared with needs the %s application permission, to read groups' members; "+
+			"grant it with admin consent", m365GroupsPermission)
+	case err != nil:
 		return nil, err
-	}
-	if owners {
-		if err := read("owners"); err != nil {
-			return nil, err
-		}
 	}
 	s.groups[key] = emails
 	return emails, nil
