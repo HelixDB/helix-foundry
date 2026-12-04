@@ -47,6 +47,7 @@ import {
 import { foundryPrecondition as refused } from "./ai";
 import {
   automationTurn,
+  automationTurnUsage,
   cancelAutomationTurns,
   queueAutomationTurn,
   waitingActions,
@@ -434,6 +435,8 @@ function runOut(
         usdMicros: String(n.usdMicros),
         startedAt: n.startedAt,
         finishedAt: n.finishedAt,
+        // What its turn recorded, beside its output.
+        ...(detail && n.turnId && automationTurnUsage(n.turnId)),
       })),
     }),
     canCancel: live(r) && detail,

@@ -269,6 +269,26 @@ describe("runs", () => {
       count: 3,
     });
     expect(steps.ask.turnId).toBeTruthy();
+    // Its Founder step says what its turn recorded: the model its first
+    // started event names, its tool calls and its tokens; no other step does.
+    const turn = await call(
+      "GET",
+      `/v1/workspaces/ws_acme/foundry/agent/turns/${steps.ask.turnId}/events?afterSeq=0`,
+    );
+    const recorded = turn.body.events.map((e: any) => JSON.parse(e.eventJson));
+    const calls = recorded.filter((e: any) => e.type === "tool_call").length;
+    expect(calls).toBeGreaterThan(0);
+    expect(steps.ask).toMatchObject({
+      model: recorded.find((e: any) => e.type === "started").model,
+      calls,
+    });
+    expect(steps.ask.model).toBeTruthy();
+    expect(Number(steps.ask.inputTokens)).toBeGreaterThan(0);
+    expect(Number(steps.ask.outputTokens)).toBeGreaterThan(0);
+    for (const n of [steps.start, steps.tell])
+      expect(n.model ?? n.calls ?? n.inputTokens ?? n.outputTokens).toBe(
+        undefined,
+      );
     expect(JSON.parse(steps.tell.outputJson)).toEqual({
       summary: "Emailed its owner.",
     });
@@ -278,6 +298,23 @@ describe("runs", () => {
     expect(theirs.nodes.every((n: any) => !n.outputJson && !n.turnId)).toBe(
       true,
     );
+    expect(
+      theirs.nodes.every(
+        (n: any) =>
+          n.model === undefined &&
+          n.calls === undefined &&
+          n.inputTokens === undefined &&
+          n.outputTokens === undefined,
+      ),
+    ).toBe(true);
+    // An admin sees them, as they see its output.
+    Object.assign(config, { alanRole: "WORKSPACE_ROLE_ADMIN" });
+    const admins = await getRun(a.id, done.id, "usr_alan");
+    expect(admins.nodes[1]).toMatchObject({ model: steps.ask.model, calls });
+    Object.assign(config, { alanRole: "WORKSPACE_ROLE_MEMBER" });
+    // A list's runs have no steps.
+    const runs = await call("GET", `${A}/${a.id}/runs`);
+    expect(runs.body.runs[0].nodes).toBeUndefined();
     expect(theirs.threadId).toBeUndefined();
     // The run's thread is out of its owner's list of threads.
     const threads = await call(
