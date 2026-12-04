@@ -145,34 +145,251 @@
   animation: hf-pulse 1s ease-in-out infinite;
 }
 
-/* A tool call, collapsed to its name. */
-.ag-step {
-  border: 1px solid var(--hf-border);
-  border-radius: var(--hf-radius);
-  background: var(--hf-raised);
+/* What the person asked, as their turn's heading. */
+.ag-question {
+  margin: var(--hf-space-1) 0 0;
+  color: var(--hf-text);
+  font-size: var(--hf-text-lg);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.ag-question .hf-tag {
+  vertical-align: 2px;
+}
+.ag-log-body > .ag-question:first-child,
+.ag-log-body > .ag-note:first-child + .ag-question {
+  margin-top: 0;
+}
+
+/* A turn's work: "Working" and its time while it runs, then its steps on
+   a rail, each one line in words, the running one shimmering; ended, one
+   line ("Worked for 12s") that opens on the rail. */
+.ag-work {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
   font-size: var(--hf-text-sm);
+}
+.ag-work-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+  line-height: 20px;
+}
+summary.ag-work-head {
+  justify-self: start;
+  margin-left: -2px;
+  padding-right: 4px;
+  border-radius: var(--hf-radius-sm);
+  cursor: pointer;
+  list-style: none;
+}
+summary.ag-work-head::-webkit-details-marker {
+  display: none;
+}
+summary.ag-work-head:hover {
+  color: var(--hf-text);
+}
+summary.ag-work-head:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 1px;
+}
+.ag-work-chevron {
+  flex: none;
+  color: var(--hf-muted);
+  transition: transform var(--hf-duration) var(--hf-ease);
+}
+.ag-work[open] .ag-work-chevron {
+  transform: rotate(90deg);
+}
+.ag-work-time {
+  color: var(--hf-muted);
+  font-variant-numeric: tabular-nums;
+}
+/* Nine dots that light in turn while it works. */
+.ag-work-mark {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(3, 3px);
+  gap: 2px;
+  width: 13px;
+  height: 13px;
+}
+.ag-work-mark i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--hf-accent);
+  opacity: 0.25;
+  animation: ag-dot 1.2s ease-in-out infinite;
+}
+.ag-work-mark i:nth-child(3n + 2) {
+  animation-delay: 0.15s;
+}
+.ag-work-mark i:nth-child(3n) {
+  animation-delay: 0.3s;
+}
+.ag-work-mark i:nth-child(n + 4) {
+  animation-delay: 0.45s;
+}
+.ag-work-mark i:nth-child(n + 7) {
+  animation-delay: 0.6s;
+}
+@keyframes ag-dot {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.ag-rail {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Each step: a dot on the rail, the rail running on to the next. */
+.ag-rail-step {
+  position: relative;
+  min-width: 0;
+  padding-left: 20px;
+  animation: ag-step-in 240ms var(--hf-ease) both;
+}
+.ag-rail-step::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--hf-faint);
+}
+.ag-rail-step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 17px;
+  bottom: -3px;
+  left: 6px;
+  width: 1px;
+  background: var(--hf-border);
+}
+.ag-rail-step.is-done::before {
+  background: var(--hf-accent);
+}
+.ag-rail-step.is-failed::before {
+  background: var(--hf-danger);
+}
+/* The step it is on: a square, and its words shimmering. */
+.ag-rail-step.is-running::before {
+  top: 7px;
+  left: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--hf-accent);
+}
+.ag-rail-step.is-running .ag-rail-text {
+  background: linear-gradient(
+      90deg,
+      var(--hf-muted) 0%,
+      var(--hf-muted) 35%,
+      var(--hf-text) 50%,
+      var(--hf-muted) 65%,
+      var(--hf-muted) 100%
+    )
+    0 0 / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: ag-shimmer 1.8s linear infinite;
+}
+@keyframes ag-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+@keyframes ag-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
 }
 .ag-step summary {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px var(--hf-space-1);
+  min-width: 0;
+  padding: 1px 0;
   color: var(--hf-text-2);
+  line-height: 20px;
   cursor: pointer;
+  list-style: none;
 }
-.ag-step summary svg {
+.ag-step summary::-webkit-details-marker {
+  display: none;
+}
+.ag-step summary:hover {
+  color: var(--hf-text);
+}
+.ag-step summary:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 1px;
+  border-radius: var(--hf-radius-sm);
+}
+.ag-rail-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ag-step-time {
   flex: none;
+  margin-left: auto;
   color: var(--hf-faint);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
 }
 .ag-step-failed {
+  flex: none;
   margin-left: auto;
   color: var(--hf-danger-text);
   font-weight: 600;
 }
 .ag-step-skipped {
+  flex: none;
   margin-left: auto;
   color: var(--hf-muted);
   font-weight: 600;
+}
+.ag-step-failed + .ag-step-time,
+.ag-step-skipped + .ag-step-time {
+  margin-left: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ag-work-mark i,
+  .ag-rail-step,
+  .ag-rail-step.is-running .ag-rail-text {
+    animation: none;
+  }
+  .ag-work-mark i {
+    opacity: 0.6;
+  }
+  .ag-rail-step.is-running .ag-rail-text {
+    background: none;
+    color: var(--hf-text);
+  }
 }
 .ag-connect {
   justify-self: start;
@@ -182,7 +399,7 @@
 .ag-step-body {
   display: grid;
   gap: 6px;
-  padding: 0 var(--hf-space-1) var(--hf-space-1);
+  padding: 4px 0 var(--hf-space-1);
 }
 .ag-label {
   color: var(--hf-muted);

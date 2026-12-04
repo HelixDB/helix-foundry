@@ -1,5 +1,5 @@
 import "./ask.css";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, sentence } from "../../api";
@@ -8,6 +8,8 @@ import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { readAccess } from "../workspace/access-model";
 import { QuestionCard } from "./ask";
+import { answerCopy, answerView, questionView } from "./ask-model";
+import { AnswerFoot } from "./ask-sources";
 import { withLoad } from "./model";
 import { ontologyQueries, questionQueries } from "./queries";
 import { InOntology } from "./scope";
@@ -16,9 +18,10 @@ import { InOntology } from "./scope";
  * One Analyst question as /ask shows it, anywhere in the app (Founder's
  * dock, under the step that asked it): its steps, answer, citations and
  * visuals, without what was asked or the avatar, which the conversation
- * shows, then Open the full answer: its thread on Founder's page, read only
+ * shows, then Copy and Open the full answer: its thread on Founder's page, read only
  * (founder-page.tsx `?thread=`). Read with GET of one, which
- * keeps the queries' outputs, and polled while it is live. `onNavigate`
+ * keeps the queries' outputs, and polled while it is live; `compact` in the
+ * dock (chips, no source cards). `onNavigate`
  * runs whenever a link inside it changes the page (a citation, a source, a
  * chart's bar), so a phone's drawer closes. Default export: loaded lazily.
  */
@@ -26,10 +29,12 @@ export default function InlineQuestion({
   ontologyId,
   questionId,
   onNavigate,
+  compact = false,
 }: {
   ontologyId: string;
   questionId: string;
   onNavigate?: () => void;
+  compact?: boolean;
 }) {
   const me = useWorkspace(),
     ws = me.id;
@@ -48,6 +53,15 @@ export default function InlineQuestion({
     enabled: !!o && !shut,
   });
   const q = question.data?.question;
+  // The answer's words to copy, once it answered.
+  const copy = useMemo(() => {
+    const view = q && questionView(q);
+    return view?.kind === "answered"
+      ? answerCopy(
+          answerView(view.result.answer.blocks, view.result.citations).blocks,
+        )
+      : "";
+  }, [q]);
   const failed = ontology.error ?? question.error,
     gone = failed instanceof ApiError && failed.status === 404;
   if (shut)
@@ -88,18 +102,26 @@ export default function InlineQuestion({
   return (
     <div className="ak-inline">
       <InOntology ontology={o}>
-        <QuestionCard question={q} asked={false} avatar={false} />
+        <QuestionCard
+          question={q}
+          asked={false}
+          avatar={false}
+          compact={compact}
+        />
       </InOntology>
-      <ButtonLink
-        size="sm"
-        className="ak-open"
-        to={withLoad(
-          paths.ask(ontologyId, { thread: q.threadId || q.id }),
-          o.currentLoad?.id === q.loadId ? null : q.loadId || null,
-        )}
-      >
-        Open the full answer
-      </ButtonLink>
+      <div className="ak-inline-foot">
+        <AnswerFoot text={copy} />
+        <ButtonLink
+          size="sm"
+          className="ak-open"
+          to={withLoad(
+            paths.ask(ontologyId, { thread: q.threadId || q.id }),
+            o.currentLoad?.id === q.loadId ? null : q.loadId || null,
+          )}
+        >
+          Open the full answer
+        </ButtonLink>
+      </div>
     </div>
   );
 }

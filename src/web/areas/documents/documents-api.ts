@@ -222,14 +222,27 @@ export const documentQueries = {
  * an ontology read (mentions, quotes, citations): any may be a connector's.
  */
 export function useDocumentNames(ws: string, fallback: string) {
+  const lookup = useDocumentLookup(ws);
+  return (id: string) => {
+    const d = lookup(id);
+    return d ? d.name || d.id : fallback;
+  };
+}
+
+/**
+ * Any document of the workspace by its id, as useDocumentNames reads it:
+ * the uploads list, then the ones it lacks by id, once asked for;
+ * undefined until read, or when there is none.
+ */
+export function useDocumentLookup(ws: string) {
   // A grantee lists no documents: it names those its loads hold by id.
   const { grantee } = useWorkspace();
   const uploads = useQuery({
     ...documentQueries.workspace(ws),
     enabled: !grantee,
   });
-  // Only grows, so a name read stays read; an id with no document stays in
-  // it, asked for once.
+  // Only grows, so a document read stays read; an id with no document
+  // stays in it, asked for once.
   const [wanted, setWanted] = useState<readonly string[]>([]);
   const others = useQuery({
     ...documentQueries.byIds(ws, wanted),
@@ -242,16 +255,13 @@ export function useDocumentNames(ws: string, fallback: string) {
     const more = [...missed.current].filter((id) => !wanted.includes(id));
     if (more.length) setWanted([...wanted, ...more]);
   });
-  const names = new Map(
-    [...(uploads.data || []), ...(others.data || [])].map((d) => [
-      d.id,
-      d.name || d.id,
-    ]),
+  const byId = new Map(
+    [...(uploads.data || []), ...(others.data || [])].map((d) => [d.id, d]),
   );
-  return (id: string) => {
-    const name = names.get(id);
-    if (name === undefined && (uploads.data || grantee)) missed.current.add(id);
-    return name ?? fallback;
+  return (id: string): FoundryDocument | undefined => {
+    const d = byId.get(id);
+    if (!d && (uploads.data || grantee)) missed.current.add(id);
+    return d;
   };
 }
 
