@@ -480,6 +480,88 @@ test("connects Attio with an access token and says which scopes a token lacks", 
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects Atlassian's Jira and Confluence with an API token, and says what the account can't read", async ({
+  page,
+}) => {
+  const key = "ATATT3x-e2eAtlassianToken-WXYZ";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=atlassian");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Atlassian");
+  const guide = dialog(page).locator(".connection-guide");
+  await expect(guide).toContainText("Browse users and groups");
+  await expect(
+    guide.getByRole("link", {
+      name: "id.atlassian.com → Security → API tokens",
+    }),
+  ).toHaveAttribute(
+    "href",
+    "https://id.atlassian.com/manage-profile/security/api-tokens",
+  );
+  const form = dialog(page);
+  // Both products start on.
+  await expect(form.getByLabel("Jira", { exact: true })).toBeChecked();
+  await expect(form.getByLabel("Confluence", { exact: true })).toBeChecked();
+  await form.getByLabel("Site").fill("acme");
+  await form.getByLabel("Account email").fill("foundry@acme.com");
+  const tokenField = form.getByLabel("API token");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await tokenField.fill("ATATT3x-bad-token-WXYZ");
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Atlassian rejected this email and API token for https://acme.atlassian.net; check both and enter the token again",
+  );
+  // An account without Browse users and groups, naming a project the site
+  // lacks, reads the rest and says why it can't read those.
+  await tokenField.fill("ATATT3x-nousers-token-WXYZ");
+  await form.getByLabel("Jira projects (optional)").fill("ENG\nWEB");
+  await test();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "Jira project WEB: the account can't browse it, or no project has this key",
+    "users: give the account the Browse users and groups global permission",
+  ]);
+  // Confluence off: no spaces to name, and only Jira's tables.
+  await form.getByLabel("Confluence", { exact: true }).uncheck();
+  await expect(form.getByLabel("Confluence spaces (optional)")).toHaveCount(0);
+  await tokenField.fill(key);
+  await form.getByLabel("Jira projects (optional)").fill("ENG");
+  await form.getByLabel("Confluence", { exact: true }).check();
+  await form.getByLabel("Confluence spaces (optional)").fill("DOCS");
+  await test();
+  const objects = form.getByRole("group", {
+    name: "Atlassian objects this key can read",
+  });
+  await expect(
+    objects.locator(".table-selection > [role=listitem]"),
+  ).toHaveCount(7);
+  await expect(form.locator(".dc-unavailable li")).toHaveCount(0);
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+  await form.getByRole("button", { name: /^Open / }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Jira and Confluence (acme)" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "acme.atlassian.net · Jira: ENG · Confluence: DOCS",
+  );
+  await expect(page.locator(".hf-kv")).toContainText("Jira projectsENG");
+  await expect(page.locator(".hf-kv")).toContainText("Confluence spacesDOCS");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
+  ).toHaveCount(7);
+  // Each page of the DOCS space is a document in the connection's Pages.
+  await expect(
+    page
+      .getByRole("region", { name: "Documents" })
+      .getByRole("listitem", { name: "Pages" }),
+  ).toContainText("14 documents", SYNCED);
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
 test("connects a PostgreSQL database with the tables chosen", async ({
   page,
 }) => {

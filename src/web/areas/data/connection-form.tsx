@@ -913,6 +913,113 @@ export function ConnectionForm({
             onChange={change}
           />
         )}
+        {form.kind === "atlassian" && (
+          <>
+            <label className="span2">
+              Site
+              <input
+                required
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="https://acme.atlassian.net"
+                value={form.site}
+                onChange={(e) => update("site", e.target.value)}
+              />
+            </label>
+            <label>
+              Account email
+              <input
+                required
+                type="email"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="foundry@acme.com"
+                value={form.email}
+                onChange={(e) => update("email", e.target.value)}
+              />
+            </label>
+            <label>
+              API token
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint ? `Leave blank to keep ${secretHint}` : "ATATT…"
+                }
+                value={form.apiToken}
+                onChange={(e) => update("apiToken", e.target.value)}
+              />
+            </label>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.jira}
+                  onChange={(e) => change({ jira: e.target.checked })}
+                />
+                <span>
+                  Jira
+                  <small>
+                    Projects, issues with their custom fields, comments, links
+                    and users.
+                  </small>
+                </span>
+              </label>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.confluence}
+                  onChange={(e) => change({ confluence: e.target.checked })}
+                />
+                <span>
+                  Confluence
+                  <small>
+                    Spaces and pages, each page also a document in a Pages set.
+                  </small>
+                </span>
+              </label>
+            </div>
+            {!form.jira && !form.confluence && (
+              <p role="alert" className="span2 small error-text">
+                Turn on Jira, Confluence or both.
+              </p>
+            )}
+            {form.jira && (
+              <label className="span2">
+                Jira projects (optional)
+                <textarea
+                  spellCheck={false}
+                  placeholder={"ENG\nOPS"}
+                  value={form.projects}
+                  onChange={(e) => update("projects", e.target.value)}
+                />
+                <small className="muted">
+                  One project key per line. Leave blank to read every project
+                  the account can browse.
+                </small>
+              </label>
+            )}
+            {form.confluence && (
+              <label className="span2">
+                Confluence spaces (optional)
+                <textarea
+                  spellCheck={false}
+                  placeholder={"DOCS\nENG"}
+                  value={form.spaces}
+                  onChange={(e) => update("spaces", e.target.value)}
+                />
+                <small className="muted">
+                  One space key per line. Leave blank to read every space the
+                  account can view.
+                </small>
+              </label>
+            )}
+          </>
+        )}
         {(form.kind === "postgres" || form.kind === "mysql") &&
           databaseFields(form.kind).map(({ key, label, placeholder }) => (
             <label key={key}>

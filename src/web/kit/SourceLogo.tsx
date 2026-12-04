@@ -31,6 +31,7 @@ const logoFiles: Record<string, string> = {
   mysql: "mysql-wordmark",
   neon: "neon",
   supabase: "supabase",
+  atlassian: "atlassian",
 };
 const labels: Record<string, string> = {
   planetscale: "PlanetScale",
@@ -57,6 +58,7 @@ const labels: Record<string, string> = {
   rest: "REST API",
   api: "Ingestion API",
   pipeline: "Pipeline output",
+  atlassian: "Atlassian",
 };
 // Kinds without a logo file draw these.
 const generic: Record<string, LucideIcon> = {
@@ -90,6 +92,7 @@ const darkLogos = new Set([
   "notion",
   "databuddy",
   "attio",
+  "atlassian",
 ]);
 /** The URL of a logo file in public/connectors, in the page's theme. */
 const logoUrl = (file: string, theme: Theme) =>

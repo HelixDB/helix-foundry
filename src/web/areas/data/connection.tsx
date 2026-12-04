@@ -204,6 +204,32 @@ function details(
         value: plural(config.databuddy.historyDays || 90, "day"),
       },
     );
+  if (config && "atlassian" in config)
+    items.push(
+      { label: "Site", value: config.atlassian.siteUrl || "", mono: true },
+      { label: "Account", value: config.atlassian.email || "", mono: true },
+      ...(config.atlassian.jira
+        ? [
+            {
+              label: "Jira projects",
+              value:
+                (config.atlassian.projectKeys || []).join(", ") ||
+                "Every project",
+              mono: !!config.atlassian.projectKeys?.length,
+            },
+          ]
+        : []),
+      ...(config.atlassian.confluence
+        ? [
+            {
+              label: "Confluence spaces",
+              value:
+                (config.atlassian.spaceKeys || []).join(", ") || "Every space",
+              mono: !!config.atlassian.spaceKeys?.length,
+            },
+          ]
+        : []),
+    );
   if (config && "google" in config)
     items.push(
       // Signed in, it reads as the person who signed in (Access).

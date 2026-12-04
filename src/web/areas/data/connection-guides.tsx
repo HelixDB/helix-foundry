@@ -449,6 +449,31 @@ GRANT SELECT ON app.* TO 'foundry'@'%';`}</pre>
       </p>
     </>
   ),
+  atlassian: () => (
+    <ol>
+      <li>
+        Sign in to Atlassian as the account Foundry should read as: best a
+        service account that can only browse what Foundry should read. Jira
+        users need the <strong>Browse users and groups</strong> global
+        permission.
+      </li>
+      <li>
+        At{" "}
+        <External href="https://id.atlassian.com/manage-profile/security/api-tokens">
+          id.atlassian.com → Security → API tokens
+        </External>
+        , click <strong>Create API token</strong>, name it “Helix Foundry” and
+        choose the longest expiry: syncs stop when it expires.
+      </li>
+      <li>
+        Paste the token below with the account’s email and your site (
+        <code>https://acme.atlassian.net</code>). Foundry only reads: Jira’s
+        projects, issues, comments, links and users, and Confluence’s spaces and
+        pages, keeping each page as a document in Pages. Name project or space
+        keys to read only those.
+      </li>
+    </ol>
+  ),
 };
 
 // What every sign-in guide ends with: who keeps the sign-in, what stops it,

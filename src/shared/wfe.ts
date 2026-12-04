@@ -567,7 +567,8 @@ export type ConnectorKindName =
   | "postgres"
   | "mysql"
   | "s3"
-  | "events";
+  | "events"
+  | "atlassian";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -730,6 +731,23 @@ export type AttioConnectorConfig = {
   // Write-only.
   apiKey?: string;
 };
+/**
+ * v1AtlassianConnectorConfig: an Atlassian Cloud site read as one account,
+ * its email and API token: Jira, Confluence or both (at least one on).
+ */
+export type AtlassianConnectorConfig = {
+  // https://<site>.atlassian.net
+  siteUrl?: string;
+  email?: string;
+  // Write-only.
+  apiToken?: string;
+  jira?: boolean;
+  confluence?: boolean;
+  // With Jira on; empty reads every project the account can browse.
+  projectKeys?: string[];
+  // With Confluence on; empty reads every space the account can view.
+  spaceKeys?: string[];
+};
 /** v1DatabaseConnectorConfig: PostgreSQL and MySQL. */
 export type DatabaseConnectorConfig = {
   host?: string;
@@ -829,7 +847,8 @@ export type ConnectorConfig =
   | { postgres: DatabaseConnectorConfig }
   | { mysql: DatabaseConnectorConfig }
   | { s3: S3ConnectorConfig }
-  | { events: EventsConnectorConfig };
+  | { events: EventsConnectorConfig }
+  | { atlassian: AtlassianConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

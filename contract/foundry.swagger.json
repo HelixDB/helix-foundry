@@ -8450,6 +8450,44 @@
         }
       }
     },
+    "v1AtlassianConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "siteUrl": {
+          "type": "string",
+          "description": "The Cloud site, https://\u003csite\u003e.atlassian.net; its bare name or any URL\non it is taken too."
+        },
+        "email": {
+          "type": "string",
+          "description": "The email of the Atlassian account the API token belongs to."
+        },
+        "apiToken": {
+          "type": "string",
+          "description": "API token made at id.atlassian.com › Security › API tokens; write-only."
+        },
+        "jira": {
+          "type": "boolean",
+          "description": "Reads Jira: the projects project_keys names, or, with none, every\nproject the account can browse."
+        },
+        "confluence": {
+          "type": "boolean",
+          "description": "Reads Confluence: the spaces space_keys names, or, with none, every\nspace the account can view."
+        },
+        "projectKeys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "spaceKeys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "AtlassianConnectorConfig reads an Atlassian Cloud site as one account:\nJira's projects, issues (custom fields by name), comments, links and\nusers, and Confluence's spaces and pages (each current page also a\nMarkdown document), as far as the account may see. At least one of jira\nand confluence is on."
+    },
     "v1AttioConnectorConfig": {
       "type": "object",
       "properties": {
@@ -8707,6 +8745,9 @@
         },
         "attio": {
           "$ref": "#/definitions/v1AttioConnectorConfig"
+        },
+        "atlassian": {
+          "$ref": "#/definitions/v1AtlassianConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -8767,7 +8808,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, postgres, mysql, s3 or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, atlassian, postgres, mysql, s3 or events."
         },
         "displayName": {
           "type": "string"

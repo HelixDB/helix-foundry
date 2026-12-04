@@ -646,6 +646,18 @@ function responseConfig(
   if ("linear" in settings) return { linear: { apiKey: "" } };
   if ("calcom" in settings) return { calcom: { apiKey: "" } };
   if ("attio" in settings) return { attio: { apiKey: "" } };
+  if ("atlassian" in settings)
+    return {
+      atlassian: {
+        siteUrl: settings.atlassian.siteUrl || "",
+        email: settings.atlassian.email || "",
+        apiToken: "",
+        jira: !!settings.atlassian.jira,
+        confluence: !!settings.atlassian.confluence,
+        projectKeys: settings.atlassian.projectKeys || [],
+        spaceKeys: settings.atlassian.spaceKeys || [],
+      },
+    };
   if ("granola" in settings)
     return {
       granola: { apiKey: "", transcripts: !!settings.granola.transcripts },
@@ -1424,7 +1436,9 @@ export const dataRoutes: MockRoute[] = [
                     ? "botToken"
                     : c.kind === "google"
                       ? "serviceAccountKey"
-                      : "apiKey";
+                      : c.kind === "atlassian"
+                        ? "apiToken"
+                        : "apiKey";
             kept = !part[field];
             if (kept) part[field] = c.source.secret;
           }
@@ -1432,7 +1446,7 @@ export const dataRoutes: MockRoute[] = [
           if ("status" in tested) return tested;
           // As the backend's connector.Targeted: a kept credential goes only
           // to the server it was entered for (a database's host, port, TLS
-          // and CA, PostHog's region and host).
+          // and CA, PostHog's region and host, an Atlassian site).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, unknown> = Object.values(settings)[0] || {};
             return JSON.stringify([
@@ -1441,6 +1455,7 @@ export const dataRoutes: MockRoute[] = [
               s.disableTls,
               s.ca,
               s.region,
+              s.siteUrl,
             ]);
           };
           if (

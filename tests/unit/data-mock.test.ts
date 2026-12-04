@@ -141,6 +141,7 @@ describe("connector kinds", () => {
       "postgres:true",
       "mysql:true",
       "s3:true",
+      "atlassian:true",
       "events:true",
     ]);
     expect(kinds(GLOBEX)).toEqual([
@@ -159,6 +160,7 @@ describe("connector kinds", () => {
       "postgres:false",
       "mysql:false",
       "s3:false",
+      "atlassian:true",
       "events:true",
     ]);
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
@@ -549,6 +551,144 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key);
+  });
+
+  it("checks an Atlassian site, account and token, and says what the account can't read", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const token = (word = "") => "ATATT3x" + word + "-token-4f2a";
+    const atlassian = (extra: object = {}) => ({
+      atlassian: {
+        siteUrl: "acme",
+        email: "ada@acme.com",
+        apiToken: token(),
+        jira: true,
+        confluence: true,
+        ...extra,
+      },
+    });
+    for (const [extra, message] of [
+      [
+        { apiToken: "short" },
+        "enter an Atlassian API token, made at id.atlassian.com › Security › API tokens",
+      ],
+      [
+        { siteUrl: "http://acme.atlassian.net" },
+        "enter your Atlassian Cloud site, such as https://acme.atlassian.net",
+      ],
+      [
+        { siteUrl: "https://acme.example.com" },
+        "enter your Atlassian Cloud site, such as https://acme.atlassian.net: Foundry reads Cloud sites only",
+      ],
+      [
+        { email: "ada" },
+        "enter the email of the Atlassian account the API token belongs to",
+      ],
+      [{ jira: false, confluence: false }, "turn on Jira, Confluence or both"],
+      [{ jira: false, projectKeys: ["ENG"] }, "project keys need Jira on"],
+      [
+        { confluence: false, spaceKeys: ["DOCS"] },
+        "space keys need Confluence on",
+      ],
+      [{ projectKeys: ["1ENG"] }, '"1ENG" is not a Jira project key'],
+      [{ spaceKeys: ["my space"] }, '"my space" is not a Confluence space key'],
+    ] as const)
+      expect(test(atlassian(extra))).toEqual({ status: 400, message });
+    expect(test(atlassian({ apiToken: token("bad") }))).toEqual({
+      status: 400,
+      message:
+        "Atlassian rejected this email and API token for https://acme.atlassian.net; check both and enter the token again",
+    });
+    expect(test(atlassian({ apiToken: token("nojira-noconfluence") }))).toEqual(
+      {
+        status: 400,
+        message:
+          "this account can read neither Jira nor Confluence on https://acme.atlassian.net; check its product access and test again",
+      },
+    );
+
+    const all = tested(atlassian({ projectKeys: [" eng", "OPS", "ENG"] }));
+    expect(all.config).toEqual({
+      atlassian: {
+        siteUrl: "https://acme.atlassian.net",
+        email: "ada@acme.com",
+        apiToken: "",
+        jira: true,
+        confluence: true,
+        projectKeys: ["ENG", "OPS"],
+        spaceKeys: [],
+      },
+    });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(keys(all)).toEqual({
+      projects: "project_id",
+      issues: "issue_id",
+      issue_comments: "comment_id",
+      issue_links: "link_id",
+      users: "account_id",
+      spaces: "space_id",
+      pages: "page_id",
+    });
+    expect(links(all, "pages")).toEqual([
+      "space_id>spaces.space_id",
+      "parent_id>pages.page_id",
+      "author_id>users.account_id",
+      "owner_id>users.account_id",
+    ]);
+    const limited = tested(
+      atlassian({
+        apiToken: token("nousers-noconfluence"),
+        projectKeys: ["ENG", "WEB"],
+        spaceKeys: ["HR"],
+      }),
+    );
+    expect(limited.discovery.unavailable).toEqual([
+      "Jira project WEB: the account can't browse it, or no project has this key",
+      "users: give the account the Browse users and groups global permission",
+      "spaces: this account has no access to Confluence on this site",
+      "pages: this account has no access to Confluence on this site",
+    ]);
+    expect(Object.keys(keys(limited))).toEqual([
+      "projects",
+      "issues",
+      "issue_comments",
+      "issue_links",
+    ]);
+    const missingSpace = tested(
+      atlassian({ jira: false, spaceKeys: ["DOCS", "OLD"] }),
+    );
+    expect(missingSpace.discovery.unavailable).toEqual([
+      "Confluence space OLD: the account can't view it, or no space has this key",
+    ]);
+    expect(Object.keys(keys(missingSpace))).toEqual(["spaces", "pages"]);
+    // Without Jira's users, pages link no account.
+    expect(links(missingSpace, "pages")).toEqual([
+      "space_id>spaces.space_id",
+      "parent_id>pages.page_id",
+    ]);
+
+    const c = create(atlassian({ spaceKeys: ["DOCS"] }));
+    expect(c.secretHint).toBe("…4f2a");
+    expect(JSON.stringify(c)).not.toContain(token());
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toEqual([
+      "issue_comments",
+      "issue_links",
+      "issues",
+      "pages",
+      "projects",
+      "spaces",
+      "users",
+    ]);
+    expect(read.tables!.find((t) => t.name === "issues")!.rowCount).toBe(
+      String(137 * 3),
+    );
   });
 
   it("checks an Attio token, lists its tables and says which scopes a token lacks", () => {
@@ -1674,6 +1814,20 @@ describe("editing and deleting", () => {
       ["granola", "apiKey", "grn_" + "f".repeat(12) + "QRST", "grn…QRST", {}],
       ["attio", "apiKey", "j".repeat(60) + "MNOP", "…MNOP", {}],
       [
+        "atlassian",
+        "apiToken",
+        "ATATT3x-" + "k".repeat(12) + "QRST",
+        "…QRST",
+        {
+          siteUrl: "https://acme.atlassian.net",
+          email: "ada@acme.com",
+          jira: true,
+          confluence: false,
+          projectKeys: ["ENG"],
+          spaceKeys: [],
+        },
+      ],
+      [
         "databuddy",
         "apiKey",
         "dbdy_" + "i".repeat(12) + "IJKL",
@@ -1701,6 +1855,7 @@ describe("editing and deleting", () => {
           [kind]: {
             [field]: key,
             ...(kind === "google" ? { subject: "ada@example.com" } : {}),
+            ...(kind === "atlassian" ? settings : {}),
           },
         },
         kind,
@@ -1749,6 +1904,24 @@ describe("editing and deleting", () => {
         config: pg({ host: "db2.example.com" }),
       }),
     );
+  });
+
+  it("keeps an Atlassian token only for the site it was entered for", () => {
+    const site = (siteUrl: string, apiToken = "") => ({
+      atlassian: { siteUrl, email: "ada@acme.com", apiToken, jira: true },
+    });
+    const c = create(site("acme", "ATATT3x-token-4f2a"));
+    const edit = (config: object) =>
+      call("PATCH", `${base()}/connectors/${c.id}`, { config });
+    expect(refusal(edit(site("other")))).toEqual({
+      status: 400,
+      message:
+        "these settings connect to a different server; enter the credential again",
+    });
+    // The same site, however typed, keeps it.
+    ok(edit(site("https://acme.atlassian.net/wiki")));
+    vi.advanceTimersByTime(3000);
+    ok(edit(site("other", "ATATT3x-token-9z9z")));
   });
 
   it("refuses what the WFE refuses", () => {
