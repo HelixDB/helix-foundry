@@ -193,7 +193,9 @@ only until a new one arrives.
 - `part` counts from 1 to `parts`, which every part of a generation repeats.
   The snapshot replaces the last one when its last missing part arrives.
 - `people` are the farm's accounts with an email, lowercased by Foundry; at
-  most 100,000 in a snapshot. `guest` marks an external account: it reads only
+  most 100,000 in a snapshot. A person reads an `everyone` item only when
+  `people` lists them, so list every account the Everyone claims grant, not
+  only those member lists name. `guest` marks an external account: it reads only
   the items that list it, never an `everyone` one.
 - `items` are permission scopes, each in one part only, at most 1,000 in a
   snapshot (`access.MaxHeldItems`; the connection holds at most 1,000
