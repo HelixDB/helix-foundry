@@ -182,7 +182,7 @@ func m365SyncFixture(t *testing.T, tenant *m365TestTenant) fixture {
 // table in full again.
 func TestMicrosoft365Syncs(t *testing.T) {
 	tenant := &m365TestTenant{asked: map[string]int{}, files: map[string]m365TestDoc{
-		"i-pdf": {name: "Report.pdf", text: "%PDF-1.7 report", modified: "2026-11-01T00:00:00Z", version: 1, perms: `{"link":{"scope":"organization"}}`},
+		"i-pdf": {name: "Report.pdf", text: "%PDF-1.7 report", modified: "2026-11-01T00:00:00Z", version: 1, perms: `{"link":{"scope":"anonymous"}}`},
 		"i-md":  {name: "notes.md", text: "Two years.", modified: "2026-11-02T00:00:00Z", version: 1, perms: `{"grantedToV2":{"user":{"id":"u1"}}}`},
 		"i-png": {name: "logo.png", text: "png", modified: "2026-11-03T00:00:00Z", version: 1},
 	}}
