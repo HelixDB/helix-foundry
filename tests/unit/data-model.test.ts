@@ -24,7 +24,7 @@ import {
   eventsTable,
   formFromConfig,
   formatBytes,
-  gatewayEnv,
+  gatewaySettings,
   githubRepos,
   hasCredential,
   hasTableChoice,
@@ -150,9 +150,17 @@ describe("kinds and roles", () => {
     };
     expect(sharepointConfig(c)).toEqual({ description: "Finance" });
     expect(sharepointConfig({ id: "s", kind: "stripe" })).toEqual({});
-    expect(gatewayEnv("https://ingest.helix-db.com/", "conn_1")).toBe(
-      "HELIX_FOUNDRY_URL=https://ingest.helix-db.com\nHELIX_FOUNDRY_CONNECTION=conn_1\nHELIX_FOUNDRY_TOKEN=<send token>",
-    );
+    // The gateway reads a foundry key in config.json and its token from
+    // secrets.env, not environment variables of Foundry's naming.
+    const settings = gatewaySettings("https://ingest.helix-db.com/", "conn_1");
+    expect(JSON.parse(settings.config)).toEqual({
+      foundry: { url: "https://ingest.helix-db.com", connection: "conn_1" },
+    });
+    expect(settings).toEqual({
+      config:
+        '{\n  "foundry": {\n    "url": "https://ingest.helix-db.com",\n    "connection": "conn_1"\n  }\n}',
+      secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+    });
   });
 
   it("knows an API source by its kind alone", () => {

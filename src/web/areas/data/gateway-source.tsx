@@ -9,7 +9,7 @@ import { Callout } from "../ontology/parts";
 import { ProGate, isProRequired } from "../workspace/pro-gate";
 import { createConnector, updateConnector } from "./data-api";
 import { EventSourceTokens } from "./event-source-tokens";
-import { gatewayEnv, sharepointConfig } from "./model";
+import { gatewaySettings, sharepointConfig } from "./model";
 
 // A SharePoint Server connection (kind sharepoint_server): the customer's
 // Helix Gateway, beside their farm, pushes its document libraries to
@@ -25,9 +25,9 @@ const MAX_DESCRIPTION = 1000;
 // The foundry-events door's origin, per stamp in next.config.ts; empty where
 // there is none, and the kind is then not offered.
 export const GATEWAY_URL = process.env.NEXT_PUBLIC_HELIX_EVENTS_URL || "";
-/** Where the Helix Gateway's install and sync are documented. */
+/** Where the Helix Gateway's sync to Foundry is documented, in its repository. */
 const GATEWAY_DOCS =
-  "https://docs.helix-db.com/foundry/connectors/sharepoint-server";
+  "https://github.com/HelixDB/onprem-sharepoint-mcp/blob/main/docs/SETUP.md#6-optional-sync-to-helix-foundry";
 
 export function GatewaySourceForm({
   connector,
@@ -156,18 +156,18 @@ export function GatewaySourceForm({
 }
 
 /**
- * "Set up your Helix Gateway": the connection's send tokens, then what the
- * gateway's environment holds (gatewayEnv) with Copy, and a link to the
- * gateway's documentation.
+ * "Set up your Helix Gateway": what the gateway's config.json and
+ * secrets.env take (gatewaySettings), each with Copy, a link to the
+ * gateway's documentation, then the connection's send tokens.
  */
 export function GatewaySetup({ source }: { source: Connector }) {
   const { notify } = useWorkspace(),
-    env = gatewayEnv(GATEWAY_URL, source.id);
-  const copy = () =>
+    settings = gatewaySettings(GATEWAY_URL, source.id);
+  const copy = (text: string, what: string) =>
     navigator.clipboard
-      .writeText(env)
-      .then(() => notify("Copied the gateway settings."))
-      .catch(() => notify("Couldn’t copy the gateway settings.", true));
+      .writeText(text)
+      .then(() => notify(`Copied the gateway’s ${what}.`))
+      .catch(() => notify(`Couldn’t copy the gateway’s ${what}.`, true));
   return (
     <section className="dc-event-send" aria-label="Set up your Helix Gateway">
       <Callout
@@ -176,23 +176,36 @@ export function GatewaySetup({ source }: { source: Connector }) {
         title="Set up your Helix Gateway"
         text={
           <>
-            Turn on its sync to Helix Foundry and give it these settings, with a
-            send token in <code>HELIX_FOUNDRY_TOKEN</code>. It pushes outbound
-            over HTTPS only.{" "}
+            Add the <code>foundry</code> key to the gateway’s{" "}
+            <code>config.json</code> and a send token to its{" "}
+            <code>secrets.env</code>, restart it, then turn on Sync to Helix
+            Foundry in its dashboard. It pushes outbound over HTTPS only.{" "}
             <a href={GATEWAY_DOCS} target="_blank" rel="noopener noreferrer">
               Gateway setup guide <ExternalLink size={12} aria-hidden />
             </a>
           </>
         }
       />
-      <figure className="dc-policy" aria-label="Gateway settings">
-        <pre>{env}</pre>
+      <figure className="dc-policy" aria-label="Gateway config.json">
+        <pre>{settings.config}</pre>
         <Button
           size="sm"
           variant="ghost"
           icon={Copy}
-          aria-label="Copy gateway settings"
-          onClick={() => void copy()}
+          aria-label="Copy the gateway’s config.json"
+          onClick={() => void copy(settings.config, "config.json")}
+        >
+          Copy
+        </Button>
+      </figure>
+      <figure className="dc-policy" aria-label="Gateway secrets.env">
+        <pre>{settings.secrets}</pre>
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={Copy}
+          aria-label="Copy the gateway’s secrets.env"
+          onClick={() => void copy(settings.secrets, "secrets.env")}
         >
           Copy
         </Button>

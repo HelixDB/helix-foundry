@@ -122,21 +122,27 @@ export const sharepointConfig = (c: Connector) =>
   (c.config && "sharepointServer" in c.config && c.config.sharepointServer) ||
   {};
 /**
- * What a Helix Gateway is told to push to a connection: the door's origin,
- * the connection and the environment variable its send token goes in,
- * one per line, as the gateway's .env takes them.
+ * What a Helix Gateway is told to push to a connection, as the gateway reads
+ * it: `config` is the `foundry` key of its config.json (the door's origin
+ * and the connection), and `secrets` the line of its secrets.env its send
+ * token goes in.
  *
  * ```ts
- * gatewayEnv("https://ingest.helix-db.com", "conn_1");
- * // "HELIX_FOUNDRY_URL=https://ingest.helix-db.com\nHELIX_FOUNDRY_CONNECTION=conn_1\nHELIX_FOUNDRY_TOKEN=<send token>"
+ * gatewaySettings("https://ingest.helix-db.com/", "conn_1");
+ * // {
+ * //   config: '{\n  "foundry": {\n    "url": "https://ingest.helix-db.com",\n    "connection": "conn_1"\n  }\n}',
+ * //   secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+ * // }
  * ```
  */
-export const gatewayEnv = (url: string, connectorId: string) =>
-  [
-    `HELIX_FOUNDRY_URL=${url.replace(/\/+$/, "")}`,
-    `HELIX_FOUNDRY_CONNECTION=${connectorId}`,
-    "HELIX_FOUNDRY_TOKEN=<send token>",
-  ].join("\n");
+export const gatewaySettings = (url: string, connectorId: string) => ({
+  config: JSON.stringify(
+    { foundry: { url: url.replace(/\/+$/, ""), connection: connectorId } },
+    null,
+    2,
+  ),
+  secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+});
 /** The kinds that share the database form and config (host, port, password). */
 export type DatabaseKind = "postgres" | "mysql" | "sqlserver";
 export const isDatabase = (kind: string): kind is DatabaseKind =>

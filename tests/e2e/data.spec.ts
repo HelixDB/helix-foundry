@@ -666,11 +666,16 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
     name: "Set up your Helix Gateway",
   });
   await expect(
-    setup.getByRole("figure", { name: "Gateway settings" }),
-  ).toContainText("HELIX_FOUNDRY_URL=https://ingest.dev.helix-db.com");
+    setup.getByRole("figure", { name: "Gateway config.json" }),
+  ).toContainText('"url": "https://ingest.dev.helix-db.com"');
+  await expect(
+    setup.getByRole("figure", { name: "Gateway secrets.env" }),
+  ).toContainText("SP_MCP_FOUNDRY_TOKEN=<send token>");
   await setup.getByRole("button", { name: "Create a send token" }).click();
   await expect(setup.getByLabel(/Copy it now/)).toHaveValue(/^hx_ev_/);
-  await expect(setup).toContainText("HELIX_FOUNDRY_TOKEN");
+  await expect(setup.getByLabel("New send token")).toContainText(
+    "SP_MCP_FOUNDRY_TOKEN",
+  );
   await setup
     .getByLabel("New send token")
     .getByRole("button", { name: "Done" })

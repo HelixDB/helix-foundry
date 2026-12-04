@@ -160,9 +160,15 @@ export function EventSourceTokens({
         >
           <label htmlFor={`token-${made.token.id}`}>
             Copy it now: Foundry shows it once. Put it in your{" "}
-            {gateway ? "gateway’s" : OVER_HTTP ? "app’s or agent’s" : "agent’s"}{" "}
-            environment as{" "}
-            <code>{gateway ? "HELIX_FOUNDRY_TOKEN" : "HELIX_EVENT_TOKEN"}</code>
+            {gateway
+              ? "gateway’s secrets.env"
+              : OVER_HTTP
+                ? "app’s or agent’s environment"
+                : "agent’s environment"}{" "}
+            as{" "}
+            <code>
+              {gateway ? "SP_MCP_FOUNDRY_TOKEN" : "HELIX_EVENT_TOKEN"}
+            </code>
             , never in a chat.
           </label>
           <div className="dc-copy-field">
