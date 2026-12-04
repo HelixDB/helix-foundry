@@ -120,7 +120,7 @@ describe("connector kinds", () => {
   it("offers every kind, the database and file ones only on Foundry Pro", () => {
     // Slack, Notion and Google Workspace are on every plan, as the other
     // apps are.
-    // API sources (events) are on every plan.
+    // API sources (events) and SharePoint Server are on every plan.
     const kinds = (ws: string) =>
       ok<{ kinds: { kind: string; available: boolean }[] }>(
         call("GET", `${base(ws)}/connector-kinds`),
@@ -142,6 +142,7 @@ describe("connector kinds", () => {
       "mysql:true",
       "s3:true",
       "events:true",
+      "sharepoint_server:true",
     ]);
     expect(kinds(GLOBEX)).toEqual([
       "stripe:true",
@@ -160,6 +161,7 @@ describe("connector kinds", () => {
       "mysql:false",
       "s3:false",
       "events:true",
+      "sharepoint_server:true",
     ]);
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
     expect(kinds(GLOBEX)).toEqual(

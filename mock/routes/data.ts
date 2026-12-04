@@ -66,6 +66,12 @@ import {
 } from "./event-sources";
 import { foundryPrecondition } from "./ai";
 import {
+  forgetGateway,
+  gatewayAudiences,
+  gatewayStreams,
+  syncGateway,
+} from "./gateway";
+import {
   SLACK_NOTICE_VERSION,
   SLACK_ORPHAN_MS,
   canInstallSlack,
@@ -463,13 +469,15 @@ function advance(s: StoredSync) {
     ? { error: gone, permanent: true }
     : c.kind === "events"
       ? syncEventSource(c.id)
-      : // rejectStoredKeys: the provider now rejects an API connector's
-        // stored key, as one revoked at the source.
-        syncTables(
-          knobs.rejectStoredKeys && !c.source.signIn
-            ? { ...c.source, secret: `bad${c.source.secret}` }
-            : c.source,
-        );
+      : c.kind === "sharepoint_server"
+        ? syncGateway(c.id)
+        : // rejectStoredKeys: the provider now rejects an API connector's
+          // stored key, as one revoked at the source.
+          syncTables(
+            knobs.rejectStoredKeys && !c.source.signIn
+              ? { ...c.source, secret: `bad${c.source.secret}` }
+              : c.source,
+          );
   if ("error" in written) {
     s.status = "CONNECTOR_SYNC_STATUS_FAILED";
     s.error = written.error;
@@ -508,14 +516,17 @@ function advance(s: StoredSync) {
     c.id,
     "events" in c.source.settings
       ? pieceStreams(c.id, c.source.settings.events)
-      : documentStreams(c.source, s.finishedAt),
+      : "sharepointServer" in c.source.settings
+        ? gatewayStreams(c.id, c.source.settings.sharepointServer)
+        : documentStreams(c.source, s.finishedAt),
     s.byPerson,
   );
   // A Slack sync then reads who each channel is shared with, in full, and
   // stores it in place of what was (the syncer's storeAudiences); a read
   // that fails keeps what was, says why, and fails nothing.
-  if (c.kind === "slack") {
-    const read = slackAudiences(c.source),
+  if (c.kind === "slack" || c.kind === "sharepoint_server") {
+    const read =
+        c.kind === "slack" ? slackAudiences(c.source) : gatewayAudiences(c.id),
       was = audiences.get(c.id) || {};
     audiences.set(
       c.id,
@@ -578,7 +589,10 @@ function queueSync(
     error: "",
     rowsSynced: 0,
     createdAt,
-    runMs: c.kind === "events" ? (knobs.eventSyncMs ?? EVENT_SYNC_MS) : RUN_MS,
+    runMs:
+      c.kind === "events" || c.kind === "sharepoint_server"
+        ? (knobs.eventSyncMs ?? EVENT_SYNC_MS)
+        : RUN_MS,
     byPerson,
     startedAt: null,
     finishedAt: null,
@@ -621,6 +635,12 @@ function responseConfig(
         description: settings.events.description || "",
         fields: connectorId ? eventFields(connectorId) : [],
         textField: settings.events.textField || "",
+      },
+    };
+  if ("sharepointServer" in settings)
+    return {
+      sharepointServer: {
+        description: settings.sharepointServer.description || "",
       },
     };
   if ("stripe" in settings) return { stripe: { apiKey: "" } };
@@ -745,7 +765,12 @@ function toConnector(c: StoredConnector): Connector {
       c.kind === "events"
         ? null
         : {
-            everySeconds: c.slackApp && !c.slackApp.staged ? "0" : "-1",
+            // A SharePoint Server connection syncs as its gateway pushes.
+            everySeconds:
+              (c.slackApp && !c.slackApp.staged) ||
+              c.kind === "sharepoint_server"
+                ? "0"
+                : "-1",
             effectiveEverySeconds: "0",
             nextSyncAt: null,
             pausedReason: c.paused || "",
@@ -1517,6 +1542,7 @@ export const dataRoutes: MockRoute[] = [
       tables.delete(c.id);
       dropConnectorDocuments(c.id);
       if (c.kind === "events") forgetEventSource(c.id);
+      if (c.kind === "sharepoint_server") forgetGateway(c.id);
       return ok({});
     },
   },

@@ -567,7 +567,8 @@ export type ConnectorKindName =
   | "postgres"
   | "mysql"
   | "s3"
-  | "events";
+  | "events"
+  | "sharepoint_server";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -799,6 +800,16 @@ export type EventsConnectorConfig = {
   textField?: string;
 };
 /**
+ * v1SharePointServerConnectorConfig: on-premises SharePoint (2016, 2019,
+ * Subscription Edition) that the customer's Helix Gateway pushes to Foundry
+ * through the foundry-events door with the connection's send tokens
+ * (plans/SHAREPOINT_SERVER_PUSH.md). It has no credential.
+ */
+export type SharePointServerConnectorConfig = {
+  // What its documents are: its set's description; at most 1000 characters.
+  description?: string;
+};
+/**
  * v1EventSourceCapacity: how full an API source's table is, against the caps
  * every table has. int64 counts; rows and bytes include the pieces no sync
  * has read yet (a resent id counts again).
@@ -829,7 +840,8 @@ export type ConnectorConfig =
   | { postgres: DatabaseConnectorConfig }
   | { mysql: DatabaseConnectorConfig }
   | { s3: S3ConnectorConfig }
-  | { events: EventsConnectorConfig };
+  | { events: EventsConnectorConfig }
+  | { sharepointServer: SharePointServerConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

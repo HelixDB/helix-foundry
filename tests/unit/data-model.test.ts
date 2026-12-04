@@ -23,11 +23,13 @@ import {
   eventsTable,
   formFromConfig,
   formatBytes,
+  gatewayEnv,
   githubRepos,
   hasCredential,
   hasTableChoice,
   isDatabase,
   isEventSource,
+  isGatewaySource,
   isKnownKind,
   isLiveSync,
   keyLabel,
@@ -47,6 +49,7 @@ import {
   s3TrustPolicy,
   setHolding,
   setSpend,
+  sharepointConfig,
   sourceSummary,
   suggestedName,
   signInConfig,
@@ -74,7 +77,7 @@ const connector = (c: Partial<Connector>): Connector => ({
 });
 
 describe("kinds and roles", () => {
-  it("knows the WFE's sixteen kinds, which are databases and which offer tables", () => {
+  it("knows the WFE's seventeen kinds, which are databases and which offer tables", () => {
     expect(KINDS).toEqual([
       "stripe",
       "workos",
@@ -92,6 +95,7 @@ describe("kinds and roles", () => {
       "mysql",
       "s3",
       "events",
+      "sharepoint_server",
     ]);
     expect(isKnownKind("databuddy")).toBe(true);
     expect(isDatabase("databuddy")).toBe(false);
@@ -112,6 +116,23 @@ describe("kinds and roles", () => {
     expect(isDatabase("stripe")).toBe(false);
     expect(isDatabase("s3")).toBe(false);
     expect(KINDS.filter(hasTableChoice)).toEqual(["postgres", "mysql", "s3"]);
+  });
+
+  it("knows a SharePoint Server connection by its kind, and tells its gateway where to push", () => {
+    expect(KINDS.filter(isGatewaySource)).toEqual(["sharepoint_server"]);
+    expect(KINDS.at(-1)).toBe("sharepoint_server");
+    expect(isGatewaySource("sharepoint")).toBe(false);
+    expect(isEventSource("sharepoint_server")).toBe(false);
+    const c: Connector = {
+      id: "c",
+      kind: "sharepoint_server",
+      config: { sharepointServer: { description: "Finance" } },
+    };
+    expect(sharepointConfig(c)).toEqual({ description: "Finance" });
+    expect(sharepointConfig({ id: "s", kind: "stripe" })).toEqual({});
+    expect(gatewayEnv("https://ingest.helix-db.com/", "conn_1")).toBe(
+      "HELIX_FOUNDRY_URL=https://ingest.helix-db.com\nHELIX_FOUNDRY_CONNECTION=conn_1\nHELIX_FOUNDRY_TOKEN=<send token>",
+    );
   });
 
   it("knows an API source by its kind alone", () => {

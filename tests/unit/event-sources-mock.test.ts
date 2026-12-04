@@ -677,7 +677,9 @@ describe("an API source in the Data routes", () => {
   it("is a kind on every plan, made with a description and no credential", async () => {
     for (const ws of [ACME, GLOBEX])
       expect(
-        ok(await call("GET", `${base(ws)}/connector-kinds`)).kinds.at(-1),
+        ok(await call("GET", `${base(ws)}/connector-kinds`)).kinds.find(
+          (k: { kind: string }) => k.kind === "events",
+        ),
       ).toEqual({
         kind: "events",
         displayName: "API source",

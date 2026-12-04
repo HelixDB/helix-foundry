@@ -6,6 +6,7 @@ import {
   Workflow,
   type LucideIcon,
   Waypoints,
+  Server,
 } from "lucide-react";
 import type { Theme } from "../../shared/theme";
 import { useCurrentTheme } from "../shell/theme";
@@ -57,6 +58,7 @@ const labels: Record<string, string> = {
   rest: "REST API",
   api: "Ingestion API",
   pipeline: "Pipeline output",
+  sharepoint_server: "SharePoint Server",
 };
 // Kinds without a logo file draw these.
 const generic: Record<string, LucideIcon> = {
@@ -66,6 +68,9 @@ const generic: Record<string, LucideIcon> = {
   rest: Globe2,
   api: Braces,
   pipeline: Workflow,
+  // Microsoft's SharePoint mark has no licence that lets Foundry draw it
+  // (public/connectors/README.md), so a server stands for the farm.
+  sharepoint_server: Server,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",

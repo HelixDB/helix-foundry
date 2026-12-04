@@ -19,8 +19,9 @@ import { ProGate } from "../workspace/pro-gate";
 import { ConnectionForm } from "./connection-form";
 import { connectorKindsQuery, connectorsQuery, signInQuery } from "./data-api";
 import { EventSourceForm } from "./event-source-form";
+import { GATEWAY_URL, GatewaySourceForm } from "./gateway-source";
 import { RequestConnectorForm } from "./request-connector";
-import { isEventSource, isKnownKind } from "./model";
+import { isEventSource, isGatewaySource, isKnownKind } from "./model";
 import { AgentSignIn, SignInReturn } from "./sign-in";
 
 // "Add data": helix-foundry's connector picker and per-kind form in its
@@ -69,6 +70,17 @@ const databaseChoices: [ConnectorKindName, string, string][] = [
 ];
 const fileChoices: [ConnectorKindName, string, string][] = [
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket."],
+  // Its Helix Gateway pushes through the foundry-events door, which a stamp
+  // without one (a local build) hasn't.
+  ...(GATEWAY_URL
+    ? ([
+        [
+          "sharepoint_server",
+          "SharePoint Server",
+          "Document libraries on your own servers, pushed by your Helix Gateway.",
+        ],
+      ] as [ConnectorKindName, string, string][])
+    : []),
 ];
 // Set per stamp in next.config.ts: empty where API sources take pieces only
 // over the Helix MCP (prod, local mode).
@@ -491,6 +503,8 @@ export function ConnectData({
               />
             ) : isEventSource(kind) ? (
               <EventSourceForm onCreated={onCreated} onDone={done} />
+            ) : isGatewaySource(kind) ? (
+              <GatewaySourceForm onCreated={onCreated} onDone={done} />
             ) : (
               <ConnectionForm
                 key={kind}

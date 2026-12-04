@@ -391,6 +391,25 @@ export const mock = {
     return { status: res.status, body: await res.json() };
   },
   /**
+   * A Helix Gateway's request to a SharePoint Server connection through the
+   * door (the site never pushes): `gateway` (the handshake), `documents`,
+   * `documents:delete` or `audiences`, with the protocol's snake_case body
+   * (plans/SHAREPOINT_SERVER_PUSH.md). Its answer's status and body.
+   */
+  pushGateway: async (
+    connectorId: string,
+    route: "gateway" | "documents" | "documents:delete" | "audiences",
+    body: object = {},
+  ): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const method =
+      route === "gateway" ? "GET" : route === "audiences" ? "PUT" : "POST";
+    const res = await fetch(
+      `${MOCK}/__mock/gateway/${encodeURIComponent(connectorId)}/${route}`,
+      { method, ...(method === "GET" ? {} : { body: JSON.stringify(body) }) },
+    );
+    return { status: res.status, body: await res.json() };
+  },
+  /**
    * A connected app trading the code /oauth/authorize sent it for tokens
    * at Helix's token endpoint, under the backend's rules
    * (mock/routes/partner-apps.ts): its status and body, tokens or an OAuth
