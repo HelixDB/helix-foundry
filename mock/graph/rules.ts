@@ -1497,10 +1497,22 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
       };
     if ("count" in ret)
       return { count: { distinct_at: ret.count.distinct_at ?? null } };
+    // As the engine writes them: a limit always, a bucket only when given.
+    const given = <T extends object>(o: T) =>
+      Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
     if ("group_count" in ret)
-      return { group_count: { limit: 50, ...ret.group_count } };
+      return {
+        group_count: {
+          ...given(ret.group_count),
+          limit: ret.group_count.limit ?? 50,
+        },
+      };
     return {
-      aggregate: { group_by: null, limit: 50, ...ret.aggregate },
+      aggregate: {
+        ...given(ret.aggregate),
+        group_by: ret.aggregate.group_by ? given(ret.aggregate.group_by) : null,
+        limit: ret.aggregate.limit ?? 50,
+      },
     };
   };
   const echo = {
