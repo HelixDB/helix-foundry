@@ -371,8 +371,10 @@ func (c *snowflakeClient) query(ctx context.Context, statement string, bindings 
 	request := map[string]any{
 		"statement": statement, "timeout": int(snowflakeStatementTimeout.Seconds()),
 		"warehouse": c.settings.Warehouse, "database": c.settings.Database,
-		// Hex is the default; named so an account's own setting can't change it.
-		"parameters": map[string]string{"binary_output_format": "HEX"},
+		// Hex is the default, named so an account's own setting can't change
+		// it; the tag lets the customer find Helix's queries and their cost
+		// in QUERY_HISTORY.
+		"parameters": map[string]string{"binary_output_format": "HEX", "query_tag": "helix-foundry"},
 	}
 	if c.settings.Role != "" {
 		request["role"] = c.settings.Role

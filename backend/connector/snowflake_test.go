@@ -476,7 +476,7 @@ func TestSnowflakeDiscover(t *testing.T) {
 		// limit, and the binary format the kind decodes.
 		body := f.bodies[0]
 		if body["warehouse"] != "FOUNDRY_XS" || body["database"] != "DB" || body["role"] != "FOUNDRY_READER" ||
-			body["timeout"] != float64(7200) || fmt.Sprint(body["parameters"]) != "map[binary_output_format:HEX]" {
+			body["timeout"] != float64(7200) || fmt.Sprint(body["parameters"]) != "map[binary_output_format:HEX query_tag:helix-foundry]" {
 			t.Fatalf("statement body = %v", body)
 		}
 		if len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "3 tables have no cursor column") {
