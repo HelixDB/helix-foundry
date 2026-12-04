@@ -319,6 +319,9 @@ type Endpoints struct {
 	// people to install Helix Foundry's GitHub App
 	// (foundry.connectors.github_app_install_url); empty names no link.
 	GitHubAppInstall string
+	// Atlassian is a Cloud site's root, with "{site}" where the site's name
+	// goes; tests give one without it, which every site's requests reach.
+	Atlassian string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -337,6 +340,7 @@ func DefaultEndpoints() Endpoints {
 		GoogleToken: "https://oauth2.googleapis.com/token",
 		Databuddy:   "https://api.databuddy.cc",
 		Attio:       "https://api.attio.com",
+		Atlassian:   "https://{site}.atlassian.net",
 	}
 }
 
@@ -347,8 +351,7 @@ type Catalog struct {
 
 // NewCatalog wires the kinds to the network: fixed SaaS hosts through http,
 // customer-chosen hosts through guard, and event sources to what Helix holds
-// of them through pushed. The events kind comes last, so the display order
-// of every other kind stays as it was.
+// of them through pushed. Kinds added after the events kind follow it.
 func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOptions) *Catalog {
 	saas := &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirects}
 	// PostHog's export mode reads the customer's bucket the way the s3 kind does.
@@ -372,6 +375,8 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&mysqlKind{guard: guard},
 		files,
 		&eventsKind{pushed},
+		// A site is the customer's, so its requests go through guard.
+		&atlassianKind{sites: endpoints.Atlassian, http: guard.HTTPClient()},
 	}}
 }
 
