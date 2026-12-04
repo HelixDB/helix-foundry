@@ -64,7 +64,7 @@ test("answers a question about the page it is opened on", async ({ page }) => {
   // Its steps, collapsed to how long it worked, open on what they did, and
   // each on what it read.
   const work = dock.getByRole("group", { name: "Founder’s steps" });
-  await work.locator("summary").first().click();
+  await work.locator("summary.ag-work-head").click();
   const step = work.getByRole("group").filter({ hasText: "Read an ontology" });
   await step.getByText("Read an ontology").click();
   await expect(
@@ -681,7 +681,7 @@ test("shows a call a limit kept from running as not run", async ({ page }) => {
   await shortcut(page);
   await say(page, "What ontologies do I have?");
   const work = dockOf(page).getByRole("group", { name: "Founder’s steps" });
-  await work.locator("summary").first().click();
+  await work.locator("summary.ag-work-head").click();
   const step = work.getByRole("group").filter({ hasText: "Not run" });
   await expect(step).toBeVisible();
   await step.getByText("Not run").click();

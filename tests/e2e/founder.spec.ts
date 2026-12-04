@@ -212,7 +212,7 @@ test("in the dock, the Analyst's steps and queries open as on its page", async (
 
   // Founder's own step opens on what it asked, once its steps are open.
   const work = dock.getByRole("group", { name: "Founder’s steps" });
-  await work.locator("summary").first().click();
+  await work.locator("summary.ag-work-head").click();
   const step = work
     .getByRole("group")
     .filter({ hasText: /^Asked the data: “Which customers/ });

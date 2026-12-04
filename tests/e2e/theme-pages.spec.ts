@@ -242,12 +242,12 @@ test("every main page in both themes", async ({ page }, info) => {
   await expect(dock.getByText(/^This workspace has \d+ ontolog/)).toBeVisible({
     timeout: 20_000,
   });
-  // The dock holds the page's thread: its newest step, its steps opened.
+  // The dock holds the page's thread: its newest step, its steps opened once
+  // the turn ended and they closed (while it runs they're a rail, open).
   await dock
     .getByRole("group", { name: "Founder’s steps" })
     .last()
-    .locator("summary")
-    .first()
+    .locator("summary.ag-work-head")
     .click();
   await dock.getByText("Listed the ontologies").last().click();
   await settle(page);
