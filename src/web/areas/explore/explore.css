@@ -123,7 +123,7 @@
   display: grid;
   gap: 4px;
   padding: 6px 10px;
-  border-left: 2px solid var(--hf-warning);
+  border-radius: var(--hf-radius-sm);
   background: var(--hf-warning-soft);
   color: var(--hf-text-2);
 }
@@ -989,7 +989,6 @@
 }
 .ex-label-row.is-active {
   background: var(--hf-selected);
-  box-shadow: inset 2px 0 0 var(--hf-ink);
 }
 .ex-label-main {
   display: flex;

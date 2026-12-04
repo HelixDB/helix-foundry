@@ -292,8 +292,9 @@
   display: grid;
   gap: 2px;
   margin: 0;
-  padding: 2px 0 2px var(--hf-space-15);
-  border-left: 2px solid var(--hf-border);
+  padding: 6px 10px;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-sunken);
   font-size: var(--hf-text-sm);
 }
 .ag-card-quote q {

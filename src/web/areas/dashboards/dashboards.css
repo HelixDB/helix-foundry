@@ -75,16 +75,8 @@
   color: var(--hf-text);
 }
 .db-item.is-active {
+  background: var(--hf-selected);
   color: var(--hf-text);
-}
-.db-item.is-active::before {
-  content: "";
-  position: absolute;
-  top: 7px;
-  bottom: 7px;
-  left: -1px;
-  width: 2px;
-  background: var(--hf-accent);
 }
 .db-item-title {
   overflow: hidden;

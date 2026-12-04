@@ -79,16 +79,8 @@
   color: var(--hf-text);
 }
 .ak-thread.is-active {
+  background: var(--hf-selected);
   color: var(--hf-text);
-}
-.ak-thread.is-active::before {
-  content: "";
-  position: absolute;
-  top: 7px;
-  bottom: 7px;
-  left: -1px;
-  width: 2px;
-  background: var(--hf-accent);
 }
 .ak-thread-title {
   overflow: hidden;
@@ -531,8 +523,7 @@ button.ak-call-head:hover {
 /* A result citation lights, and opens, the step that returned it. */
 .ak-call.is-lit {
   background: var(--hf-accent-soft);
-  box-shadow: inset 2px 0 0 var(--hf-accent);
-  border-radius: 0 var(--hf-radius-sm) var(--hf-radius-sm) 0;
+  border-radius: var(--hf-radius-sm);
 }
 .ak-call-note {
   margin: 0;

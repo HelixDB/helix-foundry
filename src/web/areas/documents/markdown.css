@@ -81,8 +81,9 @@
   vertical-align: -3px;
 }
 .dc-markdown blockquote {
-  padding-left: 12px;
-  border-left: 3px solid var(--hf-border-strong);
+  padding: 8px 12px;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-sunken);
   color: var(--hf-text-2);
 }
 .dc-markdown hr {
