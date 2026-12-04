@@ -130,11 +130,14 @@ everything again. Call it at start and after any answer you can't place.
 
 A batch holds 1 to 100 documents, each `external_id` once. It is all or
 nothing: a rule one document breaks refuses the batch, naming it
-(`documents[i]`). A document whose `version` and `text` equal what Foundry
-holds changes nothing; any other replaces what Foundry holds of its
-`external_id`. A batch that would leave more than 1,000 live documents
-(`foundry.documents.max_per_stream`) is `409 FOUNDRY_GATEWAY_FULL`, and stores
-nothing.
+(`documents[i]`). A document whose `text` and every other field (its `item`
+above all) equal what Foundry holds changes nothing; any other replaces what
+Foundry holds of its `external_id`, so a file moved to another permission
+scope takes it even under the same `version`. A batch that would leave more
+than 1,000 live documents (`foundry.documents.max_per_stream`) is
+`409 FOUNDRY_GATEWAY_FULL`, and stores nothing. A document whose text a sync
+published and that its set has since dropped is not held: the handshake leaves
+it out, it counts toward no cap, and pushing it again stores its text.
 
 ```json
 { "seq": 813, "stored": 3, "unchanged": 1, "documents": 412, "replayed": false }

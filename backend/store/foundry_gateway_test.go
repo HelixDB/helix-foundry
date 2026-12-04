@@ -136,6 +136,31 @@ func TestGatewayDocuments(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, gateway.HandshakeAnswer{Seq: 5, Documents: []gateway.Held{{ExternalID: "a", Version: "1"}}}, hand)
 
+	// That document (b) counts toward no cap, since the gateway can't see it
+	// to delete it, and pushing it again stores its text, though its
+	// version and text are what the row has.
+	_, err = db.UpsertGatewayDocuments(ctx, gatewayWrite(c, "t9", "b9"), []gateway.Document{gatewayDoc("c", "1", "# C")}, 1)
+	require.ErrorAs(t, err, &full)
+	assert.Equal(t, store.GatewayFullError{Holds: 2, Max: 1}, *full)
+	answer, err = db.UpsertGatewayDocuments(ctx, gatewayWrite(c, "t10", "b10"), []gateway.Document{gatewayDoc("a", "1", "# A"), gatewayDoc("b", "3", "# B3")}, 2)
+	require.NoError(t, err)
+	assert.Equal(t, gateway.DocumentsAnswer{Seq: 6, Stored: 1, Unchanged: 1, Documents: 2}, answer)
+	assert.Equal(t, map[string]string{"a": "1 1 published", "b": "6 3 # B3"}, gatewayRows(t, db, c))
+
+	// A document moved to a narrower permission scope under the same version
+	// and text takes it: its readers must not keep the broader one.
+	narrowed := gatewayDoc("a", "1", "# A")
+	narrowed.Item = "scope:narrow"
+	answer, err = db.UpsertGatewayDocuments(ctx, gatewayWrite(c, "t11", "b11"), []gateway.Document{narrowed}, 2)
+	require.NoError(t, err)
+	assert.Equal(t, gateway.DocumentsAnswer{Seq: 7, Stored: 1, Documents: 2}, answer)
+	items, err = db.ListGatewayDocumentItems(ctx, []string{c.ID})
+	require.NoError(t, err)
+	assert.Equal(t, "scope:narrow", items[c.ID]["a"])
+	answer, err = db.UpsertGatewayDocuments(ctx, gatewayWrite(c, "t12", "b12"), []gateway.Document{narrowed}, 2)
+	require.NoError(t, err)
+	assert.Equal(t, gateway.DocumentsAnswer{Seq: 7, Unchanged: 1, Documents: 2}, answer, "the same metadata again changes nothing")
+
 	// Writes and the handshake refuse what isn't a live connection of the
 	// workspace's of this kind, or a paused one.
 	_, err = db.GatewayHandshake(ctx, id26("WS-OTHER"), c.ID)

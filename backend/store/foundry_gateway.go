@@ -129,24 +129,51 @@ WHERE id=? AND next_sync_at IS NULL`, w.SyncAfter.Microseconds(), w.ConnectorID)
 	return nil
 }
 
-// liveGatewayDocuments counts the connection's live documents.
-func (s *mysqlDB) liveGatewayDocuments(ctx context.Context, connectorID string) (int, error) {
+// gatewayHeldSQL is whether Foundry holds the live document g's text: still
+// pending, or in its set at its version. One whose text a sync published and
+// whose set has since dropped it (over the cap) holds nothing: the
+// handshake leaves it out, a push of it stores its text again, and it
+// counts toward no cap, since the gateway, not seeing it, can't delete it.
+const gatewayHeldSQL = `g.deleted_at IS NULL AND (g.text IS NOT NULL OR EXISTS (
+  SELECT 1 FROM foundry_document_sets st JOIN foundry_documents d ON d.set_id = st.id
+  WHERE st.connector_id = g.connector_id AND d.live_external_id = g.external_id AND d.source_version = g.version))`
+
+// heldGatewayDocuments counts the live documents whose text the connection
+// holds (gatewayHeldSQL).
+func (s *mysqlDB) heldGatewayDocuments(ctx context.Context, connectorID string) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_gateway_documents WHERE connector_id=? AND deleted_at IS NULL`,
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM foundry_gateway_documents g WHERE g.connector_id=? AND `+gatewayHeldSQL,
 		connectorID).Scan(&n)
 	return n, err
 }
 
-// gatewayHeld is what the connection holds of ids: each live one's version
-// and text's SHA-256, and whether a tombstone holds it.
+// gatewayHeld is what the connection holds of ids: each one's metadata and
+// text's SHA-256, whether it is live (not a tombstone), and whether its text
+// is held (gatewayHeldSQL).
 type gatewayHeld struct {
-	version, sha256 string
-	live            bool
+	meta       gateway.Meta
+	sha256     string
+	live, held bool
 }
 
+// unchanged is whether pushing d changes nothing h holds: its text held, and
+// its text and every field of its metadata the same. Its item above all: a
+// file moved to a narrower permission scope under the same version must
+// take it, or its readers would keep the broader one.
+func (h gatewayHeld) unchanged(d gateway.Document) bool {
+	m := h.meta
+	return h.held && h.sha256 == d.SHA256() && m.Version == d.Version && m.Item == d.Item && m.Library == d.Library &&
+		m.Title == d.Title && m.URL == d.URL && m.ModifiedAt.Equal(gatewayTime(d.ModifiedAt))
+}
+
+// gatewayTime is t as a DATETIME(6) keeps it.
+func gatewayTime(t time.Time) time.Time { return t.UTC().Round(time.Microsecond) }
+
 func (s *mysqlDB) gatewayHeldOf(ctx context.Context, connectorID string, ids []string) (map[string]gatewayHeld, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT external_id, version, sha256, deleted_at IS NULL FROM foundry_gateway_documents
-WHERE connector_id=? AND external_id IN (`+idPlaceholders(len(ids))+`)`, append([]any{connectorID}, toAnySlice(ids)...)...)
+	rows, err := s.db.QueryContext(ctx, `SELECT g.external_id, g.version, g.library, g.title, COALESCE(g.url, ''), g.item, g.modified_at,
+  g.sha256, g.deleted_at IS NULL, `+gatewayHeldSQL+`
+FROM foundry_gateway_documents g
+WHERE g.connector_id=? AND g.external_id IN (`+idPlaceholders(len(ids))+`)`, append([]any{connectorID}, toAnySlice(ids)...)...)
 	if err != nil {
 		return nil, fmt.Errorf("read SharePoint Server documents: %w", err)
 	}
@@ -155,7 +182,8 @@ WHERE connector_id=? AND external_id IN (`+idPlaceholders(len(ids))+`)`, append(
 	for rows.Next() {
 		var id string
 		var h gatewayHeld
-		if err := rows.Scan(&id, &h.version, &h.sha256, &h.live); err != nil {
+		if err := rows.Scan(&id, &h.meta.Version, &h.meta.Library, &h.meta.Title, &h.meta.URL, &h.meta.Item, &h.meta.ModifiedAt,
+			&h.sha256, &h.live, &h.held); err != nil {
 			return nil, err
 		}
 		held[id] = h
@@ -166,10 +194,11 @@ WHERE connector_id=? AND external_id IN (`+idPlaceholders(len(ids))+`)`, append(
 // UpsertGatewayDocuments stores a checked batch of documents in one
 // transaction under the connection's row lock: a client token it holds
 // answers as its first write did (ErrGatewayTokenReused for another body);
-// a document whose version and text's SHA-256 a live row already has is
-// unchanged; every other takes the next seq and replaces its row, a
-// tombstone's too, with its text pending. A batch that would leave more
-// than maxDocuments live documents is *GatewayFullError, and writes nothing.
+// a document whose text and metadata a live row already has, its text held
+// (gatewayHeldSQL; gatewayHeld.unchanged), is unchanged; every other takes the next seq
+// and replaces its row, a tombstone's too, with its text pending. A batch
+// that would leave more than maxDocuments documents held is
+// *GatewayFullError, and writes nothing.
 func (s *mysqlDB) UpsertGatewayDocuments(ctx context.Context, w model.FoundryGatewayWrite, docs []gateway.Document, maxDocuments int) (
 	gateway.DocumentsAnswer, error) {
 	var answer gateway.DocumentsAnswer
@@ -191,7 +220,7 @@ func (s *mysqlDB) UpsertGatewayDocuments(ctx context.Context, w model.FoundryGat
 		if err != nil {
 			return err
 		}
-		live, err := tx.liveGatewayDocuments(ctx, w.ConnectorID)
+		live, err := tx.heldGatewayDocuments(ctx, w.ConnectorID)
 		if err != nil {
 			return err
 		}
@@ -199,10 +228,10 @@ func (s *mysqlDB) UpsertGatewayDocuments(ctx context.Context, w model.FoundryGat
 		for _, d := range docs {
 			h, ok := held[d.ExternalID]
 			switch {
-			case ok && h.live && h.version == d.Version && h.sha256 == d.SHA256():
+			case ok && h.unchanged(d):
 				answer.Unchanged++
 				continue
-			case !ok || !h.live:
+			case !ok || !h.held:
 				live++
 			}
 			changed = append(changed, d)
@@ -217,7 +246,7 @@ func (s *mysqlDB) UpsertGatewayDocuments(ctx context.Context, w model.FoundryGat
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
 ON DUPLICATE KEY UPDATE seq=VALUES(seq), version=VALUES(version), library=VALUES(library), title=VALUES(title), url=VALUES(url),
   modified_at=VALUES(modified_at), item=VALUES(item), sha256=VALUES(sha256), text=VALUES(text), deleted_at=NULL`,
-				w.ConnectorID, d.ExternalID, seq, d.Version, d.Library, d.Title, nullString(d.URL), d.ModifiedAt.UTC(), d.Item, d.SHA256(),
+				w.ConnectorID, d.ExternalID, seq, d.Version, d.Library, d.Title, nullString(d.URL), gatewayTime(d.ModifiedAt), d.Item, d.SHA256(),
 				[]byte(d.Text)); err != nil {
 				return fmt.Errorf("store SharePoint Server document %q: %w", d.ExternalID, err)
 			}
@@ -260,7 +289,7 @@ WHERE connector_id=? AND external_id=?`, seq, w.ConnectorID, id); err != nil {
 			}
 			answer.Deleted++
 		}
-		if answer.Documents, err = tx.liveGatewayDocuments(ctx, w.ConnectorID); err != nil {
+		if answer.Documents, err = tx.heldGatewayDocuments(ctx, w.ConnectorID); err != nil {
 			return err
 		}
 		answer.Seq = seq
@@ -418,9 +447,7 @@ func (s *mysqlDB) GatewayHandshake(ctx context.Context, workspaceID, connectorID
 			answer.Audiences = &gateway.SnapshotHeld{Generation: generation.Int64, ReceivedAt: at.Time.UTC()}
 		}
 		rows, err := tx.db.QueryContext(ctx, `SELECT g.external_id, g.version FROM foundry_gateway_documents g
-WHERE g.connector_id=? AND g.deleted_at IS NULL AND (g.text IS NOT NULL OR EXISTS (
-  SELECT 1 FROM foundry_document_sets st JOIN foundry_documents d ON d.set_id = st.id
-  WHERE st.connector_id = g.connector_id AND d.live_external_id = g.external_id AND d.source_version = g.version))
+WHERE g.connector_id=? AND `+gatewayHeldSQL+`
 ORDER BY g.external_id`, connectorID)
 		if err != nil {
 			return fmt.Errorf("read SharePoint Server documents: %w", err)
