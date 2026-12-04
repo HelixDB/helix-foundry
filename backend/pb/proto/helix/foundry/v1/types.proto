@@ -178,7 +178,8 @@ message DatabaseConnectorConfig {
   string user = 4;
   // Write-only.
   string password = 5;
-  // PostgreSQL only; empty means public.
+  // PostgreSQL and SQL Server only; empty means public (PostgreSQL) or dbo
+  // (SQL Server).
   string schema = 6;
   // Tables to sync; empty means every table.
   repeated string tables = 7;
@@ -188,7 +189,8 @@ message DatabaseConnectorConfig {
   // Table to the column its application updates on every write; a change
   // sync reads only rows past the column's last value.
   map<string, string> cursor_columns = 10;
-  // Change data capture from the database's log; plans with log capture only.
+  // Change data capture from the database's log; plans with log capture
+  // only. Not SQL Server, which follows tables by cursor column.
   DatabaseCDCConfig cdc = 11;
 }
 
@@ -346,6 +348,7 @@ message ConnectorConfig {
     GoogleWorkspaceConnectorConfig google = 16;
     DatabuddyConnectorConfig databuddy = 17;
     AttioConnectorConfig attio = 18;
+    DatabaseConnectorConfig sqlserver = 20;
   }
 }
 

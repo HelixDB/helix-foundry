@@ -371,6 +371,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&postgresKind{guard: guard},
 		&mysqlKind{guard: guard},
 		files,
+		&sqlserverKind{guard: guard},
 		&eventsKind{pushed},
 	}}
 }
