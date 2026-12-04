@@ -500,8 +500,10 @@ test("connects Atlassian's Jira and Confluence with an API token, and says what 
   );
   const form = dialog(page);
   // Both products start on.
-  await expect(form.getByLabel("Jira", { exact: true })).toBeChecked();
-  await expect(form.getByLabel("Confluence", { exact: true })).toBeChecked();
+  await expect(form.getByRole("checkbox", { name: /^Jira\b/ })).toBeChecked();
+  await expect(
+    form.getByRole("checkbox", { name: /^Confluence\b/ }),
+  ).toBeChecked();
   await form.getByLabel("Site").fill("acme");
   await form.getByLabel("Account email").fill("foundry@acme.com");
   const tokenField = form.getByLabel("API token");
@@ -522,11 +524,11 @@ test("connects Atlassian's Jira and Confluence with an API token, and says what 
     "users: give the account the Browse users and groups global permission",
   ]);
   // Confluence off: no spaces to name, and only Jira's tables.
-  await form.getByLabel("Confluence", { exact: true }).uncheck();
+  await form.getByRole("checkbox", { name: /^Confluence\b/ }).uncheck();
   await expect(form.getByLabel("Confluence spaces (optional)")).toHaveCount(0);
   await tokenField.fill(key);
   await form.getByLabel("Jira projects (optional)").fill("ENG");
-  await form.getByLabel("Confluence", { exact: true }).check();
+  await form.getByRole("checkbox", { name: /^Confluence\b/ }).check();
   await form.getByLabel("Confluence spaces (optional)").fill("DOCS");
   await test();
   const objects = form.getByRole("group", {
@@ -625,14 +627,14 @@ test("connects Microsoft 365 with an app registration and says which permission 
   await expect(
     page.getByRole("heading", { level: 1, name: "Microsoft 365" }),
   ).toBeVisible();
-  await expect(header(page)).toContainText("abC…");
+  await expect(header(page)).toContainText("Every site · OneDrive");
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
   );
   // Each PDF, Office and text file is a document of its set.
   const documents = page.getByRole("region", { name: "Documents" });
   await expect(
-    documents.getByRole("listitem", { name: "Files" }),
+    documents.getByRole("listitem", { name: "Files", exact: true }),
   ).toContainText("3 documents", SYNCED);
   await expect(
     documents.getByRole("listitem", { name: "OneDrive text files" }),
@@ -663,12 +665,16 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
   const setup = dialog(page).getByRole("region", {
     name: "Set up your Helix Gateway",
   });
-  await expect(setup.getByLabel("Gateway settings")).toContainText(
-    "HELIX_FOUNDRY_URL=https://ingest.dev.helix-db.com",
-  );
+  await expect(
+    setup.getByRole("figure", { name: "Gateway settings" }),
+  ).toContainText("HELIX_FOUNDRY_URL=https://ingest.dev.helix-db.com");
   await setup.getByRole("button", { name: "Create a send token" }).click();
   await expect(setup.getByLabel(/Copy it now/)).toHaveValue(/^hx_ev_/);
   await expect(setup).toContainText("HELIX_FOUNDRY_TOKEN");
+  await setup
+    .getByLabel("New send token")
+    .getByRole("button", { name: "Done" })
+    .click();
   await dialog(page).getByRole("button", { name: "Done" }).click();
 
   // The gateway pushes two files; a sync writes them.
@@ -872,7 +878,7 @@ test("connects Snowflake with a key pair and a cursor column, warning of full re
   await form.getByLabel("Warehouse", { exact: true }).fill("FOUNDRY_XS");
   await form.getByLabel("Database", { exact: true }).fill("ANALYTICS");
   await form
-    .getByLabel("Private key", { exact: true })
+    .getByRole("textbox", { name: "Private key", exact: true })
     .fill(key.replace("e2e", "bad"));
   const test = () =>
     form.getByRole("button", { name: "Test connection" }).click();
@@ -880,7 +886,9 @@ test("connects Snowflake with a key pair and a cursor column, warning of full re
   await expect(form.getByRole("alert")).toContainText(
     "Snowflake rejected the key pair",
   );
-  await form.getByLabel("Private key", { exact: true }).fill(key);
+  await form
+    .getByRole("textbox", { name: "Private key", exact: true })
+    .fill(key);
   await form
     .getByLabel("Schemas (optional)", { exact: true })
     .fill("SALES, FINANCE");
