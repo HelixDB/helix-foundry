@@ -8710,6 +8710,9 @@
         },
         "sqlserver": {
           "$ref": "#/definitions/v1DatabaseConnectorConfig"
+        },
+        "snowflake": {
+          "$ref": "#/definitions/v1SnowflakeConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -8770,7 +8773,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, postgres, mysql, s3 or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, postgres, mysql, s3, sqlserver, snowflake or\nevents."
         },
         "displayName": {
           "type": "string"
@@ -16279,6 +16282,54 @@
       ],
       "default": "SLACK_FEED_STATE_UNSPECIFIED",
       "description": "SlackFeedState is whether a Slack connection through Helix's Slack app\ncan read.\n\n - SLACK_FEED_STATE_LIVE: It reads.\n - SLACK_FEED_STATE_NEEDS_REINSTALL: The install lacks permissions it needs: an owner or admin adds the app\nagain.\n - SLACK_FEED_STATE_INSTALL_GONE: The app was removed from the Slack workspace: its data is frozen, and\ndeleted at deleted_at unless the app is added again.\n - SLACK_FEED_STATE_TEAM_CHANGED: The workspace's install is of another Slack workspace: edit the\nconnection to read it, or delete it."
+    },
+    "v1SnowflakeConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "type": "string",
+          "description": "Account identifier: orgname-accountname, or an account locator with its\nregion (xy12345.us-east-2.aws); its URL is taken too."
+        },
+        "user": {
+          "type": "string"
+        },
+        "privateKey": {
+          "type": "string",
+          "description": "Unencrypted PKCS#8 PEM private key whose public key is the user's\nRSA_PUBLIC_KEY; write-only."
+        },
+        "role": {
+          "type": "string",
+          "description": "The session's role; empty uses the user's default role."
+        },
+        "warehouse": {
+          "type": "string"
+        },
+        "database": {
+          "type": "string"
+        },
+        "schemas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Schemas to read; empty reads every schema the role can see."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as SCHEMA.TABLE; empty means every table."
+        },
+        "cursorColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "SCHEMA.TABLE to the column its application updates on every write (a\ntimestamp, date or integer); a change sync reads only rows past the\ncolumn's last value."
+        }
+      },
+      "description": "SnowflakeConnectorConfig reads one Snowflake database's tables through\nthe SQL API, as a user signing in with an RSA key pair, on the warehouse\nnamed: every read spends its credits."
     },
     "v1StartFoundryRelayLinkResponse": {
       "type": "object",

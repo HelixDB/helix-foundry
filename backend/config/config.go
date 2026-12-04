@@ -2046,7 +2046,7 @@ var CaptureMethods = []string{"full", "cursor", "events", "log"}
 func DefaultPlans() []PlanConfig {
 	// Free has the SaaS kinds and event sources, whose rows Helix holds.
 	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events"}
-	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver")
+	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake")
 	return []PlanConfig{
 		{Code: "free", DisplayName: "Free", Kinds: free, Sync: SyncRulesConfig{
 			Every: 24 * time.Hour, Shortest: 24 * time.Hour, Capture: []string{"full"}, RefreshEvery: 24 * time.Hour}},
