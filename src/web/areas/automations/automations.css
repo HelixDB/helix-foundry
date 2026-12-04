@@ -485,6 +485,7 @@
 }
 .au-node-foot {
   display: flex;
+  justify-content: space-between;
   gap: 6px;
   margin: 0;
   color: var(--hf-muted);
@@ -496,7 +497,12 @@
   color: var(--hf-text);
   font-weight: 600;
 }
-.au-node-foot > * + *::before {
+.au-node-foot > span {
+  display: inline-flex;
+  gap: 6px;
+  min-width: 0;
+}
+.au-node-foot > span:first-child > * + *::before {
   margin-right: 6px;
   content: "·";
 }
@@ -2054,8 +2060,15 @@
   color: var(--hf-text);
   font-weight: 600;
 }
+.au-step-card-usage {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  margin-left: auto;
+}
 .au-fleet-cost > * + *::before,
-.au-step-card-foot > span:first-child > * + *::before {
+.au-step-card-foot > span:first-child > * + *::before,
+.au-step-card-usage > * + *::before {
   margin-right: 6px;
   content: "·";
 }
@@ -2425,6 +2438,18 @@
   border-radius: inherit;
   background: var(--au-lane);
 }
+.au-spend-label {
+  display: grid;
+  min-width: 0;
+}
+.au-spend-label small {
+  overflow: hidden;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .au-spend-usd {
   min-width: 48px;
   font-variant-numeric: tabular-nums;
@@ -2605,6 +2630,32 @@
   50% {
     box-shadow: 0 0 0 4px var(--hf-info-soft);
   }
+}
+.au-wb-usage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 10px;
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.au-wb-counts {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.au-wb-counts > * + *::before {
+  margin: 0 6px;
+  content: "·";
+}
+.au-wb-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--hf-text-2);
 }
 .au-wb-last {
   margin: 0;

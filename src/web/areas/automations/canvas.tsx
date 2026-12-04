@@ -48,6 +48,7 @@ import {
   MenuSeparator,
   StatusBadge,
   cx,
+  plural,
   useNow,
 } from "../../kit";
 import { useCurrentTheme } from "../../shell/theme";
@@ -87,6 +88,7 @@ import {
   clock,
   nodeTargets,
   spanOf,
+  stepUsage,
   type TargetKind,
 } from "./run-view";
 
@@ -175,7 +177,9 @@ const StepCard = memo(function StepCard({
         <span className="au-node-names">
           <span className="au-node-name">{head}</span>
           <span className="au-node-sub">
-            {node.kind === "assistant" ? <FounderModel /> : sub}
+            {node.kind === "assistant"
+              ? stepUsage(step)?.model || <FounderModel />
+              : sub}
           </span>
         </span>
         {state && (
@@ -217,14 +221,20 @@ const StepCard = memo(function StepCard({
   );
 });
 
-/** The model Founder steps run on: the workspace's, from its AI setting. */
+/**
+ * The model Founder steps run on: the workspace's, from its AI setting,
+ * where a run shown doesn't say the one its step ran.
+ */
 function FounderModel() {
   const { id: ws } = useWorkspace();
   const ai = useQuery({ ...aiQuery(ws), retry: false });
   return askModel(ai.data).model || "The workspace’s model";
 }
 
-/** A step's cost and how long it took, or has taken while it runs. */
+/**
+ * A step's cost and how long it took, or has taken while it runs, and a
+ * Founder step's tool calls, to whoever may see its output.
+ */
 function StepFoot({
   step,
   state,
@@ -239,12 +249,16 @@ function StepFoot({
       start === undefined
         ? undefined
         : Math.max(0, (end ?? (live ? now : start)) - start),
-    usd = runUsd(step.usdMicros) > 0;
-  if (!usd && took === undefined) return null;
+    usd = runUsd(step.usdMicros) > 0,
+    usage = stepUsage(step);
+  if (!usd && took === undefined && !usage) return null;
   return (
     <p className="au-node-foot">
-      {usd && <strong>{usdText(step.usdMicros)}</strong>}
-      {took !== undefined && <span>{clock(took)}</span>}
+      <span>
+        {usd && <strong>{usdText(step.usdMicros)}</strong>}
+        {took !== undefined && <span>{clock(took)}</span>}
+      </span>
+      {usage && <span>{plural(usage.calls, "tool call")}</span>}
     </p>
   );
 }

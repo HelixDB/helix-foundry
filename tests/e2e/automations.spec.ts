@@ -1838,7 +1838,12 @@ test("the Board shows a workflow's last run beside it, the Timeline lays a run o
   );
   const its = board.getByRole("list", { name: "Renewal check: its steps" });
   await expect(its.getByRole("listitem")).toHaveCount(4);
-  await expect(its.getByRole("listitem").first()).toContainText("1 call");
+  // The Founder step says the model it ran and its tool calls, as the run
+  // carries them to its owner.
+  await expect(its.getByRole("listitem").first()).toContainText(
+    "claude-sonnet-5-5",
+  );
+  await expect(its.getByRole("listitem").first()).toContainText("1 tool call");
   await expect(its.getByRole("listitem").nth(3)).toContainText("Not taken");
   await expect(board.locator(".au-wires path")).toHaveCount(4);
   // The table is still the default.
@@ -1876,6 +1881,9 @@ test("the Board shows a workflow's last run beside it, the Timeline lays a run o
   await expect(
     inspector(page).getByRole("list", { name: "What it did" }),
   ).toContainText("Listed the ontologies", { timeout: 20_000 });
+  await expect(
+    inspector(page).getByRole("region", { name: "The step" }),
+  ).toContainText(/claude-sonnet-5-5.*\d+ tool calls?/, { timeout: 20_000 });
   await expect(
     inspector(page).getByRole("list", { name: "What it works on" }),
   ).toContainText("Customer contracts");

@@ -34,6 +34,7 @@ import {
   runLanes,
   spanOf,
   spendShares,
+  stepUsage,
   ticks,
   toolSteps,
   typicalDuration,
@@ -472,7 +473,10 @@ function ToolPills({
   );
 }
 
-/** What each step spent of the run: a bar per step against the run's total. */
+/**
+ * What each step spent of the run: a bar per step against the run's total,
+ * a Founder step's with its tokens to whoever may see its output.
+ */
 function Spend({
   run,
   order,
@@ -507,7 +511,8 @@ function Spend({
       </div>
       <ul className="au-spend-rows">
         {rows.map((r) => {
-          const Icon = nodeIcon(byId.get(r.id)!);
+          const Icon = nodeIcon(byId.get(r.id)!),
+            tokens = stepUsage(steps.get(r.id))?.tokens;
           return (
             <li
               key={r.id}
@@ -520,7 +525,12 @@ function Spend({
             >
               <span className="au-spend-step">
                 <Icon size={12} aria-hidden />
-                <span>{stepTitle(byId.get(r.id)!, names, email, "brief")}</span>
+                <span className="au-spend-label">
+                  <span>
+                    {stepTitle(byId.get(r.id)!, names, email, "brief")}
+                  </span>
+                  {tokens && <small>{tokens}</small>}
+                </span>
               </span>
               <span
                 className="au-spend-bar"

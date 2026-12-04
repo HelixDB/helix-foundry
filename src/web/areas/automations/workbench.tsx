@@ -26,7 +26,7 @@ import type {
   FoundryAutomationRun,
   FoundryAutomationRunNode,
 } from "../../../shared/wfe";
-import { StatusBadge, cx, formatRelative, useNow } from "../../kit";
+import { StatusBadge, cx, formatRelative, plural, useNow } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { documentQueries } from "../documents/documents-api";
 import { formatBytes } from "../documents/model";
@@ -42,6 +42,7 @@ import {
 import {
   STEP_STATUS,
   TargetMark,
+  VendorMark,
   nodeIcon,
   stepTitle,
   useOwners,
@@ -51,8 +52,10 @@ import {
   UNNAMED_TARGET,
   USE_TEXT,
   mentions,
+  modelVendor,
   nodeTargets,
   specTargets,
+  stepUsage,
   toolSteps,
   type Target,
   type ToolStep,
@@ -63,8 +66,9 @@ import { Wires } from "./wires";
 // The Workbench: a Founder step of a run open in the inspector, as cards
 // joined by soft connectors: who or what started the run (with the
 // documents that arrived, when they did) and the request the step was
-// given, the step at work with its checklist, and what the workflow works
-// on, with a light on the one in use. Its owner reads the step's tool
+// given, the step at work with its checklist (and, to whoever may see its
+// output, the model it ran, its tokens and its tool calls), and what the
+// workflow works on, with a light on the one in use. Its owner reads the step's tool
 // calls (the turn is theirs alone); another member sees the run's steps.
 // What the step found, failed with and left waiting follows (StepOutcome).
 
@@ -129,7 +133,8 @@ export function Workbench({
     by = event?.kind === "manual" ? event.by_user_id : undefined,
     docIds = event?.document_ids || [];
   const state = states?.get(node.id) ?? "waiting",
-    working = state === "running";
+    working = state === "running",
+    usage = stepUsage(step);
   const targets = specTargets(spec);
   // In use: an action step on it running now, or a call open on it.
   const busy = (t: Target) =>
@@ -192,6 +197,20 @@ export function Workbench({
             label={working ? "Working" : STEP_STATUS[state].label}
           />
         </header>
+        {usage && (
+          <p className="au-wb-usage">
+            {usage.model && (
+              <span className="au-wb-model">
+                <VendorMark vendor={modelVendor(usage.model)} />
+                {usage.model}
+              </span>
+            )}
+            <span className="au-wb-counts">
+              {usage.tokens && <span>{usage.tokens}</span>}
+              <span>{plural(usage.calls, "tool call")}</span>
+            </span>
+          </p>
+        )}
         {step?.turnId ? (
           <ol className="au-wb-checks" aria-label="What it did">
             {calls.map((c) => {

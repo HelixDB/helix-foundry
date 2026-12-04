@@ -42,21 +42,17 @@ import {
   stepTitle,
 } from "./parts";
 import { automationPaths as paths } from "./paths";
-import {
-  automationQueries,
-  runAutomation,
-  useNames,
-  useStepEvents,
-} from "./queries";
+import { automationQueries, runAutomation, useNames } from "./queries";
 import {
   UNNAMED_TARGET,
   askModel,
   clock,
   fleetCounts,
+  modelVendor,
   nodeTargets,
   runDuration,
   spanOf,
-  toolSteps,
+  stepUsage,
 } from "./run-view";
 import { Wires } from "./wires";
 
@@ -65,7 +61,9 @@ import { Wires } from "./wires";
 // card selected opens its steps beside it, as its last run ran them, joined
 // to it by soft connectors. The cards come from the list the overview
 // already reads; only the selected one reads its workflow and its last run
-// (two calls, never one per card), read again while that run is live.
+// (two calls, never one per card), read again while that run is live. A
+// Founder step's card says the model it ran, its tokens and its tool calls
+// as that run carries them, to whoever may see its output.
 
 /** The Board: its head, the workflows, and the selected one's steps. */
 export function Board({
@@ -384,7 +382,8 @@ function StepCard({
     took =
       start === undefined || state === "skipped" || state === "blocked"
         ? undefined
-        : (end ?? (state === "running" ? now : start)) - start;
+        : (end ?? (state === "running" ? now : start)) - start,
+    usage = stepUsage(step);
   return (
     <div
       className={cx(
@@ -411,7 +410,7 @@ function StepCard({
       </span>
       {(node.kind === "assistant" || targets.length > 0) && (
         <span className="au-step-card-uses">
-          {node.kind === "assistant" && <FounderModel />}
+          {node.kind === "assistant" && <FounderModel ran={usage?.model} />}
           {targets.map((t) => (
             <span key={`${t.kind}:${t.id}`} className="au-step-card-target">
               <TargetMark
@@ -434,8 +433,11 @@ function StepCard({
             )}
             {took !== undefined && <span>{clock(took)}</span>}
           </span>
-          {node.kind === "assistant" && step?.turnId && (
-            <ToolCount turnId={step.turnId} />
+          {usage && (
+            <span className="au-step-card-usage">
+              {usage.tokens && <span>{usage.tokens}</span>}
+              <span>{plural(usage.calls, "tool call")}</span>
+            </span>
           )}
           {action}
         </span>
@@ -444,24 +446,20 @@ function StepCard({
   );
 }
 
-/** The model Founder steps run on: the workspace's, from its AI setting. */
-function FounderModel() {
+/**
+ * The model a Founder step ran (`ran`, to whoever may see its output), else
+ * the one Founder steps run on: the workspace's, from its AI setting.
+ */
+function FounderModel({ ran }: { ran?: string }) {
   const { id: ws } = useWorkspace();
-  const ai = useQuery({ ...aiQuery(ws), retry: false }),
-    { vendor, model } = askModel(ai.data);
+  const ai = useQuery({ ...aiQuery(ws), retry: false, enabled: !ran }),
+    { vendor, model } = ran
+      ? { vendor: modelVendor(ran), model: ran }
+      : askModel(ai.data);
   return (
     <span className="au-step-card-target">
       <VendorMark vendor={vendor} />
       {model || "Founder"}
     </span>
   );
-}
-
-/** How many tool calls a Founder step made: its owner's alone to read. */
-function ToolCount({ turnId }: { turnId: string }) {
-  const { id: ws } = useWorkspace();
-  const events = useStepEvents(ws, turnId);
-  if (!events.data) return null;
-  const n = toolSteps(events.data.events, true).length;
-  return <span className="au-muted">{plural(n, "call")}</span>;
 }
