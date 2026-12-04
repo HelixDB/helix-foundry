@@ -142,6 +142,15 @@ describe("recorded outputs", () => {
       output({ kind: "count", count: 12 }),
       output({ kind: "aggregate", value: 1250.5, values: 4 }),
       output({ kind: "aggregate", value: null, values: 0 }),
+      // The least or greatest of dates or datetimes (contract 4.36.0).
+      output({ kind: "aggregate", value: "2026-03-14T08:30:00Z", values: 3 }),
+      output({
+        kind: "grouped_aggregate",
+        groups: [
+          { value: { untrusted: "2026-Q1" }, aggregate: "2026-03", values: 2 },
+        ],
+        total_groups: 1,
+      }),
       output({
         kind: "grouped_aggregate",
         groups: [
@@ -169,7 +178,9 @@ describe("recorded outputs", () => {
       { kind: "rows", rows: "<table>", total: 1 },
       { kind: "count", count: -1 },
       { kind: "count", count: 1.5 },
-      { kind: "aggregate", value: "12", values: 1 },
+      { kind: "aggregate", value: true, values: 1 },
+      { kind: "aggregate", value: "", values: 1 },
+      { kind: "aggregate", value: { untrusted: "12" }, values: 1 },
       { kind: "aggregate", value: 1 },
       { kind: "group_count", groups: [{ count: 1 }], total_groups: 1 },
       { kind: "group_count", groups: [{ value: "a", count: 1 }] },
@@ -701,6 +712,172 @@ describe("visual plans", () => {
     const sideways = chartOf(visualPlan(nine, BY_STATUS));
     expect(sideways.horizontal).toBe(true);
     expect(sideways.points[0]).toEqual({ label: "0", value: 9 });
+  });
+
+  it("draw a least or greatest time as its text, as a figure or a table that isn't numbers", () => {
+    const latest = output({
+      kind: "aggregate",
+      value: "2026-03-14T08:30:00Z",
+      values: 3,
+    });
+    const closed: OntologyQuery = {
+      ...COUNT,
+      return: {
+        aggregate: { fn: "max", at: 0, prop: "closed_at", group_by: null },
+      },
+    };
+    expect(visualPlan(latest, closed)).toEqual({
+      kind: "figure",
+      title: "Highest of Invoice.closed_at",
+      note: "",
+      value: { kind: "text", text: "2026-03-14T08:30:00Z", untrusted: false },
+      detail: "Over 3 values",
+    });
+    expect(visualPlan(latest, closed, { kind: "bar" })).toMatchObject({
+      kind: "table",
+      table: {
+        columns: [
+          { label: "Highest of Invoice closed at", numeric: false },
+          { label: "Values", numeric: true },
+        ],
+      },
+    });
+  });
+
+  it("show groups of a least or greatest time as a table, whatever the hint", () => {
+    const byQuarter = output({
+      kind: "grouped_aggregate",
+      groups: [
+        { value: { untrusted: "2026-Q1" }, aggregate: "2026-03-30", values: 2 },
+        { value: { untrusted: "2026-Q2" }, aggregate: "2026-05", values: 1 },
+        { value: null, aggregate: null, values: 0 },
+      ],
+      total_groups: 3,
+    });
+    const earliest: OntologyQuery = {
+      ...COUNT,
+      return: {
+        aggregate: {
+          fn: "min",
+          at: 0,
+          prop: "due_on",
+          group_by: { at: 0, prop: "issued_on", bucket: "quarter" },
+        },
+      },
+    };
+    for (const kind of [undefined, "bar", "line"] as const)
+      expect(visualPlan(byQuarter, earliest, { kind }), kind).toMatchObject({
+        kind: "table",
+        title: "Lowest of Invoice.due_on by quarter of Invoice.issued_on",
+        table: {
+          columns: [
+            { label: "Invoice issued on by quarter", numeric: false },
+            { label: "Lowest of Invoice due on", numeric: false },
+            { label: "Values", numeric: true },
+          ],
+          rows: [
+            [
+              { kind: "text", text: "2026-Q1", untrusted: false },
+              { kind: "text", text: "2026-03-30", untrusted: false },
+              { kind: "number", value: 2 },
+            ],
+            [
+              { kind: "text", text: "2026-Q2", untrusted: false },
+              { kind: "text", text: "2026-05", untrusted: false },
+              { kind: "number", value: 1 },
+            ],
+            [{ kind: "none" }, { kind: "none" }, { kind: "number", value: 0 }],
+          ],
+        },
+      });
+  });
+
+  it("draw counts by calendar period as a line in time order, only when the output holds every period", () => {
+    const byYear: OntologyQuery = {
+      ...BY_STATUS,
+      return: { group_count: { at: 0, prop: "signed_on", bucket: "year" } },
+    };
+    const years = output({
+      kind: "group_count",
+      groups: [
+        { value: { untrusted: "2025" }, count: 4 },
+        { value: { untrusted: "2026" }, count: 9 },
+        { value: null, count: 1 },
+      ],
+      total_groups: 3,
+    });
+    const plan = visualPlan(years, byYear);
+    expect(plan.title).toBe("Count by year of Invoice.signed_on");
+    expect(chartOf(plan)).toEqual({
+      kind: "line",
+      label: "Invoice signed on by year",
+      measure: "Count",
+      horizontal: false,
+      points: [
+        { label: "2025", value: 4, at: Date.UTC(2025, 0, 1) },
+        { label: "2026", value: 9, at: Date.UTC(2026, 0, 1) },
+      ],
+    });
+    // A year is a period, not a number: its column isn't numbers.
+    expect(plan.kind === "chart" && plan.table.columns[0]).toEqual({
+      label: "Invoice signed on by year",
+      numeric: false,
+    });
+    // Weeks and quarters at the day each begins (an ISO week's Monday).
+    const byWeek: OntologyQuery = {
+      ...BY_STATUS,
+      return: { group_count: { at: 0, prop: "signed_on", bucket: "week" } },
+    };
+    const weeks = output({
+      kind: "group_count",
+      groups: [
+        { value: { untrusted: "2026-W01" }, count: 1 },
+        { value: { untrusted: "2026-W11" }, count: 2 },
+      ],
+      total_groups: 2,
+    });
+    expect(chartOf(visualPlan(weeks, byWeek)).points).toMatchObject([
+      { at: Date.UTC(2025, 11, 29) },
+      { at: Date.UTC(2026, 2, 9) },
+    ]);
+    const quarters = output({
+      kind: "group_count",
+      groups: [
+        { value: { untrusted: "2026-Q1" }, count: 1 },
+        { value: { untrusted: "2026-Q4" }, count: 2 },
+      ],
+      total_groups: 2,
+    });
+    expect(
+      chartOf(
+        visualPlan(quarters, {
+          ...BY_STATUS,
+          return: {
+            group_count: { at: 0, prop: "signed_on", bucket: "quarter" },
+          },
+        }),
+      ).points,
+    ).toMatchObject([
+      { at: Date.UTC(2026, 0, 1) },
+      { at: Date.UTC(2026, 9, 1) },
+    ]);
+    // The latest periods of more are bars in the engine's time order.
+    const some = output({ ...weeks, total_groups: 5 });
+    const cut = visualPlan(some, byWeek);
+    expect(chartOf(cut).kind).toBe("bar");
+    expect(chartOf(cut).points.map((p) => p.label)).toEqual([
+      "2026-W01",
+      "2026-W11",
+    ]);
+    // Without a bucket, years are numbers: bars, not a line.
+    expect(
+      chartOf(
+        visualPlan(years, {
+          ...BY_STATUS,
+          return: { group_count: { at: 0, prop: "year" } },
+        }),
+      ).kind,
+    ).toBe("bar");
   });
 
   it("draw counts by date as a line, oldest first, those without one left to the table", () => {

@@ -12,7 +12,7 @@ import {
   type Severity,
 } from "../../src/shared/foundry-read";
 import { contractErrors } from "../agent-contract";
-import type { QueryExpr } from "../../src/shared/wfe";
+import type { QueryBucket, QueryExpr } from "../../src/shared/wfe";
 import { normName } from "./extract";
 import {
   HelixDateTime,
@@ -1332,12 +1332,25 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
     limit < 1 || limit > 100
       ? bad(pointer, "groups come 1 to 100 at a time")
       : undefined;
+  // A date or a datetime prop's type: only those have calendar periods
+  // and a least or greatest time (contract 4.36.0).
+  const timeTypeOf = (at: number, prop: string) => {
+    const t = typeOf(at, prop);
+    return t === "date" || t === "datetime" ? t : undefined;
+  };
+  const unbucketed = (pointer: string, prop: string) =>
+    bad(
+      pointer,
+      `\`${prop}\` is not a date or datetime: only those group by a \`bucket\``,
+    );
   if ("group_count" in ret) {
-    const { at, prop, limit = 50 } = ret.group_count;
+    const { at, prop, bucket, limit = 50 } = ret.group_count;
     const refused = groupLimit("/return/group_count/limit", limit);
     if (refused) return refused;
     if (at > last || !known(at, prop))
       return bad("/return/group_count/prop", `\`${prop}\` is no property`);
+    if (bucket && !timeTypeOf(at, prop))
+      return unbucketed("/return/group_count/bucket", prop);
   }
   // An expression's two props, each one the type has (never `name`).
   const knownExpr = (at: number, e: QueryExpr) =>
@@ -1352,8 +1365,16 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
         return bad("/return/aggregate/expr", "no such expression");
     } else if (at > last || a.prop === "name" || !known(at, a.prop))
       return bad("/return/aggregate/prop", `\`${a.prop}\` is no number`);
+    // A date or a datetime has a least and a greatest, no sum or mean.
+    if (a.prop && timeTypeOf(at, a.prop) && (a.fn === "sum" || a.fn === "avg"))
+      return bad(
+        "/return/aggregate/fn",
+        `\`${a.prop}\` is a date or datetime: take its \`min\` or \`max\``,
+      );
     if (group_by && (group_by.at > last || !known(group_by.at, group_by.prop)))
       return bad("/return/aggregate/group_by", "no such group");
+    if (group_by?.bucket && !timeTypeOf(group_by.at, group_by.prop))
+      return unbucketed("/return/aggregate/group_by/bucket", group_by.prop);
   }
   if ("rows" in ret) {
     const { columns, order_by = null, limit = 50, offset = 0 } = ret.rows;
@@ -1531,7 +1552,14 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
     const result =
       "group_count" in ret
         ? groupCount(m, paths, ret.group_count)
-        : aggregateOf(m, paths, ret.aggregate);
+        : aggregateOf(
+            m,
+            paths,
+            ret.aggregate,
+            ret.aggregate.prop === undefined
+              ? undefined
+              : timeTypeOf(ret.aggregate.at, ret.aggregate.prop),
+          );
     return { ok: { kind: "query", query_echo: echo, result, stats } };
   }
   const { columns, order_by = null, limit = 50, offset = 0 } = ret.rows;
@@ -1660,9 +1688,77 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
 type Paths = { nodes: number[] }[];
 type GroupValue = string | number | boolean | null;
 
-/** A prop's value at a node, as the engine groups by it (`name` its name). */
-const propOf = (m: Model, id: number, prop: string): GroupValue => {
-  const v = engineValue(m.g.node(id)!.props[prop]);
+const DAY = 86_400_000;
+
+/**
+ * The calendar period (contract 4.36.0) a held date or datetime is in by
+ * `bucket`, named as the engine names it (Bucket::period): a datetime by its
+ * UTC day, an ISO week by the year of its Thursday, and a date to the month
+ * or year its own period, or the bucket's that holds it. Null for anything
+ * else.
+ */
+function periodOf(held: Value | undefined, bucket: QueryBucket): string | null {
+  if (typeof held === "string" && /^\d{4}(?:-\d{2})?$/.test(held))
+    return bucket === "year"
+      ? held.slice(0, 4)
+      : bucket === "quarter" && held.length === 7
+        ? `${held.slice(0, 4)}-Q${Math.floor((+held.slice(5) - 1) / 3) + 1}`
+        : held;
+  const day =
+    held instanceof HelixDateTime
+      ? new Date(held.ms)
+      : typeof held === "string" && /^\d{4}-\d{2}-\d{2}$/.test(held)
+        ? new Date(`${held}T00:00:00Z`)
+        : undefined;
+  if (!day || Number.isNaN(day.getTime())) return null;
+  const iso = day.toISOString();
+  switch (bucket) {
+    case "day":
+      return iso.slice(0, 10);
+    case "month":
+      return iso.slice(0, 7);
+    case "quarter":
+      return `${iso.slice(0, 4)}-Q${Math.floor(day.getUTCMonth() / 3) + 1}`;
+    case "year":
+      return iso.slice(0, 4);
+    case "week": {
+      const thursday = day.getTime() + (3 - ((day.getUTCDay() + 6) % 7)) * DAY,
+        year = new Date(thursday).getUTCFullYear(),
+        week = Math.floor((thursday - Date.UTC(year, 0, 1)) / (7 * DAY)) + 1;
+      return `${year}-W${String(week).padStart(2, "0")}`;
+    }
+  }
+}
+
+/**
+ * The ms a period begins (Bucket::begins): a year, a quarter, an ISO week,
+ * a month or a day.
+ */
+function begins(period: string): number {
+  const [, year, quarter, week] =
+    /^(\d{4})(?:-Q([1-4])|-W(\d{2}))?$/.exec(period) ?? [];
+  if (!year) return Date.parse(period);
+  if (quarter) return Date.UTC(+year, (+quarter - 1) * 3, 1);
+  if (!week) return Date.UTC(+year, 0, 1);
+  // Week 1 holds January 4th; its Monday is week 1's start.
+  const jan4 = Date.UTC(+year, 0, 4),
+    monday = jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * DAY;
+  return monday + (+week - 1) * 7 * DAY;
+}
+
+/**
+ * A prop's value at a node, as the engine groups by it (`name` its name),
+ * or, by a `bucket`, its period (periodOf).
+ */
+const propOf = (
+  m: Model,
+  id: number,
+  prop: string,
+  bucket?: QueryBucket,
+): GroupValue => {
+  const held = m.g.node(id)!.props[prop];
+  if (bucket) return periodOf(held, bucket);
+  const v = engineValue(held);
   return typeof v === "object" && v !== null ? JSON.stringify(v) : v;
 };
 
@@ -1674,52 +1770,88 @@ const propOf = (m: Model, id: number, prop: string): GroupValue => {
 const groupValue = (v: GroupValue) =>
   v === null ? null : { untrusted: typeof v === "string" ? v : String(v) };
 
-/** Groups in the engine's order: by `measure`, greatest first, then by value, the absent last. */
-function ranked<G extends { value: GroupValue }>(
+/**
+ * Groups in the engine's order, at most `limit`: by `measure` (a number, or
+ * a date's text or a datetime's instant), greatest first, then by value,
+ * the absent last; by a `bucket`, their periods in time order (time_order:
+ * by the day each begins, a coarser one first, then as text), absent last,
+ * the latest `limit` kept, then the absent if there is room.
+ */
+function ordered<G extends { value: GroupValue }>(
   groups: G[],
-  measure: (g: G) => number | null,
+  measure: (g: G) => number | string | null,
+  limit: number,
+  bucket?: QueryBucket,
 ): G[] {
-  return groups.sort((a, b) => {
-    const x = measure(a),
-      y = measure(b);
-    if (x !== y) return x === null ? 1 : y === null ? -1 : y - x;
-    if (a.value === b.value) return 0;
-    if (a.value === null) return 1;
-    if (b.value === null) return -1;
-    return String(a.value).localeCompare(String(b.value));
-  });
+  if (bucket) {
+    const timed = groups.sort((a, b) => {
+      if (a.value === null || b.value === null)
+        return a.value === b.value ? 0 : a.value === null ? 1 : -1;
+      const x = String(a.value),
+        y = String(b.value);
+      return (
+        begins(x) - begins(y) ||
+        x.length - y.length ||
+        (x < y ? -1 : x > y ? 1 : 0)
+      );
+    });
+    const periods = timed.filter((g) => g.value !== null).length;
+    return timed.slice(Math.max(0, periods - limit)).slice(0, limit);
+  }
+  return groups
+    .sort((a, b) => {
+      const x = measure(a),
+        y = measure(b);
+      if (x !== y) return x === null ? 1 : y === null ? -1 : x < y ? 1 : -1;
+      if (a.value === b.value) return 0;
+      if (a.value === null) return 1;
+      if (b.value === null) return -1;
+      return String(a.value).localeCompare(String(b.value));
+    })
+    .slice(0, limit);
 }
 
-/** How many distinct entities at `at` have each value of `prop`, most first. */
+/**
+ * How many distinct entities at `at` have each value of `prop` (or each
+ * period of it, by `bucket`), most first (in time order).
+ */
 function groupCount(
   m: Model,
   paths: Paths,
-  { at, prop, limit = 50 }: { at: number; prop: string; limit?: number },
+  {
+    at,
+    prop,
+    bucket,
+    limit = 50,
+  }: { at: number; prop: string; bucket?: QueryBucket; limit?: number },
 ) {
   const counts = new Map<GroupValue, number>();
   for (const id of new Set(paths.map((p) => p.nodes[at]!))) {
-    const v = propOf(m, id, prop);
+    const v = propOf(m, id, prop, bucket);
     counts.set(v, (counts.get(v) || 0) + 1);
   }
-  const groups = ranked(
+  const groups = ordered(
     [...counts].map(([value, count]) => ({ value, count })),
     (g) => g.count,
+    limit,
+    bucket,
   );
   return {
     kind: "group_count",
-    groups: groups
-      .slice(0, limit)
-      .map((g) => ({ value: groupValue(g.value), count: g.count })),
-    total_groups: groups.length,
+    groups: groups.map((g) => ({ value: groupValue(g.value), count: g.count })),
+    total_groups: counts.size,
   };
 }
 
 /**
  * A function of a numeric prop (or a number computed from two, `expr`) over
  * the distinct entities at `at`, or by the groups of `group_by`'s values
- * (each entity once in each group it is in), greatest first. A mean, least
- * or greatest of no values is null; a computed measure says how many
- * entities it had no value for (`skipped`, left out when none).
+ * (each entity once in each group it is in; by its `bucket`, its periods),
+ * greatest first. A mean, least or greatest of no values is null; a
+ * computed measure says how many entities it had no value for (`skipped`,
+ * left out when none). The least or greatest of a date or datetime prop
+ * (`time`, its type) is its value as the engine writes it: dates by their
+ * text's byte order, as the engine compares them, datetimes by instant.
  */
 function aggregateOf(
   m: Model,
@@ -1727,13 +1859,40 @@ function aggregateOf(
   aggregate: {
     fn: "sum" | "avg" | "min" | "max";
     at: number;
-    group_by?: { at: number; prop: string } | null;
+    group_by?: { at: number; prop: string; bucket?: QueryBucket } | null;
     limit?: number;
   } & ({ prop: string; expr?: never } | { expr: QueryExpr; prop?: never }),
+  time?: "date" | "datetime",
 ) {
   const { fn, at, group_by = null, limit = 50 } = aggregate;
   const of = (ids: Iterable<number>) => {
     const all = [...ids];
+    if (time) {
+      // How a time orders: a date by its text, a datetime by its instant.
+      const held = all.flatMap((id): (string | HelixDateTime)[] => {
+        const v = m.g.node(id)!.props[aggregate.prop!];
+        return v instanceof HelixDateTime ||
+          (time === "date" && typeof v === "string")
+          ? [v]
+          : [];
+      });
+      const key = (v: string | HelixDateTime) =>
+        v instanceof HelixDateTime ? v.ms : v;
+      const extreme = held.reduce<string | HelixDateTime | undefined>(
+        (best, v) =>
+          best === undefined ||
+          (fn === "max" ? key(v) > key(best) : key(v) < key(best))
+            ? v
+            : best,
+        undefined,
+      );
+      return {
+        aggregate:
+          extreme === undefined ? null : (engineValue(extreme) as string),
+        rank: extreme === undefined ? null : key(extreme),
+        values: held.length,
+      };
+    }
     const values = all.flatMap((id) => {
       const props = m.g.node(id)!.props;
       const v = aggregate.expr
@@ -1756,35 +1915,39 @@ function aggregateOf(
             : Math.max(...values);
     return {
       aggregate: value,
+      rank: value,
       values: values.length,
       ...(skipped ? { skipped } : {}),
     };
   };
-  if (!group_by)
-    return {
-      kind: "aggregate",
-      ...(({ aggregate, ...counted }) => ({ value: aggregate, ...counted }))(
-        of(new Set(paths.map((p) => p.nodes[at]!))),
-      ),
-    };
+  if (!group_by) {
+    const {
+      aggregate: value,
+      rank: _,
+      ...counted
+    } = of(new Set(paths.map((p) => p.nodes[at]!)));
+    return { kind: "aggregate", value, ...counted };
+  }
   const members = new Map<GroupValue, Set<number>>();
   for (const p of paths) {
-    const v = propOf(m, p.nodes[group_by.at]!, group_by.prop);
+    const v = propOf(m, p.nodes[group_by.at]!, group_by.prop, group_by.bucket);
     members.set(v, (members.get(v) || new Set()).add(p.nodes[at]!));
   }
-  const groups = ranked(
+  const groups = ordered(
     [...members].map(([value, ids]) => ({ value, ...of(ids) })),
-    (g) => g.aggregate,
+    (g) => g.rank,
+    limit,
+    group_by.bucket,
   );
   return {
     kind: "grouped_aggregate",
-    groups: groups.slice(0, limit).map((g) => ({
+    groups: groups.map((g) => ({
       value: groupValue(g.value),
       aggregate: g.aggregate,
       values: g.values,
-      ...(g.skipped ? { skipped: g.skipped } : {}),
+      ...("skipped" in g && g.skipped ? { skipped: g.skipped } : {}),
     })),
-    total_groups: groups.length,
+    total_groups: members.size,
   };
 }
 

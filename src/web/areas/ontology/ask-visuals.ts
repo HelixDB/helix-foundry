@@ -143,13 +143,34 @@ const timeOf = (text: string) =>
   DATE.test(text) ? Date.parse(text.replace(" ", "T")) : NaN;
 /** A number as JSON writes it: how the engine writes a group's number. */
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
-/** Whether a column's cells are dates, at least two of them. */
-const dates = (cells: VisualCell[]) =>
+const DAY = 86_400_000;
+/**
+ * A calendar period's start in ms (contract 4.36.0's bucket labels: a year
+ * "2026", a quarter "2026-Q1", an ISO week "2026-W11", or a month or day as
+ * a date), NaN for text that isn't one. Read only for a bucketed group's
+ * values, where "2026" is a year and not a number.
+ *
+ * @example
+ * periodTime("2026-Q2") === Date.UTC(2026, 3, 1); // true
+ * periodTime("2026-W01") === Date.UTC(2025, 11, 29); // true, the Monday of the week of 2026's first Thursday
+ */
+export function periodTime(text: string): number {
+  const [, year, quarter, week] =
+    /^(\d{4})(?:-Q([1-4])|-W(\d{2}))?$/.exec(text) ?? [];
+  if (!year) return timeOf(text);
+  if (quarter) return Date.UTC(+year, (+quarter - 1) * 3, 1);
+  if (!week) return Date.UTC(+year, 0, 1);
+  // Week 1 holds January 4th; its Monday is week 1's start.
+  const jan4 = Date.UTC(+year, 0, 4),
+    monday = jan4 - ((new Date(jan4).getUTCDay() + 6) % 7) * DAY;
+  return monday + (+week - 1) * 7 * DAY;
+}
+/** Whether a column's cells are dates (by `time`), at least two of them. */
+const dates = (cells: VisualCell[], time = timeOf) =>
   cells.filter((c) => c.kind !== "none").length >= 2 &&
   cells.every(
     (c) =>
-      c.kind === "none" ||
-      (c.kind === "text" && Number.isFinite(timeOf(c.text))),
+      c.kind === "none" || (c.kind === "text" && Number.isFinite(time(c.text))),
   );
 const numeric = (cells: VisualCell[]) =>
   cells.some((c) => c.kind === "number") &&
@@ -161,14 +182,16 @@ const UPRIGHT_BARS = 8,
 
 /**
  * A chart of `label` against `measure`: bars in the order given, or a line
- * oldest first, its points' labels dates. Points without a number are left
- * out; fewer than two is no chart (one bar says less than its figure).
+ * oldest first, its points' labels dates (or periods, by `time`). Points
+ * without a number are left out; fewer than two is no chart (one bar says
+ * less than its figure).
  */
 function chartOf(
   kind: "bar" | "line",
   points: VisualPoint[],
   label: string,
   measure: string,
+  time = timeOf,
 ): VisualChart | undefined {
   if (points.length < 2) return undefined;
   if (kind === "line")
@@ -176,7 +199,7 @@ function chartOf(
       kind,
       // Dates in time order, whatever their precision or offset.
       points: points
-        .map((p) => ({ ...p, at: timeOf(p.label) }))
+        .map((p) => ({ ...p, at: time(p.label) }))
         .sort((a, b) => a.at - b.at || a.label.localeCompare(b.label)),
       label,
       measure,
@@ -282,10 +305,13 @@ export function columnHeadings(q: OntologyQuery, naming: Naming = NO_NAMING) {
  * titled by the visual or, without a title, by what the query returns, its
  * columns headed by columnHeadings with `naming`, the version's.
  *
- * - count, aggregate: a figure;
+ * - count, aggregate: a figure, a least or greatest time (contract
+ *   4.36.0) as its text;
  * - groups (group_count, grouped_aggregate): bars, most first as the
- *   output orders them, or a line when every value is a date and the
- *   output holds every group;
+ *   output orders them, or a line when every value is a date, or a
+ *   calendar period of a `bucket` (in time order as the engine orders
+ *   them), and the output holds every group; groups of a least or
+ *   greatest time are a table, their measure no number;
  * - rows: a table; bars of the first entity (else text) column against the
  *   first number column when the hint is `bar`, a line of a date column
  *   against it when `line` and the output holds every row or orders them
@@ -293,7 +319,8 @@ export function columnHeadings(q: OntologyQuery, naming: Naming = NO_NAMING) {
  *
  * A group's value is text the engine wraps as a document's whatever gave
  * it, so it isn't shown as a document's, and a column of numbers in JSON's
- * writing is a number column, each shown as written.
+ * writing is a number column, each shown as written (a bucket's years
+ * aren't: they are periods).
  *
  * @example
  * const q = { start: { type: "Invoice" }, return: { group_count: { at: 0, prop: "status" } } } as const;
@@ -347,7 +374,7 @@ export function visualPlan(
                   : "count" in r
                     ? `Count of distinct ${col({ at: r.count.distinct_at ?? query.steps?.length ?? 0 })}`
                     : text.returns,
-              numeric: true,
+              numeric: cell.kind !== "text",
             },
             ...(output.kind === "aggregate"
               ? [{ label: "Values", numeric: true }]
@@ -375,7 +402,10 @@ export function visualPlan(
           : "aggregate" in r && r.aggregate.group_by
             ? r.aggregate.group_by
             : undefined;
-      const label = by ? col(by) : "Value",
+      // A bucket's groups are its periods.
+      const label = by
+          ? col(by) + (by.bucket ? ` by ${by.bucket}` : "")
+          : "Value",
         none = by ? `No ${by.prop.replace(/_/g, " ")}` : "None";
       const measure =
         output.kind === "group_count"
@@ -393,6 +423,8 @@ export function visualPlan(
       const measures = output.groups.map((g) =>
         cellOf("count" in g ? g.count : g.aggregate),
       );
+      // A least or greatest time is text: no bar or line measures it.
+      const times = measures.some((m) => m.kind === "text");
       // A computed measure's groups say how many entities had none of it.
       const skipped = output.groups.some((g) => "skipped" in g && !!g.skipped);
       const table: VisualTable = {
@@ -400,6 +432,7 @@ export function visualPlan(
           {
             label,
             numeric:
+              !by?.bucket &&
               values.some((c) => c.kind !== "none") &&
               values.every(
                 (c) =>
@@ -408,7 +441,7 @@ export function visualPlan(
                   (c.kind === "text" && NUMBER.test(c.text)),
               ),
           },
-          { label: measure, numeric: true },
+          { label: measure, numeric: !times },
           ...(output.kind === "grouped_aggregate"
             ? [{ label: "Values", numeric: true }]
             : []),
@@ -439,14 +472,16 @@ export function visualPlan(
           ];
         });
       // Dates are a trend only all together: the output holds the most
-      // (or greatest) first, at most 100 of them.
-      const dated = dates(values),
+      // (or greatest) first, or a bucket's latest periods, at most 100 of
+      // them.
+      const time = by?.bucket ? periodTime : timeOf,
+        dated = !times && dates(values, time),
         partial = dated && output.groups.length < output.total_groups,
         line = dated && !partial;
       const chart =
         (line &&
           fits("line") &&
-          chartOf("line", pointsOf(true), label, measure)) ||
+          chartOf("line", pointsOf(true), label, measure, time)) ||
         ((want === "bar" || (!want && !line)) &&
           chartOf("bar", pointsOf(false), label, measure)) ||
         undefined;

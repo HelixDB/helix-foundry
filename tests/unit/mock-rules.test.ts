@@ -644,6 +644,159 @@ key = ["deal_id"]
       });
   });
 
+  it("takes dates' least and greatest, and groups by calendar period, as the engine does (contract 4.36.0)", () => {
+    const g = new MockGraph().view("load_1");
+    const deal = (k: string, props: Record<string, unknown>) =>
+      g.addNode("Deal", { entity_key: k, deal_id: k, name: k, ...props });
+    deal("d1", {
+      opened_on: "2026-01-05",
+      closed_at: HelixDateTime.parse("2026-03-31T23:30:00-02:00"),
+      stage: "won",
+    });
+    deal("d2", {
+      opened_on: "2026-03",
+      closed_at: HelixDateTime.parse("2026-01-02T00:00:00Z"),
+      stage: "won",
+    });
+    deal("d3", { opened_on: "2027-01-01", stage: "lost" });
+    deal("d4", { stage: "open" });
+    const model = evaluate(
+      g,
+      compile(`version = "draft"
+[types.Deal]
+description = "A sale."
+props = { deal_id = "string", stage = "string", opened_on = "date", closed_at = "datetime" }
+key = ["deal_id"]
+`),
+    );
+    const answer = (ret: object) =>
+      read(model, { query: { start: { type: "Deal" }, return: ret } as never });
+    const result = (ret: object) => {
+      const a = answer(ret);
+      if (!("ok" in a)) throw new Error(JSON.stringify(a));
+      return (a.ok as { result: unknown }).result;
+    };
+    // A date by its text, a datetime by its instant, written in UTC.
+    expect(
+      result({ aggregate: { fn: "max", at: 0, prop: "opened_on" } }),
+    ).toEqual({ kind: "aggregate", value: "2027-01-01", values: 3 });
+    expect(
+      result({ aggregate: { fn: "min", at: 0, prop: "opened_on" } }),
+    ).toEqual({ kind: "aggregate", value: "2026-01-05", values: 3 });
+    expect(
+      result({ aggregate: { fn: "max", at: 0, prop: "closed_at" } }),
+    ).toEqual({ kind: "aggregate", value: "2026-04-01T01:30:00Z", values: 2 });
+    expect(
+      result({
+        aggregate: {
+          fn: "max",
+          at: 0,
+          prop: "closed_at",
+          group_by: { at: 0, prop: "stage" },
+        },
+      }),
+    ).toEqual({
+      kind: "grouped_aggregate",
+      groups: [
+        {
+          value: { untrusted: "won" },
+          aggregate: "2026-04-01T01:30:00Z",
+          values: 2,
+        },
+        { value: { untrusted: "lost" }, aggregate: null, values: 0 },
+        { value: { untrusted: "open" }, aggregate: null, values: 0 },
+      ],
+      total_groups: 3,
+    });
+    // Periods in time order, absent last; a datetime by its UTC day, a
+    // coarser date under its own period, an ISO week by its Thursday's year.
+    const periods = (prop: string, bucket: string, limit?: number) =>
+      (
+        result({ group_count: { at: 0, prop, bucket, limit } }) as {
+          groups: { value: { untrusted: string } | null; count: number }[];
+        }
+      ).groups.map((x) => [x.value?.untrusted ?? null, x.count]);
+    expect(periods("opened_on", "day")).toEqual([
+      ["2026-01-05", 1],
+      ["2026-03", 1],
+      ["2027-01-01", 1],
+      [null, 1],
+    ]);
+    expect(periods("opened_on", "week")).toEqual([
+      ["2026-W02", 1],
+      ["2026-03", 1],
+      ["2026-W53", 1],
+      [null, 1],
+    ]);
+    expect(periods("opened_on", "quarter")).toEqual([
+      ["2026-Q1", 2],
+      ["2027-Q1", 1],
+      [null, 1],
+    ]);
+    expect(periods("closed_at", "month")).toEqual([
+      ["2026-01", 1],
+      ["2026-04", 1],
+      [null, 2],
+    ]);
+    // A cut keeps the latest periods, then the absent if there is room.
+    expect(periods("opened_on", "year", 1)).toEqual([["2027", 1]]);
+    expect(periods("closed_at", "day", 2)).toEqual([
+      ["2026-01-02", 1],
+      ["2026-04-01", 1],
+    ]);
+    expect(
+      result({
+        aggregate: {
+          fn: "min",
+          at: 0,
+          prop: "closed_at",
+          group_by: { at: 0, prop: "opened_on", bucket: "year" },
+        },
+      }),
+    ).toEqual({
+      kind: "grouped_aggregate",
+      groups: [
+        {
+          value: { untrusted: "2026" },
+          aggregate: "2026-01-02T00:00:00Z",
+          values: 2,
+        },
+        { value: { untrusted: "2027" }, aggregate: null, values: 0 },
+        { value: null, aggregate: null, values: 0 },
+      ],
+      total_groups: 3,
+    });
+    // No sum or mean of a time; no period of anything else.
+    for (const [ret, pointer] of [
+      [
+        { aggregate: { fn: "sum", at: 0, prop: "opened_on" } },
+        "/return/aggregate/fn",
+      ],
+      [
+        { aggregate: { fn: "avg", at: 0, prop: "closed_at" } },
+        "/return/aggregate/fn",
+      ],
+      [
+        { group_count: { at: 0, prop: "stage", bucket: "month" } },
+        "/return/group_count/bucket",
+      ],
+      [
+        {
+          aggregate: {
+            fn: "max",
+            at: 0,
+            prop: "closed_at",
+            group_by: { at: 0, prop: "name", bucket: "day" },
+          },
+        },
+        "/return/aggregate/group_by/bucket",
+      ],
+    ] as const)
+      expect(answer(ret), JSON.stringify(ret)).toMatchObject({
+        error: { code: "invalid", pointer },
+      });
+  });
+
   it("answers typed queries: rows along steps, counts, text and ids", () => {
     const { model } = load();
     const ok = (q: Parameters<typeof query>[1]) => {

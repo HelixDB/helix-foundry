@@ -1315,6 +1315,50 @@ describe("the query renderer", () => {
     ).toBe("Rows: position 3");
   });
 
+  it("reads and parses groups by calendar period (contract 4.36.0)", () => {
+    const monthly: OntologyQuery = {
+      start: { type: "Invoice" },
+      return: {
+        group_count: { at: 0, prop: "closed_at", bucket: "month", limit: 12 },
+      },
+    };
+    expect(contractErrors("read_request#/$defs/Query", monthly)).toEqual([]);
+    expect(parseQuery(monthly)?.return).toEqual(monthly.return);
+    expect(queryText(monthly).returns).toBe(
+      "Count by month of Invoice.closed_at · top 12",
+    );
+    const latest: OntologyQuery = {
+      start: { type: "Invoice" },
+      return: {
+        aggregate: {
+          fn: "max",
+          at: 0,
+          prop: "closed_at",
+          group_by: { at: 0, prop: "issued_on", bucket: "week" },
+        },
+      },
+    };
+    expect(contractErrors("read_request#/$defs/Query", latest)).toEqual([]);
+    expect(parseQuery(latest)?.return).toEqual(latest.return);
+    expect(queryText(latest).returns).toBe(
+      "Highest of Invoice.closed_at by week of Invoice.issued_on",
+    );
+    // A bucket the engine doesn't name is left out, as the engine would
+    // refuse it; the group stays.
+    expect(
+      parseQuery({
+        start: { type: "A" },
+        return: { group_count: { at: 0, prop: "x", bucket: "fortnight" } },
+      })?.return,
+    ).toEqual({ group_count: { at: 0, prop: "x" } });
+    expect(
+      contractErrors("read_request#/$defs/Query", {
+        start: { type: "A" },
+        return: { group_count: { at: 0, prop: "x", bucket: "fortnight" } },
+      }).length,
+    ).toBeGreaterThan(0);
+  });
+
   it("reads and parses a number computed from two props (contract 4.26.0)", () => {
     const tickets: OntologyQuery = {
       start: { type: "Ticket" },

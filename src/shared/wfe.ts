@@ -2784,6 +2784,13 @@ export type QueryExpr =
   | { ratio: [string, string] };
 
 /**
+ * A calendar period a date or datetime groups by (contract 4.36.0), in UTC,
+ * named as its groups' values are: "2026-03-14", "2026-W11", "2026-03",
+ * "2026-Q1", "2026". A date coarser than the bucket keeps its own period.
+ */
+export type QueryBucket = "day" | "week" | "month" | "quarter" | "year";
+
+/**
  * What a column, an order or an aggregate reads of each entity: one prop,
  * or a number computed from two (`expr`); never both.
  */
@@ -2832,12 +2839,21 @@ export type OntologyQuery = {
       }
     // The last position when `distinct_at` is null or left out.
     | { count: { distinct_at?: number | null } }
-    | { group_count: { at: number; prop: string; limit?: number } }
+    // `bucket` (contract 4.36.0) groups a date or datetime by its calendar
+    // period, in UTC: groups are then period labels in time order.
+    | {
+        group_count: {
+          at: number;
+          prop: string;
+          bucket?: QueryBucket;
+          limit?: number;
+        };
+      }
     | {
         aggregate: {
           fn: "sum" | "avg" | "min" | "max";
           at: number;
-          group_by?: { at: number; prop: string } | null;
+          group_by?: { at: number; prop: string; bucket?: QueryBucket } | null;
           limit?: number;
         } & QueryMeasure;
       };
@@ -2929,25 +2945,30 @@ export type QueryOutput = (
   | { kind: "count"; count: number }
   | {
       kind: "group_count";
-      // Most first, then by value, the entities without one last (`null`).
+      // Most first, then by value, the entities without one last (`null`);
+      // by a `bucket`, in time order, absent last.
       groups: { value: unknown; count: number }[];
       total_groups: number;
     }
-  // `value` is null for a mean, least or greatest of no values. `skipped`
-  // (contract 4.26.0) counts the entities a computed measure had no value
-  // for; left out when none were.
+  // `value` is null for a mean, least or greatest of no values, and a
+  // string for the least or greatest of a date or datetime (contract
+  // 4.36.0), the time as written: a date at its precision, a datetime in
+  // RFC 3339 UTC. `skipped` (contract 4.26.0) counts the entities a
+  // computed measure had no value for; left out when none were.
   | {
       kind: "aggregate";
-      value: number | null;
+      value: number | string | null;
       values: number;
       skipped?: number;
     }
   | {
       kind: "grouped_aggregate";
-      // Greatest first, then by value, the entities without one last.
+      // Greatest first, then by value, the entities without one last; by a
+      // `bucket`, in time order, absent last. `aggregate` is as an
+      // aggregate's `value`.
       groups: {
         value: unknown;
-        aggregate: number | null;
+        aggregate: number | string | null;
         values: number;
         skipped?: number;
       }[];
