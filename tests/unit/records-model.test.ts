@@ -422,6 +422,18 @@ describe("columns and sorts", () => {
         RECORD_COLUMN,
       ),
     ).toEqual(["display_name"]);
+    // A type known by its name sorts by its identity, whatever names it.
+    expect(
+      sortProperties(
+        {
+          name: "Meeting",
+          props: [{ name: "title", type: "string" }],
+          key: [],
+          names: [],
+        },
+        RECORD_COLUMN,
+      ),
+    ).toEqual(["norm_name"]);
     // A type known by its name keeps no normalized names beside them.
     expect(
       sortProperties(
@@ -481,6 +493,22 @@ describe("search and filters", () => {
       "q",
       "qu",
     ]);
+    // A type with no names also looks in the prop it reads as, which has no
+    // normalized form: as typed and with each word capitalized.
+    const vendor = searchOf(
+      {
+        name: "Vendor",
+        props: [{ name: "vendor_name", type: "string" }],
+        key: ["vendor_id"],
+        names: [],
+      },
+      "acme corp",
+    );
+    expect(JSON.stringify(vendor)).toContain('"vendor_name"');
+    expect(vendor.kind === "match" && vendor.params.qc).toEqual({
+      value: "Acme Corp",
+      type: "string",
+    });
     // A type known by its name: its normalized and stored name.
     const named = searchOf(type("Contract"), "Master");
     expect(JSON.stringify(named)).toContain("norm_name");

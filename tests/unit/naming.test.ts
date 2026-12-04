@@ -6,6 +6,7 @@ import { normName } from "../../mock/graph/extract";
 import {
   MAX_NAMING_KEYS,
   NO_NAMING,
+  displayProp,
   isInternal,
   nameRank,
   namingKeys,
@@ -196,7 +197,7 @@ describe("readable", () => {
       by: "prop",
     });
     expect(
-      readable(contracts, "Account", { account_id: "acct_9fQ2x81" }, 3),
+      readable(contracts, "Account", { account_id: "acct_9fQ2x81Zk" }, 3),
     ).toEqual({ name: "#3", type: "Account", known: false, by: "id" });
     expect(readable(contracts, "Account", { name: "Ada Lovelace" }, 3)).toEqual(
       {
@@ -339,6 +340,68 @@ describe("readable", () => {
     ).toMatchObject({ name: "po.pdf", by: "prop" });
   });
 
+  it("reads a name prop's value unless it's a token", () => {
+    const book: Naming = {
+      ...NO_NAMING,
+      version: "v",
+      types: new Map([
+        [
+          "Book",
+          {
+            name: "Book",
+            props: [
+              { name: "isbn", type: "string" },
+              { name: "title", type: "string" },
+            ],
+            key: ["isbn"],
+            names: [],
+          },
+        ],
+      ]),
+    };
+    expect(
+      readable(book, "Book", { isbn: "9780451524935", title: "1984" }, 1),
+    ).toMatchObject({ name: "1984", by: "prop" });
+    expect(
+      readable(
+        book,
+        "Book",
+        { isbn: "9780451524935", title: "8f14e45fceea467a95750f1e2ab0c3d4" },
+        1,
+      ),
+    ).toMatchObject({ name: "9780451524935", by: "key" });
+  });
+
+  it("names a type known by its name by its stored name first", () => {
+    const meetings: Naming = {
+      ...NO_NAMING,
+      version: "v",
+      types: new Map([
+        [
+          "Meeting",
+          {
+            name: "Meeting",
+            props: [{ name: "title", type: "string" }],
+            key: [],
+            names: [],
+          },
+        ],
+      ]),
+    };
+    expect(
+      readable(
+        meetings,
+        "Meeting",
+        { name: "Weekly sync (Acme)", title: "Weekly sync" },
+        1,
+      ),
+    ).toMatchObject({ name: "Weekly sync (Acme)", by: "name" });
+    // Without one, its title still beats a short id.
+    expect(
+      readable(meetings, "Meeting", { title: "Weekly sync" }, 1),
+    ).toMatchObject({ name: "Weekly sync", by: "prop" });
+  });
+
   it("never names a node by another type's name", () => {
     // An order's customer_name names the customer, not the order.
     expect(
@@ -425,6 +488,28 @@ describe("isInternal", () => {
   });
 });
 
+describe("displayProp", () => {
+  it("is a keyed type's own name prop, when it declares no names", () => {
+    const t = (key: string[], names: string[]) => ({
+      name: "Customer",
+      props: [
+        { name: "customer_id", type: "string" },
+        { name: "title", type: "integer" },
+        { name: "customerName", type: "string" },
+        { name: "email", type: "string" },
+      ],
+      key,
+      names,
+    });
+    expect(displayProp(t(["customer_id"], []))).toBe("customerName");
+    expect(displayProp(t(["customer_id"], ["email"]))).toBeUndefined();
+    expect(displayProp(t([], []))).toBeUndefined();
+    expect(
+      displayProp({ name: "Invoice", props: [], key: ["id"], names: [] }),
+    ).toBeUndefined();
+  });
+});
+
 describe("opaque", () => {
   it("tells ids from codes people read", () => {
     for (const id of [
@@ -432,7 +517,7 @@ describe("opaque", () => {
       "8f14e45f-ceea-467a-9575-0f1e2ab0c3d4",
       "8f14e45fceea467a95750f1e2ab0c3d4",
       "cus_GLOBEX01",
-      "scus_9fQ2x81",
+      "cus_NffrFeUfNV2Hib",
       "U024BE7LH",
       "rec3kT9aBcDeFgHiJkLmN",
     ])
@@ -446,6 +531,10 @@ describe("opaque", () => {
       "deadbeefdeadbeef",
       "acme_corp",
       "ABCDEFGH",
+      "john_doe123",
+      "jane_smith1990",
+      "q3-2024-board-meeting",
+      "INV12345",
     ])
       expect(opaque(code), code).toBe(false);
   });
@@ -468,6 +557,24 @@ describe("nameRank", () => {
     expect(nameRank(contracts, "Customer", "customer_name")).toBe(0);
     // Its own name or title comes first, whatever the other types are.
     expect(nameRank(contracts, "Invoice", "name")).toBe(0);
+    // By whole words: a type named like a prop, or the start of one, isn't
+    // another's name.
+    const near: Naming = {
+      ...NO_NAMING,
+      version: "v",
+      types: new Map(
+        ["Email", "User", "App", "Car", "Person"].map((n) => [
+          n,
+          { name: n, props: [], key: [], names: [] },
+        ]),
+      ),
+    };
+    expect(nameRank(near, "Person", "email")).toBe(1);
+    expect(nameRank(near, "Person", "username")).toBe(1);
+    expect(nameRank(near, "Person", "applicant_name")).toBe(2);
+    expect(nameRank(near, "Person", "carrier_name")).toBe(2);
+    expect(nameRank(near, "Person", "userName")).toBeNull();
+    expect(nameRank(near, "Person", "email_address")).toBeNull();
     // Asked again, it answers the same (from its cache).
     expect(nameRank(contracts, "Invoice", "customer_name")).toBeNull();
   });
