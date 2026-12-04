@@ -476,7 +476,7 @@ test("leaves the goal to the user when drafting it fails", async ({ page }) => {
   );
 });
 
-test("says what the 50-table cap needs untick, beside Continue and Generate", async ({
+test("says what the table cap needs untick, beside Continue and Generate", async ({
   page,
 }) => {
   // A synced warehouse of 210 tables beside Acme's Stripe and Shop: more
