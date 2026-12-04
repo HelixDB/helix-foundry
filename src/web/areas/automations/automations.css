@@ -360,9 +360,9 @@
    all round. */
 .au-node {
   display: grid;
-  gap: 8px;
-  width: 272px;
-  padding: 10px 12px 11px;
+  gap: 6px;
+  width: 248px;
+  padding: 9px 11px 10px;
   border: 1px solid var(--hf-border);
   border-radius: var(--hf-radius-lg);
   background: var(--hf-raised);
@@ -409,7 +409,7 @@
 .au-node-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 .au-node .au-node-icon {
@@ -431,12 +431,12 @@
 .au-node-name {
   font-size: var(--hf-text-md);
   font-weight: 600;
-  line-height: 1.3;
+  line-height: 18px;
 }
 .au-node-sub {
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  line-height: 1.35;
+  line-height: 14px;
 }
 .au-node-head .hf-status {
   flex: none;
@@ -453,8 +453,8 @@
   flex: none;
   align-items: center;
   gap: 3px;
-  height: 20px;
-  padding: 0 3px;
+  height: 18px;
+  padding: 0 2px;
   border: 1px solid var(--hf-border);
   border-radius: var(--hf-radius-sm);
   background: var(--hf-sunken);
@@ -467,7 +467,7 @@
   overflow: hidden;
   color: var(--hf-text-2);
   font-size: var(--hf-text-sm);
-  line-height: 20px;
+  line-height: 18px;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -488,7 +488,8 @@
   gap: 6px;
   margin: 0;
   color: var(--hf-muted);
-  font-size: var(--hf-text-sm);
+  font-size: var(--hf-text-xs);
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
 .au-node-foot strong {

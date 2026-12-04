@@ -1055,7 +1055,7 @@ describe("words", () => {
       start: simple.nodes[0]!.position,
       tell: { x: 300, y: 1e6 },
     });
-    const card = (x: number, y: number) => ({ x, y, width: 272, height: 96 });
+    const card = (x: number, y: number) => ({ x, y, width: 248, height: 80 });
     // Side by side: straight across, either way.
     expect(edgeSides(card(0, 0), card(320, 10))).toEqual({
       source: "right",
@@ -1070,11 +1070,11 @@ describe("words", () => {
       source: "bottom",
       target: "top",
     });
-    expect(edgeSides(card(0, 0), card(160, 150))).toEqual({
+    expect(edgeSides(card(0, 0), card(140, 150))).toEqual({
       source: "bottom",
       target: "top",
     });
-    expect(edgeSides(card(0, 300), card(-160, 0))).toEqual({
+    expect(edgeSides(card(0, 300), card(-140, 0))).toEqual({
       source: "top",
       target: "bottom",
     });
@@ -1487,8 +1487,8 @@ describe("tidy", () => {
       start: { x: 0, y: 0 },
       ask: { x: 0, y: 150 },
       check: { x: 0, y: 300 },
-      yes: { x: -160, y: 450 },
-      no: { x: 160, y: 450 },
+      yes: { x: -140, y: 450 },
+      no: { x: 140, y: 450 },
       late: { x: 0, y: 600 },
     });
     // Only places change: it runs the same steps, in the same order.
@@ -1511,8 +1511,8 @@ describe("tidy", () => {
     expect(places(laid)).toEqual({
       start: { x: 0, y: 0 },
       tell: { x: 0, y: 150 },
-      other: { x: -160, y: 300 },
-      loose: { x: 160, y: 300 },
+      other: { x: -140, y: 300 },
+      loose: { x: 140, y: 300 },
     });
   });
 

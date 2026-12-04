@@ -302,7 +302,7 @@ const SIDE_POSITIONS: Record<Side, Position> = {
   left: Position.Left,
 };
 // A card's size until the canvas has measured it (automations.css .au-node).
-const CARD = { width: 272, height: 96 };
+const CARD = { width: 248, height: 84 };
 
 const ADDABLE: Exclude<Kind, "trigger">[] = [
   "assistant",
@@ -580,46 +580,53 @@ function Canvas({
   // run took, in the accent.
   const edges = useMemo<Edge[]>(
     () =>
-      spec.edges.map((e) => {
-        const from = boxes.get(e.from),
-          to = boxes.get(e.to),
-          sides = from && to ? edgeSides(from, to) : undefined,
-          taken =
+      spec.edges
+        .map((e) => ({
+          e,
+          taken:
             states?.get(e.from) === "succeeded" &&
             states?.get(e.to) !== "waiting" &&
             states?.get(e.to) !== "skipped",
-          near = !!selected && (e.from === selected || e.to === selected);
-        return {
-          id: `${e.from}->${e.to}`,
-          source: e.from,
-          target: e.to,
-          ...(sides && {
-            sourceHandle: sides.source,
-            targetHandle: sides.target,
-          }),
-          type: "smoothstep",
-          pathOptions: { borderRadius: 12, offset: 16 },
-          deletable: editable,
-          markerEnd: {
-            type: MarkerType.ArrowClosed,
-            width: 14,
-            height: 14,
-            color:
-              taken || near ? "var(--hf-accent)" : "var(--hf-border-strong)",
-          },
-          className: cx(
-            "au-edge",
-            e.branch && `au-edge--${e.branch}`,
-            taken && "is-taken",
-            near && "is-near",
-          ),
-          ...(e.branch && {
-            label: e.branch === "true" ? "When met" : "Otherwise",
-            labelBgPadding: [6, 3] as [number, number],
-            labelBgBorderRadius: 4,
-          }),
-        };
-      }),
+          near: !!selected && (e.from === selected || e.to === selected),
+        }))
+        // The accent ones drawn last, so where a condition's two branches
+        // share their first stretch, the way taken shows over the other.
+        .sort((a, b) => +(a.taken || a.near) - +(b.taken || b.near))
+        .map(({ e, taken, near }) => {
+          const from = boxes.get(e.from),
+            to = boxes.get(e.to),
+            sides = from && to ? edgeSides(from, to) : undefined;
+          return {
+            id: `${e.from}->${e.to}`,
+            source: e.from,
+            target: e.to,
+            ...(sides && {
+              sourceHandle: sides.source,
+              targetHandle: sides.target,
+            }),
+            type: "smoothstep",
+            pathOptions: { borderRadius: 12, offset: 16 },
+            deletable: editable,
+            markerEnd: {
+              type: MarkerType.ArrowClosed,
+              width: 14,
+              height: 14,
+              color:
+                taken || near ? "var(--hf-accent)" : "var(--hf-border-strong)",
+            },
+            className: cx(
+              "au-edge",
+              e.branch && `au-edge--${e.branch}`,
+              taken && "is-taken",
+              near && "is-near",
+            ),
+            ...(e.branch && {
+              label: e.branch === "true" ? "When met" : "Otherwise",
+              labelBgPadding: [6, 3] as [number, number],
+              labelBgBorderRadius: 4,
+            }),
+          };
+        }),
     [spec, states, editable, boxes, selected],
   );
   const outSides = useMemo(

@@ -1334,10 +1334,10 @@ export type Template = {
 const at = (x: number, y: number) => ({ x, y });
 /**
  * How far apart steps are set: a row below another, and side by side in a
- * row (a card is 272px wide, canvas.tsx and automations.css .au-node).
+ * row (a card is 248px wide, canvas.tsx and automations.css .au-node).
  */
 const ROW = 150;
-const COLUMN = 320;
+const COLUMN = 280;
 
 /** The automations a new one starts from, each a working graph once its targets are chosen. */
 export const TEMPLATES: readonly Template[] = [
@@ -2011,9 +2011,9 @@ export type Box = Place & { width: number; height: number };
  * or top to bottom for a step above the one before it.
  *
  * @example
- * edgeSides({ x: 0, y: 0, width: 272, height: 96 }, { x: 320, y: 10, width: 272, height: 96 });
+ * edgeSides({ x: 0, y: 0, width: 248, height: 80 }, { x: 320, y: 10, width: 248, height: 80 });
  * // { source: "right", target: "left" }
- * edgeSides({ x: 0, y: 0, width: 272, height: 96 }, { x: 160, y: 150, width: 272, height: 96 });
+ * edgeSides({ x: 0, y: 0, width: 248, height: 80 }, { x: 140, y: 150, width: 248, height: 80 });
  * // { source: "bottom", target: "top" }
  */
 export function edgeSides(from: Box, to: Box): { source: Side; target: Side } {
