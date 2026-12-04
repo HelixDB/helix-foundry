@@ -387,7 +387,7 @@ function automationOut(
     nextRunAt: a.nextFireAt === null ? null : iso(a.nextFireAt),
     failures: a.failures,
     backoffUntil: a.backoffUntil === null ? null : iso(a.backoffUntil),
-    lastRun: last ? runOut(last, a, c, false) : null,
+    lastRun: last ? runOut(last, a, c, "row") : null,
     createdAt: a.createdAt,
     updatedAt: a.updatedAt,
     canEdit: owner,
@@ -400,15 +400,21 @@ function automationOut(
   };
 }
 
-/** A run as its caller sees it: what its steps found, and why it failed, for its owner and managers alone. */
+/**
+ * A run as its caller sees it: what its steps found, and why it failed, for
+ * its owner and managers alone. A list's run has no steps (`row`), a cancel's
+ * has them (`steps`), and a run got alone also has what its Assistant steps'
+ * turns recorded (`alone`), as the backend draws each.
+ */
 function runOut(
   r: StoredRun,
   a: StoredAutomation,
   c: Caller,
-  withSteps: boolean,
+  view: "row" | "steps" | "alone",
 ): FoundryAutomationRun {
   const detail = a.ownerUserId === c.userId || c.manager,
-    owner = a.ownerUserId === c.userId;
+    owner = a.ownerUserId === c.userId,
+    withSteps = view !== "row";
   return {
     id: r.id,
     automationId: r.automationId,
@@ -436,7 +442,10 @@ function runOut(
         startedAt: n.startedAt,
         finishedAt: n.finishedAt,
         // What its turn recorded, beside its output.
-        ...(detail && n.turnId && automationTurnUsage(n.turnId)),
+        ...(view === "alone" &&
+          detail &&
+          n.turnId &&
+          automationTurnUsage(n.turnId)),
       })),
     }),
     canCancel: live(r) && detail,
@@ -1791,7 +1800,7 @@ export const automationRoutes: MockRoute[] = [
       );
       if (again)
         return ok({
-          run: runOut(again, a, c, false),
+          run: runOut(again, a, c, "row"),
         } satisfies AutomationRunResponse);
       if (a.ownerUserId !== c.userId)
         return fail("PERMISSION_DENIED", "only its owner runs a workflow");
@@ -1812,7 +1821,7 @@ export const automationRoutes: MockRoute[] = [
         { summary: "Run by hand." },
       );
       return ok({
-        run: runOut(r, a, c, false),
+        run: runOut(r, a, c, "row"),
       } satisfies AutomationRunResponse);
     },
   },
@@ -1833,7 +1842,7 @@ export const automationRoutes: MockRoute[] = [
         );
       const mine = state.runs.filter((r) => r.automationId === a.id);
       return ok({
-        runs: mine.slice(from, from + PAGE).map((r) => runOut(r, a, c, false)),
+        runs: mine.slice(from, from + PAGE).map((r) => runOut(r, a, c, "row")),
         ...(from + PAGE < mine.length && {
           nextPageToken: String(from + PAGE),
         }),
@@ -1852,7 +1861,7 @@ export const automationRoutes: MockRoute[] = [
         (x) => x.id === req.params.id && x.automationId === a.id,
       );
       return r
-        ? ok({ run: runOut(r, a, c, true) } satisfies AutomationRunResponse)
+        ? ok({ run: runOut(r, a, c, "alone") } satisfies AutomationRunResponse)
         : fail("NOT_FOUND", "run not found");
     },
   },
@@ -1887,7 +1896,9 @@ export const automationRoutes: MockRoute[] = [
           "A person cancelled the workflow's run before it finished.",
         );
       }
-      return ok({ run: runOut(r, a, c, true) } satisfies AutomationRunResponse);
+      return ok({
+        run: runOut(r, a, c, "steps"),
+      } satisfies AutomationRunResponse);
     },
   },
 ];

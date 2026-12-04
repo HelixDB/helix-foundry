@@ -519,6 +519,13 @@ describe("runs", () => {
       status: "cancelled",
       error: "Cancelled by a person.",
     });
+    // A cancel's run has its steps, but not what their turns recorded: only
+    // a run got alone reads those.
+    expect(
+      cancelled.body.run.nodes.every(
+        (n: any) => n.model === undefined && n.calls === undefined,
+      ),
+    ).toBe(true);
     expect(
       (await call("POST", `${A}/${a.id}/runs/${run.id}:cancel`, {})).status,
     ).toBe(200);
