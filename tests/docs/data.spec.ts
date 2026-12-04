@@ -271,6 +271,7 @@ test("data: each connector's form", async ({ page }) => {
     "Amazon S3": "s3",
     "Cal.com": "calcom",
     "Google Workspace": "google",
+    "Microsoft 365": "microsoft365",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -281,6 +282,13 @@ test("data: each connector's form", async ({ page }) => {
     ["Notion", { "Integration secret": "ntn_DocsExample" }],
     ["Attio", { "Access token": "DocsExampleAttioAccessToken" }],
     ["Google Workspace", { "Acts as": "admin@example.com" }],
+    [
+      "Microsoft 365",
+      {
+        "Directory (tenant) ID": "contoso.onmicrosoft.com",
+        "Application (client) ID": "00000000-0000-0000-0000-000000000000",
+      },
+    ],
     [
       "PostgreSQL",
       {
