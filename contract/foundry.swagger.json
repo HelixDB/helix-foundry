@@ -8450,6 +8450,44 @@
         }
       }
     },
+    "v1AtlassianConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "siteUrl": {
+          "type": "string",
+          "description": "The Cloud site, https://\u003csite\u003e.atlassian.net; its bare name or any URL\non it is taken too."
+        },
+        "email": {
+          "type": "string",
+          "description": "The email of the Atlassian account the API token belongs to."
+        },
+        "apiToken": {
+          "type": "string",
+          "description": "API token made at id.atlassian.com › Security › API tokens; write-only."
+        },
+        "jira": {
+          "type": "boolean",
+          "description": "Reads Jira: the projects project_keys names, or, with none, every\nproject the account can browse."
+        },
+        "confluence": {
+          "type": "boolean",
+          "description": "Reads Confluence: the spaces space_keys names, or, with none, every\nspace the account can view."
+        },
+        "projectKeys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "spaceKeys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "AtlassianConnectorConfig reads an Atlassian Cloud site as one account:\nJira's projects, issues (custom fields by name), comments, links and\nusers, and Confluence's spaces and pages (each current page also a\nMarkdown document), as far as the account may see. At least one of jira\nand confluence is on."
+    },
     "v1AttioConnectorConfig": {
       "type": "object",
       "properties": {
@@ -8711,8 +8749,20 @@
         "sqlserver": {
           "$ref": "#/definitions/v1DatabaseConnectorConfig"
         },
+        "salesforce": {
+          "$ref": "#/definitions/v1SalesforceConnectorConfig"
+        },
         "snowflake": {
           "$ref": "#/definitions/v1SnowflakeConnectorConfig"
+        },
+        "atlassian": {
+          "$ref": "#/definitions/v1AtlassianConnectorConfig"
+        },
+        "microsoft365": {
+          "$ref": "#/definitions/v1Microsoft365ConnectorConfig"
+        },
+        "sharepointServer": {
+          "$ref": "#/definitions/v1SharePointServerConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -8773,7 +8823,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, postgres, mysql, s3, sqlserver, snowflake or\nevents."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, postgres,\nmysql, s3, sqlserver, snowflake or events."
         },
         "displayName": {
           "type": "string"
@@ -15600,6 +15650,35 @@
         }
       }
     },
+    "v1Microsoft365ConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "description": "The app registration's directory (tenant) ID, or one of the tenant's domains."
+        },
+        "clientId": {
+          "type": "string",
+          "description": "The app registration's application (client) ID."
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "A client secret's value, from the app registration's Certificates \u0026\nsecrets; write-only."
+        },
+        "sites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The sites read, each as its address\n(https://contoso.sharepoint.com/sites/sales) or Graph site id; none\nreads every site the app may."
+        },
+        "oneDrive": {
+          "type": "boolean",
+          "description": "Read every user's OneDrive too."
+        }
+      },
+      "description": "Microsoft365ConnectorConfig reads a Microsoft 365 tenant through Microsoft\nGraph as the customer's own Entra app registration, under its application\npermissions: its SharePoint sites' document libraries and lists, each\nuser's OneDrive when on, and its users and groups. PDFs, Office files (as\nPDFs) and text files are also documents."
+    },
     "v1NotionConnectorConfig": {
       "type": "object",
       "properties": {
@@ -16156,6 +16235,24 @@
         }
       }
     },
+    "v1SalesforceConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "myDomain": {
+          "type": "string",
+          "description": "The org's My Domain URL, https://\u003cname\u003e.my.salesforce.com (or\n.sandbox.my.salesforce.com, .develop.my.salesforce.com, …)."
+        },
+        "consumerKey": {
+          "type": "string",
+          "description": "The External Client App's consumer key."
+        },
+        "consumerSecret": {
+          "type": "string",
+          "description": "The External Client App's consumer secret; write-only."
+        }
+      },
+      "description": "SalesforceConnectorConfig reads a Salesforce org through the REST API,\nsigned in with the client credentials flow of an External Client App the\ncustomer makes: its standard CRM objects (accounts, contacts, leads,\nopportunities, cases, …) and every custom object, as far as the app's Run\nAs user may read them."
+    },
     "v1SetFoundryAccessGrantsResponse": {
       "type": "object",
       "properties": {
@@ -16180,6 +16277,16 @@
           "type": "boolean"
         }
       }
+    },
+    "v1SharePointServerConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "What its documents are, for people and Foundry's agent: its set's\ndescription; at most 1000 characters."
+        }
+      },
+      "description": "SharePointServerConnectorConfig is on-premises SharePoint (2016, 2019,\nSubscription Edition) that the customer's Helix Gateway pushes to Foundry\nthrough the foundry-events door with the connection's send tokens\n(plans/SHAREPOINT_SERVER_PUSH.md): Foundry never dials the farm. It has\nno credential."
     },
     "v1SlackAppCredential": {
       "type": "object",
