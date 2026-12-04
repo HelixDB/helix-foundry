@@ -334,14 +334,16 @@ func (s *Service) granteeDocuments(ctx context.Context, g access.Grantee, byID m
 	var connectorIDs []string
 	for _, set := range sets {
 		owners[set.ID] = set.Owner
-		if set.Owner != nil {
+		if set.Owner != nil && set.Owner.ConnectorKind == foundrymodel.ConnectorKindSharePointServer {
 			connectorIDs = append(connectorIDs, set.Owner.ConnectorID)
 		}
 	}
 	// The items a gateway pushed its documents with (access.DocumentRef.Item).
-	items, err := s.deps.DB.ListGatewayDocumentItems(ctx, connectorIDs)
-	if err != nil {
-		return status.Errorf(codes.Internal, "read the documents' items: %v", err)
+	var items map[string]map[string]string
+	if len(connectorIDs) > 0 {
+		if items, err = s.deps.DB.ListGatewayDocumentItems(ctx, connectorIDs); err != nil {
+			return status.Errorf(codes.Internal, "read the documents' items: %v", err)
+		}
 	}
 	for id, d := range byID {
 		// A document of a set gone (a deleted connector's, say) is in none,
