@@ -1303,7 +1303,13 @@ export function ConnectionForm({
                           value: "verify",
                           label: "Require TLS with certificate verification",
                         },
-                        { value: "disable", label: "No TLS" },
+                        {
+                          value: "disable",
+                          label:
+                            form.kind === "sqlserver"
+                              ? "No TLS but the login’s, unverified"
+                              : "No TLS",
+                        },
                       ]}
                     />
                   </label>
@@ -1315,6 +1321,24 @@ export function ConnectionForm({
                         value={form.ca}
                         onChange={(e) => update("ca", e.target.value)}
                       />
+                    </label>
+                  )}
+                  {form.kind === "sqlserver" && (
+                    <label className="span2">
+                      Cursor columns (optional)
+                      <textarea
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="orders rv"
+                        value={form.cursorColumns}
+                        onChange={(e) =>
+                          update("cursorColumns", e.target.value)
+                        }
+                      />
+                      <small className="muted">
+                        One table and its <code>rowversion</code> column per
+                        line: syncs read only the rows changed since the last.
+                      </small>
                     </label>
                   )}
                 </>

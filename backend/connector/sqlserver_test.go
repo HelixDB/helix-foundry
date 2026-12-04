@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/microsoft/go-mssqldb/msdsn"
 )
 
 // The SQL Server tests read the server compose.test.yaml runs, at the
@@ -272,6 +274,20 @@ INSERT INTO kinds (id, guid, dt, dt2, dto, d, tm, sdt, m, sm, dec, num, b, vb, x
 
 // Prepare checks the settings without dialing: the database kinds' checks,
 // SQL Server's defaults, and what SQL Server can't do.
+// No TLS still encrypts the login, so the password never crosses the
+// network in TDS's reversible obfuscation; TLS on verifies the server.
+func TestSQLServerConfig(t *testing.T) {
+	off, err := sqlserverConfig(DatabaseSettings{Host: "db.example.com", Port: 1433, Database: "app", User: "u", DisableTLS: true}, "pw")
+	if err != nil || off.Encryption != msdsn.EncryptionOff || off.TLSConfig == nil || !off.TLSConfig.InsecureSkipVerify {
+		t.Fatalf("No TLS = (encryption %v, tls %+v, %v), want the login encrypted", off.Encryption, off.TLSConfig, err)
+	}
+	on, err := sqlserverConfig(DatabaseSettings{Host: "db.example.com", Port: 1433, Database: "app", User: "u"}, "pw")
+	if err != nil || on.Encryption != msdsn.EncryptionRequired || on.TLSConfig == nil || on.TLSConfig.InsecureSkipVerify ||
+		on.TrustServerCertificate || on.TLSConfig.ServerName != "db.example.com" {
+		t.Fatalf("TLS = (encryption %v, tls %+v, %v), want it verified", on.Encryption, on.TLSConfig, err)
+	}
+}
+
 func TestSQLServerPrepare(t *testing.T) {
 	kind := sqlserverKindOf(t)
 	prepare := func(settings, secret string) (json.RawMessage, error) {

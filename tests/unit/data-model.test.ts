@@ -50,7 +50,7 @@ import {
   s3TrustPolicy,
   setHolding,
   setSpend,
-  snowflakeCursorColumns,
+  parseCursorColumns,
   sharepointConfig,
   sourceSummary,
   suggestedName,
@@ -1493,8 +1493,9 @@ describe("credential forms", () => {
     expect(summary(["a", "b", "c"])).toBe("3 websites");
   });
 
-  // SQL Server shares the database form: port 1433 and a schema (dbo
-  // unless typed); the password never comes back, so an edit starts blank.
+  // SQL Server shares the database form: port 1433, a schema (dbo unless
+  // typed) and cursor columns, which it follows tables by; the password
+  // never comes back, so an edit starts blank.
   it("round-trips a SQL Server form through its config", () => {
     expect(emptyForm("sqlserver")).toMatchObject({ port: "1433", schema: "" });
     const form = {
@@ -1504,6 +1505,7 @@ describe("credential forms", () => {
       user: "foundry_readonly",
       password: " p w ",
       schema: " crm ",
+      cursorColumns: "Customers rv\nnope",
     } as ConnectionForm;
     expect(toConfig(form, ["Customers"])).toEqual({
       sqlserver: {
@@ -1514,8 +1516,20 @@ describe("credential forms", () => {
         password: " p w ",
         schema: "crm",
         tables: ["Customers"],
+        cursorColumns: { Customers: "rv" },
       },
     });
+    // The other database kinds follow tables by their log, not a cursor.
+    expect(
+      toConfig({
+        ...emptyForm("postgres"),
+        host: "h",
+        database: "d",
+        user: "u",
+        password: "p",
+        cursorColumns: "orders updated_at",
+      } as ConnectionForm),
+    ).not.toHaveProperty("postgres.cursorColumns");
     const stored = {
       sqlserver: {
         host: "sql.example.com",
@@ -1527,6 +1541,7 @@ describe("credential forms", () => {
         tables: ["Customers"],
         disableTls: true,
         ca: "",
+        cursorColumns: { Customers: "rv" },
       },
     };
     expect(formFromConfig("sqlserver", stored)).toEqual({
@@ -1535,6 +1550,7 @@ describe("credential forms", () => {
       password: "",
       schema: "crm",
       tls: "disable",
+      cursorColumns: "Customers rv",
     });
     expect(hasCredential(emptyForm("sqlserver"))).toBe(false);
     expect(suggestedName(emptyForm("sqlserver"))).toBe("SQL Server");
@@ -1548,7 +1564,7 @@ describe("credential forms", () => {
   // cursor columns parsed from text, and comes back without the key.
   it("round-trips a Snowflake form through its config", () => {
     expect(
-      snowflakeCursorColumns(
+      parseCursorColumns(
         "SALES.ORDERS UPDATED_AT\n SALES.ITEMS: ID \nSALES.X=V\nnope\n",
       ),
     ).toEqual({
@@ -2111,6 +2127,7 @@ describe("editing a stored connector", () => {
       schema: "sales",
       tls: "disable",
       ca: "PEM",
+      cursorColumns: "",
     });
     expect(
       formFromConfig("mysql", {

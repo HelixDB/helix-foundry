@@ -2,6 +2,7 @@ package connector
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -61,22 +62,39 @@ func (d sqlserverDialer) DialContext(ctx context.Context, network, addr string) 
 
 func (d sqlserverDialer) HostName() string { return d.host }
 
-// open is one connection to the server. TLS on is the driver's encrypt=true
-// with the settings' own verification (system roots plus the CA, never
-// TrustServerCertificate); off is encrypt=disable, no TLS at all, as the
-// other database kinds' disable_tls is.
-func (k *sqlserverKind) open(s DatabaseSettings, password string) (*sql.DB, error) {
+// sqlserverConfig is the driver's configuration for one connection. TLS on
+// is encrypt=true with the settings' own verification (system roots plus the
+// CA, never TrustServerCertificate). Off is encrypt=false: the session's
+// data is not encrypted, as the other database kinds' disable_tls, but the
+// login is, so its password never crosses the network in TDS's reversible
+// obfuscation (encrypt=disable). That login's TLS can't verify the server,
+// since the option is for a server without a certificate Helix can verify
+// (a default install's self-signed fallback, made again at every restart),
+// so it stops a passive listener, not an active one.
+func sqlserverConfig(s DatabaseSettings, password string) (msdsn.Config, error) {
 	query := url.Values{"database": {s.Database}, "app name": {"helix-foundry"}, "encrypt": {"true"}, "dial timeout": {"10"}}
 	if s.DisableTLS {
-		query.Set("encrypt", "disable")
+		query.Set("encrypt", "false")
 	}
 	dsn := url.URL{Scheme: "sqlserver", User: url.UserPassword(s.User, password),
 		Host: net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), RawQuery: query.Encode()}
 	cfg, err := msdsn.Parse(dsn.String())
 	if err != nil {
-		return nil, invalid("the SQL Server settings are malformed")
+		return msdsn.Config{}, invalid("the SQL Server settings are malformed")
 	}
 	cfg.TLSConfig, cfg.TrustServerCertificate = s.tlsConfig(), false
+	if s.DisableTLS {
+		cfg.TLSConfig = &tls.Config{ServerName: s.Host, MinVersion: tls.VersionTLS12, InsecureSkipVerify: true} //nolint:gosec // the login's TLS only, for a server whose certificate can't be verified
+	}
+	return cfg, nil
+}
+
+// open is one connection to the server, as sqlserverConfig sets it up.
+func (k *sqlserverKind) open(s DatabaseSettings, password string) (*sql.DB, error) {
+	cfg, err := sqlserverConfig(s, password)
+	if err != nil {
+		return nil, err
+	}
 	connector := mssql.NewConnectorConfig(cfg)
 	connector.Dialer = sqlserverDialer{guard: k.guard, host: s.Host}
 	db := sql.OpenDB(connector)

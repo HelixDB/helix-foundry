@@ -3908,6 +3908,18 @@ function prepareDatabase(
   ];
   if (c.ca && !c.ca.includes("-----BEGIN CERTIFICATE-----"))
     return invalid("the CA certificate is not a PEM certificate");
+  // The site names cursor columns for SQL Server only, which follows
+  // tables by them; the WFE checks them as Snowflake's.
+  const cursorColumns: Record<string, string> = {};
+  for (const [table, column] of Object.entries(c.cursorColumns || {})) {
+    const [t, col] = [table.trim(), column.trim()];
+    if (!t || !col) continue;
+    if (tables.length && !tables.includes(t))
+      return invalid(
+        `cursor column ${col} names table ${t}, which is not chosen`,
+      );
+    cursorColumns[t] = col;
+  }
   return {
     host,
     port,
@@ -3917,6 +3929,7 @@ function prepareDatabase(
     ...(tables.length ? { tables } : {}),
     ...(c.disableTls ? { disableTls: true } : {}),
     ...(c.ca ? { ca: c.ca } : {}),
+    ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
   };
 }
 

@@ -476,14 +476,17 @@ GRANT SELECT ON SCHEMA::dbo TO foundry_readonly;`}</pre>
       <p>
         Enter the host name alone: for a named instance, give its TCP port. To
         read a table’s changes instead of all of it on every sync, give it a{" "}
-        <code>rowversion</code> column, which SQL Server updates on every write.
-        A database with snapshot isolation allowed is read at one moment per
-        table.
+        <code>rowversion</code> column, which SQL Server updates on every write,
+        and name it under Connection options › Cursor columns. A database with
+        snapshot isolation allowed is read at one moment per table.
       </p>
       <p>
-        SQL Server’s default certificate is self-signed: paste it as the CA
-        certificate under Connection options, or choose No TLS on a private
-        network.
+        Helix verifies the server’s certificate, so give SQL Server one for its
+        host name (in its subject alternative names), from a public CA or your
+        own, and paste your CA under Connection options. The certificate SQL
+        Server makes for itself when it has none can’t be verified, and is made
+        again at every restart. Without one, choose “No TLS but the login’s”:
+        the password is encrypted, but nothing is verified and the data isn’t.
       </p>
       <DatabaseReach />
     </>

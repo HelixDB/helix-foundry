@@ -785,6 +785,7 @@ function responseConfig(
     tables: d.tables || [],
     disableTls: !!d.disableTls,
     ca: d.ca || "",
+    ...(d.cursorColumns ? { cursorColumns: d.cursorColumns } : {}),
   };
   return { [kind]: db } as ConnectorConfig;
 }

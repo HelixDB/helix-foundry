@@ -1927,6 +1927,17 @@ describe("testing and creating", () => {
       },
     });
     expect(created.secretHint).toBe("password set");
+    // Cursor columns, which SQL Server follows tables by, are kept.
+    const followed = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Followed",
+        config: ms({ cursorColumns: { " orders ": " rv ", x: " " } }),
+      }),
+    ).connector;
+    expect(followed.config.sqlserver.cursorColumns).toEqual({ orders: "rv" });
+    expect(
+      test(ms({ tables: ["orders"], cursorColumns: { audit: "rv" } })).message,
+    ).toBe("cursor column rv names table audit, which is not chosen");
     expect(
       refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: ms() }))
         .message,

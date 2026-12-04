@@ -962,6 +962,8 @@ export type ConnectionForm =
       schema: string;
       tls: "verify" | "disable";
       ca: string;
+      // "TABLE COLUMN", one per line; SQL Server only.
+      cursorColumns: string;
     }
   | {
       kind: "atlassian";
@@ -1073,6 +1075,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         schema: "",
         tls: "verify",
         ca: "",
+        cursorColumns: "",
       };
     case "snowflake":
       return {
@@ -1214,6 +1217,9 @@ export function formFromConfig(
         schema: DATABASE_DEFAULTS[form.kind].schema ? d.schema || "" : "",
         tls: d.disableTls ? "disable" : "verify",
         ca: d.ca || "",
+        cursorColumns: Object.entries(d.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
       };
     }
     case "snowflake": {
@@ -1313,15 +1319,16 @@ export function databuddyWebsites(text: string): string[] {
 }
 
 /**
- * The cursor columns a Snowflake form names: a line per table, its
- * SCHEMA.TABLE and the column, apart by spaces, a colon or an equals sign.
- * A line without both is left out; the WFE checks the rest.
+ * The cursor columns a Snowflake or SQL Server form names: a line per table
+ * (Snowflake's SCHEMA.TABLE, SQL Server's table in the schema) and the
+ * column, apart by spaces, a colon or an equals sign. A line without both is
+ * left out; the WFE checks the rest.
  *
  * @example
- * snowflakeCursorColumns("SALES.ORDERS UPDATED_AT\nSALES.ITEMS: ID\nnope");
+ * parseCursorColumns("SALES.ORDERS UPDATED_AT\nSALES.ITEMS: ID\nnope");
  * // { "SALES.ORDERS": "UPDATED_AT", "SALES.ITEMS": "ID" }
  */
-export function snowflakeCursorColumns(text: string): Record<string, string> {
+export function parseCursorColumns(text: string): Record<string, string> {
   return Object.fromEntries(
     text
       .split("\n")
@@ -1449,6 +1456,8 @@ export function toConfig(
     case "postgres":
     case "mysql":
     case "sqlserver": {
+      const cursorColumns =
+        form.kind === "sqlserver" ? parseCursorColumns(form.cursorColumns) : {};
       const db: DatabaseConnectorConfig = {
         host: form.host.trim(),
         port: Number(form.port) || 0,
@@ -1462,6 +1471,7 @@ export function toConfig(
         ...(tables.length ? { tables } : {}),
         ...(form.tls === "disable" ? { disableTls: true } : {}),
         ...(form.ca.trim() ? { ca: form.ca } : {}),
+        ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
       };
       return form.kind === "postgres"
         ? { postgres: db }
@@ -1471,7 +1481,7 @@ export function toConfig(
     }
     case "snowflake": {
       const schemas = form.schemas.split(/[\s,]+/).filter(Boolean),
-        cursorColumns = snowflakeCursorColumns(form.cursorColumns),
+        cursorColumns = parseCursorColumns(form.cursorColumns),
         role = form.role.trim();
       return {
         snowflake: {

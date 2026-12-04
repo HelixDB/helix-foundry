@@ -799,6 +799,10 @@ export type DatabaseConnectorConfig = {
   disableTls?: boolean;
   // PEM bundle trusted besides the system roots.
   ca?: string;
+  // Table to the column its application updates on every write; a change
+  // sync reads only rows past the column's last value. The site sets it for
+  // SQL Server only.
+  cursorColumns?: Record<string, string>;
 };
 /**
  * v1SnowflakeConnectorConfig: one database's tables through the SQL API, as

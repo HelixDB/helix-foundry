@@ -351,11 +351,25 @@ function details(
       {
         label: "Encryption",
         value: d.disableTls
-          ? "No TLS"
+          ? c.kind === "sqlserver"
+            ? "No TLS but the login’s, unverified"
+            : "No TLS"
           : d.ca
             ? "TLS, verified with your CA"
             : "TLS, verified",
       },
+      ...(c.kind === "sqlserver"
+        ? [
+            {
+              label: "Cursor columns",
+              value: Object.entries(d.cursorColumns || {}).length
+                ? Object.entries(d.cursorColumns || {})
+                    .map(([t, col]) => `${t}.${col}`)
+                    .join(", ")
+                : "None: every sync reads every table",
+            },
+          ]
+        : []),
     );
   if (config && "snowflake" in config) {
     const s = config.snowflake,
