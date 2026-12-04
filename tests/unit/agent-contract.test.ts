@@ -21,8 +21,8 @@ import { draftFromTables } from "../../mock/routes/ontology-agent";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the vendored agent contract", () => {
-  it("is 4.37.0, the engine whose Revise binds a new column of a mapped table", () => {
-    expect(AGENT_CONTRACT_VERSION).toBe("4.37.0 sha256:eb5ebdea8d1f2417");
+  it("is 4.38.0, the engine whose aggregates take dates' least and greatest and group by calendar period", () => {
+    expect(AGENT_CONTRACT_VERSION).toBe("4.38.0 sha256:7b6d3c78d47f6abf");
   });
 
   it("takes asked_at for as_of, and refuses as_of", () => {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
+	protoschemas "github.com/helixdb/helix-foundry/backend/pb/proto"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1268,4 +1269,74 @@ func TestGetLoadSaysWhatTheModelLeftUnread(t *testing.T) {
 			assert.Contains(t, mustJSON(t, tool.OutputSchema), "is not complete")
 		}
 	}
+}
+
+// The read guide is an index of kinds and a section a kind: each, as a tool result's text
+// (the untrusted notice, then its JSON), fits the 16 KiB Founder reads of one result, which
+// the whole guide doesn't, and together the sections hold every definition ReadItem uses.
+func TestTheReadGuideFitsOneResultPerKind(t *testing.T) {
+	s := &Service{}
+	const founderReads = 16 << 10
+	read := func(kind string) (FoundryReadGuideOutput, int) {
+		t.Helper()
+		result, _, err := s.Run(context.Background(), "helix_foundry_read_guide", func(ctx context.Context, call *Call) (any, int, error) {
+			return s.FoundryReadGuide(ctx, nil, call, FoundryReadGuideInput{Kind: kind})
+		})
+		require.NoError(t, err)
+		var texts []string
+		for _, c := range result.Content {
+			texts = append(texts, c.(*mcp.TextContent).Text)
+		}
+		var out FoundryReadGuideOutput
+		require.NoError(t, json.Unmarshal([]byte(texts[len(texts)-1]), &out))
+		return out, len(strings.Join(texts, "\n"))
+	}
+	index, size := read("")
+	assert.LessOrEqual(t, size, founderReads, "the index")
+	assert.Nil(t, index.Schema)
+	kinds := []string{}
+	for _, k := range index.Kinds {
+		assert.NotEmpty(t, k.Description, k.Kind)
+		kinds = append(kinds, k.Kind)
+	}
+	assert.ElementsMatch(t, ontologyagent.ReadKinds, kinds)
+	var request struct {
+		Defs map[string]any `json:"$defs"`
+	}
+	require.NoError(t, json.Unmarshal(protoschemas.OntologyAgentReadRequest, &request))
+	used := map[string]bool{}
+	for _, kind := range ontologyagent.ReadKinds {
+		section, size := read(kind)
+		assert.LessOrEqual(t, size, founderReads, kind)
+		assert.Equal(t, kind, section.Kind)
+		schema := section.Schema.(map[string]any)
+		assert.Contains(t, schema["properties"], kind)
+		assert.Equal(t, []any{kind}, schema["required"])
+		for name := range schema["$defs"].(map[string]any) {
+			used[name] = true
+			// Every definition a section refers to is in it.
+			for _, ref := range SchemaRefs(schema["$defs"].(map[string]any)[name]) {
+				assert.Contains(t, schema["$defs"], ref, "%s: %s", kind, name)
+			}
+		}
+	}
+	// Every definition ReadItem reaches is in some section.
+	pending := SchemaRefs(request.Defs["ReadItem"])
+	for len(pending) > 0 {
+		name := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if !used[name] {
+			t.Errorf("%s is in no section", name)
+		}
+		if _, seen := used["walked:"+name]; seen {
+			continue
+		}
+		used["walked:"+name] = true
+		pending = append(pending, SchemaRefs(request.Defs[name])...)
+	}
+	_, _, err := s.FoundryReadGuide(context.Background(), nil, nil, FoundryReadGuideInput{Kind: "rows"})
+	var refused detailedToolError
+	require.ErrorAs(t, err, &refused)
+	assert.Equal(t, errCodeInvalidArguments, refused.code)
+	assert.Contains(t, refused.message, "query")
 }
