@@ -319,6 +319,9 @@ type Endpoints struct {
 	// people to install Helix Foundry's GitHub App
 	// (foundry.connectors.github_app_install_url); empty names no link.
 	GitHubAppInstall string
+	// Salesforce replaces every Salesforce org's My Domain in tests; empty
+	// sends each connector's requests to its own org.
+	Salesforce string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -371,6 +374,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&postgresKind{guard: guard},
 		&mysqlKind{guard: guard},
 		files,
+		&salesforceKind{org: endpoints.Salesforce, http: guard.HTTPClient()},
 		&eventsKind{pushed},
 	}}
 }

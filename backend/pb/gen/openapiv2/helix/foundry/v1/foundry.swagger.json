@@ -8707,6 +8707,9 @@
         },
         "attio": {
           "$ref": "#/definitions/v1AttioConnectorConfig"
+        },
+        "salesforce": {
+          "$ref": "#/definitions/v1SalesforceConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -8767,7 +8770,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, postgres, mysql, s3 or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, postgres, mysql, s3, events or salesforce."
         },
         "displayName": {
           "type": "string"
@@ -16149,6 +16152,24 @@
           "type": "string"
         }
       }
+    },
+    "v1SalesforceConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "myDomain": {
+          "type": "string",
+          "description": "The org's My Domain URL, https://\u003cname\u003e.my.salesforce.com (or\n.sandbox.my.salesforce.com, .develop.my.salesforce.com, …)."
+        },
+        "consumerKey": {
+          "type": "string",
+          "description": "The External Client App's consumer key."
+        },
+        "consumerSecret": {
+          "type": "string",
+          "description": "The External Client App's consumer secret; write-only."
+        }
+      },
+      "description": "SalesforceConnectorConfig reads a Salesforce org through the REST API,\nsigned in with the client credentials flow of an External Client App the\ncustomer makes: its standard CRM objects (accounts, contacts, leads,\nopportunities, cases, …) and every custom object, as far as the app's Run\nAs user may read them."
     },
     "v1SetFoundryAccessGrantsResponse": {
       "type": "object",
