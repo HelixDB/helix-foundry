@@ -221,13 +221,26 @@ export type Span = { start?: number; end?: number };
 export type Placed = { x: number; width: number };
 
 /**
+ * How wide pills are and how far apart: each at least `min` px, or its
+ * own width in `widths` (what its title needs); `gap` after the step before
+ * it, and `fork` (else `gap`) after the step a branch leaves from, room for
+ * the wire that bends into the branch.
+ */
+export type PillSizes = {
+  min: number;
+  gap: number;
+  fork?: number;
+  widths?: ReadonlyMap<string, number>;
+};
+
+/**
  * Places each step's pill on a track `width` px wide that runs from `from`
  * to `to` (ms): at its start, as long as it ran (a live one up to `to`), at
- * least `min` px; never before the end of the step before it on its lane,
- * the step it branched from, or the steps that meet in it, plus `gap`, so
- * steps that took no time still read one after another. A step not reached
- * yet, or on a branch not taken, follows them. Returns the places and how
- * wide they reach, which may be past `width`.
+ * least its least width (`PillSizes`); never before the end of the step
+ * before it on its lane, the step it branched from, or the steps that meet
+ * in it, plus their gap, so steps that took no time still read one after
+ * another. A step not reached yet, or on a branch not taken, follows them.
+ * Returns the places and how wide they reach, which may be past `width`.
  */
 export function placeSteps(
   spec: AutomationSpec,
@@ -235,7 +248,7 @@ export function placeSteps(
   lanes: Lane[],
   spans: ReadonlyMap<string, Span>,
   axis: { from: number; to: number; width: number },
-  { min, gap }: { min: number; gap: number },
+  { min, gap, fork = gap, widths }: PillSizes,
 ): { places: Map<string, Placed>; extent: number } {
   const span = Math.max(1, axis.to - axis.from),
     px = (t: number) => Math.max(0, ((t - axis.from) / span) * axis.width);
@@ -254,15 +267,16 @@ export function placeSteps(
       head = lane.nodes[0] === id && lane.from;
     const after = Math.max(
       cursor.get(lane.id) ?? 0,
-      head ? ends(lane.from!) : 0,
+      head ? ends(lane.from!) - gap + fork : 0,
       ...(ins.length > 1 ? ins.map(ends) : [0]),
     );
     const s = spans.get(id),
+      least = widths?.get(id) ?? min,
       start = s?.start === undefined ? after : Math.max(px(s.start), after),
       width =
         s?.start === undefined
-          ? min
-          : Math.max(min, px(s.end ?? axis.to) - px(s.start));
+          ? least
+          : Math.max(least, px(s.end ?? axis.to) - px(s.start));
     places.set(id, { x: start, width });
     cursor.set(lane.id, start + width + gap);
   }
@@ -276,7 +290,7 @@ export function placeSteps(
 /**
  * Places the steps as `placeSteps` does, on a time axis narrowed until
  * their pills fit in `width`, so steps pushed past the run's end by the
- * `min` width and `gap` of those before them still show; at most to half
+ * least widths and gaps of those before them still show; at most to half
  * of `width`, past which the track scrolls. Returns the places, how wide
  * they reach (at least `width`) and `scale`, the px the time axis spans.
  * Each try narrows it by what the last overshot, which the pills placed
@@ -288,7 +302,7 @@ export function fitSteps(
   lanes: Lane[],
   spans: ReadonlyMap<string, Span>,
   axis: { from: number; to: number; width: number },
-  sizes: { min: number; gap: number },
+  sizes: PillSizes,
 ): { places: Map<string, Placed>; extent: number; scale: number } {
   const floor = axis.width / 2,
     place = (scale: number) =>

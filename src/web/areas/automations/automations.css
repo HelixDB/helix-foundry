@@ -2255,6 +2255,11 @@
   stroke: var(--hf-info);
   stroke-width: 1;
 }
+.au-timeline-end-line {
+  stroke: var(--hf-border-strong);
+  stroke-dasharray: 2 3;
+  stroke-width: 1;
+}
 .au-lane-line path {
   fill: none;
   stroke: var(--au-lane);
@@ -2271,7 +2276,7 @@
 }
 .au-lane-label {
   position: absolute;
-  max-width: 200px;
+  top: 0;
   overflow: hidden;
   color: var(--hf-text-2);
   font-size: var(--hf-text-xs);
@@ -2373,7 +2378,8 @@
   color: var(--hf-muted);
 }
 .au-fork {
-  position: absolute;
+  flex: none;
+  margin-left: auto;
   padding: 0 4px;
   border-radius: var(--hf-radius-sm);
   background: var(--hf-sunken);
@@ -2424,6 +2430,9 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+.au-spend-step > svg {
+  flex: none;
 }
 .au-spend-step span {
   overflow: hidden;

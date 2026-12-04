@@ -1865,9 +1865,10 @@ test("the Board shows a workflow's last run beside it, the Timeline lays a run o
       name: /^If the answer is yes, Done, .*1 of 2 branches taken$/,
     }),
   ).toBeVisible();
+  // Only the Founder step spends, so only it has a row.
   await expect(
     timeline.getByRole("region", { name: "Spend" }).getByRole("meter"),
-  ).toHaveCount(4);
+  ).toHaveCount(1);
   // Run now keeps the Timeline.
   await page.getByRole("button", { name: "Run now" }).click();
   await expect(page).toHaveURL(/\/runs\/arun_[^?]+\?view=timeline$/);

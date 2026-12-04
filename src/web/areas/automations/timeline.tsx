@@ -49,8 +49,8 @@ import {
 // long as it ran. Steps run one after another, so lanes never overlap; a
 // branch the run didn't take is a dashed lane, "Not taken", and a step that
 // leads to several says how many it took. To the workflow's owner, a
-// Founder step's pill splits into its tool calls. Under it, what each step
-// spent of the run. A pill selects its step, as the canvas does.
+// Founder step's pill splits into its tool calls. Under it, what its
+// Founder steps spent of the run. A pill selects its step, as the canvas does.
 
 /** Each lane's height, the axis's, and where a pill sits in its lane, in px. */
 const LANE = 52,
@@ -59,13 +59,25 @@ const LANE = 52,
   PILL = 26,
   PAD = 16;
 /**
- * A pill is at least this wide, so its title starts to read, and this far
- * from the one before it.
+ * A pill is as wide as its title (and a lane's first, its lane's label)
+ * needs, from `MIN` to `MAX`; `GAP` from the one before it, and `FORK` from
+ * the step its branch leaves, room for the wire bending into it.
  */
 const MIN = 96,
-  GAP = 6;
-/** The most a lane's label takes, as its CSS max-width. */
-const LABEL = 200;
+  MAX = 240,
+  GAP = 6,
+  FORK = 32;
+/**
+ * Helix Mono's advance at the pill's and label's 11px, and what a pill
+ * adds to its title (padding, border, icon and gap) and a label to its
+ * text (its swatch), in px: Helix Mono sets all text, so a title's width is
+ * its length.
+ */
+const CH = 7,
+  PILL_CHROME = 36,
+  LABEL_CHROME = 16;
+const forkText = (f: { taken: number; total: number }) =>
+  `${f.taken}/${f.total} taken`;
 
 const laneY = (i: number) => AXIS + i * LANE + PILL_TOP + PILL / 2;
 
@@ -123,15 +135,6 @@ export function Timeline({
         return [id, s && states.get(id) !== "skipped" ? spanOf(s) : {}];
       }),
     );
-  // The axis narrows so steps that took no time still fit by its end.
-  const { places, extent, scale } = fitSteps(
-    spec,
-    order,
-    lanes,
-    spans,
-    { from, to, width },
-    { min: MIN, gap: GAP },
-  );
   const forks = forkCounts(lanes, states),
     elapsed = runDuration(run, now),
     // Runs that took under a second say nothing of how long one takes.
@@ -147,6 +150,36 @@ export function Timeline({
         : l.branch === "false"
           ? "Otherwise"
           : `Branch ${l.id}`;
+  const laneText = (l: Lane) =>
+    laneState(l, states) === "not_taken" ? `${label(l)} · Not taken` : label(l);
+  // Each pill as wide as its title, its fork count and, first on its lane,
+  // the lane's label need.
+  const widths = new Map(
+    order.map((id): [string, number] => {
+      const lane = lanes[laneOf.get(id) ?? 0]!,
+        fork = forks.get(id),
+        title =
+          states.get(id) === "skipped"
+            ? "Not taken"
+            : stepTitle(byId.get(id)!, names, email, "brief");
+      const own =
+          PILL_CHROME +
+          CH * title.length +
+          (fork ? CH * forkText(fork).length + 14 : 0),
+        head =
+          lane.nodes[0] === id ? LABEL_CHROME + CH * laneText(lane).length : 0;
+      return [id, Math.min(MAX, Math.max(MIN, own, head))];
+    }),
+  );
+  // The axis narrows so steps that took no time still fit by its end.
+  const { places, extent, scale } = fitSteps(
+    spec,
+    order,
+    lanes,
+    spans,
+    { from, to, width },
+    { min: MIN, gap: GAP, fork: FORK, widths },
+  );
   const px = (t: number) => ((t - from) / Math.max(1, to - from)) * scale;
 
   return (
@@ -205,14 +238,16 @@ export function Timeline({
               laneOf={laneOf}
               states={states}
               nowX={live ? PAD + px(now) : undefined}
+              // Where the run ended, when steps that took no time follow
+              // past it.
+              endX={!live && extent > scale + 1 ? PAD + scale : undefined}
               height={AXIS + lanes.length * LANE}
             />
           )}
           {width > 0 &&
             lanes.map((l) => {
               const state = laneState(l, states),
-                first = places.get(l.nodes[0]!)!,
-                fork = l.from && places.get(l.from);
+                first = places.get(l.nodes[0]!)!;
               return (
                 <div
                   key={l.id}
@@ -235,22 +270,12 @@ export function Timeline({
                 >
                   <span
                     className="au-lane-label"
-                    style={
-                      // Over its first step; where that leaves it no room, a
-                      // branch's ends left of the wire from its fork.
-                      first.x + LABEL <= extent || !fork
-                        ? {
-                            left:
-                              PAD +
-                              Math.min(first.x, Math.max(0, extent - LABEL)),
-                            top: 0,
-                          }
-                        : {
-                            right: extent + PAD - (fork.x + fork.width - 8),
-                            top: 0,
-                            textAlign: "right",
-                          }
-                    }
+                    // Over its first step, which is as wide as it needs, so
+                    // it never reaches back over the wire from its fork.
+                    style={{
+                      left: PAD + first.x,
+                      maxWidth: Math.max(first.width, extent - first.x),
+                    }}
                   >
                     {label(l)}
                     {state === "not_taken" && (
@@ -280,7 +305,12 @@ export function Timeline({
       </div>
       <Spend
         run={run}
-        order={order.filter((id) => byId.get(id)!.kind !== "trigger")}
+        // Only Founder steps spend: the others would be empty rows.
+        order={order.filter(
+          (id) =>
+            byId.get(id)!.kind === "assistant" ||
+            Number(steps.get(id)?.usdMicros || 0) > 0,
+        )}
         byId={byId}
         steps={steps}
         laneOf={laneOf}
@@ -295,7 +325,8 @@ export function Timeline({
  * The lanes' lines and where they branch and meet: a line through each
  * lane's pills (dashed where not taken or not reached), a curve from the
  * step a lane branched from to its first, and from its last to where it
- * meets the lane it came from.
+ * meets the lane it came from; now, while the run is live, and where it
+ * ended, when steps that took no time follow past it.
  */
 function Curves({
   lanes,
@@ -303,6 +334,7 @@ function Curves({
   laneOf,
   states,
   nowX,
+  endX,
   height,
 }: {
   lanes: Lane[];
@@ -310,6 +342,7 @@ function Curves({
   laneOf: ReadonlyMap<string, number>;
   states: ReadonlyMap<string, StepState>;
   nowX?: number;
+  endX?: number;
   height: number;
 }) {
   const at = (id: string) => places.get(id)!,
@@ -332,6 +365,15 @@ function Curves({
           className="au-timeline-now-line"
           x1={nowX}
           x2={nowX}
+          y1={AXIS - 4}
+          y2={height}
+        />
+      )}
+      {endX !== undefined && (
+        <line
+          className="au-timeline-end-line"
+          x1={endX}
+          x2={endX}
           y1={AXIS - 4}
           y2={height}
         />
@@ -416,37 +458,31 @@ function Pill({
     .filter(Boolean)
     .join(", ");
   return (
-    <>
-      <button
-        type="button"
-        className={cx("au-pill", `is-${state}`, selected && "is-selected")}
-        style={{ left: PAD + place.x, top, width: place.width }}
-        aria-label={said}
-        aria-pressed={selected}
-        title={said}
-        onClick={onSelect}
-      >
-        {node.kind === "assistant" && step?.turnId && place.width >= 120 ? (
-          <ToolPills turnId={step.turnId} title={title} now={now} />
-        ) : (
-          <>
-            <Icon size={12} aria-hidden />
-            <span className="au-pill-text">
-              {state === "skipped" ? "Not taken" : title}
-            </span>
-          </>
-        )}
-      </button>
+    <button
+      type="button"
+      className={cx("au-pill", `is-${state}`, selected && "is-selected")}
+      style={{ left: PAD + place.x, top, width: place.width }}
+      aria-label={said}
+      aria-pressed={selected}
+      title={said}
+      onClick={onSelect}
+    >
+      {node.kind === "assistant" && step?.turnId && place.width >= 120 ? (
+        <ToolPills turnId={step.turnId} title={title} now={now} />
+      ) : (
+        <>
+          <Icon size={12} aria-hidden />
+          <span className="au-pill-text">
+            {state === "skipped" ? "Not taken" : title}
+          </span>
+        </>
+      )}
       {fork && (
-        <span
-          className="au-fork"
-          style={{ left: PAD + place.x + place.width + 2, top: top - 14 }}
-          aria-hidden
-        >
-          {fork.taken}/{fork.total} taken
+        <span className="au-fork" aria-hidden>
+          {forkText(fork)}
         </span>
       )}
-    </>
+    </button>
   );
 }
 
@@ -492,8 +528,9 @@ function ToolPills({
 }
 
 /**
- * What each step spent of the run: a bar per step against the run's total,
- * a Founder step's with its tokens to whoever may see its output.
+ * What each step spent of the run: a bar per step that spends (only Founder
+ * steps do) against the run's total, with its tokens to whoever may see its
+ * output.
  */
 function Spend({
   run,
@@ -527,46 +564,48 @@ function Spend({
             : "Nothing spent: only Founder steps spend"}
         </span>
       </div>
-      <ul className="au-spend-rows">
-        {rows.map((r) => {
-          const Icon = nodeIcon(byId.get(r.id)!),
-            tokens = stepUsage(steps.get(r.id))?.tokens;
-          return (
-            <li
-              key={r.id}
-              className={cx(r.micros === 0 && "is-none")}
-              style={
-                {
-                  "--au-lane": `var(--hf-chart-${((laneOf.get(r.id) ?? 0) % 6) + 1})`,
-                } as CSSProperties
-              }
-            >
-              <span className="au-spend-step">
-                <Icon size={12} aria-hidden />
-                <span className="au-spend-label">
-                  <span>
-                    {stepTitle(byId.get(r.id)!, names, email, "brief")}
-                  </span>
-                  {tokens && <small>{tokens}</small>}
-                </span>
-              </span>
-              <span
-                className="au-spend-bar"
-                role="meter"
-                aria-label="Share of the run’s spend"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(r.share * 100)}
+      {rows.length > 0 && (
+        <ul className="au-spend-rows">
+          {rows.map((r) => {
+            const Icon = nodeIcon(byId.get(r.id)!),
+              tokens = stepUsage(steps.get(r.id))?.tokens;
+            return (
+              <li
+                key={r.id}
+                className={cx(r.micros === 0 && "is-none")}
+                style={
+                  {
+                    "--au-lane": `var(--hf-chart-${((laneOf.get(r.id) ?? 0) % 6) + 1})`,
+                  } as CSSProperties
+                }
               >
-                <span style={{ width: `${r.share * 100}%` }} />
-              </span>
-              <span className="au-spend-usd">
-                {r.micros > 0 ? usdText(String(r.micros)) : "–"}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+                <span className="au-spend-step">
+                  <Icon size={12} aria-hidden />
+                  <span className="au-spend-label">
+                    <span>
+                      {stepTitle(byId.get(r.id)!, names, email, "brief")}
+                    </span>
+                    {tokens && <small>{tokens}</small>}
+                  </span>
+                </span>
+                <span
+                  className="au-spend-bar"
+                  role="meter"
+                  aria-label="Share of the run’s spend"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(r.share * 100)}
+                >
+                  <span style={{ width: `${r.share * 100}%` }} />
+                </span>
+                <span className="au-spend-usd">
+                  {r.micros > 0 ? usdText(String(r.micros)) : "–"}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }

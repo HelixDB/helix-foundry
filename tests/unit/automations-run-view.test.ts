@@ -304,6 +304,39 @@ describe("the time axis", () => {
     expect(extent).toBe(1000);
   });
 
+  it("keeps a pill as wide as its title needs, and a branch clear of its fork", () => {
+    const lanes = runLanes(branching, branchingOrder);
+    const { places, extent } = placeSteps(
+      branching,
+      branchingOrder,
+      lanes,
+      spans([
+        ["start", { start: 0, end: 0 }],
+        ["ask", { start: 10_000, end: 60_000 }],
+        ["check", { start: 60_000, end: 60_000 }],
+        ["tell", { start: 60_000, end: 60_000 }],
+        ["load", { start: 60_000, end: 60_000 }],
+      ]),
+      axis,
+      {
+        min: 20,
+        gap: 4,
+        fork: 30,
+        widths: new Map([
+          ["ask", 600],
+          ["tell", 80],
+        ]),
+      },
+    );
+    // Wider than it ran, for its title.
+    expect(places.get("ask")).toEqual({ x: 100, width: 600 });
+    expect(places.get("check")).toEqual({ x: 704, width: 20 });
+    // `fork` after the step it branched from, not `gap`.
+    expect(places.get("tell")).toEqual({ x: 754, width: 80 });
+    expect(places.get("load")).toEqual({ x: 754, width: 20 });
+    expect(extent).toBe(1000);
+  });
+
   it("runs a live step up to now, and puts steps not reached after it", () => {
     const lanes = runLanes(joining, joiningOrder);
     const { places, extent } = placeSteps(
