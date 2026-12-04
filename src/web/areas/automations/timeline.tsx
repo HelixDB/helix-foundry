@@ -144,7 +144,7 @@ export function Timeline({
     s = RUN_STATUS[run.status || "queued"];
   const label = (l: Lane) =>
     l.id === 0
-      ? automation.name
+      ? automation.name || "Workflow"
       : l.branch === "true"
         ? "When met"
         : l.branch === "false"
