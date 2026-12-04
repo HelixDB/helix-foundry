@@ -212,7 +212,11 @@ func LoadRefusal(v *model.OntologyVersion) (string, error) {
 //     generation's id as the session. A generation the agent has asked
 //     nothing of sends a start: the goal is the brief, with the sources the
 //     ontology's current version wasn't drafted from named (NewSources),
-//     and the request id is the generation's. One whose questions were
+//     and the request id is the generation's. When that version (its base,
+//     Input.BaseVersionID) is a finished agent draft (FinishedDraft), the
+//     start builds on it (BaseOf), so the draft keeps its items and changes
+//     what the brief needs; otherwise, or if the agent refuses that base
+//     (invalid_input), it drafts from the sources alone. One whose questions were
 //     answered (gen.Questions.Answers) sends the asking turn's state
 //     (gen.TurnState) and feedback on the draft revision asked of, with the
 //     answers, as request id "<generation>.<revision>". The call ends at the
@@ -228,6 +232,11 @@ func LoadRefusal(v *model.OntologyVersion) (string, error) {
 // Every failure is an ontologygen.Failure; tokens are set even then, from the
 // agent's last usage event.
 func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration) (ontologygen.Result, error) {
+	return g.run(ctx, gen, true)
+}
+
+// run is Run, building on gen's base version only when extend is set.
+func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, extend bool) (ontologygen.Result, error) {
 	result := ontologygen.Result{Format: model.OntologyFormatAgentBundle}
 	infoCtx, cancelInfo := context.WithTimeout(ctx, agentReadyWait)
 	info, err := g.Agent.Info(infoCtx)
@@ -287,8 +296,12 @@ func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration) (ont
 		if gen.Goal != nil && *gen.Goal != "" {
 			start = Start{Workflow: *gen.Goal, Goals: []string{*gen.Goal}}
 		}
-		if drafted, ok := g.draftedFrom(ctx, gen); ok {
+		baseVersion, drafted, ok := g.draftedFrom(ctx, gen)
+		if ok {
 			start.Workflow += NewSourcesBrief(NewSources(sources, drafted))
+		}
+		if extend && baseVersion != nil {
+			start.Base = g.base(ctx, gen, baseVersion)
 		}
 		request.Input = start
 	}
@@ -361,7 +374,15 @@ func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration) (ont
 		return result, &ontologygen.Failure{Message: "the ontology agent could not read a synced table; Helix will retry",
 			Err: fmt.Errorf("source %s unavailable", turn.Status.Source)}
 	case StatusInvalidInput:
-		return result, &ontologygen.Failure{Message: "the ontology agent refused the request", Permanent: true}
+		if start, ok := request.Input.(Start); ok && start.Base != nil {
+			// A refused base would otherwise fail every regeneration: draft
+			// from the sources, as before bases, and say why in the logs.
+			log.From(ctx).Error("the ontology agent refused the base version; drafting from the sources alone",
+				"generation", gen.ID, "base", gen.Input.BaseVersionID, "invalid", turn.Status.Invalid)
+			return g.run(ctx, gen, false)
+		}
+		return result, &ontologygen.Failure{Message: "the ontology agent refused the request", Permanent: true,
+			Err: fmt.Errorf("invalid_input: %s", turn.Status.Invalid)}
 	default:
 		return result, &ontologygen.Failure{Message: "the ontology agent ended a draft's turn as " + string(turn.Status.Kind), Permanent: true}
 	}
@@ -439,29 +460,53 @@ func NewSourcesBrief(fresh []Source) string {
 		strings.Join(ids, ", "), more)
 }
 
-// draftedFrom is the input of the generation that drafted gen's base
-// version, the ontology's current version when gen was requested; false
-// for a first draft, a version no generation drafted, and one that can't be
-// read, whose start names no source as new.
-func (g *Generator) draftedFrom(ctx context.Context, gen *model.OntologyGeneration) (model.OntologyGenerationInput, bool) {
+// base is the bundle a start builds on to extend v, gen's base version
+// (BaseOf); nil when v isn't a finished agent draft (a hand-written
+// definition, or a draft that ran out of budget), whose start drafts from
+// the sources alone.
+func (g *Generator) base(ctx context.Context, gen *model.OntologyGeneration, v *model.OntologyVersion) *Base {
+	def, why, err := FinishedDraft(v)
+	if why != "" {
+		if err != nil {
+			log.From(ctx).Warn("the base version doesn't read; drafting from the sources alone", "generation", gen.ID, "err", err)
+		}
+		return nil
+	}
+	base, err := BaseOf(def)
+	if err != nil {
+		log.From(ctx).Warn("the base version doesn't build; drafting from the sources alone", "generation", gen.ID, "err", err)
+		return nil
+	}
+	return base
+}
+
+// draftedFrom is gen's base version, the ontology's current version when
+// gen was requested (nil for a first draft, or one that can't be read), and
+// the input of the generation that drafted it; false for a first draft, a
+// version no generation drafted, and one that can't be read, whose start
+// names no source as new.
+func (g *Generator) draftedFrom(ctx context.Context, gen *model.OntologyGeneration) (*model.OntologyVersion, model.OntologyGenerationInput, bool) {
 	if gen.Input.BaseVersionID == "" {
-		return model.OntologyGenerationInput{}, false
+		return nil, model.OntologyGenerationInput{}, false
 	}
 	base, err := g.DB.GetOntologyVersion(ctx, gen.OntologyID, gen.Input.BaseVersionID)
-	if err != nil || base.GenerationID == nil {
-		if err != nil && !errors.Is(err, foundrystore.ErrNotFound) {
+	if err != nil {
+		if !errors.Is(err, foundrystore.ErrNotFound) {
 			log.From(ctx).Warn("read the current version failed; the brief names no new source", "generation", gen.ID, "err", err)
 		}
-		return model.OntologyGenerationInput{}, false
+		return nil, model.OntologyGenerationInput{}, false
+	}
+	if base.GenerationID == nil {
+		return base, model.OntologyGenerationInput{}, false
 	}
 	drafted, err := g.DB.GetOntologyGeneration(ctx, gen.OntologyID, *base.GenerationID)
 	if err != nil {
 		if !errors.Is(err, foundrystore.ErrNotFound) {
 			log.From(ctx).Warn("read the current version's generation failed; the brief names no new source", "generation", gen.ID, "err", err)
 		}
-		return model.OntologyGenerationInput{}, false
+		return base, model.OntologyGenerationInput{}, false
 	}
-	return drafted.Input, true
+	return base, drafted.Input, true
 }
 
 // stageDocumentSets writes the newest MaxSetDocuments uploaded documents

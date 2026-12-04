@@ -72,7 +72,9 @@ var foundryOperationDocs = []foundryOperationDoc{
 	{name: "set_current_version", doc: "{version_id, expected_current_version_id}: the current version as you read it, empty when there is none."},
 	{name: "create_load", doc: "{version_id}."},
 	{name: "set_current_load", doc: "{load_id}."},
-	{name: "revise_version", doc: "{version_id, edits, dry_run}: 1 to 100 edits, each {put: {item_id, toml}} with the item's whole TOML (such as item rule.overdue) or {remove: {item_id}}; dry_run previews without storing a version."},
+	{name: "revise_version", doc: "{version_id, edits, dry_run}: 1 to 100 edits, each {put: {item_id, toml}} with the item's whole TOML (such as item rule.overdue) or {remove: {item_id}}; dry_run previews without storing a version. " +
+		"Only document routes (extraction.*), rules, constraints and the People enrichment item are edited; an existing type takes new identifiers and the props People enrichment fills; a new link is the one People enrichment states or one a route reads. " +
+		"No new type, prop from a table or table mapping, and no change to a type or link: generate_ontology builds those on the current version."},
 	{name: "upload_document",
 		doc: "{set_id, name, size_bytes, sha256}: the file's name, ending .md, .markdown, .mdx, .txt, .json, .csv, .tsv, .jsonl, .ndjson, .parquet, .pdf or .vtt; its exact size " +
 			"(at most 1 MiB for Markdown, MDX, text and WebVTT and 3 MiB for the rest, unless the stamp says otherwise); and its lowercase hex SHA-256. " +

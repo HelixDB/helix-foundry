@@ -755,6 +755,67 @@ func TestGenerator(t *testing.T) {
 		}
 	})
 
+	// A new version builds on the current one when that is a finished agent
+	// draft: the start sends it as its base, so the draft keeps its items.
+	t.Run("builds on a current version that is a finished agent draft", func(t *testing.T) {
+		acme, err := json.Marshal(acmeDefinition(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		base, err := BaseOf(acmeDefinition(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent, err := json.Marshal(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		finished := &model.OntologyVersion{ID: "v-1", OntologyID: "ont-1", Format: model.OntologyFormatAgentBundle, Definition: acme}
+		h := newHarness(t, respond(`"done"`))
+		h.store.versions = map[string]*model.OntologyVersion{"v-1": finished}
+		gen := generation()
+		gen.Input.BaseVersionID = "v-1"
+		if _, err := h.generator.Run(ctx, gen); err != nil {
+			t.Fatal(err)
+		}
+		if calls := h.agent.calls(); len(calls) != 1 || !strings.Contains(calls[0], `"base":`+string(sent)) {
+			t.Fatalf("request = %.400s", calls)
+		}
+
+		// A hand-written version, or a draft that ran out of budget, has no
+		// items to keep: the start drafts from the sources alone.
+		for name, v := range map[string]*model.OntologyVersion{
+			"hand-written":  {ID: "v-1", OntologyID: "ont-1", Format: model.OntologyFormatFoundryV1, Definition: json.RawMessage(`{"entities":[]}`)},
+			"out of budget": {ID: "v-1", OntologyID: "ont-1", Format: model.OntologyFormatAgentBundle, Definition: json.RawMessage(`{"status":"budget_exhausted","draft":{},"questions":[]}`)},
+		} {
+			h := newHarness(t, respond(`"done"`))
+			h.store.versions = map[string]*model.OntologyVersion{"v-1": v}
+			if _, err := h.generator.Run(ctx, gen); err != nil {
+				t.Fatal(err)
+			}
+			if call := h.agent.calls()[0]; strings.Contains(call, `"base"`) {
+				t.Fatalf("%s: request = %.400s", name, call)
+			}
+		}
+
+		// A base the agent refuses would fail every regeneration: the
+		// generation drafts from the sources alone instead.
+		h = newHarness(t, respond(`{"invalid_input":{"errors":[{"item":"type.Account","message":"m","hint":"h"}]}}`), respond(`"done"`))
+		h.store.versions = map[string]*model.OntologyVersion{"v-1": finished}
+		if _, err := h.generator.Run(ctx, gen); err != nil {
+			t.Fatal(err)
+		}
+		if calls := h.agent.calls(); len(calls) != 2 || !strings.Contains(calls[0], `"base":`) || strings.Contains(calls[1], `"base"`) {
+			t.Fatalf("requests = %d, first with a base %v, second without %v", len(calls), strings.Contains(calls[0], `"base":`), !strings.Contains(calls[len(calls)-1], `"base"`))
+		}
+
+		// Any other refusal fails for good, with what the agent said.
+		h = newHarness(t, respond(`{"invalid_input":{"errors":[{"message":"bad limits"}]}}`))
+		if f := asFailure(t, func() error { _, err := h.generator.Run(ctx, generation()); return err }()); !f.Permanent || !strings.Contains(f.Err.Error(), "bad limits") {
+			t.Fatalf("failure %+v", f)
+		}
+	})
+
 	t.Run("briefs the agent without a goal", func(t *testing.T) {
 		h := newHarness(t, respond(`"done"`))
 		gen := generation()
