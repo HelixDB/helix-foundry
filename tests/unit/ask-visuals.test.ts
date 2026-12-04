@@ -142,7 +142,7 @@ describe("recorded outputs", () => {
       output({ kind: "count", count: 12 }),
       output({ kind: "aggregate", value: 1250.5, values: 4 }),
       output({ kind: "aggregate", value: null, values: 0 }),
-      // The least or greatest of dates or datetimes (contract 4.37.0).
+      // The least or greatest of dates or datetimes (contract 4.38.0).
       output({ kind: "aggregate", value: "2026-03-14T08:30:00Z", values: 3 }),
       output({
         kind: "grouped_aggregate",

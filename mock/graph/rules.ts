@@ -1333,7 +1333,7 @@ function typedQuery(m: Model, q: Query, view?: View): Answer {
       ? bad(pointer, "groups come 1 to 100 at a time")
       : undefined;
   // A date or a datetime prop's type: only those have calendar periods
-  // and a least or greatest time (contract 4.37.0).
+  // and a least or greatest time (contract 4.38.0).
   const timeTypeOf = (at: number, prop: string) => {
     const t = typeOf(at, prop);
     return t === "date" || t === "datetime" ? t : undefined;
@@ -1703,7 +1703,7 @@ type GroupValue = string | number | boolean | null;
 const DAY = 86_400_000;
 
 /**
- * The calendar period (contract 4.37.0) a held date or datetime is in by
+ * The calendar period (contract 4.38.0) a held date or datetime is in by
  * `bucket`, named as the engine names it (Bucket::period): a datetime by its
  * UTC day, an ISO week by the year of its Thursday, and a date to the month
  * or year its own period, or the bucket's that holds it. Null for anything

@@ -1315,7 +1315,7 @@ describe("the query renderer", () => {
     ).toBe("Rows: position 3");
   });
 
-  it("reads and parses groups by calendar period (contract 4.37.0)", () => {
+  it("reads and parses groups by calendar period (contract 4.38.0)", () => {
     const monthly: OntologyQuery = {
       start: { type: "Invoice" },
       return: {

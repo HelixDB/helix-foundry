@@ -2784,7 +2784,7 @@ export type QueryExpr =
   | { ratio: [string, string] };
 
 /**
- * A calendar period a date or datetime groups by (contract 4.37.0), in UTC,
+ * A calendar period a date or datetime groups by (contract 4.38.0), in UTC,
  * named as its groups' values are: "2026-03-14", "2026-W11", "2026-03",
  * "2026-Q1", "2026". A date coarser than the bucket keeps its own period.
  */
@@ -2839,7 +2839,7 @@ export type OntologyQuery = {
       }
     // The last position when `distinct_at` is null or left out.
     | { count: { distinct_at?: number | null } }
-    // `bucket` (contract 4.37.0) groups a date or datetime by its calendar
+    // `bucket` (contract 4.38.0) groups a date or datetime by its calendar
     // period, in UTC: groups are then period labels in time order.
     | {
         group_count: {
@@ -2952,7 +2952,7 @@ export type QueryOutput = (
     }
   // `value` is null for a mean, least or greatest of no values, and a
   // string for the least or greatest of a date or datetime (contract
-  // 4.37.0), the time as written: a date at its precision, a datetime in
+  // 4.38.0), the time as written: a date at its precision, a datetime in
   // RFC 3339 UTC. `skipped` (contract 4.26.0) counts the entities a
   // computed measure had no value for; left out when none were.
   | {

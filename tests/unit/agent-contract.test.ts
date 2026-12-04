@@ -21,8 +21,8 @@ import { draftFromTables } from "../../mock/routes/ontology-agent";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the vendored agent contract", () => {
-  it("is 4.37.0, the engine whose aggregates take dates' least and greatest and group by calendar period", () => {
-    expect(AGENT_CONTRACT_VERSION).toBe("4.37.0 sha256:a891f6dc238607fe");
+  it("is 4.38.0, the engine whose aggregates take dates' least and greatest and group by calendar period", () => {
+    expect(AGENT_CONTRACT_VERSION).toBe("4.38.0 sha256:7b6d3c78d47f6abf");
   });
 
   it("takes asked_at for as_of, and refuses as_of", () => {
