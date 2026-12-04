@@ -34,13 +34,14 @@
   --hf-space-6: 48px;
   --hf-space-8: 64px;
 
-  /* Square corners everywhere, as on the landing page. Components still name
-     the radius they mean, so the system can soften in one place. */
-  --hf-radius-sm: 0;
-  --hf-radius: 0;
-  --hf-radius-lg: 0;
-  --hf-radius-xl: 0;
-  --hf-radius-pill: 0;
+  /* Soft corners, set here only: components name the radius they mean.
+     sm for chips and small controls, the default for buttons and fields,
+     lg for cards and panels, xl for dialogs and popovers. */
+  --hf-radius-sm: 6px;
+  --hf-radius: 8px;
+  --hf-radius-lg: 12px;
+  --hf-radius-xl: 16px;
+  --hf-radius-pill: 999px;
 
   --hf-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --hf-duration: 160ms;
