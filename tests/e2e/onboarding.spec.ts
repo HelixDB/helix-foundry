@@ -479,7 +479,7 @@ test("leaves the goal to the user when drafting it fails", async ({ page }) => {
 test("says what the 50-table cap needs untick, beside Continue and Generate", async ({
   page,
 }) => {
-  // A synced warehouse of 60 tables beside Acme's Stripe and Shop: more
+  // A synced warehouse of 210 tables beside Acme's Stripe and Shop: more
   // than one draft reads, every synced connector being the default.
   await page.route(
     /\/papi\/v1\/workspaces\/ws_acme\/foundry\/connectors$/,
@@ -494,7 +494,7 @@ test("says what the 50-table cap needs untick, beside Continue and Generate", as
         ...shop,
         id: "conn_e2e_warehouse",
         name: "Warehouse",
-        tables: Array.from({ length: 60 }, (_, i) => ({
+        tables: Array.from({ length: 210 }, (_, i) => ({
           name: `public.t${i + 1}`,
           rowCount: "10",
         })),
@@ -510,11 +510,11 @@ test("says what the 50-table cap needs untick, beside Continue and Generate", as
     count = page.locator(".on-table-count"),
     onward = page.getByRole("button", { name: "Continue" });
   await expect(reason).toHaveText(
-    /^These sources hold (\d+) tables and one draft reads at most 50, table files included\. Untick connectors or sets until it’s 50 or fewer\.$/,
+    /^These sources hold (\d+) tables and one draft reads at most 200, table files included\. Untick connectors or sets until it’s 200 or fewer\.$/,
   );
   const held = Number(/hold (\d+)/.exec((await reason.textContent())!)![1]);
-  expect(held).toBeGreaterThan(60);
-  await expect(count).toHaveText(`${held} of 50 tables`);
+  expect(held).toBeGreaterThan(210);
+  await expect(count).toHaveText(`${held} of 200 tables`);
   await expect(count).toHaveClass(/is-over/);
   await expect(onward).toBeDisabled();
   // Shop and Warehouse are both PostgreSQL, under one choice.
@@ -524,7 +524,7 @@ test("says what the 50-table cap needs untick, beside Continue and Generate", as
     .click();
   await connectors.getByRole("checkbox", { name: /Warehouse/ }).uncheck();
   await expect(reason).toHaveCount(0);
-  await expect(count).toHaveText(`${held - 60} of 50 tables`);
+  await expect(count).toHaveText(`${held - 210} of 200 tables`);
   await expect(count).not.toHaveClass(/is-over/);
   await expect(onward).toBeEnabled();
 
