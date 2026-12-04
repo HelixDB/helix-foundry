@@ -1219,3 +1219,39 @@ func TestAttioConnectorConfig(t *testing.T) {
 		t.Fatal("Prepare took a token that is not 64 characters")
 	}
 }
+
+// A Microsoft 365 connector stores its IDs, sites and OneDrive switch,
+// normalized; its client secret never comes back, and its target is the
+// tenant and app the secret is sent for.
+func TestMicrosoft365ConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	const secret = "abC8Q~0123456789abcdefghijklmnopqrstuv"
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Microsoft365{
+		Microsoft365: &foundryv1.Microsoft365ConnectorConfig{TenantId: "Contoso.onmicrosoft.com", ClientId: "00000000-0000-0000-0000-000000000001",
+			ClientSecret: " " + secret + "\n", Sites: []string{"https://contoso.sharepoint.com/sites/Sales/"}, OneDrive: true}}})
+	if err != nil || kind.Name() != "microsoft365" || kind.DisplayName() != "Microsoft 365" || secretless || src.Secret != secret {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	want := `{"tenant_id":"contoso.onmicrosoft.com","client_id":"00000000-0000-0000-0000-000000000001",` +
+		`"sites":["https://contoso.sharepoint.com/sites/sales"],"one_drive":true}`
+	if err != nil || string(settings) != want || kind.Hint(src.Secret) != "abC…" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("microsoft365", settings)
+	wantConfig := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Microsoft365{Microsoft365: &foundryv1.Microsoft365ConnectorConfig{
+		TenantId: "contoso.onmicrosoft.com", ClientId: "00000000-0000-0000-0000-000000000001",
+		Sites: []string{"https://contoso.sharepoint.com/sites/sales"}, OneDrive: true}}}
+	if err != nil || !proto.Equal(got, wantConfig) || got.GetMicrosoft365().GetClientSecret() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if target, err := kind.(connector.Targeted).Target(settings); err != nil || target != "contoso.onmicrosoft.com/00000000-0000-0000-0000-000000000001" {
+		t.Fatalf("target = %q, %v", target, err)
+	}
+	if _, err := configToProto("microsoft365", json.RawMessage(`{"sites":1}`)); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+	if _, err := kind.Prepare(connector.Source{Secret: "short", Settings: src.Settings}); err == nil {
+		t.Fatal("Prepare took a secret too short to be one")
+	}
+}

@@ -46,7 +46,7 @@ func (k *m365Kind) Start(ctx context.Context, src Source, tables []Table) (Start
 			return Start{}, err
 		}
 		for _, d := range drives {
-			link, err := c.pages(ctx, "/drives/"+url.PathEscape(d.ID)+"/root/delta?token=latest", "the files of drive "+d.ID, m365FilesPermission,
+			link, err := c.pages(ctx, "/drives/"+m365Escape(d.ID)+"/root/delta?token=latest", "the files of drive "+d.ID, m365FilesPermission,
 				func(json.RawMessage) error { return nil })
 			switch {
 			case err != nil:
@@ -243,7 +243,7 @@ func (c *m365Client) folderPath(ctx context.Context, drive m365Drive, id string,
 		return got, nil
 	}
 	var f m365Item
-	err := c.get(ctx, "/drives/"+url.PathEscape(drive.ID)+"/items/"+url.PathEscape(id)+"?$select=id,name,root,parentReference",
+	err := c.get(ctx, "/drives/"+m365Escape(drive.ID)+"/items/"+m365Escape(id)+"?$select=id,name,root,parentReference",
 		"a folder of drive "+drive.ID, m365FilesPermission, &f)
 	switch {
 	case errors.Is(err, errM365Gone):

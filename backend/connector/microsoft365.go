@@ -300,7 +300,7 @@ func (k *m365Kind) client(src Source) (*m365Client, error) {
 	}
 	return &m365Client{k: k, settings: s, pace: rate.NewLimiter(rate.Every(m365Interval), 1), exchange: &clientcredentials.Config{
 		ClientID: s.ClientID, ClientSecret: strings.TrimSpace(src.Secret), Scopes: []string{m365Scope},
-		TokenURL: k.login + "/" + url.PathEscape(s.TenantID) + "/oauth2/v2.0/token", AuthStyle: oauth2.AuthStyleInParams,
+		TokenURL: k.login + "/" + m365Escape(s.TenantID) + "/oauth2/v2.0/token", AuthStyle: oauth2.AuthStyleInParams,
 	}}, nil
 }
 
@@ -1081,7 +1081,7 @@ func (k *m365Kind) Discover(ctx context.Context, src Source) (Discovery, error) 
 // may not read users' files. A user with no OneDrive proves nothing either way.
 func (c *m365Client) probeOneDrive(ctx context.Context, user string) error {
 	var drive m365Drive
-	err := c.get(ctx, "/users/"+url.PathEscape(user)+"/drive?$select=id", "a user's OneDrive", m365FilesPermission, &drive)
+	err := c.get(ctx, "/users/"+m365Escape(user)+"/drive?$select=id", "a user's OneDrive", m365FilesPermission, &drive)
 	switch {
 	case errors.Is(err, errM365Denied):
 		return refused(nil, "reading OneDrive needs the %s application permission; grant it with admin consent, or turn OneDrive off", m365FilesPermission)
@@ -1267,7 +1267,7 @@ func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365U
 	var targets []string
 	for _, u := range users {
 		if u.UserType != "Guest" && (u.AccountEnabled == nil || *u.AccountEnabled) {
-			targets = append(targets, "/users/"+url.PathEscape(u.ID)+"/drive?$select="+m365DriveFields)
+			targets = append(targets, "/users/"+m365Escape(u.ID)+"/drive?$select="+m365DriveFields)
 		}
 	}
 	found := make([]*m365Drive, len(targets))
@@ -1299,7 +1299,7 @@ func (c *m365Client) drives(ctx context.Context, sites []m365Site, users []m365U
 // delta link the listing ended with.
 func (c *m365Client) driveItems(ctx context.Context, drive m365Drive, each func(it m365Item, path any) error) (string, error) {
 	var items []m365Item
-	link, err := c.pages(ctx, "/drives/"+url.PathEscape(drive.ID)+"/root/delta", "the files of drive "+drive.ID, m365FilesPermission,
+	link, err := c.pages(ctx, "/drives/"+m365Escape(drive.ID)+"/root/delta", "the files of drive "+drive.ID, m365FilesPermission,
 		func(raw json.RawMessage) error {
 			var it m365Item
 			if err := json.Unmarshal(raw, &it); err != nil || it.ID == "" {
@@ -1471,7 +1471,7 @@ func m365Text(doc m365Doc, body []byte) []byte {
 // can't convert) or that is over limit, and errM365Unreachable for no
 // answer or a server error after the retries.
 func (c *m365Client) download(ctx context.Context, doc m365Doc, limit int64) ([]byte, error) {
-	target := "/drives/" + url.PathEscape(doc.drive) + "/items/" + url.PathEscape(doc.item) + "/content"
+	target := "/drives/" + m365Escape(doc.drive) + "/items/" + m365Escape(doc.item) + "/content"
 	if doc.convert {
 		target += "?format=pdf"
 	}
@@ -1539,7 +1539,7 @@ func (c *m365Client) groups(ctx context.Context, groups, members RowWriter) erro
 		return err
 	}
 	for _, id := range ids {
-		_, err := c.pages(ctx, "/groups/"+url.PathEscape(id)+"/members?$top=999&$select=id,displayName,mail,userPrincipalName",
+		_, err := c.pages(ctx, "/groups/"+m365Escape(id)+"/members?$top=999&$select=id,displayName,mail,userPrincipalName",
 			"the members of group "+id, m365GroupsPermission, func(raw json.RawMessage) error {
 				var m struct {
 					Type                                 string `json:"@odata.type"`
@@ -1606,3 +1606,7 @@ func m365Files(guard Guard) *http.Client {
 	client.Timeout = m365DownloadTimeout
 	return client
 }
+
+// m365Escape is an id as a path segment: escaped, but for the "!" of a
+// drive's id, which Graph's own links keep as it is.
+func m365Escape(id string) string { return strings.ReplaceAll(url.PathEscape(id), "%21", "!") }

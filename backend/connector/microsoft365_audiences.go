@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -124,7 +123,7 @@ func (k *m365Kind) Audiences(ctx context.Context, src Source) (Audiences, error)
 	})
 	targets := make([]string, len(files))
 	for i, f := range files {
-		targets[i] = "/drives/" + url.PathEscape(f.doc.drive) + "/items/" + url.PathEscape(f.doc.item) + "/permissions"
+		targets[i] = "/drives/" + m365Escape(f.doc.drive) + "/items/" + m365Escape(f.doc.item) + "/permissions"
 	}
 	err = c.batch(ctx, targets, func(i, status int, body json.RawMessage) error {
 		switch err := c.status(status, body, "who a file is shared with", m365FilesPermission); {
@@ -248,7 +247,7 @@ func (s *m365Sharing) group(ctx context.Context, id string, owners bool) ([]Emai
 	}
 	var emails []Email
 	read := func(relation string) error {
-		_, err := s.c.pages(ctx, "/groups/"+url.PathEscape(id)+"/"+relation+"/microsoft.graph.user?$top=999&$select=id,mail,userPrincipalName",
+		_, err := s.c.pages(ctx, "/groups/"+m365Escape(id)+"/"+relation+"/microsoft.graph.user?$top=999&$select=id,mail,userPrincipalName",
 			"the members of group "+id, m365GroupsPermission, func(raw json.RawMessage) error {
 				var u m365User
 				if err := json.Unmarshal(raw, &u); err != nil || u.ID == "" {
