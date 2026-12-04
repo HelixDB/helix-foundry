@@ -585,6 +585,10 @@
 .au-inspector .au-hint {
   margin-top: 6px;
 }
+/* A Founder step's Workbench, set off from the step's line above it. */
+.au-inspector > .au-workbench {
+  margin-top: var(--hf-space-15);
+}
 .au-inspector .hf-select {
   width: 100%;
 }
