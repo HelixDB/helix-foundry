@@ -1504,13 +1504,13 @@ export const dataRoutes: MockRoute[] = [
                       ? "serviceAccountKey"
                       : c.kind === "snowflake"
                         ? "privateKey"
-                      : c.kind === "salesforce"
-                        ? "consumerSecret"
-                      : c.kind === "atlassian"
-                        ? "apiToken"
-                      : c.kind === "microsoft365"
-                        ? "clientSecret"
-                        : "apiKey";
+                        : c.kind === "salesforce"
+                          ? "consumerSecret"
+                          : c.kind === "atlassian"
+                            ? "apiToken"
+                            : c.kind === "microsoft365"
+                              ? "clientSecret"
+                              : "apiKey";
             kept = !part[field];
             if (kept) part[field] = c.source.secret;
           }
