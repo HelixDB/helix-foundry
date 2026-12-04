@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -674,6 +675,9 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 	type table struct {
 		connectorName string
 		pin           model.FoundryLoadSource
+		// row is the table's stored discovery, read only when pins is empty:
+		// a generation's tables carry what it declares, a load's don't.
+		row *model.ConnectorTable
 	}
 	names, descriptions := map[string]string{}, map[string]string{}
 	for _, conn := range connectors {
@@ -687,7 +691,7 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 	}
 	synced := map[[2]string]table{}
 	for _, pin := range pins {
-		synced[[2]string{pin.ConnectorID, pin.Table}] = table{names[pin.ConnectorID], pin}
+		synced[[2]string{pin.ConnectorID, pin.Table}] = table{names[pin.ConnectorID], pin, nil}
 	}
 	for _, conn := range connectors {
 		if len(pins) > 0 {
@@ -701,18 +705,22 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			synced[[2]string{conn.ID, row.TableName}] = table{conn.Name, model.FoundryLoadSource{
 				ConnectorID: conn.ID, Table: row.TableName, S3Key: row.S3Key,
 				SyncID: row.SyncID, SyncedAt: row.SyncedAt.UTC(), ChangeSeq: row.ChangeSeq,
-			}}
+			}, row}
 		}
 	}
 	out := []Source{} // never nil: the contract takes an array, empty for a version drafted from documents alone
 	var read []model.FoundryLoadSource
-	keys := map[string]string{} // cache file name to the key of the object it copies
+	discovered := map[string][]*model.ConnectorTable{} // the sent tables' rows, by connector
+	keys := map[string]string{}                        // cache file name to the key of the object it copies
 	for _, t := range tables {
 		found, ok := synced[[2]string{t.ConnectorID, t.Table}]
 		if !ok {
 			continue
 		}
 		read = append(read, found.pin)
+		if found.row != nil {
+			discovered[t.ConnectorID] = append(discovered[t.ConnectorID], found.row)
+		}
 		keySum := sha256.Sum256([]byte(found.pin.S3Key))
 		keyHash := hex.EncodeToString(keySum[:])
 		keys[keyHash+".jsonl"] = found.pin.S3Key
@@ -726,6 +734,13 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			Description: descriptions[t.ConnectorID], Path: filepath.Join(c.Dir, keyHash+".jsonl"), Fingerprint: keyHash,
 			Observed: observed,
 		})
+	}
+	declared := map[string]*Declared{}
+	for connectorID, rows := range discovered {
+		maps.Copy(declared, DeclaredSchemas(connectorID, rows))
+	}
+	for i := range out {
+		out[i].Declared = declared[out[i].ID]
 	}
 	if len(tables) > 0 && len(out) == 0 && len(documents) == 0 {
 		return nil, nil, &ontologygen.Failure{Message: "none of the tables to generate from are synced any more; sync a connector and try again", Permanent: true}
