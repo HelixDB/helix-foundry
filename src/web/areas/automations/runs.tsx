@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   useInfiniteQuery,
@@ -163,10 +163,19 @@ export function RunsList({
                   </span>
                 </span>
                 <small>
-                  {s.label}
-                  {r.createdAt && ` · ${formatRelative(r.createdAt, now)}`}
-                  {r.finishedAt && ` · ${took(r)}`}
-                  {runUsd(r.usdMicros) > 0 && ` · ${usdText(r.usdMicros)}`}
+                  {[
+                    s.label,
+                    r.createdAt && formatRelative(r.createdAt, now),
+                    r.finishedAt && took(r),
+                    runUsd(r.usdMicros) > 0 && usdText(r.usdMicros),
+                  ]
+                    .filter(Boolean)
+                    .map((fact, i) => (
+                      <Fragment key={i}>
+                        {i > 0 && " · "}
+                        <span>{fact}</span>
+                      </Fragment>
+                    ))}
                 </small>
               </Link>
             </li>
@@ -309,13 +318,15 @@ export function RunSteps({
             >
               <Icon size={14} aria-hidden />
               <span className="au-run-step-title">
+                <span className="au-run-step-state">
+                  <StatusBadge
+                    size="sm"
+                    status={STEP_STATUS[state].status}
+                    label={STEP_STATUS[state].label}
+                  />
+                </span>
                 {stepTitle(n, names, email, "brief")}
               </span>
-              <StatusBadge
-                size="sm"
-                status={STEP_STATUS[state].status}
-                label={STEP_STATUS[state].label}
-              />
             </button>
             <StepOutcome node={n} step={started.get(id)} run={run} />
           </li>

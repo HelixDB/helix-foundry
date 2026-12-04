@@ -472,6 +472,10 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+/* Two lines kept in the editor, so cards side by side share a height. */
+.au-node:not(.is-run) .au-node-text {
+  min-height: 36px;
+}
 .au-node.is-run .au-node-text {
   -webkit-line-clamp: 1;
 }
@@ -780,7 +784,7 @@
 }
 .au-run-step-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
   padding: 0;
@@ -793,6 +797,15 @@
 }
 .au-run-step-head:hover .au-run-step-title {
   text-decoration: underline;
+}
+/* Its status floats at the title's end, so only its first line gives way. */
+.au-run-step-head > svg {
+  flex: none;
+  margin-top: 3px;
+}
+.au-run-step-state {
+  float: right;
+  margin: 0 0 2px 8px;
 }
 .au-run-step-title {
   flex: 1;
@@ -1406,6 +1419,10 @@
   padding-left: 15px;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
+}
+/* Each fact whole on its line: a cost never splits from its amount. */
+.au-run-row small > span {
+  white-space: nowrap;
 }
 /* The outline, in place of the canvas. */
 .au-outline-stage {
@@ -2533,11 +2550,9 @@
   white-space: nowrap;
 }
 .au-wb-title small {
-  overflow: hidden;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .au-wb-request {
   margin: 0;
@@ -2644,19 +2659,17 @@
     box-shadow: 0 0 0 4px var(--hf-info-soft);
   }
 }
+/* The model, then its counts under it, both from the card's left edge. */
 .au-wb-usage {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2px 10px;
+  display: grid;
+  justify-items: start;
+  gap: 2px;
   margin: 0;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
   font-variant-numeric: tabular-nums;
 }
 .au-wb-counts {
-  margin-left: auto;
   white-space: nowrap;
 }
 .au-wb-counts > * + *::before {
