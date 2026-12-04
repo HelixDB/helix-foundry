@@ -2559,6 +2559,11 @@ func (u Unimplemented) GatewaySnapshot(context.Context, string) (gateway.Snapsho
 	return gateway.Snapshot{}, time.Time{}, false, nil
 }
 
+func (u Unimplemented) GatewaySnapshotAt(context.Context, string) (time.Time, bool, error) {
+	u.unimplemented("GatewaySnapshotAt")
+	return time.Time{}, false, nil
+}
+
 func (u Unimplemented) ListGatewayDocumentItems(context.Context, []string) (map[string]map[string]string, error) {
 	u.unimplemented("ListGatewayDocumentItems")
 	return nil, nil

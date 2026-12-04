@@ -233,8 +233,12 @@ only until a new one arrives.
   title, with its URL and time at the source; a tombstone deletes both. A full
   read writes every live document. Once a sync has published a document,
   Foundry drops its pending text: the set holds it.
-- **Permissions.** Each sync, at most hourly, reads the last complete snapshot
-  as the connection's audiences; a document belongs to its `item`. Owners,
+- **Permissions.** A sync reads the last complete snapshot as the
+  connection's audiences once it is newer than the last read (the snapshot's
+  arrival schedules that sync), and otherwise at most hourly; a document
+  belongs to its `item`. A connection syncs only when its gateway writes, so
+  the sync worker's sweep schedules one for a connection whose snapshot is
+  over 24 hours old: its read records the stale snapshot as a problem. Owners,
   admins and unrestricted members read everything; restricted members, teams
   with grants and agent keys read a document only when its item's audience
   includes them (`plans/SOURCE_ACLS.md`). The `documents` table tells no row's

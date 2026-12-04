@@ -47,6 +47,10 @@ func (g *gatewayPushes) GatewaySnapshot(context.Context, string) (gateway.Snapsh
 	return *g.snap, g.snapAt, true, nil
 }
 
+func (g *gatewayPushes) GatewaySnapshotAt(context.Context, string) (time.Time, bool, error) {
+	return g.snapAt, g.snap != nil, nil
+}
+
 func (g *gatewayPushes) push(id, version, text string) {
 	seq, _ := g.GatewaySeq(context.Background(), "")
 	g.rows = slices.DeleteFunc(g.rows, func(r gateway.Row) bool { return r.ExternalID == id })
@@ -106,6 +110,22 @@ func TestSharePointServerSyncDocuments(t *testing.T) {
 		t.Fatalf("audiences = %s; people = %s", items, people)
 	}
 	g.publish(2)
+
+	// A snapshot that narrows an item, arriving within the hour of the last
+	// read, is read at the next sync; one older than that read is not read
+	// again.
+	g.snap = &gateway.Snapshot{Generation: 2, People: []gateway.Person{{Email: "ada@corp.example"}},
+		Items: []gateway.Item{{ID: "scope:q3", Members: []string{"ada@corp.example"}}, {ID: "scope:hr", Members: []string{"ada@corp.example"}}}}
+	g.snapAt = time.Now()
+	f.run(t, "sync-1b")
+	if items, _ := audiencesText(f.store.audiences["conn-1"]); items != "scope:hr=ada@corp.example scope:q3=ada@corp.example" {
+		t.Fatalf("a newer snapshot within the hour: audiences = %s", items)
+	}
+	read := f.store.audiencesAt["conn-1"]
+	f.run(t, "sync-1c")
+	if !f.store.audiencesAt["conn-1"].Equal(read) {
+		t.Fatalf("a snapshot already read was read again at %s", f.store.audiencesAt["conn-1"])
+	}
 
 	// A new version, a tombstone and a new document, in a change read.
 	g.push("q3", "2", "# Q3 plan, revised")

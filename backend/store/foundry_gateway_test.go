@@ -272,6 +272,35 @@ func TestSweepGateway(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, again, "a second sweep finds nothing")
 
+	// A connection whose snapshot is over a day old, and syncs only when its
+	// gateway writes, gets a sync, once: the sync records the stale snapshot
+	// as its problem, which schedules no other. A fresh one gets none.
+	stale := gatewaySource(t, db, id26("WS-GWS"), "STALE")
+	fresh := gatewaySource(t, db, id26("WS-GWS"), "FRESH")
+	for c, age := range map[*model.Connector]time.Duration{stale: 25 * time.Hour, fresh: time.Hour} {
+		_, err = testDB.Exec(`INSERT INTO foundry_gateway_sources (connector_id, workspace_id, audience_generation, audiences, audiences_at)
+VALUES (?, ?, 1, '{}', NOW(6) - INTERVAL ? SECOND)`, c.ID, c.WorkspaceID, int(age.Seconds()))
+		require.NoError(t, err)
+	}
+	due := func(c *model.Connector) bool {
+		stored, err := db.GetConnector(ctx, c.WorkspaceID, c.ID)
+		require.NoError(t, err)
+		return stored.NextSyncAt != nil
+	}
+	require.False(t, due(stale))
+	_, err = db.SweepGateway(ctx, time.Now(), 500)
+	require.NoError(t, err)
+	assert.True(t, due(stale), "a stale snapshot schedules a sync")
+	assert.False(t, due(fresh), "a fresh snapshot schedules none")
+	_, err = testDB.Exec(`UPDATE connectors SET next_sync_at=NULL WHERE id=?`, stale.ID)
+	require.NoError(t, err)
+	_, err = testDB.Exec(`INSERT INTO foundry_source_audiences (connector_id, workspace_id, problem, problem_at) VALUES (?, ?, 'stale', NOW(6))`,
+		stale.ID, stale.WorkspaceID)
+	require.NoError(t, err)
+	_, err = db.SweepGateway(ctx, time.Now(), 500)
+	require.NoError(t, err)
+	assert.False(t, due(stale), "a problem recorded since it went stale schedules none")
+
 	// A SharePoint Server connection's token authenticates, as an API source's does.
 	_, err = testDB.Exec(`INSERT INTO foundry_event_source_tokens (id, workspace_id, connector_id, hash, prefix, created_by) VALUES (?, ?, ?, ?, 'hx_ev_x', 'u')`,
 		id26("TOK-GWL"), live.WorkspaceID, live.ID, fmt.Sprintf("%064d", 2))

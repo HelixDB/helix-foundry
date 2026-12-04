@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/gateway"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -495,6 +496,20 @@ func (s *mysqlDB) GatewaySnapshot(ctx context.Context, connectorID string) (_ ga
 	return snap, completed.Time.UTC(), true, nil
 }
 
+// GatewaySnapshotAt is when the connection's last complete audience
+// snapshot completed, without reading it; ok is false for none.
+func (s *mysqlDB) GatewaySnapshotAt(ctx context.Context, connectorID string) (time.Time, bool, error) {
+	var completed sql.NullTime
+	err := s.db.QueryRowContext(ctx, `SELECT audiences_at FROM foundry_gateway_sources WHERE connector_id=?`, connectorID).Scan(&completed)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return time.Time{}, false, nil
+	case err != nil:
+		return time.Time{}, false, fmt.Errorf("read SharePoint Server snapshot time: %w", err)
+	}
+	return completed.Time.UTC(), completed.Valid, nil
+}
+
 // ListGatewayDocumentItems is the item each pushed document of connectorIDs
 // belongs to, by connector and external id: none for a connector of
 // another kind.
@@ -533,7 +548,24 @@ const deletedGatewaySources = `SELECT id FROM connectors WHERE kind = 'sharepoin
 //   - every row of a deleted connection, its send tokens included;
 //   - writes older than gateway.Retention, and snapshot parts older than a
 //     day (a snapshot the gateway never finished).
+//
+// It also schedules a sync of each live connection whose last complete
+// snapshot is older than connector.MaxSnapshotAge and no sync is due of,
+// once: a connection syncs only when its gateway writes, so one gone quiet
+// would never read its stale snapshot, and its audiences would stay fresh
+// for access.MaxAudienceAge. That sync's read records the stale snapshot as
+// the connection's problem, after which access.MaxFailingAudienceAge
+// applies; a problem recorded since the snapshot went stale schedules none.
 func (s *mysqlDB) SweepGateway(ctx context.Context, now time.Time, limit int) (int, error) {
+	if _, err := s.db.ExecContext(ctx, `UPDATE connectors c JOIN foundry_gateway_sources g ON g.connector_id = c.id
+SET c.next_sync_at = ?
+WHERE c.kind = 'sharepoint_server' AND c.deleted_at IS NULL AND c.schedule_paused IS NULL AND c.next_sync_at IS NULL
+  AND g.audiences_at < ?
+  AND NOT EXISTS (SELECT 1 FROM foundry_source_audiences a
+    WHERE a.connector_id = c.id AND a.problem_at >= g.audiences_at + INTERVAL ? MICROSECOND)`,
+		now.UTC(), now.Add(-connector.MaxSnapshotAge).UTC(), connector.MaxSnapshotAge.Microseconds()); err != nil {
+		return 0, fmt.Errorf("schedule SharePoint Server connections with stale snapshots: %w", err)
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, change_cursor FROM connectors
 WHERE kind = 'sharepoint_server' AND deleted_at IS NULL AND change_cursor IS NOT NULL`)
 	if err != nil {

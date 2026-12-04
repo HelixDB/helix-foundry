@@ -15,9 +15,10 @@ import (
 )
 
 var (
-	_ Pushed       = (*sharepointServerKind)(nil)
-	_ DocumentKind = (*sharepointServerKind)(nil)
-	_ Audienced    = (*sharepointServerKind)(nil)
+	_ Pushed           = (*sharepointServerKind)(nil)
+	_ DocumentKind     = (*sharepointServerKind)(nil)
+	_ Audienced        = (*sharepointServerKind)(nil)
+	_ AudiencesStamped = (*sharepointServerKind)(nil)
 )
 
 const (
@@ -47,6 +48,9 @@ type GatewayPushes interface {
 	// GatewaySnapshot is the last complete audience snapshot and when it
 	// completed; ok is false for none.
 	GatewaySnapshot(ctx context.Context, connectorID string) (gateway.Snapshot, time.Time, bool, error)
+	// GatewaySnapshotAt is when the last complete snapshot completed,
+	// without reading it; ok is false for none.
+	GatewaySnapshotAt(ctx context.Context, connectorID string) (time.Time, bool, error)
 }
 
 // SharePointServerSettings are a SharePoint Server connection's: what its
@@ -323,6 +327,15 @@ func (k *sharepointServerKind) Audiences(ctx context.Context, src Source) (Audie
 		a.Items[item.ID] = MembersAudience(members...)
 	}
 	return a, nil
+}
+
+// AudiencesChangedAt is when the gateway's last complete snapshot
+// completed: a sync reads a snapshot newer than its last read at once.
+func (k *sharepointServerKind) AudiencesChangedAt(ctx context.Context, src Source) (time.Time, bool, error) {
+	if k.pushes == nil {
+		return time.Time{}, false, errGatewayUnwired
+	}
+	return k.pushes.GatewaySnapshotAt(ctx, src.ConnectorID)
 }
 
 // ItemOfDocument is the permission scope the gateway pushed the document

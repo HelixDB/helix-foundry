@@ -5,9 +5,20 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/helixdb/helix-foundry/backend/access"
 )
+
+// AudiencesStamped is an Audienced kind whose source says when its
+// audiences last changed (a pushed snapshot's arrival): a sync reads them
+// again once they changed after its last read, however recent that read,
+// so a narrower audience never waits out the hour between reads.
+type AudiencesStamped interface {
+	// AudiencesChangedAt is when the source's audiences last changed; ok is
+	// false when it has none.
+	AudiencesChangedAt(ctx context.Context, src Source) (at time.Time, ok bool, err error)
+}
 
 // Audienced is a kind that reports its source's own permissions: who each
 // item it shares (a Slack channel) is shared with, and which item each of

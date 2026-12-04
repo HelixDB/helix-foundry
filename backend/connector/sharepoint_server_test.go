@@ -54,6 +54,10 @@ func (g *gatewayFake) GatewaySnapshot(context.Context, string) (gateway.Snapshot
 	return *g.snap, g.snapAt, true, g.err
 }
 
+func (g *gatewayFake) GatewaySnapshotAt(context.Context, string) (time.Time, bool, error) {
+	return g.snapAt, g.snap != nil, g.err
+}
+
 // push writes id's next version, pending; text "" is a document a sync
 // published (its text dropped), and gone a tombstone.
 func (g *gatewayFake) push(id, version, text string, gone bool) {

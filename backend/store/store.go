@@ -116,6 +116,7 @@ type ReadStore interface {
 	GatewaySeq(ctx context.Context, connectorID string) (int64, error)
 	GatewayRows(ctx context.Context, connectorID string, after int64, limit int) ([]gateway.Row, error)
 	GatewaySnapshot(ctx context.Context, connectorID string) (gateway.Snapshot, time.Time, bool, error)
+	GatewaySnapshotAt(ctx context.Context, connectorID string) (time.Time, bool, error)
 	ListGatewayDocumentItems(ctx context.Context, connectorIDs []string) (map[string]map[string]string, error)
 
 	// Foundry ontologies, each bound to one tenant database
