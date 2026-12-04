@@ -932,8 +932,10 @@ export function QuestionCard({
   const ran = new Map([...records].map(([e, r]) => [e, r.query]));
   const known = knownOf(steps, citations, named);
   // Closed, the trace says how long the question worked once it ended, and
-  // the step it is on while it runs.
-  const worked = live ? "" : workedFor(q.startedAt, q.finishedAt);
+  // the step it is on while it runs. Under a Founder turn (`asked` false),
+  // whose own steps read "Worked for", it says what it did instead.
+  const worked = live ? "" : workedFor(q.startedAt, q.finishedAt),
+    workedLine = `${asked ? "Worked" : "Searched the data"} for ${worked}`;
   const current = live ? steps[steps.length - 1] : undefined;
   const ctx: CitationContext = {
     ...links,
@@ -988,9 +990,9 @@ export function QuestionCard({
                     </>
                   ) : worked ? (
                     trace.phase === "answered" ? (
-                      `Worked for ${worked}`
+                      workedLine
                     ) : (
-                      `Worked for ${worked} · ${trace.headline}`
+                      `${workedLine} · ${trace.headline}`
                     )
                   ) : (
                     <>
