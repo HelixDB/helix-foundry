@@ -345,11 +345,15 @@ VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE body=VALUES(body)`, w.ConnectorID
 				return fmt.Errorf("drop snapshot parts: %w", err)
 			}
 			snapshot, err := assembleParts(bodies)
-			if err != nil {
+			var raw []byte
+			if err == nil {
+				raw, err = gateway.EncodeSnapshot(snapshot)
+			}
+			var refusal *gateway.Refusal
+			if errors.As(err, &refusal) {
 				refused = err
 				return nil
 			}
-			raw, err := json.Marshal(snapshot)
 			if err != nil {
 				return err
 			}

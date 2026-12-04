@@ -219,7 +219,7 @@ only until a new one arrives.
 | Text per document             | 1 MiB of UTF-8 (`foundry.documents.max_bytes`)                                                                                                                                                       |
 | Live documents per connection | 1,000 (`foundry.documents.max_per_stream`)                                                                                                                                                           |
 | Ids per delete                | 1,000                                                                                                                                                                                                |
-| Audience parts                | 16; 100,000 people and 1,000 items a snapshot                                                                                                                                                        |
+| Audience parts                | 16; 100,000 people, 1,000 items and 15 MiB of JSON a snapshot                                                                                                                                        |
 | Rate                          | An API source's: 5 requests a second per connection (burst 20) and 20 per workspace (burst 50), `foundry.events` `source_sends_*` and `workspace_sends_*`; the door's per-address bounds before them |
 | Send tokens                   | 10 live per connection                                                                                                                                                                               |
 

@@ -40,6 +40,9 @@ const (
 	MaxURLBytes = 2048
 	// Retention is how long a write's client token answers its replays.
 	Retention = 7 * 24 * time.Hour
+	// MaxSnapshotBytes is the most a complete snapshot holds as JSON: it is
+	// stored in one MEDIUMBLOB (16 MiB), with room to spare.
+	MaxSnapshotBytes = 15 << 20
 )
 
 // Limits are what a connection holds and one document carries, from the
@@ -365,4 +368,17 @@ func Assemble(parts []AudiencePart) (Snapshot, error) {
 		}
 	}
 	return snap, nil
+}
+
+// EncodeSnapshot is snap as stored: its JSON, refused past MaxSnapshotBytes.
+func EncodeSnapshot(snap Snapshot) ([]byte, error) {
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > MaxSnapshotBytes {
+		return nil, refuse("snapshot %d is %d bytes as JSON; a snapshot holds at most %d: list members once per item, and only the scopes the documents name",
+			snap.Generation, len(raw), MaxSnapshotBytes)
+	}
+	return raw, nil
 }

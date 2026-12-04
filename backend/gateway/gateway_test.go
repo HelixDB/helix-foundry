@@ -193,6 +193,20 @@ func TestAssemble(t *testing.T) {
 	}
 }
 
+func TestEncodeSnapshot(t *testing.T) {
+	raw, err := gateway.EncodeSnapshot(gateway.Snapshot{Generation: 1, People: []gateway.Person{{Email: "a@b.c"}}})
+	if err != nil || string(raw) != `{"generation":1,"people":[{"email":"a@b.c"}],"items":null}` {
+		t.Fatalf("EncodeSnapshot = %s, %v", raw, err)
+	}
+	var people []gateway.Person
+	for i := range 100_000 {
+		people = append(people, gateway.Person{Email: fmt.Sprintf("%0150d@corp.example", i)})
+	}
+	if _, err := gateway.EncodeSnapshot(gateway.Snapshot{Generation: 2, People: people}); !strings.Contains(refusal(t, err), "at most 15728640") {
+		t.Fatalf("a large snapshot = %v", err)
+	}
+}
+
 func TestRouteKinds(t *testing.T) {
 	for route, want := range map[gateway.Route]string{gateway.Handshake: "", gateway.Documents: "documents", gateway.Deletes: "delete",
 		gateway.Audiences: "audiences"} {
@@ -204,7 +218,8 @@ func TestRouteKinds(t *testing.T) {
 
 // A body's hash is what a replay of its client token must match.
 func ExampleRequest() {
-	fmt.Println(gateway.Request([]byte(`{}`)) == gateway.Request([]byte(`{}`)), gateway.Request([]byte(`{}`)) == gateway.Request([]byte(`{ }`)))
+	sent, again, other := []byte(`{"a":1}`), []byte(`{"a":1}`), []byte(`{ "a": 1 }`)
+	fmt.Println(gateway.Request(sent) == gateway.Request(again), gateway.Request(sent) == gateway.Request(other))
 	// Output: true false
 }
 
