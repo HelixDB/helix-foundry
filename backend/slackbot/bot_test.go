@@ -920,6 +920,10 @@ func TestAnalystAnswerIsPostedOnceHoweverOftenItIsPolled(t *testing.T) {
 
 func TestPostOfSeveralMessagesGoesOnWhereItStopped(t *testing.T) {
 	w := newWorld(t)
+	// A follow lays out these four long questions again before it goes on,
+	// which takes a slow machine more than the world's 300 ms: with no more
+	// time, every follow would stop before reaching the second message.
+	w.followFor = 10 * time.Second
 	w.message(ada, dmAda, ts(1), ts(1), "set up my ontology")
 	w.handle()
 	turn := w.only()
@@ -929,13 +933,23 @@ func TestPostOfSeveralMessagesGoesOnWhereItStopped(t *testing.T) {
 	for i := range questions {
 		questions[i] = fmt.Sprintf("Question %d: %s ends?", i+1, strings.Repeat("words ", 7000))
 	}
+	// Slack rate limits the second message once: the follow stops there.
+	var limited atomic.Bool
+	w.slack.mu.Lock()
+	w.slack.onCall = func(c call) {
+		if c.method == "chat.postMessage" && strings.Contains(c.text(), "Founder has 4 questions") && !limited.Swap(true) {
+			w.slack.queue("chat.postMessage", http.StatusTooManyRequests, "1", `{"ok":false,"error":"ratelimited"}`)
+		}
+	}
+	w.slack.mu.Unlock()
 	run.ask(questions...)
 	run.finish(agent.StopAsked, "")
 	w.until("the reply", w.replyDone(turn.ID))
-	// The channel takes a message a second: the second message of the
-	// questions waits for it, and the first isn't posted again.
+	require.True(t, limited.Load())
+	// The next follow goes on from the second message: the first isn't
+	// posted again.
 	assert.Len(t, w.slack.posts("Founder has 4 questions"), 1)
-	assert.Len(t, w.slack.posts("ends?"), 2, "its two messages, each once")
+	assert.Len(t, w.slack.posts("ends?"), 3, "its two messages, the second tried again after the rate limit")
 	r, err := w.db.GetFoundrySlackReply(w.ctx, turn.ID)
 	require.NoError(t, err)
 	key := "k:" + turn.ID
