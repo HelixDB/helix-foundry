@@ -62,6 +62,11 @@ const appChoices: [ConnectorKindName, string, string][] = [
     "Web analytics: sessions, pages, visitors and events",
   ],
   ["attio", "Attio", "CRM: people, companies, deals, lists, notes and tasks"],
+  [
+    "salesforce",
+    "Salesforce",
+    "CRM: accounts, contacts, opportunities, cases and custom objects",
+  ],
 ];
 const databaseChoices: [ConnectorKindName, string, string][] = [
   ["postgres", "PostgreSQL", "Import tables from your database."],

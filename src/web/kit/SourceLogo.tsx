@@ -31,6 +31,7 @@ const logoFiles: Record<string, string> = {
   mysql: "mysql-wordmark",
   neon: "neon",
   supabase: "supabase",
+  salesforce: "salesforce",
 };
 const labels: Record<string, string> = {
   planetscale: "PlanetScale",
@@ -57,6 +58,7 @@ const labels: Record<string, string> = {
   rest: "REST API",
   api: "Ingestion API",
   pipeline: "Pipeline output",
+  salesforce: "Salesforce",
 };
 // Kinds without a logo file draw these.
 const generic: Record<string, LucideIcon> = {

@@ -567,7 +567,8 @@ export type ConnectorKindName =
   | "postgres"
   | "mysql"
   | "s3"
-  | "events";
+  | "events"
+  | "salesforce";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -730,6 +731,19 @@ export type AttioConnectorConfig = {
   // Write-only.
   apiKey?: string;
 };
+/**
+ * v1SalesforceConnectorConfig: a Salesforce org, signed in with the client
+ * credentials flow of an External Client App; the app's Run As user decides
+ * what it reads.
+ */
+export type SalesforceConnectorConfig = {
+  // The org's My Domain URL, https://<name>.my.salesforce.com.
+  myDomain?: string;
+  // The External Client App's consumer key.
+  consumerKey?: string;
+  // Write-only.
+  consumerSecret?: string;
+};
 /** v1DatabaseConnectorConfig: PostgreSQL and MySQL. */
 export type DatabaseConnectorConfig = {
   host?: string;
@@ -829,7 +843,8 @@ export type ConnectorConfig =
   | { postgres: DatabaseConnectorConfig }
   | { mysql: DatabaseConnectorConfig }
   | { s3: S3ConnectorConfig }
-  | { events: EventsConnectorConfig };
+  | { events: EventsConnectorConfig }
+  | { salesforce: SalesforceConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

@@ -449,6 +449,41 @@ GRANT SELECT ON app.* TO 'foundry'@'%';`}</pre>
       </p>
     </>
   ),
+  salesforce: () => (
+    <ol>
+      <li>
+        Make a user for Foundry to read as: in Setup, <strong>Users</strong>{" "}
+        → <strong>New User</strong> with the <strong>Salesforce Integration</strong>{" "}
+        licence and the <strong>Minimum Access - API Only Integrations</strong>{" "}
+        profile. Give it a permission set with <strong>API Enabled</strong>{" "}
+        and <strong>Read</strong> and <strong>View All</strong> on the objects
+        to sync. Foundry reads exactly what this user can.
+      </li>
+      <li>
+        In Setup, open <strong>External Client App Manager</strong> →{" "}
+        <strong>New External Client App</strong>, named “Helix Foundry”. Enable
+        OAuth with the <strong>Manage user data via APIs (api)</strong> scope
+        and <strong>Enable Client Credentials Flow</strong> (
+        <External href="https://help.salesforce.com/s/articleView?id=xcloud.configure_client_credentials_flow_for_external_client_apps.htm&type=5">
+          Salesforce’s guide
+        </External>
+        ).
+      </li>
+      <li>
+        In the app’s <strong>Policies</strong>, turn on the client credentials
+        flow and set <strong>Run As</strong> to the user above. Then, under{" "}
+        <strong>Settings → OAuth Settings</strong>, click{" "}
+        <strong>Consumer Key and Secret</strong> and paste both below.
+      </li>
+      <li>
+        The My Domain URL is under <strong>Setup → My Domain</strong>, ending in{" "}
+        <code>.my.salesforce.com</code>. Foundry only reads: accounts,
+        contacts, leads, opportunities, cases, tasks, events, products, quotes
+        and other standard objects, and every custom object. It leaves at least
+        10% of the org’s daily API requests to your other integrations.
+      </li>
+    </ol>
+  ),
 };
 
 // What every sign-in guide ends with: who keeps the sign-in, what stops it,
