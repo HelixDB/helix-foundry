@@ -180,9 +180,15 @@ export const documentQueries = {
     queryKey: [ws, "documents", id, "content"],
     queryFn: () => api<DocumentContentResponse>(`${doc(ws, id)}:content`),
   }),
-  /** An uploaded document's bytes, of any type, decoded from base64. */
+  /**
+   * An uploaded document's bytes, of any type, decoded from base64. They
+   * never change (a rename keeps them; new bytes are a new document), so
+   * they are read once: static, neither a focus nor an invalidation of the
+   * documents reads them again (up to 3 MiB) and hands the viewer new ones.
+   */
   bytes: (ws: string, id: string) => ({
     queryKey: [ws, "documents", id, "bytes"],
+    staleTime: "static" as const,
     queryFn: async () => {
       const r = await api<DocumentBytesResponse>(`${doc(ws, id)}:bytes`);
       return { mediaType: r.mediaType || "", bytes: base64Bytes(r.data || "") };

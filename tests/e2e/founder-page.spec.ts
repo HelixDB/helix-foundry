@@ -3,6 +3,7 @@ import type { FoundryAgentThread, FoundryQuestion } from "@/shared/wfe";
 import {
   choose,
   expect,
+  loadContracts,
   loadVersion3,
   makeContractsCurrent,
   mock,
@@ -16,7 +17,8 @@ import {
 // Founder's page (/ask, and /, which opens it): Founder full page, in the
 // Analyst page's chrome. A new chat asks what the user wants to know, with
 // Founder's suggestions under the composer (founder-suggestions.spec.ts),
-// the load's competency questions its Questions, which fill it; a
+// the load's competency questions its Questions, which fill it (while the
+// ontology has no question, they are one-click asks instead); a
 // message is a thread of Founder's, whose answers are the Analyst's, inline.
 // Its threads are the dock's, in the sidebar by recency (the page opens the
 // dock's thread, and the dock the page's), with the Analyst's threads from
@@ -56,7 +58,7 @@ async function send(page: Page, text: string) {
   await expect(logOf(page).getByText(text, { exact: true })).toBeVisible();
 }
 
-test("opens / on Founder's page, where a suggestion fills the composer and the thread it starts is the dock's too", async ({
+test("opens / on Founder's page, which offers the load's questions, and the thread a message starts is the dock's too", async ({
   page,
 }) => {
   await fast();
@@ -74,28 +76,39 @@ test("opens / on Founder's page, where a suggestion fills the composer and the t
   await expect(
     page.getByRole("heading", { level: 1, name: HELLO }),
   ).toBeVisible();
-  // A new chat: an empty composer that sends this page, and the load's
-  // version's competency questions as suggestions.
+  // A new chat: an empty composer that sends this page, and, while the
+  // ontology has no question, the load's version's competency questions as
+  // one-click asks, in place of the suggestions' Questions tab (which
+  // founder-suggestions.spec.ts fills the composer from).
   const composer = composerOf(page),
     box = composer.getByRole("textbox", { name: "Message" });
   await expect(box).toHaveValue("");
   await expect(
     composer.getByText("Looking at: Customer contracts", { exact: true }),
   ).toBeVisible();
-  const suggestions = page.getByRole("tabpanel", { name: "Questions" });
-  await expect(suggestions.locator(".fd-card-prompt")).toHaveText([
+  await expect(
+    page
+      .getByRole("group", { name: "Suggested questions" })
+      .getByRole("button"),
+  ).toHaveText([
     "Which customers are under contract, and which contracts are they signed with?",
     "What is each customer under contract billed?",
   ]);
+  const kinds = page.getByRole("tablist", { name: "Suggestions" });
+  await expect(
+    kinds.getByRole("tab", { name: "Dashboards", exact: true }),
+  ).toBeVisible();
+  await expect(
+    kinds.getByRole("tab", { name: "Questions", exact: true }),
+  ).toHaveCount(0);
   await expect(page.getByRole("link", { name: "New chat" })).toHaveAttribute(
     "aria-current",
     "page",
   );
 
-  // A click fills the composer and sends nothing; Send starts a thread.
+  // Send starts a thread.
   const question = "What is each customer under contract billed?";
-  await suggestions.getByRole("button").filter({ hasText: question }).click();
-  await expect(box).toHaveValue(question);
+  await box.fill(question);
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts$/);
   await composer.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts\?chat=thr_\w+$/);
@@ -147,6 +160,31 @@ test("opens / on Founder's page, where a suggestion fills the composer and the t
   await expect(
     page.getByRole("menuitemradio", { name: question }),
   ).toHaveAttribute("aria-checked", "true");
+});
+
+test("keeps the Questions tab for a member who can't ask about the load in one click", async ({
+  page,
+}) => {
+  await fast();
+  await signIn(page);
+  await loadContracts(page);
+  // A member who can't read the database's project gets the ontology
+  // without its database: no one-click asks. The mock refuses this member
+  // the question list, which already keeps the tab; the stub stands in for
+  // a WFE that lists no question for them, so only the read access decides.
+  await mock.configure({ ontologyDatabaseHidden: true });
+  await listQuestions(page, []);
+  await page.goto("/ask/ont_acme_contracts");
+  await expect(
+    page.getByRole("heading", { level: 1, name: HELLO }),
+  ).toBeVisible();
+  const kinds = page.getByRole("tablist", { name: "Suggestions" });
+  await expect(
+    kinds.getByRole("tab", { name: "Questions", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("group", { name: "Suggested questions" }),
+  ).toHaveCount(0);
 });
 
 test("opens a thread started in the dock, and shows no dock of its own", async ({

@@ -1,7 +1,8 @@
 // The walkthrough's finish (./walkthrough.tsx): what the walk's choices do,
 // split by when (the current load now, or the next load, which Load again
 // starts), the cards skipped or still to decide (for a member, who decides
-// none, those waiting for an owner or admin), then the spot checks
+// none, those waiting for an owner or admin), and Ask about it (a new chat
+// on the ontology's Ask, primary once nothing waits), then the spot checks
 // (./spot-checks.tsx), which may be skipped. While the index lists cards
 // the walk hasn't read yet, it says it is reading them instead. Owners and
 // admins of a hosted workspace get a link to a workflow that emails them
@@ -129,33 +130,34 @@ export function WalkDone({
           )}
         </dl>
       )}
-      {(left.length > 0 ||
-        skipped.length > 0 ||
-        later > 0 ||
-        (empty && onClearFilters)) && (
-        <div className="hf-form-actions rv-done-actions">
-          {left[0] !== undefined && (
-            <Button onClick={() => onJump(left[0]!)}>
-              {member
-                ? "Go back to the first"
-                : "Go to the first still to decide"}
-            </Button>
-          )}
-          {skipped.length > 0 && (
-            <Button onClick={() => onReopen(skipped)}>
-              Go through {formatNumber(skipped.length)} skipped
-            </Button>
-          )}
-          {later > 0 && (
-            <ButtonLink to={paths.newLoad(o)} variant="primary">
-              Load again
-            </ButtonLink>
-          )}
-          {empty && onClearFilters && (
-            <Button onClick={onClearFilters}>Clear filters</Button>
-          )}
-        </div>
-      )}
+      <div className="hf-form-actions rv-done-actions">
+        {left[0] !== undefined && (
+          <Button onClick={() => onJump(left[0]!)}>
+            {member
+              ? "Go back to the first"
+              : "Go to the first still to decide"}
+          </Button>
+        )}
+        {skipped.length > 0 && (
+          <Button onClick={() => onReopen(skipped)}>
+            Go through {formatNumber(skipped.length)} skipped
+          </Button>
+        )}
+        {later > 0 && (
+          <ButtonLink to={paths.newLoad(o)} variant="primary">
+            Load again
+          </ButtonLink>
+        )}
+        {empty && onClearFilters && (
+          <Button onClick={onClearFilters}>Clear filters</Button>
+        )}
+        <ButtonLink
+          to={paths.ask(o, { new: true })}
+          variant={left.length || later > 0 ? "secondary" : "primary"}
+        >
+          Ask about it
+        </ButtonLink>
+      </div>
       {!member && !LOCAL && (
         <p className="on-muted">
           <Link

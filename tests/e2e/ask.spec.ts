@@ -481,7 +481,16 @@ test("asks a ready load's suggested questions in one click, on its page and in t
       .getByRole("button"),
   ).toHaveText(suggested);
 
-  // The overview's setup is at Explore or ask, which offers them too.
+  // The load page's header asks first, the Explorer beside it.
+  await expect(
+    page.getByRole("link", { name: "Ask a question" }),
+  ).toHaveAttribute("href", "/ask/ont_acme_contracts?new=1");
+  await expect(page.getByRole("link", { name: "Open Explorer" })).toBeVisible();
+
+  // Opening the Explorer, or Ask, isn't asking: the overview's setup stays
+  // at Explore or ask, which offers them too.
+  await page.goto("/explore/ont_acme_contracts");
+  await page.goto("/ask/ont_acme_contracts");
   await page.goto("/ontology/ont_acme_contracts");
   const steps = page.getByRole("list", { name: "Setup steps" });
   const start = steps.getByRole("region", { name: "Ask about your data" });

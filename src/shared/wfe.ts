@@ -859,6 +859,9 @@ export type ConnectorTable = {
   preview?: string[];
   // Why a sample could not be read; the sync fails until it is fixed.
   problem?: string;
+  // int64, database tests only: the database's own estimate of the table's
+  // rows, a hint that may be well off; missing when it keeps none.
+  estimatedRows?: string;
 };
 /** v1ConnectorDiscovery: what a source exposes to the credential. */
 export type ConnectorDiscovery = {
@@ -870,6 +873,9 @@ export type ConnectorDiscovery = {
   maxBytes?: string;
   // Settings that work but cost the customer, each worded with its fix.
   warnings?: string[];
+  // int64: the most rows one table may hold; a sync fails at a table past
+  // it (compare estimatedRows).
+  maxRows?: string;
 };
 
 /** v1SyncedTable: one table's newest snapshot. */
@@ -1033,7 +1039,10 @@ export type ConnectorSchedule = {
   // The interval in force, after the plan's limits; "0" when manual only.
   effectiveEverySeconds?: string;
   nextSyncAt?: string | null;
-  // Why automatic syncs stopped, for the customer; empty while they run.
+  // Why automatic syncs stopped, for the customer: a failure that comes
+  // back until someone changes the connection (a rejected key, a table over
+  // the row limit). Empty while they run; a sync that succeeds, or saved
+  // settings or a new key, clears it.
   pausedReason?: string;
 };
 
@@ -4525,6 +4534,15 @@ export type CreateTenantResponse = { tenant?: Tenant };
 
 /** The ErrorInfo reason of a CreateTenant refused for want of a subscription. */
 export const NO_WORKSPACE_SUBSCRIPTION = "NO_WORKSPACE_SUBSCRIPTION";
+
+/**
+ * The WFE's words for a query Helix's billing gate pauses: helixgateway's
+ * GatedQueryMessage ("queries … are paused…") or "tenant queries are
+ * disabled". It sends no reason code, so the words are the contract; a
+ * load's job keeps them as its error.
+ */
+export const PAUSED_QUERIES =
+  /queries (for this database )?are paused|tenant queries are disabled/i;
 
 /** v1DatabaseReference: a tenant (Foundry never sends a cluster). */
 export type DatabaseReference = { tenantId: string };

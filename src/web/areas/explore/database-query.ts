@@ -2,8 +2,9 @@ import type {
   ExecuteDatabaseQueryRequest,
   ExecuteDatabaseQueryResponse,
 } from "../../../shared/wfe";
+import { PAUSED_QUERIES } from "../../../shared/wfe";
 import { LOCAL } from "../../../shared/deployment";
-import { ApiError, api } from "../../api";
+import { ApiError, api, sentence } from "../../api";
 import { isRecord } from "../../../shared/json";
 
 // Runs v3 dynamic read queries against an ontology's database with the
@@ -340,6 +341,8 @@ const MESSAGES = {
     "The gateway can’t reach this database (backend_unavailable). It may be starting or failing over. Try again in a few minutes.",
   gatewayRefusing:
     "This database’s gateway is refusing queries (rate_limit_unavailable). Try again in a few minutes.",
+  gatewayNotProvisioned:
+    "This database isn’t set up on its gateway yet (tenant_not_provisioned). Try again in a few minutes.",
   platformAuthorization:
     "The database rejected the Helix platform’s own credentials. This is a problem on Helix’s side. Try again later or contact support.",
   databaseInternal:
@@ -407,22 +410,16 @@ function outerFailure(e: ApiError, elapsedMs: number): DatabaseQueryFailure {
   if (e.code === "CSRF_REJECTED")
     return fail("unavailable", MESSAGES.csrfRejected);
   switch (status) {
-    case 400:
-      if (/tenant queries are disabled/i.test(message))
-        return fail("disabled", MESSAGES.billingDisabled);
-      // The WFE's FAILED_PRECONDITION for a paused database says why in
-      // words (it sends no reason code), which the message keeps.
-      if (/queries (for this database )?are paused/i.test(message))
-        return fail(
-          "disabled",
-          `${message.charAt(0).toUpperCase()}${message.slice(1)}.`,
-        );
+    case 400: {
+      const paused = pausedFailure(message);
+      if (paused) return fail("disabled", paused.message);
       return fail(
         "invalid",
         message
           ? `Helix refused the query: ${message}.`
           : "Helix refused the query.",
       );
+    }
     case 403:
       return fail("forbidden", MESSAGES.forbidden);
     case 404:
@@ -503,6 +500,8 @@ function databaseMessage(
       return MESSAGES.backendUnavailable;
     case "rate_limit_unavailable":
       return MESSAGES.gatewayRefusing;
+    case "tenant_not_provisioned":
+      return MESSAGES.gatewayNotProvisioned;
     case "internal_error":
       return MESSAGES.databaseInternal;
   }
@@ -588,6 +587,26 @@ export function queriesPaused(
   return /no active plan/i.test(failure.message) ? "no_plan" : "billing";
 }
 
+/**
+ * The WFE's words for a database whose queries are paused, as its
+ * "disabled" failure: "tenant queries are disabled", or its
+ * FAILED_PRECONDITION's "queries … are paused: <why>" (it sends no reason
+ * code), whose words the message keeps. Null for any other words. A load's
+ * job keeps them as its error (ontology/model.ts loadPaused).
+ *
+ * @example
+ * pausedFailure("queries are paused: the workspace has no active plan")?.message; // "Queries are paused: the workspace has no active plan."
+ * pausedFailure("tenant queries are disabled")?.kind; // "disabled"
+ * pausedFailure("the database refused a write"); // null
+ */
+export function pausedFailure(message: string): DatabaseQueryFailure | null {
+  if (/tenant queries are disabled/i.test(message))
+    return failure("disabled", 400, MESSAGES.billingDisabled, 0);
+  return PAUSED_QUERIES.test(message)
+    ? failure("disabled", 400, sentence(message), 0)
+    : null;
+}
+
 // ============ A database that is still starting ============
 //
 // For its first minutes a new database's gateway refuses reads it will soon
@@ -623,13 +642,15 @@ export function mayBeStarting(
 
 /**
  * Whether the gateway answered as it does for a tenant it hasn't taken on
- * yet: 503 `rate_limit_unavailable` (no rate limit for it yet). The broker's
- * platform key is cluster-scoped, so a new tenant passes the gateway's key
- * check and is stopped only at its rate limiter. Every other answer (401, 403,
- * `backend_unavailable`) is about the platform or the shared cluster, not
- * the database's age, and stays the failure it is.
+ * yet: 503 `tenant_not_provisioned` (its keys don't list the tenant yet), or
+ * 503 `rate_limit_unavailable` (a gateway pod hasn't loaded its rate limit
+ * yet). The broker's platform key is cluster-scoped, so it is never refused
+ * as a key. Every other answer (401, 403, `backend_unavailable`) is about the
+ * platform or the shared cluster, not the database's age, and stays the
+ * failure it is.
  *
  * @example
+ * isNewDatabaseAnswer({ kind: "database", status: 503, code: "tenant_not_provisioned", ... }); // true
  * isNewDatabaseAnswer({ kind: "database", status: 503, code: "rate_limit_unavailable", ... }); // true
  * isNewDatabaseAnswer({ kind: "database", status: 503, code: "backend_unavailable", ... }); // false
  */
@@ -637,7 +658,8 @@ export function isNewDatabaseAnswer(failure: DatabaseQueryFailure): boolean {
   return (
     failure.kind === "database" &&
     failure.status === 503 &&
-    failure.code === "rate_limit_unavailable"
+    (failure.code === "tenant_not_provisioned" ||
+      failure.code === "rate_limit_unavailable")
   );
 }
 
@@ -683,7 +705,8 @@ export function startingOr(
  * What the WFE's refusal of a typed read (.../loads/{id}:read) says of the
  * database, when it says anything: its queries are paused, or, within a new
  * database's window, the reader couldn't read it (503: the gateway's
- * rate_limit_unavailable reaches the WFE only as a failed read). Null for
+ * tenant_not_provisioned or rate_limit_unavailable reaches the WFE only as a
+ * failed read). Null for
  * anything else, which keeps the WFE's own words.
  *
  * @example

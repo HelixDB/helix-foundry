@@ -1732,7 +1732,7 @@ func TestSyncerPass(t *testing.T) {
 		f := newNoteFixture(t, kind)
 		f.syncer.MaxRows = 2
 		_, err := f.syncer.Run(context.Background(), f.sync)
-		if fl := failure(t, err); !fl.Permanent || fl.Message != "table calls has more than 2 rows; choose fewer tables" {
+		if fl := failure(t, err); !fl.Permanent || fl.Message != "table calls has more than 2 rows, the most one table may hold" {
 			t.Fatalf("failure = %+v", fl)
 		}
 	})

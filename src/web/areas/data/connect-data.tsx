@@ -130,6 +130,8 @@ export function Modal({
     const el = dialog.current!,
       previous = document.activeElement as HTMLElement | null;
     el.showModal();
+    // A field marked to take the focus takes it, as the kit's Dialog does.
+    el.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     const cancel = (e: Event) => {
       e.preventDefault();
       close.current();

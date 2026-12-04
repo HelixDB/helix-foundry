@@ -185,6 +185,9 @@ type Table struct {
 	Preview []json.RawMessage
 	// Problem is why a sample could not be read; the sync fails until it is fixed.
 	Problem string
+	// EstimatedRows is a database's own estimate of the table's rows, a hint
+	// for a test that may be well off; nil when it keeps none. Never stored.
+	EstimatedRows *int64
 	// Windowed is a table that holds only a recent window of the source's
 	// rows: a row leaving the window is not a delete.
 	Windowed bool

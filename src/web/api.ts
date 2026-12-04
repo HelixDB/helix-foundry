@@ -214,20 +214,44 @@ export const relative = (date: string) => {
         : new Date(date).toLocaleDateString();
 };
 
+// A first word written plainly, taken whole: lowercase letters, apostrophes
+// and hyphens, then no letter, digit, underscore, dot, slash, backslash, @,
+// apostrophe or hyphen, nor :// or a colon and a digit. A path, a table, a
+// key's prefix, an identifier, a host and port, a domain or a URL is no
+// plain word.
+const PLAIN_FIRST_WORD = /^[a-z][a-z'’-]*(?![\w./@\\'’-]|:\/\/|:\d)/;
+
 /**
- * A WFE message as a sentence. The WFE's own messages are lowercase
- * fragments, which get a capital and a period. Copy it writes as a full
- * sentence (ending in . ! or ?), as for a workspace's own AI provider,
- * stays as written: it may start with a model's name.
+ * A WFE message with a capital, for a toast or a label that ends without a
+ * period. The WFE's own messages are lowercase fragments. A message whose
+ * first word is no plain lowercase word (a file path, a table, a key's
+ * prefix, an identifier, a model's name, a host and port, a domain or a URL)
+ * keeps that word as written.
+ *
+ * @example
+ * capitalised("the version moved"); // "The version moved"
+ * capitalised("the version moved."); // "The version moved."
+ * capitalised("contract.md: no text to read"); // unchanged
+ * capitalised("localhost:5432 refused the connection"); // unchanged
+ * capitalised("https://example.com is not reachable"); // unchanged
+ */
+export const capitalised = (message: string) =>
+  PLAIN_FIRST_WORD.test(message)
+    ? message.charAt(0).toUpperCase() + message.slice(1)
+    : message;
+
+/**
+ * A WFE message as a sentence: capitalised, with a period. Copy the WFE
+ * writes as a full sentence (ending in . ! or ?), as for a workspace's own
+ * AI provider, stays as written: it may start with a model's name.
  *
  * @example
  * sentence("the load is gone"); // "The load is gone."
+ * sentence("events/a.jsonl record 12: not a JSON object"); // "events/a.jsonl record 12: not a JSON object."
  * sentence("claude-opus-5-5 can’t do what this task needs (tool calls or structured answers)."); // unchanged
  */
 export const sentence = (message: string) =>
-  /[.!?]$/.test(message)
-    ? message
-    : message.charAt(0).toUpperCase() + message.slice(1) + ".";
+  /[.!?]$/.test(message) ? message : capitalised(message) + ".";
 
 /** Ends the session here and at WorkOS, then lands on the sign-in page. */
 export async function signOut() {

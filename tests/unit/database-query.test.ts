@@ -267,6 +267,44 @@ describe("executeDatabaseQuery", () => {
       });
     }
   });
+
+  it("reads a tenant the gateway hasn't taken on as starting in its window", async () => {
+    const { executeDatabaseQuery } = await load();
+    const notProvisioned = () =>
+      answer(
+        503,
+        '{"error":"tenant_not_provisioned","msg":"this database is not provisioned on the gateway yet; retry shortly"}',
+      );
+    replies.push(notProvisioned());
+    expect(
+      await executeDatabaseQuery(
+        { ...target, createdAt: new Date(Date.now() - 20_000).toISOString() },
+        request,
+      ),
+    ).toMatchObject({
+      ok: false,
+      kind: "starting",
+      status: 503,
+      code: "tenant_not_provisioned",
+      retryInMs: 5_000,
+    });
+    // After the window it is its own failure, named.
+    replies.push(notProvisioned());
+    expect(
+      await executeDatabaseQuery(
+        {
+          ...target,
+          createdAt: new Date(Date.now() - 16 * 60_000).toISOString(),
+        },
+        request,
+      ),
+    ).toMatchObject({
+      ok: false,
+      kind: "database",
+      code: "tenant_not_provisioned",
+      message: expect.stringMatching(/isn’t set up on its gateway/),
+    });
+  });
 });
 
 describe("queriesPaused", () => {
@@ -303,6 +341,31 @@ describe("queriesPaused", () => {
         refused("disabled", "Queries are paused for billing.", 402),
       ),
     ).toBe("billing");
+  });
+
+  it("reads the WFE's paused words, wherever they were kept", async () => {
+    const { pausedFailure, queriesPaused } = await load();
+    const noPlan = pausedFailure(
+      "queries are paused: the workspace has no active plan; choose a plan to resume",
+    );
+    expect(noPlan).toMatchObject({
+      ok: false,
+      kind: "disabled",
+      status: 400,
+      message:
+        "Queries are paused: the workspace has no active plan; choose a plan to resume.",
+    });
+    expect(queriesPaused(noPlan!)).toBe("no_plan");
+    expect(
+      pausedFailure(
+        "queries for this database are paused; check the workspace's billing status or contact support",
+      )?.kind,
+    ).toBe("disabled");
+    expect(pausedFailure("Tenant queries are disabled")?.message).toBe(
+      "Queries are paused for this database because of the workspace’s Helix billing. Check Billing in the Helix dashboard to resume.",
+    );
+    expect(pausedFailure("the database refused a write")).toBeNull();
+    expect(pausedFailure("")).toBeNull();
   });
 
   it("is null for any other failure, whatever its message says", async () => {

@@ -212,13 +212,16 @@ func TestSignedInSyncs(t *testing.T) {
 		}
 	})
 
-	// A key connector's rejected key is a refusal, retried, as before.
-	t.Run("retries a key connector's rejected key", func(t *testing.T) {
+	// A key connector's rejected key fails for good with the key's words,
+	// which pauses its schedule until someone enters another; it has no
+	// account to break.
+	t.Run("stops a key connector's rejected key for good", func(t *testing.T) {
 		f := newFakeFixture(t, nil, `{}`)
 		f.syncer.Catalog = connector.NewCatalogOf(&rejectingKind{fakeKind: signedInKind(), rejects: map[string]bool{"sk_test_abc": true}})
 		_, err := f.syncer.Run(ctx, f.sync)
 		var authErr *connector.AuthError
-		if fl := failure(t, err); fl.Permanent || !errors.As(err, &authErr) || len(f.store.breaks) != 0 {
+		if fl := failure(t, err); !fl.Permanent || fl.Message != "Fake rejected this token; check it and enter it again" ||
+			!errors.As(err, &authErr) || len(f.store.breaks) != 0 {
 			t.Fatalf("failure = %+v", fl)
 		}
 	})

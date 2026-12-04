@@ -365,7 +365,7 @@ test("offers no domain for a personal email, refuses one, and skips the company"
   await domain.fill("gmail.com");
   await research.click();
   await expect(page.locator(".on-company-error")).toContainText(
-    "Gmail.com is a personal mail provider: enter your company’s domain.",
+    "gmail.com is a personal mail provider: enter your company’s domain.",
   );
   // Skip goes on without it: no research, so no goal is drafted.
   await page.getByRole("button", { name: "Skip" }).click();

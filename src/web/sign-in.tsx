@@ -1,14 +1,21 @@
 import "./sign-in.css";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Check } from "lucide-react";
 import { signInStarted, trackBeforeLeaving, trackEvent } from "./analytics";
 import { signOut } from "./api";
-import { Button, ButtonAnchor, useTitle } from "./kit";
+import { Button, ButtonAnchor, Dialog, useTitle } from "./kit";
 import {
   chromeIntent,
   inAppBrowser,
+  safariLink,
   type InAppBrowser,
 } from "./in-app-browser";
 import { PasswordSignIn } from "./password";
@@ -21,7 +28,10 @@ import { parseReturnPath, signInPath } from "../shared/return-path";
 // which starts the WFE-brokered WorkOS flow; WorkOS returns to
 // /login/callback, which lands back here with ?error=<reason> if it failed,
 // on /login/verify when WorkOS emailed a code to check the address first, or
-// goes through the company's single sign-on when it requires it.
+// goes through the company's single sign-on when it requires it. In an app's
+// built-in browser (./in-app-browser.ts), where Google refuses to sign in,
+// Continue with Google opens this page in the phone's browser with
+// ?start=google, which starts it there at once (GoogleInApp).
 
 type Provider = { id: "github" | "google" | "microsoft"; label: string };
 const providers: Provider[] = [
@@ -218,7 +228,7 @@ export function GatePage({
 }
 
 export function SignInPage() {
-  const [params] = useSearchParams(),
+  const [params, setParams] = useSearchParams(),
     [pending, setPending] = useState<Provider["id"] | null>(null);
   const code = params.get("error"),
     error = isSignInError(code) ? errors[code] : undefined,
@@ -240,14 +250,46 @@ export function SignInPage() {
   }, [inApp, code]);
   // Already signed in: go straight on.
   const me = useQuery(whoamiQuery);
-  if (me.data) return <Navigate to={returnTo || "/"} replace />;
   const start = async (id: Provider["id"]) => {
     setPending(id);
     await signInStarted(id);
-    const q = new URLSearchParams({ provider: id });
-    if (returnTo) q.set("return_to", returnTo);
-    window.location.assign(`/auth/login?${q}`);
+    window.location.assign(loginPath(id, returnTo));
   };
+  // ?start=google: an app's built-in browser handed Google's sign-in to
+  // this browser (InAppSignIn), so start it once whoami says no one is
+  // signed in, here and not in an app, where Google refuses it. Reported
+  // here, so login_completed follows. Strict mode runs effects twice.
+  const autoStart = useRef(params.get("start") === "google");
+  useEffect(() => {
+    if (!autoStart.current || me.isPending) return;
+    autoStart.current = false;
+    if (me.data) return;
+    setParams(
+      (p) => {
+        p.delete("start");
+        return p;
+      },
+      { replace: true },
+    );
+    if (!inApp) void start("google");
+  });
+  if (me.data) return <Navigate to={returnTo || "/"} replace />;
+  const button = (p: Provider) =>
+    p.id === "google" && inApp ? (
+      <GoogleInApp key={p.id} inApp={inApp} disabled={!!pending} />
+    ) : (
+      <Button
+        key={p.id}
+        size="lg"
+        className="hf-provider-button"
+        pending={pending === p.id}
+        disabled={!!pending}
+        onClick={() => void start(p.id)}
+      >
+        {pending !== p.id && <ProviderLogo id={p.id} />}
+        <span>Continue with {p.label}</span>
+      </Button>
+    );
   return (
     <GatePage
       title="Sign in to Helix Foundry"
@@ -260,22 +302,7 @@ export function SignInPage() {
           <span>{error.text}</span>
         </div>
       )}
-      {inApp && <InAppNotice inApp={inApp} />}
-      <div className="hf-gate-body">
-        {providers.map((p) => (
-          <Button
-            key={p.id}
-            size="lg"
-            className="hf-provider-button"
-            pending={pending === p.id}
-            disabled={!!pending}
-            onClick={() => void start(p.id)}
-          >
-            {pending !== p.id && <ProviderLogo id={p.id} />}
-            <span>Continue with {p.label}</span>
-          </Button>
-        ))}
-      </div>
+      <div className="hf-gate-body">{providers.map(button)}</div>
       <PasswordSignIn returnTo={returnTo} disabled={!!pending} />
       {DEMO_URL && (
         <p className="hf-gate-fine">
@@ -306,65 +333,143 @@ export function SignInPage() {
  */
 const DEMO_URL = process.env.NEXT_PUBLIC_FOUNDRY_DEMO_URL || "";
 
+/** /auth/login for `provider`, back to `returnTo` once signed in. */
+function loginPath(provider: Provider["id"], returnTo: string | null) {
+  const q = new URLSearchParams({ provider });
+  if (returnTo) q.set("return_to", returnTo);
+  return `/auth/login?${q}`;
+}
+
 /**
- * Asks a reader in an app's built-in browser to sign in from their own: by
- * Chrome's intent on Android, the app's menu on iOS, or the copied link.
+ * Continue with Google in an app's built-in browser, where Google refuses to
+ * sign in: a link to this page in the phone's browser, starting Google's
+ * sign-in there (?start=google; Chrome's intent on Android, Safari's scheme
+ * on iOS). A tap also opens a dialog, there when the reader comes back or
+ * the app swallowed the link: open it again, copy the link, or close it and
+ * sign in here another way. On neither phone OS nothing opens the browser,
+ * so the tap opens the dialog alone. `disabled` while another provider
+ * starts.
  */
-function InAppNotice({ inApp }: { inApp: InAppBrowser }) {
-  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
-  // This page, without the failure it came back with.
+function GoogleInApp({
+  inApp,
+  disabled,
+}: {
+  inApp: InAppBrowser;
+  disabled: boolean;
+}) {
+  const [open, setOpen] = useState(false),
+    [copy, setCopy] = useState<"copied" | "failed" | null>(null);
+  // This page without the failure it came back with, and Google's sign-in
+  // from it. A phone without Chrome falls back to this page without
+  // ?start=google, since Google's sign-in can't run in the app.
   const here = new URL(location.href);
   here.searchParams.delete("error");
-  const left = (via: "chrome" | "copy_link") =>
+  here.searchParams.delete("start");
+  const google = new URL(here);
+  google.searchParams.set("start", "google");
+  const browser =
+    inApp.os === "android"
+      ? {
+          name: "Chrome",
+          via: "chrome" as const,
+          href: chromeIntent(google, here),
+        }
+      : inApp.os === "ios"
+        ? { name: "Safari", via: "safari" as const, href: safariLink(google) }
+        : null;
+  const left = (via: "chrome" | "safari" | "copy_link") =>
     trackBeforeLeaving("in_app_browser_left", {
       app: inApp.app,
       os: inApp.os,
       via,
     });
+  const copyLink = () =>
+    // A web view may have no clipboard at all.
+    void Promise.resolve()
+      .then(() => navigator.clipboard.writeText(google.href))
+      .then(
+        () => {
+          setCopy("copied");
+          void left("copy_link");
+        },
+        () => setCopy("failed"),
+      );
+  const label = (
+    <>
+      <ProviderLogo id="google" />
+      <span>Continue with Google</span>
+    </>
+  );
   return (
-    <div role="status" className="hf-gate-notice">
-      <strong>Open in your browser to sign in</strong>
-      <span>
-        {inApp.name ? `${inApp.name}’s` : "This app’s"} built-in browser can
-        lose your sign-in before it finishes.
-        {inApp.os === "ios" &&
-          " Tap ··· or the share button, then Open in Safari (or Open in browser)."}
-      </span>
-      <div className="hf-gate-notice-actions">
-        {inApp.os === "android" && (
-          <ButtonAnchor
-            variant="primary"
-            size="sm"
-            href={chromeIntent(here)}
-            onClick={() => void left("chrome")}
-          >
-            Open in Chrome
-          </ButtonAnchor>
-        )}
+    <>
+      {browser && !disabled ? (
+        <ButtonAnchor
+          size="lg"
+          className="hf-provider-button"
+          href={browser.href}
+          onClick={() => {
+            setOpen(true);
+            void left(browser.via);
+          }}
+        >
+          {label}
+        </ButtonAnchor>
+      ) : (
         <Button
+          size="lg"
+          className="hf-provider-button"
+          disabled={disabled}
+          onClick={() => setOpen(true)}
+        >
+          {label}
+        </Button>
+      )}
+      {open && (
+        <Dialog
+          title={`Continue with Google in ${browser?.name ?? "your browser"}`}
           size="sm"
-          onClick={() =>
-            // A web view may have no clipboard at all.
-            void Promise.resolve()
-              .then(() => navigator.clipboard.writeText(here.href))
-              .then(
-                () => {
-                  setCopy("copied");
-                  void left("copy_link");
-                },
-                () => setCopy("failed"),
-              )
+          onClose={() => setOpen(false)}
+          footer={
+            <>
+              <Button onClick={copyLink}>
+                {copy === "copied" ? "Link copied" : "Copy link"}
+              </Button>
+              {browser && (
+                <ButtonAnchor
+                  variant="primary"
+                  href={browser.href}
+                  onClick={() => void left(browser.via)}
+                >
+                  Open in {browser.name}
+                </ButtonAnchor>
+              )}
+            </>
           }
         >
-          {copy === "copied" ? "Link copied" : "Copy link"}
-        </Button>
-      </div>
-      {copy === "failed" && (
-        <span>
-          Copy this address into your browser: <code>{here.href}</code>
-        </span>
+          <div className="hf-in-app-google">
+            <p>
+              Google doesn’t allow sign-in inside{" "}
+              {inApp.name ? `${inApp.name}’s` : "this app’s"} built-in browser,
+              {browser
+                ? ` so its sign-in opens in ${browser.name}.`
+                : " so copy this page’s link into your browser to sign in with Google there."}
+            </p>
+            {inApp.os === "ios" && (
+              <p>
+                Nothing opened? Tap ··· or the share button, then Open in Safari
+                (or Open in browser).
+              </p>
+            )}
+            <p>Or close this and sign in here with your email.</p>
+            {copy === "failed" && (
+              <p>
+                Copy this address into your browser: <code>{google.href}</code>
+              </p>
+            )}
+          </div>
+        </Dialog>
       )}
-    </div>
+    </>
   );
 }
 

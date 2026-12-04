@@ -336,6 +336,7 @@ function isRateLimited(result: DatabaseQueryResult): boolean {
 
 /** Gateway codes that mean the database (or its gateway) is refusing work right now. */
 const REFUSING_CODES = new Set([
+  "tenant_not_provisioned",
   "rate_limit_unavailable",
   "backend_unavailable",
   "rate_limited",

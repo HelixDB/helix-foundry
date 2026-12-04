@@ -1,7 +1,8 @@
 // Apps' built-in browsers (X, LinkedIn, Instagram, …), told by their
 // User-Agent. Their web views can drop the sign-in's cookie on the way to
 // WorkOS and back, and Google refuses to sign in inside them, so the sign-in
-// page asks to open it in the phone's browser. Each app adds its own token to
+// page leads with the email form, which never leaves the site, and offers
+// Google, and the page, in the phone's browser. Each app adds its own token to
 // the system web view's User-Agent; an Android web view without one still
 // says `; wv)`. An iOS web view without a token looks like Safari, so it
 // isn't told.
@@ -25,7 +26,7 @@ export type InAppBrowser = {
   app: InApp;
   /** How the app names itself to the reader; null for an unknown web view. */
   name: string | null;
-  /** Android offers Chrome by an intent link; iOS only by the app's menu. */
+  /** Android opens Chrome by an intent link, iOS Safari by its scheme. */
   os: "ios" | "android" | "other";
 };
 
@@ -72,12 +73,28 @@ export function inAppBrowser(userAgent: string): InAppBrowser | null {
 
 /**
  * An Android intent link that opens `url` in Chrome: apps' web views hand
- * `intent:` links to the system rather than load them.
+ * `intent:` links to the system rather than load them. A phone without
+ * Chrome loads `fallback` instead (`S.browser_fallback_url`), where the app
+ * honours it, rather than opening the Play Store; pass a page that is safe
+ * to load in the app's own browser.
  *
  * @example
- * chromeIntent(new URL("https://foundry.helix-db.com/login?return_to=%2Fask"));
- * // "intent://foundry.helix-db.com/login?return_to=%2Fask#Intent;scheme=https;package=com.android.chrome;end"
+ * const login = new URL("https://foundry.helix-db.com/login?return_to=%2Fask");
+ * chromeIntent(login, login);
+ * // "intent://foundry.helix-db.com/login?return_to=%2Fask#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=https%3A%2F%2Ffoundry.helix-db.com%2Flogin%3Freturn_to%3D%252Fask;end"
  */
-export function chromeIntent(url: URL): string {
-  return `intent://${url.host}${url.pathname}${url.search}#Intent;scheme=${url.protocol.slice(0, -1)};package=com.android.chrome;end`;
+export function chromeIntent(url: URL, fallback: URL): string {
+  return `intent://${url.host}${url.pathname}${url.search}#Intent;scheme=${url.protocol.slice(0, -1)};package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(fallback.href)};end`;
+}
+
+/**
+ * A link that opens `url` in Safari from an iOS app's web view (iOS 17 and
+ * later). An app may swallow the scheme, so offer the copied link beside it.
+ *
+ * @example
+ * safariLink(new URL("https://foundry.helix-db.com/login?return_to=%2Fask"));
+ * // "x-safari-https://foundry.helix-db.com/login?return_to=%2Fask"
+ */
+export function safariLink(url: URL): string {
+  return `x-safari-${url.href}`;
 }

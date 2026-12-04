@@ -23,6 +23,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/events"
 	"github.com/helixdb/helix-foundry/backend/pkg/secretbox"
 	foundryplan "github.com/helixdb/helix-foundry/backend/plan"
+	"github.com/helixdb/helix-foundry/backend/snapshot"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -527,11 +528,21 @@ func TestSyncerRun(t *testing.T) {
 			t.Fatalf("failure = %+v, want a retry", fl)
 		}
 	})
-	// A rejected key may be a blip or a revocation, so it is retried until attempts run out.
-	t.Run("retries a source refusal with its message", func(t *testing.T) {
+	// A key the provider rejects comes back every time until someone enters
+	// another: for good, so the schedule pauses rather than failing daily.
+	t.Run("stops for good on a rejected key, with its message", func(t *testing.T) {
 		f := newFixture(t, stripeServer(t, http.StatusUnauthorized), "stripe", `{}`, nil)
 		_, err := f.syncer.Run(context.Background(), f.sync)
-		if fl := failure(t, err); fl.Permanent || fl.Message != "Stripe rejected this key; check it and test again" {
+		if fl := failure(t, err); !fl.Permanent || fl.Message != "Stripe rejected this key; check it and test again" {
+			t.Fatalf("failure = %+v", fl)
+		}
+	})
+	// Any other refusal may be a blip, so it is retried until attempts run out.
+	t.Run("retries a source refusal that isn't the key's", func(t *testing.T) {
+		f := newFixture(t, stripeServer(t, http.StatusServiceUnavailable), "stripe", `{}`, nil)
+		_, err := f.syncer.Run(context.Background(), f.sync)
+		var rejected *connector.AuthError
+		if fl := failure(t, err); fl.Permanent || errors.As(err, &rejected) || !strings.Contains(fl.Message, "Stripe") {
 			t.Fatalf("failure = %+v", fl)
 		}
 	})
@@ -539,8 +550,18 @@ func TestSyncerRun(t *testing.T) {
 		f := newFixture(t, stripeServer(t, http.StatusOK), "stripe", `{}`, nil)
 		f.syncer.MaxRows = 1
 		_, err := f.syncer.Run(context.Background(), f.sync)
-		if fl := failure(t, err); !fl.Permanent || !strings.Contains(fl.Message, "more than 1 rows") {
+		if fl := failure(t, err); !fl.Permanent || fl.Message != "table customers has more than 1 rows, the most one table may hold" {
 			t.Fatalf("failure = %+v", fl)
+		}
+	})
+	t.Run("writes the row limit for a person", func(t *testing.T) {
+		r := &run{s: &Syncer{MaxRows: 2_000_000}}
+		if fl := failure(t, r.limitFailure("ARInvoice", snapshot.ErrRowLimit)); !fl.Permanent ||
+			fl.Message != "table ARInvoice has more than 2,000,000 rows, the most one table may hold" {
+			t.Fatalf("failure = %+v", fl)
+		}
+		if r.limitFailure("ARInvoice", errors.New("disk full")) != nil {
+			t.Fatal("an error that is no limit is a limit failure")
 		}
 	})
 }

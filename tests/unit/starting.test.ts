@@ -38,6 +38,7 @@ const database = (
   elapsedMs: 3,
 });
 const RATE_LIMIT = database(503, "rate_limit_unavailable");
+const NOT_PROVISIONED = database(503, "tenant_not_provisioned");
 
 describe("mayBeStarting", () => {
   it("holds for the window after the ontology was created", () => {
@@ -64,6 +65,7 @@ describe("mayBeStarting", () => {
 
 describe("isNewDatabaseAnswer", () => {
   it("is the gateway's answers to a tenant it hasn't taken on", () => {
+    expect(isNewDatabaseAnswer(NOT_PROVISIONED)).toBe(true);
     expect(isNewDatabaseAnswer(RATE_LIMIT)).toBe(true);
   });
 
@@ -82,6 +84,8 @@ describe("isNewDatabaseAnswer", () => {
       database(404, "index_not_found"),
       database(402, "tenant_disabled"),
       database(503, "rate_limit_unavailable", "unavailable"),
+      database(503, "tenant_not_provisioned", "unavailable"),
+      database(500, "tenant_not_provisioned"),
       database(403, null, "unavailable"),
     ])
       expect(isNewDatabaseAnswer(f), JSON.stringify(f)).toBe(false);
@@ -116,13 +120,13 @@ describe("startingRetryMs", () => {
 
 describe("startingOr", () => {
   it("makes a new database's answer in its window a starting failure", () => {
-    const f = startingOr(RATE_LIMIT, CREATED, T + 90_000);
-    expect(f).toEqual({
-      ...RATE_LIMIT,
-      kind: "starting",
-      message: expect.stringMatching(/is starting/),
-      retryInMs: 10_000,
-    });
+    for (const answer of [NOT_PROVISIONED, RATE_LIMIT])
+      expect(startingOr(answer, CREATED, T + 90_000)).toEqual({
+        ...answer,
+        kind: "starting",
+        message: expect.stringMatching(/is starting/),
+        retryInMs: 10_000,
+      });
   });
 
   it("keeps every other failure as it was", () => {

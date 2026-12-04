@@ -61,6 +61,10 @@ var (
 	noLimit     = helixgateway.Response{
 		StatusCode: 503, ContentType: "application/json", Body: []byte(`{"error":"rate_limit_unavailable","msg":"tenant rate limit is unavailable"}`),
 	}
+	notProvisioned = helixgateway.Response{
+		StatusCode: 503, ContentType: "application/json",
+		Body: []byte(`{"error":"tenant_not_provisioned","msg":"this database is not provisioned on the gateway yet; retry shortly"}`),
+	}
 )
 
 // answered is one answer of a scripted gateway: a response, or an error.
@@ -320,7 +324,7 @@ func TestProxy(t *testing.T) {
 	// that is empty, turned the query away before running it: sending it again
 	// can't apply it twice, and the agent sees the query run.
 	t.Run("sends a turned-away query again until it runs", func(t *testing.T) {
-		g := &gateway{answers: []helixgateway.Response{noLimit, rateLimited}, answer: ok}
+		g := &gateway{answers: []helixgateway.Response{notProvisioned, noLimit, rateLimited}, answer: ok}
 		p, err := Serve(context.Background(), Binding{OntologyID: "ont-1", TenantID: "tenant-1", Endpoint: "https://gw.example/v2/query"}, g, nil, time.Minute)
 		if err != nil {
 			t.Fatal(err)
@@ -331,8 +335,8 @@ func TestProxy(t *testing.T) {
 			t.Fatalf("response = %d %s", resp.StatusCode, body)
 		}
 		sent := g.sent()
-		if len(sent) != 3 {
-			t.Fatalf("sent %d queries, want 3", len(sent))
+		if len(sent) != 4 {
+			t.Fatalf("sent %d queries, want 4", len(sent))
 		}
 		for _, q := range sent {
 			if q.tenant != "tenant-1" || string(q.body) != `{"request_type":"write"}` || q.extra.Get("X-Helix-Require-Writer") != "true" {
@@ -371,6 +375,7 @@ func TestProxy(t *testing.T) {
 			{StatusCode: 503, Body: []byte(`{"code":"WRITE_OUTCOME_UNKNOWN"}`)},
 			{StatusCode: 503, Body: []byte(`not json`)},
 			{StatusCode: 500, Body: []byte(`{"error":"rate_limit_unavailable"}`)},
+			{StatusCode: 500, Body: []byte(`{"error":"tenant_not_provisioned"}`)},
 		} {
 			g := &gateway{answer: answer}
 			p, err := Serve(context.Background(), Binding{OntologyID: "ont-1", TenantID: "tenant-1", Endpoint: "https://gw.example/v2/query"}, g, nil, time.Minute)
@@ -397,6 +402,9 @@ func TestProxy(t *testing.T) {
 		}{
 			"no query":                                 {nil, false},
 			"turned away as not taken on":              {[]answered{{resp: noLimit}, {resp: noLimit}}, true},
+			"turned away as not provisioned":           {[]answered{{resp: notProvisioned}, {resp: notProvisioned}}, true},
+			"not provisioned, then no limit":           {[]answered{{resp: notProvisioned}, {resp: noLimit}}, true},
+			"not provisioned, then a query that ran":   {[]answered{{resp: notProvisioned}, {resp: ok}}, false},
 			"turned away, then rate limited":           {[]answered{{resp: noLimit}, {resp: rateLimited}}, true},
 			"rate limited only":                        {[]answered{{resp: rateLimited}}, false},
 			"a query that ran first":                   {[]answered{{resp: ok}, {resp: noLimit}}, false},

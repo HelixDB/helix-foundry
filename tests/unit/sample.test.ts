@@ -524,7 +524,11 @@ describe("the sample's sources", () => {
           setIds: new Set([set.id, general.id]),
           goal: "",
         },
-        { projects: [], ...(await own([sampleDb], [set, general])) },
+        {
+          databases: [],
+          projects: [],
+          ...(await own([sampleDb], [set, general])),
+        },
         "Mine",
         "review",
       );

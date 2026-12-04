@@ -26,7 +26,12 @@ import type {
   SyncedTable,
 } from "../../../shared/wfe";
 import type { Status } from "../../kit";
-import { formatNumber, formatRelative, plural } from "../../kit/util";
+import {
+  formatCompact,
+  formatNumber,
+  formatRelative,
+  plural,
+} from "../../kit/util";
 import { isRecord } from "../../../shared/json";
 
 // The Data area's logic, kept apart from its components so it is tested on
@@ -127,8 +132,21 @@ export function syncBadge(
 }
 
 /**
+ * Why a connector's automatic syncs are paused (its schedule's
+ * `pausedReason`: a failure that comes back until someone changes the
+ * connection), or "" while they run or a sync of it is live, which may
+ * clear it.
+ *
+ * @example
+ * pausedReason({ schedule: { pausedReason: "GitHub rejected this token" } }); // "GitHub rejected this token"
+ */
+export const pausedReason = (c: Pick<Connector, "schedule" | "lastSync">) =>
+  isLiveSync(c.lastSync) ? "" : c.schedule?.pausedReason || "";
+
+/**
  * A connector as a status badge: its newest sync's (syncBadge), unless its
- * account needs signing in again, which stops every sync until it is. A
+ * account needs signing in again, which stops every sync until it is, or
+ * its automatic syncs are paused until someone fixes it (pausedReason). A
  * Slack connection through Helix's Slack app (not switching to it) says
  * how it reads (slackBadge).
  *
@@ -137,14 +155,16 @@ export function syncBadge(
  * // { status: "stale", label: "Needs signing in again" }
  */
 export function connectorBadge(
-  c: Pick<Connector, "lastSync" | "account" | "slackStatus">,
+  c: Pick<Connector, "lastSync" | "account" | "slackStatus" | "schedule">,
   now = Date.now(),
 ): { status: Status; label: string } {
   return c.account?.state === "CONNECTOR_ACCOUNT_STATE_NEEDS_SIGN_IN"
     ? { status: "stale", label: "Needs signing in again" }
     : readsThroughApp(c)
       ? slackBadge(c.slackStatus!, c.lastSync, now)
-      : syncBadge(c.lastSync, now);
+      : pausedReason(c)
+        ? { status: "stale", label: "Paused" }
+        : syncBadge(c.lastSync, now);
 }
 
 // ---------------------------------------------------------------- Slack through Helix's app
@@ -1495,6 +1515,32 @@ export function keySummary(
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+/**
+ * A database table's row estimate at a test, held against the most rows a
+ * table may hold (the discovery's `maxRows`): over it, a sync that includes
+ * the table fails. `text` is a clause for the table's summary line, or,
+ * over the limit, a warning of its own. Undefined without an estimate.
+ *
+ * @example
+ * tableRows({ estimatedRows: "3100000" }, "2000000");
+ * // { text: "About 3.1M rows, over the 2,000,000 limit", over: true }
+ */
+export function tableRows(
+  t: Pick<ConnectorTable, "estimatedRows">,
+  maxRows?: string,
+): { text: string; over: boolean } | undefined {
+  if (t.estimatedRows === undefined) return undefined;
+  const rows = Number(t.estimatedRows),
+    max = Number(maxRows || 0),
+    over = max > 0 && rows > max;
+  return {
+    text: over
+      ? `About ${formatCompact(rows)} rows, over the ${formatNumber(max)} limit`
+      : `about ${formatCompact(rows)} ${rows === 1 ? "row" : "rows"}`,
+    over,
+  };
 }
 
 // ---------------------------------------------------------------- S3

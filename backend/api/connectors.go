@@ -104,7 +104,7 @@ func (s *Service) TestConnector(ctx context.Context, req *foundryv1.TestConnecto
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read connector settings: %v", err)
 	}
-	return &foundryv1.TestConnectorResponse{Discovery: discoveryToProto(discovery), Config: cfg}, nil
+	return &foundryv1.TestConnectorResponse{Discovery: discoveryToProto(discovery, s.maxRowsPerTable()), Config: cfg}, nil
 }
 
 // CreateConnector tests the credential, seals it under the connector's id and
@@ -498,6 +498,15 @@ func (s *Service) connectorsConfig() config.ConnectorsConfig {
 		return config.ConnectorsConfig{}
 	}
 	return s.deps.Cfg.Foundry.Connectors
+}
+
+// maxRowsPerTable is foundry.sync.max_rows_per_table, the most rows one
+// table may hold; 0 without a configuration.
+func (s *Service) maxRowsPerTable() int64 {
+	if s.deps.Cfg == nil {
+		return 0
+	}
+	return s.deps.Cfg.Foundry.Sync.MaxRowsPerTable
 }
 
 func (s *Service) connectors(workspaceID string) (*connector.Catalog, *secretbox.Keyring, error) {
@@ -962,13 +971,15 @@ func (s *Service) connectorResponse(ctx context.Context, c *foundrymodel.Connect
 	}
 	resp := &foundryv1.ConnectorResponse{Connector: pc}
 	if d != nil {
-		resp.Discovery = discoveryToProto(*d)
+		resp.Discovery = discoveryToProto(*d, s.maxRowsPerTable())
 	}
 	return resp, nil
 }
 
-func discoveryToProto(d connector.Discovery) *foundryv1.ConnectorDiscovery {
-	out := &foundryv1.ConnectorDiscovery{MaxBytes: d.MaxBytes, Warnings: d.Warnings}
+// discoveryToProto is d as the API answers it, with maxRows, the most rows
+// one table may hold (foundry.sync.max_rows_per_table).
+func discoveryToProto(d connector.Discovery, maxRows int64) *foundryv1.ConnectorDiscovery {
+	out := &foundryv1.ConnectorDiscovery{MaxBytes: d.MaxBytes, Warnings: d.Warnings, MaxRows: maxRows}
 	for _, u := range d.Unavailable {
 		if u.Reason == "" {
 			out.Unavailable = append(out.Unavailable, u.Name)
@@ -977,7 +988,8 @@ func discoveryToProto(d connector.Discovery) *foundryv1.ConnectorDiscovery {
 		out.Unavailable = append(out.Unavailable, u.Name+": "+u.Reason)
 	}
 	for _, t := range d.Tables {
-		pt := &foundryv1.ConnectorTable{Name: t.Name, PrimaryKey: t.PrimaryKey, FileCount: int32(len(t.Files)), Problem: t.Problem}
+		pt := &foundryv1.ConnectorTable{Name: t.Name, PrimaryKey: t.PrimaryKey, FileCount: int32(len(t.Files)), Problem: t.Problem,
+			EstimatedRows: t.EstimatedRows}
 		for _, f := range t.Files {
 			pt.Format, pt.Bytes = f.Format.String(), pt.Bytes+f.Size
 		}

@@ -1583,6 +1583,14 @@ describe("file reads", () => {
         }),
       ),
     ).toMatchObject({ message: "Is it CSV?" });
+    expect(
+      fileRead(
+        csv({
+          state: "FOUNDRY_FILE_READ_STATE_FAILED",
+          error: { message: "the file is damaged." },
+        }),
+      ),
+    ).toMatchObject({ message: "The file is damaged." });
   });
 
   it("labels a table file's or a PDF's read, never text's", () => {

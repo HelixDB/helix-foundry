@@ -3,7 +3,7 @@ import "./ontology.css";
 import { Suspense, lazy, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CornerDownRight, LoaderCircle } from "lucide-react";
-import type { FoundryLoad } from "../../../shared/wfe";
+import type { FoundryLoad, FoundryOntology } from "../../../shared/wfe";
 import { sentence } from "../../api";
 import { trackEvent } from "../../analytics";
 import { ButtonLink, SkeletonText } from "../../kit";
@@ -11,6 +11,7 @@ import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { recordQuestionAsked } from "../../shell/star-prompt";
 import { useReadAccess } from "../explore/graph-reader";
+import type { ReadAccess } from "../workspace/access-model";
 import {
   AiRefusal,
   SettingsLinked,
@@ -24,11 +25,36 @@ import { useOntology } from "./scope";
 const InlineQuestion = lazy(() => import("./ask-inline"));
 
 // Once a load is ready, asking about it is one click: the setup's Explore or
-// ask step and the current load's page offer the questions its version was
-// drafted to answer (or, without any, a few its schema answers:
-// startQuestions), each asked about the load at once and answered here
-// (./ask-inline.tsx), with Ask your own question beside them. Who can't read
-// the load's database gets only the links.
+// ask step, the current load's page, a first draft's generation page once
+// its load is ready, and Founder's new chat while the ontology has no
+// question offer the questions its version was drafted to answer (or,
+// without any, a few its schema answers: startQuestions), each asked about
+// the load at once and answered here (./ask-inline.tsx), never as a turn of
+// Founder's (no model spend but the question's). Beside them, Ask your own
+// question (and, but on the load's page, Open the Explorer); Founder's chat
+// has its composer instead. Who can't read the load's database gets only
+// the links.
+
+/**
+ * Whether AskStart offers its one-click asks about `load`: once it is ready,
+ * to who reads its database (whose project the ontology names: a member who
+ * can't read that project gets it without `tenantId`) or holds it through
+ * grants. Founder's page hides its suggestions' Questions tab only then.
+ *
+ * @example
+ * asksInOneClick({ status: "ready" }, "database", { tenantId: "t" }); // true
+ * asksInOneClick({ status: "ready" }, "database", {}); // false
+ * asksInOneClick({ status: "ready" }, "none", { tenantId: "t" }); // false
+ * asksInOneClick({ status: "writing" }, "grants", {}); // false
+ */
+export const asksInOneClick = (
+  load: Pick<FoundryLoad, "status"> | undefined,
+  access: ReadAccess,
+  ontology: Pick<FoundryOntology, "tenantId">,
+) =>
+  (load?.status === "ready" || load?.status === "partial") &&
+  access !== "none" &&
+  (access !== "database" || !!ontology.tenantId);
 
 type Asking =
   | { kind: "idle" }
@@ -42,7 +68,7 @@ export function AskStart({
   onAsked,
 }: {
   load: Pick<FoundryLoad, "id" | "versionId" | "status" | "current">;
-  where: "setup" | "load";
+  where: "setup" | "load" | "generation" | "founder";
   // The question asked from here, once one is: the caller keeps it, so it
   // stays shown when the setup it was asked from ends.
   asked: string | null;
@@ -60,10 +86,7 @@ export function AskStart({
   });
   const start = startQuestions(version.data?.version);
   // Through grants, Ask reads the load; with neither, nothing is asked here.
-  const canAsk =
-    (load.status === "ready" || load.status === "partial") &&
-    access !== "none" &&
-    (access !== "database" || !!ontology.tenantId);
+  const canAsk = asksInOneClick(load, access, ontology);
   const ask = async (question: string) => {
     if (!start) return;
     setAsking({ kind: "asking", question });
@@ -83,6 +106,8 @@ export function AskStart({
     }
   };
   const loadOf = load.current ? null : load.id;
+  // Founder's chat has its own composer: without the questions, nothing.
+  if (where === "founder" && !canAsk) return null;
   return (
     <section className="on-ask-start" aria-label="Ask about your data">
       {canAsk && (
@@ -136,20 +161,22 @@ export function AskStart({
           )}
         </>
       )}
-      <span className="on-card-actions">
-        <ButtonLink
-          size="sm"
-          variant={canAsk ? "secondary" : "primary"}
-          to={withLoad(paths.ask(o), loadOf)}
-        >
-          Ask your own question
-        </ButtonLink>
-        {where === "setup" && (
-          <ButtonLink size="sm" to={withLoad(paths.explore(o), loadOf)}>
-            Open the Explorer
+      {where !== "founder" && (
+        <span className="on-card-actions">
+          <ButtonLink
+            size="sm"
+            variant={canAsk ? "secondary" : "primary"}
+            to={withLoad(paths.ask(o), loadOf)}
+          >
+            Ask your own question
           </ButtonLink>
-        )}
-      </span>
+          {where !== "load" && (
+            <ButtonLink size="sm" to={withLoad(paths.explore(o), loadOf)}>
+              Open the Explorer
+            </ButtonLink>
+          )}
+        </span>
+      )}
     </section>
   );
 }

@@ -216,7 +216,7 @@ describe("a connection through the app", () => {
     });
   });
 
-  it("is pushed: bound, read and backfilled, with no key, schedule or second connection", async () => {
+  it("is pushed: bound, read and backfilled, with no key, interval or second connection", async () => {
     await install();
     const made = await call("POST", `${F}/connectors`, {
       name: "Slack",
@@ -225,7 +225,13 @@ describe("a connection through the app", () => {
     const c = made.body.connector;
     expect(c).toMatchObject({
       secretHint: "",
-      schedule: null,
+      // Slack's messages queue its syncs; its schedule only says a pause.
+      schedule: {
+        everySeconds: "0",
+        effectiveEverySeconds: "0",
+        nextSyncAt: null,
+        pausedReason: "",
+      },
       config: {
         slack: { historyDays: 30, helixApp: { noticeVersion: 1, now: false } },
       },
@@ -347,14 +353,18 @@ describe("a connection through the app", () => {
     const sync = await call("POST", `${F}/connectors/${c.id}:sync`, {});
     expect(sync.status).toBe(200);
     later(5_000);
-    expect((await connector(c.id)).lastSync.error).toMatch(
+    const failed = await connector(c.id);
+    expect(failed.lastSync.error).toMatch(
       /^Helix Foundry was removed from Acme Slack: add it again in Settings › Slack/,
     );
-    // Added again, the same Slack workspace reads again.
+    // For good: its schedule pauses until the app is added again.
+    expect(failed.schedule.pausedReason).toBe(failed.lastSync.error);
+    // Added again, the same Slack workspace reads again, at once.
     await install();
-    expect((await connector(c.id)).slackStatus.state).toBe(
-      "SLACK_FEED_STATE_LIVE",
-    );
+    const back = await connector(c.id);
+    expect(back.slackStatus.state).toBe("SLACK_FEED_STATE_LIVE");
+    expect(back.schedule.pausedReason).toBe("");
+    expect(back.lastSync.status).toBe("CONNECTOR_SYNC_STATUS_QUEUED");
     knobs.slackScopesOld = true;
     expect((await connector(c.id)).slackStatus).toMatchObject({
       state: "SLACK_FEED_STATE_NEEDS_REINSTALL",
@@ -402,7 +412,12 @@ describe("a token's switch to the app", () => {
     const flipped = await connector(c.id);
     expect(flipped).toMatchObject({
       secretHint: "",
-      schedule: null,
+      schedule: {
+        everySeconds: "0",
+        effectiveEverySeconds: "0",
+        nextSyncAt: null,
+        pausedReason: "",
+      },
       config: { slack: { historyDays: 50, helixApp: { noticeVersion: 1 } } },
       slackStatus: { switching: false, backfill: null },
     });

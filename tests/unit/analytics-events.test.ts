@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "@/web/api";
-import { jobSeen, jobStarted, trackEvent } from "@/web/analytics";
+import { founderAsked, jobSeen, jobStarted, trackEvent } from "@/web/analytics";
 import { connectorsQuery, syncConnector } from "@/web/areas/data/data-api";
 import {
   documentQueries,
@@ -51,6 +51,7 @@ vi.mock("@/web/api", async (actual) => ({
   api: vi.fn(),
 }));
 vi.mock("@/web/analytics", () => ({
+  founderAsked: vi.fn(),
   jobSeen: vi.fn(),
   jobStarted: vi.fn(),
   trackEvent: vi.fn(),
@@ -68,6 +69,7 @@ beforeEach(() => {
   vi.mocked(trackEvent).mockClear();
   vi.mocked(jobStarted).mockClear();
   vi.mocked(jobSeen).mockClear();
+  vi.mocked(founderAsked).mockClear();
 });
 
 const cases: [string, () => Promise<unknown>, unknown[]][] = [
@@ -495,6 +497,20 @@ describe("Founder's events", () => {
     ]);
   });
 
+  it("follows the turn a run goes on in as this browser's, once it ran", async () => {
+    call.mockResolvedValueOnce({
+      action: { ...action, status: "succeeded" },
+      continuation: { id: "turn_c" },
+    });
+    await executeAgentAction("ws", action);
+    call.mockResolvedValueOnce({ action: { ...action, status: "dismissed" } });
+    await executeAgentAction("ws", action);
+    expect(vi.mocked(jobStarted).mock.calls).toEqual([
+      [{ job: "agent_turn", continued: true }, "turn_c", false],
+      [{ job: "agent_turn", continued: true }, undefined, false],
+    ]);
+  });
+
   it("reports where Founder runs once chosen, and its helpers paired and revoked, never when refused", async () => {
     call.mockResolvedValueOnce({ runtime: { runtime: "claude_code" } });
     expect(await setAgentRuntime("ws", "claude_code")).toEqual({
@@ -557,6 +573,41 @@ describe("Founder's events", () => {
         "agent_action_prepared",
         { operation: "create_load", target_named_by_user: true },
       ],
+    ]);
+  });
+
+  it("hands each question a turn asked to founderAsked, live or read after, once", async () => {
+    const result = (seq: number, name: string, question?: unknown) => ({
+      seq,
+      eventJson: JSON.stringify({
+        type: "tool_result",
+        tool_use_id: `t${seq}`,
+        name,
+        is_error: false,
+        ...(question !== undefined && { question }),
+      }),
+    });
+    const events = [
+      result(1, "helix_foundry_ask", { ontology_id: "ont_1", id: "q_1" }),
+      // Waiting on a question isn't asking one.
+      result(2, "helix_foundry_get_question", {
+        ontology_id: "ont_1",
+        id: "q_1",
+      }),
+      // No ref, or one whose ids aren't ids.
+      result(3, "helix_foundry_ask"),
+      result(4, "helix_foundry_ask", { ontology_id: "../x", id: "q_2" }),
+      result(5, "helix_foundry_ask", { ontology_id: "ont_1", id: "q_3" }),
+    ];
+    call.mockResolvedValueOnce({ events, status: "done", lastSeq: 5 });
+    const prev = await turnEvents("ws", "turn_1", EMPTY_STREAM);
+    // Only events after the last seq read are new.
+    call.mockResolvedValueOnce({ events, status: "done", lastSeq: 5 });
+    await turnEvents("ws", "turn_1", { ...prev, lastSeq: 1 });
+    expect(vi.mocked(founderAsked).mock.calls).toEqual([
+      ["turn_1", "q_1"],
+      ["turn_1", "q_3"],
+      ["turn_1", "q_3"],
     ]);
   });
 });

@@ -241,7 +241,7 @@ test("walks a new install through the sample company, from its database to Ask",
   await expect(steps).toContainText("which renewals are at risk", {
     timeout: 30_000,
   });
-  await expect(steps).toContainText("Foundry models Acme Corp as 9 types", {
+  await expect(steps).toContainText("9 types and 11 links", {
     timeout: 30_000,
   });
   await page.reload();

@@ -30,7 +30,7 @@ import {
   useNow,
   type Status,
 } from "../../kit";
-import { sentence } from "../../api";
+import { capitalised, sentence } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { SettingsLinked } from "../workspace/ai-gate";
@@ -193,9 +193,11 @@ export function Callout({
 /**
  * One step of a step-by-step flow: the new-ontology wizard's, an
  * unfinished ontology's overview's and the sample's. Done, it is a line of
- * what it chose (`summary`), with Edit when `onEdit` is given, and stays
- * open on `children` when `kept`; current or running, it is open on
- * `children`; upcoming, it says what it asks.
+ * what it chose (`summary`), with Edit when `onEdit` is given; current or
+ * running, it is open on `children`; upcoming, it says what it asks. A
+ * `kept` step (the sample's, which runs by itself) is open on `children` in
+ * every state, so nothing moves as the steps go by: its children say what
+ * the step will hold until it does.
  */
 export function FlowStep({
   id,
@@ -221,7 +223,7 @@ export function FlowStep({
   children?: ReactNode;
 }) {
   const done = state === "done",
-    open = state === "current" || state === "running" || (done && !!kept);
+    open = kept || state === "current" || state === "running";
   return (
     <li
       id={id}
@@ -403,8 +405,7 @@ export function MakeCurrent({
       setConfirming(false);
     } catch (e) {
       // A stale pointer (someone moved it) says so; the reload shows why.
-      const message = (e as Error).message;
-      notify(message.charAt(0).toUpperCase() + message.slice(1), true);
+      notify(capitalised((e as Error).message), true);
       setConfirming(false);
     } finally {
       setPending(false);
