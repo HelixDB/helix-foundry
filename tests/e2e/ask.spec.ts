@@ -453,7 +453,14 @@ test("draws counts by day as a line on a time axis, every day there is", async (
     }),
   );
   expect((xs[2]! - xs[1]!) / (xs[1]! - xs[0]!)).toBeCloseTo(7, 0);
-  // Hovering by a day says its count and date.
+  // Hovering by a day says its count and date. Getting into production
+  // opens over the conversation's right, where the last day is; minimised,
+  // it leaves that edge to hover.
+  const production = page.getByRole("button", {
+    name: /^Getting into production/,
+  });
+  if ((await production.getAttribute("aria-expanded")) === "true")
+    await production.click();
   const plot = byDay.locator(".recharts-cartesian-grid");
   await plot.scrollIntoViewIfNeeded();
   const box = (await plot.boundingBox())!;
