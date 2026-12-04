@@ -21,7 +21,7 @@ import (
 // ContractVersion is the contract the vendored schemas describe, the first
 // field of pb/proto/ontology_agent/v1/schema/VERSION. A generation fails
 // rather than call an agent whose GetInfo reports another.
-const ContractVersion = "4.35.0"
+const ContractVersion = "4.36.0"
 
 // TurnRequest is one turn's request (schema/turn_request.json).
 type TurnRequest struct {
@@ -133,6 +133,9 @@ type Source struct {
 	// snapshot, or a table file's upload. Nil when unknown, and for a
 	// document set and People enrichment's profiles, whose rows it isn't.
 	Observed Observed
+	// Declared is what a generation's connector table declares; nil for
+	// anything else, and for a table whose discovery says nothing.
+	Declared *Declared
 }
 
 // Observed is when a source's data was observed (SourceDescriptor.observed):
@@ -199,7 +202,7 @@ type DocumentFile struct {
 // with full trust and read as a file in its format, and People
 // enrichment's profiles at EnrichmentTrust as a JSONL file; a document set
 // is routed to extraction and read through its documents' files. observed
-// is left out when Observed is nil.
+// is left out when Observed is nil, and declared when Declared is.
 func (s Source) MarshalJSON() ([]byte, error) {
 	type mapping struct {
 		Trust float64 `json:"trust"`
@@ -227,14 +230,15 @@ func (s Source) MarshalJSON() ([]byte, error) {
 		}{s.Changes}
 	}
 	return json.Marshal(struct {
-		ID          string   `json:"id"`
-		DisplayName string   `json:"display_name"`
-		Description string   `json:"description,omitempty"`
-		Route       any      `json:"route"`
-		Access      any      `json:"access"`
-		Fingerprint string   `json:"fingerprint"`
-		Observed    Observed `json:"observed,omitempty"`
-	}{s.ID, s.DisplayName, s.Description, route, access, s.Fingerprint, s.Observed})
+		ID          string    `json:"id"`
+		DisplayName string    `json:"display_name"`
+		Description string    `json:"description,omitempty"`
+		Route       any       `json:"route"`
+		Access      any       `json:"access"`
+		Fingerprint string    `json:"fingerprint"`
+		Observed    Observed  `json:"observed,omitempty"`
+		Declared    *Declared `json:"declared,omitempty"`
+	}{s.ID, s.DisplayName, s.Description, route, access, s.Fingerprint, s.Observed, s.Declared})
 }
 
 // Limits are the hard caps on one turn.
