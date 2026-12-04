@@ -39,6 +39,7 @@ import {
   typicalDuration,
   type Lane,
   type Placed,
+  type Span,
 } from "./run-view";
 
 // The Runs tab's Timeline (?view=timeline, beside the canvas): the run open
@@ -103,12 +104,15 @@ export function Timeline({
   const lanes = useMemo(() => runLanes(spec, order), [spec, order]);
   const byId = new Map(spec.nodes.map((n) => [n.id, n])),
     steps = new Map((run.nodes || []).map((n) => [n.nodeId, n])),
-    laneOf = new Map(lanes.flatMap((l) => l.nodes.map((id) => [id, l.id])));
+    laneOf = new Map(
+      lanes.flatMap((l) => l.nodes.map((id): [string, number] => [id, l.id])),
+    );
   const { start: from = Date.parse(run.createdAt || "") || now, end } =
     spanOf(run);
   const to = end ?? (live ? now : from),
+    // A branch not taken has no time of its own: it follows its fork.
     spans = new Map(
-      order.map((id) => {
+      order.map((id): [string, Span] => {
         const s = steps.get(id);
         return [id, s && states.get(id) !== "skipped" ? spanOf(s) : {}];
       }),

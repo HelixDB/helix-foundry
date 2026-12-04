@@ -222,10 +222,10 @@ function FleetCard({
             </span>
           ) : run ? (
             <>
-              <StatusDot
-                status={RUN_STATUS[run.status || "queued"].status}
-                label=""
-              />
+              {/* The words after it say the same. */}
+              <span aria-hidden>
+                <StatusDot status={RUN_STATUS[run.status || "queued"].status} />
+              </span>
               {isLiveRun(run)
                 ? "Running now"
                 : `Last run ${RUN_STATUS[run.status || "queued"].label.toLowerCase()}${run.createdAt ? ` ${formatRelative(run.createdAt, now)}` : ""}`}

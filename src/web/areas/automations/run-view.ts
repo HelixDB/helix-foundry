@@ -225,7 +225,9 @@ export function placeSteps(
 ): { places: Map<string, Placed>; extent: number } {
   const span = Math.max(1, axis.to - axis.from),
     px = (t: number) => Math.max(0, ((t - axis.from) / span) * axis.width);
-  const laneOf = new Map(lanes.flatMap((l) => l.nodes.map((id) => [id, l]))),
+  const laneOf = new Map(
+      lanes.flatMap((l) => l.nodes.map((id): [string, Lane] => [id, l])),
+    ),
     places = new Map<string, Placed>(),
     ends = (id: string) => {
       const p = places.get(id);
