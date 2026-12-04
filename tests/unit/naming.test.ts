@@ -215,7 +215,12 @@ describe("readable", () => {
       readable(
         NO_NAMING,
         "Thing",
-        { name__nn: "globex", foundry_load: "load_1", title: 7, label: "f00dfeed12345678" },
+        {
+          name__nn: "globex",
+          foundry_load: "load_1",
+          title: 7,
+          label: "f00dfeed12345678",
+        },
         5,
       ),
     ).toMatchObject({ name: "#5", by: "id" });
@@ -337,7 +342,12 @@ describe("readable", () => {
   it("never names a node by another type's name", () => {
     // An order's customer_name names the customer, not the order.
     expect(
-      readable(plain, "Order", { order_number: "40213", customer_name: "Globex" }, 3),
+      readable(
+        plain,
+        "Order",
+        { order_number: "40213", customer_name: "Globex" },
+        3,
+      ),
     ).toMatchObject({ name: "40213", by: "key" });
     // Not even with nothing else: its stored name comes first.
     expect(
