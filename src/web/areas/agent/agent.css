@@ -357,7 +357,7 @@ summary.ag-work-head:focus-visible {
 .ag-step-time {
   flex: none;
   margin-left: auto;
-  color: var(--hf-faint);
+  color: var(--hf-muted);
   font-size: var(--hf-text-xs);
   font-variant-numeric: tabular-nums;
 }
