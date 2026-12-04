@@ -667,6 +667,10 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		// Each field only when the request carries it: an update that leaves one out keeps it.
 		e := k.Events
 		name, settings, secretless = foundrymodel.ConnectorKindEvents, connector.EventsSettings{Description: e.Description, TextField: e.TextField}, true
+	case *foundryv1.ConnectorConfig_Microsoft365:
+		m := k.Microsoft365
+		name, secret = "microsoft365", strings.TrimSpace(m.GetClientSecret())
+		settings = connector.Microsoft365Settings{TenantID: m.GetTenantId(), ClientID: m.GetClientId(), Sites: m.GetSites(), OneDrive: m.GetOneDrive()}
 	default:
 		return nil, connector.Source{}, false, status.Error(codes.InvalidArgument, "config is required")
 	}
@@ -795,6 +799,14 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_S3{S3: c}}, nil
 	case foundrymodel.ConnectorKindEvents:
 		return eventsConfigToProto(settings)
+	case "microsoft365":
+		var m connector.Microsoft365Settings
+		if err := json.Unmarshal(settings, &m); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Microsoft365{Microsoft365: &foundryv1.Microsoft365ConnectorConfig{
+			TenantId: m.TenantID, ClientId: m.ClientID, Sites: m.Sites, OneDrive: m.OneDrive,
+		}}}, nil
 	}
 	return nil, fmt.Errorf("unknown connector kind %q", kind)
 }

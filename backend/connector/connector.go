@@ -319,6 +319,11 @@ type Endpoints struct {
 	// people to install Helix Foundry's GitHub App
 	// (foundry.connectors.github_app_install_url); empty names no link.
 	GitHubAppInstall string
+	// MicrosoftGraph is Microsoft Graph's root with the version read
+	// (v1.0); MicrosoftLogin is Entra's, where an app's client secret is
+	// exchanged for a token.
+	MicrosoftGraph string
+	MicrosoftLogin string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -337,6 +342,9 @@ func DefaultEndpoints() Endpoints {
 		GoogleToken: "https://oauth2.googleapis.com/token",
 		Databuddy:   "https://api.databuddy.cc",
 		Attio:       "https://api.attio.com",
+
+		MicrosoftGraph: "https://graph.microsoft.com/v1.0",
+		MicrosoftLogin: "https://login.microsoftonline.com",
 	}
 }
 
@@ -371,6 +379,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&postgresKind{guard: guard},
 		&mysqlKind{guard: guard},
 		files,
+		&m365Kind{graph: endpoints.MicrosoftGraph, login: endpoints.MicrosoftLogin, http: saas, files: m365Files(guard)},
 		&eventsKind{pushed},
 	}}
 }

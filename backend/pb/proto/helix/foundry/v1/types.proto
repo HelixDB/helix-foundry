@@ -59,7 +59,7 @@ message FoundryCatalogPlan {
 // ConnectorKind is one type of Helix Foundry data source.
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
-  // google, databuddy, attio, postgres, mysql, s3 or events.
+  // google, databuddy, attio, postgres, mysql, s3, microsoft365 or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -300,6 +300,27 @@ message AttioConnectorConfig {
   string api_key = 1;
 }
 
+// Microsoft365ConnectorConfig reads a Microsoft 365 tenant through Microsoft
+// Graph as the customer's own Entra app registration, under its application
+// permissions: its SharePoint sites' document libraries and lists, each
+// user's OneDrive when on, and its users and groups. PDFs, Office files (as
+// PDFs) and text files are also documents.
+message Microsoft365ConnectorConfig {
+  // The app registration's directory (tenant) ID, or one of the tenant's domains.
+  string tenant_id = 1;
+  // The app registration's application (client) ID.
+  string client_id = 2;
+  // A client secret's value, from the app registration's Certificates &
+  // secrets; write-only.
+  string client_secret = 3;
+  // The sites read, each as its address
+  // (https://contoso.sharepoint.com/sites/sales) or Graph site id; none
+  // reads every site the app may.
+  repeated string sites = 4;
+  // Read every user's OneDrive too.
+  bool one_drive = 5;
+}
+
 // EventsConnectorConfig is an event source: pieces of data, JSON objects
 // with an id, that people and their agents send to Foundry. It has no
 // credential.
@@ -346,6 +367,7 @@ message ConnectorConfig {
     GoogleWorkspaceConnectorConfig google = 16;
     DatabuddyConnectorConfig databuddy = 17;
     AttioConnectorConfig attio = 18;
+    Microsoft365ConnectorConfig microsoft365 = 19;
   }
 }
 

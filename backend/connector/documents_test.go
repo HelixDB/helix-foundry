@@ -31,6 +31,9 @@ var documentKinds = map[string]struct {
 		"workspace_members": {"workspace_member_id"}, "objects": {"object_id"}, "lists": {"list_id"}, "notes": {"note_id"},
 		"tasks": {"task_id"}, "task_assignees": {"task_id", "assignee_type", "assignee_id"},
 		"task_records": {"task_id", "target_object", "target_record_id"}}},
+	"microsoft365": {settings: json.RawMessage(`{"tenant_id":"contoso.onmicrosoft.com","client_id":"00000000-0000-0000-0000-000000000001","sites":[],"one_drive":true}`),
+		keys: map[string][]string{"sites": {"site_id"}, "drives": {"drive_id"}, "files": {"file_id"}, "users": {"user_id"},
+			"groups": {"group_id"}, "group_members": {"group_id", "member_id"}}},
 }
 
 // streamProblems lists what keeps streams from being synced: a stream the

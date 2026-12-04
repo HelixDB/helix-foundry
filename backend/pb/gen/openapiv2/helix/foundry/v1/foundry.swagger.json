@@ -8707,6 +8707,9 @@
         },
         "attio": {
           "$ref": "#/definitions/v1AttioConnectorConfig"
+        },
+        "microsoft365": {
+          "$ref": "#/definitions/v1Microsoft365ConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -8767,7 +8770,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, postgres, mysql, s3 or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, postgres, mysql, s3, microsoft365 or events."
         },
         "displayName": {
           "type": "string"
@@ -15593,6 +15596,35 @@
           }
         }
       }
+    },
+    "v1Microsoft365ConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "description": "The app registration's directory (tenant) ID, or one of the tenant's domains."
+        },
+        "clientId": {
+          "type": "string",
+          "description": "The app registration's application (client) ID."
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "A client secret's value, from the app registration's Certificates \u0026\nsecrets; write-only."
+        },
+        "sites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The sites read, each as its address\n(https://contoso.sharepoint.com/sites/sales) or Graph site id; none\nreads every site the app may."
+        },
+        "oneDrive": {
+          "type": "boolean",
+          "description": "Read every user's OneDrive too."
+        }
+      },
+      "description": "Microsoft365ConnectorConfig reads a Microsoft 365 tenant through Microsoft\nGraph as the customer's own Entra app registration, under its application\npermissions: its SharePoint sites' document libraries and lists, each\nuser's OneDrive when on, and its users and groups. PDFs, Office files (as\nPDFs) and text files are also documents."
     },
     "v1NotionConnectorConfig": {
       "type": "object",
