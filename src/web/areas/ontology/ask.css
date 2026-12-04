@@ -258,7 +258,8 @@
   justify-self: end;
   max-width: min(85%, 620px);
   padding: 10px 15px;
-  border-radius: var(--hf-radius-xl) var(--hf-radius-xl) var(--hf-radius-sm) var(--hf-radius-xl);
+  border-radius: var(--hf-radius-xl) var(--hf-radius-xl) var(--hf-radius-sm)
+    var(--hf-radius-xl);
   background: var(--hf-selected);
   color: var(--hf-text);
 }
