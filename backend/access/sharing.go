@@ -127,9 +127,11 @@ type ItemRef struct{ ConnectorID, Item string }
 // (connector.Audienced): which item each document of its sets is of, and how
 // each of its tables tells which item its rows are of.
 type SourceKind interface {
-	// ItemOfDocument is the item a document of stream belongs to, by its
-	// external id; ok is false for a document of no item the kind knows.
-	ItemOfDocument(stream, externalID string) (item string, ok bool)
+	// ItemOfDocument is the item a document of the connector's sets belongs
+	// to, by its stream and external id, or by the item stored with it
+	// (DocumentRef.Item); ok is false for a document of no item the kind
+	// knows. It reads nothing but doc.
+	ItemOfDocument(doc DocumentRef) (item string, ok bool)
 	// TableRows is how table tells its rows' items; the zero RowRule for a
 	// table whose rows it doesn't tell apart, which full readers only read.
 	TableRows(table string) RowRule
@@ -209,7 +211,7 @@ func (s Sharing) item(d DocumentRef) (ItemRef, bool) {
 	if !s.audienced(d.Set.ConnectorID) || !ok {
 		return ItemRef{}, false
 	}
-	item, ok := kind.ItemOfDocument(d.Stream, d.ExternalID)
+	item, ok := kind.ItemOfDocument(d)
 	return ItemRef{ConnectorID: d.Set.ConnectorID, Item: item}, ok
 }
 

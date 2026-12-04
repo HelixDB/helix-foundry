@@ -21,6 +21,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/events"
+	"github.com/helixdb/helix-foundry/backend/gateway"
 	"github.com/helixdb/helix-foundry/backend/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -110,6 +111,12 @@ type ReadStore interface {
 	GetLiveFoundryEventSourceToken(ctx context.Context, workspaceID, connectorID, id string) (*model.FoundryEventSourceToken, error)
 	ListFoundryEventBatchPurges(ctx context.Context, deletedBefore time.Time, limit int) ([]*model.FoundryEventBatch, error)
 	ListFoundryEventSourcePurges(ctx context.Context, deletedBefore time.Time, after model.FoundryEventSourcePurge, limit int) ([]model.FoundryEventSourcePurge, error)
+	// What a Helix Gateway pushed to a SharePoint Server connection (foundry_gateway.go).
+	GatewayHandshake(ctx context.Context, workspaceID, connectorID string) (gateway.HandshakeAnswer, error)
+	GatewaySeq(ctx context.Context, connectorID string) (int64, error)
+	GatewayRows(ctx context.Context, connectorID string, after int64, limit int) ([]gateway.Row, error)
+	GatewaySnapshot(ctx context.Context, connectorID string) (gateway.Snapshot, time.Time, bool, error)
+	ListGatewayDocumentItems(ctx context.Context, connectorIDs []string) (map[string]map[string]string, error)
 
 	// Foundry ontologies, each bound to one tenant database
 	GetFoundryOntology(ctx context.Context, workspaceID, id string) (*model.FoundryOntology, error)
@@ -418,6 +425,10 @@ type Store interface {
 	DeleteFoundryEventBatch(ctx context.Context, id string, deletedBefore time.Time) error
 	FinishFoundryEventSourcePurge(ctx context.Context, p model.FoundryEventSourcePurge, deletedBefore time.Time) error
 	DeleteExpiredEventSyncs(ctx context.Context, finishedBefore time.Time, limit int) (int, error)
+	UpsertGatewayDocuments(ctx context.Context, w model.FoundryGatewayWrite, docs []gateway.Document, maxDocuments int) (gateway.DocumentsAnswer, error)
+	DeleteGatewayDocuments(ctx context.Context, w model.FoundryGatewayWrite, ids []string) (gateway.DeleteAnswer, error)
+	PutGatewayAudiencePart(ctx context.Context, w model.FoundryGatewayWrite, part gateway.AudiencePart, body []byte) (gateway.AudiencesAnswer, error)
+	SweepGateway(ctx context.Context, now time.Time, limit int) (int, error)
 	CreateFoundryOntology(ctx context.Context, o *model.FoundryOntology) error
 	DeleteFoundryOntology(ctx context.Context, workspaceID, id, deleteJobID string) error
 	ResumeFoundryOntologyDrain(ctx context.Context, workspaceID, id, deleteJobID string) error

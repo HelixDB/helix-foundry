@@ -68,10 +68,12 @@ export const KINDS: readonly ConnectorKindName[] = [
   "atlassian",
   "microsoft365",
   "events",
+  "sharepoint_server",
 ];
 /**
  * A kind connected through a credential form (connection-form.tsx): every
- * kind but events, an API source, which has no credential.
+ * kind but events, an API source, and sharepoint_server, whose gateway
+ * pushes: neither has a credential.
  */
 export type CredentialKind = ConnectionForm["kind"];
 export const isKnownKind = (kind: string): kind is ConnectorKindName =>
@@ -100,6 +102,41 @@ export const tlsHint = (message: string): string | undefined =>
  */
 export const isEventSource = (kind: string): kind is "events" =>
   kind === "events";
+/**
+ * A SharePoint Server connection (kind sharepoint_server): the customer's
+ * Helix Gateway pushes its document libraries through the foundry-events
+ * door with the connection's send tokens (plans/SHAREPOINT_SERVER_PUSH.md).
+ * It has no credential or test, and syncs when documents arrive.
+ */
+export const isGatewaySource = (kind: string): kind is "sharepoint_server" =>
+  kind === "sharepoint_server";
+/**
+ * A SharePoint Server connection's settings: what its documents are.
+ *
+ * ```ts
+ * sharepointConfig({ id: "c", kind: "sharepoint_server", config: { sharepointServer: { description: "Finance" } } });
+ * // { description: "Finance" }
+ * ```
+ */
+export const sharepointConfig = (c: Connector) =>
+  (c.config && "sharepointServer" in c.config && c.config.sharepointServer) ||
+  {};
+/**
+ * What a Helix Gateway is told to push to a connection: the door's origin,
+ * the connection and the environment variable its send token goes in,
+ * one per line, as the gateway's .env takes them.
+ *
+ * ```ts
+ * gatewayEnv("https://ingest.helix-db.com", "conn_1");
+ * // "HELIX_FOUNDRY_URL=https://ingest.helix-db.com\nHELIX_FOUNDRY_CONNECTION=conn_1\nHELIX_FOUNDRY_TOKEN=<send token>"
+ * ```
+ */
+export const gatewayEnv = (url: string, connectorId: string) =>
+  [
+    `HELIX_FOUNDRY_URL=${url.replace(/\/+$/, "")}`,
+    `HELIX_FOUNDRY_CONNECTION=${connectorId}`,
+    "HELIX_FOUNDRY_TOKEN=<send token>",
+  ].join("\n");
 /** The kinds that share the database form and config (host, port, password). */
 export type DatabaseKind = "postgres" | "mysql" | "sqlserver";
 export const isDatabase = (kind: string): kind is DatabaseKind =>

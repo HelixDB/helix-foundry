@@ -566,9 +566,9 @@ func (k *slackKind) TableRows(table string) access.RowRule { return slackTableRo
 
 // ItemOfDocument is a conversations document's channel: its external id is
 // "<channel>:<day>".
-func (k *slackKind) ItemOfDocument(stream, externalID string) (string, bool) {
-	channel, day, found := strings.Cut(externalID, ":")
-	if stream != slackConversations.Name || !found || channel == "" || day == "" {
+func (k *slackKind) ItemOfDocument(doc access.DocumentRef) (string, bool) {
+	channel, day, found := strings.Cut(doc.ExternalID, ":")
+	if doc.Stream != slackConversations.Name || !found || channel == "" || day == "" {
 		return "", false
 	}
 	return channel, true

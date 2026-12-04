@@ -234,7 +234,8 @@ func (s *eventStore) SumFoundryEventBatches(_ context.Context, workspaceID strin
 // of a live event source of its workspace.
 func (s *eventStore) live(t *foundrymodel.FoundryEventSourceToken) bool {
 	c, ok := s.rows[t.ConnectorID]
-	return t.RevokedAt == nil && ok && c.WorkspaceID == t.WorkspaceID && c.Kind == foundrymodel.ConnectorKindEvents
+	return t.RevokedAt == nil && ok && c.WorkspaceID == t.WorkspaceID &&
+		(c.Kind == foundrymodel.ConnectorKindEvents || c.Kind == foundrymodel.ConnectorKindSharePointServer)
 }
 
 func (s *eventStore) GetLiveFoundryEventSourceToken(_ context.Context, workspaceID, connectorID, id string) (*foundrymodel.FoundryEventSourceToken, error) {

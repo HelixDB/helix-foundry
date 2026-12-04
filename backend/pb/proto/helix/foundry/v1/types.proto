@@ -387,6 +387,17 @@ message Microsoft365ConnectorConfig {
   bool one_drive = 5;
 }
 
+// SharePointServerConnectorConfig is on-premises SharePoint (2016, 2019,
+// Subscription Edition) that the customer's Helix Gateway pushes to Foundry
+// through the foundry-events door with the connection's send tokens
+// (plans/SHAREPOINT_SERVER_PUSH.md): Foundry never dials the farm. It has
+// no credential.
+message SharePointServerConnectorConfig {
+  // What its documents are, for people and Foundry's agent: its set's
+  // description; at most 1000 characters.
+  string description = 1;
+}
+
 // EventsConnectorConfig is an event source: pieces of data, JSON objects
 // with an id, that people and their agents send to Foundry. It has no
 // credential.
@@ -438,6 +449,7 @@ message ConnectorConfig {
     SnowflakeConnectorConfig snowflake = 22;
     AtlassianConnectorConfig atlassian = 23;
     Microsoft365ConnectorConfig microsoft365 = 19;
+    SharePointServerConnectorConfig sharepoint_server = 24;
   }
 }
 

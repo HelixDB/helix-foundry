@@ -54,6 +54,7 @@ var refused = map[string]string{
 	foundry("ListFoundryEventPieces"):                                        noSenders,
 	"/helix.foundry.v1.FoundryEventsService/SendFoundryEvents":               noSenders,
 	"/helix.foundry.v1.FoundryEventsService/ValidateFoundryEventSourceToken": noSenders,
+	"/helix.foundry.v1.FoundryEventsService/CallFoundryGateway":              noSenders,
 	"/helix.foundry.v1.FoundryEventsService/CreateFoundryReminder":           noReminders,
 	"/helix.foundry.v1.FoundryEventsService/StopFoundryReminders":            noReminders,
 
@@ -93,7 +94,7 @@ var refused = map[string]string{
 const (
 	noPlans        = "an install sells no plan"
 	noLookups      = "an install has no lookup provider"
-	noSenders      = "an API source's senders reach it through a door an install doesn't run"
+	noSenders      = "an API source's senders, and a SharePoint Server connection's gateway, reach it through a door an install doesn't run"
 	noReminders    = "reminders come from the hosted site's landing page, through a door an install doesn't run"
 	noMembers      = "an install has one owner, so no other members or teams"
 	noPublicLinks  = "public dashboard links are hosted only, served by a door an install doesn't run"

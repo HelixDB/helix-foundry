@@ -640,6 +640,74 @@ test("connects Microsoft 365 with an app registration and says which permission 
   for (const body of bodies) expect(body).not.toContain(secret());
 });
 
+test("connects SharePoint Server, whose Helix Gateway pushes its documents", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openPicker(page);
+  await dialog(page)
+    .getByRole("button", { name: /SharePoint Server/ })
+    .click();
+  await dialog(page).getByLabel("Name").fill("Finance intranet");
+  await dialog(page)
+    .getByLabel("Description (optional)")
+    .fill("Contracts and policies from the Finance site.");
+  const created = page.waitForResponse(
+    (r) =>
+      r.request().method() === "POST" &&
+      new URL(r.url()).pathname.endsWith("/connectors"),
+  );
+  await dialog(page).getByRole("button", { name: "Create connection" }).click();
+  const id = ((await (await created).json()) as { connector: { id: string } })
+    .connector.id;
+  const setup = dialog(page).getByRole("region", {
+    name: "Set up your Helix Gateway",
+  });
+  await expect(setup.getByLabel("Gateway settings")).toContainText(
+    "HELIX_FOUNDRY_URL=https://ingest.dev.helix-db.com",
+  );
+  await setup.getByRole("button", { name: "Create a send token" }).click();
+  await expect(setup.getByLabel(/Copy it now/)).toHaveValue(/^hx_ev_/);
+  await expect(setup).toContainText("HELIX_FOUNDRY_TOKEN");
+  await dialog(page).getByRole("button", { name: "Done" }).click();
+
+  // The gateway pushes two files; a sync writes them.
+  const doc = (name: string) => ({
+    external_id: `spdoc:${name}`,
+    version: "1",
+    library: "Shared Documents",
+    title: `${name}.docx`,
+    url: `https://sp.corp.example/${name}.docx`,
+    modified_at: "2026-11-30T12:00:00Z",
+    item: "scope:root",
+    text: `# ${name}`,
+  });
+  const pushed = await mock.pushGateway(id, "documents", {
+    client_token: "e2e-gateway-0000000001",
+    documents: [doc("Budget"), doc("Policy")],
+  });
+  expect(pushed.status).toBe(200);
+  expect(pushed.body).toMatchObject({ stored: 2, documents: 2 });
+  const refused = await mock.pushGateway(id, "documents", {
+    client_token: "e2e-gateway-0000000002",
+    documents: [{ ...doc("Empty"), text: "" }],
+  });
+  expect(refused.status).toBe(400);
+  await page.goto(`/data/connections/${id}`);
+  await expect(header(page)).toContainText("Finance intranet");
+  await expect(
+    page.getByRole("region", { name: "Set up your Helix Gateway" }),
+  ).toBeVisible();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page
+      .getByRole("list", { name: "Synced tables" })
+      .getByRole("link", { name: /documents/ }),
+  ).toBeVisible();
+});
+
 test("connects a PostgreSQL database with the tables chosen", async ({
   page,
 }) => {

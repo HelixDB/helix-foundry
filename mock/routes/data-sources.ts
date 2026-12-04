@@ -111,6 +111,9 @@ import { layout, type Listed } from "./data-files";
 //   foundry-connector role has it.
 // - API sources (events, on every plan): no credential and nothing to dial.
 //   Their pieces, fields and syncs are ./event-sources.ts's.
+// - SharePoint Server (on every plan): no credential and nothing to dial;
+//   its Helix Gateway pushes (./gateway.ts), and a description is all it
+//   takes.
 
 /** A connector's stored settings and its credential, as the WFE splits them. */
 export type Source = {
@@ -165,6 +168,11 @@ export const kinds: MockKind[] = [
   { name: "atlassian", displayName: "Atlassian", requiresPro: false },
   { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
+  {
+    name: "sharepoint_server",
+    displayName: "SharePoint Server",
+    requiresPro: false,
+  },
 ];
 /** An API source's description, in characters. */
 export const MAX_EVENT_DESCRIPTION = 1000;
@@ -4470,11 +4478,14 @@ export function prepare(
   // sign-in has (no Google subject; PostHog US Cloud only).
   signIn = false,
 ): Source | SourceError {
-  const c = (config || {}) as Partial<Record<ConnectorKindName, any>>;
-  const set = kinds.map((k) => k.name).filter((k) => c[k] !== undefined);
+  const c = (config || {}) as Partial<Record<string, any>>;
+  // protojson names sharepoint_server's field sharepointServer.
+  const field = (k: ConnectorKindName) =>
+    k === "sharepoint_server" ? "sharepointServer" : k;
+  const set = kinds.map((k) => k.name).filter((k) => c[field(k)] !== undefined);
   if (set.length !== 1) return invalid("config is required");
   const kind = set[0]!,
-    raw = c[kind] || {};
+    raw = c[field(kind)] || {};
   switch (kind) {
     case "stripe": {
       if (signIn) return signedIn(kind, { stripe: {} }, workspaceId);
@@ -4955,6 +4966,25 @@ export function prepare(
       }
       return { kind, settings: { events }, secret: "", workspaceId };
     }
+    case "sharepoint_server": {
+      // A description alone: its Helix Gateway pushes with send tokens.
+      if (raw.apiKey !== undefined)
+        return invalid(
+          "a SharePoint Server connection takes no key: its Helix Gateway sends with a send token",
+        );
+      const description = String(raw.description || "").trim(),
+        n = [...description].length;
+      if (n > MAX_EVENT_DESCRIPTION)
+        return invalid(
+          `a description holds at most ${MAX_EVENT_DESCRIPTION} characters; this one holds ${n}`,
+        );
+      return {
+        kind,
+        settings: { sharepointServer: { description } },
+        secret: "",
+        workspaceId,
+      };
+    }
   }
 }
 
@@ -4978,6 +5008,16 @@ export function discover(
             columns: columnsOf(new Map()),
             primaryKey: ["id"],
           },
+        ],
+      },
+      settings: s,
+    };
+  // Nothing to dial: one table of the documents its gateway pushed.
+  if ("sharepointServer" in s)
+    return {
+      discovery: {
+        tables: [
+          { name: "documents", columns: [], primaryKey: ["external_id"] },
         ],
       },
       settings: s,
@@ -5304,7 +5344,7 @@ export function discover(
 }
 
 export function hint(src: Source) {
-  if (src.kind === "events") return "";
+  if (src.kind === "events" || src.kind === "sharepoint_server") return "";
   // The key's service account and its key id's last four characters.
   if (src.kind === "google") {
     const k = serviceAccount(src.secret);

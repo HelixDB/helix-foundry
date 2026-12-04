@@ -182,6 +182,7 @@ var rules = map[string]Rule{
 	foundryv1.FoundryService_ListFoundryEventPieces_FullMethodName:                Deny,
 	foundryv1.FoundryEventsService_SendFoundryEvents_FullMethodName:               Deny,
 	foundryv1.FoundryEventsService_ValidateFoundryEventSourceToken_FullMethodName: Deny,
+	foundryv1.FoundryEventsService_CallFoundryGateway_FullMethodName:              Deny,
 
 	// The landing page's reminders: the site's, through the door, of no
 	// workspace.

@@ -82,6 +82,7 @@ type syncQueue interface {
 		[]model.FoundryEventSourcePurge, error)
 	FinishFoundryEventSourcePurge(ctx context.Context, p model.FoundryEventSourcePurge, deletedBefore time.Time) error
 	DeleteExpiredEventSyncs(ctx context.Context, finishedBefore time.Time, limit int) (int, error)
+	SweepGateway(ctx context.Context, now time.Time, limit int) (int, error)
 }
 
 // documentPurger deletes what the bucket holds of a document (document.Store).
@@ -185,7 +186,7 @@ func New(d Deps) (*Task, error) {
 	catalog := connector.NewCatalog(endpoints, connector.Guard{AllowPrivate: d.Cfg.Foundry.Connectors.AllowPrivateHosts},
 		connector.NewS3Options(d.Cfg, d.AWS), connector.EventsOptions{Batches: d.DB, Objects: snapshots,
 			Budget:    events.ReadBudget{Batches: ev.MaxBatchesPerSync, Pieces: ev.MaxPiecesPerSync, Bytes: ev.MaxBytesPerSync},
-			Extracted: ev.MaxExtracted})
+			Extracted: ev.MaxExtracted}).WithGatewayPushes(d.DB)
 	// Slack connectors read through Helix's Slack app fold its feed into
 	// their day mirror, beside the snapshots; hosted holds the installs'
 	// bot tokens they read with, and a standalone install reaches Slack
@@ -246,7 +247,7 @@ func (t *Task) Start(ctx context.Context) error {
 			every time.Duration
 			fn    func(context.Context)
 		}{{t.cfg.SchedulePoll, t.schedule}, {t.cfg.SchedulePoll, t.keepAccounts}, {t.cfg.RefreshPoll, t.refresh}, {t.cfg.RefreshPoll, t.reread}, {sweepEvery, t.sweep},
-			{sweepEvery, t.purgeEvents}, {releaseEvery, t.release}} {
+			{sweepEvery, t.purgeEvents}, {sweepEvery, t.sweepGateway}, {releaseEvery, t.release}} {
 			side.Add(1)
 			go func() {
 				defer side.Done()

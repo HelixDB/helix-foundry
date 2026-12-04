@@ -16,6 +16,18 @@ service FoundryEventsService {
   rpc SendFoundryEvents(SendFoundryEventsRequest) returns (SendFoundryEventsResponse);
   rpc ValidateFoundryEventSourceToken(ValidateFoundryEventSourceTokenRequest) returns (ValidateFoundryEventSourceTokenResponse);
 
+  // What a customer's Helix Gateway pushes to a SharePoint Server connection
+  // (connector kind sharepoint_server, plans/SHAREPOINT_SERVER_PUSH.md), as
+  // the door took it with a send token of the connection: its handshake,
+  // documents, tombstones and audience snapshot parts. The body is the
+  // request's as sent, which package gateway checks; the answer is the
+  // protocol's JSON. A refusal is INVALID_ARGUMENT for a body the protocol
+  // refuses, FAILED_PRECONDITION with its reason (FOUNDRY_NOT_GATEWAY_SOURCE,
+  // FOUNDRY_GATEWAY_PAUSED, FOUNDRY_GATEWAY_FULL,
+  // FOUNDRY_GATEWAY_STALE_SNAPSHOT), RESOURCE_EXHAUSTED with when to send
+  // again, PERMISSION_DENIED for a token no longer live.
+  rpc CallFoundryGateway(CallFoundryGatewayRequest) returns (CallFoundryGatewayResponse);
+
   // Reminders a person asks for on Foundry's landing page, from a phone, to
   // try Foundry on a computer: the site sends them to the door with its
   // secret, whose SHA-256 the door passes on and the API checks against
@@ -434,4 +446,29 @@ message ValidateFoundryEventSourceTokenResponse {
   string token_id = 2;
   string workspace_id = 3;
   string connector_id = 4;
+}
+
+// GatewayRoute is the door's route a Helix Gateway's request came to.
+enum GatewayRoute {
+  GATEWAY_ROUTE_UNSPECIFIED = 0;
+  // GET /v1/sources/{id}/gateway: what Foundry holds; no body.
+  GATEWAY_ROUTE_HANDSHAKE = 1;
+  // POST /v1/sources/{id}/documents: an upsert.
+  GATEWAY_ROUTE_DOCUMENTS = 2;
+  // POST /v1/sources/{id}/documents:delete: tombstones.
+  GATEWAY_ROUTE_DELETE = 3;
+  // PUT /v1/sources/{id}/audiences: one part of an audience snapshot.
+  GATEWAY_ROUTE_AUDIENCES = 4;
+}
+
+message CallFoundryGatewayRequest {
+  string workspace_id = 1;
+  string connector_id = 2;
+  GatewayRoute route = 3;
+  // The request's body exactly as sent; empty for the handshake.
+  bytes body = 4;
+}
+message CallFoundryGatewayResponse {
+  // The protocol's answer, a JSON object.
+  bytes answer_json = 1;
 }

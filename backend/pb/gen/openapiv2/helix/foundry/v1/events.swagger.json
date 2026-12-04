@@ -45,6 +45,16 @@
         }
       }
     },
+    "v1CallFoundryGatewayResponse": {
+      "type": "object",
+      "properties": {
+        "answerJson": {
+          "type": "string",
+          "format": "byte",
+          "description": "The protocol's answer, a JSON object."
+        }
+      }
+    },
     "v1CallSlackForRelayResponse": {
       "type": "object",
       "properties": {
@@ -410,6 +420,18 @@
         }
       },
       "description": "FoundrySlackSignedEvent is a request to the events URL as Slack signed it."
+    },
+    "v1GatewayRoute": {
+      "type": "string",
+      "enum": [
+        "GATEWAY_ROUTE_UNSPECIFIED",
+        "GATEWAY_ROUTE_HANDSHAKE",
+        "GATEWAY_ROUTE_DOCUMENTS",
+        "GATEWAY_ROUTE_DELETE",
+        "GATEWAY_ROUTE_AUDIENCES"
+      ],
+      "default": "GATEWAY_ROUTE_UNSPECIFIED",
+      "description": "GatewayRoute is the door's route a Helix Gateway's request came to.\n\n - GATEWAY_ROUTE_HANDSHAKE: GET /v1/sources/{id}/gateway: what Foundry holds; no body.\n - GATEWAY_ROUTE_DOCUMENTS: POST /v1/sources/{id}/documents: an upsert.\n - GATEWAY_ROUTE_DELETE: POST /v1/sources/{id}/documents:delete: tombstones.\n - GATEWAY_ROUTE_AUDIENCES: PUT /v1/sources/{id}/audiences: one part of an audience snapshot."
     },
     "v1GetSharedFoundryDashboardResponse": {
       "type": "object",

@@ -202,15 +202,16 @@ var wide = events.ReadBudget{Batches: 1000, Pieces: 50000, Bytes: 128 << 20}
 var testSource = Source{ConnectorID: "conn-1", Settings: json.RawMessage(`{"description":"orders"}`)}
 
 func TestEventsKind(t *testing.T) {
-	// The kind joins the catalog last, so every other kind keeps its place in
-	// the website's list, and the plan catalog knows its name.
-	t.Run("is the catalog's last kind", func(t *testing.T) {
+	// The kind joins the catalog after every kind before it, so each keeps
+	// its place in the website's list (kinds added since follow it), and the
+	// plan catalog knows its name.
+	t.Run("follows the kinds before it", func(t *testing.T) {
 		kinds := NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{}).Kinds()
-		last := kinds[len(kinds)-1]
-		if last.Name() != "events" || last.DisplayName() != "API source" || last.Hint("anything") != "" {
-			t.Fatalf("last kind = %s %q", last.Name(), last.DisplayName())
+		at := slices.IndexFunc(kinds, func(k Kind) bool { return k.Name() == "events" })
+		if at < 0 || kinds[at-1].Name() != "s3" || kinds[at].DisplayName() != "API source" || kinds[at].Hint("anything") != "" {
+			t.Fatalf("kinds = %v", KindNames())
 		}
-		if names := KindNames(); names[len(names)-1] != "events" {
+		if names := KindNames(); names[at] != "events" {
 			t.Fatalf("KindNames = %v", names)
 		}
 	})

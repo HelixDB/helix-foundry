@@ -51,6 +51,7 @@ type backendAPI interface {
 		*foundryv1.StartFoundryRelaySlackInstallResponse, error)
 	RevokeFoundryRelayToken(context.Context, *foundryv1.RevokeFoundryRelayTokenRequest, ...grpc.CallOption) (
 		*foundryv1.RevokeFoundryRelayTokenResponse, error)
+	CallFoundryGateway(context.Context, *foundryv1.CallFoundryGatewayRequest, ...grpc.CallOption) (*foundryv1.CallFoundryGatewayResponse, error)
 	RecordFoundrySlackFeedGaps(context.Context, *foundryv1.RecordFoundrySlackFeedGapsRequest, ...grpc.CallOption) (
 		*foundryv1.RecordFoundrySlackFeedGapsResponse, error)
 }
@@ -142,6 +143,9 @@ func newHandler(backend backendAPI, cfg config.EventsConfig, slack config.SlackC
 func (h *handler) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("POST /v1/sources/{source}/pieces", h)
+	for pattern, route := range gatewayRoutes {
+		mux.Handle(pattern, h.gateway(route))
+	}
 	rm := &reminders{backend: h.backend, gate: h.gate, secret: newSecretAdmission(), logger: h.logger, now: h.now}
 	mux.Handle("POST /v1/reminders", rm.route(routeCreate))
 	mux.Handle("POST /v1/reminders/stop", rm.route(routeStop))
@@ -208,54 +212,13 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, request *seen) (
 	// past a refusal to keep the connection. It is cleared once the body is in, or the server would
 	// end the request's context when the connection's read next timed out, the send in flight.
 	deadline := http.NewResponseController(w)
-	now := h.now()
+	sender, done, fail := h.admit(r, request, "this send token sends to another API source")
+	defer done()
+	if fail != nil {
+		return Sent{}, fail
+	}
 	address := clientAddress(r)
-	if wait := h.gate.address(address, now); wait > 0 {
-		return Sent{}, limited(wait, "this address sends too many requests; send again after Retry-After")
-	}
-	if r.ContentLength > h.maxBody {
-		return Sent{}, tooLarge(h.maxBody)
-	}
-	if !jsonBody(r.Header) {
-		return Sent{}, &failure{status: http.StatusUnsupportedMediaType, code: codeUnsupportedMediaType,
-			message: "send the body as Content-Type: application/json, in UTF-8, with no Content-Encoding"}
-	}
-	// A refusal that needs no lookup takes none of the pod's room; the rest are looked up or
-	// admitted in it.
-	token, given := bearer(r.Header)
-	admitted, decided := h.admission.Prescreen(address, token, now)
-	if !decided {
-		leave, ok := h.gate.addressPlace(address)
-		if !ok {
-			return Sent{}, limited(time.Second, "this address has too many sends in flight; send again after Retry-After")
-		}
-		defer leave()
-		release, ok := h.gate.enter(r.ContentLength, now)
-		if !ok {
-			return Sent{}, limited(time.Second, "Foundry is taking too many sends at once; send again after Retry-After")
-		}
-		defer release()
-		admitted = h.admission.Admit(r.Context(), address, token, now)
-	}
-	switch admitted.Verdict {
-	case sendtoken.Admitted:
-	case sendtoken.Limited:
-		return Sent{}, limited(admitted.RetryAfter, "this address has sent too many requests without a live send token; send again after Retry-After")
-	case sendtoken.Unavailable:
-		return Sent{}, unavailable(nil)
-	default:
-		if !given {
-			return Sent{}, &failure{status: http.StatusUnauthorized, code: codeUnauthorized, challenge: "Bearer",
-				message: "send one Authorization: Bearer header with a send token (hx_ev_) of this API source"}
-		}
-		return Sent{}, &failure{status: http.StatusUnauthorized, code: codeInvalidToken, challenge: `Bearer error="invalid_token"`,
-			message: "the send token is malformed, unknown or revoked"}
-	}
-	sender := admitted.Bearer
-	request.sender = sender
-	if r.PathValue("source") != sender.ConnectorID {
-		return Sent{}, &failure{status: http.StatusNotFound, code: codeNotFound, message: "this send token sends to another API source"}
-	}
+	token, _ := bearer(r.Header)
 
 	b, fail := readBody(http.MaxBytesReader(w, r.Body, h.maxBody))
 	if fail != nil {
@@ -281,6 +244,64 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, request *seen) (
 		return Sent{}, backendFailure(err)
 	}
 	return sent(sender.ConnectorID, resp), nil
+}
+
+// admit runs a request bearing a send token through the door's checks before its body, cheapest
+// first (handler's steps 1 to 6): the address's bucket, the declared body's size and type, the
+// prescreen, the room, the token, then that the path's source is the token's (else 404 with
+// other). done gives back the room it holds; call it once the request is answered, also when it
+// fails.
+func (h *handler) admit(r *http.Request, request *seen, other string) (_ sendtoken.Sender, done func(), _ *failure) {
+	done = func() {}
+	now := h.now()
+	address := clientAddress(r)
+	if wait := h.gate.address(address, now); wait > 0 {
+		return sendtoken.Sender{}, done, limited(wait, "this address sends too many requests; send again after Retry-After")
+	}
+	if r.ContentLength > h.maxBody {
+		return sendtoken.Sender{}, done, tooLarge(h.maxBody)
+	}
+	if r.Method != http.MethodGet && !jsonBody(r.Header) {
+		return sendtoken.Sender{}, done, &failure{status: http.StatusUnsupportedMediaType, code: codeUnsupportedMediaType,
+			message: "send the body as Content-Type: application/json, in UTF-8, with no Content-Encoding"}
+	}
+	// A refusal that needs no lookup takes none of the pod's room; the rest are looked up or
+	// admitted in it.
+	token, given := bearer(r.Header)
+	admitted, decided := h.admission.Prescreen(address, token, now)
+	if !decided {
+		leave, ok := h.gate.addressPlace(address)
+		if !ok {
+			return sendtoken.Sender{}, done, limited(time.Second, "this address has too many sends in flight; send again after Retry-After")
+		}
+		release, ok := h.gate.enter(r.ContentLength, now)
+		if !ok {
+			leave()
+			return sendtoken.Sender{}, done, limited(time.Second, "Foundry is taking too many sends at once; send again after Retry-After")
+		}
+		done = func() { release(); leave() }
+		admitted = h.admission.Admit(r.Context(), address, token, now)
+	}
+	switch admitted.Verdict {
+	case sendtoken.Admitted:
+	case sendtoken.Limited:
+		return sendtoken.Sender{}, done, limited(admitted.RetryAfter, "this address has sent too many requests without a live send token; send again after Retry-After")
+	case sendtoken.Unavailable:
+		return sendtoken.Sender{}, done, unavailable(nil)
+	default:
+		if !given {
+			return sendtoken.Sender{}, done, &failure{status: http.StatusUnauthorized, code: codeUnauthorized, challenge: "Bearer",
+				message: "send one Authorization: Bearer header with a send token (hx_ev_) of this source"}
+		}
+		return sendtoken.Sender{}, done, &failure{status: http.StatusUnauthorized, code: codeInvalidToken, challenge: `Bearer error="invalid_token"`,
+			message: "the send token is malformed, unknown or revoked"}
+	}
+	sender := admitted.Bearer
+	request.sender = sender
+	if r.PathValue("source") != sender.ConnectorID {
+		return sendtoken.Sender{}, done, &failure{status: http.StatusNotFound, code: codeNotFound, message: other}
+	}
+	return sender, done, nil
 }
 
 // backendFailure answers the backend's refusal of a send by its status:

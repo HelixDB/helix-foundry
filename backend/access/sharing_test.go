@@ -16,9 +16,9 @@ import (
 // "<channel>:<day>", and its tables tell their rows' channel as Slack's do.
 type slackKind struct{}
 
-func (slackKind) ItemOfDocument(stream, externalID string) (string, bool) {
-	channel, day, ok := strings.Cut(externalID, ":")
-	return channel, stream == "conversations" && ok && channel != "" && day != ""
+func (slackKind) ItemOfDocument(doc access.DocumentRef) (string, bool) {
+	channel, day, ok := strings.Cut(doc.ExternalID, ":")
+	return channel, doc.Stream == "conversations" && ok && channel != "" && day != ""
 }
 
 func (slackKind) TableRows(table string) access.RowRule {

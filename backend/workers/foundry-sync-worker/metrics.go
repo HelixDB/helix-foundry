@@ -57,6 +57,10 @@ var (
 		Name: "helix_foundry_event_syncs_pruned_total",
 		Help: "Event source syncs deleted after succeeding more than foundry.sync.change_retention ago.",
 	})
+	gatewaySwept = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "helix_foundry_gateway_swept_total",
+		Help: "Rows of what Helix Gateways pushed that the sweep cleared or deleted: published text, applied tombstones, deleted connections' rows and old client tokens.",
+	})
 	cursorReleases = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "helix_foundry_cursor_releases_total",
 		Help: "Releases of what deleted and paused connectors held on their sources, such as replication slots, by outcome: released or failed.",

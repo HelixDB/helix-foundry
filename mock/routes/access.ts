@@ -50,6 +50,7 @@ import {
   type Membership,
 } from "../state";
 import { connectorAudiences, workspaceConnectors } from "./data";
+import { gatewayItem } from "./gateway";
 import {
   ACME_GENERAL,
   documentSet,
@@ -664,6 +665,13 @@ const SLACK_ROWS: Record<string, RowRule> = {
   messages: { match: "prefix", field: "message_id", separator: ":" },
   channel_days: { match: "prefix", field: "channel_day_id", separator: ":" },
 };
+/**
+ * The kinds whose sources report their permissions (connector.Audienced):
+ * Slack's channels, and SharePoint Server's permission scopes, which its
+ * Helix Gateway pushes (./gateway.ts). SharePoint Server's documents table
+ * tells no row's scope (no SLACK_ROWS entry), so only full readers read it.
+ */
+const AUDIENCED = new Set(["slack", "sharepoint_server"]);
 /** The most channels whose rows a reader may hold (access.MaxHeldItems). */
 const MAX_HELD_ITEMS = 1_000;
 
@@ -706,9 +714,10 @@ function readerOf(
   const person = principal.kind === "KIND_USER",
     email = person ? userEmail(principal.id) : "";
   const sharing = new Map<string, Reach>();
-  // Slack is the one kind whose source reports its permissions.
+  // Slack and SharePoint Server are the kinds whose sources report their
+  // permissions (AUDIENCED).
   for (const c of workspaceConnectors(workspaceId)) {
-    if (c.kind !== "slack") continue;
+    if (!AUDIENCED.has(c.kind)) continue;
     const a = connectorAudiences(c.id);
     if (!audiencesFresh(a)) {
       sharing.set(c.id, { known: false });
@@ -790,12 +799,20 @@ function tableHold(
 const readsTable = (r: Reader, x: { connectorId: string; table: string }) =>
   tableHold(r, x).kind !== "none";
 
-/** The channel of an audienced connector's document (Sharing.item), if any. */
+/**
+ * The item of an audienced connector's document (Sharing.item), if any: a
+ * Conversations day's channel, or the permission scope a SharePoint Server
+ * document was pushed with.
+ */
 function itemOf(r: Reader, documentId: string): Item | undefined {
   const set = documentSet(documentId);
   if (!r.sharing.has(set.connectorId)) return undefined;
-  const source = documentSource(documentId),
-    [channel, day] = source?.externalId.split(":") || [];
+  const source = documentSource(documentId);
+  if (source?.stream === "documents") {
+    const item = gatewayItem(set.connectorId, source.externalId);
+    return item ? { connectorId: set.connectorId, item } : undefined;
+  }
+  const [channel, day] = source?.externalId.split(":") || [];
   return source?.stream === "conversations" && channel && day
     ? { connectorId: set.connectorId, item: channel }
     : undefined;
@@ -1954,7 +1971,7 @@ export const accessRoutes: MockRoute[] = [
         ].sort();
       return ok({
         sources: workspaceConnectors(ws)
-          .filter((c) => c.kind === "slack")
+          .filter((c) => AUDIENCED.has(c.kind))
           .map((c) => {
             const a = connectorAudiences(c.id),
               items = a?.items || [],

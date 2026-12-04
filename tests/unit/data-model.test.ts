@@ -24,11 +24,13 @@ import {
   eventsTable,
   formFromConfig,
   formatBytes,
+  gatewayEnv,
   githubRepos,
   hasCredential,
   hasTableChoice,
   isDatabase,
   isEventSource,
+  isGatewaySource,
   isKnownKind,
   isLiveSync,
   keyLabel,
@@ -49,6 +51,7 @@ import {
   setHolding,
   setSpend,
   snowflakeCursorColumns,
+  sharepointConfig,
   sourceSummary,
   suggestedName,
   signInConfig,
@@ -99,6 +102,7 @@ describe("kinds and roles", () => {
       "atlassian",
       "microsoft365",
       "events",
+      "sharepoint_server",
     ]);
     expect(isKnownKind("salesforce")).toBe(true);
     expect(isDatabase("salesforce")).toBe(false);
@@ -132,6 +136,23 @@ describe("kinds and roles", () => {
       "sqlserver",
       "snowflake",
     ]);
+  });
+
+  it("knows a SharePoint Server connection by its kind, and tells its gateway where to push", () => {
+    expect(KINDS.filter(isGatewaySource)).toEqual(["sharepoint_server"]);
+    expect(KINDS.at(-1)).toBe("sharepoint_server");
+    expect(isGatewaySource("sharepoint")).toBe(false);
+    expect(isEventSource("sharepoint_server")).toBe(false);
+    const c: Connector = {
+      id: "c",
+      kind: "sharepoint_server",
+      config: { sharepointServer: { description: "Finance" } },
+    };
+    expect(sharepointConfig(c)).toEqual({ description: "Finance" });
+    expect(sharepointConfig({ id: "s", kind: "stripe" })).toEqual({});
+    expect(gatewayEnv("https://ingest.helix-db.com/", "conn_1")).toBe(
+      "HELIX_FOUNDRY_URL=https://ingest.helix-db.com\nHELIX_FOUNDRY_CONNECTION=conn_1\nHELIX_FOUNDRY_TOKEN=<send token>",
+    );
   });
 
   it("knows an API source by its kind alone", () => {

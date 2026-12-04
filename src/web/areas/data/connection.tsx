@@ -55,6 +55,7 @@ import { ProGate } from "../workspace/pro-gate";
 import { Modal } from "./connect-data";
 import { ConnectionForm } from "./connection-form";
 import { EventSourcePage } from "./event-source-page";
+import { GatewaySetup, GatewaySourceForm } from "./gateway-source";
 import { GitHubInstallStep } from "./github-install-step";
 import {
   inWorkspace,
@@ -75,6 +76,7 @@ import {
   connectorBadge,
   isDatabase,
   isEventSource,
+  isGatewaySource,
   isKnownKind,
   isLiveSync,
   keyLabel,
@@ -653,6 +655,8 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         installUrl={kind?.github?.installUrl}
       />
       <SlackNotices connector={c} current={current} setup={kind?.slack} />
+      {/* Its Helix Gateway pushes with the connection's send tokens. */}
+      {isGatewaySource(c.kind) && <GatewaySetup source={c} />}
       {gated && (
         <ProGate
           feature={`${connectorLabel(c.kind)} connections`}
@@ -852,35 +856,54 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
           </ul>
         </Section>
       )}
-      {editing && isKnownKind(c.kind) && !isEventSource(c.kind) && (
+      {editing && isGatewaySource(c.kind) && (
         <Modal title={`Edit ${name}`} onClose={() => setEditing(null)}>
           <div className="pad connection-dialog">
-            {/* The kind's S3 setup decides the form's access choices, and
-                Slack's whether it may read through Helix's app, so those
-                forms wait for the kinds. */}
-            {(c.kind !== "s3" && c.kind !== "slack") || kinds.data ? (
-              <ConnectionForm
-                kind={c.kind}
-                connector={c}
-                setup={kind?.s3}
-                slack={kind?.slack}
-                focusCredential={editing === "credential"}
-                onDone={async (_, message) => {
-                  await qc.invalidateQueries({ queryKey: [id, "connectors"] });
-                  setEditing(null);
-                  notify(message);
-                }}
-              />
-            ) : kinds.error ? (
-              <p role="alert" className="error-box">
-                {kinds.error.message}
-              </p>
-            ) : (
-              <Loading />
-            )}
+            <GatewaySourceForm
+              connector={c}
+              onDone={async (_, message) => {
+                await qc.invalidateQueries({ queryKey: [id, "connectors"] });
+                setEditing(null);
+                notify(message);
+              }}
+            />
           </div>
         </Modal>
       )}
+      {editing &&
+        isKnownKind(c.kind) &&
+        !isEventSource(c.kind) &&
+        !isGatewaySource(c.kind) && (
+          <Modal title={`Edit ${name}`} onClose={() => setEditing(null)}>
+            <div className="pad connection-dialog">
+              {/* The kind's S3 setup decides the form's access choices, and
+                Slack's whether it may read through Helix's app, so those
+                forms wait for the kinds. */}
+              {(c.kind !== "s3" && c.kind !== "slack") || kinds.data ? (
+                <ConnectionForm
+                  kind={c.kind}
+                  connector={c}
+                  setup={kind?.s3}
+                  slack={kind?.slack}
+                  focusCredential={editing === "credential"}
+                  onDone={async (_, message) => {
+                    await qc.invalidateQueries({
+                      queryKey: [id, "connectors"],
+                    });
+                    setEditing(null);
+                    notify(message);
+                  }}
+                />
+              ) : kinds.error ? (
+                <p role="alert" className="error-box">
+                  {kinds.error.message}
+                </p>
+              ) : (
+                <Loading />
+              )}
+            </div>
+          </Modal>
+        )}
       {deleting && (
         <ConfirmDialog
           title={`Delete ${name}?`}

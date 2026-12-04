@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/access"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -624,7 +625,7 @@ func TestSlackAppAudiences(t *testing.T) {
 	if _, err := a.app.Audiences(context.Background(), unopened); !errors.Is(err, errSlackAppUnopened) {
 		t.Fatalf("without its install: %v", err)
 	}
-	if item, ok := a.app.ItemOfDocument("conversations", "C2:2026-11-01"); item != "C2" || !ok {
+	if item, ok := a.app.ItemOfDocument(access.DocumentRef{Stream: "conversations", ExternalID: "C2:2026-11-01"}); item != "C2" || !ok {
 		t.Fatalf("ItemOfDocument = %q, %v", item, ok)
 	}
 }

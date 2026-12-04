@@ -7,6 +7,7 @@ import {
   Workflow,
   type LucideIcon,
   Waypoints,
+  Server,
 } from "lucide-react";
 import type { Theme } from "../../shared/theme";
 import { useCurrentTheme } from "../shell/theme";
@@ -67,6 +68,7 @@ const labels: Record<string, string> = {
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
+  sharepoint_server: "SharePoint Server",
 };
 // Kinds without a logo file draw these; Microsoft's marks aren't vendored
 // (its brand guidelines license them case by case).
@@ -78,6 +80,9 @@ const generic: Record<string, LucideIcon> = {
   api: Braces,
   pipeline: Workflow,
   microsoft365: FileStack,
+  // Microsoft's SharePoint mark has no licence that lets Foundry draw it
+  // (public/connectors/README.md), so a server stands for the farm.
+  sharepoint_server: Server,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",
