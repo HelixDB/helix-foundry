@@ -2354,3 +2354,178 @@
     animation: none;
   }
 }
+
+/* The Workbench (workbench.tsx): a Founder step of the run open, as cards
+   joined by soft connectors, in the inspector. */
+.au-workbench {
+  position: relative;
+  display: grid;
+  gap: var(--hf-space-3);
+}
+.au-wb-card {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-surface);
+  box-shadow: var(--hf-shadow-1);
+}
+.au-wb-step.is-working {
+  border-color: var(--hf-info);
+}
+.au-wb-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.au-wb-head > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--hf-text-base);
+}
+.au-wb-icon {
+  width: 24px;
+  height: 24px;
+  color: var(--hf-chart-2);
+}
+.au-wb-title {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.au-wb-title strong {
+  overflow: hidden;
+  font-size: var(--hf-text-base);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.au-wb-title small {
+  overflow: hidden;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.au-wb-request {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--hf-radius);
+  background: var(--hf-sunken);
+  color: var(--hf-text);
+  font-size: var(--hf-text-base);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.au-wb-inputs {
+  display: grid;
+  gap: 4px;
+}
+.au-wb-inputs p {
+  margin: 0;
+  font-size: var(--hf-text-sm);
+}
+.au-wb-inputs ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.au-wb-inputs li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--hf-text-sm);
+}
+.au-wb-inputs a {
+  overflow: hidden;
+  color: var(--hf-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.au-wb-checks {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 6px;
+  border-radius: var(--hf-radius);
+  background: var(--hf-sunken);
+  list-style: none;
+}
+.au-wb-checks li {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--hf-radius-sm);
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+}
+.au-wb-checks li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.au-wb-checks li.au-muted {
+  display: block;
+}
+.au-wb-checks .is-running {
+  color: var(--hf-text);
+}
+.au-wb-checks .is-running > svg:first-child {
+  color: var(--hf-info);
+}
+.au-wb-checks .is-done > svg:first-child {
+  color: var(--hf-success);
+}
+.au-wb-checks .is-failed > svg:first-child {
+  color: var(--hf-danger);
+}
+.au-wb-checks .is-this {
+  background: var(--hf-surface);
+  color: var(--hf-text);
+}
+.au-wb-targets {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.au-wb-targets .au-wb-card {
+  gap: 6px;
+  padding: 10px 12px;
+  box-shadow: none;
+}
+.au-wb-targets .au-wb-card.is-lit {
+  border-color: var(--hf-info);
+  animation: au-glow 1.6s ease-in-out infinite;
+}
+@keyframes au-glow {
+  50% {
+    box-shadow: 0 0 0 4px var(--hf-info-soft);
+  }
+}
+.au-wb-last {
+  margin: 0;
+  overflow: hidden;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .au-wb-targets .au-wb-card.is-lit {
+    animation: none;
+  }
+}

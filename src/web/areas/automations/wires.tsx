@@ -1,11 +1,11 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { cx } from "../../kit";
 
 // The soft connectors between cards (the Board's workflow and its steps,
-// the Workbench's cards): cubic curves in one SVG laid over `root`, which
-// is positioned. Each end is an element inside it marked
+// the Workbench's cards): cubic curves in one SVG that fills its
+// positioned ancestor, the cards' container. Each end is an element inside it marked
 // data-wire="<key>"; the curves are measured from where those sit and
-// measured again whenever the root or an end changes size. Decoration: the
+// measured again whenever the container or an end changes size. Decoration: the
 // cards say what they join in their own words, so the SVG is aria-hidden.
 
 /** A connector from one marked element to another; `lit` while it is in use. */
@@ -15,36 +15,37 @@ type Drawn = { key: string; d: string; lit: boolean; a: Pt; b: Pt };
 type Pt = { x: number; y: number };
 
 export function Wires({
-  root,
   wires,
   dir = "x",
 }: {
-  root: RefObject<HTMLElement | null>;
   wires: Wire[];
   // x: from the right of one to the left of the next; y: bottom to top.
   dir?: "x" | "y";
 }) {
-  const [drawn, setDrawn] = useState<Drawn[]>([]);
+  const svg = useRef<SVGSVGElement>(null),
+    [drawn, setDrawn] = useState<Drawn[]>([]);
   const key = wires.map((w) => `${w.from}>${w.to}:${!!w.lit}`).join("|");
   useLayoutEffect(() => {
-    const el = root.current;
-    if (!el) return;
+    // The cards' container: the SVG's positioned ancestor, which it fills.
+    let host = svg.current?.parentElement;
+    while (host && getComputedStyle(host).position === "static")
+      host = host.parentElement;
+    const el = host,
+      own = svg.current;
+    if (!el || !own) return;
     const find = (k: string) =>
       el.querySelector<HTMLElement>(`[data-wire="${CSS.escape(k)}"]`);
     const measure = () => {
-      const box = el.getBoundingClientRect(),
+      const box = own.getBoundingClientRect(),
         at = (r: DOMRect, side: "start" | "end"): Pt =>
           dir === "x"
             ? {
-                x:
-                  (side === "end" ? r.right : r.left) -
-                  box.left +
-                  el.scrollLeft,
-                y: r.top + r.height / 2 - box.top + el.scrollTop,
+                x: (side === "end" ? r.right : r.left) - box.left,
+                y: r.top + r.height / 2 - box.top,
               }
             : {
-                x: r.left + r.width / 2 - box.left + el.scrollLeft,
-                y: (side === "end" ? r.bottom : r.top) - box.top + el.scrollTop,
+                x: r.left + r.width / 2 - box.left,
+                y: (side === "end" ? r.bottom : r.top) - box.top,
               };
       setDrawn(
         wires.flatMap((w) => {
@@ -71,9 +72,9 @@ export function Wires({
         if (end) seen.observe(end);
       }
     return () => seen.disconnect();
-  }, [root, key, dir]);
+  }, [key, dir]);
   return (
-    <svg className="au-wires" aria-hidden focusable="false">
+    <svg ref={svg} className="au-wires" aria-hidden focusable="false">
       {drawn.map((w) => (
         <g key={w.key} className={cx("au-wire", w.lit && "is-lit")}>
           <path d={w.d} />

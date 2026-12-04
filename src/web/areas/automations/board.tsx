@@ -1,10 +1,4 @@
-import {
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-  type RefObject,
-} from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, RotateCcw } from "lucide-react";
@@ -94,8 +88,7 @@ export function Board({
     automations.find((a) => isLiveRun(a.lastRun)) ??
     automations[0];
   const counts = fleetCounts(automations, totals);
-  const root = useRef<HTMLDivElement>(null),
-    left = useRef<HTMLUListElement>(null),
+  const left = useRef<HTMLUListElement>(null),
     right = useRef<HTMLDivElement>(null);
   // The steps sit level with the card selected, as far as they fit.
   const [offset, setOffset] = useState(0);
@@ -140,10 +133,7 @@ export function Board({
           <strong>{usdText(counts.usdMicros)}</strong> in {days} days
         </span>
       </p>
-      <div
-        ref={root}
-        className={cx("au-board-body", selected && "has-selection")}
-      >
+      <div className={cx("au-board-body", selected && "has-selection")}>
         <ul ref={left} className="au-fleet" aria-label="Workflows">
           {automations.map((a) => (
             <li key={a.id}>
@@ -169,7 +159,6 @@ export function Board({
               automation={selected}
               lists={lists}
               now={now}
-              root={root}
             />
           )}
         </div>
@@ -266,12 +255,10 @@ function SelectedSteps({
   automation,
   lists,
   now,
-  root,
 }: {
   automation: FoundryAutomation;
   lists: ReturnType<typeof useNames>;
   now: number;
-  root: RefObject<HTMLDivElement | null>;
 }) {
   const { id: ws } = useWorkspace(),
     qc = useQueryClient();
@@ -363,7 +350,6 @@ function SelectedSteps({
         </p>
       )}
       <Wires
-        root={root}
         wires={shown.map((id) => ({
           from: `workflow:${a.id}`,
           to: `step:${id}`,

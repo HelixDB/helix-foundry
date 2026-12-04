@@ -96,6 +96,7 @@ import {
 } from "./runs";
 import { RunOntologies } from "./impact";
 import { Timeline } from "./timeline";
+import { Workbench } from "./workbench";
 import { RunHead, SettingsPanel, Summary } from "./summary";
 
 // An automation on its own page, as the Explorer lays its graph out: a slim
@@ -886,11 +887,25 @@ function Editor({
       }}
       outcome={
         tab === "runs" && run ? (
-          <StepOutcome
-            node={node}
-            step={run.nodes?.find((n) => n.nodeId === node.id)}
-            run={run}
-          />
+          // A Founder step at work, on its Workbench; another, what it did.
+          node.kind === "assistant" ? (
+            <Workbench
+              run={run}
+              node={node}
+              step={run.nodes?.find((n) => n.nodeId === node.id)}
+              spec={shownSpec}
+              order={ran?.ok ? ran.order : []}
+              states={states}
+              lists={lists}
+              email={email}
+            />
+          ) : (
+            <StepOutcome
+              node={node}
+              step={run.nodes?.find((n) => n.nodeId === node.id)}
+              run={run}
+            />
+          )
         ) : undefined
       }
       onBack={() => setSelected(undefined)}

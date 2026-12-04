@@ -1,5 +1,5 @@
 import "./automations.css";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
   CalendarClock,
@@ -24,6 +24,7 @@ import type {
 import { SourceLogo, type Status } from "../../kit";
 import { LOCAL } from "../../../shared/deployment";
 import { useWorkspace } from "../../ui";
+import { membersQuery } from "../workspace/members";
 import {
   actionText,
   edgesOutOf,
@@ -337,4 +338,22 @@ export function VendorMark({ vendor }: { vendor?: Vendor }) {
       <Sparkles size={11} />
     </span>
   );
+}
+
+/**
+ * Who made an automation, in words: you, a member by their name (the
+ * members list's first page, which hosted Foundry reads; a local build has
+ * one owner), else another member.
+ */
+export function useOwners() {
+  const { id: ws, user } = useWorkspace();
+  const members = useInfiniteQuery({ ...membersQuery(ws), enabled: !LOCAL });
+  const names = new Map(
+    (members.data?.pages[0]?.members || []).map((m) => [
+      m.user?.id || "",
+      m.user?.displayName || m.user?.email || "",
+    ]),
+  );
+  return (id?: string) =>
+    !id || id === user.id ? "You" : names.get(id) || "Another member";
 }
