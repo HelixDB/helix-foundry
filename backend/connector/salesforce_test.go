@@ -570,6 +570,30 @@ func TestSalesforceRefusals(t *testing.T) {
 			t.Fatal("Discover read a malformed describe")
 		}
 	})
+	// Counts are a hint, and a sample Salesforce refuses is the table's
+	// problem: the test still lists every object.
+	t.Run("shows no counts, and a refused sample as its table's problem", func(t *testing.T) {
+		o := acmeOrg(t)
+		o.answer = func(r *http.Request) (int, string, bool) {
+			switch {
+			case r.URL.Path == "/services/data/v62.0/limits/recordCount":
+				return http.StatusForbidden, `[{"message":"no","errorCode":"INSUFFICIENT_ACCESS"}]`, true
+			case strings.Contains(r.URL.Query().Get("q"), "FROM Lead"):
+				return http.StatusBadRequest, `[{"message":"Implementation restriction","errorCode":"MALFORMED_QUERY"}]`, true
+			}
+			return 0, "", false
+		}
+		d, err := sfKind(t, o.serve()).Discover(ctx, sfSource())
+		if err != nil || len(d.Tables) != 6 || d.Tables[0].EstimatedRows != nil {
+			t.Fatalf("Discover = (%v, %v)", tableNames(d), err)
+		}
+		if lead := findTable(t, d, "Lead"); lead.Problem != "Salesforce refused to read it: Implementation restriction" || lead.Preview != nil {
+			t.Fatalf("Lead = %+v", lead)
+		}
+		if len(findTable(t, d, "Account").Preview) != 1 {
+			t.Fatal("a refused sample kept the others from showing")
+		}
+	})
 	t.Run("fails malformed record counts", func(t *testing.T) {
 		o := acmeOrg(t)
 		o.answer = func(r *http.Request) (int, string, bool) {

@@ -218,7 +218,8 @@ var salesforceSkipped = map[string]bool{"base64": true}
 // describes each one the connector reads. A standard object the org lacks
 // or hides from the user, or one Salesforce refuses to describe, is
 // unavailable, saying why. A test (not a sync) also reads each table's
-// record count and a few rows of the first tables.
+// record count and a few rows of the first tables, or why Salesforce
+// refused them (Table.Problem).
 func (k *salesforceKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -309,6 +310,13 @@ func (k *salesforceKind) Discover(ctx context.Context, src Source) (Discovery, e
 	for i := range d.Tables[:min(len(d.Tables), salesforcePreviews)] {
 		t := &d.Tables[i]
 		rows, _, err := c.page(ctx, t.Name, salesforceChunks(t.Columns), "", "Id", salesforcePreviewRows)
+		// An object Salesforce won't query as a sync would says so on its
+		// table, which the sync then fails on; the others still show.
+		var refusal *salesforceAPIError
+		if errors.As(err, &refusal) {
+			t.Problem = "Salesforce refused to read it: " + refusal.message
+			continue
+		}
 		if err != nil {
 			return Discovery{}, err
 		}
@@ -582,6 +590,10 @@ func (c *salesforceClient) count(ctx context.Context, tables []Table) error {
 			names[i] = t.Name
 		}
 		body, err := c.get(ctx, salesforceData+"/limits/recordCount", url.Values{"sObjects": {strings.Join(names, ",")}})
+		var refusal *salesforceAPIError
+		if errors.As(err, &refusal) {
+			return nil // an org that refuses its counts shows none
+		}
 		if err != nil {
 			return err
 		}
