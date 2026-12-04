@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	FoundryEventsService_SendFoundryEvents_FullMethodName               = "/helix.foundry.v1.FoundryEventsService/SendFoundryEvents"
 	FoundryEventsService_ValidateFoundryEventSourceToken_FullMethodName = "/helix.foundry.v1.FoundryEventsService/ValidateFoundryEventSourceToken"
+	FoundryEventsService_CallFoundryGateway_FullMethodName              = "/helix.foundry.v1.FoundryEventsService/CallFoundryGateway"
 	FoundryEventsService_CreateFoundryReminder_FullMethodName           = "/helix.foundry.v1.FoundryEventsService/CreateFoundryReminder"
 	FoundryEventsService_StopFoundryReminders_FullMethodName            = "/helix.foundry.v1.FoundryEventsService/StopFoundryReminders"
 	FoundryEventsService_GetSharedFoundryDashboard_FullMethodName       = "/helix.foundry.v1.FoundryEventsService/GetSharedFoundryDashboard"
@@ -46,6 +47,17 @@ type FoundryEventsServiceClient interface {
 	// Helix Foundry event sources: connectors of kind events
 	SendFoundryEvents(ctx context.Context, in *SendFoundryEventsRequest, opts ...grpc.CallOption) (*SendFoundryEventsResponse, error)
 	ValidateFoundryEventSourceToken(ctx context.Context, in *ValidateFoundryEventSourceTokenRequest, opts ...grpc.CallOption) (*ValidateFoundryEventSourceTokenResponse, error)
+	// What a customer's Helix Gateway pushes to a SharePoint Server connection
+	// (connector kind sharepoint_server, plans/SHAREPOINT_SERVER_PUSH.md), as
+	// the door took it with a send token of the connection: its handshake,
+	// documents, tombstones and audience snapshot parts. The body is the
+	// request's as sent, which package gateway checks; the answer is the
+	// protocol's JSON. A refusal is INVALID_ARGUMENT for a body the protocol
+	// refuses, FAILED_PRECONDITION with its reason (FOUNDRY_NOT_GATEWAY_SOURCE,
+	// FOUNDRY_GATEWAY_PAUSED, FOUNDRY_GATEWAY_FULL,
+	// FOUNDRY_GATEWAY_STALE_SNAPSHOT), RESOURCE_EXHAUSTED with when to send
+	// again, PERMISSION_DENIED for a token no longer live.
+	CallFoundryGateway(ctx context.Context, in *CallFoundryGatewayRequest, opts ...grpc.CallOption) (*CallFoundryGatewayResponse, error)
 	// Reminders a person asks for on Foundry's landing page, from a phone, to
 	// try Foundry on a computer: the site sends them to the door with its
 	// secret, whose SHA-256 the door passes on and the API checks against
@@ -146,6 +158,16 @@ func (c *foundryEventsServiceClient) ValidateFoundryEventSourceToken(ctx context
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ValidateFoundryEventSourceTokenResponse)
 	err := c.cc.Invoke(ctx, FoundryEventsService_ValidateFoundryEventSourceToken_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *foundryEventsServiceClient) CallFoundryGateway(ctx context.Context, in *CallFoundryGatewayRequest, opts ...grpc.CallOption) (*CallFoundryGatewayResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CallFoundryGatewayResponse)
+	err := c.cc.Invoke(ctx, FoundryEventsService_CallFoundryGateway_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -274,6 +296,17 @@ type FoundryEventsServiceServer interface {
 	// Helix Foundry event sources: connectors of kind events
 	SendFoundryEvents(context.Context, *SendFoundryEventsRequest) (*SendFoundryEventsResponse, error)
 	ValidateFoundryEventSourceToken(context.Context, *ValidateFoundryEventSourceTokenRequest) (*ValidateFoundryEventSourceTokenResponse, error)
+	// What a customer's Helix Gateway pushes to a SharePoint Server connection
+	// (connector kind sharepoint_server, plans/SHAREPOINT_SERVER_PUSH.md), as
+	// the door took it with a send token of the connection: its handshake,
+	// documents, tombstones and audience snapshot parts. The body is the
+	// request's as sent, which package gateway checks; the answer is the
+	// protocol's JSON. A refusal is INVALID_ARGUMENT for a body the protocol
+	// refuses, FAILED_PRECONDITION with its reason (FOUNDRY_NOT_GATEWAY_SOURCE,
+	// FOUNDRY_GATEWAY_PAUSED, FOUNDRY_GATEWAY_FULL,
+	// FOUNDRY_GATEWAY_STALE_SNAPSHOT), RESOURCE_EXHAUSTED with when to send
+	// again, PERMISSION_DENIED for a token no longer live.
+	CallFoundryGateway(context.Context, *CallFoundryGatewayRequest) (*CallFoundryGatewayResponse, error)
 	// Reminders a person asks for on Foundry's landing page, from a phone, to
 	// try Foundry on a computer: the site sends them to the door with its
 	// secret, whose SHA-256 the door passes on and the API checks against
@@ -365,6 +398,9 @@ func (UnimplementedFoundryEventsServiceServer) SendFoundryEvents(context.Context
 func (UnimplementedFoundryEventsServiceServer) ValidateFoundryEventSourceToken(context.Context, *ValidateFoundryEventSourceTokenRequest) (*ValidateFoundryEventSourceTokenResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ValidateFoundryEventSourceToken not implemented")
 }
+func (UnimplementedFoundryEventsServiceServer) CallFoundryGateway(context.Context, *CallFoundryGatewayRequest) (*CallFoundryGatewayResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CallFoundryGateway not implemented")
+}
 func (UnimplementedFoundryEventsServiceServer) CreateFoundryReminder(context.Context, *CreateFoundryReminderRequest) (*CreateFoundryReminderResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateFoundryReminder not implemented")
 }
@@ -450,6 +486,24 @@ func _FoundryEventsService_ValidateFoundryEventSourceToken_Handler(srv interface
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(FoundryEventsServiceServer).ValidateFoundryEventSourceToken(ctx, req.(*ValidateFoundryEventSourceTokenRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FoundryEventsService_CallFoundryGateway_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CallFoundryGatewayRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FoundryEventsServiceServer).CallFoundryGateway(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FoundryEventsService_CallFoundryGateway_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FoundryEventsServiceServer).CallFoundryGateway(ctx, req.(*CallFoundryGatewayRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -666,6 +720,10 @@ var FoundryEventsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ValidateFoundryEventSourceToken",
 			Handler:    _FoundryEventsService_ValidateFoundryEventSourceToken_Handler,
+		},
+		{
+			MethodName: "CallFoundryGateway",
+			Handler:    _FoundryEventsService_CallFoundryGateway_Handler,
 		},
 		{
 			MethodName: "CreateFoundryReminder",

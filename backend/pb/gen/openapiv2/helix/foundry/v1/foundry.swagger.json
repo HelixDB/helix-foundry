@@ -8707,6 +8707,9 @@
         },
         "attio": {
           "$ref": "#/definitions/v1AttioConnectorConfig"
+        },
+        "sharepointServer": {
+          "$ref": "#/definitions/v1SharePointServerConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -16174,6 +16177,16 @@
           "type": "boolean"
         }
       }
+    },
+    "v1SharePointServerConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "What its documents are, for people and Foundry's agent: its set's\ndescription; at most 1000 characters."
+        }
+      },
+      "description": "SharePointServerConnectorConfig is on-premises SharePoint (2016, 2019,\nSubscription Edition) that the customer's Helix Gateway pushes to Foundry\nthrough the foundry-events door with the connection's send tokens\n(plans/SHAREPOINT_SERVER_PUSH.md): Foundry never dials the farm. It has\nno credential."
     },
     "v1SlackAppCredential": {
       "type": "object",

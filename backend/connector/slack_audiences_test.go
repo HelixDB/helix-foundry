@@ -282,7 +282,7 @@ func TestSlackAudiences(t *testing.T) {
 			{"conversations", "C1", "", false},
 			{"pages", "C1:2026-10-28", "", false},
 		} {
-			if item, ok := kind.ItemOfDocument(tc.stream, tc.id); item != tc.item || ok != tc.ok {
+			if item, ok := kind.ItemOfDocument(access.DocumentRef{Stream: tc.stream, ExternalID: tc.id}); item != tc.item || ok != tc.ok {
 				t.Errorf("ItemOfDocument(%s, %s) = %q, %v", tc.stream, tc.id, item, ok)
 			}
 		}

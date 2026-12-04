@@ -372,6 +372,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&mysqlKind{guard: guard},
 		files,
 		&eventsKind{pushed},
+		&sharepointServerKind{},
 	}}
 }
 
@@ -400,6 +401,19 @@ func (c *Catalog) WithSlackFeed(opts SlackFeedOptions) *Catalog {
 			slack := &slackKind{base: old.base, http: old.http, helixAppID: opts.HelixAppID}
 			slack.app = &slackAppKind{poll: slack, SlackFeedOptions: opts}
 			kinds[i] = slack
+		}
+	}
+	return &Catalog{kinds: kinds}
+}
+
+// WithGatewayPushes is the catalog with its sharepoint_server kind reading
+// what connections' Helix Gateways pushed from pushes, Foundry's store, so
+// it syncs; c is unchanged.
+func (c *Catalog) WithGatewayPushes(pushes GatewayPushes) *Catalog {
+	kinds := slices.Clone(c.kinds)
+	for i, k := range kinds {
+		if _, ok := k.(*sharepointServerKind); ok {
+			kinds[i] = &sharepointServerKind{pushes: pushes}
 		}
 	}
 	return &Catalog{kinds: kinds}

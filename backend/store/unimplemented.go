@@ -10,6 +10,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/events"
+	"github.com/helixdb/helix-foundry/backend/gateway"
 	"github.com/helixdb/helix-foundry/backend/reviewcards"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
@@ -2536,4 +2537,49 @@ func (u Unimplemented) FinishFoundryCompanyResearch(context.Context, string, str
 func (u Unimplemented) GetFoundryCompanyResearch(context.Context, string, string) (*model.FoundryCompanyResearch, error) {
 	u.unimplemented("GetFoundryCompanyResearch")
 	return nil, nil
+}
+
+func (u Unimplemented) GatewayHandshake(context.Context, string, string) (gateway.HandshakeAnswer, error) {
+	u.unimplemented("GatewayHandshake")
+	return gateway.HandshakeAnswer{}, nil
+}
+
+func (u Unimplemented) GatewaySeq(context.Context, string) (int64, error) {
+	u.unimplemented("GatewaySeq")
+	return 0, nil
+}
+
+func (u Unimplemented) GatewayRows(context.Context, string, int64, int) ([]gateway.Row, error) {
+	u.unimplemented("GatewayRows")
+	return nil, nil
+}
+
+func (u Unimplemented) GatewaySnapshot(context.Context, string) (gateway.Snapshot, time.Time, bool, error) {
+	u.unimplemented("GatewaySnapshot")
+	return gateway.Snapshot{}, time.Time{}, false, nil
+}
+
+func (u Unimplemented) ListGatewayDocumentItems(context.Context, []string) (map[string]map[string]string, error) {
+	u.unimplemented("ListGatewayDocumentItems")
+	return nil, nil
+}
+
+func (u Unimplemented) UpsertGatewayDocuments(context.Context, model.FoundryGatewayWrite, []gateway.Document, int) (gateway.DocumentsAnswer, error) {
+	u.unimplemented("UpsertGatewayDocuments")
+	return gateway.DocumentsAnswer{}, nil
+}
+
+func (u Unimplemented) DeleteGatewayDocuments(context.Context, model.FoundryGatewayWrite, []string) (gateway.DeleteAnswer, error) {
+	u.unimplemented("DeleteGatewayDocuments")
+	return gateway.DeleteAnswer{}, nil
+}
+
+func (u Unimplemented) PutGatewayAudiencePart(context.Context, model.FoundryGatewayWrite, gateway.AudiencePart, []byte) (gateway.AudiencesAnswer, error) {
+	u.unimplemented("PutGatewayAudiencePart")
+	return gateway.AudiencesAnswer{}, nil
+}
+
+func (u Unimplemented) SweepGateway(context.Context, time.Time, int) (int, error) {
+	u.unimplemented("SweepGateway")
+	return 0, nil
 }

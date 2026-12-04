@@ -81,9 +81,12 @@ type runtimeDeps struct {
 	// batch objects' store; nil without a data bucket, and sends are then
 	// Unavailable.
 	EventSends *eventSends
-	Databases  ports.Databases
-	Graph      ports.GraphReader
-	People     ports.People
+	// GatewayLimits are the rates of Helix Gateways' requests to SharePoint
+	// Server connections.
+	GatewayLimits *gatewayLimits
+	Databases     ports.Databases
+	Graph         ports.GraphReader
+	People        ports.People
 	// Accounts is nil where no connector signs in.
 	Accounts ports.ProviderAccounts
 	// LocalAI is nil hosted.
@@ -167,7 +170,7 @@ func New(d Deps) (*Service, error) {
 		AI: aiDeployment, AIPlans: ai.NewPlans(d.Plans), Databases: d.Databases, Graph: d.Graph, People: d.People, Accounts: d.Accounts,
 		LocalAI: d.LocalAI, AgentSessions: d.AgentSessions, AgentHosts: d.AgentHosts, AgentHostURL: d.AgentHostURL,
 		Slack: slackClient, SlackURL: slackURL, Emails: d.Emails, BotCredentials: d.BotCredentials, Relay: d.Relay,
-		Sites: companyresearch.NewFetcher(),
+		Sites: companyresearch.NewFetcher(), GatewayLimits: newGatewayLimits(cfg.Foundry.Events),
 	}}
 	if d.Documents != nil {
 		s.deps.Documents = d.Documents
