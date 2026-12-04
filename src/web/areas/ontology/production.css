@@ -129,9 +129,11 @@
     padding-left: var(--hf-space-15);
   }
 }
-/* Room to start open: production.tsx reads this. Narrower, it would hide too
-   much of the conversation until minimised, so it waits to be opened. */
-@container pd-room (min-width: 1100px) {
+/* Room to start open: production.tsx reads this. It fits beside the
+   conversation's 760px column (ask.css `--ak-col`) once the room holds the
+   column centred, the card, its inset and a gap: (760 / 2 + 260 + 24 + 16) x 2.
+   Narrower, it would cover the conversation, so it waits to be opened. */
+@container pd-room (min-width: 1360px) {
   .pd-card {
     --pd-fits: 1;
   }
