@@ -1750,3 +1750,295 @@
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
 }
+
+/* The overview's switch between the table and the Board. */
+.au-view-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hf-space-1);
+  margin-bottom: var(--hf-space-15);
+}
+.au-view-head h2 {
+  margin: 0;
+  font-size: var(--hf-text-md);
+  font-weight: 600;
+}
+
+/* A small mark: a target's or a trigger's kind, or a model's maker. */
+.au-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-sunken);
+  color: var(--hf-text-2);
+}
+.au-vendor {
+  background: var(--hf-logo-bg);
+}
+.au-vendor img {
+  display: block;
+}
+
+/* Soft connectors between cards (wires.tsx), over the cards' container. */
+.au-wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.au-wire path {
+  fill: none;
+  stroke: var(--hf-border-strong);
+  stroke-width: 1.5;
+}
+.au-wire circle {
+  fill: var(--hf-bg);
+  stroke: var(--hf-border-strong);
+  stroke-width: 1.5;
+}
+.au-wire.is-lit path,
+.au-wire.is-lit circle {
+  stroke: var(--hf-info);
+}
+.au-wire.is-lit path {
+  stroke-dasharray: 6 4;
+  animation: au-flow 0.9s linear infinite;
+}
+@keyframes au-flow {
+  to {
+    stroke-dashoffset: -10;
+  }
+}
+
+/* The Board: the workflows as cards, the selected one's steps beside it. */
+.au-board {
+  display: grid;
+  gap: var(--hf-space-2);
+}
+.au-board-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.au-board-head strong {
+  color: var(--hf-text);
+  font-weight: 600;
+}
+.au-board-head .is-live {
+  color: var(--hf-info-text);
+}
+.au-board-head .is-waiting {
+  color: var(--hf-warning-text);
+}
+.au-board-body {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--hf-space-8);
+  padding: var(--hf-space-3);
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-xl);
+  background: var(--hf-sunken);
+}
+.au-fleet,
+.au-board-step-list {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.au-fleet-card {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-surface);
+  color: var(--hf-text);
+  box-shadow: var(--hf-shadow-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    opacity var(--hf-duration) var(--hf-ease),
+    border-color var(--hf-duration) var(--hf-ease);
+}
+.au-fleet-card:hover {
+  border-color: var(--hf-border-strong);
+}
+.au-fleet-card:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 2px;
+}
+.au-fleet-card[aria-pressed="true"] {
+  border-color: var(--hf-accent-border);
+  box-shadow:
+    0 0 0 2px var(--hf-accent-soft),
+    var(--hf-shadow-1);
+}
+.has-selection .au-fleet-card[aria-pressed="false"] {
+  opacity: 0.55;
+}
+.has-selection .au-fleet-card[aria-pressed="false"]:hover,
+.has-selection .au-fleet-card[aria-pressed="false"]:focus-visible {
+  opacity: 0.85;
+}
+.au-fleet-head,
+.au-step-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.au-fleet-name,
+.au-step-card-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--hf-text-base);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.au-fleet-line,
+.au-step-card-uses {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+}
+.au-fleet-line > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.au-fleet-task {
+  overflow: hidden;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.au-fleet-foot,
+.au-step-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.au-fleet-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.au-fleet-state .is-waiting {
+  color: var(--hf-warning-text);
+}
+.au-fleet-cost,
+.au-step-card-foot > span:first-child {
+  display: inline-flex;
+  gap: 6px;
+}
+.au-fleet-cost strong,
+.au-step-card-foot strong {
+  color: var(--hf-text);
+  font-weight: 600;
+}
+.au-fleet-cost > * + *::before,
+.au-step-card-foot > span:first-child > * + *::before {
+  margin-right: 6px;
+  content: "·";
+}
+.au-board-steps {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.au-board-steps-head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--hf-text-sm);
+}
+.au-board-steps-head .au-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.au-step-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-surface);
+  box-shadow: var(--hf-shadow-1);
+}
+.au-step-card.is-running {
+  border-color: var(--hf-info);
+}
+.au-step-card.is-failed {
+  border-color: var(--hf-danger);
+}
+.au-step-card.is-skipped,
+.au-step-card.is-blocked,
+.au-step-card.is-waiting {
+  border-style: dashed;
+  background: var(--hf-sunken);
+  box-shadow: none;
+}
+.au-step-card-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+@media (max-width: 800px) {
+  .au-board-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--hf-space-3);
+    padding: var(--hf-space-15);
+  }
+  .au-board-steps {
+    margin-top: 0 !important;
+  }
+  .au-board-body .au-wires {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .au-wire.is-lit path {
+    animation: none;
+  }
+  .au-fleet-card {
+    transition: none;
+  }
+}

@@ -7,7 +7,13 @@
 // each may do the WFE says per automation.
 import "./automations.css";
 import { Suspense, lazy } from "react";
-import { Link, Route, Routes, useNavigate } from "react-router-dom";
+import {
+  Link,
+  Route,
+  Routes,
+  useNavigate,
+  useSearchParams,
+} from "react-router-dom";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Plus, Zap } from "lucide-react";
 import { LOCAL } from "../../../shared/deployment";
@@ -30,6 +36,7 @@ import {
 } from "../../kit";
 import { RefreshFailed, useWorkspace } from "../../ui";
 import { membersQuery } from "../workspace/members";
+import { Board } from "./board";
 import { AutomationPage } from "./editor";
 import {
   automationsUnavailable,
@@ -54,6 +61,11 @@ export function AutomationsRoutes() {
     </Routes>
   );
 }
+
+const VIEWS = [
+  { value: "table", label: "Table" },
+  { value: "board", label: "Board" },
+];
 
 const WINDOWS = [
   { value: "7", label: "7 days" },
@@ -102,15 +114,18 @@ function Stat({
 /**
  * /automations: the workspace's runs of the last 7 or 30 days (how many
  * succeeded, failed, wait for someone, what they spent, and by day), then
- * its automations; a row opens one on its canvas. With none yet, the
- * templates to start from.
+ * its automations, as a table (a row opens one on its canvas) or, with
+ * ?view=board, as the Board (board.tsx). With none yet, the templates to
+ * start from.
  */
 function Overview() {
   const { id: ws } = useWorkspace(),
     navigate = useNavigate(),
     now = useNow(60_000),
     lists = useNames(ws),
-    ownerOf = useOwners();
+    ownerOf = useOwners(),
+    [params, setParams] = useSearchParams(),
+    view = params.get("view") === "board" ? "board" : "table";
   const [windowDays, setWindowDays] = useStoredState(
     "foundry.automations.days",
     "7",
@@ -242,108 +257,139 @@ function Overview() {
           </Suspense>
         )}
       </section>
-      <DataGrid<FoundryAutomation>
-        className="au-grid"
-        label="Workflows"
-        rows={automations}
-        getRowKey={(a) => a.id}
-        onRowClick={(a) => navigate(paths.automation(a.id))}
-        rowHeight={60}
-        columns={[
-          {
-            key: "name",
-            label: "Workflow",
-            type: "string",
-            render: (a) => (
-              <span className="au-list-name">
-                <Link
-                  className="au-list-link"
-                  to={paths.automation(a.id)}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {a.name}
-                </Link>
-                <span className="au-muted">
-                  {listTriggerText(a.triggerKind, a.triggerTarget, lists.names)}
-                </span>
-              </span>
-            ),
-          },
-          {
-            key: "status",
-            label: "Status",
-            type: "string",
-            width: 190,
-            sortValue: (a) => automationStatus(a).label,
-            render: (a) => {
-              const s = automationStatus(a);
-              return <StatusBadge size="sm" status={s.dot} label={s.label} />;
-            },
-          },
-          {
-            key: "runs",
-            label: "Runs",
-            type: "number",
-            width: 80,
-            sortValue: (a) => a.stats?.runs || 0,
-            render: (a) => formatNumber(a.stats?.runs || 0),
-          },
-          {
-            key: "lastRun",
-            label: "Last run",
-            type: "timestamp",
-            width: 190,
-            sortValue: (a) => a.lastRun?.createdAt || "",
-            render: (a) =>
-              a.lastRun ? (
-                <span className="au-list-run">
-                  <StatusBadge
-                    size="sm"
-                    status={RUN_STATUS[a.lastRun.status || "queued"].status}
-                    label={RUN_STATUS[a.lastRun.status || "queued"].label}
-                  />
+      <div className="au-view-head">
+        <h2>Workflows</h2>
+        <Segmented
+          label="Show the workflows as"
+          value={view}
+          options={VIEWS}
+          onChange={(v) =>
+            setParams(
+              (p) => {
+                if (v === "board") p.set("view", "board");
+                else p.delete("view");
+                return p;
+              },
+              { replace: true },
+            )
+          }
+        />
+      </div>
+      {view === "board" ? (
+        <Board
+          automations={automations}
+          totals={totals}
+          days={days}
+          lists={lists}
+        />
+      ) : (
+        <DataGrid<FoundryAutomation>
+          className="au-grid"
+          label="Workflows"
+          rows={automations}
+          getRowKey={(a) => a.id}
+          onRowClick={(a) => navigate(paths.automation(a.id))}
+          rowHeight={60}
+          columns={[
+            {
+              key: "name",
+              label: "Workflow",
+              type: "string",
+              render: (a) => (
+                <span className="au-list-name">
+                  <Link
+                    className="au-list-link"
+                    to={paths.automation(a.id)}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {a.name}
+                  </Link>
                   <span className="au-muted">
-                    {a.lastRun.createdAt
-                      ? formatRelative(a.lastRun.createdAt, now)
-                      : ""}
+                    {listTriggerText(
+                      a.triggerKind,
+                      a.triggerTarget,
+                      lists.names,
+                    )}
                   </span>
                 </span>
-              ) : (
-                <span className="au-muted">Never</span>
               ),
-          },
-          {
-            key: "lastFailedAt",
-            label: "Last failed run",
-            type: "timestamp",
-            width: 140,
-            sortValue: (a) => a.lastFailedAt || "",
-            render: (a) =>
-              a.lastFailedAt ? (
-                formatRelative(a.lastFailedAt, now)
-              ) : (
-                <span className="au-muted">—</span>
-              ),
-          },
-          {
-            key: "owner",
-            label: "Created by",
-            type: "string",
-            width: 150,
-            sortValue: (a) => ownerOf(a.ownerUserId),
-            render: (a) => ownerOf(a.ownerUserId),
-          },
-          {
-            key: "updatedAt",
-            label: "Edited",
-            type: "timestamp",
-            width: 120,
-            sortValue: (a) => a.updatedAt || "",
-            render: (a) =>
-              a.updatedAt ? formatRelative(a.updatedAt, now) : "—",
-          },
-        ]}
-      />
+            },
+            {
+              key: "status",
+              label: "Status",
+              type: "string",
+              width: 190,
+              sortValue: (a) => automationStatus(a).label,
+              render: (a) => {
+                const s = automationStatus(a);
+                return <StatusBadge size="sm" status={s.dot} label={s.label} />;
+              },
+            },
+            {
+              key: "runs",
+              label: "Runs",
+              type: "number",
+              width: 80,
+              sortValue: (a) => a.stats?.runs || 0,
+              render: (a) => formatNumber(a.stats?.runs || 0),
+            },
+            {
+              key: "lastRun",
+              label: "Last run",
+              type: "timestamp",
+              width: 190,
+              sortValue: (a) => a.lastRun?.createdAt || "",
+              render: (a) =>
+                a.lastRun ? (
+                  <span className="au-list-run">
+                    <StatusBadge
+                      size="sm"
+                      status={RUN_STATUS[a.lastRun.status || "queued"].status}
+                      label={RUN_STATUS[a.lastRun.status || "queued"].label}
+                    />
+                    <span className="au-muted">
+                      {a.lastRun.createdAt
+                        ? formatRelative(a.lastRun.createdAt, now)
+                        : ""}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="au-muted">Never</span>
+                ),
+            },
+            {
+              key: "lastFailedAt",
+              label: "Last failed run",
+              type: "timestamp",
+              width: 140,
+              sortValue: (a) => a.lastFailedAt || "",
+              render: (a) =>
+                a.lastFailedAt ? (
+                  formatRelative(a.lastFailedAt, now)
+                ) : (
+                  <span className="au-muted">—</span>
+                ),
+            },
+            {
+              key: "owner",
+              label: "Created by",
+              type: "string",
+              width: 150,
+              sortValue: (a) => ownerOf(a.ownerUserId),
+              render: (a) => ownerOf(a.ownerUserId),
+            },
+            {
+              key: "updatedAt",
+              label: "Edited",
+              type: "timestamp",
+              width: 120,
+              sortValue: (a) => a.updatedAt || "",
+              render: (a) =>
+                a.updatedAt ? formatRelative(a.updatedAt, now) : "—",
+            },
+          ]}
+        />
+      )}
     </Page>
   );
 }
