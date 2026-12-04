@@ -1876,8 +1876,9 @@
   text-align: left;
   cursor: pointer;
   transition:
-    opacity var(--hf-duration) var(--hf-ease),
-    border-color var(--hf-duration) var(--hf-ease);
+    background-color var(--hf-duration) var(--hf-ease),
+    border-color var(--hf-duration) var(--hf-ease),
+    box-shadow var(--hf-duration) var(--hf-ease);
 }
 .au-fleet-card:hover {
   border-color: var(--hf-border-strong);
@@ -1892,12 +1893,15 @@
     0 0 0 2px var(--hf-accent-soft),
     var(--hf-shadow-1);
 }
+/* The others sink into the board: no surface or shadow of their own, their
+   text at its usual colours, so it stays readable (no opacity). */
 .has-selection .au-fleet-card[aria-pressed="false"] {
-  opacity: 0.55;
+  background: var(--hf-sunken);
+  box-shadow: none;
 }
 .has-selection .au-fleet-card[aria-pressed="false"]:hover,
 .has-selection .au-fleet-card[aria-pressed="false"]:focus-visible {
-  opacity: 0.85;
+  background: var(--hf-surface);
 }
 .au-fleet-head,
 .au-step-card-head {

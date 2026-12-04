@@ -1819,7 +1819,7 @@ test("the Board shows a workflow's last run beside it, the Timeline lays a run o
     .toBe("succeeded");
 
   // The Board: the head counts now and over the period; selecting a card
-  // shows its last run's steps, the others dimmed.
+  // shows its last run's steps, the others sunk into the board.
   await page.goto("/workflows?view=board");
   const board = page.getByRole("region", { name: "Board" });
   await expect(board).toContainText("2 workflows");
