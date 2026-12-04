@@ -47,6 +47,7 @@ import {
   s3TrustPolicy,
   setHolding,
   setSpend,
+  snowflakeCursorColumns,
   sourceSummary,
   suggestedName,
   signInConfig,
@@ -91,6 +92,8 @@ describe("kinds and roles", () => {
       "postgres",
       "mysql",
       "s3",
+      "sqlserver",
+      "snowflake",
       "events",
     ]);
     expect(isKnownKind("databuddy")).toBe(true);
@@ -111,7 +114,14 @@ describe("kinds and roles", () => {
     expect(isDatabase("postgres")).toBe(true);
     expect(isDatabase("stripe")).toBe(false);
     expect(isDatabase("s3")).toBe(false);
-    expect(KINDS.filter(hasTableChoice)).toEqual(["postgres", "mysql", "s3"]);
+    expect(isDatabase("sqlserver")).toBe(true);
+    expect(KINDS.filter(hasTableChoice)).toEqual([
+      "postgres",
+      "mysql",
+      "s3",
+      "sqlserver",
+      "snowflake",
+    ]);
   });
 
   it("knows an API source by its kind alone", () => {
@@ -1359,6 +1369,139 @@ describe("credential forms", () => {
     expect(summary()).toBe("Every website");
     expect(summary(["web_a", "web_b"])).toBe("web_a, web_b");
     expect(summary(["a", "b", "c"])).toBe("3 websites");
+  });
+
+  // SQL Server shares the database form: port 1433 and a schema (dbo
+  // unless typed); the password never comes back, so an edit starts blank.
+  it("round-trips a SQL Server form through its config", () => {
+    expect(emptyForm("sqlserver")).toMatchObject({ port: "1433", schema: "" });
+    const form = {
+      ...emptyForm("sqlserver"),
+      host: " sql.example.com ",
+      database: "Sales",
+      user: "foundry_readonly",
+      password: " p w ",
+      schema: " crm ",
+    } as ConnectionForm;
+    expect(toConfig(form, ["Customers"])).toEqual({
+      sqlserver: {
+        host: "sql.example.com",
+        port: 1433,
+        database: "Sales",
+        user: "foundry_readonly",
+        password: " p w ",
+        schema: "crm",
+        tables: ["Customers"],
+      },
+    });
+    const stored = {
+      sqlserver: {
+        host: "sql.example.com",
+        port: 1433,
+        database: "Sales",
+        user: "foundry_readonly",
+        password: "",
+        schema: "crm",
+        tables: ["Customers"],
+        disableTls: true,
+        ca: "",
+      },
+    };
+    expect(formFromConfig("sqlserver", stored)).toEqual({
+      ...form,
+      host: "sql.example.com",
+      password: "",
+      schema: "crm",
+      tls: "disable",
+    });
+    expect(hasCredential(emptyForm("sqlserver"))).toBe(false);
+    expect(suggestedName(emptyForm("sqlserver"))).toBe("SQL Server");
+    expect(suggestedName(form)).toBe("Sales");
+    expect(
+      sourceSummary(connector({ kind: "sqlserver", config: stored })),
+    ).toBe("foundry_readonly@sql.example.com:1433/Sales");
+  });
+
+  // Snowflake's form sends its account, key and scope, its schemas and
+  // cursor columns parsed from text, and comes back without the key.
+  it("round-trips a Snowflake form through its config", () => {
+    expect(
+      snowflakeCursorColumns(
+        "SALES.ORDERS UPDATED_AT\n SALES.ITEMS: ID \nSALES.X=V\nnope\n",
+      ),
+    ).toEqual({
+      "SALES.ORDERS": "UPDATED_AT",
+      "SALES.ITEMS": "ID",
+      "SALES.X": "V",
+    });
+    const form = {
+      ...emptyForm("snowflake"),
+      account: " myorg-myaccount ",
+      user: "FOUNDRY",
+      privateKey: "\n-----BEGIN PRIVATE KEY-----\n",
+      warehouse: "FOUNDRY_XS",
+      database: "ANALYTICS",
+      schemas: "SALES, FINANCE",
+      cursorColumns: "SALES.ORDERS UPDATED_AT",
+    } as ConnectionForm;
+    expect(toConfig(form, ["SALES.ORDERS"])).toEqual({
+      snowflake: {
+        account: "myorg-myaccount",
+        user: "FOUNDRY",
+        privateKey: "-----BEGIN PRIVATE KEY-----",
+        warehouse: "FOUNDRY_XS",
+        database: "ANALYTICS",
+        schemas: ["SALES", "FINANCE"],
+        tables: ["SALES.ORDERS"],
+        cursorColumns: { "SALES.ORDERS": "UPDATED_AT" },
+      },
+    });
+    expect(
+      toConfig({
+        ...form,
+        role: " R ",
+        schemas: "",
+        cursorColumns: "",
+      } as ConnectionForm),
+    ).toEqual({
+      snowflake: {
+        account: "myorg-myaccount",
+        user: "FOUNDRY",
+        privateKey: "-----BEGIN PRIVATE KEY-----",
+        role: "R",
+        warehouse: "FOUNDRY_XS",
+        database: "ANALYTICS",
+      },
+    });
+    const stored = {
+      snowflake: {
+        account: "myorg-myaccount",
+        user: "FOUNDRY",
+        privateKey: "",
+        role: "",
+        warehouse: "FOUNDRY_XS",
+        database: "ANALYTICS",
+        schemas: ["SALES", "FINANCE"],
+        tables: ["SALES.ORDERS"],
+        cursorColumns: { "SALES.ORDERS": "UPDATED_AT" },
+      },
+    };
+    expect(formFromConfig("snowflake", stored)).toEqual({
+      ...emptyForm("snowflake"),
+      account: "myorg-myaccount",
+      user: "FOUNDRY",
+      warehouse: "FOUNDRY_XS",
+      database: "ANALYTICS",
+      schemas: "SALES\nFINANCE",
+      cursorColumns: "SALES.ORDERS UPDATED_AT",
+    });
+    expect(hasCredential(emptyForm("snowflake"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(emptyForm("snowflake"))).toBe("Snowflake");
+    expect(suggestedName(form)).toBe("ANALYTICS");
+    expect(
+      sourceSummary(connector({ kind: "snowflake", config: stored })),
+    ).toBe("FOUNDRY@myorg-myaccount/ANALYTICS");
   });
 
   it("sends an Attio access token, trimmed, and nothing else", () => {

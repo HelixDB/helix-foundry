@@ -11,6 +11,7 @@ import type {
   PostHogConnectorConfig,
   S3ConnectorConfig,
   S3ConnectorSetup,
+  SnowflakeConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -142,6 +143,8 @@ export const kinds: MockKind[] = [
   { name: "postgres", displayName: "PostgreSQL", requiresPro: true },
   { name: "mysql", displayName: "MySQL", requiresPro: true },
   { name: "s3", displayName: "Amazon S3", requiresPro: true },
+  { name: "sqlserver", displayName: "SQL Server", requiresPro: true },
+  { name: "snowflake", displayName: "Snowflake", requiresPro: true },
   { name: "events", displayName: "API source", requiresPro: false },
 ];
 /** An API source's description, in characters. */
@@ -2847,16 +2850,78 @@ const databaseTables = (db: DatabaseConnectorConfig) =>
       ? bigShop
       : shop;
 
+/** The kinds that read a database's tables with DatabaseConnectorConfig. */
+type DatabaseKind = "postgres" | "mysql" | "sqlserver";
+const databaseKinds: DatabaseKind[] = ["postgres", "mysql", "sqlserver"];
+const databaseOf = (s: ConnectorConfig) =>
+  "postgres" in s
+    ? s.postgres
+    : "mysql" in s
+      ? s.mysql
+      : "sqlserver" in s
+        ? s.sqlserver
+        : undefined;
+
+// A PostgreSQL column type as SQL Server's INFORMATION_SCHEMA names it.
+const sqlserverType = (pg: string) =>
+  ({
+    uuid: "uniqueidentifier",
+    text: "nvarchar",
+    integer: "int",
+    bigint: "bigint",
+    boolean: "bit",
+    date: "date",
+    "timestamp with time zone": "datetimeoffset",
+    "timestamp without time zone": "datetime2",
+  })[pg] || (/^numeric/.test(pg) ? "decimal" : pg);
+
+// A PostgreSQL column type as Snowflake's INFORMATION_SCHEMA names it, a
+// NUMBER with its precision and scale (connector/snowflake.go).
+const snowflakeType = (pg: string) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  return numeric
+    ? `NUMBER(${numeric[1]},${numeric[2]})`
+    : {
+        integer: "NUMBER(38,0)",
+        bigint: "NUMBER(38,0)",
+        boolean: "BOOLEAN",
+        date: "DATE",
+        "timestamp with time zone": "TIMESTAMP_TZ",
+        "timestamp without time zone": "TIMESTAMP_NTZ",
+      }[pg] || "TEXT";
+};
+
+// The Shop database as a Snowflake database holds it: its tables in the
+// SALES schema, named SCHEMA.TABLE, in upper case.
+const snowflakeShop: DbTable[] = shop.map((t) => ({
+  ...t,
+  name: "SALES." + t.name.toUpperCase(),
+  columns: t.columns.map(([name, ...rest]) => [name.toUpperCase(), ...rest]),
+  primaryKey: t.primaryKey.map((k) => k.toUpperCase()),
+  foreignKeys: t.foreignKeys.map(([column, table, referenced]) => [
+    column.toUpperCase(),
+    "SALES." + table.toUpperCase(),
+    referenced.toUpperCase(),
+  ]),
+}));
+
 // A table as a test lists it, with the database's estimate of its rows: none
 // for an empty one, as neither database's 0 is an estimate.
-function dbTable(t: DbTable, kind: "postgres" | "mysql"): ConnectorTable {
+function dbTable(t: DbTable, kind: DatabaseKind | "snowflake"): ConnectorTable {
   return {
     name: t.name,
     ...(t.rows > 0 ? { estimatedRows: String(t.rows) } : {}),
     columns: t.columns.map(
       ([name, pg, my, nullable]): ConnectorColumn => ({
         name,
-        type: kind === "postgres" ? pg : my,
+        type:
+          kind === "postgres"
+            ? pg
+            : kind === "mysql"
+              ? my
+              : kind === "sqlserver"
+                ? sqlserverType(pg)
+                : snowflakeType(pg),
         ...(nullable ? { nullable } : {}),
       }),
     ),
@@ -2873,23 +2938,32 @@ function dbTable(t: DbTable, kind: "postgres" | "mysql"): ConnectorTable {
 const PRIVATE_HOST =
   /^(localhost|.*\.localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.|\[?::1\]?$|\[?f[cd])/i;
 
+// Each kind's default port and schema (none: the database is the scope).
+const DATABASE_DEFAULTS: Record<DatabaseKind, [port: number, schema?: string]> =
+  { postgres: [5432, "public"], mysql: [3306], sqlserver: [1433, "dbo"] };
+
 function prepareDatabase(
-  kind: "postgres" | "mysql",
+  kind: DatabaseKind,
   c: DatabaseConnectorConfig,
 ): DatabaseConnectorConfig | SourceError {
   const host = (c.host || "").trim(),
     database = (c.database || "").trim(),
-    user = (c.user || "").trim();
+    user = (c.user || "").trim(),
+    [defaultPort, defaultSchema] = DATABASE_DEFAULTS[kind];
   if (!host || /[/\s]/.test(host))
     return invalid("enter the database server's host name or IP address");
   if (!database) return invalid("enter the database name");
   if (!user) return invalid("enter the database user");
   if (!c.password) return invalid("enter the database password");
-  const port = c.port || (kind === "postgres" ? 5432 : 3306);
+  if (kind === "sqlserver" && host.includes("\\"))
+    return invalid(
+      "enter the server's host name without an instance name (host\\instance); give a named instance's TCP port instead",
+    );
+  const port = c.port || defaultPort;
   if (port < 1 || port > 65535)
     return invalid("the database port must be between 1 and 65535");
   const schema = (c.schema || "").trim();
-  if (kind === "mysql" && schema)
+  if (!defaultSchema && schema)
     return invalid(
       "this database has no schema setting; use the database name",
     );
@@ -2903,7 +2977,7 @@ function prepareDatabase(
     port,
     database,
     user,
-    ...(kind === "postgres" ? { schema: schema || "public" } : {}),
+    ...(defaultSchema ? { schema: schema || defaultSchema } : {}),
     ...(tables.length ? { tables } : {}),
     ...(c.disableTls ? { disableTls: true } : {}),
     ...(c.ca ? { ca: c.ca } : {}),
@@ -2911,7 +2985,7 @@ function prepareDatabase(
 }
 
 function discoverDatabase(
-  kind: "postgres" | "mysql",
+  kind: DatabaseKind,
   s: DatabaseConnectorConfig,
   password: string,
 ): ConnectorDiscovery | SourceError {
@@ -2923,6 +2997,21 @@ function discoverDatabase(
     return refused(
       "could not connect; check the host, port and connection settings, then test again",
     );
+  // SQL Server's own words (connector/sqlserver.go): a refused login is the
+  // credential itself; a database the login can't open is not.
+  if (kind === "sqlserver") {
+    if (password === "wrong" || password.includes("bad"))
+      return {
+        ...refused(
+          "SQL Server refused the login; check the user and password, then test again",
+        ),
+        rejected: true,
+      };
+    if (s.database!.includes("noaccess"))
+      return refused(
+        `the login can't open database ${s.database}; check its name and that the user is mapped to it`,
+      );
+  }
   if (password === "wrong")
     return refused(
       "authentication failed; check the username, password and read permissions, then test again",
@@ -2931,18 +3020,81 @@ function discoverDatabase(
     return refused(
       "TLS verification failed; check the CA certificate and server name, then test again",
     );
-  const all =
-    kind === "mysql" || s.schema === "public"
+  const listed =
+    s.schema === DATABASE_DEFAULTS[kind][1]
       ? databaseTables(s)
           .map((t) => dbTable(t, kind))
           .sort((a, b) => a.name.localeCompare(b.name))
       : [];
+  // A SQL Server database whose name contains "partial" lets the login see
+  // orders but not SELECT from it.
+  const partial = kind === "sqlserver" && s.database!.includes("partial"),
+    all = partial ? listed.filter((t) => t.name !== "orders") : listed;
   const missing = (s.tables || []).find((t) => !all.some((x) => x.name === t));
   if (missing)
     return invalid(
       `table "${missing}" is not in this database, or the user cannot read it`,
     );
-  return { tables: all };
+  return partial
+    ? {
+        tables: all,
+        unavailable: ["orders: the user may not SELECT from it"],
+      }
+    : { tables: all };
+}
+
+// Snowflake's words (connector/snowflake.go): a key containing "bad" is a
+// key pair it rejects, a database whose name contains "noaccess" one the role
+// can't use, a schema other than SALES holds no table the role can read, and
+// a test warns of the tables read in full on every sync.
+function discoverSnowflake(
+  s: SnowflakeConnectorConfig,
+  key: string,
+): ConnectorDiscovery | SourceError {
+  if (key.includes("bad"))
+    return {
+      ...refused(
+        "Snowflake rejected the key pair; check the account identifier, the user, and that the user's RSA_PUBLIC_KEY matches this private key",
+      ),
+      rejected: true,
+    };
+  if (s.database!.toLowerCase().includes("noaccess"))
+    return refused(
+      `Snowflake: SQL compilation error: Database '${s.database}' does not exist or not authorized; grant the role USAGE on the database and schemas and SELECT on the tables`,
+    );
+  const schemas = s.schemas?.length ? s.schemas : ["SALES"],
+    tables = schemas.includes("SALES")
+      ? snowflakeShop.map((t) => dbTable(t, "snowflake"))
+      : [];
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  const full = tables.filter(
+    (t) =>
+      (!s.tables?.length || s.tables.includes(t.name)) &&
+      !s.cursorColumns?.[t.name],
+  ).length;
+  const unavailable = schemas
+    .filter((schema) => schema !== "SALES")
+    .map(
+      (schema) =>
+        `${schema}: no table the role can read; grant it USAGE on the schema and SELECT on its tables`,
+    );
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(full
+      ? {
+          warnings: [
+            `${full} tables have no cursor column, so every sync reads them in full on the warehouse, at most every 6h0m0s: give the large ones a cursor column (a timestamp the application sets on every write) to read only their changes`,
+          ],
+        }
+      : {}),
+  };
 }
 
 // ---------------------------------------------------------------- S3
@@ -3626,14 +3778,91 @@ export function prepare(
       };
     }
     case "postgres":
-    case "mysql": {
+    case "mysql":
+    case "sqlserver": {
       const s = prepareDatabase(kind, raw);
       if ("code" in s) return s;
-      const settings = kind === "postgres" ? { postgres: s } : { mysql: s };
+      const settings = { [kind]: s } as ConnectorConfig;
       return {
         kind,
         settings,
         secret: String(raw.password || ""),
+        workspaceId,
+      };
+    }
+    case "snowflake": {
+      // As connector/snowflake.go's Prepare: the account may be pasted as
+      // its URL, and the key must be unencrypted PKCS#8.
+      const account = String(raw.account || "")
+          .trim()
+          .toLowerCase()
+          .replace(/\/$/, "")
+          .replace(/^https:\/\//, "")
+          .replace(/\.snowflakecomputing\.com$/, ""),
+        key = String(raw.privateKey || "").trim(),
+        text = (v: unknown) => String(v || "").trim(),
+        list = (v: unknown) => [
+          ...new Set(((v as string[]) || []).map(text).filter(Boolean)),
+        ];
+      if (
+        !/^[A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?(\.[A-Za-z0-9-]+)*$/.test(
+          account,
+        )
+      )
+        return invalid(
+          "enter the account identifier, such as myorg-myaccount (Admin › Accounts in Snowsight)",
+        );
+      if (!text(raw.user)) return invalid("enter the Snowflake user");
+      if (!text(raw.warehouse))
+        return invalid("enter the warehouse the reads run on");
+      if (!text(raw.database)) return invalid("enter the database to read");
+      if (key.startsWith("-----BEGIN ENCRYPTED PRIVATE KEY-----"))
+        return invalid(
+          "the private key is encrypted; make an unencrypted one with openssl pkcs8 -topk8 -nocrypt",
+        );
+      if (key.startsWith("-----BEGIN RSA PRIVATE KEY-----"))
+        return invalid(
+          "the private key must be PKCS#8 (BEGIN PRIVATE KEY); convert it with openssl pkcs8 -topk8 -nocrypt",
+        );
+      if (!key.startsWith("-----BEGIN PRIVATE KEY-----"))
+        return invalid(
+          "paste the private key in PEM, from -----BEGIN PRIVATE KEY----- to -----END PRIVATE KEY-----",
+        );
+      const schemas = list(raw.schemas),
+        tables = list(raw.tables);
+      for (const t of tables) {
+        const schema = t.split(".")[0]!;
+        if (!t.includes(".") || !schema || t.endsWith("."))
+          return invalid(`name table ${t} as SCHEMA.TABLE`);
+        if (schemas.length && !schemas.includes(schema))
+          return invalid(
+            `table ${t} is in schema ${schema}, which is not chosen`,
+          );
+      }
+      const cursorColumns: Record<string, string> = {};
+      for (const [table, column] of Object.entries(raw.cursorColumns || {})) {
+        if (!text(table) || !text(column)) continue;
+        if (tables.length && !tables.includes(text(table)))
+          return invalid(
+            `cursor column ${text(column)} names table ${text(table)}, which is not chosen`,
+          );
+        cursorColumns[text(table)] = text(column);
+      }
+      return {
+        kind,
+        settings: {
+          snowflake: {
+            account,
+            user: text(raw.user),
+            ...(text(raw.role) ? { role: text(raw.role) } : {}),
+            warehouse: text(raw.warehouse),
+            database: text(raw.database),
+            ...(schemas.length ? { schemas } : {}),
+            ...(tables.length ? { tables } : {}),
+            ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+          },
+        },
+        secret: key,
         workspaceId,
       };
     }
@@ -3688,13 +3917,14 @@ export function discover(
       },
       settings: s,
     };
-  if ("postgres" in s || "mysql" in s) {
-    const kind = "postgres" in s ? "postgres" : "mysql",
-      d = discoverDatabase(
-        kind,
-        "postgres" in s ? s.postgres : s.mysql,
-        src.secret,
-      );
+  if ("snowflake" in s) {
+    const d = discoverSnowflake(s.snowflake, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  const db = databaseOf(s);
+  if (db) {
+    const kind = databaseKinds.find((k) => k in s)!,
+      d = discoverDatabase(kind, db, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if (src.secret.includes("bad"))
@@ -3965,7 +4195,10 @@ export function hint(src: Source) {
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   // An Attio token has no prefix: only its last four characters.
   if (src.kind === "attio") return keyHint(src.secret, 0);
-  return src.kind === "postgres" || src.kind === "mysql"
+  // The public key's fingerprint, as DESC USER shows it.
+  if (src.kind === "snowflake")
+    return "SHA256:" + createHash("sha256").update(src.secret).digest("base64");
+  return (databaseKinds as string[]).includes(src.kind)
     ? "password set"
     : keyHint(
         src.secret,
@@ -4016,26 +4249,29 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
   }
   if ("posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays)
     return rowLimitFailure("events");
-  const db = "postgres" in s ? s.postgres : "mysql" in s ? s.mysql : undefined;
-  const chosen = db?.tables?.length ? new Set(db.tables) : undefined;
+  const db = databaseOf(s),
+    scoped = db ?? ("snowflake" in s ? s.snowflake : undefined);
+  const chosen = scoped?.tables?.length ? new Set(scoped.tables) : undefined;
   const objects = db
     ? databaseTables(db)
-    : (
-        {
-          stripe: stripeObjects,
-          workos: workosObjects,
-          posthog: posthogObjects,
-          github: githubObjects,
-          linear: linearObjects,
-          calcom: calcomObjects,
-          granola: granolaObjects,
-          slack: slackObjects,
-          notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
-          google: googleObjects,
-          databuddy: databuddyObjects,
-          attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
-        } as Partial<Record<ConnectorKindName, ApiObject[]>>
-      )[src.kind]!;
+    : "snowflake" in s
+      ? snowflakeShop
+      : (
+          {
+            stripe: stripeObjects,
+            workos: workosObjects,
+            posthog: posthogObjects,
+            github: githubObjects,
+            linear: linearObjects,
+            calcom: calcomObjects,
+            granola: granolaObjects,
+            slack: slackObjects,
+            notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
+            google: googleObjects,
+            databuddy: databuddyObjects,
+            attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
+          } as Partial<Record<ConnectorKindName, ApiObject[]>>
+        )[src.kind]!;
   // Slack's history is what its days hold: two messages each (a fed day
   // its own), as history lists them (a thread's reply is no row), and none
   // (nor members) where

@@ -141,6 +141,8 @@ describe("connector kinds", () => {
       "postgres:true",
       "mysql:true",
       "s3:true",
+      "sqlserver:true",
+      "snowflake:true",
       "events:true",
     ]);
     expect(kinds(GLOBEX)).toEqual([
@@ -159,6 +161,8 @@ describe("connector kinds", () => {
       "postgres:false",
       "mysql:false",
       "s3:false",
+      "sqlserver:false",
+      "snowflake:false",
       "events:true",
     ]);
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
@@ -189,6 +193,8 @@ describe("connector kinds", () => {
       posthog: undefined,
       postgres: undefined,
       mysql: undefined,
+      sqlserver: undefined,
+      snowflake: undefined,
       s3: {
         principalArn:
           "arn:aws:iam::000000000000:role/helix-mock-foundry-connector",
@@ -1307,6 +1313,178 @@ describe("testing and creating", () => {
       "char(36)",
     );
     expect(tables(pg({ schema: "analytics" }))).toEqual([]);
+  });
+
+  // SQL Server shares the database form: port 1433 and schema dbo by
+  // default, its own words for a refused login (a rejected credential) and a
+  // database the login can't open, and a table it may see but not read.
+  // Snowflake reads SCHEMA.TABLE names of the SALES schema with a key pair:
+  // its own checks, its words for a rejected key and a database the role
+  // can't use, a schema it can't read, and a warning of full reads.
+  it("tests a Snowflake account with its checks and triggers", () => {
+    const key = "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----";
+    const sf = (extra: object = {}) => ({
+      snowflake: {
+        account: "https://MyOrg-MyAccount.snowflakecomputing.com/",
+        user: "FOUNDRY",
+        warehouse: "FOUNDRY_XS",
+        database: "ANALYTICS",
+        privateKey: key,
+        ...extra,
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(sf({ account: "my org" })).message).toBe(
+      "enter the account identifier, such as myorg-myaccount (Admin › Accounts in Snowsight)",
+    );
+    expect(test(sf({ warehouse: " " })).message).toBe(
+      "enter the warehouse the reads run on",
+    );
+    expect(
+      test(sf({ privateKey: "-----BEGIN RSA PRIVATE KEY-----" })).message,
+    ).toContain("PKCS#8");
+    expect(
+      test(sf({ privateKey: "-----BEGIN ENCRYPTED PRIVATE KEY-----" })).message,
+    ).toContain("encrypted");
+    expect(test(sf({ tables: ["ORDERS"] })).message).toBe(
+      "name table ORDERS as SCHEMA.TABLE",
+    );
+    expect(test(sf({ privateKey: key.replace("MIIE", "bad") })).message).toBe(
+      "Snowflake rejected the key pair; check the account identifier, the user, and that the user's RSA_PUBLIC_KEY matches this private key",
+    );
+    expect(test(sf({ database: "NOACCESS" })).message).toContain(
+      "does not exist or not authorized",
+    );
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: sf({ schemas: ["SALES", "FINANCE"] }),
+      }),
+    ).discovery;
+    expect(tested.tables.map((t: any) => t.name)).toContain("SALES.ORDERS");
+    expect(
+      tested.tables.find((t: any) => t.name === "SALES.ORDERS"),
+    ).toMatchObject({
+      primaryKey: ["ID"],
+      foreignKeys: [
+        {
+          column: "ACCOUNT_ID",
+          referencedTable: "SALES.ACCOUNTS",
+          referencedColumn: "ID",
+        },
+        {
+          column: "USER_ID",
+          referencedTable: "SALES.USERS",
+          referencedColumn: "ID",
+        },
+      ],
+    });
+    expect(
+      tested.tables.find((t: any) => t.name === "SALES.ORDERS").columns,
+    ).toContainEqual({ name: "TOTAL", type: "NUMBER(12,2)", nullable: false });
+    expect(tested.unavailable).toEqual([
+      "FINANCE: no table the role can read; grant it USAGE on the schema and SELECT on its tables",
+    ]);
+    expect(tested.warnings[0]).toMatch(/^6 tables have no cursor column/);
+    const followed = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: sf({
+          tables: ["SALES.ORDERS"],
+          cursorColumns: { "SALES.ORDERS": "PLACED_AT" },
+        }),
+      }),
+    ).discovery;
+    expect(followed.warnings).toEqual([]);
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Analytics",
+        config: sf({ role: " FOUNDRY_READER " }),
+      }),
+    ).connector;
+    expect(created.config).toEqual({
+      snowflake: {
+        account: "myorg-myaccount",
+        user: "FOUNDRY",
+        privateKey: "",
+        role: "FOUNDRY_READER",
+        warehouse: "FOUNDRY_XS",
+        database: "ANALYTICS",
+        schemas: [],
+        tables: [],
+        cursorColumns: {},
+      },
+    });
+    expect(created.secretHint).toMatch(/^SHA256:/);
+    expect(
+      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: sf() }))
+        .message,
+    ).toBe("Snowflake connectors need Foundry Pro");
+  });
+
+  it("tests a SQL Server database with its defaults and triggers", () => {
+    const ms = (extra: object = {}) => ({
+      sqlserver: { ...pg().postgres, ...extra },
+    });
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, { config: ms() }),
+    );
+    expect(tested.discovery.tables[0].columns[0]).toEqual({
+      name: "id",
+      type: "uniqueidentifier",
+      nullable: false,
+    });
+    expect(
+      tested.discovery.tables.find((t: any) => t.name === "orders").columns,
+    ).toContainEqual({ name: "total", type: "decimal", nullable: false });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(ms({ host: "sql.example.com\\SQLEXPRESS" })).message).toBe(
+      "enter the server's host name without an instance name (host\\instance); give a named instance's TCP port instead",
+    );
+    for (const password of ["wrong", "a-bad-one"])
+      expect(test(ms({ password })).message).toBe(
+        "SQL Server refused the login; check the user and password, then test again",
+      );
+    expect(test(ms({ database: "noaccess" })).message).toBe(
+      "the login can't open database noaccess; check its name and that the user is mapped to it",
+    );
+    const partial = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: ms({ database: "partial" }),
+      }),
+    ).discovery;
+    expect(partial.unavailable).toEqual([
+      "orders: the user may not SELECT from it",
+    ]);
+    expect(partial.tables.map((t: any) => t.name)).not.toContain("orders");
+    expect(
+      ok<any>(
+        call("POST", `${base()}/connectors:test`, {
+          config: ms({ schema: "sales" }),
+        }),
+      ).discovery.tables,
+    ).toEqual([]);
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, { name: "Sales", config: ms() }),
+    ).connector;
+    expect(created.config).toEqual({
+      sqlserver: {
+        host: "db.example.com",
+        port: 1433,
+        database: "app",
+        user: "ro",
+        password: "",
+        schema: "dbo",
+        tables: [],
+        disableTls: false,
+        ca: "",
+      },
+    });
+    expect(created.secretHint).toBe("password set");
+    expect(
+      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: ms() }))
+        .message,
+    ).toBe("SQL Server connectors need Foundry Pro");
   });
 
   it("gates the database kinds on Foundry Pro with the billing reason", () => {

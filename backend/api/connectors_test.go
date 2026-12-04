@@ -1148,7 +1148,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
@@ -1217,5 +1217,80 @@ func TestAttioConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Secret: "short", Settings: src.Settings}); err == nil {
 		t.Fatal("Prepare took a token that is not 64 characters")
+	}
+}
+
+// A SQL Server connector shares the database config: Prepare fills in port
+// 1433 and schema dbo, the password never comes back, and it refuses the
+// log capture it doesn't have and a named instance it can't dial.
+func TestSQLServerConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	config := func(db *foundryv1.DatabaseConnectorConfig) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sqlserver{Sqlserver: db}}
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, config(&foundryv1.DatabaseConnectorConfig{
+		Host: "sql.example.com", Database: "Sales", User: "foundry_reader", Password: "s3cret",
+		Tables: []string{"Customers"}, CursorColumns: map[string]string{"Customers": "RowVer"},
+	}))
+	if err != nil || kind.Name() != "sqlserver" || kind.DisplayName() != "SQL Server" || secretless || src.Secret != "s3cret" {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("sqlserver", settings)
+	want := config(&foundryv1.DatabaseConnectorConfig{
+		Host: "sql.example.com", Port: 1433, Database: "Sales", User: "foundry_reader", Schema: "dbo",
+		Tables: []string{"Customers"}, CursorColumns: map[string]string{"Customers": "RowVer"},
+	})
+	if err != nil || !proto.Equal(got, want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	for _, bad := range []*foundryv1.DatabaseConnectorConfig{
+		{Host: "sql.example.com", Database: "Sales", User: "u", Password: "p", Cdc: &foundryv1.DatabaseCDCConfig{Enabled: true}},
+		{Host: `sql.example.com\SQLEXPRESS`, Database: "Sales", User: "u", Password: "p"},
+	} {
+		kind, src, _, err := sourceFromProto(catalog, config(bad))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := kind.Prepare(src); err == nil {
+			t.Fatalf("Prepare took %v", bad)
+		}
+	}
+}
+
+// A Snowflake connector stores its account, user, role, warehouse, scope
+// and cursor columns; its private key never comes back.
+func TestSnowflakeConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKCS8PrivateKey(key)
+	secret := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	in := &foundryv1.SnowflakeConnectorConfig{
+		Account: "MyOrg-MyAccount", User: "FOUNDRY", PrivateKey: "\n" + secret, Role: "FOUNDRY_READER", Warehouse: "FOUNDRY_XS",
+		Database: "ANALYTICS", Schemas: []string{"SALES"}, Tables: []string{"SALES.ORDERS"},
+		CursorColumns: map[string]string{"SALES.ORDERS": "UPDATED_AT"},
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Snowflake{Snowflake: in}})
+	if err != nil || kind.Name() != "snowflake" || kind.DisplayName() != "Snowflake" || secretless || src.Secret != strings.TrimSpace(secret) {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("snowflake", settings)
+	want := proto.Clone(in).(*foundryv1.SnowflakeConnectorConfig)
+	want.PrivateKey, want.Account = "", "myorg-myaccount"
+	if err != nil || !proto.Equal(got.GetSnowflake(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := kind.Prepare(connector.Source{Settings: src.Settings, Secret: "not a key"}); err == nil {
+		t.Fatal("Prepare took a secret that is no private key")
 	}
 }

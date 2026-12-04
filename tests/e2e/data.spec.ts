@@ -556,6 +556,134 @@ test("connects a PostgreSQL database with the tables chosen", async ({
   for (const body of bodies) expect(body).not.toContain(password);
 });
 
+test("connects a SQL Server database, saying what a login can't read", async ({
+  page,
+}) => {
+  const password = "e2e-sqlserver-password-42";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=sqlserver");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "SQL Server");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("GRANT SELECT ON SCHEMA::dbo");
+  await expect(guide).toContainText("rowversion");
+  await expect(form.getByLabel("Port", { exact: true })).toHaveAttribute(
+    "placeholder",
+    "1433",
+  );
+  await expect(form.getByLabel("Schema", { exact: true })).toHaveAttribute(
+    "placeholder",
+    "dbo",
+  );
+  await form.getByLabel("Host", { exact: true }).fill("sql.example.com");
+  await form.getByLabel("Database", { exact: true }).fill("partial_sales");
+  await form.getByLabel("Username", { exact: true }).fill("foundry_readonly");
+  await form.getByLabel("Password", { exact: true }).fill("wrong");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "SQL Server refused the login; check the user and password, then test again",
+  );
+  // The login may see orders but not read it: the test says so.
+  await form.getByLabel("Password", { exact: true }).fill(password);
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "orders: the user may not SELECT from it",
+  ]);
+  await form.getByLabel("Database", { exact: true }).fill("sales");
+  await test();
+  await expect(form.locator(".dc-unavailable li")).toHaveCount(0);
+  await form
+    .getByRole("button", { name: "Connect and sync every table" })
+    .click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "sales" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "foundry_readonly@sql.example.com:1433/sales",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await page
+    .getByRole("list", { name: "Synced tables" })
+    .getByRole("link", { name: /^orders/ })
+    .click();
+  await expect(
+    page
+      .getByRole("grid", { name: "Columns" })
+      .getByRole("row", { name: /placed_at/ }),
+  ).toContainText("datetimeoffset");
+  for (const body of bodies) expect(body).not.toContain(password);
+});
+
+test("connects Snowflake with a key pair and a cursor column, warning of full reads", async ({
+  page,
+}) => {
+  const key =
+    "-----BEGIN PRIVATE KEY-----\ne2eSnowflakeSecret\n-----END PRIVATE KEY-----";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=snowflake");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Snowflake");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("openssl pkcs8 -topk8 -nocrypt");
+  await expect(guide).toContainText("AUTO_SUSPEND = 60");
+  await form
+    .getByLabel("Account identifier", { exact: true })
+    .fill("myorg-myaccount");
+  await form.getByLabel("Username", { exact: true }).fill("FOUNDRY");
+  await form.getByLabel("Warehouse", { exact: true }).fill("FOUNDRY_XS");
+  await form.getByLabel("Database", { exact: true }).fill("ANALYTICS");
+  await form
+    .getByLabel("Private key", { exact: true })
+    .fill(key.replace("e2e", "bad"));
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Snowflake rejected the key pair",
+  );
+  await form.getByLabel("Private key", { exact: true }).fill(key);
+  await form
+    .getByLabel("Schemas (optional)", { exact: true })
+    .fill("SALES, FINANCE");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "FINANCE: no table the role can read; grant it USAGE on the schema and SELECT on its tables",
+  ]);
+  await expect(form).toContainText("6 tables have no cursor column");
+  await form
+    .getByLabel("Cursor columns (optional)", { exact: true })
+    .fill("SALES.ORDERS PLACED_AT");
+  await test();
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^SALES\.ORDERS/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "ANALYTICS" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("FOUNDRY@myorg-myaccount/ANALYTICS");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("SALES.ORDERS.PLACED_AT")).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain("e2eSnowflakeSecret");
+});
+
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
   page,
 }) => {

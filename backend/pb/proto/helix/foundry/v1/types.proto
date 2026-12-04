@@ -59,7 +59,8 @@ message FoundryCatalogPlan {
 // ConnectorKind is one type of Helix Foundry data source.
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
-  // google, databuddy, attio, postgres, mysql, s3 or events.
+  // google, databuddy, attio, postgres, mysql, s3, sqlserver, snowflake or
+  // events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -178,7 +179,8 @@ message DatabaseConnectorConfig {
   string user = 4;
   // Write-only.
   string password = 5;
-  // PostgreSQL only; empty means public.
+  // PostgreSQL and SQL Server only; empty means public (PostgreSQL) or dbo
+  // (SQL Server).
   string schema = 6;
   // Tables to sync; empty means every table.
   repeated string tables = 7;
@@ -188,7 +190,8 @@ message DatabaseConnectorConfig {
   // Table to the column its application updates on every write; a change
   // sync reads only rows past the column's last value.
   map<string, string> cursor_columns = 10;
-  // Change data capture from the database's log; plans with log capture only.
+  // Change data capture from the database's log; plans with log capture
+  // only. Not SQL Server, which follows tables by cursor column.
   DatabaseCDCConfig cdc = 11;
 }
 
@@ -300,6 +303,31 @@ message AttioConnectorConfig {
   string api_key = 1;
 }
 
+// SnowflakeConnectorConfig reads one Snowflake database's tables through
+// the SQL API, as a user signing in with an RSA key pair, on the warehouse
+// named: every read spends its credits.
+message SnowflakeConnectorConfig {
+  // Account identifier: orgname-accountname, or an account locator with its
+  // region (xy12345.us-east-2.aws); its URL is taken too.
+  string account = 1;
+  string user = 2;
+  // Unencrypted PKCS#8 PEM private key whose public key is the user's
+  // RSA_PUBLIC_KEY; write-only.
+  string private_key = 3;
+  // The session's role; empty uses the user's default role.
+  string role = 4;
+  string warehouse = 5;
+  string database = 6;
+  // Schemas to read; empty reads every schema the role can see.
+  repeated string schemas = 7;
+  // Tables to sync, as SCHEMA.TABLE; empty means every table.
+  repeated string tables = 8;
+  // SCHEMA.TABLE to the column its application updates on every write (a
+  // timestamp, date or integer); a change sync reads only rows past the
+  // column's last value.
+  map<string, string> cursor_columns = 9;
+}
+
 // EventsConnectorConfig is an event source: pieces of data, JSON objects
 // with an id, that people and their agents send to Foundry. It has no
 // credential.
@@ -346,6 +374,8 @@ message ConnectorConfig {
     GoogleWorkspaceConnectorConfig google = 16;
     DatabuddyConnectorConfig databuddy = 17;
     AttioConnectorConfig attio = 18;
+    DatabaseConnectorConfig sqlserver = 20;
+    SnowflakeConnectorConfig snowflake = 22;
   }
 }
 

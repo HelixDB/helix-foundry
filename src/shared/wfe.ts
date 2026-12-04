@@ -567,6 +567,8 @@ export type ConnectorKindName =
   | "postgres"
   | "mysql"
   | "s3"
+  | "sqlserver"
+  | "snowflake"
   | "events";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
@@ -730,7 +732,7 @@ export type AttioConnectorConfig = {
   // Write-only.
   apiKey?: string;
 };
-/** v1DatabaseConnectorConfig: PostgreSQL and MySQL. */
+/** v1DatabaseConnectorConfig: PostgreSQL, MySQL and SQL Server. */
 export type DatabaseConnectorConfig = {
   host?: string;
   // 0 means the database's default port.
@@ -738,13 +740,35 @@ export type DatabaseConnectorConfig = {
   database?: string;
   user?: string;
   password?: string;
-  // PostgreSQL only; empty means public.
+  // PostgreSQL and SQL Server only; empty means public (PostgreSQL) or dbo
+  // (SQL Server).
   schema?: string;
   // Tables to sync; empty means every table.
   tables?: string[];
   disableTls?: boolean;
   // PEM bundle trusted besides the system roots.
   ca?: string;
+};
+/**
+ * v1SnowflakeConnectorConfig: one database's tables through the SQL API, as
+ * a user signing in with an RSA key pair, on the warehouse named.
+ */
+export type SnowflakeConnectorConfig = {
+  // orgname-accountname, or a locator with its region (xy12345.us-east-2.aws).
+  account?: string;
+  user?: string;
+  // Write-only: unencrypted PKCS#8 PEM.
+  privateKey?: string;
+  // Empty uses the user's default role.
+  role?: string;
+  warehouse?: string;
+  database?: string;
+  // Empty reads every schema the role can see.
+  schemas?: string[];
+  // SCHEMA.TABLE; empty means every table.
+  tables?: string[];
+  // SCHEMA.TABLE to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
 };
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
@@ -829,6 +853,8 @@ export type ConnectorConfig =
   | { postgres: DatabaseConnectorConfig }
   | { mysql: DatabaseConnectorConfig }
   | { s3: S3ConnectorConfig }
+  | { sqlserver: DatabaseConnectorConfig }
+  | { snowflake: SnowflakeConnectorConfig }
   | { events: EventsConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */

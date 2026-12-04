@@ -31,6 +31,8 @@ const logoFiles: Record<string, string> = {
   mysql: "mysql-wordmark",
   neon: "neon",
   supabase: "supabase",
+  sqlserver: "sqlserver",
+  snowflake: "snowflake",
 };
 const labels: Record<string, string> = {
   planetscale: "PlanetScale",
@@ -57,6 +59,8 @@ const labels: Record<string, string> = {
   rest: "REST API",
   api: "Ingestion API",
   pipeline: "Pipeline output",
+  sqlserver: "SQL Server",
+  snowflake: "Snowflake",
 };
 // Kinds without a logo file draw these.
 const generic: Record<string, LucideIcon> = {
@@ -75,6 +79,8 @@ const aliases: Record<string, string> = {
   file: "upload",
   "rest api": "rest",
   "ingestion api": "api",
+  "microsoft sql server": "sqlserver",
+  mssql: "sqlserver",
 };
 
 // Logos drawn for light backgrounds that have a variant for dark ones,

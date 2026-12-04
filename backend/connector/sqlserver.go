@@ -1,0 +1,365 @@
+package connector
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	mssql "github.com/microsoft/go-mssqldb"
+	"github.com/microsoft/go-mssqldb/msdsn"
+)
+
+// sqlserverKind reads a SQL Server (or Azure SQL) schema's tables over TDS,
+// dialed through the guard. It follows tables by cursor column only: SQL
+// Server's own change data capture (cdc.* tables) is not read.
+type sqlserverKind struct {
+	guard Guard
+}
+
+func (k *sqlserverKind) Name() string        { return "sqlserver" }
+func (k *sqlserverKind) DisplayName() string { return "SQL Server" }
+
+func (k *sqlserverKind) Prepare(src Source) (json.RawMessage, error) {
+	s, err := prepareDatabase(src, 1433, "dbo")
+	switch {
+	case err != nil:
+		return nil, err
+	case strings.Contains(s.Host, `\`):
+		return nil, invalid(`enter the server's host name without an instance name (host\instance); give a named instance's TCP port instead`)
+	case s.CDC != nil:
+		return nil, invalid("SQL Server change data capture isn't supported; follow tables with cursor columns instead")
+	}
+	return json.Marshal(s)
+}
+
+func (k *sqlserverKind) Hint(string) string { return "password set" }
+
+func (k *sqlserverKind) Target(settings json.RawMessage) (string, error) {
+	return databaseTarget(settings)
+}
+
+// sqlserverDialer dials through the guard, which resolves the host itself:
+// as a HostDialer, the driver hands it the name rather than its own lookup.
+type sqlserverDialer struct {
+	guard Guard
+	host  string
+}
+
+func (d sqlserverDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return d.guard.DialContext(ctx, network, addr)
+}
+
+func (d sqlserverDialer) HostName() string { return d.host }
+
+// open is one connection to the server. TLS on is the driver's encrypt=true
+// with the settings' own verification (system roots plus the CA, never
+// TrustServerCertificate); off is encrypt=disable, no TLS at all, as the
+// other database kinds' disable_tls is.
+func (k *sqlserverKind) open(s DatabaseSettings, password string) (*sql.DB, error) {
+	query := url.Values{"database": {s.Database}, "app name": {"helix-foundry"}, "encrypt": {"true"}, "dial timeout": {"10"}}
+	if s.DisableTLS {
+		query.Set("encrypt", "disable")
+	}
+	dsn := url.URL{Scheme: "sqlserver", User: url.UserPassword(s.User, password),
+		Host: net.JoinHostPort(s.Host, strconv.Itoa(s.Port)), RawQuery: query.Encode()}
+	cfg, err := msdsn.Parse(dsn.String())
+	if err != nil {
+		return nil, invalid("the SQL Server settings are malformed")
+	}
+	cfg.TLSConfig, cfg.TrustServerCertificate = s.tlsConfig(), false
+	connector := mssql.NewConnectorConfig(cfg)
+	connector.Dialer = sqlserverDialer{guard: k.guard, host: s.Host}
+	db := sql.OpenDB(connector)
+	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+// conn is open's one connection, checked: a refusal is worded for the customer.
+func (k *sqlserverKind) conn(ctx context.Context, s DatabaseSettings, password string) (*sql.DB, *sql.Conn, error) {
+	db, err := k.open(s, password)
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err := db.Conn(ctx)
+	if err == nil {
+		err = conn.PingContext(ctx)
+	}
+	if err == nil {
+		return db, conn, nil
+	}
+	if conn != nil {
+		_ = conn.Close()
+	}
+	_ = db.Close()
+	// 18456 is any refused login (SQL Server says why only in its own log);
+	// 4060 and 4063 a database the login can't open.
+	var sqlErr mssql.Error
+	switch {
+	case errors.As(err, &sqlErr) && sqlErr.Number == 18456:
+		return nil, nil, rejectedCredential("SQL Server", err, "SQL Server refused the login; check the user and password, then test again")
+	case errors.As(err, &sqlErr) && (sqlErr.Number == 4060 || sqlErr.Number == 4063):
+		return nil, nil, refused(err, "the login can't open database %s; check its name and that the user is mapped to it", s.Database)
+	}
+	return nil, nil, connectFailure(err)
+}
+
+func (k *sqlserverKind) Discover(ctx context.Context, src Source) (Discovery, error) {
+	var s DatabaseSettings
+	if err := json.Unmarshal(src.Settings, &s); err != nil {
+		return Discovery{}, invalid("database settings are malformed")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	db, conn, err := k.conn(ctx, s, src.Secret)
+	if err != nil {
+		return Discovery{}, err
+	}
+	defer db.Close()
+	defer conn.Close()
+	schema := sql.Named("schema", s.Schema)
+
+	// sys.partitions counts the rows of a table's heap or clustered index,
+	// kept as rows change: an estimate, exact once nothing is in flight. A
+	// user sees the catalog rows of the tables it holds any permission on;
+	// one it may see but not SELECT is unavailable.
+	tables := newTableSet()
+	var unavailable []Unavailable
+	if err := sqlRows(ctx, conn, `SELECT t.name, (SELECT SUM(p.rows) FROM sys.partitions p
+  WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)),
+  CAST(ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(t.name), 'OBJECT', 'SELECT'), 0) AS bit)
+FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id
+WHERE s.name = @schema AND t.is_ms_shipped = 0`, []any{schema}, func(r *sql.Rows) error {
+		var name string
+		var estimate sql.NullInt64
+		var readable bool
+		if err := r.Scan(&name, &estimate, &readable); err != nil {
+			return err
+		}
+		if !readable {
+			unavailable = append(unavailable, Unavailable{Name: name, Reason: "the user may not SELECT from it"})
+			return nil
+		}
+		t := tables.table(name)
+		if estimate.Valid {
+			t.EstimatedRows = &estimate.Int64
+		}
+		return nil
+	}); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	if err := sqlRows(ctx, conn, `SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_SCHEMA = @schema ORDER BY TABLE_NAME, ORDINAL_POSITION`, []any{schema}, func(r *sql.Rows) error {
+		var table, column, typ, nullable string
+		if err := r.Scan(&table, &column, &typ, &nullable); err != nil {
+			return err
+		}
+		if t, ok := tables.byName[table]; ok {
+			t.Columns = append(t.Columns, Column{Name: column, Type: typ, Nullable: nullable == "YES"})
+		}
+		return nil
+	}); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	if err := sqlRows(ctx, conn, `SELECT t.name, c.name FROM sys.indexes i
+JOIN sys.tables t ON t.object_id = i.object_id
+JOIN sys.schemas s ON s.schema_id = t.schema_id
+JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+WHERE i.is_primary_key = 1 AND s.name = @schema
+ORDER BY t.name, ic.key_ordinal`, []any{schema}, func(r *sql.Rows) error {
+		var table, column string
+		if err := r.Scan(&table, &column); err != nil {
+			return err
+		}
+		if t, ok := tables.byName[table]; ok {
+			t.PrimaryKey = append(t.PrimaryKey, column)
+		}
+		return nil
+	}); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	// Foreign keys within the schema; a reference into another is dropped.
+	if err := sqlRows(ctx, conn, `SELECT pt.name, pc.name, rt.name, rc.name FROM sys.foreign_key_columns f
+JOIN sys.tables pt ON pt.object_id = f.parent_object_id
+JOIN sys.schemas ps ON ps.schema_id = pt.schema_id
+JOIN sys.columns pc ON pc.object_id = f.parent_object_id AND pc.column_id = f.parent_column_id
+JOIN sys.tables rt ON rt.object_id = f.referenced_object_id
+JOIN sys.schemas rs ON rs.schema_id = rt.schema_id
+JOIN sys.columns rc ON rc.object_id = f.referenced_object_id AND rc.column_id = f.referenced_column_id
+WHERE ps.name = @schema AND rs.name = @schema
+ORDER BY pt.name, f.constraint_object_id, f.constraint_column_id`, []any{schema}, func(r *sql.Rows) error {
+		var table, column, refTable, refColumn string
+		if err := r.Scan(&table, &column, &refTable, &refColumn); err != nil {
+			return err
+		}
+		if t, ok := tables.byName[table]; ok {
+			t.ForeignKeys = append(t.ForeignKeys, ForeignKey{Column: column, ReferencedTable: refTable, ReferencedColumn: refColumn})
+		}
+		return nil
+	}); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	for _, table := range slices.Sorted(maps.Keys(s.CursorColumns)) {
+		if err := checkSQLServerCursorColumn(tables.byName[table], table, s.CursorColumns[table]); err != nil {
+			return Discovery{}, err
+		}
+	}
+	d, err := tables.discovery(s.Tables)
+	slices.SortFunc(unavailable, func(a, b Unavailable) int { return strings.Compare(a.Name, b.Name) })
+	d.Unavailable = unavailable
+	if err != nil || len(s.CursorColumns) == 0 || src.ForSync {
+		return d, err
+	}
+	indexed := map[string]bool{}
+	if err := sqlRows(ctx, conn, `SELECT t.name, c.name FROM sys.index_columns ic
+JOIN sys.tables t ON t.object_id = ic.object_id
+JOIN sys.schemas s ON s.schema_id = t.schema_id
+JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+WHERE ic.key_ordinal = 1 AND s.name = @schema`, []any{schema}, func(r *sql.Rows) error {
+		var table, column string
+		err := r.Scan(&table, &column)
+		indexed[table+"."+column] = true
+		return err
+	}); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	d.Warnings = unindexedCursorColumns(s.CursorColumns, indexed, func(table, column string) string {
+		return fmt.Sprintf("CREATE INDEX helix_cursor_%s ON %s (%s)", column, sqlserverName(s.Schema, table), sqlserverIdentifier(column))
+	})
+	return d, nil
+}
+
+// Sync copies one table, at one snapshot where the database allows snapshot
+// isolation and otherwise at read committed, statement-consistent under
+// READ_COMMITTED_SNAPSHOT.
+func (k *sqlserverKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
+	var s DatabaseSettings
+	if err := json.Unmarshal(src.Settings, &s); err != nil {
+		return table, invalid("database settings are malformed")
+	}
+	db, conn, err := k.conn(ctx, s, src.Secret)
+	if err != nil {
+		return table, err
+	}
+	defer db.Close()
+	defer conn.Close()
+	tx, err := sqlserverBegin(ctx, conn)
+	if err != nil {
+		return table, err
+	}
+	defer func() { _ = tx.Rollback() }() // the read changed nothing
+	return table, sqlserverRows(ctx, tx, "SELECT * FROM "+sqlserverName(s.Schema, table.Name), nil, w.WriteJSON)
+}
+
+// sqlserverBegin starts the read's transaction: snapshot isolation when the
+// database allows it (ALLOW_SNAPSHOT_ISOLATION ON), so every statement of a
+// change read sees one moment, else the database's default.
+func sqlserverBegin(ctx context.Context, conn *sql.Conn) (*sql.Tx, error) {
+	var snapshot bool
+	if err := conn.QueryRowContext(ctx, "SELECT CAST(CASE WHEN snapshot_isolation_state = 1 THEN 1 ELSE 0 END AS bit) FROM sys.databases WHERE database_id = DB_ID()").
+		Scan(&snapshot); err != nil {
+		return nil, connectFailure(err)
+	}
+	level := sql.LevelDefault
+	if snapshot {
+		level = sql.LevelSnapshot
+	}
+	tx, err := conn.BeginTx(ctx, &sql.TxOptions{Isolation: level})
+	if err != nil {
+		return nil, connectFailure(err)
+	}
+	return tx, nil
+}
+
+// sqlserverRows runs query and writes each row as one JSON object, its
+// columns in the table's order and each value as sqlserverValue maps it.
+// Full and change reads both encode here, so a row's bytes match.
+func sqlserverRows(ctx context.Context, q queryer, query string, args []any, write func([]byte) error) error {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("read rows: %w", err)
+	}
+	defer rows.Close()
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return err
+	}
+	names := make([]string, len(types))
+	values := make([]any, len(types))
+	scan := make([]any, len(types))
+	for i, t := range types {
+		names[i], scan[i] = t.Name(), &values[i]
+	}
+	for rows.Next() {
+		if err := rows.Scan(scan...); err != nil {
+			return fmt.Errorf("read rows: %w", err)
+		}
+		mapped := make([]any, len(values))
+		for i, v := range values {
+			mapped[i] = sqlserverValue(types[i].DatabaseTypeName(), v)
+		}
+		row, err := jsonObject(names, mapped)
+		if err != nil {
+			return err
+		}
+		if err := write(row); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read rows: %w", err)
+	}
+	return nil
+}
+
+// sqlserverValue is the JSON value of one column the driver scanned, by
+// the column's type: exact numbers (decimal, numeric, money) as their
+// digits in a string, never a float; uniqueidentifier as its canonical
+// text; times as ISO 8601, with an offset only for datetimeoffset; binary
+// (varbinary, rowversion, CLR types such as geography) as base64; bit as a
+// boolean; integers and floats as numbers; text and xml as strings.
+func sqlserverValue(typ string, v any) any {
+	switch v := v.(type) {
+	case nil:
+		return nil
+	case []byte:
+		switch typ {
+		case "DECIMAL", "NUMERIC", "MONEY", "SMALLMONEY":
+			return string(v)
+		case "UNIQUEIDENTIFIER":
+			var id mssql.UniqueIdentifier
+			if id.Scan(v) == nil {
+				return id.String()
+			}
+		}
+		return base64.StdEncoding.EncodeToString(v)
+	case time.Time:
+		switch typ {
+		case "DATE":
+			return v.Format(time.DateOnly)
+		case "TIME":
+			return v.Format("15:04:05.9999999")
+		case "DATETIMEOFFSET":
+			return v.Format("2006-01-02T15:04:05.9999999Z07:00")
+		}
+		return v.Format("2006-01-02T15:04:05.9999999")
+	}
+	return v
+}
+
+// sqlserverIdentifier quotes a name in brackets, doubling any closing one.
+func sqlserverIdentifier(name string) string { return "[" + strings.ReplaceAll(name, "]", "]]") + "]" }
+
+func sqlserverName(schema, table string) string {
+	return sqlserverIdentifier(schema) + "." + sqlserverIdentifier(table)
+}

@@ -681,6 +681,17 @@ function responseConfig(
         eventDays: settings.google.eventDays || 0,
       },
     };
+  if ("snowflake" in settings)
+    return {
+      snowflake: {
+        privateKey: "",
+        role: "",
+        schemas: [],
+        tables: [],
+        cursorColumns: {},
+        ...settings.snowflake,
+      },
+    };
   if ("s3" in settings) {
     const s = settings.s3;
     return {
@@ -702,8 +713,18 @@ function responseConfig(
       },
     };
   }
-  const kind = "postgres" in settings ? "postgres" : "mysql",
-    d = "postgres" in settings ? settings.postgres : settings.mysql;
+  const kind =
+      "postgres" in settings
+        ? "postgres"
+        : "mysql" in settings
+          ? "mysql"
+          : "sqlserver",
+    d =
+      "postgres" in settings
+        ? settings.postgres
+        : "mysql" in settings
+          ? settings.mysql
+          : settings.sqlserver;
   const db = {
     host: d.host || "",
     port: d.port || 0,
@@ -715,7 +736,7 @@ function responseConfig(
     disableTls: !!d.disableTls,
     ca: d.ca || "",
   };
-  return kind === "postgres" ? { postgres: db } : { mysql: db };
+  return { [kind]: db } as ConnectorConfig;
 }
 
 function toConnector(c: StoredConnector): Connector {
@@ -1416,7 +1437,9 @@ export const dataRoutes: MockRoute[] = [
               part.keys.secretAccessKey = c.source.secret;
           } else {
             const field =
-              c.kind === "postgres" || c.kind === "mysql"
+              c.kind === "postgres" ||
+              c.kind === "mysql" ||
+              c.kind === "sqlserver"
                 ? "password"
                 : c.kind === "github" || c.kind === "notion"
                   ? "token"
@@ -1424,7 +1447,9 @@ export const dataRoutes: MockRoute[] = [
                     ? "botToken"
                     : c.kind === "google"
                       ? "serviceAccountKey"
-                      : "apiKey";
+                      : c.kind === "snowflake"
+                        ? "privateKey"
+                        : "apiKey";
             kept = !part[field];
             if (kept) part[field] = c.source.secret;
           }
@@ -1432,7 +1457,7 @@ export const dataRoutes: MockRoute[] = [
           if ("status" in tested) return tested;
           // As the backend's connector.Targeted: a kept credential goes only
           // to the server it was entered for (a database's host, port, TLS
-          // and CA, PostHog's region and host).
+          // and CA, PostHog's region and host, a Snowflake account).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, unknown> = Object.values(settings)[0] || {};
             return JSON.stringify([
@@ -1441,6 +1466,7 @@ export const dataRoutes: MockRoute[] = [
               s.disableTls,
               s.ca,
               s.region,
+              s.account,
             ]);
           };
           if (

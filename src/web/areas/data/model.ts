@@ -23,6 +23,7 @@ import type {
   ConnectorSlackStatus,
   SlackConnectorConfig,
   SlackConnectorSetup,
+  SnowflakeConnectorConfig,
   SyncedTable,
 } from "../../../shared/wfe";
 import type { Status } from "../../kit";
@@ -58,6 +59,8 @@ export const KINDS: readonly ConnectorKindName[] = [
   "postgres",
   "mysql",
   "s3",
+  "sqlserver",
+  "snowflake",
   "events",
 ];
 /**
@@ -91,12 +94,24 @@ export const tlsHint = (message: string): string | undefined =>
  */
 export const isEventSource = (kind: string): kind is "events" =>
   kind === "events";
-export const isDatabase = (kind: string): kind is "postgres" | "mysql" =>
-  kind === "postgres" || kind === "mysql";
-/** Kinds whose test lists tables to choose from: the databases and S3. */
+/** The kinds that share the database form and config (host, port, password). */
+export type DatabaseKind = "postgres" | "mysql" | "sqlserver";
+export const isDatabase = (kind: string): kind is DatabaseKind =>
+  kind === "postgres" || kind === "mysql" || kind === "sqlserver";
+/** A database's default port and schema (none: the database is the scope). */
+export const DATABASE_DEFAULTS: Record<
+  DatabaseKind,
+  { port: string; schema?: string }
+> = {
+  postgres: { port: "5432", schema: "public" },
+  mysql: { port: "3306" },
+  sqlserver: { port: "1433", schema: "dbo" },
+};
+/** Kinds whose test lists tables to choose from: the databases, S3 and Snowflake. */
 export const hasTableChoice = (
   kind: string,
-): kind is "postgres" | "mysql" | "s3" => isDatabase(kind) || kind === "s3";
+): kind is DatabaseKind | "s3" | "snowflake" =>
+  isDatabase(kind) || kind === "s3" || kind === "snowflake";
 
 // ---------------------------------------------------------------- Syncs
 
@@ -895,7 +910,7 @@ export type ConnectionForm =
       eventDays: string;
     }
   | {
-      kind: "postgres" | "mysql";
+      kind: DatabaseKind;
       host: string;
       port: string;
       database: string;
@@ -919,6 +934,19 @@ export type ConnectionForm =
       secretAccessKey: string;
       // Blank for AWS; an S3-compatible store's HTTPS origin otherwise.
       endpoint: string;
+    }
+  | {
+      kind: "snowflake";
+      account: string;
+      user: string;
+      privateKey: string;
+      role: string;
+      warehouse: string;
+      database: string;
+      // One per line or comma-separated; blank reads every schema.
+      schemas: string;
+      // "SCHEMA.TABLE COLUMN", one per line.
+      cursorColumns: string;
     };
 
 export function emptyForm(kind: CredentialKind): ConnectionForm {
@@ -958,16 +986,29 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       };
     case "postgres":
     case "mysql":
+    case "sqlserver":
       return {
         kind,
         host: "",
-        port: kind === "postgres" ? "5432" : "3306",
+        port: DATABASE_DEFAULTS[kind].port,
         database: "",
         user: "",
         password: "",
         schema: "",
         tls: "verify",
         ca: "",
+      };
+    case "snowflake":
+      return {
+        kind,
+        account: "",
+        user: "",
+        privateKey: "",
+        role: "",
+        warehouse: "",
+        database: "",
+        schemas: "",
+        cursorColumns: "",
       };
     case "s3":
       return {
@@ -997,7 +1038,9 @@ function databaseOf(
     ? config.postgres
     : "mysql" in config
       ? config.mysql
-      : undefined;
+      : "sqlserver" in config
+        ? config.sqlserver
+        : undefined;
 }
 
 /**
@@ -1061,7 +1104,8 @@ export function formFromConfig(
       };
     }
     case "postgres":
-    case "mysql": {
+    case "mysql":
+    case "sqlserver": {
       const d = databaseOf(config)!;
       return {
         ...form,
@@ -1069,9 +1113,24 @@ export function formFromConfig(
         port: d.port ? String(d.port) : form.port,
         database: d.database || "",
         user: d.user || "",
-        schema: form.kind === "postgres" ? d.schema || "" : "",
+        schema: DATABASE_DEFAULTS[form.kind].schema ? d.schema || "" : "",
         tls: d.disableTls ? "disable" : "verify",
         ca: d.ca || "",
+      };
+    }
+    case "snowflake": {
+      const s = (config as { snowflake: SnowflakeConnectorConfig }).snowflake;
+      return {
+        ...form,
+        account: s.account || "",
+        user: s.user || "",
+        role: s.role || "",
+        warehouse: s.warehouse || "",
+        database: s.database || "",
+        schemas: (s.schemas || []).join("\n"),
+        cursorColumns: Object.entries(s.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
       };
     }
     case "s3": {
@@ -1121,6 +1180,24 @@ export function githubRepos(text: string): string[] {
  */
 export function databuddyWebsites(text: string): string[] {
   return text.split(/[\s,]+/).filter(Boolean);
+}
+
+/**
+ * The cursor columns a Snowflake form names: a line per table, its
+ * SCHEMA.TABLE and the column, apart by spaces, a colon or an equals sign.
+ * A line without both is left out; the WFE checks the rest.
+ *
+ * @example
+ * snowflakeCursorColumns("SALES.ORDERS UPDATED_AT\nSALES.ITEMS: ID\nnope");
+ * // { "SALES.ORDERS": "UPDATED_AT", "SALES.ITEMS": "ID" }
+ */
+export function snowflakeCursorColumns(text: string): Record<string, string> {
+  return Object.fromEntries(
+    text
+      .split("\n")
+      .map((line) => line.trim().split(/\s*[:=]\s*|\s+/))
+      .filter((parts) => parts.length === 2 && parts[0] && parts[1]),
+  );
 }
 
 /**
@@ -1205,7 +1282,8 @@ export function toConfig(
         },
       };
     case "postgres":
-    case "mysql": {
+    case "mysql":
+    case "sqlserver": {
       const db: DatabaseConnectorConfig = {
         host: form.host.trim(),
         port: Number(form.port) || 0,
@@ -1213,14 +1291,36 @@ export function toConfig(
         user: form.user.trim(),
         // Sent byte for byte: a password may start or end with spaces.
         password: form.password,
-        ...(form.kind === "postgres" && form.schema.trim()
+        ...(DATABASE_DEFAULTS[form.kind].schema && form.schema.trim()
           ? { schema: form.schema.trim() }
           : {}),
         ...(tables.length ? { tables } : {}),
         ...(form.tls === "disable" ? { disableTls: true } : {}),
         ...(form.ca.trim() ? { ca: form.ca } : {}),
       };
-      return form.kind === "postgres" ? { postgres: db } : { mysql: db };
+      return form.kind === "postgres"
+        ? { postgres: db }
+        : form.kind === "mysql"
+          ? { mysql: db }
+          : { sqlserver: db };
+    }
+    case "snowflake": {
+      const schemas = form.schemas.split(/[\s,]+/).filter(Boolean),
+        cursorColumns = snowflakeCursorColumns(form.cursorColumns),
+        role = form.role.trim();
+      return {
+        snowflake: {
+          account: form.account.trim(),
+          user: form.user.trim(),
+          privateKey: form.privateKey.trim(),
+          ...(role ? { role } : {}),
+          warehouse: form.warehouse.trim(),
+          database: form.database.trim(),
+          ...(schemas.length ? { schemas } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        },
+      };
     }
     case "s3": {
       const prefix = form.prefix.trim(),
@@ -1309,7 +1409,10 @@ export function hasCredential(form: ConnectionForm) {
   switch (form.kind) {
     case "postgres":
     case "mysql":
+    case "sqlserver":
       return !!form.password;
+    case "snowflake":
+      return !!form.privateKey.trim();
     case "s3":
       return form.access === "role"
         ? !!form.roleArn.trim()
@@ -1375,6 +1478,10 @@ export function suggestedName(form: ConnectionForm) {
       return form.database.trim() || "PostgreSQL";
     case "mysql":
       return form.database.trim() || "MySQL";
+    case "sqlserver":
+      return form.database.trim() || "SQL Server";
+    case "snowflake":
+      return form.database.trim() || "Snowflake";
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -1414,6 +1521,10 @@ export function sourceSummary(c: Connector): string {
   if (d) {
     const where = `${d.host}${d.port ? ":" + d.port : ""}/${d.database}`;
     return (d.user ? d.user + "@" : "") + where;
+  }
+  if ("snowflake" in config) {
+    const s = config.snowflake;
+    return `${s.user ? s.user + "@" : ""}${s.account}/${s.database}`;
   }
   if ("posthog" in config) {
     const p = config.posthog,

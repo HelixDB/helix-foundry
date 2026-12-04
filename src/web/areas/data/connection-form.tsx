@@ -27,6 +27,7 @@ import {
   updateConnector,
 } from "./data-api";
 import {
+  DATABASE_DEFAULTS,
   SLACK_APP_HISTORY_DAYS,
   emptyForm,
   formFromConfig,
@@ -46,6 +47,7 @@ import {
   toConfig,
   type ConnectionForm as Form,
   type CredentialKind,
+  type DatabaseKind,
   type SlackCredential,
 } from "./model";
 import { useSignInStart } from "./sign-in";
@@ -116,18 +118,20 @@ const keyFields: Record<
 };
 
 type Field = { key: string; label: string; placeholder?: string };
-const databaseFields = (kind: "postgres" | "mysql"): Field[] => [
+const databaseFields = (kind: DatabaseKind): Field[] => [
   { key: "host", label: "Host", placeholder: "db.example.com" },
-  {
-    key: "port",
-    label: "Port",
-    placeholder: kind === "mysql" ? "3306" : "5432",
-  },
+  { key: "port", label: "Port", placeholder: DATABASE_DEFAULTS[kind].port },
   { key: "database", label: "Database", placeholder: "app" },
   { key: "user", label: "Username", placeholder: "foundry_readonly" },
   { key: "password", label: "Password" },
-  ...(kind === "postgres"
-    ? [{ key: "schema", label: "Schema", placeholder: "public" }]
+  ...(DATABASE_DEFAULTS[kind].schema
+    ? [
+        {
+          key: "schema",
+          label: "Schema",
+          placeholder: DATABASE_DEFAULTS[kind].schema,
+        },
+      ]
     : []),
 ];
 
@@ -170,9 +174,13 @@ export function ConnectionForm({
           ? stored.postgres.tables
           : "mysql" in stored
             ? stored.mysql.tables
-            : "s3" in stored
-              ? stored.s3.tables
-              : undefined)) ||
+            : "sqlserver" in stored
+              ? stored.sqlserver.tables
+              : "snowflake" in stored
+                ? stored.snowflake.tables
+                : "s3" in stored
+                  ? stored.s3.tables
+                  : undefined)) ||
       [],
     storedKey = !!stored && "s3" in stored && "keys" in stored.s3;
   const roleOff = !setup?.principalArn;
@@ -904,6 +912,100 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "snowflake" && (
+          <>
+            <label className="span2">
+              Account identifier
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="myorg-myaccount"
+                value={form.account}
+                onChange={(e) => update("account", e.target.value)}
+              />
+            </label>
+            <label>
+              Username
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FOUNDRY"
+                value={form.user}
+                onChange={(e) => update("user", e.target.value)}
+              />
+            </label>
+            <label>
+              Role (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FOUNDRY_READER"
+                value={form.role}
+                onChange={(e) => update("role", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Private key
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint
+                    ? `Leave blank to keep the key ${secretHint}`
+                    : "-----BEGIN PRIVATE KEY-----"
+                }
+                {...keyFocus}
+                value={form.privateKey}
+                onChange={(e) => update("privateKey", e.target.value)}
+              />
+            </label>
+            <label>
+              Warehouse
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FOUNDRY_XS"
+                value={form.warehouse}
+                onChange={(e) => update("warehouse", e.target.value)}
+              />
+            </label>
+            <label>
+              Database
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="ANALYTICS"
+                value={form.database}
+                onChange={(e) => update("database", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Schemas (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every schema the role can read"
+                value={form.schemas}
+                onChange={(e) => update("schemas", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Cursor columns (optional)
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="SALES.ORDERS UPDATED_AT"
+                value={form.cursorColumns}
+                onChange={(e) => update("cursorColumns", e.target.value)}
+              />
+            </label>
+          </>
+        )}
         {form.kind === "s3" && (
           <S3Fields
             form={form}
@@ -913,7 +1015,7 @@ export function ConnectionForm({
             onChange={change}
           />
         )}
-        {(form.kind === "postgres" || form.kind === "mysql") &&
+        {isDatabase(form.kind) &&
           databaseFields(form.kind).map(({ key, label, placeholder }) => (
             <label key={key}>
               {label}
@@ -960,7 +1062,9 @@ export function ConnectionForm({
                   />
                 </label>
               )}
-              {(form.kind === "postgres" || form.kind === "mysql") && (
+              {(form.kind === "postgres" ||
+                form.kind === "mysql" ||
+                form.kind === "sqlserver") && (
                 <>
                   <label className="span2">
                     Encryption
