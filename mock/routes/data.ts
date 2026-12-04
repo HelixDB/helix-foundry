@@ -646,6 +646,14 @@ function responseConfig(
   if ("linear" in settings) return { linear: { apiKey: "" } };
   if ("calcom" in settings) return { calcom: { apiKey: "" } };
   if ("attio" in settings) return { attio: { apiKey: "" } };
+  if ("salesforce" in settings)
+    return {
+      salesforce: {
+        myDomain: settings.salesforce.myDomain || "",
+        consumerKey: settings.salesforce.consumerKey || "",
+        consumerSecret: "",
+      },
+    };
   if ("granola" in settings)
     return {
       granola: { apiKey: "", transcripts: !!settings.granola.transcripts },
@@ -1424,7 +1432,9 @@ export const dataRoutes: MockRoute[] = [
                     ? "botToken"
                     : c.kind === "google"
                       ? "serviceAccountKey"
-                      : "apiKey";
+                      : c.kind === "salesforce"
+                        ? "consumerSecret"
+                        : "apiKey";
             kept = !part[field];
             if (kept) part[field] = c.source.secret;
           }
@@ -1432,7 +1442,7 @@ export const dataRoutes: MockRoute[] = [
           if ("status" in tested) return tested;
           // As the backend's connector.Targeted: a kept credential goes only
           // to the server it was entered for (a database's host, port, TLS
-          // and CA, PostHog's region and host).
+          // and CA, PostHog's region and host, Salesforce's org and app).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, unknown> = Object.values(settings)[0] || {};
             return JSON.stringify([
@@ -1441,6 +1451,8 @@ export const dataRoutes: MockRoute[] = [
               s.disableTls,
               s.ca,
               s.region,
+              s.myDomain,
+              s.consumerKey,
             ]);
           };
           if (

@@ -1802,3 +1802,69 @@ test("opens a connector's form from a link to its workspace", async ({
     page.getByRole("button", { name: "Workspace: Acme" }),
   ).toBeVisible();
 });
+
+test("connects Salesforce with its My Domain and an External Client App's key and secret", async ({
+  page,
+}) => {
+  const secret = "e2eSalesforceConsumerSecret0123456789CDEF";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=salesforce");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Salesforce");
+  const guide = dialog(page).locator(".connection-guide");
+  await expect(guide).toContainText("External Client App Manager");
+  await expect(guide).toContainText("Enable Client Credentials Flow");
+  await expect(guide).toContainText("Run As");
+  const domain = dialog(page).getByLabel("My Domain URL"),
+    key = dialog(page).getByLabel("Consumer key"),
+    secretField = dialog(page).getByLabel("Consumer secret");
+  const test = () =>
+    dialog(page).getByRole("button", { name: "Test connection" }).click();
+  await domain.fill("https://acme.lightning.force.com");
+  await key.fill("3MVG9e2eKey");
+  await secretField.fill(secret);
+  await test();
+  await expect(dialog(page).getByRole("alert")).toContainText(
+    "ends in .my.salesforce.com",
+  );
+  await domain.fill("https://acme.my.salesforce.com");
+  await secretField.fill("badSecret");
+  await test();
+  await expect(dialog(page).getByRole("alert")).toContainText(
+    "Salesforce rejected the consumer key or secret",
+  );
+  // A Run As user with minimal access reads accounts, contacts and leads.
+  await secretField.fill("minimal" + secret);
+  await test();
+  const objects = dialog(page).getByRole("group", {
+    name: "Salesforce objects this key can read",
+  });
+  const listed = objects.locator(".table-selection > [role=listitem]");
+  await expect(listed).toHaveCount(3);
+  await expect(dialog(page).locator(".dc-unavailable li")).toHaveCount(18);
+  await secretField.fill(secret);
+  await test();
+  await expect(listed).toHaveCount(20);
+  for (const name of ["Account", "Opportunity", "Invoice__c"])
+    await expect(objects).toContainText(name);
+  await expect(dialog(page).locator(".dc-unavailable li")).toHaveText([
+    /^Quote: /,
+  ]);
+  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Salesforce" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("acme.my.salesforce.com");
+  await expect(page.locator(".hf-kv")).toContainText("Consumer key3MVG9e2eKey");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
+  ).toHaveCount(20);
+  for (const body of bodies) expect(body).not.toContain(secret);
+});

@@ -1350,6 +1350,8 @@ export function hasCredential(form: ConnectionForm) {
       return form.credential === "app" || !!form.botToken.trim();
     case "google":
       return !!form.serviceAccountKey.trim();
+    case "salesforce":
+      return !!form.consumerSecret.trim();
     default:
       return !!form.apiKey.trim();
   }

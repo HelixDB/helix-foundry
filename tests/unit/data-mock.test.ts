@@ -141,6 +141,7 @@ describe("connector kinds", () => {
       "postgres:true",
       "mysql:true",
       "s3:true",
+      "salesforce:true",
       "events:true",
     ]);
     expect(kinds(GLOBEX)).toEqual([
@@ -159,6 +160,7 @@ describe("connector kinds", () => {
       "postgres:false",
       "mysql:false",
       "s3:false",
+      "salesforce:true",
       "events:true",
     ]);
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
@@ -549,6 +551,127 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key);
+  });
+
+  it("checks a Salesforce org's settings, lists its objects and what a minimal Run As user can't read", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const secret = "0123456789abcdef".repeat(3) + "CDEF";
+    const org = (extra: object = {}) => ({
+      salesforce: {
+        myDomain: "https://acme.my.salesforce.com",
+        consumerKey: "3MVG9key",
+        consumerSecret: secret,
+        ...extra,
+      },
+    });
+    const domain =
+      "enter the org's My Domain URL, such as https://acme.my.salesforce.com";
+    for (const myDomain of [
+      "http://acme.my.salesforce.com",
+      "https://acme.my.salesforce.com/lightning",
+      "https://acme.my.salesforce.com:8443",
+      "https://-acme.my.salesforce.com",
+      "https://my.salesforce.com",
+    ])
+      expect(test(org({ myDomain })).message, myDomain).toBe(
+        myDomain === "https://my.salesforce.com"
+          ? "enter the org's My Domain URL, which ends in .my.salesforce.com (Setup › My Domain), not its lightning.force.com address"
+          : domain,
+      );
+    expect(test(org({ myDomain: "acme.lightning.force.com" })).message).toBe(
+      "enter the org's My Domain URL, which ends in .my.salesforce.com (Setup › My Domain), not its lightning.force.com address",
+    );
+    for (const consumerKey of ["", "3MVG9 key", "k".repeat(256)])
+      expect(test(org({ consumerKey })).message).toBe(
+        "enter the External Client App's consumer key",
+      );
+    for (const consumerSecret of [" ", "s3 cret"])
+      expect(test(org({ consumerSecret })).message).toBe(
+        "enter the External Client App's consumer secret",
+      );
+    expect(test(org({ consumerSecret: "badsecret" }))).toEqual({
+      status: 400,
+      message:
+        "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
+    });
+    expect(test(org({ consumerKey: "3MVG9norunas" })).message).toContain(
+      "choose its Run As user",
+    );
+    expect(test(org({ consumerSecret: "limit" + secret })).message).toBe(
+      "this Salesforce org has used 13500 of its 15000 API requests of the last 24 hours; Helix leaves the last 10% to your other integrations and will retry",
+    );
+
+    const all = tested(
+      org({ myDomain: " Acme--UAT.sandbox.my.salesforce.com/ " }),
+    );
+    expect(all.config).toEqual({
+      salesforce: {
+        myDomain: "https://acme--uat.sandbox.my.salesforce.com",
+        consumerKey: "3MVG9key",
+        consumerSecret: "",
+      },
+    });
+    expect(all.discovery.unavailable).toEqual([
+      "Quote: the org doesn't have this object, or the Run As user may not read it; give the user Read access to it in a permission set",
+    ]);
+    expect(Object.keys(keys(all))).toHaveLength(20);
+    expect(new Set(Object.values(keys(all)))).toEqual(new Set(["Id"]));
+    expect(links(all, "Contact")).toEqual(["AccountId>Account.Id"]);
+    expect(links(all, "Task")).toEqual([]);
+    const account = all.discovery.tables[0];
+    expect(account.estimatedRows).toBe("412");
+    expect(
+      account.columns.find(
+        (c: { name: string }) => c.name === "BillingAddress",
+      ),
+    ).toEqual({ name: "BillingAddress", type: "object", nullable: true });
+    expect(JSON.parse(account.preview[0]).Name).toBe("Acme Corp");
+
+    const minimal = tested(org({ consumerSecret: "minimal" + secret }));
+    expect(
+      minimal.discovery.tables.map((t: { name: string }) => t.name),
+    ).toEqual(["Account", "Contact", "Lead"]);
+    expect(minimal.discovery.unavailable).toHaveLength(18);
+    // Its owner is a user the Run As user can't read: no foreign key.
+    expect(links(minimal, "Account")).toEqual([]);
+
+    const c = create(org());
+    expect(c.secretHint).toBe("…CDEF");
+    expect(c.config).toEqual({
+      salesforce: {
+        myDomain: "https://acme.my.salesforce.com",
+        consumerKey: "3MVG9key",
+        consumerSecret: "",
+      },
+    });
+    // A blank secret keeps the stored one for the same org and app only.
+    const edit = (extra: object) =>
+      call("PATCH", `${base()}/connectors/${c.id}`, {
+        config: org({ consumerSecret: "", ...extra }),
+      });
+    for (const moved of [
+      { myDomain: "https://other.my.salesforce.com" },
+      { consumerKey: "3MVG9other" },
+    ])
+      expect(refusal(edit(moved))).toEqual({
+        status: 400,
+        message:
+          "these settings connect to a different server; enter the credential again",
+      });
+    expect(ok<any>(edit({})).connector.secretHint).toBe("…CDEF");
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toContain("Invoice__c");
+    expect(read.tables).toHaveLength(20);
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(secret);
   });
 
   it("checks an Attio token, lists its tables and says which scopes a token lacks", () => {

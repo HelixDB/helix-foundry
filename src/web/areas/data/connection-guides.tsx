@@ -452,12 +452,13 @@ GRANT SELECT ON app.* TO 'foundry'@'%';`}</pre>
   salesforce: () => (
     <ol>
       <li>
-        Make a user for Foundry to read as: in Setup, <strong>Users</strong>{" "}
-        → <strong>New User</strong> with the <strong>Salesforce Integration</strong>{" "}
-        licence and the <strong>Minimum Access - API Only Integrations</strong>{" "}
-        profile. Give it a permission set with <strong>API Enabled</strong>{" "}
-        and <strong>Read</strong> and <strong>View All</strong> on the objects
-        to sync. Foundry reads exactly what this user can.
+        Make a user for Foundry to read as: in Setup, <strong>Users</strong> →{" "}
+        <strong>New User</strong> with the{" "}
+        <strong>Salesforce Integration</strong> licence and the{" "}
+        <strong>Minimum Access - API Only Integrations</strong> profile. Give it
+        a permission set with <strong>API Enabled</strong> and{" "}
+        <strong>Read</strong> and <strong>View All</strong> on the objects to
+        sync. Foundry reads exactly what this user can.
       </li>
       <li>
         In Setup, open <strong>External Client App Manager</strong> →{" "}
@@ -477,10 +478,10 @@ GRANT SELECT ON app.* TO 'foundry'@'%';`}</pre>
       </li>
       <li>
         The My Domain URL is under <strong>Setup → My Domain</strong>, ending in{" "}
-        <code>.my.salesforce.com</code>. Foundry only reads: accounts,
-        contacts, leads, opportunities, cases, tasks, events, products, quotes
-        and other standard objects, and every custom object. It leaves at least
-        10% of the org’s daily API requests to your other integrations.
+        <code>.my.salesforce.com</code>. Foundry only reads: accounts, contacts,
+        leads, opportunities, cases, tasks, events, products, quotes and other
+        standard objects, and every custom object. It leaves at least 10% of the
+        org’s daily API requests to your other integrations.
       </li>
     </ol>
   ),
