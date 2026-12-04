@@ -1465,6 +1465,19 @@ test("shows another member its steps and how far a run went, never what it found
   await expect(inspector(alan).getByText("What Founder reported")).toHaveCount(
     0,
   );
+  // On the Workbench, the run's steps: never the Founder step's calls,
+  // whose turn is its owner's.
+  await alan.goto(`/workflows/${id}/runs/${run}?view=timeline`);
+  await alan
+    .getByRole("region", { name: "Timeline" })
+    .getByRole("button", { name: /^Ask Founder/ })
+    .click();
+  await expect(
+    inspector(alan).getByRole("list", { name: "The run’s steps" }),
+  ).toBeVisible();
+  await expect(
+    inspector(alan).getByRole("list", { name: "What it did" }),
+  ).toHaveCount(0);
   // Their own, they may make.
   await alan.goto("/workflows");
   await expect(alan.getByRole("link", { name: "New workflow" })).toBeVisible();
@@ -1753,4 +1766,117 @@ test("steps moved on the canvas save on their own, keep its approval, and stay w
   await expect(tell).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 150)");
   await expect(tell).toContainText("Email you “Done”");
   await expect(live(page)).toBeChecked();
+});
+
+test("the Board shows a workflow's last run beside it, the Timeline lays a run out by branch, and the Workbench shows a Founder step", async ({
+  page,
+}) => {
+  await mock.configure({ automationStepMs: 100, agentStepMs: 60 });
+  await signIn(page);
+  const ask = step(
+    "ask",
+    "assistant",
+    {
+      instruction: "Does any contract renew this month?",
+      allow: [{ operation: "create_load", ontology_id: "ont_acme_contracts" }],
+    },
+    150,
+  );
+  const check = step(
+    "check",
+    "condition",
+    { check: "answer", equals: "yes" },
+    300,
+  );
+  const tell = step("tell", "notify", { message: "Renewals due" }, 450);
+  const load = step(
+    "load",
+    "action",
+    { operation: "create_load", ontology_id: "ont_acme_contracts" },
+    450,
+  );
+  const id = await make(
+    page,
+    "Renewal check",
+    [manual, ask, check, tell, load],
+    [
+      { from: "start", to: "ask" },
+      { from: "ask", to: "check" },
+      { from: "check", to: "tell", branch: "true" },
+      { from: "check", to: "load", branch: "false" },
+    ],
+  );
+  await make(page, "Morning check", [
+    manual,
+    step("hi", "notify", { message: "Hi" }, 150),
+  ]);
+  const run = (await postToWfe(page, `${A}/${id}:run`, { clientToken: "b1" }))
+    .run;
+  await expect
+    .poll(async () => (await readAutomation(page, id)).lastRun?.status, {
+      timeout: 20_000,
+    })
+    .toBe("succeeded");
+
+  // The Board: the head counts now and over the period; selecting a card
+  // shows its last run's steps, the others dimmed.
+  await page.goto("/workflows?view=board");
+  const board = page.getByRole("region", { name: "Board" });
+  await expect(board).toContainText("2 workflows");
+  await expect(board).toContainText("0 running");
+  await expect(board).toContainText("need you in 7 days");
+  const cards = board
+    .getByRole("list", { name: "Workflows" })
+    .getByRole("button");
+  await expect(cards).toHaveCount(2);
+  const renewal = cards.filter({ hasText: "Renewal check" });
+  await renewal.click();
+  await expect(renewal).toHaveAttribute("aria-pressed", "true");
+  await expect(cards.filter({ hasText: "Morning check" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  const its = board.getByRole("list", { name: "Renewal check: its steps" });
+  await expect(its.getByRole("listitem")).toHaveCount(4);
+  await expect(its.getByRole("listitem").first()).toContainText("1 call");
+  await expect(its.getByRole("listitem").nth(3)).toContainText("Not taken");
+  await expect(board.locator(".au-wires path")).toHaveCount(4);
+  // The table is still the default.
+  await page.getByRole("radio", { name: "Table" }).click();
+  await expect(page).toHaveURL(/\/workflows$/);
+  await expect(page.getByRole("grid", { name: "Workflows" })).toBeVisible();
+
+  // The Timeline: the branch taken and the one not, and the spend.
+  await page.goto(`/workflows/${id}/runs/${run.id}`);
+  await page.getByRole("radio", { name: "Timeline" }).click();
+  await expect(page).toHaveURL(/\?view=timeline$/);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await expect(timeline.getByRole("group", { name: "When met" })).toBeVisible();
+  await expect(
+    timeline.getByRole("group", { name: "Otherwise: not taken" }),
+  ).toBeVisible();
+  await expect(
+    timeline.getByRole("button", {
+      name: /^If the answer is yes, Done, .*1 of 2 branches taken$/,
+    }),
+  ).toBeVisible();
+  await expect(
+    timeline.getByRole("region", { name: "Spend" }).getByRole("meter"),
+  ).toHaveCount(4);
+  // Run now keeps the Timeline.
+  await page.getByRole("button", { name: "Run now" }).click();
+  await expect(page).toHaveURL(/\/runs\/arun_[^?]+\?view=timeline$/);
+  await expect(timeline).toBeVisible();
+
+  // The Workbench: who asked, what Founder did, what it works on.
+  await timeline.getByRole("button", { name: /^Ask Founder/ }).click();
+  await expect(
+    inspector(page).getByRole("region", { name: "What started it" }),
+  ).toContainText("Does any contract renew this month?");
+  await expect(
+    inspector(page).getByRole("list", { name: "What it did" }),
+  ).toContainText("Listed the ontologies", { timeout: 20_000 });
+  await expect(
+    inspector(page).getByRole("list", { name: "What it works on" }),
+  ).toContainText("Customer contracts");
 });

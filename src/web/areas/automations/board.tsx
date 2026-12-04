@@ -379,8 +379,9 @@ function StepCard({
   const Icon = nodeIcon(node),
     targets = nodeTargets(node),
     { start, end } = step ? spanOf(step) : {},
+    // A branch not taken, or a step that never ran, took no time.
     took =
-      start === undefined
+      start === undefined || state === "skipped" || state === "blocked"
         ? undefined
         : (end ?? (state === "running" ? now : start)) - start;
   const named = (kind: string, id: string) =>
@@ -432,7 +433,7 @@ function StepCard({
           ))}
         </span>
       )}
-      {(step || action) && (
+      {((step && state !== "skipped" && state !== "blocked") || action) && (
         <span className="au-step-card-foot">
           <span>
             {runUsd(step?.usdMicros) > 0 && (

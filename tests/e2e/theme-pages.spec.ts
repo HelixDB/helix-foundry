@@ -249,7 +249,8 @@ test("every main page in both themes", async ({ page }, info) => {
   await page.keyboard.press("ControlOrMeta+j");
 
   // Automations: the overview and its templates, a new one's conversation,
-  // a template's draft on the canvas, one with a run, its settings.
+  // a template's draft on the canvas, one with a run (on the canvas, the
+  // Timeline and a Founder step's Workbench), its settings, the Board.
   await mock.configure({ automationStepMs: 100, agentStepMs: 60 });
   await visit("automations-empty", "/workflows");
   await visit("automation-new-chat", "/workflows/new");
@@ -301,9 +302,22 @@ test("every main page in both themes", async ({ page }, info) => {
   ).toBeVisible({ timeout: 20_000 });
   await settle(page);
   await shoot("automation-run");
+  // The run on its Timeline, its Founder step on the Workbench.
+  await visit(
+    "automation-run-timeline",
+    `/workflows/${made.id}/runs/${ran.id}?view=timeline`,
+  );
+  await page
+    .getByRole("region", { name: "Timeline" })
+    .getByRole("button", { name: /^Ask Founder/ })
+    .click();
+  await expect(page.locator(".au-workbench")).toBeVisible();
+  await settle(page);
+  await shoot("automation-run-workbench");
   await visit("automation", `/workflows/${made.id}`);
   await visit("automation-settings", `/workflows/${made.id}?tab=settings`);
   await visit("automations", "/workflows");
+  await visit("automations-board", "/workflows?view=board");
 
   await visit("settings", "/settings");
   await visit("members", "/settings/members");
