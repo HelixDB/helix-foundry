@@ -273,6 +273,39 @@ export function placeSteps(
   return { places, extent };
 }
 
+/**
+ * Places the steps as `placeSteps` does, on a time axis narrowed until
+ * their pills fit in `width`, so steps pushed past the run's end by the
+ * `min` width and `gap` of those before them still show; at most to half
+ * of `width`, past which the track scrolls. Returns the places, how wide
+ * they reach (at least `width`) and `scale`, the px the time axis spans.
+ * Each try narrows it by what the last overshot, which the pills placed
+ * by time give back only in part, hence a few tries.
+ */
+export function fitSteps(
+  spec: AutomationSpec,
+  order: string[],
+  lanes: Lane[],
+  spans: ReadonlyMap<string, Span>,
+  axis: { from: number; to: number; width: number },
+  sizes: { min: number; gap: number },
+): { places: Map<string, Placed>; extent: number; scale: number } {
+  const floor = axis.width / 2,
+    place = (scale: number) =>
+      placeSteps(spec, order, lanes, spans, { ...axis, width: scale }, sizes);
+  let scale = axis.width,
+    placed = place(scale);
+  for (let i = 0; i < 6 && placed.extent > axis.width && scale > floor; i++) {
+    scale = Math.max(floor, scale - (placed.extent - axis.width));
+    placed = place(scale);
+  }
+  return {
+    places: placed.places,
+    extent: Math.max(axis.width, placed.extent),
+    scale,
+  };
+}
+
 const TICK_STEPS = [
   1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600,
 ].map((s) => s * 1000);

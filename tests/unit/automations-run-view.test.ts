@@ -13,6 +13,7 @@ import {
   UNNAMED_TARGET,
   clock,
   compactTokens,
+  fitSteps,
   fleetCounts,
   foldStepEvents,
   forkCounts,
@@ -323,6 +324,72 @@ describe("the time axis", () => {
     // Where they meet: after both branches.
     expect(places.get("ask")).toEqual({ x: 660, width: 40 });
     expect(extent).toBe(700);
+  });
+
+  it("narrows the axis until steps pushed past the run's end fit", () => {
+    const lanes = runLanes(branching, branchingOrder),
+      atEnd: Span = { start: 100_000, end: 100_000 };
+    const ran = spans([
+      ["start", { start: 0, end: 0 }],
+      ["ask", { start: 50_000, end: 100_000 }],
+      ["check", atEnd],
+      ["tell", atEnd],
+      ["load", atEnd],
+    ]);
+    // Placed on the whole width, the branches reach past it.
+    expect(
+      placeSteps(branching, branchingOrder, lanes, ran, axis, {
+        min: 20,
+        gap: 4,
+      }).extent,
+    ).toBe(1048);
+    const { places, extent, scale } = fitSteps(
+      branching,
+      branchingOrder,
+      lanes,
+      ran,
+      axis,
+      { min: 20, gap: 4 },
+    );
+    expect(scale).toBe(952);
+    expect(extent).toBe(1000);
+    expect(places.get("ask")).toEqual({ x: 476, width: 476 });
+    expect(places.get("check")).toEqual({ x: 956, width: 20 });
+    expect(places.get("tell")).toEqual({ x: 980, width: 20 });
+    expect(places.get("load")).toEqual({ x: 980, width: 20 });
+  });
+
+  it("keeps the whole axis when the steps fit, and narrows it at most by half", () => {
+    const lanes = runLanes(branching, branchingOrder),
+      atEnd: Span = { start: 100_000, end: 100_000 };
+    expect(
+      fitSteps(
+        branching,
+        branchingOrder,
+        lanes,
+        spans([["start", { start: 0, end: 0 }]]),
+        axis,
+        { min: 20, gap: 4 },
+      ).scale,
+    ).toBe(1000);
+    const { places, extent, scale } = fitSteps(
+      branching,
+      branchingOrder,
+      lanes,
+      spans([
+        ["start", { start: 0, end: 0 }],
+        ["ask", atEnd],
+        ["check", atEnd],
+        ["tell", atEnd],
+        ["load", atEnd],
+      ]),
+      { from: 0, to: 100_000, width: 100 },
+      { min: 20, gap: 4 },
+    );
+    expect(scale).toBe(50);
+    // Past which the track scrolls.
+    expect(extent).toBe(118);
+    expect(places.get("tell")).toEqual({ x: 98, width: 20 });
   });
 
   it("marks the axis at a round step", () => {

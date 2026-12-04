@@ -27,9 +27,9 @@ import { useStepEvents } from "./queries";
 import { CancelRun } from "./runs";
 import {
   clock,
+  fitSteps,
   forkCounts,
   laneState,
-  placeSteps,
   runDuration,
   runLanes,
   spanOf,
@@ -58,9 +58,14 @@ const LANE = 52,
   PILL_TOP = 20,
   PILL = 26,
   PAD = 16;
-/** A pill is at least this wide, and this far from the one before it. */
-const MIN = 64,
+/**
+ * A pill is at least this wide, so its title starts to read, and this far
+ * from the one before it.
+ */
+const MIN = 96,
   GAP = 6;
+/** The most a lane's label takes, as its CSS max-width. */
+const LABEL = 200;
 
 const laneY = (i: number) => AXIS + i * LANE + PILL_TOP + PILL / 2;
 
@@ -118,7 +123,8 @@ export function Timeline({
         return [id, s && states.get(id) !== "skipped" ? spanOf(s) : {}];
       }),
     );
-  const { places, extent } = placeSteps(
+  // The axis narrows so steps that took no time still fit by its end.
+  const { places, extent, scale } = fitSteps(
     spec,
     order,
     lanes,
@@ -141,7 +147,7 @@ export function Timeline({
         : l.branch === "false"
           ? "Otherwise"
           : `Branch ${l.id}`;
-  const px = (t: number) => ((t - from) / Math.max(1, to - from)) * width;
+  const px = (t: number) => ((t - from) / Math.max(1, to - from)) * scale;
 
   return (
     <section className="au-timeline" aria-label="Timeline">
@@ -205,7 +211,8 @@ export function Timeline({
           {width > 0 &&
             lanes.map((l) => {
               const state = laneState(l, states),
-                first = places.get(l.nodes[0]!)!;
+                first = places.get(l.nodes[0]!)!,
+                fork = l.from && places.get(l.from);
               return (
                 <div
                   key={l.id}
@@ -228,11 +235,22 @@ export function Timeline({
                 >
                   <span
                     className="au-lane-label"
-                    style={{
-                      // Over its first step, kept on the track.
-                      left: PAD + Math.min(first.x, Math.max(0, width - 200)),
-                      top: 0,
-                    }}
+                    style={
+                      // Over its first step; where that leaves it no room, a
+                      // branch's ends left of the wire from its fork.
+                      first.x + LABEL <= extent || !fork
+                        ? {
+                            left:
+                              PAD +
+                              Math.min(first.x, Math.max(0, extent - LABEL)),
+                            top: 0,
+                          }
+                        : {
+                            right: extent + PAD - (fork.x + fork.width - 8),
+                            top: 0,
+                            textAlign: "right",
+                          }
+                    }
                   >
                     {label(l)}
                     {state === "not_taken" && (
