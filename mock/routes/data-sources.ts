@@ -58,6 +58,15 @@ import { layout, type Listed } from "./data-files";
 //   the note:read and task:read scopes, so notes, tasks, task_assignees and
 //   task_records can't be read (each saying which scope it lacks) and
 //   nothing is a document.
+//   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
+//   as salesforce.go takes it), read with an External Client App's
+//   consumer key and secret. A secret containing "bad" is rejected, as is
+//   a consumer key containing "norunas" (the app has no Run As user); a
+//   secret containing "minimal" is a Run As user that reads accounts,
+//   contacts and leads only (the other objects are unavailable, saying
+//   why), and one containing "limit" finds the org's daily API requests
+//   nearly spent, which a sync retries. Quotes are never enabled, so Quote
+//   is always unavailable.
 // - Databases: the password "wrong" fails authentication, a host ending in
 //   ".invalid" cannot be reached, a host containing "selfsigned" fails TLS
 //   verification unless the form asks for No TLS, and private or loopback hosts are refused
@@ -145,6 +154,7 @@ export const kinds: MockKind[] = [
   { name: "s3", displayName: "Amazon S3", requiresPro: true },
   { name: "sqlserver", displayName: "SQL Server", requiresPro: true },
   { name: "snowflake", displayName: "Snowflake", requiresPro: true },
+  { name: "salesforce", displayName: "Salesforce", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
 ];
 /** An API source's description, in characters. */
@@ -2682,6 +2692,212 @@ export function documentStreams(
   }));
 }
 
+// A Salesforce org, as salesforce.go reads it with its Run As user: the
+// standard objects it reads that the org has, then each custom object
+// (…__c), keyed by Id, a column per field (compound addresses as one
+// object) and a foreign key per lookup to one other table it reads.
+type SalesforceObject = {
+  name: string;
+  rows: number;
+  // [name, type ("" for anyType), nullable]; lookups end in Id (or __c)
+  // and name their table.
+  columns: [string, string, boolean][];
+  lookups?: Record<string, string>;
+};
+const sfColumns = (
+  ...fields: (string | [string, string])[]
+): SalesforceObject["columns"] => [
+  ["Id", "string", false],
+  ...fields.map((f): [string, string, boolean] =>
+    typeof f === "string" ? [f, "string", true] : [f[0], f[1], true],
+  ),
+  ["CreatedDate", "string", false],
+  ["SystemModstamp", "string", false],
+];
+const salesforceObjects: SalesforceObject[] = [
+  {
+    name: "Account",
+    rows: 412,
+    columns: sfColumns(
+      "Name",
+      "Industry",
+      "Type",
+      ["AnnualRevenue", "number"],
+      ["NumberOfEmployees", "number"],
+      ["BillingAddress", "object"],
+      "Website",
+      "OwnerId",
+    ),
+    lookups: { OwnerId: "User" },
+  },
+  {
+    name: "Contact",
+    rows: 1630,
+    columns: sfColumns("AccountId", "FirstName", "LastName", "Email", "Title"),
+    lookups: { AccountId: "Account" },
+  },
+  {
+    name: "Lead",
+    rows: 2210,
+    columns: sfColumns("Company", "FirstName", "LastName", "Email", "Status"),
+  },
+  {
+    name: "Opportunity",
+    rows: 690,
+    columns: sfColumns(
+      "AccountId",
+      "Name",
+      "StageName",
+      ["Amount", "number"],
+      "CloseDate",
+      ["IsWon", "boolean"],
+      "OwnerId",
+    ),
+    lookups: { AccountId: "Account", OwnerId: "User" },
+  },
+  {
+    name: "OpportunityContactRole",
+    rows: 920,
+    columns: sfColumns("OpportunityId", "ContactId", "Role"),
+    lookups: { OpportunityId: "Opportunity", ContactId: "Contact" },
+  },
+  {
+    name: "OpportunityLineItem",
+    rows: 1870,
+    columns: sfColumns(
+      "OpportunityId",
+      "PricebookEntryId",
+      ["Quantity", "number"],
+      ["TotalPrice", "number"],
+    ),
+    lookups: {
+      OpportunityId: "Opportunity",
+      PricebookEntryId: "PricebookEntry",
+    },
+  },
+  {
+    name: "Case",
+    rows: 1340,
+    columns: sfColumns("AccountId", "ContactId", "Subject", "Status"),
+    lookups: { AccountId: "Account", ContactId: "Contact" },
+  },
+  {
+    name: "CaseComment",
+    rows: 3105,
+    columns: sfColumns("ParentId", "CommentBody", ["IsPublished", "boolean"]),
+    lookups: { ParentId: "Case" },
+  },
+  { name: "User", rows: 38, columns: sfColumns("Name", "Email", "Title") },
+  {
+    name: "Campaign",
+    rows: 24,
+    columns: sfColumns("Name", "Type", "Status", "StartDate"),
+  },
+  {
+    name: "CampaignMember",
+    rows: 2890,
+    columns: sfColumns("CampaignId", "ContactId", "LeadId", "Status"),
+    lookups: { CampaignId: "Campaign", ContactId: "Contact", LeadId: "Lead" },
+  },
+  // WhoId may be a contact or a lead, so it is no foreign key.
+  {
+    name: "Task",
+    rows: 8420,
+    columns: sfColumns("WhoId", "WhatId", "Subject", "Status", "ActivityDate"),
+  },
+  {
+    name: "Event",
+    rows: 2650,
+    columns: sfColumns("WhoId", "WhatId", "Subject", "StartDateTime"),
+  },
+  {
+    name: "Contract",
+    rows: 205,
+    columns: sfColumns("AccountId", "StartDate", ["ContractTerm", "number"]),
+    lookups: { AccountId: "Account" },
+  },
+  {
+    name: "Order",
+    rows: 540,
+    columns: sfColumns("AccountId", "ContractId", "Status", "EffectiveDate"),
+    lookups: { AccountId: "Account", ContractId: "Contract" },
+  },
+  {
+    name: "OrderItem",
+    rows: 1720,
+    columns: sfColumns("OrderId", "Product2Id", ["Quantity", "number"]),
+    lookups: { OrderId: "Order", Product2Id: "Product2" },
+  },
+  {
+    name: "Product2",
+    rows: 36,
+    columns: sfColumns("Name", "ProductCode", ["IsActive", "boolean"]),
+  },
+  {
+    name: "Pricebook2",
+    rows: 3,
+    columns: sfColumns("Name", ["IsStandard", "boolean"]),
+  },
+  {
+    name: "PricebookEntry",
+    rows: 108,
+    columns: sfColumns("Pricebook2Id", "Product2Id", ["UnitPrice", "number"]),
+    lookups: { Pricebook2Id: "Pricebook2", Product2Id: "Product2" },
+  },
+  {
+    name: "Invoice__c",
+    rows: 1150,
+    columns: sfColumns("Account__c", ["Amount__c", "number"], "Status__c"),
+    lookups: { Account__c: "Account" },
+  },
+];
+// What a Run As user with minimal access reads.
+const salesforceMinimal = new Set(["Account", "Contact", "Lead"]);
+
+function discoverSalesforce(secret: string): ConnectorDiscovery {
+  const readable = salesforceObjects.filter(
+    (o) => !secret.includes("minimal") || salesforceMinimal.has(o.name),
+  );
+  const names = new Set(readable.map((o) => o.name));
+  const tables = readable.map(
+    (o, i): ConnectorTable => ({
+      name: o.name,
+      columns: o.columns.map(([name, type, nullable]) => ({
+        name,
+        ...(type ? { type } : {}),
+        ...(nullable ? { nullable } : {}),
+      })),
+      primaryKey: ["Id"],
+      foreignKeys: Object.entries(o.lookups || {})
+        .filter(([, table]) => names.has(table))
+        .map(([column, table]) => fk(column, table, "Id")),
+      estimatedRows: String(o.rows),
+      ...(i === 0
+        ? {
+            preview: [
+              JSON.stringify({
+                Id: "0015g00000AcmeAAA",
+                Name: "Acme Corp",
+                Industry: "Manufacturing",
+                AnnualRevenue: 12500000,
+                BillingAddress: { city: "Leeds", country: "United Kingdom" },
+              }),
+            ],
+          }
+        : {}),
+    }),
+  );
+  const why =
+    "the org doesn't have this object, or the Run As user may not read it; give the user Read access to it in a permission set";
+  const unavailable = [
+    ...salesforceObjects
+      .filter((o) => !names.has(o.name))
+      .map((o) => `${o.name}: ${why}`),
+    `Quote: ${why}`,
+  ];
+  return { tables, unavailable };
+}
+
 // An unreadable object is listed by name, or "name: reason" where the
 // source says why.
 function apiDiscovery(
@@ -3739,6 +3955,63 @@ export function prepare(
         return invalid("enter an Attio access token (64 characters)");
       return { kind, settings: { attio: {} }, secret: token, workspaceId };
     }
+    case "salesforce": {
+      // salesforce.go's checks: an https My Domain under my.salesforce.com
+      // (or .mil), its host alone, and a key and secret of at most 255
+      // characters with no space or control character.
+      const domain = String(raw.myDomain || "").trim(),
+        url = URL.canParse(
+          domain.includes("://") ? domain : `https://${domain}`,
+        )
+          ? new URL(domain.includes("://") ? domain : `https://${domain}`)
+          : undefined,
+        host = url?.hostname || "",
+        suffix = [".my.salesforce.com", ".my.salesforce.mil"].find((x) =>
+          host.endsWith(x),
+        );
+      if (
+        !url ||
+        url.protocol !== "https:" ||
+        url.username ||
+        url.port ||
+        url.search ||
+        url.hash ||
+        url.pathname.replace(/\//g, "")
+      )
+        return invalid(
+          "enter the org's My Domain URL, such as https://acme.my.salesforce.com",
+        );
+      if (!suffix)
+        return invalid(
+          "enter the org's My Domain URL, which ends in .my.salesforce.com (Setup › My Domain), not its lightning.force.com address",
+        );
+      const name = host.slice(0, -suffix.length);
+      if (
+        !name ||
+        name
+          .split(".")
+          .some((label) => !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label))
+      )
+        return invalid(
+          "enter the org's My Domain URL, such as https://acme.my.salesforce.com",
+        );
+      const token = (v: string) =>
+        !!v && v.length <= 255 && !/[\s\p{Cc}]/u.test(v);
+      const consumerKey = String(raw.consumerKey || "").trim(),
+        secret = String(raw.consumerSecret || "").trim();
+      if (!token(consumerKey))
+        return invalid("enter the External Client App's consumer key");
+      if (!token(secret))
+        return invalid("enter the External Client App's consumer secret");
+      return {
+        kind,
+        settings: {
+          salesforce: { myDomain: `https://${host}`, consumerKey },
+        },
+        secret,
+        workspaceId,
+      };
+    }
     case "notion": {
       if (signIn) return signedIn(kind, { notion: {} }, workspaceId);
       const token = String(raw.token || "").trim();
@@ -3947,6 +4220,8 @@ export function discover(
             databuddy:
               "Databuddy rejected this key; check it and enter it again",
             attio: "Attio rejected this token; check it and enter it again",
+            salesforce:
+              "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
           } as Partial<Record<ConnectorKindName, string>>
         )[src.kind]!,
       ),
@@ -4149,6 +4424,20 @@ export function discover(
       settings: s,
     };
   }
+  if ("salesforce" in s) {
+    if (s.salesforce.consumerKey?.includes("norunas"))
+      return {
+        ...refused(
+          "Salesforce refused the client credentials flow (no client credentials user enabled); enable it on the External Client App, choose its Run As user, and use the org's My Domain URL",
+        ),
+        rejected: true,
+      };
+    if (src.secret.includes("limit"))
+      return refused(
+        "this Salesforce org has used 13500 of its 15000 API requests of the last 24 hours; Helix leaves the last 10% to your other integrations and will retry",
+      );
+    return { discovery: discoverSalesforce(src.secret), settings: s };
+  }
   if ("databuddy" in s) {
     const lost = (s.databuddy.websiteIds || []).find(
       (id) => !databuddySites.includes(id),
@@ -4198,6 +4487,8 @@ export function hint(src: Source) {
   // The public key's fingerprint, as DESC USER shows it.
   if (src.kind === "snowflake")
     return "SHA256:" + createHash("sha256").update(src.secret).digest("base64");
+  // A consumer secret has no prefix either.
+  if (src.kind === "salesforce") return keyHint(src.secret, 0);
   return (databaseKinds as string[]).includes(src.kind)
     ? "password set"
     : keyHint(
@@ -4270,6 +4561,9 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
             google: googleObjects,
             databuddy: databuddyObjects,
             attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
+            salesforce: salesforceObjects.map((o) =>
+              object(o.name, "Id", [], o.rows),
+            ),
           } as Partial<Record<ConnectorKindName, ApiObject[]>>
         )[src.kind]!;
   // Slack's history is what its days hold: two messages each (a fed day

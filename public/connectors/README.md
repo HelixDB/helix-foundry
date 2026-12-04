@@ -82,6 +82,10 @@ Original file: icons/microsoftsqlserver/microsoftsqlserver-original.svg. See LIC
 Snowflake mark from Simple Icons v16.35.0 (CC0), using Snowflake's brand color #29B5E8.
 Brand guidelines: https://www.snowflake.com/brand-guidelines/
 Source: https://github.com/simple-icons/simple-icons
+
+Salesforce cloud mark from Simple Icons 15.22.0 (CC0), using Salesforce's blue #00A1E0, which reads on both themes, so it has no dark variant. Simple Icons dropped it in 16.0.0 at Salesforce's request, as it did Slack's; 15.22.0 is its last release with it.
+Brand guidelines: https://www.salesforce.com/news/press-kit/
+Source: https://github.com/simple-icons/simple-icons/blob/15.22.0/icons/salesforce.svg
 License: https://creativecommons.org/publicdomain/zero/1.0/
 
 Dark variants (`<name>-dark.svg`, shown in the dark theme by `logoUrl` in `src/web/kit/SourceLogo.tsx`): the same artwork with its near-black or dark-blue parts made white, as the brands show on dark backgrounds. `planetscale-dark.svg` fills the mark with white, `mysql-wordmark-dark.svg` makes the blue wordmark white and keeps the orange dolphin, `posthog-dark.svg` makes the black hedgehog white, and `github-dark.svg`, `calcom-dark.svg`, `granola-dark.svg`, `slack-dark.svg` (its aubergine) `notion-dark.svg` and `attio-dark.svg` make the mark white, and `databuddy-dark.svg` is Databuddy's own white logomark.

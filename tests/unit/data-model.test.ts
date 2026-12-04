@@ -75,7 +75,7 @@ const connector = (c: Partial<Connector>): Connector => ({
 });
 
 describe("kinds and roles", () => {
-  it("knows the WFE's sixteen kinds, which are databases and which offer tables", () => {
+  it("knows the WFE's seventeen kinds, which are databases and which offer tables", () => {
     expect(KINDS).toEqual([
       "stripe",
       "workos",
@@ -94,8 +94,11 @@ describe("kinds and roles", () => {
       "s3",
       "sqlserver",
       "snowflake",
+      "salesforce",
       "events",
     ]);
+    expect(isKnownKind("salesforce")).toBe(true);
+    expect(isDatabase("salesforce")).toBe(false);
     expect(isKnownKind("databuddy")).toBe(true);
     expect(isDatabase("databuddy")).toBe(false);
     expect(isKnownKind("attio")).toBe(true);
@@ -1014,7 +1017,7 @@ describe("the Data tree", () => {
         connector({ id: "x", kind: "hubspot" }),
         connector({ id: "a", kind: "s3" }),
         connector({ id: "b", kind: "stripe" }),
-        connector({ id: "y", kind: "salesforce" }),
+        connector({ id: "y", kind: "zendesk" }),
         connector({ id: "z", kind: "hubspot" }),
       ],
       KINDS,
@@ -1023,7 +1026,7 @@ describe("the Data tree", () => {
       ["stripe", ["b"]],
       ["s3", ["a"]],
       ["hubspot", ["x", "z"]],
-      ["salesforce", ["y"]],
+      ["zendesk", ["y"]],
     ]);
     // Kinds without a connector have no folder, and nothing gives none.
     expect(kindFolders([], KINDS)).toEqual([]);
@@ -1502,6 +1505,74 @@ describe("credential forms", () => {
     expect(
       sourceSummary(connector({ kind: "snowflake", config: stored })),
     ).toBe("FOUNDRY@myorg-myaccount/ANALYTICS");
+  });
+
+  it("sends a Salesforce org, its app's consumer key and its secret, trimmed", () => {
+    expect(emptyForm("salesforce")).toEqual({
+      kind: "salesforce",
+      myDomain: "",
+      consumerKey: "",
+      consumerSecret: "",
+    });
+    const form = {
+      kind: "salesforce",
+      myDomain: " acme.my.salesforce.com ",
+      consumerKey: " 3MVG9key\n",
+      consumerSecret: " s3cret ",
+    } satisfies ConnectionForm;
+    // The WFE makes the My Domain an https origin.
+    expect(toConfig(form)).toEqual({
+      salesforce: {
+        myDomain: "acme.my.salesforce.com",
+        consumerKey: "3MVG9key",
+        consumerSecret: "s3cret",
+      },
+    });
+    // An edit starts from the stored org and key; a blank secret keeps the
+    // stored one.
+    const edit = formFromConfig("salesforce", {
+      salesforce: {
+        myDomain: "https://acme.my.salesforce.com",
+        consumerKey: "3MVG9key",
+        consumerSecret: "",
+      },
+    });
+    expect(edit).toEqual({
+      kind: "salesforce",
+      myDomain: "https://acme.my.salesforce.com",
+      consumerKey: "3MVG9key",
+      consumerSecret: "",
+    });
+    expect(toConfig(edit)).toEqual({
+      salesforce: {
+        myDomain: "https://acme.my.salesforce.com",
+        consumerKey: "3MVG9key",
+        consumerSecret: "",
+      },
+    });
+    expect(formFromConfig("salesforce", { salesforce: {} })).toEqual(
+      emptyForm("salesforce"),
+    );
+    expect(formFromConfig("salesforce", { attio: {} })).toEqual(
+      emptyForm("salesforce"),
+    );
+    expect(hasCredential(edit)).toBe(false);
+    expect(hasCredential({ ...form, consumerSecret: " " })).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(form)).toBe("Salesforce");
+    // Salesforce connects with its app's credentials only.
+    expect(signInConfig(form)).toBeUndefined();
+    expect(
+      sourceSummary(
+        connector({
+          kind: "salesforce",
+          config: {
+            salesforce: { myDomain: "https://acme.my.salesforce.com" },
+          },
+          secretHint: "…CDEF",
+        }),
+      ),
+    ).toBe("acme.my.salesforce.com");
   });
 
   it("sends an Attio access token, trimmed, and nothing else", () => {

@@ -206,6 +206,19 @@ function details(
         value: plural(config.databuddy.historyDays || 90, "day"),
       },
     );
+  if (config && "salesforce" in config)
+    items.push(
+      {
+        label: "My Domain",
+        value: config.salesforce.myDomain || "",
+        mono: true,
+      },
+      {
+        label: "Consumer key",
+        value: config.salesforce.consumerKey || "",
+        mono: true,
+      },
+    );
   if (config && "google" in config)
     items.push(
       // Signed in, it reads as the person who signed in (Access).

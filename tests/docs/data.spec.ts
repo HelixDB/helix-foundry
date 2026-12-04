@@ -283,6 +283,13 @@ test("data: each connector's form", async ({ page }) => {
     ["Attio", { "Access token": "DocsExampleAttioAccessToken" }],
     ["Google Workspace", { "Acts as": "admin@example.com" }],
     [
+      "Salesforce",
+      {
+        "My Domain URL": "https://acme.my.salesforce.com",
+        "Consumer key": "3MVG9DocsExample",
+      },
+    ],
+    [
       "PostgreSQL",
       {
         Host: "db.example.com",

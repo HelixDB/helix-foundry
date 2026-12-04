@@ -25,6 +25,7 @@ import type {
   SlackConnectorSetup,
   SnowflakeConnectorConfig,
   SyncedTable,
+  SalesforceConnectorConfig,
 } from "../../../shared/wfe";
 import type { Status } from "../../kit";
 import {
@@ -61,6 +62,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "s3",
   "sqlserver",
   "snowflake",
+  "salesforce",
   "events",
 ];
 /**
@@ -947,6 +949,13 @@ export type ConnectionForm =
       schemas: string;
       // "SCHEMA.TABLE COLUMN", one per line.
       cursorColumns: string;
+    }
+  | {
+      kind: "salesforce";
+      // The org's My Domain URL, or its host.
+      myDomain: string;
+      consumerKey: string;
+      consumerSecret: string;
     };
 
 export function emptyForm(kind: CredentialKind): ConnectionForm {
@@ -1022,6 +1031,8 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         secretAccessKey: "",
         endpoint: "",
       };
+    case "salesforce":
+      return { kind, myDomain: "", consumerKey: "", consumerSecret: "" };
   }
 }
 
@@ -1145,6 +1156,15 @@ export function formFromConfig(
         roleArn: ("role" in s && s.role?.roleArn) || "",
         accessKeyId: keys?.accessKeyId || "",
         endpoint: keys?.endpoint || "",
+      };
+    }
+    case "salesforce": {
+      const sf = (config as { salesforce: SalesforceConnectorConfig })
+        .salesforce;
+      return {
+        ...form,
+        myDomain: sf.myDomain || "",
+        consumerKey: sf.consumerKey || "",
       };
     }
     default:
@@ -1343,6 +1363,14 @@ export function toConfig(
       };
       return { s3 };
     }
+    case "salesforce":
+      return {
+        salesforce: {
+          myDomain: form.myDomain.trim(),
+          consumerKey: form.consumerKey.trim(),
+          consumerSecret: form.consumerSecret.trim(),
+        },
+      };
   }
 }
 
@@ -1425,6 +1453,8 @@ export function hasCredential(form: ConnectionForm) {
       return form.credential === "app" || !!form.botToken.trim();
     case "google":
       return !!form.serviceAccountKey.trim();
+    case "salesforce":
+      return !!form.consumerSecret.trim();
     default:
       return !!form.apiKey.trim();
   }
@@ -1504,6 +1534,8 @@ export function suggestedName(form: ConnectionForm) {
       }
       return cut + "…";
     }
+    case "salesforce":
+      return "Salesforce";
   }
 }
 
@@ -1548,6 +1580,8 @@ export function sourceSummary(c: Connector): string {
       ? `${sites.length} websites`
       : sites.join(", ") || "Every website";
   }
+  if ("salesforce" in config)
+    return (config.salesforce.myDomain || "").replace(/^https:\/\//, "");
   return c.secretHint || "";
 }
 

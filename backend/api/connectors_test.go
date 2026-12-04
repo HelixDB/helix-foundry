@@ -1294,3 +1294,34 @@ func TestSnowflakeConnectorConfig(t *testing.T) {
 		t.Fatal("Prepare took a secret that is no private key")
 	}
 }
+
+// Salesforce's settings store its My Domain as an https origin and its
+// consumer key; the config rebuilt from them carries no secret, and an edit
+// to another org or app needs the secret entered again (Targeted).
+func TestSalesforceConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	config := func(domain, key, secret string) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Salesforce{Salesforce: &foundryv1.SalesforceConnectorConfig{
+			MyDomain: domain, ConsumerKey: key, ConsumerSecret: secret,
+		}}}
+	}
+	const secret = "0123456789ABCDEF0123456789ABCDEF"
+	kind, src, secretless, err := sourceFromProto(catalog, config(" acme.my.salesforce.com/ ", " 3MVG9key ", " "+secret+"\n"))
+	if err != nil || kind.Name() != "salesforce" || secretless || src.Secret != secret {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"my_domain":"https://acme.my.salesforce.com","consumer_key":"3MVG9key"}` || kind.Hint(src.Secret) != "…CDEF" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("salesforce", settings)
+	if err != nil || !proto.Equal(got, config("https://acme.my.salesforce.com", "3MVG9key", "")) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("salesforce", json.RawMessage(`{"my_domain":1}`)); err == nil {
+		t.Fatal("configToProto read settings Prepare never stores")
+	}
+	if _, ok := kind.(connector.Targeted); !ok {
+		t.Fatal("a Salesforce connector's edits may move its secret to another org")
+	}
+}

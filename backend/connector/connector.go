@@ -322,6 +322,9 @@ type Endpoints struct {
 	// Snowflake replaces an account's own https://<account>.snowflakecomputing.com
 	// in tests; empty uses the account's.
 	Snowflake string
+	// Salesforce replaces every Salesforce org's My Domain in tests; empty
+	// sends each connector's requests to its own org.
+	Salesforce string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -377,6 +380,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&sqlserverKind{guard: guard},
 		// A statement waits up to 45 seconds for its result before it is polled.
 		&snowflakeKind{base: endpoints.Snowflake, http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
+		&salesforceKind{org: endpoints.Salesforce, http: guard.HTTPClient()},
 		&eventsKind{pushed},
 	}}
 }

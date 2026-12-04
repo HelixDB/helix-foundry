@@ -59,8 +59,8 @@ message FoundryCatalogPlan {
 // ConnectorKind is one type of Helix Foundry data source.
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
-  // google, databuddy, attio, postgres, mysql, s3, sqlserver, snowflake or
-  // events.
+  // google, databuddy, attio, salesforce, postgres, mysql, s3, sqlserver,
+  // snowflake or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -328,6 +328,21 @@ message SnowflakeConnectorConfig {
   map<string, string> cursor_columns = 9;
 }
 
+// SalesforceConnectorConfig reads a Salesforce org through the REST API,
+// signed in with the client credentials flow of an External Client App the
+// customer makes: its standard CRM objects (accounts, contacts, leads,
+// opportunities, cases, …) and every custom object, as far as the app's Run
+// As user may read them.
+message SalesforceConnectorConfig {
+  // The org's My Domain URL, https://<name>.my.salesforce.com (or
+  // .sandbox.my.salesforce.com, .develop.my.salesforce.com, …).
+  string my_domain = 1;
+  // The External Client App's consumer key.
+  string consumer_key = 2;
+  // The External Client App's consumer secret; write-only.
+  string consumer_secret = 3;
+}
+
 // EventsConnectorConfig is an event source: pieces of data, JSON objects
 // with an id, that people and their agents send to Foundry. It has no
 // credential.
@@ -375,6 +390,7 @@ message ConnectorConfig {
     DatabuddyConnectorConfig databuddy = 17;
     AttioConnectorConfig attio = 18;
     DatabaseConnectorConfig sqlserver = 20;
+    SalesforceConnectorConfig salesforce = 21;
     SnowflakeConnectorConfig snowflake = 22;
   }
 }

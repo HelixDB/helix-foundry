@@ -789,6 +789,48 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "salesforce" && (
+          <>
+            <label className="span2">
+              My Domain URL
+              <input
+                type="url"
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="https://acme.my.salesforce.com"
+                value={form.myDomain}
+                onChange={(e) => update("myDomain", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Consumer key
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="3MVG9…"
+                value={form.consumerKey}
+                onChange={(e) => update("consumerKey", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Consumer secret
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint ? `Leave blank to keep ${secretHint}` : ""
+                }
+                value={form.consumerSecret}
+                onChange={(e) => update("consumerSecret", e.target.value)}
+              />
+            </label>
+          </>
+        )}
         {form.kind === "github" && (
           <>
             {!noKey && (
