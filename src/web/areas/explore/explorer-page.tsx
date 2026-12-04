@@ -150,12 +150,13 @@ function LoadExplorer({
     },
     [navigate, o, loadParam],
   );
-  // Nodes of the version's types read by its names; others keep the
-  // explorer's own caption (a name or title it finds, else label and id).
+  // Nodes read by the version's names, a label it doesn't know by the same
+  // rules over its props; one with nothing to go by keeps the explorer's own
+  // caption (an id-like prop, else label and id).
   const caption = useCallback(
     (node: GraphNode) => {
       const r = readable(naming, node.label, node.properties, node.dbId);
-      return r.known ? r.name : undefined;
+      return r.known || r.by !== "id" ? r.name : undefined;
     },
     [naming],
   );

@@ -134,7 +134,7 @@ type Knobs = {
 };
 const knobs = config as typeof config & Knobs;
 const STEP_MS = 1500,
-  MAX_TABLES = 50,
+  MAX_TABLES = 200,
   MAX_SETS = 20,
   MAX_GOAL = 2000,
   ANSWER_DAYS = 7,

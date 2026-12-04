@@ -586,6 +586,26 @@ describe("Records through grants", () => {
       where: [{ prop: "no", op: "=", value: 12 }],
     });
     expect(start("twelve")).toBe("none");
+    // The record column of a type with no names sorts by what it reads as.
+    const shown = {
+      name: "Vendor",
+      props: [
+        { name: "vendor_id", type: "string" },
+        { name: "vendor_name", type: "string" },
+      ],
+      key: ["vendor_id"],
+      names: [],
+    };
+    const sorted = typedRecordsRead(
+      shown,
+      view({ sort: { column: "$record", dir: "asc" } }),
+      naming,
+    );
+    expect(
+      sorted.kind === "read" && "query" in sorted.plan.reads[0]!
+        ? sorted.plan.reads[0].query.return
+        : sorted.kind,
+    ).toMatchObject({ rows: { order_by: { prop: "vendor_name" } } });
     const float = { ...keyed, props: [{ name: "no", type: "float" }] };
     const r = typedRecordsRead(float, view({ search: "1.5" }), naming);
     expect(r.kind === "read" && r.plan.reads[0]).toMatchObject({

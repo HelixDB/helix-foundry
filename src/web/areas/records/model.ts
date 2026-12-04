@@ -15,6 +15,7 @@ import {
 } from "../explore/load-scope";
 import { entityRow, type EntityIdentity } from "../explore/model";
 import {
+  displayProp,
   isInternal,
   normalizeName,
   readable,
@@ -227,9 +228,9 @@ const folded = (t: TypeNaming, prop: string) =>
 
 /**
  * The properties a column sorts by: a names prop's normalized form, the
- * record column's first names prop (or its key, or the normalized name of a
- * type known by its name), or the prop itself. Empty for a column the type
- * doesn't have.
+ * record column's first names prop (or its displayProp, or its key, or the
+ * normalized name of a type known by its name), or the prop itself. Empty
+ * for a column the type doesn't have.
  *
  * @example
  * sortProperties({ name: "Customer", props: [], key: ["id"], names: ["company_name"] }, "$record"); // ["company_name__nn"]
@@ -238,6 +239,8 @@ export function sortProperties(t: TypeNaming, column: string): string[] {
   if (column === RECORD_COLUMN) {
     const first = t.names[0];
     if (first) return [folded(t, first) || first];
+    const shown = displayProp(t);
+    if (shown) return [shown];
     return t.key.length ? [...t.key] : ["norm_name"];
   }
   if (!columnsOf(t).some((c) => c.key === column)) return [];
@@ -320,7 +323,8 @@ export type Search =
  * props contain it as typed, upper-cased or lower-cased; a numeric key
  * equals it; a datetime key equals it when it is RFC 3339 (as a `date_time`
  * parameter, to the millisecond); a type known by its name has its
- * normalized name contain it.
+ * normalized name contain it; its displayProp contains it as typed or with
+ * each word capitalized (it has no normalized form).
  */
 export function searchOf(t: TypeNaming, text: string): Search {
   const q = text.trim();
@@ -363,6 +367,16 @@ export function searchOf(t: TypeNaming, text: string): Search {
       if (upper !== q) add(contains(k, "qu"), "qu", upper, "string");
       if (lower !== q) add(contains(k, "ql"), "ql", lower, "string");
     }
+  }
+  const shown = displayProp(t);
+  if (shown) {
+    add(contains(shown, "q"), "q", q, "string");
+    const capitalized = q.replace(
+      /(^|\s)(\p{Ll})/gu,
+      (_, at: string, c: string) => at + c.toUpperCase(),
+    );
+    if (capitalized !== q)
+      add(contains(shown, "qc"), "qc", capitalized, "string");
   }
   if (!t.key.length) {
     if (qn) add(contains("norm_name", "qn"), "qn", qn, "string");

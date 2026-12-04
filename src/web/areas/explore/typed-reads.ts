@@ -43,7 +43,7 @@ import {
   type SourceRow,
   type Violation,
 } from "./model";
-import { readable, type Naming, type TypeNaming } from "./naming";
+import { displayProp, readable, type Naming, type TypeNaming } from "./naming";
 import { RULE_BREAK_LIMITS, refKey } from "./rule-breaks";
 import { helixDateTime } from "../../../shared/datetime";
 import { isRecord } from "../../../shared/json";
@@ -717,7 +717,7 @@ export function typedRecordsRead(
   const columns = typedColumns(t);
   const by_ = view.sort
     ? view.sort.column === RECORD_COLUMN
-      ? t.names[0] || t.key[0] || "name"
+      ? t.names[0] || displayProp(t) || t.key[0] || "name"
       : view.sort.column
     : undefined;
   const searching = !!view.search.trim() || !!filter;

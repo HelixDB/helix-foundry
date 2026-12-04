@@ -2639,7 +2639,7 @@ func Defaults() Config {
 		Lease:        2 * time.Minute,
 		Timeout:      15 * time.Minute,
 		MaxAttempts:  3,
-		MaxTables:    50,
+		MaxTables:    200,
 		PerHour:      10,
 		AnswerDays:   7,
 		// MaxQuestionRounds is 3: a draft rarely needs more, and a fourth

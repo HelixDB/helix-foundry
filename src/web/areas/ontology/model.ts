@@ -2898,7 +2898,7 @@ export const MAX_GOAL = 2000;
  * The most tables one generation drafts from: synced tables, table files
  * and API sources (one table each) together.
  */
-export const MAX_TABLES = 50;
+export const MAX_TABLES = 200;
 
 /**
  * The database a new ontology binds to: a live one of the workspace's, or a
