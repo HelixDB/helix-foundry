@@ -1023,26 +1023,32 @@ func (k *m365Kind) Discover(ctx context.Context, src Source) (Discovery, error) 
 	if _, err := c.tokenFor(ctx, ""); err != nil {
 		return Discovery{}, err
 	}
-	probe := func(target, what, need string) (string, error) {
+	// probe is why the app can't read a list ("" when it can), and the id
+	// of its first item.
+	probe := func(target, what, need string) (string, string, error) {
 		var first struct{ Value []struct{ ID string } }
 		err := c.get(ctx, target, what, need, &first)
-		if errors.Is(err, errM365Denied) {
-			return "needs " + need, nil
+		switch {
+		case errors.Is(err, errM365Denied):
+			return "needs " + need, "", nil
+		case err != nil || len(first.Value) == 0:
+			return "", "", err
 		}
-		if err == nil && c.settings.OneDrive && need == m365UsersPermission && len(first.Value) > 0 {
-			return "", c.probeOneDrive(ctx, first.Value[0].ID)
-		}
-		return "", err
+		return "", first.Value[0].ID, nil
 	}
-	usersWhy, err := probe("/users?$top=1&$select=id", "the users", m365UsersPermission)
-	if err != nil {
+	usersWhy, user, err := probe("/users?$top=1&$select=id", "the users", m365UsersPermission)
+	switch {
+	case err != nil:
 		return Discovery{}, err
-	}
-	if usersWhy != "" && c.settings.OneDrive {
+	case usersWhy != "" && c.settings.OneDrive:
 		return Discovery{}, refused(nil, "reading OneDrive needs the %s application permission, to list the users whose OneDrives it reads; "+
 			"grant it, or turn OneDrive off", m365UsersPermission)
+	case user != "" && c.settings.OneDrive:
+		if err := c.probeOneDrive(ctx, user); err != nil {
+			return Discovery{}, err
+		}
 	}
-	groupsWhy, err := probe("/groups?$top=1&$select=id", "the groups", m365GroupsPermission)
+	groupsWhy, _, err := probe("/groups?$top=1&$select=id", "the groups", m365GroupsPermission)
 	if err != nil {
 		return Discovery{}, err
 	}
