@@ -1,4 +1,5 @@
 import type {
+  AtlassianConnectorConfig,
   ConnectorColumn,
   ConnectorConfig,
   ConnectorDiscovery,
@@ -67,6 +68,11 @@ import { layout, type Listed } from "./data-files";
 //   why), and one containing "limit" finds the org's daily API requests
 //   nearly spent, which a sync retries. Quotes are never enabled, so Quote
 //   is always unavailable.
+//   An Atlassian site holds the Jira projects ENG, OPS and SALES and the
+//   Confluence spaces DOCS, ENG and HR; a project or space key it lacks is
+//   unavailable. A token containing "nousers" lacks Browse users and groups
+//   (users can't be read), and one containing "nojira" or "noconfluence"
+//   reaches no Jira or no Confluence on the site (both: the test fails).
 // - Databases: the password "wrong" fails authentication, a host ending in
 //   ".invalid" cannot be reached, a host containing "selfsigned" fails TLS
 //   verification unless the form asks for No TLS, and private or loopback hosts are refused
@@ -83,7 +89,8 @@ import { layout, type Listed } from "./data-files";
 //   Slack sync reads each day with messages of the channels the app is in
 //   (two of every three of the history_days before the sync's, in each of
 //   five channels, private #leadership among them) into Conversations, a Notion sync its 60 pages with a
-//   body into Pages, an Attio sync its 23 notes with a body into Notes,
+//   body into Pages, an Attio sync its 23 notes with a body into Notes, an
+//   Atlassian sync its Confluence spaces' 40 pages with a body into Pages,
 //   and a Google Workspace sync its 14 Docs into Docs and
 //   its 4 meeting transcripts (.vtt files in Drive, as WebVTT with
 //   google.go's note of where each is) into Transcripts, and 3 of its 4
@@ -155,6 +162,7 @@ export const kinds: MockKind[] = [
   { name: "sqlserver", displayName: "SQL Server", requiresPro: true },
   { name: "snowflake", displayName: "Snowflake", requiresPro: true },
   { name: "salesforce", displayName: "Salesforce", requiresPro: false },
+  { name: "atlassian", displayName: "Atlassian", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
 ];
 /** An API source's description, in characters. */
@@ -2643,6 +2651,38 @@ export function documentStreams(
       },
     ];
   }
+  if ("atlassian" in s) {
+    const spaces = atlassianSpaces(s.atlassian);
+    return s.atlassian.confluence && !src.secret.includes("noconfluence")
+      ? [
+          {
+            stream: atlassianStream,
+            documents: atlassianPages
+              .filter((p) => spaces.includes(p.space))
+              .map((p) => ({
+                externalId: p.id,
+                // atlassian.go's version: "1|" and the page's version number.
+                version: `1|${p.version}`,
+                at: p.modifiedAt,
+                title: p.title,
+                url: `${s.atlassian.siteUrl}/wiki/spaces/${p.space}/pages/${p.id}`,
+                text: [
+                  `# ${p.title}`,
+                  "",
+                  `## Overview`,
+                  "",
+                  `${p.owner} keeps this page up to date.`,
+                  "",
+                  "> **Note**",
+                  ">",
+                  "> Ask in #help before changing it.",
+                  "",
+                ].join("\n"),
+              })),
+          },
+        ]
+      : [];
+  }
   if (!("granola" in s)) return [];
   const transcripts = !!s.granola.transcripts;
   return granolaStreams.map((stream) => ({
@@ -2896,6 +2936,363 @@ function discoverSalesforce(secret: string): ConnectorDiscovery {
     `Quote: ${why}`,
   ];
   return { tables, unavailable };
+}
+
+// An Atlassian Cloud site (atlassian.go): Jira's projects, issues,
+// comments, links and users, and Confluence's spaces and pages, as one
+// account reads them with its email and API token. Issues, comments and
+// links count per project read, pages per space read.
+const ATLASSIAN_PROJECTS = ["ENG", "OPS", "SALES"];
+const ATLASSIAN_SPACES = ["DOCS", "ENG", "HR"];
+const atlassianObjects = (projects: number, spaces: string[]) => ({
+  jira: [
+    object(
+      "projects",
+      "project_id",
+      [
+        "project_id",
+        "key",
+        "name",
+        "type",
+        "style",
+        "category",
+        "lead_id",
+        "description",
+        "private",
+        "url",
+      ],
+      projects,
+    ),
+    object(
+      "issues",
+      "issue_id",
+      [
+        "issue_id",
+        "key",
+        "project_id",
+        "project_key",
+        "type",
+        "status",
+        "status_category",
+        "priority",
+        "summary",
+        "description",
+        "assignee_id",
+        "reporter_id",
+        "creator_id",
+        "labels",
+        "components",
+        "fix_versions",
+        "parent_id",
+        "parent_key",
+        "resolution",
+        "created_at",
+        "updated_at",
+        "resolved_at",
+        "due_date",
+        "url",
+        "story_points",
+        "sprint",
+      ],
+      137 * projects,
+    ),
+    object(
+      "issue_comments",
+      "comment_id",
+      [
+        "comment_id",
+        "issue_id",
+        "author_id",
+        "body",
+        "created_at",
+        "updated_at",
+      ],
+      393 * projects,
+    ),
+    object(
+      "issue_links",
+      "link_id",
+      [
+        "link_id",
+        "type",
+        "outward",
+        "inward",
+        "from_issue_id",
+        "from_issue_key",
+        "to_issue_id",
+        "to_issue_key",
+      ],
+      32 * projects,
+    ),
+    object(
+      "users",
+      "account_id",
+      ["account_id", "account_type", "display_name", "email", "active"],
+      18,
+    ),
+  ],
+  confluence: [
+    object(
+      "spaces",
+      "space_id",
+      [
+        "space_id",
+        "key",
+        "name",
+        "type",
+        "status",
+        "author_id",
+        "homepage_id",
+        "created_at",
+        "url",
+      ],
+      spaces.length,
+    ),
+    object(
+      "pages",
+      "page_id",
+      [
+        "page_id",
+        "space_id",
+        "title",
+        "parent_id",
+        "parent_type",
+        "status",
+        "author_id",
+        "owner_id",
+        "created_at",
+        "version",
+        "modified_at",
+        "modified_by_id",
+        "url",
+      ],
+      atlassianPages.filter((p) => spaces.includes(p.space)).length +
+        7 * spaces.length,
+    ),
+  ],
+});
+const atlassianForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  projects: [fk("lead_id", "users", "account_id")],
+  issues: [
+    fk("project_id", "projects", "project_id"),
+    fk("assignee_id", "users", "account_id"),
+    fk("reporter_id", "users", "account_id"),
+    fk("creator_id", "users", "account_id"),
+    fk("parent_id", "issues", "issue_id"),
+  ],
+  issue_comments: [
+    fk("issue_id", "issues", "issue_id"),
+    fk("author_id", "users", "account_id"),
+  ],
+  issue_links: [
+    fk("from_issue_id", "issues", "issue_id"),
+    fk("to_issue_id", "issues", "issue_id"),
+  ],
+  pages: [
+    fk("space_id", "spaces", "space_id"),
+    fk("parent_id", "pages", "page_id"),
+    fk("author_id", "users", "account_id"),
+    fk("owner_id", "users", "account_id"),
+  ],
+};
+const atlassianStream: MockStream = {
+  name: "pages",
+  table: "pages",
+  title: "Pages",
+  description:
+    "Each current Confluence page the account can view, as Markdown: its title as a heading, then its body, " +
+    "with code macros as code blocks and info, note, warning and tip panels as quotes.",
+  mediaType: "text/markdown",
+};
+const ATLASSIAN_PAGE_TITLES = [
+  "Runbook",
+  "Onboarding",
+  "Release process",
+  "On-call guide",
+  "Architecture",
+];
+// The pages with a body, newest edit first, spread over the spaces.
+const atlassianPages = Array.from({ length: 40 }, (_, i) => ({
+  id: String(98000 + i),
+  title: `${ATLASSIAN_PAGE_TITLES[i % ATLASSIAN_PAGE_TITLES.length]} ${Math.floor(i / 5) + 1}`,
+  space: ATLASSIAN_SPACES[i % ATLASSIAN_SPACES.length]!,
+  version: (i % 4) + 1,
+  modifiedAt: new Date(
+    Date.parse("2026-10-28T09:00:00.000Z") - i * 31 * 3_600_000,
+  ).toISOString(),
+  owner: PEOPLE_AT_WORK[i % PEOPLE_AT_WORK.length]!,
+}));
+/** The spaces an Atlassian connector reads that the site holds. */
+const atlassianSpaces = (a: AtlassianConnectorConfig) =>
+  a.spaceKeys?.length
+    ? ATLASSIAN_SPACES.filter((k) => a.spaceKeys!.includes(k))
+    : ATLASSIAN_SPACES;
+
+/**
+ * An Atlassian site's name from what was typed, or why it is none, as
+ * atlassian.go's atlassianSite reads it: its bare name, its host or any
+ * https URL on it.
+ */
+function atlassianSiteOf(typed: string): string | SourceError {
+  let t = typed.trim().toLowerCase();
+  if (!t.includes("://")) {
+    if (!t.includes(".") && !t.includes("/")) t += ".atlassian.net";
+    t = "https://" + t;
+  }
+  let u: URL;
+  try {
+    u = new URL(t);
+  } catch {
+    return invalid(
+      "enter your Atlassian Cloud site, such as https://acme.atlassian.net",
+    );
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.port)
+    return invalid(
+      "enter your Atlassian Cloud site, such as https://acme.atlassian.net",
+    );
+  const m = /^([a-z0-9][a-z0-9-]{0,62})\.atlassian\.net$/.exec(u.hostname);
+  if (!m || m[1]!.endsWith("-"))
+    return invalid(
+      "enter your Atlassian Cloud site, such as https://acme.atlassian.net: Foundry reads Cloud sites only",
+    );
+  return m[1]!;
+}
+
+/** atlassian.go's Prepare, from the WFE's config (sourceFromProto's checks first). */
+function prepareAtlassian(
+  raw: AtlassianConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const jira = !!raw.jira,
+    confluence = !!raw.confluence;
+  if (!jira && raw.projectKeys?.length)
+    return invalid("project keys need Jira on");
+  if (!confluence && raw.spaceKeys?.length)
+    return invalid("space keys need Confluence on");
+  const token = String(raw.apiToken || "").trim();
+  if (!/^[\x21-\x7e]{16,1000}$/.test(token))
+    return invalid(
+      "enter an Atlassian API token, made at id.atlassian.com › Security › API tokens",
+    );
+  const site = atlassianSiteOf(String(raw.siteUrl || ""));
+  if (typeof site !== "string") return site;
+  const email = String(raw.email || "").trim();
+  if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email))
+    return invalid(
+      "enter the email of the Atlassian account the API token belongs to",
+    );
+  if (!jira && !confluence) return invalid("turn on Jira, Confluence or both");
+  const keys = (
+    list: string[] | undefined,
+    upper: boolean,
+    re: RegExp,
+    what: string,
+  ) => {
+    const out: string[] = [];
+    for (const typed of list || []) {
+      const key = upper ? typed.trim().toUpperCase() : typed.trim();
+      if (!re.test(key)) return invalid(`"${key}" is not a ${what} key`);
+      if (!out.includes(key)) out.push(key);
+    }
+    return out.length > 100
+      ? invalid(`name at most 100 ${what} keys, or none to read every one`)
+      : out;
+  };
+  const projectKeys = keys(
+      raw.projectKeys,
+      true,
+      /^[A-Z][A-Z0-9_]{0,254}$/,
+      "Jira project",
+    ),
+    spaceKeys = keys(
+      raw.spaceKeys,
+      false,
+      /^~?[A-Za-z0-9_:-]{1,255}$/,
+      "Confluence space",
+    );
+  if (!Array.isArray(projectKeys)) return projectKeys;
+  if (!Array.isArray(spaceKeys)) return spaceKeys;
+  return {
+    kind: "atlassian",
+    settings: {
+      atlassian: {
+        siteUrl: `https://${site}.atlassian.net`,
+        email,
+        jira,
+        confluence,
+        ...(projectKeys.length ? { projectKeys } : {}),
+        ...(spaceKeys.length ? { spaceKeys } : {}),
+      },
+    },
+    secret: token,
+    workspaceId,
+  };
+}
+
+/** atlassian.go's Discover over the mock site. */
+function discoverAtlassian(
+  src: Source,
+  a: AtlassianConnectorConfig,
+): ConnectorDiscovery | SourceError {
+  if (src.secret.includes("bad"))
+    return {
+      ...refused(
+        `Atlassian rejected this email and API token for ${a.siteUrl}; check both and enter the token again`,
+      ),
+      rejected: true,
+    };
+  const jira = a.jira && !src.secret.includes("nojira"),
+    confluence = a.confluence && !src.secret.includes("noconfluence");
+  if (!jira && !confluence)
+    return refused(
+      `this account can read neither Jira nor Confluence on ${a.siteUrl}; check its product access and test again`,
+    );
+  const projects = a.projectKeys?.length
+      ? ATLASSIAN_PROJECTS.filter((k) => a.projectKeys!.includes(k))
+      : ATLASSIAN_PROJECTS,
+    spaces = atlassianSpaces(a),
+    objects = atlassianObjects(projects.length, spaces);
+  const readable = new Set([
+    ...(jira
+      ? objects.jira
+          .map((o) => o.name)
+          .filter((n) => n !== "users" || !src.secret.includes("nousers"))
+      : []),
+    ...(confluence ? objects.confluence.map((o) => o.name) : []),
+  ]);
+  const d = apiDiscovery(
+    [
+      ...(a.jira ? objects.jira : []),
+      ...(a.confluence ? objects.confluence : []),
+    ],
+    atlassianForeignKeys,
+    (name) => readable.has(name),
+    (name) =>
+      name === "users" && jira
+        ? "give the account the Browse users and groups global permission"
+        : `this account has no access to ${objects.jira.some((o) => o.name === name) ? "Jira" : "Confluence"} on this site`,
+  );
+  const missing = [
+    ...(a.jira
+      ? (a.projectKeys || []).filter((k) => !ATLASSIAN_PROJECTS.includes(k))
+      : []
+    ).map(
+      (k) =>
+        `Jira project ${k}: the account can't browse it, or no project has this key`,
+    ),
+    ...(a.confluence
+      ? (a.spaceKeys || []).filter((k) => !ATLASSIAN_SPACES.includes(k))
+      : []
+    ).map(
+      (k) =>
+        `Confluence space ${k}: the account can't view it, or no space has this key`,
+    ),
+  ];
+  const unavailable = [...missing, ...(d.unavailable || [])];
+  return unavailable.length
+    ? { tables: d.tables, unavailable }
+    : { tables: d.tables };
 }
 
 // An unreadable object is listed by name, or "name: reason" where the
@@ -4141,6 +4538,8 @@ export function prepare(
     }
     case "s3":
       return prepareS3(raw, workspaceId);
+    case "atlassian":
+      return prepareAtlassian(raw, workspaceId);
     case "events": {
       // A description and a text field, each only when sent (null is not
       // sent, as protojson reads it), so an update that leaves one out
@@ -4198,6 +4597,10 @@ export function discover(
   if (db) {
     const kind = databaseKinds.find((k) => k in s)!,
       d = discoverDatabase(kind, db, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("atlassian" in s) {
+    const d = discoverAtlassian(src, s.atlassian);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if (src.secret.includes("bad"))
@@ -4487,8 +4890,9 @@ export function hint(src: Source) {
   // The public key's fingerprint, as DESC USER shows it.
   if (src.kind === "snowflake")
     return "SHA256:" + createHash("sha256").update(src.secret).digest("base64");
-  // A consumer secret has no prefix either.
-  if (src.kind === "salesforce") return keyHint(src.secret, 0);
+  // A consumer secret has no prefix either, nor an Atlassian API token.
+  if (src.kind === "salesforce" || src.kind === "atlassian")
+    return keyHint(src.secret, 0);
   return (databaseKinds as string[]).includes(src.kind)
     ? "password set"
     : keyHint(
@@ -4564,6 +4968,19 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
             salesforce: salesforceObjects.map((o) =>
               object(o.name, "Id", [], o.rows),
             ),
+            ...("atlassian" in s && {
+              atlassian: Object.values(
+                atlassianObjects(
+                  (s.atlassian.projectKeys?.length
+                    ? ATLASSIAN_PROJECTS.filter((k) =>
+                        s.atlassian.projectKeys!.includes(k),
+                      )
+                    : ATLASSIAN_PROJECTS
+                  ).length,
+                  atlassianSpaces(s.atlassian),
+                ),
+              ).flat(),
+            }),
           } as Partial<Record<ConnectorKindName, ApiObject[]>>
         )[src.kind]!;
   // Slack's history is what its days hold: two messages each (a fed day

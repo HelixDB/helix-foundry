@@ -34,6 +34,7 @@ const logoFiles: Record<string, string> = {
   sqlserver: "sqlserver",
   snowflake: "snowflake",
   salesforce: "salesforce",
+  atlassian: "atlassian",
 };
 const labels: Record<string, string> = {
   planetscale: "PlanetScale",
@@ -63,6 +64,7 @@ const labels: Record<string, string> = {
   sqlserver: "SQL Server",
   snowflake: "Snowflake",
   salesforce: "Salesforce",
+  atlassian: "Atlassian",
 };
 // Kinds without a logo file draw these.
 const generic: Record<string, LucideIcon> = {
@@ -98,6 +100,7 @@ const darkLogos = new Set([
   "notion",
   "databuddy",
   "attio",
+  "atlassian",
 ]);
 /** The URL of a logo file in public/connectors, in the page's theme. */
 const logoUrl = (file: string, theme: Theme) =>

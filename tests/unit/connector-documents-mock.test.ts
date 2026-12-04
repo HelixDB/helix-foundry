@@ -502,6 +502,59 @@ describe("Slack's, Notion's, Attio's and Google Workspace's documents", () => {
     ).toEqual([]);
   });
 
+  it("fills Atlassian's Pages with each Confluence page of the spaces read, and none without Confluence", async () => {
+    const atlassian = (extra: object) => ({
+      atlassian: {
+        siteUrl: "acme",
+        email: "ada@acme.com",
+        apiToken: "ATATT3x-token-4f2a",
+        jira: true,
+        confluence: true,
+        ...extra,
+      },
+    });
+    const connectorId = await connect(
+      "Acme wiki",
+      atlassian({ spaceKeys: ["DOCS"] }),
+    );
+    const pages = await setOf("pages");
+    // 40 pages over three spaces: DOCS holds every third, 14 of them.
+    expect(pages).toMatchObject({
+      name: "Pages",
+      documents: 14,
+      connector: { connectorId, stream: "pages", connectorName: "Acme wiki" },
+    });
+    expect(pages!.description).toMatch(/^Each current Confluence page/);
+    const docs = (await page(`setId=${pages!.id}`)).documents;
+    expect(docs[0]).toMatchObject({
+      name: "Runbook 1",
+      mediaType: "text/markdown",
+      source: {
+        externalId: "98000",
+        version: "1|1",
+        url: "https://acme.atlassian.net/wiki/spaces/DOCS/pages/98000",
+        at: "2026-10-28T09:00:00.000Z",
+      },
+    });
+    const text: string = (await call("GET", `${DOCS}/${docs[0]!.id}:content`))
+      .body.text;
+    expect(text.startsWith("# Runbook 1\n\n## Overview\n\n")).toBe(true);
+    // Unchanged at the source, a page keeps its document at the next sync.
+    await sync(connectorId);
+    expect((await page(`setId=${pages!.id}`)).documents).toEqual(docs);
+
+    await connect("Jira only", atlassian({ confluence: false }));
+    await connect(
+      "No wiki",
+      atlassian({ apiToken: "ATATT3x-noconfluence-4f2a" }),
+    );
+    expect(
+      (await sets()).filter((s) =>
+        ["Jira only", "No wiki"].includes(s.connector?.connectorName || ""),
+      ),
+    ).toEqual([]);
+  });
+
   it("fills Google Workspace's Docs with each Google Doc the user can open", async () => {
     const connectorId = await connect("Acme Drive", {
       google: {

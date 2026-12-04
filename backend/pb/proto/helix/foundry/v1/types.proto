@@ -59,8 +59,8 @@ message FoundryCatalogPlan {
 // ConnectorKind is one type of Helix Foundry data source.
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
-  // google, databuddy, attio, salesforce, postgres, mysql, s3, sqlserver,
-  // snowflake or events.
+  // google, databuddy, attio, salesforce, atlassian, postgres, mysql, s3,
+  // sqlserver, snowflake or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -343,6 +343,29 @@ message SalesforceConnectorConfig {
   string consumer_secret = 3;
 }
 
+// AtlassianConnectorConfig reads an Atlassian Cloud site as one account:
+// Jira's projects, issues (custom fields by name), comments, links and
+// users, and Confluence's spaces and pages (each current page also a
+// Markdown document), as far as the account may see. At least one of jira
+// and confluence is on.
+message AtlassianConnectorConfig {
+  // The Cloud site, https://<site>.atlassian.net; its bare name or any URL
+  // on it is taken too.
+  string site_url = 1;
+  // The email of the Atlassian account the API token belongs to.
+  string email = 2;
+  // API token made at id.atlassian.com › Security › API tokens; write-only.
+  string api_token = 3;
+  // Reads Jira: the projects project_keys names, or, with none, every
+  // project the account can browse.
+  bool jira = 4;
+  // Reads Confluence: the spaces space_keys names, or, with none, every
+  // space the account can view.
+  bool confluence = 5;
+  repeated string project_keys = 6;
+  repeated string space_keys = 7;
+}
+
 // EventsConnectorConfig is an event source: pieces of data, JSON objects
 // with an id, that people and their agents send to Foundry. It has no
 // credential.
@@ -392,6 +415,7 @@ message ConnectorConfig {
     DatabaseConnectorConfig sqlserver = 20;
     SalesforceConnectorConfig salesforce = 21;
     SnowflakeConnectorConfig snowflake = 22;
+    AtlassianConnectorConfig atlassian = 23;
   }
 }
 

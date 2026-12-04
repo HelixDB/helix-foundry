@@ -67,6 +67,7 @@ const appChoices: [ConnectorKindName, string, string][] = [
     "Salesforce",
     "CRM: accounts, contacts, opportunities, cases and custom objects",
   ],
+  ["atlassian", "Atlassian", "Jira issues and Confluence pages"],
 ];
 const databaseChoices: [ConnectorKindName, string, string][] = [
   ["postgres", "PostgreSQL", "Import tables from your database."],

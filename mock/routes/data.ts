@@ -654,6 +654,18 @@ function responseConfig(
         consumerSecret: "",
       },
     };
+  if ("atlassian" in settings)
+    return {
+      atlassian: {
+        siteUrl: settings.atlassian.siteUrl || "",
+        email: settings.atlassian.email || "",
+        apiToken: "",
+        jira: !!settings.atlassian.jira,
+        confluence: !!settings.atlassian.confluence,
+        projectKeys: settings.atlassian.projectKeys || [],
+        spaceKeys: settings.atlassian.spaceKeys || [],
+      },
+    };
   if ("granola" in settings)
     return {
       granola: { apiKey: "", transcripts: !!settings.granola.transcripts },
@@ -1459,6 +1471,8 @@ export const dataRoutes: MockRoute[] = [
                         ? "privateKey"
                       : c.kind === "salesforce"
                         ? "consumerSecret"
+                      : c.kind === "atlassian"
+                        ? "apiToken"
                         : "apiKey";
             kept = !part[field];
             if (kept) part[field] = c.source.secret;
@@ -1468,7 +1482,7 @@ export const dataRoutes: MockRoute[] = [
           // As the backend's connector.Targeted: a kept credential goes only
           // to the server it was entered for (a database's host, port, TLS
           // and CA, PostHog's region and host, a Snowflake account,
-          // Salesforce's org and app).
+          // Salesforce's org and app, an Atlassian site).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, unknown> = Object.values(settings)[0] || {};
             return JSON.stringify([
@@ -1480,6 +1494,7 @@ export const dataRoutes: MockRoute[] = [
               s.account,
               s.myDomain,
               s.consumerKey,
+              s.siteUrl,
             ]);
           };
           if (

@@ -31,6 +31,9 @@ var documentKinds = map[string]struct {
 		"workspace_members": {"workspace_member_id"}, "objects": {"object_id"}, "lists": {"list_id"}, "notes": {"note_id"},
 		"tasks": {"task_id"}, "task_assignees": {"task_id", "assignee_type", "assignee_id"},
 		"task_records": {"task_id", "target_object", "target_record_id"}}},
+	"atlassian": {settings: json.RawMessage(`{"site":"https://acme.atlassian.net","email":"ada@acme.com","jira":{},"confluence":{}}`),
+		keys: map[string][]string{"projects": {"project_id"}, "issues": {"issue_id"}, "issue_comments": {"comment_id"},
+			"issue_links": {"link_id"}, "users": {"account_id"}, "spaces": {"space_id"}, "pages": {"page_id"}}},
 }
 
 // streamProblems lists what keeps streams from being synced: a stream the

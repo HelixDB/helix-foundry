@@ -281,6 +281,13 @@ test("data: each connector's form", async ({ page }) => {
     ["Slack", { "Bot token": "xoxb-DocsExample" }],
     ["Notion", { "Integration secret": "ntn_DocsExample" }],
     ["Attio", { "Access token": "DocsExampleAttioAccessToken" }],
+    [
+      "Atlassian",
+      {
+        Site: "https://acme.atlassian.net",
+        "Account email": "foundry@acme.com",
+      },
+    ],
     ["Google Workspace", { "Acts as": "admin@example.com" }],
     [
       "Salesforce",

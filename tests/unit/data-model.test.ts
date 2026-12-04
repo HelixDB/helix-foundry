@@ -13,6 +13,7 @@ import {
   MAX_NAME_BYTES,
   configKind,
   connectorBadge,
+  atlassianSite,
   databuddyWebsites,
   emptyForm,
   eventCapacity,
@@ -95,10 +96,13 @@ describe("kinds and roles", () => {
       "sqlserver",
       "snowflake",
       "salesforce",
+      "atlassian",
       "events",
     ]);
     expect(isKnownKind("salesforce")).toBe(true);
     expect(isDatabase("salesforce")).toBe(false);
+    expect(isKnownKind("atlassian")).toBe(true);
+    expect(isDatabase("atlassian")).toBe(false);
     expect(isKnownKind("databuddy")).toBe(true);
     expect(isDatabase("databuddy")).toBe(false);
     expect(isKnownKind("attio")).toBe(true);
@@ -1606,6 +1610,133 @@ describe("credential forms", () => {
         }),
       ),
     ).toBe("…WXYZ");
+  });
+
+  it("sends an Atlassian site, account and token with the products on and their keys", () => {
+    const empty = emptyForm("atlassian");
+    // Both products start on.
+    expect(empty).toEqual({
+      kind: "atlassian",
+      site: "",
+      email: "",
+      apiToken: "",
+      jira: true,
+      confluence: true,
+      projects: "",
+      spaces: "",
+    });
+    expect(
+      toConfig({
+        ...empty,
+        site: " https://acme.atlassian.net ",
+        email: " ada@acme.com\n",
+        apiToken: " ATATT3x-token \n",
+        projects: "ENG\n ops, ,SALES",
+        spaces: "DOCS",
+      } as ConnectionForm),
+    ).toEqual({
+      atlassian: {
+        siteUrl: "https://acme.atlassian.net",
+        email: "ada@acme.com",
+        apiToken: "ATATT3x-token",
+        jira: true,
+        confluence: true,
+        projectKeys: ["ENG", "ops", "SALES"],
+        spaceKeys: ["DOCS"],
+      },
+    });
+    // A product that is off sends no keys: the WFE refuses them.
+    expect(
+      toConfig({
+        ...empty,
+        jira: false,
+        projects: "ENG",
+        spaces: "",
+      } as ConnectionForm),
+    ).toEqual({
+      atlassian: {
+        siteUrl: "",
+        email: "",
+        apiToken: "",
+        jira: false,
+        confluence: true,
+        spaceKeys: [],
+      },
+    });
+    // An edit starts from what is stored, its token blank, which keeps it.
+    const stored = {
+      atlassian: {
+        siteUrl: "https://acme.atlassian.net",
+        email: "ada@acme.com",
+        apiToken: "",
+        jira: true,
+        confluence: false,
+        projectKeys: ["ENG", "OPS"],
+        spaceKeys: [],
+      },
+    };
+    const edit = formFromConfig("atlassian", stored);
+    expect(edit).toEqual({
+      kind: "atlassian",
+      site: "https://acme.atlassian.net",
+      email: "ada@acme.com",
+      apiToken: "",
+      jira: true,
+      confluence: false,
+      projects: "ENG\nOPS",
+      spaces: "",
+    });
+    expect(toConfig(edit)).toEqual({
+      atlassian: {
+        siteUrl: "https://acme.atlassian.net",
+        email: "ada@acme.com",
+        apiToken: "",
+        jira: true,
+        confluence: false,
+        projectKeys: ["ENG", "OPS"],
+      },
+    });
+    expect(formFromConfig("atlassian", { atlassian: {} })).toEqual({
+      ...empty,
+      jira: false,
+      confluence: false,
+    });
+    expect(formFromConfig("atlassian", { attio: {} })).toEqual(empty);
+    expect(hasCredential(edit)).toBe(false);
+    expect(hasCredential({ ...edit, apiToken: " t " } as ConnectionForm)).toBe(
+      true,
+    );
+    // Named by its products and site.
+    expect(suggestedName(empty)).toBe("Jira and Confluence");
+    expect(suggestedName(edit)).toBe("Jira (acme)");
+    expect(
+      suggestedName({
+        ...empty,
+        jira: false,
+        site: "beta.atlassian.net",
+      } as ConnectionForm),
+    ).toBe("Confluence (beta)");
+    expect(atlassianSite("https://Acme.atlassian.net/jira/software")).toBe(
+      "acme",
+    );
+    expect(atlassianSite("acme")).toBe("acme");
+    expect(atlassianSite("acme.example.com")).toBe("");
+    expect(atlassianSite("")).toBe("");
+    // It connects with a token only.
+    expect(signInConfig(edit)).toBeUndefined();
+    const summary = (atlassian: object) =>
+      sourceSummary(connector({ kind: "atlassian", config: { atlassian } }));
+    expect(summary(stored.atlassian)).toBe(
+      "acme.atlassian.net · Jira: ENG, OPS",
+    );
+    expect(
+      summary({
+        siteUrl: "https://acme.atlassian.net",
+        jira: true,
+        confluence: true,
+        spaceKeys: ["A", "B", "C"],
+      }),
+    ).toBe("acme.atlassian.net · Jira: every project · Confluence: 3 spaces");
   });
 
   it("sends API keys trimmed and nothing else", () => {

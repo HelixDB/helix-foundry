@@ -678,6 +678,22 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		sf := k.Salesforce
 		name, secret = "salesforce", strings.TrimSpace(sf.GetConsumerSecret())
 		settings = connector.SalesforceSettings{MyDomain: sf.GetMyDomain(), ConsumerKey: sf.GetConsumerKey()}
+	case *foundryv1.ConnectorConfig_Atlassian:
+		a := k.Atlassian
+		s := connector.AtlassianSettings{Site: a.GetSiteUrl(), Email: a.GetEmail()}
+		switch {
+		case a.GetJira():
+			s.Jira = &connector.AtlassianJira{Projects: a.GetProjectKeys()}
+		case len(a.GetProjectKeys()) > 0:
+			return nil, connector.Source{}, false, status.Error(codes.InvalidArgument, "project keys need Jira on")
+		}
+		switch {
+		case a.GetConfluence():
+			s.Confluence = &connector.AtlassianConfluence{Spaces: a.GetSpaceKeys()}
+		case len(a.GetSpaceKeys()) > 0:
+			return nil, connector.Source{}, false, status.Error(codes.InvalidArgument, "space keys need Confluence on")
+		}
+		name, settings, secret = "atlassian", s, strings.TrimSpace(a.GetApiToken())
 	default:
 		return nil, connector.Source{}, false, status.Error(codes.InvalidArgument, "config is required")
 	}
@@ -826,6 +842,19 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Salesforce{Salesforce: &foundryv1.SalesforceConnectorConfig{
 			MyDomain: sf.MyDomain, ConsumerKey: sf.ConsumerKey,
 		}}}, nil
+	case "atlassian":
+		var a connector.AtlassianSettings
+		if err := json.Unmarshal(settings, &a); err != nil {
+			return nil, err
+		}
+		c := &foundryv1.AtlassianConnectorConfig{SiteUrl: a.Site, Email: a.Email, Jira: a.Jira != nil, Confluence: a.Confluence != nil}
+		if a.Jira != nil {
+			c.ProjectKeys = a.Jira.Projects
+		}
+		if a.Confluence != nil {
+			c.SpaceKeys = a.Confluence.Spaces
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Atlassian{Atlassian: c}}, nil
 	}
 	return nil, fmt.Errorf("unknown connector kind %q", kind)
 }

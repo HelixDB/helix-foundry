@@ -570,7 +570,8 @@ export type ConnectorKindName =
   | "sqlserver"
   | "snowflake"
   | "events"
-  | "salesforce";
+  | "salesforce"
+  | "atlassian";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -746,6 +747,23 @@ export type SalesforceConnectorConfig = {
   // Write-only.
   consumerSecret?: string;
 };
+/**
+ * v1AtlassianConnectorConfig: an Atlassian Cloud site read as one account,
+ * its email and API token: Jira, Confluence or both (at least one on).
+ */
+export type AtlassianConnectorConfig = {
+  // https://<site>.atlassian.net
+  siteUrl?: string;
+  email?: string;
+  // Write-only.
+  apiToken?: string;
+  jira?: boolean;
+  confluence?: boolean;
+  // With Jira on; empty reads every project the account can browse.
+  projectKeys?: string[];
+  // With Confluence on; empty reads every space the account can view.
+  spaceKeys?: string[];
+};
 /** v1DatabaseConnectorConfig: PostgreSQL, MySQL and SQL Server. */
 export type DatabaseConnectorConfig = {
   host?: string;
@@ -870,7 +888,8 @@ export type ConnectorConfig =
   | { sqlserver: DatabaseConnectorConfig }
   | { snowflake: SnowflakeConnectorConfig }
   | { events: EventsConnectorConfig }
-  | { salesforce: SalesforceConnectorConfig };
+  | { salesforce: SalesforceConnectorConfig }
+  | { atlassian: AtlassianConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

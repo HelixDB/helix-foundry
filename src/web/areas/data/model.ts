@@ -1,4 +1,5 @@
 import type {
+  AtlassianConnectorConfig,
   Connector,
   ConnectorConfig,
   ConnectorForeignKey,
@@ -63,6 +64,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "sqlserver",
   "snowflake",
   "salesforce",
+  "atlassian",
   "events",
 ];
 /**
@@ -923,6 +925,20 @@ export type ConnectionForm =
       ca: string;
     }
   | {
+      kind: "atlassian";
+      // The Cloud site: https://<site>.atlassian.net, its bare name, or any
+      // URL on it.
+      site: string;
+      email: string;
+      apiToken: string;
+      jira: boolean;
+      confluence: boolean;
+      // Keys one per line or comma-separated; blank reads every project or
+      // space the account can see.
+      projects: string;
+      spaces: string;
+    }
+  | {
       kind: "s3";
       bucket: string;
       // The folder; blank reads the whole bucket.
@@ -1018,6 +1034,17 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         database: "",
         schemas: "",
         cursorColumns: "",
+      };
+    case "atlassian":
+      return {
+        kind,
+        site: "",
+        email: "",
+        apiToken: "",
+        jira: true,
+        confluence: true,
+        projects: "",
+        spaces: "",
       };
     case "s3":
       return {
@@ -1167,6 +1194,18 @@ export function formFromConfig(
         consumerKey: sf.consumerKey || "",
       };
     }
+    case "atlassian": {
+      const a = (config as { atlassian: AtlassianConnectorConfig }).atlassian;
+      return {
+        ...form,
+        site: a.siteUrl || "",
+        email: a.email || "",
+        jira: !!a.jira,
+        confluence: !!a.confluence,
+        projects: (a.projectKeys || []).join("\n"),
+        spaces: (a.spaceKeys || []).join("\n"),
+      };
+    }
     default:
       return form;
   }
@@ -1221,6 +1260,24 @@ export function snowflakeCursorColumns(text: string): Record<string, string> {
 }
 
 /**
+ * An Atlassian site's name, from what a person typed: its bare name, its
+ * host, or any URL on it; "" for anything that is no Cloud site. The WFE
+ * checks it again.
+ *
+ * @example
+ * atlassianSite("https://Acme.atlassian.net/jira/software"); // "acme"
+ */
+export function atlassianSite(text: string): string {
+  const typed = text.trim().toLowerCase();
+  const host = typed.includes("://")
+    ? typed.replace(/^[a-z]+:\/\//, "").split(/[/?#]/)[0]!
+    : typed.split(/[/?#]/)[0]!;
+  return (
+    /^([a-z0-9][a-z0-9-]{0,62})(?:\.atlassian\.net)?$/.exec(host)?.[1] || ""
+  );
+}
+
+/**
  * The config a form sends to test, create or update a connector. `tables`
  * is the database or S3 sync selection; empty means every table. Blank
  * optional fields are left for the WFE's defaults.
@@ -1271,6 +1328,23 @@ export function toConfig(
           serviceAccountKey: form.serviceAccountKey.trim(),
           subject: form.subject.trim(),
           eventDays: Number(form.eventDays) || 0,
+        },
+      };
+    case "atlassian":
+      return {
+        atlassian: {
+          siteUrl: form.site.trim(),
+          email: form.email.trim(),
+          apiToken: form.apiToken.trim(),
+          jira: form.jira,
+          confluence: form.confluence,
+          // Keys only for a product that is on: the WFE refuses the others.
+          ...(form.jira
+            ? { projectKeys: form.projects.split(/[\s,]+/).filter(Boolean) }
+            : {}),
+          ...(form.confluence
+            ? { spaceKeys: form.spaces.split(/[\s,]+/).filter(Boolean) }
+            : {}),
         },
       };
     case "databuddy":
@@ -1455,6 +1529,8 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.serviceAccountKey.trim();
     case "salesforce":
       return !!form.consumerSecret.trim();
+    case "atlassian":
+      return !!form.apiToken.trim();
     default:
       return !!form.apiKey.trim();
   }
@@ -1504,6 +1580,16 @@ export function suggestedName(form: ConnectionForm) {
       return "Notion";
     case "google":
       return "Google Workspace";
+    case "atlassian": {
+      const product =
+        form.jira && form.confluence
+          ? "Jira and Confluence"
+          : form.confluence
+            ? "Confluence"
+            : "Jira";
+      const site = atlassianSite(form.site);
+      return site ? `${product} (${site})` : product;
+    }
     case "postgres":
       return form.database.trim() || "PostgreSQL";
     case "mysql":
@@ -1582,6 +1668,23 @@ export function sourceSummary(c: Connector): string {
   }
   if ("salesforce" in config)
     return (config.salesforce.myDomain || "").replace(/^https:\/\//, "");
+  if ("atlassian" in config) {
+    const a = config.atlassian,
+      keys = (list: string[] | undefined, one: string, every: string) =>
+        !list?.length
+          ? every
+          : list.length > 2
+            ? `${list.length} ${one}s`
+            : list.join(", ");
+    return [
+      (a.siteUrl || "").replace(/^https:\/\//, ""),
+      a.jira && `Jira: ${keys(a.projectKeys, "project", "every project")}`,
+      a.confluence &&
+        `Confluence: ${keys(a.spaceKeys, "space", "every space")}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   return c.secretHint || "";
 }
 
