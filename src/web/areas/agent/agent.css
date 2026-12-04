@@ -184,7 +184,7 @@
 summary.ag-work-head {
   justify-self: start;
   margin-left: -2px;
-  padding-right: 4px;
+  padding: 0 4px 0 0;
   border-radius: var(--hf-radius-sm);
   cursor: pointer;
   list-style: none;
@@ -551,11 +551,13 @@ summary.ag-work-head:focus-visible {
   gap: var(--hf-space-1);
 }
 
-/* The composer: one box holding the page's chip, the field and its button,
-   and a line under it saying how to send or why it can't. Founder's
-   (dock.tsx Composer) and the Analyst's (ask.tsx) everywhere they show:
-   the dock, Founder's page and a new automation's. Where it sits is its
-   page's; the dock pins it under the conversation. */
+/* The composer: one rounded box holding the field and its button (a chip
+   over the field where the Analyst's has one), and a line under it saying
+   how to send or why it can't. Founder's (dock.tsx Composer) sits in a
+   frame whose strip under the box says the page it is looking at and the
+   model it runs on. Founder's and the Analyst's (ask.tsx) everywhere they
+   show: the dock, Founder's page and a new automation's. Where it sits is
+   its page's; the dock pins it under the conversation. */
 .ag-dock-composer {
   flex: none;
   padding: var(--hf-space-1) var(--hf-space-2) var(--hf-space-15);
@@ -572,7 +574,7 @@ summary.ag-work-head:focus-visible {
   align-items: end;
   gap: 2px 8px;
   min-width: 0;
-  padding: 7px 7px 7px 16px;
+  padding: 10px 10px 10px 16px;
   border: 1px solid var(--hf-border-strong);
   border-radius: var(--hf-radius-xl);
   background: var(--hf-field);
@@ -588,6 +590,79 @@ summary.ag-work-head:focus-visible {
   box-shadow:
     0 0 0 2px color-mix(in srgb, var(--hf-focus) 14.5%, transparent),
     var(--hf-shadow-2);
+}
+/* Founder's: the box over its strip, in one rounded frame. */
+.ag-frame {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  border-radius: var(--hf-radius-xl);
+  background: var(--hf-sunken);
+}
+.ag-frame:has(.ag-strip) {
+  border: 1px solid var(--hf-border);
+}
+.ag-frame:has(.ag-strip) > .ag-box {
+  margin: -1px -1px 0;
+}
+.ag-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px var(--hf-space-15);
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 10px 4px 12px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+/* What Founder is looking at, which the person can take off. */
+.ag-looking {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ag-looking > svg {
+  flex: none;
+  color: var(--hf-faint);
+}
+.ag-looking-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The model it runs on, read only, opening Settings › AI models. */
+.ag-model {
+  display: inline-flex;
+  flex-shrink: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 50%;
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: var(--hf-radius-sm);
+  color: var(--hf-muted);
+  text-decoration: none;
+}
+.ag-model span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ag-model > svg {
+  flex: none;
+}
+.ag-model:hover {
+  background: var(--hf-hover);
+  color: var(--hf-text);
+}
+.ag-model:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 1px;
 }
 /* The page's chip, a pill over the field's first line. */
 .ag-chip {
@@ -624,6 +699,10 @@ summary.ag-work-head:focus-visible {
 .ag-chip-drop:hover {
   background: var(--hf-hover);
   color: var(--hf-text);
+}
+.ag-strip .ag-chip-drop {
+  width: 20px;
+  height: 20px;
 }
 .ag-chip-drop:focus-visible,
 .ag-send:focus-visible {
@@ -662,19 +741,20 @@ summary.ag-work-head:focus-visible {
   color: var(--hf-muted);
   opacity: 1;
 }
-/* Send, and Stop in its place while a turn is live: a quiet icon in the
-   box's corner, the same size in every state. */
+/* Send, and Stop in its place while a turn is live: a rounded square in
+   the box's corner, filled once there is something to send, the same size
+   in every state. */
 .ag-send {
   display: grid;
   flex: none;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: 0;
   border-radius: var(--hf-radius);
-  background: none;
-  color: var(--hf-text);
+  background: var(--hf-ink);
+  color: var(--hf-on-ink);
   cursor: pointer;
   transition:
     background-color var(--hf-duration) var(--hf-ease),
@@ -682,14 +762,16 @@ summary.ag-work-head:focus-visible {
 }
 @media (hover: hover) {
   .ag-send:hover:not(:disabled) {
-    background: var(--hf-hover);
+    background: var(--hf-ink-hover);
   }
 }
 .ag-send:disabled {
+  background: var(--hf-sunken);
   color: var(--hf-faint);
   cursor: default;
 }
 .ag-composer[aria-busy="true"] .ag-send {
+  background: var(--hf-sunken);
   color: var(--hf-text);
   cursor: progress;
 }

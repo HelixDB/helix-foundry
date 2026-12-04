@@ -19,6 +19,8 @@ import {
   ChevronDown,
   ChevronRight,
   CircleHelp,
+  Cpu,
+  Eye,
   CircleAlert,
   TriangleAlert,
   LoaderCircle,
@@ -69,7 +71,13 @@ import {
   SettingsLinked,
   useAiConfigured,
 } from "../workspace/ai-gate";
-import { aiQuery, assistantCheckText, inForce } from "../workspace/ai-api";
+import {
+  aiQuery,
+  assistantCheckText,
+  inForce,
+  questionsModel,
+} from "../workspace/ai-api";
+import { workspacePaths } from "../workspace/paths";
 import { ActionCard } from "./cards";
 import { AnswerSummary, QuestionFlow } from "../../questions/flow";
 import { answerText, questionName, readQuestions } from "../../questions/model";
@@ -723,7 +731,7 @@ function TurnView({
         turn.kind !== "action_result" && (
           <h3 className="ag-question">
             <span className="hf-sr-only">You asked: </span>
-            {turn.text}
+            <span>{turn.text}</span>
             {slack && <> {slack}</>}
           </h3>
         )
@@ -832,7 +840,7 @@ function Working({
         </span>
         {waiting || (
           <>
-            Working
+            Working{" "}
             <span className="ag-work-time">
               {since ? workedFor(since, new Date(now).toISOString()) : ""}
             </span>
@@ -860,7 +868,7 @@ function Worked({
     <details className="ag-work" aria-label="Founder’s steps">
       <summary className="ag-work-head">
         <ChevronRight size={14} className="ag-work-chevron" aria-hidden />
-        {took ? `Worked for ${took}` : "Worked"}
+        {took ? `Worked for ${took}` : "Worked"}{" "}
         <span className="ag-work-time">· {plural(steps.length, "step")}</span>
       </summary>
       <StepRail steps={steps} live={false} />
@@ -1282,8 +1290,9 @@ function PlainText({
 }
 
 /**
- * What the person writes, with the page they're on as a chip they can
- * take off. Send waits while a turn of the thread is live or an action of
+ * What the person writes, in a box over a strip that says the page they're
+ * on (which they can take off) and the model Founder runs on (the
+ * workspace's Questions model, linking to Settings › AI models). Send waits while a turn of the thread is live or an action of
  * it runs, and while the setting's tool check failed (its turns would fail
  * at once, each a message of the hour's), saying why; Stop ends the live
  * turn. A page that holds a conversation gives its own `placeholder` and
@@ -1340,6 +1349,9 @@ export function Composer({
     modelReady = onModel ? aiReady : true;
   const setting = useQuery({ ...aiQuery(ws), enabled: !grantee }).data,
     now = setting && inForce(setting),
+    // The model it runs on, said under the box: a helper's runs on its
+    // owner's subscription instead (RuntimeLine says so).
+    model = onModel && setting ? questionsModel(setting) : undefined,
     checkFailed =
       onModel && now?.source === "workspace" && assistantCheckText(now.config);
   const hint = useId(),
@@ -1433,70 +1445,87 @@ export function Composer({
         void submit();
       }}
     >
-      <div
-        className="ag-box"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) input.current?.focus();
-        }}
-      >
-        {context && (
-          <PageChip context={context} onDrop={() => setDropped(pageKey)} />
-        )}
-        <PromptInput
-          inputRef={input}
-          className="ag-input"
-          aria-label="Message"
-          aria-describedby={hint}
-          minRows={minRows}
-          maxRows={8}
-          value={text}
-          placeholder={
-            placeholder ??
-            (grantee
-              ? "Ask about the data shared with you…"
-              : "Ask about your workspace, or ask it to do something…")
-          }
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing
-            ) {
-              e.preventDefault();
-              e.currentTarget.form?.requestSubmit();
-            }
+      <div className="ag-frame">
+        <div
+          className="ag-box"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) input.current?.focus();
           }}
-        />
-        {live ? (
-          <button
-            type="button"
-            className="ag-send"
-            aria-label="Stop"
-            title="Stop"
-            onClick={async () => {
-              await cancelAgentTurn(ws, live.id).catch(() => undefined);
-              await qc.invalidateQueries({
-                queryKey: [ws, "agent", "thread", threadId],
-              });
+        >
+          <PromptInput
+            inputRef={input}
+            className="ag-input"
+            aria-label="Message"
+            aria-describedby={hint}
+            minRows={minRows}
+            maxRows={8}
+            value={text}
+            placeholder={
+              placeholder ??
+              (grantee
+                ? "Ask about the data shared with you…"
+                : "Ask about your workspace, or ask it to do something…")
+            }
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
             }}
-          >
-            <Square size={13} fill="currentColor" aria-hidden />
-          </button>
-        ) : (
-          <button
-            type="submit"
-            className="ag-send"
-            aria-label="Send"
-            title="Send"
-            disabled={blocked || pending}
-          >
-            {pending ? (
-              <LoaderCircle size={17} className="hf-spin" aria-hidden />
-            ) : (
-              <ArrowUp size={17} aria-hidden />
+          />
+          {live ? (
+            <button
+              type="button"
+              className="ag-send"
+              aria-label="Stop"
+              title="Stop"
+              onClick={async () => {
+                await cancelAgentTurn(ws, live.id).catch(() => undefined);
+                await qc.invalidateQueries({
+                  queryKey: [ws, "agent", "thread", threadId],
+                });
+              }}
+            >
+              <Square size={13} fill="currentColor" aria-hidden />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="ag-send"
+              aria-label="Send"
+              title="Send"
+              disabled={blocked || pending}
+            >
+              {pending ? (
+                <LoaderCircle size={17} className="hf-spin" aria-hidden />
+              ) : (
+                <ArrowUp size={17} aria-hidden />
+              )}
+            </button>
+          )}
+        </div>
+        {(context || model) && (
+          <div className="ag-strip">
+            {context && (
+              <PageChip context={context} onDrop={() => setDropped(pageKey)} />
             )}
-          </button>
+            {model && (
+              <Link
+                className="ag-model"
+                to={workspacePaths.settings("ai")}
+                onClick={onNavigate}
+                title="The workspace’s Questions model, which Founder runs on. Change it in Settings › AI models."
+              >
+                <Cpu size={13} aria-hidden />
+                <span>{model}</span>
+              </Link>
+            )}
+          </div>
         )}
       </div>
       <p
@@ -1593,8 +1622,9 @@ function PageChip({
   const { id: ws } = useWorkspace();
   if (context.newAutomation && !context.ontologyId)
     return (
-      <span className="ag-chip">
-        <Tag>Making a new workflow</Tag>
+      <span className="ag-looking">
+        <Eye size={13} aria-hidden />
+        <span className="ag-looking-text">Making a new workflow</span>
         <DropChip onDrop={onDrop} />
       </span>
     );
@@ -1643,8 +1673,9 @@ function NamedChip({
         ?.name || "this ontology";
   const load = loads.data?.loads?.find((l) => l.id === context.loadId);
   return (
-    <span className="ag-chip">
-      <Tag>
+    <span className="ag-looking">
+      <Eye size={13} aria-hidden />
+      <span className="ag-looking-text">
         {context.newAutomation
           ? `Making a new workflow for ${name}`
           : `Looking at: ${name}${
@@ -1654,7 +1685,7 @@ function NamedChip({
                   ? " / this review"
                   : ""
             }`}
-      </Tag>
+      </span>
       <DropChip onDrop={onDrop} />
     </span>
   );

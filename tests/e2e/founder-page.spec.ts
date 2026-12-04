@@ -594,3 +594,73 @@ test("on a phone, says why Founder's threads couldn't be read, where they would 
   await expect(composerOf(page)).toBeVisible();
   await expect(page.getByRole("button", { name: "Threads" })).toHaveCount(0);
 });
+
+test("an answer on Founder's page: the question as its heading, Working with its steps, then its sources as cards and chips, Copy and its time", async ({
+  page,
+}) => {
+  await mock.configure({
+    agentStepMs: 800,
+    agentDeltaMs: 10,
+    askStepMs: 100,
+    loadStepMs: 100,
+  });
+  await signIn(page);
+  await loadContracts(page);
+  await page.goto("/ask/ont_acme_contracts?new=1");
+  // The composer's strip says what Founder looks at and, read only, the
+  // model it runs on, linking to Settings › AI models.
+  const composer = composerOf(page);
+  await expect(
+    composer.getByText(/^Looking at: Customer contracts/),
+  ).toBeVisible();
+  await expect(composer.locator('a[href="/settings/ai"]')).toBeVisible();
+
+  const text = "Which customers have unpaid or overdue invoices?";
+  await send(page, text);
+  const log = logOf(page);
+  await expect(
+    log.getByRole("heading", { level: 3, name: `You asked: ${text}` }),
+  ).toBeVisible();
+  // While it runs: Working, the time since it started, and its steps on a
+  // rail in words from their inputs.
+  await expect(
+    log.getByRole("status").filter({ hasText: /^Working \d+s$/ }),
+  ).toBeVisible();
+  await expect(log.getByText(/^List(ing|ed) the ontologies$/)).toBeVisible();
+
+  await expect(log.getByText(ANSWERED)).toBeVisible({ timeout: 30_000 });
+  // Ended, the steps close to how long it worked.
+  await expect(
+    log.getByRole("status").filter({ hasText: /^Working/ }),
+  ).toHaveCount(0);
+  const work = log.getByRole("group", { name: "Founder’s steps" });
+  await expect(work.locator("summary").first()).toHaveText(
+    /^Worked for \d+s · \d+ steps$/,
+  );
+  // The answer: its sources as cards, "Answer", chips named by source.
+  const answer = log
+    .getByRole("article", { name: `Question: ${text}` })
+    .getByRole("region", { name: "Answer" });
+  const cards = answer.getByRole("list", { name: "Sources" });
+  await expect(
+    cards.getByRole("link", { name: "Source 3: Customer Globex Corporation" }),
+  ).toBeVisible();
+  await expect(answer.getByText("Answer", { exact: true })).toBeVisible();
+  const chip = answer.getByRole("button", {
+    name: "Cited 3: Customer Globex Corporation",
+  });
+  await expect(chip).toHaveText("Customer");
+  await chip.click();
+  await answer.getByRole("menuitem", { name: /Globex Corporation/ }).click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Globex Corporation" }),
+  ).toBeVisible();
+  await page.goBack();
+  // The turn's footer: Copy, and how long it took.
+  await expect(
+    log.getByRole("button", { name: "Copy the answer" }).last(),
+  ).toBeVisible();
+  await expect(
+    log.getByText(/^Answered in \d+(\.\d)?s|^Answered in \d+m/),
+  ).toBeVisible();
+});

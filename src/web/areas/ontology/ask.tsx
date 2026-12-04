@@ -952,7 +952,7 @@ export function QuestionCard({
         <>
           <h2 className="ak-question">
             <span className="hf-sr-only">You asked: </span>
-            {q.question}
+            <span>{q.question}</span>
           </h2>
           <p className="ak-question-meta">
             {focus && `About ${focus.type} ${focus.id} · `}

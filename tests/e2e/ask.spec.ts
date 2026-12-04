@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import {
   askAnalyst as ask,
   expect,
@@ -17,7 +18,17 @@ import {
 // the quoted span, the entity, the table row, the derived fact and the rule
 // break; its query results as charts and tables. A question the ontology
 // can't answer drafts a new version with it. Each question is asked through
-// the WFE, as the Analyst's composer did.
+// the WFE, as the Analyst's composer did. Its sources are cards over the
+// answer (three, then "+N more") and its chips are named by their source,
+// each opening a menu that previews it.
+
+/** Shows every source card of an answer: its "+N more", when it has one. */
+async function showAllSources(answer: Locator) {
+  const sources = answer.getByRole("list", { name: "Sources" });
+  await expect(sources).toBeVisible();
+  const more = sources.getByRole("button", { name: /^Show \d+ more sources$/ });
+  if (await more.isVisible()) await more.click();
+}
 
 test("asks about a load: streamed steps, a plain-text answer, chips that open the span", async ({
   page,
@@ -85,9 +96,18 @@ test("asks about a load: streamed steps, a plain-text answer, chips that open th
   await expect(answer.locator('a[href^="http"]')).toHaveCount(0);
   await expect(answer).not.toContainText("**");
   // Sources name entities as their pages do (a customer by its company
-  // name, not its key), and a result by the step that read it.
+  // name, not its key), and a result by the step that read it: three cards,
+  // then "+N more" shows the rest.
   const sources = answer.getByRole("list", { name: "Sources" });
-  await expect(sources.getByRole("listitem")).toHaveText([
+  await expect(sources.locator(".ak-card")).toHaveCount(4);
+  await sources
+    .getByRole("button", { name: /^Show \d+ more sources$/ })
+    .click();
+  expect(
+    await sources
+      .locator(".ak-card")
+      .evaluateAll((cards) => cards.map((c) => c.getAttribute("title"))),
+  ).toEqual([
     "Customer Globex Corporation",
     "Contract Master services agreement",
     "Contract Master services agreement signed_with Customer Globex Corporation",
@@ -101,7 +121,9 @@ test("asks about a load: streamed steps, a plain-text answer, chips that open th
     "The query in step 10",
     // A version from its history read, with when it held: a document's day
     // as that day; when it was recorded in UTC.
-    /^As recorded .+ UTC · Valid from Oct 1, 2026: the signed_on of Contract Master services agreement$/,
+    expect.stringMatching(
+      /^As recorded .+ UTC · Valid from Oct 1, 2026: the signed_on of Contract Master services agreement$/,
+    ),
   ]);
   // The graph query the model wrote opens on its code, with no Output:
   // its event carries none.
@@ -189,6 +211,7 @@ test("asks about a load: streamed steps, a plain-text answer, chips that open th
     page.getByRole("heading", { level: 1, name: "Globex Corporation" }),
   ).toBeVisible();
   await page.goBack();
+  await showAllSources(answer);
   await answer
     .getByRole("link", {
       name: "Source 5: Stripe · customers row cus_GLOBEX01",
@@ -201,6 +224,7 @@ test("asks about a load: streamed steps, a plain-text answer, chips that open th
   // The derived fact opens its first entity's Derived tab, where the rules
   // say why.
   await page.goBack();
+  await showAllSources(answer);
   await answer.getByRole("link", { name: /^Source 6: co signed/ }).click();
   await expect(page.getByRole("tab", { name: /^Derived/ })).toHaveAttribute(
     "aria-selected",
@@ -215,6 +239,7 @@ test("asks about a load: streamed steps, a plain-text answer, chips that open th
   // The rule break opens the load's rule breaks of its constraint, from the
   // cited record.
   await page.goBack();
+  await showAllSources(answer);
   await answer
     .getByRole("link", {
       name: "Source 7: A break of invoice_under_contract",
@@ -636,12 +661,18 @@ test("shows valid time beside a citation's recording time", async ({
   const question = await ask(page, "What state was recorded?");
   // In UTC whatever the reader's zone; a malformed interval loses only its
   // text, never the citation.
-  await expect(
-    question.getByRole("list", { name: "Sources" }).getByRole("listitem"),
-  ).toHaveText([
+  const cards = question
+    .getByRole("list", { name: "Sources" })
+    .locator(".ak-card");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.nth(0)).toHaveAttribute(
+    "title",
     /^As recorded Oct 3, 2026, 09:00 AM UTC · Valid from Oct 1, 2026, 12:00 AM UTC until Oct 2, 2026, 12:00 AM UTC: a break of required$/,
+  );
+  await expect(cards.nth(1)).toHaveAttribute(
+    "title",
     /^As recorded Oct 3, 2026, 09:00 AM UTC: a break of required$/,
-  ]);
+  );
   await expect(
     question.getByRole("button", {
       name: /Source 1: As recorded .* · Valid from .* until/,

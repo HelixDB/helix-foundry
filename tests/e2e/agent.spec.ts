@@ -710,7 +710,11 @@ test("shows its answer as the model writes it, once, after a reload mid-answer t
       /^This workspace has \d+ ontologies: .*Ask me about one of them, or to load one\.$/,
     ),
   ).toHaveCount(1);
-  await expect(dockOf(page).getByText("Working…")).toHaveCount(0);
+  await expect(
+    dockOf(page)
+      .getByRole("status")
+      .filter({ hasText: /^Working/ }),
+  ).toHaveCount(0);
 });
 
 test("answers on another provider once it is the setting", async ({ page }) => {
