@@ -134,7 +134,7 @@ func TestContract(t *testing.T) {
 			`{"model_failed":{"reason":"unavailable"}}`: {Kind: StatusModelFailed, Failure: ModelUnavailable},
 			`{"model_failed":{"reason":"refused"}}`:     {Kind: StatusModelFailed, Failure: ModelRefused},
 			`{"model_failed":{"reason":"quota"}}`:       {Kind: StatusModelFailed, Failure: ModelQuota},
-			`{"invalid_input":{"errors":[]}}`:           {Kind: StatusInvalidInput},
+			`{"invalid_input":{"errors":[]}}`:           {Kind: StatusInvalidInput, Invalid: `{"errors":[]}`},
 		} {
 			got, err := DecodeTurnResult([]byte(testResult(status, 7)))
 			if err != nil {

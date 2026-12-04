@@ -159,6 +159,17 @@
       ],
       "unevaluatedProperties": false
     },
+    "Bucket": {
+      "description": "A calendar period, in UTC.",
+      "type": "string",
+      "enum": [
+        "day",
+        "week",
+        "month",
+        "quarter",
+        "year"
+      ]
+    },
     "Column": {
       "description": "One column of rows: a position's entity, a property of it (`prop`), or a number from two\n(`expr`).",
       "type": "object",
@@ -608,6 +619,16 @@
           "format": "uint",
           "minimum": 0
         },
+        "bucket": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bucket"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "prop": {
           "description": "The property, or `name`.",
           "type": "string"
@@ -628,6 +649,16 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0
+        },
+        "bucket": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bucket"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "limit": {
           "description": "The most groups, 1 to 100.",

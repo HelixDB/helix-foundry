@@ -127,7 +127,7 @@ func New(d Deps) (*Task, error) {
 		_ = agent.Close()
 		return nil, fmt.Errorf("foundry-ontology-worker: %w", err)
 	}
-	t.reviser = newReviser(d.DB, d.Databases, d.Boosts, d.Cfg, t.workerID, agent, proxy)
+	t.reviser = newReviser(d.DB, snapshots, d.Databases, d.Boosts, d.Cfg, t.workerID, agent, proxy)
 	t.closeGenerator = func() error { return errors.Join(proxy.Close(), agent.Close()) }
 	return t, nil
 }
