@@ -332,7 +332,11 @@ function SelectedSteps({
         </span>
         <Link
           className="au-link"
-          to={run ? paths.automationRun(a.id, run.id) : paths.automation(a.id)}
+          to={
+            run
+              ? paths.automationRun(a.id, run.id, "timeline")
+              : paths.automation(a.id)
+          }
         >
           {run ? "Open the run" : "Open"}
           <ArrowUpRight size={13} aria-hidden />

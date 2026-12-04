@@ -17,7 +17,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   ChevronRight,
-  CircleStop,
   ListTree,
   PanelRightClose,
   PanelRightOpen,
@@ -39,6 +38,7 @@ import {
   Dialog,
   EmptyState,
   SkeletonText,
+  Segmented,
   Tabs,
   cx,
   formatNumber,
@@ -72,7 +72,6 @@ import { nodeIcon, stepTitle } from "./parts";
 import { automationPaths as paths } from "./paths";
 import {
   automationQueries,
-  cancelAutomationRun,
   keepAutomation,
   pauseAutomation,
   runAutomation,
@@ -87,8 +86,16 @@ import {
   saveRefusal,
   type Draft,
 } from "./review";
-import { RunNotice, RunSteps, RunsList, StepOutcome, useRuns } from "./runs";
+import {
+  CancelRun,
+  RunNotice,
+  RunSteps,
+  RunsList,
+  StepOutcome,
+  useRuns,
+} from "./runs";
 import { RunOntologies } from "./impact";
+import { Timeline } from "./timeline";
 import { RunHead, SettingsPanel, Summary } from "./summary";
 
 // An automation on its own page, as the Explorer lays its graph out: a slim
@@ -324,8 +331,10 @@ function Editor({
   // JSON left out) the build's.
   const email = useQuery(automationQueries.list(ws)).data?.email ?? !LOCAL;
   const phone = useMedia("(max-width: 760px)");
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const asked = params.get("tab") as Tab | null;
+  // A run open shows on the canvas, or on its Timeline (?view=timeline).
+  const timeline = params.get("view") === "timeline";
   // A draft has no runs yet.
   const tab: Tab = runId
     ? "runs"
@@ -633,7 +642,9 @@ function Editor({
     try {
       const r = await runAutomation(ws, a.id, crypto.randomUUID());
       void qc.invalidateQueries({ queryKey: [ws, "automations"] });
-      navigate(paths.automationRun(a.id, r.id));
+      navigate(
+        paths.automationRun(a.id, r.id, timeline ? "timeline" : undefined),
+      );
     } catch (e) {
       setError(saveRefusal(e));
     } finally {
@@ -941,6 +952,21 @@ function Editor({
           {...(canEditSteps && { onChange: setSpec })}
         />
       </div>
+    ) : timeline && a && run && ran?.ok && states ? (
+      <div className="au-timeline-stage">
+        <Timeline
+          automation={a}
+          run={run}
+          spec={ran.spec}
+          order={ran.order}
+          states={states}
+          runs={runs.all}
+          names={lists.names}
+          email={email}
+          selected={selected}
+          onSelect={select}
+        />
+      </div>
     ) : (
       <Suspense fallback={<div className="au-flow" aria-busy="true" />}>
         <AutomationCanvas
@@ -978,6 +1004,7 @@ function Editor({
               automation={a}
               runs={runs}
               open={runId}
+              view={timeline ? "timeline" : undefined}
               trigger={saved ? triggerOf(saved.spec).config : undefined}
               names={lists.names}
             />
@@ -990,6 +1017,28 @@ function Editor({
           aria-labelledby={`au-tab-${tab}`}
         >
           {stage}
+          {tab === "runs" && runId && !outline && (
+            <div className="au-view-switch">
+              <Segmented
+                label="Show the run as"
+                value={timeline ? "timeline" : "canvas"}
+                options={[
+                  { value: "canvas", label: "Canvas" },
+                  { value: "timeline", label: "Timeline" },
+                ]}
+                onChange={(v) =>
+                  setParams(
+                    (p) => {
+                      if (v === "timeline") p.set("view", "timeline");
+                      else p.delete("view");
+                      return p;
+                    },
+                    { replace: true },
+                  )
+                }
+              />
+            </div>
+          )}
         </div>
         {!phone && inspectorOpen && (
           <aside className="au-side" aria-label="Inspector">
@@ -1133,42 +1182,10 @@ function RunPanel({
   email: boolean;
   onSelect: (id: string) => void;
 }) {
-  const { id: ws } = useWorkspace(),
-    qc = useQueryClient();
-  const [cancelling, setCancelling] = useState(false),
-    [error, setError] = useState("");
   return (
     <div className="au-side-body">
       <RunHead run={run} automation={automation} lists={lists} />
-      {run.canCancel && (
-        <Button
-          size="sm"
-          icon={CircleStop}
-          pending={cancelling}
-          onClick={async () => {
-            setCancelling(true);
-            setError("");
-            try {
-              qc.setQueryData(
-                automationQueries.run(ws, automation.id, run.id).queryKey,
-                { run: await cancelAutomationRun(ws, automation.id, run.id) },
-              );
-              void qc.invalidateQueries({ queryKey: [ws, "automations"] });
-            } catch (e) {
-              setError(asSentence((e as Error).message));
-            } finally {
-              setCancelling(false);
-            }
-          }}
-        >
-          Cancel run
-        </Button>
-      )}
-      {error && (
-        <p role="alert" className="hf-form-error">
-          {error}
-        </p>
-      )}
+      <CancelRun automationId={automation.id} run={run} />
       <RunNotice run={run} />
       {states ? (
         <RunSteps

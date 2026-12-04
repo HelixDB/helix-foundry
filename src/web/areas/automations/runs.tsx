@@ -1,5 +1,11 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { CircleStop } from "lucide-react";
 import type {
   AutomationNode,
   AutomationTrigger,
@@ -34,7 +40,12 @@ import {
 } from "./model";
 import { RUN_STATUS, STEP_STATUS, nodeIcon, stepTitle } from "./parts";
 import { automationPaths as paths } from "./paths";
-import { ACTIVE_POLL_MS, RUN_POLL_MS, automationQueries } from "./queries";
+import {
+  ACTIVE_POLL_MS,
+  RUN_POLL_MS,
+  automationQueries,
+  cancelAutomationRun,
+} from "./queries";
 
 // An automation's runs on its canvas page: the list beside the canvas
 // (newest first, 50 a page), and what the inspector says of the run open
@@ -82,18 +93,20 @@ export function useRuns(a?: FoundryAutomation) {
   };
 }
 
-/** The runs list beside the canvas: each opens on the canvas, coloured. */
+/** The runs list beside the canvas: each opens on the canvas, coloured, or on the Timeline. */
 export function RunsList({
   automation,
   runs,
   open,
+  view,
   trigger,
   names,
 }: {
   automation: FoundryAutomation;
   runs: ReturnType<typeof useRuns>;
-  // The run open, if any.
+  // The run open, if any, and the view it shows in, which another keeps.
   open?: string;
+  view?: "timeline";
   trigger?: AutomationTrigger;
   names: Names;
 }) {
@@ -139,7 +152,7 @@ export function RunsList({
           return (
             <li key={r.id}>
               <Link
-                to={paths.automationRun(automation.id, r.id)}
+                to={paths.automationRun(automation.id, r.id, view)}
                 className={cx("au-run-row", r.id === open && "is-active")}
                 aria-current={r.id === open ? "page" : undefined}
               >
@@ -169,6 +182,54 @@ export function RunsList({
         >
           Show older runs
         </Button>
+      )}
+    </>
+  );
+}
+
+/** Cancel run, while the run is live and the viewer may cancel it, with why it couldn't. */
+export function CancelRun({
+  automationId,
+  run,
+}: {
+  automationId: string;
+  run: FoundryAutomationRun;
+}) {
+  const { id: ws } = useWorkspace(),
+    qc = useQueryClient();
+  const [cancelling, setCancelling] = useState(false),
+    [error, setError] = useState("");
+  if (!run.canCancel && !error) return null;
+  return (
+    <>
+      {run.canCancel && (
+        <Button
+          size="sm"
+          icon={CircleStop}
+          pending={cancelling}
+          onClick={async () => {
+            setCancelling(true);
+            setError("");
+            try {
+              qc.setQueryData(
+                automationQueries.run(ws, automationId, run.id).queryKey,
+                { run: await cancelAutomationRun(ws, automationId, run.id) },
+              );
+              void qc.invalidateQueries({ queryKey: [ws, "automations"] });
+            } catch (e) {
+              setError(asSentence((e as Error).message));
+            } finally {
+              setCancelling(false);
+            }
+          }}
+        >
+          Cancel run
+        </Button>
+      )}
+      {error && (
+        <p role="alert" className="hf-form-error">
+          {error}
+        </p>
       )}
     </>
   );
