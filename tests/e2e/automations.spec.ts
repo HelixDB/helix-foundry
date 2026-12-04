@@ -575,7 +575,7 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
   await expect(email).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 300)");
 
   // Selecting a step shows its settings; Back, the summary.
-  await nodes.filter({ hasText: "Only when you run it" }).click();
+  await nodes.filter({ hasText: "By hand" }).click();
   await expect(
     inspector(page).getByText("Starts", { exact: true }),
   ).toBeVisible();
