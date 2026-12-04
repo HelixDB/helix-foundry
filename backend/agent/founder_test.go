@@ -300,7 +300,7 @@ func TestFounderOffersTheFixForAnOntologyGap(t *testing.T) {
 		"within 2000 characters (shorten the generation's goal, never that sentence)",
 		"its event_sources each of the generation's event_sources as {connector_id: its event_source_id, mode} when it lists any",
 		"no_connectors only when it read no table and no API source",
-		"The new draft builds on the ontology's current version: it keeps that version's items, revisions included",
+		"The new draft builds on the ontology's current version when that is a finished draft: it keeps that version's items, revisions included",
 		"each the person's click, as building does: once the generation is done, set_current_version with the version it drafted, then create_load; once that load is ready, ask the question again with helix_foundry_ask on that load",
 		"When you can't prepare generate_ontology or read its generation, say what is missing and that an owner or admin can add it in Foundry",
 		"Other kinds aren't fixed this way",

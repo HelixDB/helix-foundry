@@ -302,6 +302,7 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		}
 		if extend && baseVersion != nil {
 			start.Base = g.base(ctx, gen, baseVersion)
+			log.From(ctx).Info("generation start", "generation", gen.ID, "base", baseVersion.ID, "builds_on_base", start.Base != nil)
 		}
 		request.Input = start
 	}
@@ -374,7 +375,7 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		return result, &ontologygen.Failure{Message: "the ontology agent could not read a synced table; Helix will retry",
 			Err: fmt.Errorf("source %s unavailable", turn.Status.Source)}
 	case StatusInvalidInput:
-		if start, ok := request.Input.(Start); ok && start.Base != nil {
+		if start, ok := request.Input.(Start); ok && start.Base != nil && BaseRefused(turn.Status.Invalid) {
 			// A refused base would otherwise fail every regeneration: draft
 			// from the sources, as before bases, and say why in the logs.
 			log.From(ctx).Error("the ontology agent refused the base version; drafting from the sources alone",
@@ -458,6 +459,31 @@ func NewSourcesBrief(fresh []Source) string {
 	return fmt.Sprintf("\n\nThe ontology's current version was drafted without these sources, which are new (by source id): %s%s. "+
 		"Fit them into the ontology; if how they relate to the rest is unclear from the data and this brief, ask about them first.",
 		strings.Join(ids, ", "), more)
+}
+
+// BaseRefused reports whether an invalid_input ({"errors": [...]}, as the
+// engine writes it) refused a start's base rather than the rest of the
+// request: an error naming an item (a start names items only in its base),
+// or one of bundle::seed's own, which name none and say to start from a
+// bundle as an approval emitted it. Anything else, or errors that don't
+// read, is the request's, which a start without the base would meet too.
+func BaseRefused(invalid string) bool {
+	var refusal struct {
+		Errors []refusalError `json:"errors"`
+	}
+	if json.Unmarshal([]byte(invalid), &refusal) != nil {
+		return false
+	}
+	return slices.ContainsFunc(refusal.Errors, func(e refusalError) bool {
+		return e.Item != nil && *e.Item != "" || strings.HasPrefix(e.Message, "the base's ") || strings.HasPrefix(e.Hint, "Start from a bundle")
+	})
+}
+
+// refusalError is one of an invalid_input's errors, as BaseRefused reads it.
+type refusalError struct {
+	Item    *string `json:"item"`
+	Message string  `json:"message"`
+	Hint    string  `json:"hint"`
 }
 
 // base is the bundle a start builds on to extend v, gen's base version
