@@ -1332,7 +1332,12 @@ export type Template = {
 };
 
 const at = (x: number, y: number) => ({ x, y });
+/**
+ * How far apart steps are set: a row below another, and side by side in a
+ * row (a card is 272px wide, canvas.tsx and automations.css .au-node).
+ */
 const ROW = 150;
+const COLUMN = 320;
 
 /** The automations a new one starts from, each a working graph once its targets are chosen. */
 export const TEMPLATES: readonly Template[] = [
@@ -1511,7 +1516,7 @@ export const TEMPLATES: readonly Template[] = [
             id: "email",
             kind: "notify",
             config: { message: "A new document needs your attention" },
-            position: at(-140, 3 * ROW),
+            position: at(-COLUMN / 2, 3 * ROW),
           },
         ],
         edges: [
@@ -1704,8 +1709,9 @@ export function addStep(
           from.position.x +
           (taken.length
             ? 0
-            : (branch === "false" ? 280 : 0) +
-              edgesOutOf(spec, from.id).filter((e) => !e.branch).length * 280),
+            : (branch === "false" ? COLUMN : 0) +
+              edgesOutOf(spec, from.id).filter((e) => !e.branch).length *
+                COLUMN),
         y: from.position.y + ROW,
       }
     : {
@@ -1877,9 +1883,6 @@ export const setConfig = (
   ),
 });
 
-/** How far apart tidy() sets the steps of a row. */
-const COLUMN = 280;
-
 /**
  * The spec laid out anew, top to bottom: each step a row below the
  * furthest step before it (the longest way from the trigger), the steps of
@@ -2008,9 +2011,9 @@ export type Box = Place & { width: number; height: number };
  * or top to bottom for a step above the one before it.
  *
  * @example
- * edgeSides({ x: 0, y: 0, width: 248, height: 80 }, { x: 320, y: 10, width: 248, height: 80 });
+ * edgeSides({ x: 0, y: 0, width: 272, height: 96 }, { x: 320, y: 10, width: 272, height: 96 });
  * // { source: "right", target: "left" }
- * edgeSides({ x: 0, y: 0, width: 248, height: 80 }, { x: 140, y: 150, width: 248, height: 80 });
+ * edgeSides({ x: 0, y: 0, width: 272, height: 96 }, { x: 160, y: 150, width: 272, height: 96 });
  * // { source: "bottom", target: "top" }
  */
 export function edgeSides(from: Box, to: Box): { source: Side; target: Side } {

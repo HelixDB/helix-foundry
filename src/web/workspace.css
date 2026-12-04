@@ -598,9 +598,6 @@ body {
 :where(.hf-app) .react-flow__attribution a {
   color: var(--hf-muted);
 }
-.hf-app .react-flow__handle {
-  border-color: var(--hf-raised) !important;
-}
 
 /* One page width and header pattern inside the shell: legacy reading-width
    columns take the Page width, and the sidebar replaces "← Back" links. */

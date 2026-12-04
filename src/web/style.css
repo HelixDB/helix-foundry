@@ -1582,16 +1582,6 @@ details > summary {
   font-size: 9px;
   color: var(--hf-muted);
 }
-.react-flow__handle {
-  background: var(--hf-faint) !important;
-  border: 2px solid var(--hf-raised) !important;
-  width: 9px !important;
-  height: 9px !important;
-}
-.react-flow__edge-path {
-  stroke: var(--hf-faint) !important;
-  stroke-width: 1.2px !important;
-}
 .clickable {
   cursor: pointer;
 }

@@ -1,6 +1,15 @@
 import "@xyflow/react/dist/base.css";
 import "./automations.css";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   Background,
   BackgroundVariant,
@@ -26,15 +35,24 @@ import {
   MousePointer2,
   Plus,
 } from "lucide-react";
-import type { AutomationNode, AutomationSpec } from "../../../shared/wfe";
+import type {
+  AutomationNode,
+  AutomationSpec,
+  AutomationTrigger,
+  FoundryAutomationRun,
+  FoundryAutomationRunNode,
+} from "../../../shared/wfe";
 import {
   DropdownMenu,
   MenuItem,
   MenuSeparator,
-  StatusDot,
+  StatusBadge,
   cx,
+  useNow,
 } from "../../kit";
 import { useCurrentTheme } from "../../shell/theme";
+import { useWorkspace } from "../../ui";
+import { aiQuery } from "../workspace/ai-api";
 import {
   KIND_HEADS,
   KIND_LABELS,
@@ -44,6 +62,9 @@ import {
   edgeSides,
   incomplete,
   removeSelection,
+  runUsd,
+  triggerText,
+  usdText,
   type Box,
   type Kind,
   type Names,
@@ -51,7 +72,23 @@ import {
   type Side,
   type StepState,
 } from "./model";
-import { KIND_ICONS, STEP_STATUS, nodeIcon, stepTitle } from "./parts";
+import {
+  KIND_ICONS,
+  STEP_STATUS,
+  TargetMark,
+  nodeIcon,
+  stepTitle,
+} from "./parts";
+import type { useNames } from "./queries";
+import {
+  UNNAMED_TARGET,
+  USE_TEXT,
+  askModel,
+  clock,
+  nodeTargets,
+  spanOf,
+  type TargetKind,
+} from "./run-view";
 
 // An automation's graph on a canvas (React Flow, @xyflow/react), lazy-loaded
 // so the rest of the app never carries it: its steps as cards, top to
@@ -70,59 +107,191 @@ import { KIND_ICONS, STEP_STATUS, nodeIcon, stepTitle } from "./parts";
 
 type StepData = {
   node: AutomationNode;
-  title: string;
+  // Its kind as the card's name ("Sync", "Founder", "When"), and what it
+  // acts on or how, muted under it (a Founder step's is its model).
+  head: string;
+  sub?: string;
+  text: string;
+  // What it works on, as logos before its text.
+  targets: { key: string; kind: TargetKind; connectorKind?: string }[];
   problem?: string;
   state?: StepState;
+  // How it went in the run shown, once it started.
+  step?: FoundryAutomationRunNode;
 };
 type StepNode = Node<StepData, "step">;
 
+/** The sides of each step an edge leaves from, where its handles show. */
+const OutSides = createContext<ReadonlyMap<string, ReadonlySet<Side>>>(
+  new Map(),
+);
+
+const TRIGGER_SUBS: Record<AutomationTrigger["kind"], string> = {
+  schedule: "On a schedule",
+  sync_finished: "After a sync",
+  load_ready: "A load is ready",
+  document_arrived: "Documents arrive",
+  generation_finished: "After a draft",
+  reviews_waiting: "Reviews wait",
+  manual: "By hand",
+};
+
+/** A step's card: its name, what it acts on, its text, how it went. */
 const StepCard = memo(function StepCard({
+  id,
   data,
   selected,
 }: NodeProps<StepNode>) {
-  const { node, title, problem, state } = data,
-    Icon = nodeIcon(node);
+  const { node, head, sub, text, targets, problem, state, step } = data,
+    Icon = nodeIcon(node),
+    out = useContext(OutSides).get(id);
   return (
     <div
       className={cx(
         "au-node",
         `au-node--${node.kind}`,
         state && `au-node--${state}`,
+        // In a run its text keeps to a line, over its cost and time.
+        state && "is-run",
         selected && "is-selected",
       )}
     >
       {/* A handle on each side, each where joins leave and arrive (the
-          flow's loose connection mode): an edge picks its sides. */}
+          flow's loose connection mode): an edge picks its sides. Those an
+          edge leaves from show as rings. */}
       {SIDES.map((side) => (
         <Handle
           key={side}
           id={side}
           type="source"
           position={SIDE_POSITIONS[side]}
+          className={cx(out?.has(side) && "is-out")}
         />
       ))}
       <div className="au-node-head">
         <span className="au-node-icon" aria-hidden>
-          <Icon size={13} />
+          <Icon size={15} />
         </span>
-        <span className="au-node-kind">{KIND_HEADS[node.kind]}</span>
+        <span className="au-node-names">
+          <span className="au-node-name">{head}</span>
+          <span className="au-node-sub">
+            {node.kind === "assistant" ? <FounderModel /> : sub}
+          </span>
+        </span>
         {state && (
-          <StatusDot
+          <StatusBadge
+            size="sm"
             status={STEP_STATUS[state].status}
             label={STEP_STATUS[state].label}
           />
         )}
       </div>
-      <p className="au-node-text">{title}</p>
+      <div className="au-node-body">
+        {targets.length > 0 && (
+          <span className="au-node-logos" aria-hidden>
+            {targets.slice(0, 3).map((t) => (
+              <TargetMark
+                key={t.key}
+                kind={t.kind}
+                connectorKind={t.connectorKind}
+                size={14}
+              />
+            ))}
+          </span>
+        )}
+        <p className="au-node-text">{text}</p>
+      </div>
       {problem && (
         <p className="au-node-problem">
           <CircleAlert size={12} aria-hidden />
           {problem}
         </p>
       )}
+      {/* What starts it takes no time and spends nothing. */}
+      {step &&
+        state &&
+        node.kind !== "trigger" &&
+        state !== "skipped" &&
+        state !== "blocked" && <StepFoot step={step} state={state} />}
     </div>
   );
 });
+
+/** The model Founder steps run on: the workspace's, from its AI setting. */
+function FounderModel() {
+  const { id: ws } = useWorkspace();
+  const ai = useQuery({ ...aiQuery(ws), retry: false });
+  return askModel(ai.data).model || "The workspace’s model";
+}
+
+/** A step's cost and how long it took, or has taken while it runs. */
+function StepFoot({
+  step,
+  state,
+}: {
+  step: FoundryAutomationRunNode;
+  state: StepState;
+}) {
+  const live = state === "running",
+    now = useNow(live ? 1000 : 60_000),
+    { start, end } = spanOf(step),
+    took =
+      start === undefined
+        ? undefined
+        : Math.max(0, (end ?? (live ? now : start)) - start),
+    usd = runUsd(step.usdMicros) > 0;
+  if (!usd && took === undefined) return null;
+  return (
+    <p className="au-node-foot">
+      {usd && <strong>{usdText(step.usdMicros)}</strong>}
+      {took !== undefined && <span>{clock(took)}</span>}
+    </p>
+  );
+}
+
+/** A step's name, what it acts on or how, and its text, as its card says them. */
+function cardWords(
+  n: AutomationNode,
+  names: Names,
+  email: boolean,
+): Pick<StepData, "head" | "sub" | "text"> {
+  const target = nodeTargets(n)[0],
+    targetName =
+      target && (names[target.kind](target.id) || UNNAMED_TARGET[target.kind]);
+  switch (n.kind) {
+    case "trigger":
+      return {
+        head: KIND_HEADS.trigger,
+        sub: TRIGGER_SUBS[n.config.kind],
+        text: cap(triggerText(n.config, names)),
+      };
+    case "action":
+      return {
+        head: USE_TEXT[n.config.operation],
+        sub: targetName,
+        text: stepTitle(n, names, email),
+      };
+    case "condition":
+      return {
+        head: KIND_HEADS.condition,
+        sub:
+          n.config.check === "answer"
+            ? "Checks the answer before it"
+            : "Checks a count",
+        text: stepTitle(n, names, email),
+      };
+    case "notify":
+      return {
+        head: email ? KIND_HEADS.notify : "Note",
+        sub: email ? "To you" : "In the run",
+        text: stepTitle(n, names, email),
+      };
+    case "assistant":
+      return { head: KIND_HEADS.assistant, text: stepTitle(n, names, email) };
+  }
+}
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 const NODE_TYPES = { step: StepCard };
 
 const SIDES: readonly Side[] = ["top", "right", "bottom", "left"];
@@ -133,7 +302,7 @@ const SIDE_POSITIONS: Record<Side, Position> = {
   left: Position.Left,
 };
 // A card's size until the canvas has measured it (automations.css .au-node).
-const CARD = { width: 248, height: 84 };
+const CARD = { width: 272, height: 96 };
 
 const ADDABLE: Exclude<Kind, "trigger">[] = [
   "assistant",
@@ -146,10 +315,14 @@ const FIT = { padding: 0.2, maxZoom: 1 };
 
 export type CanvasProps = {
   spec: AutomationSpec;
-  names: Names;
+  // The workspace's lists: what its steps' targets are called, and each
+  // connection's kind, for its logo.
+  lists: ReturnType<typeof useNames>;
   email: boolean;
-  // Each step's state in a run, to colour them.
+  // Each step's state in a run, to colour them, and the run, for each
+  // step's cost and time.
   states?: ReadonlyMap<string, StepState>;
+  run?: FoundryAutomationRun;
   selected?: string;
   onSelect?: (id: string | undefined) => void;
   // Set, the person edits the graph: every change to its steps comes back as
@@ -331,9 +504,10 @@ function Toolbar({
 
 function Canvas({
   spec,
-  names,
+  lists,
   email,
   states,
+  run,
   selected,
   onSelect,
   onChange,
@@ -347,23 +521,36 @@ function Canvas({
   const [mode, setMode] = useState<"select" | "pan">(
     editable ? "select" : "pan",
   );
+  const { names } = lists;
   const derived = useMemo<StepNode[]>(
     () =>
-      spec.nodes.map((n) => ({
-        id: n.id,
-        type: "step",
-        position: n.position,
-        selected: n.id === selected,
-        deletable: editable && n.kind !== "trigger",
-        ariaLabel: `${KIND_HEADS[n.kind]}: ${stepTitle(n, names, email, "brief")}`,
-        data: {
-          node: n,
-          title: stepTitle(n, names, email),
-          ...(editable && { problem: incomplete(n) }),
-          ...(states && { state: states.get(n.id) }),
-        },
-      })),
-    [spec, names, email, states, selected, editable],
+      spec.nodes.map((n) => {
+        const step = states && run?.nodes?.find((s) => s.nodeId === n.id);
+        return {
+          id: n.id,
+          type: "step",
+          position: n.position,
+          selected: n.id === selected,
+          deletable: editable && n.kind !== "trigger",
+          ariaLabel: `${KIND_HEADS[n.kind]}: ${stepTitle(n, names, email, "brief")}`,
+          data: {
+            node: n,
+            ...cardWords(n, names, email),
+            targets: nodeTargets(n).map((t) => ({
+              key: `${t.kind}:${t.id}`,
+              kind: t.kind,
+              ...(t.kind === "connector" && {
+                connectorKind: lists.connectors.find((c) => c.id === t.id)
+                  ?.kind,
+              }),
+            })),
+            ...(editable && { problem: incomplete(n) }),
+            ...(states && { state: states.get(n.id) }),
+            ...(step && { step }),
+          },
+        };
+      }),
+    [spec, lists, names, email, states, run, selected, editable],
   );
   // Dragging moves the canvas's own copy; the spec takes the place it ends
   // at. A spec that comes in mid-drag (a save of an earlier move landing)
@@ -389,12 +576,19 @@ function Canvas({
       ),
     [nodes],
   );
+  // Rounded elbows in a quiet stroke; the selected step's, and the way a
+  // run took, in the accent.
   const edges = useMemo<Edge[]>(
     () =>
       spec.edges.map((e) => {
         const from = boxes.get(e.from),
           to = boxes.get(e.to),
-          sides = from && to ? edgeSides(from, to) : undefined;
+          sides = from && to ? edgeSides(from, to) : undefined,
+          taken =
+            states?.get(e.from) === "succeeded" &&
+            states?.get(e.to) !== "waiting" &&
+            states?.get(e.to) !== "skipped",
+          near = !!selected && (e.from === selected || e.to === selected);
         return {
           id: `${e.from}->${e.to}`,
           source: e.from,
@@ -403,15 +597,21 @@ function Canvas({
             sourceHandle: sides.source,
             targetHandle: sides.target,
           }),
+          type: "smoothstep",
+          pathOptions: { borderRadius: 12, offset: 16 },
           deletable: editable,
-          markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            width: 14,
+            height: 14,
+            color:
+              taken || near ? "var(--hf-accent)" : "var(--hf-border-strong)",
+          },
           className: cx(
             "au-edge",
             e.branch && `au-edge--${e.branch}`,
-            states?.get(e.from) === "succeeded" &&
-              states?.get(e.to) !== "waiting" &&
-              states?.get(e.to) !== "skipped" &&
-              "is-taken",
+            taken && "is-taken",
+            near && "is-near",
           ),
           ...(e.branch && {
             label: e.branch === "true" ? "When met" : "Otherwise",
@@ -420,7 +620,21 @@ function Canvas({
           }),
         };
       }),
-    [spec, states, editable, boxes],
+    [spec, states, editable, boxes, selected],
+  );
+  const outSides = useMemo(
+    () =>
+      edges.reduce(
+        (out, e) =>
+          e.sourceHandle
+            ? out.set(
+                e.source,
+                new Set([...(out.get(e.source) ?? []), e.sourceHandle as Side]),
+              )
+            : out,
+        new Map<string, Set<Side>>(),
+      ),
+    [edges],
   );
   const select = mode === "select";
   return (
@@ -429,54 +643,56 @@ function Canvas({
       role="region"
       aria-label={label}
     >
-      <ReactFlow<StepNode, Edge>
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={NODE_TYPES}
-        colorMode={theme}
-        fitView
-        fitViewOptions={FIT}
-        minZoom={0.25}
-        maxZoom={1.5}
-        nodesDraggable={editable}
-        nodesConnectable={editable}
-        connectionMode={ConnectionMode.Loose}
-        elementsSelectable={!!onSelect}
-        // Select: a drag on the pane selects, the wheel or two fingers pan;
-        // pan: a drag on the pane moves it.
-        panOnDrag={select ? [1, 2] : true}
-        selectionOnDrag={select}
-        panOnScroll={select}
-        zoomOnPinch
-        deleteKeyCode={editable ? ["Backspace", "Delete"] : null}
-        onNodesChange={onNodesChange}
-        onNodeClick={(_, n) => onSelect?.(n.id)}
-        onPaneClick={() => onSelect?.(undefined)}
-        onNodeDragStart={() => {
-          dragging.current = true;
-        }}
-        onNodeDragStop={(_, _node, moved) => {
-          dragging.current = false;
-          if (onMove)
-            onMove(Object.fromEntries(moved.map((n) => [n.id, n.position])));
-          else setNodes(derived);
-        }}
-        onConnect={(c) => onChange?.(connect(spec, c.source, c.target))}
-        isValidConnection={(c) =>
-          editable && !cannotConnect(spec, c.source, c.target)
-        }
-        onDelete={({ nodes: gone, edges: cut }) =>
-          onChange?.(
-            removeSelection(
-              spec,
-              gone.map((n) => n.id),
-              cut.map((e) => ({ from: e.source, to: e.target })),
-            ),
-          )
-        }
-      >
-        <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
-      </ReactFlow>
+      <OutSides.Provider value={outSides}>
+        <ReactFlow<StepNode, Edge>
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={NODE_TYPES}
+          colorMode={theme}
+          fitView
+          fitViewOptions={FIT}
+          minZoom={0.25}
+          maxZoom={1.5}
+          nodesDraggable={editable}
+          nodesConnectable={editable}
+          connectionMode={ConnectionMode.Loose}
+          elementsSelectable={!!onSelect}
+          // Select: a drag on the pane selects, the wheel or two fingers pan;
+          // pan: a drag on the pane moves it.
+          panOnDrag={select ? [1, 2] : true}
+          selectionOnDrag={select}
+          panOnScroll={select}
+          zoomOnPinch
+          deleteKeyCode={editable ? ["Backspace", "Delete"] : null}
+          onNodesChange={onNodesChange}
+          onNodeClick={(_, n) => onSelect?.(n.id)}
+          onPaneClick={() => onSelect?.(undefined)}
+          onNodeDragStart={() => {
+            dragging.current = true;
+          }}
+          onNodeDragStop={(_, _node, moved) => {
+            dragging.current = false;
+            if (onMove)
+              onMove(Object.fromEntries(moved.map((n) => [n.id, n.position])));
+            else setNodes(derived);
+          }}
+          onConnect={(c) => onChange?.(connect(spec, c.source, c.target))}
+          isValidConnection={(c) =>
+            editable && !cannotConnect(spec, c.source, c.target)
+          }
+          onDelete={({ nodes: gone, edges: cut }) =>
+            onChange?.(
+              removeSelection(
+                spec,
+                gone.map((n) => n.id),
+                cut.map((e) => ({ from: e.source, to: e.target })),
+              ),
+            )
+          }
+        >
+          <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
+        </ReactFlow>
+      </OutSides.Provider>
       <Toolbar
         mode={mode}
         onMode={setMode}

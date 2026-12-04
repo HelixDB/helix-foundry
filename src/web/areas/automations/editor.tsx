@@ -987,9 +987,10 @@ function Editor({
         <AutomationCanvas
           key={tab === "runs" ? `run:${runId || ""}` : "steps"}
           spec={shownSpec}
-          names={lists.names}
+          lists={lists}
           email={email}
           states={states}
+          {...(states && run && { run })}
           selected={selected}
           onSelect={select}
           {...(canEditSteps &&
