@@ -279,7 +279,7 @@
 .dc-quote {
   padding: 6px 10px;
   border: 0;
-  border-left: 2px solid var(--hf-border-strong);
+  border-radius: var(--hf-radius-sm);
   background: var(--hf-sunken);
   color: var(--hf-text-2);
   font: inherit;
@@ -288,7 +288,7 @@
   cursor: pointer;
 }
 .dc-quote:hover {
-  border-left-color: var(--hf-accent);
+  background: var(--hf-hover);
   color: var(--hf-text);
 }
 .dc-review strong {
