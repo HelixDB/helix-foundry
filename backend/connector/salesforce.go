@@ -685,7 +685,7 @@ func (c *salesforceClient) read(ctx context.Context, table Table, cond string, w
 // more may follow; nil when the object holds no more.
 func (c *salesforceClient) page(ctx context.Context, object string, chunks [][]string, where, order string,
 	limit int) (rows []map[string]json.RawMessage, last map[string]json.RawMessage, err error) {
-	soql := fmt.Sprintf("SELECT %s FROM %s%s ORDER BY %s LIMIT %d", strings.Join(chunks[0], ", "), object, where, order, limit)
+	soql := fmt.Sprintf("SELECT %s FROM %s%s ORDER BY %s LIMIT %d", strings.Join(chunks[0], ","), object, where, order, limit)
 	rows, err = c.query(ctx, soql)
 	if err != nil {
 		return nil, nil, err
@@ -706,7 +706,7 @@ func (c *salesforceClient) page(ctx context.Context, object string, chunks [][]s
 		if len(rows) == 0 {
 			break
 		}
-		soql := fmt.Sprintf("SELECT %s FROM %s WHERE Id IN ('%s')", strings.Join(chunk, ", "), object, strings.Join(ids, "','"))
+		soql := fmt.Sprintf("SELECT %s FROM %s WHERE Id IN ('%s')", strings.Join(chunk, ","), object, strings.Join(ids, "','"))
 		more, err := c.query(ctx, soql)
 		if err != nil {
 			return nil, nil, err
