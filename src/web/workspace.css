@@ -50,46 +50,47 @@
   /* The height of what sits above the shell: shell.css's .hf-banner sets it. */
   --hf-shell-top: 0px;
 
-  /* Neutral surfaces, black ink and the landing page's mint (#85ed75 in
-     dark; a deeper green here, for contrast on white). */
-  --hf-bg: #fbfbfb;
-  --hf-surface: #fbfbfb;
+  /* helix-website's landing palette: cream surfaces, warm brown ink, hairlines
+     and its orange (#ff5c01; #ff7a2e on the dark set's warm browns). Text on an
+     orange fill is the dark ink: white on it is under 4.5:1. */
+  --hf-bg: #fdfcf9;
+  --hf-surface: #fdfcf9;
   --hf-raised: #ffffff;
-  --hf-sunken: #f3f3f3;
-  --hf-sidebar: #fbfbfb;
-  --hf-hover: #efefef;
-  --hf-selected: #e8e8e8;
-  --hf-overlay: rgba(14, 14, 14, 0.32);
-  --hf-border: #e4e4e4;
-  --hf-border-strong: #d2d2d2;
-  --hf-text: #111111;
-  --hf-text-2: #3d3d3d;
+  --hf-sunken: #f7f4ee;
+  --hf-sidebar: #fdfcf9;
+  --hf-hover: #f2ede3;
+  --hf-selected: #ebe4d6;
+  --hf-overlay: rgba(23, 20, 15, 0.32);
+  --hf-border: #e4dac6;
+  --hf-border-strong: #cdbfa3;
+  --hf-text: #2b241b;
+  --hf-text-2: #4a4135;
   /* Secondary text; 4.5:1 or better on every surface, hover and selected. */
-  --hf-muted: #646464;
+  --hf-muted: #685c48;
   /* Icons, borders and decoration only: too light for text. */
-  --hf-faint: #9e9e9e;
-  --hf-ink: #0e0e0e;
-  --hf-ink-hover: #2b2b2b;
-  --hf-on-ink: #ffffff;
+  --hf-faint: #a3967d;
+  --hf-ink: #17140f;
+  --hf-ink-hover: #3a3125;
+  --hf-on-ink: #fdfcf9;
   --hf-field: #ffffff;
   /* 3:1 or better against every surface. */
-  --hf-focus: #2e8424;
+  --hf-focus: #c2410c;
 
-  --hf-accent: #3a9c2e;
-  --hf-accent-strong: #2e8424;
-  --hf-accent-soft: #e9f7e5;
-  --hf-accent-border: #bfe5b6;
-  --hf-accent-text: #276b1e;
+  --hf-accent: #ff5c01;
+  --hf-accent-strong: #e65200;
+  --hf-accent-soft: #fdebdd;
+  --hf-accent-border: #f6c3a0;
+  --hf-accent-text: #a03408;
 
   --hf-success: #3a9c2e;
   --hf-success-soft: #e9f7e5;
   --hf-success-text: #276b1e;
   --hf-warning: #c99a3e;
   --hf-warning-soft: #f6efdd;
-  --hf-warning-text: #87662e;
-  --hf-danger: #b5503b;
-  --hf-danger-soft: #f7e9e4;
-  --hf-danger-text: #a44a36;
+  --hf-warning-text: #7f5d22;
+  --hf-danger: #b8322a;
+  --hf-danger-soft: #f9e5e2;
+  --hf-danger-text: #a3271f;
   /* Text on solid danger fills (buttons, error toasts). */
   --hf-on-danger: #ffffff;
   --hf-info: #4f82b3;
@@ -97,11 +98,11 @@
   --hf-info-text: #36608a;
 
   /* Categorical chart palette, in order. */
-  --hf-chart-1: #3a9c2e;
+  --hf-chart-1: #ff5c01;
   --hf-chart-2: #4f82b3;
-  --hf-chart-3: #c99a3e;
+  --hf-chart-3: #3a9c2e;
   --hf-chart-4: #8a6fb0;
-  --hf-chart-5: #c85a43;
+  --hf-chart-5: #c99a3e;
   --hf-chart-6: #6f7a4f;
   /* A workflow run's verdict: how much the ontology helped, from helped
      (two clearly different greens) through marginal (grey) and unused
@@ -123,70 +124,72 @@
   --hf-type-7: #4a3aa7;
   --hf-type-8: #e34948;
 
-  --hf-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --hf-shadow-2: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.06);
-  --hf-shadow-3: 0 2px 6px rgba(0, 0, 0, 0.06), 0 24px 64px rgba(0, 0, 0, 0.14);
+  --hf-shadow-1: 0 1px 2px rgba(23, 20, 15, 0.05);
+  --hf-shadow-2:
+    0 1px 2px rgba(23, 20, 15, 0.05), 0 8px 24px rgba(23, 20, 15, 0.07);
+  --hf-shadow-3:
+    0 2px 6px rgba(23, 20, 15, 0.07), 0 24px 64px rgba(23, 20, 15, 0.15);
 
   /* Text and icons on a solid accent fill (buttons, done marks). */
-  --hf-on-accent: #08210a;
+  --hf-on-accent: #17140f;
   /* The tile behind connector logos. */
   --hf-logo-bg: #ffffff;
   /* One-off shadows mix this with transparency. */
-  --hf-shadow-color: #000000;
+  --hf-shadow-color: #17140f;
   /* Dark popovers (schema tips): their surface and text. */
-  --hf-tooltip: #1a1a1a;
-  --hf-on-tooltip: #f2f2f2;
-  --hf-on-tooltip-2: #cfcfcf;
-  --hf-on-tooltip-muted: #ababab;
-  --hf-on-tooltip-accent: #a3f396;
+  --hf-tooltip: #211d18;
+  --hf-on-tooltip: #fdfbf0;
+  --hf-on-tooltip-2: #d9ceb8;
+  --hf-on-tooltip-muted: #a99d86;
+  --hf-on-tooltip-accent: #ff9a5c;
   --hf-on-tooltip-warning: #eccb88;
 
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --hf-bg: #0e0e0e;
-    --hf-surface: #0e0e0e;
-    --hf-raised: #151515;
-    --hf-sunken: #101010;
-    --hf-sidebar: #0e0e0e;
-    --hf-hover: #1c1c1c;
-    --hf-selected: #222222;
-    --hf-overlay: rgba(0, 0, 0, 0.6);
-    --hf-border: #2a2a2a;
-    --hf-border-strong: #3a3a3a;
-    --hf-text: #ededed;
-    --hf-text-2: #bbbbbb;
-    --hf-muted: #8f8f8f;
-    --hf-faint: #707070;
-    --hf-ink: #ffffff;
-    --hf-ink-hover: #d9d9d9;
-    --hf-on-ink: #0e0e0e;
-    --hf-field: #121212;
-    --hf-focus: #85ed75;
-    --hf-accent: #85ed75;
-    --hf-accent-strong: #a3f396;
-    --hf-accent-soft: #1b2a19;
-    --hf-accent-border: #2c4a27;
-    --hf-accent-text: #85ed75;
+    --hf-bg: #171410;
+    --hf-surface: #171410;
+    --hf-raised: #211d18;
+    --hf-sunken: #1b1814;
+    --hf-sidebar: #171410;
+    --hf-hover: #2a251f;
+    --hf-selected: #322c25;
+    --hf-overlay: rgba(10, 8, 6, 0.6);
+    --hf-border: #3a332a;
+    --hf-border-strong: #5c5143;
+    --hf-text: #efe5cf;
+    --hf-text-2: #cbbd9f;
+    --hf-muted: #a59779;
+    --hf-faint: #857860;
+    --hf-ink: #fdfbf0;
+    --hf-ink-hover: #ebd9af;
+    --hf-on-ink: #171410;
+    --hf-field: #1c1915;
+    --hf-focus: #ff7a2e;
+    --hf-accent: #ff7a2e;
+    --hf-accent-strong: #ff9a5c;
+    --hf-accent-soft: #36210f;
+    --hf-accent-border: #5e3417;
+    --hf-accent-text: #ff9152;
     --hf-success: #85ed75;
     --hf-success-soft: #1b2a19;
     --hf-success-text: #85ed75;
     --hf-warning: #e0b35a;
     --hf-warning-soft: #2e2614;
     --hf-warning-text: #eac77f;
-    --hf-danger: #e47a62;
-    --hf-danger-soft: #331b16;
-    --hf-danger-text: #f0a08d;
-    --hf-on-danger: #1a1b16;
+    --hf-danger: #ef6b5f;
+    --hf-danger-soft: #361a17;
+    --hf-danger-text: #f5a39a;
+    --hf-on-danger: #17140f;
     --hf-info: #74a6d8;
     --hf-info-soft: #16212e;
     --hf-info-text: #a3c6ea;
-    --hf-chart-1: #85ed75;
+    --hf-chart-1: #ff7a2e;
     --hf-chart-2: #74a6d8;
-    --hf-chart-3: #e0b35a;
+    --hf-chart-3: #85ed75;
     --hf-chart-4: #a98fd0;
-    --hf-chart-5: #e47a62;
+    --hf-chart-5: #e0b35a;
     --hf-chart-6: #a3ad7e;
     --hf-verdict-essential: #85ed75;
     --hf-verdict-helpful: #3e8a50;
@@ -201,66 +204,67 @@
     --hf-type-6: #008300;
     --hf-type-7: #9085e9;
     --hf-type-8: #e66767;
-    --hf-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --hf-shadow-2: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.45);
+    --hf-shadow-1: 0 1px 2px rgba(10, 8, 6, 0.4);
+    --hf-shadow-2:
+      0 1px 2px rgba(10, 8, 6, 0.4), 0 8px 24px rgba(10, 8, 6, 0.45);
     --hf-shadow-3:
-      0 2px 6px rgba(0, 0, 0, 0.45), 0 24px 64px rgba(0, 0, 0, 0.7);
+      0 2px 6px rgba(10, 8, 6, 0.45), 0 24px 64px rgba(10, 8, 6, 0.7);
 
-    --hf-logo-bg: #1a1a1a;
-    --hf-shadow-color: #000000;
-    --hf-tooltip: #1c1c1c;
-    --hf-on-tooltip: #f2f2f2;
-    --hf-on-tooltip-2: #cfcfcf;
-    --hf-on-tooltip-muted: #ababab;
-    --hf-on-tooltip-accent: #a3f396;
+    --hf-logo-bg: #211d18;
+    --hf-shadow-color: #0a0806;
+    --hf-tooltip: #2a251f;
+    --hf-on-tooltip: #fdfbf0;
+    --hf-on-tooltip-2: #d9ceb8;
+    --hf-on-tooltip-muted: #ab9f88;
+    --hf-on-tooltip-accent: #ff9a5c;
     --hf-on-tooltip-warning: #eccb88;
 
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --hf-bg: #0e0e0e;
-  --hf-surface: #0e0e0e;
-  --hf-raised: #151515;
-  --hf-sunken: #101010;
-  --hf-sidebar: #0e0e0e;
-  --hf-hover: #1c1c1c;
-  --hf-selected: #222222;
-  --hf-overlay: rgba(0, 0, 0, 0.6);
-  --hf-border: #2a2a2a;
-  --hf-border-strong: #3a3a3a;
-  --hf-text: #ededed;
-  --hf-text-2: #bbbbbb;
-  --hf-muted: #8f8f8f;
-  --hf-faint: #707070;
-  --hf-ink: #ffffff;
-  --hf-ink-hover: #d9d9d9;
-  --hf-on-ink: #0e0e0e;
-  --hf-field: #121212;
-  --hf-focus: #85ed75;
-  --hf-accent: #85ed75;
-  --hf-accent-strong: #a3f396;
-  --hf-accent-soft: #1b2a19;
-  --hf-accent-border: #2c4a27;
-  --hf-accent-text: #85ed75;
+  --hf-bg: #171410;
+  --hf-surface: #171410;
+  --hf-raised: #211d18;
+  --hf-sunken: #1b1814;
+  --hf-sidebar: #171410;
+  --hf-hover: #2a251f;
+  --hf-selected: #322c25;
+  --hf-overlay: rgba(10, 8, 6, 0.6);
+  --hf-border: #3a332a;
+  --hf-border-strong: #5c5143;
+  --hf-text: #efe5cf;
+  --hf-text-2: #cbbd9f;
+  --hf-muted: #a59779;
+  --hf-faint: #857860;
+  --hf-ink: #fdfbf0;
+  --hf-ink-hover: #ebd9af;
+  --hf-on-ink: #171410;
+  --hf-field: #1c1915;
+  --hf-focus: #ff7a2e;
+  --hf-accent: #ff7a2e;
+  --hf-accent-strong: #ff9a5c;
+  --hf-accent-soft: #36210f;
+  --hf-accent-border: #5e3417;
+  --hf-accent-text: #ff9152;
   --hf-success: #85ed75;
   --hf-success-soft: #1b2a19;
   --hf-success-text: #85ed75;
   --hf-warning: #e0b35a;
   --hf-warning-soft: #2e2614;
   --hf-warning-text: #eac77f;
-  --hf-danger: #e47a62;
-  --hf-danger-soft: #331b16;
-  --hf-danger-text: #f0a08d;
-  --hf-on-danger: #1a1b16;
+  --hf-danger: #ef6b5f;
+  --hf-danger-soft: #361a17;
+  --hf-danger-text: #f5a39a;
+  --hf-on-danger: #17140f;
   --hf-info: #74a6d8;
   --hf-info-soft: #16212e;
   --hf-info-text: #a3c6ea;
-  --hf-chart-1: #85ed75;
+  --hf-chart-1: #ff7a2e;
   --hf-chart-2: #74a6d8;
-  --hf-chart-3: #e0b35a;
+  --hf-chart-3: #85ed75;
   --hf-chart-4: #a98fd0;
-  --hf-chart-5: #e47a62;
+  --hf-chart-5: #e0b35a;
   --hf-chart-6: #a3ad7e;
   --hf-verdict-essential: #85ed75;
   --hf-verdict-helpful: #3e8a50;
@@ -275,17 +279,18 @@
   --hf-type-6: #008300;
   --hf-type-7: #9085e9;
   --hf-type-8: #e66767;
-  --hf-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --hf-shadow-2: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.45);
-  --hf-shadow-3: 0 2px 6px rgba(0, 0, 0, 0.45), 0 24px 64px rgba(0, 0, 0, 0.7);
+  --hf-shadow-1: 0 1px 2px rgba(10, 8, 6, 0.4);
+  --hf-shadow-2: 0 1px 2px rgba(10, 8, 6, 0.4), 0 8px 24px rgba(10, 8, 6, 0.45);
+  --hf-shadow-3:
+    0 2px 6px rgba(10, 8, 6, 0.45), 0 24px 64px rgba(10, 8, 6, 0.7);
 
-  --hf-logo-bg: #1a1a1a;
-  --hf-shadow-color: #000000;
-  --hf-tooltip: #1c1c1c;
-  --hf-on-tooltip: #f2f2f2;
-  --hf-on-tooltip-2: #cfcfcf;
-  --hf-on-tooltip-muted: #ababab;
-  --hf-on-tooltip-accent: #a3f396;
+  --hf-logo-bg: #211d18;
+  --hf-shadow-color: #0a0806;
+  --hf-tooltip: #2a251f;
+  --hf-on-tooltip: #fdfbf0;
+  --hf-on-tooltip-2: #d9ceb8;
+  --hf-on-tooltip-muted: #ab9f88;
+  --hf-on-tooltip-accent: #ff9a5c;
   --hf-on-tooltip-warning: #eccb88;
 
   color-scheme: dark;

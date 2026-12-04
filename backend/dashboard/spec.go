@@ -369,7 +369,7 @@ func CanonicalQuery(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, err
 	}
 	if err := schema.Validate(instance); err != nil {
-		return nil, fmt.Errorf("not a Query of the read contract (helix_foundry_read_guide gives its schema): %w", err)
+		return nil, fmt.Errorf("not a Query of the read contract (helix_foundry_read_guide with kind \"query\" gives its schema): %w", err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
