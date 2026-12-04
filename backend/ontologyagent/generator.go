@@ -675,8 +675,10 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 	type table struct {
 		connectorName string
 		pin           model.FoundryLoadSource
-		// row is the table's stored discovery, read only when pins is empty:
-		// a generation's tables carry what it declares, a load's don't.
+		// row is the table's stored discovery, kept only for a generation's
+		// (Sources': no pins, no record) tables of a database connector: what
+		// a database declares, not what a connector's code or a file's data
+		// says. A load's tables carry none.
 		row *model.ConnectorTable
 	}
 	names, descriptions := map[string]string{}, map[string]string{}
@@ -701,11 +703,16 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 		if err != nil {
 			return nil, nil, retry(fmt.Errorf("list connector %s tables: %w", conn.ID, err))
 		}
+		declares := record == nil && (conn.Kind == "postgres" || conn.Kind == "mysql")
 		for _, row := range rows {
-			synced[[2]string{conn.ID, row.TableName}] = table{conn.Name, model.FoundryLoadSource{
+			t := table{conn.Name, model.FoundryLoadSource{
 				ConnectorID: conn.ID, Table: row.TableName, S3Key: row.S3Key,
 				SyncID: row.SyncID, SyncedAt: row.SyncedAt.UTC(), ChangeSeq: row.ChangeSeq,
-			}, row}
+			}, nil}
+			if declares {
+				t.row = row
+			}
+			synced[[2]string{conn.ID, row.TableName}] = t
 		}
 	}
 	out := []Source{} // never nil: the contract takes an array, empty for a version drafted from documents alone
