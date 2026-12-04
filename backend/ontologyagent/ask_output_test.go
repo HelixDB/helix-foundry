@@ -13,14 +13,17 @@ func TestDecodeQueryOutput(t *testing.T) {
 	for raw, want := range map[string]QueryOutput{
 		`{"kind":"rows","rows":[{"cells":[1,{"untrusted":"x"}],"edges":[]}],"total":3,"cut":"rows past 1"}`: RowsOutput{
 			Rows: []OutputRow{{Cells: []json.RawMessage{json.RawMessage(`1`), json.RawMessage(`{"untrusted":"x"}`)}, Edges: []json.RawMessage{}}}, Total: 3, Cut: "rows past 1"},
-		`{"kind":"rows","rows":[],"total":0}`:                       RowsOutput{Rows: []OutputRow{}},
-		`{"kind":"count","count":12}`:                               CountOutput{Count: 12},
-		`{"kind":"aggregate","value":2.5,"values":4,"skipped":1}`:   AggregateOutput{Value: &half, Values: 4, Skipped: 1},
-		`{"kind":"aggregate","value":null,"values":0,"cut":"some"}`: AggregateOutput{Cut: "some"},
+		`{"kind":"rows","rows":[],"total":0}`:                            RowsOutput{Rows: []OutputRow{}},
+		`{"kind":"count","count":12}`:                                    CountOutput{Count: 12},
+		`{"kind":"aggregate","value":2.5,"values":4,"skipped":1}`:        AggregateOutput{Value: &half, Values: 4, Skipped: 1},
+		`{"kind":"aggregate","value":null,"values":0,"cut":"some"}`:      AggregateOutput{Cut: "some"},
+		`{"kind":"aggregate","value":"2026-03-14T08:30:00Z","values":3}`: AggregateOutput{Time: "2026-03-14T08:30:00Z", Values: 3},
 		`{"kind":"group_count","groups":[{"value":null,"count":3}],"total_groups":5}`: GroupCountOutput{
 			Groups: []GroupCount{{Value: json.RawMessage(`null`), Count: 3}}, TotalGroups: 5},
 		`{"kind":"grouped_aggregate","groups":[{"value":"a","aggregate":2.5,"values":2,"skipped":1},{"value":"b","aggregate":null,"values":0}],"total_groups":2}`: GroupedAggregateOutput{
 			Groups: []GroupAggregate{{Value: json.RawMessage(`"a"`), Aggregate: &half, Values: 2, Skipped: 1}, {Value: json.RawMessage(`"b"`), Values: 0}}, TotalGroups: 2},
+		`{"kind":"grouped_aggregate","groups":[{"value":"2026-Q1","aggregate":"2026-03","values":2},{"value":null,"aggregate":null,"values":0}],"total_groups":2}`: GroupedAggregateOutput{
+			Groups: []GroupAggregate{{Value: json.RawMessage(`"2026-Q1"`), Time: "2026-03", Values: 2}, {Value: json.RawMessage(`null`)}}, TotalGroups: 2},
 	} {
 		got, err := DecodeQueryOutput(json.RawMessage(raw))
 		if err != nil {
@@ -35,11 +38,11 @@ func TestDecodeQueryOutput(t *testing.T) {
 	for _, raw := range []string{
 		`[]`, `{"kind":"table"}`, `{}`, `{"kind":"count"}`, `{"kind":"count","count":-1}`, `{"kind":"count","count":1,"cut":3}`,
 		`{"kind":"rows","total":1}`, `{"kind":"rows","rows":[]}`, rows, `{"kind":"rows","rows":[{"cells":[]}],"total":1}`,
-		`{"kind":"aggregate","values":1}`, `{"kind":"aggregate","value":"1","values":1}`, `{"kind":"aggregate","value":1}`,
+		`{"kind":"aggregate","values":1}`, `{"kind":"aggregate","value":"","values":1}`, `{"kind":"aggregate","value":true,"values":1}`, `{"kind":"aggregate","value":1}`,
 		`{"kind":"group_count","total_groups":1}`, `{"kind":"group_count","groups":[]}`, groups,
 		`{"kind":"group_count","groups":[{"count":1}],"total_groups":1}`, `{"kind":"group_count","groups":[{"value":1}],"total_groups":1}`,
 		`{"kind":"grouped_aggregate","groups":[{"value":1,"values":1}],"total_groups":1}`,
-		`{"kind":"grouped_aggregate","groups":[{"value":1,"aggregate":"x","values":1}],"total_groups":1}`,
+		`{"kind":"grouped_aggregate","groups":[{"value":1,"aggregate":{"t":"x"},"values":1}],"total_groups":1}`,
 		`{"kind":"grouped_aggregate","groups":[{"value":1,"aggregate":1}],"total_groups":1}`,
 	} {
 		if _, err := DecodeQueryOutput(json.RawMessage(raw)); err == nil {

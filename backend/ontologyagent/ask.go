@@ -730,11 +730,15 @@ type CountOutput struct {
 	Cut   string
 }
 
-// AggregateOutput is an aggregate over a position's entities: nil for a
-// mean, least or greatest of no values; over Values values, Skipped of the
-// entities having had no value of a computed measure.
+// AggregateOutput is an aggregate over a position's entities: Value nil for
+// a mean, least or greatest of no values; over Values values, Skipped of the
+// entities having had no value of a computed measure. The least or greatest
+// of a date or datetime property is Time, the time as the agent wrote it (a
+// date at its precision, a datetime in RFC 3339 UTC), with Value nil; Time
+// is empty for every other aggregate.
 type AggregateOutput struct {
 	Value   *float64
+	Time    string
 	Values  uint64
 	Skipped uint64
 	Cut     string
@@ -762,10 +766,12 @@ type GroupedAggregateOutput struct {
 }
 
 // GroupAggregate is one group's value, as written (null for none), and its
-// aggregate (nil as AggregateOutput's) over Values values.
+// aggregate over Values values: Aggregate nil as AggregateOutput's Value,
+// and Time, a least or greatest time, as AggregateOutput's.
 type GroupAggregate struct {
 	Value     json.RawMessage
 	Aggregate *float64
+	Time      string
 	Values    uint64
 	Skipped   uint64
 }
@@ -806,10 +812,15 @@ func DecodeQueryOutput(raw json.RawMessage) (QueryOutput, error) {
 	if err := json.Unmarshal(raw, &o); err != nil {
 		return nil, err
 	}
-	// number is a field that is there, a number or null.
-	number := func(raw json.RawMessage) (*float64, bool) {
+	// aggregate is a field that is there, a number, null or a time (a
+	// string not empty), the only things an aggregate's value is.
+	aggregate := func(raw json.RawMessage) (*float64, string, bool) {
 		var n *float64
-		return n, len(raw) > 0 && json.Unmarshal(raw, &n) == nil
+		if len(raw) > 0 && json.Unmarshal(raw, &n) == nil {
+			return n, "", true
+		}
+		var at string
+		return nil, at, json.Unmarshal(raw, &at) == nil && at != ""
 	}
 	switch o.Kind {
 	case "rows":
@@ -830,11 +841,11 @@ func DecodeQueryOutput(raw json.RawMessage) (QueryOutput, error) {
 		}
 		return CountOutput{Count: *o.Count, Cut: o.Cut}, nil
 	case "aggregate":
-		value, ok := number(o.Value)
+		value, at, ok := aggregate(o.Value)
 		if !ok || o.Values == nil {
 			return nil, errors.New("an aggregate lacks its value or values")
 		}
-		return AggregateOutput{Value: value, Values: *o.Values, Skipped: o.Skipped, Cut: o.Cut}, nil
+		return AggregateOutput{Value: value, Time: at, Values: *o.Values, Skipped: o.Skipped, Cut: o.Cut}, nil
 	case "group_count", "grouped_aggregate":
 		if o.Groups == nil || o.TotalGroups == nil || len(*o.Groups) > maxOutputGroups {
 			return nil, fmt.Errorf("%s is not at most %d groups and their total", o.Kind, maxOutputGroups)
@@ -842,10 +853,10 @@ func DecodeQueryOutput(raw json.RawMessage) (QueryOutput, error) {
 		counts := GroupCountOutput{Groups: make([]GroupCount, 0, len(*o.Groups)), TotalGroups: *o.TotalGroups, Cut: o.Cut}
 		aggregates := GroupedAggregateOutput{Groups: make([]GroupAggregate, 0, len(*o.Groups)), TotalGroups: *o.TotalGroups, Cut: o.Cut}
 		for i, g := range *o.Groups {
-			aggregate, isNumber := number(g.Aggregate)
+			value, at, isAggregate := aggregate(g.Aggregate)
 			whole := len(g.Value) > 0 && g.Count != nil
 			if o.Kind == "grouped_aggregate" {
-				whole = len(g.Value) > 0 && isNumber && g.Values != nil
+				whole = len(g.Value) > 0 && isAggregate && g.Values != nil
 			}
 			if !whole {
 				return nil, fmt.Errorf("%s group %d is not whole", o.Kind, i)
@@ -853,7 +864,7 @@ func DecodeQueryOutput(raw json.RawMessage) (QueryOutput, error) {
 			if o.Kind == "group_count" {
 				counts.Groups = append(counts.Groups, GroupCount{Value: g.Value, Count: *g.Count})
 			} else {
-				aggregates.Groups = append(aggregates.Groups, GroupAggregate{Value: g.Value, Aggregate: aggregate, Values: *g.Values, Skipped: g.Skipped})
+				aggregates.Groups = append(aggregates.Groups, GroupAggregate{Value: g.Value, Aggregate: value, Time: at, Values: *g.Values, Skipped: g.Skipped})
 			}
 		}
 		if o.Kind == "group_count" {
