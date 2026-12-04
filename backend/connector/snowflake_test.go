@@ -495,6 +495,21 @@ func TestSnowflakeDiscover(t *testing.T) {
 		}
 	})
 
+	// Objects made unquoted are stored in upper case: a database and schema
+	// typed in lower case name them, not a quoted lower-case one.
+	t.Run("reads names typed in lower case as Snowflake stores them", func(t *testing.T) {
+		f := newSnowflakeFake(t)
+		snowflakeShop(f)
+		kind := snowflakeKindFor(t, f.serve(), Guard{AllowPrivate: true})
+		d, err := kind.Discover(ctx, snowflakeSource(t, kind, `{"account":"myorg-myaccount","user":"foundry","warehouse":"W","database":"db","schemas":["sales"]}`))
+		if err != nil || len(d.Unavailable) != 0 || !slices.Equal(tableNames(d), []string{"SALES.AUDIT", "SALES.CUSTOMERS", "SALES.ORDERS"}) {
+			t.Fatalf("Discover = (%v, %v, %v)", tableNames(d), d.Unavailable, err)
+		}
+		if !strings.Contains(f.statements[0], `FROM "DB".INFORMATION_SCHEMA.TABLES`) {
+			t.Fatalf("statement = %s", f.statements[0])
+		}
+	})
+
 	t.Run("reads an empty account", func(t *testing.T) {
 		f := newSnowflakeFake(t)
 		kind := snowflakeKindFor(t, f.serve(), Guard{AllowPrivate: true})
@@ -530,6 +545,9 @@ func TestSnowflakeDiscover(t *testing.T) {
 		`"cursor_columns":{"SALES.ORDERS":"TOTAL"}`: "is NUMBER(38,2); choose a timestamp",
 		`"cursor_columns":{"SALES.ORDERS":"NOPE"}`:  "has no column NOPE",
 		`"cursor_columns":{"SALES.GONE":"ID"}`:      "not in the schemas read",
+		// A keyless table can't be followed, so its cursor column would lift
+		// the six-hour floor while every sync still scanned it in full.
+		`"tables":["SALES.AUDIT"],"cursor_columns":{"SALES.AUDIT":"AT"}`: "has no primary key",
 	} {
 		t.Run("rejects "+settings, func(t *testing.T) {
 			f := newSnowflakeFake(t)
@@ -770,6 +788,16 @@ func TestSnowflakePrepare(t *testing.T) {
 	if err != nil || string(got) != want {
 		t.Fatalf("Prepare = (%s, %v)", got, err)
 	}
+	// Names fold as Snowflake folds them typed in SQL: unquoted in upper
+	// case, quoted exactly, anything SQL would have to quote as typed.
+	got, err = kind.Prepare(Source{Secret: secret, Settings: json.RawMessage(
+		`{"account":"a","user":"u","warehouse":"w","database":"analytics","schemas":["sales","\"Mixed\"","my-schema"],` +
+			`"tables":["sales.orders","\"Mixed\".\"Say \"\"hi\"\"\""],"cursor_columns":{"sales.orders":"updated_at"}}`)})
+	want = `{"account":"a","user":"u","warehouse":"w","database":"ANALYTICS","schemas":["SALES","Mixed","my-schema"],` +
+		`"tables":["SALES.ORDERS","Mixed.Say \"hi\""],"cursor_columns":{"SALES.ORDERS":"UPDATED_AT"}}`
+	if err != nil || string(got) != want {
+		t.Fatalf("Prepare = (%s, %v)", got, err)
+	}
 	ec, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	ecDER, _ := x509.MarshalPKCS8PrivateKey(ec)
 	_, short := snowflakePEM(1024)
@@ -917,7 +945,9 @@ func TestSnowflakeChanges(t *testing.T) {
 		snowflakeShop(f)
 		kind, r := reader(t, f)
 		src := snowflakeSource(t, kind, snowflakeSettings+`,"cursor_columns":{"SALES.ORDERS":"ID","SALES.AUDIT":"AT"}}`)
-		tables := discover(t, kind, src)
+		// Discover refuses AUDIT's cursor, as it has no key; a key dropped
+		// after setup still reads it in full.
+		tables := discover(t, kind, snowflakeSource(t, kind, snowflakeSettings+`,"cursor_columns":{"SALES.ORDERS":"ID"}}`))
 		for name, cursor := range map[string]string{
 			"new":        `{"tables":{}}`,
 			"changed":    `{"tables":{"SALES.ORDERS":{"column":"CUSTOMER_ID","after":"1"},"SALES.AUDIT":{"column":"BODY"}}}`,

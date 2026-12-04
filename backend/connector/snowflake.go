@@ -83,8 +83,9 @@ func (k *snowflakeKind) Name() string        { return "snowflake" }
 func (k *snowflakeKind) DisplayName() string { return "Snowflake" }
 
 // Prepare checks the settings and the key without dialing. The account may
-// be pasted as its URL; names are kept as typed, since Snowflake compares
-// unquoted names in upper case and quoted ones exactly.
+// be pasted as its URL. The database, schema, table and cursor column names
+// are folded as Snowflake folds them (snowflakeName), since every statement
+// quotes them and binds them exactly.
 func (k *snowflakeKind) Prepare(src Source) (json.RawMessage, error) {
 	var s SnowflakeSettings
 	if err := json.Unmarshal(orEmpty(src.Settings), &s); err != nil {
@@ -93,7 +94,7 @@ func (k *snowflakeKind) Prepare(src Source) (json.RawMessage, error) {
 	account := strings.ToLower(strings.TrimSpace(s.Account))
 	account = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(account, "/"), "https://"), ".snowflakecomputing.com")
 	s.Account, s.User, s.Role = account, strings.TrimSpace(s.User), strings.TrimSpace(s.Role)
-	s.Warehouse, s.Database = strings.TrimSpace(s.Warehouse), strings.TrimSpace(s.Database)
+	s.Warehouse, s.Database = strings.TrimSpace(s.Warehouse), snowflakeName(strings.TrimSpace(s.Database))
 	switch {
 	case !snowflakeAccountRE.MatchString(s.Account):
 		return nil, invalid("enter the account identifier, such as myorg-myaccount (Admin › Accounts in Snowsight)")
@@ -107,8 +108,8 @@ func (k *snowflakeKind) Prepare(src Source) (json.RawMessage, error) {
 	if _, err := snowflakeKey(src.Secret); err != nil {
 		return nil, err
 	}
-	s.Schemas = trimmedSet(s.Schemas)
-	s.Tables = trimmedSet(s.Tables)
+	s.Schemas = trimmedSet(s.Schemas, snowflakeName)
+	s.Tables = trimmedSet(s.Tables, snowflakeTable)
 	for _, t := range s.Tables {
 		schema, _, ok := strings.Cut(t, ".")
 		switch {
@@ -120,7 +121,7 @@ func (k *snowflakeKind) Prepare(src Source) (json.RawMessage, error) {
 	}
 	cursors := map[string]string{}
 	for table, column := range s.CursorColumns {
-		table, column = strings.TrimSpace(table), strings.TrimSpace(column)
+		table, column = snowflakeTable(strings.TrimSpace(table)), snowflakeName(strings.TrimSpace(column))
 		switch {
 		case table == "" || column == "":
 		case len(s.Tables) > 0 && !slices.Contains(s.Tables, table):
@@ -136,15 +137,48 @@ func (k *snowflakeKind) Prepare(src Source) (json.RawMessage, error) {
 	return json.Marshal(s)
 }
 
-// trimmedSet is names trimmed, without blanks or repeats, in order.
-func trimmedSet(names []string) []string {
+// trimmedSet is names trimmed and folded, without blanks or repeats, in order.
+func trimmedSet(names []string, fold func(string) string) []string {
 	var out []string
 	for _, n := range names {
-		if n = strings.TrimSpace(n); n != "" && !slices.Contains(out, n) {
+		if n = fold(strings.TrimSpace(n)); n != "" && !slices.Contains(out, n) {
 			out = append(out, n)
 		}
 	}
 	return out
+}
+
+// snowflakeUnquotedRE is an identifier Snowflake reads unquoted, and so
+// stores in upper case.
+var snowflakeUnquotedRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$]*$`)
+
+// snowflakeName is a name as Snowflake stores it, as SQL would read it
+// typed: one in double quotes is exactly what they hold (a doubled quote
+// one quote), one that reads unquoted is in upper case (sales is SALES), and
+// any other, which SQL would have to quote, is kept as typed. Every
+// statement quotes the result, so it matches the object exactly.
+//
+//	snowflakeName("sales")       // "SALES"
+//	snowflakeName(`"Sales"`)     // "Sales"
+//	snowflakeName("my-schema")   // "my-schema"
+func snowflakeName(name string) string {
+	switch {
+	case len(name) >= 2 && strings.HasPrefix(name, `"`) && strings.HasSuffix(name, `"`):
+		return strings.ReplaceAll(name[1:len(name)-1], `""`, `"`)
+	case snowflakeUnquotedRE.MatchString(name):
+		return strings.ToUpper(name)
+	}
+	return name
+}
+
+// snowflakeTable folds SCHEMA.TABLE's two parts as snowflakeName does; a
+// name without its dot is kept for Prepare to refuse.
+func snowflakeTable(table string) string {
+	schema, name, ok := strings.Cut(table, ".")
+	if !ok {
+		return table
+	}
+	return snowflakeName(schema) + "." + snowflakeName(name)
 }
 
 // snowflakeKey reads the private key: unencrypted PKCS#8 PEM ("BEGIN
@@ -212,7 +246,9 @@ func snowflakeHost(account string) string {
 
 // MinInterval holds a connector to one scheduled sync every
 // snowflakeMinInterval unless it names its tables and gives each a cursor
-// column, so no sync reads a table in full (but a reconcile).
+// column, so no sync reads a table in full (but a reconcile). Discover
+// refuses a cursor column on a table without a primary key, which a change
+// read can't follow, so a cursor column here always names a keyed table.
 func (k *snowflakeKind) MinInterval(src Source) time.Duration {
 	var s SnowflakeSettings
 	if err := json.Unmarshal(src.Settings, &s); err != nil || len(s.Tables) == 0 {
@@ -559,6 +595,11 @@ FROM `+db+`.INFORMATION_SCHEMA.COLUMNS WHERE `+scope+` ORDER BY TABLE_SCHEMA, TA
 			return Discovery{}, invalid("table %s has no column %s to use as its cursor", table, column)
 		case snowflakeCursorKind(typ) == "":
 			return Discovery{}, invalid("cursor column %s of table %s is %s; choose a timestamp, date or integer column", column, table, typ)
+		case len(t.PrimaryKey) == 0:
+			// Changes merge by key, so a keyless table is read in full on
+			// every sync whatever its cursor; MinInterval lifts the floor on
+			// cursor columns alone, so a keyless one is refused here.
+			return Discovery{}, invalid("table %s has no primary key, so its changes can't be followed: declare one (ALTER TABLE … ADD PRIMARY KEY) or remove its cursor column", table)
 		}
 	}
 	d, err := tables.discovery(s.Tables)
