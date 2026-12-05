@@ -45,7 +45,13 @@ test("counts a run that never called the ontology apart, and assesses one that r
   );
   test.setTimeout((models ? 20 : 5) * 60_000);
   const tool = mcp(request, token!);
-  const workspace = (await tool("helix_list_workspaces", {})).workspaces[0];
+  // The install's own: zz-scoped-credentials makes another, which may list first.
+  const workspace = (
+    (await tool("helix_list_workspaces", {})).workspaces as {
+      id: string;
+      display_name: string;
+    }[]
+  ).find((w) => w.display_name === "My workspace")!;
   const ontologies = (
     await tool("helix_foundry_list_ontologies", { workspace_id: workspace.id })
   ).ontologies as { id: string; current_load?: { id: string } }[];
@@ -117,9 +123,11 @@ test("counts a run that never called the ontology apart, and assesses one that r
   // Still none, and nothing spent on it.
   expect((await get(silent)).assessment).toBeUndefined();
 
-  // The Usage page counts it apart and says what to check.
+  // The Usage page counts it apart and says what to check. The link names
+  // its workspace: the owner has another (zz-scoped-credentials), so
+  // without it the app asks which.
   await page.goto(
-    `/ontology/${ontology!.id}/usage/${useCase.id}?verdict=not_called`,
+    `/ontology/${ontology!.id}/usage/${useCase.id}?verdict=not_called&workspace=${workspace.id}`,
   );
   const filter = page.getByRole("radiogroup", { name: "Show runs" });
   await expect(
