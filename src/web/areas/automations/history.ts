@@ -23,7 +23,11 @@ export const emptyHistory = <K>(): History<K> => ({ past: [], future: [] });
  * @example
  * record({ past: [a], future: [b] }, c, false).past; // [a, c]
  */
-export function record<K>(h: History<K>, before: K, merge: boolean): History<K> {
+export function record<K>(
+  h: History<K>,
+  before: K,
+  merge: boolean,
+): History<K> {
   return {
     past: merge && h.past.length ? h.past : [...h.past, before].slice(-HISTORY),
     future: [],

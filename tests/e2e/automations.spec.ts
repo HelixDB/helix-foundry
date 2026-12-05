@@ -874,16 +874,16 @@ test("undo goes back over the draft's changes and Discard, never over a rename s
   await page.getByRole("textbox", { name: "Name" }).fill("Undo checked");
   await page.keyboard.press("Enter");
   await expect(title(page, "Undo checked")).toBeVisible();
-  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(nodes).toHaveCount(2);
   await expect(title(page, "Undo checked")).toBeVisible();
   await expect(page.getByText("Unsaved changes")).toHaveCount(0);
   // Discard is undone too.
-  await page.getByRole("button", { name: "Redo" }).click();
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
   await expect(nodes).toHaveCount(3);
   await page.getByRole("button", { name: "Discard" }).click();
   await expect(nodes).toHaveCount(2);
-  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(nodes).toHaveCount(3);
   await expect(page.getByText("Unsaved changes")).toBeVisible();
 });

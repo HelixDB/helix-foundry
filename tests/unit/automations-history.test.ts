@@ -13,8 +13,11 @@ import {
 // and carries along.
 
 type K = Kept<string, number>;
-const kept = (draft: string | null, base?: number, where: K["where"] = "steps"): K =>
-  ({ draft, base, where });
+const kept = (
+  draft: string | null,
+  base?: number,
+  where: K["where"] = "steps",
+): K => ({ draft, base, where });
 
 describe("undo and redo", () => {
   it("keeps the draft before each change, and forgets what was undone once something changes", () => {
@@ -29,10 +32,16 @@ describe("undo and redo", () => {
   });
 
   it("merges typing on into the entry already kept", () => {
-    const h = record(record(emptyHistory<K>(), kept(null), false), kept("a"), true);
+    const h = record(
+      record(emptyHistory<K>(), kept(null), false),
+      kept("a"),
+      true,
+    );
     expect(h.past).toEqual([kept(null)]);
     // With nothing kept yet, it keeps the first.
-    expect(record(emptyHistory<K>(), kept(null), true).past).toEqual([kept(null)]);
+    expect(record(emptyHistory<K>(), kept(null), true).past).toEqual([
+      kept(null),
+    ]);
   });
 
   it("keeps the newest HISTORY entries", () => {

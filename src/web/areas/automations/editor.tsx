@@ -406,9 +406,16 @@ function Editor({
   };
   const change = (next: Partial<Draft>) => {
     if (!current) return;
-    const to = { ...current, ...next };
+    // With the places moved and not saved yet, which the layout's save
+    // would otherwise take back from under it.
+    const drawn = { ...current, spec: shownSpecOf(current.spec, moved) },
+      to = {
+        ...drawn,
+        ...next,
+        spec: shownSpecOf(next.spec ?? drawn.spec, moved),
+      };
     // Nothing changed (a tidy of tidy steps): nothing to undo.
-    if (JSON.stringify(to) === JSON.stringify(current)) return;
+    if (JSON.stringify(to) === JSON.stringify(drawn)) return;
     const field = document.activeElement?.matches(
         "textarea, input:not([type=checkbox]):not([type=radio])",
       )
@@ -507,7 +514,9 @@ function Editor({
             const onto = (b?: FoundryAutomation) =>
               b && b.revision === done.onto ? done.automation : b;
             setBase(onto);
-            setHistory((h) => eachKept(h, (k) => ({ ...k, base: onto(k.base) })));
+            setHistory((h) =>
+              eachKept(h, (k) => ({ ...k, base: onto(k.base) })),
+            );
           }
           setLayout("saved");
         },
@@ -1210,7 +1219,15 @@ function Editor({
           base={a ? (base ?? a) : undefined}
           token={token}
           onBase={(saved) => {
-            if (a) setBase(saved);
+            if (!a) return;
+            // Kept drafts built on the revision saved go on from it too.
+            const was = (base ?? a).revision,
+              onto = (b?: FoundryAutomation) =>
+                b && b.revision === was ? saved : b;
+            setBase(saved);
+            setHistory((h) =>
+              eachKept(h, (k) => ({ ...k, base: onto(k.base) })),
+            );
           }}
           template={template}
           lists={lists}
