@@ -62,7 +62,28 @@ func (f *atlassianFake) serve(t *testing.T) string {
 		route := r.Method + " " + r.URL.Path
 		f.asked[route]++
 		if r.Header.Get("Authorization") != auth {
-			w.WriteHeader(http.StatusUnauthorized)
+			// Atlassian answers a rejected email and token as it answers
+			// anyone signed out: only Jira's /myself says 401.
+			switch path := r.URL.Path; {
+			case path == "/rest/api/3/myself":
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte("Client must be authenticated to access this resource."))
+			case path == "/rest/api/3/project/search":
+				_, _ = w.Write([]byte(`{"values":[],"isLast":true,"total":0}`))
+			case path == "/rest/api/3/search/jql":
+				_, _ = w.Write([]byte(`{"issues":[],"isLast":true}`))
+			case path == "/rest/api/3/field":
+				_, _ = w.Write([]byte(f.fields))
+			case path == "/rest/api/3/users/search":
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"errorMessages":["error.no-permission"],"errors":{}}`))
+			case strings.HasPrefix(path, "/wiki/"):
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"errors":[{"status":404,"code":"NOT_FOUND","title":"Not Found","detail":null}]}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"errorMessages":["Issue does not exist or you do not have permission to see it."],"errors":{}}`))
+			}
 			return
 		}
 		if f.limited[route] > 0 {
@@ -405,6 +426,21 @@ func TestAtlassianDiscover(t *testing.T) {
 			t.Fatalf("Discover error = %v", err)
 		}
 	})
+	t.Run("reports a rejected token as a rejected credential with either product alone", func(t *testing.T) {
+		for _, products := range []string{`"jira":{}`, `"confluence":{}`} {
+			fake := newAtlassianFake()
+			k, src := atlassianTest(t, fake, `{"site":"https://acme.atlassian.net","email":"ada@acme.com",`+products+`}`)
+			src.Secret = "ATATT3xFfGF0-revoked_token"
+			_, err := k.Discover(context.Background(), src)
+			var authErr *AuthError
+			if !errors.As(err, &authErr) {
+				t.Fatalf("%s: Discover error = %v", products, err)
+			}
+			if took := fake.took(); len(took) != 1 || took["GET /rest/api/3/myself"] != 1 {
+				t.Fatalf("%s: requests = %v; nothing but /myself should be asked", products, took)
+			}
+		}
+	})
 	t.Run("words a failure with Atlassian's messages", func(t *testing.T) {
 		fake := newAtlassianFake()
 		fake.status["GET /rest/api/3/myself"] = http.StatusBadRequest
@@ -605,6 +641,26 @@ func TestAtlassianSync(t *testing.T) {
 		}
 		if _, _, err := c.do(context.Background(), http.MethodGet, "/rest/api/3/myself", nil, nil); err != nil || c.pace.Limit() != rate.Every(time.Hour) {
 			t.Fatalf("limit = %v, err = %v", c.pace.Limit(), err)
+		}
+	})
+	// A rejected token reads as an account that sees nothing everywhere
+	// but /myself: a read that listed first would publish empty tables.
+	t.Run("refuses a rejected token before it lists anything", func(t *testing.T) {
+		fake := newAtlassianFake()
+		k, src := atlassianTest(t, fake, atlassianBoth)
+		src.Secret = "ATATT3xFfGF0-revoked_token"
+		got, err := atlassianSync(t, k, src, &googleDocs{}, "projects", "issues", "spaces", "pages")
+		var authErr *AuthError
+		if !errors.As(err, &authErr) {
+			t.Fatalf("err = %v", err)
+		}
+		for table, rows := range got {
+			if len(rows) != 0 {
+				t.Errorf("%s = %v", table, rows)
+			}
+		}
+		if took := fake.took(); len(took) != 1 || took["GET /rest/api/3/myself"] != 1 {
+			t.Fatalf("requests = %v", took)
 		}
 	})
 	t.Run("refuses a table the settings don't read", func(t *testing.T) {
@@ -905,6 +961,18 @@ func TestAtlassianChanges(t *testing.T) {
 		if _, err := k.Changes(context.Background(), src, tables[5:], cursor, &atlassianChanges{}); err == nil ||
 			!strings.Contains(err.Error(), "HTTP 400 for /wiki/api/v2/pages/p3") {
 			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("refuses a rejected token before it reads a change", func(t *testing.T) {
+		fake := newAtlassianFake()
+		k, src := atlassianTest(t, fake, atlassianBoth)
+		src.Secret = "ATATT3xFfGF0-revoked_token"
+		cursor, _ := atlassianCursorAt(time.Now().Add(-time.Hour), tables)
+		w := &atlassianChanges{}
+		_, err := k.Changes(context.Background(), src, tables, cursor, w)
+		var authErr *AuthError
+		if !errors.As(err, &authErr) || len(w.log) != 0 || len(w.offers) != 0 {
+			t.Fatalf("err = %v, log = %v, offers = %v", err, w.log, w.offers)
 		}
 	})
 	t.Run("fails with the source's refusal", func(t *testing.T) {

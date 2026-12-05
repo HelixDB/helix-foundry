@@ -232,12 +232,12 @@ var (
 	}
 )
 
-// Discover proves the email and token on each product that is on, and
-// lists its tables:
-//   - Jira: /myself proves the account; a 403 or 404 there is a site
-//     without Jira for it, whose tables are unavailable. Users needs the
-//     Browse users and groups global permission.
-//   - Confluence: one space proves it the same way.
+// Discover proves the email and token (myself), and lists the tables of
+// each product that is on:
+//   - Jira: a 403 or 404 on /myself is a site without Jira for the
+//     account, whose tables are unavailable. Users needs the Browse users
+//     and groups global permission.
+//   - Confluence: one space proves the account reads it the same way.
 //
 // A project or space the settings name that the account can't see is
 // unavailable. A site where the account reads neither product is refused.
@@ -250,9 +250,15 @@ func (k *atlassianKind) Discover(ctx context.Context, src Source) (Discovery, er
 	if err != nil {
 		return Discovery{}, err
 	}
+	jira, err := c.myself(ctx)
+	if err != nil {
+		return Discovery{}, err
+	}
 	readable := map[string]bool{}
 	var unavailable []Unavailable
-	if s.Jira != nil {
+	if s.Jira != nil && !jira {
+		unavailable = productDenied(jiraObjects, "this account has no access to Jira on this site")
+	} else if s.Jira != nil {
 		u, err := c.discoverJira(ctx, *s.Jira, readable)
 		if err != nil {
 			return Discovery{}, err
@@ -315,6 +321,9 @@ func (k *atlassianKind) SyncPass(ctx context.Context, src Source, tables []Table
 	if err != nil {
 		return tables, err
 	}
+	if _, err := c.myself(ctx); err != nil {
+		return tables, err
+	}
 	for _, t := range tables {
 		switch {
 		case s.Jira != nil && slices.ContainsFunc(jiraObjects, func(o saasTable) bool { return o.name == t.Name }):
@@ -359,7 +368,8 @@ func (k *atlassianKind) client(s AtlassianSettings, secret string) (*atlassianCl
 // do sends one request: a GET of path with query, or with body a POST of
 // it as JSON. fetch retries 429 and 5xx, waiting Retry-After. Once
 // Atlassian says the account is near its limit, the rest of the read slows
-// down. A rejected email and token are refused here, for every product.
+// down. A 401 is a rejected email and token, refused here; few paths
+// answer one (myself).
 func (c *atlassianClient) do(ctx context.Context, method, path string, query url.Values, body any) (int, []byte, error) {
 	target := c.base + path
 	if len(query) > 0 {
@@ -396,6 +406,26 @@ func (c *atlassianClient) do(ctx context.Context, method, path string, query url
 			"Atlassian rejected this email and API token for %s; check both and enter the token again", c.site)
 	}
 	return status, out, nil
+}
+
+// myself proves the email and token before a read lists anything: Jira's
+// /rest/api/3/myself answers a rejected pair 401, which do refuses, while
+// every other path answers it as it answers anyone signed out (Jira's
+// projects and issues as none, its users 403, Confluence 404), which a
+// read would take for an account that sees nothing. A 403 or 404 is an
+// account without Jira on the site, which proves nothing more; jira says
+// whether the account reads Jira.
+func (c *atlassianClient) myself(ctx context.Context) (jira bool, err error) {
+	status, raw, err := c.do(ctx, http.MethodGet, "/rest/api/3/myself", nil, nil)
+	switch {
+	case err != nil:
+		return false, err
+	case status == http.StatusForbidden || status == http.StatusNotFound:
+		return false, nil
+	case status != http.StatusOK:
+		return false, atlassianRefusal(status, raw, "/rest/api/3/myself")
+	}
+	return true, nil
 }
 
 // atlassianRefusal words a failed request with Atlassian's own message:

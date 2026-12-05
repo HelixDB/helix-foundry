@@ -29,19 +29,9 @@ var jiraIssueColumns = []string{"issue_id", "key", "project_id", "project_key", 
 	"summary", "description", "assignee_id", "reporter_id", "creator_id", "labels", "components", "fix_versions", "parent_id",
 	"parent_key", "resolution", "created_at", "updated_at", "resolved_at", "due_date", "url"}
 
-// discoverJira proves the account on Jira and marks its readable tables.
-// A 403 or 404 on /myself is a site where the account has no Jira; users
-// needs the Browse users and groups global permission.
+// discoverJira marks the Jira tables of an account that reads Jira
+// readable; users needs the Browse users and groups global permission.
 func (c *atlassianClient) discoverJira(ctx context.Context, j AtlassianJira, readable map[string]bool) ([]Unavailable, error) {
-	status, raw, err := c.do(ctx, http.MethodGet, "/rest/api/3/myself", nil, nil)
-	switch {
-	case err != nil:
-		return nil, err
-	case status == http.StatusForbidden || status == http.StatusNotFound:
-		return productDenied(jiraObjects, "this account has no access to Jira on this site"), nil
-	case status != http.StatusOK:
-		return nil, atlassianRefusal(status, raw, "/rest/api/3/myself")
-	}
 	_, missing, err := c.jiraProjects(ctx, j)
 	if err != nil {
 		return nil, err
@@ -53,7 +43,7 @@ func (c *atlassianClient) discoverJira(ctx context.Context, j AtlassianJira, rea
 	for _, o := range jiraObjects {
 		readable[o.name] = o.name != "users"
 	}
-	status, raw, err = c.do(ctx, http.MethodGet, "/rest/api/3/users/search", url.Values{"maxResults": {"1"}}, nil)
+	status, raw, err := c.do(ctx, http.MethodGet, "/rest/api/3/users/search", url.Values{"maxResults": {"1"}}, nil)
 	switch {
 	case err != nil:
 		return nil, err
