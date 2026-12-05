@@ -510,17 +510,30 @@ CREATE ROLE FOUNDRY_READER;
 GRANT USAGE ON WAREHOUSE FOUNDRY_XS TO ROLE FOUNDRY_READER;
 GRANT USAGE ON DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
 GRANT USAGE ON ALL SCHEMAS IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
+GRANT USAGE ON FUTURE SCHEMAS IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
 GRANT SELECT ON ALL TABLES IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
 GRANT SELECT ON FUTURE TABLES IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
 CREATE USER FOUNDRY TYPE = SERVICE DEFAULT_ROLE = FOUNDRY_READER
-  DEFAULT_WAREHOUSE = FOUNDRY_XS RSA_PUBLIC_KEY = 'MIIBIjANBgkqh…';
+  DEFAULT_SECONDARY_ROLES = () DEFAULT_WAREHOUSE = FOUNDRY_XS
+  RSA_PUBLIC_KEY = 'MIIBIjANBgkqh…';
 GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
+      <p>
+        A schema with future grants of its own ignores the database’s: run{" "}
+        <code>
+          GRANT SELECT ON FUTURE TABLES IN SCHEMA ANALYTICS.&lt;schema&gt; TO
+          ROLE FOUNDRY_READER
+        </code>{" "}
+        there too. Helix reads tables, not views.
+      </p>
       <p>
         Paste the private key (<code>foundry_key.p8</code>) here. Every read
         runs on the warehouse and spends its credits: a table without a cursor
         column is read in full, so such a connection syncs at most every six
         hours. Give large tables a cursor column, a timestamp or number the
-        application sets on every write, to read only their changes.
+        application sets on every write, to read only their changes. A cursor
+        column needs the table’s primary key declared (
+        <code>ALTER TABLE … ADD PRIMARY KEY (ID)</code>), and rows deleted since
+        are found when Helix next reads the table in full.
       </p>
       {!LOCAL && EGRESS_IPS.length > 0 && (
         <p>
