@@ -306,10 +306,15 @@
   outline-offset: 2px;
   border-radius: var(--hf-radius-lg);
 }
-/* The selected step's edges and the way a run took, in the accent. */
+/* The selected step's edges and the way a run took, in the accent; a join
+   picked to cut, thicker. */
 .au-flow .react-flow__edge.is-taken .react-flow__edge-path,
-.au-flow .react-flow__edge.is-near .react-flow__edge-path {
+.au-flow .react-flow__edge.is-near .react-flow__edge-path,
+.au-flow .react-flow__edge.selected .react-flow__edge-path {
   stroke: var(--hf-accent);
+}
+.au-flow .react-flow__edge.selected .react-flow__edge-path {
+  stroke-width: 2.5;
 }
 .au-flow .react-flow__edge-textbg {
   fill: var(--hf-surface);
@@ -1422,6 +1427,19 @@
 }
 /* Each fact whole on its line: a cost never splits from its amount. */
 .au-run-row small > span {
+  white-space: nowrap;
+}
+/* Steps as a list, in the bar: out of sight until a key focuses it, or
+   while it shows the outline. */
+.au-list-toggle:not(.is-active):not(:focus-visible) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
   white-space: nowrap;
 }
 /* The outline, in place of the canvas. */

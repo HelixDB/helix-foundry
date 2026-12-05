@@ -34,7 +34,8 @@ import { nodeIcon, stepTitle } from "./parts";
 // them, what comes before and after each (a condition's by when met and
 // otherwise), and, to whoever edits it, a menu to add a step after it, join
 // it to another, cut a join or remove it. The same graph as the canvas: the
-// Editor tab on a phone, where the canvas only shows it.
+// Editor tab on a phone, where the canvas only shows it, and wider, Steps as
+// a list, for a keyboard.
 
 const ADDABLE: Exclude<Kind, "trigger">[] = [
   "assistant",

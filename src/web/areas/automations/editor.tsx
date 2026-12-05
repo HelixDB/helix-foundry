@@ -112,7 +112,8 @@ import { RunHead, SettingsPanel, Summary } from "./summary";
 // time zone, approval and deletion. A new one from a template (or from
 // scratch) is a draft on the same page until its first save. On a phone
 // the canvas only shows the steps, so the Editor tab is the outline, which
-// edits them, and the inspector is a sheet. Where its steps are drawn is no
+// edits them, and the inspector is a sheet; wider, Steps as a list (out of
+// sight until a key focuses it) shows the outline for a keyboard. Where its steps are drawn is no
 // change to them: moving steps on the canvas (or Tidy) saves on its own,
 // apart from the draft, and keeps its approval (saveLayout).
 
@@ -482,9 +483,11 @@ function Editor({
     setSelected(undefined);
   }, [tab, runId]);
   const [shown, setShown] = useStoredState(INSPECTOR, "shown"),
-    [sheet, setSheet] = useState(false);
-  // On a phone the steps are edited as a list: the canvas there only shows.
-  const outline = phone && tab === "editor";
+    [sheet, setSheet] = useState(false),
+    [listed, setListed] = useState(false);
+  // On a phone the steps are edited as a list, since the canvas there only
+  // shows them; wider, the list is a keyboard's, from the bar.
+  const outline = tab === "editor" && (phone || listed);
   const inspectorOpen = phone ? sheet : shown === "shown";
   const toggleInspector = () =>
     phone
@@ -769,6 +772,21 @@ function Editor({
           >
             Run now
           </Button>
+        )}
+        {/* Out of sight until a key focuses it, or while it shows the list:
+            the canvas's edits take a pointer. */}
+        {!phone && tab === "editor" && (
+          <button
+            type="button"
+            className={cx(
+              "hf-btn hf-btn--ghost hf-btn--sm au-list-toggle",
+              listed && "is-active",
+            )}
+            aria-pressed={listed}
+            onClick={() => setListed((v) => !v)}
+          >
+            Steps as a list
+          </button>
         )}
         {/* Off while it can't change, but still focusable: a tap, a key
             or a screen reader learns why. React reports the tap's change

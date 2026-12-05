@@ -104,8 +104,9 @@ import {
 // edgeSides), so steps side by side join straight across. A
 // toolbar floats at its foot: the zoom, fit, pan or select, and, editable,
 // Add step (A) and Tidy. Its colours are the kit's tokens
-// (automations.css); the outline (outline.tsx) is the same graph for
-// keyboards and screen readers, and on a phone the place to edit it.
+// (automations.css). Editable, a click picks a join, which Delete cuts. The
+// outline (outline.tsx) is the same graph from menus: on a phone the place
+// to edit it, and on a wider screen a list a keyboard opens from the bar.
 
 type StepData = {
   node: AutomationNode;
@@ -535,6 +536,9 @@ function Canvas({
   const [mode, setMode] = useState<"select" | "pan">(
     editable ? "select" : "pan",
   );
+  // The joins picked (a click on one, Shift adds), which Delete or
+  // Backspace cuts; React Flow tells their picking as changes.
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const { names } = lists;
   const derived = useMemo<StepNode[]>(
     () =>
@@ -621,6 +625,8 @@ function Canvas({
             type: "smoothstep",
             pathOptions: { borderRadius: 12, offset: 16 },
             deletable: editable,
+            selectable: editable,
+            selected: picked.has(`${e.from}->${e.to}`),
             markerEnd: {
               type: MarkerType.ArrowClosed,
               width: 14,
@@ -641,7 +647,7 @@ function Canvas({
             }),
           };
         }),
-    [spec, states, editable, boxes, selected],
+    [spec, states, editable, boxes, selected, picked],
   );
   const outSides = useMemo(
     () =>
@@ -686,6 +692,17 @@ function Canvas({
           zoomOnPinch
           deleteKeyCode={editable ? ["Backspace", "Delete"] : null}
           onNodesChange={onNodesChange}
+          onEdgesChange={(changes) =>
+            setPicked((was) =>
+              changes.reduce((now, c) => {
+                if (c.type !== "select") return now;
+                const next = new Set(now);
+                if (c.selected) next.add(c.id);
+                else next.delete(c.id);
+                return next;
+              }, was),
+            )
+          }
           onNodeClick={(_, n) => onSelect?.(n.id)}
           onPaneClick={() => onSelect?.(undefined)}
           onNodeDragStart={() => {

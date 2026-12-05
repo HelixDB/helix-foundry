@@ -119,9 +119,7 @@ export function Timeline({
             <div
               key={`lane-${b.id}`}
               role="group"
-              aria-label={
-                taken ? branchName(b) : `${branchName(b)}: not taken`
-              }
+              aria-label={taken ? branchName(b) : `${branchName(b)}: not taken`}
               className={cx("au-wf-branch", !taken && "is-not-taken")}
             >
               <div
@@ -176,9 +174,7 @@ export function Timeline({
                 key={m.at}
                 className="au-wf-mark"
                 style={{ left: `${m.at * 100}%` }}
-                data-edge={
-                  i === 0 ? "start" : m.at > 0.9 ? "end" : undefined
-                }
+                data-edge={i === 0 ? "start" : m.at > 0.9 ? "end" : undefined}
               >
                 {m.text}
               </span>
@@ -246,7 +242,9 @@ function Row({
 }) {
   const title = stepTitle(node, names, email, "brief"),
     Icon = nodeIcon(node),
-    span = step && state !== "skipped" ? spanOf(step) : {},
+    // A step not taken or not run has no time of its own, whatever stamps it.
+    span =
+      step && state !== "skipped" && state !== "blocked" ? spanOf(step) : {},
     bar = barOf(span, axis),
     took =
       span.start === undefined
@@ -333,7 +331,8 @@ function ToolRows({
       {calls.map((c) => {
         const end = c.end ?? (c.status === "running" ? now : c.at),
           bar = barOf({ start: c.at, end }, axis),
-          took = c.at === undefined || end === undefined ? undefined : end - c.at;
+          took =
+            c.at === undefined || end === undefined ? undefined : end - c.at;
         return (
           <li
             key={c.id}

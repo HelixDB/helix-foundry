@@ -554,6 +554,18 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
     .locator(".react-flow__handle-bottom")
     .dragTo(email.locator(".react-flow__handle-top"));
   await expect(edges).toHaveCount(2);
+  // A keyboard has the steps as a list, from the bar.
+  const asList = page.getByRole("button", { name: "Steps as a list" });
+  await asList.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page
+      .getByRole("tabpanel", { name: "Editor" })
+      .getByRole("list", { name: "Steps" })
+      .getByRole("listitem"),
+  ).toHaveCount(3);
+  await asList.click();
+  await expect(edges).toHaveCount(2);
 
   // Moved off its row, Tidy puts it back under the step before it.
   const box = (await email.boundingBox())!;
