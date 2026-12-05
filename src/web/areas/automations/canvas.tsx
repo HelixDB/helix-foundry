@@ -318,7 +318,7 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const NODE_TYPES = { step: StepCard };
 /** Undo's and redo's keys, as this computer names them. */
-export const HISTORY_KEYS =
+const HISTORY_KEYS =
   typeof navigator !== "undefined" && /Mac|iP/.test(navigator.platform)
     ? { undo: "⌘Z", redo: "⇧⌘Z" }
     : { undo: "Ctrl+Z", redo: "Ctrl+Shift+Z" };
@@ -586,6 +586,7 @@ function Toolbar({
             type="button"
             className="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon"
             aria-label="Undo"
+            aria-keyshortcuts="Meta+Z Control+Z"
             title={`Undo (${HISTORY_KEYS.undo})`}
             disabled={!history.undo}
             onClick={history.undo}
@@ -596,6 +597,7 @@ function Toolbar({
             type="button"
             className="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon"
             aria-label="Redo"
+            aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y"
             title={`Redo (${HISTORY_KEYS.redo})`}
             disabled={!history.redo}
             onClick={history.redo}

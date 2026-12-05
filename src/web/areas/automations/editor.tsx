@@ -124,6 +124,8 @@ const AutomationCanvas = lazy(() => import("./canvas"));
 const TABS = ["editor", "runs", "settings"] as const;
 type Tab = (typeof TABS)[number];
 const INSPECTOR = "foundry.automations.inspector";
+/** A draft kept to undo or redo to: null as saved, with what it builds on. */
+type Kept = { draft: Draft | null; base?: FoundryAutomation };
 /** Changes kept to undo, and how soon after the last key typing goes on as one change, in ms. */
 const HISTORY = 100,
   TYPING_MS = 1000;
@@ -378,38 +380,54 @@ function Editor({
     [token] = useState(() => crypto.randomUUID());
   const current = draft ?? saved;
   const editable = !a || !!a.canEdit;
-  // Undo and redo: the drafts before each change (null: as saved), newest
-  // last, and those undone, next first. Typing in a field is one change
-  // while it keeps on (TYPING_MS between keys); the field's own undo works
-  // inside it.
-  const [history, setHistory] = useState<{
-    past: (Draft | null)[];
-    future: (Draft | null)[];
-  }>({ past: [], future: [] });
-  const typedAt = useRef(0);
-  const show = (d: Draft | null) => {
-    setDraft(d);
-    if (!d) setBase(undefined);
-    else if (a && !base) setBase(a);
+  // Undo and redo: the draft before each change (null: as saved) with the
+  // automation it builds on, newest last, and those undone, next first.
+  // Typing in one text field is one change while it keeps on (TYPING_MS
+  // between keys); the field's own undo works inside it. A rename or a
+  // move, saved at once, is no change to undo: it goes into every kept
+  // draft too (`eachKept`), so none brings back an old name or place.
+  const [history, setHistory] = useState<{ past: Kept[]; future: Kept[] }>({
+    past: [],
+    future: [],
+  });
+  const typed = useRef<{ field: Element; at: number } | null>(null);
+  const kept = (): Kept => ({ draft, base });
+  const show = (k: Kept) => {
+    typed.current = null;
+    setDraft(k.draft);
+    setBase(k.base);
   };
+  const eachKept = (f: (k: Kept) => Kept) =>
+    setHistory((h) => ({ past: h.past.map(f), future: h.future.map(f) }));
   const change = (next: Partial<Draft>) => {
     if (!current) return;
-    const now = performance.now(),
-      typing = !!document.activeElement?.closest("input, textarea"),
-      goesOn = typing && now - typedAt.current < TYPING_MS;
-    typedAt.current = typing ? now : 0;
+    const to = { ...current, ...next };
+    // Nothing changed (a tidy of tidy steps): nothing to undo.
+    if (JSON.stringify(to) === JSON.stringify(current)) return;
+    const field = document.activeElement?.matches(
+        "textarea, input:not([type=checkbox]):not([type=radio])",
+      )
+        ? document.activeElement
+        : null,
+      now = performance.now(),
+      goesOn =
+        !!field &&
+        typed.current?.field === field &&
+        now - typed.current.at < TYPING_MS;
+    typed.current = field ? { field, at: now } : null;
     setHistory((h) => ({
       past:
-        goesOn && h.past.length ? h.past : [...h.past, draft].slice(-HISTORY),
+        goesOn && h.past.length ? h.past : [...h.past, kept()].slice(-HISTORY),
       future: [],
     }));
-    show({ ...current, ...next });
+    setDraft(to);
+    if (a && !base) setBase(a);
   };
   const undo = history.past.length
     ? () => {
         setHistory({
           past: history.past.slice(0, -1),
-          future: [draft, ...history.future],
+          future: [kept(), ...history.future],
         });
         show(history.past[history.past.length - 1]!);
       }
@@ -417,16 +435,17 @@ function Editor({
   const redo = history.future.length
     ? () => {
         setHistory({
-          past: [...history.past, draft],
+          past: [...history.past, kept()],
           future: history.future.slice(1),
         });
         show(history.future[0]!);
       }
     : undefined;
-  // ⌘Z or Ctrl+Z undoes, with Shift (or Ctrl+Y) redoes, on the Editor tab
-  // outside a field (whose own undo is its text's) and a dialog.
+  // ⌘Z or Ctrl+Z undoes, with Shift (or Ctrl+Y) redoes, on the Editor and
+  // Settings tabs (whose changes it holds) outside a field (whose own undo
+  // is its text's) and a dialog.
   useEffect(() => {
-    if (tab !== "editor" || !editable) return;
+    if (tab === "runs" || !editable) return;
     const key = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase(),
         again = (k === "z" && e.shiftKey) || (k === "y" && e.ctrlKey);
@@ -453,10 +472,10 @@ function Editor({
   // Discard can be undone too.
   const discard = () => {
     setHistory((h) => ({
-      past: [...h.past, draft].slice(-HISTORY),
+      past: [...h.past, kept()].slice(-HISTORY),
       future: [],
     }));
-    show(null);
+    show({ draft: null });
   };
 
   // Steps moved on the canvas and not saved yet: drawn there at once, over
@@ -487,10 +506,12 @@ function Editor({
           );
           // A draft from the revision the places went onto goes on from the
           // automation they made: nothing else changed it meanwhile.
-          if (done)
-            setBase((b) =>
-              b && b.revision === done.onto ? done.automation : b,
-            );
+          if (done) {
+            const onto = (b?: FoundryAutomation) =>
+              b && b.revision === done.onto ? done.automation : b;
+            setBase(onto);
+            eachKept((k) => ({ ...k, base: onto(k.base) }));
+          }
           setLayout("saved");
         },
         (e: unknown) => {
@@ -532,8 +553,10 @@ function Editor({
         ),
       );
     if (!Object.keys(changed).length) return;
-    if (draft)
-      setDraft((d) => d && { ...d, spec: placeNodes(d.spec, changed) });
+    const moveIn = (d: Draft | null) =>
+      d && { ...d, spec: placeNodes(d.spec, changed) };
+    if (draft) setDraft(moveIn);
+    eachKept((k) => ({ ...k, draft: moveIn(k.draft) }));
     setMoved((m) => ({ ...m, ...changed }));
   };
   // The steps as they stand, where the canvas draws them.
@@ -704,6 +727,9 @@ function Editor({
       if (latest.current) {
         setBase(renamed);
         setDraft((d) => d && { ...d, name });
+        eachKept((k) =>
+          k.draft ? { draft: { ...k.draft, name }, base: renamed } : k,
+        );
       }
     } catch (e) {
       setError(saveRefusal(e));
@@ -1041,6 +1067,7 @@ function Editor({
             <button
               type="button"
               className="hf-btn hf-btn--ghost hf-btn--sm"
+              aria-keyshortcuts="Meta+Z Control+Z"
               disabled={!undo}
               onClick={undo}
             >
@@ -1050,6 +1077,7 @@ function Editor({
             <button
               type="button"
               className="hf-btn hf-btn--ghost hf-btn--sm"
+              aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y"
               disabled={!redo}
               onClick={redo}
             >
@@ -1188,7 +1216,7 @@ function Editor({
             keepAutomation(qc, ws, saved);
             setReviewing(false);
             // Saved: nothing before it to go back to.
-            show(null);
+            show({ draft: null });
             setHistory({ past: [], future: [] });
             if (!a) navigate(paths.automation(saved.id), { replace: true });
           }}
