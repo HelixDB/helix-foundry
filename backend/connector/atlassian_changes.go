@@ -69,6 +69,9 @@ func (k *atlassianKind) Changes(ctx context.Context, src Source, tables []Table,
 	if err != nil {
 		return nil, err
 	}
+	if _, err := c.myself(ctx); err != nil {
+		return nil, err
+	}
 	if s.Jira != nil && (follow["issues"] || follow["issue_comments"] || follow["issue_links"]) {
 		if err := c.jiraChanges(ctx, *s.Jira, prev.Since, follow, w); err != nil {
 			return nil, err
