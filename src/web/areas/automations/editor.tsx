@@ -1014,12 +1014,9 @@ function Editor({
         automation={a}
         draft={current}
         saved={saved}
-        dirty={dirty}
         mine={!a || a.ownerUserId === user.id}
         runs={runs.all}
         lists={lists}
-        email={email}
-        onSelect={select}
         onApprove={() => setApproving(true)}
         onRuns={() => setTab("runs")}
       />

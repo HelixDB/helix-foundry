@@ -28,7 +28,6 @@ import {
   nextFire,
   parseEvent,
   parseSpec,
-  sentence,
   setConfig,
   stoppedText,
   triggerOf,
@@ -95,23 +94,19 @@ export function Problems({
 }
 
 /**
- * The automation in plain words, with nothing selected: what it does (its
- * description, else a short sentence of its steps), why
- * it isn't running (and its owner's approval, which turns it on), what runs
- * unattended, when it starts and runs next, whose it is, and its last runs.
- * What runs unattended, and when it
- * starts, are what is saved: changes run only once saved.
+ * The automation with nothing selected, short: its name and status, its
+ * description when it has one (the canvas shows the steps), why it isn't
+ * running (and its owner's approval, which turns it on), when it starts and
+ * next runs (as saved), whose it is when not yours, its last runs, and how
+ * much the ontologies it used helped, once a run used one.
  */
 export function Summary({
   automation: a,
   draft,
   saved,
-  dirty,
   mine,
   runs,
   lists,
-  email,
-  onSelect,
   onApprove,
   onRuns,
 }: {
@@ -119,12 +114,9 @@ export function Summary({
   // The steps as they stand, and as saved (none for a new one).
   draft: Draft;
   saved?: Draft;
-  dirty: boolean;
   mine: boolean;
   runs: FoundryAutomationRun[];
   lists: Lists;
-  email: boolean;
-  onSelect: (id: string) => void;
   onApprove: () => void;
   onRuns: () => void;
 }) {
@@ -141,13 +133,11 @@ export function Summary({
           <Zap size={15} />
         </span>
         <h2>{draft.name || "Untitled workflow"}</h2>
+        {status && <StatusBadge status={status.dot} label={status.label} />}
       </div>
-      {status && <StatusBadge status={status.dot} label={status.label} />}
-      {/* Its description, else the steps in a short sentence: each step's
-          whole text is its own, below and in its settings. */}
-      <p className="au-summary-text">
-        {draft.description.trim() || sentence(draft.spec, lists.names, email)}
-      </p>
+      {draft.description.trim() && (
+        <p className="au-summary-text">{draft.description.trim()}</p>
+      )}
       {a && stopped && (
         <div
           className={
@@ -183,20 +173,6 @@ export function Summary({
             </p>
           </div>
         )}
-      <section className="au-side-section" aria-label="What runs unattended">
-        <h3>What runs unattended</h3>
-        <StepsPreview
-          spec={runsNow}
-          names={lists.names}
-          email={email}
-          onSelect={onSelect}
-        />
-        {a && dirty && (
-          <p className="au-hint">
-            As saved: your changes run once you save them.
-          </p>
-        )}
-      </section>
       {a && (
         <KeyValue
           className="au-side-facts"
@@ -205,19 +181,18 @@ export function Summary({
               label: "Starts",
               value: capital(startsText(runsNow, lists.names)),
             },
-            {
-              label: "Next run",
-              value: a.nextRunAt
-                ? formatDate(a.nextRunAt)
-                : a.status === "active"
-                  ? "When it is next started"
-                  : "—",
-            },
-            {
-              label: "Owner",
-              value: mine ? "You" : "Another member",
-              hint: mine ? undefined : "It runs as them.",
-            },
+            ...(a.nextRunAt
+              ? [{ label: "Next run", value: formatDate(a.nextRunAt) }]
+              : []),
+            ...(mine
+              ? []
+              : [
+                  {
+                    label: "Owner",
+                    value: "Another member",
+                    hint: "It runs as them.",
+                  },
+                ]),
           ]}
         />
       )}
@@ -228,7 +203,7 @@ export function Summary({
           {runs.length ? (
             <>
               <ul className="au-last-runs">
-                {runs.slice(0, 5).map((r) => {
+                {runs.slice(0, 3).map((r) => {
                   const s = RUN_STATUS[r.status || "queued"];
                   return (
                     <li key={r.id}>

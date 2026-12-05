@@ -628,11 +628,11 @@
   border: 0;
   min-width: 0;
 }
-.au-allow legend {
+.au-allow summary {
   margin-bottom: 4px;
-  padding: 0;
   color: var(--hf-text-2);
   font-size: var(--hf-text-base);
+  cursor: pointer;
 }
 .au-check {
   display: flex;
