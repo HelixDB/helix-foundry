@@ -80,24 +80,27 @@ test("the card is a box in the top right on a laptop, and a row on a phone", asy
   const composer = composerOf(page),
     copy = production(page).getByRole("button", { name: "Copy prompt" });
 
-  // On a laptop it starts open, in the corner, clear of a new thread's composer.
-  await page.setViewportSize({ width: 1440, height: 900 });
+  // Wide enough to sit beside the conversation, it starts open, in the
+  // corner, clear of a new thread's composer.
+  await page.setViewportSize({ width: 1680, height: 900 });
   await page.goto(`${A}?new=1`);
   await expect(toggle(page)).toHaveAttribute("aria-expanded", "true");
   await expect(composer).toBeVisible();
   const box = (await production(page).boundingBox())!;
-  expect(box.x + box.width).toBeGreaterThan(1400);
+  expect(box.x + box.width).toBeGreaterThan(1640);
   expect(box.width).toBeLessThan(300);
   expect(box.y + box.height).toBeLessThanOrEqual(
     (await composer.boundingBox())!.y,
   );
 
-  // Too narrow to start open, it waits in the corner, and opens over the page.
-  await page.setViewportSize({ width: 1100, height: 900 });
+  // On a laptop it would cover the conversation, so it waits in the corner,
+  // and opens over the page.
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${A}?new=1`);
   await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
-  const closed = (await composer.boundingBox())!;
-  expect((await production(page).boundingBox())!.width).toBeLessThan(300);
+  const closed = (await composer.boundingBox())!,
+    chip = (await production(page).boundingBox())!;
+  expect(chip.x).toBeGreaterThanOrEqual(closed.x + closed.width);
   await toggle(page).click();
   await expect(copy).toBeVisible();
   expect((await composer.boundingBox())!.y).toBe(closed.y);
@@ -132,6 +135,7 @@ test("only /ask shows it, reading past a value it can't read", async ({
   await page.evaluate(() =>
     localStorage.setItem("foundry.production.v1:ws_acme", "{not json"),
   );
+  await page.setViewportSize({ width: 1800, height: 900 });
   await page.goto(A);
   await expect(toggle(page)).toContainText("1 of 2");
   await expect(toggle(page)).toHaveAttribute("aria-expanded", "true");
@@ -139,6 +143,7 @@ test("only /ask shows it, reading past a value it can't read", async ({
 
 test("a member copies the prompt too", async ({ page }) => {
   await signIn(page, "alan@example.com");
+  await page.setViewportSize({ width: 1800, height: 900 });
   await page.goto(A);
   await expect(
     production(page).getByRole("button", { name: "Copy prompt" }),

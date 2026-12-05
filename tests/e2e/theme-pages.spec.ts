@@ -242,8 +242,14 @@ test("every main page in both themes", async ({ page }, info) => {
   await expect(dock.getByText(/^This workspace has \d+ ontolog/)).toBeVisible({
     timeout: 20_000,
   });
-  // The dock holds the page's thread: its newest step.
-  await dock.getByText("Listed the ontologies").last().click();
+  // The dock holds the page's thread: its newest step, its steps opened once
+  // the turn ended and they closed (while it runs they're a rail, open). The
+  // thread's earlier turns have steps too, so everything is read in this
+  // turn's reply, the last.
+  const reply = dock.locator(".ag-msg--agent").last();
+  await expect(reply.getByText(/^Answered in /)).toBeVisible();
+  await reply.locator("summary.ag-work-head").click();
+  await reply.getByText("Listed the ontologies").click();
   await settle(page);
   await shoot("assistant");
   await page.keyboard.press("ControlOrMeta+j");

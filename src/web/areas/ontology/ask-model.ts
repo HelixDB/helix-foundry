@@ -1047,6 +1047,24 @@ export function workedFor(start?: string | null, end?: string | null): string {
   return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
 }
 
+/**
+ * How long an answer took, from its start to its end: "3.4s" under a
+ * minute (one decimal), else as workedFor says it; "" while either is
+ * unknown, or they disagree.
+ *
+ * @example
+ * answeredIn("2026-10-30T10:00:00Z", "2026-10-30T10:00:03.42Z"); // "3.4s"
+ * answeredIn("2026-10-30T10:00:00Z", "2026-10-30T10:00:00.01Z"); // "0.1s"
+ * answeredIn("2026-10-30T10:00:00Z", "2026-10-30T10:01:05Z"); // "1m 5s"
+ * answeredIn("2026-10-30T10:00:00Z", undefined); // ""
+ */
+export function answeredIn(start?: string | null, end?: string | null): string {
+  const ms = start && end ? Date.parse(end) - Date.parse(start) : NaN;
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const tenths = Math.max(1, Math.round(ms / 100));
+  return tenths < 600 ? `${(tenths / 10).toFixed(1)}s` : workedFor(start, end);
+}
+
 /** The tools whose accepted call ends the question. */
 export const isEnding = (tool: string) =>
   tool === "answer" || tool === "cannot_answer";
@@ -1724,11 +1742,17 @@ export type CitationContext = {
   // Whether a type of the load's version is keyed; undefined if it doesn't know it.
   keyed: (type: string) => boolean | undefined;
   docName: (docId: string) => string;
+  // A document's origin, once read: its connector's kind and name (an
+  // upload's: "upload" and its set's name) and its page at the source.
+  docSource?: (docId: string) => DocSource | undefined;
   // A source id's table, once named, and its page in Data: a synced table,
-  // or a table file of a document set.
+  // or a table file of a document set; `kind` its connector's ("upload"
+  // for a file).
   table: (
     source: string,
-  ) => { to: string; table: string; connector: string } | undefined;
+  ) =>
+    | { to: string; table: string; connector: string; kind?: string }
+    | undefined;
   // An entity's name: as its page names it, else as the question's steps
   // tell it (knownOf).
   name: (r: EntityRef) => string;
@@ -1856,6 +1880,195 @@ export function citationHref(
     return citationHref("prop" in of ? { entity: of.prop.entity } : of, ctx);
   }
   return undefined;
+}
+
+// ---------------------------------------------------------------- sources
+
+/** Where a cited document comes from (CitationContext.docSource). */
+export type DocSource = {
+  // A connector's kind ("notion"), or "upload".
+  kind: string;
+  // The connector's name, or an upload's set's.
+  app: string;
+  // Its page at the source: https only, else none.
+  url?: string;
+};
+
+/**
+ * What a source card shows first: a connector's logo (its kind, or
+ * "upload"), or the mark of what the load holds.
+ */
+export type SourceMark =
+  | { logo: string }
+  | {
+      icon: "entity" | "fact" | "derived" | "rule" | "history" | "result";
+    };
+
+/** A cited source as its card and its chip's preview name it. */
+export type SourceCard = {
+  mark: SourceMark;
+  // The app it comes from, or the kind of record: "Notion", "Customer".
+  app: string;
+  // What it is: a page's title, a table, an entity's name.
+  title: string;
+  // Its page at the source (a connector's document's), https only.
+  url?: string;
+};
+
+/**
+ * A citation as a source card: a quote by its document and the app it came
+ * from, a row by its table and connection, and what the load holds (an
+ * entity, a fact, a derived fact, a rule break, a recorded version, a
+ * query's result) by its type or kind and its words (citationText).
+ *
+ * @example
+ * sourceCard({ quote: { doc_id: "d1", section: 0, start: 0, end: 4 } }, { docName: () => "Offsite plan", docSource: () => ({ kind: "notion", app: "Notion", url: "https://notion.so/p" }) } as never);
+ * // { mark: { logo: "notion" }, app: "Notion", title: "Offsite plan", url: "https://notion.so/p" }
+ * sourceCard({ entity: { type: "Customer", id: "cus_1" } }, { name: () => "Globex" } as never);
+ * // { mark: { icon: "entity" }, app: "Customer", title: "Globex" }
+ */
+export function sourceCard(
+  t: CitationTarget,
+  ctx: CitationContext,
+): SourceCard {
+  if ("quote" in t) {
+    const s = ctx.docSource?.(t.quote.doc_id);
+    return {
+      mark: { logo: s?.kind || "upload" },
+      app: s?.app || "Documents",
+      title: ctx.docName(t.quote.doc_id),
+      ...(s?.url && /^https:\/\//.test(s.url) ? { url: s.url } : {}),
+    };
+  }
+  if ("row" in t && t.row.source === ENRICHMENT_SOURCE)
+    return {
+      mark: { icon: "entity" },
+      app: "People enrichment",
+      title: "A profile",
+    };
+  if ("row" in t) {
+    const table = ctx.table(t.row.source);
+    return table
+      ? {
+          mark: { logo: table.kind || "upload" },
+          app: table.connector,
+          title: `${table.table} · ${t.row.row_key}`,
+        }
+      : {
+          mark: { logo: "upload" },
+          app: "A table",
+          title: `Row ${t.row.row_key}`,
+        };
+  }
+  if ("entity" in t)
+    return {
+      mark: { icon: "entity" },
+      app: t.entity.type,
+      title: ctx.name(t.entity),
+    };
+  // A fact by its ends' names and its link in words: the card's app is the
+  // subject's type already.
+  if ("fact" in t)
+    return {
+      mark: { icon: "fact" },
+      app: t.fact.subject.type,
+      title: `${ctx.name(t.fact.subject)} ${t.fact.link.replace(/_/g, " ").toLowerCase()} ${ctx.name(t.fact.object)}`,
+    };
+  if ("derived" in t)
+    return t.derived.pred.startsWith("violation:")
+      ? {
+          mark: { icon: "rule" },
+          app: "Rule break",
+          title: citationText(t, ctx),
+        }
+      : {
+          mark: { icon: "derived" },
+          app: "Derived",
+          title: citationText(t, ctx),
+        };
+  if ("violation" in t)
+    return {
+      mark: { icon: "rule" },
+      app: "Rule break",
+      title: t.violation.constraint,
+    };
+  if ("version" in t)
+    return {
+      mark: { icon: "history" },
+      app: "History",
+      title: citationText(t, ctx),
+    };
+  return {
+    mark: { icon: "result" },
+    app: "Query result",
+    title: ctx.result(t.result.evidence_id),
+  };
+}
+
+/**
+ * A run of an answer as the page shows it: text, or the citations cited
+ * side by side, as one chip.
+ */
+export type AnswerRun = { text: string } | { cites: number[] };
+
+/**
+ * An answer's parts with citations side by side (no text between them)
+ * joined into one chip's run, each number once.
+ *
+ * @example
+ * groupCites([{ text: "Globex" }, { cite: 1 }, { cite: 2 }, { text: "." }, { cite: 1 }]);
+ * // [{ text: "Globex" }, { cites: [1, 2] }, { text: "." }, { cites: [1] }]
+ */
+export function groupCites(parts: readonly AnswerPart[]): AnswerRun[] {
+  return parts.reduce<AnswerRun[]>((runs, p) => {
+    const last = runs[runs.length - 1];
+    if (!("cite" in p)) return [...runs, p];
+    if (last && "cites" in last)
+      return [
+        ...runs.slice(0, -1),
+        {
+          cites: last.cites.includes(p.cite)
+            ? last.cites
+            : [...last.cites, p.cite],
+        },
+      ];
+    return [...runs, { cites: [p.cite] }];
+  }, []);
+}
+
+/**
+ * A chip's words: its first source's app, and how many more it cites.
+ *
+ * @example
+ * chipLabel([{ app: "Notion" }, { app: "Slack" }] as never); // "Notion +1"
+ * chipLabel([{ app: "Customer" }] as never); // "Customer"
+ */
+export const chipLabel = (cards: readonly Pick<SourceCard, "app">[]) =>
+  `${cards[0]?.app ?? "Source"}${cards.length > 1 ? ` +${cards.length - 1}` : ""}`;
+
+/**
+ * An answer as text to copy: its paragraphs, and its lists as "- " lines,
+ * a blank line between blocks, without citation chips.
+ *
+ * @example
+ * answerCopy([{ at: 0, kind: "para", parts: [{ text: "Globex" }, { cite: 1 }, { text: "signed." }] }, { at: 1, kind: "list", items: [[{ text: "One" }], [{ text: "Two" }]] }]);
+ * // "Globex signed.\n\n- One\n- Two"
+ */
+export function answerCopy(blocks: readonly AnswerBlock[]): string {
+  const line = (parts: readonly AnswerPart[]) =>
+    parts
+      .flatMap((p) => ("text" in p ? [p.text] : []))
+      .reduce(
+        (s, t) => (s && !/^[.,;:!?)’”]/.test(t) ? `${s} ${t}` : s + t),
+        "",
+      );
+  return blocks
+    .map((b) =>
+      b.kind === "para"
+        ? line(b.parts)
+        : b.items.map((item) => `- ${line(item)}`).join("\n"),
+    )
+    .join("\n\n");
 }
 
 // ---------------------------------------------------------------- questions

@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDown,
@@ -55,7 +55,7 @@ import { trackEvent } from "../../analytics";
 import { connectorsQuery } from "../data/data-api";
 import {
   documentSetQueries,
-  useDocumentNames,
+  useDocumentLookup,
 } from "../documents/documents-api";
 import { formatUsd } from "../documents/model";
 import { parseEntityId } from "../explore/model";
@@ -79,7 +79,9 @@ import {
   EMPTY_STREAM,
   PART_UNCOVERED_LABEL,
   MAX_QUESTION,
+  answerCopy,
   answerView,
+  answeredIn,
   askSuggestions,
   askView,
   citationHref,
@@ -88,6 +90,7 @@ import {
   draftGoal,
   gapDraft,
   graphQuery,
+  groupCites,
   isEnding,
   isLiveQuestion,
   knownOf,
@@ -99,6 +102,7 @@ import {
   refusalText,
   resultLabel,
   resultText,
+  sourceCard,
   stepHeading,
   stepInput,
   todayUtc,
@@ -129,6 +133,12 @@ import {
   questionQueries,
 } from "./queries";
 import { PromptInput } from "../agent/dock";
+import {
+  AnswerFoot,
+  CiteChip,
+  SourceCards,
+  type CitedSource,
+} from "./ask-sources";
 import { AskThreads } from "./ask-threads";
 import { AskVisual } from "./ask-visual";
 import { drawable, placeVisuals, visualPlan } from "./ask-visuals";
@@ -642,7 +652,7 @@ function useCitations(
   named: ReadonlyMap<string, string>;
   naming: Naming;
 } {
-  const { id: ws } = useWorkspace(),
+  const { id: ws, grantee } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     { access, reader } = useGraphReader(true);
   const loads = useQuery(ontologyQueries.loads(ws, o));
@@ -661,8 +671,13 @@ function useCitations(
       named.enabled &&
       (access !== "grants" || loadId === ontology.currentLoad?.id),
   });
-  // A citation names any document of the workspace, a connector's too.
-  const docName = useDocumentNames(ws, "a document");
+  // A citation names any document of the workspace, a connector's too, and
+  // its card the app it came from (its set's connector) and its page there.
+  const docs = useDocumentLookup(ws);
+  const sets = useQuery({
+    ...documentSetQueries.list(ws),
+    enabled: !grantee,
+  });
   const sources = useSources();
   return {
     named: names.data ?? new Map(),
@@ -674,10 +689,26 @@ function useCitations(
       const t = naming.types.get(type);
       return t ? t.key.length > 0 : undefined;
     },
-    docName,
+    docName: (id) => {
+      const d = docs(id);
+      return d ? d.name || d.id : "a document";
+    },
+    docSource: (id) => {
+      const d = docs(id);
+      if (!d) return undefined;
+      const set = sets.data?.find((x) => x.id === d.setId),
+        c = set?.connector;
+      return {
+        kind: c?.connectorKind || "upload",
+        app: c?.connectorName || set?.name || "Documents",
+        ...(d.source?.url ? { url: d.source.url } : {}),
+      };
+    },
     table: (source) => {
       const t = sources.byAgentId(source);
-      return t && { to: t.to, table: t.table, connector: t.connector };
+      return (
+        t && { to: t.to, table: t.table, connector: t.connector, kind: t.kind }
+      );
     },
   };
 }
@@ -786,20 +817,23 @@ function useSeen(ref: RefObject<Element | null>) {
  * reply: its steps, then how it ended. An ended question from a list has
  * no outputs: once it is near the view and its answer has visuals, or a
  * step's Result is opened, it is read once with them (questionQueries.answer).
- * Shown elsewhere (Founder's dock), it may leave out what was asked
+ * Shown elsewhere (Founder's turn), it may leave out what was asked
  * (`asked`), which the conversation shows already, and the avatar
- * (`avatar`).
+ * (`avatar`); there it says no time of its own (its turn's footer does).
+ * In the dock (`compact`) its sources show as chips only, no cards.
  */
 export function QuestionCard({
   question: listed,
   budget,
   asked = true,
   avatar = true,
+  compact = false,
 }: {
   question: FoundryQuestion;
   budget?: QuestionBudget | null;
   asked?: boolean;
   avatar?: boolean;
+  compact?: boolean;
 }) {
   const { id: ws, notify } = useWorkspace(),
     { id: o } = useOntology(),
@@ -898,8 +932,13 @@ export function QuestionCard({
   const ran = new Map([...records].map(([e, r]) => [e, r.query]));
   const known = knownOf(steps, citations, named);
   // Closed, the trace says how long the question worked once it ended, and
-  // the step it is on while it runs.
-  const worked = live ? "" : workedFor(q.startedAt, q.finishedAt);
+  // the step it is on while it runs. Under a Founder turn (`asked` false),
+  // whose own steps say how long it worked, it says what it did and in how
+  // many steps instead, so one line tells the time.
+  const worked = live ? "" : workedFor(q.startedAt, q.finishedAt),
+    workedLine = asked
+      ? `Worked for ${worked}`
+      : `Searched the data · ${plural(steps.length, "step")}`;
   const current = live ? steps[steps.length - 1] : undefined;
   const ctx: CitationContext = {
     ...links,
@@ -916,10 +955,10 @@ export function QuestionCard({
     >
       {asked && (
         <>
-          <div className="ak-question">
+          <h2 className="ak-question">
             <span className="hf-sr-only">You asked: </span>
-            <p>{q.question}</p>
-          </div>
+            <span>{q.question}</span>
+          </h2>
           <p className="ak-question-meta">
             {focus && `About ${focus.type} ${focus.id} · `}
             {validAt && `As of ${validAt} · `}
@@ -954,9 +993,9 @@ export function QuestionCard({
                     </>
                   ) : worked ? (
                     trace.phase === "answered" ? (
-                      `Worked for ${worked}`
+                      workedLine
                     ) : (
-                      `Worked for ${worked} · ${trace.headline}`
+                      `${workedLine} · ${trace.headline}`
                     )
                   ) : (
                     <>
@@ -1218,6 +1257,8 @@ export function QuestionCard({
             entityHref={entityHref}
             naming={naming}
             reading={reading}
+            compact={compact}
+            embedded={!asked}
           />
         </div>
       </div>
@@ -1235,6 +1276,8 @@ function Outcome({
   entityHref,
   naming,
   reading,
+  compact,
+  embedded,
 }: {
   q: FoundryQuestion;
   view: QuestionView;
@@ -1244,6 +1287,8 @@ function Outcome({
   entityHref: (r: EntityRef) => string | undefined;
   naming: Naming;
   reading: boolean;
+  compact: boolean;
+  embedded: boolean;
 }) {
   const { id: o } = useOntology(),
     { grantee, role } = useWorkspace(),
@@ -1342,16 +1387,22 @@ function Outcome({
           entityHref={entityHref}
           naming={naming}
           reading={reading}
+          compact={compact}
+          embedded={embedded}
         />
       );
   }
 }
 
 /**
- * An answer: plain text with citation chips, each visual right after the
- * block it follows (outside the text's measure), then its sources. While
- * the outputs are read (`reading`), a visual's place holds a skeleton; one
- * whose output never comes is left out.
+ * An answer: its sources as cards (left out where it is `compact`, the
+ * dock's width), then "Answer" and its plain text with a chip per run of
+ * side-by-side citations, each visual right after the block it follows
+ * (outside the text's measure), then Copy and how long it took (left out
+ * where it is `embedded` in Founder's turn: InlineQuestion copies it, and
+ * the turn's footer says how long it took).
+ * While the outputs are read (`reading`), a visual's place holds a
+ * skeleton; one whose output never comes is left out.
  */
 function Answer({
   q,
@@ -1361,6 +1412,8 @@ function Answer({
   entityHref,
   naming,
   reading,
+  compact,
+  embedded,
 }: {
   q: FoundryQuestion;
   view: Extract<QuestionView, { kind: "answered" }>;
@@ -1369,6 +1422,8 @@ function Answer({
   entityHref: (r: EntityRef) => string | undefined;
   naming: Naming;
   reading: boolean;
+  compact?: boolean;
+  embedded?: boolean;
 }) {
   const result = view.result;
   const { blocks, sources } = answerView(
@@ -1381,45 +1436,28 @@ function Answer({
     (result.answer.visuals ?? []).map((visual) => ({ visual })),
     result.answer.blocks.length,
   );
-  const byNumber = new Map(sources.map((s) => [s.n, s.citation]));
-  const chip = (n: number, key: number) => {
-    const c = byNumber.get(n)!,
-      label = citationText(c.target, ctx),
-      href = citationHref(c.target, ctx),
-      name = `Source ${n}: ${label}`;
-    if (href)
-      return (
-        <Link
-          key={key}
-          className="ak-chip"
-          to={href}
-          aria-label={name}
-          title={label}
-        >
-          {n}
-        </Link>
-      );
-    // With no page to open, a chip opens the step its target came from.
-    const evidence =
-      "result" in c.target ? c.target.result.evidence_id : c.evidence_id;
-    return (
-      <button
-        key={key}
-        type="button"
-        className="ak-chip"
-        aria-label={name}
-        title={label}
-        disabled={!evidence}
-        onClick={() => showStep(evidence)}
-      >
-        {n}
-      </button>
-    );
-  };
+  // Each citation as its card and chip show it; with no page to open, it
+  // opens the step its target came from.
+  const cited = sources.map(({ n, citation: c }): CitedSource => {
+    const href = citationHref(c.target, ctx),
+      evidence =
+        "result" in c.target ? c.target.result.evidence_id : c.evidence_id;
+    return {
+      n,
+      card: sourceCard(c.target, ctx),
+      label: citationText(c.target, ctx),
+      ...(href ? { href } : evidence ? { evidence } : {}),
+    };
+  });
+  const byNumber = new Map(cited.map((s) => [s.n, s]));
   const run = (parts: AnswerPart[]): ReactNode[] =>
-    parts.map((p, i) =>
-      "cite" in p ? (
-        chip(p.cite, i)
+    groupCites(parts).map((p, i) =>
+      "cites" in p ? (
+        <CiteChip
+          key={i}
+          sources={p.cites.flatMap((n) => byNumber.get(n) ?? [])}
+          onShowStep={showStep}
+        />
       ) : (
         <span key={i}>
           {i > 0 && !/^[.,;:!?)’”]/.test(p.text) ? " " : ""}
@@ -1429,7 +1467,7 @@ function Answer({
     );
   const block = (b: (typeof blocks)[number]) =>
     b.kind === "para" ? (
-      <p>{run(b.parts)}</p>
+      <div className="ak-p">{run(b.parts)}</div>
     ) : (
       <ul>
         {b.items.map((item, j) => (
@@ -1437,8 +1475,17 @@ function Answer({
         ))}
       </ul>
     );
+  const validAt = questionValidAt(q);
   return (
     <section className="ak-answer" aria-label="Answer">
+      {!compact && cited.length > 0 && (
+        <SourceCards sources={cited} onShowStep={showStep} />
+      )}
+      <p className="ak-answer-label">
+        <Sparkles size={14} aria-hidden />
+        Answer
+        {validAt && <span className="ak-answer-asof">as of {validAt}</span>}
+      </p>
       {placed.map((after, i) => (
         <Fragment key={i}>
           {shown.has(i) && block(shown.get(i)!)}
@@ -1475,32 +1522,12 @@ function Answer({
           })}
         </Fragment>
       ))}
-      <div className="ak-foot">
-        {sources.length > 0 && (
-          <>
-            <span className="ak-foot-label" aria-hidden>
-              Sources
-            </span>
-            <ol className="ak-sources" aria-label="Sources">
-              {sources.map(({ n, citation }) => {
-                const label = citationText(citation.target, ctx),
-                  href = citationHref(citation.target, ctx);
-                return (
-                  <li key={n} value={n} data-n={n}>
-                    {href ? <Link to={href}>{label}</Link> : label}
-                  </li>
-                );
-              })}
-            </ol>
-          </>
-        )}
-        {q.finishedAt && (
-          <p className="ak-answer-meta">
-            Answered {formatRelative(q.finishedAt)}
-            {questionValidAt(q) && ` · as of ${questionValidAt(q)}`}
-          </p>
-        )}
-      </div>
+      {!embedded && (
+        <AnswerFoot
+          text={answerCopy(blocks)}
+          took={answeredIn(q.startedAt, q.finishedAt)}
+        />
+      )}
     </section>
   );
 }
