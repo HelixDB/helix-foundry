@@ -1568,6 +1568,25 @@ describe("runs", () => {
     });
     expect(parseEvent('{"kind":"other"}')).toBeUndefined();
     expect(parseEvent("")).toBeUndefined();
+    // The documents that arrived, and the workflows whose runs led to it.
+    expect(
+      parseEvent(
+        '{"kind":"document_arrived","at":"t","document_ids":["d1","d2"],"caused_by_automations":["a1"],"chain_depth":1}',
+      ),
+    ).toEqual({
+      kind: "document_arrived",
+      at: "t",
+      document_ids: ["d1", "d2"],
+      caused_by_automations: ["a1"],
+      chain_depth: 1,
+    });
+    // Lists that hold anything but strings, and a depth that isn't whole,
+    // are left out.
+    expect(
+      parseEvent(
+        '{"kind":"document_arrived","at":"t","document_ids":["d1",2],"caused_by_automations":"a1","chain_depth":1.5}',
+      ),
+    ).toEqual({ kind: "document_arrived", at: "t" });
   });
 
   it("says what started a run", () => {

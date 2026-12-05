@@ -30,6 +30,11 @@ type automationStore struct {
 	automations map[string]*foundrymodel.FoundryAutomation
 	runs        map[string]*foundrymodel.FoundryAutomationRun
 	nodes       []*foundrymodel.FoundryAutomationRunNode
+	// turns is what the steps' turns recorded, turnReads how often a GET
+	// read them, and turnsErr how reading them fails.
+	turns     []*foundrymodel.FoundryAutomationRunNodeTurn
+	turnReads int
+	turnsErr  error
 	// approvedNext is the first time the last approval or resume was given.
 	approvedNext *time.Time
 	refuse       error
@@ -261,6 +266,11 @@ func (s *automationStore) GetFoundryAutomationRun(_ context.Context, ws, id stri
 
 func (s *automationStore) ListFoundryAutomationRunNodes(context.Context, string) ([]*foundrymodel.FoundryAutomationRunNode, error) {
 	return s.nodes, nil
+}
+
+func (s *automationStore) ListFoundryAutomationRunNodeTurns(context.Context, string) ([]*foundrymodel.FoundryAutomationRunNodeTurn, error) {
+	s.turnReads++
+	return s.turns, s.turnsErr
 }
 
 func (s *automationStore) CancelFoundryAutomationRun(_ context.Context, ws, id string, by foundrymodel.FoundryAutomationActor) (*foundrymodel.FoundryAutomationRun, error) {
@@ -588,14 +598,35 @@ func TestRunAutomationNowAndItsRuns(t *testing.T) {
 	thread, turn, why := "thread-1", "turn-1", "Its ontology is gone."
 	store.runs[run.GetId()].ThreadID, store.runs[run.GetId()].Error = &thread, &why
 	store.nodes[1].TurnID, store.nodes[1].Error = &turn, &why
+	// The sync step's turn, and one of a step this run never started.
+	store.turns = []*foundrymodel.FoundryAutomationRunNodeTurn{
+		{NodeID: "sync", TurnID: turn, Model: "claude-sonnet-4-5", Calls: 3, InputTokens: 12_400, OutputTokens: 830},
+		{NodeID: "gone", TurnID: "turn-2", Model: "other", Calls: 1},
+	}
+	store.turnReads = 0
 	owner, err := s.GetFoundryAutomationRun(site("user-ada"), &foundryv1.GetFoundryAutomationRunRequest{WorkspaceId: "ws-1", AutomationId: a.GetId(), Id: run.GetId()})
 	require.NoError(t, err)
 	require.Equal(t, "thread-1", owner.GetRun().GetThreadId())
 	require.Equal(t, "turn-1", owner.GetRun().GetNodes()[1].GetTurnId())
+	require.Equal(t, 1, store.turnReads, "one read of the run's turns, whatever its steps")
+	require.Len(t, owner.GetRun().GetNodes(), 2, "a turn of no step shown adds none")
+	step := owner.GetRun().GetNodes()[1]
+	require.Equal(t, "claude-sonnet-4-5", step.GetModel())
+	require.Equal(t, int32(3), step.GetCalls())
+	require.Equal(t, int64(12_400), step.GetInputTokens())
+	require.Equal(t, int64(830), step.GetOutputTokens())
+	plain := owner.GetRun().GetNodes()[0]
+	require.Empty(t, plain.GetModel(), "a step without a turn has none")
+	require.Zero(t, plain.GetCalls())
+	require.Zero(t, plain.GetInputTokens())
+	require.Zero(t, plain.GetOutputTokens())
 	admin, err := s.GetFoundryAutomationRun(site("user-admin"), &foundryv1.GetFoundryAutomationRunRequest{WorkspaceId: "ws-1", AutomationId: a.GetId(), Id: run.GetId()})
 	require.NoError(t, err)
 	require.Equal(t, why, admin.GetRun().GetError(), "an admin sees why it failed")
 	require.Empty(t, admin.GetRun().GetThreadId(), "the thread is its owner's")
+	require.Equal(t, "claude-sonnet-4-5", admin.GetRun().GetNodes()[1].GetModel(), "an admin sees what its turn recorded")
+	require.Equal(t, int64(830), admin.GetRun().GetNodes()[1].GetOutputTokens())
+	require.Equal(t, 2, store.turnReads)
 	member, err := s.GetFoundryAutomationRun(site("user-alan"), &foundryv1.GetFoundryAutomationRunRequest{WorkspaceId: "ws-1", AutomationId: a.GetId(), Id: run.GetId()})
 	require.NoError(t, err)
 	require.Equal(t, "running", member.GetRun().GetNodes()[1].GetStatus(), "another member sees how far it went")
@@ -603,7 +634,17 @@ func TestRunAutomationNowAndItsRuns(t *testing.T) {
 		require.Empty(t, n.GetOutputJson(), "and not what its owner's steps read")
 		require.Empty(t, n.GetError())
 		require.Empty(t, n.GetTurnId())
+		require.Empty(t, n.GetModel(), "nor what their turns recorded")
+		require.Zero(t, n.GetCalls())
+		require.Zero(t, n.GetInputTokens())
+		require.Zero(t, n.GetOutputTokens())
 	}
+	require.Equal(t, 2, store.turnReads, "another member's GET reads no turns")
+	store.turnsErr = errors.New("the database went away")
+	_, err = s.GetFoundryAutomationRun(site("user-ada"), &foundryv1.GetFoundryAutomationRunRequest{WorkspaceId: "ws-1", AutomationId: a.GetId(), Id: run.GetId()})
+	require.Equal(t, codes.Internal, status.Code(err))
+	store.turnsErr = nil
+	store.turnReads = 0
 	require.Empty(t, member.GetRun().GetError())
 	require.Empty(t, member.GetRun().GetThreadId())
 	require.False(t, member.GetRun().GetCanCancel())
@@ -620,6 +661,8 @@ func TestRunAutomationNowAndItsRuns(t *testing.T) {
 	cancelled, err := s.CancelFoundryAutomationRun(site("user-ada"), &foundryv1.CancelFoundryAutomationRunRequest{WorkspaceId: "ws-1", AutomationId: a.GetId(), Id: run.GetId()})
 	require.NoError(t, err)
 	require.Equal(t, "cancelled", cancelled.GetRun().GetStatus())
+	require.Zero(t, store.turnReads, "a cancel's run is drawn without its turns")
+	require.Empty(t, cancelled.GetRun().GetNodes()[1].GetModel())
 
 	list, err := s.ListFoundryAutomations(site("user-ada"), &foundryv1.ListFoundryAutomationsRequest{WorkspaceId: "ws-1"})
 	require.NoError(t, err)

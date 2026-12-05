@@ -107,11 +107,14 @@
       "properties": {
         "aggregate": {
           "description": "The aggregate over the group; `null` for a mean, least or greatest of no values.",
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AggregateValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "skipped": {
           "description": "How many of the group's entities a computed measure (`expr`) had no value for, so the\naggregate leaves them out; 0 (and absent) for a property.",
@@ -133,6 +136,20 @@
         "value",
         "aggregate",
         "values"
+      ]
+    },
+    "AggregateValue": {
+      "description": "An aggregate's value: a number, or the least or greatest date or datetime, as a query's\nvalues are written (a date at its precision, a datetime in RFC 3339 UTC).",
+      "anyOf": [
+        {
+          "description": "A sum, mean, least or greatest of numbers.",
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "description": "The least or greatest of dates or datetimes.",
+          "type": "string"
+        }
       ]
     },
     "Answer": {
@@ -438,7 +455,7 @@
           ]
         },
         {
-          "description": "Counts by value, most first, then by value with absent last.",
+          "description": "Counts by value, most first, then by value with absent last; by a `bucket`, in time\norder with absent last.",
           "type": "object",
           "properties": {
             "groups": {
@@ -481,11 +498,14 @@
             },
             "value": {
               "description": "Its value; `null` for a mean, least or greatest of no values.",
-              "type": [
-                "number",
-                "null"
-              ],
-              "format": "double"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AggregateValue"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "values": {
               "description": "How many values it is over.",
@@ -501,7 +521,7 @@
           ]
         },
         {
-          "description": "An aggregate by groups, greatest first, then by value with absent last.",
+          "description": "An aggregate by groups, greatest first, then by value with absent last; by a `bucket`,\nin time order with absent last.",
           "type": "object",
           "properties": {
             "groups": {
@@ -528,6 +548,17 @@
             "total_groups"
           ]
         }
+      ]
+    },
+    "Bucket": {
+      "description": "A calendar period, in UTC.",
+      "type": "string",
+      "enum": [
+        "day",
+        "week",
+        "month",
+        "quarter",
+        "year"
       ]
     },
     "Cell": {
@@ -1193,6 +1224,16 @@
           "format": "uint",
           "minimum": 0
         },
+        "bucket": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bucket"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "prop": {
           "description": "The property, or `name`.",
           "type": "string"
@@ -1213,6 +1254,16 @@
           "type": "integer",
           "format": "uint",
           "minimum": 0
+        },
+        "bucket": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bucket"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "limit": {
           "description": "The most groups, 1 to 100.",

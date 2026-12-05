@@ -8,9 +8,8 @@
 import "./automations.css";
 import { Suspense, lazy } from "react";
 import { Link, Route, Routes, useNavigate } from "react-router-dom";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Plus, Zap } from "lucide-react";
-import { LOCAL } from "../../../shared/deployment";
 import type { FoundryAutomation } from "../../../shared/wfe";
 import {
   Button,
@@ -29,7 +28,6 @@ import {
   useStoredState,
 } from "../../kit";
 import { RefreshFailed, useWorkspace } from "../../ui";
-import { membersQuery } from "../workspace/members";
 import { AutomationPage } from "./editor";
 import {
   automationsUnavailable,
@@ -38,7 +36,7 @@ import {
   usdText,
 } from "./model";
 import { NewAutomationPage } from "./new";
-import { RUN_STATUS, Templates, automationStatus } from "./parts";
+import { RUN_STATUS, Templates, automationStatus, useOwners } from "./parts";
 import { automationPaths as paths } from "./paths";
 import { automationQueries, useNames } from "./queries";
 
@@ -59,24 +57,6 @@ const WINDOWS = [
   { value: "7", label: "7 days" },
   { value: "30", label: "30 days" },
 ];
-
-/**
- * Who made an automation, in words: you, a member by their name (the
- * members list's first page, which hosted Foundry reads; a local build has
- * one owner), else another member.
- */
-function useOwners() {
-  const { id: ws, user } = useWorkspace();
-  const members = useInfiniteQuery({ ...membersQuery(ws), enabled: !LOCAL });
-  const names = new Map(
-    (members.data?.pages[0]?.members || []).map((m) => [
-      m.user?.id || "",
-      m.user?.displayName || m.user?.email || "",
-    ]),
-  );
-  return (id?: string) =>
-    !id || id === user.id ? "You" : names.get(id) || "Another member";
-}
 
 /** One figure of the runs: what it counts, its number, and more in words. */
 function Stat({

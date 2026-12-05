@@ -25,9 +25,13 @@ export const automationPaths = {
   automation: (id: string, tab?: "runs" | "settings") =>
     "/workflows/" + enc(id) + (tab ? "?tab=" + tab : ""),
   // One run, its steps coloured on the canvas: the page a notify email
-  // links to.
-  automationRun: (id: string, runId: string) =>
-    "/workflows/" + enc(id) + "/runs/" + enc(runId),
+  // links to; on its Timeline with ?view=timeline.
+  automationRun: (id: string, runId: string, view?: "timeline") =>
+    "/workflows/" +
+    enc(id) +
+    "/runs/" +
+    enc(runId) +
+    (view ? "?view=" + view : ""),
 };
 
 /** The workflow a path opens (its canvas or one of its runs); undefined on the overview and the new page. */

@@ -54,7 +54,7 @@
   height: 16px;
   margin-top: 1px;
   border: 1.5px solid var(--hf-border-strong);
-  border-radius: var(--hf-radius-sm);
+  border-radius: 50%;
   color: var(--hf-on-accent);
   transition:
     background-color 0.3s,
@@ -138,7 +138,7 @@
   width: 14px;
   height: 14px;
   border: 1.2px dashed var(--hf-border-strong);
-  border-radius: var(--hf-radius-sm);
+  border-radius: 50%;
   color: var(--feed-mint);
 }
 .feed-item.is-loading .feed-item-mark {

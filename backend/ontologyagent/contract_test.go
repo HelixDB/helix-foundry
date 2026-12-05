@@ -59,7 +59,9 @@ func TestContract(t *testing.T) {
 		sources := []Source{
 			{ID: "src_0123456789abcdef", DisplayName: "Stripe / customers", Path: "cache/ab.jsonl", Fingerprint: "ws/w/connectors/c/customers/1.jsonl.gz",
 				Observed: ObservedSync{At: time.Date(2026, 10, 20, 6, 0, 0, 0, time.UTC), SyncID: "01JDSYNC", ChangeSeq: 3}},
-			{ID: "src_fedcba9876543210", DisplayName: "Stripe / invoices", Path: "cache/cd.jsonl", Fingerprint: "ws/w/connectors/c/invoices/1.jsonl.gz"},
+			{ID: "src_fedcba9876543210", DisplayName: "Stripe / invoices", Path: "cache/cd.jsonl", Fingerprint: "ws/w/connectors/c/invoices/1.jsonl.gz",
+				Declared: &Declared{Columns: []DeclaredColumn{{Name: "id", DBType: "text", NotNull: true}, {Name: "customer"}}, PrimaryKey: []string{"id"},
+					ForeignKeys: []DeclaredForeignKey{{Columns: [][2]string{{"customer", "id"}}, References: "src_0123456789abcdef"}}, ForeignKeysOutside: 2}},
 			{ID: "01JDDOCCSV", DisplayName: "Exports / orders.csv", Path: "cache/ef.jsonl", Fingerprint: "ef",
 				Observed: ObservedUpload{DocumentID: "01JDDOCCSV", UploadedAt: time.Date(2026, 10, 19, 12, 30, 0, 0, time.UTC)}},
 			{Kind: SourceDocuments, ID: "01JDSETCONTRACTS0000000000", DisplayName: "Contracts", Description: "Signed contracts",
@@ -132,7 +134,7 @@ func TestContract(t *testing.T) {
 			`{"model_failed":{"reason":"unavailable"}}`: {Kind: StatusModelFailed, Failure: ModelUnavailable},
 			`{"model_failed":{"reason":"refused"}}`:     {Kind: StatusModelFailed, Failure: ModelRefused},
 			`{"model_failed":{"reason":"quota"}}`:       {Kind: StatusModelFailed, Failure: ModelQuota},
-			`{"invalid_input":{"errors":[]}}`:           {Kind: StatusInvalidInput},
+			`{"invalid_input":{"errors":[]}}`:           {Kind: StatusInvalidInput, Invalid: `{"errors":[]}`},
 		} {
 			got, err := DecodeTurnResult([]byte(testResult(status, 7)))
 			if err != nil {

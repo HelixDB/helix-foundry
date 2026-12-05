@@ -129,7 +129,7 @@ describe("onboardingPrompt without an ontology", () => {
     expect(text).toContain('"ontology_id": "<ontology id>"');
     expect(text).toContain("target `connector:ws1/<connector id>`");
     expect(text).toContain('payload `{"version_id": "<version id>"}`');
-    expect(text).toContain("at most 50 tables in all");
+    expect(text).toContain("at most 200 tables in all");
     expect(text).toContain(
       "at most 20 with the API sources read by extraction. List each one",
     );
@@ -736,7 +736,7 @@ describe("onboardingPrompt with API sources", () => {
       '`{"goal": "<the goal>", "no_connectors": true, "event_sources": [{"connector_id": "<API source id>", "mode": "extraction"}]}`. Its result is the generation.',
     );
     expect(text).toContain(
-      "at most 50 tables in all, synced tables, API sources and table files together.",
+      "at most 200 tables in all, synced tables, API sources and table files together.",
     );
     expect(text).toContain(
       "with the connectors, API sources and document sets you’d have it read",

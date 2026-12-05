@@ -4,6 +4,17 @@
   "description": "Unary Revise input. All calls are dry runs against the load; only Foundry stores a version.",
   "type": "object",
   "properties": {
+    "columns": {
+      "description": "The columns of each table the definition's mappings read, as a load's catalog lists\nthem (a file's: the top-level fields of its first records), keyed as a mapping names its\ntable: its `source`, then a space and its `table` when it names one. Revise has no\ncatalog: a mapping put that binds a new prop needs its table's columns, and what a load\nwould refuse of the revised mappings against these that it wouldn't of the parent's (a\ncolumn the table lacks, a parse that doesn't fit, a prop already filled) is refused\n([`revise::load_refusals`]).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "uniqueItems": true
+      }
+    },
     "definition": {
       "description": "Parent definition; its draft items are authoritative.",
       "$ref": "#/$defs/Definition"
@@ -78,7 +89,7 @@
               "type": "object",
               "properties": {
                 "item_id": {
-                  "description": "An extraction route, rule, constraint or the People enrichment item; an existing\ntype, with new identifiers or props the enrichment item fills; or a new link: the one\nits work history states, or one a route of the batch reads, its definition alone\n(`from`, `to`, `description`, `props`), as a self-healing finding's \"Add this link\"\nadds it.",
+                  "description": "An extraction route, rule, constraint or the People enrichment item; an existing\ntype, with new identifiers, or new props that the enrichment item, a route or a\nmapping of the revision fills; an existing mapping, with new props bound from its\ntable's columns and nothing else changed; or a new link: the one the enrichment\nitem's work history states, or one a route of the batch reads, its definition alone\n(`from`, `to`, `description`, `props`), as a self-healing finding's \"Add this link\"\nadds it.",
                   "type": "string"
                 },
                 "toml": {

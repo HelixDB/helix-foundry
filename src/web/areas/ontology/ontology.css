@@ -377,8 +377,6 @@
 }
 .on-why {
   margin: 10px 0 0;
-  padding-left: 10px;
-  border-left: 2px solid var(--hf-accent-border);
   color: var(--hf-muted);
   font-size: var(--hf-text-sm);
   line-height: 1.5;
@@ -1061,8 +1059,9 @@ button.on-stepper-button:hover {
 /* Foundry's guess on a company screen, and whether it looks right. */
 .on-guess {
   margin: var(--hf-space-2) 0 0;
-  padding: 2px 0 2px 14px;
-  border-left: 2px solid var(--hf-border-strong);
+  padding: 10px 14px;
+  border-radius: var(--hf-radius);
+  background: var(--hf-sunken);
   color: var(--hf-text);
   font-size: var(--hf-text-lg);
   line-height: 1.5;

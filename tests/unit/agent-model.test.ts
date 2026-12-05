@@ -24,6 +24,8 @@ import {
   pretty,
   questionOf,
   stepLabel,
+  stepTime,
+  turnCopy,
   reduceTurnEvents,
   resultLink,
   inAppPath,
@@ -1717,25 +1719,180 @@ describe("where Founder runs", () => {
 });
 
 describe("stepLabel", () => {
-  const prepare = (output: unknown) => ({
+  const step = (name: string, input: unknown, output?: unknown): AgentStep => ({
     id: "t",
-    name: "helix_foundry_prepare_operation",
-    input: {},
-    result: { kind: "returned" as const, output, truncated: false },
+    name,
+    input,
+    ...(output !== undefined && {
+      result: { kind: "returned" as const, output, truncated: false },
+    }),
   });
-  it("says a prepare that ran at once ran", () => {
-    expect(stepLabel(prepare({ status: "ran" }))).toBe("Ran an action");
-  });
-  it("keeps the tool's label for a prepare left as a card, and any other step", () => {
-    expect(stepLabel(prepare({ status: "awaiting_person" }))).toBe(
-      "Prepared an action",
+  it("says a running step as it goes, and a returned one as done", () => {
+    expect(stepLabel(step("helix_foundry_list_ontologies", {}))).toBe(
+      "Listing the ontologies",
     );
-    expect(stepLabel({ id: "t", name: "helix_foundry_ask", input: {} })).toBe(
-      "Asked the data",
+    expect(stepLabel(step("helix_foundry_list_ontologies", {}, {}))).toBe(
+      "Listed the ontologies",
     );
     expect(
-      stepLabel({ id: "t", name: "helix_foundry_unknown", input: {} }),
-    ).toBe("helix_foundry_unknown");
+      stepLabel({
+        ...step("helix_foundry_get_load", {}),
+        result: { kind: "failed", error: "no" },
+      }),
+    ).toBe("Read a load");
+  });
+  it("says the question an ask asked, on one line and cut short", () => {
+    expect(
+      stepLabel(step("helix_foundry_ask", { question: " Who\n owes us? " })),
+    ).toBe("Asking the data: “Who owes us?”");
+    const long = "x".repeat(200);
+    expect(stepLabel(step("helix_foundry_ask", { question: long }, {}))).toBe(
+      `Asked the data: “${"x".repeat(119)}…”`,
+    );
+    expect(stepLabel(step("helix_foundry_ask", { question: "  " }))).toBe(
+      "Asking the data",
+    );
+    expect(stepLabel(step("helix_foundry_ask", { question: 3 }))).toBe(
+      "Asking the data",
+    );
+    expect(stepLabel(step("helix_foundry_ask", null))).toBe("Asking the data");
+  });
+  it("says what a graph read is about: types, predicates, rule breaks", () => {
+    const reads = [
+      { entity: { type: "Customer", id: "c" } },
+      { query: { start: { type: "Invoice" } } },
+      { evidence: { entity: { type: "Customer", id: "c" } } },
+      { evidence: { fact: { subject: { type: "Contract", id: "k" } } } },
+      { pattern: { pred: "relation:co_signed", args: [] } },
+      { violations: {} },
+      { explain: {} },
+      "junk",
+      { entity: "junk" },
+      {},
+    ];
+    expect(stepLabel(step("helix_foundry_read_graph", { reads }, {}))).toBe(
+      "Read the graph: Customer, Invoice, Contract and 2 more",
+    );
+    expect(
+      stepLabel(
+        step("helix_foundry_read_graph", { reads: [{ violations: {} }] }),
+      ),
+    ).toBe("Reading the graph: rule breaks");
+    expect(stepLabel(step("helix_foundry_read_graph", { reads: "x" }))).toBe(
+      "Reading the graph",
+    );
+  });
+  it("says the action prepared, and that one ran at once", () => {
+    expect(
+      stepLabel(
+        step(
+          "helix_foundry_prepare_operation",
+          { operation: "create_dashboard" },
+          { status: "ran" },
+        ),
+      ),
+    ).toBe("Ran an action: create dashboard");
+    expect(
+      stepLabel(
+        step(
+          "helix_foundry_prepare_operation",
+          { operation: "create_load" },
+          { status: "awaiting_person" },
+        ),
+      ),
+    ).toBe("Prepared an action: create load");
+    expect(stepLabel(step("helix_foundry_prepare_operation", {}))).toBe(
+      "Preparing an action",
+    );
+  });
+  it("names the connection a link is for and the tile tried", () => {
+    expect(
+      stepLabel(step("helix_foundry_connect", { kind: "slack" }, {})),
+    ).toBe("Made a link to connect data: Slack");
+    expect(stepLabel(step("helix_foundry_connect", { kind: "" }))).toBe(
+      "Making a link to connect data",
+    );
+    expect(
+      stepLabel(
+        step("helix_foundry_preview_dashboard_tile", {
+          tile: { title: "Invoices" },
+        }),
+      ),
+    ).toBe("Trying a dashboard tile: “Invoices”");
+    expect(
+      stepLabel(step("helix_foundry_preview_dashboard_tile", { tile: {} })),
+    ).toBe("Trying a dashboard tile");
+  });
+  it("says a tool it doesn't know by its name", () => {
+    expect(stepLabel(step("helix_foundry_unknown_tool", {}))).toBe(
+      "unknown tool",
+    );
+    expect(stepLabel(step("helix_list_things", {}))).toBe("list things");
+  });
+});
+
+describe("step times", () => {
+  it("keeps when each call and result was written", () => {
+    const s = reduceTurnEvents(EMPTY_STREAM, {
+      events: [
+        {
+          ...event(1, {
+            type: "tool_call",
+            tool_use_id: "a",
+            name: "helix_foundry_list_ontologies",
+            input: {},
+          }),
+          createdAt: "2026-12-04T10:00:00Z",
+        },
+        {
+          ...event(2, {
+            type: "tool_result",
+            tool_use_id: "a",
+            name: "helix_foundry_list_ontologies",
+            output: {},
+          }),
+          createdAt: "2026-12-04T10:00:01.25Z",
+        },
+        {
+          ...event(3, {
+            type: "tool_result",
+            tool_use_id: "b",
+            name: "helix_foundry_get_load",
+            output: {},
+          }),
+          createdAt: "2026-12-04T10:00:02Z",
+        },
+      ],
+      status: "running",
+      lastSeq: 3,
+    });
+    const [a, b] = s.blocks.map((x) => (x as { step: AgentStep }).step);
+    expect(a.at).toBe("2026-12-04T10:00:00Z");
+    expect(a.endedAt).toBe("2026-12-04T10:00:01.25Z");
+    expect(stepTime(a)).toBe("1.3s");
+    // A result without its call: no start, so no time.
+    expect(b.at).toBeUndefined();
+    expect(b.endedAt).toBe("2026-12-04T10:00:02Z");
+    expect(stepTime(b)).toBe("");
+  });
+  it("says nothing of a step still running", () => {
+    expect(
+      stepTime({ id: "a", name: "x", input: {}, at: "2026-12-04T10:00:00Z" }),
+    ).toBe("");
+  });
+});
+
+describe("turnCopy", () => {
+  it("copies a turn's words, a blank line between them, and nothing else", () => {
+    expect(
+      turnCopy([
+        { kind: "text", text: " Hi. " },
+        { kind: "retry", attempt: 2 },
+        { kind: "step", step: { id: "a", name: "x", input: {} } },
+        { kind: "text", text: "Done." },
+      ]),
+    ).toBe("Hi.\n\nDone.");
+    expect(turnCopy([])).toBe("");
   });
 });
 

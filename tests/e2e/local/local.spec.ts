@@ -1826,11 +1826,14 @@ test("runs a workflow, which notes what it found where it can't email", async ({
   await page.getByRole("button", { name: "Add step" }).click();
   await page.getByRole("menuitem", { name: "Email me" }).click();
   const inspector = page.getByRole("complementary", { name: "Inspector" });
-  await inspector.getByRole("button", { name: "Back to the summary" }).click();
-  await expect(inspector.locator(".au-summary-text")).toHaveText(
+  await page.getByRole("button", { name: "Review and save" }).click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Review what runs unattended" })
+      .locator(".au-sentence"),
+  ).toHaveText(
     "When you run it, ask Founder: “How many ontologies are there?”, then note what it found in the run (this Foundry sends no email).",
   );
-  await page.getByRole("button", { name: "Review and save" }).click();
   await page.getByRole("button", { name: "Save and turn on" }).click();
   await page.getByRole("button", { name: "Run now" }).click();
   await expect(

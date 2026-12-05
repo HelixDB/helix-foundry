@@ -115,7 +115,7 @@ func TestRevisionEvaluationProxyAndBoost(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = proxy.Close() })
-			r := newReviser(f, f, f, cfg, "worker-1", f, proxy)
+			r := newReviser(f, nil, f, f, cfg, "worker-1", f, proxy)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			evaluation, release, err := r.openEvaluation(ctx, q.pending[0], f.load)

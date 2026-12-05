@@ -1,9 +1,12 @@
 package ontologyagent
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"reflect"
@@ -17,6 +20,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/ontologyagent/contracttest"
 	agentv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
+	"github.com/helixdb/helix-foundry/backend/snapshot"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 )
 
@@ -315,4 +319,81 @@ func ExampleDecodeReviseResult() {
 	// refused budget true
 	// revised warn {1 1}
 	// true
+}
+
+// columnStore is a workspace with one connector of two synced tables, each
+// with a snapshot.
+type columnStore struct {
+	listed int
+}
+
+func (s *columnStore) ListConnectors(context.Context, string) ([]*model.Connector, error) {
+	s.listed++
+	return []*model.Connector{{ID: "conn-1"}}, nil
+}
+
+func (s *columnStore) ListConnectorTables(context.Context, string, string) ([]*model.ConnectorTable, error) {
+	return []*model.ConnectorTable{
+		// The sync declares more columns than the rows carry: a load reads the rows'.
+		{TableName: "customers", S3Key: "customers.jsonl.gz", Columns: json.RawMessage(`[{"name":"id"},{"name":"full_name"},{"name":"region"},{"name":"fax"}]`)},
+		{TableName: "invoices", S3Key: "invoices.jsonl.gz", Columns: json.RawMessage(`[{"name":"number"}]`)},
+		{TableName: "gone", S3Key: "gone.jsonl.gz"},
+	}, nil
+}
+
+// snapshotStore holds gzipped NDJSON snapshots by key.
+type snapshotStore map[string][]map[string]any
+
+func (s snapshotStore) Open(_ context.Context, key string) (io.ReadCloser, error) {
+	rows, ok := s[key]
+	if !ok {
+		return nil, snapshot.ErrMissing
+	}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	for _, row := range rows {
+		line, _ := json.Marshal(row)
+		_, _ = gz.Write(append(line, '\n'))
+	}
+	_ = gz.Close()
+	return io.NopCloser(&buf), nil
+}
+
+func (snapshotStore) Put(context.Context, string, io.ReadSeeker) error { return nil }
+func (snapshotStore) Delete(context.Context, string) error             { return nil }
+
+// A revision that puts a mapping sends the columns of each table its
+// parent's mappings read, by source id, as a load's catalog reads them:
+// the top-level fields of the snapshot's first rows.
+func TestMappedColumns(t *testing.T) {
+	customers, gone := TableSourceID("conn-1", "customers"), TableSourceID("conn-1", "gone")
+	rows := make([]map[string]any, 0, CatalogRows+1)
+	for i := range CatalogRows {
+		rows = append(rows, map[string]any{"id": i, "full_name": "x"})
+	}
+	rows[3]["region"] = "west"
+	// Past the rows a catalog reads: no load accepts it.
+	rows = append(rows, map[string]any{"id": 0, "late": true})
+	snaps := snapshotStore{"customers.jsonl.gz": rows}
+	mappings := fmt.Sprintf("version = \"draft\"\nontology = \"draft\"\n[mappings.customers]\nsource = %q\n[mappings.gone]\nsource = %q\n[mappings.notes]\nsource = \"doc-1\"\n", customers, gone)
+	db := &columnStore{}
+	got, err := MappedColumns(context.Background(), db, snaps, "ws-1", mappings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string][]string{customers: {"full_name", "id", "region"}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("columns = %v, want %v", got, want)
+	}
+	// Mappings that read nothing, or don't parse, ask the store nothing.
+	for _, text := range []string{"version = \"draft\"\nontology = \"draft\"\n", "old mappings"} {
+		db := &columnStore{}
+		if got, err := MappedColumns(context.Background(), db, snaps, "ws-1", text); err != nil || got != nil || db.listed != 0 {
+			t.Fatalf("%q: %v, %v, listed %d", text, got, err, db.listed)
+		}
+	}
+	// It marshals as the schema's columns.
+	raw, err := json.Marshal(ReviseRequest{Columns: got, Edits: model.OntologyEdits{}})
+	if err != nil || !strings.Contains(string(raw), `"columns":{"`+customers+`":["full_name","id","region"]}`) {
+		t.Fatalf("request = %s, %v", raw, err)
+	}
 }

@@ -1614,6 +1614,11 @@ func (u Unimplemented) ListFoundryAutomationRunNodes(context.Context, string) ([
 	return nil, nil
 }
 
+func (u Unimplemented) ListFoundryAutomationRunNodeTurns(context.Context, string) ([]*model.FoundryAutomationRunNodeTurn, error) {
+	u.unimplemented("ListFoundryAutomationRunNodeTurns")
+	return nil, nil
+}
+
 func (u Unimplemented) GetFoundryAutomationNotice(context.Context, *model.FoundryNotification) (*model.FoundryAutomationNotice, error) {
 	u.unimplemented("GetFoundryAutomationNotice")
 	return nil, nil
