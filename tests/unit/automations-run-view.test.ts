@@ -613,7 +613,7 @@ describe("tool calls", () => {
       {
         id: "z",
         name: "helix_foundry_get_question",
-        label: "Read an answer",
+        label: "Read the answer",
         input: null,
         at: 3000,
         end: 3000,

@@ -491,13 +491,18 @@ export function foldStepEvents(
 export type ToolStep = {
   id: string;
   name: string;
-  // The dock's words for it (TOOL_LABELS), else its title or name.
+  // The dock's words for it (TOOL_LABELS: what it is doing while it runs,
+  // what it did once it ended), else its title or name.
   label: string;
   input: unknown;
   at?: number;
   end?: number;
   status: "running" | "done" | "failed" | "not_run";
 };
+
+/** A tool's words while it runs and once it ran, else its title or name. */
+const toolWords = (name: string, title?: string): readonly [string, string] =>
+  TOOL_LABELS[name] ?? [title || name, title || name];
 
 /**
  * A turn's tool calls from its events, each paired with its result and
@@ -509,6 +514,9 @@ export function toolSteps(
   events: readonly FoundryAgentEvent[],
   live: boolean,
 ): ToolStep[] {
+  // Once it ended, ran or not, a step says what it did.
+  const done = (s: ToolStep) =>
+    TOOL_LABELS[s.name] ? TOOL_LABELS[s.name]![1] : s.label;
   const steps = [...events]
     .sort((a, b) => a.seq - b.seq)
     .reduce<ToolStep[]>((all, e) => {
@@ -520,7 +528,7 @@ export function toolSteps(
           {
             id: ev.tool_use_id,
             name: ev.name,
-            label: TOOL_LABELS[ev.name] || ev.title || ev.name,
+            label: toolWords(ev.name, ev.title)[0],
             input: ev.input,
             ...(at !== undefined && { at }),
             status: "running",
@@ -537,19 +545,28 @@ export function toolSteps(
           {
             id: ev.tool_use_id,
             name: ev.name,
-            label: TOOL_LABELS[ev.name] || ev.name,
+            label: toolWords(ev.name)[1],
             input: null,
             ...(at !== undefined && { at, end: at }),
             status,
           },
         ];
       return all.map((s, j) =>
-        j === i ? { ...s, ...(at !== undefined && { end: at }), status } : s,
+        j === i
+          ? {
+              ...s,
+              ...(at !== undefined && { end: at }),
+              status,
+              label: done(s),
+            }
+          : s,
       );
     }, []);
   return live
     ? steps
     : steps.map((s) =>
-        s.status === "running" ? { ...s, status: "not_run" as const } : s,
+        s.status === "running"
+          ? { ...s, status: "not_run" as const, label: done(s) }
+          : s,
       );
 }
