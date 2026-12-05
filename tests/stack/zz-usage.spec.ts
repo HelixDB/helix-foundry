@@ -123,9 +123,11 @@ test("counts a run that never called the ontology apart, and assesses one that r
   // Still none, and nothing spent on it.
   expect((await get(silent)).assessment).toBeUndefined();
 
-  // The Usage page counts it apart and says what to check.
+  // The Usage page counts it apart and says what to check. The link names
+  // its workspace: the owner has another (zz-scoped-credentials), so
+  // without it the app asks which.
   await page.goto(
-    `/ontology/${ontology!.id}/usage/${useCase.id}?verdict=not_called`,
+    `/ontology/${ontology!.id}/usage/${useCase.id}?verdict=not_called&workspace=${workspace.id}`,
   );
   const filter = page.getByRole("radiogroup", { name: "Show runs" });
   await expect(
