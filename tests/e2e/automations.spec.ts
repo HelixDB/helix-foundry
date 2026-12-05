@@ -855,6 +855,39 @@ test("edits its steps on the canvas, and waits for approval until approved", asy
   await expect(live(page)).not.toBeChecked();
 });
 
+test("undo goes back over the draft's changes and Discard, never over a rename saved meanwhile", async ({
+  page,
+}) => {
+  await signIn(page);
+  const id = await make(page, "Undo check", [
+    manual,
+    step("hi", "notify", { message: "Hi" }, 150),
+  ]);
+  await page.goto(`/workflows/${id}`);
+  const nodes = canvas(page).locator(".react-flow__node");
+  await nodes.filter({ hasText: "Email you" }).click();
+  await page.getByRole("button", { name: "Add step" }).click();
+  await page.getByRole("menuitem", { name: "Ask Founder" }).click();
+  await expect(nodes).toHaveCount(3);
+  // A rename saves at once: undoing the step keeps the new name.
+  await page.getByRole("button", { name: "Rename Undo check" }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Undo checked");
+  await page.keyboard.press("Enter");
+  await expect(title(page, "Undo checked")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(nodes).toHaveCount(2);
+  await expect(title(page, "Undo checked")).toBeVisible();
+  await expect(page.getByText("Unsaved changes")).toHaveCount(0);
+  // Discard is undone too.
+  await page.getByRole("button", { name: "Redo" }).click();
+  await expect(nodes).toHaveCount(3);
+  await page.getByRole("button", { name: "Discard" }).click();
+  await expect(nodes).toHaveCount(2);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(nodes).toHaveCount(3);
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
+});
+
 test("the Live switch approves a waiting workflow and pauses it; spaces are no change; a step deleted on the canvas keeps the chain joined; Settings renames and deletes it", async ({
   page,
 }) => {

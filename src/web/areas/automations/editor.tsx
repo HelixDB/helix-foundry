@@ -98,6 +98,15 @@ import {
 import { RunOntologies } from "./impact";
 import { Timeline } from "./timeline";
 import { Workbench } from "./workbench";
+import {
+  emptyHistory,
+  eachKept,
+  record,
+  redo as redoStep,
+  undo as undoStep,
+  type Kept as KeptAs,
+  type Where,
+} from "./history";
 import { Problems, RunHead, SettingsPanel, Summary } from "./summary";
 
 // An automation on its own page, as the Explorer lays its graph out: a slim
@@ -124,11 +133,10 @@ const AutomationCanvas = lazy(() => import("./canvas"));
 const TABS = ["editor", "runs", "settings"] as const;
 type Tab = (typeof TABS)[number];
 const INSPECTOR = "foundry.automations.inspector";
-/** A draft kept to undo or redo to: null as saved, with what it builds on. */
-type Kept = { draft: Draft | null; base?: FoundryAutomation };
-/** Changes kept to undo, and how soon after the last key typing goes on as one change, in ms. */
-const HISTORY = 100,
-  TYPING_MS = 1000;
+/** A draft kept to undo or redo to (history.ts). */
+type Kept = KeptAs<Draft, FoundryAutomation>;
+/** How soon after the last key typing goes on as one change, in ms. */
+const TYPING_MS = 1000;
 /** Steps moved on the canvas save this long after the last move. */
 const LAYOUT_SAVE_MS = 800;
 /** "Layout saved" shows this long. */
@@ -331,7 +339,7 @@ function Editor({
   template: TemplateId;
   refreshFailed?: boolean;
 }) {
-  const { id: ws, user } = useWorkspace(),
+  const { id: ws, user, notify } = useWorkspace(),
     navigate = useNavigate(),
     qc = useQueryClient(),
     lists = useNames(ws);
@@ -380,25 +388,22 @@ function Editor({
     [token] = useState(() => crypto.randomUUID());
   const current = draft ?? saved;
   const editable = !a || !!a.canEdit;
-  // Undo and redo: the draft before each change (null: as saved) with the
-  // automation it builds on, newest last, and those undone, next first.
-  // Typing in one text field is one change while it keeps on (TYPING_MS
-  // between keys); the field's own undo works inside it. A rename or a
-  // move, saved at once, is no change to undo: it goes into every kept
-  // draft too (`eachKept`), so none brings back an old name or place.
-  const [history, setHistory] = useState<{ past: Kept[]; future: Kept[] }>({
-    past: [],
-    future: [],
-  });
-  const typed = useRef<{ field: Element; at: number } | null>(null);
-  const kept = (): Kept => ({ draft, base });
-  const show = (k: Kept) => {
+  // Undo and redo (history.ts): the draft before each change with the
+  // automation it builds on and the tab it was made on. Typing on in one
+  // text field of one step is one change (TYPING_MS between keys); the
+  // field's own undo works inside it. A rename or a move, saved at once, is
+  // no change to undo: it goes into every kept draft too, so none brings
+  // back an old name or place. Undoing a change another tab shows says so.
+  const [history, setHistory] = useState(emptyHistory<Kept>);
+  const typed = useRef<{ field: Element; step?: string; at: number } | null>(
+    null,
+  );
+  const where: Where = tab === "settings" ? "settings" : "steps";
+  const show = (k: Omit<Kept, "where">) => {
     typed.current = null;
     setDraft(k.draft);
     setBase(k.base);
   };
-  const eachKept = (f: (k: Kept) => Kept) =>
-    setHistory((h) => ({ past: h.past.map(f), future: h.future.map(f) }));
   const change = (next: Partial<Draft>) => {
     if (!current) return;
     const to = { ...current, ...next };
@@ -410,37 +415,37 @@ function Editor({
         ? document.activeElement
         : null,
       now = performance.now(),
-      goesOn =
+      was = typed.current,
+      merge =
         !!field &&
-        typed.current?.field === field &&
-        now - typed.current.at < TYPING_MS;
-    typed.current = field ? { field, at: now } : null;
-    setHistory((h) => ({
-      past:
-        goesOn && h.past.length ? h.past : [...h.past, kept()].slice(-HISTORY),
-      future: [],
-    }));
+        was?.field === field &&
+        was.step === selected &&
+        now - was.at < TYPING_MS;
+    typed.current = field ? { field, step: selected, at: now } : null;
+    setHistory((h) => record(h, { draft, base, where }, merge));
     setDraft(to);
     if (a && !base) setBase(a);
   };
-  const undo = history.past.length
-    ? () => {
-        setHistory({
-          past: history.past.slice(0, -1),
-          future: [kept(), ...history.future],
-        });
-        show(history.past[history.past.length - 1]!);
-      }
-    : undefined;
-  const redo = history.future.length
-    ? () => {
-        setHistory({
-          past: [...history.past, kept()],
-          future: history.future.slice(1),
-        });
-        show(history.future[0]!);
-      }
-    : undefined;
+  const go = (step: typeof undoStep) => {
+    const done = step(history, { draft, base });
+    if (!done) return undefined;
+    return () => {
+      setHistory(done.history);
+      show(done.to);
+      if (done.to.where !== where)
+        notify(
+          step === undoStep
+            ? done.to.where === "settings"
+              ? "Undid a change on Settings"
+              : "Undid a change to the steps"
+            : done.to.where === "settings"
+              ? "Redid a change on Settings"
+              : "Redid a change to the steps",
+        );
+    };
+  };
+  const undo = go(undoStep),
+    redo = go(redoStep);
   // ⌘Z or Ctrl+Z undoes, with Shift (or Ctrl+Y) redoes, on the Editor and
   // Settings tabs (whose changes it holds) outside a field (whose own undo
   // is its text's) and a dialog.
@@ -464,17 +469,9 @@ function Editor({
     return () => window.removeEventListener("keydown", key);
   });
   const setSpec = (spec: AutomationSpec) => change({ spec });
-  // The draft as it stands now, for a call that ends after it changed.
-  const latest = useRef(draft);
-  useEffect(() => {
-    latest.current = draft;
-  }, [draft]);
   // Discard can be undone too.
   const discard = () => {
-    setHistory((h) => ({
-      past: [...h.past, kept()].slice(-HISTORY),
-      future: [],
-    }));
+    setHistory((h) => record(h, { draft, base, where }, false));
     show({ draft: null });
   };
 
@@ -510,7 +507,7 @@ function Editor({
             const onto = (b?: FoundryAutomation) =>
               b && b.revision === done.onto ? done.automation : b;
             setBase(onto);
-            eachKept((k) => ({ ...k, base: onto(k.base) }));
+            setHistory((h) => eachKept(h, (k) => ({ ...k, base: onto(k.base) })));
           }
           setLayout("saved");
         },
@@ -556,7 +553,7 @@ function Editor({
     const moveIn = (d: Draft | null) =>
       d && { ...d, spec: placeNodes(d.spec, changed) };
     if (draft) setDraft(moveIn);
-    eachKept((k) => ({ ...k, draft: moveIn(k.draft) }));
+    setHistory((h) => eachKept(h, (k) => ({ ...k, draft: moveIn(k.draft) })));
     setMoved((m) => ({ ...m, ...changed }));
   };
   // The steps as they stand, where the canvas draws them.
@@ -717,20 +714,27 @@ function Editor({
   const rename = async (name: string) => {
     if (!a) return change({ name });
     try {
+      const sent = (base ?? a).revision;
       const renamed = await updateAutomation(ws, a.id, {
-        expectedRevision: (base ?? a).revision || "",
+        expectedRevision: sent || "",
         name,
       });
       keepAutomation(qc, ws, renamed);
-      // A draft made before or during the rename goes on from the renamed
-      // automation, with its new name and every change made meanwhile.
-      if (latest.current) {
-        setBase(renamed);
-        setDraft((d) => d && { ...d, name });
-        eachKept((k) =>
-          k.draft ? { draft: { ...k.draft, name }, base: renamed } : k,
-        );
-      }
+      // A draft made before or during the rename takes its new name, and
+      // one built on the revision renamed goes on from the renamed
+      // automation; kept drafts too. One built on an older revision keeps
+      // it, so its save is still refused as changed elsewhere.
+      const onto = (b?: FoundryAutomation) =>
+        b && b.revision === sent ? renamed : b;
+      setBase(onto);
+      setDraft((d) => d && { ...d, name });
+      setHistory((h) =>
+        eachKept(h, (k) =>
+          k.draft
+            ? { ...k, draft: { ...k.draft, name }, base: onto(k.base) }
+            : k,
+        ),
+      );
     } catch (e) {
       setError(saveRefusal(e));
     }
@@ -1217,7 +1221,7 @@ function Editor({
             setReviewing(false);
             // Saved: nothing before it to go back to.
             show({ draft: null });
-            setHistory({ past: [], future: [] });
+            setHistory(emptyHistory<Kept>());
             if (!a) navigate(paths.automation(saved.id), { replace: true });
           }}
         />
