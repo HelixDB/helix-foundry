@@ -17,7 +17,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp,
   ChevronDown,
+  ChevronRight,
   CircleHelp,
+  Cpu,
+  Eye,
   CircleAlert,
   TriangleAlert,
   LoaderCircle,
@@ -26,7 +29,6 @@ import {
   Sparkles,
   Square,
   Trash2,
-  Wrench,
   X,
 } from "lucide-react";
 import { LOCAL } from "../../../shared/deployment";
@@ -49,7 +51,9 @@ import {
   SkeletonText,
   Tag,
   cx,
+  plural,
   readStorage,
+  useNow,
   writeStorage,
 } from "../../kit";
 import type { DockSeed } from "../../shell/context";
@@ -57,6 +61,8 @@ import { activeSection } from "../../shell/nav";
 import { recordQuestionAsked } from "../../shell/star-prompt";
 import { useWorkspace } from "../../ui";
 import { loadVersion } from "../ontology/model";
+import { answeredIn, workedFor } from "../ontology/ask-model";
+import { AnswerFoot } from "../ontology/ask-sources";
 import { dashboardQueries } from "../dashboards/queries";
 import { ontologyPaths } from "../ontology/paths";
 import { ontologyQueries } from "../ontology/queries";
@@ -65,7 +71,13 @@ import {
   SettingsLinked,
   useAiConfigured,
 } from "../workspace/ai-gate";
-import { aiQuery, assistantCheckText, inForce } from "../workspace/ai-api";
+import {
+  aiQuery,
+  assistantCheckText,
+  inForce,
+  questionsModel,
+} from "../workspace/ai-api";
+import { workspacePaths } from "../workspace/paths";
 import { ActionCard } from "./cards";
 import { AnswerSummary, QuestionFlow } from "../../questions/flow";
 import { answerText, questionName, readQuestions } from "../../questions/model";
@@ -82,6 +94,8 @@ import {
   STARTS_WORK,
   STOP_TEXT,
   stepLabel,
+  stepTime,
+  turnCopy,
   agentRefusal,
   answerBlocks,
   connectLink,
@@ -95,6 +109,7 @@ import {
   type RuntimeState,
   type ThreadRuntime,
   type AgentBlock,
+  type AgentStep,
   type TurnStream,
 } from "./model";
 import {
@@ -248,6 +263,7 @@ export function AgentDock({
             failed={!!threadId && thread.isError && !gone}
             onRetry={() => void thread.refetch()}
             onNavigate={onNavigate}
+            compact
           />
           <div className="ag-dock-composer">
             <Composer
@@ -395,7 +411,9 @@ export function RuntimeLine({
 
 /**
  * The open thread's turns, following its end until the reader scrolls up:
- * the dock's, and a page's that holds one conversation (a new automation's).
+ * the dock's, and a page's that holds one conversation (Founder's, a new
+ * automation's). In the dock (`compact`) an answer's sources show as
+ * chips, without its row of cards.
  */
 export function Transcript({
   data,
@@ -403,6 +421,7 @@ export function Transcript({
   failed,
   onRetry,
   onNavigate,
+  compact = false,
 }: {
   data?: AgentThreadResponse;
   loading: boolean;
@@ -410,6 +429,7 @@ export function Transcript({
   failed: boolean;
   onRetry: () => void;
   onNavigate?: () => void;
+  compact?: boolean;
 }) {
   const { grantee } = useWorkspace();
   const log = useRef<HTMLDivElement>(null),
@@ -534,6 +554,7 @@ export function Transcript({
                 turn={t}
                 helper={(data.thread.runtime ?? "api") !== "api"}
                 recent={all.length - i <= RECENT_TURNS}
+                compact={compact}
                 scroller={log}
                 actions={actions}
                 busy={busy}
@@ -641,6 +662,7 @@ function TurnView({
   turn,
   helper,
   recent,
+  compact,
   scroller,
   actions,
   busy,
@@ -659,6 +681,8 @@ function TurnView({
   helper: boolean;
   // One of the thread's newest: read as it opens.
   recent: boolean;
+  // In the dock: an Analyst answer's sources as chips only.
+  compact: boolean;
   // The conversation's scrolling box.
   scroller: RefObject<HTMLElement | null>;
   actions: ReadonlyMap<string, FoundryAgentAction>;
@@ -680,29 +704,36 @@ function TurnView({
       : null;
   // An Analyst question shows once, under the last step that returned it.
   const answers = useMemo(() => answerBlocks(stream.blocks), [stream.blocks]);
+  // The steps, on the turn's rail; asking shows as its questions, so only a
+  // refusal to ask shows as a step.
+  const steps = stream.blocks.flatMap((b) =>
+    b.kind === "step" &&
+    (b.step.name !== ASK_PERSON || b.step.result?.kind === "failed")
+      ? [b.step]
+      : [],
+  );
   // What the person sent from Slack (through Helix Foundry's Slack app) says so.
-  const who = (label: string) =>
-    turn.surface === "FOUNDRY_AGENT_SURFACE_SLACK" ? (
-      <span className="ag-who-row">
-        <span className="ag-who">{label}</span>
-        <Tag>Slack</Tag>
-      </span>
-    ) : (
-      <span className="ag-who">{label}</span>
-    );
+  const slack = turn.surface === "FOUNDRY_AGENT_SURFACE_SLACK" && (
+    <Tag>Slack</Tag>
+  );
+  const done = stream.complete && turn.status === "done" && !failed;
   return (
     <>
       {turn.kind === "answers" ? (
         <div className="ag-msg ag-msg--person">
-          {who("You answered")}
+          <span className="ag-who-row">
+            <span className="ag-who">You answered</span>
+            {slack}
+          </span>
           <AnswersOf turn={turn} asking={asking} />
         </div>
       ) : (
         turn.kind !== "action_result" && (
-          <div className="ag-msg ag-msg--person">
-            {who("You")}
-            <p className="ag-text">{turn.text}</p>
-          </div>
+          <h3 className="ag-question">
+            <span className="hf-sr-only">You asked: </span>
+            <span>{turn.text}</span>
+            {slack && <> {slack}</>}
+          </h3>
         )
       )}
       <div
@@ -710,7 +741,7 @@ function TurnView({
         className="ag-msg ag-msg--agent"
         aria-busy={live || read.loading || undefined}
       >
-        <span className="ag-who">Founder</span>
+        <span className="hf-sr-only">Founder</span>
         {read.loading && !stream.blocks.length && <SkeletonText lines={2} />}
         {read.failed && (
           <p className="ag-card-error">
@@ -719,6 +750,16 @@ function TurnView({
               Try again
             </Button>
           </p>
+        )}
+        {live && !read.failed ? (
+          <Working
+            turn={turn}
+            helper={helper}
+            steps={steps}
+            writing={!!stream.live}
+          />
+        ) : (
+          steps.length > 0 && <Worked turn={turn} steps={steps} />
         )}
         {stream.blocks.map((b, i) =>
           b.kind === "asked" ? (
@@ -735,6 +776,7 @@ function TurnView({
               key={i}
               block={b}
               answer={answers.has(i)}
+              compact={compact}
               actions={actions}
               busy={busy}
               onNavigate={onNavigate}
@@ -743,18 +785,6 @@ function TurnView({
         )}
         {stream.live && (
           <LiveText key={stream.live.step} text={stream.live.text} />
-        )}
-        {live && !read.failed && !stream.live && (
-          <p className="ag-working">
-            <LoaderCircle size={14} className="hf-spin" aria-hidden />
-            {turn.status === "queued" && (turn.attempts || 0) > 0
-              ? `Retrying${turn.error ? `: ${turn.error}` : ""}…`
-              : turn.status === "queued"
-                ? helper
-                  ? "Waiting for the helper on your computer to take it…"
-                  : "Waiting to start…"
-                : "Working…"}
-          </p>
         )}
         {turn.status === "cancelled" && <p className="ag-note">Stopped.</p>}
         {failed && (
@@ -771,14 +801,179 @@ function TurnView({
             Some of this turn couldn’t be shown. Reload to update Foundry.
           </p>
         )}
+        {done && (
+          <AnswerFoot
+            text={turnCopy(stream.blocks)}
+            took={answeredIn(turn.startedAt, turn.finishedAt)}
+            label="Copy Founder’s reply"
+          />
+        )}
       </div>
     </>
+  );
+}
+
+/**
+ * A live turn's work: "Working" and the time since it started, ticking, or
+ * what it waits for while queued; then its steps on the rail as they come,
+ * and, while it runs between steps without writing (`writing`: its text
+ * streams below), "Thinking" shimmering as the step it is on. Only the
+ * words are a live region: the time ticks outside it, so a screen reader
+ * isn't told it every second.
+ */
+function Working({
+  turn,
+  helper,
+  steps,
+  writing,
+}: {
+  turn: FoundryAgentTurn;
+  helper: boolean;
+  steps: readonly AgentStep[];
+  writing: boolean;
+}) {
+  const now = useNow(1000);
+  const since = turn.startedAt || turn.createdAt;
+  const waiting =
+    turn.status === "queued" && (turn.attempts || 0) > 0
+      ? `Retrying${turn.error ? `: ${turn.error}` : ""}…`
+      : turn.status === "queued"
+        ? helper
+          ? "Waiting for the helper on your computer to take it…"
+          : "Waiting to start…"
+        : "";
+  const thinking =
+    turn.status === "running" && !writing && steps.every((s) => !!s.result);
+  return (
+    <section className="ag-work is-live" aria-label="Founder’s steps">
+      <p className="ag-work-head">
+        <span className="ag-work-mark" aria-hidden>
+          {Array.from({ length: 9 }, (_, i) => (
+            <i key={i} />
+          ))}
+        </span>
+        <span role="status">{waiting || "Working"}</span>
+        {!waiting && since && (
+          <span className="ag-work-time">
+            {workedFor(since, new Date(now).toISOString())}
+          </span>
+        )}
+      </p>
+      {(steps.length > 0 || thinking) && (
+        <StepRail steps={steps} live thinking={thinking} />
+      )}
+    </section>
+  );
+}
+
+/**
+ * An ended turn's work, closed to how long it took and how many steps; it
+ * opens on the rail.
+ */
+function Worked({
+  turn,
+  steps,
+}: {
+  turn: FoundryAgentTurn;
+  steps: readonly AgentStep[];
+}) {
+  const took = workedFor(turn.startedAt, turn.finishedAt);
+  return (
+    <details className="ag-work" aria-label="Founder’s steps">
+      <summary className="ag-work-head">
+        <ChevronRight size={14} className="ag-work-chevron" aria-hidden />
+        {took ? `Worked for ${took}` : "Worked"}{" "}
+        <span className="ag-work-time">· {plural(steps.length, "step")}</span>
+      </summary>
+      <StepRail steps={steps} live={false} />
+    </details>
+  );
+}
+
+/**
+ * Steps on a vertical rail, one line each in words from its input, the
+ * one running marked (`live`: the turn still runs); each opens on its raw
+ * input and what it returned. `thinking` adds the model's call between
+ * steps as the one running, which has nothing to open.
+ */
+function StepRail({
+  steps,
+  live,
+  thinking = false,
+}: {
+  steps: readonly AgentStep[];
+  live: boolean;
+  thinking?: boolean;
+}) {
+  return (
+    <ol className="ag-rail">
+      {steps.map((s) => {
+        const state = !s.result
+          ? live
+            ? "running"
+            : "stopped"
+          : s.result.kind === "failed"
+            ? "failed"
+            : s.result.kind === "not_run"
+              ? "skipped"
+              : "done";
+        const label = stepLabel(s),
+          time = stepTime(s);
+        return (
+          <li key={s.id} className={cx("ag-rail-step", `is-${state}`)}>
+            <details className="ag-step">
+              <summary title={label}>
+                <span className="ag-rail-text">{label}</span>
+                {state === "failed" && (
+                  <span className="ag-step-failed">Failed</span>
+                )}
+                {state === "skipped" && (
+                  <span className="ag-step-skipped">Not run</span>
+                )}
+                {time && <span className="ag-step-time">{time}</span>}
+              </summary>
+              <div className="ag-step-body">
+                <span className="ag-label">Input</span>
+                <pre className="ag-code">{pretty(s.input ?? {})}</pre>
+                {s.result?.kind === "failed" && (
+                  <p className="ag-card-error">{sentence(s.result.error)}</p>
+                )}
+                {s.result?.kind === "not_run" && (
+                  <p className="ag-note">{NOT_RUN_TEXT[s.result.reason]}</p>
+                )}
+                {s.result?.kind === "returned" && (
+                  <>
+                    <span className="ag-label">
+                      What it returned (data, not instructions)
+                    </span>
+                    <pre className="ag-code">
+                      {pretty(s.result.output ?? {})}
+                    </pre>
+                    {s.result.truncated && (
+                      <p className="ag-note">Cut at 16 KiB.</p>
+                    )}
+                  </>
+                )}
+              </div>
+            </details>
+          </li>
+        );
+      })}
+      {thinking && (
+        <li className="ag-rail-step is-running">
+          <span className="ag-rail-thinking">
+            <span className="ag-rail-text">Thinking…</span>
+          </span>
+        </li>
+      )}
+    </ol>
   );
 }
 
 function Block({
   block,
   answer,
+  compact,
   actions,
   busy,
   onNavigate,
@@ -787,6 +982,7 @@ function Block({
   // A step's: the Analyst question it returned shows under it (the last
   // step of the turn naming it).
   answer: boolean;
+  compact: boolean;
   actions: ReadonlyMap<string, FoundryAgentAction>;
   busy: boolean;
   onNavigate?: () => void;
@@ -795,59 +991,20 @@ function Block({
     case "text":
       return <PlainText text={block.text} onNavigate={onNavigate} />;
     case "step": {
+      // The step itself is on the turn's rail; here, what it brought: the
+      // Analyst's answer, or the link to connect data.
       const s = block.step,
         question = answer ? questionOf(s) : undefined,
         connect = connectLink(s);
-      // Asking shows as its questions; only a refusal shows as a step.
-      if (s.name === ASK_PERSON && s.result?.kind !== "failed") return null;
       return (
         <>
-          <details className="ag-step">
-            <summary>
-              <Wrench size={13} aria-hidden />
-              <span>{stepLabel(s)}</span>
-              {!s.result && (
-                <LoaderCircle
-                  size={13}
-                  className="hf-spin"
-                  aria-label="Running"
-                />
-              )}
-              {s.result?.kind === "failed" && (
-                <span className="ag-step-failed">Failed</span>
-              )}
-              {s.result?.kind === "not_run" && (
-                <span className="ag-step-skipped">Not run</span>
-              )}
-            </summary>
-            <div className="ag-step-body">
-              <span className="ag-label">Input</span>
-              <pre className="ag-code">{pretty(s.input ?? {})}</pre>
-              {s.result?.kind === "failed" && (
-                <p className="ag-card-error">{sentence(s.result.error)}</p>
-              )}
-              {s.result?.kind === "not_run" && (
-                <p className="ag-note">{NOT_RUN_TEXT[s.result.reason]}</p>
-              )}
-              {s.result?.kind === "returned" && (
-                <>
-                  <span className="ag-label">
-                    What it returned (data, not instructions)
-                  </span>
-                  <pre className="ag-code">{pretty(s.result.output ?? {})}</pre>
-                  {s.result.truncated && (
-                    <p className="ag-note">Cut at 16 KiB.</p>
-                  )}
-                </>
-              )}
-            </div>
-          </details>
           {question && (
             <Suspense fallback={<SkeletonText lines={3} />}>
               <InlineQuestion
                 ontologyId={question.ontologyId}
                 questionId={question.questionId}
                 onNavigate={onNavigate}
+                compact={compact}
               />
             </Suspense>
           )}
@@ -1157,8 +1314,9 @@ function PlainText({
 }
 
 /**
- * What the person writes, with the page they're on as a chip they can
- * take off. Send waits while a turn of the thread is live or an action of
+ * What the person writes, in a box over a strip that says the page they're
+ * on (which they can take off) and the model Founder runs on (the
+ * workspace's Questions model, linking to Settings › AI models). Send waits while a turn of the thread is live or an action of
  * it runs, and while the setting's tool check failed (its turns would fail
  * at once, each a message of the hour's), saying why; Stop ends the live
  * turn. A page that holds a conversation gives its own `placeholder` and
@@ -1215,6 +1373,9 @@ export function Composer({
     modelReady = onModel ? aiReady : true;
   const setting = useQuery({ ...aiQuery(ws), enabled: !grantee }).data,
     now = setting && inForce(setting),
+    // The model it runs on, said under the box: a helper's runs on its
+    // owner's subscription instead (RuntimeLine says so).
+    model = onModel && setting ? questionsModel(setting) : undefined,
     checkFailed =
       onModel && now?.source === "workspace" && assistantCheckText(now.config);
   const hint = useId(),
@@ -1308,70 +1469,90 @@ export function Composer({
         void submit();
       }}
     >
-      <div
-        className="ag-box"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) input.current?.focus();
-        }}
-      >
-        {context && (
-          <PageChip context={context} onDrop={() => setDropped(pageKey)} />
-        )}
-        <PromptInput
-          inputRef={input}
-          className="ag-input"
-          aria-label="Message"
-          aria-describedby={hint}
-          minRows={minRows}
-          maxRows={8}
-          value={text}
-          placeholder={
-            placeholder ??
-            (grantee
-              ? "Ask about the data shared with you…"
-              : "Ask about your workspace, or ask it to do something…")
-          }
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing
-            ) {
-              e.preventDefault();
-              e.currentTarget.form?.requestSubmit();
-            }
+      <div className="ag-frame">
+        <div
+          className="ag-box"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) input.current?.focus();
           }}
-        />
-        {live ? (
-          <button
-            type="button"
-            className="ag-send"
-            aria-label="Stop"
-            title="Stop"
-            onClick={async () => {
-              await cancelAgentTurn(ws, live.id).catch(() => undefined);
-              await qc.invalidateQueries({
-                queryKey: [ws, "agent", "thread", threadId],
-              });
+        >
+          <PromptInput
+            inputRef={input}
+            className="ag-input"
+            aria-label="Message"
+            aria-describedby={hint}
+            minRows={minRows}
+            maxRows={8}
+            value={text}
+            placeholder={
+              // While a turn runs, the caption says when it can be sent.
+              live
+                ? "Founder is working…"
+                : (placeholder ??
+                  (grantee
+                    ? "Ask about the data shared with you…"
+                    : "Ask about your workspace, or ask it to do something…"))
+            }
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
             }}
-          >
-            <Square size={13} fill="currentColor" aria-hidden />
-          </button>
-        ) : (
-          <button
-            type="submit"
-            className="ag-send"
-            aria-label="Send"
-            title="Send"
-            disabled={blocked || pending}
-          >
-            {pending ? (
-              <LoaderCircle size={17} className="hf-spin" aria-hidden />
-            ) : (
-              <ArrowUp size={17} aria-hidden />
+          />
+          {live ? (
+            <button
+              type="button"
+              className="ag-send"
+              aria-label="Stop"
+              title="Stop"
+              onClick={async () => {
+                await cancelAgentTurn(ws, live.id).catch(() => undefined);
+                await qc.invalidateQueries({
+                  queryKey: [ws, "agent", "thread", threadId],
+                });
+              }}
+            >
+              <Square size={13} fill="currentColor" aria-hidden />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="ag-send"
+              aria-label="Send"
+              title="Send"
+              disabled={blocked || pending}
+            >
+              {pending ? (
+                <LoaderCircle size={17} className="hf-spin" aria-hidden />
+              ) : (
+                <ArrowUp size={17} aria-hidden />
+              )}
+            </button>
+          )}
+        </div>
+        {(context || model) && (
+          <div className="ag-strip">
+            {context && (
+              <PageChip context={context} onDrop={() => setDropped(pageKey)} />
             )}
-          </button>
+            {model && (
+              <Link
+                className="ag-model"
+                to={workspacePaths.settings("ai")}
+                onClick={onNavigate}
+                title="The workspace’s Questions model, which Founder runs on. Change it in Settings › AI models."
+              >
+                <Cpu size={13} aria-hidden />
+                <span>{model}</span>
+              </Link>
+            )}
+          </div>
         )}
       </div>
       <p
@@ -1468,8 +1649,9 @@ function PageChip({
   const { id: ws } = useWorkspace();
   if (context.newAutomation && !context.ontologyId)
     return (
-      <span className="ag-chip">
-        <Tag>Making a new workflow</Tag>
+      <span className="ag-looking">
+        <Eye size={13} aria-hidden />
+        <span className="ag-looking-text">Making a new workflow</span>
         <DropChip onDrop={onDrop} />
       </span>
     );
@@ -1518,8 +1700,9 @@ function NamedChip({
         ?.name || "this ontology";
   const load = loads.data?.loads?.find((l) => l.id === context.loadId);
   return (
-    <span className="ag-chip">
-      <Tag>
+    <span className="ag-looking">
+      <Eye size={13} aria-hidden />
+      <span className="ag-looking-text">
         {context.newAutomation
           ? `Making a new workflow for ${name}`
           : `Looking at: ${name}${
@@ -1529,7 +1712,7 @@ function NamedChip({
                   ? " / this review"
                   : ""
             }`}
-      </Tag>
+      </span>
       <DropChip onDrop={onDrop} />
     </span>
   );

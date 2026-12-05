@@ -33,6 +33,7 @@ import { isRecord } from "../../../shared/json";
 import { ApiError } from "../../api";
 import { connectorLabel } from "../../kit/SourceLogo";
 import { formatDate, plural } from "../../kit/util";
+import { answeredIn } from "../ontology/ask-model";
 import { automationPaths } from "../automations/paths";
 import { dashboardPaths } from "../dashboards/paths";
 import { dataPaths } from "../data/paths";
@@ -473,6 +474,10 @@ export type AgentStep = {
   id: string;
   name: string;
   input: unknown;
+  // When its call and its result were written (the events' createdAt):
+  // how long it ran.
+  at?: string;
+  endedAt?: string;
   result?:
     | {
         kind: "returned";
@@ -584,7 +589,8 @@ export function reduceTurnEvents(
             text: (s.live?.step === ev.step ? s.live.text : "") + ev.text,
           },
         };
-      const at = { ...s, lastSeq: e.seq, live: undefined };
+      const at = { ...s, lastSeq: e.seq, live: undefined },
+        when = e.createdAt || undefined;
       const add = (block: AgentBlock) => ({
         ...at,
         blocks: [...s.blocks, block],
@@ -599,7 +605,12 @@ export function reduceTurnEvents(
         case "tool_call":
           return add({
             kind: "step",
-            step: { id: ev.tool_use_id, name: ev.name, input: ev.input },
+            step: {
+              id: ev.tool_use_id,
+              name: ev.name,
+              input: ev.input,
+              ...opt("at", when),
+            },
           });
         case "tool_result": {
           const result: AgentStep["result"] = ev.not_run
@@ -628,13 +639,22 @@ export function reduceTurnEvents(
           if (i < 0)
             return add({
               kind: "step",
-              step: { id: ev.tool_use_id, name: ev.name, input: null, result },
+              step: {
+                id: ev.tool_use_id,
+                name: ev.name,
+                input: null,
+                result,
+                ...opt("endedAt", when),
+              },
             });
           return {
             ...at,
             blocks: s.blocks.map((b, j) =>
               j === i && b.kind === "step"
-                ? { ...b, step: { ...b.step, result } }
+                ? {
+                    ...b,
+                    step: { ...b.step, result, ...opt("endedAt", when) },
+                  }
                 : b,
             ),
           };
@@ -720,67 +740,219 @@ export const STARTS_WORK: ReadonlySet<string> = new Set([
 /** The tool Founder asks its person with: shown as its questions, not a step. */
 export const ASK_PERSON = "helix_foundry_ask_person";
 
-/** A tool's step, as the dock names it; the tool's own name for another. */
-export const TOOL_LABELS: Record<string, string> = {
-  helix_foundry_list_ontologies: "Listed the ontologies",
-  helix_foundry_get_ontology: "Read an ontology",
-  helix_foundry_get_version: "Read a version",
-  helix_foundry_get_context: "Read the workspace",
-  helix_foundry_read_guide: "Read Foundry’s guide",
-  helix_foundry_get_generation: "Read a draft",
-  helix_foundry_get_load: "Read a load",
-  helix_foundry_get_sync: "Read a sync",
-  helix_foundry_list_documents: "Listed documents",
-  helix_foundry_list_connectors: "Listed connections",
-  helix_foundry_list_connector_kinds: "Listed the kinds of connection",
-  helix_foundry_list_review_decisions: "Listed review decisions",
-  helix_foundry_list_reviews: "Listed the reviews to settle",
-  helix_foundry_read_graph: "Read the graph",
-  helix_foundry_ask: "Asked the data",
-  helix_foundry_get_question: "Read an answer",
-  helix_foundry_list_questions: "Listed questions",
-  helix_foundry_connect: "Made a link to connect data",
-  helix_foundry_get_assistant_runtime: "Read where Founder runs",
-  helix_list_projects: "Listed projects",
-  helix_list_databases: "Listed databases",
-  helix_foundry_prepare_operation: "Prepared an action",
-  helix_foundry_list_dashboards: "Listed the dashboards",
-  helix_foundry_get_dashboard: "Read a dashboard",
-  helix_foundry_preview_dashboard_tile: "Tried a dashboard tile",
-  helix_foundry_list_workflows: "Listed the workflows",
-  helix_foundry_get_workflow: "Read a workflow",
-  helix_foundry_list_workflow_runs: "Listed a workflow’s runs",
-  helix_foundry_get_workflow_run: "Read a workflow’s run",
-  helix_foundry_workflow_report: "Reported to its workflow",
-  helix_foundry_list_use_cases: "Listed the use cases",
-  helix_foundry_create_use_case: "Made a use case",
-  helix_foundry_start_use_case_run: "Started a use case run",
-  helix_foundry_finish_use_case_run: "Finished a use case run",
-  helix_foundry_get_use_case_run: "Read a use case run",
-  [ASK_PERSON]: "Asked you",
+/**
+ * A tool's step as the dock says it: while it runs, and once it ran. A tool
+ * not here is said by its name (toolWords).
+ */
+export const TOOL_LABELS: Record<
+  string,
+  readonly [doing: string, done: string]
+> = {
+  helix_foundry_list_ontologies: [
+    "Listing the ontologies",
+    "Listed the ontologies",
+  ],
+  helix_foundry_get_ontology: ["Reading an ontology", "Read an ontology"],
+  helix_foundry_get_version: ["Reading a version", "Read a version"],
+  helix_foundry_get_context: [
+    "Reading the ontology’s schema",
+    "Read the ontology’s schema",
+  ],
+  helix_foundry_read_guide: ["Reading Foundry’s guide", "Read Foundry’s guide"],
+  helix_foundry_get_generation: ["Reading a draft", "Read a draft"],
+  helix_foundry_get_load: ["Reading a load", "Read a load"],
+  helix_foundry_get_sync: ["Reading a sync", "Read a sync"],
+  helix_foundry_list_documents: ["Listing documents", "Listed documents"],
+  helix_foundry_list_connectors: ["Listing connections", "Listed connections"],
+  helix_foundry_list_connector_kinds: [
+    "Listing the kinds of connection",
+    "Listed the kinds of connection",
+  ],
+  helix_foundry_list_review_decisions: [
+    "Listing review decisions",
+    "Listed review decisions",
+  ],
+  helix_foundry_list_reviews: [
+    "Listing the reviews to settle",
+    "Listed the reviews to settle",
+  ],
+  helix_foundry_read_graph: ["Reading the graph", "Read the graph"],
+  helix_foundry_ask: ["Asking the data", "Asked the data"],
+  helix_foundry_get_question: ["Waiting for the answer", "Read the answer"],
+  helix_foundry_list_questions: ["Listing questions", "Listed questions"],
+  helix_foundry_connect: [
+    "Making a link to connect data",
+    "Made a link to connect data",
+  ],
+  helix_foundry_get_assistant_runtime: [
+    "Reading where Founder runs",
+    "Read where Founder runs",
+  ],
+  helix_list_projects: ["Listing projects", "Listed projects"],
+  helix_list_databases: ["Listing databases", "Listed databases"],
+  helix_foundry_prepare_operation: [
+    "Preparing an action",
+    "Prepared an action",
+  ],
+  helix_foundry_list_dashboards: [
+    "Listing the dashboards",
+    "Listed the dashboards",
+  ],
+  helix_foundry_get_dashboard: ["Reading a dashboard", "Read a dashboard"],
+  helix_foundry_preview_dashboard_tile: [
+    "Trying a dashboard tile",
+    "Tried a dashboard tile",
+  ],
+  helix_foundry_list_workflows: [
+    "Listing the workflows",
+    "Listed the workflows",
+  ],
+  helix_foundry_get_workflow: ["Reading a workflow", "Read a workflow"],
+  helix_foundry_list_workflow_runs: [
+    "Listing a workflow’s runs",
+    "Listed a workflow’s runs",
+  ],
+  helix_foundry_get_workflow_run: [
+    "Reading a workflow’s run",
+    "Read a workflow’s run",
+  ],
+  helix_foundry_workflow_report: [
+    "Reporting to its workflow",
+    "Reported to its workflow",
+  ],
+  helix_foundry_list_use_cases: [
+    "Listing the use cases",
+    "Listed the use cases",
+  ],
+  helix_foundry_create_use_case: ["Making a use case", "Made a use case"],
+  helix_foundry_start_use_case_run: [
+    "Starting a use case run",
+    "Started a use case run",
+  ],
+  helix_foundry_finish_use_case_run: [
+    "Finishing a use case run",
+    "Finished a use case run",
+  ],
+  helix_foundry_get_use_case_run: [
+    "Reading a use case run",
+    "Read a use case run",
+  ],
+  [ASK_PERSON]: ["Asking you", "Asked you"],
+};
+
+/** A tool's words while it runs and once it ran; its name for another. */
+const toolWords = (name: string): readonly [string, string] => {
+  const own = TOOL_LABELS[name];
+  if (own) return own;
+  const words = name.replace(/^helix_(foundry_)?/, "").replace(/_/g, " ");
+  return [words, words];
+};
+
+/** What a model's text says, in one line and cut short, quoted. */
+const said = (v: string) => {
+  const t = v.replace(/\s+/g, " ").trim();
+  return t ? `“${t.length > 120 ? t.slice(0, 119) + "…" : t}”` : undefined;
+};
+
+/** What a read_graph read is about: a type, a predicate, or rule breaks. */
+const readTopic = (read: unknown): string | undefined => {
+  if (!isRecord(read)) return undefined;
+  const [kind, v] = Object.entries(read)[0] ?? [];
+  if (!isRecord(v)) return undefined;
+  const of = (x: unknown) => (isRecord(x) ? str(x.type) : undefined);
+  if (kind === "violations") return "rule breaks";
+  if (kind === "pattern" || kind === "explain")
+    return str(v.pred)
+      ?.replace(/^[^:]*:/, "")
+      .replace(/_/g, " ");
+  return (
+    of(v) ??
+    of(v.start) ??
+    of(v.entity) ??
+    of(isRecord(v.fact) ? v.fact.subject : undefined)
+  );
 };
 
 /**
- * What a step's line says: its tool's label, except a prepare that ran at
- * once (a workflow's approved action, or a dashboard the person asked
- * for), which reads "Ran an action".
+ * What a step's input is about, as the step's line ends: the question
+ * asked, the types read, the action prepared, the connection made, the
+ * tile tried. Nothing for the others, whose inputs are ids.
+ */
+function stepDetail(step: AgentStep): string | undefined {
+  const i = isRecord(step.input) ? step.input : {};
+  switch (step.name) {
+    case "helix_foundry_ask":
+      return typeof i.question === "string" ? said(i.question) : undefined;
+    case "helix_foundry_read_graph": {
+      const topics = [
+        ...new Set(
+          (Array.isArray(i.reads) ? i.reads : []).flatMap(
+            (r) => readTopic(r) ?? [],
+          ),
+        ),
+      ];
+      return topics.length
+        ? topics.slice(0, 3).join(", ") +
+            (topics.length > 3 ? ` and ${topics.length - 3} more` : "")
+        : undefined;
+    }
+    case "helix_foundry_prepare_operation":
+      return str(i.operation)?.replace(/_/g, " ");
+    case "helix_foundry_connect":
+      return str(i.kind) ? connectorLabel(i.kind as string) : undefined;
+    case "helix_foundry_preview_dashboard_tile":
+      return isRecord(i.tile) && typeof i.tile.title === "string"
+        ? said(i.tile.title)
+        : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * What a step's line says, from its tool and its input: while it runs
+ * ("Asking the data: “…”") and once it ran ("Asked the data: “…”"); a
+ * prepare that ran at once (a workflow's approved action, or a dashboard
+ * the person asked for) "Ran an action". The raw input stays behind the
+ * step's disclosure.
  *
  * @example
- * stepLabel({ id: "t", name: "helix_foundry_prepare_operation", input: {}, result: { kind: "returned", output: { status: "ran" }, truncated: false } });
- * // "Ran an action"
- * stepLabel({ id: "t", name: "helix_foundry_ask", input: {} });
- * // "Asked the data"
+ * stepLabel({ id: "t", name: "helix_foundry_ask", input: { question: "Who owes us?" } });
+ * // "Asking the data: “Who owes us?”"
+ * stepLabel({ id: "t", name: "helix_foundry_read_graph", input: { reads: [{ entity: { type: "Customer", id: "c" } }, { violations: {} }] }, result: { kind: "returned", output: {}, truncated: false } });
+ * // "Read the graph: Customer, rule breaks"
+ * stepLabel({ id: "t", name: "helix_foundry_prepare_operation", input: { operation: "create_dashboard" }, result: { kind: "returned", output: { status: "ran" }, truncated: false } });
+ * // "Ran an action: create dashboard"
  */
 export function stepLabel(step: AgentStep): string {
   const out = step.result?.kind === "returned" ? step.result.output : undefined;
-  if (
+  const [doing, done] =
     step.name === "helix_foundry_prepare_operation" &&
     isRecord(out) &&
     out.status === "ran"
-  )
-    return "Ran an action";
-  return TOOL_LABELS[step.name] || step.name;
+      ? ["Running an action", "Ran an action"]
+      : toolWords(step.name);
+  const detail = stepDetail(step);
+  return `${step.result ? done : doing}${detail ? `: ${detail}` : ""}`;
 }
+
+/**
+ * How long a step ran, as answeredIn says it ("1.2s"); "" until it
+ * returned, or when its times aren't known.
+ */
+export const stepTime = (step: AgentStep) =>
+  step.result ? answeredIn(step.at, step.endedAt) : "";
+
+/**
+ * A turn's words to copy: its text blocks, a blank line between them.
+ *
+ * @example
+ * turnCopy([{ kind: "text", text: "Hi." }, { kind: "retry", attempt: 2 }, { kind: "text", text: "Done." }]); // "Hi.\n\nDone."
+ */
+export const turnCopy = (blocks: readonly AgentBlock[]) =>
+  blocks
+    .flatMap((b) => (b.kind === "text" ? [b.text.trim()] : []))
+    .join("\n\n");
 
 /** The tools that return an Analyst question: its answer shows under them. */
 const QUESTION_TOOLS: ReadonlySet<string> = new Set([

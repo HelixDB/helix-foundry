@@ -302,6 +302,8 @@ test("a restricted member sees only what their sources cover", async ({
   await expect(as.getByRole("group", { name: "Questions budget" })).toHaveCount(
     0,
   );
+  // Three source cards, then "+N more" shows the rest.
+  await answer.getByRole("button", { name: /^Show \d+ more sources$/ }).click();
   await expect(
     answer.getByRole("button", {
       name: "Source 7: A break of invoice_under_contract",
@@ -327,6 +329,7 @@ test("a restricted member sees only what their sources cover", async ({
   ).toBeVisible();
   // A quote opens its document, as uploaded.
   await as.goto(thread);
+  await answer.getByRole("button", { name: /^Show \d+ more sources$/ }).click();
   await answer
     .getByRole("link", { name: "Source 4: Quote in contract.md" })
     .click();

@@ -90,10 +90,12 @@
 .ak-thread.is-active .ak-thread-title {
   font-weight: 550;
 }
+/* Its tag and when, the when wrapping under a long tag rather than cut. */
 .ak-thread small {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 2px 6px;
   min-width: 0;
   overflow: hidden;
   color: var(--hf-muted);
@@ -246,29 +248,21 @@
   gap: var(--hf-space-1);
   min-width: 0;
 }
+/* What was asked, as the turn's heading. */
 .ak-question {
-  justify-self: end;
-  max-width: min(85%, 620px);
-  padding: 10px 15px;
-  border-radius: var(--hf-radius-xl) var(--hf-radius-xl) var(--hf-radius-sm)
-    var(--hf-radius-xl);
-  background: var(--hf-selected);
-  color: var(--hf-text);
-}
-.ak-question p {
+  min-width: 0;
   margin: 0;
-  font-size: var(--hf-text-md);
-  line-height: 1.55;
+  color: var(--hf-text);
+  font-size: var(--hf-text-lg);
+  font-weight: 600;
+  line-height: 1.45;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 .ak-question-meta {
-  justify-self: end;
-  max-width: min(85%, 620px);
-  margin: -4px 4px 4px 0;
+  margin: -4px 0 4px;
   color: var(--hf-muted);
   font-size: var(--hf-text-xs);
-  text-align: right;
   overflow-wrap: anywhere;
 }
 .ak-reply {
@@ -575,7 +569,8 @@ button.ak-call-head:hover {
   overflow-wrap: anywhere;
 }
 
-/* Answer: the model's words, plain, then where they come from. */
+/* Answer: its sources as cards (ask-sources.tsx), "Answer", the model's
+   words, plain, with a chip per run of citations, then its footer. */
 .ak-answer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -585,7 +580,7 @@ button.ak-call-head:hover {
   font-size: var(--hf-text-md);
   line-height: 1.6;
 }
-.ak-answer > p,
+.ak-answer > .ak-p,
 .ak-answer > ul {
   max-width: 68ch;
   margin: 0;
@@ -597,90 +592,209 @@ button.ak-call-head:hover {
   padding-left: 1.2em;
   list-style: disc;
 }
-.ak-chip {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  margin: 0 1px 0 3px;
-  padding: 0 4px;
-  border: 1px solid var(--hf-accent-border);
-  border-radius: var(--hf-radius-pill);
-  background: var(--hf-accent-soft);
+.ak-answer > ul ::marker {
+  color: var(--hf-faint);
+}
+.ak-answer-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 -4px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  line-height: 1.4;
+}
+.ak-answer-label svg {
+  flex: none;
   color: var(--hf-accent-text);
+}
+.ak-answer-asof::before {
+  content: "· ";
+}
+
+/* The cards: a row that wraps, each its number, mark and app over its
+   title (two lines at most); the last, "+N more", shows the rest. */
+.ak-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: var(--hf-space-1);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ak-card-item {
+  display: grid;
+  min-width: 0;
+}
+.ak-card {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-raised);
+  color: var(--hf-text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  transition:
+    border-color var(--hf-duration) var(--hf-ease),
+    background-color var(--hf-duration) var(--hf-ease);
+}
+a.ak-card,
+button.ak-card {
+  cursor: pointer;
+}
+a.ak-card:hover,
+button.ak-card:hover {
+  border-color: var(--hf-border-strong);
+  background: var(--hf-hover);
+}
+.ak-card:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 1px;
+}
+.ak-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ak-card-app {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ak-card-n {
+  flex: none;
+  color: var(--hf-faint);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.ak-card-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--hf-text-base);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+/* "+N more": one line, centred in the row's height. */
+.ak-card-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+.ak-card-more-n {
+  color: var(--hf-text);
+  font-size: var(--hf-text-md);
+  font-weight: 600;
+}
+/* The mark of what the load holds, in a logo's box. */
+.ak-src-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-sunken);
+  color: var(--hf-text-2);
+}
+
+/* A citation chip: its source's app in a quiet pill, in the line. */
+.ak-cite {
+  vertical-align: 1px;
+}
+.ak-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 22ch;
+  height: 20px;
+  margin: 0 1px 0 4px;
+  padding: 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-sunken);
+  color: var(--hf-text-2);
   font: inherit;
   font-size: var(--hf-text-xs);
-  font-weight: 600;
   line-height: 1;
   text-decoration: none;
-  vertical-align: 2px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: 1px;
   cursor: pointer;
 }
 .ak-chip:hover,
+.ak-chip:focus-visible,
+.ak-chip[aria-expanded="true"] {
+  border-color: var(--hf-border-strong);
+  background: var(--hf-hover);
+  color: var(--hf-text);
+}
 .ak-chip:focus-visible {
-  border-color: var(--hf-accent);
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 1px;
 }
 .ak-chip:disabled {
   cursor: default;
 }
-.ak-foot {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+/* A chip's menu: each source's mark, app and title, and its page at the
+   source. */
+.ak-cite-source + .ak-cite-source {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--hf-border);
+}
+.ak-cite-item {
+  display: flex;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
 }
-.ak-foot-label {
+.ak-cite-item > :first-child {
+  margin-top: 2px;
+}
+.ak-cite-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.ak-cite-app {
   color: var(--hf-muted);
-  font-size: var(--hf-text-sm);
+  font-size: var(--hf-text-xs);
 }
-.ak-sources {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-  margin: -4px 0 0;
-  padding: 0;
-  list-style: none;
-  color: var(--hf-text-2);
-  font-size: var(--hf-text-sm);
-  line-height: 1.5;
-}
-/* Numbered with the chip the answer cites it by. */
-.ak-sources li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: baseline;
-  gap: 8px;
+.ak-cite-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
-.ak-sources li::before {
-  content: attr(data-n);
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border: 1px solid var(--hf-accent-border);
-  border-radius: var(--hf-radius-pill);
-  background: var(--hf-accent-soft);
-  color: var(--hf-accent-text);
-  font-size: var(--hf-text-xs);
-  font-weight: 600;
-  line-height: 1;
+
+/* Under an answer: Copy, then how long it took. */
+.ak-answer-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  margin: -4px 0 0 -6px;
 }
-.ak-sources a {
-  color: var(--hf-text);
-  text-decoration: underline;
-  text-decoration-color: var(--hf-border-strong);
-  text-underline-offset: 2px;
-}
-.ak-sources a:hover {
-  text-decoration-color: currentColor;
-}
-.ak-answer-meta {
-  margin: 0;
+.ak-answer-took {
+  margin-left: auto;
   color: var(--hf-muted);
   font-size: var(--hf-text-sm);
-  line-height: 1.5;
 }
 /* A query step's Output: its result as a table or chart (ask-visual.css). */
 .ak-step-result > .ak-visual,
@@ -792,6 +906,13 @@ button.ak-call-head:hover {
 .ak-open {
   justify-self: start;
 }
+/* Under an answer shown inline: Open the full answer, then Copy the answer. */
+.ak-inline-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hf-space-1);
+}
 /* An Analyst thread from before Founder, on Founder's page: read only, a
    note where the composer was. */
 .ak-readonly {
@@ -834,10 +955,6 @@ button.ak-call-head:hover {
   }
 }
 @media (max-width: 520px) {
-  .ak-question,
-  .ak-question-meta {
-    max-width: 90%;
-  }
   .ak-reply {
     grid-template-columns: 24px minmax(0, 1fr);
     gap: 10px;

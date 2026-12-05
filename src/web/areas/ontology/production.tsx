@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Check, ChevronDown, Copy } from "lucide-react";
+import { Check, ChevronDown, Copy, Rocket } from "lucide-react";
 import type { FoundryOntology } from "../../../shared/wfe";
 import { Button, ButtonLink, cx, readStorage, writeStorage } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
@@ -137,6 +137,7 @@ export function ProductionCard() {
             update({ minimised: open });
           }}
         >
+          <Rocket size={14} className="pd-card-icon" aria-hidden />
           <span className="pd-card-title">{TITLE}</span>
           <span className="pd-card-count">{progress.done} of 2</span>
           <ChevronDown size={16} className="pd-card-chevron" aria-hidden />

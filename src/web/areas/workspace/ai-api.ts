@@ -98,6 +98,26 @@ export function inForce(ai: FoundryAi): InForce {
 }
 
 /**
+ * The model the workspace's questions run on (its `ask` model), which
+ * Founder runs on too: the setting's, else the default's; undefined with
+ * neither, or none named.
+ *
+ * @example
+ * questionsModel({ default: { models: { ask: { name: "claude-sonnet-4-6" } } } }); // "claude-sonnet-4-6"
+ * questionsModel({}); // undefined
+ */
+export function questionsModel(ai: FoundryAi): string | undefined {
+  const now = inForce(ai);
+  const models =
+    now.source === "workspace"
+      ? now.config.models
+      : now.source === "default"
+        ? now.default.models
+        : undefined;
+  return models?.ask?.name || undefined;
+}
+
+/**
  * Whether the setting is the workspace's own key while, hosted, the
  * workspace is off Pro and Max: the WFE refuses its model work
  * (FOUNDRY_PRO_REQUIRED) until it is on a plan again or an owner chooses
