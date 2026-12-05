@@ -25,7 +25,7 @@ import (
 //   - the status macro is its title, and the jira macro its issue's key;
 //   - a link is its text (else the page, attachment or space it names),
 //     linked when it names a URL; an emoticon is its emoji;
-//   - a task list is a list of "[ ] " and "[x] " items;
+//   - a task list is a Markdown task list, of "[ ]" and "[x]" items;
 //   - an image and a placeholder, which have no text, are left out;
 //   - any other macro or element keeps its body's text and drops its
 //     parameters.
@@ -42,6 +42,17 @@ var (
 	// confluenceEmptyQuote is a quote's blank line, which the converter
 	// writes with a trailing space.
 	confluenceEmptyQuote = regexp.MustCompile(`(?m)^(>+) +$`)
+	// confluenceTaskMarks are a task's box while the converter runs, as
+	// characters it doesn't escape, and as Markdown once it is done: the
+	// converter escapes a "[" that leads text, which unmakes a task item.
+	confluenceTaskMarks = strings.NewReplacer(confluenceTaskOpen, "[ ]", confluenceTaskDone, "[x]")
+)
+
+// A task's box while the converter runs: private-use characters, which no
+// page's text has a reason to hold.
+const (
+	confluenceTaskOpen = "\ue000"
+	confluenceTaskDone = "\ue001"
 )
 
 // confluenceQuoteMacros are the macros that become quotes.
@@ -61,7 +72,7 @@ func confluenceMarkdown(storage, site string) (string, error) {
 	conv := converter.NewConverter(converter.WithPlugins(base.NewBasePlugin(), commonmark.NewCommonmarkPlugin(),
 		table.NewTablePlugin(), strikethrough.NewStrikethroughPlugin()))
 	out, err := conv.ConvertNode(doc, converter.WithDomain(site))
-	return confluenceEmptyQuote.ReplaceAllString(string(out), "$1"), err
+	return confluenceTaskMarks.Replace(confluenceEmptyQuote.ReplaceAllString(string(out), "$1")), err
 }
 
 // confluenceRewrite replaces every ac: and ri: element under n with the
@@ -105,9 +116,9 @@ func confluenceReplace(n *xhtml.Node) []*xhtml.Node {
 	case "ac:task-list":
 		var items []*xhtml.Node
 		for _, task := range confluenceChildrenNamed(n, "ac:task") {
-			mark := "[ ] "
+			mark := confluenceTaskOpen + " "
 			if strings.TrimSpace(confluenceTextOf(confluenceChild(task, "ac:task-status"))) == "complete" {
-				mark = "[x] "
+				mark = confluenceTaskDone + " "
 			}
 			body := append([]*xhtml.Node{confluenceText(mark)}, confluenceChildren(confluenceChild(task, "ac:task-body"))...)
 			items = append(items, confluenceElement("li", nil, body...))

@@ -57,7 +57,10 @@ func TestConfluenceMarkdown(t *testing.T) {
 		"a task list": {
 			`<ac:task-list><ac:task><ac:task-id>1</ac:task-id><ac:task-status>complete</ac:task-status><ac:task-body>Ship it</ac:task-body></ac:task>` +
 				`<ac:task><ac:task-id>2</ac:task-id><ac:task-status>incomplete</ac:task-status><ac:task-body>Tell <ac:link><ri:user ri:account-id="acc-2"/></ac:link></ac:task-body></ac:task></ac:task-list>`,
-			"- \\[x] Ship it\n- \\[ ] Tell @acc-2"},
+			"- [x] Ship it\n- [ ] Tell @acc-2"},
+		"text that only looks like a task keeps its escape": {
+			`<ul><li>[x] not a task</li></ul><p>[ ] nor this</p>`,
+			"- \\[x] not a task\n\n\\[ ] nor this"},
 		"a table": {
 			`<table><tbody><tr><th>Name</th><th>Plan</th></tr><tr><td>Acme</td><td><ac:structured-macro ac:name="status">` +
 				`<ac:parameter ac:name="title">GOLD</ac:parameter></ac:structured-macro></td></tr></tbody></table>`,
