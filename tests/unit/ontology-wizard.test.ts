@@ -897,8 +897,8 @@ describe("newOntologyWizard", () => {
 
 describe("the table cap", () => {
   it("names how many tables the sources hold, and counts them for the picker", () => {
-    // Six connectors holding 65 tables: every synced one by default.
-    const six = [10, 10, 10, 10, 10, 15].map((n, i) =>
+    // Six connectors holding 260 tables: every synced one by default.
+    const six = [40, 40, 40, 40, 40, 60].map((n, i) =>
       synced(`c${i}`, `Source ${i}`, n),
     );
     const sources = (connectorIds: ReadonlySet<string> | null) =>
@@ -907,12 +907,12 @@ describe("the table cap", () => {
         { connectors: six, sets: [], documents: [] },
       );
     expect(sources(null)).toMatchObject({
-      state: { kind: "blocked", reason: overCap(65) },
-      tables: 65,
+      state: { kind: "blocked", reason: overCap(260) },
+      tables: 260,
     });
-    // Unticking one brings it to 50 or fewer.
+    // Unticking one brings it to 200 or fewer.
     const fewer = sources(new Set(six.slice(0, 5).map((c) => c.id)));
-    expect(fewer.tables).toBe(50);
+    expect(fewer.tables).toBe(200);
     expect(fewer.state.kind).toBe("ready");
     // Nothing chosen counts nothing.
     expect(sources(new Set()).tables).toBe(0);
@@ -933,7 +933,7 @@ describe("the table cap", () => {
   });
 
   it("holds the wizard at the sources step until it fits", () => {
-    const wide = [synced("c1", "Stripe", 40), synced("c2", "Shop", 25)];
+    const wide = [synced("c1", "Stripe", 160), synced("c2", "Shop", 100)];
     const w = wiz(draft, { ...facts, connectors: wide }, "review");
     expect(w.current).toBe("sources");
     expect(w.request).toBeNull();

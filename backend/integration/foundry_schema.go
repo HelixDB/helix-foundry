@@ -135,7 +135,7 @@ var foundryOperationDocs = []foundryOperationDoc{
 
 // generateReads is what a generation reads, on every host.
 const generateReads = "No connector_ids reads every connector unless no_connectors is true; no document_set_ids reads no document set: list up to 20. " +
-	"A set's CSV, TSV, JSON, JSONL and Parquet files that have been read are tables, counted with the synced tables toward the 50 tables a generation covers (choose fewer past it); " +
+	"A set's CSV, TSV, JSON, JSONL and Parquet files that have been read are tables, counted with the synced tables toward the 200 tables a generation covers (choose fewer past it); " +
 	"its Markdown, MDX, text, WebVTT transcripts and read PDFs are text the agent reads and loads extract (a PDF still being read is left out; a scan has no text). " +
 	"A generation needs at least one table, table file or set holding text. " +
 	"sample \"acme\" drafts the Acme Corp sample company from its connector, with its six tables synced, and its document set, as its one connector_ids and document_set_ids: a ready-made draft, in seconds and with no model."
