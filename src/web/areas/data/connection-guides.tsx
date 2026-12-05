@@ -600,18 +600,21 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
   atlassian: () => (
     <ol>
       <li>
-        Sign in to Atlassian as the account Foundry should read as: best a
-        service account that can only browse what Foundry should read. Jira
-        users need the <strong>Browse users and groups</strong> global
-        permission.
+        Sign in to Atlassian as the account Foundry should read as, one with
+        access to Jira, Confluence or both on the site: best a user of its own
+        that can only browse what Foundry should read, not an Atlassian service
+        account, whose tokens are scoped. Jira users need the{" "}
+        <strong>Browse users and groups</strong> global permission.
       </li>
       <li>
         At{" "}
         <External href="https://id.atlassian.com/manage-profile/security/api-tokens">
           id.atlassian.com → Security → API tokens
         </External>
-        , click <strong>Create API token</strong>, name it “Helix Foundry” and
-        choose the longest expiry: syncs stop when it expires.
+        , click <strong>Create API token</strong> (not{" "}
+        <strong>Create API token with scopes</strong>, which this connection
+        can’t use), name it “Helix Foundry” and choose the longest expiry, a
+        year: syncs stop when it expires.
       </li>
       <li>
         Paste the token below with the account’s email and your site (
