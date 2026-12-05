@@ -817,6 +817,79 @@ VALUES (?, ?, ?, ?, ?, 'create_load', 'ontology:x', '{}', ?, '{}', FALSE, 'c', '
 	require.Empty(t, none)
 }
 
+// A run's Assistant steps read what their turns recorded in one query: the
+// model of the turn's first started event, its tool_call events and its
+// tokens. A step without a turn, or whose turn is gone, has none, and
+// another run's turns stay out.
+func TestFoundryAutomationRunNodeTurns(t *testing.T) {
+	f := newAutomationFixture(t, "turns")
+	ctx := context.Background()
+	run, other := f.runID(1), f.runID(2)
+	start := time.Now().UTC().Truncate(time.Second)
+	step := func(runID, node string, turn any, at int) {
+		t.Helper()
+		_, err := testDB.Exec(`INSERT INTO foundry_automation_run_nodes (run_id, node_id, status, turn_id, started_at, finished_at)
+VALUES (?, ?, 'succeeded', ?, ?, ?)`, runID, node, turn, start.Add(time.Duration(at)*time.Second), start.Add(time.Hour))
+		require.NoError(t, err)
+	}
+	turn := func(id, runID, node, status string, in, out int64) {
+		t.Helper()
+		finished := any(start.Add(time.Hour))
+		if status == "queued" {
+			finished = nil
+		}
+		_, err := testDB.Exec(`INSERT INTO foundry_agent_turns (id, workspace_id, thread_id, user_id, runtime, kind, input, status, max_usd_micros,
+  input_tokens, output_tokens, automation_run_id, automation_node_id, finished_at)
+VALUES (?, ?, ?, ?, 'api', 'automation', 'Look', ?, 500000, ?, ?, ?, ?, ?)`,
+			id, f.workspaceID, id26("TH"+id), automationOwner, status, in, out, runID, node, finished)
+		require.NoError(t, err)
+	}
+	events := func(turnID string, events ...string) {
+		t.Helper()
+		for i, e := range events {
+			_, err := testDB.Exec(`INSERT INTO foundry_agent_events (turn_id, seq, event) VALUES (?, ?, ?)`, turnID, i+1, e)
+			require.NoError(t, err)
+		}
+	}
+	asked, waiting, gone, elsewhere := id26("TTASK"), id26("TTWAIT"), id26("TTGONE"), id26("TTOTHER")
+
+	// Its steps, out of order: the list follows when they started.
+	step(run, "ask2", waiting, 2)
+	step(run, "start", nil, 0)
+	step(run, "gone", gone, 3)
+	step(run, "ask", asked, 1)
+	step(other, "ask", elsewhere, 0)
+	turn(asked, run, "ask", "done", 12_400, 830)
+	turn(waiting, run, "ask2", "queued", 0, 0)
+	turn(elsewhere, other, "ask", "done", 99, 9)
+	// Two attempts: the first's model is the turn's, and each call counts,
+	// whatever it answered.
+	events(asked,
+		`{"type": "started", "model": "claude-sonnet-4-5", "attempt": 1}`,
+		`{"type": "tool_call", "tool_use_id": "u1", "name": "list_ontologies", "title": "x", "input": {}}`,
+		`{"type": "tool_result", "tool_use_id": "u1", "name": "list_ontologies", "is_error": false}`,
+		`{"type": "tool_call", "tool_use_id": "u2", "name": "ask", "title": "x", "input": {}}`,
+		`{"type": "tool_result", "tool_use_id": "u2", "name": "ask", "is_error": true, "error": "no"}`,
+		`{"type": "text", "step": 1, "text": "tool_call"}`,
+		`{"type": "started", "model": "claude-haiku-4-5", "attempt": 2}`,
+		`{"type": "tool_call", "tool_use_id": "u3", "name": "ask", "title": "x", "input": {}}`,
+		`{"type": "finished", "status": "done", "reason": "answered"}`)
+	events(elsewhere,
+		`{"type": "started", "model": "other-model", "attempt": 1}`,
+		`{"type": "tool_call", "tool_use_id": "u1", "name": "ask", "title": "x", "input": {}}`)
+
+	got, err := f.db.ListFoundryAutomationRunNodeTurns(ctx, run)
+	require.NoError(t, err)
+	require.Equal(t, []*model.FoundryAutomationRunNodeTurn{
+		{NodeID: "ask", TurnID: asked, Model: "claude-sonnet-4-5", Calls: 3, InputTokens: 12_400, OutputTokens: 830},
+		{NodeID: "ask2", TurnID: waiting},
+	}, got)
+
+	none, err := f.db.ListFoundryAutomationRunNodeTurns(ctx, f.runID(3))
+	require.NoError(t, err)
+	require.Empty(t, none, "a run with no steps has no turns")
+}
+
 // Runs that ended before the retention go a batch at a time, with their
 // steps and threads; newer ones and live ones stay.
 func TestFoundryAutomationRunsArePruned(t *testing.T) {

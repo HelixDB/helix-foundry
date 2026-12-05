@@ -227,6 +227,19 @@ type FoundryAutomationRunNode struct {
 	FinishedAt *time.Time
 }
 
+// FoundryAutomationRunNodeTurn is what an Assistant step's turn recorded:
+// the model its first attempt ran on (its first started event's; empty
+// before that), how many tools it called (its tool_call events), and the
+// tokens its settled attempts read and wrote.
+type FoundryAutomationRunNodeTurn struct {
+	NodeID       string
+	TurnID       string
+	Model        string
+	Calls        int
+	InputTokens  int64
+	OutputTokens int64
+}
+
 // FoundryAutomationJobKind is the work an action step waits for: a closed set.
 type FoundryAutomationJobKind string
 

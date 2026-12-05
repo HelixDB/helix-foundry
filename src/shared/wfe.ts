@@ -4214,6 +4214,14 @@ export type FoundryAutomationRunNode = {
   usdMicros?: string;
   startedAt?: string | null;
   finishedAt?: string | null;
+  // An Assistant step's turn as it recorded it, on a run got alone, for
+  // whoever sees its output: the model its first attempt ran on, the tools
+  // it called, and the tokens its settled attempts read and wrote (int64; a
+  // live turn's lag). Missing for any other step.
+  model?: string;
+  calls?: number;
+  inputTokens?: string;
+  outputTokens?: string;
 };
 
 /** v1FoundryAutomationRun */

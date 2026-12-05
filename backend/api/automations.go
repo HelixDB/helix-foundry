@@ -706,6 +706,25 @@ func (s *Service) GetFoundryAutomationRun(ctx context.Context, req *foundryv1.Ge
 		return nil, status.Errorf(codes.Internal, "list the run's ontologies: %v", err)
 	}
 	out := automationRunToProto(r, a, c, nodes)
+	// What its Assistant steps' turns recorded is shown beside their output,
+	// to whoever sees that: no one else's GET reads it.
+	if a.OwnerUserID == c.userID || c.manager {
+		turns, err := s.deps.DB.ListFoundryAutomationRunNodeTurns(ctx, r.ID)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "read the run's turns: %v", err)
+		}
+		byNode := make(map[string]*foundrymodel.FoundryAutomationRunNodeTurn, len(turns))
+		for _, t := range turns {
+			byNode[t.NodeID] = t
+		}
+		for _, n := range out.Nodes {
+			t, ok := byNode[n.NodeId]
+			if !ok {
+				continue
+			}
+			n.Model, n.Calls, n.InputTokens, n.OutputTokens = t.Model, int32(t.Calls), t.InputTokens, t.OutputTokens
+		}
+	}
 	for _, o := range ontologies {
 		p := &foundryv1.FoundryAutomationRunOntology{OntologyId: o.OntologyID, OntologyName: o.OntologyName, WorkflowId: o.Run.WorkflowID,
 			WorkflowRunId: o.Run.ID, Status: string(o.Run.Status())}

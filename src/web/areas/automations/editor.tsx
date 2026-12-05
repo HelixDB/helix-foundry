@@ -17,12 +17,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   ChevronRight,
-  CircleStop,
-  ListTree,
   PanelRightClose,
   PanelRightOpen,
   Pencil,
   Play,
+  Redo2,
+  Undo2,
   X,
 } from "lucide-react";
 import type {
@@ -39,6 +39,7 @@ import {
   Dialog,
   EmptyState,
   SkeletonText,
+  Segmented,
   Tabs,
   cx,
   formatNumber,
@@ -72,7 +73,6 @@ import { nodeIcon, stepTitle } from "./parts";
 import { automationPaths as paths } from "./paths";
 import {
   automationQueries,
-  cancelAutomationRun,
   keepAutomation,
   pauseAutomation,
   runAutomation,
@@ -87,25 +87,44 @@ import {
   saveRefusal,
   type Draft,
 } from "./review";
-import { RunNotice, RunSteps, RunsList, StepOutcome, useRuns } from "./runs";
+import {
+  CancelRun,
+  RunNotice,
+  RunSteps,
+  RunsList,
+  StepOutcome,
+  useRuns,
+} from "./runs";
 import { RunOntologies } from "./impact";
-import { RunHead, SettingsPanel, Summary } from "./summary";
+import { Timeline } from "./timeline";
+import { Workbench } from "./workbench";
+import {
+  emptyHistory,
+  eachKept,
+  record,
+  redo as redoStep,
+  undo as undoStep,
+  type Kept as KeptAs,
+  type Where,
+} from "./history";
+import { Problems, RunHead, SettingsPanel, Summary } from "./summary";
 
 // An automation on its own page, as the Explorer lays its graph out: a slim
 // bar (the way back, its name, renamed in place, the Editor, Runs and
-// Settings tabs, its outline, Run now and the Live switch), the canvas
-// filling everything under it, and an inspector as the right-hand sidebar
-// that scrolls on its own, hidden and shown from the bar or ] and
-// remembered: the automation's summary with nothing selected, the selected
-// step's settings with one. Its owner edits the steps there (the canvas or
-// the outline) and saves them through the review of what runs unattended;
-// going Live approves the saved steps (or resumes it), going off pauses it.
-// The Runs tab lists the runs beside the canvas, which colours each step by
-// how the run open went, the inspector saying what each found. Settings
-// holds its name, description, time zone, approval and deletion. A new one
-// from a template (or from scratch) is a draft on the same page until its
-// first save. On a phone the canvas only shows the steps, the inspector is
-// a sheet, and the outline edits them. Where its steps are drawn is no
+// Settings tabs, Run now and the Live switch), the canvas filling
+// everything under it, and an inspector as the right-hand sidebar that
+// scrolls on its own, hidden and shown from the bar or ] and remembered:
+// the automation's summary with nothing selected, the selected step's
+// settings with one. Its owner edits the steps there and saves them through
+// the review of what runs unattended; going Live approves the saved steps
+// (or resumes it), going off pauses it. The Runs tab lists the runs beside
+// the canvas, which colours each step by how the run open went, the
+// inspector saying what each found. Settings holds its name, description,
+// time zone, approval and deletion. A new one from a template (or from
+// scratch) is a draft on the same page until its first save. On a phone
+// the canvas only shows the steps, so the Editor tab is the outline, which
+// edits them, and the inspector is a sheet; wider, Steps as a list (out of
+// sight until a key focuses it) shows the outline for a keyboard. Where its steps are drawn is no
 // change to them: moving steps on the canvas (or Tidy) saves on its own,
 // apart from the draft, and keeps its approval (saveLayout).
 
@@ -114,6 +133,10 @@ const AutomationCanvas = lazy(() => import("./canvas"));
 const TABS = ["editor", "runs", "settings"] as const;
 type Tab = (typeof TABS)[number];
 const INSPECTOR = "foundry.automations.inspector";
+/** A draft kept to undo or redo to (history.ts). */
+type Kept = KeptAs<Draft, FoundryAutomation>;
+/** How soon after the last key typing goes on as one change, in ms. */
+const TYPING_MS = 1000;
 /** Steps moved on the canvas save this long after the last move. */
 const LAYOUT_SAVE_MS = 800;
 /** "Layout saved" shows this long. */
@@ -316,7 +339,7 @@ function Editor({
   template: TemplateId;
   refreshFailed?: boolean;
 }) {
-  const { id: ws, user } = useWorkspace(),
+  const { id: ws, user, notify } = useWorkspace(),
     navigate = useNavigate(),
     qc = useQueryClient(),
     lists = useNames(ws);
@@ -324,8 +347,10 @@ function Editor({
   // JSON left out) the build's.
   const email = useQuery(automationQueries.list(ws)).data?.email ?? !LOCAL;
   const phone = useMedia("(max-width: 760px)");
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const asked = params.get("tab") as Tab | null;
+  // A run open shows on the canvas, or on its Timeline (?view=timeline).
+  const timeline = params.get("view") === "timeline";
   // A draft has no runs yet.
   const tab: Tab = runId
     ? "runs"
@@ -363,20 +388,101 @@ function Editor({
     [token] = useState(() => crypto.randomUUID());
   const current = draft ?? saved;
   const editable = !a || !!a.canEdit;
+  // Undo and redo (history.ts): the draft before each change with the
+  // automation it builds on and the tab it was made on. Typing on in one
+  // text field of one step is one change (TYPING_MS between keys); the
+  // field's own undo works inside it. A rename or a move, saved at once, is
+  // no change to undo: it goes into every kept draft too, so none brings
+  // back an old name or place. Undoing a change another tab shows says so.
+  const [history, setHistory] = useState(emptyHistory<Kept>);
+  const typed = useRef<{ field: Element; step?: string; at: number } | null>(
+    null,
+  );
+  const where: Where = tab === "settings" ? "settings" : "steps";
+  const show = (k: Omit<Kept, "where">) => {
+    typed.current = null;
+    setDraft(k.draft);
+    setBase(k.base);
+  };
   const change = (next: Partial<Draft>) => {
     if (!current) return;
+    // With the places moved and not saved yet, which the layout's save
+    // would otherwise take back from under it.
+    const drawn = { ...current, spec: shownSpecOf(current.spec, moved) },
+      to = {
+        ...drawn,
+        ...next,
+        spec: shownSpecOf(next.spec ?? drawn.spec, moved),
+      };
+    // Nothing changed (a tidy of tidy steps): nothing to undo.
+    if (JSON.stringify(to) === JSON.stringify(drawn)) return;
+    const field = document.activeElement?.matches(
+        "textarea, input:not([type=checkbox]):not([type=radio])",
+      )
+        ? document.activeElement
+        : null,
+      now = performance.now(),
+      was = typed.current,
+      merge =
+        !!field &&
+        was?.field === field &&
+        was.step === selected &&
+        now - was.at < TYPING_MS;
+    typed.current = field ? { field, step: selected, at: now } : null;
+    setHistory((h) => record(h, { draft, base, where }, merge));
+    setDraft(to);
     if (a && !base) setBase(a);
-    setDraft({ ...current, ...next });
   };
-  const setSpec = (spec: AutomationSpec) => change({ spec });
-  // The draft as it stands now, for a call that ends after it changed.
-  const latest = useRef(draft);
+  const go = (step: typeof undoStep) => {
+    const done = step(history, { draft, base });
+    if (!done) return undefined;
+    return () => {
+      setHistory(done.history);
+      show(done.to);
+      if (done.to.where !== where)
+        notify(
+          step === undoStep
+            ? done.to.where === "settings"
+              ? "Undid a change on Settings"
+              : "Undid a change to the steps"
+            : done.to.where === "settings"
+              ? "Redid a change on Settings"
+              : "Redid a change to the steps",
+        );
+    };
+  };
+  const undo = go(undoStep),
+    redo = go(redoStep);
+  // ⌘Z or Ctrl+Z undoes, with Shift (or Ctrl+Y) redoes, on the Editor and
+  // Settings tabs (whose changes it holds) outside a field (whose own undo
+  // is its text's) and a dialog.
   useEffect(() => {
-    latest.current = draft;
-  }, [draft]);
+    if (tab === "runs" || !editable) return;
+    const key = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase(),
+        again = (k === "z" && e.shiftKey) || (k === "y" && e.ctrlKey);
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || (k !== "z" && !again))
+        return;
+      const t = e.target as HTMLElement | null;
+      // Text keeps its own undo; a box or a switch has none.
+      if (
+        t?.closest(
+          "textarea, input:not([type=checkbox]):not([type=radio]), [contenteditable]",
+        ) ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      e.preventDefault();
+      (again ? redo : undo)?.();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  const setSpec = (spec: AutomationSpec) => change({ spec });
+  // Discard can be undone too.
   const discard = () => {
-    setDraft(null);
-    setBase(undefined);
+    setHistory((h) => record(h, { draft, base, where }, false));
+    show({ draft: null });
   };
 
   // Steps moved on the canvas and not saved yet: drawn there at once, over
@@ -407,10 +513,14 @@ function Editor({
           );
           // A draft from the revision the places went onto goes on from the
           // automation they made: nothing else changed it meanwhile.
-          if (done)
-            setBase((b) =>
-              b && b.revision === done.onto ? done.automation : b,
+          if (done) {
+            const onto = (b?: FoundryAutomation) =>
+              b && b.revision === done.onto ? done.automation : b;
+            setBase(onto);
+            setHistory((h) =>
+              eachKept(h, (k) => ({ ...k, base: onto(k.base) })),
             );
+          }
           setLayout("saved");
         },
         (e: unknown) => {
@@ -452,8 +562,10 @@ function Editor({
         ),
       );
     if (!Object.keys(changed).length) return;
-    if (draft)
-      setDraft((d) => d && { ...d, spec: placeNodes(d.spec, changed) });
+    const moveIn = (d: Draft | null) =>
+      d && { ...d, spec: placeNodes(d.spec, changed) };
+    if (draft) setDraft(moveIn);
+    setHistory((h) => eachKept(h, (k) => ({ ...k, draft: moveIn(k.draft) })));
     setMoved((m) => ({ ...m, ...changed }));
   };
   // The steps as they stand, where the canvas draws them.
@@ -474,7 +586,10 @@ function Editor({
   }, [tab, runId]);
   const [shown, setShown] = useStoredState(INSPECTOR, "shown"),
     [sheet, setSheet] = useState(false),
-    [outline, setOutline] = useState(false);
+    [listed, setListed] = useState(false);
+  // On a phone the steps are edited as a list, since the canvas there only
+  // shows them; wider, the list is a keyboard's, from the bar.
+  const outline = tab === "editor" && (phone || listed);
   const inspectorOpen = phone ? sheet : shown === "shown";
   const toggleInspector = () =>
     phone
@@ -611,17 +726,27 @@ function Editor({
   const rename = async (name: string) => {
     if (!a) return change({ name });
     try {
+      const sent = (base ?? a).revision;
       const renamed = await updateAutomation(ws, a.id, {
-        expectedRevision: (base ?? a).revision || "",
+        expectedRevision: sent || "",
         name,
       });
       keepAutomation(qc, ws, renamed);
-      // A draft made before or during the rename goes on from the renamed
-      // automation, with its new name and every change made meanwhile.
-      if (latest.current) {
-        setBase(renamed);
-        setDraft((d) => d && { ...d, name });
-      }
+      // A draft made before or during the rename takes its new name, and
+      // one built on the revision renamed goes on from the renamed
+      // automation; kept drafts too. One built on an older revision keeps
+      // it, so its save is still refused as changed elsewhere.
+      const onto = (b?: FoundryAutomation) =>
+        b && b.revision === sent ? renamed : b;
+      setBase(onto);
+      setDraft((d) => d && { ...d, name });
+      setHistory((h) =>
+        eachKept(h, (k) =>
+          k.draft
+            ? { ...k, draft: { ...k.draft, name }, base: onto(k.base) }
+            : k,
+        ),
+      );
     } catch (e) {
       setError(saveRefusal(e));
     }
@@ -633,7 +758,9 @@ function Editor({
     try {
       const r = await runAutomation(ws, a.id, crypto.randomUUID());
       void qc.invalidateQueries({ queryKey: [ws, "automations"] });
-      navigate(paths.automationRun(a.id, r.id));
+      navigate(
+        paths.automationRun(a.id, r.id, timeline ? "timeline" : undefined),
+      );
     } catch (e) {
       setError(saveRefusal(e));
     } finally {
@@ -758,19 +885,19 @@ function Editor({
             Run now
           </Button>
         )}
-        {tab !== "settings" && (
+        {/* Out of sight until a key focuses it, or while it shows the list:
+            the canvas's edits take a pointer. */}
+        {!phone && tab === "editor" && (
           <button
             type="button"
             className={cx(
-              "hf-btn hf-btn--ghost hf-btn--sm",
-              outline && "is-active",
+              "hf-btn hf-btn--ghost hf-btn--sm au-list-toggle",
+              listed && "is-active",
             )}
-            aria-pressed={outline}
-            title="The steps as a list, for keyboards and screen readers"
-            onClick={() => setOutline((v) => !v)}
+            aria-pressed={listed}
+            onClick={() => setListed((v) => !v)}
           >
-            <ListTree size={15} aria-hidden />
-            Outline
+            Steps as a list
           </button>
         )}
         {/* Off while it can't change, but still focusable: a tap, a key
@@ -821,6 +948,15 @@ function Editor({
 
   const notes = (
     <>
+      {/* Why Save waits, in sight wherever the inspector is. */}
+      {(dirty || !a) && problems.length > 0 && (
+        <div className="au-strip is-warning">
+          <Problems
+            problems={problems}
+            {...(tab === "editor" && { onSelect: select })}
+          />
+        </div>
+      )}
       {whyShown && liveWhy && (
         <p className="au-strip is-muted" role="status">
           <span>{liveWhy}.</span>
@@ -875,11 +1011,25 @@ function Editor({
       }}
       outcome={
         tab === "runs" && run ? (
-          <StepOutcome
-            node={node}
-            step={run.nodes?.find((n) => n.nodeId === node.id)}
-            run={run}
-          />
+          // A Founder step at work, on its Workbench; another, what it did.
+          node.kind === "assistant" ? (
+            <Workbench
+              run={run}
+              node={node}
+              step={run.nodes?.find((n) => n.nodeId === node.id)}
+              spec={shownSpec}
+              order={ran?.ok ? ran.order : []}
+              states={states}
+              lists={lists}
+              email={email}
+            />
+          ) : (
+            <StepOutcome
+              node={node}
+              step={run.nodes?.find((n) => n.nodeId === node.id)}
+              run={run}
+            />
+          )
         ) : undefined
       }
       onBack={() => setSelected(undefined)}
@@ -907,13 +1057,9 @@ function Editor({
         automation={a}
         draft={current}
         saved={saved}
-        dirty={dirty}
         mine={!a || a.ownerUserId === user.id}
         runs={runs.all}
-        problems={problems}
         lists={lists}
-        email={email}
-        onSelect={select}
         onApprove={() => setApproving(true)}
         onRuns={() => setTab("runs")}
       />
@@ -932,6 +1078,30 @@ function Editor({
       />
     ) : outline ? (
       <div className="au-outline-stage">
+        {canEditSteps && (
+          <div className="au-outline-tools">
+            <button
+              type="button"
+              className="hf-btn hf-btn--ghost hf-btn--sm"
+              aria-keyshortcuts="Meta+Z Control+Z"
+              disabled={!undo}
+              onClick={undo}
+            >
+              <Undo2 size={15} aria-hidden />
+              Undo
+            </button>
+            <button
+              type="button"
+              className="hf-btn hf-btn--ghost hf-btn--sm"
+              aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y"
+              disabled={!redo}
+              onClick={redo}
+            >
+              <Redo2 size={15} aria-hidden />
+              Redo
+            </button>
+          </div>
+        )}
         <Outline
           spec={shownSpec}
           names={lists.names}
@@ -941,14 +1111,30 @@ function Editor({
           {...(canEditSteps && { onChange: setSpec })}
         />
       </div>
+    ) : timeline && a && run && ran?.ok && states ? (
+      <div className="au-timeline-stage">
+        <Timeline
+          automation={a}
+          run={run}
+          spec={ran.spec}
+          order={ran.order}
+          states={states}
+          runs={runs.all}
+          names={lists.names}
+          email={email}
+          selected={selected}
+          onSelect={select}
+        />
+      </div>
     ) : (
       <Suspense fallback={<div className="au-flow" aria-busy="true" />}>
         <AutomationCanvas
           key={tab === "runs" ? `run:${runId || ""}` : "steps"}
           spec={shownSpec}
-          names={lists.names}
+          lists={lists}
           email={email}
           states={states}
+          {...(states && run && { run })}
           selected={selected}
           onSelect={select}
           {...(canEditSteps &&
@@ -957,6 +1143,7 @@ function Editor({
               onMove: move,
               onAdd: add,
               onTidy: () => move(placesOf(tidy(current.spec))),
+              history: { undo, redo },
             })}
           label={
             states
@@ -978,6 +1165,7 @@ function Editor({
               automation={a}
               runs={runs}
               open={runId}
+              view={timeline ? "timeline" : undefined}
               trigger={saved ? triggerOf(saved.spec).config : undefined}
               names={lists.names}
             />
@@ -990,6 +1178,28 @@ function Editor({
           aria-labelledby={`au-tab-${tab}`}
         >
           {stage}
+          {tab === "runs" && runId && !outline && (
+            <div className="au-view-switch">
+              <Segmented
+                label="Show the run as"
+                value={timeline ? "timeline" : "canvas"}
+                options={[
+                  { value: "canvas", label: "Canvas" },
+                  { value: "timeline", label: "Timeline" },
+                ]}
+                onChange={(v) =>
+                  setParams(
+                    (p) => {
+                      if (v === "timeline") p.set("view", "timeline");
+                      else p.delete("view");
+                      return p;
+                    },
+                    { replace: true },
+                  )
+                }
+              />
+            </div>
+          )}
         </div>
         {!phone && inspectorOpen && (
           <aside className="au-side" aria-label="Inspector">
@@ -1012,7 +1222,15 @@ function Editor({
           base={a ? (base ?? a) : undefined}
           token={token}
           onBase={(saved) => {
-            if (a) setBase(saved);
+            if (!a) return;
+            // Kept drafts built on the revision saved go on from it too.
+            const was = (base ?? a).revision,
+              onto = (b?: FoundryAutomation) =>
+                b && b.revision === was ? saved : b;
+            setBase(saved);
+            setHistory((h) =>
+              eachKept(h, (k) => ({ ...k, base: onto(k.base) })),
+            );
           }}
           template={template}
           lists={lists}
@@ -1021,7 +1239,9 @@ function Editor({
           onSaved={(saved) => {
             keepAutomation(qc, ws, saved);
             setReviewing(false);
-            discard();
+            // Saved: nothing before it to go back to.
+            show({ draft: null });
+            setHistory(emptyHistory<Kept>());
             if (!a) navigate(paths.automation(saved.id), { replace: true });
           }}
         />
@@ -1133,42 +1353,10 @@ function RunPanel({
   email: boolean;
   onSelect: (id: string) => void;
 }) {
-  const { id: ws } = useWorkspace(),
-    qc = useQueryClient();
-  const [cancelling, setCancelling] = useState(false),
-    [error, setError] = useState("");
   return (
     <div className="au-side-body">
       <RunHead run={run} automation={automation} lists={lists} />
-      {run.canCancel && (
-        <Button
-          size="sm"
-          icon={CircleStop}
-          pending={cancelling}
-          onClick={async () => {
-            setCancelling(true);
-            setError("");
-            try {
-              qc.setQueryData(
-                automationQueries.run(ws, automation.id, run.id).queryKey,
-                { run: await cancelAutomationRun(ws, automation.id, run.id) },
-              );
-              void qc.invalidateQueries({ queryKey: [ws, "automations"] });
-            } catch (e) {
-              setError(asSentence((e as Error).message));
-            } finally {
-              setCancelling(false);
-            }
-          }}
-        >
-          Cancel run
-        </Button>
-      )}
-      {error && (
-        <p role="alert" className="hf-form-error">
-          {error}
-        </p>
-      )}
+      <CancelRun automationId={automation.id} run={run} />
       <RunNotice run={run} />
       {states ? (
         <RunSteps

@@ -707,6 +707,29 @@ FROM foundry_automation_run_nodes WHERE run_id=? ORDER BY started_at, node_id`, 
 	return scanAll(rows, scanFoundryAutomationRunNode)
 }
 
+// ListFoundryAutomationRunNodeTurns returns what the turns of the run's
+// Assistant steps recorded, in the order the steps started: one query for
+// the run, each turn's events read by their primary key. A step without a
+// turn, or whose turn is gone, has none.
+func (s *mysqlDB) ListFoundryAutomationRunNodeTurns(ctx context.Context, runID string) ([]*model.FoundryAutomationRunNodeTurn, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT n.node_id, t.id, t.input_tokens, t.output_tokens,
+  COALESCE((SELECT JSON_UNQUOTE(JSON_EXTRACT(e.event, '$.model')) FROM foundry_agent_events e
+    WHERE e.turn_id=t.id AND JSON_UNQUOTE(JSON_EXTRACT(e.event, '$.type'))='started' ORDER BY e.seq LIMIT 1), ''),
+  (SELECT COUNT(*) FROM foundry_agent_events e WHERE e.turn_id=t.id AND JSON_UNQUOTE(JSON_EXTRACT(e.event, '$.type'))='tool_call')
+FROM foundry_automation_run_nodes n JOIN foundry_agent_turns t ON t.id=n.turn_id
+WHERE n.run_id=? ORDER BY n.started_at, n.node_id`, runID)
+	if err != nil {
+		return nil, err
+	}
+	return scanAll(rows, func(r rowScanner) (*model.FoundryAutomationRunNodeTurn, error) {
+		var n model.FoundryAutomationRunNodeTurn
+		if err := r.Scan(&n.NodeID, &n.TurnID, &n.InputTokens, &n.OutputTokens, &n.Model, &n.Calls); err != nil {
+			return nil, err
+		}
+		return &n, nil
+	})
+}
+
 // CancelFoundryAutomationRun ends the live run cancelled, as by (its
 // automation's owner, or an owner or admin), with the steps it was running
 // and the Assistant turn it waited on, and finishes the workflow runs it

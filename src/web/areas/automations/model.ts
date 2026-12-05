@@ -1332,7 +1332,12 @@ export type Template = {
 };
 
 const at = (x: number, y: number) => ({ x, y });
+/**
+ * How far apart steps are set: a row below another, and side by side in a
+ * row (a card is 248px wide, canvas.tsx and automations.css .au-node).
+ */
 const ROW = 150;
+const COLUMN = 280;
 
 /** The automations a new one starts from, each a working graph once its targets are chosen. */
 export const TEMPLATES: readonly Template[] = [
@@ -1511,7 +1516,7 @@ export const TEMPLATES: readonly Template[] = [
             id: "email",
             kind: "notify",
             config: { message: "A new document needs your attention" },
-            position: at(-140, 3 * ROW),
+            position: at(-COLUMN / 2, 3 * ROW),
           },
         ],
         edges: [
@@ -1704,8 +1709,9 @@ export function addStep(
           from.position.x +
           (taken.length
             ? 0
-            : (branch === "false" ? 280 : 0) +
-              edgesOutOf(spec, from.id).filter((e) => !e.branch).length * 280),
+            : (branch === "false" ? COLUMN : 0) +
+              edgesOutOf(spec, from.id).filter((e) => !e.branch).length *
+                COLUMN),
         y: from.position.y + ROW,
       }
     : {
@@ -1876,9 +1882,6 @@ export const setConfig = (
       : n,
   ),
 });
-
-/** How far apart tidy() sets the steps of a row. */
-const COLUMN = 280;
 
 /**
  * The spec laid out anew, top to bottom: each step a row below the
@@ -2102,8 +2105,19 @@ export function parseEvent(json?: string): AutomationTriggerEvent | undefined {
     ...(Number.isSafeInteger(x.count) && { count: x.count as number }),
     ...(Number.isSafeInteger(x.rows) && { rows: x.rows as number }),
     ...(typeof x.by_user_id === "string" && { by_user_id: x.by_user_id }),
+    ...(strings(x.document_ids) && { document_ids: x.document_ids }),
+    ...(strings(x.caused_by_automations) && {
+      caused_by_automations: x.caused_by_automations,
+    }),
+    ...(Number.isSafeInteger(x.chain_depth) && {
+      chain_depth: x.chain_depth as number,
+    }),
   };
 }
+
+/** Whether a value is a list of strings. */
+const strings = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((s) => typeof s === "string");
 
 /**
  * What fired a run, in words, from its event and the trigger of the spec
