@@ -215,14 +215,14 @@ func TestSnowflakeLive(t *testing.T) {
 	}
 	t.Logf("start cursor %s", start.Cursor)
 	store := &eventObjects{objects: map[string][]byte{}, opens: map[string]int{}}
-	full := func(table Table) (*snapshot.Writer, *liveRows) {
+	full := func(table Table) (*snapshot.Writer, *snowflakeRows) {
 		t.Helper()
 		w, err := snapshot.NewWriter(t.TempDir(), 1_000_000, 1<<30)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = w.Close() })
-		rows := &liveRows{Writer: w}
+		rows := &snowflakeRows{Writer: w}
 		began := time.Now()
 		if _, err := kind.Sync(ctx, synced, table, rows); err != nil {
 			t.Fatalf("Sync %s: %v", table.Name, err)
@@ -233,7 +233,7 @@ func TestSnowflakeLive(t *testing.T) {
 		t.Logf("read %s: %d rows in %s", table.Name, w.Rows(), time.Since(began).Round(time.Millisecond))
 		return w, rows
 	}
-	read := map[string]*liveRows{}
+	read := map[string]*snowflakeRows{}
 	for _, table := range d.Tables {
 		if strings.HasPrefix(table.Name, "PUBLIC.FOUNDRY_LIVE_") && !strings.HasPrefix(table.Name, "PUBLIC."+prefix) {
 			continue // another run's tables, still being made or dropped
@@ -438,13 +438,13 @@ func TestSnowflakeLive(t *testing.T) {
 	}
 }
 
-// liveRows passes a full read's rows to the snapshot and keeps them decoded.
-type liveRows struct {
+// snowflakeRows passes a full read's rows to the snapshot and keeps them decoded.
+type snowflakeRows struct {
 	*snapshot.Writer
 	rows []map[string]any
 }
 
-func (r *liveRows) WriteJSON(row []byte) error {
+func (r *snowflakeRows) WriteJSON(row []byte) error {
 	dec := json.NewDecoder(strings.NewReader(string(row)))
 	dec.UseNumber()
 	var fields map[string]any
@@ -459,7 +459,7 @@ func (r *liveRows) WriteJSON(row []byte) error {
 	return r.Writer.WriteJSON(row)
 }
 
-func (r *liveRows) byID(id string) map[string]any {
+func (r *snowflakeRows) byID(id string) map[string]any {
 	for _, row := range r.rows {
 		if row != nil && row["ID"] == json.Number(id) {
 			return row
