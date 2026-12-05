@@ -188,7 +188,10 @@ export function AskVisual({
     chart?.kind === "bar" && chart.points.length > MAX_BARS
       ? `The chart shows the first ${MAX_BARS} of ${formatNumber(chart.points.length)}; the table has every one`
       : "";
-  const note = [plan.note, cut].filter(Boolean).join(" · ");
+  // What the bars measure, as the table's columns name them: the title is
+  // the model's, and may call a sum of ids a count.
+  const axes = chart ? `${chart.measure} by ${chart.label}` : "";
+  const note = [axes, plan.note, cut].filter(Boolean).join(" · ");
   return (
     <figure className="ak-visual" aria-labelledby={titleId}>
       <div className="ak-visual-head">

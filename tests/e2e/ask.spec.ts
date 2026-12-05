@@ -278,7 +278,8 @@ test("shows query results after the paragraphs that introduce them, as charts an
   expect(
     await byStatus.evaluate((el) => el.previousElementSibling?.textContent),
   ).toMatch(/^\d+ of the 65 invoices are \w+/);
-  await expect(byStatus).toContainText("5 groups");
+  // What the bars measure, whatever the model titled them.
+  await expect(byStatus).toContainText(/Count by \w+ status · 5 groups/);
   const bars = byStatus.locator(".recharts-bar-rectangle");
   await expect(bars).toHaveCount(5);
   // Hovering a bar says its exact value.
