@@ -260,8 +260,15 @@ test("a run that uses no ontology records none", async ({ page }) => {
     page.getByRole("region", { name: "How much each ontology helped" }),
   ).toHaveCount(0);
   expect((await workflows(page)).some((w) => w.automation)).toBe(false);
+  // Its page says nothing of ontologies, once it shows the run.
   await page.goto(`/workflows/${id}`);
   await expect(
+    page
+      .getByRole("complementary", { name: "Inspector" })
+      .locator(".au-last-runs")
+      .getByRole("listitem"),
+  ).toHaveCount(1);
+  await expect(
     page.getByRole("region", { name: "How much its ontologies helped" }),
-  ).toContainText("None yet");
+  ).toHaveCount(0);
 });

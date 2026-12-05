@@ -537,7 +537,7 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
   await canvas(page)
     .locator(".react-flow__pane")
     .click({ position: { x: 24, y: 24 } });
-  await expect(inspector(page).locator(".au-summary-text")).toBeVisible();
+  await expect(inspector(page).locator(".au-summary-head")).toBeVisible();
   await page.keyboard.press("a");
   await page.getByRole("menuitem", { name: "Email me" }).click();
   await expect(nodes).toHaveCount(3);
@@ -604,9 +604,7 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
   await inspector(page)
     .getByRole("button", { name: "Back to the summary" })
     .click();
-  await expect(inspector(page).locator(".au-summary-text")).toHaveText(
-    "When you run it, ask Founder: “How many ontologies are there?”, then email you what it found.",
-  );
+  await expect(inspector(page).locator(".au-summary-head")).toBeVisible();
 
   await page
     .getByRole("textbox", { name: "Name" })
@@ -615,6 +613,10 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
   const review = page.getByRole("dialog", {
     name: "Review what runs unattended",
   });
+  // Its review says the steps in a sentence.
+  await expect(review.locator(".au-sentence")).toHaveText(
+    "When you run it, ask Founder: “How many ontologies are there?”, then email you what it found.",
+  );
   await expect(
     review
       .getByRole("list", { name: "Steps that run unattended" })
@@ -647,12 +649,25 @@ test("a step added after one that leads on slots in between, and a blank Founder
   const blank = nodes.filter({ hasText: "Write what Founder should do" });
   await expect(blank).toHaveCount(1);
   await expect(blank).not.toContainText("“");
-  await inspector(page)
-    .getByRole("button", { name: "Back to the summary" })
-    .click();
-  await expect(inspector(page).locator(".au-summary-text")).toContainText(
-    "ask Founder: “Summarise.”, then ask Founder, then email you “Done”",
-  );
+  // The steps as a list say the same: the blank one between, unquoted, and
+  // what it lacks.
+  const asList = page.getByRole("button", { name: "Steps as a list" });
+  await asList.focus();
+  await page.keyboard.press("Enter");
+  const listed = page
+    .getByRole("list", { name: "Steps" })
+    .getByRole("listitem");
+  await expect(listed).toHaveCount(4);
+  const row = (name: RegExp) =>
+    listed.filter({ has: page.getByRole("button", { name }) });
+  await expect(
+    row(/^Founder Ask Founder: “Summarise\.”/).locator(".au-outline-links"),
+  ).toHaveText(["After: Only when you run it", "Then: Ask Founder"]);
+  await expect(
+    row(/^Founder Ask Founder Write what Founder should do/).locator(
+      ".au-outline-links",
+    ),
+  ).toHaveText(["After: Ask Founder: “Summarise.”", "Then: Email you “Done”"]);
 });
 
 test("starts from a template, runs only once approved, runs now, and colours the run on the canvas", async ({
@@ -664,16 +679,14 @@ test("starts from a template, runs only once approved, runs now, and colours the
   await expect(page).toHaveURL(/\/workflows$/);
   await page.getByRole("link", { name: /^Sync, then summarise/ }).click();
   // The template's description leads; its steps, its connection the
-  // workspace's first, are listed in words and drawn on the canvas.
+  // workspace's first, are drawn on the canvas.
   await expect(inspector(page).locator(".au-summary-text")).toHaveText(
     "A fresh sync and a short summary, every morning.",
   );
-  const preview = inspector(page).getByRole("list", { name: "Steps" });
-  await expect(preview.getByRole("listitem")).toHaveCount(4);
-  await expect(preview).toContainText(/every day at 08:00 (UTC|.+ time)/);
-  await expect(preview).toContainText("Sync “Stripe”");
-  await expect(preview).toContainText("Ask Founder:");
   await expect(canvas(page).locator(".au-node")).toHaveCount(4);
+  await expect(canvas(page)).toContainText(/Every day at 08:00 (UTC|.+ time)/);
+  await expect(canvas(page)).toContainText("Sync “Stripe”");
+  await expect(canvas(page)).toContainText("Ask Founder:");
   await expect(live(page)).toBeDisabled();
   await page
     .getByRole("textbox", { name: "Name" })
@@ -733,20 +746,15 @@ test("starts from a template, runs only once approved, runs now, and colours the
   await expect(canvas(page)).toBeVisible();
   await expect(canvas(page).locator(".au-node--succeeded")).toHaveCount(0);
 
-  // A step added but not saved doesn't run unattended yet, and the Runs
-  // tab draws the steps as saved, which only the Editor changes.
+  // A step added but not saved doesn't run unattended yet: the Runs tab
+  // draws the steps as saved, which only the Editor changes.
   await page.getByRole("button", { name: "Add step" }).click();
   await page.getByRole("menuitem", { name: "Email me" }).click();
   await expect(canvas(page).locator(".au-node")).toHaveCount(5);
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
   await inspector(page)
     .getByRole("button", { name: "Back to the summary" })
     .click();
-  await expect(
-    inspector(page).getByRole("list", { name: "Steps" }).getByRole("listitem"),
-  ).toHaveCount(4);
-  await expect(
-    inspector(page).getByText("As saved: your changes run once you save them."),
-  ).toBeVisible();
   await page.getByRole("tab", { name: /Runs/ }).click();
   await expect(canvas(page).locator(".au-node")).toHaveCount(4);
   await canvas(page)
@@ -788,16 +796,20 @@ test("edits its steps on the canvas, and waits for approval until approved", asy
   await inspector(page)
     .getByRole("button", { name: "Back to the summary" })
     .click();
-  // The template's description still leads; the steps, as edited, are listed.
+  // The template's description still leads; its review lists the steps as
+  // edited.
   await expect(inspector(page).locator(".au-summary-text")).toHaveText(
     "A new load after every successful sync.",
   );
-  const edited = inspector(page).getByRole("list", { name: "Steps" });
-  await expect(edited.getByRole("listitem")).toHaveText([
+  await page.getByRole("button", { name: "Review and save" }).click();
+  await expect(
+    page
+      .getByRole("list", { name: "Steps that run unattended" })
+      .getByRole("listitem"),
+  ).toHaveText([
     "When a sync of “Stripe” succeeds",
     "Email you “Stripe synced”",
   ]);
-  await page.getByRole("button", { name: "Review and save" }).click();
   await page.getByRole("button", { name: "Save, turn on later" }).click();
 
   // Saved, it waits: what its owner approves is what it shows.
@@ -1206,18 +1218,18 @@ test("the walk's link drafts the reviews digest on the ontology it names, whose 
   page,
 }) => {
   await signIn(page);
-  const drafted = inspector(page).getByRole("list", { name: "Steps" });
+  const drafted = canvas(page);
   // An id the workspace lacks drafts on its first ontology.
   await page.goto("/workflows/new?template=reviews-digest&ontology=ont_nope");
   await expect(drafted).toContainText(
-    "at least 50 cards wait for review in “Customer contracts”",
+    "At least 50 cards wait for review in “Customer contracts”",
   );
   // Sales graph isn't the first: the draft is on the one the link names.
   await page.goto(
     "/workflows/new?template=reviews-digest&ontology=ont_acme_sales",
   );
   await expect(drafted).toContainText(
-    "at least 50 cards wait for review in “Sales graph”",
+    "At least 50 cards wait for review in “Sales graph”",
   );
   await canvas(page)
     .locator(".react-flow__node")
@@ -1242,7 +1254,7 @@ test("the walk's link drafts the reviews digest on the ontology it names, whose 
     .getByRole("button", { name: "Back to the summary" })
     .click();
   await expect(drafted).toContainText(
-    "at least 200 cards wait for review in “Sales graph”",
+    "At least 200 cards wait for review in “Sales graph”",
   );
 });
 
@@ -1626,7 +1638,7 @@ test.describe("in the browser's time zone", () => {
     );
     await card.getByRole("button", { name: "Create and turn on" }).click();
     await expect(page).toHaveURL(/\/workflows\/aut_[^/?]+$/);
-    await expect(inspector(page).locator(".au-summary-text")).toContainText(
+    await expect(inspector(page).locator(".au-side-facts")).toContainText(
       "Every Monday at 08:00 New York time",
     );
     // The Assistant step's inspector shows its instruction once: in its box.
@@ -1650,7 +1662,7 @@ test.describe("in the browser's time zone", () => {
   });
 });
 
-test("a long Founder instruction reads in a line in its summary, whole only where it is opened", async ({
+test("a long Founder instruction reads in a line in its steps as a list, whole only where it is opened", async ({
   page,
 }) => {
   const instruction = `Every Monday, review what changed in the ontology over the last week. ${"Then list each new customer, each changed invoice and anything unusual, with why it matters. ".repeat(6)}`;
@@ -1661,32 +1673,25 @@ test("a long Founder instruction reads in a line in its summary, whole only wher
     step("tell", "notify", { message: "Weekly changes" }, 300),
   ]);
   await page.goto(`/workflows/${id}`);
-  const summary = inspector(page).locator(".au-summary-text");
-  // Its first sentence, never the whole instruction.
-  await expect(summary).toHaveText(
-    "When you run it, ask Founder: “Every Monday, review what changed in the ontology over the last week.”, then email you “Weekly changes”.",
-  );
-  const unattended = inspector(page).getByRole("list", { name: "Steps" });
-  await expect(unattended.getByRole("listitem")).toHaveCount(3);
+  // Without a description, its summary says nothing of its steps: the
+  // canvas draws them.
+  await expect(inspector(page).locator(".au-summary-head")).toBeVisible();
+  await expect(inspector(page).locator(".au-summary-text")).toHaveCount(0);
+  // As a list, its first sentence, never the whole instruction.
+  const asList = page.getByRole("button", { name: "Steps as a list" });
+  await asList.focus();
+  await page.keyboard.press("Enter");
+  const listed = page.getByRole("list", { name: "Steps" });
+  await expect(listed.getByRole("listitem")).toHaveCount(3);
+  const line = listed.getByRole("button", {
+    name: /^Founder Ask Founder: “Every Monday, review what changed in the ontology over the last week\.”/,
+  });
+  await expect(line).toBeVisible();
   await expect(
-    unattended.getByRole("button", {
-      name: "Ask Founder: “Every Monday, review what changed in the ontology over the last week.”",
-    }),
-  ).toBeVisible();
-  // The whole of it opens in place, and is nowhere else on the panel.
-  const whole = unattended.getByText("Its whole instruction");
-  await expect(whole).toBeVisible();
-  await expect(
-    inspector(page).getByText(/Then list each new customer/),
-  ).toBeHidden();
-  await whole.click();
-  await expect(
-    inspector(page).getByText(/Then list each new customer/),
-  ).toBeVisible();
+    page.getByText(/Then list each new customer/).filter({ visible: true }),
+  ).toHaveCount(0);
   // A step's line opens it, its instruction whole in its box.
-  await unattended
-    .getByRole("button", { name: /^Ask Founder: “Every Monday/ })
-    .click();
+  await line.click();
   await expect(inspector(page).getByLabel("What should it do?")).toHaveValue(
     instruction.trim(),
   );
@@ -1725,6 +1730,10 @@ test("a long Founder instruction reads in a line in its summary, whole only wher
   const review = page.getByRole("dialog", {
     name: "Review what runs unattended",
   });
+  // Its sentence, a line of each; its steps, whole.
+  await expect(review.locator(".au-sentence")).toContainText(
+    "ask Founder: “Every Monday, review what changed in the ontology over the last week.”",
+  );
   await expect(review.locator(".au-sentence")).not.toContainText(
     "Then list each new customer",
   );

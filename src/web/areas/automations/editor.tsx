@@ -399,7 +399,8 @@ function Editor({
       goesOn = typing && now - typedAt.current < TYPING_MS;
     typedAt.current = typing ? now : 0;
     setHistory((h) => ({
-      past: goesOn && h.past.length ? h.past : [...h.past, draft].slice(-HISTORY),
+      past:
+        goesOn && h.past.length ? h.past : [...h.past, draft].slice(-HISTORY),
       future: [],
     }));
     show({ ...current, ...next });
