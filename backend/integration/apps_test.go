@@ -69,7 +69,7 @@ func TestAskAndGetQuestionNameTheAnswerView(t *testing.T) {
 	require.Len(t, read.Contents, 1)
 	html := read.Contents[0]
 	assert.Equal(t, "text/html;profile=mcp-app", html.MIMEType)
-	assert.True(t, strings.HasPrefix(html.Text, "<!doctype html>"), "a view is an HTML document")
+	assert.True(t, strings.HasPrefix(html.Text, "<!DOCTYPE html>"), "a view is an HTML document")
 	assert.Equal(t, map[string]any{"ui": map[string]any{"prefersBorder": true}}, map[string]any(html.Meta))
 	// Its script and styles are inline: the host's default CSP lets it load nothing else.
 	for _, external := range []string{"<script src", "<link", "<img src"} {
