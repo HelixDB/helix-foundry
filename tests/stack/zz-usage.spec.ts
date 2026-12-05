@@ -45,7 +45,13 @@ test("counts a run that never called the ontology apart, and assesses one that r
   );
   test.setTimeout((models ? 20 : 5) * 60_000);
   const tool = mcp(request, token!);
-  const workspace = (await tool("helix_list_workspaces", {})).workspaces[0];
+  // The install's own: zz-scoped-credentials makes another, which may list first.
+  const workspace = (
+    (await tool("helix_list_workspaces", {})).workspaces as {
+      id: string;
+      display_name: string;
+    }[]
+  ).find((w) => w.display_name === "My workspace")!;
   const ontologies = (
     await tool("helix_foundry_list_ontologies", { workspace_id: workspace.id })
   ).ontologies as { id: string; current_load?: { id: string } }[];
