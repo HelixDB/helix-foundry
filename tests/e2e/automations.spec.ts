@@ -545,7 +545,11 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
   await expect(page.getByLabel("Subject (optional)")).toBeVisible();
 
   // Cut a join (Founder's to the email: the last), and join them again.
-  await edges.last().locator(".react-flow__edge-interaction").click();
+  // A straight join's box has no width, which Playwright reads as hidden.
+  await edges
+    .last()
+    .locator(".react-flow__edge-interaction")
+    .dispatchEvent("click");
   await page.keyboard.press("Delete");
   await expect(edges).toHaveCount(1);
   const asks = nodes.filter({ hasText: "How many ontologies" }),
@@ -766,7 +770,7 @@ test("edits its steps on the canvas, and waits for approval until approved", asy
   await inspector(page)
     .getByRole("button", { name: "Remove this step" })
     .click();
-  await nodes.filter({ hasText: "When a sync" }).click();
+  await nodes.filter({ hasText: "A sync of" }).click();
   await page.getByRole("button", { name: "Add step" }).click();
   await page.getByRole("menuitem", { name: "Email me" }).click();
   await expect(nodes).toHaveCount(2);
@@ -1510,12 +1514,8 @@ test("on a phone the Editor tab is the outline, which edits the steps, and the i
   await expect(canvas(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add step" })).toHaveCount(0);
   await expect(inspector(page)).toHaveCount(0);
-  await outline
-    .getByRole("listitem")
-    .filter({ hasText: "Count the invoices." })
-    .getByRole("button")
-    .first()
-    .tap();
+  // Its kind leads its name: the trigger's "Then:" names it too.
+  await outline.getByRole("button", { name: /^Founder / }).tap();
   const sheet = page.getByRole("dialog", { name: "Step" });
   await expect(sheet.getByLabel("What should it do?")).toHaveValue(
     "Count the invoices.",
