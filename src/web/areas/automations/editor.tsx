@@ -17,7 +17,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   ChevronRight,
-  ListTree,
   PanelRightClose,
   PanelRightOpen,
   Pencil,
@@ -101,19 +100,19 @@ import { RunHead, SettingsPanel, Summary } from "./summary";
 
 // An automation on its own page, as the Explorer lays its graph out: a slim
 // bar (the way back, its name, renamed in place, the Editor, Runs and
-// Settings tabs, its outline, Run now and the Live switch), the canvas
-// filling everything under it, and an inspector as the right-hand sidebar
-// that scrolls on its own, hidden and shown from the bar or ] and
-// remembered: the automation's summary with nothing selected, the selected
-// step's settings with one. Its owner edits the steps there (the canvas or
-// the outline) and saves them through the review of what runs unattended;
-// going Live approves the saved steps (or resumes it), going off pauses it.
-// The Runs tab lists the runs beside the canvas, which colours each step by
-// how the run open went, the inspector saying what each found. Settings
-// holds its name, description, time zone, approval and deletion. A new one
-// from a template (or from scratch) is a draft on the same page until its
-// first save. On a phone the canvas only shows the steps, the inspector is
-// a sheet, and the outline edits them. Where its steps are drawn is no
+// Settings tabs, Run now and the Live switch), the canvas filling
+// everything under it, and an inspector as the right-hand sidebar that
+// scrolls on its own, hidden and shown from the bar or ] and remembered:
+// the automation's summary with nothing selected, the selected step's
+// settings with one. Its owner edits the steps there and saves them through
+// the review of what runs unattended; going Live approves the saved steps
+// (or resumes it), going off pauses it. The Runs tab lists the runs beside
+// the canvas, which colours each step by how the run open went, the
+// inspector saying what each found. Settings holds its name, description,
+// time zone, approval and deletion. A new one from a template (or from
+// scratch) is a draft on the same page until its first save. On a phone
+// the canvas only shows the steps, so the Editor tab is the outline, which
+// edits them, and the inspector is a sheet. Where its steps are drawn is no
 // change to them: moving steps on the canvas (or Tidy) saves on its own,
 // apart from the draft, and keeps its approval (saveLayout).
 
@@ -483,8 +482,9 @@ function Editor({
     setSelected(undefined);
   }, [tab, runId]);
   const [shown, setShown] = useStoredState(INSPECTOR, "shown"),
-    [sheet, setSheet] = useState(false),
-    [outline, setOutline] = useState(false);
+    [sheet, setSheet] = useState(false);
+  // On a phone the steps are edited as a list: the canvas there only shows.
+  const outline = phone && tab === "editor";
   const inspectorOpen = phone ? sheet : shown === "shown";
   const toggleInspector = () =>
     phone
@@ -769,21 +769,6 @@ function Editor({
           >
             Run now
           </Button>
-        )}
-        {tab !== "settings" && (
-          <button
-            type="button"
-            className={cx(
-              "hf-btn hf-btn--ghost hf-btn--sm",
-              outline && "is-active",
-            )}
-            aria-pressed={outline}
-            title="The steps as a list, for keyboards and screen readers"
-            onClick={() => setOutline((v) => !v)}
-          >
-            <ListTree size={15} aria-hidden />
-            Outline
-          </button>
         )}
         {/* Off while it can't change, but still focusable: a tap, a key
             or a screen reader learns why. React reports the tap's change

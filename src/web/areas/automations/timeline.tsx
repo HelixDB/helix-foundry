@@ -1,10 +1,4 @@
-import {
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { GitBranch } from "lucide-react";
 import type {
   AutomationNode,
@@ -26,9 +20,8 @@ import { RUN_STATUS, STEP_STATUS, nodeIcon, stepTitle } from "./parts";
 import { useStepEvents } from "./queries";
 import { CancelRun } from "./runs";
 import {
+  barOf,
   clock,
-  fitSteps,
-  forkCounts,
   laneState,
   runDuration,
   runLanes,
@@ -36,50 +29,20 @@ import {
   spendShares,
   stepUsage,
   ticks,
+  tookText,
   toolSteps,
   typicalDuration,
   type Lane,
-  type Placed,
-  type Span,
 } from "./run-view";
 
 // The Runs tab's Timeline (?view=timeline, beside the canvas): the run open
-// on a time axis, from its start to its end (now while live), each branch
-// of the workflow a lane in its own colour, each step a pill where and as
-// long as it ran. Steps run one after another, so lanes never overlap; a
-// branch the run didn't take is a dashed lane, "Not taken", and a step that
-// leads to several says how many it took. To the workflow's owner, a
-// Founder step's pill splits into its tool calls. Under it, what its
-// Founder steps spent of the run. A pill selects its step, as the canvas does.
-
-/** Each lane's height, the axis's, and where a pill sits in its lane, in px. */
-const LANE = 52,
-  AXIS = 26,
-  PILL_TOP = 20,
-  PILL = 26,
-  PAD = 16;
-/**
- * A pill is as wide as its title (and a lane's first, its lane's label)
- * needs, from `MIN` to `MAX`; `GAP` from the one before it, and `FORK` from
- * the step its branch leaves, room for the wire bending into it.
- */
-const MIN = 96,
-  MAX = 240,
-  GAP = 6,
-  FORK = 32;
-/**
- * Helix Mono's advance at the pill's and label's 11px, and what a pill
- * adds to its title (padding, border, icon and gap) and a label to its
- * text (its swatch), in px: Helix Mono sets all text, so a title's width is
- * its length.
- */
-const CH = 7,
-  PILL_CHROME = 36,
-  LABEL_CHROME = 16;
-const forkText = (f: { taken: number; total: number }) =>
-  `${f.taken}/${f.total} taken`;
-
-const laneY = (i: number) => AXIS + i * LANE + PILL_TOP + PILL / 2;
+// as a waterfall. A row per step in the order a run takes them, its name on
+// the left and, on one time axis from the run's start to its end (now while
+// live), a bar where and as long as it ran, with how long on the right. A
+// condition's branches follow it as groups, indented, a branch the run
+// didn't take muted, "Not taken". To the workflow's owner, a Founder step's
+// tool calls follow it, each on the same axis. Under it, what its Founder
+// steps spent of the run. A row selects its step, as the canvas does.
 
 export function Timeline({
   automation,
@@ -107,80 +70,74 @@ export function Timeline({
 }) {
   const live = isLiveRun(run),
     now = useNow(live ? 1000 : 60_000);
-  const body = useRef<HTMLDivElement>(null),
-    [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const el = body.current;
-    if (!el) return;
-    const measure = () => setWidth(Math.max(0, el.clientWidth - 2 * PAD));
-    measure();
-    const seen = new ResizeObserver(measure);
-    seen.observe(el);
-    return () => seen.disconnect();
-  }, []);
-
-  const lanes = useMemo(() => runLanes(spec, order), [spec, order]);
-  const byId = new Map(spec.nodes.map((n) => [n.id, n])),
-    steps = new Map((run.nodes || []).map((n) => [n.nodeId, n])),
-    laneOf = new Map(
-      lanes.flatMap((l) => l.nodes.map((id): [string, number] => [id, l.id])),
-    );
+  const lanes = runLanes(spec, order),
+    byId = new Map(spec.nodes.map((n) => [n.id, n])),
+    steps = new Map((run.nodes || []).map((n) => [n.nodeId, n]));
   const { start: from = Date.parse(run.createdAt || "") || now, end } =
-    spanOf(run);
-  const to = end ?? (live ? now : from),
-    // A branch not taken has no time of its own: it follows its fork.
-    spans = new Map(
-      order.map((id): [string, Span] => {
-        const s = steps.get(id);
-        return [id, s && states.get(id) !== "skipped" ? spanOf(s) : {}];
-      }),
-    );
-  const forks = forkCounts(lanes, states),
-    elapsed = runDuration(run, now),
+      spanOf(run),
+    axis = { from, to: end ?? (live ? now : from) },
+    duration = axis.to - axis.from;
+  const elapsed = runDuration(run, now),
     // Runs that took under a second say nothing of how long one takes.
     usual = typicalDuration(runs.filter((r) => r.id !== run.id)),
     typical = usual !== undefined && usual >= 1000 ? usual : undefined;
   const running = order.find((id) => states.get(id) === "running"),
     s = RUN_STATUS[run.status || "queued"];
-  const label = (l: Lane) =>
-    l.id === 0
-      ? automation.name || "Workflow"
-      : l.branch === "true"
-        ? "When met"
-        : l.branch === "false"
-          ? "Otherwise"
-          : `Branch ${l.id}`;
-  const laneText = (l: Lane) =>
-    laneState(l, states) === "not_taken" ? `${label(l)} · Not taken` : label(l);
-  // Each pill as wide as its title, its fork count and, first on its lane,
-  // the lane's label need.
-  const widths = new Map(
-    order.map((id): [string, number] => {
-      const lane = lanes[laneOf.get(id) ?? 0]!,
-        fork = forks.get(id),
-        title =
-          states.get(id) === "skipped"
-            ? "Not taken"
-            : stepTitle(byId.get(id)!, names, email, "brief");
-      const own =
-          PILL_CHROME +
-          CH * title.length +
-          (fork ? CH * forkText(fork).length + 14 : 0),
-        head =
-          lane.nodes[0] === id ? LABEL_CHROME + CH * laneText(lane).length : 0;
-      return [id, Math.min(MAX, Math.max(MIN, own, head))];
-    }),
-  );
-  // The axis narrows so steps that took no time still fit by its end.
-  const { places, extent, scale } = fitSteps(
-    spec,
-    order,
-    lanes,
-    spans,
-    { from, to, width },
-    { min: MIN, gap: GAP, fork: FORK, widths },
-  );
-  const px = (t: number) => ((t - from) / Math.max(1, to - from)) * scale;
+  const marks = ticks(duration).map((t) => ({
+    at: t / Math.max(1, duration),
+    text: duration < 60_000 ? `${t / 1000} s` : clock(t),
+  }));
+  const branchName = (l: Lane) =>
+    l.branch === "true"
+      ? "When met"
+      : l.branch === "false"
+        ? "Otherwise"
+        : `Branch ${l.id}`;
+
+  // A lane's steps, each followed by the branches it leads to.
+  const laneRows = (l: Lane, depth: number): ReactNode[] =>
+    l.nodes.flatMap((id) => [
+      <Row
+        key={id}
+        node={byId.get(id)!}
+        step={steps.get(id)}
+        state={states.get(id) ?? "waiting"}
+        axis={axis}
+        marks={marks}
+        depth={depth}
+        names={names}
+        email={email}
+        now={now}
+        selected={selected === id}
+        onSelect={() => onSelect(id)}
+      />,
+      ...lanes
+        .filter((b) => b.from === id)
+        .map((b) => {
+          const taken = laneState(b, states) !== "not_taken";
+          return (
+            <div
+              key={`lane-${b.id}`}
+              role="group"
+              aria-label={
+                taken ? branchName(b) : `${branchName(b)}: not taken`
+              }
+              className={cx("au-wf-branch", !taken && "is-not-taken")}
+            >
+              <div
+                className="au-wf-branch-head"
+                style={{ "--au-depth": depth + 1 } as CSSProperties}
+                aria-hidden
+              >
+                <GitBranch size={12} />
+                {branchName(b)}
+                {!taken && <span className="au-muted">· Not taken</span>}
+              </div>
+              {laneRows(b, depth + 1)}
+            </div>
+          );
+        }),
+    ]);
 
   return (
     <section className="au-timeline" aria-label="Timeline">
@@ -210,98 +167,26 @@ export function Timeline({
           <CancelRun automationId={automation.id} run={run} />
         </span>
       </header>
-      <div className="au-timeline-body" ref={body}>
-        <div
-          className="au-timeline-track"
-          style={{
-            width: extent + 2 * PAD,
-            height: AXIS + lanes.length * LANE + 8,
-          }}
-        >
-          <div className="au-timeline-axis" aria-hidden>
-            {width > 0 &&
-              ticks(to - from).map((t) => (
-                <span key={t} style={{ left: PAD + px(from + t) }}>
-                  {clock(t)}
-                </span>
-              ))}
-            {live && width > 0 && (
-              <span className="is-now" style={{ left: PAD + px(now) }}>
-                now
+      <div className="au-wf">
+        <div className="au-wf-axis" aria-hidden>
+          <span>Step</span>
+          <span className="au-wf-track">
+            {marks.map((m, i) => (
+              <span
+                key={m.at}
+                className="au-wf-mark"
+                style={{ left: `${m.at * 100}%` }}
+                data-edge={
+                  i === 0 ? "start" : m.at > 0.9 ? "end" : undefined
+                }
+              >
+                {m.text}
               </span>
-            )}
-          </div>
-          {width > 0 && (
-            <Curves
-              lanes={lanes}
-              places={places}
-              laneOf={laneOf}
-              states={states}
-              nowX={live ? PAD + px(now) : undefined}
-              // Where the run ended, when steps that took no time follow
-              // past it.
-              endX={!live && extent > scale + 1 ? PAD + scale : undefined}
-              height={AXIS + lanes.length * LANE}
-            />
-          )}
-          {width > 0 &&
-            lanes.map((l) => {
-              const state = laneState(l, states),
-                first = places.get(l.nodes[0]!)!;
-              return (
-                <div
-                  key={l.id}
-                  role="group"
-                  aria-label={
-                    state === "not_taken" ? `${label(l)}: not taken` : label(l)
-                  }
-                  className={cx(
-                    "au-lane",
-                    state === "not_taken" && "is-not-taken",
-                  )}
-                  style={
-                    {
-                      "--au-lane": `var(--hf-chart-${(l.id % 6) + 1})`,
-                      // Its row of the track, so the group has a box.
-                      top: AXIS + l.id * LANE,
-                      height: LANE,
-                    } as CSSProperties
-                  }
-                >
-                  <span
-                    className="au-lane-label"
-                    // Over its first step, which is as wide as it needs, so
-                    // it never reaches back over the wire from its fork.
-                    style={{
-                      left: PAD + first.x,
-                      maxWidth: Math.max(first.width, extent - first.x),
-                    }}
-                  >
-                    {label(l)}
-                    {state === "not_taken" && (
-                      <span className="au-muted"> · Not taken</span>
-                    )}
-                  </span>
-                  {l.nodes.map((id) => (
-                    <Pill
-                      key={id}
-                      node={byId.get(id)!}
-                      step={steps.get(id)}
-                      state={states.get(id) ?? "waiting"}
-                      place={places.get(id)!}
-                      top={PILL_TOP}
-                      fork={forks.get(id)}
-                      names={names}
-                      email={email}
-                      now={now}
-                      selected={selected === id}
-                      onSelect={() => onSelect(id)}
-                    />
-                  ))}
-                </div>
-              );
-            })}
+            ))}
+          </span>
+          <span>Took</span>
         </div>
+        {laneRows(lanes[0]!, 0)}
       </div>
       <Spend
         run={run}
@@ -313,7 +198,6 @@ export function Timeline({
         )}
         byId={byId}
         steps={steps}
-        laneOf={laneOf}
         names={names}
         email={email}
       />
@@ -321,109 +205,27 @@ export function Timeline({
   );
 }
 
-/**
- * The lanes' lines and where they branch and meet: a line through each
- * lane's pills (dashed where not taken or not reached), a curve from the
- * step a lane branched from to its first, and from its last to where it
- * meets the lane it came from; now, while the run is live, and where it
- * ended, when steps that took no time follow past it.
- */
-function Curves({
-  lanes,
-  places,
-  laneOf,
-  states,
-  nowX,
-  endX,
-  height,
-}: {
-  lanes: Lane[];
-  places: ReadonlyMap<string, Placed>;
-  laneOf: ReadonlyMap<string, number>;
-  states: ReadonlyMap<string, StepState>;
-  nowX?: number;
-  endX?: number;
-  height: number;
-}) {
-  const at = (id: string) => places.get(id)!,
-    end = (id: string) => PAD + at(id).x + at(id).width,
-    start = (id: string) => PAD + at(id).x;
-  const curve = (x1: number, y1: number, x2: number, y2: number) => {
-    const bend = Math.min(24, Math.max(8, (x2 - x1) / 2));
-    return `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`;
-  };
-  return (
-    <svg
-      className="au-timeline-lines"
-      aria-hidden
-      focusable="false"
-      width="100%"
-      height={height}
-    >
-      {nowX !== undefined && (
-        <line
-          className="au-timeline-now-line"
-          x1={nowX}
-          x2={nowX}
-          y1={AXIS - 4}
-          y2={height}
-        />
-      )}
-      {endX !== undefined && (
-        <line
-          className="au-timeline-end-line"
-          x1={endX}
-          x2={endX}
-          y1={AXIS - 4}
-          y2={height}
-        />
-      )}
-      {lanes.map((l) => {
-        const y = laneY(l.id),
-          first = l.nodes[0]!,
-          last = l.nodes[l.nodes.length - 1]!,
-          state = laneState(l, states),
-          dashed = state !== "taken";
-        const parentY = l.parent === undefined ? y : laneY(l.parent);
-        return (
-          <g
-            key={l.id}
-            className={cx("au-lane-line", dashed && "is-dashed")}
-            style={
-              {
-                "--au-lane": `var(--hf-chart-${(l.id % 6) + 1})`,
-              } as CSSProperties
-            }
-          >
-            <path d={`M${start(first)},${y} H${end(last)}`} />
-            {l.from && (
-              <path d={curve(end(l.from), parentY, start(first), y)} />
-            )}
-            {l.to && (
-              <path
-                d={curve(
-                  end(last),
-                  y,
-                  start(l.to),
-                  laneY(laneOf.get(l.to) ?? 0),
-                )}
-              />
-            )}
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
+type Axis = { from: number; to: number };
+type Mark = { at: number; text: string };
 
-/** One step on the axis: a button that selects it. */
-function Pill({
+/** The axis's marks as faint lines down a row's track. */
+const Grid = ({ marks }: { marks: Mark[] }) =>
+  marks.map((m) => (
+    <span
+      key={m.at}
+      className="au-wf-grid"
+      style={{ left: `${m.at * 100}%` }}
+    />
+  ));
+
+/** One step: a button that selects it, then a Founder step's tool calls. */
+function Row({
   node,
   step,
   state,
-  place,
-  top,
-  fork,
+  axis,
+  marks,
+  depth,
   names,
   email,
   now,
@@ -433,9 +235,9 @@ function Pill({
   node: AutomationNode;
   step?: FoundryAutomationRunNode;
   state: StepState;
-  place: Placed;
-  top: number;
-  fork?: { taken: number; total: number };
+  axis: Axis;
+  marks: Mark[];
+  depth: number;
   names: Names;
   email: boolean;
   now: number;
@@ -444,59 +246,80 @@ function Pill({
 }) {
   const title = stepTitle(node, names, email, "brief"),
     Icon = nodeIcon(node),
-    { start, end } = step ? spanOf(step) : {},
+    span = step && state !== "skipped" ? spanOf(step) : {},
+    bar = barOf(span, axis),
     took =
-      start === undefined || state === "skipped"
+      span.start === undefined
         ? undefined
-        : (end ?? (state === "running" ? now : start)) - start;
+        : (span.end ?? (state === "running" ? now : span.start)) - span.start;
   const said = [
     title,
     STEP_STATUS[state].label,
-    took !== undefined && clock(took),
-    fork && `${fork.taken} of ${fork.total} branches taken`,
+    took !== undefined && tookText(took),
   ]
     .filter(Boolean)
     .join(", ");
   return (
-    <button
-      type="button"
-      className={cx("au-pill", `is-${state}`, selected && "is-selected")}
-      style={{ left: PAD + place.x, top, width: place.width }}
-      aria-label={said}
-      aria-pressed={selected}
-      title={said}
-      onClick={onSelect}
-    >
-      {node.kind === "assistant" && step?.turnId && place.width >= 120 ? (
-        <ToolPills turnId={step.turnId} title={title} now={now} />
-      ) : (
-        <>
-          <Icon size={12} aria-hidden />
-          <span className="au-pill-text">
-            {state === "skipped" ? "Not taken" : title}
-          </span>
-        </>
-      )}
-      {fork && (
-        <span className="au-fork" aria-hidden>
-          {forkText(fork)}
+    <>
+      <button
+        type="button"
+        className={cx("au-wf-row", `is-${state}`, selected && "is-selected")}
+        style={{ "--au-depth": depth } as CSSProperties}
+        aria-label={said}
+        aria-pressed={selected}
+        title={said}
+        onClick={onSelect}
+      >
+        <span className="au-wf-name">
+          <Icon size={13} aria-hidden />
+          <span>{title}</span>
         </span>
+        <span className="au-wf-track">
+          <Grid marks={marks} />
+          {bar ? (
+            <span
+              className="au-wf-bar"
+              style={{
+                left: `${bar.left * 100}%`,
+                width: `${bar.width * 100}%`,
+              }}
+            />
+          ) : (
+            <span className="au-wf-state">{STEP_STATUS[state].label}</span>
+          )}
+        </span>
+        <span className="au-wf-took">
+          {took === undefined ? "—" : tookText(took)}
+        </span>
+      </button>
+      {node.kind === "assistant" && step?.turnId && (
+        <ToolRows
+          turnId={step.turnId}
+          axis={axis}
+          marks={marks}
+          depth={depth + 1}
+          now={now}
+        />
       )}
-    </button>
+    </>
   );
 }
 
 /**
- * A Founder step's tool calls inside its pill, each as wide as it took
- * (its owner's alone: only they read the turn); its title until they're read.
+ * A Founder step's tool calls under it, each on the run's axis (its
+ * owner's alone: only they read the turn); nothing until they're read.
  */
-function ToolPills({
+function ToolRows({
   turnId,
-  title,
+  axis,
+  marks,
+  depth,
   now,
 }: {
   turnId: string;
-  title: string;
+  axis: Axis;
+  marks: Mark[];
+  depth: number;
   now: number;
 }) {
   const { id: ws } = useWorkspace();
@@ -504,26 +327,41 @@ function ToolPills({
   const calls = events.data
     ? toolSteps(events.data.events, !events.data.complete)
     : [];
-  if (!calls.length) return <span className="au-pill-text">{title}</span>;
+  if (!calls.length) return null;
   return (
-    <span className="au-pill-tools">
-      {calls.map((c) => (
-        <span
-          key={c.id}
-          className={cx("au-pill-tool", `is-${c.status}`)}
-          style={{
-            flexGrow: Math.max(
-              1,
-              ((c.end ?? (c.status === "running" ? now : (c.at ?? 0))) -
-                (c.at ?? 0)) /
-                1000,
-            ),
-          }}
-        >
-          {c.label}
-        </span>
-      ))}
-    </span>
+    <ul className="au-wf-tools" aria-label="Its tool calls">
+      {calls.map((c) => {
+        const end = c.end ?? (c.status === "running" ? now : c.at),
+          bar = barOf({ start: c.at, end }, axis),
+          took = c.at === undefined || end === undefined ? undefined : end - c.at;
+        return (
+          <li
+            key={c.id}
+            className={cx("au-wf-row is-tool", `is-${c.status}`)}
+            style={{ "--au-depth": depth } as CSSProperties}
+          >
+            <span className="au-wf-name">
+              <span>{c.label}</span>
+            </span>
+            <span className="au-wf-track">
+              <Grid marks={marks} />
+              {bar && (
+                <span
+                  className="au-wf-bar"
+                  style={{
+                    left: `${bar.left * 100}%`,
+                    width: `${bar.width * 100}%`,
+                  }}
+                />
+              )}
+            </span>
+            <span className="au-wf-took">
+              {took === undefined ? "—" : tookText(took)}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -537,7 +375,6 @@ function Spend({
   order,
   byId,
   steps,
-  laneOf,
   names,
   email,
 }: {
@@ -545,7 +382,6 @@ function Spend({
   order: string[];
   byId: ReadonlyMap<string, AutomationNode>;
   steps: ReadonlyMap<string, FoundryAutomationRunNode>;
-  laneOf: ReadonlyMap<string, number>;
   names: Names;
   email: boolean;
 }) {
@@ -570,15 +406,7 @@ function Spend({
             const Icon = nodeIcon(byId.get(r.id)!),
               tokens = stepUsage(steps.get(r.id))?.tokens;
             return (
-              <li
-                key={r.id}
-                className={cx(r.micros === 0 && "is-none")}
-                style={
-                  {
-                    "--au-lane": `var(--hf-chart-${((laneOf.get(r.id) ?? 0) % 6) + 1})`,
-                  } as CSSProperties
-                }
-              >
+              <li key={r.id} className={cx(r.micros === 0 && "is-none")}>
                 <span className="au-spend-step">
                   <Icon size={12} aria-hidden />
                   <span className="au-spend-label">

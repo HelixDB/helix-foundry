@@ -2173,8 +2173,9 @@
   box-shadow: var(--hf-shadow-1);
 }
 
-/* The Timeline (timeline.tsx): the run open on a time axis, a lane per
-   branch in its own colour (--au-lane), a pill per step. */
+/* The Timeline (timeline.tsx): the run open as a waterfall, a row per
+   step (its name, a bar on one time axis, how long it took), a branch's
+   rows indented under its head by --au-depth. */
 .au-timeline-stage {
   position: absolute;
   inset: 0;
@@ -2230,181 +2231,179 @@
   font-size: var(--hf-text-sm);
   font-variant-numeric: tabular-nums;
 }
-.au-timeline-body {
-  overflow-x: auto;
-  scrollbar-width: thin;
+.au-wf {
+  --au-wf-cols: minmax(0, clamp(150px, 34%, 300px)) minmax(0, 1fr) 52px;
+  display: grid;
+  padding: 0 var(--hf-space-15);
 }
-.au-timeline-track {
-  position: relative;
-  min-width: 100%;
+.au-wf-axis,
+.au-wf-row {
+  display: grid;
+  grid-template-columns: var(--au-wf-cols);
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+  padding: 0 8px;
 }
-.au-timeline-axis {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 22px;
+.au-wf-axis {
+  min-height: 28px;
+  border-bottom: 1px solid var(--hf-border);
   color: var(--hf-muted);
-  font-family: var(--hf-font-mono);
   font-size: var(--hf-text-xs);
+}
+.au-wf-axis > span:last-child,
+.au-wf-took {
+  text-align: right;
+}
+.au-wf-track {
+  position: relative;
+  align-self: stretch;
+  min-width: 0;
+}
+.au-wf-mark {
+  position: absolute;
+  top: 50%;
   font-variant-numeric: tabular-nums;
-}
-.au-timeline-axis span {
-  position: absolute;
-  top: 4px;
-  transform: translateX(-50%);
   white-space: nowrap;
+  transform: translate(-50%, -50%);
 }
-.au-timeline-axis span:first-child {
-  transform: none;
+.au-wf-mark[data-edge="start"] {
+  transform: translate(0, -50%);
 }
-.au-timeline-axis .is-now {
-  padding: 0 5px;
-  border-radius: var(--hf-radius-sm);
-  background: var(--hf-info-soft);
-  color: var(--hf-info-text);
+.au-wf-mark[data-edge="end"] {
+  transform: translate(-100%, -50%);
 }
-.au-timeline-lines {
-  position: absolute;
-  inset: 0;
-  overflow: visible;
-  pointer-events: none;
-}
-.au-timeline-now-line {
-  stroke: var(--hf-info);
-  stroke-width: 1;
-}
-.au-timeline-end-line {
-  stroke: var(--hf-border-strong);
-  stroke-dasharray: 2 3;
-  stroke-width: 1;
-}
-.au-lane-line path {
-  fill: none;
-  stroke: var(--au-lane);
-  stroke-width: 1.5;
-}
-.au-lane-line.is-dashed path {
-  stroke: var(--hf-border-strong);
-  stroke-dasharray: 4 4;
-}
-.au-lane {
-  position: absolute;
-  right: 0;
-  left: 0;
-}
-.au-lane-label {
+.au-wf-grid {
   position: absolute;
   top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--hf-border);
+  opacity: 0.6;
+}
+.au-wf-row {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: var(--hf-radius);
+  background: transparent;
+  color: var(--hf-text);
+  font: inherit;
+  font-size: var(--hf-text-sm);
+  text-align: left;
+}
+button.au-wf-row {
+  cursor: pointer;
+}
+button.au-wf-row:hover {
+  background: var(--hf-hover);
+}
+button.au-wf-row:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: -2px;
+}
+.au-wf-row.is-selected,
+.au-wf-row.is-selected:hover {
+  background: var(--hf-selected);
+}
+.au-wf-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding-left: calc(var(--au-depth, 0) * 16px);
+}
+.au-wf-name > svg {
+  flex: none;
+  color: var(--hf-text-2);
+}
+.au-wf-name > span {
+  min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.au-wf-bar {
+  position: absolute;
+  top: 50%;
+  min-width: 4px;
+  height: 12px;
+  border-radius: var(--hf-radius-pill);
+  background: var(--hf-accent);
+  transform: translateY(-50%);
+}
+.au-wf-row.is-running .au-wf-bar {
+  background: var(--hf-info);
+  animation: au-wf-pulse 1.6s ease-in-out infinite;
+}
+@keyframes au-wf-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+.au-wf-row.is-failed .au-wf-bar {
+  background: var(--hf-danger);
+}
+.au-wf-state {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  transform: translateY(-50%);
+}
+.au-wf-took {
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.au-wf-row.is-skipped,
+.au-wf-row.is-waiting,
+.au-wf-row.is-blocked {
+  color: var(--hf-muted);
+}
+.au-wf-row.is-skipped .au-wf-name > svg,
+.au-wf-row.is-waiting .au-wf-name > svg,
+.au-wf-row.is-blocked .au-wf-name > svg {
+  color: var(--hf-muted);
+}
+.au-wf-tools {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.au-wf-row.is-tool {
+  min-height: 26px;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-xs);
+}
+.au-wf-row.is-tool .au-wf-bar {
+  height: 8px;
+  background: color-mix(in srgb, var(--hf-accent) 45%, var(--hf-surface));
+}
+.au-wf-row.is-tool.is-failed .au-wf-bar {
+  background: var(--hf-danger);
+}
+.au-wf-row.is-tool.is-not_run {
+  color: var(--hf-muted);
+}
+.au-wf-branch-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 8px 0 calc(8px + (var(--au-depth) - 1) * 16px);
   color: var(--hf-text-2);
   font-size: var(--hf-text-xs);
   font-weight: 600;
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.au-lane-label::before {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-right: 6px;
-  border-radius: 2px;
-  background: var(--au-lane);
-  content: "";
+.au-wf-branch-head .au-muted {
+  font-weight: 400;
 }
-.au-lane.is-not-taken .au-lane-label::before {
-  background: var(--hf-border-strong);
-}
-.au-pill {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  padding: 0 8px;
-  overflow: hidden;
-  border: 1px solid var(--au-lane);
-  border-radius: var(--hf-radius);
-  background: color-mix(in srgb, var(--au-lane) 16%, var(--hf-surface));
-  color: var(--hf-text);
-  font: inherit;
-  font-size: var(--hf-text-xs);
-  text-align: left;
-  cursor: pointer;
-}
-.au-pill:hover {
-  background: color-mix(in srgb, var(--au-lane) 26%, var(--hf-surface));
-}
-.au-pill:focus-visible {
-  outline: 2px solid var(--hf-focus);
-  outline-offset: 2px;
-}
-.au-pill.is-selected {
-  box-shadow: 0 0 0 2px var(--hf-accent-soft);
-  border-color: var(--hf-accent);
-}
-.au-pill.is-failed {
-  border-color: var(--hf-danger);
-  background: var(--hf-danger-soft);
-  color: var(--hf-danger-text);
-}
-.au-pill.is-skipped,
-.au-pill.is-blocked,
-.au-pill.is-waiting {
-  border-style: dashed;
-  border-color: var(--hf-border-strong);
-  background: var(--hf-surface);
+.au-wf-branch.is-not-taken .au-wf-branch-head {
   color: var(--hf-muted);
-}
-.au-pill.is-running {
-  animation: au-light 1.6s ease-in-out infinite;
-}
-@keyframes au-light {
-  50% {
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--au-lane) 30%, transparent);
-  }
-}
-.au-pill-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.au-pill-tools {
-  display: flex;
-  flex: 1;
-  gap: 2px;
-  min-width: 0;
-  margin: 0 -5px;
-}
-.au-pill-tool {
-  flex: 1 1 0;
-  min-width: 0;
-  padding: 1px 5px;
-  overflow: hidden;
-  border-radius: var(--hf-radius-sm);
-  background: color-mix(in srgb, var(--au-lane) 22%, var(--hf-surface));
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.au-pill-tool.is-failed {
-  background: var(--hf-danger-soft);
-  color: var(--hf-danger-text);
-}
-.au-pill-tool.is-not_run {
-  background: var(--hf-sunken);
-  color: var(--hf-muted);
-}
-.au-fork {
-  flex: none;
-  margin-left: auto;
-  padding: 0 4px;
-  border-radius: var(--hf-radius-sm);
-  background: var(--hf-sunken);
-  color: var(--hf-text-2);
-  font-family: var(--hf-font-mono);
-  font-size: 10px;
-  line-height: 14px;
-  white-space: nowrap;
 }
 .au-spend {
   display: grid;
@@ -2466,7 +2465,7 @@
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: var(--au-lane);
+  background: var(--hf-accent);
 }
 .au-spend-label {
   display: grid;
@@ -2495,7 +2494,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .au-pill.is-running {
+  .au-wf-row.is-running .au-wf-bar {
     animation: none;
   }
 }

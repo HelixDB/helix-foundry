@@ -9,19 +9,17 @@ import type {
 import type { StepState } from "@/web/areas/automations/model";
 import {
   askModel,
+  barOf,
   NO_STEP_EVENTS,
   UNNAMED_TARGET,
   clock,
   compactTokens,
-  fitSteps,
   fleetCounts,
   foldStepEvents,
-  forkCounts,
   laneState,
   mentions,
   modelVendor,
   nodeTargets,
-  placeSteps,
   runDuration,
   runLanes,
   spanOf,
@@ -29,9 +27,9 @@ import {
   spendShares,
   stepUsage,
   ticks,
+  tookText,
   toolSteps,
   typicalDuration,
-  type Span,
 } from "@/web/areas/automations/run-view";
 
 // The Workflows area's Board, Timeline and Workbench, as pure functions:
@@ -213,9 +211,6 @@ describe("lanes", () => {
     expect(laneState(lanes[1]!, ran)).toBe("taken");
     expect(laneState(lanes[2]!, ran)).toBe("not_taken");
     expect(laneState(lanes[2]!, states([]))).toBe("waiting");
-    expect([...forkCounts(lanes, ran)]).toEqual([
-      ["check", { taken: 1, total: 2 }],
-    ]);
   });
 
   it("goes on in the lane branches came from where they meet", () => {
@@ -275,154 +270,40 @@ describe("lanes", () => {
 });
 
 describe("the time axis", () => {
-  const axis = { from: 0, to: 100_000, width: 1000 };
-  const spans = (entries: [string, Span][]) => new Map(entries);
+  const axis = { from: 1000, to: 5000 };
 
-  it("places steps by their times, at least `min` wide, one after another", () => {
-    const lanes = runLanes(branching, branchingOrder);
-    const { places, extent } = placeSteps(
-      branching,
-      branchingOrder,
-      lanes,
-      spans([
-        ["start", { start: 0, end: 0 }],
-        ["ask", { start: 10_000, end: 60_000 }],
-        ["check", { start: 60_000, end: 60_000 }],
-        ["tell", { start: 60_000, end: 60_000 }],
-        ["load", { start: 60_000, end: 60_000 }],
-      ]),
-      axis,
-      { min: 20, gap: 4 },
-    );
-    expect(places.get("start")).toEqual({ x: 0, width: 20 });
-    expect(places.get("ask")).toEqual({ x: 100, width: 500 });
-    // It took no time: it follows the step before it.
-    expect(places.get("check")).toEqual({ x: 604, width: 20 });
-    // Each branch starts after the step it branched from.
-    expect(places.get("tell")).toEqual({ x: 628, width: 20 });
-    expect(places.get("load")).toEqual({ x: 628, width: 20 });
-    expect(extent).toBe(1000);
+  it("places a step's bar at its start, as long as it ran", () => {
+    expect(barOf({ start: 2000, end: 4000 }, axis)).toEqual({
+      left: 0.25,
+      width: 0.5,
+    });
+    // It took no time: a bar of no width, which the page draws as a tick.
+    expect(barOf({ start: 3000, end: 3000 }, axis)).toEqual({
+      left: 0.5,
+      width: 0,
+    });
   });
 
-  it("keeps a pill as wide as its title needs, and a branch clear of its fork", () => {
-    const lanes = runLanes(branching, branchingOrder);
-    const { places, extent } = placeSteps(
-      branching,
-      branchingOrder,
-      lanes,
-      spans([
-        ["start", { start: 0, end: 0 }],
-        ["ask", { start: 10_000, end: 60_000 }],
-        ["check", { start: 60_000, end: 60_000 }],
-        ["tell", { start: 60_000, end: 60_000 }],
-        ["load", { start: 60_000, end: 60_000 }],
-      ]),
-      axis,
-      {
-        min: 20,
-        gap: 4,
-        fork: 30,
-        widths: new Map([
-          ["ask", 600],
-          ["tell", 80],
-        ]),
-      },
-    );
-    // Wider than it ran, for its title.
-    expect(places.get("ask")).toEqual({ x: 100, width: 600 });
-    expect(places.get("check")).toEqual({ x: 704, width: 20 });
-    // `fork` after the step it branched from, not `gap`.
-    expect(places.get("tell")).toEqual({ x: 754, width: 80 });
-    expect(places.get("load")).toEqual({ x: 754, width: 20 });
-    expect(extent).toBe(1000);
+  it("runs a live step up to the axis's end, and has no bar before it starts", () => {
+    expect(barOf({ start: 4000 }, axis)).toEqual({ left: 0.75, width: 0.25 });
+    expect(barOf({}, axis)).toBeUndefined();
+    expect(barOf({ end: 3000 }, axis)).toBeUndefined();
   });
 
-  it("runs a live step up to now, and puts steps not reached after it", () => {
-    const lanes = runLanes(joining, joiningOrder);
-    const { places, extent } = placeSteps(
-      joining,
-      joiningOrder,
-      lanes,
-      spans([
-        ["start", { start: 0, end: 0 }],
-        ["sync", { start: 0 }],
-      ]),
-      { from: 0, to: 50_000, width: 500 },
-      { min: 40, gap: 10 },
+  it("keeps a bar within the axis, and an axis of no length whole", () => {
+    expect(barOf({ start: 0, end: 9000 }, axis)).toEqual({
+      left: 0,
+      width: 1,
+    });
+    // A run that took no time yet: its steps sit at its start.
+    expect(barOf({ start: 1000, end: 1000 }, { from: 1000, to: 1000 })).toEqual(
+      { left: 0, width: 0 },
     );
-    expect(places.get("sync")).toEqual({ x: 50, width: 500 });
-    expect(places.get("tell")).toEqual({ x: 560, width: 40 });
-    expect(places.get("publish")).toEqual({ x: 610, width: 40 });
-    expect(places.get("load")).toEqual({ x: 560, width: 40 });
-    // Where they meet: after both branches.
-    expect(places.get("ask")).toEqual({ x: 660, width: 40 });
-    expect(extent).toBe(700);
-  });
-
-  it("narrows the axis until steps pushed past the run's end fit", () => {
-    const lanes = runLanes(branching, branchingOrder),
-      atEnd: Span = { start: 100_000, end: 100_000 };
-    const ran = spans([
-      ["start", { start: 0, end: 0 }],
-      ["ask", { start: 50_000, end: 100_000 }],
-      ["check", atEnd],
-      ["tell", atEnd],
-      ["load", atEnd],
-    ]);
-    // Placed on the whole width, the branches reach past it.
-    expect(
-      placeSteps(branching, branchingOrder, lanes, ran, axis, {
-        min: 20,
-        gap: 4,
-      }).extent,
-    ).toBe(1048);
-    const { places, extent, scale } = fitSteps(
-      branching,
-      branchingOrder,
-      lanes,
-      ran,
-      axis,
-      { min: 20, gap: 4 },
-    );
-    expect(scale).toBe(952);
-    expect(extent).toBe(1000);
-    expect(places.get("ask")).toEqual({ x: 476, width: 476 });
-    expect(places.get("check")).toEqual({ x: 956, width: 20 });
-    expect(places.get("tell")).toEqual({ x: 980, width: 20 });
-    expect(places.get("load")).toEqual({ x: 980, width: 20 });
-  });
-
-  it("keeps the whole axis when the steps fit, and narrows it at most by half", () => {
-    const lanes = runLanes(branching, branchingOrder),
-      atEnd: Span = { start: 100_000, end: 100_000 };
-    expect(
-      fitSteps(
-        branching,
-        branchingOrder,
-        lanes,
-        spans([["start", { start: 0, end: 0 }]]),
-        axis,
-        { min: 20, gap: 4 },
-      ).scale,
-    ).toBe(1000);
-    const { places, extent, scale } = fitSteps(
-      branching,
-      branchingOrder,
-      lanes,
-      spans([
-        ["start", { start: 0, end: 0 }],
-        ["ask", atEnd],
-        ["check", atEnd],
-        ["tell", atEnd],
-        ["load", atEnd],
-      ]),
-      { from: 0, to: 100_000, width: 100 },
-      { min: 20, gap: 4 },
-    );
-    expect(scale).toBe(50);
-    // Past which the track scrolls.
-    expect(extent).toBe(118);
-    expect(places.get("tell")).toEqual({ x: 98, width: 20 });
+    // An end before its start is no negative width.
+    expect(barOf({ start: 4000, end: 2000 }, axis)).toEqual({
+      left: 0.75,
+      width: 0,
+    });
   });
 
   it("marks the axis at a round step", () => {
@@ -444,6 +325,18 @@ describe("figures", () => {
     status,
     startedAt: new Date(0).toISOString(),
     finishedAt: new Date(took).toISOString(),
+  });
+
+  it("says how long a step took in a few characters", () => {
+    expect(tookText(0)).toBe("<1 s");
+    expect(tookText(999)).toBe("<1 s");
+    expect(tookText(1000)).toBe("1.0 s");
+    expect(tookText(2_349)).toBe("2.3 s");
+    expect(tookText(9_999)).toBe("9.9 s");
+    expect(tookText(10_000)).toBe("10 s");
+    expect(tookText(59_999)).toBe("59 s");
+    expect(tookText(60_000)).toBe("1:00");
+    expect(tookText(125_000)).toBe("2:05");
   });
 
   it("says a duration as a clock", () => {

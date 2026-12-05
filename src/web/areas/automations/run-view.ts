@@ -195,129 +195,28 @@ export function laneState(
   return s.some((x) => x === "skipped") ? "not_taken" : "waiting";
 }
 
-/**
- * Each step that leads to several, with how many of its branches the run
- * took of those it has: a condition takes one of two.
- */
-export function forkCounts(
-  lanes: Lane[],
-  states: ReadonlyMap<string, StepState>,
-): Map<string, { taken: number; total: number }> {
-  return lanes.reduce((m, l) => {
-    if (!l.from) return m;
-    const c = m.get(l.from) ?? { taken: 0, total: 0 };
-    return m.set(l.from, {
-      taken: c.taken + (laneState(l, states) === "taken" ? 1 : 0),
-      total: c.total + 1,
-    });
-  }, new Map<string, { taken: number; total: number }>());
-}
-
 // ---------------------------------------------------------------- the time axis
 
 /** When a step started and ended, in ms since the epoch; unset when it hasn't. */
 export type Span = { start?: number; end?: number };
-/** Where a step's pill sits on the track, in px. */
-export type Placed = { x: number; width: number };
-
 /**
- * How wide pills are and how far apart: each at least `min` px, or its
- * own width in `widths` (what its title needs); `gap` after the step before
- * it, and `fork` (else `gap`) after the step a branch leaves from, room for
- * the wire that bends into the branch.
+ * Where a step's bar sits on the Timeline's axis, which runs from `from` to
+ * `to` (ms), as fractions of its width: at its start, as long as it ran (a
+ * live one up to `to`), both within the axis. Undefined before it starts.
+ *
+ * @example
+ * barOf({ start: 1000, end: 3000 }, { from: 0, to: 4000 });
+ * // { left: 0.25, width: 0.5 }
  */
-export type PillSizes = {
-  min: number;
-  gap: number;
-  fork?: number;
-  widths?: ReadonlyMap<string, number>;
-};
-
-/**
- * Places each step's pill on a track `width` px wide that runs from `from`
- * to `to` (ms): at its start, as long as it ran (a live one up to `to`), at
- * least its least width (`PillSizes`); never before the end of the step
- * before it on its lane, the step it branched from, or the steps that meet
- * in it, plus their gap, so steps that took no time still read one after
- * another. A step not reached yet, or on a branch not taken, follows them.
- * Returns the places and how wide they reach, which may be past `width`.
- */
-export function placeSteps(
-  spec: AutomationSpec,
-  order: string[],
-  lanes: Lane[],
-  spans: ReadonlyMap<string, Span>,
-  axis: { from: number; to: number; width: number },
-  { min, gap, fork = gap, widths }: PillSizes,
-): { places: Map<string, Placed>; extent: number } {
+export function barOf(
+  s: Span,
+  axis: { from: number; to: number },
+): { left: number; width: number } | undefined {
+  if (s.start === undefined) return undefined;
   const span = Math.max(1, axis.to - axis.from),
-    px = (t: number) => Math.max(0, ((t - axis.from) / span) * axis.width);
-  const laneOf = new Map(
-      lanes.flatMap((l) => l.nodes.map((id): [string, Lane] => [id, l])),
-    ),
-    places = new Map<string, Placed>(),
-    ends = (id: string) => {
-      const p = places.get(id);
-      return p ? p.x + p.width + gap : 0;
-    };
-  const cursor = new Map<number, number>();
-  for (const id of order) {
-    const lane = laneOf.get(id)!,
-      ins = edgesInto(spec, id).map((e) => e.from),
-      head = lane.nodes[0] === id && lane.from;
-    const after = Math.max(
-      cursor.get(lane.id) ?? 0,
-      head ? ends(lane.from!) - gap + fork : 0,
-      ...(ins.length > 1 ? ins.map(ends) : [0]),
-    );
-    const s = spans.get(id),
-      least = widths?.get(id) ?? min,
-      start = s?.start === undefined ? after : Math.max(px(s.start), after),
-      width =
-        s?.start === undefined
-          ? least
-          : Math.max(least, px(s.end ?? axis.to) - px(s.start));
-    places.set(id, { x: start, width });
-    cursor.set(lane.id, start + width + gap);
-  }
-  const extent = Math.max(
-    axis.width,
-    ...[...places.values()].map((p) => p.x + p.width),
-  );
-  return { places, extent };
-}
-
-/**
- * Places the steps as `placeSteps` does, on a time axis narrowed until
- * their pills fit in `width`, so steps pushed past the run's end by the
- * least widths and gaps of those before them still show; at most to half
- * of `width`, past which the track scrolls. Returns the places, how wide
- * they reach (at least `width`) and `scale`, the px the time axis spans.
- * Each try narrows it by what the last overshot, which the pills placed
- * by time give back only in part, hence a few tries.
- */
-export function fitSteps(
-  spec: AutomationSpec,
-  order: string[],
-  lanes: Lane[],
-  spans: ReadonlyMap<string, Span>,
-  axis: { from: number; to: number; width: number },
-  sizes: PillSizes,
-): { places: Map<string, Placed>; extent: number; scale: number } {
-  const floor = axis.width / 2,
-    place = (scale: number) =>
-      placeSteps(spec, order, lanes, spans, { ...axis, width: scale }, sizes);
-  let scale = axis.width,
-    placed = place(scale);
-  for (let i = 0; i < 6 && placed.extent > axis.width && scale > floor; i++) {
-    scale = Math.max(floor, scale - (placed.extent - axis.width));
-    placed = place(scale);
-  }
-  return {
-    places: placed.places,
-    extent: Math.max(axis.width, placed.extent),
-    scale,
-  };
+    at = (t: number) => Math.min(1, Math.max(0, (t - axis.from) / span)),
+    left = at(s.start);
+  return { left, width: Math.max(0, at(s.end ?? axis.to) - left) };
 }
 
 const TICK_STEPS = [
@@ -354,6 +253,22 @@ export function clock(ms: number): string {
     m = Math.floor((s % 3600) / 60),
     sec = String(s % 60).padStart(2, "0");
   return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
+/**
+ * How long a step took, in a few characters: under a second, to a tenth
+ * under ten seconds, whole seconds under a minute, then as a clock.
+ *
+ * @example
+ * tookText(400); // "<1 s"
+ * tookText(2_340); // "2.3 s"
+ * tookText(43_000); // "43 s"
+ * tookText(125_000); // "2:05"
+ */
+export function tookText(ms: number): string {
+  if (ms < 1000) return "<1 s";
+  if (ms < 10_000) return `${(Math.floor(ms / 100) / 10).toFixed(1)} s`;
+  return ms < 60_000 ? `${Math.floor(ms / 1000)} s` : clock(ms);
 }
 
 const ms = (iso?: string | null) => {

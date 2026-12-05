@@ -17,8 +17,8 @@ import {
 // The overview counts the runs of the last days and lists the workflows; a
 // new one starts as a conversation with Founder, from a template, or from
 // scratch; a workflow opens
-// on a full-page canvas, where its owner edits its steps (or in the
-// outline), saves them through the review of what runs unattended, and
+// on a full-page canvas, where its owner edits its steps (on a phone, in
+// the outline), saves them through the review of what runs unattended, and
 // goes Live; nothing runs until its owner approves exactly what runs; the
 // Runs tab colours the canvas by how a run went; three failures in a row
 // pause it; another member sees how far a run went, never what it found.
@@ -544,13 +544,9 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
   await expect(edges).toHaveCount(2);
   await expect(page.getByLabel("Subject (optional)")).toBeVisible();
 
-  // Cut a join in the outline, and join them again on the canvas.
-  await page.getByRole("button", { name: "Outline" }).click();
-  await page
-    .getByRole("button", { name: /^Change the step: Ask Founder/ })
-    .click();
-  await page.getByRole("menuitem", { name: /^Email you/ }).click();
-  await page.getByRole("button", { name: "Outline" }).click();
+  // Cut a join (Founder's to the email: the last), and join them again.
+  await edges.last().locator(".react-flow__edge-interaction").click();
+  await page.keyboard.press("Delete");
   await expect(edges).toHaveCount(1);
   const asks = nodes.filter({ hasText: "How many ontologies" }),
     email = nodes.filter({ hasText: "Email you" });
@@ -746,22 +742,22 @@ test("starts from a template, runs only once approved, runs now, and colours the
   await expect(row).toContainText("Live");
 });
 
-test("edits its steps in the outline, and waits for approval until approved", async ({
+test("edits its steps on the canvas, and waits for approval until approved", async ({
   page,
 }) => {
   await signIn(page);
   await page.goto("/workflows/new?template=load-after-sync");
-  await page.getByRole("button", { name: "Outline" }).click();
-  const outline = page.getByRole("list", { name: "Steps" });
+  const nodes = canvas(page).locator(".react-flow__node");
   // The load waits for nothing it can be told to: take it out, and email
   // instead.
-  await page.getByRole("button", { name: /^Change the step: Load/ }).click();
-  await page.getByRole("menuitem", { name: "Remove this step" }).click();
-  await page
-    .getByRole("button", { name: /^Change the step: When a sync/ })
+  await nodes.filter({ hasText: "Load" }).click();
+  await inspector(page)
+    .getByRole("button", { name: "Remove this step" })
     .click();
+  await nodes.filter({ hasText: "When a sync" }).click();
+  await page.getByRole("button", { name: "Add step" }).click();
   await page.getByRole("menuitem", { name: "Email me" }).click();
-  await expect(outline.getByRole("listitem")).toHaveCount(2);
+  await expect(nodes).toHaveCount(2);
   await page.getByLabel("Subject (optional)").fill("Stripe synced");
   await inspector(page)
     .getByRole("button", { name: "Back to the summary" })
@@ -801,10 +797,8 @@ test("edits its steps in the outline, and waits for approval until approved", as
   ).toHaveCount(0);
 
   // An edit of its steps waits for approval again.
-  await page.getByRole("button", { name: "Outline" }).click();
-  await page
-    .getByRole("button", { name: /^Change the step: Email you/ })
-    .click();
+  await nodes.filter({ hasText: "Email you" }).click();
+  await page.getByRole("button", { name: "Add step" }).click();
   await page.getByRole("menuitem", { name: "Ask Founder" }).click();
   await page
     .getByLabel("What should it do?")
@@ -1484,7 +1478,7 @@ test("shows another member its steps and how far a run went, never what it found
   await context.close();
 });
 
-test("on a phone the canvas only shows the steps: the inspector is a sheet, and the outline edits them", async ({
+test("on a phone the Editor tab is the outline, which edits the steps, and the inspector is a sheet", async ({
   browser,
 }) => {
   const context = await browser.newContext({
@@ -1499,17 +1493,22 @@ test("on a phone the canvas only shows the steps: the inspector is a sheet, and 
     step("ask", "assistant", { instruction: "Count the invoices." }, 150),
   ]);
   await page.goto(`/workflows/${id}`);
-  const nodes = canvas(page).locator(".react-flow__node");
-  await expect(nodes).toHaveCount(2);
+  const outline = page.getByRole("list", { name: "Steps" });
+  await expect(outline.getByRole("listitem")).toHaveCount(2);
+  await expect(canvas(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add step" })).toHaveCount(0);
   await expect(inspector(page)).toHaveCount(0);
-  await nodes.filter({ hasText: "Count the invoices." }).tap();
+  await outline
+    .getByRole("listitem")
+    .filter({ hasText: "Count the invoices." })
+    .getByRole("button")
+    .first()
+    .tap();
   const sheet = page.getByRole("dialog", { name: "Step" });
   await expect(sheet.getByLabel("What should it do?")).toHaveValue(
     "Count the invoices.",
   );
   await sheet.getByRole("button", { name: "Close" }).click();
-  await page.getByRole("button", { name: "Outline" }).click();
   await page
     .getByRole("button", { name: /^Change the step: Ask Founder/ })
     .click();
@@ -1694,10 +1693,11 @@ test("a long Founder instruction reads in a line in its summary, whole only wher
 
   // Approving shows every step whole, each in a block of its own.
   await page.goto(`/workflows/${id}`);
-  await page.getByRole("button", { name: "Outline" }).click();
-  await page
-    .getByRole("button", { name: /^Change the step: Email you/ })
+  await canvas(page)
+    .locator(".react-flow__node")
+    .filter({ hasText: "Email you" })
     .click();
+  await page.getByRole("button", { name: "Add step" }).click();
   await page.getByRole("menuitem", { name: "Email me" }).click();
   await page.getByRole("button", { name: "Review and save" }).click();
   const review = page.getByRole("dialog", {
@@ -1861,8 +1861,12 @@ test("the Board shows a workflow's last run beside it, the Timeline lays a run o
     timeline.getByRole("group", { name: "Otherwise: not taken" }),
   ).toBeVisible();
   await expect(
+    timeline.getByRole("button", { name: /^If the answer is yes, Done/ }),
+  ).toBeVisible();
+  // A step on the branch not taken says so.
+  await expect(
     timeline.getByRole("button", {
-      name: /^If the answer is yes, Done, .*1 of 2 branches taken$/,
+      name: /^Load the current version.*, Not taken$/,
     }),
   ).toBeVisible();
   // Only the Founder step spends, so only it has a row.
