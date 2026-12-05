@@ -464,8 +464,11 @@ function Editor({
       if (!(e.metaKey || e.ctrlKey) || e.altKey || (k !== "z" && !again))
         return;
       const t = e.target as HTMLElement | null;
+      // Text keeps its own undo; a box or a switch has none.
       if (
-        t?.closest("input, textarea, select, [contenteditable]") ||
+        t?.closest(
+          "textarea, input:not([type=checkbox]):not([type=radio]), [contenteditable]",
+        ) ||
         document.querySelector("dialog[open]")
       )
         return;
