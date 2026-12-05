@@ -83,9 +83,11 @@ func (k *snowflakeKind) Name() string        { return "snowflake" }
 func (k *snowflakeKind) DisplayName() string { return "Snowflake" }
 
 // Prepare checks the settings and the key without dialing. The account may
-// be pasted as its URL. The database, schema, table and cursor column names
-// are folded as Snowflake folds them (snowflakeName), since every statement
-// quotes them and binds them exactly.
+// be pasted as its URL. The role, warehouse, database, schema, table and
+// cursor column names are folded as Snowflake folds them (snowflakeName):
+// every statement quotes them and binds them exactly, and the SQL API takes
+// a request's role and warehouse exactly as sent, so foundry_wh names no
+// warehouse that CREATE WAREHOUSE foundry_wh made.
 func (k *snowflakeKind) Prepare(src Source) (json.RawMessage, error) {
 	var s SnowflakeSettings
 	if err := json.Unmarshal(orEmpty(src.Settings), &s); err != nil {
@@ -93,8 +95,8 @@ func (k *snowflakeKind) Prepare(src Source) (json.RawMessage, error) {
 	}
 	account := strings.ToLower(strings.TrimSpace(s.Account))
 	account = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(account, "/"), "https://"), ".snowflakecomputing.com")
-	s.Account, s.User, s.Role = account, strings.TrimSpace(s.User), strings.TrimSpace(s.Role)
-	s.Warehouse, s.Database = strings.TrimSpace(s.Warehouse), snowflakeName(strings.TrimSpace(s.Database))
+	s.Account, s.User, s.Role = account, strings.TrimSpace(s.User), snowflakeName(strings.TrimSpace(s.Role))
+	s.Warehouse, s.Database = snowflakeName(strings.TrimSpace(s.Warehouse)), snowflakeName(strings.TrimSpace(s.Database))
 	switch {
 	case !snowflakeAccountRE.MatchString(s.Account):
 		return nil, invalid("enter the account identifier, such as myorg-myaccount (Admin › Accounts in Snowsight)")
@@ -482,8 +484,11 @@ func (c *snowflakeClient) query(ctx context.Context, statement string, bindings 
 }
 
 // snowflakeDecode reads a SQL API answer, wording a refusal for the
-// customer: 401 is the key pair itself; 422 a statement Snowflake refused,
-// in its own words, which name only the customer's objects.
+// customer: 401 is the key pair itself (an unknown user too); 400 a session
+// Snowflake won't open, such as a role not granted to the user; 404 with a
+// page, not JSON, an account the host doesn't have; 422 a statement
+// Snowflake refused, in its own words, which name only the customer's
+// objects.
 func snowflakeDecode(status int, body []byte) (snowflakeAnswer, error) {
 	var answer snowflakeAnswer
 	decodeErr := json.Unmarshal(body, &answer)
@@ -491,10 +496,23 @@ func snowflakeDecode(status int, body []byte) (snowflakeAnswer, error) {
 	case status == http.StatusUnauthorized:
 		return answer, rejectedCredential("Snowflake", nil,
 			"Snowflake rejected the key pair; check the account identifier, the user, and that the user's RSA_PUBLIC_KEY matches this private key")
+	case status == http.StatusBadRequest && (answer.Code == "390186" || answer.Code == "390189"):
+		// "Role 'X' specified in the connect string is not granted to this
+		// user…": its first sentence names the role.
+		said, _, _ := strings.Cut(snowflakeSays(answer, body), ". ")
+		return answer, refused(nil, "Snowflake refused the role: %s; grant it to the user (GRANT ROLE … TO USER …) and check its name, or leave the role empty to use the user's default role", said)
+	case status == http.StatusBadRequest:
+		return answer, refused(nil, "Snowflake refused the request: %s", snowflakeSays(answer, body))
+	case status == http.StatusNotFound && decodeErr != nil:
+		return answer, refused(nil, "Snowflake has no account with this identifier; check the account identifier (Admin › Accounts in Snowsight)")
 	case status == http.StatusForbidden:
 		return answer, refused(nil, "Snowflake refused the request (%s); check the role's grants and the account's network policy", snowflakeSays(answer, body))
 	case status == http.StatusUnprocessableEntity && answer.Code == "002003":
 		return answer, refused(nil, "Snowflake: %s; grant the role USAGE on the database and schemas and SELECT on the tables", snowflakeSays(answer, body))
+	case status == http.StatusUnprocessableEntity && answer.Code == "391920":
+		// Snowflake asks for a warehouse even when the request names one
+		// that doesn't exist or the role can't use.
+		return answer, refused(nil, "Snowflake has no warehouse to run on: check the warehouse's name, and grant the role USAGE on it (GRANT USAGE ON WAREHOUSE … TO ROLE …)")
 	case status == http.StatusUnprocessableEntity:
 		return answer, refused(nil, "Snowflake refused a statement: %s", snowflakeSays(answer, body))
 	case status == http.StatusTooManyRequests:

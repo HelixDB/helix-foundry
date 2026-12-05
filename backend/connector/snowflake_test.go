@@ -145,6 +145,18 @@ func (f *snowflakeFake) handle(w http.ResponseWriter, r *http.Request) {
 			f.t.Errorf("a statement without a requestId")
 		}
 		f.bodies = append(f.bodies, body)
+		// The request's role and warehouse name them exactly, as Snowflake
+		// takes them: FOUNDRY_XS, never foundry_xs.
+		if role, ok := body["role"].(string); ok && role != "FOUNDRY_READER" {
+			reply(http.StatusBadRequest, map[string]string{"code": "390189", "message": "Role '" + role +
+				"' specified in the connect string does not exist or not authorized. Contact your local system administrator, or attempt to login with another role, e.g. PUBLIC."})
+			return
+		}
+		if warehouse, _ := body["warehouse"].(string); !slices.Contains([]string{"FOUNDRY_XS", "W"}, warehouse) {
+			reply(http.StatusUnprocessableEntity, map[string]string{"code": "391920", "sqlState": "57P03", "message": "Unable to run the command. " +
+				"You must specify the warehouse to use by either setting the warehouse field in the body of the request or by setting the DEFAULT_NAMESPACE property for the current user."})
+			return
+		}
 		statement, _ := body["statement"].(string)
 		f.statements = append(f.statements, statement)
 		answer, status, failure := f.run(statement, body["bindings"])
@@ -495,13 +507,14 @@ func TestSnowflakeDiscover(t *testing.T) {
 		}
 	})
 
-	// Objects made unquoted are stored in upper case: a database and schema
-	// typed in lower case name them, not a quoted lower-case one.
+	// Objects made unquoted are stored in upper case: a role, warehouse,
+	// database and schema typed in lower case name them, not a quoted
+	// lower-case one.
 	t.Run("reads names typed in lower case as Snowflake stores them", func(t *testing.T) {
 		f := newSnowflakeFake(t)
 		snowflakeShop(f)
 		kind := snowflakeKindFor(t, f.serve(), Guard{AllowPrivate: true})
-		d, err := kind.Discover(ctx, snowflakeSource(t, kind, `{"account":"myorg-myaccount","user":"foundry","warehouse":"W","database":"db","schemas":["sales"]}`))
+		d, err := kind.Discover(ctx, snowflakeSource(t, kind, `{"account":"myorg-myaccount","user":"foundry","role":"foundry_reader","warehouse":"foundry_xs","database":"db","schemas":["sales"]}`))
 		if err != nil || len(d.Unavailable) != 0 || !slices.Equal(tableNames(d), []string{"SALES.AUDIT", "SALES.CUSTOMERS", "SALES.ORDERS"}) {
 			t.Fatalf("Discover = (%v, %v, %v)", tableNames(d), d.Unavailable, err)
 		}
@@ -593,6 +606,39 @@ func TestSnowflakeDiscover(t *testing.T) {
 		var rejected *AuthError
 		var refusedErr *RefusedError
 		if errors.As(err, &rejected) || !errors.As(err, &refusedErr) || !strings.Contains(refusedErr.Message, "User access disabled") {
+			t.Fatalf("Discover = %v", err)
+		}
+	})
+
+	// Settings Snowflake refuses while the key is right say what to fix,
+	// and never pause the connector as a rejected key would.
+	for name, c := range map[string]struct{ settings, says string }{
+		"a role the user lacks": {`{"account":"myorg-myaccount","user":"foundry","role":"ACCOUNTADMIN","warehouse":"W","database":"DB"}`,
+			"Snowflake refused the role: Role 'ACCOUNTADMIN' specified in the connect string does not exist or not authorized; grant it to the user"},
+		"a warehouse that isn't there": {`{"account":"myorg-myaccount","user":"foundry","warehouse":"NOPE","database":"DB"}`,
+			"no warehouse to run on: check the warehouse's name, and grant the role USAGE on it"},
+	} {
+		t.Run("says what to fix for "+name, func(t *testing.T) {
+			f := newSnowflakeFake(t)
+			kind := snowflakeKindFor(t, f.serve(), Guard{AllowPrivate: true})
+			_, err := kind.Discover(ctx, snowflakeSource(t, kind, c.settings))
+			var rejected *AuthError
+			var refusedErr *RefusedError
+			if errors.As(err, &rejected) || !errors.As(err, &refusedErr) || !strings.Contains(refusedErr.Message, c.says) ||
+				strings.Contains(refusedErr.Message, "will retry") {
+				t.Fatalf("Discover = %v", err)
+			}
+		})
+	}
+
+	// A host without the account answers with a page, not JSON.
+	t.Run("says an account the host doesn't have is the identifier", func(t *testing.T) {
+		f := newSnowflakeFake(t)
+		f.status, f.garble = http.StatusNotFound, "<!DOCTYPE html>\n<html lang=\"en-US\">\n<head>\n<title>File not Found</title>"
+		kind := snowflakeKindFor(t, f.serve(), Guard{AllowPrivate: true})
+		_, err := kind.Discover(ctx, snowflakeSource(t, kind, snowflakeSettings+`}`))
+		var refusedErr *RefusedError
+		if !errors.As(err, &refusedErr) || refusedErr.Message != "Snowflake has no account with this identifier; check the account identifier (Admin › Accounts in Snowsight)" {
 			t.Fatalf("Discover = %v", err)
 		}
 	})
@@ -791,9 +837,9 @@ func TestSnowflakePrepare(t *testing.T) {
 	// Names fold as Snowflake folds them typed in SQL: unquoted in upper
 	// case, quoted exactly, anything SQL would have to quote as typed.
 	got, err = kind.Prepare(Source{Secret: secret, Settings: json.RawMessage(
-		`{"account":"a","user":"u","warehouse":"w","database":"analytics","schemas":["sales","\"Mixed\"","my-schema"],` +
+		`{"account":"a","user":"u","role":"reader","warehouse":"w","database":"analytics","schemas":["sales","\"Mixed\"","my-schema"],` +
 			`"tables":["sales.orders","\"Mixed\".\"Say \"\"hi\"\"\""],"cursor_columns":{"sales.orders":"updated_at"}}`)})
-	want = `{"account":"a","user":"u","warehouse":"w","database":"ANALYTICS","schemas":["SALES","Mixed","my-schema"],` +
+	want = `{"account":"a","user":"u","role":"READER","warehouse":"W","database":"ANALYTICS","schemas":["SALES","Mixed","my-schema"],` +
 		`"tables":["SALES.ORDERS","Mixed.Say \"hi\""],"cursor_columns":{"SALES.ORDERS":"UPDATED_AT"}}`
 	if err != nil || string(got) != want {
 		t.Fatalf("Prepare = (%s, %v)", got, err)
