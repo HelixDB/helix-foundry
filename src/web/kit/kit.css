@@ -313,7 +313,7 @@
   gap: 6px;
   height: 22px;
   padding: 0 9px;
-  border-radius: var(--hf-radius-pill);
+  border-radius: var(--hf-radius-sm);
   background: var(--tone-soft);
   color: var(--tone-text);
   font-size: var(--hf-text-sm);
@@ -340,14 +340,11 @@
   display: inline-block;
   width: 7px;
   height: 7px;
-  border-radius: var(--hf-radius-sm);
+  border-radius: 50%;
   background: var(--tone);
 }
 .hf-status-dot.is-live {
   animation: hf-pulse 1.6s ease-in-out infinite;
-}
-.hf-tag {
-  border-radius: var(--hf-radius-sm);
 }
 
 /* Empty state */
@@ -815,7 +812,7 @@
   height: 28px;
   padding: 0 10px;
   border: 0;
-  border-radius: var(--hf-radius-sm);
+  border-radius: calc(var(--hf-radius) - 3px);
   background: none;
   color: var(--hf-muted);
   font: inherit;
@@ -899,6 +896,7 @@
   box-shadow: var(--hf-shadow-3);
   animation: hf-pop 180ms var(--hf-ease);
   font-family: var(--hf-font-sans);
+  overflow: clip;
 }
 .hf-dialog-head {
   display: flex;

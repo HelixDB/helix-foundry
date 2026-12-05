@@ -169,7 +169,7 @@ describe("drawScene nodes outside the load", () => {
         (op) =>
           op.op === "stroke" &&
           op.shapes.length === 1 &&
-          op.shapes[0]!.kind === "rect" &&
+          op.shapes[0]!.kind === "arc" &&
           op.shapes[0]!.x === 160,
       );
     expect(rings(ops)).toHaveLength(1);

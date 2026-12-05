@@ -79,16 +79,8 @@
   color: var(--hf-text);
 }
 .ak-thread.is-active {
+  background: var(--hf-selected);
   color: var(--hf-text);
-}
-.ak-thread.is-active::before {
-  content: "";
-  position: absolute;
-  top: 7px;
-  bottom: 7px;
-  left: -1px;
-  width: 2px;
-  background: var(--hf-accent);
 }
 .ak-thread-title {
   overflow: hidden;
@@ -112,7 +104,7 @@
   flex: none;
   width: 7px;
   height: 7px;
-  border-radius: var(--hf-radius-sm);
+  border-radius: 50%;
   background: var(--hf-info);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--hf-info) 20%, transparent);
   animation: hf-pulse 1.6s ease-in-out infinite;
@@ -258,7 +250,8 @@
   justify-self: end;
   max-width: min(85%, 620px);
   padding: 10px 15px;
-  border-radius: var(--hf-radius-xl);
+  border-radius: var(--hf-radius-xl) var(--hf-radius-xl) var(--hf-radius-sm)
+    var(--hf-radius-xl);
   background: var(--hf-selected);
   color: var(--hf-text);
 }
@@ -290,7 +283,7 @@
   width: 28px;
   height: 28px;
   border: 1px solid var(--hf-accent-border);
-  border-radius: var(--hf-radius-sm);
+  border-radius: 50%;
   background: var(--hf-accent-soft);
   color: var(--hf-accent-text);
 }
@@ -369,7 +362,7 @@
   flex: none;
   width: 7px;
   height: 7px;
-  border-radius: var(--hf-radius-sm);
+  border-radius: 50%;
   background: var(--hf-info);
 }
 .ak-trace.is-working .ak-trace-dot {
@@ -530,7 +523,7 @@ button.ak-call-head:hover {
 /* A result citation lights, and opens, the step that returned it. */
 .ak-call.is-lit {
   background: var(--hf-accent-soft);
-  box-shadow: inset 2px 0 0 var(--hf-accent);
+  border-radius: var(--hf-radius-sm);
 }
 .ak-call-note {
   margin: 0;

@@ -35,7 +35,7 @@
   flex: none;
   width: 10px;
   height: 10px;
-  border-radius: var(--hf-radius-sm);
+  border-radius: 50%;
   background: var(--hf-faint);
 }
 .rx {

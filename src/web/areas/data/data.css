@@ -350,7 +350,7 @@
   align-items: center;
   gap: 2px;
   padding: 0 4px 0 8px;
-  border-radius: inherit;
+  border-radius: 0 var(--hf-radius-sm) var(--hf-radius-sm) 0;
   background: var(--dt-row-bg);
   opacity: 0;
 }
@@ -558,6 +558,7 @@
   border: 1px solid var(--hf-border);
   border-radius: var(--hf-radius-lg);
   background: var(--hf-raised);
+  overflow: clip;
 }
 .dt-sets li {
   display: flex;
@@ -628,6 +629,7 @@
    kit's smaller icon: its lines would look heavy at this size. */
 .hf-page-header-icon > .hf-logo {
   border: 0;
+  border-radius: calc(var(--hf-radius-lg) - 1px);
 }
 .hf-page-header-icon > .hf-logo img {
   width: 88%;

@@ -424,7 +424,6 @@ hr {
 .sidebar nav a.active {
   color: var(--hf-on-ink);
   background: color-mix(in srgb, var(--hf-border-strong) 10.2%, transparent);
-  box-shadow: inset 2px 0 var(--hf-accent-border);
 }
 .sidebar nav a.active svg {
   color: var(--hf-on-ink);

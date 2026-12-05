@@ -282,7 +282,13 @@
   --xy-connectionline-stroke-width: 1.5;
   --xy-handle-background-color: var(--hf-surface);
   --xy-attribution-background-color: transparent;
-  --xy-selection-background-color: var(--hf-accent-soft);
+  /* Translucent: the box drawn while dragging, and the one around the
+     steps it selected, sit over the cards. */
+  --xy-selection-background-color: color-mix(
+    in srgb,
+    var(--hf-accent) 8%,
+    transparent
+  );
   --xy-selection-border: 1px dashed var(--hf-accent);
   position: absolute;
   inset: 0;
@@ -325,6 +331,7 @@
   height: 9px;
   border: 1.5px solid var(--hf-border-strong);
   background: var(--hf-surface);
+  border-radius: 50%;
 }
 .au-flow.is-editable .react-flow__handle {
   width: 12px;
@@ -350,11 +357,10 @@
   display: grid;
   gap: 4px;
   width: 248px;
-  padding: 9px 12px 10px;
-  border: 1px solid var(--hf-border-strong);
-  border-top: 3px solid var(--au-kind, var(--hf-accent));
+  padding: 10px 12px 12px;
+  border: 1px solid var(--hf-border);
   border-radius: var(--hf-radius-lg);
-  background: var(--hf-surface);
+  background: var(--hf-raised);
   color: var(--hf-text);
   box-shadow: var(--hf-shadow-1);
   font-family: var(--hf-font-sans);
@@ -729,8 +735,7 @@
   gap: 3px;
   margin: 0;
   padding: 8px 10px;
-  border-left: 3px solid var(--hf-border-strong);
-  border-radius: 0 var(--hf-radius) var(--hf-radius) 0;
+  border-radius: var(--hf-radius);
   background: var(--hf-sunken);
 }
 .au-found-label {
@@ -760,16 +765,27 @@
   gap: 8px;
 }
 
-/* A step's kind, as a tinted square on its card. */
+/* A step's kind, as a tinted square on its card: the card itself carries
+   no colour of its kind. */
 .au-node-icon {
   display: grid;
   flex: none;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   border-radius: var(--hf-radius-sm);
-  background: var(--hf-sunken);
+  background: color-mix(
+    in srgb,
+    var(--au-kind, var(--hf-accent)) 16%,
+    transparent
+  );
   color: var(--au-kind, var(--hf-accent));
+}
+/* The steps a drag selected are marked on their own cards; the box around
+   them stays clear so they show through. */
+.au-flow .react-flow__nodesselection-rect {
+  background: transparent;
+  border: 0;
 }
 
 /* The overview. */
