@@ -344,11 +344,15 @@ const JoinEdge = memo(function JoinEdge(props: EdgeProps) {
         <EdgeLabelRenderer>
           <button
             type="button"
-            className="hf-btn hf-btn--sm au-cut nodrag nopan"
+            className="hf-btn hf-btn--secondary hf-btn--sm au-cut nodrag nopan"
             style={{
               transform: `translate(-50%, -50%) translate(${x}px, ${y + (props.label ? 26 : 0)}px)`,
             }}
-            onClick={() => cut(props.source, props.target)}
+            // Not on to the edge's own click, which would pick it again.
+            onClick={(e) => {
+              e.stopPropagation();
+              cut(props.source, props.target);
+            }}
           >
             <Scissors size={13} aria-hidden />
             Cut
@@ -725,70 +729,80 @@ function Canvas({
         <CutJoin.Provider
           value={
             onChange
-              ? (from, to) => onChange(disconnect(spec, from, to))
+              ? (from, to) => {
+                  // Unpicked, so a join made again between them isn't.
+                  setPicked((was) => {
+                    const next = new Set(was);
+                    next.delete(`${from}->${to}`);
+                    return next;
+                  });
+                  onChange(disconnect(spec, from, to));
+                }
               : undefined
           }
         >
-        <ReactFlow<StepNode, Edge>
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={NODE_TYPES}
-          edgeTypes={EDGE_TYPES}
-          colorMode={theme}
-          fitView
-          fitViewOptions={FIT}
-          minZoom={0.25}
-          maxZoom={1.5}
-          nodesDraggable={editable}
-          nodesConnectable={editable}
-          connectionMode={ConnectionMode.Loose}
-          elementsSelectable={!!onSelect}
-          // Select: a drag on the pane selects, the wheel or two fingers pan;
-          // pan: a drag on the pane moves it.
-          panOnDrag={select ? [1, 2] : true}
-          selectionOnDrag={select}
-          panOnScroll={select}
-          zoomOnPinch
-          deleteKeyCode={editable ? ["Backspace", "Delete"] : null}
-          onNodesChange={onNodesChange}
-          onEdgesChange={(changes) =>
-            setPicked((was) =>
-              changes.reduce((now, c) => {
-                if (c.type !== "select") return now;
-                const next = new Set(now);
-                if (c.selected) next.add(c.id);
-                else next.delete(c.id);
-                return next;
-              }, was),
-            )
-          }
-          onNodeClick={(_, n) => onSelect?.(n.id)}
-          onPaneClick={() => onSelect?.(undefined)}
-          onNodeDragStart={() => {
-            dragging.current = true;
-          }}
-          onNodeDragStop={(_, _node, moved) => {
-            dragging.current = false;
-            if (onMove)
-              onMove(Object.fromEntries(moved.map((n) => [n.id, n.position])));
-            else setNodes(derived);
-          }}
-          onConnect={(c) => onChange?.(connect(spec, c.source, c.target))}
-          isValidConnection={(c) =>
-            editable && !cannotConnect(spec, c.source, c.target)
-          }
-          onDelete={({ nodes: gone, edges: cut }) =>
-            onChange?.(
-              removeSelection(
-                spec,
-                gone.map((n) => n.id),
-                cut.map((e) => ({ from: e.source, to: e.target })),
-              ),
-            )
-          }
-        >
-          <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
-        </ReactFlow>
+          <ReactFlow<StepNode, Edge>
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={NODE_TYPES}
+            edgeTypes={EDGE_TYPES}
+            colorMode={theme}
+            fitView
+            fitViewOptions={FIT}
+            minZoom={0.25}
+            maxZoom={1.5}
+            nodesDraggable={editable}
+            nodesConnectable={editable}
+            connectionMode={ConnectionMode.Loose}
+            elementsSelectable={!!onSelect}
+            // Select: a drag on the pane selects, the wheel or two fingers pan;
+            // pan: a drag on the pane moves it.
+            panOnDrag={select ? [1, 2] : true}
+            selectionOnDrag={select}
+            panOnScroll={select}
+            zoomOnPinch
+            deleteKeyCode={editable ? ["Backspace", "Delete"] : null}
+            onNodesChange={onNodesChange}
+            onEdgesChange={(changes) =>
+              setPicked((was) =>
+                changes.reduce((now, c) => {
+                  if (c.type !== "select") return now;
+                  const next = new Set(now);
+                  if (c.selected) next.add(c.id);
+                  else next.delete(c.id);
+                  return next;
+                }, was),
+              )
+            }
+            onNodeClick={(_, n) => onSelect?.(n.id)}
+            onPaneClick={() => onSelect?.(undefined)}
+            onNodeDragStart={() => {
+              dragging.current = true;
+            }}
+            onNodeDragStop={(_, _node, moved) => {
+              dragging.current = false;
+              if (onMove)
+                onMove(
+                  Object.fromEntries(moved.map((n) => [n.id, n.position])),
+                );
+              else setNodes(derived);
+            }}
+            onConnect={(c) => onChange?.(connect(spec, c.source, c.target))}
+            isValidConnection={(c) =>
+              editable && !cannotConnect(spec, c.source, c.target)
+            }
+            onDelete={({ nodes: gone, edges: cut }) =>
+              onChange?.(
+                removeSelection(
+                  spec,
+                  gone.map((n) => n.id),
+                  cut.map((e) => ({ from: e.source, to: e.target })),
+                ),
+              )
+            }
+          >
+            <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
+          </ReactFlow>
         </CutJoin.Provider>
       </OutSides.Provider>
       <Toolbar

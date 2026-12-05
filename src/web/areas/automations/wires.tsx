@@ -1,13 +1,11 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { cx } from "../../kit";
 
-// The soft connectors between cards (the Board's workflow and its steps,
-// the Workbench's cards): cubic curves in one SVG that fills its
+// The soft connectors between the Workbench's cards: cubic curves in one SVG that fills its
 // positioned ancestor, the cards' container. Each end is an element inside it marked
 // data-wire="<key>"; the curves are measured from where those sit, again
 // whenever the container or an end changes size, and after every render, since
-// an end can move without changing size (the Board's steps follow the card
-// selected). Decoration: the cards say what they join in their own words, so
+// an end can move without changing size. Decoration: the cards say what they join in their own words, so
 // the SVG is aria-hidden.
 
 /** A connector from one marked element to another; `lit` while it is in use. */

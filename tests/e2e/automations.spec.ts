@@ -890,9 +890,9 @@ test("the Live switch approves a waiting workflow and pauses it; spaces are no c
   await page.keyboard.press("Delete");
   await expect(nodes).toHaveCount(2);
   await expect(canvas(page).locator(".react-flow__edge")).toHaveCount(1);
-  await expect(
-    page.getByRole("list", { name: "Before you save" }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Before you save" })).toHaveCount(
+    0,
+  );
   await expect(
     page.getByRole("button", { name: "Review and save" }),
   ).toBeEnabled();

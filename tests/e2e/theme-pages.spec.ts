@@ -317,7 +317,6 @@ test("every main page in both themes", async ({ page }, info) => {
   await visit("automation", `/workflows/${made.id}`);
   await visit("automation-settings", `/workflows/${made.id}?tab=settings`);
   await visit("automations", "/workflows");
-  await visit("automations-board", "/workflows?view=board");
 
   await visit("settings", "/settings");
   await visit("members", "/settings/members");

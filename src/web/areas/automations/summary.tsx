@@ -68,7 +68,8 @@ export function Problems({
   onSelect,
 }: {
   problems: Problem[];
-  onSelect: (id: string) => void;
+  // Unset where a step can't be shown (another tab): the problems as text.
+  onSelect?: (id: string) => void;
 }) {
   if (!problems.length) return null;
   return (
@@ -76,7 +77,7 @@ export function Problems({
       {problems.map((p, i) => (
         <li key={i}>
           <CircleAlert size={14} aria-hidden />
-          {p.id ? (
+          {p.id && onSelect ? (
             <button
               type="button"
               className="au-link"

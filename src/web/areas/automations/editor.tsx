@@ -839,7 +839,10 @@ function Editor({
       {/* Why Save waits, in sight wherever the inspector is. */}
       {(dirty || !a) && problems.length > 0 && (
         <div className="au-strip is-warning">
-          <Problems problems={problems} onSelect={select} />
+          <Problems
+            problems={problems}
+            {...(tab === "editor" && { onSelect: select })}
+          />
         </div>
       )}
       {whyShown && liveWhy && (
