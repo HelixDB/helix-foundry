@@ -14,15 +14,19 @@ import {
   Background,
   BackgroundVariant,
   ConnectionMode,
+  EdgeLabelRenderer,
   Handle,
   MarkerType,
   Position,
   ReactFlow,
   ReactFlowProvider,
+  SmoothStepEdge,
+  getSmoothStepPath,
   useNodesState,
   useReactFlow,
   useViewport,
   type Edge,
+  type EdgeProps,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
@@ -34,6 +38,7 @@ import {
   Maximize,
   MousePointer2,
   Plus,
+  Scissors,
 } from "lucide-react";
 import type {
   AutomationNode,
@@ -60,6 +65,7 @@ import {
   LIMITS,
   cannotConnect,
   connect,
+  disconnect,
   edgeSides,
   incomplete,
   removeSelection,
@@ -104,7 +110,8 @@ import {
 // edgeSides), so steps side by side join straight across. A
 // toolbar floats at its foot: the zoom, fit, pan or select, and, editable,
 // Add step (A) and Tidy. Its colours are the kit's tokens
-// (automations.css). Editable, a click picks a join, which Delete cuts. The
+// (automations.css). Editable, a click picks a join, which its Cut (or
+// Delete) cuts. The
 // outline (outline.tsx) is the same graph from menus: on a phone the place
 // to edit it, and on a wider screen a list a keyboard opens from the bar.
 
@@ -308,6 +315,50 @@ function cardWords(
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const NODE_TYPES = { step: StepCard };
+
+/** Cuts the join from one step to another; unset while the canvas only shows. */
+const CutJoin = createContext<((from: string, to: string) => void) | undefined>(
+  undefined,
+);
+
+/**
+ * A join between two steps, as React Flow draws a rounded elbow; picked
+ * (a click), it shows Cut at its middle, below a branch's label.
+ */
+const JoinEdge = memo(function JoinEdge(props: EdgeProps) {
+  const cut = useContext(CutJoin);
+  const [, x, y] = getSmoothStepPath({
+    sourceX: props.sourceX,
+    sourceY: props.sourceY,
+    sourcePosition: props.sourcePosition,
+    targetX: props.targetX,
+    targetY: props.targetY,
+    targetPosition: props.targetPosition,
+    borderRadius: 12,
+    offset: 16,
+  });
+  return (
+    <>
+      <SmoothStepEdge {...props} />
+      {props.selected && cut && (
+        <EdgeLabelRenderer>
+          <button
+            type="button"
+            className="hf-btn hf-btn--sm au-cut nodrag nopan"
+            style={{
+              transform: `translate(-50%, -50%) translate(${x}px, ${y + (props.label ? 26 : 0)}px)`,
+            }}
+            onClick={() => cut(props.source, props.target)}
+          >
+            <Scissors size={13} aria-hidden />
+            Cut
+          </button>
+        </EdgeLabelRenderer>
+      )}
+    </>
+  );
+});
+const EDGE_TYPES = { join: JoinEdge };
 
 const SIDES: readonly Side[] = ["top", "right", "bottom", "left"];
 const SIDE_POSITIONS: Record<Side, Position> = {
@@ -622,7 +673,7 @@ function Canvas({
               sourceHandle: sides.source,
               targetHandle: sides.target,
             }),
-            type: "smoothstep",
+            type: "join",
             pathOptions: { borderRadius: 12, offset: 16 },
             deletable: editable,
             selectable: editable,
@@ -671,10 +722,18 @@ function Canvas({
       aria-label={label}
     >
       <OutSides.Provider value={outSides}>
+        <CutJoin.Provider
+          value={
+            onChange
+              ? (from, to) => onChange(disconnect(spec, from, to))
+              : undefined
+          }
+        >
         <ReactFlow<StepNode, Edge>
           nodes={nodes}
           edges={edges}
           nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
           colorMode={theme}
           fitView
           fitViewOptions={FIT}
@@ -730,6 +789,7 @@ function Canvas({
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} />
         </ReactFlow>
+        </CutJoin.Provider>
       </OutSides.Provider>
       <Toolbar
         mode={mode}

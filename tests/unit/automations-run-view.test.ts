@@ -3,7 +3,6 @@ import type {
   AutomationNode,
   AutomationSpec,
   FoundryAgentEvent,
-  FoundryAutomation,
   FoundryAutomationRun,
 } from "@/shared/wfe";
 import type { StepState } from "@/web/areas/automations/model";
@@ -14,7 +13,6 @@ import {
   UNNAMED_TARGET,
   clock,
   compactTokens,
-  fleetCounts,
   foldStepEvents,
   laneState,
   mentions,
@@ -32,7 +30,7 @@ import {
   typicalDuration,
 } from "@/web/areas/automations/run-view";
 
-// The Workflows area's Board, Timeline and Workbench, as pure functions:
+// The Workflows area's canvas, Timeline and Workbench, as pure functions:
 // what steps work on, a run's branches as lanes on a time axis, a Founder
 // step's tool calls, and the figures beside them.
 
@@ -399,26 +397,6 @@ describe("figures", () => {
     expect(spendShares(["a"], new Map(), 0)).toEqual([
       { id: "a", micros: 0, share: 0 },
     ]);
-  });
-
-  it("counts the fleet: live runs now, waiting and spend over the period", () => {
-    const a = (status?: FoundryAutomationRun["status"]): FoundryAutomation =>
-      ({
-        id: "a",
-        lastRun: status ? { id: "r", status } : null,
-      }) as FoundryAutomation;
-    expect(
-      fleetCounts([a("running"), a("queued"), a("failed"), a()], {
-        waiting: 3,
-        usdMicros: "4560000",
-      }),
-    ).toEqual({ workflows: 4, running: 2, waiting: 3, usdMicros: "4560000" });
-    expect(fleetCounts([], {})).toEqual({
-      workflows: 0,
-      running: 0,
-      waiting: 0,
-      usdMicros: "0",
-    });
   });
 
   it("names the model Founder steps run on, and its maker", () => {

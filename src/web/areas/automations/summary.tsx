@@ -98,7 +98,7 @@ export function Problems({
  * description, else a short sentence of its steps), why
  * it isn't running (and its owner's approval, which turns it on), what runs
  * unattended, when it starts and runs next, whose it is, and its last runs.
- * A draft's says what its save waits for. What runs unattended, and when it
+ * What runs unattended, and when it
  * starts, are what is saved: changes run only once saved.
  */
 export function Summary({
@@ -108,7 +108,6 @@ export function Summary({
   dirty,
   mine,
   runs,
-  problems,
   lists,
   email,
   onSelect,
@@ -122,7 +121,6 @@ export function Summary({
   dirty: boolean;
   mine: boolean;
   runs: FoundryAutomationRun[];
-  problems: Problem[];
   lists: Lists;
   email: boolean;
   onSelect: (id: string) => void;
@@ -149,7 +147,6 @@ export function Summary({
       <p className="au-summary-text">
         {draft.description.trim() || sentence(draft.spec, lists.names, email)}
       </p>
-      <Problems problems={problems} onSelect={onSelect} />
       {a && stopped && (
         <div
           className={

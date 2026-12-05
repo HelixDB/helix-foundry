@@ -519,7 +519,7 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
   // Only its trigger, which it can't be saved with.
   await expect(nodes).toHaveCount(1);
   await expect(
-    inspector(page).getByRole("list", { name: "Before you save" }),
+    page.getByRole("list", { name: "Before you save" }),
   ).toContainText("Add a step after what starts it.");
   await expect(
     page.getByRole("button", { name: "Review and save" }),
@@ -550,8 +550,12 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
     .last()
     .locator(".react-flow__edge-interaction")
     .dispatchEvent("click");
-  await page.keyboard.press("Delete");
+  await page.getByRole("button", { name: "Cut", exact: true }).click();
   await expect(edges).toHaveCount(1);
+  // The email no longer follows from the trigger: Save says why, in sight.
+  await expect(
+    page.getByRole("list", { name: "Before you save" }),
+  ).toContainText("reached from the trigger");
   const asks = nodes.filter({ hasText: "How many ontologies" }),
     email = nodes.filter({ hasText: "Email you" });
   await asks
@@ -887,7 +891,7 @@ test("the Live switch approves a waiting workflow and pauses it; spaces are no c
   await expect(nodes).toHaveCount(2);
   await expect(canvas(page).locator(".react-flow__edge")).toHaveCount(1);
   await expect(
-    inspector(page).getByRole("list", { name: "Before you save" }),
+    page.getByRole("list", { name: "Before you save" }),
   ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Review and save" }),
@@ -1780,7 +1784,7 @@ test("steps moved on the canvas save on their own, keep its approval, and stay w
   await expect(live(page)).toBeChecked();
 });
 
-test("the Board shows a workflow's last run beside it, the Timeline lays a run out by branch, and the Workbench shows a Founder step", async ({
+test("the Timeline lays a run out by branch, and the Workbench shows a Founder step", async ({
   page,
 }) => {
   await mock.configure({ automationStepMs: 100, agentStepMs: 60 });
@@ -1818,10 +1822,6 @@ test("the Board shows a workflow's last run beside it, the Timeline lays a run o
       { from: "check", to: "load", branch: "false" },
     ],
   );
-  await make(page, "Morning check", [
-    manual,
-    step("hi", "notify", { message: "Hi" }, 150),
-  ]);
   const run = (await postToWfe(page, `${A}/${id}:run`, { clientToken: "b1" }))
     .run;
   await expect
@@ -1829,39 +1829,6 @@ test("the Board shows a workflow's last run beside it, the Timeline lays a run o
       timeout: 20_000,
     })
     .toBe("succeeded");
-
-  // The Board: the head counts now and over the period; selecting a card
-  // shows its last run's steps, the others sunk into the board.
-  await page.goto("/workflows?view=board");
-  const board = page.getByRole("region", { name: "Board" });
-  await expect(board).toContainText("2 workflows");
-  await expect(board).toContainText("0 running");
-  await expect(board).toContainText("need you in 7 days");
-  const cards = board
-    .getByRole("list", { name: "Workflows" })
-    .getByRole("button");
-  await expect(cards).toHaveCount(2);
-  const renewal = cards.filter({ hasText: "Renewal check" });
-  await renewal.click();
-  await expect(renewal).toHaveAttribute("aria-pressed", "true");
-  await expect(cards.filter({ hasText: "Morning check" })).toHaveAttribute(
-    "aria-pressed",
-    "false",
-  );
-  const its = board.getByRole("list", { name: "Renewal check: its steps" });
-  await expect(its.getByRole("listitem")).toHaveCount(4);
-  // The Founder step says the model it ran and its tool calls, as the run
-  // carries them to its owner.
-  await expect(its.getByRole("listitem").first()).toContainText(
-    "claude-sonnet-5-5",
-  );
-  await expect(its.getByRole("listitem").first()).toContainText("1 tool call");
-  await expect(its.getByRole("listitem").nth(3)).toContainText("Not taken");
-  await expect(board.locator(".au-wires path")).toHaveCount(4);
-  // The table is still the default.
-  await page.getByRole("radio", { name: "Table" }).click();
-  await expect(page).toHaveURL(/\/workflows$/);
-  await expect(page.getByRole("grid", { name: "Workflows" })).toBeVisible();
 
   // The Timeline: the branch taken and the one not, and the spend.
   await page.goto(`/workflows/${id}/runs/${run.id}`);

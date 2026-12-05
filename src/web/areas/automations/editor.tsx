@@ -96,7 +96,7 @@ import {
 import { RunOntologies } from "./impact";
 import { Timeline } from "./timeline";
 import { Workbench } from "./workbench";
-import { RunHead, SettingsPanel, Summary } from "./summary";
+import { Problems, RunHead, SettingsPanel, Summary } from "./summary";
 
 // An automation on its own page, as the Explorer lays its graph out: a slim
 // bar (the way back, its name, renamed in place, the Editor, Runs and
@@ -836,6 +836,12 @@ function Editor({
 
   const notes = (
     <>
+      {/* Why Save waits, in sight wherever the inspector is. */}
+      {(dirty || !a) && problems.length > 0 && (
+        <div className="au-strip is-warning">
+          <Problems problems={problems} onSelect={select} />
+        </div>
+      )}
       {whyShown && liveWhy && (
         <p className="au-strip is-muted" role="status">
           <span>{liveWhy}.</span>
@@ -939,7 +945,6 @@ function Editor({
         dirty={dirty}
         mine={!a || a.ownerUserId === user.id}
         runs={runs.all}
-        problems={problems}
         lists={lists}
         email={email}
         onSelect={select}

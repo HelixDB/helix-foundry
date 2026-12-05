@@ -1,12 +1,10 @@
 import type {
   AutomationAction,
   AutomationNode,
-  AutomationRunCounts,
   AutomationSpec,
   FoundryAgentEvent,
   FoundryAgentTurnStatus,
   FoundryAi,
-  FoundryAutomation,
   FoundryAutomationRun,
   FoundryAutomationRunNode,
   ListAgentTurnEventsResponse,
@@ -21,7 +19,7 @@ import {
 } from "./model";
 
 // How the Workflows area draws a workflow and its runs beyond the canvas
-// (board.tsx, timeline.tsx, workbench.tsx): what each step works on, the
+// (canvas.tsx, timeline.tsx, workbench.tsx): what each step works on, the
 // branches of a run as lanes on a time axis, a Founder step's tool calls,
 // and the figures they show. Pure: no React, no calls. A run's steps run
 // one after another (backend/automation/run.go), so lanes never overlap in
@@ -332,23 +330,6 @@ export function spendShares(
     const micros = spent.get(id) ?? 0;
     return { id, micros, share: whole > 0 ? micros / whole : 0 };
   });
-}
-
-/**
- * The Board's head: how many workflows, how many have a run live now, and
- * over the period the overview reads, the actions waiting for someone and
- * what the runs spent.
- */
-export function fleetCounts(
-  automations: readonly FoundryAutomation[],
-  totals: AutomationRunCounts,
-) {
-  return {
-    workflows: automations.length,
-    running: automations.filter((a) => isLiveRun(a.lastRun)).length,
-    waiting: totals.waiting || 0,
-    usdMicros: totals.usdMicros || "0",
-  };
 }
 
 /** The workspace's AI provider, as a mark: whose model Founder steps run on. */
