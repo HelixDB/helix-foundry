@@ -562,6 +562,12 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
     .locator(".react-flow__handle-bottom")
     .dragTo(email.locator(".react-flow__handle-top"));
   await expect(edges).toHaveCount(2);
+  // The join undone from the keyboard, and done again from the toolbar.
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(edges).toHaveCount(1);
+  await page.getByRole("button", { name: "Redo" }).click();
+  await expect(edges).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Redo" })).toBeDisabled();
   // A keyboard has the steps as a list, from the bar.
   const asList = page.getByRole("button", { name: "Steps as a list" });
   await asList.focus();

@@ -21,6 +21,8 @@ import {
   PanelRightOpen,
   Pencil,
   Play,
+  Redo2,
+  Undo2,
   X,
 } from "lucide-react";
 import type {
@@ -122,6 +124,9 @@ const AutomationCanvas = lazy(() => import("./canvas"));
 const TABS = ["editor", "runs", "settings"] as const;
 type Tab = (typeof TABS)[number];
 const INSPECTOR = "foundry.automations.inspector";
+/** Changes kept to undo, and how soon after the last key typing goes on as one change, in ms. */
+const HISTORY = 100,
+  TYPING_MS = 1000;
 /** Steps moved on the canvas save this long after the last move. */
 const LAYOUT_SAVE_MS = 800;
 /** "Layout saved" shows this long. */
@@ -373,20 +378,84 @@ function Editor({
     [token] = useState(() => crypto.randomUUID());
   const current = draft ?? saved;
   const editable = !a || !!a.canEdit;
+  // Undo and redo: the drafts before each change (null: as saved), newest
+  // last, and those undone, next first. Typing in a field is one change
+  // while it keeps on (TYPING_MS between keys); the field's own undo works
+  // inside it.
+  const [history, setHistory] = useState<{
+    past: (Draft | null)[];
+    future: (Draft | null)[];
+  }>({ past: [], future: [] });
+  const typedAt = useRef(0);
+  const show = (d: Draft | null) => {
+    setDraft(d);
+    if (!d) setBase(undefined);
+    else if (a && !base) setBase(a);
+  };
   const change = (next: Partial<Draft>) => {
     if (!current) return;
-    if (a && !base) setBase(a);
-    setDraft({ ...current, ...next });
+    const now = performance.now(),
+      typing = !!document.activeElement?.closest("input, textarea"),
+      goesOn = typing && now - typedAt.current < TYPING_MS;
+    typedAt.current = typing ? now : 0;
+    setHistory((h) => ({
+      past: goesOn && h.past.length ? h.past : [...h.past, draft].slice(-HISTORY),
+      future: [],
+    }));
+    show({ ...current, ...next });
   };
+  const undo = history.past.length
+    ? () => {
+        setHistory({
+          past: history.past.slice(0, -1),
+          future: [draft, ...history.future],
+        });
+        show(history.past[history.past.length - 1]!);
+      }
+    : undefined;
+  const redo = history.future.length
+    ? () => {
+        setHistory({
+          past: [...history.past, draft],
+          future: history.future.slice(1),
+        });
+        show(history.future[0]!);
+      }
+    : undefined;
+  // ⌘Z or Ctrl+Z undoes, with Shift (or Ctrl+Y) redoes, on the Editor tab
+  // outside a field (whose own undo is its text's) and a dialog.
+  useEffect(() => {
+    if (tab !== "editor" || !editable) return;
+    const key = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase(),
+        again = (k === "z" && e.shiftKey) || (k === "y" && e.ctrlKey);
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || (k !== "z" && !again))
+        return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t?.closest("input, textarea, select, [contenteditable]") ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      e.preventDefault();
+      (again ? redo : undo)?.();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
   const setSpec = (spec: AutomationSpec) => change({ spec });
   // The draft as it stands now, for a call that ends after it changed.
   const latest = useRef(draft);
   useEffect(() => {
     latest.current = draft;
   }, [draft]);
+  // Discard can be undone too.
   const discard = () => {
-    setDraft(null);
-    setBase(undefined);
+    setHistory((h) => ({
+      past: [...h.past, draft].slice(-HISTORY),
+      future: [],
+    }));
+    show(null);
   };
 
   // Steps moved on the canvas and not saved yet: drawn there at once, over
@@ -969,6 +1038,28 @@ function Editor({
       />
     ) : outline ? (
       <div className="au-outline-stage">
+        {canEditSteps && (
+          <div className="au-outline-tools">
+            <button
+              type="button"
+              className="hf-btn hf-btn--ghost hf-btn--sm"
+              disabled={!undo}
+              onClick={undo}
+            >
+              <Undo2 size={15} aria-hidden />
+              Undo
+            </button>
+            <button
+              type="button"
+              className="hf-btn hf-btn--ghost hf-btn--sm"
+              disabled={!redo}
+              onClick={redo}
+            >
+              <Redo2 size={15} aria-hidden />
+              Redo
+            </button>
+          </div>
+        )}
         <Outline
           spec={shownSpec}
           names={lists.names}
@@ -1010,6 +1101,7 @@ function Editor({
               onMove: move,
               onAdd: add,
               onTidy: () => move(placesOf(tidy(current.spec))),
+              history: { undo, redo },
             })}
           label={
             states
@@ -1097,7 +1189,9 @@ function Editor({
           onSaved={(saved) => {
             keepAutomation(qc, ws, saved);
             setReviewing(false);
-            discard();
+            // Saved: nothing before it to go back to.
+            show(null);
+            setHistory({ past: [], future: [] });
             if (!a) navigate(paths.automation(saved.id), { replace: true });
           }}
         />

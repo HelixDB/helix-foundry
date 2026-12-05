@@ -1472,6 +1472,13 @@
   overflow-y: auto;
   padding: var(--hf-space-3) var(--hf-space-2);
 }
+.au-outline-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 720px;
+  margin: 0 auto var(--hf-space-1);
+}
 .au-outline-stage .au-outline {
   max-width: 720px;
   margin: 0 auto;

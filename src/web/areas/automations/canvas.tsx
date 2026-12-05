@@ -38,7 +38,9 @@ import {
   Maximize,
   MousePointer2,
   Plus,
+  Redo2,
   Scissors,
+  Undo2,
 } from "lucide-react";
 import type {
   AutomationNode,
@@ -315,6 +317,11 @@ function cardWords(
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const NODE_TYPES = { step: StepCard };
+/** Undo's and redo's keys, as this computer names them. */
+export const HISTORY_KEYS =
+  typeof navigator !== "undefined" && /Mac|iP/.test(navigator.platform)
+    ? { undo: "⌘Z", redo: "⇧⌘Z" }
+    : { undo: "Ctrl+Z", redo: "Ctrl+Shift+Z" };
 
 /** Cuts the join from one step to another; unset while the canvas only shows. */
 const CutJoin = createContext<((from: string, to: string) => void) | undefined>(
@@ -406,21 +413,25 @@ export type CanvasProps = {
   onAdd?: (kind: Exclude<Kind, "trigger">) => void;
   // Set with onChange: the steps laid out anew (model.ts tidy).
   onTidy?: () => void;
+  // Set with onChange: undo and redo, each unset while there is none.
+  history?: { undo?: () => void; redo?: () => void };
   label: string;
 };
 
-/** The toolbar at the canvas's foot: zoom, fit, pan or select, add, tidy. */
+/** The toolbar at the canvas's foot: zoom, fit, pan or select, add, tidy, undo and redo. */
 function Toolbar({
   mode,
   onMode,
   onAdd,
   onTidy,
+  history,
   full,
 }: {
   mode: "select" | "pan";
   onMode: (mode: "select" | "pan") => void;
   onAdd?: CanvasProps["onAdd"];
   onTidy?: CanvasProps["onTidy"];
+  history?: CanvasProps["history"];
   // The graph holds as many steps as it may.
   full: boolean;
 }) {
@@ -568,6 +579,31 @@ function Toolbar({
           <AlignVerticalDistributeCenter size={15} aria-hidden />
         </button>
       )}
+      {history && (
+        <>
+          <span className="au-toolbar-sep" aria-hidden />
+          <button
+            type="button"
+            className="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon"
+            aria-label="Undo"
+            title={`Undo (${HISTORY_KEYS.undo})`}
+            disabled={!history.undo}
+            onClick={history.undo}
+          >
+            <Undo2 size={15} aria-hidden />
+          </button>
+          <button
+            type="button"
+            className="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon"
+            aria-label="Redo"
+            title={`Redo (${HISTORY_KEYS.redo})`}
+            disabled={!history.redo}
+            onClick={history.redo}
+          >
+            <Redo2 size={15} aria-hidden />
+          </button>
+        </>
+      )}
     </div>
   );
 }
@@ -584,6 +620,7 @@ function Canvas({
   onMove,
   onAdd,
   onTidy,
+  history,
   label,
 }: CanvasProps) {
   const theme = useCurrentTheme();
@@ -810,6 +847,7 @@ function Canvas({
         onMode={setMode}
         onAdd={editable ? onAdd : undefined}
         onTidy={editable ? onTidy : undefined}
+        history={editable ? history : undefined}
         full={spec.nodes.length >= LIMITS.nodes}
       />
     </div>
