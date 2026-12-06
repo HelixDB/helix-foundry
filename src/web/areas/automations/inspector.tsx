@@ -181,8 +181,8 @@ export function Inspector({
           </label>
           <p className="au-hint">
             {email
-              ? "It emails you this, with what Founder’s steps before it found. Links are taken out of their words."
-              : "This Foundry sends no email: the run records what Founder’s steps found instead."}
+              ? "Emails you this with what Founder found."
+              : "No email here: the run records what Founder found."}
           </p>
         </>
       )}
@@ -483,23 +483,31 @@ function AssistantFields({
       <label className="hf-field">
         <span>What should it do?</span>
         <textarea
-          rows={6}
+          rows={4}
           maxLength={LIMITS.instruction}
-          placeholder="e.g. Find the invoices more than 30 days overdue and summarise them by customer."
+          placeholder="e.g. Which invoices are over 30 days overdue?"
           value={c.instruction}
           onChange={(e) => onChange({ ...c, instruction: e.target.value })}
         />
-        <small>
-          {[...c.instruction].length.toLocaleString()} of{" "}
-          {LIMITS.instruction.toLocaleString()} characters
-        </small>
+        {/* Only near the limit. */}
+        {[...c.instruction].length > LIMITS.instruction * 0.9 && (
+          <small>
+            {[...c.instruction].length.toLocaleString()} of{" "}
+            {LIMITS.instruction.toLocaleString()} characters
+          </small>
+        )}
       </label>
       <p className="au-hint">
-        Write it as you would ask a colleague. Ask a yes-or-no question to
-        follow it with an “If” step, or ask how many to compare a count.
+        Ask a yes-or-no question to branch on it with an If.
       </p>
-      <fieldset className="au-allow">
-        <legend>It may do these without asking you</legend>
+      {/* What it may run unasked, folded: most steps need none. */}
+      <details className="au-allow">
+        <summary>
+          Can run without asking you
+          <span className="au-muted">
+            {allow.length ? ` · ${allow.length}` : " · nothing"}
+          </span>
+        </summary>
         {!offered.length && (
           <p className="au-hint">
             This workspace has nothing it could sync, load or refresh yet.
@@ -531,11 +539,8 @@ function AssistantFields({
             </label>
           );
         })}
-        <p className="au-hint">
-          Anything else it prepares waits for you as a card on the run’s page,
-          to run or dismiss.
-        </p>
-      </fieldset>
+        <p className="au-hint">Anything else waits for your OK on its run.</p>
+      </details>
     </>
   );
 }
@@ -609,10 +614,6 @@ function ActionFields({
               onChange={(ontology_id) => onChange({ ...a, ontology_id })}
             />
           </label>
-          <p className="au-hint">
-            It loads whichever version is current when it runs, within the
-            workspace’s load budget.
-          </p>
         </>
       )}
       {a.operation === "publish_dashboard" && (
@@ -627,7 +628,6 @@ function ActionFields({
           />
         </label>
       )}
-      <p className="au-hint">It runs without asking you, as you.</p>
     </>
   );
 }

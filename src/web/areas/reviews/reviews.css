@@ -87,8 +87,9 @@
 }
 .rq-evidence blockquote {
   margin: 0;
-  padding-left: 10px;
-  border-left: 2px solid var(--hf-border);
+  padding: 6px 10px;
+  border-radius: var(--hf-radius-sm);
+  background: var(--hf-sunken);
   font-size: var(--hf-text-sm);
 }
 .rq-evidence p,
@@ -348,7 +349,7 @@
   display: grid;
   gap: 6px;
   padding: 10px 12px;
-  border-left: 3px solid var(--hf-accent);
+  border-radius: var(--hf-radius);
   background: var(--hf-accent-soft);
   font-size: var(--hf-text-sm);
 }
@@ -450,6 +451,7 @@
   border: 1px solid var(--hf-info);
   background: var(--hf-info-soft);
   font-size: var(--hf-text-sm);
+  border-radius: var(--hf-radius);
 }
 .rv-banner p,
 .rv-banner ul {
@@ -530,6 +532,7 @@
   padding: 8px 12px;
   border: 1px solid var(--hf-border);
   background: var(--hf-surface);
+  border-radius: var(--hf-radius);
 }
 /* The batch's list: no type icons in its heads. */
 .hf-grid-th.rv-plain .hf-grid-type {

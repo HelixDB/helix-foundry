@@ -21,7 +21,7 @@ import (
 // ContractVersion is the contract the vendored schemas describe, the first
 // field of pb/proto/ontology_agent/v1/schema/VERSION. A generation fails
 // rather than call an agent whose GetInfo reports another.
-const ContractVersion = "4.35.0"
+const ContractVersion = "4.38.0"
 
 // TurnRequest is one turn's request (schema/turn_request.json).
 type TurnRequest struct {
@@ -133,6 +133,9 @@ type Source struct {
 	// snapshot, or a table file's upload. Nil when unknown, and for a
 	// document set and People enrichment's profiles, whose rows it isn't.
 	Observed Observed
+	// Declared is what a generation's connector table declares; nil for
+	// anything else, and for a table whose discovery says nothing.
+	Declared *Declared
 }
 
 // Observed is when a source's data was observed (SourceDescriptor.observed):
@@ -199,7 +202,7 @@ type DocumentFile struct {
 // with full trust and read as a file in its format, and People
 // enrichment's profiles at EnrichmentTrust as a JSONL file; a document set
 // is routed to extraction and read through its documents' files. observed
-// is left out when Observed is nil.
+// is left out when Observed is nil, and declared when Declared is.
 func (s Source) MarshalJSON() ([]byte, error) {
 	type mapping struct {
 		Trust float64 `json:"trust"`
@@ -227,14 +230,15 @@ func (s Source) MarshalJSON() ([]byte, error) {
 		}{s.Changes}
 	}
 	return json.Marshal(struct {
-		ID          string   `json:"id"`
-		DisplayName string   `json:"display_name"`
-		Description string   `json:"description,omitempty"`
-		Route       any      `json:"route"`
-		Access      any      `json:"access"`
-		Fingerprint string   `json:"fingerprint"`
-		Observed    Observed `json:"observed,omitempty"`
-	}{s.ID, s.DisplayName, s.Description, route, access, s.Fingerprint, s.Observed})
+		ID          string    `json:"id"`
+		DisplayName string    `json:"display_name"`
+		Description string    `json:"description,omitempty"`
+		Route       any       `json:"route"`
+		Access      any       `json:"access"`
+		Fingerprint string    `json:"fingerprint"`
+		Observed    Observed  `json:"observed,omitempty"`
+		Declared    *Declared `json:"declared,omitempty"`
+	}{s.ID, s.DisplayName, s.Description, route, access, s.Fingerprint, s.Observed, s.Declared})
 }
 
 // Limits are the hard caps on one turn.
@@ -251,14 +255,17 @@ type Input interface {
 	input()
 }
 
-// Start is a first build of a draft from the user's brief, with no base
-// bundle.
+// Start builds a draft from the user's brief: a first build, or, with a
+// Base, a new iteration of a stored draft that starts from its items.
 type Start struct {
 	// Workflow is what the user does, in their words.
 	Workflow string `json:"workflow"`
 	// Goals are what they want the graph to answer. Never nil: the schema
 	// needs an array.
 	Goals []string `json:"goals"`
+	// Base is the stored draft the turn builds on (BaseOf); nil for a first
+	// build, which then marshals as it did before bases.
+	Base *Base `json:"base,omitempty"`
 }
 
 // Feedback answers the questions a turn asked of the draft at DraftRev,
@@ -273,7 +280,8 @@ type Feedback struct {
 func (Start) input()    {}
 func (Feedback) input() {}
 
-// MarshalJSON writes {"start": {"workflow": ..., "goals": [...]}}.
+// MarshalJSON writes {"start": {"workflow": ..., "goals": [...]}}, with
+// "base" only when the start builds on one.
 func (s Start) MarshalJSON() ([]byte, error) {
 	type start Start
 	return json.Marshal(struct {
@@ -342,6 +350,9 @@ type Status struct {
 	Source string
 	// Failure is how the model failed, for StatusModelFailed.
 	Failure ModelFailure
+	// Invalid is what the agent found wrong with the input, as it wrote it
+	// ({"errors": [...]}), for StatusInvalidInput: for the logs.
+	Invalid string
 }
 
 // UnmarshalJSON reads a status in either of its forms: a name ("done") or a
@@ -375,7 +386,7 @@ func (s *Status) UnmarshalJSON(data []byte) error {
 	case tagged.ModelFailed != nil && tagged.ModelFailed.Reason != "":
 		*s = Status{Kind: StatusModelFailed, Failure: tagged.ModelFailed.Reason}
 	case tagged.InvalidInput != nil:
-		*s = Status{Kind: StatusInvalidInput}
+		*s = Status{Kind: StatusInvalidInput, Invalid: string(tagged.InvalidInput)}
 	default:
 		return fmt.Errorf("unknown turn status %s", data)
 	}

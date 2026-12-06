@@ -140,13 +140,11 @@ describe("workspaces", () => {
 
     it("sends this browser's first touch, on a retry too", async () => {
       const bodies: unknown[] = [];
+      // Stored before the read's clock: a touch later than now is refused.
+      const at = Date.now() - 1000;
       vi.stubGlobal("localStorage", {
         getItem: () =>
-          JSON.stringify({
-            source: "github",
-            landing_path: "/",
-            at: Date.now(),
-          }),
+          JSON.stringify({ source: "github", landing_path: "/", at }),
       });
       vi.stubGlobal(
         "fetch",

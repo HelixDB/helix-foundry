@@ -54,7 +54,13 @@ test("local agents discover, create and read through MCP and reach HTTP Ask", as
   expect(names).toContain("helix_foundry_ask");
   expect(names).toContain("helix_foundry_prepare_operation");
   expect(names).not.toContain("helix_foundry_send_pieces");
-  const workspace = (await tool("helix_list_workspaces", {})).workspaces[0];
+  // The install's own: zz-scoped-credentials makes another, which may list first.
+  const workspace = (
+    (await tool("helix_list_workspaces", {})).workspaces as {
+      id: string;
+      display_name: string;
+    }[]
+  ).find((w) => w.display_name === "My workspace")!;
   expect(workspace.id).toBeTruthy();
   const kinds = await tool("helix_foundry_list_connector_kinds", {
     workspace_id: workspace.id,

@@ -10710,6 +10710,22 @@
         "finishedAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "model": {
+          "type": "string",
+          "description": "An Assistant step's turn as it recorded it, on a run got alone (a list's\nruns have no steps), for whoever sees its output: the model its first\nattempt ran on (its first started event's; empty before that attempt),\nthe tools it called (its tool_call events, those that never ran too),\nand the tokens its settled attempts read and wrote (an attempt adds its\nown once it ends, so a live turn's count lags). Unset for any other step."
+        },
+        "calls": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "inputTokens": {
+          "type": "string",
+          "format": "int64"
+        },
+        "outputTokens": {
+          "type": "string",
+          "format": "int64"
         }
       },
       "description": "FoundryAutomationRunNode is one step of a run, the spec's node node_id."

@@ -3800,6 +3800,16 @@ message FoundryAutomationRunNode {
   int64 usd_micros = 6;
   google.protobuf.Timestamp started_at = 7;
   google.protobuf.Timestamp finished_at = 8;
+  // An Assistant step's turn as it recorded it, on a run got alone (a list's
+  // runs have no steps), for whoever sees its output: the model its first
+  // attempt ran on (its first started event's; empty before that attempt),
+  // the tools it called (its tool_call events, those that never ran too),
+  // and the tokens its settled attempts read and wrote (an attempt adds its
+  // own once it ends, so a live turn's count lags). Unset for any other step.
+  string model = 9;
+  int32 calls = 10;
+  int64 input_tokens = 11;
+  int64 output_tokens = 12;
 }
 
 // FoundrySlack is a workspace's Slack: Helix's own Slack app, Helix Foundry,

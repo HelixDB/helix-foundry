@@ -53,7 +53,12 @@ export function OntologyImpact({
 }: {
   automation: FoundryAutomation;
 }) {
-  const ontologies = a.ontologies || [];
+  // Only the ones a run used, or whose runs go unrecorded: nothing to say
+  // of the others yet.
+  const ontologies = (a.ontologies || []).filter(
+    (o) => Number(o.runs || 0) > 0 || o.untracked,
+  );
+  if (!ontologies.length) return null;
   return (
     <section
       className="au-side-section"

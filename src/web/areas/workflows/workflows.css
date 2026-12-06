@@ -215,6 +215,7 @@ button.wf-card:hover {
   background: var(--hf-raised);
   color: var(--hf-text);
   font-size: var(--hf-text-sm);
+  border-radius: var(--hf-radius-sm);
 }
 .wf-tip > span {
   display: flex;

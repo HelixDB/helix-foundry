@@ -214,7 +214,7 @@ type GetFoundryVersionInput struct {
 type ReadFoundryGraphInput struct {
 	OntologyInput
 	LoadID        string           `json:"load_id,omitempty" jsonschema:"Load to read; the ontology's current load when empty."`
-	Reads         []map[string]any `json:"reads" jsonschema:"1 to 20 reads, each an object with exactly one key: entity, pattern, explain, violations, evidence or query. helix_foundry_read_guide returns their schema."`
+	Reads         []map[string]any `json:"reads" jsonschema:"1 to 20 reads, each an object with exactly one key: entity, pattern, explain, violations, evidence or query. helix_foundry_read_guide with a kind returns its schema."`
 	WorkflowRunID string           `json:"use_case_run_id,omitempty" jsonschema:"An open run of a use case (helix_foundry_start_use_case_run) to record this call under; empty for none."`
 	ValidAt       string           `json:"valid_at,omitempty" jsonschema:"Read as of this day, YYYY-MM-DD, not after today (UTC); empty for now. Evidence then leaves out quotes of documents dated after it or whose date couldn't be read, and rows the load didn't know by then, and flags an undated document's quote undated; reads that can only show the load as it is now (entity, pattern, explain, violations, query) are refused with current_only."`
 }
@@ -612,7 +612,7 @@ type FoundryExtractionNameOutput struct {
 // FoundryFileReadOutput is how ontologies read a document and what reading
 // it has come to.
 type FoundryFileReadOutput struct {
-	Kind         string `json:"kind" jsonschema:"How ontologies read the document: text (Markdown, MDX and plain text, extracted through routes as they are, and WebVTT transcripts, extracted as their turns, a line each), table (a CSV, TSV, JSON, JSONL or Parquet file, read once at upload as a table of its own that mappings name by the document's id; it counts with synced tables toward the 50 tables a generation covers, and its cells are not extracted) or pdf (read once to its text, at upload or, for a Google Drive PDF, when its connection's sync writes it; loads extract that text through routes and generations read it as text)."`
+	Kind         string `json:"kind" jsonschema:"How ontologies read the document: text (Markdown, MDX and plain text, extracted through routes as they are, and WebVTT transcripts, extracted as their turns, a line each), table (a CSV, TSV, JSON, JSONL or Parquet file, read once at upload as a table of its own that mappings name by the document's id; it counts with synced tables toward the 200 tables a generation covers, and its cells are not extracted) or pdf (read once to its text, at upload or, for a Google Drive PDF, when its connection's sync writes it; loads extract that text through routes and generations read it as text)."`
 	State        string `json:"state" jsonschema:"ready (ontologies can read it: text, or a file whose read succeeded), reading (being read, or waiting to be: a generation started now leaves it out, and a load holding a PDF waits and reads it once the read ends) or failed (it can't be read: error_code and error_message say why, and a load records a failed PDF with the same code; upload a fixed file, or fix a connection's at its source)."`
 	Rows         *int64 `json:"rows,omitempty" jsonschema:"A table file's rows, once read."`
 	Pages        *int32 `json:"pages,omitempty" jsonschema:"A PDF's pages, once read."`
@@ -839,6 +839,9 @@ type FoundryTableOutput struct {
 	Name     string `json:"name"`
 	RowCount int64  `json:"row_count"`
 	SyncedAt string `json:"synced_at,omitempty"`
+	// Columns are the names its last sync read: what a revision may bind a
+	// new prop to in a mapping of the table.
+	Columns []string `json:"columns,omitempty" jsonschema:"The column names the table's last sync read: a revision binds a new prop only to one of these."`
 }
 
 type FoundryConnectorOutput struct {
@@ -877,12 +880,26 @@ type ListFoundryConnectorsOutput struct {
 	Connectors   []FoundryConnectorOutput `json:"connectors"`
 }
 
+type FoundryReadGuideInput struct {
+	Kind string `json:"kind,omitempty" jsonschema:"The read kind whose JSON Schema to give; none gives every kind's description, without schemas."`
+}
+
+// FoundryReadGuideOutput is the guide's index, or with Kind one kind's section: each fits what
+// one tool result may hold (Founder cuts a result at 16 KiB), as the whole guide doesn't.
 type FoundryReadGuideOutput struct {
-	ReadKinds []string `json:"read_kinds"`
-	MaxReads  int      `json:"max_reads"`
-	Notes     string   `json:"notes"`
+	ReadKinds []string        `json:"read_kinds"`
+	MaxReads  int             `json:"max_reads"`
+	Notes     string          `json:"notes"`
+	Kinds     []ReadKindGuide `json:"kinds,omitempty" jsonschema:"Each read kind and what it reads: the index, without a kind."`
+	Kind      string          `json:"kind,omitempty" jsonschema:"The kind the schema is of."`
 	// See FoundryVersionOutput.Definition: the description keeps the schema an object.
-	Schema any `json:"schema" jsonschema:"JSON Schema of one read: ReadItem and the definitions it uses."`
+	Schema any `json:"schema,omitempty" jsonschema:"JSON Schema of one read of the kind: its object and the definitions it uses."`
+}
+
+// ReadKindGuide is a read kind and what it reads.
+type ReadKindGuide struct {
+	Kind        string `json:"kind"`
+	Description string `json:"description"`
 }
 
 type ReadFoundryGraphOutput struct {
@@ -964,7 +981,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"It describes the version of the current load, which "+toolFoundryAsk+" and "+toolFoundryReadGraph+" use by default, or the current version while nothing is loaded. "+
 				"An agent bundle's schema is its ontology.toml; a Definition v1 version's is its definition. With source grants that cover part of the load, it describes that part."), s.GetFoundryContext)
 		addFoundryTool(s, server, identity, tool(toolFoundryReadGuide,
-			"Describe the reads helix_foundry_read_graph takes: their kinds and JSON Schema."), s.FoundryReadGuide)
+			"Describe the reads helix_foundry_read_graph takes: without kind, each kind and what it reads; with kind, the JSON Schema of a read of it. Read the kind of each read you send."), s.FoundryReadGuide)
 		addFoundryTool(s, server, identity, tool(toolFoundryGetGeneration,
 			"Get one generation of a Foundry ontology, or a revision of one of its versions with the engine's result once it ended. With wait, waits up to 25 s while it runs; call again until it ends. "+
 				"A generation that needs_input waits on the questions it lists: ask the user, then answer with the answer_generation_questions action (Founder, Foundry's own agent, relays them with helix_foundry_ask_person instead)."), s.GetFoundryGeneration)
@@ -1042,7 +1059,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		readGraph := tool(toolFoundryReadGraph,
 			"Look up exact records in a business's Foundry ontology: typed queries over its entities and facts, the evidence and source behind a fact, "+
 				"why a derived fact holds, and rule breaks, read from a load with its version's rules applied. "+
-				"1 to 20 reads in one call; "+toolFoundryReadGuide+" gives their JSON Schema. "+
+				"1 to 20 reads in one call; "+toolFoundryReadGuide+" with a kind gives its JSON Schema. "+
 				"An entity is named by its id as reads return it, its key's plain values (such as {\"type\": \"Site\", \"key\": \"app.example.com\"}) or a name.")
 		readGraph.InputSchema = withItems(schemaFor[ReadFoundryGraphInput](), "reads", 1, ontologyagent.MaxReads)
 		addFoundryTool(s, server, identity, readGraph, s.ReadFoundryGraph)
@@ -1523,8 +1540,12 @@ func (s *Service) FoundryConnector(workspaceID string, c *foundryv1.Connector) F
 		Tables: make([]FoundryTableOutput, 0, len(c.GetTables())), Account: FoundryConnectorAccount(c.GetAccount()),
 	}
 	for _, table := range c.GetTables() {
+		columns := make([]string, 0, len(table.GetColumns()))
+		for _, c := range table.GetColumns() {
+			columns = append(columns, c.GetName())
+		}
 		connector.Tables = append(connector.Tables, FoundryTableOutput{
-			Name: table.GetName(), RowCount: table.GetRowCount(), SyncedAt: protoTimestamp(table.GetSyncedAt()),
+			Name: table.GetName(), RowCount: table.GetRowCount(), SyncedAt: protoTimestamp(table.GetSyncedAt()), Columns: columns,
 		})
 	}
 	if c.GetLastSync() != nil {
@@ -1535,23 +1556,35 @@ func (s *Service) FoundryConnector(workspaceID string, c *foundryv1.Connector) F
 }
 
 func (s *Service) FoundryReadGuide(
-	context.Context, *Identity, *Call, struct{},
+	_ context.Context, _ *Identity, _ *Call, input FoundryReadGuideInput,
 ) (FoundryReadGuideOutput, int, error) {
-	return FoundryReadGuideOutput{
-		ReadKinds: ontologyagent.ReadKinds, MaxReads: ontologyagent.MaxReads, Schema: readItemSchema,
-		Notes: "Each read is an object with exactly one key, its kind. Name types, properties and links as the ontology's " +
-			"definition does (helix_foundry_get_ontology). An entity is {\"type\", \"id\"} with its id as reads return it, " +
-			"{\"type\", \"key\"} with its key's plain values as the source holds them (the value alone for a key of one property, " +
-			"or an object of each key property's value), or {\"type\", \"name\"} with a name in any spelling; with a key or a name the " +
-			"type may be left out, and a value several entities share is refused, naming them. A query starts from ids, keys or text: " +
-			"text finds exact names, keys and identifiers first, then names that begin with it, then shared words, and rows keep that " +
-			"order unless order_by sets one. " +
-			"An entity, pattern, explain, violations or query answer may carry unfilled: each rule it depends on whose `not` " +
-			"reads a property few or none of its type's entities have in the load (filled of of, and a note), so that rule " +
-			"holds there because the property is empty and checked nothing; say so rather than trusting the rule. " +
-			"Every read in a call has its own result, in order.",
-	}, len(ontologyagent.ReadKinds), nil
+	out := FoundryReadGuideOutput{ReadKinds: ontologyagent.ReadKinds, MaxReads: ontologyagent.MaxReads, Notes: readGuideNotes}
+	if input.Kind == "" {
+		out.Kinds = readGuide.kinds
+		return out, len(ontologyagent.ReadKinds), nil
+	}
+	schema, ok := readGuide.sections[input.Kind]
+	if !ok {
+		return FoundryReadGuideOutput{}, 0, detailedToolError{code: errCodeInvalidArguments, message: fmt.Sprintf(
+			"kind is one of %s", strings.Join(ontologyagent.ReadKinds, ", "))}
+	}
+	out.Kind, out.Schema = input.Kind, schema
+	return out, 1, nil
 }
+
+// readGuideNotes is what the guide says of every read, with its index and each kind's section.
+const readGuideNotes = "Each read is an object with exactly one key, its kind: read the guide with that kind for its JSON Schema " +
+	"before you send one. Name types, properties and links as the ontology's " +
+	"definition does (helix_foundry_get_ontology). An entity is {\"type\", \"id\"} with its id as reads return it, " +
+	"{\"type\", \"key\"} with its key's plain values as the source holds them (the value alone for a key of one property, " +
+	"or an object of each key property's value), or {\"type\", \"name\"} with a name in any spelling; with a key or a name the " +
+	"type may be left out, and a value several entities share is refused, naming them. A query starts from ids, keys or text: " +
+	"text finds exact names, keys and identifiers first, then names that begin with it, then shared words, and rows keep that " +
+	"order unless order_by sets one. " +
+	"An entity, pattern, explain, violations or query answer may carry unfilled: each rule it depends on whose `not` " +
+	"reads a property few or none of its type's entities have in the load (filled of of, and a note), so that rule " +
+	"holds there because the property is empty and checked nothing; say so rather than trusting the rule. " +
+	"Every read in a call has its own result, in order."
 
 func (s *Service) ReadFoundryGraph(
 	ctx context.Context, identity *Identity, call *Call, input ReadFoundryGraphInput,
@@ -2425,42 +2458,70 @@ func EnumName(value, prefix string) string {
 	return strings.ToLower(strings.TrimPrefix(value, prefix))
 }
 
-// readItemSchema is the read contract the guide hands out, built from the read_request.json
-// built into the binary: one that doesn't hold ReadItem and its definitions is a build defect.
-var readItemSchema = func() map[string]any {
-	schema, err := ReadItemSubset(protoschemas.OntologyAgentReadRequest)
+// readGuide is the read contract the guide hands out, built from the read_request.json built
+// into the binary: one that doesn't hold ReadItem, a kind a branch of it, and their
+// definitions is a build defect.
+var readGuide = func() ReadGuideSections {
+	guide, err := ReadGuide(protoschemas.OntologyAgentReadRequest)
 	if err != nil {
 		panic(fmt.Sprintf("mcp: the embedded read_request.json: %v", err))
 	}
-	return schema
+	return guide
 }()
 
-// ReadItemSubset is ReadItem from a read_request.json and every definition it uses, none of the
-// request's envelope, so the guide can't drift from what ontologyagent.ParseReads and the agent
-// accept.
-func ReadItemSubset(requestSchema []byte) (map[string]any, error) {
+// ReadGuideSections is the guide's index of read kinds, and each kind's section: the JSON
+// Schema of one read of it.
+type ReadGuideSections struct {
+	kinds    []ReadKindGuide
+	sections map[string]map[string]any
+}
+
+// ReadGuide is a read_request.json's ReadItem split by kind: each branch of its oneOf, with
+// every definition the branch uses and none of the request's envelope, so the guide can't
+// drift from what ontologyagent.ParseReads and the agent accept, and no one section holds all
+// of them.
+func ReadGuide(requestSchema []byte) (ReadGuideSections, error) {
 	var request struct {
 		Defs map[string]any `json:"$defs"`
 	}
 	if err := json.Unmarshal(requestSchema, &request); err != nil {
-		return nil, err
+		return ReadGuideSections{}, err
 	}
-	defs := map[string]any{}
-	pending := []string{"ReadItem"}
-	for len(pending) > 0 {
-		name := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		if _, seen := defs[name]; seen {
-			continue
-		}
-		def, ok := request.Defs[name]
-		if !ok {
-			return nil, fmt.Errorf("no definition %q", name)
-		}
-		defs[name] = def
-		pending = append(pending, SchemaRefs(def)...)
+	item, _ := request.Defs["ReadItem"].(map[string]any)
+	branches, _ := item["oneOf"].([]any)
+	if len(branches) == 0 {
+		return ReadGuideSections{}, errors.New("no ReadItem of kinds")
 	}
-	return map[string]any{"$schema": "https://json-schema.org/draft/2020-12/schema", "$ref": "#/$defs/ReadItem", "$defs": defs}, nil
+	guide := ReadGuideSections{sections: map[string]map[string]any{}}
+	for _, b := range branches {
+		branch, _ := b.(map[string]any)
+		properties, _ := branch["properties"].(map[string]any)
+		if len(properties) != 1 {
+			return ReadGuideSections{}, fmt.Errorf("a ReadItem branch of %d kinds", len(properties))
+		}
+		kind := slices.Collect(maps.Keys(properties))[0]
+		defs := map[string]any{}
+		pending := SchemaRefs(branch)
+		for len(pending) > 0 {
+			name := pending[len(pending)-1]
+			pending = pending[:len(pending)-1]
+			if _, seen := defs[name]; seen {
+				continue
+			}
+			def, ok := request.Defs[name]
+			if !ok {
+				return ReadGuideSections{}, fmt.Errorf("no definition %q", name)
+			}
+			defs[name] = def
+			pending = append(pending, SchemaRefs(def)...)
+		}
+		section := maps.Clone(branch)
+		section["$schema"], section["$defs"] = "https://json-schema.org/draft/2020-12/schema", defs
+		description, _ := branch["description"].(string)
+		guide.kinds = append(guide.kinds, ReadKindGuide{Kind: kind, Description: description})
+		guide.sections[kind] = section
+	}
+	return guide, nil
 }
 
 // SchemaRefs are the definitions a schema node refers to, at any depth.

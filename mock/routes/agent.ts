@@ -3921,6 +3921,27 @@ export function automationTurn(turnId: string):
 }
 
 /**
+ * What an automation's step's turn recorded, as the backend reads it for a
+ * run got alone: the model its first started event names, its tool_call
+ * events, and the tokens its ended attempt settled (none while it runs). The
+ * mock counts no tokens, so they stand in from its model calls and tools.
+ */
+export function automationTurnUsage(turnId: string) {
+  const t = state.turns.find((x) => x.id === turnId);
+  if (!t) return undefined;
+  const events = t.events.map((e) => JSON.parse(e.eventJson) as AgentEvent);
+  const started = events.find((e) => e.type === "started");
+  const calls = events.filter((e) => e.type === "tool_call").length;
+  const ended = !live(t);
+  return {
+    model: started?.type === "started" ? started.model : "",
+    calls,
+    inputTokens: String(ended ? t.steps * 2_400 + calls * 600 : 0),
+    outputTokens: String(ended ? t.steps * 150 : 0),
+  };
+}
+
+/**
  * The actions these turns prepared that still wait for their person, as the
  * backend counts them for the automations' list: stored as prepared (one
  * whose confirmation ran out still waits for a Refresh).

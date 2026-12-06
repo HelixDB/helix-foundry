@@ -272,7 +272,7 @@ func TestAHelpersTurnRunsAsTheWorkersDo(t *testing.T) {
 }
 
 func TestFounderIsToldWhatItRunsAtOnce(t *testing.T) {
-	assert.Equal(t, "assistant-22", PromptVersion)
+	assert.Equal(t, "assistant-24", PromptVersion)
 	assert.True(t, strings.HasPrefix(systemPrompt, "You are Founder in Helix Foundry"))
 	assert.NotContains(t, systemPrompt, "Assistant", "it names itself Founder")
 	assert.Contains(t, systemPrompt, "You change nothing yourself, with one exception: a new dashboard the person asked for")
@@ -300,15 +300,14 @@ func TestFounderOffersTheFixForAnOntologyGap(t *testing.T) {
 		"within 2000 characters (shorten the generation's goal, never that sentence)",
 		"its event_sources each of the generation's event_sources as {connector_id: its event_source_id, mode} when it lists any",
 		"no_connectors only when it read no table and no API source",
-		"The new draft is generated afresh from the same goal and sources, not built on the version the question's load holds",
-		"when that version's generation has revision, say in that sentence that its edits won't carry over",
+		"The new draft builds on the ontology's current version when that is a finished draft: it keeps that version's items, revisions included",
 		"each the person's click, as building does: once the generation is done, set_current_version with the version it drafted, then create_load; once that load is ready, ask the question again with helix_foundry_ask on that load",
 		"When you can't prepare generate_ontology or read its generation, say what is missing and that an owner or admin can add it in Foundry",
 		"Other kinds aren't fixed this way",
 	} {
 		assert.Contains(t, systemPrompt, clause)
 	}
-	assert.NotContains(t, systemPrompt, "keeps what the current version does", "a generation drafts afresh")
+	assert.NotContains(t, systemPrompt, "generated afresh", "a generation builds on the current version")
 	assert.True(t, BotTools[toolPrepare] && BotOperations["generate_ontology"], "a bot may prepare a generation")
 	assert.False(t, BotTools["helix_foundry_get_generation"], "a bot can't read the generation the fix copies")
 	assert.Contains(t, botPrompt, "When an answer lacks a property or link the ontology doesn't declare, prepare no generate_ontology for it")
@@ -317,7 +316,7 @@ func TestFounderOffersTheFixForAnOntologyGap(t *testing.T) {
 // Founder's voice, as the voice eval (voice_eval_test.go) measures it: the
 // rules its checks count, so a change to them is a change of both.
 func TestFounderIsToldHowItSounds(t *testing.T) {
-	assert.Equal(t, "assistant-22", PromptVersion)
+	assert.Equal(t, "assistant-24", PromptVersion)
 	for _, rule := range []string{
 		"direct, dry, terse, never sycophantic",
 		"Most replies are one to three sentences",

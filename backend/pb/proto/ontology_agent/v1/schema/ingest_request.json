@@ -69,6 +69,100 @@
     "chunk_rows"
   ],
   "$defs": {
+    "Declared": {
+      "description": "What a database declares of one table it synced into a file, which the file itself can't\nsay.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "description": "The columns, in the database's order, each named once.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeclaredColumn"
+          }
+        },
+        "foreign_keys": {
+          "description": "Its foreign keys whose table is another source of the request (or this one).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeclaredForeignKey"
+          }
+        },
+        "foreign_keys_outside": {
+          "description": "How many more foreign keys it declares, to tables the request doesn't send.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "primary_key": {
+          "description": "The primary key's columns, in key order; empty when it declares none.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "columns"
+      ]
+    },
+    "DeclaredColumn": {
+      "description": "One declared column.",
+      "type": "object",
+      "properties": {
+        "db_type": {
+          "description": "The type the database declares it with, in the database's words (`character(1)`,\n`numeric`); none when it gives none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Its name, which is its field's key in the file's rows.",
+          "type": "string"
+        },
+        "not_null": {
+          "description": "Whether it is declared `NOT NULL`.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "DeclaredForeignKey": {
+      "description": "A declared foreign key: each local column, in order, references a column of the source\n`references`.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "description": "The (local, referenced) column pairs, in the key's order. Never empty.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "references": {
+          "description": "The source whose table it references.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "columns",
+        "references"
+      ]
+    },
     "DocumentFile": {
       "description": "One staged document of a document set ([`SourceAccess::Documents`](crate::SourceAccess::Documents)).",
       "type": "object",
@@ -447,6 +541,17 @@
         "access": {
           "description": "How to read it.",
           "$ref": "#/$defs/SourceAccess"
+        },
+        "declared": {
+          "description": "What the database a table was synced from declares of it, for a table sent as a file:\nits columns in order with their types and nullability, its primary key and its foreign\nkeys to the request's other tables ([`Declared`](crate::Declared)). Only a draft turn\nreads it, and refuses one that names columns or sources it doesn't hold; other requests\ntake it and ignore it. Since 4.36.0.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Declared"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "description": {
           "description": "What it holds, in the user's words.",

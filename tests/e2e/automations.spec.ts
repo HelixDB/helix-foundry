@@ -17,8 +17,8 @@ import {
 // The overview counts the runs of the last days and lists the workflows; a
 // new one starts as a conversation with Founder, from a template, or from
 // scratch; a workflow opens
-// on a full-page canvas, where its owner edits its steps (or in the
-// outline), saves them through the review of what runs unattended, and
+// on a full-page canvas, where its owner edits its steps (on a phone, in
+// the outline), saves them through the review of what runs unattended, and
 // goes Live; nothing runs until its owner approves exactly what runs; the
 // Runs tab colours the canvas by how a run went; three failures in a row
 // pause it; another member sees how far a run went, never what it found.
@@ -519,7 +519,7 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
   // Only its trigger, which it can't be saved with.
   await expect(nodes).toHaveCount(1);
   await expect(
-    inspector(page).getByRole("list", { name: "Before you save" }),
+    page.getByRole("list", { name: "Before you save" }),
   ).toContainText("Add a step after what starts it.");
   await expect(
     page.getByRole("button", { name: "Review and save" }),
@@ -537,26 +537,48 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
   await canvas(page)
     .locator(".react-flow__pane")
     .click({ position: { x: 24, y: 24 } });
-  await expect(inspector(page).locator(".au-summary-text")).toBeVisible();
+  await expect(inspector(page).locator(".au-summary-head")).toBeVisible();
   await page.keyboard.press("a");
   await page.getByRole("menuitem", { name: "Email me" }).click();
   await expect(nodes).toHaveCount(3);
   await expect(edges).toHaveCount(2);
   await expect(page.getByLabel("Subject (optional)")).toBeVisible();
 
-  // Cut a join in the outline, and join them again on the canvas.
-  await page.getByRole("button", { name: "Outline" }).click();
-  await page
-    .getByRole("button", { name: /^Change the step: Ask Founder/ })
-    .click();
-  await page.getByRole("menuitem", { name: /^Email you/ }).click();
-  await page.getByRole("button", { name: "Outline" }).click();
+  // Cut a join (Founder's to the email: the last), and join them again.
+  // A straight join's box has no width, which Playwright reads as hidden.
+  await edges
+    .last()
+    .locator(".react-flow__edge-interaction")
+    .dispatchEvent("click");
+  await page.getByRole("button", { name: "Cut", exact: true }).click();
   await expect(edges).toHaveCount(1);
+  // The email no longer follows from the trigger: Save says why, in sight.
+  await expect(
+    page.getByRole("list", { name: "Before you save" }),
+  ).toContainText("reached from the trigger");
   const asks = nodes.filter({ hasText: "How many ontologies" }),
     email = nodes.filter({ hasText: "Email you" });
   await asks
     .locator(".react-flow__handle-bottom")
     .dragTo(email.locator(".react-flow__handle-top"));
+  await expect(edges).toHaveCount(2);
+  // The join undone from the keyboard, and done again from the toolbar.
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(edges).toHaveCount(1);
+  await page.getByRole("button", { name: "Redo" }).click();
+  await expect(edges).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Redo" })).toBeDisabled();
+  // A keyboard has the steps as a list, from the bar.
+  const asList = page.getByRole("button", { name: "Steps as a list" });
+  await asList.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page
+      .getByRole("tabpanel", { name: "Editor" })
+      .getByRole("list", { name: "Steps" })
+      .getByRole("listitem"),
+  ).toHaveCount(3);
+  await asList.click();
   await expect(edges).toHaveCount(2);
 
   // Moved off its row, Tidy puts it back under the step before it.
@@ -575,16 +597,14 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
   await expect(email).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 300)");
 
   // Selecting a step shows its settings; Back, the summary.
-  await nodes.filter({ hasText: "Only when you run it" }).click();
+  await nodes.filter({ hasText: "By hand" }).click();
   await expect(
     inspector(page).getByText("Starts", { exact: true }),
   ).toBeVisible();
   await inspector(page)
     .getByRole("button", { name: "Back to the summary" })
     .click();
-  await expect(inspector(page).locator(".au-summary-text")).toHaveText(
-    "When you run it, ask Founder: “How many ontologies are there?”, then email you what it found.",
-  );
+  await expect(inspector(page).locator(".au-summary-head")).toBeVisible();
 
   await page
     .getByRole("textbox", { name: "Name" })
@@ -593,6 +613,10 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
   const review = page.getByRole("dialog", {
     name: "Review what runs unattended",
   });
+  // Its review says the steps in a sentence.
+  await expect(review.locator(".au-sentence")).toHaveText(
+    "When you run it, ask Founder: “How many ontologies are there?”, then email you what it found.",
+  );
   await expect(
     review
       .getByRole("list", { name: "Steps that run unattended" })
@@ -625,12 +649,25 @@ test("a step added after one that leads on slots in between, and a blank Founder
   const blank = nodes.filter({ hasText: "Write what Founder should do" });
   await expect(blank).toHaveCount(1);
   await expect(blank).not.toContainText("“");
-  await inspector(page)
-    .getByRole("button", { name: "Back to the summary" })
-    .click();
-  await expect(inspector(page).locator(".au-summary-text")).toContainText(
-    "ask Founder: “Summarise.”, then ask Founder, then email you “Done”",
-  );
+  // The steps as a list say the same: the blank one between, unquoted, and
+  // what it lacks.
+  const asList = page.getByRole("button", { name: "Steps as a list" });
+  await asList.focus();
+  await page.keyboard.press("Enter");
+  const listed = page
+    .getByRole("list", { name: "Steps" })
+    .getByRole("listitem");
+  await expect(listed).toHaveCount(4);
+  const row = (name: RegExp) =>
+    listed.filter({ has: page.getByRole("button", { name }) });
+  await expect(
+    row(/^Founder Ask Founder: “Summarise\.”/).locator(".au-outline-links"),
+  ).toHaveText(["After: Only when you run it", "Then: Ask Founder"]);
+  await expect(
+    row(/^Founder Ask Founder Write what Founder should do/).locator(
+      ".au-outline-links",
+    ),
+  ).toHaveText(["After: Ask Founder: “Summarise.”", "Then: Email you “Done”"]);
 });
 
 test("starts from a template, runs only once approved, runs now, and colours the run on the canvas", async ({
@@ -642,16 +679,14 @@ test("starts from a template, runs only once approved, runs now, and colours the
   await expect(page).toHaveURL(/\/workflows$/);
   await page.getByRole("link", { name: /^Sync, then summarise/ }).click();
   // The template's description leads; its steps, its connection the
-  // workspace's first, are listed in words and drawn on the canvas.
+  // workspace's first, are drawn on the canvas.
   await expect(inspector(page).locator(".au-summary-text")).toHaveText(
     "A fresh sync and a short summary, every morning.",
   );
-  const preview = inspector(page).getByRole("list", { name: "Steps" });
-  await expect(preview.getByRole("listitem")).toHaveCount(4);
-  await expect(preview).toContainText(/every day at 08:00 (UTC|.+ time)/);
-  await expect(preview).toContainText("Sync “Stripe”");
-  await expect(preview).toContainText("Ask Founder:");
   await expect(canvas(page).locator(".au-node")).toHaveCount(4);
+  await expect(canvas(page)).toContainText(/Every day at 08:00 (UTC|.+ time)/);
+  await expect(canvas(page)).toContainText("Sync “Stripe”");
+  await expect(canvas(page)).toContainText("Ask Founder:");
   await expect(live(page)).toBeDisabled();
   await page
     .getByRole("textbox", { name: "Name" })
@@ -711,20 +746,15 @@ test("starts from a template, runs only once approved, runs now, and colours the
   await expect(canvas(page)).toBeVisible();
   await expect(canvas(page).locator(".au-node--succeeded")).toHaveCount(0);
 
-  // A step added but not saved doesn't run unattended yet, and the Runs
-  // tab draws the steps as saved, which only the Editor changes.
+  // A step added but not saved doesn't run unattended yet: the Runs tab
+  // draws the steps as saved, which only the Editor changes.
   await page.getByRole("button", { name: "Add step" }).click();
   await page.getByRole("menuitem", { name: "Email me" }).click();
   await expect(canvas(page).locator(".au-node")).toHaveCount(5);
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
   await inspector(page)
     .getByRole("button", { name: "Back to the summary" })
     .click();
-  await expect(
-    inspector(page).getByRole("list", { name: "Steps" }).getByRole("listitem"),
-  ).toHaveCount(4);
-  await expect(
-    inspector(page).getByText("As saved: your changes run once you save them."),
-  ).toBeVisible();
   await page.getByRole("tab", { name: /Runs/ }).click();
   await expect(canvas(page).locator(".au-node")).toHaveCount(4);
   await canvas(page)
@@ -746,36 +776,40 @@ test("starts from a template, runs only once approved, runs now, and colours the
   await expect(row).toContainText("Live");
 });
 
-test("edits its steps in the outline, and waits for approval until approved", async ({
+test("edits its steps on the canvas, and waits for approval until approved", async ({
   page,
 }) => {
   await signIn(page);
   await page.goto("/workflows/new?template=load-after-sync");
-  await page.getByRole("button", { name: "Outline" }).click();
-  const outline = page.getByRole("list", { name: "Steps" });
+  const nodes = canvas(page).locator(".react-flow__node");
   // The load waits for nothing it can be told to: take it out, and email
   // instead.
-  await page.getByRole("button", { name: /^Change the step: Load/ }).click();
-  await page.getByRole("menuitem", { name: "Remove this step" }).click();
-  await page
-    .getByRole("button", { name: /^Change the step: When a sync/ })
+  await nodes.filter({ hasText: "Load" }).click();
+  await inspector(page)
+    .getByRole("button", { name: "Remove this step" })
     .click();
+  await nodes.filter({ hasText: "A sync of" }).click();
+  await page.getByRole("button", { name: "Add step" }).click();
   await page.getByRole("menuitem", { name: "Email me" }).click();
-  await expect(outline.getByRole("listitem")).toHaveCount(2);
+  await expect(nodes).toHaveCount(2);
   await page.getByLabel("Subject (optional)").fill("Stripe synced");
   await inspector(page)
     .getByRole("button", { name: "Back to the summary" })
     .click();
-  // The template's description still leads; the steps, as edited, are listed.
+  // The template's description still leads; its review lists the steps as
+  // edited.
   await expect(inspector(page).locator(".au-summary-text")).toHaveText(
     "A new load after every successful sync.",
   );
-  const edited = inspector(page).getByRole("list", { name: "Steps" });
-  await expect(edited.getByRole("listitem")).toHaveText([
+  await page.getByRole("button", { name: "Review and save" }).click();
+  await expect(
+    page
+      .getByRole("list", { name: "Steps that run unattended" })
+      .getByRole("listitem"),
+  ).toHaveText([
     "When a sync of “Stripe” succeeds",
     "Email you “Stripe synced”",
   ]);
-  await page.getByRole("button", { name: "Review and save" }).click();
   await page.getByRole("button", { name: "Save, turn on later" }).click();
 
   // Saved, it waits: what its owner approves is what it shows.
@@ -801,10 +835,8 @@ test("edits its steps in the outline, and waits for approval until approved", as
   ).toHaveCount(0);
 
   // An edit of its steps waits for approval again.
-  await page.getByRole("button", { name: "Outline" }).click();
-  await page
-    .getByRole("button", { name: /^Change the step: Email you/ })
-    .click();
+  await nodes.filter({ hasText: "Email you" }).click();
+  await page.getByRole("button", { name: "Add step" }).click();
   await page.getByRole("menuitem", { name: "Ask Founder" }).click();
   await page
     .getByLabel("What should it do?")
@@ -821,6 +853,39 @@ test("edits its steps in the outline, and waits for approval until approved", as
     inspector(page).getByText("It waits for your approval"),
   ).toBeVisible();
   await expect(live(page)).not.toBeChecked();
+});
+
+test("undo goes back over the draft's changes and Discard, never over a rename saved meanwhile", async ({
+  page,
+}) => {
+  await signIn(page);
+  const id = await make(page, "Undo check", [
+    manual,
+    step("hi", "notify", { message: "Hi" }, 150),
+  ]);
+  await page.goto(`/workflows/${id}`);
+  const nodes = canvas(page).locator(".react-flow__node");
+  await nodes.filter({ hasText: "Email you" }).click();
+  await page.getByRole("button", { name: "Add step" }).click();
+  await page.getByRole("menuitem", { name: "Ask Founder" }).click();
+  await expect(nodes).toHaveCount(3);
+  // A rename saves at once: undoing the step keeps the new name.
+  await page.getByRole("button", { name: "Rename Undo check" }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Undo checked");
+  await page.keyboard.press("Enter");
+  await expect(title(page, "Undo checked")).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(nodes).toHaveCount(2);
+  await expect(title(page, "Undo checked")).toBeVisible();
+  await expect(page.getByText("Unsaved changes")).toHaveCount(0);
+  // Discard is undone too.
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect(nodes).toHaveCount(3);
+  await page.getByRole("button", { name: "Discard" }).click();
+  await expect(nodes).toHaveCount(2);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(nodes).toHaveCount(3);
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
 });
 
 test("the Live switch approves a waiting workflow and pauses it; spaces are no change; a step deleted on the canvas keeps the chain joined; Settings renames and deletes it", async ({
@@ -876,9 +941,9 @@ test("the Live switch approves a waiting workflow and pauses it; spaces are no c
   await page.keyboard.press("Delete");
   await expect(nodes).toHaveCount(2);
   await expect(canvas(page).locator(".react-flow__edge")).toHaveCount(1);
-  await expect(
-    inspector(page).getByRole("list", { name: "Before you save" }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Before you save" })).toHaveCount(
+    0,
+  );
   await expect(
     page.getByRole("button", { name: "Review and save" }),
   ).toBeEnabled();
@@ -1186,18 +1251,18 @@ test("the walk's link drafts the reviews digest on the ontology it names, whose 
   page,
 }) => {
   await signIn(page);
-  const drafted = inspector(page).getByRole("list", { name: "Steps" });
+  const drafted = canvas(page);
   // An id the workspace lacks drafts on its first ontology.
   await page.goto("/workflows/new?template=reviews-digest&ontology=ont_nope");
   await expect(drafted).toContainText(
-    "at least 50 cards wait for review in “Customer contracts”",
+    "At least 50 cards wait for review in “Customer contracts”",
   );
   // Sales graph isn't the first: the draft is on the one the link names.
   await page.goto(
     "/workflows/new?template=reviews-digest&ontology=ont_acme_sales",
   );
   await expect(drafted).toContainText(
-    "at least 50 cards wait for review in “Sales graph”",
+    "At least 50 cards wait for review in “Sales graph”",
   );
   await canvas(page)
     .locator(".react-flow__node")
@@ -1222,7 +1287,7 @@ test("the walk's link drafts the reviews digest on the ontology it names, whose 
     .getByRole("button", { name: "Back to the summary" })
     .click();
   await expect(drafted).toContainText(
-    "at least 200 cards wait for review in “Sales graph”",
+    "At least 200 cards wait for review in “Sales graph”",
   );
 });
 
@@ -1465,13 +1530,26 @@ test("shows another member its steps and how far a run went, never what it found
   await expect(inspector(alan).getByText("What Founder reported")).toHaveCount(
     0,
   );
+  // On the Workbench, the run's steps: never the Founder step's calls,
+  // whose turn is its owner's.
+  await alan.goto(`/workflows/${id}/runs/${run}?view=timeline`);
+  await alan
+    .getByRole("region", { name: "Timeline" })
+    .getByRole("button", { name: /^Ask Founder/ })
+    .click();
+  await expect(
+    inspector(alan).getByRole("list", { name: "The run’s steps" }),
+  ).toBeVisible();
+  await expect(
+    inspector(alan).getByRole("list", { name: "What it did" }),
+  ).toHaveCount(0);
   // Their own, they may make.
   await alan.goto("/workflows");
   await expect(alan.getByRole("link", { name: "New workflow" })).toBeVisible();
   await context.close();
 });
 
-test("on a phone the canvas only shows the steps: the inspector is a sheet, and the outline edits them", async ({
+test("on a phone the Editor tab is the outline, which edits the steps, and the inspector is a sheet", async ({
   browser,
 }) => {
   const context = await browser.newContext({
@@ -1486,17 +1564,18 @@ test("on a phone the canvas only shows the steps: the inspector is a sheet, and 
     step("ask", "assistant", { instruction: "Count the invoices." }, 150),
   ]);
   await page.goto(`/workflows/${id}`);
-  const nodes = canvas(page).locator(".react-flow__node");
-  await expect(nodes).toHaveCount(2);
+  const outline = page.getByRole("list", { name: "Steps" });
+  await expect(outline.getByRole("listitem")).toHaveCount(2);
+  await expect(canvas(page)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add step" })).toHaveCount(0);
   await expect(inspector(page)).toHaveCount(0);
-  await nodes.filter({ hasText: "Count the invoices." }).tap();
+  // Its kind leads its name: the trigger's "Then:" names it too.
+  await outline.getByRole("button", { name: /^Founder / }).tap();
   const sheet = page.getByRole("dialog", { name: "Step" });
   await expect(sheet.getByLabel("What should it do?")).toHaveValue(
     "Count the invoices.",
   );
   await sheet.getByRole("button", { name: "Close" }).click();
-  await page.getByRole("button", { name: "Outline" }).click();
   await page
     .getByRole("button", { name: /^Change the step: Ask Founder/ })
     .click();
@@ -1592,7 +1671,7 @@ test.describe("in the browser's time zone", () => {
     );
     await card.getByRole("button", { name: "Create and turn on" }).click();
     await expect(page).toHaveURL(/\/workflows\/aut_[^/?]+$/);
-    await expect(inspector(page).locator(".au-summary-text")).toContainText(
+    await expect(inspector(page).locator(".au-side-facts")).toContainText(
       "Every Monday at 08:00 New York time",
     );
     // The Assistant step's inspector shows its instruction once: in its box.
@@ -1616,7 +1695,7 @@ test.describe("in the browser's time zone", () => {
   });
 });
 
-test("a long Founder instruction reads in a line in its summary, whole only where it is opened", async ({
+test("a long Founder instruction reads in a line in its steps as a list, whole only where it is opened", async ({
   page,
 }) => {
   const instruction = `Every Monday, review what changed in the ontology over the last week. ${"Then list each new customer, each changed invoice and anything unusual, with why it matters. ".repeat(6)}`;
@@ -1627,32 +1706,25 @@ test("a long Founder instruction reads in a line in its summary, whole only wher
     step("tell", "notify", { message: "Weekly changes" }, 300),
   ]);
   await page.goto(`/workflows/${id}`);
-  const summary = inspector(page).locator(".au-summary-text");
-  // Its first sentence, never the whole instruction.
-  await expect(summary).toHaveText(
-    "When you run it, ask Founder: “Every Monday, review what changed in the ontology over the last week.”, then email you “Weekly changes”.",
-  );
-  const unattended = inspector(page).getByRole("list", { name: "Steps" });
-  await expect(unattended.getByRole("listitem")).toHaveCount(3);
+  // Without a description, its summary says nothing of its steps: the
+  // canvas draws them.
+  await expect(inspector(page).locator(".au-summary-head")).toBeVisible();
+  await expect(inspector(page).locator(".au-summary-text")).toHaveCount(0);
+  // As a list, its first sentence, never the whole instruction.
+  const asList = page.getByRole("button", { name: "Steps as a list" });
+  await asList.focus();
+  await page.keyboard.press("Enter");
+  const listed = page.getByRole("list", { name: "Steps" });
+  await expect(listed.getByRole("listitem")).toHaveCount(3);
+  const line = listed.getByRole("button", {
+    name: /^Founder Ask Founder: “Every Monday, review what changed in the ontology over the last week\.”/,
+  });
+  await expect(line).toBeVisible();
   await expect(
-    unattended.getByRole("button", {
-      name: "Ask Founder: “Every Monday, review what changed in the ontology over the last week.”",
-    }),
-  ).toBeVisible();
-  // The whole of it opens in place, and is nowhere else on the panel.
-  const whole = unattended.getByText("Its whole instruction");
-  await expect(whole).toBeVisible();
-  await expect(
-    inspector(page).getByText(/Then list each new customer/),
-  ).toBeHidden();
-  await whole.click();
-  await expect(
-    inspector(page).getByText(/Then list each new customer/),
-  ).toBeVisible();
+    page.getByText(/Then list each new customer/).filter({ visible: true }),
+  ).toHaveCount(0);
   // A step's line opens it, its instruction whole in its box.
-  await unattended
-    .getByRole("button", { name: /^Ask Founder: “Every Monday/ })
-    .click();
+  await line.click();
   await expect(inspector(page).getByLabel("What should it do?")).toHaveValue(
     instruction.trim(),
   );
@@ -1681,15 +1753,20 @@ test("a long Founder instruction reads in a line in its summary, whole only wher
 
   // Approving shows every step whole, each in a block of its own.
   await page.goto(`/workflows/${id}`);
-  await page.getByRole("button", { name: "Outline" }).click();
-  await page
-    .getByRole("button", { name: /^Change the step: Email you/ })
+  await canvas(page)
+    .locator(".react-flow__node")
+    .filter({ hasText: "Email you" })
     .click();
+  await page.getByRole("button", { name: "Add step" }).click();
   await page.getByRole("menuitem", { name: "Email me" }).click();
   await page.getByRole("button", { name: "Review and save" }).click();
   const review = page.getByRole("dialog", {
     name: "Review what runs unattended",
   });
+  // Its sentence, a line of each; its steps, whole.
+  await expect(review.locator(".au-sentence")).toContainText(
+    "ask Founder: “Every Monday, review what changed in the ontology over the last week.”",
+  );
   await expect(review.locator(".au-sentence")).not.toContainText(
     "Then list each new customer",
   );
@@ -1753,4 +1830,93 @@ test("steps moved on the canvas save on their own, keep its approval, and stay w
   await expect(tell).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 150)");
   await expect(tell).toContainText("Email you “Done”");
   await expect(live(page)).toBeChecked();
+});
+
+test("the Timeline lays a run out by branch, and the Workbench shows a Founder step", async ({
+  page,
+}) => {
+  await mock.configure({ automationStepMs: 100, agentStepMs: 60 });
+  await signIn(page);
+  const ask = step(
+    "ask",
+    "assistant",
+    {
+      instruction: "Does any contract renew this month?",
+      allow: [{ operation: "create_load", ontology_id: "ont_acme_contracts" }],
+    },
+    150,
+  );
+  const check = step(
+    "check",
+    "condition",
+    { check: "answer", equals: "yes" },
+    300,
+  );
+  const tell = step("tell", "notify", { message: "Renewals due" }, 450);
+  const load = step(
+    "load",
+    "action",
+    { operation: "create_load", ontology_id: "ont_acme_contracts" },
+    450,
+  );
+  const id = await make(
+    page,
+    "Renewal check",
+    [manual, ask, check, tell, load],
+    [
+      { from: "start", to: "ask" },
+      { from: "ask", to: "check" },
+      { from: "check", to: "tell", branch: "true" },
+      { from: "check", to: "load", branch: "false" },
+    ],
+  );
+  const run = (await postToWfe(page, `${A}/${id}:run`, { clientToken: "b1" }))
+    .run;
+  await expect
+    .poll(async () => (await readAutomation(page, id)).lastRun?.status, {
+      timeout: 20_000,
+    })
+    .toBe("succeeded");
+
+  // The Timeline: the branch taken and the one not, and the spend.
+  await page.goto(`/workflows/${id}/runs/${run.id}`);
+  await page.getByRole("radio", { name: "Timeline" }).click();
+  await expect(page).toHaveURL(/\?view=timeline$/);
+  const timeline = page.getByRole("region", { name: "Timeline" });
+  await expect(timeline.getByRole("group", { name: "When met" })).toBeVisible();
+  await expect(
+    timeline.getByRole("group", { name: "Otherwise: not taken" }),
+  ).toBeVisible();
+  await expect(
+    timeline.getByRole("button", { name: /^If the answer is yes, Done/ }),
+  ).toBeVisible();
+  // A step on the branch not taken says so.
+  await expect(
+    timeline.getByRole("button", {
+      name: /^Load the current version.*, Not taken$/,
+    }),
+  ).toBeVisible();
+  // Only the Founder step spends, so only it has a row.
+  await expect(
+    timeline.getByRole("region", { name: "Spend" }).getByRole("meter"),
+  ).toHaveCount(1);
+  // Run now keeps the Timeline.
+  await page.getByRole("button", { name: "Run now" }).click();
+  await expect(page).toHaveURL(/\/runs\/arun_[^?]+\?view=timeline$/);
+  await expect(timeline).toBeVisible();
+
+  // The Workbench: who asked, what Founder did, what it works on.
+  await timeline.getByRole("button", { name: /^Ask Founder/ }).click();
+  await expect(
+    inspector(page).getByRole("region", { name: "What started it" }),
+  ).toContainText("Does any contract renew this month?");
+  await expect(
+    inspector(page).getByRole("list", { name: "What it did" }),
+  ).toContainText("Listed the ontologies", { timeout: 20_000 });
+  await expect(
+    inspector(page).getByRole("region", { name: "The step" }),
+  ).toContainText(/claude-sonnet-5-5.*\d+ tool calls?/, { timeout: 20_000 });
+  await expect(
+    inspector(page).getByRole("list", { name: "What it works on" }),
+  ).toContainText("Customer contracts");
 });

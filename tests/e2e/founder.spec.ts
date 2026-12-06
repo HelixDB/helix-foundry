@@ -46,7 +46,6 @@ test("asked for a dashboard, asks the Analyst, makes it at once and undoes it", 
   await say(page, ASKED);
   // It asked the Analyst, whose answer shows in the dock: its words with
   // their citations, and its two visuals.
-  await expect(dock.getByText("Asked the data", { exact: true })).toBeVisible();
   const question = dock.getByRole("article", { name: `Question: ${ASKED}` });
   const answer = question.getByRole("region", { name: "Answer" });
   await expect(answer).toContainText("unpaid or overdue", { timeout: 20_000 });
@@ -72,6 +71,16 @@ test("asked for a dashboard, asks the Analyst, makes it at once and undoes it", 
   ).toBeVisible();
   // The answer shows once, though two steps named its question.
   await expect(question).toHaveCount(1);
+  // Ended, its steps close to how long it worked; open, they say what each
+  // did in words from its input.
+  const work = dock.getByRole("group", { name: "Founder’s steps" }).last();
+  await expect(work.locator("summary").first()).toHaveText(
+    /^Worked for \d+s · \d+ steps$/,
+  );
+  await work.locator("summary").first().click();
+  await expect(
+    work.getByText(/^Asked the data: “I want to make a dashboard/),
+  ).toBeVisible();
 
   const open = card.getByRole("link", { name: "Open the dashboard" });
   const href = (await open.getAttribute("href"))!;
@@ -135,12 +144,26 @@ test("answers a data question with the Analyst's answer, which opens in full on 
   const question = dock.getByRole("article", { name: `Question: ${text}` });
   await expect(question).toHaveCount(1);
   const answer = question.getByRole("region", { name: "Answer" });
-  // A citation of an entity opens its page in the load.
-  await expect(answer.locator("a.ak-chip").first()).toHaveAttribute(
+  // In the dock its sources are chips only, each named by its source; an
+  // entity's chip previews it and opens its page in the load.
+  await expect(answer.getByRole("list", { name: "Sources" })).toHaveCount(0);
+  const entity = answer.getByRole("button", { name: /^Cited \d+: Customer / });
+  await expect(entity.first()).toHaveText("Customer");
+  await entity.first().click();
+  await expect(answer.getByRole("menuitem").first()).toHaveAttribute(
     "href",
     /\/explore\/ont_acme_contracts\/entities\//,
   );
-  await expect(answer.locator("button.ak-chip").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  // A query's result has no page: its chip opens the step it came from.
+  await expect(
+    answer.getByRole("button", { name: /^Cited \d+: The query in step/ }),
+  ).not.toHaveCount(0);
+  // Copy, and how long the turn took.
+  await expect(
+    dock.getByRole("button", { name: "Copy Founder’s reply" }),
+  ).toBeVisible();
+  await expect(dock.getByText(/^Answered in \d+\.\ds$/)).toBeVisible();
   // The table, and the chart with its Chart/Table toggle.
   await expect(
     answer
@@ -187,9 +210,13 @@ test("in the dock, the Analyst's steps and queries open as on its page", async (
     ),
   ).toBeVisible({ timeout: 20_000 });
 
-  // Founder's own step opens on what it asked.
-  const step = dock.getByRole("group").filter({ hasText: "Asked the data" });
-  await step.getByText("Asked the data", { exact: true }).click();
+  // Founder's own step opens on what it asked, once its steps are open.
+  const work = dock.getByRole("group", { name: "Founder’s steps" });
+  await work.locator("summary.ag-work-head").click();
+  const step = work
+    .getByRole("group")
+    .filter({ hasText: /^Asked the data: “Which customers/ });
+  await step.getByText(/^Asked the data: “Which customers/).click();
   await expect(
     step.getByText(/"question": "Which customers/).first(),
   ).toBeVisible();

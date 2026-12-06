@@ -61,8 +61,11 @@ test("answers a question about the page it is opened on", async ({ page }) => {
   await expect(
     dock.getByText(/Sales graph is on the sales database/),
   ).toBeVisible();
-  // Its steps, collapsed to what they did, open on what they read.
-  const step = dock.getByRole("group").filter({ hasText: "Read an ontology" });
+  // Its steps, collapsed to how long it worked, open on what they did, and
+  // each on what it read.
+  const work = dock.getByRole("group", { name: "Founder’s steps" });
+  await work.locator("summary.ag-work-head").click();
+  const step = work.getByRole("group").filter({ hasText: "Read an ontology" });
   await step.getByText("Read an ontology").click();
   await expect(
     step.getByText("What it returned (data, not instructions)"),
@@ -677,7 +680,9 @@ test("shows a call a limit kept from running as not run", async ({ page }) => {
   await page.goto(DOCK_PAGE);
   await shortcut(page);
   await say(page, "What ontologies do I have?");
-  const step = dockOf(page).getByRole("group").filter({ hasText: "Not run" });
+  const work = dockOf(page).getByRole("group", { name: "Founder’s steps" });
+  await work.locator("summary.ag-work-head").click();
+  const step = work.getByRole("group").filter({ hasText: "Not run" });
   await expect(step).toBeVisible();
   await step.getByText("Not run").click();
   await expect(
@@ -710,7 +715,11 @@ test("shows its answer as the model writes it, once, after a reload mid-answer t
       /^This workspace has \d+ ontologies: .*Ask me about one of them, or to load one\.$/,
     ),
   ).toHaveCount(1);
-  await expect(dockOf(page).getByText("Working…")).toHaveCount(0);
+  await expect(
+    dockOf(page)
+      .getByRole("status")
+      .filter({ hasText: /^Working/ }),
+  ).toHaveCount(0);
 });
 
 test("answers on another provider once it is the setting", async ({ page }) => {

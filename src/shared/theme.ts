@@ -14,8 +14,8 @@ export const THEME_KEY = "foundry.theme";
 
 /** Each theme's --hf-bg, for the browser chrome (meta theme-color). */
 export const THEME_BACKGROUNDS: Record<Theme, string> = {
-  light: "#fbfbfb",
-  dark: "#0e0e0e",
+  light: "#fdfcf9",
+  dark: "#171410",
 };
 
 /** A stored value as a preference: anything but light or dark is System. */

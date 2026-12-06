@@ -242,14 +242,21 @@ test("every main page in both themes", async ({ page }, info) => {
   await expect(dock.getByText(/^This workspace has \d+ ontolog/)).toBeVisible({
     timeout: 20_000,
   });
-  // The dock holds the page's thread: its newest step.
-  await dock.getByText("Listed the ontologies").last().click();
+  // The dock holds the page's thread: its newest step, its steps opened once
+  // the turn ended and they closed (while it runs they're a rail, open). The
+  // thread's earlier turns have steps too, so everything is read in this
+  // turn's reply, the last.
+  const reply = dock.locator(".ag-msg--agent").last();
+  await expect(reply.getByText(/^Answered in /)).toBeVisible();
+  await reply.locator("summary.ag-work-head").click();
+  await reply.getByText("Listed the ontologies").click();
   await settle(page);
   await shoot("assistant");
   await page.keyboard.press("ControlOrMeta+j");
 
   // Automations: the overview and its templates, a new one's conversation,
-  // a template's draft on the canvas, one with a run, its settings.
+  // a template's draft on the canvas, one with a run (on the canvas, the
+  // Timeline and a Founder step's Workbench), its settings, the Board.
   await mock.configure({ automationStepMs: 100, agentStepMs: 60 });
   await visit("automations-empty", "/workflows");
   await visit("automation-new-chat", "/workflows/new");
@@ -301,6 +308,18 @@ test("every main page in both themes", async ({ page }, info) => {
   ).toBeVisible({ timeout: 20_000 });
   await settle(page);
   await shoot("automation-run");
+  // The run on its Timeline, its Founder step on the Workbench.
+  await visit(
+    "automation-run-timeline",
+    `/workflows/${made.id}/runs/${ran.id}?view=timeline`,
+  );
+  await page
+    .getByRole("region", { name: "Timeline" })
+    .getByRole("button", { name: /^Ask Founder/ })
+    .click();
+  await expect(page.locator(".au-workbench")).toBeVisible();
+  await settle(page);
+  await shoot("automation-run-workbench");
   await visit("automation", `/workflows/${made.id}`);
   await visit("automation-settings", `/workflows/${made.id}?tab=settings`);
   await visit("automations", "/workflows");

@@ -27,15 +27,17 @@ import type { ViewTransform } from "./usePanZoom";
 
 const TAU = Math.PI * 2;
 
-/** Adds a square of half-side `r` centred on (x, y) to the path: nodes, and
- *  the rings around them, are square, as the rest of the app's marks are. */
-function square(
+/** Adds a circle of radius `r` centred on (x, y) to the path, as its own
+ *  subpath: nodes, and the rings around them, are round, as the rest of the
+ *  app's marks are. */
+function circle(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
   r: number,
 ) {
-  ctx.rect(x - r, y - r, r * 2, r * 2);
+  ctx.moveTo(x + r, y);
+  ctx.arc(x, y, r, 0, TAU);
 }
 const GRID_DOT_PX = 1.5;
 const CAPTION_HEIGHT = 14;
@@ -472,7 +474,7 @@ function drawNodes(
     ctx.beginPath();
     for (let k = starts[b]; k < starts[b + 1]; k++) {
       const i = order[k];
-      square(ctx, sx[i], sy[i], radius[i]);
+      circle(ctx, sx[i], sy[i], radius[i]);
     }
     ctx.globalAlpha = faint ? CANVAS_THEME.dimAlpha : 1;
     ctx.fillStyle = palette[b % colorCount];
@@ -491,7 +493,7 @@ function drawNodes(
       ctx.strokeStyle = withAlpha(CANVAS_THEME.selection, 0.6);
       ctx.beginPath();
       for (const i of [e.source, e.target]) {
-        if (visible[i]) square(ctx, sx[i], sy[i], radius[i] + 3);
+        if (visible[i]) circle(ctx, sx[i], sy[i], radius[i] + 3);
       }
       ctx.stroke();
     }
@@ -510,11 +512,11 @@ function drawNodes(
     ctx.lineWidth = 3;
     ctx.strokeStyle = withAlpha(color, CANVAS_THEME.hoverRingAlpha);
     ctx.beginPath();
-    square(ctx, x, y, ri + 4.5);
+    circle(ctx, x, y, ri + 4.5);
     ctx.stroke();
     ctx.fillStyle = color;
     ctx.beginPath();
-    square(ctx, x, y, ri + 1.5);
+    circle(ctx, x, y, ri + 1.5);
     ctx.fill();
     ctx.globalAlpha = 1;
   }
@@ -526,7 +528,7 @@ function drawNodes(
       radius[selectedNode] + (selectedNode === hoveredNode ? 1.5 : 0.75);
     ctx.fillStyle = palette[colorIds[selectedNode]];
     ctx.beginPath();
-    square(ctx, x, y, ri);
+    circle(ctx, x, y, ri);
     ctx.fill();
     ctx.lineWidth = 1;
     ctx.strokeStyle = CANVAS_THEME.nodeOutline;
@@ -534,7 +536,7 @@ function drawNodes(
     ctx.lineWidth = 2;
     ctx.strokeStyle = CANVAS_THEME.selection;
     ctx.beginPath();
-    square(ctx, x, y, ri + 3.5);
+    circle(ctx, x, y, ri + 3.5);
     ctx.stroke();
   }
 
@@ -564,7 +566,7 @@ function drawOutsideRings(
     for (const id of scene.outside) {
       const i = scene.layout.indexById.get(id);
       if (i === undefined || !visible[i] || dimmed(i) !== faint) continue;
-      square(ctx, sx[i], sy[i], radius[i] + 2.5);
+      circle(ctx, sx[i], sy[i], radius[i] + 2.5);
       drawn++;
     }
     if (drawn === 0) continue;
@@ -599,7 +601,7 @@ function drawPinnedMarkers(
       if (isHighlighted !== highlighted) continue;
       const grow = isHighlighted ? 1.5 : 0;
       const size = Math.max(3, radius[i] * 0.6);
-      const offset = radius[i] + grow;
+      const offset = (radius[i] + grow) * 0.72;
       ctx.rect(
         sx[i] + offset - size / 2,
         sy[i] - offset - size / 2,

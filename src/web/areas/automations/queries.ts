@@ -1,4 +1,8 @@
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import {
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 import { useMemo } from "react";
 import type {
   ApproveAutomationRequest,
@@ -6,6 +10,7 @@ import type {
   AutomationRunResponse,
   CreateAutomationRequest,
   FoundryAutomation,
+  ListAgentTurnEventsResponse,
   ListAutomationRunsResponse,
   ListAutomationSuggestionsResponse,
   ListAutomationsResponse,
@@ -31,6 +36,7 @@ import {
   type Places,
   type TemplateId,
 } from "./model";
+import { NO_STEP_EVENTS, foldStepEvents, type StepEvents } from "./run-view";
 
 // The automations' WFE calls (src/shared/wfe.ts "Automations"), and the
 // analytics each reports once the WFE accepts it, or why it refused: never
@@ -297,7 +303,13 @@ export async function cancelAutomationRun(
 export function useNames(ws: string): {
   names: Names;
   ready: boolean;
-  connectors: { id: string; name: string }[];
+  // With its kind (its logo) and when its last sync ended.
+  connectors: {
+    id: string;
+    name: string;
+    kind?: string;
+    lastSyncAt?: string;
+  }[];
   ontologies: { id: string; name: string }[];
   sets: { id: string; name: string }[];
   dashboards: { id: string; name: string; published: boolean }[];
@@ -319,6 +331,8 @@ export function useNames(ws: string): {
       connectors: (connectors.data?.connectors || []).map((c) => ({
         id: c.id,
         name: c.name || c.kind || c.id,
+        ...(c.kind && { kind: c.kind }),
+        ...(c.lastSync?.finishedAt && { lastSyncAt: c.lastSync.finishedAt }),
       })),
       ontologies: (ontologies.data?.ontologies || []).map((o) => ({
         id: o.id,
@@ -344,4 +358,37 @@ export function useNames(ws: string): {
       ready,
     };
   }, [connectors.data, ontologies.data, sets.data, dashboards.data, ready]);
+}
+
+/**
+ * The events of a Founder step's turn (`turnId`, its owner's alone: another
+ * member's run has none), read after the last one read, page after page
+ * until they reach the turn's `lastSeq`, again every RUN_POLL_MS while the
+ * turn is live, and not again once it ended and all were read. Only the
+ * step open reads them: never one call per step or per workflow.
+ */
+export function useStepEvents(ws: string, turnId: string | undefined) {
+  const qc = useQueryClient();
+  const key = [ws, "automations", "turn", turnId || ""];
+  return useQuery({
+    queryKey: key,
+    queryFn: async (): Promise<StepEvents> => {
+      // A page holds at most 200 events: read on while each page brings
+      // new ones and they haven't reached the turn's lastSeq.
+      const read = async (prev: StepEvents): Promise<StepEvents> => {
+        const page = await api<ListAgentTurnEventsResponse>(
+          `/v1/workspaces/${enc(ws)}/foundry/agent/turns/${enc(turnId || "")}/events?afterSeq=${prev.lastSeq}`,
+        );
+        const next = foldStepEvents(prev, page);
+        return next.lastSeq > prev.lastSeq && next.lastSeq < (page.lastSeq || 0)
+          ? read(next)
+          : next;
+      };
+      return read(qc.getQueryData<StepEvents>(key) ?? NO_STEP_EVENTS);
+    },
+    enabled: !!turnId,
+    refetchInterval: (q) =>
+      q.state.error || q.state.data?.complete ? false : RUN_POLL_MS,
+    staleTime: (q) => (q.state.data?.complete ? Infinity : 0),
+  });
 }

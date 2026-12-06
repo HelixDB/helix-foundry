@@ -1,11 +1,16 @@
 import "./automations.css";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
   CalendarClock,
+  FolderOpen,
   GitBranch,
+  Hand,
+  LayoutDashboard,
+  ListChecks,
   Mail,
   Play,
+  Shapes,
   Sparkles,
   Zap,
   type LucideIcon,
@@ -16,9 +21,10 @@ import type {
   AutomationSpec,
   FoundryAutomation,
 } from "../../../shared/wfe";
-import type { Status } from "../../kit";
+import { SourceLogo, type Status } from "../../kit";
 import { LOCAL } from "../../../shared/deployment";
 import { useWorkspace } from "../../ui";
+import { membersQuery } from "../workspace/members";
 import {
   actionText,
   edgesOutOf,
@@ -34,6 +40,7 @@ import {
 } from "./model";
 import { automationPaths as paths } from "./paths";
 import { automationQueries, type useNames } from "./queries";
+import type { TargetKind, Vendor } from "./run-view";
 
 // What the automations' pages share: how an automation, a run and a step
 // show their state, each kind's icon, and the steps as they will run
@@ -250,4 +257,103 @@ export function Templates({ lists }: { lists: ReturnType<typeof useNames> }) {
       })}
     </ul>
   );
+}
+
+const TARGET_ICONS: Record<Exclude<TargetKind, "connector">, LucideIcon> = {
+  ontology: Shapes,
+  dashboard: LayoutDashboard,
+  set: FolderOpen,
+};
+
+/**
+ * What a step works on, as a small mark: a connection's logo (by its
+ * kind), else its kind's icon. Its name is the caller's to say.
+ */
+export function TargetMark({
+  kind,
+  connectorKind,
+  size = 16,
+}: {
+  kind: TargetKind;
+  connectorKind?: string;
+  size?: number;
+}) {
+  if (kind === "connector")
+    return <SourceLogo source={connectorKind || "connector"} size={size} />;
+  const Icon = TARGET_ICONS[kind];
+  return (
+    <span className="au-mark" style={{ width: size, height: size }} aria-hidden>
+      <Icon size={Math.round(size * 0.7)} />
+    </span>
+  );
+}
+
+const TRIGGER_ICONS: Partial<
+  Record<NonNullable<FoundryAutomation["triggerKind"]>, LucideIcon>
+> = {
+  schedule: CalendarClock,
+  load_ready: Shapes,
+  generation_finished: Shapes,
+  document_arrived: FolderOpen,
+  reviews_waiting: ListChecks,
+  manual: Hand,
+};
+
+/**
+ * What starts a workflow, as a mark from its list entry: its connection's
+ * logo after a sync, else the trigger's icon.
+ */
+export function TriggerMark({
+  automation: a,
+  connectorKind,
+}: {
+  automation: FoundryAutomation;
+  connectorKind?: string;
+}) {
+  if (a.triggerKind === "sync_finished")
+    return <SourceLogo source={connectorKind || "connector"} size={16} />;
+  const Icon = TRIGGER_ICONS[a.triggerKind || "manual"] ?? Zap;
+  return (
+    <span className="au-mark" style={{ width: 16, height: 16 }} aria-hidden>
+      <Icon size={11} />
+    </span>
+  );
+}
+
+const VENDOR_MARKS: Record<Vendor, { src: string; name: string }> = {
+  claude: { src: "/providers/claude.svg", name: "Claude" },
+  openai: { src: "/providers/openai.svg", name: "OpenAI" },
+  cohere: { src: "/providers/cohere.svg", name: "Cohere" },
+};
+
+/** Whose model a Founder step runs on: its maker's mark, else Founder's. */
+export function VendorMark({ vendor }: { vendor?: Vendor }) {
+  const mark = vendor && VENDOR_MARKS[vendor];
+  return mark ? (
+    <span className="au-mark au-vendor" title={mark.name}>
+      <img src={mark.src} alt={mark.name} width={12} height={12} />
+    </span>
+  ) : (
+    <span className="au-mark" aria-hidden>
+      <Sparkles size={11} />
+    </span>
+  );
+}
+
+/**
+ * Who made an automation, in words: you, a member by their name (the
+ * members list's first page, which hosted Foundry reads; a local build has
+ * one owner), else another member.
+ */
+export function useOwners() {
+  const { id: ws, user } = useWorkspace();
+  const members = useInfiniteQuery({ ...membersQuery(ws), enabled: !LOCAL });
+  const names = new Map(
+    (members.data?.pages[0]?.members || []).map((m) => [
+      m.user?.id || "",
+      m.user?.displayName || m.user?.email || "",
+    ]),
+  );
+  return (id?: string) =>
+    !id || id === user.id ? "You" : names.get(id) || "Another member";
 }

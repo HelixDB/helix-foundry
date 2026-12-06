@@ -424,7 +424,6 @@ hr {
 .sidebar nav a.active {
   color: var(--hf-on-ink);
   background: color-mix(in srgb, var(--hf-border-strong) 10.2%, transparent);
-  box-shadow: inset 2px 0 var(--hf-accent-border);
 }
 .sidebar nav a.active svg {
   color: var(--hf-on-ink);
@@ -1582,16 +1581,6 @@ details > summary {
   font-family: var(--hf-font-mono);
   font-size: 9px;
   color: var(--hf-muted);
-}
-.react-flow__handle {
-  background: var(--hf-faint) !important;
-  border: 2px solid var(--hf-raised) !important;
-  width: 9px !important;
-  height: 9px !important;
-}
-.react-flow__edge-path {
-  stroke: var(--hf-faint) !important;
-  stroke-width: 1.2px !important;
 }
 .clickable {
   cursor: pointer;
