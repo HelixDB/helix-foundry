@@ -9,7 +9,7 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Plus, X } from "lucide-react";
+import { Check, MessagesSquare, Plus, X } from "lucide-react";
 import type { Connector, ConnectorKindName } from "../../../shared/wfe";
 import { Button, SourceLogo, connectorLabel, sourceMark } from "../../kit";
 import { paths } from "../../paths";
@@ -45,6 +45,10 @@ import { AgentSignIn, SignInReturn } from "./sign-in";
 // link names its sign-in (`signIn`, the link's sign_in): its own kind's
 // form opens bound to it (./sign-in.tsx AgentSignIn), whatever kind the
 // link's add= named.
+//
+// Microsoft Teams is read by a Microsoft 365 connection with Teams on, not
+// a kind of its own: its card, beside Microsoft 365's, and add=teams open
+// the Microsoft 365 form with Teams on.
 
 const appChoices: [ConnectorKindName, string, string][] = [
   ["stripe", "Stripe", "Customers and payments"],
@@ -315,8 +319,14 @@ export function ConnectData({
   const kinds = useQuery(connectorKindsQuery(id)),
     connectors = useQuery(connectorsQuery(id));
   const [kind, setKind] = useState<ConnectorKindName | null>(
-    initialKind && isKnownKind(initialKind) ? initialKind : null,
-  );
+      initialKind === "teams"
+        ? "microsoft365"
+        : initialKind && isKnownKind(initialKind)
+          ? initialKind
+          : null,
+    ),
+    // The Microsoft 365 form opens with Teams on.
+    [teams, setTeams] = useState(initialKind === "teams");
   // A link's sign-in opens its own kind's form, whatever kind the link
   // named, and shows under no other.
   const boundRead = useQuery({
@@ -368,20 +378,48 @@ export function ConnectData({
   const cards = (choices: typeof appChoices) =>
     choices
       .filter(([value]) => offered.has(value))
-      .map(([value, title, description]) => (
-        <ConnectionCard
-          key={value}
-          title={title}
-          description={
-            offered.get(value)!.available === false
-              ? "Needs Foundry Pro"
-              : description
-          }
-          count={count(value)}
-          onClick={() => setKind(value)}
-          icon={logo(value, theme)}
-        />
-      ));
+      .flatMap(([value, title, description]) => {
+        const gated = offered.get(value)!.available === false;
+        const card = (
+          <ConnectionCard
+            key={value}
+            title={title}
+            description={gated ? "Needs Foundry Pro" : description}
+            count={count(value)}
+            onClick={() => {
+              setTeams(false);
+              setKind(value);
+            }}
+            icon={logo(value, theme)}
+          />
+        );
+        if (value !== "microsoft365") return [card];
+        return [
+          card,
+          <ConnectionCard
+            key="teams"
+            title="Microsoft Teams"
+            description={
+              gated
+                ? "Needs Foundry Pro"
+                : "Channels, messages and replies of the teams you add the app to"
+            }
+            count={
+              (connectors.data?.connectors || []).filter(
+                (c) =>
+                  c.config &&
+                  "microsoft365" in c.config &&
+                  !!c.config.microsoft365.teams,
+              ).length
+            }
+            onClick={() => {
+              setTeams(true);
+              setKind(value);
+            }}
+            icon={<MessagesSquare />}
+          />,
+        ];
+      });
   const chosen = kind ? offered.get(kind) : undefined;
   return (
     <Modal
@@ -391,7 +429,9 @@ export function ConnectData({
           : requesting
             ? "Request a connector"
             : kind && chosen
-              ? titles[kind]
+              ? kind === "microsoft365" && teams
+                ? "Microsoft Teams"
+                : titles[kind]
               : "Where is your data?"
       }
       onClose={onClose}
@@ -405,6 +445,7 @@ export function ConnectData({
               setConnected(null);
               setBound(null);
               setKind(null);
+              setTeams(false);
               // The picker's first kind takes the focus the panel had.
               requestAnimationFrame(() =>
                 document
@@ -491,6 +532,7 @@ export function ConnectData({
               onClick={() => {
                 setBound(null);
                 setKind(null);
+                setTeams(false);
               }}
             >
               ← All sources
@@ -520,8 +562,9 @@ export function ConnectData({
               <GatewaySourceForm onCreated={onCreated} onDone={done} />
             ) : (
               <ConnectionForm
-                key={kind}
+                key={kind + (teams ? ":teams" : "")}
                 kind={kind}
+                teams={teams}
                 setup={chosen.s3}
                 slack={chosen.slack}
                 // Where Helix's Slack app reads Slack, it is how Slack

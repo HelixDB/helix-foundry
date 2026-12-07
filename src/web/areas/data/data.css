@@ -712,6 +712,15 @@
   padding-left: 20px;
   list-style: decimal;
 }
+/* A guide step's action (Microsoft 365's Download Teams package), on a line
+   of its own under the step's text. */
+.connection-guide-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
 /* The connection form's fields are minimal.css inputs; its Selects match
    them. */
 .connect-data .hf-select-trigger {
