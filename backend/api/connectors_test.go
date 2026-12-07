@@ -1148,7 +1148,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "mongodb"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {

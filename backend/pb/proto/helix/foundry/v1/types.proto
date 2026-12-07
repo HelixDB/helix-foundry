@@ -328,6 +328,37 @@ message SnowflakeConnectorConfig {
   map<string, string> cursor_columns = 9;
 }
 
+// MongoDBConnectorConfig reads the collections of a MongoDB deployment
+// (self-hosted or Atlas) as tables, one per DATABASE.COLLECTION keyed by
+// _id, its columns the top-level fields of a sample of its documents.
+message MongoDBConnectorConfig {
+  // mongodb:// or mongodb+srv:// connection string. A password in it is
+  // taken out and kept as the password: the stored string, and every
+  // response, has none, and only the options Helix reads are kept.
+  string connection_string = 1;
+  // The user's password; write-only. Empty takes the connection string's,
+  // or on an update keeps the stored one.
+  string password = 2;
+  // Databases to read; empty reads the connection string's database when it
+  // names one, else every database the user may read.
+  repeated string databases = 3;
+  // Collections to sync, as DATABASE.COLLECTION; empty means every collection.
+  repeated string tables = 4;
+  // DATABASE.COLLECTION to a top-level field its application sets on every
+  // write (dates, timestamps or integers): where no change stream follows
+  // it, a change sync reads only documents past the field's last value.
+  map<string, string> cursor_fields = 5;
+  // Documents a collection's columns are inferred from, the first and last
+  // half by _id: 100 to 10,000; 0 means 1,000.
+  int32 sample_size = 6;
+  // PEM bundle trusted besides the system roots; needs TLS.
+  string ca = 7;
+  // Output only: the deployment is a replica set or sharded cluster whose
+  // change streams the user may open, so plans with log capture follow its
+  // collections by them.
+  bool change_streams = 8;
+}
+
 // SalesforceConnectorConfig reads a Salesforce org through the REST API,
 // signed in with the client credentials flow of an External Client App the
 // customer makes: its standard CRM objects (accounts, contacts, leads,
@@ -457,6 +488,7 @@ message ConnectorConfig {
     AtlassianConnectorConfig atlassian = 23;
     Microsoft365ConnectorConfig microsoft365 = 19;
     SharePointServerConnectorConfig sharepoint_server = 24;
+    MongoDBConnectorConfig mongodb = 31;
   }
 }
 

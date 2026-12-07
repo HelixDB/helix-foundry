@@ -662,6 +662,19 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, secret = "snowflake", strings.TrimSpace(sf.GetPrivateKey())
 		settings = connector.SnowflakeSettings{Account: sf.GetAccount(), User: sf.GetUser(), Role: sf.GetRole(), Warehouse: sf.GetWarehouse(),
 			Database: sf.GetDatabase(), Schemas: sf.GetSchemas(), Tables: sf.GetTables(), CursorColumns: sf.GetCursorColumns()}
+	case *foundryv1.ConnectorConfig_Mongodb:
+		m := k.Mongodb
+		uri, password, err := connector.MongoDBPassword(m.GetConnectionString())
+		if err != nil {
+			return nil, connector.Source{}, false, connectorError(context.Background(), err)
+		}
+		// A password is kept byte for byte, as a database's.
+		name, secret = "mongodb", m.GetPassword()
+		if secret == "" {
+			secret = password
+		}
+		settings = connector.MongoDBSettings{URI: uri, Databases: m.GetDatabases(), Tables: m.GetTables(), CursorFields: m.GetCursorFields(),
+			SampleSize: int(m.GetSampleSize()), CA: m.GetCa()}
 	case *foundryv1.ConnectorConfig_S3:
 		c := k.S3
 		s3 := connector.S3Settings{Bucket: c.GetBucket(), Prefix: c.GetPrefix(), Region: c.GetRegion(), Tables: c.GetTables()}
@@ -829,6 +842,15 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Snowflake{Snowflake: &foundryv1.SnowflakeConnectorConfig{
 			Account: s.Account, User: s.User, Role: s.Role, Warehouse: s.Warehouse, Database: s.Database,
 			Schemas: s.Schemas, Tables: s.Tables, CursorColumns: s.CursorColumns,
+		}}}, nil
+	case "mongodb":
+		var m connector.MongoDBSettings
+		if err := json.Unmarshal(settings, &m); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Mongodb{Mongodb: &foundryv1.MongoDBConnectorConfig{
+			ConnectionString: m.URI, Databases: m.Databases, Tables: m.Tables, CursorFields: m.CursorFields,
+			SampleSize: int32(m.SampleSize), Ca: m.CA, ChangeStreams: m.ChangeStreams,
 		}}}, nil
 	case "s3":
 		var s connector.S3Settings

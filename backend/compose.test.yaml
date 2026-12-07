@@ -1,6 +1,7 @@
 # The databases the tests use, where they look for them:
 #   docker compose -f compose.test.yaml up -d --wait
-#   HELIX_TEST_ROOT_DSN='root:helix@tcp(127.0.0.1:3307)/' HELIX_TEST_SQLSERVER=127.0.0.1:1434 go test ./...
+#   HELIX_TEST_ROOT_DSN='root:helix@tcp(127.0.0.1:3307)/' HELIX_TEST_SQLSERVER=127.0.0.1:1434 \
+#     HELIX_TEST_MONGODB=mongodb://helix:helix@127.0.0.1:27018/ go test ./...
 #   docker compose -f compose.test.yaml down -v
 services:
   # The store's and migrations' tests (HELIX_TEST_ROOT_DSN), and the MySQL
@@ -65,4 +66,30 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -P Helix-test-1 -Q 'SELECT 1' -b -o /dev/null"]
       interval: 3s
+      retries: 60
+
+  # The MongoDB connector's (HELIX_TEST_MONGODB=mongodb://helix:helix@127.0.0.1:27018/;
+  # its tests skip without it): a single-node replica set, for change
+  # streams, with sign-in on. The healthcheck initiates the set and makes
+  # the root user over the localhost exception, once.
+  mongodb:
+    image: mongo:8.0
+    ports: ["127.0.0.1:27018:27018"]
+    entrypoint: ["bash", "-c"]
+    command:
+      - head -c 756 /dev/urandom | base64 -w0 > /tmp/rs.key && chmod 400 /tmp/rs.key &&
+        exec mongod --replSet rs0 --keyFile /tmp/rs.key --port 27018 --bind_ip_all
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --port
+        - "27018"
+        - --quiet
+        - --eval
+        - >-
+          try { rs.status() } catch (e) { if (e.codeName !== 'Unauthorized') rs.initiate({_id: 'rs0', members: [{_id: 0, host: '127.0.0.1:27018'}]}) }
+          if (!db.hello().isWritablePrimary) quit(1);
+          try { db.getSiblingDB('admin').createUser({user: 'helix', pwd: 'helix', roles: ['root']}) } catch (e) {}
+      interval: 2s
       retries: 60

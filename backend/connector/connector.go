@@ -392,6 +392,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&sqlserverKind{guard: guard},
 		// A statement waits up to 45 seconds for its result before it is polled.
 		&snowflakeKind{base: endpoints.Snowflake, http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
+		newMongoDBKind(guard),
 		&salesforceKind{org: endpoints.Salesforce, http: guard.HTTPClient()},
 		// A site is the customer's, so its requests go through guard.
 		&atlassianKind{sites: endpoints.Atlassian, http: guard.HTTPClient()},

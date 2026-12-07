@@ -8763,6 +8763,9 @@
         },
         "sharepointServer": {
           "$ref": "#/definitions/v1SharePointServerConnectorConfig"
+        },
+        "mongodb": {
+          "$ref": "#/definitions/v1MongoDBConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -15698,6 +15701,54 @@
         }
       },
       "description": "Microsoft365ConnectorConfig reads a Microsoft 365 tenant through Microsoft\nGraph as the customer's own Entra app registration, under its application\npermissions: its SharePoint sites' document libraries and lists, each\nuser's OneDrive when on, its users and groups, and, with Teams on, the\nteams its Teams app was added to. PDFs, Office files (as PDFs) and text\nfiles are also documents, and so is each channel's day of Teams messages."
+    },
+    "v1MongoDBConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "connectionString": {
+          "type": "string",
+          "description": "mongodb:// or mongodb+srv:// connection string. A password in it is\ntaken out and kept as the password: the stored string, and every\nresponse, has none, and only the options Helix reads are kept."
+        },
+        "password": {
+          "type": "string",
+          "description": "The user's password; write-only. Empty takes the connection string's,\nor on an update keeps the stored one."
+        },
+        "databases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Databases to read; empty reads the connection string's database when it\nnames one, else every database the user may read."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Collections to sync, as DATABASE.COLLECTION; empty means every collection."
+        },
+        "cursorFields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "DATABASE.COLLECTION to a top-level field its application sets on every\nwrite (dates, timestamps or integers): where no change stream follows\nit, a change sync reads only documents past the field's last value."
+        },
+        "sampleSize": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Documents a collection's columns are inferred from, the first and last\nhalf by _id: 100 to 10,000; 0 means 1,000."
+        },
+        "ca": {
+          "type": "string",
+          "description": "PEM bundle trusted besides the system roots; needs TLS."
+        },
+        "changeStreams": {
+          "type": "boolean",
+          "description": "Output only: the deployment is a replica set or sharded cluster whose\nchange streams the user may open, so plans with log capture follow its\ncollections by them."
+        }
+      },
+      "description": "MongoDBConnectorConfig reads the collections of a MongoDB deployment\n(self-hosted or Atlas) as tables, one per DATABASE.COLLECTION keyed by\n_id, its columns the top-level fields of a sample of its documents."
     },
     "v1NotionConnectorConfig": {
       "type": "object",
