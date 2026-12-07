@@ -267,7 +267,7 @@ func (s *Service) FinishFoundryWorkflowRun(ctx context.Context, req *foundryv1.F
 	switch {
 	case r.AutomationRunID != nil:
 		return nil, foundryPrecondition(o.WorkspaceID, reasonWorkflowOfAutomation,
-			"this run records a workflow's run, which Foundry finishes when that run ends")
+			"this run records an agent's run, which Foundry finishes when that run ends")
 	case r.Finished != nil && r.Finished.Output == output && (input == nil || sameText(r.Input, input)):
 		return s.foundryWorkflowRunResponse(ctx, o.ID, r.WorkflowID, r.ID)
 	case r.Finished != nil:

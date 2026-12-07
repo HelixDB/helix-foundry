@@ -260,7 +260,7 @@ describe("a local install's request to be linked", () => {
 });
 
 describe("Helix's answer back on the local install", () => {
-  it("keeps the code and state, and bares Settings › Slack", () => {
+  it("keeps the code and state, and bares Connectors › Slack", () => {
     const storage = new Memory(),
       replace = vi.fn();
     expect(

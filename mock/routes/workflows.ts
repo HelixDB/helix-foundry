@@ -1122,7 +1122,7 @@ export const workflowRoutes: MockRoute[] = [
         return foundryPrecondition(
           s.m.workspaceId,
           "FOUNDRY_WORKFLOW_OF_AUTOMATION",
-          "this run records a workflow's run, which Foundry finishes when that run ends",
+          "this run records an agent's run, which Foundry finishes when that run ends",
         );
       if (r.status === "finished") {
         return r.output === output && (input === undefined || input === r.input)

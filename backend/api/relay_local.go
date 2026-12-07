@@ -23,7 +23,7 @@ import (
 // Hosted Helix serves none of it.
 
 // RelayLinker is a standalone install's link to Helix's relay, which the
-// owner's Settings › Slack drives. Its methods act on the install's one
+// owner's Connectors › Slack drives. Its methods act on the install's one
 // link, whichever workspace the call came from.
 type RelayLinker interface {
 	// Relay is the link as it stands.
@@ -44,7 +44,7 @@ type RelayLinker interface {
 	Unlink(ctx context.Context) error
 	// StartSlackInstall starts adding Helix's Slack app for the local
 	// workspace workspaceID, through Helix: Slack's page to send the owner
-	// to, which Helix finishes and sends back to Settings › Slack;
+	// to, which Helix finishes and sends back to Connectors › Slack;
 	// store.ErrNotFound while unlinked, and an error while a link the
 	// install forgot waits to be revoked at the same Helix.
 	StartSlackInstall(ctx context.Context, workspaceID string) (authorizeURL string, err error)
@@ -204,7 +204,7 @@ func (s *Service) SetFoundrySlackAccess(ctx context.Context, req *foundryv1.SetF
 	link, err := s.deps.DB.GetFoundrySlackLink(ctx, install.ID, slackUser)
 	switch {
 	case err == nil && link.Access == model.SlackFullAccess{}:
-		return nil, foundryPrecondition(ws, "FOUNDRY_SLACK_OWNER_LINK", "that is the owner's own Slack account, which unlinks from Settings › Slack")
+		return nil, foundryPrecondition(ws, "FOUNDRY_SLACK_OWNER_LINK", "that is the owner's own Slack account, which unlinks from Connectors › Slack")
 	case err != nil && !errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Errorf(codes.Internal, "read the Slack link: %v", err)
 	}
@@ -231,7 +231,7 @@ func (s *Service) SetFoundrySlackAccess(ctx context.Context, req *foundryv1.SetF
 	allowed, err := s.deps.DB.AllowFoundrySlackUser(ctx, install.ID, slackUser, userID)
 	switch {
 	case errors.Is(err, foundrystore.ErrConflict):
-		return nil, foundryPrecondition(ws, "FOUNDRY_SLACK_OWNER_LINK", "that is the owner's own Slack account, which unlinks from Settings › Slack")
+		return nil, foundryPrecondition(ws, "FOUNDRY_SLACK_OWNER_LINK", "that is the owner's own Slack account, which unlinks from Connectors › Slack")
 	case errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Error(codes.NotFound, "this workspace isn't connected to Slack")
 	case err != nil:

@@ -787,12 +787,12 @@ var proposalTitles = map[string]string{
 	"pin_dashboard":       "Pin or unpin a dashboard",
 	"publish_dashboard":   "Publish a dashboard at a public link",
 	"unpublish_dashboard": "Unpublish a dashboard",
-	"create_workflow":     "Set up a workflow",
-	"update_workflow":     "Change a workflow",
-	"pause_workflow":      "Pause a workflow",
-	"resume_workflow":     "Turn a workflow back on",
-	"delete_workflow":     "Delete a workflow",
-	"run_workflow":        "Run a workflow now",
+	"create_workflow":     "Set up an agent",
+	"update_workflow":     "Change an agent",
+	"pause_workflow":      "Pause an agent",
+	"resume_workflow":     "Turn an agent back on",
+	"delete_workflow":     "Delete an agent",
+	"run_workflow":        "Run an agent now",
 }
 
 // Proposal draws a bot's proposal in its thread, for everyone in it: its

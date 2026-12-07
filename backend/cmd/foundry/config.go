@@ -88,7 +88,7 @@ type LocalConfig struct {
 	// Assistant's helper's pair command names it when it isn't 8081.
 	MCPPort int `koanf:"mcp_port"`
 	// Relay is Helix's Slack relay, which the owner may link the install to
-	// in Settings › Slack: Slack reaches the install only through it.
+	// in Connectors › Slack: Slack reaches the install only through it.
 	Relay RelayConfig `koanf:"relay"`
 	// SecretsDir, when set, is the directory `foundry init-secrets` wrote
 	// the install's secrets to: the site token, the store's secret, the

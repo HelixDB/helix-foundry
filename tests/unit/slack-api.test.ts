@@ -197,7 +197,7 @@ describe("the page's state", () => {
   });
 });
 
-describe("a local install's Settings › Slack", () => {
+describe("a local install's Connectors › Slack", () => {
   it("is on this computer, by http, and nothing else", () => {
     expect(relayRedirect("http://localhost:3000/settings/slack")).toBe(
       "http://localhost:3000",
@@ -393,7 +393,7 @@ describe("adding the app", () => {
       returnTo: null,
     });
   });
-  it("sends a local install's back to its own Settings › Slack, and nowhere else", async () => {
+  it("sends a local install's back to its own Connectors › Slack, and nowhere else", async () => {
     for (const [returnTo, kept] of [
       ["http://localhost:3000/settings/slack", true],
       ["http://127.0.0.1/settings/slack", true],
@@ -446,7 +446,7 @@ describe("adding the app", () => {
       state: "s",
     });
     // Helix's own install, a state spent already, or the WFE out of reach:
-    // no way back but Helix's own Settings › Slack.
+    // no way back but Helix's own Connectors › Slack.
     for (const e of [
       refusal("FOUNDRY_SLACK_CANCELLED", { workspace_id: "ws" }),
       refusal("FOUNDRY_SLACK_INSTALL_EXPIRED"),

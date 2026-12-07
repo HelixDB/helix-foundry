@@ -292,7 +292,7 @@ describe("where an install returns", () => {
     expect(slackReturnTo("https://evil.example/")).toBeNull();
   });
 
-  it("returns to Settings › Slack by default, and nowhere else the WFE wouldn't name", () => {
+  it("returns to Connectors › Slack by default, and nowhere else the WFE wouldn't name", () => {
     expect(slackReturnTo(undefined)).toBe("/data/slack");
     expect(slackReturnTo("/settings/slack")).toBe("/data/slack");
     for (const p of [

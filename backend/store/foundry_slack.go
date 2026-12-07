@@ -417,7 +417,7 @@ WHERE install_id IN (` + installs + `) AND status IN ('queued', 'leased')`,
 
 // CreateFoundrySlackInstallState records an install the member userID
 // started for workspaceID: its state's SHA-256 (hex), live for ttl, and
-// where the site goes once Slack hands it back ("" for Settings › Slack;
+// where the site goes once Slack hands it back ("" for Connectors › Slack;
 // the caller checks it against its allowlist). ErrConflict when the hash is
 // taken.
 func (s *mysqlDB) CreateFoundrySlackInstallState(ctx context.Context, workspaceID, userID, stateHash, returnPath string, ttl time.Duration) error {

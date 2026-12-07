@@ -13,7 +13,7 @@ import { APP_ORIGIN, expect, signIn, test } from "./support/mock";
 // off, Connectors › Slack doesn't mention it.
 
 const MOCK = `http://127.0.0.1:${e2ePorts.mock}`;
-// The install's Settings › Slack: a port nothing listens on, answered here.
+// The install's Connectors › Slack: a port nothing listens on, answered here.
 const INSTALL = "http://localhost:3999",
   REDIRECT = `${INSTALL}/settings/slack`;
 const VERIFIER = "v".repeat(43),
@@ -39,7 +39,7 @@ const settingsPanel = (page: Page, title: string) =>
     .locator(".hf-panel")
     .filter({ has: page.getByRole("heading", { name: title, exact: true }) });
 
-/** Answers the install's Settings › Slack in place of the install. */
+/** Answers the install's Connectors › Slack in place of the install. */
 const answerAsInstall = (page: Page) =>
   page.route(`${INSTALL}/**`, (route) =>
     route.fulfill({ contentType: "text/html", body: "<p>The install</p>" }),

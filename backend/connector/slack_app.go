@@ -94,7 +94,7 @@ func (k *slackAppKind) DisplayName() string { return "Slack" }
 // Prepare is the Slack kind's: settings decide the credential.
 func (k *slackAppKind) Prepare(src Source) (json.RawMessage, error) { return k.poll.Prepare(src) }
 
-// Hint is empty: the app's install is the credential, shown in Settings › Slack.
+// Hint is empty: the app's install is the credential, shown in Connectors › Slack.
 func (k *slackAppKind) Hint(string) string { return "" }
 
 // Streams are the conversations, as the app keeps them. A day before the
