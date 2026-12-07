@@ -2000,7 +2000,7 @@ describe("testing and creating", () => {
         "SAP HANA refused the login; check the user and password, then test again",
     });
     expect(test(hana({ user: "FRESH_USER" })).message).toContain(
-      "initial password changed first",
+      "SAP HANA wants the user's password changed first",
     );
     expect(
       test(hana({ host: "closed.hana.prod-eu10.hanacloud.ondemand.com" }))

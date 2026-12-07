@@ -181,7 +181,7 @@ func TestSAPHanaConnectFailure(t *testing.T) {
 	}{
 		{sapHanaError{10, "authentication failed"}, "h.example.com", true, "SAP HANA refused the login; check the user and password"},
 		{fmt.Errorf("connect: %w", sapHanaError{416, "user is locked"}), "h.example.com", true, "SAP HANA has locked the user"},
-		{sapHanaError{414, "user is forced to change password"}, "h.example.com", false, "initial password changed first"},
+		{sapHanaError{414, "user is forced to change password"}, "h.example.com", true, "SAP HANA wants the user's password changed first"},
 		{sapHanaError{663, "user not allowed to connect from client"}, "h.example.com", false, "connect restrictions"},
 		{sapHanaError{4321, "only secure connections are allowed"}, "h.example.com", false, "choose Require TLS"},
 		{sapHanaError{591, "internal error"}, "h.example.com", false, "could not connect; check the host and the tenant database's SQL port"},

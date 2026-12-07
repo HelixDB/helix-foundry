@@ -4339,7 +4339,7 @@ function discoverSnowflake(
 
 // SAP HANA's words (connector/sap_hana.go): a password containing "bad" or
 // "wrong" is a login it refuses (the credential itself), a user containing
-// "fresh" one whose initial password must change first, an SAP HANA Cloud
+// "fresh" one whose password must change first (rejected too), an SAP HANA Cloud
 // host containing "closed" an instance whose allowed connections leave
 // Helix out, a host containing "selfsigned" a certificate that doesn't
 // verify, and a schema other than SALES holds no table the user can read
@@ -4374,9 +4374,12 @@ function discoverSapHana(
       rejected: true,
     };
   if (s.user!.toLowerCase().includes("fresh"))
-    return refused(
-      "SAP HANA wants the user's initial password changed first; sign in as the user once and set a new one, or ALTER USER … PASSWORD … NO FORCE_FIRST_PASSWORD_CHANGE, then test again",
-    );
+    return {
+      ...refused(
+        "SAP HANA wants the user's password changed first (a new user's, or one past its lifetime); set a new one with ALTER USER … PASSWORD … NO FORCE_FIRST_PASSWORD_CHANGE and DISABLE PASSWORD LIFETIME, then enter it here",
+      ),
+      rejected: true,
+    };
   const schemas = s.schemas || [],
     tables = (
       !schemas.length || schemas.includes("SALES")

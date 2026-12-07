@@ -265,7 +265,9 @@ const (
 
 // sapHanaConnectFailure words a failed connection for the customer. SAP
 // HANA says only "authentication failed" for a wrong user or password (why
-// is in its own audit log), so both are named. An SAP HANA Cloud instance
+// is in its own audit log), so both are named. A password SAP HANA wants
+// changed (a new user's, or one past its lifetime) is a rejected credential
+// too: syncs stop until a new one is entered. An SAP HANA Cloud instance
 // whose allowed connections leave Helix out closes the connection before
 // any answer, which reads as the network failing.
 func sapHanaConnectFailure(err error, host string) error {
@@ -277,7 +279,7 @@ func sapHanaConnectFailure(err error, host string) error {
 		case sapHanaUserLocked:
 			return rejectedCredential("SAP HANA", err, "SAP HANA has locked the user, after too many failed logins or by an administrator; unlock it (ALTER USER … RESET CONNECT ATTEMPTS, or ACTIVATE USER NOW), then test again")
 		case sapHanaPasswordChange:
-			return refused(err, "SAP HANA wants the user's initial password changed first; sign in as the user once and set a new one, or ALTER USER … PASSWORD … NO FORCE_FIRST_PASSWORD_CHANGE, then test again")
+			return rejectedCredential("SAP HANA", err, "SAP HANA wants the user's password changed first (a new user's, or one past its lifetime); set a new one with ALTER USER … PASSWORD … NO FORCE_FIRST_PASSWORD_CHANGE and DISABLE PASSWORD LIFETIME, then enter it here")
 		case sapHanaNotAllowed:
 			return refused(err, "SAP HANA doesn't allow the user to connect from Helix: its user group's connect restrictions leave Helix's address out")
 		case sapHanaTLSRequired:

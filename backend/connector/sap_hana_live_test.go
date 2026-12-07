@@ -372,11 +372,11 @@ func TestSAPHanaLive(t *testing.T) {
 		t.Logf("wrong password: %v", err)
 	})
 
-	t.Run("words a user whose initial password must change", func(t *testing.T) {
+	t.Run("words a user whose initial password must change as a rejected credential", func(t *testing.T) {
 		_, err := kind.Discover(ctx, prepare(t, as(map[string]any{"user": fresh}), password))
 		var authErr *AuthError
 		var refusedErr *RefusedError
-		if errors.As(err, &authErr) || !errors.As(err, &refusedErr) || !strings.Contains(refusedErr.Message, "initial password changed") {
+		if !errors.As(err, &authErr) || !errors.As(err, &refusedErr) || !strings.Contains(refusedErr.Message, "password changed first") {
 			t.Errorf("Discover = %v, want the password change named", err)
 		}
 		t.Logf("initial password: %v", err)
