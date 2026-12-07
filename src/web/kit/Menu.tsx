@@ -233,7 +233,8 @@ function placeAt(el: HTMLElement, x: number, y: number) {
  * list: in the top layer, its first item focused, the arrow keys, Home and
  * End moving through its items, Escape closing it and giving the focus back
  * to the element it was opened on, as choosing an item does; Tab, a click
- * outside it, the window resizing or the page scrolling close it. The
+ * outside it, the window resizing or a scroll that moves that element
+ * close it. The
  * caller holds whether it is open, and `onClose` closes it.
  */
 export function ContextMenu({
@@ -270,8 +271,10 @@ export function ContextMenu({
     const outside = (e: PointerEvent) => {
       if (!el.contains(e.target as Node)) onClose();
     };
+    // Only a scroll that moves the element it was opened on.
     const away = (e: Event) => {
-      if (!(e.target instanceof Node && el.contains(e.target))) onClose();
+      if (e.type === "resize" || (e.target as Node).contains?.(at.from))
+        onClose();
     };
     document.addEventListener("pointerdown", outside);
     window.addEventListener("resize", away);

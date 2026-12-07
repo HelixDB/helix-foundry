@@ -287,21 +287,11 @@ summary.ag-work-head:focus-visible {
   width: 1px;
   background: var(--hf-border);
 }
-/* An Analyst question's steps (ask.tsx), in its ask's place: the rail runs
-   on beside them. */
+/* An Analyst question's steps (ask.tsx), in its ask's place: each step's
+   mark on the rail where a step's dot would be. */
 .ag-rail-question {
-  position: relative;
   min-width: 0;
-  padding-left: 20px;
-}
-.ag-rail-question:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: -3px;
-  left: 6px;
-  width: 1px;
-  background: var(--hf-border);
+  animation: ag-step-in 240ms var(--hf-ease) both;
 }
 .ag-rail-question > .ak-calls {
   padding: 0;
@@ -411,6 +401,7 @@ summary.ag-work-head:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .ag-work-mark i,
   .ag-rail-step,
+  .ag-rail-question,
   .ag-rail-step.is-running .ag-rail-text {
     animation: none;
   }

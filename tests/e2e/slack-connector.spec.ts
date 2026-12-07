@@ -366,9 +366,13 @@ test("tags a Founder thread started in Slack", async ({ page }) => {
   await page.goto("/ask");
   const threads = page.getByRole("navigation", { name: "Threads" });
   await expect(
-    threads.getByRole("link", { name: /^What ontologies do I have\?/ }),
-  ).toContainText("Slack");
+    threads
+      .getByRole("link", { name: /^What ontologies do I have\?/ })
+      .getByRole("img", { name: "Slack" }),
+  ).toBeVisible();
   await expect(
-    threads.getByRole("link", { name: /^Which loads are current\?/ }),
-  ).not.toContainText("Slack");
+    threads
+      .getByRole("link", { name: /^Which loads are current\?/ })
+      .getByRole("img", { name: "Slack" }),
+  ).toHaveCount(0);
 });
