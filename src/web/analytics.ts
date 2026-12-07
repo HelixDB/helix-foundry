@@ -76,14 +76,13 @@ export type GenerationSource = "ai" | "sample";
 export type RevisionMode = "preview" | "save";
 
 /**
- * Where a sync was queued: a connection's page, the Data explorer, the
- * ontology's source picker, an API source's page, the first sync a new
+ * Where a sync was queued: a connection's page, the ontology's source
+ * picker, an API source's page, the first sync a new
  * connection starts with, the sample's database, or GitHub's return once
  * Helix Foundry's GitHub App is installed.
  */
 export type SyncFrom =
   | "connection"
-  | "tree"
   | "setup"
   | "api_source"
   | "created"
@@ -458,7 +457,7 @@ export type AnalyticsEvents = {
   slack_linked: undefined;
   slack_link_refused: { reason: SlackLinkFailure };
   slack_disconnected: undefined;
-  // Settings › Slack's mode: each linked person as themselves, or the
+  // Connectors › Slack's mode: each linked person as themselves, or the
   // shared bot (turned on or off by an owner or admin).
   slack_mode_changed: { mode: "per_person" | "bot" };
   // What the shared bot reads: the whole workspace, or the sources chosen.

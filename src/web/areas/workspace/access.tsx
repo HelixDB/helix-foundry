@@ -821,7 +821,7 @@ function AgentsPanel({
   const { id, notify } = useWorkspace(),
     qc = useQueryClient();
   const keys = useQuery(keysQuery(id));
-  // Helix Foundry's Slack bot's key: turned off in Settings › Slack, not
+  // Helix Foundry's Slack bot's key: turned off in Connectors › Slack, not
   // revoked here.
   const slack = useQuery({ ...slackQuery(id), retry: false }).data;
   const botMode =
@@ -913,8 +913,8 @@ function AgentsPanel({
                   k.id === bot
                     ? [
                         botMode?.scope === "workspace"
-                          ? "Helix Foundry’s shared bot in Slack reads everything in this workspace, whatever this key is given; Settings › Slack limits it to its sources. Turn bot mode off there to retire it."
-                          : "Helix Foundry’s shared bot in Slack reads what this key is given. Turn bot mode off in Settings › Slack to retire it.",
+                          ? "Helix Foundry’s shared bot in Slack reads everything in this workspace, whatever this key is given; Connectors › Slack limits it to its sources. Turn bot mode off there to retire it."
+                          : "Helix Foundry’s shared bot in Slack reads what this key is given. Turn bot mode off in Connectors › Slack to retire it.",
                       ]
                     : undefined
                 }
@@ -941,9 +941,9 @@ function AgentsPanel({
                       <ButtonLink
                         size="sm"
                         variant="ghost"
-                        to={paths.settings("slack")}
+                        to={paths.dataCategory("slack")}
                       >
-                        Settings › Slack
+                        Connectors › Slack
                       </ButtonLink>
                     ) : (
                       <Button

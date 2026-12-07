@@ -67,7 +67,7 @@ import {
 //
 // Slack, where the kind carries its setup (`slack`, hosted with
 // foundry.slack.feed on), opens on a choice: Helix's Slack app, through the
-// workspace's install of it (Settings › Slack), or the customer's own app's
+// workspace's install of it (Connectors › Slack), or the customer's own app's
 // token, which reads its full history at once. The app side has no test:
 // it adds the app (or adds it again for what it lacks), or names the
 // connection that reads the Slack workspace already, else binds once an
@@ -616,7 +616,7 @@ export function ConnectionForm({
                     ) : (
                       <p className="muted small">
                         An owner or admin of this workspace adds it from
-                        Settings › Slack.
+                        Connectors › Slack.
                       </p>
                     )}
                     {installError && (
@@ -631,7 +631,7 @@ export function ConnectionForm({
             {slackApp && step?.kind === "ready" && (
               <p className="span2 small">
                 Reads <strong>{step.team}</strong> through Helix Foundry, the
-                app added in Settings › Slack.
+                app added in Connectors › Slack.
                 {editing &&
                   !storedApp &&
                   " Your token keeps syncing until Helix Foundry has read the history."}

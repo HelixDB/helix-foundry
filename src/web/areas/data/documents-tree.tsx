@@ -1,30 +1,55 @@
-import { useState, type DragEvent, type ReactNode } from "react";
 import {
-  SortableContext,
-  verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { Link, useLocation } from "react-router-dom";
 import {
+  useInfiniteQuery,
+  useIsFetching,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  ChevronLeft,
+  ChevronRight,
   FileText,
   FolderInput,
   FolderPlus,
+  MoreHorizontal,
   NotebookPen,
   Trash2,
   Upload,
 } from "lucide-react";
 import type { FoundryDocument, FoundryDocumentSet } from "../../../shared/wfe";
-import { relative } from "../../api";
+import { number, relative } from "../../api";
 import { paths } from "../../paths";
-import { useAction, useWorkspace } from "../../ui";
+import { RefreshFailed, canManage, useAction, useWorkspace } from "../../ui";
 import {
+  Button,
   ConfirmDialog,
+  DropdownMenu,
   IconButton,
   MenuItem,
+  SearchInput,
+  Skeleton,
+  SkeletonText,
   StatusDot,
+  SourceLogo,
   cx,
+  formatDate,
   plural,
+  useStoredState,
 } from "../../kit";
 import {
   deleteDocumentSet,
+  documentQueries,
+  documentSetQueries,
   renameDocument,
   updateDocumentSet,
 } from "../documents/documents-api";
@@ -37,252 +62,436 @@ import {
   fileReadLabel,
   formatBytes,
   readersText,
+  setLabel,
   setNameProblem,
 } from "../documents/model";
 import { MoveDialog, SetDialog, useOntologyNames } from "../documents/sets";
-import {
-  FolderRow,
-  RowMenu,
-  rowLevel,
-  useArranging,
-  useRow,
-  useTreeItem,
-} from "./arrange";
+import { connectorsQuery } from "./data-api";
 import { InlineName } from "./inline-name";
-import { MAX_FOLDER_NAME, type DocumentsNode, type RootKey } from "./layout";
-import type { SetFolder } from "./model";
+import {
+  documentFolders,
+  documentOf,
+  rowKeyAction,
+  treeRows,
+  type SetFolder,
+} from "./model";
+import { useDataUpload } from "./upload";
 
-// The Data explorer's documents/ folder: a folder per document set, each
-// with its documents, in the layout's order. A document opens its page.
-// Owners and admins create a set, rename one or a document in place,
-// describe a set, delete an empty one, and upload into a set with its
-// button or by dropping files on it (./upload.tsx; files dropped anywhere
-// else in the explorer go to the default set, which lights up). They
-// rename documents/ in place, and move it, a set among the sets or a
-// document within its set by its grip; the grip's menu moves a document to
-// another set (the WFE's move). Folders open and close like the kinds'
-// (`isOpen`, `toggle`, keyed "documents" and "set:<id>").
+// The Documents panel: the workspace's documents as a file system, beside
+// the Documents pages (/data/documents and a document's page). Under a way
+// back to the Connectors list, its head links the Documents page and holds
+// Upload documents and New set; a filter, then the tree: the sets people
+// made, each a folder of its uploads, then the connections' own sets
+// ("Granola / Notes"), which page their documents in once opened (50 at a
+// time, newest first). A document opens its page, its row marked
+// (aria-current) and its set opened each time the URL changes. Closed sets
+// are remembered per browser (foundry.data.closed; a connection's start
+// closed, those opened in foundry.data.opened).
+//
+// It is a tree as in an IDE: one Tab stop (the row last focused, else the
+// page's, else the first; only that row's buttons are in the Tab order),
+// the arrow keys, Home and End move between rows and open and close sets,
+// Enter opens a row and F2 renames it. Owners and admins rename a set or a
+// document in place (./inline-name.tsx), describe a set, delete an empty
+// one, upload into one with its button or by dropping files on it (files
+// dropped anywhere else go to the default set: ./upload.tsx), and move a
+// document by dragging it onto another set people made, or with its menu
+// (both through the Move dialog, which warns what it breaks). A
+// connection's sets are read-only. Members see the tree only.
+//
+// It reads everything from the URL and the query cache, so it sits outside
+// the page's routes; `onNavigate` runs on every link it follows (a phone's
+// drawer closes on it).
 
-/** Drop handlers for a set: files dropped on it go into it. */
-type DropOnto = (setId: string) => {
-  onDragOver?: (e: DragEvent) => void;
-  onDrop?: (e: DragEvent) => void;
-};
+/** What a dragged document row carries. */
+const DOCUMENT_DRAG = "application/x-foundry-document";
+const carriesDocument = (e: DragEvent) =>
+  [...(e.dataTransfer?.types || [])].includes(DOCUMENT_DRAG);
 
-export function DocumentsFolder({
-  node,
-  rootKeys,
-  rename,
-  sets,
-  count,
-  isOpen,
-  toggle,
-  manage,
-  over,
-  onto,
-  onChoose,
-  status,
-}: {
-  node: DocumentsNode;
-  rootKeys: RootKey[];
-  // documents/ can be renamed: an owner or admin, every list read and a
-  // layout this site knows.
-  rename: boolean;
-  // Every set, for names a rename can't take.
-  sets: readonly FoundryDocumentSet[];
-  // The workspace's documents.
-  count: number;
-  // Whether a folder (its key) shows what it holds: a filter opens all.
-  isOpen: (key: string) => boolean;
-  toggle: (key: string) => void;
-  manage: boolean;
-  // The folder a drag of files is over: a set's id, or "documents".
-  over: string | null;
-  onto: DropOnto;
-  onChoose: (setId?: string) => void;
-  // Shown in place of the sets while they load or failed to.
-  status?: ReactNode;
-}) {
-  const { on, change } = useArranging(),
-    row = useRow("documents", {
-      type: "root",
-      key: "documents",
-      name: node.name,
-    });
-  const [creating, setCreating] = useState(false);
-  const open = isOpen("documents"),
-    item = useTreeItem("documents", 1, open),
-    folders = node.sets,
-    setIds = folders.map((f) => f.set.id);
+/** Indents a row (or a note in a set) to its level, with its guides. */
+const rowLevel = (level: number) => ({ "--dt-level": level }) as CSSProperties;
+
+export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
+  const { id, role } = useWorkspace(),
+    manage = canManage(role),
+    { pathname } = useLocation(),
+    qc = useQueryClient();
+  const sets = useQuery(documentSetQueries.list(id)),
+    documents = useQuery(documentQueries.workspace(id)),
+    files = useDataUpload();
+  const [search, setSearch] = useState(""),
+    [creating, setCreating] = useState(false),
+    term = search.trim();
+  // A drag of a document over a set it may move to, and the move a drop
+  // opens.
+  const [dragOver, setDragOver] = useState<string | null>(null),
+    [moving, setMoving] = useState<{
+      document: FoundryDocument;
+      into: string;
+    } | null>(null);
+  const setList = sets.data || [],
+    folders = documentFolders(setList, documents.data || [], term);
+  // People's sets start open, a connection's closed (they read their
+  // documents once opened). A filter opens every set people made.
+  const [closedText, setClosedText] = useStoredState("foundry.data.closed", ""),
+    [openedText, setOpenedText] = useStoredState("foundry.data.opened", ""),
+    closed = new Set(closedText.split(",").filter(Boolean)),
+    opened = new Set(openedText.split(",").filter(Boolean)),
+    own = new Set(setList.flatMap((s) => (s.connector ? [`set:${s.id}`] : []))),
+    isOpen = (key: string) =>
+      own.has(key) ? opened.has(key) : !!term || !closed.has(key),
+    toggle = (key: string) => {
+      if (term && !own.has(key)) return;
+      const [held, save] = own.has(key)
+        ? [opened, setOpenedText]
+        : [closed, setClosedText];
+      const next = new Set(held);
+      if (!next.delete(key)) next.add(key);
+      save([...next].join(","));
+    };
+
+  // The page's document: its row, and its set opened once each time the URL
+  // changes (once the document says its set), so a set closed afterwards
+  // stays closed.
+  const selectedId = documentOf(pathname),
+    selected = useQuery({
+      ...documentQueries.workspaceDocument(id, selectedId || ""),
+      enabled: !!selectedId,
+    }),
+    holding = selected.data?.document.setId,
+    current = selectedId ? `d:${selectedId}` : null,
+    revealed = useRef({ pathname: "", done: false });
+  useEffect(() => {
+    if (revealed.current.pathname !== pathname)
+      revealed.current = { pathname, done: false };
+    if (revealed.current.done || !holding || !sets.data) return;
+    revealed.current.done = true;
+    const key = `set:${holding}`;
+    if (own.has(key) ? !opened.has(key) : closed.has(key)) toggle(key);
+  }, [pathname, holding, !!sets.data]);
+
+  // The rows as shown, for the keyboard: a connection's set's documents as
+  // far as they are read (reading a page re-renders the tree).
+  useIsFetching({ queryKey: [id, "document-sets"] });
+  const rows = treeRows(folders, isOpen, (setId) =>
+      (
+        qc.getQueryData(documentQueries.set(id, setId).queryKey)?.pages || []
+      ).flatMap((p) => p.documents || []),
+    ),
+    shown = (key: string | null) =>
+      key !== null && rows.some((r) => r.key === key);
+  const [active, setActive] = useState<string | null>(null),
+    tabStop = shown(active)
+      ? active
+      : shown(current)
+        ? current
+        : (rows[0]?.key ?? null);
+  const body = useRef<HTMLUListElement>(null);
+  // Tab reaches the buttons of that row only: the kit's buttons and menus
+  // take no tabIndex, so it is set here, after each render.
+  useLayoutEffect(() => {
+    for (const button of body.current?.querySelectorAll<HTMLElement>(
+      "[role=treeitem] > .dt-row button",
+    ) || [])
+      button.tabIndex =
+        button.closest<HTMLElement>("[role=treeitem]")?.dataset.row === tabStop
+          ? 0
+          : -1;
+  });
+  const onKeyDown = (e: KeyboardEvent) => {
+    const item = e.target as HTMLElement;
+    if (
+      item.getAttribute("role") !== "treeitem" ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey
+    )
+      return;
+    const action = rowKeyAction(rows, item.dataset.row || "", e.key);
+    if (!action) return;
+    e.preventDefault();
+    const inRow = (selector: string) =>
+      item.querySelector<HTMLElement>(`:scope > .dt-row ${selector}`);
+    switch (action.type) {
+      case "focus":
+        return body.current
+          ?.querySelector<HTMLElement>(`[data-row="${CSS.escape(action.key)}"]`)
+          ?.focus();
+      case "toggle":
+        return toggle(action.key);
+      case "open": {
+        const link = inRow(".dt-link");
+        return link ? link.click() : toggle(action.key);
+      }
+      case "rename":
+        return inRow(".dt-rename")?.click();
+    }
+  };
+  const treeItem = (key: string, level: number, open?: boolean) => ({
+    role: "treeitem",
+    "data-row": key,
+    "aria-level": level,
+    "aria-expanded": open,
+    "aria-current": current === key ? ("page" as const) : undefined,
+    tabIndex: tabStop === key ? 0 : -1,
+  });
+
+  // A set people made takes dropped files (an upload into it) and a
+  // dragged document of another set (a move into it, through the dialog).
+  const dropOnto = (s: FoundryDocumentSet) => {
+    if (s.connector || !manage) return {};
+    const upload = files.onto(s.id);
+    return {
+      onDragOver: (e: DragEvent) => {
+        if (!carriesDocument(e)) return upload.onDragOver?.(e);
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+        if (dragOver !== s.id) setDragOver(s.id);
+      },
+      onDragLeave: (e: DragEvent) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+          setDragOver(null);
+      },
+      onDrop: (e: DragEvent) => {
+        if (!carriesDocument(e)) return upload.onDrop?.(e);
+        e.preventDefault();
+        e.stopPropagation();
+        setDragOver(null);
+        const d = documents.data?.find(
+          (x) => x.id === e.dataTransfer.getData(DOCUMENT_DRAG),
+        );
+        if (d && d.setId !== s.id) setMoving({ document: d, into: s.id });
+      },
+    };
+  };
+
+  const failed = !sets.data || !documents.data;
   return (
-    <li
-      ref={row.ref}
-      style={row.style}
-      className={cx(
-        "dt-node",
-        over === "documents" && "is-over",
-        row.dragging && "is-dragging",
-      )}
-      aria-label={node.name}
-      {...item}
+    <div
+      className="dx"
+      {...files.surface}
+      onClick={(e) => {
+        if ((e.target as Element).closest("a")) onNavigate?.();
+      }}
     >
-      <FolderRow
-        level={1}
-        toggle={() => toggle("documents")}
-        count={count}
-        name={
-          <InlineName
-            name={node.name}
-            label={`${node.name} folder`}
-            manage={rename}
-            maxLength={MAX_FOLDER_NAME * 2}
-            save={async (name) =>
-              change({ type: "rename", key: "documents", name })
-            }
-          />
-        }
-        menu={
-          on && (
-            <RowMenu
-              rowId="documents"
-              label={`${node.name} folder actions`}
-              handle={row.handle}
-              id="documents"
-              siblings={rootKeys}
-              move={(before) =>
-                change({ type: "move-root", key: "documents", before })
-              }
+      <Link to={paths.data()} className="dx-back">
+        <ChevronLeft size={15} aria-hidden />
+        Connectors
+      </Link>
+      <div className="dx-head">
+        <Link
+          to={paths.dataDocuments()}
+          className="dx-title"
+          aria-current={pathname === paths.dataDocuments() ? "page" : undefined}
+        >
+          <FileText size={15} aria-hidden />
+          Documents
+        </Link>
+        {manage && (
+          <span className="dx-actions">
+            <IconButton
+              icon={Upload}
+              label="Upload documents"
+              size="sm"
+              disabled={!files.ready}
+              onClick={() => files.choose()}
             />
-          )
-        }
-        actions={
-          manage && (
             <IconButton
               icon={FolderPlus}
               label="New set"
               size="sm"
-              variant="ghost"
+              disabled={!sets.data}
               onClick={() => setCreating(true)}
             />
-          )
-        }
+          </span>
+        )}
+      </div>
+      <SearchInput
+        className="dx-filter"
+        value={search}
+        onChange={setSearch}
+        label="Filter documents"
+        placeholder="Filter"
       />
-      {open && (
-        <SortableContext
-          items={setIds.map((id) => `set:${id}`)}
-          strategy={verticalListSortingStrategy}
+      {files.chooser}
+      {files.list}
+      {sets.data && <RefreshFailed query={sets} />}
+      {sets.isPending || documents.isPending ? (
+        <div className="dx-loading" aria-busy="true">
+          {Array.from({ length: 4 }, (_, i) => (
+            <Skeleton key={i} height={22} />
+          ))}
+        </div>
+      ) : failed ? (
+        <p className="dt-note">
+          <span role="alert">
+            Couldn’t load the documents:{" "}
+            {(sets.error || documents.error)?.message}
+          </span>{" "}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              void sets.refetch();
+              void documents.refetch();
+            }}
+          >
+            Retry
+          </Button>
+        </p>
+      ) : !folders.length ? (
+        <p className={cx("dx-none", files.over === "documents" && "is-over")}>
+          {term ? (
+            `No sets or documents match “${term}”.`
+          ) : manage ? (
+            <>
+              No documents yet. Drop {FORMAT_NAMES} files here, or{" "}
+              <button
+                type="button"
+                className="dc-drop-choose"
+                onClick={() => files.choose()}
+              >
+                choose files
+              </button>
+              .
+            </>
+          ) : (
+            "No documents yet. An owner or admin can upload them."
+          )}
+        </p>
+      ) : (
+        <ul
+          ref={body}
+          role="tree"
+          aria-label="Documents"
+          className="dt-tree dx-body"
+          onKeyDown={onKeyDown}
+          onFocus={(e) => {
+            const row = (e.target as Element).closest<HTMLElement>(
+              "[role=treeitem]",
+            );
+            if (row?.dataset.row) setActive(row.dataset.row);
+          }}
+          onClick={(e) => {
+            // A click on a row (its link included) leaves the focus on it,
+            // for the arrow keys.
+            const target = e.target as Element;
+            if (target.closest("button, input, dialog")) return;
+            target
+              .closest<HTMLElement>("[role=treeitem]")
+              ?.focus({ preventScroll: true });
+          }}
         >
-          <ul role="group" className="dt-group">
-            {status ??
-              (!folders.length ? (
-                <li role="none" className="dt-empty" style={rowLevel(2)}>
-                  {manage ? (
-                    <>
-                      No documents yet. Drop {FORMAT_NAMES} files here, or{" "}
-                      <button
-                        type="button"
-                        className="dc-drop-choose"
-                        onClick={() => onChoose()}
-                      >
-                        choose files
-                      </button>
-                      .
-                    </>
-                  ) : (
-                    "No documents yet. An owner or admin can upload them."
-                  )}
-                </li>
-              ) : (
-                folders.map((f) => (
-                  <SetItem
-                    key={f.set.id}
-                    folder={f}
-                    siblings={setIds}
-                    sets={sets}
-                    open={isOpen(`set:${f.set.id}`)}
-                    toggle={() => toggle(`set:${f.set.id}`)}
-                    manage={manage}
-                    over={over === f.set.id}
-                    onto={onto}
-                    onChoose={onChoose}
-                  />
-                ))
-              ))}
-          </ul>
-        </SortableContext>
+          {folders.map((f) => (
+            <SetItem
+              key={f.set.id}
+              folder={f}
+              sets={setList}
+              open={isOpen(`set:${f.set.id}`)}
+              toggle={() => toggle(`set:${f.set.id}`)}
+              manage={manage}
+              over={files.over === f.set.id || dragOver === f.set.id}
+              drop={dropOnto(f.set)}
+              onChoose={files.choose}
+              treeItem={treeItem}
+              onMove={(document) => setMoving({ document, into: "" })}
+            />
+          ))}
+        </ul>
       )}
-      {creating && <SetDialog sets={sets} onClose={() => setCreating(false)} />}
-    </li>
+      {creating && (
+        <SetDialog sets={setList} onClose={() => setCreating(false)} />
+      )}
+      {moving && (
+        <MoveDialog
+          document={moving.document}
+          into={moving.into}
+          onClose={() => setMoving(null)}
+        />
+      )}
+    </div>
   );
 }
 
+type TreeItemProps = (
+  key: string,
+  level: number,
+  open?: boolean,
+) => Record<string, unknown>;
+
 // A set: its name (renamed in place; what it holds and which ontologies
-// read it in the name's tooltip), how many documents it holds, and Upload,
-// Describe and Delete while hovered or focused.
+// read it in the name's tooltip), how many documents it holds, and, for one
+// people made, Upload, Describe and Delete while hovered or focused. A
+// connection's set shows its logo and pages its documents in once open.
 function SetItem({
   folder: { set: s, documents },
-  siblings,
   sets,
   open,
   toggle,
   manage,
   over,
-  onto,
+  drop,
   onChoose,
+  treeItem,
+  onMove,
 }: {
   folder: SetFolder;
-  // The sets' ids in the tree's order.
-  siblings: string[];
   sets: readonly FoundryDocumentSet[];
   open: boolean;
   toggle: () => void;
   manage: boolean;
   over: boolean;
-  onto: DropOnto;
+  drop: Record<string, unknown>;
   onChoose: (setId?: string) => void;
+  treeItem: TreeItemProps;
+  onMove: (document: FoundryDocument) => void;
 }) {
   const { id } = useWorkspace(),
     action = useAction(),
     name = useOntologyNames(),
-    { on, change } = useArranging(),
-    row = useRow(`set:${s.id}`, {
-      type: "set",
-      id: s.id,
-      name: s.name || s.id,
-    }),
-    item = useTreeItem(`set:${s.id}`, 2, open);
+    kind = useQuery({
+      ...connectorsQuery(id),
+      enabled: !!s.connector,
+    }).data?.connectors?.find((c) => c.id === s.connector?.connectorId)?.kind;
   const [editing, setEditing] = useState(false),
     [deleting, setDeleting] = useState(false);
-  const label = s.name || s.id,
-    held = s.documents ?? documents.length;
-  const docIds = documents.map((d) => d.id);
+  const label = setLabel(s),
+    held = s.documents ?? documents.length,
+    max = s.connector?.maxDocuments,
+    hint = [
+      plural(held, "document"),
+      // At its cap, older ones at the source aren't here.
+      max && held >= max ? `Keeps the newest ${number(max)}` : "",
+      readersText(label, s.readBy || [], name),
+      s.description,
+    ]
+      .filter(Boolean)
+      .join("\n");
   return (
     <li
-      ref={row.ref}
-      style={row.style}
-      className={cx(
-        "dt-node",
-        over && "is-over",
-        row.dragging && "is-dragging",
-      )}
+      className={cx("dt-node", over && "is-over")}
       aria-label={label}
-      {...item}
-      {...onto(s.id)}
+      {...treeItem(`set:${s.id}`, 1, open)}
+      {...drop}
     >
-      <FolderRow
-        level={2}
-        toggle={toggle}
-        count={held}
-        name={
+      <div
+        className="dt-row dt-folder-row"
+        style={rowLevel(1)}
+        onClick={(e) => {
+          if (!(e.target as Element).closest("button, input, a")) toggle();
+        }}
+      >
+        <ChevronRight size={14} className="dt-chevron" aria-hidden />
+        {kind && <SourceLogo source={kind} size={16} />}
+        {s.connector ? (
+          <span className="dt-name" title={[label, hint].join("\n")}>
+            {label}
+          </span>
+        ) : (
           <InlineName
             name={label}
-            hint={[
-              plural(held, "document"),
-              readersText(label, s.readBy || [], name),
-              s.description,
-            ]
-              .filter(Boolean)
-              .join("\n")}
+            hint={hint}
             manage={manage}
             maxLength={MAX_SET_NAME * 2}
             check={(value) => setNameProblem(value, sets, s.id)}
@@ -293,77 +502,62 @@ function SetItem({
               )
             }
           />
-        }
-        menu={
-          on && (
-            <RowMenu
-              rowId={`set:${s.id}`}
-              label={`${label} set actions`}
-              handle={row.handle}
-              id={s.id}
-              siblings={siblings}
-              move={(before) => change({ type: "move-set", id: s.id, before })}
+        )}
+        <span className="dt-count">{held}</span>
+        {manage && !s.connector && (
+          <span className="dt-row-actions">
+            <IconButton
+              icon={Upload}
+              label={`Upload into ${label}`}
+              size="sm"
+              variant="ghost"
+              onClick={() => onChoose(s.id)}
             />
-          )
-        }
-        actions={
-          manage && (
-            <>
-              <IconButton
-                icon={Upload}
-                label={`Upload into ${label}`}
-                size="sm"
-                variant="ghost"
-                onClick={() => onChoose(s.id)}
-              />
-              <IconButton
-                icon={NotebookPen}
-                label={`Describe ${label}`}
-                size="sm"
-                variant="ghost"
-                onClick={() => setEditing(true)}
-              />
-              <IconButton
-                icon={Trash2}
-                label={`Delete ${label}`}
-                title={
-                  held
-                    ? "Move or delete its documents to delete it"
-                    : `Delete ${label}`
-                }
-                size="sm"
-                variant="ghost"
-                disabled={held > 0 || action.pending}
-                onClick={() => setDeleting(true)}
-              />
-            </>
-          )
-        }
-      />
+            <IconButton
+              icon={NotebookPen}
+              label={`Describe ${label}`}
+              size="sm"
+              variant="ghost"
+              onClick={() => setEditing(true)}
+            />
+            <IconButton
+              icon={Trash2}
+              label={`Delete ${label}`}
+              title={
+                held
+                  ? "Move or delete its documents to delete it"
+                  : `Delete ${label}`
+              }
+              size="sm"
+              variant="ghost"
+              disabled={held > 0 || action.pending}
+              onClick={() => setDeleting(true)}
+            />
+          </span>
+        )}
+      </div>
       {open && (
-        <SortableContext
-          items={docIds.map((d) => `d:${d}`)}
-          strategy={verticalListSortingStrategy}
-        >
-          <ul role="group" className="dt-group">
-            {documents.length ? (
-              documents.map((d) => (
-                <DocumentItem
-                  key={d.id}
-                  document={d}
-                  siblings={docIds}
-                  manage={manage}
-                />
-              ))
-            ) : (
-              <li role="none" className="dt-empty" style={rowLevel(3)}>
-                {manage
-                  ? "Empty. Drop files here to upload them into it."
-                  : "Empty."}
-              </li>
-            )}
-          </ul>
-        </SortableContext>
+        <ul role="group" className="dt-group">
+          {s.connector ? (
+            <ConnectorDocuments set={s} treeItem={treeItem} />
+          ) : documents.length ? (
+            documents.map((d) => (
+              <DocumentItem
+                key={d.id}
+                document={d}
+                manage={manage}
+                treeItem={treeItem}
+                onMove={() => onMove(d)}
+              />
+            ))
+          ) : (
+            <Note>
+              {manage
+                ? "Empty. Drop files here to upload them into it."
+                : "Empty."}
+            </Note>
+          )}
+        </ul>
       )}
       {editing && (
         <SetDialog set={s} sets={sets} onClose={() => setEditing(false)} />
@@ -389,62 +583,130 @@ function SetItem({
   );
 }
 
-// One document: its name (renamed in place; its size, when it was uploaded
-// and, for a table file, its rows in the name's tooltip), and a dot when
-// its upload didn't finish or it couldn't be read. It opens its page.
-function DocumentItem({
-  document: d,
-  siblings,
-  manage,
+/** A line in a set where its documents would be. */
+const Note = ({ children }: { children: ReactNode }) => (
+  <li role="none" className="dt-empty" style={rowLevel(2)}>
+    {children}
+  </li>
+);
+
+// A connection's set's documents, newest first, 50 at a time; Show more
+// reads the next 50. Its connection's syncs alone rename, move or delete
+// them.
+function ConnectorDocuments({
+  set: s,
+  treeItem,
 }: {
-  document: FoundryDocument;
-  // Its set's documents' ids in the tree's order.
-  siblings: string[];
-  manage: boolean;
+  set: FoundryDocumentSet;
+  treeItem: TreeItemProps;
 }) {
   const { id } = useWorkspace(),
-    action = useAction(),
-    { on, change } = useArranging(),
-    row = useRow(`d:${d.id}`, {
-      type: "document",
-      id: d.id,
-      setId: d.setId || "",
-      name: d.name || d.id,
-    }),
-    item = useTreeItem(`d:${d.id}`, 3);
-  const [moving, setMoving] = useState(false);
+    documents = useInfiniteQuery(documentQueries.set(id, s.id)),
+    shown = documents.data?.pages.flatMap((p) => p.documents || []) || [];
+  return (
+    <>
+      {documents.isPending ? (
+        <Note>
+          <SkeletonText lines={2} />
+        </Note>
+      ) : documents.isError && !shown.length ? (
+        <Note>
+          <span role="alert">
+            Couldn’t load its documents: {documents.error.message}
+          </span>{" "}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => void documents.refetch()}
+          >
+            Retry
+          </Button>
+        </Note>
+      ) : !shown.length ? (
+        <Note>Empty.</Note>
+      ) : (
+        shown.map((d) => {
+          const name = d.name || d.id;
+          return (
+            <li
+              key={d.id}
+              className="dt-node"
+              aria-label={name}
+              {...treeItem(`d:${d.id}`, 2)}
+            >
+              <div className="dt-row" style={rowLevel(2)}>
+                <span className="dt-twist" aria-hidden />
+                <FileText size={14} className="dt-icon" aria-hidden />
+                <Link
+                  to={paths.dataDocument(d.id)}
+                  className="dt-link"
+                  title={[
+                    name,
+                    [
+                      formatBytes(d.sizeBytes),
+                      d.source?.at && formatDate(d.source.at),
+                    ]
+                      .filter(Boolean)
+                      .join(" · "),
+                  ].join("\n")}
+                  tabIndex={-1}
+                >
+                  {name}
+                </Link>
+              </div>
+            </li>
+          );
+        })
+      )}
+      {documents.hasNextPage && (
+        <Note>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={documents.isFetchingNextPage}
+            onClick={() => void documents.fetchNextPage()}
+          >
+            {documents.isFetchingNextPage ? "Loading…" : "Show more"}
+          </Button>
+        </Note>
+      )}
+    </>
+  );
+}
+
+// An upload: its name (renamed in place; its size, when it was uploaded
+// and, for a table file, its rows in the name's tooltip), and a dot when
+// its upload didn't finish or it couldn't be read. It opens its page;
+// owners and admins drag it onto another set, or move it from its menu.
+function DocumentItem({
+  document: d,
+  manage,
+  treeItem,
+  onMove,
+}: {
+  document: FoundryDocument;
+  manage: boolean;
+  treeItem: TreeItemProps;
+  onMove: () => void;
+}) {
+  const { id } = useWorkspace(),
+    action = useAction();
   const name = d.name || d.id,
     unfinished = d.status === "pending_upload",
+    movable = manage && d.status !== "deleted",
     read = fileRead(d);
   return (
     <li
-      ref={row.ref}
-      style={row.style}
-      className={cx("dt-node", row.dragging && "is-dragging")}
+      className="dt-node"
       aria-label={unfinished ? `${name}, Upload didn’t finish` : name}
-      {...item}
+      draggable={movable}
+      onDragStart={(e) => {
+        e.dataTransfer.setData(DOCUMENT_DRAG, d.id);
+        e.dataTransfer.effectAllowed = "move";
+      }}
+      {...treeItem(`d:${d.id}`, 2)}
     >
-      <div className="dt-row" style={rowLevel(3)}>
-        {on && (
-          <RowMenu
-            rowId={`d:${d.id}`}
-            label={`${name} actions`}
-            handle={row.handle}
-            id={d.id}
-            siblings={siblings}
-            move={(before) =>
-              change({ type: "move-document", id: d.id, before })
-            }
-          >
-            <MenuItem
-              icon={FolderInput}
-              disabled={d.status === "deleted"}
-              onSelect={() => setMoving(true)}
-            >
-              Move to another set…
-            </MenuItem>
-          </RowMenu>
-        )}
+      <div className="dt-row" style={rowLevel(2)}>
         <span className="dt-twist" aria-hidden />
         <FileText size={14} className="dt-icon" aria-hidden />
         <InlineName
@@ -461,7 +723,7 @@ function DocumentItem({
                   .filter(Boolean)
                   .join(" · ")
           }
-          manage={manage && d.status !== "deleted"}
+          manage={movable}
           maxLength={MAX_DOCUMENT_NAME * 2}
           check={documentNameProblem}
           save={(value) =>
@@ -477,8 +739,20 @@ function DocumentItem({
         {read.state === "failed" && (
           <StatusDot status="failed" label={read.message} />
         )}
+        {movable && (
+          <span className="dt-row-actions">
+            <DropdownMenu
+              label={`${name} actions`}
+              align="end"
+              trigger={<MoreHorizontal size={14} aria-hidden />}
+            >
+              <MenuItem icon={FolderInput} onSelect={onMove}>
+                Move to another set…
+              </MenuItem>
+            </DropdownMenu>
+          </span>
+        )}
       </div>
-      {moving && <MoveDialog document={d} onClose={() => setMoving(false)} />}
     </li>
   );
 }

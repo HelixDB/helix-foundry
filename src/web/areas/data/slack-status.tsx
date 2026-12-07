@@ -111,7 +111,7 @@ export function SlackNotices({
           icon={TriangleAlert}
           tone="danger"
           title="Helix Foundry needs new Slack permissions to sync channels"
-          text={`${team} hasn’t granted what syncing its channels needs${s.missingScopes?.length ? ` (${s.missingScopes.join(", ")})` : ""}. ${manage && setup?.canInstall ? "Add Helix Foundry to Slack again to grant it; it keeps answering in Slack meanwhile." : "An owner or admin adds it to Slack again from Settings › Slack."}`}
+          text={`${team} hasn’t granted what syncing its channels needs${s.missingScopes?.length ? ` (${s.missingScopes.join(", ")})` : ""}. ${manage && setup?.canInstall ? "Add Helix Foundry to Slack again to grant it; it keeps answering in Slack meanwhile." : "An owner or admin adds it to Slack again from Connectors › Slack."}`}
           action={
             manage &&
             setup?.canInstall && (
@@ -144,8 +144,8 @@ export function SlackNotices({
               {manage
                 ? "Add it again in "
                 : "An owner or admin adds it again in "}
-              <Link to={paths.settings("slack")}>Settings › Slack</Link>, or
-              switch this connection to a bot token.
+              <Link to={paths.dataCategory("slack")}>Connectors › Slack</Link>,
+              or switch this connection to a bot token.
             </>
           }
         />

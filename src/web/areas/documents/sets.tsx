@@ -142,9 +142,12 @@ export function SetDialog({
  */
 export function MoveDialog({
   document: d,
+  into = "",
   onClose,
 }: {
   document: FoundryDocument;
+  // The set it starts on (a drop on a set's row), else the first other one.
+  into?: string;
   onClose: () => void;
 }) {
   const { id, notify } = useWorkspace(),
@@ -154,7 +157,7 @@ export function MoveDialog({
   const others = (sets.data || []).filter(
     (s) => !s.connector && s.id !== d.setId,
   );
-  const [to, setTo] = useState(""),
+  const [to, setTo] = useState(into),
     [error, setError] = useState(""),
     [pending, setPending] = useState(false);
   // Who would stop reading through source grants, asked before it moves.

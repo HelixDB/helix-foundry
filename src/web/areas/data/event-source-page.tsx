@@ -19,6 +19,7 @@ import { RefreshFailed, canManage, useAction, useWorkspace } from "../../ui";
 import {
   Button,
   ConfirmDialog,
+  Dialog,
   DataGrid,
   DropdownMenu,
   EmptyState,
@@ -43,7 +44,6 @@ import {
 } from "../documents/documents-api";
 import { readersText } from "../documents/model";
 import { useOntologyNames } from "../documents/sets";
-import { Modal } from "./connect-data";
 import {
   connectorQuery,
   deleteConnector,
@@ -465,8 +465,12 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
         <EventSourceSend source={c} />
       </Section>
       {editing && (
-        <Modal title={`Edit ${name}`} onClose={() => setEditing(false)}>
-          <div className="pad connection-dialog">
+        <Dialog
+          title={`Edit ${name}`}
+          size="lg"
+          onClose={() => setEditing(false)}
+        >
+          <div className="dc-connect-form">
             <EventSourceForm
               connector={c}
               onDone={async (_, message) => {
@@ -476,7 +480,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
               }}
             />
           </div>
-        </Modal>
+        </Dialog>
       )}
       {tokenDialog && (
         <EventSourceSendDialog connectorId={c.id} onClose={closeTokenDialog} />

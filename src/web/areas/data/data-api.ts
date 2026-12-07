@@ -11,7 +11,6 @@ import type {
   ConnectorSyncResponse,
   CreateConnectorRequest,
   CreateFoundryEventSourceTokenResponse,
-  DataLayoutResponse,
   FinishConnectorSignInRequest,
   FoundryEventSourceTokenResponse,
   ListConnectorKindsResponse,
@@ -19,7 +18,6 @@ import type {
   ListConnectorsResponse,
   ListFoundryEventBatchesResponse,
   ListFoundryEventSourceTokensResponse,
-  PutDataLayoutRequest,
   StartConnectorSignInRequest,
   TestConnectorRequest,
   TestConnectorResponse,
@@ -37,7 +35,6 @@ import {
 // The Data area's WFE calls: query options for TanStack Query and the
 // changes. Keys start with the workspace, and every connector query sits
 // under [workspace, "connectors"], so one invalidation refreshes them all.
-// The tree's layout sits under [workspace, "data-layout"].
 
 const enc = encodeURIComponent;
 const foundry = (workspaceId: string) =>
@@ -338,19 +335,3 @@ export const eventBatchesQuery = (
   refetchInterval: (q: { state: { data?: ListFoundryEventBatchesResponse } }) =>
     eventSourceWaiting(source, q.state.data) && EVENT_POLL_MS,
 });
-
-/** How the Data tree is arranged: the stored JSON and its revision. */
-export const dataLayoutQuery = (workspaceId: string) => ({
-  queryKey: [workspaceId, "data-layout"],
-  queryFn: () => api<DataLayoutResponse>(`${foundry(workspaceId)}/data-layout`),
-});
-
-/**
- * Replaces the layout read at `expectedRevision`. FAILED_PRECONDITION (gRPC
- * code 9) when another write came first.
- */
-export const putDataLayout = (
-  workspaceId: string,
-  body: PutDataLayoutRequest,
-) =>
-  api<DataLayoutResponse>(`${foundry(workspaceId)}/data-layout`, body, "PUT");

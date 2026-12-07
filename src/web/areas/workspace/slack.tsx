@@ -49,7 +49,7 @@ import {
   type SlackView,
 } from "./slack-api";
 
-// Settings › Slack: Helix's own Slack app, Helix Foundry,
+// Connectors › Slack: Helix's own Slack app, Helix Foundry,
 // which answers people in a Slack workspace as Founder: each linked Slack
 // user as their own Foundry user, or, in bot mode, anyone there as one
 // shared bot, a workspace key that reads everything in the workspace, or
@@ -137,13 +137,13 @@ function SlackSettings({
   const view = query.data;
   if (query.isPending)
     return (
-      <Panel title="Slack">
+      <Panel title="Founder in Slack">
         <SkeletonText lines={3} />
       </Panel>
     );
   if (!view)
     return (
-      <Panel title="Slack">
+      <Panel title="Founder in Slack">
         <div className="wk-pad">
           <p role="alert" className="hf-form-error">
             Couldn’t read Slack’s setting. {query.error?.message}
@@ -157,7 +157,7 @@ function SlackSettings({
   switch (view.kind) {
     case "unavailable":
       return (
-        <Panel title="Slack">
+        <Panel title="Founder in Slack">
           <p className="wk-note">
             Helix Foundry for Slack isn’t available here.
           </p>
@@ -166,7 +166,7 @@ function SlackSettings({
     case "not_offered":
       return (
         <>
-          <Panel title="Slack" subtitle={PURPOSE}>
+          <Panel title="Founder in Slack" subtitle={PURPOSE}>
             <p className="wk-note">
               Helix offers Helix Foundry for Slack to a few workspaces while
               Slack reviews the app. Ask Helix to add this one.
@@ -250,7 +250,10 @@ function NotInstalled({
   };
   return (
     <>
-      <Panel title="Slack" subtitle={LOCAL ? LOCAL_PURPOSE : PURPOSE}>
+      <Panel
+        title="Founder in Slack"
+        subtitle={LOCAL ? LOCAL_PURPOSE : PURPOSE}
+      >
         <div className="wk-pad">
           {canManage ? (
             <>
@@ -339,7 +342,7 @@ function Installed({
   const added = install.updatedAt || install.createdAt;
   return (
     <Panel
-      title="Slack"
+      title="Founder in Slack"
       subtitle={
         LOCAL
           ? LOCAL_PURPOSE

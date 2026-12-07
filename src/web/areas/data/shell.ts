@@ -10,30 +10,60 @@ import {
 import { formatBytes } from "../documents/model";
 import { connectorsQuery } from "./data-api";
 
-// The Connectors explorer panel and command palette groups for the Data
-// area (Connectors in the sidebar). The
-// explorer lists connections and documents beside the sidebar; the palette
-// finds connections and synced tables from one connector list each, and
-// documents from the documents and sets lists.
+// The Connectors panel and command palette groups for the Data area
+// (Connectors in the sidebar). The panel lists the section's pages beside
+// the sidebar, and on the Documents pages the documents' tree; the palette
+// finds those pages, connections and synced tables from one connector list
+// each, and documents from the documents and sets lists.
 const connectors = (workspaceId: string) =>
   connectorsQuery(workspaceId)
     .queryFn()
     .then((r) => r.connectors || []);
 
-// The Connectors explorer: the section's panel beside the sidebar, loaded with Data.
-const DataExplorer = lazy(() =>
-  import("./explorer").then((m) => ({ default: m.DataExplorer })),
+// The Connectors panel: the section's panel beside the sidebar, loaded with
+// Data.
+const ConnectorsPanel = lazy(() =>
+  import("./panel").then((m) => ({ default: m.ConnectorsPanel })),
 );
 
 export const dataShell: AreaShell = {
   panel: {
     data: {
       kind: "component",
-      label: "Connectors explorer",
-      component: DataExplorer,
+      label: "Connectors",
+      component: ConnectorsPanel,
     },
   },
   palette: [
+    {
+      id: "connector-pages",
+      label: "Connectors",
+      icon: Cable,
+      load: async () =>
+        [
+          [
+            "Databases",
+            paths.dataCategory("databases"),
+            "Databases, warehouses and files",
+          ],
+          [
+            "Applications",
+            paths.dataCategory("applications"),
+            "Apps and API sources",
+          ],
+          [
+            "Slack",
+            paths.dataCategory("slack"),
+            "Slack’s connections and Founder in Slack",
+          ],
+          ["Documents", paths.dataDocuments(), "Document sets and uploads"],
+        ].map(([title, href, subtitle]) => ({
+          id: href!,
+          title: title!,
+          subtitle,
+          href: href!,
+        })),
+    },
     {
       id: "connections",
       label: "Connections",

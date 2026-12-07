@@ -302,18 +302,6 @@ export const papiRoutes = [
     method: "DELETE",
     path: "/v1/workspaces/{workspaceId}/foundry/document-sets/{setId}",
   },
-  // The Data tree's layout: folder names, custom folders and order, one
-  // object per workspace, replaced at the revision read.
-  {
-    area: "data",
-    method: "GET",
-    path: "/v1/workspaces/{workspaceId}/foundry/data-layout",
-  },
-  {
-    area: "data",
-    method: "PUT",
-    path: "/v1/workspaces/{workspaceId}/foundry/data-layout",
-  },
 
   // Ontology: the workspace's ontologies, each bound to one Helix database,
   // and deleting one (Foundry's rows only, never the database).
@@ -886,7 +874,7 @@ export const papiRoutes = [
     path: "/v1/workspaces/{workspaceId}/service-credentials/{id}",
   },
 
-  // Slack (Settings › Slack, /slack/installed, /slack/link): Helix's own
+  // Slack (Connectors › Slack, /slack/installed, /slack/link): Helix's own
   // Slack app. Owners and admins add it (start, then finish once Slack
   // returns to the site), switch it between per person and the shared bot,
   // see who is linked and disconnect it; each person previews and makes
@@ -967,7 +955,7 @@ export const papiRoutes = [
     method: "POST",
     path: "/v1/workspaces/{workspaceId}/foundry/relay:unlink",
   },
-  // Helix's side (/relay/link, Settings › Slack): owners and admins
+  // Helix's side (/relay/link, Connectors › Slack): owners and admins
   // authorize a local install's link, list the workspace's linked installs
   // and revoke them. A local install refuses these.
   {

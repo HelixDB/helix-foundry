@@ -14,7 +14,7 @@ import {
 import { useWorkspace } from "../../ui";
 import { relayLinksKey, relayLinksQuery, revokeRelayLink } from "./relay-api";
 
-// Settings › Slack's linked Foundry installs (hosted, owners and admins):
+// Connectors › Slack's linked Foundry installs (hosted, owners and admins):
 // Foundry installs on people's computers that reach Slack through this
 // workspace, each with who linked it, when Helix last heard from it, the
 // Slack workspaces it serves and what it did today, and Revoke. Nothing
@@ -108,7 +108,7 @@ export function RelayLinks() {
         <EmptyState
           size="sm"
           title="No Foundry install is linked"
-          text="The owner of a Foundry on their computer links it from its Settings › Slack, choosing this workspace on Helix."
+          text="The owner of a Foundry on their computer links it from its Connectors › Slack, choosing this workspace on Helix."
         />
       )}
       {revoking && (
