@@ -116,6 +116,12 @@ export function ConnectorsPage({ category }: { category?: ConnectorCategory }) {
   return (
     <Page>
       <PageHeader
+        breadcrumbs={
+          category && [
+            { label: "Connectors", to: paths.data() },
+            { label: title },
+          ]
+        }
         title={title}
         subtitle={subtitle}
         meta={
@@ -230,7 +236,7 @@ export function ConnectorsPage({ category }: { category?: ConnectorCategory }) {
           id="dt-add"
           actions={
             <ButtonLink variant="ghost" size="sm" to={paths.newConnector()}>
-              All connectors
+              Browse all
             </ButtonLink>
           }
         >
