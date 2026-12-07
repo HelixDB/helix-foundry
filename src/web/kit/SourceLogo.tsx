@@ -1,6 +1,9 @@
 import {
   Braces,
+  Cloud,
+  CloudCog,
   Database,
+  DatabaseZap,
   FileStack,
   FileUp,
   Globe2,
@@ -69,6 +72,9 @@ const labels: Record<string, string> = {
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
   sharepoint_server: "SharePoint Server",
+  rds: "Amazon RDS and Aurora",
+  cloudsql: "Google Cloud SQL",
+  azure: "Azure Database",
 };
 // Kinds without a logo file draw these; Microsoft's marks aren't vendored
 // (its brand guidelines license them case by case).
@@ -83,6 +89,12 @@ const generic: Record<string, LucideIcon> = {
   // Microsoft's SharePoint mark has no licence that lets Foundry draw it
   // (public/connectors/README.md), so a server stands for the farm.
   sharepoint_server: Server,
+  // Hosted databases whose marks aren't vendored (AWS's, Google Cloud's
+  // and Microsoft's trademark terms license them case by case): a
+  // generic icon each (public/connectors/README.md).
+  rds: DatabaseZap,
+  cloudsql: CloudCog,
+  azure: Cloud,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",

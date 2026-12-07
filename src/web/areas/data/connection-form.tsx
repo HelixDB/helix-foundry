@@ -28,13 +28,16 @@ import {
 } from "./data-api";
 import {
   DATABASE_DEFAULTS,
+  DATABASE_PROVIDERS,
   SLACK_APP_HISTORY_DAYS,
+  detectProvider,
   emptyForm,
   formFromConfig,
   formatBytes,
   hasCredential,
   hasTableChoice,
   isDatabase,
+  providerHints,
   tlsHint,
   keySummary,
   relatedTables,
@@ -48,6 +51,7 @@ import {
   type ConnectionForm as Form,
   type CredentialKind,
   type DatabaseKind,
+  type DatabaseProvider,
   type SlackCredential,
 } from "./model";
 import { useSignInStart } from "./sign-in";
@@ -77,6 +81,13 @@ import {
 //
 // Editing (`connector` set) starts from the stored settings with the
 // credential blank; left blank, the WFE keeps the stored one.
+//
+// PostgreSQL and MySQL on a hosted service (Supabase, Neon, RDS and Aurora,
+// Cloud SQL, Azure) show that service's guide and placeholders: the one the
+// host names (detectProvider), else the picker card's (`provider`). Under
+// the fields, providerHints says what the host's service would refuse in
+// words a failed test can't (Supabase's pooler username, a pooled Neon
+// host, a missing CA). Editing one, its guide sits in a disclosure.
 //
 // S3 offers an IAM role only where the kind carries its setup (the
 // principal and external ID to trust); otherwise a new connection reads with
@@ -145,6 +156,7 @@ export function ConnectionForm({
   returnPath,
   focusCredential = false,
   teams = false,
+  provider,
   onDone,
 }: {
   kind: CredentialKind;
@@ -156,6 +168,9 @@ export function ConnectionForm({
   // A new Microsoft 365 connection starts with Teams on (the picker's
   // Microsoft Teams card, /data?add=teams).
   teams?: boolean;
+  // The hosted service whose picker card opened the form: its guide and
+  // placeholders until the host names another.
+  provider?: DatabaseProvider;
   // The kind's S3 role setup, where role access is configured.
   setup?: S3ConnectorSetup | null;
   // Slack's setup, where a connection may read through Helix's Slack app.
@@ -195,6 +210,9 @@ export function ConnectionForm({
       if (f.kind === "slack" && slack && !LOCAL)
         return { ...f, credential: "app", historyDays: "90" };
       if (f.kind === "microsoft365" && teams) return { ...f, teams: true };
+      // A Supabase project's database is always postgres.
+      if (f.kind === "postgres" && provider === "supabase")
+        return { ...f, database: "postgres" };
       return f.kind === "s3" && roleOff ? { ...f, access: "keys" } : f;
     }),
     [name, setName] = useState(connector?.name || ""),
@@ -273,6 +291,14 @@ export function ConnectionForm({
   const keyFocus = focusCredential ? { "data-autofocus": "" } : {};
   const label = connectorLabel(kind),
     database = isDatabase(kind),
+    // The hosted service the guide is for: the host's, else the card's.
+    service =
+      form.kind === "postgres" ||
+      form.kind === "mysql" ||
+      form.kind === "sqlserver"
+        ? (detectProvider(form.host) ?? (editing ? undefined : provider))
+        : undefined,
+    hints = providerHints(form, service),
     choice = hasTableChoice(kind),
     secretHint = connector?.secretHint;
   const value = (key: string) => String((form as Record<string, unknown>)[key]);
@@ -392,7 +418,7 @@ export function ConnectionForm({
         return;
       }
       const created = await createConnector(id, {
-        name: name.trim() || suggestedName(form),
+        name: name.trim() || suggestedName(form, service),
         config,
       });
       trackEvent("connector_created", { kind: form.kind });
@@ -424,7 +450,7 @@ export function ConnectionForm({
   const connectWithProvider = () =>
     void start.go({
       kind: form.kind,
-      name: name.trim() || suggestedName(form),
+      name: name.trim() || suggestedName(form, service),
       // The settings alone: the provider's sign-in is the credential.
       config: settings,
       clientToken: start.clientToken,
@@ -477,7 +503,7 @@ export function ConnectionForm({
         {signingIn && signInKind ? (
           <SignInGuide kind={signInKind} installUrl={installUrl} />
         ) : (
-          !editing && <ConnectionGuide form={form} />
+          !editing && <ConnectionGuide form={form} provider={service} />
         )}
         {editing &&
           form.kind === "microsoft365" &&
@@ -1300,7 +1326,11 @@ export function ConnectionForm({
                 placeholder={
                   key === "password" && editing
                     ? "Leave blank to keep the stored password"
-                    : placeholder
+                    : (service &&
+                        DATABASE_PROVIDERS[service].placeholders[
+                          key as "host" | "database" | "user"
+                        ]) ||
+                      placeholder
                 }
                 {...(key === "password" ? keyFocus : {})}
                 value={value(key)}
@@ -1308,6 +1338,21 @@ export function ConnectionForm({
               />
             </label>
           ))}
+        {!!hints.length && (
+          <ul className="span2 small dc-warnings" aria-label="About this host">
+            {hints.map((h) => (
+              <li key={h}>{h}</li>
+            ))}
+          </ul>
+        )}
+        {editing && service && (
+          <details className="span2 disclosure">
+            <summary>
+              How to connect {DATABASE_PROVIDERS[service].title}
+            </summary>
+            <ConnectionGuide form={form} provider={service} />
+          </details>
+        )}
         {(!editing || database) && (
           <details className="span2 disclosure">
             <summary>Connection options</summary>
@@ -1318,7 +1363,7 @@ export function ConnectionForm({
                   <input
                     maxLength={120}
                     value={name}
-                    placeholder={suggestedName(form)}
+                    placeholder={suggestedName(form, service)}
                     onChange={(e) => setName(e.target.value)}
                   />
                 </label>
