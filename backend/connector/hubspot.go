@@ -35,7 +35,7 @@ import (
 // (hubspot_changes.go); owners and pipelines, which are small, are read in
 // full on every sync.
 var (
-	_ DocumentKind = (*hubspotKind)(nil)
+	_ PassKind     = (*hubspotKind)(nil)
 	_ ChangeReader = (*hubspotKind)(nil)
 	_ Identifier   = (*hubspotKind)(nil)
 )
@@ -93,7 +93,8 @@ type hubspotObject struct {
 
 // hubspotObjects are the objects every account may have, in their tables'
 // order. Contacts keep their last change in lastmodifieddate, the rest in
-// hs_lastmodifieddate.
+// hs_lastmodifieddate. HubSpot reads tasks, notes, calls and meetings with
+// the contacts' scope, and emails with sales-email-read besides.
 var hubspotObjects = []hubspotObject{
 	{table: "contacts", api: "contacts", typeID: "0-1", singular: "contact", scope: "crm.objects.contacts.read",
 		modified: "lastmodifieddate", names: []string{"firstname", "lastname", "email"}},
@@ -103,12 +104,12 @@ var hubspotObjects = []hubspotObject{
 		modified: "hs_lastmodifieddate", names: []string{"dealname"}},
 	{table: "tickets", api: "tickets", typeID: "0-5", singular: "ticket", scope: "crm.objects.tickets.read",
 		modified: "hs_lastmodifieddate", names: []string{"subject"}},
-	{table: "tasks", api: "tasks", typeID: "0-27", singular: "task", scope: "crm.objects.tasks.read",
+	{table: "tasks", api: "tasks", typeID: "0-27", singular: "task", scope: "crm.objects.contacts.read",
 		modified: "hs_lastmodifieddate", names: []string{"hs_task_subject"}},
-	{table: "notes", api: "notes", typeID: "0-46", singular: "note", scope: "crm.objects.notes.read", modified: "hs_lastmodifieddate"},
+	{table: "notes", api: "notes", typeID: "0-46", singular: "note", scope: "crm.objects.contacts.read", modified: "hs_lastmodifieddate"},
 	{table: "emails", api: "emails", typeID: "0-49", singular: "email", scope: "sales-email-read", modified: "hs_lastmodifieddate"},
-	{table: "calls", api: "calls", typeID: "0-48", singular: "call", scope: "crm.objects.calls.read", modified: "hs_lastmodifieddate"},
-	{table: "meetings", api: "meetings", typeID: "0-47", singular: "meeting", scope: "crm.objects.meetings.read", modified: "hs_lastmodifieddate"},
+	{table: "calls", api: "calls", typeID: "0-48", singular: "call", scope: "crm.objects.contacts.read", modified: "hs_lastmodifieddate"},
+	{table: "meetings", api: "meetings", typeID: "0-47", singular: "meeting", scope: "crm.objects.contacts.read", modified: "hs_lastmodifieddate"},
 	{table: "products", api: "products", typeID: "0-7", singular: "product", scope: "crm.objects.products.read",
 		modified: "hs_lastmodifieddate", names: []string{"name"}},
 	{table: "line_items", api: "line_items", typeID: "0-8", singular: "line_item", scope: "crm.objects.line_items.read",
@@ -148,10 +149,14 @@ type hubspotPair struct {
 	fromCol, toCol string
 }
 
+// newHubSpotPair is the association table of from's records to to's: its
+// columns are named by their objects' singulars, the second prefixed
+// associated_ when both singulars are one (a company's companies, or a
+// custom object whose singular is another's).
 func newHubSpotPair(from, to hubspotObject) hubspotPair {
 	p := hubspotPair{table: from.singular + "_" + to.table, from: from, to: to,
 		fromCol: from.singular + "_id", toCol: to.singular + "_id"}
-	if from.table == to.table {
+	if from.singular == to.singular {
 		p.toCol = "associated_" + to.singular + "_id"
 	}
 	return p
@@ -358,14 +363,14 @@ func (k *hubspotKind) Prepare(src Source) (json.RawMessage, error) {
 
 func (k *hubspotKind) Hint(secret string) string { return keyHint(strings.TrimSpace(secret), 0) }
 
-// Identity is the account the token reads, by its id (the portal id, or
-// Hub ID): HubSpot's account details name no company.
+// Identity is the account the token reads: its name, else its id (the
+// portal id, or Hub ID), which identifies it.
 func (k *hubspotKind) Identity(ctx context.Context, src Source) (string, string, error) {
 	acct, err := k.client(src).account(ctx)
 	if err != nil {
 		return "", "", err
 	}
-	return "HubSpot account " + acct.portal, acct.portal, nil
+	return cmp.Or(acct.name, "HubSpot account "+acct.portal), acct.portal, nil
 }
 
 // Streams are the four activities' documents, always.
@@ -442,9 +447,7 @@ func (k *hubspotKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		}
 		add(t, why[o.table])
 	}
-	if l.customWhy != "" {
-		d.Unavailable = append(d.Unavailable, Unavailable{Name: "custom objects", Reason: l.customWhy})
-	}
+	d.Unavailable = append(d.Unavailable, l.unavailable...)
 	add(Table{Name: "owners", Columns: slices.Clone(hubspotOwnerColumns), PrimaryKey: []string{"id"}, Dense: true}, ownersWhy)
 	add(Table{Name: "pipelines", Columns: slices.Clone(hubspotPipelineColumns), PrimaryKey: []string{"object_type", "pipeline_id"},
 		Dense: true}, pipelinesWhy)
@@ -533,31 +536,76 @@ func (c *hubspotClient) objectTable(ctx context.Context, o hubspotObject, rows i
 	return t, "", nil
 }
 
-// Sync and SyncDocuments read one table in full: owners and pipelines from
-// their lists, an object's records (its stream's documents with them) and
-// an association's pairs. A custom object's table is named only by the
-// schemas, so one whose object is gone, or was renamed, is refused, and
-// the sync's next Discover names it anew.
+// Sync and SyncDocuments read one table through SyncPass. The syncer
+// reads a PassKind's tables in one pass and calls neither.
 func (k *hubspotKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
 	return k.SyncDocuments(ctx, src, table, w, noDocuments{})
 }
 
 func (k *hubspotKind) SyncDocuments(ctx context.Context, src Source, table Table, rows RowWriter, docs DocumentWriter) (Table, error) {
+	written, err := k.SyncPass(ctx, src, []Table{table}, map[string]RowWriter{table.Name: rows}, docs)
+	return written[0], err
+}
+
+// SyncPass reads each table in full: owners and pipelines from their lists,
+// and each object's records listed once for its own table (their
+// properties, and its stream's documents) and for every association table
+// it is the from end of (their associations), so an activity is listed
+// once, not once per table. A custom object's table is named only by the
+// schemas, so one whose object is gone, or was renamed, is refused, and
+// the sync's next Discover names it anew.
+func (k *hubspotKind) SyncPass(ctx context.Context, src Source, tables []Table, rows map[string]RowWriter, docs DocumentWriter) ([]Table, error) {
 	c := k.client(src)
-	switch table.Name {
-	case "owners":
-		return table, c.owners(ctx, func(row map[string]any) error { return rows.Write(row) })
-	case "pipelines", "pipeline_stages":
-		return table, c.pipelines(ctx, table.Name, rows)
+	written := slices.Clone(tables)
+	// reads are what each object's listing feeds, in the tables' order.
+	type reads struct {
+		object hubspotObject
+		table  *Table
+		pairs  []hubspotPair
 	}
-	s, err := c.source(ctx, table.Name)
-	if err != nil {
-		return table, err
+	var objects []*reads
+	of := func(o hubspotObject) *reads {
+		i := slices.IndexFunc(objects, func(r *reads) bool { return r.object.table == o.table })
+		if i < 0 {
+			objects = append(objects, &reads{object: o})
+			i = len(objects) - 1
+		}
+		return objects[i]
 	}
-	if s.pair != nil {
-		return table, c.pairs(ctx, *s.pair, rows)
+	for i, table := range tables {
+		switch table.Name {
+		case "owners", "pipelines", "pipeline_stages":
+			continue
+		}
+		s, err := c.source(ctx, table.Name)
+		if err != nil {
+			return written, err
+		}
+		if s.pair != nil {
+			r := of(s.pair.from)
+			r.pairs = append(r.pairs, *s.pair)
+		} else {
+			of(*s.object).table = &written[i]
+		}
 	}
-	return table, c.records(ctx, *s.object, table, rows, docs)
+	for _, table := range tables {
+		var err error
+		switch table.Name {
+		case "owners":
+			err = c.owners(ctx, rows[table.Name].Write)
+		case "pipelines", "pipeline_stages":
+			err = c.pipelines(ctx, table.Name, rows[table.Name])
+		}
+		if err != nil {
+			return written, err
+		}
+	}
+	for _, r := range objects {
+		if err := c.records(ctx, r.object, r.table, r.pairs, rows, docs); err != nil {
+			return written, err
+		}
+	}
+	return written, nil
 }
 
 // hubspotSource is what a table reads: an object's records or an
@@ -586,12 +634,11 @@ func (c *hubspotClient) source(ctx context.Context, table string) (hubspotSource
 }
 
 // hubspotListing is the objects an account has, fixed and custom, and the
-// associations between them; customWhy is why its custom objects can't be
-// listed.
+// associations between them; unavailable what of them it can't read.
 type hubspotListing struct {
-	objects   []hubspotObject
-	pairs     []hubspotPair
-	customWhy string
+	objects     []hubspotObject
+	pairs       []hubspotPair
+	unavailable []Unavailable
 }
 
 func (l hubspotListing) source(table string) (hubspotSource, bool) {
@@ -614,12 +661,15 @@ func (l hubspotListing) fixedPairs() []hubspotPair {
 	return pairs
 }
 
-// listing reads the custom objects' schemas, a table each, named by the
-// object's name unless a fixed table, or another custom object's, already
-// has it, and each one's associations to the objects listed. A token
-// HubSpot refuses the schemas (no scope, or an account without custom
-// objects) lists the fixed objects alone.
+// listing reads the custom objects' schemas once, a table each, named by
+// the object's name unless a fixed table, or another custom object's,
+// already has it, and each one's associations to the objects listed, named
+// the same way. A token HubSpot refuses the schemas (no scope, or an
+// account without custom objects) lists the fixed objects alone.
 func (c *hubspotClient) listing(ctx context.Context) (hubspotListing, error) {
+	if c.listed != nil {
+		return *c.listed, nil
+	}
 	l := hubspotListing{objects: slices.Clone(hubspotObjects)}
 	l.pairs = l.fixedPairs()
 	var schemas struct {
@@ -639,7 +689,9 @@ func (c *hubspotClient) listing(ctx context.Context) (hubspotListing, error) {
 	}
 	err := c.get(ctx, "/crm-object-schemas/"+hubspotVersion+"/schemas", nil, &schemas)
 	if denied := (*hubspotDenied)(nil); errors.As(err, &denied) {
-		l.customWhy = denied.reason("crm.schemas.custom.read") + ", or the account's plan has no custom objects"
+		why := denied.reason("crm.schemas.custom.read") + ", or the account's plan has no custom objects"
+		l.unavailable = append(l.unavailable, Unavailable{Name: "custom objects", Reason: why})
+		c.listed = &l
 		return l, nil
 	}
 	if err != nil {
@@ -692,23 +744,30 @@ func (c *hubspotClient) listing(ctx context.Context) (hubspotListing, error) {
 			paired[key] = true
 			p := newHubSpotPair(from, to)
 			if taken[p.table] {
+				p.table += "_" + strings.ReplaceAll(from.typeID+"_"+to.typeID, "-", "_")
+			}
+			if taken[p.table] {
+				l.unavailable = append(l.unavailable, Unavailable{Name: "associations of " + from.table + " to " + to.table,
+					Reason: "another table already has the name " + p.table})
 				continue
 			}
 			taken[p.table] = true
 			l.pairs = append(l.pairs, p)
 		}
 	}
+	c.listed = &l
 	return l, nil
 }
 
 // hubspotClient is one read's requests, paced under HubSpot's limits, with
-// what it learned once: the account, and the names of owners and records
-// its documents name.
+// what it learned once: the account, its listing, and the names of owners
+// and records its documents name.
 type hubspotClient struct {
 	k                *hubspotKind
 	token            string
 	pace, searchPace *rate.Limiter
 	acct             *hubspotAccount
+	listed           *hubspotListing
 	ownerNames       map[string]string
 	names            map[string]string
 }
@@ -871,9 +930,9 @@ func (c *hubspotClient) probe(ctx context.Context, path, scope string, query url
 	return "", err
 }
 
-// hubspotAccount is the account a token reads: its id, and the host its
-// pages are on.
-type hubspotAccount struct{ portal, uiDomain string }
+// hubspotAccount is the account a token reads: its id, its name, and the
+// host its pages are on.
+type hubspotAccount struct{ portal, name, uiDomain string }
 
 // account reads the account's details once.
 func (c *hubspotClient) account(ctx context.Context) (hubspotAccount, error) {
@@ -881,8 +940,9 @@ func (c *hubspotClient) account(ctx context.Context) (hubspotAccount, error) {
 		return *c.acct, nil
 	}
 	var details struct {
-		PortalID json.Number `json:"portalId"`
-		UIDomain string      `json:"uiDomain"`
+		PortalID   json.Number `json:"portalId"`
+		PortalName string      `json:"portalName"`
+		UIDomain   string      `json:"uiDomain"`
 	}
 	if err := c.get(ctx, "/account-info/"+hubspotVersion+"/details", nil, &details); err != nil {
 		return hubspotAccount{}, err
@@ -890,7 +950,7 @@ func (c *hubspotClient) account(ctx context.Context) (hubspotAccount, error) {
 	if details.PortalID == "" {
 		return hubspotAccount{}, errors.New("hubspot account details name no portal")
 	}
-	acct := hubspotAccount{portal: details.PortalID.String(), uiDomain: "app.hubspot.com"}
+	acct := hubspotAccount{portal: details.PortalID.String(), name: strings.TrimSpace(details.PortalName), uiDomain: "app.hubspot.com"}
 	if hubspotUIDomainRE.MatchString(details.UIDomain) {
 		acct.uiDomain = details.UIDomain
 	}
@@ -1048,20 +1108,28 @@ func hubspotBatches(ids []string, n int, each func([]string) error) error {
 	return nil
 }
 
-// records writes every record of o as a row of table, listing their ids
-// then reading each page's properties. With o's stream on, it then offers
-// the documents of the newest config.MaxDocumentsPerStream records with a
-// body, or whose document the stream holds, newest first: a full read
-// keeps the first it offers up to its cap.
-func (c *hubspotClient) records(ctx context.Context, o hubspotObject, table Table, rows RowWriter, docs DocumentWriter) error {
-	stream, isStream := hubspotStreamOf(table.Name)
-	on := isStream && !docs.Paused(stream.Name)
-	props := hubspotPropNames(table.Columns)
-	if on {
-		props = hubspotUnion(props, stream.props, []string{"hs_timestamp", "hubspot_owner_id"})
+// records lists every record of o once. With table, it writes each as a
+// row of table, reading each page's properties; with o's stream on, it
+// then offers the documents of the newest config.MaxDocumentsPerStream
+// records with a body, or whose document the stream holds, newest first: a
+// full read keeps the first it offers up to its cap. For each of pairs, it
+// writes the records' associations, hubspotAssociationBatch at a time.
+func (c *hubspotClient) records(ctx context.Context, o hubspotObject, table *Table, pairs []hubspotPair, rows map[string]RowWriter, docs DocumentWriter) error {
+	var (
+		stream hubspotStream
+		on     bool
+		props  []string
+	)
+	if table != nil {
+		s, isStream := hubspotStreamOf(table.Name)
+		stream, on = s, isStream && !docs.Paused(s.Name)
+		props = hubspotPropNames(table.Columns)
+		if on {
+			props = hubspotUnion(props, stream.props, []string{"hs_timestamp", "hubspot_owner_id"})
+		}
 	}
 	var offers hubspotActivityHeap
-	var ids []string
+	var ids, linked []string
 	flush := func() error {
 		records, err := c.read(ctx, o, ids, props)
 		if err != nil {
@@ -1069,7 +1137,7 @@ func (c *hubspotClient) records(ctx context.Context, o hubspotObject, table Tabl
 		}
 		ids = ids[:0]
 		for _, r := range records {
-			if err := rows.Write(r.row(table.Columns)); err != nil {
+			if err := rows[table.Name].Write(r.row(table.Columns)); err != nil {
 				return err
 			}
 			if !on {
@@ -1086,14 +1154,35 @@ func (c *hubspotClient) records(ctx context.Context, o hubspotObject, table Tabl
 		}
 		return nil
 	}
+	link := func() error {
+		for _, p := range pairs {
+			if err := c.associations(ctx, p, linked, rows[p.table].Write); err != nil {
+				return err
+			}
+		}
+		linked = linked[:0]
+		return nil
+	}
 	err := c.list(ctx, o, false, hubspotListPage, func(r hubspotRecord) error {
-		if ids = append(ids, r.ID); len(ids) == hubspotBatch {
-			return flush()
+		if table != nil {
+			if ids = append(ids, r.ID); len(ids) == hubspotBatch {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+		}
+		if len(pairs) > 0 {
+			if linked = append(linked, r.ID); len(linked) == hubspotAssociationBatch {
+				return link()
+			}
 		}
 		return nil
 	})
 	if err == nil && len(ids) > 0 {
 		err = flush()
+	}
+	if err == nil && len(linked) > 0 {
+		err = link()
 	}
 	if err != nil || !on {
 		return err
@@ -1112,26 +1201,6 @@ func hubspotUnion(lists ...[]string) []string {
 		}
 	}
 	return out
-}
-
-// pairs writes every association of p's table, listing the ids of its
-// from object's records and reading their associations
-// hubspotAssociationBatch at a time.
-func (c *hubspotClient) pairs(ctx context.Context, p hubspotPair, rows RowWriter) error {
-	var ids []string
-	write := func(row map[string]any) error { return rows.Write(row) }
-	err := c.list(ctx, p.from, false, hubspotListPage, func(r hubspotRecord) error {
-		if ids = append(ids, r.ID); len(ids) == hubspotAssociationBatch {
-			err := c.associations(ctx, p, ids, write)
-			ids = ids[:0]
-			return err
-		}
-		return nil
-	})
-	if err == nil && len(ids) > 0 {
-		err = c.associations(ctx, p, ids, write)
-	}
-	return err
 }
 
 // associations calls each with a row of p's table for every association of

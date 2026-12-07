@@ -57,7 +57,7 @@ func TestHubSpotLive(t *testing.T) {
 
 	t.Run("names the account", func(t *testing.T) {
 		label, id, err := k.Identity(ctx, src)
-		if err != nil || id != account.PortalID || !strings.Contains(label, account.PortalID) {
+		if err != nil || id != account.PortalID || strings.TrimSpace(label) == "" {
 			t.Fatalf("Identity = %q, %q, %v", label, id, err)
 		}
 	})

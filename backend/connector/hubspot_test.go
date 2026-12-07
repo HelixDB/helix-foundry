@@ -175,7 +175,7 @@ func (a *hsAccount) answer(r *http.Request) (int, string) {
 	q := r.URL.Query()
 	switch {
 	case path == hsAPI("account"):
-		return http.StatusOK, `{"portalId":4242,"accountType":"STANDARD","timeZone":"UTC","uiDomain":"app-eu1.hubspot.com"}`
+		return http.StatusOK, `{"portalId":4242,"portalName":" Acme EU ","accountType":"STANDARD","timeZone":"UTC","uiDomain":"app-eu1.hubspot.com"}`
 	case path == hsAPI("schemas"):
 		return http.StatusOK, a.schemas
 	case path == hsAPI("owners"):
@@ -571,10 +571,13 @@ func TestHubSpotDiscover(t *testing.T) {
 			`"associations":[{"fromObjectTypeId":"2-7","toObjectTypeId":"0-1"},{"fromObjectTypeId":"0-1","toObjectTypeId":"2-7"},` +
 			`{"fromObjectTypeId":"2-7","toObjectTypeId":"2-8"},{"fromObjectTypeId":"2-7","toObjectTypeId":"0-999"}]},` +
 			`{"id":"2","objectTypeId":"2-8","name":"deals","labels":{"singular":"Deal"},` +
-			`"associations":[{"fromObjectTypeId":"2-8","toObjectTypeId":"2-7"}]},` +
-			`{"id":"3","objectTypeId":"2-9","name":"old","archived":true}]}`
+			`"associations":[{"fromObjectTypeId":"2-8","toObjectTypeId":"2-7"},{"fromObjectTypeId":"2-8","toObjectTypeId":"0-1"}]},` +
+			`{"id":"3","objectTypeId":"2-9","name":"old","archived":true},` +
+			`{"id":"4","objectTypeId":"2-10","name":"animals","labels":{"singular":"Pet"},` +
+			`"associations":[{"fromObjectTypeId":"2-10","toObjectTypeId":"2-7"}]}]}`
 		a.object("2-7", map[string]string{"pet_name": "string"}, hsRec{id: "901", created: "2026-01-01T00:00:00Z", props: map[string]string{"pet_name": "Rex"}})
 		a.object("2-8", map[string]string{"size": "number"})
+		a.object("2-10", map[string]string{"kind": "string"})
 		d, err := hsKind(t, a.serve()).Discover(ctx, hsSource())
 		if err != nil {
 			t.Fatal(err)
@@ -590,10 +593,41 @@ func TestHubSpotDiscover(t *testing.T) {
 			t.Fatalf("pet_contacts = %+v", pair)
 		}
 		findTable(t, d, "pet_deals_2_8")
+		// A custom pair whose name a fixed one has is named by its types.
+		if p := findTable(t, d, "deal_contacts_2_8_0_1"); !slices.Equal(p.PrimaryKey, []string{"deal_id", "contact_id", "type_id"}) ||
+			p.ForeignKeys[0] != foreignKey("deal_id", "deals_2_8", "id") {
+			t.Fatalf("deal_contacts_2_8_0_1 = %+v", p)
+		}
+		if p := findTable(t, d, "deal_contacts"); p.ForeignKeys[0] != foreignKey("deal_id", "deals", "id") {
+			t.Fatalf("deal_contacts = %+v", p)
+		}
+		// Two objects with one singular keep both ends of their pairs apart.
+		if p := findTable(t, d, "pet_pets"); !slices.Equal(p.PrimaryKey, []string{"pet_id", "associated_pet_id", "type_id"}) {
+			t.Fatalf("pet_pets = %+v", p)
+		}
+		if n := strings.Count(strings.Join(a.paths, "\n"), "GET "+hsAPI("schemas")); n != 1 {
+			t.Fatalf("%d reads of the schemas", n)
+		}
 		for _, name := range tableNames(d) {
 			if strings.HasPrefix(name, "deal_pets") || name == "old" {
 				t.Fatalf("listed %s", name)
 			}
+		}
+	})
+	t.Run("names a custom pair it can't name apart unavailable", func(t *testing.T) {
+		a := hsCRM(t)
+		a.schemas = `{"results":[{"objectTypeId":"2-8","name":"deals","labels":{"singular":"Deal"},` +
+			`"associations":[{"fromObjectTypeId":"2-8","toObjectTypeId":"0-1"}]},` +
+			`{"objectTypeId":"2-11","name":"deal_contacts_2_8_0_1","labels":{"singular":"Thing"}}]}`
+		a.object("2-8", map[string]string{"size": "number"})
+		a.object("2-11", map[string]string{"size": "number"})
+		d, err := hsKind(t, a.serve()).Discover(ctx, hsSource())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(d.Unavailable, Unavailable{Name: "associations of deals_2_8 to contacts",
+			Reason: "another table already has the name deal_contacts_2_8_0_1"}) {
+			t.Fatalf("unavailable = %v", d.Unavailable)
 		}
 	})
 	t.Run("an account without custom objects says so", func(t *testing.T) {
@@ -722,6 +756,38 @@ func TestHubSpotSync(t *testing.T) {
 		}
 		if rows := hsSync(t, k, d, "contact_companies", noDocuments{}); len(rows) != 3 || rows[1]["label"] != "Primary" {
 			t.Fatalf("contact_companies = %v", rows)
+		}
+	})
+	t.Run("lists an object once for its table and every association table it is the from end of", func(t *testing.T) {
+		a := hsCRM(t)
+		a.schemas = `{"results":[{"objectTypeId":"2-7","name":"pets","labels":{"singular":"Pet"},` +
+			`"associations":[{"fromObjectTypeId":"2-7","toObjectTypeId":"0-1"}]}]}`
+		a.object("2-7", map[string]string{"pet_name": "string"}, hsRec{id: "901", props: map[string]string{"pet_name": "Rex"}})
+		a.link("2-7", "contacts", "901", hsLink{"101", 5, ""})
+		k := hsKind(t, a.serve())
+		d := hsDiscover(t, k)
+		names := []string{"notes", "note_contacts", "note_companies", "note_deals", "pets", "pet_contacts", "owners"}
+		var tables []Table
+		sinks := map[string]*rowSink{}
+		writers := map[string]RowWriter{}
+		for _, name := range names {
+			tables = append(tables, findTable(t, d, name))
+			sinks[name] = &rowSink{}
+			writers[name] = sinks[name]
+		}
+		a.paths = nil
+		docs := &hsDocs{}
+		if _, err := k.SyncPass(ctx, hsSource(), tables, writers, docs); err != nil {
+			t.Fatal(err)
+		}
+		count := func(path string) int { return strings.Count(strings.Join(a.paths, "\n")+"\n", path+"\n") }
+		if count("GET "+hsAPI("objects", "notes")) != 1 || count("GET "+hsAPI("objects", "2-7")) != 1 || count("GET "+hsAPI("schemas")) != 1 {
+			t.Fatalf("paths = %v", a.paths)
+		}
+		if len(sinks["notes"].rows) != 3 || len(sinks["note_contacts"].rows) != 1 || len(sinks["note_companies"].rows) != 1 ||
+			len(sinks["note_deals"].rows) != 1 || len(sinks["pets"].rows) != 1 || len(sinks["pet_contacts"].rows) != 1 ||
+			len(sinks["owners"].rows) != 3 || len(docs.puts) != 2 {
+			t.Fatalf("rows = %v, puts = %d", sinks, len(docs.puts))
 		}
 	})
 	t.Run("writes owners, active and deactivated, and the pipelines and their stages", func(t *testing.T) {
@@ -926,7 +992,7 @@ func TestHubSpotDocuments(t *testing.T) {
 func TestHubSpotIdentity(t *testing.T) {
 	a := hsCRM(t)
 	label, id, err := hsKind(t, a.serve()).Identity(context.Background(), hsSource())
-	if err != nil || label != "HubSpot account "+hsPortal || id != hsPortal {
+	if err != nil || label != "Acme EU" || id != hsPortal {
 		t.Fatalf("Identity = %q, %q, %v", label, id, err)
 	}
 }
