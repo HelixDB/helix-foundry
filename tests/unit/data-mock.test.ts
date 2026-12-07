@@ -146,6 +146,7 @@ describe("connector kinds", () => {
       "salesforce:true",
       "atlassian:true",
       "microsoft365:true",
+      "powerbi:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -170,6 +171,7 @@ describe("connector kinds", () => {
       "salesforce:true",
       "atlassian:true",
       "microsoft365:true",
+      "powerbi:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -993,6 +995,132 @@ describe("testing and creating", () => {
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key);
+  });
+
+  it("checks a Power BI app, lists its models' tables and says why it can't read the rest", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const secret = (word = "") =>
+      "pBi8Q~" + word + "x".repeat(32 - word.length);
+    const finance = "aaaaaaaa-1111-4111-8111-000000000001";
+    const app = (extra: object = {}) => ({
+      powerbi: {
+        tenantId: " Contoso.onmicrosoft.com ",
+        clientId: "00000000-0000-0000-0000-0000000000B1",
+        clientSecret: ` ${secret()}\n`,
+        ...extra,
+      },
+    });
+    for (const clientSecret of ["", "short", "pBi8Q~ 0123456789abcdef"])
+      expect(test(app({ clientSecret })).message).toBe(
+        "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+      );
+    expect(test(app({ tenantId: "contoso" })).message).toBe(
+      "enter the directory (tenant) ID from the app registration's Overview",
+    );
+    expect(test(app({ clientId: "my-app" })).message).toBe(
+      "enter the application (client) ID from the app registration's Overview",
+    );
+    expect(test(app({ workspaces: ["Finance"] })).message).toMatch(
+      /^enter each workspace as its ID, or its address in Power BI/,
+    );
+    expect(test(app({ clientSecret: secret("bad") }))).toEqual({
+      status: 400,
+      message:
+        "Microsoft rejected this client secret; check it and paste it again",
+    });
+    expect(test(app({ clientSecret: secret("nosp") })).message).toMatch(
+      /Service principals can call Fabric public APIs/,
+    );
+    expect(test(app({ clientSecret: secret("viewer") })).message).toMatch(
+      /^the app can read no semantic model: .*Finance \/ Revenue.*Contributor/,
+    );
+    expect(
+      test(app({ workspaces: ["cccccccc-0000-0000-0000-000000000000"] }))
+        .message,
+    ).toBe(
+      "the app isn't in workspace cccccccc-0000-0000-0000-000000000000: add it as a Contributor (Manage access in the workspace), and check the ID",
+    );
+    expect(test(app({ tables: ["revenue__3f2a1b9c.Nope"] })).message).toBe(
+      'table "revenue__3f2a1b9c.Nope" is not in the semantic models the app can read',
+    );
+
+    const all = tested(app());
+    expect(all.config).toEqual({
+      powerbi: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-0000000000b1",
+        clientSecret: "",
+        workspaces: [],
+        tables: [],
+      },
+    });
+    expect(keys(all)).toEqual({
+      semantic_models: "id",
+      measures: "model_id+table+name",
+      "pipeline__7c8d9e0f.Accounts": "AccountID",
+      "pipeline__7c8d9e0f.Opportunities": "OpportunityID",
+      "revenue__3f2a1b9c.Customers": "CustomerID",
+      "revenue__3f2a1b9c.Invoices": "InvoiceID",
+    });
+    expect(links(all, "revenue__3f2a1b9c.Invoices")).toEqual([
+      "CustomerID>revenue__3f2a1b9c.Customers.CustomerID",
+    ]);
+    expect(links(all, "measures")).toEqual(["model_id>semantic_models.id"]);
+    const invoices = all.discovery.tables.find(
+      (t: { name: string }) => t.name === "revenue__3f2a1b9c.Invoices",
+    );
+    expect(invoices.estimatedRows).toBe("1240");
+    expect(invoices.columns[2]).toEqual({
+      name: "Amount",
+      type: "Decimal",
+      nullable: true,
+    });
+    expect(all.discovery.unavailable).toEqual([
+      "Finance / Payroll: it has row-level security, under which Power BI lets no app query a model",
+    ]);
+    // A workspace's address is its ID; one workspace reads only its models.
+    const one = tested(
+      app({ workspaces: [`https://app.powerbi.com/groups/${finance}/list`] }),
+    );
+    expect(one.config.powerbi.workspaces).toEqual([finance]);
+    expect(Object.keys(keys(one))).toEqual([
+      "semantic_models",
+      "measures",
+      "revenue__3f2a1b9c.Customers",
+      "revenue__3f2a1b9c.Invoices",
+    ]);
+
+    const c = create(
+      app({ tables: ["revenue__3f2a1b9c.Customers", "measures"] }),
+    );
+    expect(c.secretHint).toBe("pBi…");
+    expect(JSON.stringify(c)).not.toContain(secret());
+    // A kept secret goes only to the tenant and app it was entered for.
+    expect(
+      refusal(
+        call("PATCH", `${base()}/connectors/${c.id}`, {
+          name: c.name,
+          config: app({
+            tenantId: "fabrikam.onmicrosoft.com",
+            clientSecret: "",
+          }),
+        }),
+      ).message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => `${t.name}:${t.rowCount}`)).toEqual([
+      "measures:3",
+      "revenue__3f2a1b9c.Customers:48",
+    ]);
   });
 
   it("checks a Microsoft 365 app, lists its tables, says which permission it lacks and keeps its documents", () => {
