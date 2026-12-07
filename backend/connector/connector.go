@@ -398,6 +398,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&m365Kind{graph: endpoints.MicrosoftGraph, login: endpoints.MicrosoftLogin, http: saas, files: m365Files(guard)},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
+		&oracleKind{guard: guard},
 	}}
 }
 

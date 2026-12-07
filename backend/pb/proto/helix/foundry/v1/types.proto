@@ -431,6 +431,40 @@ message EventSourceField {
   string type = 2;
 }
 
+// OracleConnectorConfig reads tables of an Oracle Database (12c and later,
+// on premises or Autonomous) over Oracle Net, as a database user signing in
+// with a password: TCPS (TLS) by default, verified without a wallet.
+message OracleConnectorConfig {
+  string host = 1;
+  // 0 means 1521.
+  int32 port = 2;
+  // The database service: a pluggable database's (FREEPDB1, ORCLPDB1) or
+  // an Autonomous Database's (<name>_low.adb.oraclecloud.com).
+  string service_name = 3;
+  string user = 4;
+  // Write-only.
+  string password = 5;
+  // Schemas (owners) to read; empty reads every schema the user can read
+  // tables of, except Oracle's own.
+  repeated string schemas = 6;
+  // Tables to sync, as SCHEMA.TABLE; empty means every table.
+  repeated string tables = 7;
+  // TCP without TLS: the password is still never sent (Oracle's O5LOGON),
+  // but the rows are not encrypted.
+  bool disable_tls = 8;
+  // PEM bundle trusted besides the system roots.
+  string ca = 9;
+  // The server certificate's subject DN (CN=db.example.com,O=Acme,C=US),
+  // checked in place of the host name, as Oracle's SSL_SERVER_CERT_DN: for a
+  // certificate that names no host, as orapki makes them. Empty checks the
+  // host name.
+  string server_cert_dn = 10;
+  // SCHEMA.TABLE to the column its application updates on every write (a
+  // DATE, TIMESTAMP or NUMBER); a change sync reads only rows past the
+  // column's last value.
+  map<string, string> cursor_columns = 11;
+}
+
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
@@ -457,6 +491,7 @@ message ConnectorConfig {
     AtlassianConnectorConfig atlassian = 23;
     Microsoft365ConnectorConfig microsoft365 = 19;
     SharePointServerConnectorConfig sharepoint_server = 24;
+    OracleConnectorConfig oracle = 27;
   }
 }
 

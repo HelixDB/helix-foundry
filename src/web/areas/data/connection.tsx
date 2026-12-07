@@ -406,6 +406,45 @@ function details(
       },
     );
   }
+  if (config && "oracle" in config) {
+    const o = config.oracle,
+      cursors = Object.entries(o.cursorColumns || {});
+    items.push(
+      {
+        label: "Host",
+        value: `${o.host}${o.port ? ":" + o.port : ""}`,
+        mono: true,
+      },
+      { label: "Service", value: o.serviceName, mono: true },
+      { label: "User", value: o.user, mono: true },
+      {
+        label: "Schemas",
+        value: o.schemas?.length
+          ? o.schemas.join(", ")
+          : "Every schema the user can read",
+      },
+      {
+        label: "Tables",
+        value: o.tables?.length ? o.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Encryption",
+        value: o.disableTls
+          ? noTlsLabel("oracle")
+          : o.serverCertDn
+            ? `TCPS, verified as ${o.serverCertDn}`
+            : o.ca
+              ? "TCPS, verified with your CA"
+              : "TCPS, verified",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
   items.push({
     label: "Created",
     value: c.createdAt && formatDate(c.createdAt),

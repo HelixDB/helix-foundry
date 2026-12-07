@@ -30,6 +30,7 @@ import {
 } from "./data-api";
 import {
   DATABASE_DEFAULTS,
+  ORACLE_PORT,
   SLACK_APP_HISTORY_DAYS,
   cdcMethod,
   emptyForm,
@@ -195,9 +196,11 @@ export function ConnectionForm({
               ? stored.sqlserver.tables
               : "snowflake" in stored
                 ? stored.snowflake.tables
-                : "s3" in stored
-                  ? stored.s3.tables
-                  : undefined)) ||
+                : "oracle" in stored
+                  ? stored.oracle.tables
+                  : "s3" in stored
+                    ? stored.s3.tables
+                    : undefined)) ||
       [],
     storedKey = !!stored && "s3" in stored && "keys" in stored.s3;
   const roleOff = !setup?.principalArn;
@@ -285,7 +288,8 @@ export function ConnectionForm({
   useEffect(() => void renew(), [name, renew]);
   const keyFocus = focusCredential ? { "data-autofocus": "" } : {};
   const label = connectorLabel(kind),
-    database = isDatabase(kind),
+    // A database with Connection options: encryption and its certificate.
+    database = isDatabase(kind) || kind === "oracle",
     choice = hasTableChoice(kind),
     secretHint = connector?.secretHint;
   const value = (key: string) => String((form as Record<string, unknown>)[key]);
@@ -1180,6 +1184,79 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "oracle" && (
+          <>
+            <label>
+              Host
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="db.example.com"
+                value={form.host}
+                onChange={(e) => update("host", e.target.value)}
+              />
+            </label>
+            <label>
+              Port
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                autoComplete="off"
+                placeholder={ORACLE_PORT}
+                value={form.port}
+                onChange={(e) => update("port", e.target.value)}
+              />
+            </label>
+            <label>
+              Service name
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FREEPDB1"
+                value={form.serviceName}
+                onChange={(e) => update("serviceName", e.target.value)}
+              />
+            </label>
+            <label>
+              Username
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FOUNDRY"
+                value={form.user}
+                onChange={(e) => update("user", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Password
+              <input
+                type="password"
+                autoComplete="off"
+                required={credentialRequired}
+                placeholder={
+                  editing ? "Leave blank to keep the stored password" : ""
+                }
+                {...keyFocus}
+                value={form.password}
+                onChange={(e) => update("password", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Schemas (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every schema the user can read"
+                value={form.schemas}
+                onChange={(e) => update("schemas", e.target.value)}
+              />
+            </label>
+          </>
+        )}
         {form.kind === "s3" && (
           <S3Fields
             form={form}
@@ -1430,6 +1507,69 @@ export function ConnectionForm({
                       title="Change data capture needs Foundry Max"
                     />
                   )}
+                </>
+              )}
+              {form.kind === "oracle" && (
+                <>
+                  <label className="span2">
+                    Encryption
+                    <Select
+                      label="Encryption"
+                      value={form.tls}
+                      onChange={(v) => update("tls", v)}
+                      options={[
+                        {
+                          value: "verify",
+                          label: "TCPS (TLS) with certificate verification",
+                        },
+                        { value: "disable", label: noTlsLabel("oracle") },
+                      ]}
+                    />
+                  </label>
+                  {form.tls === "verify" && (
+                    <>
+                      <label className="span2">
+                        CA certificate (optional)
+                        <textarea
+                          placeholder="-----BEGIN CERTIFICATE-----"
+                          value={form.ca}
+                          onChange={(e) => update("ca", e.target.value)}
+                        />
+                      </label>
+                      <label className="span2">
+                        Server certificate DN (optional)
+                        <input
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder="CN=db.example.com,O=Acme,C=US"
+                          value={form.serverCertDn}
+                          onChange={(e) =>
+                            update("serverCertDn", e.target.value)
+                          }
+                        />
+                        <small className="muted">
+                          Checked in place of the host name, for a certificate
+                          that names no host, as <code>orapki</code> makes them.
+                        </small>
+                      </label>
+                    </>
+                  )}
+                  <label className="span2">
+                    Cursor columns (optional)
+                    <textarea
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="SALES.ORDERS UPDATED_AT"
+                      value={form.cursorColumns}
+                      onChange={(e) => update("cursorColumns", e.target.value)}
+                    />
+                    <small className="muted">
+                      One <code>SCHEMA.TABLE</code> and its <code>DATE</code>,{" "}
+                      <code>TIMESTAMP</code> or <code>NUMBER</code> column per
+                      line, set on every write: syncs read only the rows changed
+                      since the last.
+                    </small>
+                  </label>
                 </>
               )}
             </div>
@@ -1698,12 +1838,13 @@ export function ConnectionForm({
         ) : (
           <p role="alert" className="error-box">
             {error.message}
-            {isDatabase(kind) && tlsHint(error.message, kind) && (
-              <>
-                <br />
-                {tlsHint(error.message, kind)}
-              </>
-            )}
+            {(isDatabase(kind) || kind === "oracle") &&
+              tlsHint(error.message, kind) && (
+                <>
+                  <br />
+                  {tlsHint(error.message, kind)}
+                </>
+              )}
           </p>
         ))}
     </div>

@@ -662,6 +662,12 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, secret = "snowflake", strings.TrimSpace(sf.GetPrivateKey())
 		settings = connector.SnowflakeSettings{Account: sf.GetAccount(), User: sf.GetUser(), Role: sf.GetRole(), Warehouse: sf.GetWarehouse(),
 			Database: sf.GetDatabase(), Schemas: sf.GetSchemas(), Tables: sf.GetTables(), CursorColumns: sf.GetCursorColumns()}
+	case *foundryv1.ConnectorConfig_Oracle:
+		o := k.Oracle
+		name, secret = "oracle", o.GetPassword()
+		settings = connector.OracleSettings{Host: o.GetHost(), Port: int(o.GetPort()), ServiceName: o.GetServiceName(), User: o.GetUser(),
+			Schemas: o.GetSchemas(), Tables: o.GetTables(), DisableTLS: o.GetDisableTls(), CA: o.GetCa(), ServerCertDN: o.GetServerCertDn(),
+			CursorColumns: o.GetCursorColumns()}
 	case *foundryv1.ConnectorConfig_S3:
 		c := k.S3
 		s3 := connector.S3Settings{Bucket: c.GetBucket(), Prefix: c.GetPrefix(), Region: c.GetRegion(), Tables: c.GetTables()}
@@ -829,6 +835,15 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Snowflake{Snowflake: &foundryv1.SnowflakeConnectorConfig{
 			Account: s.Account, User: s.User, Role: s.Role, Warehouse: s.Warehouse, Database: s.Database,
 			Schemas: s.Schemas, Tables: s.Tables, CursorColumns: s.CursorColumns,
+		}}}, nil
+	case "oracle":
+		var o connector.OracleSettings
+		if err := json.Unmarshal(settings, &o); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Oracle{Oracle: &foundryv1.OracleConnectorConfig{
+			Host: o.Host, Port: int32(o.Port), ServiceName: o.ServiceName, User: o.User, Schemas: o.Schemas, Tables: o.Tables,
+			DisableTls: o.DisableTLS, Ca: o.CA, ServerCertDn: o.ServerCertDN, CursorColumns: o.CursorColumns,
 		}}}, nil
 	case "s3":
 		var s connector.S3Settings

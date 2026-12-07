@@ -106,7 +106,10 @@ describe("kinds and roles", () => {
       "microsoft365",
       "events",
       "sharepoint_server",
+      "oracle",
     ]);
+    expect(isKnownKind("oracle")).toBe(true);
+    expect(isDatabase("oracle")).toBe(false);
     expect(isKnownKind("salesforce")).toBe(true);
     expect(isDatabase("salesforce")).toBe(false);
     expect(isKnownKind("atlassian")).toBe(true);
@@ -138,12 +141,13 @@ describe("kinds and roles", () => {
       "s3",
       "sqlserver",
       "snowflake",
+      "oracle",
     ]);
   });
 
   it("knows a SharePoint Server connection by its kind, and tells its gateway where to push", () => {
     expect(KINDS.filter(isGatewaySource)).toEqual(["sharepoint_server"]);
-    expect(KINDS.at(-1)).toBe("sharepoint_server");
+    expect(KINDS.at(-2)).toBe("sharepoint_server");
     expect(isGatewaySource("sharepoint")).toBe(false);
     expect(isEventSource("sharepoint_server")).toBe(false);
     const c: Connector = {
@@ -1666,6 +1670,126 @@ describe("credential forms", () => {
     expect(
       sourceSummary(connector({ kind: "snowflake", config: stored })),
     ).toBe("FOUNDRY@myorg-myaccount/ANALYTICS");
+  });
+
+  // Oracle's form sends its server, service, password byte for byte, its
+  // schemas and cursor columns parsed from text, and its certificate checks
+  // only with TCPS; it comes back without the password.
+  it("round-trips an Oracle form through its config", () => {
+    expect(emptyForm("oracle")).toEqual({
+      kind: "oracle",
+      host: "",
+      port: "1521",
+      serviceName: "",
+      user: "",
+      password: "",
+      schemas: "",
+      tls: "verify",
+      ca: "",
+      serverCertDn: "",
+      cursorColumns: "",
+    });
+    const form = {
+      ...emptyForm("oracle"),
+      host: " db.example.com ",
+      port: "2484",
+      serviceName: " ORCLPDB1 ",
+      user: " FOUNDRY ",
+      password: " pw ",
+      schemas: "SALES, HR\nFINANCE",
+      ca: "-----BEGIN CERTIFICATE-----",
+      serverCertDn: " CN=db,O=Acme ",
+      cursorColumns: "SALES.ORDERS UPDATED_AT\nnope",
+    } as ConnectionForm;
+    expect(toConfig(form, ["SALES.ORDERS"])).toEqual({
+      oracle: {
+        host: "db.example.com",
+        port: 2484,
+        serviceName: "ORCLPDB1",
+        user: "FOUNDRY",
+        password: " pw ",
+        schemas: ["SALES", "HR", "FINANCE"],
+        tables: ["SALES.ORDERS"],
+        ca: "-----BEGIN CERTIFICATE-----",
+        serverCertDn: "CN=db,O=Acme",
+        cursorColumns: { "SALES.ORDERS": "UPDATED_AT" },
+      },
+    });
+    // No TLS sends no certificate checks; a blank port is the default.
+    expect(
+      toConfig({
+        ...form,
+        port: "",
+        tls: "disable",
+        schemas: "",
+        cursorColumns: "",
+      } as ConnectionForm),
+    ).toEqual({
+      oracle: {
+        host: "db.example.com",
+        port: 0,
+        serviceName: "ORCLPDB1",
+        user: "FOUNDRY",
+        password: " pw ",
+        disableTls: true,
+      },
+    });
+    const stored = {
+      oracle: {
+        host: "db.example.com",
+        port: 2484,
+        serviceName: "ORCLPDB1",
+        user: "FOUNDRY",
+        password: "",
+        schemas: ["SALES", "HR"],
+        tables: ["SALES.ORDERS"],
+        disableTls: false,
+        ca: "",
+        serverCertDn: "CN=db,O=Acme",
+        cursorColumns: { "SALES.ORDERS": "UPDATED_AT" },
+      },
+    };
+    expect(formFromConfig("oracle", stored)).toEqual({
+      ...emptyForm("oracle"),
+      host: "db.example.com",
+      port: "2484",
+      serviceName: "ORCLPDB1",
+      user: "FOUNDRY",
+      schemas: "SALES\nHR",
+      serverCertDn: "CN=db,O=Acme",
+      cursorColumns: "SALES.ORDERS UPDATED_AT",
+    });
+    expect(
+      formFromConfig("oracle", {
+        oracle: { ...stored.oracle, port: 0, disableTls: true },
+      }),
+    ).toMatchObject({ port: "1521", tls: "disable" });
+    expect(formFromConfig("oracle", { snowflake: {} })).toEqual(
+      emptyForm("oracle"),
+    );
+    expect(
+      tlsHint(
+        "TLS verification failed: the server's certificate isn't for host db",
+        "oracle",
+      ),
+    ).toBe(
+      "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS (the password stays encrypted), both under Connection options › Encryption.",
+    );
+    expect(hasCredential(emptyForm("oracle"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(emptyForm("oracle"))).toBe("Oracle");
+    expect(suggestedName(form)).toBe("ORCLPDB1");
+    expect(sourceSummary(connector({ kind: "oracle", config: stored }))).toBe(
+      "FOUNDRY@db.example.com:2484/ORCLPDB1",
+    );
+    expect(
+      sourceSummary(
+        connector({
+          kind: "oracle",
+          config: { oracle: { host: "db", serviceName: "S" } },
+        }),
+      ),
+    ).toBe("db/S");
   });
 
   it("sends a Salesforce org, its app's consumer key and its secret, trimmed", () => {

@@ -574,6 +574,55 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
       )}
     </>
   ),
+  oracle: () => (
+    <>
+      <p>
+        Run this as an administrator in the pluggable database Helix reads (by
+        its service, such as <code>ORCLPDB1</code>, not the container’s), or as{" "}
+        <code>ADMIN</code> in an Autonomous Database, replacing the password and
+        the schema:
+      </p>
+      <pre>{`CREATE USER foundry IDENTIFIED BY "choose-a-password";
+GRANT CREATE SESSION TO foundry;
+-- 23ai and later: every table of the schema, new ones too
+GRANT SELECT ANY TABLE ON SCHEMA app TO foundry;
+-- Before 23ai: each table (run again for new ones)
+BEGIN
+  FOR t IN (SELECT table_name FROM all_tables WHERE owner = 'APP') LOOP
+    EXECUTE IMMEDIATE 'GRANT SELECT ON APP."' || t.table_name || '" TO foundry';
+  END LOOP;
+END;
+/`}</pre>
+      <p>
+        <strong>Autonomous Database</strong> connects with TLS and no wallet. On
+        its Details page, under Network: next to Access control list, click Edit
+        and add Helix’s address as an IP address; then next to Mutual TLS (mTLS)
+        authentication, click Edit and clear “Require mutual TLS (mTLS)
+        authentication”. Under Database connection, choose TLS for TLS
+        authentication: a connection string there names the host (
+        <code>adb.&lt;region&gt;.oraclecloud.com</code>), the port,{" "}
+        <code>1522</code>, and the service, such as{" "}
+        <code>app_low.adb.oraclecloud.com</code>.
+      </p>
+      <p>
+        <strong>Your own server</strong> connects over TCPS: give the listener’s
+        TCPS port (often <code>2484</code>) and, for a certificate from your own
+        CA, paste the CA under Connection options. A certificate{" "}
+        <code>orapki</code> makes names no host: give its subject as Server
+        certificate DN (<code>orapki wallet display</code> lists it). Without
+        TCPS, choose “{noTlsLabel("oracle")}”: the rows aren’t.
+      </p>
+      <p>
+        To read a table’s changes instead of all of it on every sync, name a{" "}
+        <code>DATE</code>, <code>TIMESTAMP</code> or <code>NUMBER</code> column
+        the application sets on every write (in the database server’s time or
+        UTC) under Connection options › Cursor columns. The table needs a
+        primary key, and rows deleted since are found when Helix next reads it
+        in full. Helix reads tables, not views.
+      </p>
+      <DatabaseReach />
+    </>
+  ),
   s3: () => (
     <>
       <p>

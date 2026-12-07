@@ -573,7 +573,8 @@ export type ConnectorKindName =
   | "salesforce"
   | "atlassian"
   | "microsoft365"
-  | "sharepoint_server";
+  | "sharepoint_server"
+  | "oracle";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -841,6 +842,31 @@ export type SnowflakeConnectorConfig = {
   // SCHEMA.TABLE to the column its application updates on every write.
   cursorColumns?: Record<string, string>;
 };
+/**
+ * v1OracleConnectorConfig: an Oracle Database's tables over Oracle Net, as a
+ * user signing in with a password, TCPS unless disableTls.
+ */
+export type OracleConnectorConfig = {
+  host?: string;
+  // 0 means 1521.
+  port?: number;
+  // FREEPDB1, ORCLPDB1, or an Autonomous Database's <name>_low.adb.oraclecloud.com.
+  serviceName?: string;
+  user?: string;
+  // Write-only.
+  password?: string;
+  // Empty reads every schema the user can read tables of, but Oracle's own.
+  schemas?: string[];
+  // SCHEMA.TABLE; empty means every table.
+  tables?: string[];
+  disableTls?: boolean;
+  // PEM bundle trusted besides the system roots.
+  ca?: string;
+  // The certificate's subject, checked in place of the host name.
+  serverCertDn?: string;
+  // SCHEMA.TABLE to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -940,7 +966,8 @@ export type ConnectorConfig =
   | { salesforce: SalesforceConnectorConfig }
   | { atlassian: AtlassianConnectorConfig }
   | { microsoft365: Microsoft365ConnectorConfig }
-  | { sharepointServer: SharePointServerConnectorConfig };
+  | { sharepointServer: SharePointServerConnectorConfig }
+  | { oracle: OracleConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {
