@@ -462,10 +462,11 @@ describe("Founder's events", () => {
     });
     await sendAgentMessage("ws", { text: "Hi", clientToken: "e" }, "data");
     expect(vi.mocked(jobStarted).mock.calls).toEqual([
-      [{ job: "agent_turn", section: "ask", runtime: "api" }, "turn_1"],
+      [{ job: "agent_turn", section: "ask", runtime: "api" }, "turn_1", true],
       [
         { job: "agent_turn", section: "data", runtime: "claude_code" },
         "turn_2",
+        true,
       ],
     ]);
     call.mockRejectedValueOnce(new ApiError("slow down", 429));
@@ -489,6 +490,14 @@ describe("Founder's events", () => {
     );
     expect(vi.mocked(trackEvent).mock.calls).toEqual([
       ["agent_message_queued", { section: "ask" }],
+    ]);
+    // Its turn starts once Founder takes it, not now.
+    expect(vi.mocked(jobStarted).mock.calls).toEqual([
+      [
+        { job: "agent_turn", section: "ask", runtime: "api", held: true },
+        "turn_3",
+        false,
+      ],
     ]);
   });
 

@@ -534,6 +534,53 @@ describe("jobs", () => {
     ]);
   });
 
+  it("starts a queued message's turn once Founder takes it, and forgets one removed from the queue", async () => {
+    const a = await load();
+    const held = {
+      job: "agent_turn",
+      section: "ask",
+      runtime: "api",
+      held: true,
+    } as const;
+    a.jobStarted(held, "turn_h1", false);
+    a.jobStarted(held, "turn_h2", false);
+    a.jobStarted(held, "turn_h3", false);
+    a.jobSeen("agent_turn", [
+      { id: "turn_h1", status: "held" },
+      { id: "turn_h2", status: "held" },
+      { id: "turn_h3", status: "held" },
+    ]);
+    expect(sent()).toEqual([]);
+    a.jobSeen("agent_turn", [
+      { id: "turn_h1", status: "running" },
+      // Removed before it started: neither a start nor an end.
+      { id: "turn_h2", status: "cancelled", startedAt: null },
+      // Taken and ended between two reads.
+      {
+        id: "turn_h3",
+        status: "done",
+        steps: 1,
+        startedAt: "2026-12-07T10:00:00Z",
+      },
+    ]);
+    a.jobSeen("agent_turn", [
+      { id: "turn_h1", status: "cancelled", startedAt: "2026-12-07T10:00:00Z" },
+    ]);
+    expect(sent()).toEqual([
+      ["agent_turn_started", { section: "ask" }],
+      ["agent_turn_started", { section: "ask" }],
+      [
+        "agent_turn_ended",
+        { runtime: "api", section: "ask", status: "done", steps: 1 },
+      ],
+      [
+        "agent_turn_ended",
+        { runtime: "api", section: "ask", status: "cancelled", steps: 0 },
+      ],
+    ]);
+    expect(local.values.has(PENDING)).toBe(false);
+  });
+
   it("follows the questions Founder asks in a turn this browser started, and no other", async () => {
     vi.useFakeTimers({ now: NOW });
     const a = await load();

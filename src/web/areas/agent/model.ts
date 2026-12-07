@@ -173,6 +173,9 @@ export type QueuedMessage =
  * What this tab sent to `threadId` that its turns don't show yet: a sent
  * message is reconciled once a turn of the thread has the id its send
  * returned (one client token is one turn), whatever that turn's status.
+ * Until its send comes back it has no id, so a held turn with its text
+ * that no other send's id names stands for it (a read that landed between
+ * the WFE storing it and the answer), one turn for one send, oldest first.
  *
  * @example
  * unseenSent(
@@ -180,6 +183,11 @@ export type QueuedMessage =
  *   "th",
  *   [{ id: "t1", status: "held" }],
  * ); // [{ threadId: "th", token: "b", text: "And?" }]
+ * unseenSent(
+ *   [{ threadId: "th", token: "b", text: "And?" }],
+ *   "th",
+ *   [{ id: "t2", status: "held", text: "And?" }],
+ * ); // []
  */
 export function unseenSent(
   sent: readonly SentMessage[],
@@ -187,9 +195,20 @@ export function unseenSent(
   turns: readonly FoundryAgentTurn[] | undefined,
 ): SentMessage[] {
   const seen = new Set((turns || []).map((t) => t.id));
-  return sent.filter(
-    (s) => s.threadId === threadId && !(s.turnId && seen.has(s.turnId)),
+  const named = new Set(sent.flatMap((s) => (s.turnId ? [s.turnId] : [])));
+  // Held turns no send names yet, each standing for one send at most:
+  // paired off in order, so a mutable list.
+  const unnamed = (turns || []).filter(
+    (t) => t.status === "held" && !named.has(t.id),
   );
+  return sent.filter((s) => {
+    if (s.threadId !== threadId) return false;
+    if (s.turnId) return !seen.has(s.turnId);
+    const i = unnamed.findIndex((t) => (t.text || "") === s.text);
+    if (i < 0) return true;
+    unnamed.splice(i, 1);
+    return false;
+  });
 }
 
 /**

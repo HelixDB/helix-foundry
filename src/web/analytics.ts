@@ -853,8 +853,15 @@ export type Started =
   | { job: "load"; sample?: SampleJob }
   | { job: "question"; sample?: SampleJob; via?: "founder" }
   // A message to the Assistant, from the section it was sent in, and where
-  // its thread runs.
-  | { job: "agent_turn"; section: AgentSection; runtime: AgentRuntime }
+  // its thread runs. One sent to a busy thread waits `held`: its start is
+  // reported once a read sees it queued or running, and one removed from
+  // the queue before it started is forgotten unreported.
+  | {
+      job: "agent_turn";
+      section: AgentSection;
+      runtime: AgentRuntime;
+      held?: true;
+    }
   // The turn the agent goes on in after a card this browser ran: no
   // message, so neither its start nor its end is a message's turn's event,
   // but the questions it asks are this browser's (founderAsked).
@@ -910,7 +917,12 @@ type Seen = {
     createdAt?: string | null;
     finishedAt?: string | null;
   };
-  agent_turn: { id?: string; status?: FoundryAgentTurnStatus; steps?: number };
+  agent_turn: {
+    id?: string;
+    status?: FoundryAgentTurnStatus;
+    steps?: number;
+    startedAt?: string | null;
+  };
 };
 type Status = { [J in Job]: NonNullable<Seen[J]["status"]> };
 
@@ -1257,6 +1269,34 @@ export function jobSeen<J extends Job>(
       if (!load?.id || pending[load.id]) continue;
       pending[load.id] = { job: "load", at: Date.now() };
       reportStart({ job: "load" });
+    }
+  if (job === "agent_turn")
+    for (const t of seen as readonly (
+      | Seen["agent_turn"]
+      | null
+      | undefined
+    )[]) {
+      const entry = t?.id ? pending[t.id] : undefined;
+      // Read back from storage: only a held message's entry says held.
+      if (
+        !t?.id ||
+        entry?.job !== "agent_turn" ||
+        !("held" in entry) ||
+        entry.held !== true ||
+        !t.status ||
+        t.status === "held"
+      )
+        continue;
+      const { held: _, ...started } = entry;
+      changed = true;
+      if (t.status === "queued" || t.status === "running" || t.startedAt) {
+        pending[t.id] = started;
+        reportStart({
+          job: "agent_turn",
+          section: sectionOf(entry),
+          runtime: runtimeOf(entry),
+        });
+      } else delete pending[t.id];
     }
   const ends = ENDS[job] as Partial<Record<Status[J], End<J> | null>>;
   const ended = seen.filter(

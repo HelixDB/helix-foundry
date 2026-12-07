@@ -2098,6 +2098,26 @@ describe("the composer's queue", () => {
     expect(unseenSent([], "th", turns)).toEqual([]);
   });
 
+  it("takes a held turn with a send's text for it until the send comes back, one turn a send", () => {
+    const held = [
+      { id: "t1", status: "held" as const, text: "Again" },
+      { id: "t2", status: "held" as const, text: "Again" },
+      { id: "t3", status: "held" as const, text: "Mine" },
+    ];
+    const sent = [
+      // Its send came back: it names its turn, which no other stands for.
+      { threadId: "th", token: "a", text: "Mine", turnId: "t3" },
+      { threadId: "th", token: "b", text: "Again" },
+      { threadId: "th", token: "c", text: "Again" },
+      { threadId: "th", token: "d", text: "Again" },
+      { threadId: "th", token: "e", text: "Mine" },
+    ];
+    expect(unseenSent(sent, "th", held).map((s) => s.token)).toEqual([
+      "d",
+      "e",
+    ]);
+  });
+
   it("lists held turns oldest first, then the messages on their way", () => {
     expect(
       messageQueue(turns, [{ threadId: "th", token: "c", text: "On its way" }]),

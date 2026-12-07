@@ -242,6 +242,9 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   min-width: 0;
 }
+.fd-split.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
 .fd-side {
   border-left: 1px solid var(--hf-border);
 }

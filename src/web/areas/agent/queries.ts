@@ -171,12 +171,20 @@ export async function sendAgentMessage(
       throw e;
     },
   );
+  // Sent while the thread was busy, it waits in the thread's queue: its
+  // turn starts once Founder takes it (jobSeen), if it isn't removed first.
+  const held = r.turn.status === "held";
   jobStarted(
-    { job: "agent_turn", section, runtime: r.thread.runtime ?? "api" },
+    {
+      job: "agent_turn",
+      section,
+      runtime: r.thread.runtime ?? "api",
+      ...(held ? { held: true as const } : {}),
+    },
     r.turn.id,
+    !held,
   );
-  // Sent while the thread was busy: it waits in the thread's queue.
-  if (r.turn.status === "held") trackEvent("agent_message_queued", { section });
+  if (held) trackEvent("agent_message_queued", { section });
   return r;
 }
 

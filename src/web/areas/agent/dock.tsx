@@ -276,7 +276,9 @@ export function AgentDock({
           />
           <div className="ag-dock-composer">
             <Composer
-              key={seed?.n ?? 0}
+              // A thread of its own: a queued send that fails after the
+              // dock moved on never lands in another thread's box.
+              key={`${seed?.n ?? 0}:${threadId}`}
               initialText={seed?.text}
               threadId={threadId}
               thread={threadId ? thread.data : undefined}
@@ -1509,7 +1511,7 @@ export function Composer({
   about?: string;
   minRows?: number;
 }) {
-  const { id: ws, role, grantee } = useWorkspace(),
+  const { id: ws, role, grantee, notify } = useWorkspace(),
     location = useLocation(),
     qc = useQueryClient();
   const page = pageContext(location.pathname, location.search, about),
@@ -1536,7 +1538,20 @@ export function Composer({
       onModel && now?.source === "workspace" && assistantCheckText(now.config);
   const hint = useId(),
     input = useRef<HTMLTextAreaElement>(null),
-    sending = useRef(false);
+    sending = useRef(false),
+    mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
+  // A queued send frees the box at once: the next may go as soon as the
+  // box shows it emptied (one Enter is one send, even twice before a
+  // render), without waiting for the first to come back.
+  useEffect(() => {
+    if (!pending) sending.current = false;
+  }, [text]);
   // The dock opens ready to write, the caret after any text it starts with
   // and that end in view: before paint, and again once the field has sized
   // itself to its text (PromptInput), which a resize may redo after.
@@ -1574,10 +1589,13 @@ export function Composer({
     if (blocked || sending.current) return;
     sending.current = true;
     const words = text.trim(),
-      queued = queues && !!threadId;
+      queued = queues && !!threadId,
+      // Each queued send has its own token, so another can follow it
+      // before it comes back.
+      clientToken = queued ? crypto.randomUUID() : token;
     // Queued, it shows in the queue at once and the box is free again.
     if (queued) {
-      setSent((s) => [...s, { threadId, token, text: words }]);
+      setSent((s) => [...s, { threadId, token: clientToken, text: words }]);
       setText("");
     } else setPending(true);
     setError(null);
@@ -1588,22 +1606,29 @@ export function Composer({
           ...(threadId ? { threadId } : {}),
           text: words,
           ...(context ? { pageContext: context } : {}),
-          clientToken: token,
+          clientToken,
         },
         activeSection(location.pathname) ?? "none",
       );
       if (queued)
         setSent((s) =>
-          s.map((m) => (m.token === token ? { ...m, turnId: r.turn.id } : m)),
+          s.map((m) =>
+            m.token === clientToken ? { ...m, turnId: r.turn.id } : m,
+          ),
         );
-      else setText("");
-      setToken(crypto.randomUUID());
+      else {
+        setText("");
+        setToken(crypto.randomUUID());
+      }
       void recordQuestionAsked();
       onSent(r.thread.id);
     } catch (e) {
-      // Nothing was queued: the message goes back in the box.
+      // Nothing was queued: the message goes back in the box, or, once the
+      // box is another thread's, a toast says so.
       if (queued) {
-        setSent((s) => s.filter((m) => m.token !== token));
+        if (!mounted.current)
+          notify("A message you queued in another thread wasn’t sent.", true);
+        setSent((s) => s.filter((m) => m.token !== clientToken));
         setText((t) => (t.trim() ? `${words}\n${t}` : words));
       }
       setError(e);
@@ -1613,8 +1638,10 @@ export function Composer({
           queryKey: agentQueries.runtime(ws).queryKey,
         });
     } finally {
-      sending.current = false;
-      setPending(false);
+      if (!queued) {
+        sending.current = false;
+        setPending(false);
+      }
     }
   };
   const caption: ReactNode = checkFailed ? (

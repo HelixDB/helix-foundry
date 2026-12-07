@@ -747,7 +747,7 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
 
   // A right-click opens it, its first item focused; Escape closes it and
   // gives the focus back to the row.
-  await row(/^Which loads are current\?/).click({ button: "right" });
+  await row(/^Which loads are current/).click({ button: "right" });
   await expect(menu.getByRole("menuitem")).toHaveText([
     "Open",
     "Open to the side",
@@ -764,7 +764,7 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
   ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
-  await expect(row(/^Which loads are current\?/)).toBeFocused();
+  await expect(row(/^Which loads are current/)).toBeFocused();
 
   // Shift+F10 opens it from the keyboard too. Its own thread opens to no
   // side; a new tab and its link name the thread alone.
@@ -785,14 +785,14 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
 
   // Open to the side: two chats side by side, each with its composer, the
   // side one under its title with Close; both marked in the sidebar.
-  await row(/^Which loads are current\?/).click({ button: "right" });
+  await row(/^Which loads are current/).click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Open to the side" }).click();
   await expect(page).toHaveURL(
     new RegExp(`/ask/ont_acme_contracts\\?chat=${first}&side=${second}$`),
   );
   const side = page.getByRole("region", { name: "Side chat" });
   await expect(
-    side.getByRole("heading", { level: 2, name: "Which loads are current?" }),
+    side.getByRole("heading", { level: 2, name: /^Which loads are current/ }),
   ).toBeVisible();
   await expect(page.getByRole("form", { name: "Message Founder" })).toHaveCount(
     2,
@@ -806,8 +806,8 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
     "aria-current",
     "page",
   );
-  await expect(row(/^Which loads are current\?/)).toHaveClass(/is-side/);
-  await expect(row(/^Which loads are current\?/)).toHaveAccessibleName(
+  await expect(row(/^Which loads are current/)).toHaveClass(/is-side/);
+  await expect(row(/^Which loads are current/)).toHaveAccessibleName(
     /, open to the side/,
   );
 
@@ -831,7 +831,7 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
   ).toBeVisible();
   await expect(side).toBeVisible();
   // Opening the side's own thread moves it to the main pane.
-  await row(/^Which loads are current\?/).click();
+  await row(/^Which loads are current/).click();
   await expect(page).toHaveURL(
     new RegExp(`/ask/ont_acme_contracts\\?chat=${second}$`),
   );

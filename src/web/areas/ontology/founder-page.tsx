@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { ApiError } from "../../api";
-import { IconButton, useMedia, useTitle, writeStorage } from "../../kit";
+import { IconButton, cx, useMedia, useTitle, writeStorage } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import {
@@ -164,21 +164,22 @@ export function FounderPage() {
       <LoadPicker selection={selection} />
     </>
   );
-  // The page, and the thread open to the side of it.
-  const paned = (page: ReactNode) =>
-    side ? (
-      <div className="fd-split">
-        {page}
+  // The page, and the thread open to the side of it. The page keeps its
+  // place in the tree whether or not a side is open, so opening or closing
+  // one never remounts it (a draft, its queue and its scroll stay).
+  const paned = (page: ReactNode) => (
+    <div className={cx("fd-split", !side && "is-single")}>
+      {page}
+      {side && (
         <SideChat
           key={side}
           id={side}
           onSent={refresh}
           onClose={() => go({ side: null })}
         />
-      </div>
-    ) : (
-      page
-    );
+      )}
+    </div>
+  );
 
   // Read only through grants that don't cover the current load: nothing to
   // ask about, so no composer, whichever view the link names.

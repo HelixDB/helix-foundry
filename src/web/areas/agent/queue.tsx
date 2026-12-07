@@ -37,14 +37,17 @@ export function MessageQueue({
   const [editing, setEditing] = useState<string | null>(null);
   const key = [ws, "agent", "thread", threadId];
   const held = queue.some((m) => m.kind === "held" && m.turnId === editing);
-  const done = () => {
+  const list = useRef<HTMLUListElement>(null);
+  const done = (focus = true) => {
     setEditing(null);
-    composer.current?.focus();
+    if (focus) composer.current?.focus();
   };
-  // The message being edited started (or went) before it was saved.
+  // The message being edited started (or went) before it was saved. The
+  // focus comes back only from the queue: the person may be typing
+  // elsewhere by now.
   useEffect(() => {
     if (!editing || held) return;
-    done();
+    done(!!list.current?.contains(document.activeElement));
     notify(STARTED);
   }, [editing, held]);
   // The turn as the WFE answered, in the thread read, before it is read again.
@@ -62,13 +65,13 @@ export function MessageQueue({
   };
   if (!queue.length) return null;
   return (
-    <ul className="ag-queue" aria-label="Queued messages">
+    <ul ref={list} className="ag-queue" aria-label="Queued messages">
       {queue.map((m, i) =>
         m.kind === "held" && editing === m.turnId ? (
           <QueueEditor
             key={m.key}
             text={m.text}
-            onCancel={done}
+            onCancel={() => done()}
             onSave={async (text) => {
               try {
                 settle(await editQueuedMessage(ws, m.turnId, text));
