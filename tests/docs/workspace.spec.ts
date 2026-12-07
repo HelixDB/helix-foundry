@@ -8,7 +8,6 @@ import {
   test,
 } from "../e2e/support/mock";
 import {
-  ask,
   caption,
   click,
   CONTRACTS,
@@ -24,6 +23,19 @@ import {
 // sidebar, a new workspace's first steps) and foundry/workspace (members,
 // access, plans and billing, AI models, usage).
 
+/** Sends `text` from Founder's page and waits for Founder's reply. */
+async function send(page: Page, text: string) {
+  const main = page.getByRole("main"),
+    composer = main.getByRole("form", { name: "Message Founder" }),
+    replies = main
+      .getByRole("log", { name: "Conversation" })
+      .getByRole("button", { name: "Copy Founder’s reply" }),
+    before = await replies.count();
+  await composer.getByRole("textbox", { name: "Message" }).fill(text);
+  await composer.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(replies).toHaveCount(before + 1, { timeout: 30_000 });
+}
+
 const signInPage = (page: Page) =>
   expect(
     page.getByRole("button", { name: "Continue with GitHub" }),
@@ -36,21 +48,23 @@ test("workspace: sign in, choose a workspace, find your way", async ({
   await signInPage(page);
   await shot(page, "start-here", "sign-in");
 
-  // The main page: Ask, on the ontology last opened, its threads in the
-  // sidebar once it is loaded and asked about.
-  await mock.configure({ loadStepMs: 200, askStepMs: 200 });
+  // The main page: Founder's, on the ontology last opened, its threads in
+  // the sidebar once it is loaded and asked about.
+  await mock.configure({
+    loadStepMs: 200,
+    askStepMs: 200,
+    agentStepMs: 100,
+    agentDeltaMs: 10,
+  });
   await loadContract(page);
   await page.goto("/");
-  await ask(page, "Who signed the services agreement?");
-  await ask(page, "Which customers renew this quarter?", true);
-  await page.getByRole("link", { name: "New thread" }).click();
-  await ask(page, "How much did Globex pay us last month?");
-  await page.getByRole("link", { name: "New thread" }).click();
+  await send(page, "Who signed the services agreement?");
+  await send(page, "Which customers renew this quarter?");
+  await page.getByRole("link", { name: "New chat" }).click();
+  await send(page, "How much did Globex pay us last month?");
+  await page.getByRole("link", { name: "New chat" }).click();
   await expect(
-    page
-      .getByRole("group", { name: "Suggested questions" })
-      .getByRole("button")
-      .first(),
+    page.getByRole("tablist", { name: "Suggestions" }),
   ).toBeVisible();
   await shot(page, "start-here", "home");
 

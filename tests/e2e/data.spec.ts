@@ -1382,7 +1382,11 @@ test("finds connections and tables, and keeps Data routes on the allowlist", asy
   await expect(
     page.getByRole("heading", { name: "No connection matches “zzz”" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Clear search" }).click();
+  // The empty state's Clear search (the field's own is its × button).
+  await page
+    .getByRole("button", { name: "Clear search" })
+    .filter({ hasText: "Clear search" })
+    .click();
   await expect(connections(page).getByRole("link")).toHaveText([
     "Stripe",
     "Shop database",
@@ -1450,6 +1454,7 @@ test("lists connections by category, with the kinds to add under them", async ({
   ]);
   const tiles = page
     .getByRole("region", { name: "Add more data sources" })
+    .getByRole("list")
     .getByRole("link");
   await expect(tiles).toHaveText([
     "Snowflake",
@@ -1592,10 +1597,7 @@ test("keeps a loaded page when a refresh fails, and says what failed", async ({
 
 async function openS3(page: Page) {
   await openPicker(page);
-  await addData(page)
-    .getByRole("group", { name: "Or read files" })
-    .getByRole("button", { name: "Amazon S3", exact: true })
-    .click();
+  await pickKind(page, "Amazon S3");
   await expect(
     page.getByRole("heading", { level: 1, name: "Amazon S3" }),
   ).toBeVisible();
@@ -2155,4 +2157,71 @@ test("connects Salesforce with its My Domain and an External Client App's key an
     page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
   ).toHaveCount(20);
   for (const body of bodies) expect(body).not.toContain(secret);
+});
+
+test("shows a failed sync's whole message and each sync's details", async ({
+  page,
+}) => {
+  // Stripe's last sync failed, with an error longer than a line.
+  const error =
+    "stripe: GET /v1/invoices: 500 Internal Server Error: the request could not be completed\nretry 3 of 3 failed; the next scheduled sync tries again";
+  const failed = <T extends { id?: string }>(s: T) => ({
+    ...s,
+    status: "CONNECTOR_SYNC_STATUS_FAILED",
+    error,
+    rowsSynced: "0",
+  });
+  let lastId = "";
+  await page.route("**/foundry/connectors/conn_acme_stripe", async (route) => {
+    const response = await route.fetch(),
+      body = await response.json();
+    lastId = body.connector.lastSync.id;
+    body.connector.lastSync = failed(body.connector.lastSync);
+    await route.fulfill({ response, json: body });
+  });
+  await page.route(
+    "**/foundry/connectors/conn_acme_stripe/syncs?*",
+    async (route) => {
+      const response = await route.fetch(),
+        body = await response.json();
+      body.syncs = body.syncs.map((s: { id: string }) =>
+        s.id === lastId ? failed(s) : s,
+      );
+      await route.fulfill({ response, json: body });
+    },
+  );
+  await signIn(page);
+  await page.goto("/data/connections/conn_acme_stripe");
+
+  // The callout says it in full, with what to do.
+  const callout = page
+    .getByRole("alert")
+    .filter({ hasText: "The last sync failed" });
+  await expect(callout).toContainText(
+    "retry 3 of 3 failed; the next scheduled sync tries again",
+  );
+  await expect(callout.getByRole("button", { name: "Sync now" })).toBeVisible();
+  await expect(
+    callout.getByRole("button", { name: "Edit connection" }),
+  ).toBeVisible();
+
+  // Sync details: its times, attempts and the error to copy.
+  await callout.getByRole("button", { name: "Sync details" }).click();
+  const details = page.getByRole("dialog", { name: "Sync details" });
+  await expect(details).toContainText("Failed");
+  await expect(details).toContainText("Attempts");
+  await expect(details.getByLabel("Why it failed")).toHaveText(error);
+  await details
+    .getByRole("button", { name: "Close" })
+    .filter({ hasText: "Close" })
+    .click();
+  await expect(details).toHaveCount(0);
+
+  // Its Recent syncs row opens the same details.
+  await page
+    .getByRole("grid", { name: "Recent syncs" })
+    .getByRole("row")
+    .filter({ hasText: "Failed" })
+    .click();
+  await expect(details.getByLabel("Why it failed")).toHaveText(error);
 });

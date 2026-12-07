@@ -326,7 +326,7 @@ test("tells someone else their link isn't theirs, and a member sees no Connect",
   const alan = await as(browser, "alan@example.com");
   await alan.goto(link);
   await expect(
-    alan.getByRole("heading", { level: 1, name: "Connectors" }),
+    alan.getByRole("heading", { name: "An owner or admin adds data" }),
   ).toBeVisible();
   await expect(
     alan.getByRole("button", { name: "Connect with Linear" }),

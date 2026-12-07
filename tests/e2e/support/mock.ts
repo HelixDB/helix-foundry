@@ -181,8 +181,6 @@ export const mock = {
     dashboardClockDays?: number;
     // false: the WFE has no foundry-connector role, so S3 offers keys only.
     s3RoleAccess?: boolean;
-    // Another writer comes first on each of the next n data-layout PUTs.
-    dataLayoutConflicts?: number;
     // Company research and drafting a goal from it: how long each call
     // takes (600 ms), and every call failing as the model failing, the
     // month's spend out or the hourly cap.

@@ -882,11 +882,8 @@
    does. */
 .dc-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: var(--hf-space-2);
-}
-.dc-tiles {
-  grid-auto-rows: 1fr;
 }
 .dc-tiles--compact {
   grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
