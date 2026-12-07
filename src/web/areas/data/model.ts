@@ -1,4 +1,5 @@
 import type {
+  AtlassianConnectorConfig,
   Connector,
   ConnectorConfig,
   ConnectorForeignKey,
@@ -15,6 +16,7 @@ import type {
   FoundryDocumentSet,
   GitHubConnectorConfig,
   GoogleWorkspaceConnectorConfig,
+  Microsoft365ConnectorConfig,
   GranolaConnectorConfig,
   ListFoundryEventBatchesResponse,
   PostHogConnectorConfig,
@@ -23,7 +25,9 @@ import type {
   ConnectorSlackStatus,
   SlackConnectorConfig,
   SlackConnectorSetup,
+  SnowflakeConnectorConfig,
   SyncedTable,
+  SalesforceConnectorConfig,
 } from "../../../shared/wfe";
 import type { Status } from "../../kit";
 import {
@@ -58,11 +62,18 @@ export const KINDS: readonly ConnectorKindName[] = [
   "postgres",
   "mysql",
   "s3",
+  "sqlserver",
+  "snowflake",
+  "salesforce",
+  "atlassian",
+  "microsoft365",
   "events",
+  "sharepoint_server",
 ];
 /**
  * A kind connected through a credential form (connection-form.tsx): every
- * kind but events, an API source, which has no credential.
+ * kind but events, an API source, and sharepoint_server, whose gateway
+ * pushes: neither has a credential.
  */
 export type CredentialKind = ConnectionForm["kind"];
 export const isKnownKind = (kind: string): kind is ConnectorKindName =>
@@ -91,12 +102,65 @@ export const tlsHint = (message: string): string | undefined =>
  */
 export const isEventSource = (kind: string): kind is "events" =>
   kind === "events";
-export const isDatabase = (kind: string): kind is "postgres" | "mysql" =>
-  kind === "postgres" || kind === "mysql";
-/** Kinds whose test lists tables to choose from: the databases and S3. */
+/**
+ * A SharePoint Server connection (kind sharepoint_server): the customer's
+ * Helix Gateway pushes its document libraries through the foundry-events
+ * door with the connection's send tokens (plans/SHAREPOINT_SERVER_PUSH.md).
+ * It has no credential or test, and syncs when documents arrive.
+ */
+export const isGatewaySource = (kind: string): kind is "sharepoint_server" =>
+  kind === "sharepoint_server";
+/**
+ * A SharePoint Server connection's settings: what its documents are.
+ *
+ * ```ts
+ * sharepointConfig({ id: "c", kind: "sharepoint_server", config: { sharepointServer: { description: "Finance" } } });
+ * // { description: "Finance" }
+ * ```
+ */
+export const sharepointConfig = (c: Connector) =>
+  (c.config && "sharepointServer" in c.config && c.config.sharepointServer) ||
+  {};
+/**
+ * What a Helix Gateway is told to push to a connection, as the gateway reads
+ * it: `config` is the `foundry` key of its config.json (the door's origin
+ * and the connection), and `secrets` the line of its secrets.env its send
+ * token goes in.
+ *
+ * ```ts
+ * gatewaySettings("https://ingest.helix-db.com/", "conn_1");
+ * // {
+ * //   config: '{\n  "foundry": {\n    "url": "https://ingest.helix-db.com",\n    "connection": "conn_1"\n  }\n}',
+ * //   secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+ * // }
+ * ```
+ */
+export const gatewaySettings = (url: string, connectorId: string) => ({
+  config: JSON.stringify(
+    { foundry: { url: url.replace(/\/+$/, ""), connection: connectorId } },
+    null,
+    2,
+  ),
+  secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+});
+/** The kinds that share the database form and config (host, port, password). */
+export type DatabaseKind = "postgres" | "mysql" | "sqlserver";
+export const isDatabase = (kind: string): kind is DatabaseKind =>
+  kind === "postgres" || kind === "mysql" || kind === "sqlserver";
+/** A database's default port and schema (none: the database is the scope). */
+export const DATABASE_DEFAULTS: Record<
+  DatabaseKind,
+  { port: string; schema?: string }
+> = {
+  postgres: { port: "5432", schema: "public" },
+  mysql: { port: "3306" },
+  sqlserver: { port: "1433", schema: "dbo" },
+};
+/** Kinds whose test lists tables to choose from: the databases, S3 and Snowflake. */
 export const hasTableChoice = (
   kind: string,
-): kind is "postgres" | "mysql" | "s3" => isDatabase(kind) || kind === "s3";
+): kind is DatabaseKind | "s3" | "snowflake" =>
+  isDatabase(kind) || kind === "s3" || kind === "snowflake";
 
 // ---------------------------------------------------------------- Syncs
 
@@ -895,7 +959,7 @@ export type ConnectionForm =
       eventDays: string;
     }
   | {
-      kind: "postgres" | "mysql";
+      kind: DatabaseKind;
       host: string;
       port: string;
       database: string;
@@ -904,6 +968,22 @@ export type ConnectionForm =
       schema: string;
       tls: "verify" | "disable";
       ca: string;
+      // "TABLE COLUMN", one per line; SQL Server only.
+      cursorColumns: string;
+    }
+  | {
+      kind: "atlassian";
+      // The Cloud site: https://<site>.atlassian.net, its bare name, or any
+      // URL on it.
+      site: string;
+      email: string;
+      apiToken: string;
+      jira: boolean;
+      confluence: boolean;
+      // Keys one per line or comma-separated; blank reads every project or
+      // space the account can see.
+      projects: string;
+      spaces: string;
     }
   | {
       kind: "s3";
@@ -919,6 +999,38 @@ export type ConnectionForm =
       secretAccessKey: string;
       // Blank for AWS; an S3-compatible store's HTTPS origin otherwise.
       endpoint: string;
+    }
+  | {
+      kind: "snowflake";
+      account: string;
+      user: string;
+      privateKey: string;
+      role: string;
+      warehouse: string;
+      database: string;
+      // One per line or comma-separated; blank reads every schema.
+      schemas: string;
+      // "SCHEMA.TABLE COLUMN", one per line.
+      cursorColumns: string;
+    }
+  | {
+      kind: "salesforce";
+      // The org's My Domain URL, or its host.
+      myDomain: string;
+      consumerKey: string;
+      consumerSecret: string;
+    }
+  | {
+      kind: "microsoft365";
+      // The customer's own Entra app registration.
+      tenantId: string;
+      clientId: string;
+      clientSecret: string;
+      // Site addresses or Graph site ids, one per line (a site id holds
+      // commas); blank reads every site the app may.
+      sites: string;
+      // Every user's OneDrive too.
+      oneDrive: boolean;
     };
 
 export function emptyForm(kind: CredentialKind): ConnectionForm {
@@ -958,16 +1070,41 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
       };
     case "postgres":
     case "mysql":
+    case "sqlserver":
       return {
         kind,
         host: "",
-        port: kind === "postgres" ? "5432" : "3306",
+        port: DATABASE_DEFAULTS[kind].port,
         database: "",
         user: "",
         password: "",
         schema: "",
         tls: "verify",
         ca: "",
+        cursorColumns: "",
+      };
+    case "snowflake":
+      return {
+        kind,
+        account: "",
+        user: "",
+        privateKey: "",
+        role: "",
+        warehouse: "",
+        database: "",
+        schemas: "",
+        cursorColumns: "",
+      };
+    case "atlassian":
+      return {
+        kind,
+        site: "",
+        email: "",
+        apiToken: "",
+        jira: true,
+        confluence: true,
+        projects: "",
+        spaces: "",
       };
     case "s3":
       return {
@@ -980,6 +1117,17 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         accessKeyId: "",
         secretAccessKey: "",
         endpoint: "",
+      };
+    case "salesforce":
+      return { kind, myDomain: "", consumerKey: "", consumerSecret: "" };
+    case "microsoft365":
+      return {
+        kind,
+        tenantId: "",
+        clientId: "",
+        clientSecret: "",
+        sites: "",
+        oneDrive: false,
       };
   }
 }
@@ -997,7 +1145,9 @@ function databaseOf(
     ? config.postgres
     : "mysql" in config
       ? config.mysql
-      : undefined;
+      : "sqlserver" in config
+        ? config.sqlserver
+        : undefined;
 }
 
 /**
@@ -1061,7 +1211,8 @@ export function formFromConfig(
       };
     }
     case "postgres":
-    case "mysql": {
+    case "mysql":
+    case "sqlserver": {
       const d = databaseOf(config)!;
       return {
         ...form,
@@ -1069,9 +1220,27 @@ export function formFromConfig(
         port: d.port ? String(d.port) : form.port,
         database: d.database || "",
         user: d.user || "",
-        schema: form.kind === "postgres" ? d.schema || "" : "",
+        schema: DATABASE_DEFAULTS[form.kind].schema ? d.schema || "" : "",
         tls: d.disableTls ? "disable" : "verify",
         ca: d.ca || "",
+        cursorColumns: Object.entries(d.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+      };
+    }
+    case "snowflake": {
+      const s = (config as { snowflake: SnowflakeConnectorConfig }).snowflake;
+      return {
+        ...form,
+        account: s.account || "",
+        user: s.user || "",
+        role: s.role || "",
+        warehouse: s.warehouse || "",
+        database: s.database || "",
+        schemas: (s.schemas || []).join("\n"),
+        cursorColumns: Object.entries(s.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
       };
     }
     case "s3": {
@@ -1086,6 +1255,38 @@ export function formFromConfig(
         roleArn: ("role" in s && s.role?.roleArn) || "",
         accessKeyId: keys?.accessKeyId || "",
         endpoint: keys?.endpoint || "",
+      };
+    }
+    case "salesforce": {
+      const sf = (config as { salesforce: SalesforceConnectorConfig })
+        .salesforce;
+      return {
+        ...form,
+        myDomain: sf.myDomain || "",
+        consumerKey: sf.consumerKey || "",
+      };
+    }
+    case "atlassian": {
+      const a = (config as { atlassian: AtlassianConnectorConfig }).atlassian;
+      return {
+        ...form,
+        site: a.siteUrl || "",
+        email: a.email || "",
+        jira: !!a.jira,
+        confluence: !!a.confluence,
+        projects: (a.projectKeys || []).join("\n"),
+        spaces: (a.spaceKeys || []).join("\n"),
+      };
+    }
+    case "microsoft365": {
+      const m = (config as { microsoft365: Microsoft365ConnectorConfig })
+        .microsoft365;
+      return {
+        ...form,
+        tenantId: m.tenantId || "",
+        clientId: m.clientId || "",
+        sites: (m.sites || []).join("\n"),
+        oneDrive: !!m.oneDrive,
       };
     }
     default:
@@ -1121,6 +1322,43 @@ export function githubRepos(text: string): string[] {
  */
 export function databuddyWebsites(text: string): string[] {
   return text.split(/[\s,]+/).filter(Boolean);
+}
+
+/**
+ * The cursor columns a Snowflake or SQL Server form names: a line per table
+ * (Snowflake's SCHEMA.TABLE, SQL Server's table in the schema) and the
+ * column, apart by spaces, a colon or an equals sign. A line without both is
+ * left out; the WFE checks the rest.
+ *
+ * @example
+ * parseCursorColumns("SALES.ORDERS UPDATED_AT\nSALES.ITEMS: ID\nnope");
+ * // { "SALES.ORDERS": "UPDATED_AT", "SALES.ITEMS": "ID" }
+ */
+export function parseCursorColumns(text: string): Record<string, string> {
+  return Object.fromEntries(
+    text
+      .split("\n")
+      .map((line) => line.trim().split(/\s*[:=]\s*|\s+/))
+      .filter((parts) => parts.length === 2 && parts[0] && parts[1]),
+  );
+}
+
+/**
+ * An Atlassian site's name, from what a person typed: its bare name, its
+ * host, or any URL on it; "" for anything that is no Cloud site. The WFE
+ * checks it again.
+ *
+ * @example
+ * atlassianSite("https://Acme.atlassian.net/jira/software"); // "acme"
+ */
+export function atlassianSite(text: string): string {
+  const typed = text.trim().toLowerCase();
+  const host = typed.includes("://")
+    ? typed.replace(/^[a-z]+:\/\//, "").split(/[/?#]/)[0]!
+    : typed.split(/[/?#]/)[0]!;
+  return (
+    /^([a-z0-9][a-z0-9-]{0,62})(?:\.atlassian\.net)?$/.exec(host)?.[1] || ""
+  );
 }
 
 /**
@@ -1176,6 +1414,23 @@ export function toConfig(
           eventDays: Number(form.eventDays) || 0,
         },
       };
+    case "atlassian":
+      return {
+        atlassian: {
+          siteUrl: form.site.trim(),
+          email: form.email.trim(),
+          apiToken: form.apiToken.trim(),
+          jira: form.jira,
+          confluence: form.confluence,
+          // Keys only for a product that is on: the WFE refuses the others.
+          ...(form.jira
+            ? { projectKeys: form.projects.split(/[\s,]+/).filter(Boolean) }
+            : {}),
+          ...(form.confluence
+            ? { spaceKeys: form.spaces.split(/[\s,]+/).filter(Boolean) }
+            : {}),
+        },
+      };
     case "databuddy":
       return {
         databuddy: {
@@ -1205,7 +1460,10 @@ export function toConfig(
         },
       };
     case "postgres":
-    case "mysql": {
+    case "mysql":
+    case "sqlserver": {
+      const cursorColumns =
+        form.kind === "sqlserver" ? parseCursorColumns(form.cursorColumns) : {};
       const db: DatabaseConnectorConfig = {
         host: form.host.trim(),
         port: Number(form.port) || 0,
@@ -1213,14 +1471,37 @@ export function toConfig(
         user: form.user.trim(),
         // Sent byte for byte: a password may start or end with spaces.
         password: form.password,
-        ...(form.kind === "postgres" && form.schema.trim()
+        ...(DATABASE_DEFAULTS[form.kind].schema && form.schema.trim()
           ? { schema: form.schema.trim() }
           : {}),
         ...(tables.length ? { tables } : {}),
         ...(form.tls === "disable" ? { disableTls: true } : {}),
         ...(form.ca.trim() ? { ca: form.ca } : {}),
+        ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
       };
-      return form.kind === "postgres" ? { postgres: db } : { mysql: db };
+      return form.kind === "postgres"
+        ? { postgres: db }
+        : form.kind === "mysql"
+          ? { mysql: db }
+          : { sqlserver: db };
+    }
+    case "snowflake": {
+      const schemas = form.schemas.split(/[\s,]+/).filter(Boolean),
+        cursorColumns = parseCursorColumns(form.cursorColumns),
+        role = form.role.trim();
+      return {
+        snowflake: {
+          account: form.account.trim(),
+          user: form.user.trim(),
+          privateKey: form.privateKey.trim(),
+          ...(role ? { role } : {}),
+          warehouse: form.warehouse.trim(),
+          database: form.database.trim(),
+          ...(schemas.length ? { schemas } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        },
+      };
     }
     case "s3": {
       const prefix = form.prefix.trim(),
@@ -1243,6 +1524,24 @@ export function toConfig(
       };
       return { s3 };
     }
+    case "salesforce":
+      return {
+        salesforce: {
+          myDomain: form.myDomain.trim(),
+          consumerKey: form.consumerKey.trim(),
+          consumerSecret: form.consumerSecret.trim(),
+        },
+      };
+    case "microsoft365":
+      return {
+        microsoft365: {
+          tenantId: form.tenantId.trim(),
+          clientId: form.clientId.trim(),
+          clientSecret: form.clientSecret.trim(),
+          sites: form.sites.split(/\s+/).filter(Boolean),
+          oneDrive: form.oneDrive,
+        },
+      };
   }
 }
 
@@ -1309,7 +1608,10 @@ export function hasCredential(form: ConnectionForm) {
   switch (form.kind) {
     case "postgres":
     case "mysql":
+    case "sqlserver":
       return !!form.password;
+    case "snowflake":
+      return !!form.privateKey.trim();
     case "s3":
       return form.access === "role"
         ? !!form.roleArn.trim()
@@ -1322,6 +1624,12 @@ export function hasCredential(form: ConnectionForm) {
       return form.credential === "app" || !!form.botToken.trim();
     case "google":
       return !!form.serviceAccountKey.trim();
+    case "salesforce":
+      return !!form.consumerSecret.trim();
+    case "atlassian":
+      return !!form.apiToken.trim();
+    case "microsoft365":
+      return !!form.clientSecret.trim();
     default:
       return !!form.apiKey.trim();
   }
@@ -1371,10 +1679,24 @@ export function suggestedName(form: ConnectionForm) {
       return "Notion";
     case "google":
       return "Google Workspace";
+    case "atlassian": {
+      const product =
+        form.jira && form.confluence
+          ? "Jira and Confluence"
+          : form.confluence
+            ? "Confluence"
+            : "Jira";
+      const site = atlassianSite(form.site);
+      return site ? `${product} (${site})` : product;
+    }
     case "postgres":
       return form.database.trim() || "PostgreSQL";
     case "mysql":
       return form.database.trim() || "MySQL";
+    case "sqlserver":
+      return form.database.trim() || "SQL Server";
+    case "snowflake":
+      return form.database.trim() || "Snowflake";
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -1397,6 +1719,10 @@ export function suggestedName(form: ConnectionForm) {
       }
       return cut + "…";
     }
+    case "salesforce":
+      return "Salesforce";
+    case "microsoft365":
+      return "Microsoft 365";
   }
 }
 
@@ -1414,6 +1740,10 @@ export function sourceSummary(c: Connector): string {
   if (d) {
     const where = `${d.host}${d.port ? ":" + d.port : ""}/${d.database}`;
     return (d.user ? d.user + "@" : "") + where;
+  }
+  if ("snowflake" in config) {
+    const s = config.snowflake;
+    return `${s.user ? s.user + "@" : ""}${s.account}/${s.database}`;
   }
   if ("posthog" in config) {
     const p = config.posthog,
@@ -1436,6 +1766,37 @@ export function sourceSummary(c: Connector): string {
     return sites.length > 2
       ? `${sites.length} websites`
       : sites.join(", ") || "Every website";
+  }
+  if ("salesforce" in config)
+    return (config.salesforce.myDomain || "").replace(/^https:\/\//, "");
+  if ("atlassian" in config) {
+    const a = config.atlassian,
+      keys = (list: string[] | undefined, one: string, every: string) =>
+        !list?.length
+          ? every
+          : list.length > 2
+            ? `${list.length} ${one}s`
+            : list.join(", ");
+    return [
+      (a.siteUrl || "").replace(/^https:\/\//, ""),
+      a.jira && `Jira: ${keys(a.projectKeys, "project", "every project")}`,
+      a.confluence &&
+        `Confluence: ${keys(a.spaceKeys, "space", "every space")}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  if ("microsoft365" in config) {
+    const m = config.microsoft365,
+      sites = m.sites || [];
+    return [
+      sites.length > 2
+        ? `${sites.length} sites`
+        : sites.join(", ") || "Every site",
+      m.oneDrive && "OneDrive",
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
   return c.secretHint || "";
 }

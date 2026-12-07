@@ -271,6 +271,8 @@ test("data: each connector's form", async ({ page }) => {
     "Amazon S3": "s3",
     "Cal.com": "calcom",
     "Google Workspace": "google",
+    "SQL Server": "sqlserver",
+    "Microsoft 365": "microsoft365",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -280,13 +282,51 @@ test("data: each connector's form", async ({ page }) => {
     ["Slack", { "Bot token": "xoxb-DocsExample" }],
     ["Notion", { "Integration secret": "ntn_DocsExample" }],
     ["Attio", { "Access token": "DocsExampleAttioAccessToken" }],
+    [
+      "Atlassian",
+      {
+        Site: "https://acme.atlassian.net",
+        "Account email": "foundry@acme.com",
+      },
+    ],
     ["Google Workspace", { "Acts as": "admin@example.com" }],
+    [
+      "Salesforce",
+      {
+        "My Domain URL": "https://acme.my.salesforce.com",
+        "Consumer key": "3MVG9DocsExample",
+      },
+    ],
+    [
+      "Microsoft 365",
+      {
+        "Directory (tenant) ID": "contoso.onmicrosoft.com",
+        "Application (client) ID": "00000000-0000-0000-0000-000000000000",
+      },
+    ],
     [
       "PostgreSQL",
       {
         Host: "db.example.com",
         Database: "app",
         Username: "foundry_readonly",
+      },
+    ],
+    [
+      "SQL Server",
+      {
+        Host: "sql.example.com",
+        Database: "app",
+        Username: "foundry_readonly",
+      },
+    ],
+    [
+      "Snowflake",
+      {
+        "Account identifier": "myorg-myaccount",
+        Username: "FOUNDRY",
+        Warehouse: "FOUNDRY_XS",
+        Database: "ANALYTICS",
       },
     ],
     ["Amazon S3", { Bucket: "acme-exports", "Folder (optional)": "exports/" }],

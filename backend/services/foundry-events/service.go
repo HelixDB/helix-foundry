@@ -15,6 +15,11 @@
 // stored twice. A 200 is the MCP's send answer (Sent); every other answer the handler gives is
 // {"error": {"code", "message", "piece"?, "reason"?}} (handler.go lists them).
 //
+// Beside it, a customer's Helix Gateway pushes to a SharePoint Server connection with the same send
+// tokens (gateway.go, plans/SHAREPOINT_SERVER_PUSH.md): GET /v1/sources/{id}/gateway, POST
+// .../documents, POST .../documents:delete and PUT .../audiences, forwarded whole to
+// FoundryEventsService.CallFoundryGateway, which checks them.
+//
 // The second is the site's, for the reminders a person asks for from a phone to try Foundry on
 // a computer, and stops once they sign in (reminders.go):
 //

@@ -12,6 +12,7 @@ import { routes } from "../../mock/routes";
 import { WORKFLOWS_OFF } from "../../mock/routes/access";
 import { connectorAudiences } from "../../mock/routes/data";
 import { handleDocumentUpload } from "../../mock/routes/documents";
+import { pushGateway } from "../../mock/routes/gateway";
 import { config, db, resetState } from "../../mock/state";
 
 // The mock WFE's source grants behave as the backend's (backend/access,
@@ -1638,6 +1639,82 @@ describe("a source's own permissions", () => {
     await call("POST", `${F}/connectors/${id}:sync`, {});
     later(3000);
     expect(new Set(await byIds(ids))).toEqual(new Set(public_));
+  });
+
+  it("gives a grantee only the SharePoint Server documents of the scopes its gateway says she reads", async () => {
+    const created = await call("POST", `${F}/connectors`, {
+      name: "Finance farm",
+      config: { sharepointServer: { description: "" } },
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const id: string = created.body.connector.id;
+    let n = 0;
+    const token = () =>
+      `6f1d0a4e-0000-4000-8000-${String(++n).padStart(12, "0")}`;
+    const doc = (name: string, item: string) => ({
+      external_id: name,
+      version: "1",
+      library: "Shared Documents",
+      title: `${name}.docx`,
+      modified_at: "2026-11-30T12:00:00Z",
+      item,
+      text: `# ${name}`,
+    });
+    expect(
+      pushGateway(id, "documents", {
+        client_token: token(),
+        documents: [
+          doc("handbook", "scope:root"),
+          doc("salaries", "scope:hr"),
+          doc("plan", "scope:board"),
+        ],
+      }).status,
+    ).toBe(200);
+    expect(
+      pushGateway(id, "audiences", {
+        client_token: token(),
+        generation: 1,
+        part: 1,
+        parts: 1,
+        people: [{ email: "ada@example.com" }, { email: "Eve@Example.com" }],
+        items: [
+          { id: "scope:root", everyone: true },
+          { id: "scope:board", members: ["eve@example.com"] },
+          { id: "scope:hr", members: ["ada@example.com"] },
+        ],
+      }).status,
+    ).toBe(200);
+    later(5000);
+    const set = (
+      (await call("GET", `${F}/document-sets`)).body
+        .sets as wfe.FoundryDocumentSet[]
+    ).find((x) => x.connector?.connectorId === id)!;
+    const ids = (
+      (await call("GET", `${F}/documents?setId=${set.id}`)).body
+        .documents as wfe.FoundryDocument[]
+    ).map((d) => d.id!);
+    expect(ids).toHaveLength(3);
+    await grant(user("usr_eve"), [
+      general,
+      { kind: "KIND_CONNECTOR", connectorId: id },
+    ]);
+    const read = async (as: string) =>
+      (
+        (
+          await call(
+            "GET",
+            `${F}/documents?${ids.map((x) => `ids=${x}`).join("&")}`,
+            undefined,
+            as,
+          )
+        ).body.documents as wfe.FoundryDocument[]
+      )
+        .map((d) => d.source!.externalId!)
+        .sort();
+    // Eve reads everyone's scope and the board's, not HR's; Ada, no
+    // grantee, reads every one.
+    expect(await read("usr_eve")).toEqual(["handbook", "plan"]);
+    expect(await read("usr_ada")).toEqual(["handbook", "plan", "salaries"]);
   });
 
   it("gives everything's grantee a Slack connection made later, as far as Slack shares with her", async () => {

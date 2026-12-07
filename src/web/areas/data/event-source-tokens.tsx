@@ -29,7 +29,8 @@ import {
 // (connection-form.tsx): owners and admins make one, shown once in a
 // read-only field with Copy, and revoke them; members see the list. A token
 // is in this component's state only, from its create until Done: the WFE
-// keeps its hash and lists its prefix.
+// keeps its hash and lists its prefix. A SharePoint Server connection's
+// gateway pushes with the same tokens (`gateway`), worded for it.
 
 /** The WFE's cap on a source's live tokens. */
 const MAX_LIVE = 10;
@@ -41,10 +42,14 @@ const COL = 150;
 export function EventSourceTokens({
   source,
   focusCreate = false,
+  gateway = false,
 }: {
   source: Connector;
   // Focus "Create a send token" when a dialog opens on it (?token=new).
   focusCreate?: boolean;
+  // The tokens of a SharePoint Server connection, which its Helix Gateway
+  // pushes with.
+  gateway?: boolean;
 }) {
   const { id, role, user, notify } = useWorkspace(),
     manage = canManage(role),
@@ -114,8 +119,9 @@ export function EventSourceTokens({
   return (
     <div className="dc-event-tokens" ref={root}>
       <p>
-        An app or agent that sends on its own uses a send token as its Helix MCP
-        bearer. It can only send pieces to this source.
+        {gateway
+          ? "Your Helix Gateway pushes with a send token. It can only push to this connection."
+          : "An app or agent that sends on its own uses a send token as its Helix MCP bearer. It can only send pieces to this source."}
       </p>
       {manage && !made && (
         <div className="dc-event-actions">
@@ -154,8 +160,16 @@ export function EventSourceTokens({
         >
           <label htmlFor={`token-${made.token.id}`}>
             Copy it now: Foundry shows it once. Put it in your{" "}
-            {OVER_HTTP ? "app’s or agent’s" : "agent’s"} environment as{" "}
-            <code>HELIX_EVENT_TOKEN</code>, never in a chat.
+            {gateway
+              ? "gateway’s secrets.env"
+              : OVER_HTTP
+                ? "app’s or agent’s environment"
+                : "agent’s environment"}{" "}
+            as{" "}
+            <code>
+              {gateway ? "SP_MCP_FOUNDRY_TOKEN" : "HELIX_EVENT_TOKEN"}
+            </code>
+            , never in a chat.
           </label>
           <div className="dc-copy-field">
             <input
@@ -177,9 +191,9 @@ export function EventSourceTokens({
             </Button>
           </div>
           <small className="muted">
-            Anyone with this token can add pieces to this source and replace any
-            piece in it by its id. Give each app or agent that sends on its own
-            a source of its own.
+            {gateway
+              ? "Anyone with this token can add, replace and delete this connection’s documents and say who may read them. Keep it on the gateway’s host alone."
+              : "Anyone with this token can add pieces to this source and replace any piece in it by its id. Give each app or agent that sends on its own a source of its own."}
           </small>
           <div className="dc-event-actions">
             <Button size="sm" onClick={() => setMade(undefined)}>

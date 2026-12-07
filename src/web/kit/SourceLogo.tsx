@@ -1,11 +1,13 @@
 import {
   Braces,
   Database,
+  FileStack,
   FileUp,
   Globe2,
   Workflow,
   type LucideIcon,
   Waypoints,
+  Server,
 } from "lucide-react";
 import type { Theme } from "../../shared/theme";
 import { useCurrentTheme } from "../shell/theme";
@@ -31,6 +33,10 @@ const logoFiles: Record<string, string> = {
   mysql: "mysql-wordmark",
   neon: "neon",
   supabase: "supabase",
+  sqlserver: "sqlserver",
+  snowflake: "snowflake",
+  salesforce: "salesforce",
+  atlassian: "atlassian",
 };
 const labels: Record<string, string> = {
   planetscale: "PlanetScale",
@@ -57,8 +63,15 @@ const labels: Record<string, string> = {
   rest: "REST API",
   api: "Ingestion API",
   pipeline: "Pipeline output",
+  sqlserver: "SQL Server",
+  snowflake: "Snowflake",
+  salesforce: "Salesforce",
+  atlassian: "Atlassian",
+  microsoft365: "Microsoft 365",
+  sharepoint_server: "SharePoint Server",
 };
-// Kinds without a logo file draw these.
+// Kinds without a logo file draw these; Microsoft's marks aren't vendored
+// (its brand guidelines license them case by case).
 const generic: Record<string, LucideIcon> = {
   events: Braces,
   neo4j: Waypoints,
@@ -66,6 +79,10 @@ const generic: Record<string, LucideIcon> = {
   rest: Globe2,
   api: Braces,
   pipeline: Workflow,
+  microsoft365: FileStack,
+  // Microsoft's SharePoint mark has no licence that lets Foundry draw it
+  // (public/connectors/README.md), so a server stands for the farm.
+  sharepoint_server: Server,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",
@@ -75,6 +92,8 @@ const aliases: Record<string, string> = {
   file: "upload",
   "rest api": "rest",
   "ingestion api": "api",
+  "microsoft sql server": "sqlserver",
+  mssql: "sqlserver",
 };
 
 // Logos drawn for light backgrounds that have a variant for dark ones,
@@ -90,6 +109,7 @@ const darkLogos = new Set([
   "notion",
   "databuddy",
   "attio",
+  "atlassian",
 ]);
 /** The URL of a logo file in public/connectors, in the page's theme. */
 const logoUrl = (file: string, theme: Theme) =>

@@ -31,7 +31,7 @@ func TestFoundryCatalog(t *testing.T) {
 	// A plan naming a kind no connector has would gate nothing; it is refused when the deployment starts.
 	t.Run("refuses an unknown kind", func(t *testing.T) {
 		plans := config.DefaultPlans()
-		plans[1].Kinds = append(plans[1].Kinds, "salesforce")
+		plans[1].Kinds = append(plans[1].Kinds, "zendesk")
 		if _, err := NewCatalog(plans, []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "postgres", "mysql", "s3"}); err == nil {
 			t.Fatal("NewCatalog succeeded, want error")
 		}
@@ -45,8 +45,8 @@ func TestFoundryCatalog(t *testing.T) {
 		if got := c.LowestWith("stripe"); got == nil || got.Code != "free" {
 			t.Fatalf("LowestWith(stripe) = %+v, want free", got)
 		}
-		if got := c.LowestWith("salesforce"); got != nil {
-			t.Fatalf("LowestWith(salesforce) = %+v, want none", got)
+		if got := c.LowestWith("zendesk"); got != nil {
+			t.Fatalf("LowestWith(zendesk) = %+v, want none", got)
 		}
 	})
 	// A billing system names the sold plans only; Free is no plan of its.

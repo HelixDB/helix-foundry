@@ -1,6 +1,6 @@
 # The databases the tests use, where they look for them:
 #   docker compose -f compose.test.yaml up -d --wait
-#   HELIX_TEST_ROOT_DSN='root:helix@tcp(127.0.0.1:3307)/' go test ./...
+#   HELIX_TEST_ROOT_DSN='root:helix@tcp(127.0.0.1:3307)/' HELIX_TEST_SQLSERVER=127.0.0.1:1434 go test ./...
 #   docker compose -f compose.test.yaml down -v
 services:
   # The store's and migrations' tests (HELIX_TEST_ROOT_DSN), and the MySQL
@@ -52,3 +52,17 @@ services:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "helix", "-d", "helix_connector_test"]
       interval: 2s
       retries: 30
+
+  # The SQL Server connector's (HELIX_TEST_SQLSERVER=127.0.0.1:1434; its
+  # tests skip without it). An amd64 image only.
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    ports: ["127.0.0.1:1434:1433"]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: Helix-test-1
+      MSSQL_PID: Developer
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -P Helix-test-1 -Q 'SELECT 1' -b -o /dev/null"]
+      interval: 3s
+      retries: 60

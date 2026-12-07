@@ -402,6 +402,45 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  microsoft365: () => (
+    <ol>
+      <li>
+        In the{" "}
+        <External href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade">
+          Microsoft Entra admin center
+        </External>
+        , open Identity › Applications › <strong>App registrations</strong> and
+        click <strong>New registration</strong>. Name it “Helix Foundry”, keep{" "}
+        <strong>Accounts in this organizational directory only</strong>, leave
+        the redirect URI blank and click <strong>Register</strong>. Copy its{" "}
+        <strong>Application (client) ID</strong> and{" "}
+        <strong>Directory (tenant) ID</strong> from its Overview.
+      </li>
+      <li>
+        Under <strong>API permissions</strong>, click{" "}
+        <strong>Add a permission</strong> › <strong>Microsoft Graph</strong> ›{" "}
+        <strong>Application permissions</strong> and add{" "}
+        <code>Sites.Read.All</code>, <code>Files.Read.All</code>,{" "}
+        <code>User.Read.All</code> and <code>GroupMember.Read.All</code>. Then
+        click <strong>Grant admin consent for</strong> your organization (a
+        Global or Privileged Role Administrator can). To read only some sites,
+        add <code>Sites.Selected</code> in place of <code>Sites.Read.All</code>,
+        grant the app read access to each site, and list them below.
+      </li>
+      <li>
+        Under <strong>Certificates &amp; secrets</strong> ›{" "}
+        <strong>Client secrets</strong>, click{" "}
+        <strong>New client secret</strong>, choose when it expires and copy its{" "}
+        <strong>Value</strong> (shown once) into Client secret value. Before it
+        expires, add a new one and paste it here.
+      </li>
+      <li>
+        Foundry reads the sites’ document libraries and lists, and with OneDrive
+        on every user’s OneDrive. Each PDF (up to 3 MiB), Office document (as a
+        PDF) and Markdown or text file becomes a document.
+      </li>
+    </ol>
+  ),
   postgres: () => (
     <>
       <p>Run this as an administrator, replacing the database and password:</p>
@@ -422,6 +461,92 @@ GRANT SELECT ON app.* TO 'foundry'@'%';`}</pre>
         slightly different moments.
       </p>
       <DatabaseReach />
+    </>
+  ),
+  sqlserver: () => (
+    <>
+      <p>
+        Run this as an administrator, replacing the database and password (in
+        Azure SQL, run <code>CREATE LOGIN</code> in <code>master</code>):
+      </p>
+      <pre>{`CREATE LOGIN foundry_readonly WITH PASSWORD = 'choose-a-password';
+USE app;
+CREATE USER foundry_readonly FOR LOGIN foundry_readonly;
+GRANT SELECT ON SCHEMA::dbo TO foundry_readonly;`}</pre>
+      <p>
+        Enter the host name alone: for a named instance, give its TCP port. To
+        read a table’s changes instead of all of it on every sync, give it a{" "}
+        <code>rowversion</code> column, which SQL Server updates on every write,
+        and name it under Connection options › Cursor columns. A database with
+        snapshot isolation allowed is read at one moment per table.
+      </p>
+      <p>
+        Helix verifies the server’s certificate, so give SQL Server one for its
+        host name (in its subject alternative names), from a public CA or your
+        own, and paste your CA under Connection options. The certificate SQL
+        Server makes for itself when it has none can’t be verified, and is made
+        again at every restart. Without one, choose “No TLS but the login’s”:
+        the password is encrypted, but nothing is verified and the data isn’t.
+      </p>
+      <DatabaseReach />
+    </>
+  ),
+  snowflake: () => (
+    <>
+      <p>
+        Helix signs in as a user with an RSA key pair and reads through
+        Snowflake’s SQL API. Make the key pair, without a passphrase:
+      </p>
+      <pre>{`openssl genrsa 2048 | openssl pkcs8 -topk8 -nocrypt -out foundry_key.p8
+openssl rsa -in foundry_key.p8 -pubout -out foundry_key.pub`}</pre>
+      <p>
+        Then, as an administrator, make a small warehouse that suspends itself,
+        a read-only role and its user, pasting the public key without its BEGIN
+        and END lines:
+      </p>
+      <pre>{`CREATE WAREHOUSE FOUNDRY_XS WAREHOUSE_SIZE = XSMALL
+  AUTO_SUSPEND = 60 AUTO_RESUME = TRUE INITIALLY_SUSPENDED = TRUE;
+CREATE ROLE FOUNDRY_READER;
+GRANT USAGE ON WAREHOUSE FOUNDRY_XS TO ROLE FOUNDRY_READER;
+GRANT USAGE ON DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
+GRANT USAGE ON ALL SCHEMAS IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
+GRANT USAGE ON FUTURE SCHEMAS IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
+GRANT SELECT ON ALL TABLES IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
+GRANT SELECT ON FUTURE TABLES IN DATABASE ANALYTICS TO ROLE FOUNDRY_READER;
+CREATE USER FOUNDRY TYPE = SERVICE DEFAULT_ROLE = FOUNDRY_READER
+  DEFAULT_SECONDARY_ROLES = () DEFAULT_WAREHOUSE = FOUNDRY_XS
+  RSA_PUBLIC_KEY = 'MIIBIjANBgkqh…';
+GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
+      <p>
+        A schema with future grants of its own ignores the database’s: run{" "}
+        <code>
+          GRANT SELECT ON FUTURE TABLES IN SCHEMA ANALYTICS.&lt;schema&gt; TO
+          ROLE FOUNDRY_READER
+        </code>{" "}
+        there too. Helix reads tables, not views.
+      </p>
+      <p>
+        Paste the private key (<code>foundry_key.p8</code>) here. Every read
+        runs on the warehouse and spends its credits: a table without a cursor
+        column is read in full, so such a connection syncs at most every six
+        hours. Give large tables a cursor column, a timestamp or number the
+        application sets on every write, to read only their changes. A cursor
+        column needs the table’s primary key declared (
+        <code>ALTER TABLE … ADD PRIMARY KEY (ID)</code>), and rows deleted since
+        are found when Helix next reads the table in full.
+      </p>
+      {!LOCAL && EGRESS_IPS.length > 0 && (
+        <p>
+          If a network policy limits the account, allow{" "}
+          {EGRESS_IPS.map((ip, i) => (
+            <span key={ip}>
+              {i > 0 && ", "}
+              <code>{ip}</code>
+            </span>
+          ))}
+          .
+        </p>
+      )}
     </>
   ),
   s3: () => (
@@ -448,6 +573,70 @@ GRANT SELECT ON app.* TO 'foundry'@'%';`}</pre>
         the endpoint under Advanced.
       </p>
     </>
+  ),
+  salesforce: () => (
+    <ol>
+      <li>
+        Make a user for Foundry to read as: in Setup, <strong>Users</strong> →{" "}
+        <strong>New User</strong> with the{" "}
+        <strong>Salesforce Integration</strong> licence and the{" "}
+        <strong>Minimum Access - API Only Integrations</strong> profile. Give it
+        a permission set with <strong>API Enabled</strong> and{" "}
+        <strong>Read</strong> and <strong>View All</strong> on the objects to
+        sync. Foundry reads exactly what this user can.
+      </li>
+      <li>
+        In Setup, open <strong>External Client App Manager</strong> →{" "}
+        <strong>New External Client App</strong>, named “Helix Foundry”. Enable
+        OAuth with the <strong>Manage user data via APIs (api)</strong> scope
+        and <strong>Enable Client Credentials Flow</strong> (
+        <External href="https://help.salesforce.com/s/articleView?id=xcloud.configure_client_credentials_flow_for_external_client_apps.htm&type=5">
+          Salesforce’s guide
+        </External>
+        ).
+      </li>
+      <li>
+        In the app’s <strong>Policies</strong>, turn on the client credentials
+        flow and set <strong>Run As</strong> to the user above. Then, under{" "}
+        <strong>Settings → OAuth Settings</strong>, click{" "}
+        <strong>Consumer Key and Secret</strong> and paste both below.
+      </li>
+      <li>
+        The My Domain URL is under <strong>Setup → My Domain</strong>, ending in{" "}
+        <code>.my.salesforce.com</code>. Foundry only reads: accounts, contacts,
+        leads, opportunities, cases, tasks, events, products, quotes and other
+        standard objects, and every custom object. It leaves at least 10% of the
+        org’s daily API requests to your other integrations.
+      </li>
+    </ol>
+  ),
+  atlassian: () => (
+    <ol>
+      <li>
+        Sign in to Atlassian as the account Foundry should read as, one with
+        access to Jira, Confluence or both on the site: best a user of its own
+        that can only browse what Foundry should read, not an Atlassian service
+        account, whose tokens are scoped. Jira users need the{" "}
+        <strong>Browse users and groups</strong> global permission.
+      </li>
+      <li>
+        At{" "}
+        <External href="https://id.atlassian.com/manage-profile/security/api-tokens">
+          id.atlassian.com → Security → API tokens
+        </External>
+        , click <strong>Create API token</strong> (not{" "}
+        <strong>Create API token with scopes</strong>, which this connection
+        can’t use), name it “Helix Foundry” and choose the longest expiry, a
+        year: syncs stop when it expires.
+      </li>
+      <li>
+        Paste the token below with the account’s email and your site (
+        <code>https://acme.atlassian.net</code>). Foundry only reads: Jira’s
+        projects, issues, comments, links and users, and Confluence’s spaces and
+        pages, keeping each page as a document in Pages. Name project or space
+        keys to read only those.
+      </li>
+    </ol>
   ),
 };
 

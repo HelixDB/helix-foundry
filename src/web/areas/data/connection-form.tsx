@@ -27,6 +27,7 @@ import {
   updateConnector,
 } from "./data-api";
 import {
+  DATABASE_DEFAULTS,
   SLACK_APP_HISTORY_DAYS,
   emptyForm,
   formFromConfig,
@@ -46,6 +47,7 @@ import {
   toConfig,
   type ConnectionForm as Form,
   type CredentialKind,
+  type DatabaseKind,
   type SlackCredential,
 } from "./model";
 import { useSignInStart } from "./sign-in";
@@ -116,18 +118,20 @@ const keyFields: Record<
 };
 
 type Field = { key: string; label: string; placeholder?: string };
-const databaseFields = (kind: "postgres" | "mysql"): Field[] => [
+const databaseFields = (kind: DatabaseKind): Field[] => [
   { key: "host", label: "Host", placeholder: "db.example.com" },
-  {
-    key: "port",
-    label: "Port",
-    placeholder: kind === "mysql" ? "3306" : "5432",
-  },
+  { key: "port", label: "Port", placeholder: DATABASE_DEFAULTS[kind].port },
   { key: "database", label: "Database", placeholder: "app" },
   { key: "user", label: "Username", placeholder: "foundry_readonly" },
   { key: "password", label: "Password" },
-  ...(kind === "postgres"
-    ? [{ key: "schema", label: "Schema", placeholder: "public" }]
+  ...(DATABASE_DEFAULTS[kind].schema
+    ? [
+        {
+          key: "schema",
+          label: "Schema",
+          placeholder: DATABASE_DEFAULTS[kind].schema,
+        },
+      ]
     : []),
 ];
 
@@ -170,9 +174,13 @@ export function ConnectionForm({
           ? stored.postgres.tables
           : "mysql" in stored
             ? stored.mysql.tables
-            : "s3" in stored
-              ? stored.s3.tables
-              : undefined)) ||
+            : "sqlserver" in stored
+              ? stored.sqlserver.tables
+              : "snowflake" in stored
+                ? stored.snowflake.tables
+                : "s3" in stored
+                  ? stored.s3.tables
+                  : undefined)) ||
       [],
     storedKey = !!stored && "s3" in stored && "keys" in stored.s3;
   const roleOff = !setup?.principalArn;
@@ -781,6 +789,125 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "salesforce" && (
+          <>
+            <label className="span2">
+              My Domain URL
+              <input
+                type="url"
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="https://acme.my.salesforce.com"
+                value={form.myDomain}
+                onChange={(e) => update("myDomain", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Consumer key
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="3MVG9…"
+                value={form.consumerKey}
+                onChange={(e) => update("consumerKey", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Consumer secret
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint ? `Leave blank to keep ${secretHint}` : ""
+                }
+                value={form.consumerSecret}
+                onChange={(e) => update("consumerSecret", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {form.kind === "microsoft365" && (
+          <>
+            <label>
+              Directory (tenant) ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="contoso.onmicrosoft.com"
+                value={form.tenantId}
+                onChange={(e) => update("tenantId", e.target.value)}
+              />
+            </label>
+            <label>
+              Application (client) ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="00000000-0000-0000-0000-000000000000"
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Client secret value
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint
+                    ? `Leave blank to keep ${secretHint}`
+                    : "The secret’s Value, not its ID"
+                }
+                value={form.clientSecret}
+                onChange={(e) => update("clientSecret", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Sites (optional)
+              <textarea
+                spellCheck={false}
+                placeholder={"https://contoso.sharepoint.com/sites/sales"}
+                value={form.sites}
+                onChange={(e) => update("sites", e.target.value)}
+              />
+              <small className="muted">
+                One site address per line. Leave blank to sync every site the
+                app can read; with Sites.Selected, list the sites it was
+                granted.
+              </small>
+            </label>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.oneDrive}
+                  onChange={(e) => {
+                    const oneDrive = e.target.checked;
+                    setForm((f) => ({ ...f, oneDrive }) as Form);
+                    setDirty(true);
+                  }}
+                />
+                <span>
+                  OneDrive
+                  <small>
+                    Every user’s OneDrive too: its files, and its PDFs, Office
+                    and text files as documents in OneDrive sets.
+                  </small>
+                </span>
+              </label>
+            </div>
+          </>
+        )}
         {form.kind === "github" && (
           <>
             {!noKey && (
@@ -904,6 +1031,100 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "snowflake" && (
+          <>
+            <label className="span2">
+              Account identifier
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="myorg-myaccount"
+                value={form.account}
+                onChange={(e) => update("account", e.target.value)}
+              />
+            </label>
+            <label>
+              Username
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FOUNDRY"
+                value={form.user}
+                onChange={(e) => update("user", e.target.value)}
+              />
+            </label>
+            <label>
+              Role (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FOUNDRY_READER"
+                value={form.role}
+                onChange={(e) => update("role", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Private key
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint
+                    ? `Leave blank to keep the key ${secretHint}`
+                    : "-----BEGIN PRIVATE KEY-----"
+                }
+                {...keyFocus}
+                value={form.privateKey}
+                onChange={(e) => update("privateKey", e.target.value)}
+              />
+            </label>
+            <label>
+              Warehouse
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FOUNDRY_XS"
+                value={form.warehouse}
+                onChange={(e) => update("warehouse", e.target.value)}
+              />
+            </label>
+            <label>
+              Database
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="ANALYTICS"
+                value={form.database}
+                onChange={(e) => update("database", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Schemas (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every schema the role can read"
+                value={form.schemas}
+                onChange={(e) => update("schemas", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Cursor columns (optional)
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="SALES.ORDERS UPDATED_AT"
+                value={form.cursorColumns}
+                onChange={(e) => update("cursorColumns", e.target.value)}
+              />
+            </label>
+          </>
+        )}
         {form.kind === "s3" && (
           <S3Fields
             form={form}
@@ -913,7 +1134,114 @@ export function ConnectionForm({
             onChange={change}
           />
         )}
-        {(form.kind === "postgres" || form.kind === "mysql") &&
+        {form.kind === "atlassian" && (
+          <>
+            <label className="span2">
+              Site
+              <input
+                required
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="https://acme.atlassian.net"
+                value={form.site}
+                onChange={(e) => update("site", e.target.value)}
+              />
+            </label>
+            <label>
+              Account email
+              <input
+                required
+                type="email"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="foundry@acme.com"
+                value={form.email}
+                onChange={(e) => update("email", e.target.value)}
+              />
+            </label>
+            <label>
+              API token
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint ? `Leave blank to keep ${secretHint}` : "ATATT…"
+                }
+                value={form.apiToken}
+                onChange={(e) => update("apiToken", e.target.value)}
+              />
+            </label>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.jira}
+                  onChange={(e) => change({ jira: e.target.checked })}
+                />
+                <span>
+                  Jira
+                  <small>
+                    Projects, issues with their custom fields, comments, links
+                    and users.
+                  </small>
+                </span>
+              </label>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.confluence}
+                  onChange={(e) => change({ confluence: e.target.checked })}
+                />
+                <span>
+                  Confluence
+                  <small>
+                    Spaces and pages, each page also a document in a Pages set.
+                  </small>
+                </span>
+              </label>
+            </div>
+            {!form.jira && !form.confluence && (
+              <p role="alert" className="span2 small error-text">
+                Turn on Jira, Confluence or both.
+              </p>
+            )}
+            {form.jira && (
+              <label className="span2">
+                Jira projects (optional)
+                <textarea
+                  spellCheck={false}
+                  placeholder={"ENG\nOPS"}
+                  value={form.projects}
+                  onChange={(e) => update("projects", e.target.value)}
+                />
+                <small className="muted">
+                  One project key per line. Leave blank to read every project
+                  the account can browse.
+                </small>
+              </label>
+            )}
+            {form.confluence && (
+              <label className="span2">
+                Confluence spaces (optional)
+                <textarea
+                  spellCheck={false}
+                  placeholder={"DOCS\nENG"}
+                  value={form.spaces}
+                  onChange={(e) => update("spaces", e.target.value)}
+                />
+                <small className="muted">
+                  One space key per line. Leave blank to read every space the
+                  account can view.
+                </small>
+              </label>
+            )}
+          </>
+        )}
+        {isDatabase(form.kind) &&
           databaseFields(form.kind).map(({ key, label, placeholder }) => (
             <label key={key}>
               {label}
@@ -960,7 +1288,9 @@ export function ConnectionForm({
                   />
                 </label>
               )}
-              {(form.kind === "postgres" || form.kind === "mysql") && (
+              {(form.kind === "postgres" ||
+                form.kind === "mysql" ||
+                form.kind === "sqlserver") && (
                 <>
                   <label className="span2">
                     Encryption
@@ -973,7 +1303,13 @@ export function ConnectionForm({
                           value: "verify",
                           label: "Require TLS with certificate verification",
                         },
-                        { value: "disable", label: "No TLS" },
+                        {
+                          value: "disable",
+                          label:
+                            form.kind === "sqlserver"
+                              ? "No TLS but the login’s, unverified"
+                              : "No TLS",
+                        },
                       ]}
                     />
                   </label>
@@ -985,6 +1321,24 @@ export function ConnectionForm({
                         value={form.ca}
                         onChange={(e) => update("ca", e.target.value)}
                       />
+                    </label>
+                  )}
+                  {form.kind === "sqlserver" && (
+                    <label className="span2">
+                      Cursor columns (optional)
+                      <textarea
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="orders rv"
+                        value={form.cursorColumns}
+                        onChange={(e) =>
+                          update("cursorColumns", e.target.value)
+                        }
+                      />
+                      <small className="muted">
+                        One table and its <code>rowversion</code> column per
+                        line: syncs read only the rows changed since the last.
+                      </small>
                     </label>
                   )}
                 </>

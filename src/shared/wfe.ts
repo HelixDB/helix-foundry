@@ -567,7 +567,13 @@ export type ConnectorKindName =
   | "postgres"
   | "mysql"
   | "s3"
-  | "events";
+  | "sqlserver"
+  | "snowflake"
+  | "events"
+  | "salesforce"
+  | "atlassian"
+  | "microsoft365"
+  | "sharepoint_server";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -730,7 +736,54 @@ export type AttioConnectorConfig = {
   // Write-only.
   apiKey?: string;
 };
-/** v1DatabaseConnectorConfig: PostgreSQL and MySQL. */
+/**
+ * v1SalesforceConnectorConfig: a Salesforce org, signed in with the client
+ * credentials flow of an External Client App; the app's Run As user decides
+ * what it reads.
+ */
+export type SalesforceConnectorConfig = {
+  // The org's My Domain URL, https://<name>.my.salesforce.com.
+  myDomain?: string;
+  // The External Client App's consumer key.
+  consumerKey?: string;
+  // Write-only.
+  consumerSecret?: string;
+};
+/**
+ * v1AtlassianConnectorConfig: an Atlassian Cloud site read as one account,
+ * its email and API token: Jira, Confluence or both (at least one on).
+ */
+export type AtlassianConnectorConfig = {
+  // https://<site>.atlassian.net
+  siteUrl?: string;
+  email?: string;
+  // Write-only.
+  apiToken?: string;
+  jira?: boolean;
+  confluence?: boolean;
+  // With Jira on; empty reads every project the account can browse.
+  projectKeys?: string[];
+  // With Confluence on; empty reads every space the account can view.
+  spaceKeys?: string[];
+};
+/**
+ * v1Microsoft365ConnectorConfig: the customer's own Entra app registration,
+ * which reads the tenant through Microsoft Graph under its application
+ * permissions.
+ */
+export type Microsoft365ConnectorConfig = {
+  // The directory (tenant) ID, or one of the tenant's domains.
+  tenantId?: string;
+  // The application (client) ID.
+  clientId?: string;
+  // A client secret's value. Write-only.
+  clientSecret?: string;
+  // Site addresses or Graph site ids; empty reads every site the app may.
+  sites?: string[];
+  // Read every user's OneDrive too.
+  oneDrive?: boolean;
+};
+/** v1DatabaseConnectorConfig: PostgreSQL, MySQL and SQL Server. */
 export type DatabaseConnectorConfig = {
   host?: string;
   // 0 means the database's default port.
@@ -738,13 +791,39 @@ export type DatabaseConnectorConfig = {
   database?: string;
   user?: string;
   password?: string;
-  // PostgreSQL only; empty means public.
+  // PostgreSQL and SQL Server only; empty means public (PostgreSQL) or dbo
+  // (SQL Server).
   schema?: string;
   // Tables to sync; empty means every table.
   tables?: string[];
   disableTls?: boolean;
   // PEM bundle trusted besides the system roots.
   ca?: string;
+  // Table to the column its application updates on every write; a change
+  // sync reads only rows past the column's last value. The site sets it for
+  // SQL Server only.
+  cursorColumns?: Record<string, string>;
+};
+/**
+ * v1SnowflakeConnectorConfig: one database's tables through the SQL API, as
+ * a user signing in with an RSA key pair, on the warehouse named.
+ */
+export type SnowflakeConnectorConfig = {
+  // orgname-accountname, or a locator with its region (xy12345.us-east-2.aws).
+  account?: string;
+  user?: string;
+  // Write-only: unencrypted PKCS#8 PEM.
+  privateKey?: string;
+  // Empty uses the user's default role.
+  role?: string;
+  warehouse?: string;
+  database?: string;
+  // Empty reads every schema the role can see.
+  schemas?: string[];
+  // SCHEMA.TABLE; empty means every table.
+  tables?: string[];
+  // SCHEMA.TABLE to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
 };
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
@@ -799,6 +878,16 @@ export type EventsConnectorConfig = {
   textField?: string;
 };
 /**
+ * v1SharePointServerConnectorConfig: on-premises SharePoint (2016, 2019,
+ * Subscription Edition) that the customer's Helix Gateway pushes to Foundry
+ * through the foundry-events door with the connection's send tokens
+ * (plans/SHAREPOINT_SERVER_PUSH.md). It has no credential.
+ */
+export type SharePointServerConnectorConfig = {
+  // What its documents are: its set's description; at most 1000 characters.
+  description?: string;
+};
+/**
  * v1EventSourceCapacity: how full an API source's table is, against the caps
  * every table has. int64 counts; rows and bytes include the pieces no sync
  * has read yet (a resent id counts again).
@@ -829,7 +918,13 @@ export type ConnectorConfig =
   | { postgres: DatabaseConnectorConfig }
   | { mysql: DatabaseConnectorConfig }
   | { s3: S3ConnectorConfig }
-  | { events: EventsConnectorConfig };
+  | { sqlserver: DatabaseConnectorConfig }
+  | { snowflake: SnowflakeConnectorConfig }
+  | { events: EventsConnectorConfig }
+  | { salesforce: SalesforceConnectorConfig }
+  | { atlassian: AtlassianConnectorConfig }
+  | { microsoft365: Microsoft365ConnectorConfig }
+  | { sharepointServer: SharePointServerConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

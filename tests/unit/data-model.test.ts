@@ -13,6 +13,7 @@ import {
   MAX_NAME_BYTES,
   configKind,
   connectorBadge,
+  atlassianSite,
   databuddyWebsites,
   emptyForm,
   eventCapacity,
@@ -23,11 +24,13 @@ import {
   eventsTable,
   formFromConfig,
   formatBytes,
+  gatewaySettings,
   githubRepos,
   hasCredential,
   hasTableChoice,
   isDatabase,
   isEventSource,
+  isGatewaySource,
   isKnownKind,
   isLiveSync,
   keyLabel,
@@ -47,6 +50,8 @@ import {
   s3TrustPolicy,
   setHolding,
   setSpend,
+  parseCursorColumns,
+  sharepointConfig,
   sourceSummary,
   suggestedName,
   signInConfig,
@@ -74,7 +79,7 @@ const connector = (c: Partial<Connector>): Connector => ({
 });
 
 describe("kinds and roles", () => {
-  it("knows the WFE's sixteen kinds, which are databases and which offer tables", () => {
+  it("knows the WFE's seventeen kinds, which are databases and which offer tables", () => {
     expect(KINDS).toEqual([
       "stripe",
       "workos",
@@ -91,8 +96,20 @@ describe("kinds and roles", () => {
       "postgres",
       "mysql",
       "s3",
+      "sqlserver",
+      "snowflake",
+      "salesforce",
+      "atlassian",
+      "microsoft365",
       "events",
+      "sharepoint_server",
     ]);
+    expect(isKnownKind("salesforce")).toBe(true);
+    expect(isDatabase("salesforce")).toBe(false);
+    expect(isKnownKind("atlassian")).toBe(true);
+    expect(isDatabase("atlassian")).toBe(false);
+    expect(isKnownKind("microsoft365")).toBe(true);
+    expect(isDatabase("microsoft365")).toBe(false);
     expect(isKnownKind("databuddy")).toBe(true);
     expect(isDatabase("databuddy")).toBe(false);
     expect(isKnownKind("attio")).toBe(true);
@@ -111,7 +128,39 @@ describe("kinds and roles", () => {
     expect(isDatabase("postgres")).toBe(true);
     expect(isDatabase("stripe")).toBe(false);
     expect(isDatabase("s3")).toBe(false);
-    expect(KINDS.filter(hasTableChoice)).toEqual(["postgres", "mysql", "s3"]);
+    expect(isDatabase("sqlserver")).toBe(true);
+    expect(KINDS.filter(hasTableChoice)).toEqual([
+      "postgres",
+      "mysql",
+      "s3",
+      "sqlserver",
+      "snowflake",
+    ]);
+  });
+
+  it("knows a SharePoint Server connection by its kind, and tells its gateway where to push", () => {
+    expect(KINDS.filter(isGatewaySource)).toEqual(["sharepoint_server"]);
+    expect(KINDS.at(-1)).toBe("sharepoint_server");
+    expect(isGatewaySource("sharepoint")).toBe(false);
+    expect(isEventSource("sharepoint_server")).toBe(false);
+    const c: Connector = {
+      id: "c",
+      kind: "sharepoint_server",
+      config: { sharepointServer: { description: "Finance" } },
+    };
+    expect(sharepointConfig(c)).toEqual({ description: "Finance" });
+    expect(sharepointConfig({ id: "s", kind: "stripe" })).toEqual({});
+    // The gateway reads a foundry key in config.json and its token from
+    // secrets.env, not environment variables of Foundry's naming.
+    const settings = gatewaySettings("https://ingest.helix-db.com/", "conn_1");
+    expect(JSON.parse(settings.config)).toEqual({
+      foundry: { url: "https://ingest.helix-db.com", connection: "conn_1" },
+    });
+    expect(settings).toEqual({
+      config:
+        '{\n  "foundry": {\n    "url": "https://ingest.helix-db.com",\n    "connection": "conn_1"\n  }\n}',
+      secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+    });
   });
 
   it("knows an API source by its kind alone", () => {
@@ -1004,7 +1053,7 @@ describe("the Data tree", () => {
         connector({ id: "x", kind: "hubspot" }),
         connector({ id: "a", kind: "s3" }),
         connector({ id: "b", kind: "stripe" }),
-        connector({ id: "y", kind: "salesforce" }),
+        connector({ id: "y", kind: "zendesk" }),
         connector({ id: "z", kind: "hubspot" }),
       ],
       KINDS,
@@ -1013,7 +1062,7 @@ describe("the Data tree", () => {
       ["stripe", ["b"]],
       ["s3", ["a"]],
       ["hubspot", ["x", "z"]],
-      ["salesforce", ["y"]],
+      ["zendesk", ["y"]],
     ]);
     // Kinds without a connector have no folder, and nothing gives none.
     expect(kindFolders([], KINDS)).toEqual([]);
@@ -1295,6 +1344,97 @@ describe("credential forms", () => {
     });
   });
 
+  it("sends a Microsoft 365 app with its sites and OneDrive", () => {
+    expect(emptyForm("microsoft365")).toEqual({
+      kind: "microsoft365",
+      tenantId: "",
+      clientId: "",
+      clientSecret: "",
+      sites: "",
+      oneDrive: false,
+    });
+    // A site id holds commas, so sites are one per line.
+    const site =
+      "contoso.sharepoint.com,11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222";
+    expect(
+      toConfig({
+        kind: "microsoft365",
+        tenantId: " contoso.onmicrosoft.com ",
+        clientId: " 00000000-0000-0000-0000-000000000001\n",
+        clientSecret: " abC8Q~secret \n",
+        sites: `https://contoso.sharepoint.com/sites/sales\n\n ${site} `,
+        oneDrive: true,
+      }),
+    ).toEqual({
+      microsoft365: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-000000000001",
+        clientSecret: "abC8Q~secret",
+        sites: ["https://contoso.sharepoint.com/sites/sales", site],
+        oneDrive: true,
+      },
+    });
+    expect(toConfig(emptyForm("microsoft365"))).toEqual({
+      microsoft365: {
+        tenantId: "",
+        clientId: "",
+        clientSecret: "",
+        sites: [],
+        oneDrive: false,
+      },
+    });
+    // An edit's blank secret is sent blank, so the WFE keeps the stored one.
+    const edit = formFromConfig("microsoft365", {
+      microsoft365: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-000000000001",
+        clientSecret: "",
+        sites: ["https://contoso.sharepoint.com/sites/sales", site],
+        oneDrive: true,
+      },
+    });
+    expect(edit).toEqual({
+      kind: "microsoft365",
+      tenantId: "contoso.onmicrosoft.com",
+      clientId: "00000000-0000-0000-0000-000000000001",
+      clientSecret: "",
+      sites: `https://contoso.sharepoint.com/sites/sales\n${site}`,
+      oneDrive: true,
+    });
+    expect(toConfig(edit)).toEqual({
+      microsoft365: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-000000000001",
+        clientSecret: "",
+        sites: ["https://contoso.sharepoint.com/sites/sales", site],
+        oneDrive: true,
+      },
+    });
+    expect(formFromConfig("microsoft365", { microsoft365: {} })).toEqual(
+      emptyForm("microsoft365"),
+    );
+    expect(hasCredential(emptyForm("microsoft365"))).toBe(false);
+    expect(
+      hasCredential({ ...edit, clientSecret: "abC8Q~x" } as ConnectionForm),
+    ).toBe(true);
+    expect(suggestedName(edit)).toBe("Microsoft 365");
+    // It connects with the customer's own app only.
+    expect(signInConfig(edit)).toBeUndefined();
+    const summary = (sites?: string[], oneDrive?: boolean) =>
+      sourceSummary(
+        connector({
+          kind: "microsoft365",
+          config: { microsoft365: { sites, oneDrive } },
+        }),
+      );
+    expect(summary()).toBe("Every site");
+    expect(summary([], true)).toBe("Every site · OneDrive");
+    expect(summary(["https://contoso.sharepoint.com/sites/a"])).toBe(
+      "https://contoso.sharepoint.com/sites/a",
+    );
+    expect(summary(["a", "b", "c"], true)).toBe("3 sites · OneDrive");
+  });
+
   it("sends a Databuddy key with its websites and days of history", () => {
     expect(emptyForm("databuddy")).toEqual({
       kind: "databuddy",
@@ -1361,6 +1501,223 @@ describe("credential forms", () => {
     expect(summary(["a", "b", "c"])).toBe("3 websites");
   });
 
+  // SQL Server shares the database form: port 1433, a schema (dbo unless
+  // typed) and cursor columns, which it follows tables by; the password
+  // never comes back, so an edit starts blank.
+  it("round-trips a SQL Server form through its config", () => {
+    expect(emptyForm("sqlserver")).toMatchObject({ port: "1433", schema: "" });
+    const form = {
+      ...emptyForm("sqlserver"),
+      host: " sql.example.com ",
+      database: "Sales",
+      user: "foundry_readonly",
+      password: " p w ",
+      schema: " crm ",
+      cursorColumns: "Customers rv\nnope",
+    } as ConnectionForm;
+    expect(toConfig(form, ["Customers"])).toEqual({
+      sqlserver: {
+        host: "sql.example.com",
+        port: 1433,
+        database: "Sales",
+        user: "foundry_readonly",
+        password: " p w ",
+        schema: "crm",
+        tables: ["Customers"],
+        cursorColumns: { Customers: "rv" },
+      },
+    });
+    // The other database kinds follow tables by their log, not a cursor.
+    expect(
+      toConfig({
+        ...emptyForm("postgres"),
+        host: "h",
+        database: "d",
+        user: "u",
+        password: "p",
+        cursorColumns: "orders updated_at",
+      } as ConnectionForm),
+    ).not.toHaveProperty("postgres.cursorColumns");
+    const stored = {
+      sqlserver: {
+        host: "sql.example.com",
+        port: 1433,
+        database: "Sales",
+        user: "foundry_readonly",
+        password: "",
+        schema: "crm",
+        tables: ["Customers"],
+        disableTls: true,
+        ca: "",
+        cursorColumns: { Customers: "rv" },
+      },
+    };
+    expect(formFromConfig("sqlserver", stored)).toEqual({
+      ...form,
+      host: "sql.example.com",
+      password: "",
+      schema: "crm",
+      tls: "disable",
+      cursorColumns: "Customers rv",
+    });
+    expect(hasCredential(emptyForm("sqlserver"))).toBe(false);
+    expect(suggestedName(emptyForm("sqlserver"))).toBe("SQL Server");
+    expect(suggestedName(form)).toBe("Sales");
+    expect(
+      sourceSummary(connector({ kind: "sqlserver", config: stored })),
+    ).toBe("foundry_readonly@sql.example.com:1433/Sales");
+  });
+
+  // Snowflake's form sends its account, key and scope, its schemas and
+  // cursor columns parsed from text, and comes back without the key.
+  it("round-trips a Snowflake form through its config", () => {
+    expect(
+      parseCursorColumns(
+        "SALES.ORDERS UPDATED_AT\n SALES.ITEMS: ID \nSALES.X=V\nnope\n",
+      ),
+    ).toEqual({
+      "SALES.ORDERS": "UPDATED_AT",
+      "SALES.ITEMS": "ID",
+      "SALES.X": "V",
+    });
+    const form = {
+      ...emptyForm("snowflake"),
+      account: " myorg-myaccount ",
+      user: "FOUNDRY",
+      privateKey: "\n-----BEGIN PRIVATE KEY-----\n",
+      warehouse: "FOUNDRY_XS",
+      database: "ANALYTICS",
+      schemas: "SALES, FINANCE",
+      cursorColumns: "SALES.ORDERS UPDATED_AT",
+    } as ConnectionForm;
+    expect(toConfig(form, ["SALES.ORDERS"])).toEqual({
+      snowflake: {
+        account: "myorg-myaccount",
+        user: "FOUNDRY",
+        privateKey: "-----BEGIN PRIVATE KEY-----",
+        warehouse: "FOUNDRY_XS",
+        database: "ANALYTICS",
+        schemas: ["SALES", "FINANCE"],
+        tables: ["SALES.ORDERS"],
+        cursorColumns: { "SALES.ORDERS": "UPDATED_AT" },
+      },
+    });
+    expect(
+      toConfig({
+        ...form,
+        role: " R ",
+        schemas: "",
+        cursorColumns: "",
+      } as ConnectionForm),
+    ).toEqual({
+      snowflake: {
+        account: "myorg-myaccount",
+        user: "FOUNDRY",
+        privateKey: "-----BEGIN PRIVATE KEY-----",
+        role: "R",
+        warehouse: "FOUNDRY_XS",
+        database: "ANALYTICS",
+      },
+    });
+    const stored = {
+      snowflake: {
+        account: "myorg-myaccount",
+        user: "FOUNDRY",
+        privateKey: "",
+        role: "",
+        warehouse: "FOUNDRY_XS",
+        database: "ANALYTICS",
+        schemas: ["SALES", "FINANCE"],
+        tables: ["SALES.ORDERS"],
+        cursorColumns: { "SALES.ORDERS": "UPDATED_AT" },
+      },
+    };
+    expect(formFromConfig("snowflake", stored)).toEqual({
+      ...emptyForm("snowflake"),
+      account: "myorg-myaccount",
+      user: "FOUNDRY",
+      warehouse: "FOUNDRY_XS",
+      database: "ANALYTICS",
+      schemas: "SALES\nFINANCE",
+      cursorColumns: "SALES.ORDERS UPDATED_AT",
+    });
+    expect(hasCredential(emptyForm("snowflake"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(emptyForm("snowflake"))).toBe("Snowflake");
+    expect(suggestedName(form)).toBe("ANALYTICS");
+    expect(
+      sourceSummary(connector({ kind: "snowflake", config: stored })),
+    ).toBe("FOUNDRY@myorg-myaccount/ANALYTICS");
+  });
+
+  it("sends a Salesforce org, its app's consumer key and its secret, trimmed", () => {
+    expect(emptyForm("salesforce")).toEqual({
+      kind: "salesforce",
+      myDomain: "",
+      consumerKey: "",
+      consumerSecret: "",
+    });
+    const form = {
+      kind: "salesforce",
+      myDomain: " acme.my.salesforce.com ",
+      consumerKey: " 3MVG9key\n",
+      consumerSecret: " s3cret ",
+    } satisfies ConnectionForm;
+    // The WFE makes the My Domain an https origin.
+    expect(toConfig(form)).toEqual({
+      salesforce: {
+        myDomain: "acme.my.salesforce.com",
+        consumerKey: "3MVG9key",
+        consumerSecret: "s3cret",
+      },
+    });
+    // An edit starts from the stored org and key; a blank secret keeps the
+    // stored one.
+    const edit = formFromConfig("salesforce", {
+      salesforce: {
+        myDomain: "https://acme.my.salesforce.com",
+        consumerKey: "3MVG9key",
+        consumerSecret: "",
+      },
+    });
+    expect(edit).toEqual({
+      kind: "salesforce",
+      myDomain: "https://acme.my.salesforce.com",
+      consumerKey: "3MVG9key",
+      consumerSecret: "",
+    });
+    expect(toConfig(edit)).toEqual({
+      salesforce: {
+        myDomain: "https://acme.my.salesforce.com",
+        consumerKey: "3MVG9key",
+        consumerSecret: "",
+      },
+    });
+    expect(formFromConfig("salesforce", { salesforce: {} })).toEqual(
+      emptyForm("salesforce"),
+    );
+    expect(formFromConfig("salesforce", { attio: {} })).toEqual(
+      emptyForm("salesforce"),
+    );
+    expect(hasCredential(edit)).toBe(false);
+    expect(hasCredential({ ...form, consumerSecret: " " })).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(form)).toBe("Salesforce");
+    // Salesforce connects with its app's credentials only.
+    expect(signInConfig(form)).toBeUndefined();
+    expect(
+      sourceSummary(
+        connector({
+          kind: "salesforce",
+          config: {
+            salesforce: { myDomain: "https://acme.my.salesforce.com" },
+          },
+          secretHint: "…CDEF",
+        }),
+      ),
+    ).toBe("acme.my.salesforce.com");
+  });
+
   it("sends an Attio access token, trimmed, and nothing else", () => {
     const token = "a".repeat(60) + "WXYZ";
     expect(emptyForm("attio")).toEqual({ kind: "attio", apiKey: "" });
@@ -1392,6 +1749,133 @@ describe("credential forms", () => {
         }),
       ),
     ).toBe("…WXYZ");
+  });
+
+  it("sends an Atlassian site, account and token with the products on and their keys", () => {
+    const empty = emptyForm("atlassian");
+    // Both products start on.
+    expect(empty).toEqual({
+      kind: "atlassian",
+      site: "",
+      email: "",
+      apiToken: "",
+      jira: true,
+      confluence: true,
+      projects: "",
+      spaces: "",
+    });
+    expect(
+      toConfig({
+        ...empty,
+        site: " https://acme.atlassian.net ",
+        email: " ada@acme.com\n",
+        apiToken: " ATATT3x-token \n",
+        projects: "ENG\n ops, ,SALES",
+        spaces: "DOCS",
+      } as ConnectionForm),
+    ).toEqual({
+      atlassian: {
+        siteUrl: "https://acme.atlassian.net",
+        email: "ada@acme.com",
+        apiToken: "ATATT3x-token",
+        jira: true,
+        confluence: true,
+        projectKeys: ["ENG", "ops", "SALES"],
+        spaceKeys: ["DOCS"],
+      },
+    });
+    // A product that is off sends no keys: the WFE refuses them.
+    expect(
+      toConfig({
+        ...empty,
+        jira: false,
+        projects: "ENG",
+        spaces: "",
+      } as ConnectionForm),
+    ).toEqual({
+      atlassian: {
+        siteUrl: "",
+        email: "",
+        apiToken: "",
+        jira: false,
+        confluence: true,
+        spaceKeys: [],
+      },
+    });
+    // An edit starts from what is stored, its token blank, which keeps it.
+    const stored = {
+      atlassian: {
+        siteUrl: "https://acme.atlassian.net",
+        email: "ada@acme.com",
+        apiToken: "",
+        jira: true,
+        confluence: false,
+        projectKeys: ["ENG", "OPS"],
+        spaceKeys: [],
+      },
+    };
+    const edit = formFromConfig("atlassian", stored);
+    expect(edit).toEqual({
+      kind: "atlassian",
+      site: "https://acme.atlassian.net",
+      email: "ada@acme.com",
+      apiToken: "",
+      jira: true,
+      confluence: false,
+      projects: "ENG\nOPS",
+      spaces: "",
+    });
+    expect(toConfig(edit)).toEqual({
+      atlassian: {
+        siteUrl: "https://acme.atlassian.net",
+        email: "ada@acme.com",
+        apiToken: "",
+        jira: true,
+        confluence: false,
+        projectKeys: ["ENG", "OPS"],
+      },
+    });
+    expect(formFromConfig("atlassian", { atlassian: {} })).toEqual({
+      ...empty,
+      jira: false,
+      confluence: false,
+    });
+    expect(formFromConfig("atlassian", { attio: {} })).toEqual(empty);
+    expect(hasCredential(edit)).toBe(false);
+    expect(hasCredential({ ...edit, apiToken: " t " } as ConnectionForm)).toBe(
+      true,
+    );
+    // Named by its products and site.
+    expect(suggestedName(empty)).toBe("Jira and Confluence");
+    expect(suggestedName(edit)).toBe("Jira (acme)");
+    expect(
+      suggestedName({
+        ...empty,
+        jira: false,
+        site: "beta.atlassian.net",
+      } as ConnectionForm),
+    ).toBe("Confluence (beta)");
+    expect(atlassianSite("https://Acme.atlassian.net/jira/software")).toBe(
+      "acme",
+    );
+    expect(atlassianSite("acme")).toBe("acme");
+    expect(atlassianSite("acme.example.com")).toBe("");
+    expect(atlassianSite("")).toBe("");
+    // It connects with a token only.
+    expect(signInConfig(edit)).toBeUndefined();
+    const summary = (atlassian: object) =>
+      sourceSummary(connector({ kind: "atlassian", config: { atlassian } }));
+    expect(summary(stored.atlassian)).toBe(
+      "acme.atlassian.net · Jira: ENG, OPS",
+    );
+    expect(
+      summary({
+        siteUrl: "https://acme.atlassian.net",
+        jira: true,
+        confluence: true,
+        spaceKeys: ["A", "B", "C"],
+      }),
+    ).toBe("acme.atlassian.net · Jira: every project · Confluence: 3 spaces");
   });
 
   it("sends API keys trimmed and nothing else", () => {
@@ -1651,6 +2135,7 @@ describe("editing a stored connector", () => {
       schema: "sales",
       tls: "disable",
       ca: "PEM",
+      cursorColumns: "",
     });
     expect(
       formFromConfig("mysql", {

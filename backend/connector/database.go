@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -193,4 +194,26 @@ func (t *tableSet) discovery(selected []string) (Discovery, error) {
 		d.Tables = append(d.Tables, *t.byName[name])
 	}
 	return d, nil
+}
+
+// jsonObject encodes one row as a JSON object with its columns in order, for
+// the kinds whose database doesn't encode rows itself; values are what
+// encoding/json makes of them.
+func jsonObject(names []string, values []any) ([]byte, error) {
+	row := []byte{'{'}
+	for i, name := range names {
+		key, err := json.Marshal(name)
+		if err != nil {
+			return nil, err
+		}
+		value, err := json.Marshal(values[i])
+		if err != nil {
+			return nil, fmt.Errorf("encode column %s: %w", name, err)
+		}
+		if i > 0 {
+			row = append(row, ',')
+		}
+		row = append(append(append(row, key...), ':'), value...)
+	}
+	return append(row, '}'), nil
 }

@@ -319,6 +319,20 @@ type Endpoints struct {
 	// people to install Helix Foundry's GitHub App
 	// (foundry.connectors.github_app_install_url); empty names no link.
 	GitHubAppInstall string
+	// Snowflake replaces an account's own https://<account>.snowflakecomputing.com
+	// in tests; empty uses the account's.
+	Snowflake string
+	// Salesforce replaces every Salesforce org's My Domain in tests; empty
+	// sends each connector's requests to its own org.
+	Salesforce string
+	// Atlassian is a Cloud site's root, with "{site}" where the site's name
+	// goes; tests give one without it, which every site's requests reach.
+	Atlassian string
+	// MicrosoftGraph is Microsoft Graph's root with the version read
+	// (v1.0); MicrosoftLogin is Entra's, where an app's client secret is
+	// exchanged for a token.
+	MicrosoftGraph string
+	MicrosoftLogin string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -337,6 +351,10 @@ func DefaultEndpoints() Endpoints {
 		GoogleToken: "https://oauth2.googleapis.com/token",
 		Databuddy:   "https://api.databuddy.cc",
 		Attio:       "https://api.attio.com",
+		Atlassian:   "https://{site}.atlassian.net",
+
+		MicrosoftGraph: "https://graph.microsoft.com/v1.0",
+		MicrosoftLogin: "https://login.microsoftonline.com",
 	}
 }
 
@@ -371,7 +389,15 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&postgresKind{guard: guard},
 		&mysqlKind{guard: guard},
 		files,
+		&sqlserverKind{guard: guard},
+		// A statement waits up to 45 seconds for its result before it is polled.
+		&snowflakeKind{base: endpoints.Snowflake, http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
+		&salesforceKind{org: endpoints.Salesforce, http: guard.HTTPClient()},
+		// A site is the customer's, so its requests go through guard.
+		&atlassianKind{sites: endpoints.Atlassian, http: guard.HTTPClient()},
+		&m365Kind{graph: endpoints.MicrosoftGraph, login: endpoints.MicrosoftLogin, http: saas, files: m365Files(guard)},
 		&eventsKind{pushed},
+		&sharepointServerKind{},
 	}}
 }
 
@@ -400,6 +426,19 @@ func (c *Catalog) WithSlackFeed(opts SlackFeedOptions) *Catalog {
 			slack := &slackKind{base: old.base, http: old.http, helixAppID: opts.HelixAppID}
 			slack.app = &slackAppKind{poll: slack, SlackFeedOptions: opts}
 			kinds[i] = slack
+		}
+	}
+	return &Catalog{kinds: kinds}
+}
+
+// WithGatewayPushes is the catalog with its sharepoint_server kind reading
+// what connections' Helix Gateways pushed from pushes, Foundry's store, so
+// it syncs; c is unchanged.
+func (c *Catalog) WithGatewayPushes(pushes GatewayPushes) *Catalog {
+	kinds := slices.Clone(c.kinds)
+	for i, k := range kinds {
+		if _, ok := k.(*sharepointServerKind); ok {
+			kinds[i] = &sharepointServerKind{pushes: pushes}
 		}
 	}
 	return &Catalog{kinds: kinds}

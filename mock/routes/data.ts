@@ -66,6 +66,12 @@ import {
 } from "./event-sources";
 import { foundryPrecondition } from "./ai";
 import {
+  forgetGateway,
+  gatewayAudiences,
+  gatewayStreams,
+  syncGateway,
+} from "./gateway";
+import {
   SLACK_NOTICE_VERSION,
   SLACK_ORPHAN_MS,
   canInstallSlack,
@@ -463,13 +469,15 @@ function advance(s: StoredSync) {
     ? { error: gone, permanent: true }
     : c.kind === "events"
       ? syncEventSource(c.id)
-      : // rejectStoredKeys: the provider now rejects an API connector's
-        // stored key, as one revoked at the source.
-        syncTables(
-          knobs.rejectStoredKeys && !c.source.signIn
-            ? { ...c.source, secret: `bad${c.source.secret}` }
-            : c.source,
-        );
+      : c.kind === "sharepoint_server"
+        ? syncGateway(c.id)
+        : // rejectStoredKeys: the provider now rejects an API connector's
+          // stored key, as one revoked at the source.
+          syncTables(
+            knobs.rejectStoredKeys && !c.source.signIn
+              ? { ...c.source, secret: `bad${c.source.secret}` }
+              : c.source,
+          );
   if ("error" in written) {
     s.status = "CONNECTOR_SYNC_STATUS_FAILED";
     s.error = written.error;
@@ -508,14 +516,17 @@ function advance(s: StoredSync) {
     c.id,
     "events" in c.source.settings
       ? pieceStreams(c.id, c.source.settings.events)
-      : documentStreams(c.source, s.finishedAt),
+      : "sharepointServer" in c.source.settings
+        ? gatewayStreams(c.id, c.source.settings.sharepointServer)
+        : documentStreams(c.source, s.finishedAt),
     s.byPerson,
   );
   // A Slack sync then reads who each channel is shared with, in full, and
   // stores it in place of what was (the syncer's storeAudiences); a read
   // that fails keeps what was, says why, and fails nothing.
-  if (c.kind === "slack") {
-    const read = slackAudiences(c.source),
+  if (c.kind === "slack" || c.kind === "sharepoint_server") {
+    const read =
+        c.kind === "slack" ? slackAudiences(c.source) : gatewayAudiences(c.id),
       was = audiences.get(c.id) || {};
     audiences.set(
       c.id,
@@ -578,7 +589,10 @@ function queueSync(
     error: "",
     rowsSynced: 0,
     createdAt,
-    runMs: c.kind === "events" ? (knobs.eventSyncMs ?? EVENT_SYNC_MS) : RUN_MS,
+    runMs:
+      c.kind === "events" || c.kind === "sharepoint_server"
+        ? (knobs.eventSyncMs ?? EVENT_SYNC_MS)
+        : RUN_MS,
     byPerson,
     startedAt: null,
     finishedAt: null,
@@ -623,6 +637,12 @@ function responseConfig(
         textField: settings.events.textField || "",
       },
     };
+  if ("sharepointServer" in settings)
+    return {
+      sharepointServer: {
+        description: settings.sharepointServer.description || "",
+      },
+    };
   if ("stripe" in settings) return { stripe: { apiKey: "" } };
   if ("workos" in settings) return { workos: { apiKey: "" } };
   if ("posthog" in settings)
@@ -646,6 +666,26 @@ function responseConfig(
   if ("linear" in settings) return { linear: { apiKey: "" } };
   if ("calcom" in settings) return { calcom: { apiKey: "" } };
   if ("attio" in settings) return { attio: { apiKey: "" } };
+  if ("salesforce" in settings)
+    return {
+      salesforce: {
+        myDomain: settings.salesforce.myDomain || "",
+        consumerKey: settings.salesforce.consumerKey || "",
+        consumerSecret: "",
+      },
+    };
+  if ("atlassian" in settings)
+    return {
+      atlassian: {
+        siteUrl: settings.atlassian.siteUrl || "",
+        email: settings.atlassian.email || "",
+        apiToken: "",
+        jira: !!settings.atlassian.jira,
+        confluence: !!settings.atlassian.confluence,
+        projectKeys: settings.atlassian.projectKeys || [],
+        spaceKeys: settings.atlassian.spaceKeys || [],
+      },
+    };
   if ("granola" in settings)
     return {
       granola: { apiKey: "", transcripts: !!settings.granola.transcripts },
@@ -673,12 +713,33 @@ function responseConfig(
         historyDays: settings.databuddy.historyDays || 0,
       },
     };
+  if ("microsoft365" in settings)
+    return {
+      microsoft365: {
+        tenantId: settings.microsoft365.tenantId || "",
+        clientId: settings.microsoft365.clientId || "",
+        clientSecret: "",
+        sites: settings.microsoft365.sites || [],
+        oneDrive: !!settings.microsoft365.oneDrive,
+      },
+    };
   if ("google" in settings)
     return {
       google: {
         serviceAccountKey: "",
         subject: settings.google.subject || "",
         eventDays: settings.google.eventDays || 0,
+      },
+    };
+  if ("snowflake" in settings)
+    return {
+      snowflake: {
+        privateKey: "",
+        role: "",
+        schemas: [],
+        tables: [],
+        cursorColumns: {},
+        ...settings.snowflake,
       },
     };
   if ("s3" in settings) {
@@ -702,8 +763,18 @@ function responseConfig(
       },
     };
   }
-  const kind = "postgres" in settings ? "postgres" : "mysql",
-    d = "postgres" in settings ? settings.postgres : settings.mysql;
+  const kind =
+      "postgres" in settings
+        ? "postgres"
+        : "mysql" in settings
+          ? "mysql"
+          : "sqlserver",
+    d =
+      "postgres" in settings
+        ? settings.postgres
+        : "mysql" in settings
+          ? settings.mysql
+          : settings.sqlserver;
   const db = {
     host: d.host || "",
     port: d.port || 0,
@@ -714,8 +785,9 @@ function responseConfig(
     tables: d.tables || [],
     disableTls: !!d.disableTls,
     ca: d.ca || "",
+    ...(d.cursorColumns ? { cursorColumns: d.cursorColumns } : {}),
   };
-  return kind === "postgres" ? { postgres: db } : { mysql: db };
+  return { [kind]: db } as ConnectorConfig;
 }
 
 function toConnector(c: StoredConnector): Connector {
@@ -745,7 +817,12 @@ function toConnector(c: StoredConnector): Connector {
       c.kind === "events"
         ? null
         : {
-            everySeconds: c.slackApp && !c.slackApp.staged ? "0" : "-1",
+            // A SharePoint Server connection syncs as its gateway pushes.
+            everySeconds:
+              (c.slackApp && !c.slackApp.staged) ||
+              c.kind === "sharepoint_server"
+                ? "0"
+                : "-1",
             effectiveEverySeconds: "0",
             nextSyncAt: null,
             pausedReason: c.paused || "",
@@ -1416,7 +1493,9 @@ export const dataRoutes: MockRoute[] = [
               part.keys.secretAccessKey = c.source.secret;
           } else {
             const field =
-              c.kind === "postgres" || c.kind === "mysql"
+              c.kind === "postgres" ||
+              c.kind === "mysql" ||
+              c.kind === "sqlserver"
                 ? "password"
                 : c.kind === "github" || c.kind === "notion"
                   ? "token"
@@ -1424,7 +1503,15 @@ export const dataRoutes: MockRoute[] = [
                     ? "botToken"
                     : c.kind === "google"
                       ? "serviceAccountKey"
-                      : "apiKey";
+                      : c.kind === "snowflake"
+                        ? "privateKey"
+                        : c.kind === "salesforce"
+                          ? "consumerSecret"
+                          : c.kind === "atlassian"
+                            ? "apiToken"
+                            : c.kind === "microsoft365"
+                              ? "clientSecret"
+                              : "apiKey";
             kept = !part[field];
             if (kept) part[field] = c.source.secret;
           }
@@ -1432,7 +1519,9 @@ export const dataRoutes: MockRoute[] = [
           if ("status" in tested) return tested;
           // As the backend's connector.Targeted: a kept credential goes only
           // to the server it was entered for (a database's host, port, TLS
-          // and CA, PostHog's region and host).
+          // and CA, PostHog's region and host, a Snowflake account,
+          // Salesforce's org and app, an Atlassian site, Microsoft 365's
+          // tenant and app).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, unknown> = Object.values(settings)[0] || {};
             return JSON.stringify([
@@ -1441,6 +1530,12 @@ export const dataRoutes: MockRoute[] = [
               s.disableTls,
               s.ca,
               s.region,
+              s.account,
+              s.myDomain,
+              s.consumerKey,
+              s.siteUrl,
+              s.tenantId,
+              s.clientId,
             ]);
           };
           if (
@@ -1517,6 +1612,7 @@ export const dataRoutes: MockRoute[] = [
       tables.delete(c.id);
       dropConnectorDocuments(c.id);
       if (c.kind === "events") forgetEventSource(c.id);
+      if (c.kind === "sharepoint_server") forgetGateway(c.id);
       return ok({});
     },
   },

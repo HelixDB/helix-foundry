@@ -138,8 +138,11 @@ func (s *Service) CreateConnector(ctx context.Context, req *foundryv1.CreateConn
 		Config: settings, SecretHint: kind.Hint(src.Secret),
 	}
 	// A new connector syncs at the scheduler's next tick, then on its plan's
-	// interval; a pushed one (an event source) once its first pieces arrive.
-	if _, pushed := kind.(connector.Pushed); !pushed {
+	// interval; a pushed one (an event source, a SharePoint Server
+	// connection) once its first pieces or documents arrive.
+	if _, pushed := kind.(connector.Pushed); pushed {
+		c.Pushed = true
+	} else {
 		now := time.Now()
 		c.NextSyncAt = &now
 	}
@@ -652,6 +655,13 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, settings, secret = "postgres", databaseSettings(k.Postgres), k.Postgres.GetPassword()
 	case *foundryv1.ConnectorConfig_Mysql:
 		name, settings, secret = "mysql", databaseSettings(k.Mysql), k.Mysql.GetPassword()
+	case *foundryv1.ConnectorConfig_Sqlserver:
+		name, settings, secret = "sqlserver", databaseSettings(k.Sqlserver), k.Sqlserver.GetPassword()
+	case *foundryv1.ConnectorConfig_Snowflake:
+		sf := k.Snowflake
+		name, secret = "snowflake", strings.TrimSpace(sf.GetPrivateKey())
+		settings = connector.SnowflakeSettings{Account: sf.GetAccount(), User: sf.GetUser(), Role: sf.GetRole(), Warehouse: sf.GetWarehouse(),
+			Database: sf.GetDatabase(), Schemas: sf.GetSchemas(), Tables: sf.GetTables(), CursorColumns: sf.GetCursorColumns()}
 	case *foundryv1.ConnectorConfig_S3:
 		c := k.S3
 		s3 := connector.S3Settings{Bucket: c.GetBucket(), Prefix: c.GetPrefix(), Region: c.GetRegion(), Tables: c.GetTables()}
@@ -667,6 +677,33 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		// Each field only when the request carries it: an update that leaves one out keeps it.
 		e := k.Events
 		name, settings, secretless = foundrymodel.ConnectorKindEvents, connector.EventsSettings{Description: e.Description, TextField: e.TextField}, true
+	case *foundryv1.ConnectorConfig_Salesforce:
+		sf := k.Salesforce
+		name, secret = "salesforce", strings.TrimSpace(sf.GetConsumerSecret())
+		settings = connector.SalesforceSettings{MyDomain: sf.GetMyDomain(), ConsumerKey: sf.GetConsumerKey()}
+	case *foundryv1.ConnectorConfig_Atlassian:
+		a := k.Atlassian
+		s := connector.AtlassianSettings{Site: a.GetSiteUrl(), Email: a.GetEmail()}
+		switch {
+		case a.GetJira():
+			s.Jira = &connector.AtlassianJira{Projects: a.GetProjectKeys()}
+		case len(a.GetProjectKeys()) > 0:
+			return nil, connector.Source{}, false, status.Error(codes.InvalidArgument, "project keys need Jira on")
+		}
+		switch {
+		case a.GetConfluence():
+			s.Confluence = &connector.AtlassianConfluence{Spaces: a.GetSpaceKeys()}
+		case len(a.GetSpaceKeys()) > 0:
+			return nil, connector.Source{}, false, status.Error(codes.InvalidArgument, "space keys need Confluence on")
+		}
+		name, settings, secret = "atlassian", s, strings.TrimSpace(a.GetApiToken())
+	case *foundryv1.ConnectorConfig_Microsoft365:
+		m := k.Microsoft365
+		name, secret = "microsoft365", strings.TrimSpace(m.GetClientSecret())
+		settings = connector.Microsoft365Settings{TenantID: m.GetTenantId(), ClientID: m.GetClientId(), Sites: m.GetSites(), OneDrive: m.GetOneDrive()}
+	case *foundryv1.ConnectorConfig_SharepointServer:
+		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
+			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
 	default:
 		return nil, connector.Source{}, false, status.Error(codes.InvalidArgument, "config is required")
 	}
@@ -764,7 +801,7 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}}}, nil
 	case "attio":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Attio{Attio: &foundryv1.AttioConnectorConfig{}}}, nil
-	case "postgres", "mysql":
+	case "postgres", "mysql", "sqlserver":
 		var d connector.DatabaseSettings
 		if err := json.Unmarshal(settings, &d); err != nil {
 			return nil, err
@@ -776,10 +813,22 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		if d.CDC != nil {
 			db.Cdc = &foundryv1.DatabaseCDCConfig{Enabled: d.CDC.Enabled, Publication: d.CDC.Publication, ServerId: d.CDC.ServerID}
 		}
-		if kind == "postgres" {
+		switch kind {
+		case "postgres":
 			return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Postgres{Postgres: db}}, nil
+		case "sqlserver":
+			return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sqlserver{Sqlserver: db}}, nil
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Mysql{Mysql: db}}, nil
+	case "snowflake":
+		var s connector.SnowflakeSettings
+		if err := json.Unmarshal(settings, &s); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Snowflake{Snowflake: &foundryv1.SnowflakeConnectorConfig{
+			Account: s.Account, User: s.User, Role: s.Role, Warehouse: s.Warehouse, Database: s.Database,
+			Schemas: s.Schemas, Tables: s.Tables, CursorColumns: s.CursorColumns,
+		}}}, nil
 	case "s3":
 		var s connector.S3Settings
 		if err := json.Unmarshal(settings, &s); err != nil {
@@ -795,6 +844,43 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_S3{S3: c}}, nil
 	case foundrymodel.ConnectorKindEvents:
 		return eventsConfigToProto(settings)
+	case "salesforce":
+		var sf connector.SalesforceSettings
+		if err := json.Unmarshal(settings, &sf); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Salesforce{Salesforce: &foundryv1.SalesforceConnectorConfig{
+			MyDomain: sf.MyDomain, ConsumerKey: sf.ConsumerKey,
+		}}}, nil
+	case "atlassian":
+		var a connector.AtlassianSettings
+		if err := json.Unmarshal(settings, &a); err != nil {
+			return nil, err
+		}
+		c := &foundryv1.AtlassianConnectorConfig{SiteUrl: a.Site, Email: a.Email, Jira: a.Jira != nil, Confluence: a.Confluence != nil}
+		if a.Jira != nil {
+			c.ProjectKeys = a.Jira.Projects
+		}
+		if a.Confluence != nil {
+			c.SpaceKeys = a.Confluence.Spaces
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Atlassian{Atlassian: c}}, nil
+	case "microsoft365":
+		var m connector.Microsoft365Settings
+		if err := json.Unmarshal(settings, &m); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Microsoft365{Microsoft365: &foundryv1.Microsoft365ConnectorConfig{
+			TenantId: m.TenantID, ClientId: m.ClientID, Sites: m.Sites, OneDrive: m.OneDrive,
+		}}}, nil
+	case foundrymodel.ConnectorKindSharePointServer:
+		var sp connector.SharePointServerSettings
+		if err := json.Unmarshal(settings, &sp); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_SharepointServer{SharepointServer: &foundryv1.SharePointServerConnectorConfig{
+			Description: sp.Description,
+		}}}, nil
 	}
 	return nil, fmt.Errorf("unknown connector kind %q", kind)
 }

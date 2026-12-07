@@ -55,6 +55,7 @@ import { ProGate } from "../workspace/pro-gate";
 import { Modal } from "./connect-data";
 import { ConnectionForm } from "./connection-form";
 import { EventSourcePage } from "./event-source-page";
+import { GatewaySetup, GatewaySourceForm } from "./gateway-source";
 import { GitHubInstallStep } from "./github-install-step";
 import {
   inWorkspace,
@@ -71,8 +72,11 @@ import {
   syncConnector,
 } from "./data-api";
 import {
+  DATABASE_DEFAULTS,
   connectorBadge,
+  isDatabase,
   isEventSource,
+  isGatewaySource,
   isKnownKind,
   isLiveSync,
   keyLabel,
@@ -204,6 +208,69 @@ function details(
         value: plural(config.databuddy.historyDays || 90, "day"),
       },
     );
+  if (config && "salesforce" in config)
+    items.push(
+      {
+        label: "My Domain",
+        value: config.salesforce.myDomain || "",
+        mono: true,
+      },
+      {
+        label: "Consumer key",
+        value: config.salesforce.consumerKey || "",
+        mono: true,
+      },
+    );
+  if (config && "atlassian" in config)
+    items.push(
+      { label: "Site", value: config.atlassian.siteUrl || "", mono: true },
+      { label: "Account", value: config.atlassian.email || "", mono: true },
+      ...(config.atlassian.jira
+        ? [
+            {
+              label: "Jira projects",
+              value:
+                (config.atlassian.projectKeys || []).join(", ") ||
+                "Every project",
+              mono: !!config.atlassian.projectKeys?.length,
+            },
+          ]
+        : []),
+      ...(config.atlassian.confluence
+        ? [
+            {
+              label: "Confluence spaces",
+              value:
+                (config.atlassian.spaceKeys || []).join(", ") || "Every space",
+              mono: !!config.atlassian.spaceKeys?.length,
+            },
+          ]
+        : []),
+    );
+  if (config && "microsoft365" in config)
+    items.push(
+      { label: "Tenant", value: config.microsoft365.tenantId, mono: true },
+      { label: "App", value: config.microsoft365.clientId, mono: true },
+      {
+        label: "Sites",
+        value: (config.microsoft365.sites || []).join(", ") || "Every site",
+        mono: !!config.microsoft365.sites?.length,
+      },
+      {
+        label: "OneDrive",
+        value: config.microsoft365.oneDrive ? "Every user’s" : "Not read",
+      },
+      // Hosted, a grant of it gives someone restricted only the files
+      // shared with them (Settings › Access › Source permissions).
+      ...(LOCAL
+        ? []
+        : [
+            {
+              label: "Permissions",
+              value: "Follows file sharing in Microsoft 365",
+            },
+          ]),
+    );
   if (config && "google" in config)
     items.push(
       // Signed in, it reads as the person who signed in (Access).
@@ -256,7 +323,9 @@ function details(
       ? config.postgres
       : config && "mysql" in config
         ? config.mysql
-        : undefined;
+        : config && "sqlserver" in config
+          ? config.sqlserver
+          : undefined;
   if (d)
     items.push(
       {
@@ -266,8 +335,14 @@ function details(
       },
       { label: "Database", value: d.database, mono: true },
       { label: "User", value: d.user, mono: true },
-      ...(c.kind === "postgres"
-        ? [{ label: "Schema", value: d.schema || "public", mono: true }]
+      ...(isDatabase(c.kind) && DATABASE_DEFAULTS[c.kind].schema
+        ? [
+            {
+              label: "Schema",
+              value: d.schema || DATABASE_DEFAULTS[c.kind].schema,
+              mono: true,
+            },
+          ]
         : []),
       {
         label: "Tables",
@@ -276,12 +351,51 @@ function details(
       {
         label: "Encryption",
         value: d.disableTls
-          ? "No TLS"
+          ? c.kind === "sqlserver"
+            ? "No TLS but the login’s, unverified"
+            : "No TLS"
           : d.ca
             ? "TLS, verified with your CA"
             : "TLS, verified",
       },
+      ...(c.kind === "sqlserver"
+        ? [
+            {
+              label: "Cursor columns",
+              value: Object.entries(d.cursorColumns || {}).length
+                ? Object.entries(d.cursorColumns || {})
+                    .map(([t, col]) => `${t}.${col}`)
+                    .join(", ")
+                : "None: every sync reads every table",
+            },
+          ]
+        : []),
     );
+  if (config && "snowflake" in config) {
+    const s = config.snowflake,
+      cursors = Object.entries(s.cursorColumns || {});
+    items.push(
+      { label: "Account", value: s.account, mono: true },
+      { label: "User", value: s.user, mono: true },
+      { label: "Role", value: s.role || "The user’s default", mono: !!s.role },
+      { label: "Warehouse", value: s.warehouse, mono: true },
+      { label: "Database", value: s.database, mono: true },
+      {
+        label: "Schemas",
+        value: s.schemas?.length ? s.schemas.join(", ") : "Every schema",
+      },
+      {
+        label: "Tables",
+        value: s.tables?.length ? s.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
   items.push({
     label: "Created",
     value: c.createdAt && formatDate(c.createdAt),
@@ -555,6 +669,8 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         installUrl={kind?.github?.installUrl}
       />
       <SlackNotices connector={c} current={current} setup={kind?.slack} />
+      {/* Its Helix Gateway pushes with the connection's send tokens. */}
+      {isGatewaySource(c.kind) && <GatewaySetup source={c} />}
       {gated && (
         <ProGate
           feature={`${connectorLabel(c.kind)} connections`}
@@ -754,35 +870,54 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
           </ul>
         </Section>
       )}
-      {editing && isKnownKind(c.kind) && !isEventSource(c.kind) && (
+      {editing && isGatewaySource(c.kind) && (
         <Modal title={`Edit ${name}`} onClose={() => setEditing(null)}>
           <div className="pad connection-dialog">
-            {/* The kind's S3 setup decides the form's access choices, and
-                Slack's whether it may read through Helix's app, so those
-                forms wait for the kinds. */}
-            {(c.kind !== "s3" && c.kind !== "slack") || kinds.data ? (
-              <ConnectionForm
-                kind={c.kind}
-                connector={c}
-                setup={kind?.s3}
-                slack={kind?.slack}
-                focusCredential={editing === "credential"}
-                onDone={async (_, message) => {
-                  await qc.invalidateQueries({ queryKey: [id, "connectors"] });
-                  setEditing(null);
-                  notify(message);
-                }}
-              />
-            ) : kinds.error ? (
-              <p role="alert" className="error-box">
-                {kinds.error.message}
-              </p>
-            ) : (
-              <Loading />
-            )}
+            <GatewaySourceForm
+              connector={c}
+              onDone={async (_, message) => {
+                await qc.invalidateQueries({ queryKey: [id, "connectors"] });
+                setEditing(null);
+                notify(message);
+              }}
+            />
           </div>
         </Modal>
       )}
+      {editing &&
+        isKnownKind(c.kind) &&
+        !isEventSource(c.kind) &&
+        !isGatewaySource(c.kind) && (
+          <Modal title={`Edit ${name}`} onClose={() => setEditing(null)}>
+            <div className="pad connection-dialog">
+              {/* The kind's S3 setup decides the form's access choices, and
+                Slack's whether it may read through Helix's app, so those
+                forms wait for the kinds. */}
+              {(c.kind !== "s3" && c.kind !== "slack") || kinds.data ? (
+                <ConnectionForm
+                  kind={c.kind}
+                  connector={c}
+                  setup={kind?.s3}
+                  slack={kind?.slack}
+                  focusCredential={editing === "credential"}
+                  onDone={async (_, message) => {
+                    await qc.invalidateQueries({
+                      queryKey: [id, "connectors"],
+                    });
+                    setEditing(null);
+                    notify(message);
+                  }}
+                />
+              ) : kinds.error ? (
+                <p role="alert" className="error-box">
+                  {kinds.error.message}
+                </p>
+              ) : (
+                <Loading />
+              )}
+            </div>
+          </Modal>
+        )}
       {deleting && (
         <ConfirmDialog
           title={`Delete ${name}?`}

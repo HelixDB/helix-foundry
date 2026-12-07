@@ -10,6 +10,7 @@ import { pastRuns, pruneRun } from "./routes/automations";
 import { handleBillingPage } from "./routes/billing";
 import { handleDocumentUpload } from "./routes/documents";
 import { sendPieces } from "./routes/event-sources";
+import { pushGateway } from "./routes/gateway";
 import { exchangePartnerCode, usePartnerInstall } from "./routes/partner-apps";
 import { handleConnectPage } from "./routes/sign-ins";
 import {
@@ -108,6 +109,12 @@ import { handleWorkos } from "./workos";
 // [{ id, occurredAt?, data }], workflowRunId? }, answered as
 // SendFoundryEvents answers. The WFE has no route that sends pieces, so
 // neither has the app.
+//
+// /__mock/gateway/{connectorId}/{route} is a Helix Gateway's request to a
+// SharePoint Server connection through the foundry-events door, with no
+// token: GET .../gateway, POST .../documents and .../documents:delete, PUT
+// .../audiences, with the protocol's snake_case bodies and answers
+// (plans/SHAREPOINT_SERVER_PUSH.md, ./routes/gateway.ts).
 //
 // POST /__mock/automations/{id}/past-runs { runs: [{ status, ago,
 // usdMicros? }] } records ended runs of a workflow (an automation) that long
@@ -213,6 +220,26 @@ const server = createServer(async (req, res) => {
       if (send && req.method === "POST") {
         const reply = sendPieces(
           decodeURIComponent(send[1]!),
+          JSON.parse(raw || "{}"),
+        );
+        res.writeHead(reply.status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(reply.body));
+        return;
+      }
+      const gateway =
+        /^\/__mock\/gateway\/([^/]+)\/(gateway|documents|documents:delete|audiences)$/.exec(
+          url.pathname,
+        );
+      const method = {
+        gateway: "GET",
+        documents: "POST",
+        "documents:delete": "POST",
+        audiences: "PUT",
+      }[gateway?.[2] || ""];
+      if (gateway && req.method === method) {
+        const reply = pushGateway(
+          decodeURIComponent(gateway[1]!),
+          gateway[2]!,
           JSON.parse(raw || "{}"),
         );
         res.writeHead(reply.status, { "Content-Type": "application/json" });

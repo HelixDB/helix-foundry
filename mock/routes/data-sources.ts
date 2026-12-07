@@ -1,4 +1,5 @@
 import type {
+  AtlassianConnectorConfig,
   ConnectorColumn,
   ConnectorConfig,
   ConnectorDiscovery,
@@ -11,6 +12,7 @@ import type {
   PostHogConnectorConfig,
   S3ConnectorConfig,
   S3ConnectorSetup,
+  SnowflakeConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -57,6 +59,20 @@ import { layout, type Listed } from "./data-files";
 //   the note:read and task:read scopes, so notes, tasks, task_assignees and
 //   task_records can't be read (each saying which scope it lacks) and
 //   nothing is a document.
+//   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
+//   as salesforce.go takes it), read with an External Client App's
+//   consumer key and secret. A secret containing "bad" is rejected, as is
+//   a consumer key containing "norunas" (the app has no Run As user); a
+//   secret containing "minimal" is a Run As user that reads accounts,
+//   contacts and leads only (the other objects are unavailable, saying
+//   why), and one containing "limit" finds the org's daily API requests
+//   nearly spent, which a sync retries. Quotes are never enabled, so Quote
+//   is always unavailable.
+//   An Atlassian site holds the Jira projects ENG, OPS and SALES and the
+//   Confluence spaces DOCS, ENG and HR; a project or space key it lacks is
+//   unavailable. A token containing "nousers" lacks Browse users and groups
+//   (users can't be read), and one containing "nojira" or "noconfluence"
+//   reaches no Jira or no Confluence on the site (both: the test fails).
 // - Databases: the password "wrong" fails authentication, a host ending in
 //   ".invalid" cannot be reached, a host containing "selfsigned" fails TLS
 //   verification unless the form asks for No TLS, and private or loopback hosts are refused
@@ -73,7 +89,8 @@ import { layout, type Listed } from "./data-files";
 //   Slack sync reads each day with messages of the channels the app is in
 //   (two of every three of the history_days before the sync's, in each of
 //   five channels, private #leadership among them) into Conversations, a Notion sync its 60 pages with a
-//   body into Pages, an Attio sync its 23 notes with a body into Notes,
+//   body into Pages, an Attio sync its 23 notes with a body into Notes, an
+//   Atlassian sync its Confluence spaces' 40 pages with a body into Pages,
 //   and a Google Workspace sync its 14 Docs into Docs and
 //   its 4 meeting transcripts (.vtt files in Drive, as WebVTT with
 //   google.go's note of where each is) into Transcripts, and 3 of its 4
@@ -94,6 +111,9 @@ import { layout, type Listed } from "./data-files";
 //   foundry-connector role has it.
 // - API sources (events, on every plan): no credential and nothing to dial.
 //   Their pieces, fields and syncs are ./event-sources.ts's.
+// - SharePoint Server (on every plan): no credential and nothing to dial;
+//   its Helix Gateway pushes (./gateway.ts), and a description is all it
+//   takes.
 
 /** A connector's stored settings and its credential, as the WFE splits them. */
 export type Source = {
@@ -142,7 +162,17 @@ export const kinds: MockKind[] = [
   { name: "postgres", displayName: "PostgreSQL", requiresPro: true },
   { name: "mysql", displayName: "MySQL", requiresPro: true },
   { name: "s3", displayName: "Amazon S3", requiresPro: true },
+  { name: "sqlserver", displayName: "SQL Server", requiresPro: true },
+  { name: "snowflake", displayName: "Snowflake", requiresPro: true },
+  { name: "salesforce", displayName: "Salesforce", requiresPro: false },
+  { name: "atlassian", displayName: "Atlassian", requiresPro: false },
+  { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
+  {
+    name: "sharepoint_server",
+    displayName: "SharePoint Server",
+    requiresPro: false,
+  },
 ];
 /** An API source's description, in characters. */
 export const MAX_EVENT_DESCRIPTION = 1000;
@@ -2359,6 +2389,319 @@ const attioNotes = Array.from({ length: 24 }, (_, i) => {
   };
 });
 
+// ---------------------------------------------------------------- Microsoft 365
+
+// A Microsoft 365 tenant, as microsoft365.go reads it through Graph with the
+// customer's own Entra app: the Sales site, its Documents library and its
+// Customers list, the directory's users and groups, and Ada's OneDrive. The
+// app's client secret is the credential; its tenant and client IDs are
+// settings. A secret containing "nousers" lacks User.Read.All, one
+// containing "nogroups" GroupMember.Read.All, and one containing
+// "selected" was granted Sites.Selected only, so it lists no site unless
+// the settings name some; a site whose address contains "missing" can't be
+// read, and a tenant containing "missing" doesn't exist.
+const M365_SITE =
+  "contoso.sharepoint.com,7d4f1c2a-3b5e-4f60-8a71-92b3c4d5e6f7,1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+// The list's table, named as microsoft365.go names it: its slug, two
+// underscores and 4 bytes of the SHA-256 of its site's and its own id.
+const M365_LIST = `list_customers__${createHash("sha256")
+  .update(`${M365_SITE}/b1f2c3d4-0000-4000-8000-00000000c001`)
+  .digest("hex")
+  .slice(0, 8)}`;
+const m365Objects = [
+  object(
+    "sites",
+    "site_id",
+    [
+      "site_id",
+      "name",
+      "display_name",
+      "web_url",
+      "description",
+      "created_at",
+      "modified_at",
+    ],
+    3,
+  ),
+  object(
+    "drives",
+    "drive_id",
+    [
+      "drive_id",
+      "site_id",
+      "name",
+      "drive_type",
+      "web_url",
+      "created_at",
+      "modified_at",
+      "owner_user_id",
+      "owner_email",
+      "owner_group_id",
+    ],
+    5,
+  ),
+  object(
+    "files",
+    "file_id",
+    [
+      "file_id",
+      "drive_id",
+      "item_id",
+      "site_id",
+      "parent_id",
+      "path",
+      "name",
+      "is_folder",
+      "size",
+      "mime_type",
+      "web_url",
+      "created_at",
+      "created_by_email",
+      "created_by_name",
+      "modified_at",
+      "modified_by_email",
+      "modified_by_name",
+    ],
+    486,
+  ),
+  object(
+    "users",
+    "user_id",
+    [
+      "user_id",
+      "display_name",
+      "email",
+      "user_principal_name",
+      "given_name",
+      "surname",
+      "job_title",
+      "department",
+      "office_location",
+      "account_enabled",
+      "user_type",
+      "created_at",
+    ],
+    41,
+  ),
+  object(
+    "groups",
+    "group_id",
+    [
+      "group_id",
+      "display_name",
+      "description",
+      "mail",
+      "mail_enabled",
+      "security_enabled",
+      "group_types",
+      "visibility",
+      "created_at",
+    ],
+    9,
+  ),
+  object(
+    "group_members",
+    ["group_id", "member_id"],
+    ["group_id", "member_id", "member_type", "display_name", "email"],
+    87,
+  ),
+  object(
+    M365_LIST,
+    "item_id",
+    [
+      "item_id",
+      "site_id",
+      "list_id",
+      "web_url",
+      "created_at",
+      "created_by_email",
+      "modified_at",
+      "modified_by_email",
+      "title",
+      "region",
+      "annual_revenue",
+      "account_owner",
+    ],
+    24,
+  ),
+];
+const m365ForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  drives: [fk("site_id", "sites")],
+  files: [fk("drive_id", "drives"), fk("site_id", "sites")],
+  group_members: [fk("group_id", "groups")],
+  [M365_LIST]: [fk("site_id", "sites")],
+};
+// The application permission each table needs, by what the secret lacks.
+const m365Needs: Record<string, [lacks: string, permission: string]> = {
+  users: ["nousers", "User.Read.All"],
+  groups: ["nogroups", "GroupMember.Read.All"],
+  group_members: ["nogroups", "GroupMember.Read.All"],
+};
+const m365Streams: MockStream[] = [
+  {
+    name: "files",
+    table: "files",
+    title: "Files",
+    description:
+      "Each PDF and Office document (Word, PowerPoint, Excel, RTF and OpenDocument) in the SharePoint sites' document " +
+      "libraries, as a PDF: a PDF as it is stored, of at most 3 MiB, and an Office file of at most 50 MiB as Microsoft 365 " +
+      "converts it. Its text is read once, page by page, as an uploaded PDF's is (up to 150 pages).",
+    mediaType: "application/pdf",
+  },
+  {
+    name: "files_text",
+    table: "files",
+    title: "Text files",
+    description:
+      "Each Markdown (.md) and plain text (.txt) file in the SharePoint sites' document libraries: its name, path, " +
+      "last modified time and editor, then its text.",
+    mediaType: "text/markdown",
+  },
+  {
+    name: "onedrive",
+    table: "files",
+    title: "OneDrive",
+    description:
+      "Each PDF and Office document in the users' OneDrives, as a PDF: a PDF as it is stored, of at most 3 MiB, and an " +
+      "Office file of at most 50 MiB as Microsoft 365 converts it. Its text is read once, page by page, as an uploaded PDF's is.",
+    mediaType: "application/pdf",
+  },
+  {
+    name: "onedrive_text",
+    table: "files",
+    title: "OneDrive text files",
+    description:
+      "Each Markdown (.md) and plain text (.txt) file in the users' OneDrives: its name, path, last modified time and " +
+      "editor, then its text.",
+    mediaType: "text/markdown",
+  },
+];
+// The documents of each stream, newest first: Office files as the PDFs
+// Graph converts them to, PDFs as stored, and text files with
+// microsoft365.go's head.
+const m365Files: {
+  stream: string;
+  drive: string;
+  path: string;
+  editor: string;
+  modifiedAt: string;
+  pages?: string[][];
+  text?: string;
+}[] = [
+  {
+    stream: "files",
+    drive: "b!mockSalesDocuments",
+    path: "/Contracts/Globex MSA.docx",
+    editor: "ada@example.com",
+    modifiedAt: "2026-11-04T10:00:00Z",
+    pages: [
+      [
+        "Master services agreement",
+        "Customer: Globex",
+        "Term: three years from 1 January 2027.",
+      ],
+    ],
+  },
+  {
+    stream: "files",
+    drive: "b!mockSalesDocuments",
+    path: "/Pipeline/Q4 forecast.xlsx",
+    editor: "grace@example.com",
+    modifiedAt: "2026-11-02T16:30:00Z",
+    pages: [
+      [
+        "Q4 forecast",
+        "Initech: renewal, 120,000 USD",
+        "Umbrella Holdings: new, 45,000 USD",
+      ],
+    ],
+  },
+  {
+    stream: "files",
+    drive: "b!mockSalesDocuments",
+    path: "/Contracts/Initech order form.pdf",
+    editor: "alan@example.com",
+    modifiedAt: "2026-10-28T09:15:00Z",
+    pages: [["Order form", "Customer: Initech", "Pays annually in advance."]],
+  },
+  {
+    stream: "files_text",
+    drive: "b!mockSalesDocuments",
+    path: "/Notes/Globex renewal.md",
+    editor: "ada@example.com",
+    modifiedAt: "2026-11-03T12:00:00Z",
+    text: "## Renewal\n\n- Globex wants a three year renewal.\n- Same discount as Initech.",
+  },
+  {
+    stream: "files_text",
+    drive: "b!mockSalesDocuments",
+    path: "/Notes/Initech call.txt",
+    editor: "grace@example.com",
+    modifiedAt: "2026-10-30T15:45:00Z",
+    text: "Initech signed the expansion on Monday.",
+  },
+  {
+    stream: "onedrive",
+    drive: "b!mockAdaOneDrive",
+    path: "/Board/Board pack.pptx",
+    editor: "ada@example.com",
+    modifiedAt: "2026-11-05T08:00:00Z",
+    pages: [
+      ["Board pack", "Revenue from Globex and Initech grew this quarter."],
+    ],
+  },
+  {
+    stream: "onedrive_text",
+    drive: "b!mockAdaOneDrive",
+    path: "/To do.md",
+    editor: "ada@example.com",
+    modifiedAt: "2026-11-05T18:20:00Z",
+    text: "- Send Globex the order form",
+  },
+];
+
+/** The Microsoft 365 documents of a sync's streams, by stream name. */
+function m365Documents(
+  src: Source,
+): { stream: MockStream; documents: MockSourceDocument[] | null }[] {
+  const oneDrive =
+    "microsoft365" in src.settings && !!src.settings.microsoft365.oneDrive;
+  return m365Streams
+    .filter((stream) => oneDrive || !stream.name.startsWith("onedrive"))
+    .map((stream) => ({
+      stream,
+      documents: m365Files
+        .filter((f) => f.stream === stream.name)
+        .map((f, i) => {
+          const name = f.path.split("/").at(-1)!,
+            item = `01MOCK${sha(f.path, 26).toUpperCase()}`,
+            link = `https://contoso.sharepoint.com/${f.drive === "b!mockAdaOneDrive" ? "personal/ada" : "sites/sales"}${f.path}`;
+          return {
+            externalId: `${f.drive}:${item}`,
+            // microsoft365.go's version: "1|", the item's eTag, its
+            // modified time, then 16 hex digits of a hash of what a text
+            // document shows beside its bytes.
+            version: `1|"{${item}},${i + 2}"|${f.modifiedAt}|${sha(`${name}\0${f.path}\0${f.editor}\0${link}`, 16)}`,
+            at: f.modifiedAt,
+            title: name,
+            url: link,
+            text: f.pages
+              ? textPdf(f.pages)
+              : [
+                  `# ${name}`,
+                  "",
+                  `Path: ${f.path}`,
+                  `Last modified by: ${f.editor}`,
+                  `Last modified: ${f.modifiedAt.slice(0, 16).replace("T", " ")} UTC`,
+                  "",
+                  f.text,
+                  "",
+                ].join("\n"),
+          };
+        }),
+    }));
+}
+
 /**
  * A source's permissions at one read (connector.Audiences): its people by
  * email, trimmed and lowercased, with its guests, and each item by key with
@@ -2630,6 +2973,39 @@ export function documentStreams(
       },
     ];
   }
+  if ("atlassian" in s) {
+    const spaces = atlassianSpaces(s.atlassian);
+    return s.atlassian.confluence && !src.secret.includes("noconfluence")
+      ? [
+          {
+            stream: atlassianStream,
+            documents: atlassianPages
+              .filter((p) => spaces.includes(p.space))
+              .map((p) => ({
+                externalId: p.id,
+                // atlassian.go's version: "1|" and the page's version number.
+                version: `1|${p.version}`,
+                at: p.modifiedAt,
+                title: p.title,
+                url: `${s.atlassian.siteUrl}/wiki/spaces/${p.space}/pages/${p.id}`,
+                text: [
+                  `# ${p.title}`,
+                  "",
+                  `## Overview`,
+                  "",
+                  `${p.owner} keeps this page up to date.`,
+                  "",
+                  "> **Note**",
+                  ">",
+                  "> Ask in #help before changing it.",
+                  "",
+                ].join("\n"),
+              })),
+          },
+        ]
+      : [];
+  }
+  if ("microsoft365" in s) return m365Documents(src);
   if (!("granola" in s)) return [];
   const transcripts = !!s.granola.transcripts;
   return granolaStreams.map((stream) => ({
@@ -2677,6 +3053,569 @@ export function documentStreams(
             };
           }),
   }));
+}
+
+// A Salesforce org, as salesforce.go reads it with its Run As user: the
+// standard objects it reads that the org has, then each custom object
+// (…__c), keyed by Id, a column per field (compound addresses as one
+// object) and a foreign key per lookup to one other table it reads.
+type SalesforceObject = {
+  name: string;
+  rows: number;
+  // [name, type ("" for anyType), nullable]; lookups end in Id (or __c)
+  // and name their table.
+  columns: [string, string, boolean][];
+  lookups?: Record<string, string>;
+};
+const sfColumns = (
+  ...fields: (string | [string, string])[]
+): SalesforceObject["columns"] => [
+  ["Id", "string", false],
+  ...fields.map((f): [string, string, boolean] =>
+    typeof f === "string" ? [f, "string", true] : [f[0], f[1], true],
+  ),
+  ["CreatedDate", "string", false],
+  ["SystemModstamp", "string", false],
+];
+const salesforceObjects: SalesforceObject[] = [
+  {
+    name: "Account",
+    rows: 412,
+    columns: sfColumns(
+      "Name",
+      "Industry",
+      "Type",
+      ["AnnualRevenue", "number"],
+      ["NumberOfEmployees", "number"],
+      ["BillingAddress", "object"],
+      "Website",
+      "OwnerId",
+    ),
+    lookups: { OwnerId: "User" },
+  },
+  {
+    name: "Contact",
+    rows: 1630,
+    columns: sfColumns("AccountId", "FirstName", "LastName", "Email", "Title"),
+    lookups: { AccountId: "Account" },
+  },
+  {
+    name: "Lead",
+    rows: 2210,
+    columns: sfColumns("Company", "FirstName", "LastName", "Email", "Status"),
+  },
+  {
+    name: "Opportunity",
+    rows: 690,
+    columns: sfColumns(
+      "AccountId",
+      "Name",
+      "StageName",
+      ["Amount", "number"],
+      "CloseDate",
+      ["IsWon", "boolean"],
+      "OwnerId",
+    ),
+    lookups: { AccountId: "Account", OwnerId: "User" },
+  },
+  {
+    name: "OpportunityContactRole",
+    rows: 920,
+    columns: sfColumns("OpportunityId", "ContactId", "Role"),
+    lookups: { OpportunityId: "Opportunity", ContactId: "Contact" },
+  },
+  {
+    name: "OpportunityLineItem",
+    rows: 1870,
+    columns: sfColumns(
+      "OpportunityId",
+      "PricebookEntryId",
+      ["Quantity", "number"],
+      ["TotalPrice", "number"],
+    ),
+    lookups: {
+      OpportunityId: "Opportunity",
+      PricebookEntryId: "PricebookEntry",
+    },
+  },
+  {
+    name: "Case",
+    rows: 1340,
+    columns: sfColumns("AccountId", "ContactId", "Subject", "Status"),
+    lookups: { AccountId: "Account", ContactId: "Contact" },
+  },
+  {
+    name: "CaseComment",
+    rows: 3105,
+    columns: sfColumns("ParentId", "CommentBody", ["IsPublished", "boolean"]),
+    lookups: { ParentId: "Case" },
+  },
+  { name: "User", rows: 38, columns: sfColumns("Name", "Email", "Title") },
+  {
+    name: "Campaign",
+    rows: 24,
+    columns: sfColumns("Name", "Type", "Status", "StartDate"),
+  },
+  {
+    name: "CampaignMember",
+    rows: 2890,
+    columns: sfColumns("CampaignId", "ContactId", "LeadId", "Status"),
+    lookups: { CampaignId: "Campaign", ContactId: "Contact", LeadId: "Lead" },
+  },
+  // WhoId may be a contact or a lead, so it is no foreign key.
+  {
+    name: "Task",
+    rows: 8420,
+    columns: sfColumns("WhoId", "WhatId", "Subject", "Status", "ActivityDate"),
+  },
+  {
+    name: "Event",
+    rows: 2650,
+    columns: sfColumns("WhoId", "WhatId", "Subject", "StartDateTime"),
+  },
+  {
+    name: "Contract",
+    rows: 205,
+    columns: sfColumns("AccountId", "StartDate", ["ContractTerm", "number"]),
+    lookups: { AccountId: "Account" },
+  },
+  {
+    name: "Order",
+    rows: 540,
+    columns: sfColumns("AccountId", "ContractId", "Status", "EffectiveDate"),
+    lookups: { AccountId: "Account", ContractId: "Contract" },
+  },
+  {
+    name: "OrderItem",
+    rows: 1720,
+    columns: sfColumns("OrderId", "Product2Id", ["Quantity", "number"]),
+    lookups: { OrderId: "Order", Product2Id: "Product2" },
+  },
+  {
+    name: "Product2",
+    rows: 36,
+    columns: sfColumns("Name", "ProductCode", ["IsActive", "boolean"]),
+  },
+  {
+    name: "Pricebook2",
+    rows: 3,
+    columns: sfColumns("Name", ["IsStandard", "boolean"]),
+  },
+  {
+    name: "PricebookEntry",
+    rows: 108,
+    columns: sfColumns("Pricebook2Id", "Product2Id", ["UnitPrice", "number"]),
+    lookups: { Pricebook2Id: "Pricebook2", Product2Id: "Product2" },
+  },
+  {
+    name: "Invoice__c",
+    rows: 1150,
+    columns: sfColumns("Account__c", ["Amount__c", "number"], "Status__c"),
+    lookups: { Account__c: "Account" },
+  },
+];
+// What a Run As user with minimal access reads.
+const salesforceMinimal = new Set(["Account", "Contact", "Lead"]);
+
+function discoverSalesforce(secret: string): ConnectorDiscovery {
+  const readable = salesforceObjects.filter(
+    (o) => !secret.includes("minimal") || salesforceMinimal.has(o.name),
+  );
+  const names = new Set(readable.map((o) => o.name));
+  const tables = readable.map(
+    (o, i): ConnectorTable => ({
+      name: o.name,
+      columns: o.columns.map(([name, type, nullable]) => ({
+        name,
+        ...(type ? { type } : {}),
+        ...(nullable ? { nullable } : {}),
+      })),
+      primaryKey: ["Id"],
+      foreignKeys: Object.entries(o.lookups || {})
+        .filter(([, table]) => names.has(table))
+        .map(([column, table]) => fk(column, table, "Id")),
+      estimatedRows: String(o.rows),
+      ...(i === 0
+        ? {
+            preview: [
+              JSON.stringify({
+                Id: "0015g00000AcmeAAA",
+                Name: "Acme Corp",
+                Industry: "Manufacturing",
+                AnnualRevenue: 12500000,
+                BillingAddress: { city: "Leeds", country: "United Kingdom" },
+              }),
+            ],
+          }
+        : {}),
+    }),
+  );
+  const why =
+    "the org doesn't have this object, or the Run As user may not read it; give the user Read access to it in a permission set";
+  const unavailable = [
+    ...salesforceObjects
+      .filter((o) => !names.has(o.name))
+      .map((o) => `${o.name}: ${why}`),
+    `Quote: ${why}`,
+  ];
+  return { tables, unavailable };
+}
+
+// An Atlassian Cloud site (atlassian.go): Jira's projects, issues,
+// comments, links and users, and Confluence's spaces and pages, as one
+// account reads them with its email and API token. Issues, comments and
+// links count per project read, pages per space read.
+const ATLASSIAN_PROJECTS = ["ENG", "OPS", "SALES"];
+const ATLASSIAN_SPACES = ["DOCS", "ENG", "HR"];
+const atlassianObjects = (projects: number, spaces: string[]) => ({
+  jira: [
+    object(
+      "projects",
+      "project_id",
+      [
+        "project_id",
+        "key",
+        "name",
+        "type",
+        "style",
+        "category",
+        "lead_id",
+        "description",
+        "private",
+        "url",
+      ],
+      projects,
+    ),
+    object(
+      "issues",
+      "issue_id",
+      [
+        "issue_id",
+        "key",
+        "project_id",
+        "project_key",
+        "type",
+        "status",
+        "status_category",
+        "priority",
+        "summary",
+        "description",
+        "assignee_id",
+        "reporter_id",
+        "creator_id",
+        "labels",
+        "components",
+        "fix_versions",
+        "parent_id",
+        "parent_key",
+        "resolution",
+        "created_at",
+        "updated_at",
+        "resolved_at",
+        "due_date",
+        "url",
+        "story_points",
+        "sprint",
+      ],
+      137 * projects,
+    ),
+    object(
+      "issue_comments",
+      "comment_id",
+      [
+        "comment_id",
+        "issue_id",
+        "author_id",
+        "body",
+        "created_at",
+        "updated_at",
+      ],
+      393 * projects,
+    ),
+    object(
+      "issue_links",
+      "link_id",
+      [
+        "link_id",
+        "type",
+        "outward",
+        "inward",
+        "from_issue_id",
+        "from_issue_key",
+        "to_issue_id",
+        "to_issue_key",
+      ],
+      32 * projects,
+    ),
+    object(
+      "users",
+      "account_id",
+      ["account_id", "account_type", "display_name", "email", "active"],
+      18,
+    ),
+  ],
+  confluence: [
+    object(
+      "spaces",
+      "space_id",
+      [
+        "space_id",
+        "key",
+        "name",
+        "type",
+        "status",
+        "author_id",
+        "homepage_id",
+        "created_at",
+        "url",
+      ],
+      spaces.length,
+    ),
+    object(
+      "pages",
+      "page_id",
+      [
+        "page_id",
+        "space_id",
+        "title",
+        "parent_id",
+        "parent_type",
+        "status",
+        "author_id",
+        "owner_id",
+        "created_at",
+        "version",
+        "modified_at",
+        "modified_by_id",
+        "url",
+      ],
+      atlassianPages.filter((p) => spaces.includes(p.space)).length +
+        7 * spaces.length,
+    ),
+  ],
+});
+const atlassianForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  projects: [fk("lead_id", "users", "account_id")],
+  issues: [
+    fk("project_id", "projects", "project_id"),
+    fk("assignee_id", "users", "account_id"),
+    fk("reporter_id", "users", "account_id"),
+    fk("creator_id", "users", "account_id"),
+    fk("parent_id", "issues", "issue_id"),
+  ],
+  issue_comments: [
+    fk("issue_id", "issues", "issue_id"),
+    fk("author_id", "users", "account_id"),
+  ],
+  issue_links: [
+    fk("from_issue_id", "issues", "issue_id"),
+    fk("to_issue_id", "issues", "issue_id"),
+  ],
+  pages: [
+    fk("space_id", "spaces", "space_id"),
+    fk("parent_id", "pages", "page_id"),
+    fk("author_id", "users", "account_id"),
+    fk("owner_id", "users", "account_id"),
+  ],
+};
+const atlassianStream: MockStream = {
+  name: "pages",
+  table: "pages",
+  title: "Pages",
+  description:
+    "Each current Confluence page the account can view, as Markdown: its title as a heading, then its body, " +
+    "with code macros as code blocks and info, note, warning and tip panels as quotes.",
+  mediaType: "text/markdown",
+};
+const ATLASSIAN_PAGE_TITLES = [
+  "Runbook",
+  "Onboarding",
+  "Release process",
+  "On-call guide",
+  "Architecture",
+];
+// The pages with a body, newest edit first, spread over the spaces.
+const atlassianPages = Array.from({ length: 40 }, (_, i) => ({
+  id: String(98000 + i),
+  title: `${ATLASSIAN_PAGE_TITLES[i % ATLASSIAN_PAGE_TITLES.length]} ${Math.floor(i / 5) + 1}`,
+  space: ATLASSIAN_SPACES[i % ATLASSIAN_SPACES.length]!,
+  version: (i % 4) + 1,
+  modifiedAt: new Date(
+    Date.parse("2026-10-28T09:00:00.000Z") - i * 31 * 3_600_000,
+  ).toISOString(),
+  owner: PEOPLE_AT_WORK[i % PEOPLE_AT_WORK.length]!,
+}));
+/** The spaces an Atlassian connector reads that the site holds. */
+const atlassianSpaces = (a: AtlassianConnectorConfig) =>
+  a.spaceKeys?.length
+    ? ATLASSIAN_SPACES.filter((k) => a.spaceKeys!.includes(k))
+    : ATLASSIAN_SPACES;
+
+/**
+ * An Atlassian site's name from what was typed, or why it is none, as
+ * atlassian.go's atlassianSite reads it: its bare name, its host or any
+ * https URL on it.
+ */
+function atlassianSiteOf(typed: string): string | SourceError {
+  let t = typed.trim().toLowerCase();
+  if (!t.includes("://")) {
+    if (!t.includes(".") && !t.includes("/")) t += ".atlassian.net";
+    t = "https://" + t;
+  }
+  let u: URL;
+  try {
+    u = new URL(t);
+  } catch {
+    return invalid(
+      "enter your Atlassian Cloud site, such as https://acme.atlassian.net",
+    );
+  }
+  if (u.protocol !== "https:" || u.username || u.password || u.port)
+    return invalid(
+      "enter your Atlassian Cloud site, such as https://acme.atlassian.net",
+    );
+  const m = /^([a-z0-9][a-z0-9-]{0,62})\.atlassian\.net$/.exec(u.hostname);
+  if (!m || m[1]!.endsWith("-"))
+    return invalid(
+      "enter your Atlassian Cloud site, such as https://acme.atlassian.net: Foundry reads Cloud sites only",
+    );
+  return m[1]!;
+}
+
+/** atlassian.go's Prepare, from the WFE's config (sourceFromProto's checks first). */
+function prepareAtlassian(
+  raw: AtlassianConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const jira = !!raw.jira,
+    confluence = !!raw.confluence;
+  if (!jira && raw.projectKeys?.length)
+    return invalid("project keys need Jira on");
+  if (!confluence && raw.spaceKeys?.length)
+    return invalid("space keys need Confluence on");
+  const token = String(raw.apiToken || "").trim();
+  if (!/^[\x21-\x7e]{16,1000}$/.test(token))
+    return invalid(
+      "enter an Atlassian API token, made at id.atlassian.com › Security › API tokens",
+    );
+  const site = atlassianSiteOf(String(raw.siteUrl || ""));
+  if (typeof site !== "string") return site;
+  const email = String(raw.email || "").trim();
+  if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email))
+    return invalid(
+      "enter the email of the Atlassian account the API token belongs to",
+    );
+  if (!jira && !confluence) return invalid("turn on Jira, Confluence or both");
+  const keys = (
+    list: string[] | undefined,
+    upper: boolean,
+    re: RegExp,
+    what: string,
+  ) => {
+    const out: string[] = [];
+    for (const typed of list || []) {
+      const key = upper ? typed.trim().toUpperCase() : typed.trim();
+      if (!re.test(key)) return invalid(`"${key}" is not a ${what} key`);
+      if (!out.includes(key)) out.push(key);
+    }
+    return out.length > 100
+      ? invalid(`name at most 100 ${what} keys, or none to read every one`)
+      : out;
+  };
+  const projectKeys = keys(
+      raw.projectKeys,
+      true,
+      /^[A-Z][A-Z0-9_]{0,254}$/,
+      "Jira project",
+    ),
+    spaceKeys = keys(
+      raw.spaceKeys,
+      false,
+      /^~?[A-Za-z0-9_:-]{1,255}$/,
+      "Confluence space",
+    );
+  if (!Array.isArray(projectKeys)) return projectKeys;
+  if (!Array.isArray(spaceKeys)) return spaceKeys;
+  return {
+    kind: "atlassian",
+    settings: {
+      atlassian: {
+        siteUrl: `https://${site}.atlassian.net`,
+        email,
+        jira,
+        confluence,
+        ...(projectKeys.length ? { projectKeys } : {}),
+        ...(spaceKeys.length ? { spaceKeys } : {}),
+      },
+    },
+    secret: token,
+    workspaceId,
+  };
+}
+
+/** atlassian.go's Discover over the mock site. */
+function discoverAtlassian(
+  src: Source,
+  a: AtlassianConnectorConfig,
+): ConnectorDiscovery | SourceError {
+  if (src.secret.includes("bad"))
+    return {
+      ...refused(
+        `Atlassian rejected this email and API token for ${a.siteUrl}; check both and enter the token again`,
+      ),
+      rejected: true,
+    };
+  const jira = a.jira && !src.secret.includes("nojira"),
+    confluence = a.confluence && !src.secret.includes("noconfluence");
+  if (!jira && !confluence)
+    return refused(
+      `this account can read neither Jira nor Confluence on ${a.siteUrl}; check its product access and test again`,
+    );
+  const projects = a.projectKeys?.length
+      ? ATLASSIAN_PROJECTS.filter((k) => a.projectKeys!.includes(k))
+      : ATLASSIAN_PROJECTS,
+    spaces = atlassianSpaces(a),
+    objects = atlassianObjects(projects.length, spaces);
+  const readable = new Set([
+    ...(jira
+      ? objects.jira
+          .map((o) => o.name)
+          .filter((n) => n !== "users" || !src.secret.includes("nousers"))
+      : []),
+    ...(confluence ? objects.confluence.map((o) => o.name) : []),
+  ]);
+  const d = apiDiscovery(
+    [
+      ...(a.jira ? objects.jira : []),
+      ...(a.confluence ? objects.confluence : []),
+    ],
+    atlassianForeignKeys,
+    (name) => readable.has(name),
+    (name) =>
+      name === "users" && jira
+        ? "give the account the Browse users and groups global permission"
+        : `this account has no access to ${objects.jira.some((o) => o.name === name) ? "Jira" : "Confluence"} on this site`,
+  );
+  const missing = [
+    ...(a.jira
+      ? (a.projectKeys || []).filter((k) => !ATLASSIAN_PROJECTS.includes(k))
+      : []
+    ).map(
+      (k) =>
+        `Jira project ${k}: the account can't browse it, or no project has this key`,
+    ),
+    ...(a.confluence
+      ? (a.spaceKeys || []).filter((k) => !ATLASSIAN_SPACES.includes(k))
+      : []
+    ).map(
+      (k) =>
+        `Confluence space ${k}: the account can't view it, or no space has this key`,
+    ),
+  ];
+  const unavailable = [...missing, ...(d.unavailable || [])];
+  return unavailable.length
+    ? { tables: d.tables, unavailable }
+    : { tables: d.tables };
 }
 
 // An unreadable object is listed by name, or "name: reason" where the
@@ -2847,16 +3786,78 @@ const databaseTables = (db: DatabaseConnectorConfig) =>
       ? bigShop
       : shop;
 
+/** The kinds that read a database's tables with DatabaseConnectorConfig. */
+type DatabaseKind = "postgres" | "mysql" | "sqlserver";
+const databaseKinds: DatabaseKind[] = ["postgres", "mysql", "sqlserver"];
+const databaseOf = (s: ConnectorConfig) =>
+  "postgres" in s
+    ? s.postgres
+    : "mysql" in s
+      ? s.mysql
+      : "sqlserver" in s
+        ? s.sqlserver
+        : undefined;
+
+// A PostgreSQL column type as SQL Server's INFORMATION_SCHEMA names it.
+const sqlserverType = (pg: string) =>
+  ({
+    uuid: "uniqueidentifier",
+    text: "nvarchar",
+    integer: "int",
+    bigint: "bigint",
+    boolean: "bit",
+    date: "date",
+    "timestamp with time zone": "datetimeoffset",
+    "timestamp without time zone": "datetime2",
+  })[pg] || (/^numeric/.test(pg) ? "decimal" : pg);
+
+// A PostgreSQL column type as Snowflake's INFORMATION_SCHEMA names it, a
+// NUMBER with its precision and scale (connector/snowflake.go).
+const snowflakeType = (pg: string) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  return numeric
+    ? `NUMBER(${numeric[1]},${numeric[2]})`
+    : {
+        integer: "NUMBER(38,0)",
+        bigint: "NUMBER(38,0)",
+        boolean: "BOOLEAN",
+        date: "DATE",
+        "timestamp with time zone": "TIMESTAMP_TZ",
+        "timestamp without time zone": "TIMESTAMP_NTZ",
+      }[pg] || "TEXT";
+};
+
+// The Shop database as a Snowflake database holds it: its tables in the
+// SALES schema, named SCHEMA.TABLE, in upper case.
+const snowflakeShop: DbTable[] = shop.map((t) => ({
+  ...t,
+  name: "SALES." + t.name.toUpperCase(),
+  columns: t.columns.map(([name, ...rest]) => [name.toUpperCase(), ...rest]),
+  primaryKey: t.primaryKey.map((k) => k.toUpperCase()),
+  foreignKeys: t.foreignKeys.map(([column, table, referenced]) => [
+    column.toUpperCase(),
+    "SALES." + table.toUpperCase(),
+    referenced.toUpperCase(),
+  ]),
+}));
+
 // A table as a test lists it, with the database's estimate of its rows: none
 // for an empty one, as neither database's 0 is an estimate.
-function dbTable(t: DbTable, kind: "postgres" | "mysql"): ConnectorTable {
+function dbTable(t: DbTable, kind: DatabaseKind | "snowflake"): ConnectorTable {
   return {
     name: t.name,
     ...(t.rows > 0 ? { estimatedRows: String(t.rows) } : {}),
     columns: t.columns.map(
       ([name, pg, my, nullable]): ConnectorColumn => ({
         name,
-        type: kind === "postgres" ? pg : my,
+        type:
+          kind === "postgres"
+            ? pg
+            : kind === "mysql"
+              ? my
+              : kind === "sqlserver"
+                ? sqlserverType(pg)
+                : snowflakeType(pg),
         ...(nullable ? { nullable } : {}),
       }),
     ),
@@ -2873,23 +3874,32 @@ function dbTable(t: DbTable, kind: "postgres" | "mysql"): ConnectorTable {
 const PRIVATE_HOST =
   /^(localhost|.*\.localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|0\.|\[?::1\]?$|\[?f[cd])/i;
 
+// Each kind's default port and schema (none: the database is the scope).
+const DATABASE_DEFAULTS: Record<DatabaseKind, [port: number, schema?: string]> =
+  { postgres: [5432, "public"], mysql: [3306], sqlserver: [1433, "dbo"] };
+
 function prepareDatabase(
-  kind: "postgres" | "mysql",
+  kind: DatabaseKind,
   c: DatabaseConnectorConfig,
 ): DatabaseConnectorConfig | SourceError {
   const host = (c.host || "").trim(),
     database = (c.database || "").trim(),
-    user = (c.user || "").trim();
+    user = (c.user || "").trim(),
+    [defaultPort, defaultSchema] = DATABASE_DEFAULTS[kind];
   if (!host || /[/\s]/.test(host))
     return invalid("enter the database server's host name or IP address");
   if (!database) return invalid("enter the database name");
   if (!user) return invalid("enter the database user");
   if (!c.password) return invalid("enter the database password");
-  const port = c.port || (kind === "postgres" ? 5432 : 3306);
+  if (kind === "sqlserver" && host.includes("\\"))
+    return invalid(
+      "enter the server's host name without an instance name (host\\instance); give a named instance's TCP port instead",
+    );
+  const port = c.port || defaultPort;
   if (port < 1 || port > 65535)
     return invalid("the database port must be between 1 and 65535");
   const schema = (c.schema || "").trim();
-  if (kind === "mysql" && schema)
+  if (!defaultSchema && schema)
     return invalid(
       "this database has no schema setting; use the database name",
     );
@@ -2898,20 +3908,33 @@ function prepareDatabase(
   ];
   if (c.ca && !c.ca.includes("-----BEGIN CERTIFICATE-----"))
     return invalid("the CA certificate is not a PEM certificate");
+  // The site names cursor columns for SQL Server only, which follows
+  // tables by them; the WFE checks them as Snowflake's.
+  const cursorColumns: Record<string, string> = {};
+  for (const [table, column] of Object.entries(c.cursorColumns || {})) {
+    const [t, col] = [table.trim(), column.trim()];
+    if (!t || !col) continue;
+    if (tables.length && !tables.includes(t))
+      return invalid(
+        `cursor column ${col} names table ${t}, which is not chosen`,
+      );
+    cursorColumns[t] = col;
+  }
   return {
     host,
     port,
     database,
     user,
-    ...(kind === "postgres" ? { schema: schema || "public" } : {}),
+    ...(defaultSchema ? { schema: schema || defaultSchema } : {}),
     ...(tables.length ? { tables } : {}),
     ...(c.disableTls ? { disableTls: true } : {}),
     ...(c.ca ? { ca: c.ca } : {}),
+    ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
   };
 }
 
 function discoverDatabase(
-  kind: "postgres" | "mysql",
+  kind: DatabaseKind,
   s: DatabaseConnectorConfig,
   password: string,
 ): ConnectorDiscovery | SourceError {
@@ -2923,6 +3946,21 @@ function discoverDatabase(
     return refused(
       "could not connect; check the host, port and connection settings, then test again",
     );
+  // SQL Server's own words (connector/sqlserver.go): a refused login is the
+  // credential itself; a database the login can't open is not.
+  if (kind === "sqlserver") {
+    if (password === "wrong" || password.includes("bad"))
+      return {
+        ...refused(
+          "SQL Server refused the login; check the user and password, then test again",
+        ),
+        rejected: true,
+      };
+    if (s.database!.includes("noaccess"))
+      return refused(
+        `the login can't open database ${s.database}; check its name and that the user is mapped to it`,
+      );
+  }
   if (password === "wrong")
     return refused(
       "authentication failed; check the username, password and read permissions, then test again",
@@ -2931,18 +3969,81 @@ function discoverDatabase(
     return refused(
       "TLS verification failed; check the CA certificate and server name, then test again",
     );
-  const all =
-    kind === "mysql" || s.schema === "public"
+  const listed =
+    s.schema === DATABASE_DEFAULTS[kind][1]
       ? databaseTables(s)
           .map((t) => dbTable(t, kind))
           .sort((a, b) => a.name.localeCompare(b.name))
       : [];
+  // A SQL Server database whose name contains "partial" lets the login see
+  // orders but not SELECT from it.
+  const partial = kind === "sqlserver" && s.database!.includes("partial"),
+    all = partial ? listed.filter((t) => t.name !== "orders") : listed;
   const missing = (s.tables || []).find((t) => !all.some((x) => x.name === t));
   if (missing)
     return invalid(
       `table "${missing}" is not in this database, or the user cannot read it`,
     );
-  return { tables: all };
+  return partial
+    ? {
+        tables: all,
+        unavailable: ["orders: the user may not SELECT from it"],
+      }
+    : { tables: all };
+}
+
+// Snowflake's words (connector/snowflake.go): a key containing "bad" is a
+// key pair it rejects, a database whose name contains "noaccess" one the role
+// can't use, a schema other than SALES holds no table the role can read, and
+// a test warns of the tables read in full on every sync.
+function discoverSnowflake(
+  s: SnowflakeConnectorConfig,
+  key: string,
+): ConnectorDiscovery | SourceError {
+  if (key.includes("bad"))
+    return {
+      ...refused(
+        "Snowflake rejected the key pair; check the account identifier, the user, and that the user's RSA_PUBLIC_KEY matches this private key",
+      ),
+      rejected: true,
+    };
+  if (s.database!.toLowerCase().includes("noaccess"))
+    return refused(
+      `Snowflake: SQL compilation error: Database '${s.database}' does not exist or not authorized; grant the role USAGE on the database and schemas and SELECT on the tables`,
+    );
+  const schemas = s.schemas?.length ? s.schemas : ["SALES"],
+    tables = schemas.includes("SALES")
+      ? snowflakeShop.map((t) => dbTable(t, "snowflake"))
+      : [];
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  const full = tables.filter(
+    (t) =>
+      (!s.tables?.length || s.tables.includes(t.name)) &&
+      !s.cursorColumns?.[t.name],
+  ).length;
+  const unavailable = schemas
+    .filter((schema) => schema !== "SALES")
+    .map(
+      (schema) =>
+        `${schema}: no table the role can read; grant it USAGE on the schema and SELECT on its tables`,
+    );
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(full
+      ? {
+          warnings: [
+            `${full} tables have no cursor column, so every sync reads them in full on the warehouse, at most every 6h0m0s: give the large ones a cursor column (a timestamp the application sets on every write) to read only their changes`,
+          ],
+        }
+      : {}),
+  };
 }
 
 // ---------------------------------------------------------------- S3
@@ -3390,11 +4491,14 @@ export function prepare(
   // sign-in has (no Google subject; PostHog US Cloud only).
   signIn = false,
 ): Source | SourceError {
-  const c = (config || {}) as Partial<Record<ConnectorKindName, any>>;
-  const set = kinds.map((k) => k.name).filter((k) => c[k] !== undefined);
+  const c = (config || {}) as Partial<Record<string, any>>;
+  // protojson names sharepoint_server's field sharepointServer.
+  const field = (k: ConnectorKindName) =>
+    k === "sharepoint_server" ? "sharepointServer" : k;
+  const set = kinds.map((k) => k.name).filter((k) => c[field(k)] !== undefined);
   if (set.length !== 1) return invalid("config is required");
   const kind = set[0]!,
-    raw = c[kind] || {};
+    raw = c[field(kind)] || {};
   switch (kind) {
     case "stripe": {
       if (signIn) return signedIn(kind, { stripe: {} }, workspaceId);
@@ -3587,6 +4691,63 @@ export function prepare(
         return invalid("enter an Attio access token (64 characters)");
       return { kind, settings: { attio: {} }, secret: token, workspaceId };
     }
+    case "salesforce": {
+      // salesforce.go's checks: an https My Domain under my.salesforce.com
+      // (or .mil), its host alone, and a key and secret of at most 255
+      // characters with no space or control character.
+      const domain = String(raw.myDomain || "").trim(),
+        url = URL.canParse(
+          domain.includes("://") ? domain : `https://${domain}`,
+        )
+          ? new URL(domain.includes("://") ? domain : `https://${domain}`)
+          : undefined,
+        host = url?.hostname || "",
+        suffix = [".my.salesforce.com", ".my.salesforce.mil"].find((x) =>
+          host.endsWith(x),
+        );
+      if (
+        !url ||
+        url.protocol !== "https:" ||
+        url.username ||
+        url.port ||
+        url.search ||
+        url.hash ||
+        url.pathname.replace(/\//g, "")
+      )
+        return invalid(
+          "enter the org's My Domain URL, such as https://acme.my.salesforce.com",
+        );
+      if (!suffix)
+        return invalid(
+          "enter the org's My Domain URL, which ends in .my.salesforce.com (Setup › My Domain), not its lightning.force.com address",
+        );
+      const name = host.slice(0, -suffix.length);
+      if (
+        !name ||
+        name
+          .split(".")
+          .some((label) => !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label))
+      )
+        return invalid(
+          "enter the org's My Domain URL, such as https://acme.my.salesforce.com",
+        );
+      const token = (v: string) =>
+        !!v && v.length <= 255 && !/[\s\p{Cc}]/u.test(v);
+      const consumerKey = String(raw.consumerKey || "").trim(),
+        secret = String(raw.consumerSecret || "").trim();
+      if (!token(consumerKey))
+        return invalid("enter the External Client App's consumer key");
+      if (!token(secret))
+        return invalid("enter the External Client App's consumer secret");
+      return {
+        kind,
+        settings: {
+          salesforce: { myDomain: `https://${host}`, consumerKey },
+        },
+        secret,
+        workspaceId,
+      };
+    }
     case "notion": {
       if (signIn) return signedIn(kind, { notion: {} }, workspaceId);
       const token = String(raw.token || "").trim();
@@ -3626,10 +4787,11 @@ export function prepare(
       };
     }
     case "postgres":
-    case "mysql": {
+    case "mysql":
+    case "sqlserver": {
       const s = prepareDatabase(kind, raw);
       if ("code" in s) return s;
-      const settings = kind === "postgres" ? { postgres: s } : { mysql: s };
+      const settings = { [kind]: s } as ConnectorConfig;
       return {
         kind,
         settings,
@@ -3637,8 +4799,164 @@ export function prepare(
         workspaceId,
       };
     }
+    case "snowflake": {
+      // As connector/snowflake.go's Prepare: the account may be pasted as
+      // its URL, and the key must be unencrypted PKCS#8.
+      const account = String(raw.account || "")
+          .trim()
+          .toLowerCase()
+          .replace(/\/$/, "")
+          .replace(/^https:\/\//, "")
+          .replace(/\.snowflakecomputing\.com$/, ""),
+        key = String(raw.privateKey || "").trim(),
+        text = (v: unknown) => String(v || "").trim(),
+        list = (v: unknown) => [
+          ...new Set(((v as string[]) || []).map(text).filter(Boolean)),
+        ];
+      if (
+        !/^[A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?(\.[A-Za-z0-9-]+)*$/.test(
+          account,
+        )
+      )
+        return invalid(
+          "enter the account identifier, such as myorg-myaccount (Admin › Accounts in Snowsight)",
+        );
+      if (!text(raw.user)) return invalid("enter the Snowflake user");
+      if (!text(raw.warehouse))
+        return invalid("enter the warehouse the reads run on");
+      if (!text(raw.database)) return invalid("enter the database to read");
+      if (key.startsWith("-----BEGIN ENCRYPTED PRIVATE KEY-----"))
+        return invalid(
+          "the private key is encrypted; make an unencrypted one with openssl pkcs8 -topk8 -nocrypt",
+        );
+      if (key.startsWith("-----BEGIN RSA PRIVATE KEY-----"))
+        return invalid(
+          "the private key must be PKCS#8 (BEGIN PRIVATE KEY); convert it with openssl pkcs8 -topk8 -nocrypt",
+        );
+      if (!key.startsWith("-----BEGIN PRIVATE KEY-----"))
+        return invalid(
+          "paste the private key in PEM, from -----BEGIN PRIVATE KEY----- to -----END PRIVATE KEY-----",
+        );
+      const schemas = list(raw.schemas),
+        tables = list(raw.tables);
+      for (const t of tables) {
+        const schema = t.split(".")[0]!;
+        if (!t.includes(".") || !schema || t.endsWith("."))
+          return invalid(`name table ${t} as SCHEMA.TABLE`);
+        if (schemas.length && !schemas.includes(schema))
+          return invalid(
+            `table ${t} is in schema ${schema}, which is not chosen`,
+          );
+      }
+      const cursorColumns: Record<string, string> = {};
+      for (const [table, column] of Object.entries(raw.cursorColumns || {})) {
+        if (!text(table) || !text(column)) continue;
+        if (tables.length && !tables.includes(text(table)))
+          return invalid(
+            `cursor column ${text(column)} names table ${text(table)}, which is not chosen`,
+          );
+        cursorColumns[text(table)] = text(column);
+      }
+      return {
+        kind,
+        settings: {
+          snowflake: {
+            account,
+            user: text(raw.user),
+            ...(text(raw.role) ? { role: text(raw.role) } : {}),
+            warehouse: text(raw.warehouse),
+            database: text(raw.database),
+            ...(schemas.length ? { schemas } : {}),
+            ...(tables.length ? { tables } : {}),
+            ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+          },
+        },
+        secret: key,
+        workspaceId,
+      };
+    }
     case "s3":
       return prepareS3(raw, workspaceId);
+    case "atlassian":
+      return prepareAtlassian(raw, workspaceId);
+    case "microsoft365": {
+      // microsoft365.go's checks: a client secret's value, a tenant's GUID or
+      // domain, the app's GUID, and each site as its address or Graph id.
+      const secret = String(raw.clientSecret || "").trim(),
+        tenantId = String(raw.tenantId || "")
+          .trim()
+          .toLowerCase(),
+        clientId = String(raw.clientId || "")
+          .trim()
+          .toLowerCase(),
+        guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+      if (
+        secret.length < 16 ||
+        secret.length > 256 ||
+        /[^\x21-\x7e]/.test(secret)
+      )
+        return invalid(
+          "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+        );
+      if (
+        !guid.test(tenantId) &&
+        !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(
+          tenantId,
+        )
+      )
+        return invalid(
+          "enter the directory (tenant) ID from the app registration's Overview",
+        );
+      if (!guid.test(clientId))
+        return invalid(
+          "enter the application (client) ID from the app registration's Overview",
+        );
+      const sites: string[] = [];
+      for (const given of (raw.sites || []) as string[]) {
+        const site = String(given).trim().toLowerCase();
+        let normal = "";
+        if (
+          /^[a-z0-9.-]+\.sharepoint\.com,[0-9a-f-]{36},[0-9a-f-]{36}$/.test(
+            site,
+          )
+        )
+          normal = site;
+        else {
+          const u = URL.canParse(site) ? new URL(site) : undefined;
+          if (u?.hostname.endsWith("-my.sharepoint.com"))
+            return invalid(
+              `"${given}" is a OneDrive; read OneDrive instead of naming it as a site`,
+            );
+          if (
+            u?.protocol === "https:" &&
+            u.hostname.endsWith(".sharepoint.com") &&
+            !u.port &&
+            !u.search &&
+            !u.hash &&
+            !u.username &&
+            !u.pathname.includes(":")
+          )
+            normal = `https://${u.hostname}${u.pathname.replace(/\/+$/, "")}`;
+        }
+        if (!normal)
+          return invalid(
+            `enter each site as its address, such as https://contoso.sharepoint.com/sites/sales, or its Graph site id ("${given}" is neither)`,
+          );
+        if (!sites.includes(normal)) sites.push(normal);
+      }
+      if (sites.length > 100)
+        return invalid(
+          "name at most 100 sites, or none to read every site the app may",
+        );
+      return {
+        kind,
+        settings: {
+          microsoft365: { tenantId, clientId, sites, oneDrive: !!raw.oneDrive },
+        },
+        secret,
+        workspaceId,
+      };
+    }
     case "events": {
       // A description and a text field, each only when sent (null is not
       // sent, as protojson reads it), so an update that leaves one out
@@ -3660,6 +4978,25 @@ export function prepare(
         if (problem) return invalid(problem);
       }
       return { kind, settings: { events }, secret: "", workspaceId };
+    }
+    case "sharepoint_server": {
+      // A description alone: its Helix Gateway pushes with send tokens.
+      if (raw.apiKey !== undefined)
+        return invalid(
+          "a SharePoint Server connection takes no key: its Helix Gateway sends with a send token",
+        );
+      const description = String(raw.description || "").trim(),
+        n = [...description].length;
+      if (n > MAX_EVENT_DESCRIPTION)
+        return invalid(
+          `a description holds at most ${MAX_EVENT_DESCRIPTION} characters; this one holds ${n}`,
+        );
+      return {
+        kind,
+        settings: { sharepointServer: { description } },
+        secret: "",
+        workspaceId,
+      };
     }
   }
 }
@@ -3688,13 +5025,28 @@ export function discover(
       },
       settings: s,
     };
-  if ("postgres" in s || "mysql" in s) {
-    const kind = "postgres" in s ? "postgres" : "mysql",
-      d = discoverDatabase(
-        kind,
-        "postgres" in s ? s.postgres : s.mysql,
-        src.secret,
-      );
+  // Nothing to dial: one table of the documents its gateway pushed.
+  if ("sharepointServer" in s)
+    return {
+      discovery: {
+        tables: [
+          { name: "documents", columns: [], primaryKey: ["external_id"] },
+        ],
+      },
+      settings: s,
+    };
+  if ("snowflake" in s) {
+    const d = discoverSnowflake(s.snowflake, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  const db = databaseOf(s);
+  if (db) {
+    const kind = databaseKinds.find((k) => k in s)!,
+      d = discoverDatabase(kind, db, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("atlassian" in s) {
+    const d = discoverAtlassian(src, s.atlassian);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   if (src.secret.includes("bad"))
@@ -3717,6 +5069,10 @@ export function discover(
             databuddy:
               "Databuddy rejected this key; check it and enter it again",
             attio: "Attio rejected this token; check it and enter it again",
+            salesforce:
+              "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
+            microsoft365:
+              "Microsoft rejected this client secret; check it and paste it again",
           } as Partial<Record<ConnectorKindName, string>>
         )[src.kind]!,
       ),
@@ -3919,6 +5275,54 @@ export function discover(
       settings: s,
     };
   }
+  if ("salesforce" in s) {
+    if (s.salesforce.consumerKey?.includes("norunas"))
+      return {
+        ...refused(
+          "Salesforce refused the client credentials flow (no client credentials user enabled); enable it on the External Client App, choose its Run As user, and use the org's My Domain URL",
+        ),
+        rejected: true,
+      };
+    if (src.secret.includes("limit"))
+      return refused(
+        "this Salesforce org has used 13500 of its 15000 API requests of the last 24 hours; Helix leaves the last 10% to your other integrations and will retry",
+      );
+    return { discovery: discoverSalesforce(src.secret), settings: s };
+  }
+  if ("microsoft365" in s) {
+    const m = s.microsoft365,
+      selected = src.secret.includes("selected") && !m.sites?.length,
+      missing = (m.sites || []).find((site) => site.includes("missing"));
+    if (m.tenantId?.includes("missing"))
+      return refused(
+        `Microsoft has no tenant ${m.tenantId}; check the directory (tenant) ID`,
+      );
+    if (missing)
+      return refused(
+        `the app can't read site ${missing}: check its address, and grant the app Sites.Read.All, or Sites.Selected with read access to it`,
+      );
+    if (m.oneDrive && src.secret.includes("nousers"))
+      return refused(
+        "reading OneDrive needs the User.Read.All application permission, to list the users whose OneDrives it reads; grant it, or turn OneDrive off",
+      );
+    const unreadable = (name: string) =>
+      selected && ["sites", "drives", "files", M365_LIST].includes(name)
+        ? "needs Sites.Read.All to list every site; with Sites.Selected, name the sites it was granted"
+        : m365Needs[name] && src.secret.includes(m365Needs[name][0])
+          ? `needs ${m365Needs[name][1]}`
+          : "";
+    const discovery = apiDiscovery(
+      m365Objects.filter((o) => o.name !== M365_LIST || !selected),
+      m365ForeignKeys,
+      (name) => !unreadable(name),
+      unreadable,
+    );
+    if (!discovery.tables?.length)
+      return refused(
+        "the app may read none of the tenant's sites, users or groups; grant it Sites.Read.All, User.Read.All and GroupMember.Read.All with admin consent, then test again",
+      );
+    return { discovery, settings: s };
+  }
   if ("databuddy" in s) {
     const lost = (s.databuddy.websiteIds || []).find(
       (id) => !databuddySites.includes(id),
@@ -3953,7 +5357,7 @@ export function discover(
 }
 
 export function hint(src: Source) {
-  if (src.kind === "events") return "";
+  if (src.kind === "events" || src.kind === "sharepoint_server") return "";
   // The key's service account and its key id's last four characters.
   if (src.kind === "google") {
     const k = serviceAccount(src.secret);
@@ -3965,7 +5369,16 @@ export function hint(src: Source) {
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   // An Attio token has no prefix: only its last four characters.
   if (src.kind === "attio") return keyHint(src.secret, 0);
-  return src.kind === "postgres" || src.kind === "mysql"
+  // The public key's fingerprint, as DESC USER shows it.
+  if (src.kind === "snowflake")
+    return "SHA256:" + createHash("sha256").update(src.secret).digest("base64");
+  // A consumer secret has no prefix either, nor an Atlassian API token.
+  if (src.kind === "salesforce" || src.kind === "atlassian")
+    return keyHint(src.secret, 0);
+  // A client secret's first three characters, as Entra shows it.
+  if (src.kind === "microsoft365")
+    return src.secret.length < 16 ? "…" : src.secret.slice(0, 3) + "…";
+  return (databaseKinds as string[]).includes(src.kind)
     ? "password set"
     : keyHint(
         src.secret,
@@ -4016,26 +5429,46 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
   }
   if ("posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays)
     return rowLimitFailure("events");
-  const db = "postgres" in s ? s.postgres : "mysql" in s ? s.mysql : undefined;
-  const chosen = db?.tables?.length ? new Set(db.tables) : undefined;
+  const db = databaseOf(s),
+    scoped = db ?? ("snowflake" in s ? s.snowflake : undefined);
+  const chosen = scoped?.tables?.length ? new Set(scoped.tables) : undefined;
   const objects = db
     ? databaseTables(db)
-    : (
-        {
-          stripe: stripeObjects,
-          workos: workosObjects,
-          posthog: posthogObjects,
-          github: githubObjects,
-          linear: linearObjects,
-          calcom: calcomObjects,
-          granola: granolaObjects,
-          slack: slackObjects,
-          notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
-          google: googleObjects,
-          databuddy: databuddyObjects,
-          attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
-        } as Partial<Record<ConnectorKindName, ApiObject[]>>
-      )[src.kind]!;
+    : "snowflake" in s
+      ? snowflakeShop
+      : (
+          {
+            stripe: stripeObjects,
+            workos: workosObjects,
+            posthog: posthogObjects,
+            github: githubObjects,
+            linear: linearObjects,
+            calcom: calcomObjects,
+            granola: granolaObjects,
+            slack: slackObjects,
+            notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
+            google: googleObjects,
+            databuddy: databuddyObjects,
+            attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
+            salesforce: salesforceObjects.map((o) =>
+              object(o.name, "Id", [], o.rows),
+            ),
+            ...("atlassian" in s && {
+              atlassian: Object.values(
+                atlassianObjects(
+                  (s.atlassian.projectKeys?.length
+                    ? ATLASSIAN_PROJECTS.filter((k) =>
+                        s.atlassian.projectKeys!.includes(k),
+                      )
+                    : ATLASSIAN_PROJECTS
+                  ).length,
+                  atlassianSpaces(s.atlassian),
+                ),
+              ).flat(),
+            }),
+            microsoft365: m365Objects,
+          } as Partial<Record<ConnectorKindName, ApiObject[]>>
+        )[src.kind]!;
   // Slack's history is what its days hold: two messages each (a fed day
   // its own), as history lists them (a thread's reply is no row), and none
   // (nor members) where

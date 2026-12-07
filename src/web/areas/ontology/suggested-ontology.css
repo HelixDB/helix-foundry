@@ -587,12 +587,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A connection's name may be long ("Jira and Confluence (site)"): it gives
+   way to the table's name, cut short within the card. */
 .so-source {
-  flex: none;
+  flex: 0 4 auto;
+  min-width: 0;
   margin-left: auto;
   padding-left: 8px;
+  overflow: hidden;
   color: var(--hf-muted);
   font-size: 11.5px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .so-logo {

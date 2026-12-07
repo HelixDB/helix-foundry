@@ -2159,7 +2159,7 @@ func (s *Service) ListFoundryConnectorKinds(
 	}
 	out := ListFoundryConnectorKindsOutput{ContentTrust: contentTrustUntrusted, Kinds: make([]FoundryConnectorKindOutput, 0, len(response.GetKinds()))}
 	for _, kind := range response.GetKinds() {
-		if !s.Events && kind.GetKind() == foundrymodel.ConnectorKindEvents {
+		if !s.Events && needsDoor(kind.GetKind()) {
 			continue
 		}
 		out.Kinds = append(out.Kinds, FoundryConnectorKindOutput{

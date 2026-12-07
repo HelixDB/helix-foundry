@@ -94,6 +94,12 @@ func (p *eventPurges) DeleteExpiredEventSyncs(_ context.Context, before time.Tim
 
 func (p *eventPurges) Delete(_ context.Context, key string) error { return p.logged("object " + key) }
 
+// SweepGateway records its bound, as the event purge's lists do.
+func (p *eventPurges) SweepGateway(_ context.Context, now time.Time, limit int) (int, error) {
+	p.bounds = append(p.bounds, purgeBound{call: "gateway", before: now, limit: limit})
+	return 3, p.refuse["gateway"]
+}
+
 func (p *eventPurges) DeletePrefix(_ context.Context, prefix string) error {
 	return p.logged("prefix " + prefix)
 }
@@ -288,4 +294,20 @@ func TestPurgeEventSources(t *testing.T) {
 			t.Fatalf("bounds = %v, want the prune after both lists", p.bounds)
 		}
 	})
+}
+
+func TestSweepGateway(t *testing.T) {
+	// The sweep is the store's, bounded by sweepBatch a statement; a failure
+	// only waits for the next tick.
+	p := &eventPurges{}
+	task := purgeTask(p)
+	task.sweepGateway(context.Background())
+	if want := []purgeBound{{call: "gateway", before: now, limit: sweepBatch}}; !slices.Equal(p.bounds, want) {
+		t.Fatalf("bounds = %v, want %v", p.bounds, want)
+	}
+	p.refuse = map[string]error{"gateway": errors.New("down")}
+	task.sweepGateway(context.Background())
+	if len(p.bounds) != 2 {
+		t.Fatalf("bounds = %v", p.bounds)
+	}
 }

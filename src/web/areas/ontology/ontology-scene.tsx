@@ -120,7 +120,9 @@ export function DataFeed({
                         {item.status === "ready" && item.rows !== undefined ? (
                           <>
                             {number(item.rows)}
-                            <span className="feed-sr"> records</span>
+                            <span className="feed-sr">
+                              {item.rows === 1 ? " record" : " records"}
+                            </span>
                           </>
                         ) : item.status === "loading" ? (
                           <span className="feed-shimmer" />

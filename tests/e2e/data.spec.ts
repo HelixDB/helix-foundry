@@ -480,6 +480,245 @@ test("connects Attio with an access token and says which scopes a token lacks", 
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects Atlassian's Jira and Confluence with an API token, and says what the account can't read", async ({
+  page,
+}) => {
+  const key = "ATATT3x-e2eAtlassianToken-WXYZ";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=atlassian");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Atlassian");
+  const guide = dialog(page).locator(".connection-guide");
+  await expect(guide).toContainText("Browse users and groups");
+  await expect(
+    guide.getByRole("link", {
+      name: "id.atlassian.com → Security → API tokens",
+    }),
+  ).toHaveAttribute(
+    "href",
+    "https://id.atlassian.com/manage-profile/security/api-tokens",
+  );
+  const form = dialog(page);
+  // Both products start on.
+  await expect(form.getByRole("checkbox", { name: /^Jira\b/ })).toBeChecked();
+  await expect(
+    form.getByRole("checkbox", { name: /^Confluence\b/ }),
+  ).toBeChecked();
+  await form.getByLabel("Site").fill("acme");
+  await form.getByLabel("Account email").fill("foundry@acme.com");
+  const tokenField = form.getByLabel("API token");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await tokenField.fill("ATATT3x-bad-token-WXYZ");
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Atlassian rejected this email and API token for https://acme.atlassian.net; check both and enter the token again",
+  );
+  // An account without Browse users and groups, naming a project the site
+  // lacks, reads the rest and says why it can't read those.
+  await tokenField.fill("ATATT3x-nousers-token-WXYZ");
+  await form.getByLabel("Jira projects (optional)").fill("ENG\nWEB");
+  await test();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "Jira project WEB: the account can't browse it, or no project has this key",
+    "users: give the account the Browse users and groups global permission",
+  ]);
+  // Confluence off: no spaces to name, and only Jira's tables.
+  await form.getByRole("checkbox", { name: /^Confluence\b/ }).uncheck();
+  await expect(form.getByLabel("Confluence spaces (optional)")).toHaveCount(0);
+  await tokenField.fill(key);
+  await form.getByLabel("Jira projects (optional)").fill("ENG");
+  await form.getByRole("checkbox", { name: /^Confluence\b/ }).check();
+  await form.getByLabel("Confluence spaces (optional)").fill("DOCS");
+  await test();
+  const objects = form.getByRole("group", {
+    name: "Atlassian objects this key can read",
+  });
+  await expect(
+    objects.locator(".table-selection > [role=listitem]"),
+  ).toHaveCount(7);
+  await expect(form.locator(".dc-unavailable li")).toHaveCount(0);
+  await form.getByRole("button", { name: "Connect and sync" }).click();
+  await form.getByRole("button", { name: /^Open / }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Jira and Confluence (acme)" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "acme.atlassian.net · Jira: ENG · Confluence: DOCS",
+  );
+  await expect(page.locator(".hf-kv")).toContainText("Jira projectsENG");
+  await expect(page.locator(".hf-kv")).toContainText("Confluence spacesDOCS");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
+  ).toHaveCount(7);
+  // Each page of the DOCS space is a document in the connection's Pages.
+  await expect(
+    page
+      .getByRole("region", { name: "Documents" })
+      .getByRole("listitem", { name: "Pages" }),
+  ).toContainText("14 documents", SYNCED);
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
+test("connects Microsoft 365 with an app registration and says which permission it lacks", async ({
+  page,
+}) => {
+  const secret = (word = "") =>
+    "abC8Q~" + word + "x".repeat(28 - word.length) + "WXYZ";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=microsoft365");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Microsoft 365");
+  const guide = dialog(page).locator(".connection-guide");
+  await expect(guide).toContainText("New registration");
+  await expect(guide).toContainText("Grant admin consent for");
+  await expect(guide.locator("code")).toContainText([
+    "Sites.Read.All",
+    "Files.Read.All",
+    "User.Read.All",
+    "GroupMember.Read.All",
+  ]);
+  await dialog(page)
+    .getByLabel("Directory (tenant) ID")
+    .fill("contoso.onmicrosoft.com");
+  await dialog(page)
+    .getByLabel("Application (client) ID")
+    .fill("00000000-0000-0000-0000-000000000001");
+  const secretField = dialog(page).getByLabel("Client secret value");
+  const test = () =>
+    dialog(page).getByRole("button", { name: "Test connection" }).click();
+  await secretField.fill("short");
+  await test();
+  await expect(dialog(page).getByRole("alert")).toHaveText(
+    "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+  );
+  await secretField.fill(secret("bad"));
+  await test();
+  await expect(dialog(page).getByRole("alert")).toHaveText(
+    "Microsoft rejected this client secret; check it and paste it again",
+  );
+  // A secret without User.Read.All reads the rest, and says what users need.
+  await secretField.fill(secret("nousers"));
+  await test();
+  const objects = dialog(page).getByRole("group", {
+    name: "Microsoft 365 objects this key can read",
+  });
+  const listed = objects.locator(".table-selection > [role=listitem]");
+  await expect(listed).toHaveCount(6);
+  await expect(dialog(page).locator(".dc-unavailable li")).toHaveText([
+    "users: needs User.Read.All",
+  ]);
+  await secretField.fill(secret());
+  await dialog(page)
+    .getByRole("checkbox", { name: /OneDrive/ })
+    .check();
+  await test();
+  await expect(listed).toHaveCount(7);
+  await expect(objects).toContainText("list_customers__");
+  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Microsoft 365" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("Every site · OneDrive");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  // Each PDF, Office and text file is a document of its set.
+  const documents = page.getByRole("region", { name: "Documents" });
+  await expect(
+    documents.getByRole("listitem", { name: "Files", exact: true }),
+  ).toContainText("3 documents", SYNCED);
+  await expect(
+    documents.getByRole("listitem", { name: "OneDrive text files" }),
+  ).toContainText("1 document", SYNCED);
+  for (const body of bodies) expect(body).not.toContain(secret());
+});
+
+test("connects SharePoint Server, whose Helix Gateway pushes its documents", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openPicker(page);
+  await dialog(page)
+    .getByRole("button", { name: /SharePoint Server/ })
+    .click();
+  await dialog(page).getByLabel("Name").fill("Finance intranet");
+  await dialog(page)
+    .getByLabel("Description (optional)")
+    .fill("Contracts and policies from the Finance site.");
+  const created = page.waitForResponse(
+    (r) =>
+      r.request().method() === "POST" &&
+      new URL(r.url()).pathname.endsWith("/connectors"),
+  );
+  await dialog(page).getByRole("button", { name: "Create connection" }).click();
+  const id = ((await (await created).json()) as { connector: { id: string } })
+    .connector.id;
+  const setup = dialog(page).getByRole("region", {
+    name: "Set up your Helix Gateway",
+  });
+  await expect(
+    setup.getByRole("figure", { name: "Gateway config.json" }),
+  ).toContainText('"url": "https://ingest.dev.helix-db.com"');
+  await expect(
+    setup.getByRole("figure", { name: "Gateway secrets.env" }),
+  ).toContainText("SP_MCP_FOUNDRY_TOKEN=<send token>");
+  await setup.getByRole("button", { name: "Create a send token" }).click();
+  await expect(setup.getByLabel(/Copy it now/)).toHaveValue(/^hx_ev_/);
+  await expect(setup.getByLabel("New send token")).toContainText(
+    "SP_MCP_FOUNDRY_TOKEN",
+  );
+  await setup
+    .getByLabel("New send token")
+    .getByRole("button", { name: "Done" })
+    .click();
+  await dialog(page).getByRole("button", { name: "Done" }).click();
+
+  // The gateway pushes two files; a sync writes them.
+  const doc = (name: string) => ({
+    external_id: `spdoc:${name}`,
+    version: "1",
+    library: "Shared Documents",
+    title: `${name}.docx`,
+    url: `https://sp.corp.example/${name}.docx`,
+    modified_at: "2026-11-30T12:00:00Z",
+    item: "scope:root",
+    text: `# ${name}`,
+  });
+  const pushed = await mock.pushGateway(id, "documents", {
+    client_token: "e2e-gateway-0000000001",
+    documents: [doc("Budget"), doc("Policy")],
+  });
+  expect(pushed.status).toBe(200);
+  expect(pushed.body).toMatchObject({ stored: 2, documents: 2 });
+  const refused = await mock.pushGateway(id, "documents", {
+    client_token: "e2e-gateway-0000000002",
+    documents: [{ ...doc("Empty"), text: "" }],
+  });
+  expect(refused.status).toBe(400);
+  await page.goto(`/data/connections/${id}`);
+  await expect(header(page)).toContainText("Finance intranet");
+  await expect(
+    page.getByRole("region", { name: "Set up your Helix Gateway" }),
+  ).toBeVisible();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page
+      .getByRole("list", { name: "Synced tables" })
+      .getByRole("link", { name: /documents/ }),
+  ).toBeVisible();
+});
+
 test("connects a PostgreSQL database with the tables chosen", async ({
   page,
 }) => {
@@ -554,6 +793,136 @@ test("connects a PostgreSQL database with the tables chosen", async ({
       .filter({ has: page.getByRole("heading", { name: "Primary key" }) }),
   ).toContainText("order_id, line");
   for (const body of bodies) expect(body).not.toContain(password);
+});
+
+test("connects a SQL Server database, saying what a login can't read", async ({
+  page,
+}) => {
+  const password = "e2e-sqlserver-password-42";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=sqlserver");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "SQL Server");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("GRANT SELECT ON SCHEMA::dbo");
+  await expect(guide).toContainText("rowversion");
+  await expect(form.getByLabel("Port", { exact: true })).toHaveAttribute(
+    "placeholder",
+    "1433",
+  );
+  await expect(form.getByLabel("Schema", { exact: true })).toHaveAttribute(
+    "placeholder",
+    "dbo",
+  );
+  await form.getByLabel("Host", { exact: true }).fill("sql.example.com");
+  await form.getByLabel("Database", { exact: true }).fill("partial_sales");
+  await form.getByLabel("Username", { exact: true }).fill("foundry_readonly");
+  await form.getByLabel("Password", { exact: true }).fill("wrong");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "SQL Server refused the login; check the user and password, then test again",
+  );
+  // The login may see orders but not read it: the test says so.
+  await form.getByLabel("Password", { exact: true }).fill(password);
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "orders: the user may not SELECT from it",
+  ]);
+  await form.getByLabel("Database", { exact: true }).fill("sales");
+  await test();
+  await expect(form.locator(".dc-unavailable li")).toHaveCount(0);
+  await form
+    .getByRole("button", { name: "Connect and sync every table" })
+    .click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "sales" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "foundry_readonly@sql.example.com:1433/sales",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await page
+    .getByRole("list", { name: "Synced tables" })
+    .getByRole("link", { name: /^orders/ })
+    .click();
+  await expect(
+    page
+      .getByRole("grid", { name: "Columns" })
+      .getByRole("row", { name: /placed_at/ }),
+  ).toContainText("datetimeoffset");
+  for (const body of bodies) expect(body).not.toContain(password);
+});
+
+test("connects Snowflake with a key pair and a cursor column, warning of full reads", async ({
+  page,
+}) => {
+  const key =
+    "-----BEGIN PRIVATE KEY-----\ne2eSnowflakeSecret\n-----END PRIVATE KEY-----";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=snowflake");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Snowflake");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("openssl pkcs8 -topk8 -nocrypt");
+  await expect(guide).toContainText("AUTO_SUSPEND = 60");
+  await form
+    .getByLabel("Account identifier", { exact: true })
+    .fill("myorg-myaccount");
+  await form.getByLabel("Username", { exact: true }).fill("FOUNDRY");
+  await form.getByLabel("Warehouse", { exact: true }).fill("FOUNDRY_XS");
+  await form.getByLabel("Database", { exact: true }).fill("ANALYTICS");
+  await form
+    .getByRole("textbox", { name: "Private key", exact: true })
+    .fill(key.replace("e2e", "bad"));
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Snowflake rejected the key pair",
+  );
+  await form
+    .getByRole("textbox", { name: "Private key", exact: true })
+    .fill(key);
+  await form
+    .getByLabel("Schemas (optional)", { exact: true })
+    .fill("SALES, FINANCE");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "FINANCE: no table the role can read; grant it USAGE on the schema and SELECT on its tables",
+  ]);
+  await expect(form).toContainText("6 tables have no cursor column");
+  await form
+    .getByLabel("Cursor columns (optional)", { exact: true })
+    .fill("SALES.ORDERS PLACED_AT");
+  await test();
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^SALES\.ORDERS/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "ANALYTICS" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("FOUNDRY@myorg-myaccount/ANALYTICS");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("SALES.ORDERS.PLACED_AT")).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain("e2eSnowflakeSecret");
 });
 
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
@@ -1801,4 +2170,70 @@ test("opens a connector's form from a link to its workspace", async ({
   await expect(
     page.getByRole("button", { name: "Workspace: Acme" }),
   ).toBeVisible();
+});
+
+test("connects Salesforce with its My Domain and an External Client App's key and secret", async ({
+  page,
+}) => {
+  const secret = "e2eSalesforceConsumerSecret0123456789CDEF";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=salesforce");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Salesforce");
+  const guide = dialog(page).locator(".connection-guide");
+  await expect(guide).toContainText("External Client App Manager");
+  await expect(guide).toContainText("Enable Client Credentials Flow");
+  await expect(guide).toContainText("Run As");
+  const domain = dialog(page).getByLabel("My Domain URL"),
+    key = dialog(page).getByLabel("Consumer key"),
+    secretField = dialog(page).getByLabel("Consumer secret");
+  const test = () =>
+    dialog(page).getByRole("button", { name: "Test connection" }).click();
+  await domain.fill("https://acme.lightning.force.com");
+  await key.fill("3MVG9e2eKey");
+  await secretField.fill(secret);
+  await test();
+  await expect(dialog(page).getByRole("alert")).toContainText(
+    "ends in .my.salesforce.com",
+  );
+  await domain.fill("https://acme.my.salesforce.com");
+  await secretField.fill("badSecret");
+  await test();
+  await expect(dialog(page).getByRole("alert")).toContainText(
+    "Salesforce rejected the consumer key or secret",
+  );
+  // A Run As user with minimal access reads accounts, contacts and leads.
+  await secretField.fill("minimal" + secret);
+  await test();
+  const objects = dialog(page).getByRole("group", {
+    name: "Salesforce objects this key can read",
+  });
+  const listed = objects.locator(".table-selection > [role=listitem]");
+  await expect(listed).toHaveCount(3);
+  await expect(dialog(page).locator(".dc-unavailable li")).toHaveCount(18);
+  await secretField.fill(secret);
+  await test();
+  await expect(listed).toHaveCount(20);
+  for (const name of ["Account", "Opportunity", "Invoice__c"])
+    await expect(objects).toContainText(name);
+  await expect(dialog(page).locator(".dc-unavailable li")).toHaveText([
+    /^Quote: /,
+  ]);
+  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Salesforce" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("acme.my.salesforce.com");
+  await expect(page.locator(".hf-kv")).toContainText("Consumer key3MVG9e2eKey");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
+  ).toHaveCount(20);
+  for (const body of bodies) expect(body).not.toContain(secret);
 });

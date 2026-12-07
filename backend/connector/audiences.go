@@ -5,9 +5,20 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/helixdb/helix-foundry/backend/access"
 )
+
+// AudiencesStamped is an Audienced kind whose source says when its
+// audiences last changed (a pushed snapshot's arrival): a sync reads them
+// again once they changed after its last read, however recent that read,
+// so a narrower audience never waits out the hour between reads.
+type AudiencesStamped interface {
+	// AudiencesChangedAt is when the source's audiences last changed; ok is
+	// false when it has none.
+	AudiencesChangedAt(ctx context.Context, src Source) (at time.Time, ok bool, err error)
+}
 
 // Audienced is a kind that reports its source's own permissions: who each
 // item it shares (a Slack channel) is shared with, and which item each of
@@ -18,10 +29,13 @@ type Audienced interface {
 	// full. It is given prepared settings. An error reads nothing: the
 	// audiences stored before stay as they were.
 	Audiences(ctx context.Context, src Source) (Audiences, error)
-	// ItemOfDocument is the item a document of stream belongs to, by its
-	// external id; ok is false for a document of no item the kind knows,
-	// which only full readers read.
-	ItemOfDocument(stream, externalID string) (item string, ok bool)
+	// ItemOfDocument is the item a document of the kind's streams belongs
+	// to: by its stream and external id (a Slack day's channel), or by the
+	// item its source stored with it, which the ref's reader read
+	// (access.DocumentRef.Item, a SharePoint Server file's permission
+	// scope). ok is false for a document of no item the kind knows, which
+	// only full readers read. It reads nothing but doc.
+	ItemOfDocument(doc access.DocumentRef) (item string, ok bool)
 	// TableRows is how a table the kind syncs tells which item each of its
 	// rows is of: by a field of the row key a version's mapping reads it by
 	// (the table's primary key, as Discover gives it), the item itself or
@@ -34,8 +48,8 @@ type Audienced interface {
 var _ access.SourceKind = Audienced(nil)
 
 // audiencedKinds are the catalog's kinds that are Audienced, by name. Their
-// ItemOfDocument reads nothing of the network, so a catalog wired to none
-// tells them.
+// ItemOfDocument reads nothing but the ref it is given, so a catalog wired
+// to none tells them.
 var audiencedKinds = sync.OnceValue(func() map[string]Audienced {
 	out := map[string]Audienced{}
 	for _, k := range NewCatalog(Endpoints{}, Guard{}, S3Options{}, EventsOptions{}).Kinds() {

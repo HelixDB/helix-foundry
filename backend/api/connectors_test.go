@@ -1148,7 +1148,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
@@ -1217,5 +1217,194 @@ func TestAttioConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Secret: "short", Settings: src.Settings}); err == nil {
 		t.Fatal("Prepare took a token that is not 64 characters")
+	}
+}
+
+// A SQL Server connector shares the database config: Prepare fills in port
+// 1433 and schema dbo, the password never comes back, and it refuses the
+// log capture it doesn't have and a named instance it can't dial.
+func TestSQLServerConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	config := func(db *foundryv1.DatabaseConnectorConfig) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Sqlserver{Sqlserver: db}}
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, config(&foundryv1.DatabaseConnectorConfig{
+		Host: "sql.example.com", Database: "Sales", User: "foundry_reader", Password: "s3cret",
+		Tables: []string{"Customers"}, CursorColumns: map[string]string{"Customers": "RowVer"},
+	}))
+	if err != nil || kind.Name() != "sqlserver" || kind.DisplayName() != "SQL Server" || secretless || src.Secret != "s3cret" {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("sqlserver", settings)
+	want := config(&foundryv1.DatabaseConnectorConfig{
+		Host: "sql.example.com", Port: 1433, Database: "Sales", User: "foundry_reader", Schema: "dbo",
+		Tables: []string{"Customers"}, CursorColumns: map[string]string{"Customers": "RowVer"},
+	})
+	if err != nil || !proto.Equal(got, want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	for _, bad := range []*foundryv1.DatabaseConnectorConfig{
+		{Host: "sql.example.com", Database: "Sales", User: "u", Password: "p", Cdc: &foundryv1.DatabaseCDCConfig{Enabled: true}},
+		{Host: `sql.example.com\SQLEXPRESS`, Database: "Sales", User: "u", Password: "p"},
+	} {
+		kind, src, _, err := sourceFromProto(catalog, config(bad))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := kind.Prepare(src); err == nil {
+			t.Fatalf("Prepare took %v", bad)
+		}
+	}
+}
+
+// A Snowflake connector stores its account, user, role, warehouse, scope
+// and cursor columns; its private key never comes back.
+func TestSnowflakeConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKCS8PrivateKey(key)
+	secret := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	in := &foundryv1.SnowflakeConnectorConfig{
+		Account: "MyOrg-MyAccount", User: "FOUNDRY", PrivateKey: "\n" + secret, Role: "FOUNDRY_READER", Warehouse: "FOUNDRY_XS",
+		Database: "ANALYTICS", Schemas: []string{"SALES"}, Tables: []string{"SALES.ORDERS"},
+		CursorColumns: map[string]string{"SALES.ORDERS": "UPDATED_AT"},
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Snowflake{Snowflake: in}})
+	if err != nil || kind.Name() != "snowflake" || kind.DisplayName() != "Snowflake" || secretless || src.Secret != strings.TrimSpace(secret) {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("snowflake", settings)
+	want := proto.Clone(in).(*foundryv1.SnowflakeConnectorConfig)
+	want.PrivateKey, want.Account = "", "myorg-myaccount"
+	if err != nil || !proto.Equal(got.GetSnowflake(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := kind.Prepare(connector.Source{Settings: src.Settings, Secret: "not a key"}); err == nil {
+		t.Fatal("Prepare took a secret that is no private key")
+	}
+}
+
+// Salesforce's settings store its My Domain as an https origin and its
+// consumer key; the config rebuilt from them carries no secret, and an edit
+// to another org or app needs the secret entered again (Targeted).
+func TestSalesforceConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	config := func(domain, key, secret string) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Salesforce{Salesforce: &foundryv1.SalesforceConnectorConfig{
+			MyDomain: domain, ConsumerKey: key, ConsumerSecret: secret,
+		}}}
+	}
+	const secret = "0123456789ABCDEF0123456789ABCDEF"
+	kind, src, secretless, err := sourceFromProto(catalog, config(" acme.my.salesforce.com/ ", " 3MVG9key ", " "+secret+"\n"))
+	if err != nil || kind.Name() != "salesforce" || secretless || src.Secret != secret {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"my_domain":"https://acme.my.salesforce.com","consumer_key":"3MVG9key"}` || kind.Hint(src.Secret) != "…CDEF" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("salesforce", settings)
+	if err != nil || !proto.Equal(got, config("https://acme.my.salesforce.com", "3MVG9key", "")) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("salesforce", json.RawMessage(`{"my_domain":1}`)); err == nil {
+		t.Fatal("configToProto read settings Prepare never stores")
+	}
+	if _, ok := kind.(connector.Targeted); !ok {
+		t.Fatal("a Salesforce connector's edits may move its secret to another org")
+	}
+}
+
+// An Atlassian connector stores its site, email and products with their
+// keys, never its token: the config rebuilt from what it stores says the
+// same, with the site normalized. Keys of a product that is off are refused.
+func TestAtlassianConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	const token = "ATATT3xFfGF0-example-token"
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Atlassian{
+		Atlassian: &foundryv1.AtlassianConnectorConfig{SiteUrl: "acme", Email: "ada@acme.com", ApiToken: " " + token + "\n",
+			Jira: true, ProjectKeys: []string{"eng"}, Confluence: true}}})
+	if err != nil || kind.Name() != "atlassian" || kind.DisplayName() != "Atlassian" || secretless || src.Secret != token {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{"site":"https://acme.atlassian.net","email":"ada@acme.com","jira":{"projects":["ENG"]},"confluence":{}}` {
+		t.Fatalf("prepare = (%s, %v)", settings, err)
+	}
+	got, err := configToProto("atlassian", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Atlassian{Atlassian: &foundryv1.AtlassianConnectorConfig{
+		SiteUrl: "https://acme.atlassian.net", Email: "ada@acme.com", Jira: true, ProjectKeys: []string{"ENG"}, Confluence: true}}}
+	if err != nil || !proto.Equal(got, want) || got.GetAtlassian().GetApiToken() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if target, err := kind.(connector.Targeted).Target(settings); err != nil || target != "https://acme.atlassian.net" {
+		t.Fatalf("target = (%q, %v)", target, err)
+	}
+	for name, cfg := range map[string]*foundryv1.AtlassianConnectorConfig{
+		"project keys with Jira off":     {SiteUrl: "acme", Email: "ada@acme.com", Confluence: true, ProjectKeys: []string{"ENG"}},
+		"space keys with Confluence off": {SiteUrl: "acme", Email: "ada@acme.com", Jira: true, SpaceKeys: []string{"DOCS"}},
+	} {
+		_, _, _, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Atlassian{Atlassian: cfg}})
+		if status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+	kind, src, _, err = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Atlassian{
+		Atlassian: &foundryv1.AtlassianConnectorConfig{SiteUrl: "acme", Email: "ada@acme.com", ApiToken: token}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kind.Prepare(src); err == nil {
+		t.Fatal("Prepare took a connector with neither product on")
+	}
+	if _, err := configToProto("atlassian", json.RawMessage(`[`)); err == nil {
+		t.Fatal("configToProto read settings Prepare never stores")
+	}
+}
+
+// A Microsoft 365 connector stores its IDs, sites and OneDrive switch,
+// normalized; its client secret never comes back, and its target is the
+// tenant and app the secret is sent for.
+func TestMicrosoft365ConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	const secret = "abC8Q~0123456789abcdefghijklmnopqrstuv"
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Microsoft365{
+		Microsoft365: &foundryv1.Microsoft365ConnectorConfig{TenantId: "Contoso.onmicrosoft.com", ClientId: "00000000-0000-0000-0000-000000000001",
+			ClientSecret: " " + secret + "\n", Sites: []string{"https://contoso.sharepoint.com/sites/Sales/"}, OneDrive: true}}})
+	if err != nil || kind.Name() != "microsoft365" || kind.DisplayName() != "Microsoft 365" || secretless || src.Secret != secret {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	want := `{"tenant_id":"contoso.onmicrosoft.com","client_id":"00000000-0000-0000-0000-000000000001",` +
+		`"sites":["https://contoso.sharepoint.com/sites/sales"],"one_drive":true}`
+	if err != nil || string(settings) != want || kind.Hint(src.Secret) != "abC…" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("microsoft365", settings)
+	wantConfig := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Microsoft365{Microsoft365: &foundryv1.Microsoft365ConnectorConfig{
+		TenantId: "contoso.onmicrosoft.com", ClientId: "00000000-0000-0000-0000-000000000001",
+		Sites: []string{"https://contoso.sharepoint.com/sites/sales"}, OneDrive: true}}}
+	if err != nil || !proto.Equal(got, wantConfig) || got.GetMicrosoft365().GetClientSecret() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if target, err := kind.(connector.Targeted).Target(settings); err != nil || target != "contoso.onmicrosoft.com/00000000-0000-0000-0000-000000000001" {
+		t.Fatalf("target = %q, %v", target, err)
+	}
+	if _, err := configToProto("microsoft365", json.RawMessage(`{"sites":1}`)); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+	if _, err := kind.Prepare(connector.Source{Secret: "short", Settings: src.Settings}); err == nil {
+		t.Fatal("Prepare took a secret too short to be one")
 	}
 }

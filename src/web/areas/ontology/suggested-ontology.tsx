@@ -1119,7 +1119,9 @@ export function OntologySchema({
                           <li key={m.id}>
                             <SourceLogo source={m.source} />
                             <span className="so-table">{m.table}</span>
-                            <span className="so-source">{m.label}</span>
+                            <span className="so-source" title={m.label}>
+                              {m.label}
+                            </span>
                           </li>
                         ))}
                       </ul>

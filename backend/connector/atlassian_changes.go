@@ -1,0 +1,86 @@
+package connector
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// atlassianFollowed are the tables a change read follows: issues and
+// their comments and links by the issues' last update, and pages by their
+// last edit. Projects, users and spaces are few and read in full.
+var atlassianFollowed = map[string]bool{"issues": true, "issue_comments": true, "issue_links": true, "pages": true}
+
+// atlassianCursor is where a change read begins: the followed tables'
+// rows updated from Since, which every read moves to its own start.
+type atlassianCursor struct {
+	Since  time.Time `json:"since"`
+	Tables []string  `json:"tables"`
+}
+
+func atlassianCursorAt(since time.Time, tables []Table) (json.RawMessage, error) {
+	c := atlassianCursor{Since: since, Tables: []string{}}
+	for _, t := range tables {
+		c.Tables = append(c.Tables, t.Name)
+	}
+	return json.Marshal(c)
+}
+
+func (k *atlassianKind) Capture(_ Source, table string) Capture {
+	if atlassianFollowed[table] {
+		return CaptureCursor
+	}
+	return CaptureFull
+}
+
+func (k *atlassianKind) Start(_ context.Context, _ Source, tables []Table) (Start, error) {
+	cursor, err := atlassianCursorAt(timeCursor(time.Now()), tables)
+	return Start{Cursor: cursor}, err
+}
+
+// Changes writes what changed in the followed tables since the cursor:
+// the issues updated since, each with its comments and links as they are
+// now (jiraChanges), and the pages edited since with their documents
+// (confluenceChanges). A table the cursor doesn't follow is reset and read
+// in full. Deletions aren't seen here: an issue or page deleted, trashed
+// or moved out of the projects or spaces read waits for the reconcile.
+func (k *atlassianKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
+	next := timeCursor(time.Now())
+	var prev atlassianCursor
+	if err := json.Unmarshal(cursor, &prev); err != nil || prev.Since.IsZero() {
+		return nil, fmt.Errorf("decode atlassian change cursor: %w", ErrCursorExpired)
+	}
+	s, err := k.settings(src)
+	if err != nil {
+		return nil, err
+	}
+	follow := map[string]bool{}
+	for _, t := range tables {
+		switch {
+		case !slices.Contains(prev.Tables, t.Name):
+			w.Reset(t.Name, "the table has no change cursor yet")
+		case atlassianFollowed[t.Name]:
+			follow[t.Name] = true
+		}
+	}
+	c, err := k.client(s, src.Secret)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := c.myself(ctx); err != nil {
+		return nil, err
+	}
+	if s.Jira != nil && (follow["issues"] || follow["issue_comments"] || follow["issue_links"]) {
+		if err := c.jiraChanges(ctx, *s.Jira, prev.Since, follow, w); err != nil {
+			return nil, err
+		}
+	}
+	if s.Confluence != nil && follow["pages"] {
+		if err := c.confluenceChanges(ctx, *s.Confluence, prev.Since, w); err != nil {
+			return nil, err
+		}
+	}
+	return atlassianCursorAt(next, tables)
+}
