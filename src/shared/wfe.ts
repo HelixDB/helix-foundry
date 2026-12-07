@@ -769,7 +769,8 @@ export type AtlassianConnectorConfig = {
 /**
  * v1Microsoft365ConnectorConfig: the customer's own Entra app registration,
  * which reads the tenant through Microsoft Graph under its application
- * permissions.
+ * permissions, and, with Teams on, the teams its Teams package was added to
+ * under that package's resource-specific consent.
  */
 export type Microsoft365ConnectorConfig = {
   // The directory (tenant) ID, or one of the tenant's domains.
@@ -782,6 +783,10 @@ export type Microsoft365ConnectorConfig = {
   sites?: string[];
   // Read every user's OneDrive too.
   oneDrive?: boolean;
+  // Read Microsoft Teams too: each channel's messages and replies, a
+  // Markdown document per channel and UTC day ("Teams conversations").
+  // Changing it syncs in full; off empties that set but keeps it.
+  teams?: boolean;
 };
 /** v1DatabaseConnectorConfig: PostgreSQL, MySQL and SQL Server. */
 export type DatabaseConnectorConfig = {

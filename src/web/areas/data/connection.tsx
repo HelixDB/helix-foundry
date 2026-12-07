@@ -261,14 +261,23 @@ function details(
         label: "OneDrive",
         value: config.microsoft365.oneDrive ? "Every user’s" : "Not read",
       },
-      // Hosted, a grant of it gives someone restricted only the files
-      // shared with them (Settings › Access › Source permissions).
+      {
+        label: "Teams",
+        value: config.microsoft365.teams
+          ? "The teams the app was added to"
+          : "Not read",
+      },
+      // Hosted, a grant of it gives someone restricted only the files,
+      // teams and channels shared with them (Settings › Access › Source
+      // permissions).
       ...(LOCAL
         ? []
         : [
             {
               label: "Permissions",
-              value: "Follows file sharing in Microsoft 365",
+              value: config.microsoft365.teams
+                ? "Follows file sharing and team and channel membership in Microsoft 365"
+                : "Follows file sharing in Microsoft 365",
             },
           ]),
     );

@@ -1,10 +1,17 @@
 import type { ReactNode } from "react";
-import { Copy } from "lucide-react";
+import { Copy, Download } from "lucide-react";
 import { LOCAL } from "../../../shared/deployment";
 import { Button } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { noTlsLabel, type ConnectionForm, type CredentialKind } from "./model";
 import type { SignInKind } from "./sign-ins";
+import {
+  TEAMS_APP_NAME,
+  TEAMS_PACKAGE_FILE,
+  TEAMS_RSC,
+  isClientId,
+  teamsPackage,
+} from "./teams-package";
 
 // How to make a read-only credential for each kind, shown above its form
 // (S3's policies to paste sit with its role and key fields).
@@ -402,15 +409,15 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
-  microsoft365: () => (
+  microsoft365: (form) => (
     <ol>
       <li>
         In the{" "}
         <External href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade">
           Microsoft Entra admin center
         </External>
-        , open Identity › Applications › <strong>App registrations</strong> and
-        click <strong>New registration</strong>. Name it “Helix Foundry”, keep{" "}
+        , open Entra ID › <strong>App registrations</strong> and click{" "}
+        <strong>New registration</strong>. Name it “Helix Foundry”, keep{" "}
         <strong>Accounts in this organizational directory only</strong>, leave
         the redirect URI blank and click <strong>Register</strong>. Copy its{" "}
         <strong>Application (client) ID</strong> and{" "}
@@ -421,11 +428,18 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         <strong>Add a permission</strong> › <strong>Microsoft Graph</strong> ›{" "}
         <strong>Application permissions</strong> and add{" "}
         <code>Sites.Read.All</code>, <code>Files.Read.All</code>,{" "}
-        <code>User.Read.All</code> and <code>GroupMember.Read.All</code>. Then
-        click <strong>Grant admin consent for</strong> your organization (a
-        Global or Privileged Role Administrator can). To read only some sites,
-        add <code>Sites.Selected</code> in place of <code>Sites.Read.All</code>,
-        grant the app read access to each site, and list them below.
+        <code>User.Read.All</code> and <code>GroupMember.Read.All</code>
+        {form.kind === "microsoft365" && form.teams && (
+          <>
+            , and for Teams <code>Team.ReadBasic.All</code> (it lists the teams’
+            names only)
+          </>
+        )}
+        . Then click <strong>Grant admin consent for</strong> your organization
+        (a Global or Privileged Role Administrator can). To read only some
+        sites, add <code>Sites.Selected</code> in place of{" "}
+        <code>Sites.Read.All</code>, grant the app read access to each site, and
+        list them below.
       </li>
       <li>
         Under <strong>Certificates &amp; secrets</strong> ›{" "}
@@ -434,10 +448,21 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         <strong>Value</strong> (shown once) into Client secret value. Before it
         expires, add a new one and paste it here.
       </li>
+      {form.kind === "microsoft365" && form.teams && (
+        <TeamsSteps clientId={form.clientId} />
+      )}
       <li>
         Foundry reads the sites’ document libraries and lists, and with OneDrive
         on every user’s OneDrive. Each PDF (up to 3 MiB), Office document (as a
         PDF) and Markdown or text file becomes a document.
+        {form.kind === "microsoft365" && form.teams && (
+          <>
+            {" "}
+            With Teams on, it reads the last 90 days of each channel the app is
+            in, and each channel’s day of messages and replies becomes a
+            document in Teams conversations.
+          </>
+        )}
       </li>
     </ol>
   ),
@@ -817,6 +842,88 @@ export function SignInGuide({
   return (
     <div className="span2 muted small connection-guide">
       {signInGuides[kind](installUrl)}
+    </div>
+  );
+}
+
+/**
+ * The Teams steps of a Microsoft 365 guide: download the Teams package the
+ * client ID names, upload it, and add it to each team and private or
+ * shared channel to read. Adding it grants the package's resource-specific
+ * consent on that team or channel, which a team owner or admin can give.
+ */
+function TeamsSteps({ clientId }: { clientId: string }) {
+  const ready = isClientId(clientId);
+  return (
+    <>
+      <li>
+        Download the Teams package of this app, which Foundry builds from its
+        client ID. It asks, for each team it is added to, for{" "}
+        {TEAMS_RSC.map((name, i) => (
+          <span key={name}>
+            {i ? (i === TEAMS_RSC.length - 1 ? " and " : ", ") : ""}
+            <code>{name}</code>
+          </span>
+        ))}
+        , and posts nothing.
+        <span className="connection-guide-action">
+          <Button
+            icon={Download}
+            disabled={!ready}
+            onClick={() => {
+              const url = URL.createObjectURL(
+                new Blob([teamsPackage(clientId) as BlobPart], {
+                  type: "application/zip",
+                }),
+              );
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = TEAMS_PACKAGE_FILE;
+              a.click();
+              setTimeout(() => URL.revokeObjectURL(url), 0);
+            }}
+          >
+            Download Teams package
+          </Button>
+          {!ready && <small> Enter the application (client) ID first.</small>}
+        </span>
+      </li>
+      <li>
+        Upload it in the{" "}
+        <External href="https://admin.teams.microsoft.com/policies/manage-apps">
+          Teams admin center
+        </External>{" "}
+        (Teams apps › Manage apps › Actions › <strong>Upload new app</strong>),
+        or in Teams under Apps › Manage your apps ›{" "}
+        <strong>Upload a custom app</strong> where your organization allows it.
+      </li>
+      <li>
+        Add <strong>{TEAMS_APP_NAME}</strong> to each team to read (the team’s
+        ••• › Manage team › Apps), and to each private or shared channel to read
+        in it (the channel’s ••• › Manage channel › Apps: select it and click{" "}
+        <strong>Add</strong>). Test the connection to see which teams and
+        channels it is in.
+      </li>
+    </>
+  );
+}
+
+/**
+ * What turning Teams on asks of a Microsoft 365 connection made without it,
+ * shown while editing one with Teams on: the permission to list the teams,
+ * then the Teams package's steps.
+ */
+export function TeamsGuide({ clientId }: { clientId: string }) {
+  return (
+    <div className="span2 muted small connection-guide">
+      <ol>
+        <li>
+          In the app registration’s <strong>API permissions</strong>, add the
+          Microsoft Graph application permission <code>Team.ReadBasic.All</code>{" "}
+          and grant admin consent.
+        </li>
+        <TeamsSteps clientId={clientId} />
+      </ol>
     </div>
   );
 }

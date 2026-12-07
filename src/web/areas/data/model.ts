@@ -1052,6 +1052,8 @@ export type ConnectionForm =
       sites: string;
       // Every user's OneDrive too.
       oneDrive: boolean;
+      // Microsoft Teams too, through the app's Teams package.
+      teams: boolean;
     };
 
 export function emptyForm(kind: CredentialKind): ConnectionForm {
@@ -1149,6 +1151,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         clientSecret: "",
         sites: "",
         oneDrive: false,
+        teams: false,
       };
   }
 }
@@ -1308,6 +1311,7 @@ export function formFromConfig(
         clientId: m.clientId || "",
         sites: (m.sites || []).join("\n"),
         oneDrive: !!m.oneDrive,
+        teams: !!m.teams,
       };
     }
     default:
@@ -1561,6 +1565,7 @@ export function toConfig(
           clientSecret: form.clientSecret.trim(),
           sites: form.sites.split(/\s+/).filter(Boolean),
           oneDrive: form.oneDrive,
+          teams: form.teams,
         },
       };
   }
@@ -1815,6 +1820,7 @@ export function sourceSummary(c: Connector): string {
         ? `${sites.length} sites`
         : sites.join(", ") || "Every site",
       m.oneDrive && "OneDrive",
+      m.teams && "Teams",
     ]
       .filter(Boolean)
       .join(" · ");

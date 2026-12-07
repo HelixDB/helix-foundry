@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
@@ -35,8 +36,9 @@ import (
 // client-credentials grant, under the application permissions its admin
 // granted with admin consent. It reads the SharePoint sites the app may
 // read (all of them, or the ones the settings name), their document
-// libraries and lists, every user's OneDrive when the settings ask, and the
-// directory's users and groups.
+// libraries and lists, every user's OneDrive when the settings ask, the
+// directory's users and groups, and, with Teams on, the teams the
+// customer's Teams package was added to (microsoft365_teams.go).
 var (
 	_ PassKind     = (*m365Kind)(nil)
 	_ ChangeReader = (*m365Kind)(nil)
@@ -122,6 +124,13 @@ var m365ForeignKeys = map[string][]ForeignKey{
 	"group_members": {foreignKey("group_id", "groups", "group_id")},
 }
 
+// m365CompositeKeys are the keys of the tables keyed by two columns.
+var m365CompositeKeys = map[string][]string{
+	"group_members":   {"group_id", "member_id"},
+	"team_members":    {"team_id", "user_id"},
+	"channel_members": {"channel_id", "user_id"},
+}
+
 // The document streams: each site's document libraries' files, and each
 // user's OneDrive's when the settings ask, in two formats each. A file's
 // document's external id is its file_id.
@@ -173,13 +182,15 @@ func (k *m365Kind) DisplayName() string { return "Microsoft 365" }
 // Microsoft365Settings are a Microsoft 365 connector's settings: the
 // customer's Entra app registration (its tenant and client IDs; the client
 // secret is the credential), the sites it reads (site URLs or Graph site
-// ids; none reads every site the app may), and whether it reads every
-// user's OneDrive.
+// ids; none reads every site the app may), whether it reads every user's
+// OneDrive, and whether it reads Microsoft Teams. Teams is left out when
+// off, so a connection stored before it keeps its settings byte for byte.
 type Microsoft365Settings struct {
 	TenantID string   `json:"tenant_id"`
 	ClientID string   `json:"client_id"`
 	Sites    []string `json:"sites"`
 	OneDrive bool     `json:"one_drive"`
+	Teams    bool     `json:"teams,omitempty"`
 }
 
 // Prepare checks the IDs, the client secret's shape and each site, without
@@ -194,7 +205,7 @@ func (k *m365Kind) Prepare(src Source) (json.RawMessage, error) {
 	decoder := json.NewDecoder(bytes.NewReader(orEmpty(src.Settings)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s); err != nil {
-		return nil, invalid("this connector takes only its tenant ID, client ID, client secret, sites and whether it reads OneDrive")
+		return nil, invalid("this connector takes only its tenant ID, client ID, client secret, sites, and whether it reads OneDrive and Teams")
 	}
 	s.TenantID, s.ClientID = strings.ToLower(strings.TrimSpace(s.TenantID)), strings.ToLower(strings.TrimSpace(s.ClientID))
 	if !m365TenantRE.MatchString(s.TenantID) {
@@ -270,12 +281,19 @@ func (k *m365Kind) Hint(secret string) string {
 	return secret[:3] + "…"
 }
 
-// Streams are the sites' files, and the OneDrives' when the settings read them.
+// Streams are the sites' files, the OneDrives' when the settings read them,
+// and Teams' conversations when they read Teams.
 func (k *m365Kind) Streams(src Source) []Stream {
 	streams := []Stream{m365FilesStream, m365FileTextsStream}
 	var s Microsoft365Settings
-	if json.Unmarshal(src.Settings, &s) == nil && s.OneDrive {
+	if json.Unmarshal(src.Settings, &s) != nil {
+		return streams
+	}
+	if s.OneDrive {
 		streams = append(streams, m365OneDriveStream, m365OneDriveTextsStream)
+	}
+	if s.Teams {
+		streams = append(streams, m365TeamsStream)
 	}
 	return streams
 }
@@ -372,6 +390,11 @@ func (c *m365Client) tokenRefusal(answer *oauth2.RetrieveError) error {
 // retries is refused with when to try again; no answer is
 // errM365Unreachable.
 func (c *m365Client) do(ctx context.Context, method, target string, payload []byte) (int, http.Header, []byte, error) {
+	return c.send(ctx, method, target, payload, nil)
+}
+
+// send is do with extra headers on every attempt, such as Teams' Prefer.
+func (c *m365Client) send(ctx context.Context, method, target string, payload []byte, extra http.Header) (int, http.Header, []byte, error) {
 	switch {
 	case strings.HasPrefix(target, "/"):
 		target = c.k.graph + target
@@ -391,7 +414,12 @@ func (c *m365Client) do(ctx context.Context, method, target string, payload []by
 		if err != nil {
 			return 0, nil, nil, err
 		}
-		req.Header = http.Header{"Authorization": {"Bearer " + token}, "Accept": {"application/json"}}
+		req.Header = extra.Clone()
+		if req.Header == nil {
+			req.Header = http.Header{}
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Accept", "application/json")
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -486,11 +514,16 @@ func (c *m365Client) get(ctx context.Context, target, what, need string, out any
 // list, a null item, or a nextLink that is the page asked for, fails the
 // read: ending early would publish a partial table.
 func (c *m365Client) pages(ctx context.Context, target, what, need string, each func(item json.RawMessage) error) (string, error) {
+	return c.pagesWith(ctx, target, what, need, nil, each)
+}
+
+// pagesWith is pages with extra headers on every page's request.
+func (c *m365Client) pagesWith(ctx context.Context, target, what, need string, extra http.Header, each func(item json.RawMessage) error) (string, error) {
 	for page := 0; ; page++ {
 		if page == m365MaxPages {
 			return "", fmt.Errorf("microsoft365 %s: more than %d pages", what, m365MaxPages)
 		}
-		status, _, body, err := c.do(ctx, http.MethodGet, target, nil)
+		status, _, body, err := c.send(ctx, http.MethodGet, target, nil, extra)
 		if err != nil {
 			return "", err
 		}
@@ -1015,6 +1048,9 @@ func (c *m365Client) columns(ctx context.Context, li m365List) (m365List, error)
 // (GroupMember.Read.All). A permission the app lacks makes its tables
 // unavailable, saying which to grant. With OneDrive on, the app must read
 // the users, whose OneDrives it lists, and their files (Files.Read.All).
+// With Teams on, it must list the teams (Team.ReadBasic.All), and the
+// teams and channels its Teams package is missing from are warnings
+// (discoverTeams).
 func (k *m365Kind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -1060,14 +1096,25 @@ func (k *m365Kind) Discover(ctx context.Context, src Source) (Discovery, error) 
 	if !c.settings.OneDrive {
 		why["drives"], why["files"] = l.sitesWhy, l.sitesWhy
 	}
-	d := saasDiscovery(m365Objects, func(name string) bool { return why[name] == "" }, m365ForeignKeys)
+	objects, foreignKeys := m365Objects, m365ForeignKeys
+	var warnings []string
+	if c.settings.Teams {
+		if warnings, err = c.discoverTeams(ctx); err != nil {
+			return Discovery{}, err
+		}
+		objects, foreignKeys = slices.Concat(m365Objects, m365TeamsObjects), maps.Clone(m365ForeignKeys)
+		maps.Copy(foreignKeys, m365TeamsForeignKeys)
+	}
+	d := saasDiscovery(objects, func(name string) bool { return why[name] == "" }, foreignKeys)
+	d.Warnings = warnings
 	for i, u := range d.Unavailable {
 		d.Unavailable[i].Reason = why[u.Name]
 	}
 	for i, t := range d.Tables {
-		if t.Name == "group_members" {
-			d.Tables[i].PrimaryKey = []string{"group_id", "member_id"}
+		if key, ok := m365CompositeKeys[t.Name]; ok {
+			d.Tables[i].PrimaryKey = key
 		}
+		d.Tables[i].Windowed = WindowedTable("microsoft365", t.Name)
 	}
 	for _, li := range l.lists {
 		d.Tables = append(d.Tables, li.table)
@@ -1122,7 +1169,7 @@ func (k *m365Kind) SyncPass(ctx context.Context, src Source, tables []Table, row
 		return written, err
 	}
 	fixed := map[string]bool{}
-	for _, o := range m365Objects {
+	for _, o := range slices.Concat(m365Objects, m365TeamsObjects) {
 		fixed[o.name] = true
 	}
 	withLists := slices.ContainsFunc(tables, func(t Table) bool { return !fixed[t.Name] })
@@ -1194,6 +1241,11 @@ func (k *m365Kind) SyncPass(ctx context.Context, src Source, tables []Table, row
 			if err := c.listItems(ctx, li, rows[t.Name]); err != nil {
 				return written, err
 			}
+		}
+	}
+	if slices.ContainsFunc(m365TeamsObjects, func(o saasTable) bool { return rows[o.name] != nil }) {
+		if err := c.syncTeams(ctx, rows, docs); err != nil {
+			return written, err
 		}
 	}
 	return written, nil
