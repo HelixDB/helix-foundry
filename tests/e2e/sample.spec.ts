@@ -225,6 +225,13 @@ test("says it is sample data, and its link back to the tour shows every step don
   await page.goto("/ask");
   await expect(page).toHaveURL(/\/ask\/[^/]+$/);
   await expect(production).toContainText("0 of 2");
+  // The page beside the rail and the sidebar is under 1100px wide, so it
+  // starts minimised: open it.
+  const toggle = production.getByRole("button", {
+    name: /^Getting into production/,
+  });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
   await expect(
     production.getByRole("link", { name: "New ontology" }),
   ).toHaveAttribute("href", "/ontology/new");
