@@ -611,19 +611,8 @@ GRANT SELECT ON SCHEMA::dbo TO foundry_readonly;`}</pre>
         Database User, choose Password, and give it a read-only role: the
         built-in role <code>readAnyDatabase</code>, or under Specific
         Privileges, <code>read</code> on each database to read. Then, under IP
-        Access List, click Add IP Address and add{" "}
-        {LOCAL
-          ? "this computer’s public address"
-          : EGRESS_IPS.length
-            ? EGRESS_IPS.map((ip, i) => (
-                <span key={ip}>
-                  {i > 0 && ", "}
-                  <code>{ip}</code>
-                </span>
-              ))
-            : "Helix’s outbound address"}
-        . On Clusters, click Connect, choose Drivers and copy the connection
-        string.
+        Access List, click Add IP Address and add <HelixAddresses /> On
+        Clusters, click Connect, choose Drivers and copy the connection string.
       </p>
       <p>On your own server, run this in mongosh, replacing the database:</p>
       <pre>{`use admin
@@ -703,14 +692,7 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
       </p>
       {!LOCAL && EGRESS_IPS.length > 0 && (
         <p>
-          If a network policy limits the account, allow{" "}
-          {EGRESS_IPS.map((ip, i) => (
-            <span key={ip}>
-              {i > 0 && ", "}
-              <code>{ip}</code>
-            </span>
-          ))}
-          .
+          If a network policy limits the account, allow <HelixAddresses />
         </p>
       )}
     </>
@@ -801,22 +783,8 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_r
           <strong>Data access</strong> › <strong>Network and security</strong> ›{" "}
           <strong>Edit</strong>; a cluster’s <strong>Actions</strong> ›{" "}
           <strong>Modify publicly accessible setting</strong>) and add an
-          inbound rule for port 5439 to its VPC security group
-          {!LOCAL && EGRESS_IPS.length > 0 ? (
-            <>
-              {" "}
-              from{" "}
-              {EGRESS_IPS.map((ip, i) => (
-                <span key={ip}>
-                  {i > 0 && ", "}
-                  <code>{ip}/32</code>
-                </span>
-              ))}
-            </>
-          ) : (
-            <> from Helix’s outbound address</>
-          )}
-          .
+          inbound rule for port 5439 to its VPC security group from{" "}
+          <HelixAddresses cidr />
         </p>
         <p>
           A table without a cursor column is read in full on every sync, which a
@@ -905,14 +873,7 @@ GRANT SELECT ON CATALOG main TO \`${who}\`;`}</pre>
         </p>
         {!LOCAL && EGRESS_IPS.length > 0 && (
           <p>
-            If an IP access list limits the workspace, allow{" "}
-            {EGRESS_IPS.map((ip, i) => (
-              <span key={ip}>
-                {i > 0 && ", "}
-                <code>{ip}</code>
-              </span>
-            ))}
-            .
+            If an IP access list limits the workspace, allow <HelixAddresses />
           </p>
         )}
       </>
@@ -950,16 +911,7 @@ GRANT SELECT ON SCHEMA SALES TO FOUNDRY;`}</pre>
           <strong>
             Allow specific IP addresses and IP ranges (in addition to BTP)
           </strong>{" "}
-          and add{" "}
-          {EGRESS_IPS.length
-            ? EGRESS_IPS.map((ip, i) => (
-                <span key={ip}>
-                  {i > 0 && ", "}
-                  <code>{ip}</code>
-                </span>
-              ))
-            : "Helix’s outbound address"}
-          .
+          and add <HelixAddresses />
         </p>
       )}
       <p>
