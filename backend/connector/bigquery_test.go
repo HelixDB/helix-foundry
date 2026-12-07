@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -250,19 +251,12 @@ func (f *bigqueryFake) page(id string, at int) (int, string) {
 		rows = append(rows, map[string]any{"f": cells})
 	}
 	answer := map[string]any{"jobReference": ref, "jobComplete": true, "schema": map[string]any{"fields": job.fields},
-		"rows": rows, "totalRows": cmpOr(f.totalRows, strconv.Itoa(len(job.rows)))}
+		"rows": rows, "totalRows": cmp.Or(f.totalRows, strconv.Itoa(len(job.rows)))}
 	if end < len(job.rows) {
 		answer["pageToken"] = strconv.Itoa(end)
 	}
 	body, _ := json.Marshal(answer)
 	return http.StatusOK, string(body)
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 var bqTableRE = regexp.MustCompile("FROM `acme-foundry`\\.`([^`]+)`\\.`([^`]+)`")

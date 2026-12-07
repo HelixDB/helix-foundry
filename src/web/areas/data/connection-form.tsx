@@ -1996,7 +1996,7 @@ export function ConnectionForm({
                       </small>
                     </label>
                   )}
-                  {method && (
+                  {method && form.kind !== "clickhouse" && (
                     <div className="span2 selection-row">
                       <label className="checkbox">
                         <input

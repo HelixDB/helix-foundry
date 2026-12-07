@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -552,7 +553,7 @@ func (k *mongodbKind) mongodbSeeds(ctx context.Context, u mongodbURI) ([]string,
 	if !u.srv {
 		return u.hosts, u, nil
 	}
-	name, service := u.hosts[0], cmpOr(u.srvServiceName, "mongodb")
+	name, service := u.hosts[0], cmp.Or(u.srvServiceName, "mongodb")
 	_, records, err := k.lookupSRV(ctx, service, "tcp", name)
 	if err != nil || len(records) == 0 {
 		return nil, u, refused(err, "found no SRV record _%s._tcp.%s; check the host in the connection string (Atlas: Connect › Drivers)", service, name)
@@ -584,9 +585,9 @@ func (k *mongodbKind) mongodbSeeds(ctx context.Context, u mongodbURI) ([]string,
 			value := vs[len(vs)-1]
 			switch strings.ToLower(key) {
 			case "authsource":
-				u.authSource = cmpOr(u.authSource, value)
+				u.authSource = cmp.Or(u.authSource, value)
 			case "replicaset":
-				u.replicaSet = cmpOr(u.replicaSet, value)
+				u.replicaSet = cmp.Or(u.replicaSet, value)
 			case "loadbalanced":
 				if u.loadBalanced == nil {
 					if err := u.option(key, value); err != nil {
@@ -612,13 +613,6 @@ func mongodbSRVTargetOK(name, target string) bool {
 	return strings.HasSuffix(target, "."+name)
 }
 
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
 // connect opens a client for s and pings the primary, so a failure is
 // worded before any read. The seeds are checked against the guard first,
 // for a clear refusal; the driver's dials go through it too, members the
@@ -640,7 +634,7 @@ func (k *mongodbKind) connect(ctx context.Context, s MongoDBSettings, u mongodbU
 		SetConnectTimeout(10 * time.Second).SetMaxPoolSize(4)
 	if u.user != "" {
 		opts.SetAuth(options.Credential{Username: u.user, Password: password, PasswordSet: true,
-			AuthSource: cmpOr(u.authSource, cmpOr(u.database, defaultAuthSource(u.authMechanism))), AuthMechanism: u.authMechanism})
+			AuthSource: cmp.Or(u.authSource, u.database, defaultAuthSource(u.authMechanism)), AuthMechanism: u.authMechanism})
 	}
 	if u.replicaSet != "" {
 		opts.SetReplicaSet(u.replicaSet)

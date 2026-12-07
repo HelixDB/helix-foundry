@@ -110,13 +110,6 @@ func TestOraclePrepare(t *testing.T) {
 	}
 }
 
-func must(b []byte, err error) []byte {
-	if err != nil {
-		panic(err)
-	}
-	return b
-}
-
 func TestOracleNames(t *testing.T) {
 	for in, want := range map[string]string{
 		"sales": "SALES", `"Sales"`: "Sales", "my table": "my table", "a$b#c": "A$B#C", "1abc": "1abc", `"`: `"`, `""`: "",

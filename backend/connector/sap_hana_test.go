@@ -77,8 +77,6 @@ func TestSAPHanaPrepare(t *testing.T) {
 	}
 }
 
-func mustJSONString(t *testing.T, v any) string { return string(mustJSON(t, v)) }
-
 // Every setting a test can't use is refused before anything is dialed,
 // worded for the customer.
 func TestSAPHanaPrepareRefusals(t *testing.T) {

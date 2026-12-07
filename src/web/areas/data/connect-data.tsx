@@ -166,9 +166,7 @@ const titles = Object.fromEntries(
     ...warehouseChoices,
     ...fileChoices,
     ...agentChoices,
-  ].map(
-    ([kind, title]) => [kind, title],
-  ),
+  ].map(([kind, title]) => [kind, title]),
 ) as Record<ConnectorKindName, string>;
 function logo(kind: string, theme: Theme) {
   const { url, wordmark, Icon } = sourceMark(kind, theme);
