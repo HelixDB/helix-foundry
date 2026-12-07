@@ -439,7 +439,7 @@ func TestMongoDBFailure(t *testing.T) {
 // Change stream failures: a resume point the oplog dropped asks for a full
 // read, with why on the connector's page; others are the connection's.
 func TestMongoDBStreamFailure(t *testing.T) {
-	for _, code := range []int32{mongodbHistoryLost, mongodbChangeStreamFatal, mongodbInvalidResume} {
+	for _, code := range []int32{mongodbHistoryLost, mongodbChangeStreamFatal, mongodbInvalidResume, mongodbBadResumeToken, mongodbKeyStringError} {
 		err := mongodbStreamFailure(mongo.CommandError{Code: code}, "shop")
 		var lost *PositionLostError
 		if !errors.Is(err, ErrCursorExpired) || !errors.As(err, &lost) || !strings.Contains(lost.Reason, "resume point for shop") {

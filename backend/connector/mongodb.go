@@ -693,6 +693,10 @@ const (
 	mongodbHistoryLost       = 286
 	mongodbChangeStreamFatal = 280
 	mongodbInvalidResume     = 260
+	// A stored token MongoDB can't read at all: its _data isn't a string,
+	// or isn't a key string.
+	mongodbBadResumeToken = 40647
+	mongodbKeyStringError = 50811
 	// mongodbNotReplicated is $changeStream on a standalone server.
 	mongodbNotReplicated = 40573
 )

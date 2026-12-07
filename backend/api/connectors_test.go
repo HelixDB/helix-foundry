@@ -1261,6 +1261,50 @@ func TestSQLServerConnectorConfig(t *testing.T) {
 	}
 }
 
+// A MongoDB connector's password comes out of its connection string, or its
+// password field, which wins, and is kept byte for byte; neither the stored
+// settings nor the config rebuilt from them hold it. Atlas's placeholder
+// left in the string is refused, and change_streams is Discover's alone.
+func TestMongoDBConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	config := func(m *foundryv1.MongoDBConnectorConfig) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Mongodb{Mongodb: m}}
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, config(&foundryv1.MongoDBConnectorConfig{
+		ConnectionString: "mongodb+srv://reader: p%40ss @cluster0.abcde.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0",
+		Databases:        []string{"shop"}, Tables: []string{"shop.orders"}, CursorFields: map[string]string{"shop.orders": "updatedAt"},
+		ChangeStreams: true,
+	}))
+	if err != nil || kind.Name() != "mongodb" || kind.DisplayName() != "MongoDB" || secretless || src.Secret != " p@ss " ||
+		strings.Contains(string(src.Settings), "p@ss") {
+		t.Fatalf("source = (%v, %s, %q, %v, %v)", kind, src.Settings, src.Secret, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("mongodb", settings)
+	want := &foundryv1.MongoDBConnectorConfig{ConnectionString: "mongodb+srv://reader@cluster0.abcde.mongodb.net/", Databases: []string{"shop"},
+		Tables: []string{"shop.orders"}, CursorFields: map[string]string{"shop.orders": "updatedAt"}, SampleSize: 1000}
+	if err != nil || !proto.Equal(got.GetMongodb(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	// The password field wins over the string's.
+	if _, src, _, err := sourceFromProto(catalog, config(&foundryv1.MongoDBConnectorConfig{
+		ConnectionString: "mongodb://reader:old@db.example.com/", Password: "new"})); err != nil || src.Secret != "new" {
+		t.Fatalf("password field = (%q, %v)", src.Secret, err)
+	}
+	if _, _, _, err := sourceFromProto(catalog, config(&foundryv1.MongoDBConnectorConfig{
+		ConnectionString: "mongodb+srv://reader:<db_password>@cluster0.abcde.mongodb.net/"})); status.Code(err) != codes.InvalidArgument ||
+		!strings.Contains(status.Convert(err).Message(), "replace <db_password>") {
+		t.Fatalf("placeholder = %v", err)
+	}
+	stored, err := configToProto("mongodb", json.RawMessage(`{"uri":"mongodb://h:27017/","change_streams":true,"ca":"PEM","sample_size":200}`))
+	if err != nil || !stored.GetMongodb().GetChangeStreams() || stored.GetMongodb().GetCa() != "PEM" || stored.GetMongodb().GetSampleSize() != 200 {
+		t.Fatalf("stored = (%v, %v)", stored, err)
+	}
+}
+
 // A Snowflake connector stores its account, user, role, warehouse, scope
 // and cursor columns; its private key never comes back.
 func TestSnowflakeConnectorConfig(t *testing.T) {

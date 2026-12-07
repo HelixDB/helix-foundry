@@ -462,7 +462,9 @@ func mongodbApply(e mongodbEvent, db string, byCollection map[string]Table, w Ch
 // connection's.
 func mongodbStreamFailure(err error, db string) error {
 	codes := mongo.ErrorCodes(err)
-	if slices.Contains(codes, mongodbHistoryLost) || slices.Contains(codes, mongodbChangeStreamFatal) || slices.Contains(codes, mongodbInvalidResume) {
+	if slices.ContainsFunc(codes, func(c int) bool {
+		return slices.Contains([]int{mongodbHistoryLost, mongodbChangeStreamFatal, mongodbInvalidResume, mongodbBadResumeToken, mongodbKeyStringError}, c)
+	}) {
 		return &PositionLostError{Reason: "the oplog no longer holds the change stream's resume point for " + db + "; a sync read every collection again"}
 	}
 	return mongodbFailure(err, "read the change stream of "+db)
