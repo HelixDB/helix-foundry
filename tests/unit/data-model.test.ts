@@ -1344,7 +1344,7 @@ describe("credential forms", () => {
     });
   });
 
-  it("sends a Microsoft 365 app with its sites and OneDrive", () => {
+  it("sends a Microsoft 365 app with its sites, OneDrive and Teams", () => {
     expect(emptyForm("microsoft365")).toEqual({
       kind: "microsoft365",
       tenantId: "",
@@ -1352,6 +1352,7 @@ describe("credential forms", () => {
       clientSecret: "",
       sites: "",
       oneDrive: false,
+      teams: false,
     });
     // A site id holds commas, so sites are one per line.
     const site =
@@ -1364,6 +1365,7 @@ describe("credential forms", () => {
         clientSecret: " abC8Q~secret \n",
         sites: `https://contoso.sharepoint.com/sites/sales\n\n ${site} `,
         oneDrive: true,
+        teams: true,
       }),
     ).toEqual({
       microsoft365: {
@@ -1372,6 +1374,7 @@ describe("credential forms", () => {
         clientSecret: "abC8Q~secret",
         sites: ["https://contoso.sharepoint.com/sites/sales", site],
         oneDrive: true,
+        teams: true,
       },
     });
     expect(toConfig(emptyForm("microsoft365"))).toEqual({
@@ -1381,6 +1384,7 @@ describe("credential forms", () => {
         clientSecret: "",
         sites: [],
         oneDrive: false,
+        teams: false,
       },
     });
     // An edit's blank secret is sent blank, so the WFE keeps the stored one.
@@ -1391,6 +1395,7 @@ describe("credential forms", () => {
         clientSecret: "",
         sites: ["https://contoso.sharepoint.com/sites/sales", site],
         oneDrive: true,
+        teams: true,
       },
     });
     expect(edit).toEqual({
@@ -1400,6 +1405,7 @@ describe("credential forms", () => {
       clientSecret: "",
       sites: `https://contoso.sharepoint.com/sites/sales\n${site}`,
       oneDrive: true,
+      teams: true,
     });
     expect(toConfig(edit)).toEqual({
       microsoft365: {
@@ -1408,6 +1414,7 @@ describe("credential forms", () => {
         clientSecret: "",
         sites: ["https://contoso.sharepoint.com/sites/sales", site],
         oneDrive: true,
+        teams: true,
       },
     });
     expect(formFromConfig("microsoft365", { microsoft365: {} })).toEqual(
@@ -1420,11 +1427,11 @@ describe("credential forms", () => {
     expect(suggestedName(edit)).toBe("Microsoft 365");
     // It connects with the customer's own app only.
     expect(signInConfig(edit)).toBeUndefined();
-    const summary = (sites?: string[], oneDrive?: boolean) =>
+    const summary = (sites?: string[], oneDrive?: boolean, teams?: boolean) =>
       sourceSummary(
         connector({
           kind: "microsoft365",
-          config: { microsoft365: { sites, oneDrive } },
+          config: { microsoft365: { sites, oneDrive, teams } },
         }),
       );
     expect(summary()).toBe("Every site");
@@ -1433,6 +1440,7 @@ describe("credential forms", () => {
       "https://contoso.sharepoint.com/sites/a",
     );
     expect(summary(["a", "b", "c"], true)).toBe("3 sites · OneDrive");
+    expect(summary([], false, true)).toBe("Every site · Teams");
   });
 
   it("sends a Databuddy key with its websites and days of history", () => {

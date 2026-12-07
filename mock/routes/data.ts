@@ -721,6 +721,7 @@ function responseConfig(
         clientSecret: "",
         sites: settings.microsoft365.sites || [],
         oneDrive: !!settings.microsoft365.oneDrive,
+        teams: !!settings.microsoft365.teams,
       },
     };
   if ("google" in settings)

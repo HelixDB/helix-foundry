@@ -209,7 +209,7 @@ func WindowedTable(kind, table string) bool {
 		return table == "events" || table == "daily_event_counts"
 	case "github":
 		return table == "pull_request_reviews"
-	case "slack":
+	case "slack", "microsoft365":
 		return table == "messages" || table == "channel_days"
 	case "google":
 		return table == "calendar_events" || table == "event_attendees"
