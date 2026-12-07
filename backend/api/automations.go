@@ -60,7 +60,7 @@ func (c automationCaller) actor() foundrymodel.FoundryAutomationActor {
 // FOUNDRY_AUTOMATIONS_DISABLED, when off.
 func (s *Service) automationCallerOf(ctx context.Context, workspaceID string) (automationCaller, error) {
 	if workspaceID != "" && !s.deps.Cfg.Foundry.Automations.Enabled {
-		return automationCaller{}, foundryPrecondition(workspaceID, "FOUNDRY_AUTOMATIONS_DISABLED", "workflows aren't available here")
+		return automationCaller{}, foundryPrecondition(workspaceID, "FOUNDRY_AUTOMATIONS_DISABLED", "agents aren't available here")
 	}
 	return s.personCallerOf(ctx, workspaceID)
 }
@@ -74,11 +74,11 @@ func (s *Service) personCallerOf(ctx context.Context, workspaceID string) (autom
 		return automationCaller{}, status.Error(codes.InvalidArgument, "workspace_id is required")
 	}
 	if _, ok := access.GranteeFrom(ctx); ok {
-		return automationCaller{}, status.Error(codes.PermissionDenied, "workflows are people's: sign in to Foundry")
+		return automationCaller{}, status.Error(codes.PermissionDenied, "agents are people's: sign in to Foundry")
 	}
 	a := actor(ctx)
 	if (a.Source != ports.SourceUser && a.Source != ports.SourceMCP) || a.UserID == "" || a.ServiceCredentialID != "" {
-		return automationCaller{}, status.Error(codes.PermissionDenied, "workflows are people's: sign in to Foundry")
+		return automationCaller{}, status.Error(codes.PermissionDenied, "agents are people's: sign in to Foundry")
 	}
 	c := automationCaller{userID: a.UserID, site: a.Source == ports.SourceUser}
 	if s.deps.People != nil {
@@ -124,7 +124,7 @@ func automationWrite(workspaceID, what string, err error) error {
 		return refused
 	}
 	if errors.Is(err, foundrystore.ErrNotFound) {
-		return status.Error(codes.NotFound, "workflow not found")
+		return status.Error(codes.NotFound, "agent not found")
 	}
 	return status.Errorf(codes.Internal, "%s: %v", what, err)
 }
@@ -231,7 +231,7 @@ func (s *Service) ListFoundryAutomations(ctx context.Context, req *foundryv1.Lis
 	}
 	list, err := s.deps.DB.ListFoundryAutomations(ctx, req.GetWorkspaceId())
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list workflows: %v", err)
+		return nil, status.Errorf(codes.Internal, "list agents: %v", err)
 	}
 	out := &foundryv1.ListFoundryAutomationsResponse{CanCreate: true, Email: !s.deps.Cfg.Host.Local,
 		Automations: make([]*foundryv1.FoundryAutomation, 0, len(list))}
@@ -241,7 +241,7 @@ func (s *Service) ListFoundryAutomations(ctx context.Context, req *foundryv1.Lis
 	}
 	ontologies, err := s.deps.DB.ListFoundryAutomationOntologies(ctx, req.GetWorkspaceId(), ids)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list the workflows' ontologies: %v", err)
+		return nil, status.Errorf(codes.Internal, "list the agents' ontologies: %v", err)
 	}
 	for _, a := range list {
 		p := automationToProto(a, c, false)
@@ -254,7 +254,7 @@ func (s *Service) ListFoundryAutomations(ctx context.Context, req *foundryv1.Lis
 	from := statsFrom(time.Now(), zone, int(days))
 	stats, err := s.deps.DB.FoundryAutomationRunStats(ctx, req.GetWorkspaceId(), from)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "count the workflows' runs: %v", err)
+		return nil, status.Errorf(codes.Internal, "count the agents' runs: %v", err)
 	}
 	// The actions a run's Assistant steps left waiting are its owner's, in
 	// their own thread: only they, and owners and admins, count them, as
@@ -326,9 +326,9 @@ func (s *Service) automationOf(ctx context.Context, workspaceID, id string) (*fo
 	a, err := s.deps.DB.GetFoundryAutomation(ctx, workspaceID, id)
 	switch {
 	case errors.Is(err, foundrystore.ErrNotFound):
-		return nil, status.Error(codes.NotFound, "workflow not found")
+		return nil, status.Error(codes.NotFound, "agent not found")
 	case err != nil:
-		return nil, status.Errorf(codes.Internal, "read the workflow: %v", err)
+		return nil, status.Errorf(codes.Internal, "read the agent: %v", err)
 	}
 	return a, nil
 }
@@ -354,7 +354,7 @@ func (s *Service) GetFoundryAutomation(ctx context.Context, req *foundryv1.GetFo
 func (s *Service) automationOntologies(ctx context.Context, a *foundrymodel.FoundryAutomation) ([]*foundryv1.FoundryAutomationOntology, error) {
 	all, err := s.deps.DB.ListFoundryAutomationOntologies(ctx, a.WorkspaceID, []string{a.ID})
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list the workflow's ontologies: %v", err)
+		return nil, status.Errorf(codes.Internal, "list the agent's ontologies: %v", err)
 	}
 	var workflowIDs []string
 	for _, o := range all[a.ID] {
@@ -364,7 +364,7 @@ func (s *Service) automationOntologies(ctx context.Context, a *foundrymodel.Foun
 	}
 	latest, err := s.deps.DB.LatestFoundryWorkflowAssessments(ctx, workflowIDs)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "read the workflow's assessments: %v", err)
+		return nil, status.Errorf(codes.Internal, "read the agent's assessments: %v", err)
 	}
 	return automationOntologiesToProto(all[a.ID], latest), nil
 }
@@ -418,7 +418,7 @@ func (s *Service) CreateFoundryAutomation(ctx context.Context, req *foundryv1.Cr
 	case err == nil:
 		return &foundryv1.FoundryAutomationResponse{Automation: automationToProto(existing, c, true)}, nil
 	case !errors.Is(err, foundrystore.ErrNotFound):
-		return nil, status.Errorf(codes.Internal, "look up the workflow: %v", err)
+		return nil, status.Errorf(codes.Internal, "look up the agent: %v", err)
 	}
 	_, spec, err := s.automationSpec(ctx, ws, req.GetSpecJson())
 	if err != nil {
@@ -431,12 +431,12 @@ func (s *Service) CreateFoundryAutomation(ctx context.Context, req *foundryv1.Cr
 		// The same click again won the race.
 		raced, lookupErr := s.deps.DB.GetFoundryAutomationByClientToken(ctx, ws, c.userID, token)
 		if lookupErr != nil {
-			return nil, status.Errorf(codes.Internal, "look up the workflow: %v", lookupErr)
+			return nil, status.Errorf(codes.Internal, "look up the agent: %v", lookupErr)
 		}
 		return &foundryv1.FoundryAutomationResponse{Automation: automationToProto(raced, c, true)}, nil
 	}
 	if err != nil {
-		return nil, automationWrite(ws, "create the workflow", err)
+		return nil, automationWrite(ws, "create the agent", err)
 	}
 	stored, err := s.automationOf(ctx, ws, a.ID)
 	if err != nil {
@@ -497,7 +497,7 @@ func (s *Service) UpdateFoundryAutomation(ctx context.Context, req *foundryv1.Up
 	}
 	a, err := s.deps.DB.UpdateFoundryAutomation(ctx, ws, req.GetId(), c.userID, req.GetExpectedRevision(), u)
 	if err != nil {
-		return nil, automationWrite(ws, "update the workflow", err)
+		return nil, automationWrite(ws, "update the agent", err)
 	}
 	return &foundryv1.FoundryAutomationResponse{Automation: automationToProto(a, c, true)}, nil
 }
@@ -508,7 +508,7 @@ func (s *Service) DeleteFoundryAutomation(ctx context.Context, req *foundryv1.De
 		return nil, err
 	}
 	if err := s.deps.DB.DeleteFoundryAutomation(ctx, req.GetWorkspaceId(), req.GetId(), c.actor()); err != nil {
-		return nil, automationWrite(req.GetWorkspaceId(), "delete the workflow", err)
+		return nil, automationWrite(req.GetWorkspaceId(), "delete the agent", err)
 	}
 	return &emptypb.Empty{}, nil
 }
@@ -520,7 +520,7 @@ func (s *Service) ApproveFoundryAutomation(ctx context.Context, req *foundryv1.A
 		return nil, err
 	}
 	if !c.site {
-		return nil, status.Error(codes.PermissionDenied, "a workflow's owner approves it in Foundry, never through an agent")
+		return nil, status.Error(codes.PermissionDenied, "an agent's owner approves it in Foundry, never through another agent")
 	}
 	if req.GetExpectedRevision() < 1 {
 		return nil, status.Error(codes.InvalidArgument, "expected_revision is required")
@@ -553,7 +553,7 @@ func (s *Service) approveAutomation(ctx context.Context, workspaceID, userID, id
 	}
 	a, err := s.deps.DB.ApproveFoundryAutomation(ctx, workspaceID, id, userID, revision, firstFire(spec, time.Now()))
 	if err != nil {
-		return nil, automationWrite(workspaceID, "approve the workflow", err)
+		return nil, automationWrite(workspaceID, "approve the agent", err)
 	}
 	s.trackAutomation(ctx, a, spec)
 	return a, nil
@@ -592,7 +592,7 @@ func (s *Service) PauseFoundryAutomation(ctx context.Context, req *foundryv1.Pau
 	}
 	a, err := s.deps.DB.PauseFoundryAutomation(ctx, req.GetWorkspaceId(), req.GetId(), c.actor())
 	if err != nil {
-		return nil, automationWrite(req.GetWorkspaceId(), "pause the workflow", err)
+		return nil, automationWrite(req.GetWorkspaceId(), "pause the agent", err)
 	}
 	return &foundryv1.FoundryAutomationResponse{Automation: automationToProto(a, c, true)}, nil
 }
@@ -609,11 +609,11 @@ func (s *Service) ResumeFoundryAutomation(ctx context.Context, req *foundryv1.Re
 	}
 	spec, err := automation.ParseSpec(current.Spec)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "read the workflow's spec: %v", err)
+		return nil, status.Errorf(codes.Internal, "read the agent's spec: %v", err)
 	}
 	a, err := s.deps.DB.ResumeFoundryAutomation(ctx, ws, req.GetId(), c.userID, firstFire(spec, time.Now()))
 	if err != nil {
-		return nil, automationWrite(ws, "resume the workflow", err)
+		return nil, automationWrite(ws, "resume the agent", err)
 	}
 	return &foundryv1.FoundryAutomationResponse{Automation: automationToProto(a, c, true)}, nil
 }
@@ -634,7 +634,7 @@ func (s *Service) RunFoundryAutomation(ctx context.Context, req *foundryv1.RunFo
 	}
 	spec, err := automation.ParseSpec(a.Spec)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "read the workflow's spec: %v", err)
+		return nil, status.Errorf(codes.Internal, "read the agent's spec: %v", err)
 	}
 	now := time.Now().UTC()
 	event, _ := json.Marshal(foundrymodel.FoundryAutomationEvent{Kind: "manual", At: now, ByUserID: c.userID}) // plain fields: it can't fail
@@ -644,7 +644,7 @@ func (s *Service) RunFoundryAutomation(ctx context.Context, req *foundryv1.RunFo
 		TriggerEvent: event,
 	}, spec.TriggerID(), output, foundrymodel.FoundryAutomationLimits{RunsPerDay: s.deps.Cfg.Foundry.Automations.RunsPerDay})
 	if err != nil {
-		return nil, automationWrite(ws, "run the workflow", err)
+		return nil, automationWrite(ws, "run the agent", err)
 	}
 	return &foundryv1.FoundryAutomationRunResponse{Run: automationRunToProto(run, a, c, nil)}, nil
 }

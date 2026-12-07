@@ -320,7 +320,7 @@ func TestAutomationsAreOffAndPeoples(t *testing.T) {
 	_, err := s.ListFoundryAutomations(site("user-ada"), &foundryv1.ListFoundryAutomationsRequest{WorkspaceId: "ws-1"})
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	require.Equal(t, "FOUNDRY_AUTOMATIONS_DISABLED", reasonOf(err))
-	require.Equal(t, "workflows aren't available here", status.Convert(err).Message(), "people read them as workflows")
+	require.Equal(t, "agents aren't available here", status.Convert(err).Message(), "people read them as agents")
 	s.deps.Cfg.Foundry.Automations.Enabled = true
 
 	for name, ctx := range map[string]context.Context{
@@ -333,7 +333,7 @@ func TestAutomationsAreOffAndPeoples(t *testing.T) {
 	} {
 		_, err := s.ListFoundryAutomations(ctx, &foundryv1.ListFoundryAutomationsRequest{WorkspaceId: "ws-1"})
 		require.Equal(t, codes.PermissionDenied, status.Code(err), name)
-		require.Equal(t, "workflows are people's: sign in to Foundry", status.Convert(err).Message(), name)
+		require.Equal(t, "agents are people's: sign in to Foundry", status.Convert(err).Message(), name)
 	}
 	_, err = s.ListFoundryAutomations(site("user-ada"), &foundryv1.ListFoundryAutomationsRequest{})
 	require.Equal(t, codes.InvalidArgument, status.Code(err))
@@ -504,13 +504,13 @@ func TestUpdatePauseResumeDeleteAutomation(t *testing.T) {
 		SpecJson: &moved})
 	require.NoError(t, err)
 	require.False(t, store.lastUpdate.Spec.LayoutOnly, "compared with a revision it no longer has, it is a new spec")
-	store.refuse = foundrymodel.FoundryAutomationRefusal{Reason: foundrymodel.FoundryAutomationNotOwner, Detail: "only its owner changes a workflow"}
+	store.refuse = foundrymodel.FoundryAutomationRefusal{Reason: foundrymodel.FoundryAutomationNotOwner, Detail: "only its owner changes an agent"}
 	_, err = s.UpdateFoundryAutomation(site("user-alan"), &foundryv1.UpdateFoundryAutomationRequest{WorkspaceId: "ws-1", Id: a.GetId(), ExpectedRevision: 5,
 		Name: &name})
 	// Another member lists it, so they are told why, not that it isn't there.
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	require.Equal(t, "FOUNDRY_AUTOMATION_NOT_OWNER", reasonOf(err))
-	require.Equal(t, "only its owner changes a workflow", status.Convert(err).Message())
+	require.Equal(t, "only its owner changes an agent", status.Convert(err).Message())
 
 	store.refuse = foundrymodel.FoundryAutomationRefusal{Reason: foundrymodel.FoundryAutomationNotActive, Detail: "waits"}
 	_, err = s.PauseFoundryAutomation(site("user-ada"), &foundryv1.PauseFoundryAutomationRequest{WorkspaceId: "ws-1", Id: a.GetId()})
@@ -529,10 +529,10 @@ func TestUpdatePauseResumeDeleteAutomation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "active", resumed.GetAutomation().GetStatus())
 	require.NotNil(t, store.approvedNext)
-	store.refuse = foundrymodel.FoundryAutomationRefusal{Reason: foundrymodel.FoundryAutomationNotOwner, Detail: "only its owner resumes a workflow: it runs as them"}
+	store.refuse = foundrymodel.FoundryAutomationRefusal{Reason: foundrymodel.FoundryAutomationNotOwner, Detail: "only its owner resumes an agent: it runs as them"}
 	_, err = s.ResumeFoundryAutomation(site("user-alan"), &foundryv1.ResumeFoundryAutomationRequest{WorkspaceId: "ws-1", Id: a.GetId()})
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
-	require.Equal(t, "only its owner resumes a workflow: it runs as them", status.Convert(err).Message())
+	require.Equal(t, "only its owner resumes an agent: it runs as them", status.Convert(err).Message())
 	store.refuse = nil
 
 	store.refuse = foundrymodel.FoundryAutomationRefusal{Reason: foundrymodel.FoundryAutomationNotAllowed, Detail: "not yours"}

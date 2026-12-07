@@ -384,13 +384,13 @@
   ],
   "review of a workflow's name": [
     {
-      "text": "Change the workflow “Renewals”",
+      "text": "Change the agent “Renewals”",
       "blocks": [
         {
           "type": "header",
           "text": {
             "type": "plain_text",
-            "text": "Change the workflow “Renewals”",
+            "text": "Change the agent “Renewals”",
             "emoji": true
           }
         },
@@ -399,7 +399,7 @@
           "fields": [
             {
               "type": "mrkdwn",
-              "text": "*Workflow*\nRenewals · on",
+              "text": "*Agent*\nRenewals · on",
               "verbatim": true
             },
             {
@@ -413,7 +413,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "Saves these changes to the workflow. Its steps don’t change, so this approves nothing.",
+            "text": "Saves these changes to the agent. Its steps don’t change, so this approves nothing.",
             "verbatim": true
           }
         },
@@ -448,13 +448,13 @@
   ],
   "review of a workflow's steps": [
     {
-      "text": "Set up the workflow “Weekly renewals”",
+      "text": "Set up the agent “Weekly renewals”",
       "blocks": [
         {
           "type": "header",
           "text": {
             "type": "plain_text",
-            "text": "Set up the workflow “Weekly renewals”",
+            "text": "Set up the agent “Weekly renewals”",
             "emoji": true
           }
         },
@@ -472,7 +472,7 @@
           "type": "section",
           "text": {
             "type": "mrkdwn",
-            "text": "Saves this workflow and turns it on, and the click that runs it approves its steps. You can pause or change it on its page.",
+            "text": "Saves this agent and turns it on, and the click that runs it approves its steps. You can pause or change it on its page.",
             "verbatim": true
           }
         },
@@ -481,7 +481,7 @@
           "elements": [
             {
               "type": "mrkdwn",
-              "text": "Its Founder steps spend the workspace’s workflows budget.",
+              "text": "Its Founder steps spend the workspace’s agents budget.",
               "verbatim": true
             },
             {
@@ -496,13 +496,13 @@
   ],
   "review without a name": [
     {
-      "text": "Pause the workflow “Renewals”",
+      "text": "Pause the agent “Renewals”",
       "blocks": [
         {
           "type": "header",
           "text": {
             "type": "plain_text",
-            "text": "Pause the workflow “Renewals”",
+            "text": "Pause the agent “Renewals”",
             "emoji": true
           }
         },
@@ -511,7 +511,7 @@
           "fields": [
             {
               "type": "mrkdwn",
-              "text": "*Workflow*\nRenewals · on",
+              "text": "*Agent*\nRenewals · on",
               "verbatim": true
             }
           ]

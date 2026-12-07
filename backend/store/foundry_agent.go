@@ -781,7 +781,7 @@ FROM foundry_agent_turns WHERE id=? AND `+dueFoundryAgentTurn+` FOR UPDATE`, can
 			l, pool := claim.Limits, "Founder"
 			automation := t.AutomationRunID != nil
 			if automation {
-				l, pool = claim.Automations, "workflows"
+				l, pool = claim.Automations, "agents"
 			}
 			var running int
 			var settled, reserved int64

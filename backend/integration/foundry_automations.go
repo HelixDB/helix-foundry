@@ -176,7 +176,7 @@ type FoundryAutomationDetailOutput struct {
 // workspace.
 func (s *Service) addFoundryAutomationTools(server *mcp.Server, identity *Identity) {
 	addFoundryTool(s, server, identity, tool(toolFoundryListWorkflows,
-		"List a workspace's Foundry workflows: graphs of steps Foundry runs as their owner when a schedule fires or a sync, load, upload or draft ends, "+
+		"List a workspace's Foundry agents (workflows, as these tools and their operations name them): graphs of steps Foundry runs as their owner when a schedule fires or a sync, load, upload or draft ends, "+
 			"each with its newest run. Specs are left out: "+toolFoundryGetWorkflow+" reads one."), s.ListFoundryAutomations)
 	addFoundryTool(s, server, identity, tool(toolFoundryGetWorkflow,
 		"Get one Foundry workflow with its spec and revision. "+automationSpecDoc), s.GetFoundryAutomation)
@@ -269,7 +269,7 @@ func (s *Service) FoundryAutomation(workspaceID string, a *foundryv1.FoundryAuto
 		ID: a.GetId(), WorkspaceID: workspaceID, Name: a.GetName(), Description: a.GetDescription(), Revision: a.GetRevision(),
 		OwnerUserID: a.GetOwnerUserId(), Status: a.GetStatus(), PausedReason: a.GetPausedReason(), TriggerKind: a.GetTriggerKind(),
 		NextRunAt: protoTimestamp(a.GetNextRunAt()), Failures: a.GetFailures(), CanEdit: a.GetCanEdit(), CanPause: a.GetCanPause(),
-		CanResume: a.GetCanResume(), CanRun: a.GetCanRun(), CanDelete: a.GetCanDelete(), URL: s.FoundryLink(workspaceID, "workflows", a.GetId()),
+		CanResume: a.GetCanResume(), CanRun: a.GetCanRun(), CanDelete: a.GetCanDelete(), URL: s.FoundryLink(workspaceID, "agents", a.GetId()),
 	}
 	if a.GetSpecJson() != "" {
 		out.Spec = UntrustedJSON(a.GetSpecJson())
@@ -295,7 +295,7 @@ func (s *Service) FoundryAutomationRun(workspaceID string, r *foundryv1.FoundryA
 	out := FoundryAutomationRunOutput{
 		ID: r.GetId(), AutomationID: r.GetAutomationId(), Status: r.GetStatus(), Error: r.GetError(), USDMicros: r.GetUsdMicros(), ThreadID: r.GetThreadId(),
 		CreatedAt: protoTimestamp(r.GetCreatedAt()), FinishedAt: protoTimestamp(r.GetFinishedAt()),
-		URL: s.FoundryLink(workspaceID, "workflows", r.GetAutomationId(), "runs", r.GetId()),
+		URL: s.FoundryLink(workspaceID, "agents", r.GetAutomationId(), "runs", r.GetId()),
 	}
 	if r.GetTriggerEventJson() != "" {
 		out.Trigger = UntrustedJSON(r.GetTriggerEventJson())
