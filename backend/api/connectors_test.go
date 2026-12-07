@@ -1220,6 +1220,31 @@ func TestAttioConnectorConfig(t *testing.T) {
 	}
 }
 
+// A HubSpot connector stores no settings besides its token, which never
+// comes back: the config rebuilt from what it stores is empty.
+func TestHubSpotConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	// Built here, so no scanner takes the fixture for a real token.
+	token := "pat-" + "na1-" + "test0000-0000-0000-0000-00000000abcd"
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Hubspot{
+		Hubspot: &foundryv1.HubSpotConnectorConfig{ApiKey: " " + token + "\n"}}})
+	if err != nil || kind.Name() != "hubspot" || kind.DisplayName() != "HubSpot" || secretless || src.Secret != token {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || string(settings) != `{}` || kind.Hint(src.Secret) != "…abcd" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("hubspot", settings)
+	want := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Hubspot{Hubspot: &foundryv1.HubSpotConnectorConfig{}}}
+	if err != nil || !proto.Equal(got, want) || got.GetHubspot().GetApiKey() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := kind.Prepare(connector.Source{Secret: "pat-na1-short", Settings: src.Settings}); err == nil {
+		t.Fatal("Prepare took a token that is no service key")
+	}
+}
+
 // A SQL Server connector shares the database config: Prepare fills in port
 // 1433 and schema dbo, the password never comes back, and it refuses the
 // log capture it doesn't have and a named instance it can't dial.

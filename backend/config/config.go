@@ -2046,7 +2046,7 @@ var CaptureMethods = []string{"full", "cursor", "events", "log"}
 func DefaultPlans() []PlanConfig {
 	// Free has the SaaS kinds and the pushed kinds, event sources and
 	// SharePoint Server, whose rows Helix holds.
-	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "salesforce", "atlassian", "microsoft365", "powerbi", "sharepoint_server"}
+	free := []string{"stripe", "workos", "posthog", "github", "linear", "calcom", "granola", "slack", "notion", "google", "databuddy", "attio", "events", "salesforce", "atlassian", "microsoft365", "powerbi", "hubspot", "sharepoint_server"}
 	every := append(slices.Clone(free), "postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana")
 	return []PlanConfig{
 		{Code: "free", DisplayName: "Free", Kinds: free, Sync: SyncRulesConfig{

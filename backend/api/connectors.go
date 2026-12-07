@@ -651,6 +651,8 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		settings = connector.DatabuddySettings{WebsiteIDs: d.GetWebsiteIds(), HistoryDays: int(d.GetHistoryDays())}
 	case *foundryv1.ConnectorConfig_Attio:
 		name, settings, secret = "attio", struct{}{}, strings.TrimSpace(k.Attio.GetApiKey())
+	case *foundryv1.ConnectorConfig_Hubspot:
+		name, settings, secret = "hubspot", struct{}{}, strings.TrimSpace(k.Hubspot.GetApiKey())
 	case *foundryv1.ConnectorConfig_Postgres:
 		name, settings, secret = "postgres", databaseSettings(k.Postgres), k.Postgres.GetPassword()
 	case *foundryv1.ConnectorConfig_Mysql:
@@ -870,6 +872,8 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		}}}, nil
 	case "attio":
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Attio{Attio: &foundryv1.AttioConnectorConfig{}}}, nil
+	case "hubspot":
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Hubspot{Hubspot: &foundryv1.HubSpotConnectorConfig{}}}, nil
 	case "postgres", "mysql", "sqlserver":
 		var d connector.DatabaseSettings
 		if err := json.Unmarshal(settings, &d); err != nil {
