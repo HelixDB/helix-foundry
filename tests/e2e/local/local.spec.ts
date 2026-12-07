@@ -1882,6 +1882,6 @@ test("records how much an ontology helped an agent, as a hosted Foundry does", a
     .getByRole("link", { name: "Customer contracts: its run" })
     .click();
   await expect(
-    page.getByRole("note").filter({ hasText: "Made by the agent" }),
+    page.getByRole("note").filter({ hasText: "Made by the Foundry agent" }),
   ).toContainText("Invoice check");
 });
