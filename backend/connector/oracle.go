@@ -230,15 +230,7 @@ func (s OracleSettings) tlsConfig() *tls.Config {
 	if s.DisableTLS {
 		return nil
 	}
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	if s.CA != "" {
-		pool, err := x509.SystemCertPool()
-		if err != nil {
-			pool = x509.NewCertPool()
-		}
-		pool.AppendCertsFromPEM([]byte(s.CA))
-		cfg.RootCAs = pool
-	}
+	cfg := DatabaseSettings{CA: s.CA}.tlsConfig()
 	if s.ServerCertDN != "" {
 		want, _ := parseDN(s.ServerCertDN) // Prepare checked it
 		roots := cfg.RootCAs

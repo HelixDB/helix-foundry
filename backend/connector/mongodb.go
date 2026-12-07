@@ -3,7 +3,6 @@ package connector
 import (
 	"cmp"
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
@@ -646,16 +645,8 @@ func (k *mongodbKind) connect(ctx context.Context, s MongoDBSettings, u mongodbU
 		opts.SetLoadBalanced(*u.loadBalanced)
 	}
 	if u.tlsOn() {
-		cfg := &tls.Config{MinVersion: tls.VersionTLS12}
-		if s.CA != "" {
-			pool, err := x509.SystemCertPool()
-			if err != nil {
-				pool = x509.NewCertPool()
-			}
-			pool.AppendCertsFromPEM([]byte(s.CA))
-			cfg.RootCAs = pool
-		}
-		opts.SetTLSConfig(cfg)
+		// The driver names each seed it dials as the server.
+		opts.SetTLSConfig(DatabaseSettings{CA: s.CA}.tlsConfig())
 	}
 	client, err := mongo.Connect(opts)
 	if err != nil {
