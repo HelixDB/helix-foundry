@@ -384,11 +384,12 @@ func TestSAPHanaLive(t *testing.T) {
 
 	t.Run("words a table the user may not read", func(t *testing.T) {
 		src := prepare(t, as(map[string]any{"schemas": []string{hidden}}), password)
-		if d, err := kind.Discover(ctx, src); err != nil || len(d.Tables) != 0 || len(d.Unavailable) != 1 {
-			t.Errorf("Discover %s = (%v, %+v, %v), want it unavailable", hidden, tableNames(d), d.Unavailable, err)
-		}
-		_, err := kind.Sync(ctx, src, Table{Name: hidden + ".SECRET", Columns: []Column{{Name: "ID", Type: "INTEGER"}}}, &mysqlRawRows{})
+		_, err := kind.Discover(ctx, src)
 		var refusedErr *RefusedError
+		if !errors.As(err, &refusedErr) || !strings.HasPrefix(refusedErr.Message, "the user can read no table in the schemas chosen") {
+			t.Errorf("Discover %s = %v, want no table named", hidden, err)
+		}
+		_, err = kind.Sync(ctx, src, Table{Name: hidden + ".SECRET", Columns: []Column{{Name: "ID", Type: "INTEGER"}}}, &mysqlRawRows{})
 		if !errors.As(err, &refusedErr) || !strings.Contains(refusedErr.Message, "lacks a privilege") {
 			t.Errorf("Sync = %v, want the privilege named", err)
 		}

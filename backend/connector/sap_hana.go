@@ -422,6 +422,15 @@ FROM SYS.REFERENTIAL_CONSTRAINTS WHERE `+scope+` ORDER BY SCHEMA_NAME, TABLE_NAM
 			return Discovery{}, err
 		}
 	}
+	// A user that may read nothing (its grants revoked, say) is refused,
+	// never read as a database whose every table is gone.
+	if len(tables.byName) == 0 {
+		where := "the schemas chosen"
+		if len(s.Schemas) == 0 {
+			where = "any schema"
+		}
+		return Discovery{}, refused(nil, "the user can read no table in %s; GRANT SELECT ON SCHEMA … TO the user, then test again", where)
+	}
 	d, err := tables.discovery(s.Tables)
 	if err != nil {
 		return Discovery{}, err
