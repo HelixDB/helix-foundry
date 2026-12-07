@@ -36,8 +36,8 @@ function HelixMark() {
 }
 
 /**
- * The sidebar as a column of icons, each named by its label and title (its
- * tooltip): beside the page while the open section has a panel, its own
+ * The sidebar as a column of icons, each named by its label (hidden but to
+ * screen readers) and its title (its tooltip): beside the page while the open section has a panel, its own
  * sidebar beside the rail (Shell.tsx), and in a phone's drawer beside that
  * panel, with the drawer's close button, which every link presses too (else
  * the sidebar has the sections' names: Sidebar.tsx). The mark, the
@@ -117,11 +117,11 @@ export function Rail({
                     to={n.to}
                     onClick={onClose}
                     className={cx("hf-rail-link", active && "is-active")}
-                    aria-label={n.label}
                     title={n.label}
                     aria-current={active ? "page" : undefined}
                   >
                     <n.icon size={18} aria-hidden />
+                    <span className="hf-sr-only">{n.label}</span>
                   </Link>
                 </li>
               );
@@ -140,11 +140,11 @@ export function Rail({
                   to={n.to}
                   onClick={onClose}
                   className={cx("hf-rail-link", active && "is-active")}
-                  aria-label={n.label}
                   title={n.label}
                   aria-current={active ? "page" : undefined}
                 >
                   <n.icon size={17} aria-hidden />
+                  <span className="hf-sr-only">{n.label}</span>
                 </Link>
               );
             })}

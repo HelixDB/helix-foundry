@@ -45,10 +45,11 @@ test("puts the labels beside the sidebar and the overview down the right", async
     page.getByRole("button", { name: "Keyboard shortcuts" }),
   ).toBeVisible();
 
-  // The labels are the Explorer's panel, beside the labelled sidebar, where
-  // Ontologies is current.
+  // The labels are the Explorer's panel, its own sidebar beside the rail,
+  // where Ontologies is current, under the Explorer's title.
   const nav = page.getByRole("navigation", { name: "Main navigation" });
-  await expect(nav.locator(".hf-nav-link")).toHaveCount(4);
+  await expect(page.locator(".hf-sidebar.is-rail")).toBeVisible();
+  await expect(nav.getByRole("link")).toHaveCount(4);
   await expect(nav.getByRole("link", { name: "Ontologies" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -59,6 +60,7 @@ test("puts the labels beside the sidebar and the overview down the right", async
   await expect(
     labels.getByRole("checkbox", { name: "Show Foundry internals" }),
   ).toBeVisible();
+  await expect(labels.locator(".hf-side-title")).toHaveText("Explorer");
   const sidebar = (await page.locator(".hf-sidebar").boundingBox())!;
   expect(Math.round((await labels.boundingBox())!.x)).toBe(
     Math.round(sidebar.x + sidebar.width),

@@ -14,8 +14,10 @@ import {
 // The workspace picker, the switcher and the shell's navigation: Ask, the
 // main page (Founder's, in this build), and the Explorer (an ontology's page
 // with its own panel) on the ontology last opened, and Ask's Ontology
-// picker; and the labelled sidebar on every page, Ask's threads under its
-// sections and a section's panel beside it.
+// picker; and the labelled sidebar on a section without a panel, Ask's
+// threads under its sections, and on a section with one the rail of section
+// icons, with the panel as the section's own sidebar beside it, its Back to
+// where the reader was before; and the sidebar's width.
 
 const CONTRACTS = "ont_acme_contracts";
 /** What Founder's page asks of a new chat on Customer contracts. */
@@ -341,13 +343,16 @@ test("offers a new workspace only its switcher and account until it has an ontol
   await expect(palette).toBeVisible();
 });
 
-test("shows the labelled sidebar on every page, Ask's threads under its sections and a section's panel beside it", async ({
+test("shows the labelled sidebar with Ask's threads, and the rail beside a section's own sidebar, whose Back returns", async ({
   page,
 }) => {
   await signIn(page);
   const nav = page.getByRole("navigation", { name: "Main navigation" }),
     threads = page.getByRole("region", { name: "Threads" }),
-    panel = page.locator(".hf-section-panel");
+    panel = page.locator(".hf-section-panel"),
+    rail = page.locator(".hf-sidebar.is-rail"),
+    back = panel.getByRole("link", { name: /^Back/ }),
+    title = panel.locator(".hf-side-title");
   // The main page is Ask, the sidebar's first section: each section a link
   // with its name, the open one current, and Ask's threads under them, in
   // the sidebar itself. Nothing collapses or hides it.
@@ -357,6 +362,7 @@ test("shows the labelled sidebar on every page, Ask's threads under its sections
   await expect(nav.locator('[aria-current="page"]')).toHaveText("Founder");
   await expect(threads.getByRole("link", { name: "New chat" })).toBeVisible();
   await expect(panel).toHaveCount(0);
+  await expect(rail).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /^(Hide|Show|Collapse|Expand) / }),
   ).toHaveCount(0);
@@ -388,8 +394,11 @@ test("shows the labelled sidebar on every page, Ask's threads under its sections
   }
   expect(order).toEqual(expected);
 
-  // A section with a panel shows it beside the sidebar: the Connectors
-  // explorer, and the Ontologies panel. The threads stay Ask's.
+  // A section with a panel collapses the sidebar to the rail, its links
+  // icons named as the sections, and shows the panel beside it as the
+  // section's own sidebar: the Connectors explorer, and the Ontologies
+  // panel, each under its title and a Back to where the reader was. The
+  // threads stay Ask's.
   const connectors = page
     .getByRole("navigation", { name: "Data" })
     .getByRole("link", { name: "Connectors" });
@@ -397,23 +406,70 @@ test("shows the labelled sidebar on every page, Ask's threads under its sections
   await expect(
     page.getByRole("complementary", { name: "Connectors explorer" }),
   ).toBeVisible();
+  await expect(rail).toBeVisible();
   await expect.poll(() => sectionNames(nav)).toEqual(sections);
+  await expect(nav.getByRole("link", { name: "Dashboards" })).toHaveAttribute(
+    "title",
+    "Dashboards",
+  );
   await expect(connectors).toHaveAttribute("aria-current", "page");
   await expect(nav.locator('[aria-current="page"]')).toHaveCount(0);
   await expect(threads).toHaveCount(0);
+  await expect(title).toHaveText("Connectors");
+  await expect(back).toHaveAccessibleName("Back to Founder");
+  await expect(back).toHaveAttribute("href", `/ask/${CONTRACTS}`);
+  // The rail and the section's sidebar sit side by side, as wide together
+  // as the rail and the labelled sidebar.
+  const [railBox, panelBox] = await Promise.all([
+    rail.boundingBox(),
+    panel.boundingBox(),
+  ]);
+  expect(railBox!.width).toBe(60);
+  expect(panelBox!.x).toBe(railBox!.x + railBox!.width);
+  expect(panelBox!.width).toBe(288);
   await nav.getByRole("link", { name: "Ontologies" }).click();
   await expect(
     page.getByRole("complementary", { name: "Ontologies" }),
   ).toBeVisible();
   await expect(panel).toHaveCount(1);
+  await expect(title).toHaveText("Ontologies");
+  await expect(panel.getByRole("link", { name: "New ontology" })).toBeVisible();
+  // Back returns to Connectors, whose Back is to Founder again, never to
+  // Ontologies.
+  await expect(back).toHaveAccessibleName("Back to Connectors");
+  await back.click();
+  await expect(page).toHaveURL(/\/data$/);
+  await expect(title).toHaveText("Connectors");
+  await expect(back).toHaveAccessibleName("Back to Founder");
+  await back.click();
+  await expect(page).toHaveURL(new RegExp(`/ask/${CONTRACTS}$`));
+  await expect(rail).toHaveCount(0);
+  await expect(threads.getByRole("link", { name: "New chat" })).toBeVisible();
 
-  // Settings has the sidebar too, without a panel.
+  // The Explorer, opened from an ontology's pages, goes back to them.
+  await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("link", { name: "Ontologies" })
+    .click();
+  await page
+    .getByRole("complementary", { name: "Ontologies" })
+    .getByRole("link", { name: "Explorer" })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/explore/${CONTRACTS}$`));
+  await expect(title).toHaveText("Explorer");
+  await expect(back).toHaveAccessibleName("Back to Ontologies");
+  await back.click();
+  await expect(page).toHaveURL(new RegExp(`/ontology/${CONTRACTS}$`));
+  await expect(back).toHaveAccessibleName("Back to Founder");
+
+  // Settings has the labelled sidebar too, without a panel.
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(
     page.getByRole("heading", { level: 1, name: "Settings" }),
   ).toBeVisible();
   await expect.poll(() => sectionNames(nav)).toEqual(sections);
   await expect(panel).toHaveCount(0);
+  await expect(rail).toHaveCount(0);
   await expect(threads).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "Settings", exact: true }),
@@ -619,4 +675,86 @@ test("moves the line above Ask's threads by keys and by dragging, and remembers 
   );
   await page.reload();
   await at(28);
+});
+
+test("drags and keys the sidebar's width, keeps it per browser, and gives a section's sidebar the same", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page);
+  await expect(page).toHaveURL(new RegExp(`/ask/${CONTRACTS}$`));
+  const handle = page.getByRole("separator", { name: "Resize sidebar" }),
+    sidebar = page.locator(".hf-sidebar"),
+    at = (value: number) =>
+      expect(handle).toHaveAttribute("aria-valuenow", String(value)),
+    width = async () => Math.round((await sidebar.boundingBox())!.width);
+  // It starts at 288px, between 240 and 400.
+  await at(288);
+  await expect(handle).toHaveAttribute("aria-orientation", "vertical");
+  await expect(handle).toHaveAttribute("aria-valuemin", "240");
+  await expect(handle).toHaveAttribute("aria-valuemax", "400");
+  expect(await width()).toBe(288);
+
+  // The keys move it, no further than its bounds.
+  await handle.focus();
+  await page.keyboard.press("ArrowRight");
+  await at(304);
+  await page.keyboard.press("ArrowLeft");
+  await at(288);
+  await page.keyboard.press("Shift+ArrowRight");
+  await at(352);
+  await page.keyboard.press("End");
+  await at(400);
+  await page.keyboard.press("ArrowRight");
+  await at(400);
+  await page.keyboard.press("Home");
+  await at(240);
+  await page.keyboard.press("Shift+ArrowLeft");
+  await at(240);
+  expect(await width()).toBe(240);
+
+  // The pointer drags its edge, and past a bound it stays at it.
+  const box = (await handle.boundingBox())!,
+    x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 500, y, { steps: 2 });
+  await at(240);
+  await page.mouse.move(x + 80, y, { steps: 2 });
+  await at(320);
+  await page.mouse.up();
+  await page.mouse.move(x + 120, y);
+  await at(320);
+  expect(await width()).toBe(320);
+
+  // This browser keeps it, and a section's own sidebar is as wide, its
+  // edge the same handle.
+  await page.reload();
+  await at(320);
+  await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("link", { name: "Ontologies" })
+    .click();
+  const panel = page.getByRole("complementary", { name: "Ontologies" });
+  await expect(panel).toBeVisible();
+  expect(Math.round((await panel.boundingBox())!.width)).toBe(320);
+  await at(320);
+  await handle.focus();
+  await page.keyboard.press("ArrowLeft");
+  await at(304);
+  expect(Math.round((await panel.boundingBox())!.width)).toBe(304);
+
+  // A double-click puts it back, and a stored value that makes no sense
+  // reads as the default.
+  await handle.dblclick();
+  await at(288);
+  await page.evaluate(() =>
+    localStorage.setItem("foundry.sidebar.width", "wide"),
+  );
+  await page.reload();
+  await at(288);
+  // A phone has no handle: the drawer holds the sidebar.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(handle).toBeHidden();
 });
