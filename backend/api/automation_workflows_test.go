@@ -57,7 +57,7 @@ func TestAutomationWorkflowsAreFoundrys(t *testing.T) {
 	_, err = s.DeleteFoundryWorkflow(ctx, &foundryv1.DeleteFoundryWorkflowRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: w.ID})
 	wantCode(t, err, codes.FailedPrecondition)
 	require.Equal(t, reasonWorkflowOfAutomation, reasonOf(err))
-	require.Contains(t, status.Convert(err).Message(), "once the workflow is deleted")
+	require.Contains(t, status.Convert(err).Message(), "once the agent is deleted")
 
 	// Once its automation is deleted, it is history, deleted like any.
 	w.Automation.Deleted = true
