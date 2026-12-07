@@ -30,13 +30,15 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      # MySQL on 3307 (and with GTIDs on 3309), PostgreSQL on 5433 and SQL
-      # Server on 1434, where the tests look for them.
+      # MySQL on 3307 (and with GTIDs on 3309), PostgreSQL on 5433, SQL
+      # Server on 1434 and Vitess on 33577 (vtgate's gRPC on 33575), where the
+      # tests look for them.
       - run: docker compose -f compose.test.yaml up -d --wait
       - run: go test -timeout 80m ./...
         env:
           HELIX_TEST_ROOT_DSN: root:helix@tcp(127.0.0.1:3307)/
           HELIX_TEST_SQLSERVER: 127.0.0.1:1434
+          HELIX_TEST_VITESS: 127.0.0.1
   image:
     runs-on: ubuntu-latest
     steps:

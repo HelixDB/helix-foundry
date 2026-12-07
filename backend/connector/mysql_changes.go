@@ -24,7 +24,8 @@ func (k *mysqlKind) Capture(src Source, table string) Capture {
 	return CaptureFull
 }
 
-// logsChanges reports whether changes come from the binlog: CDC is on and the plan allows it.
+// logsChanges reports whether changes come from the server's log, its binlog
+// or a Vitess VStream: CDC is on and the plan allows it.
 func logsChanges(s DatabaseSettings, src Source) bool {
 	return s.CDC != nil && src.Allows(CaptureLog)
 }
@@ -35,6 +36,9 @@ func (k *mysqlKind) Start(ctx context.Context, src Source, tables []Table) (Star
 		return Start{}, invalid("database settings are malformed")
 	}
 	if logsChanges(s, src) {
+		if gate := k.gate(s); gate != nil {
+			return k.startVStream(ctx, gate, s, src)
+		}
 		return k.startBinlog(ctx, s, src)
 	}
 	cursor, err := k.cursorChanges(ctx, s, src, tables, mysqlCursors{}, nil)
@@ -47,6 +51,9 @@ func (k *mysqlKind) Changes(ctx context.Context, src Source, tables []Table, cur
 		return nil, invalid("database settings are malformed")
 	}
 	if logsChanges(s, src) {
+		if gate := k.gate(s); gate != nil {
+			return k.vstreamChanges(ctx, gate, s, src, tables, cursor, w)
+		}
 		return k.binlogChanges(ctx, s, src, tables, cursor, w)
 	}
 	var prev mysqlCursors
@@ -85,10 +92,7 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 		return nil, connectFailure(err)
 	}
 	defer conn.Close()
-	names := make([]string, len(tables))
-	for i, t := range tables {
-		names[i] = t.Name
-	}
+	names := mysqlTableNames(tables)
 	columns, err := mysqlColumnsOf(ctx, conn, s.Database, names)
 	if err != nil {
 		return nil, connectFailure(err)

@@ -27,6 +27,9 @@ var registerMySQLDialers sync.Once
 
 type mysqlKind struct {
 	guard Guard
+	// vtgate finds a Vitess server's VStream, which takes the binlog's place
+	// for its change reads; nil finds PlanetScale's. Tests point it at a local Vitess.
+	vtgate func(DatabaseSettings) *vtgateTarget
 }
 
 func (k *mysqlKind) Name() string        { return "mysql" }
@@ -58,6 +61,9 @@ func (k *mysqlKind) open(s DatabaseSettings, password string) *sql.DB {
 	cfg.User, cfg.Passwd, cfg.DBName = s.User, password, s.Database
 	cfg.TLS = s.tlsConfig()
 	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = 10*time.Second, 30*time.Second, 30*time.Second
+	// Arguments go into the query text: Vitess (PlanetScale) reads a bound
+	// BIGINT UNSIGNED over 2^63 as negative, which finds no row by that key.
+	cfg.InterpolateParams = true
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
 		// NewConnector only fails on an invalid config, which Prepare rules out.
@@ -141,9 +147,13 @@ WHERE TABLE_SCHEMA=? ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`, []
 			return Discovery{}, err
 		}
 	}
-	// A sync needs only the tables; the binlog's settings are checked when the customer tests.
+	// A sync needs only the tables; the change log is checked when the customer tests.
 	if s.CDC != nil && !src.ForSync {
-		if err := k.checkBinlog(ctx, db, s, src); err != nil {
+		check := func() error { return k.checkBinlog(ctx, db, s, src) }
+		if gate := k.gate(s); gate != nil {
+			check = func() error { return k.checkVStream(ctx, gate, s, src) }
+		}
+		if err := check(); err != nil {
 			return Discovery{}, err
 		}
 	}
