@@ -31,7 +31,7 @@ const DOCK_PAGE = "/ontology/ont_acme_contracts";
 async function shortcut(page: Page) {
   await expect(
     page
-      .getByRole("button", { name: "Founder", exact: true })
+      .getByRole("button", { name: "Founder side chat", exact: true })
       .filter({ visible: true })
       .first(),
   ).toBeVisible();
@@ -96,7 +96,9 @@ test("loads an ontology from a card the person runs, and reports it", async ({
   await mock.configure({ agentStepMs: 100, loadStepMs: 100 });
   await signIn(page);
   await page.goto(DOCK_PAGE);
-  await page.getByRole("button", { name: "Founder", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
   await say(page, "Load Customer contracts");
   const dock = dockOf(page);
   const card = dock.getByRole("region", {
@@ -133,7 +135,9 @@ test("stays where its reader scrolled up to, until they send again", async ({
   await page.setViewportSize({ width: 1440, height: 560 });
   await signIn(page);
   await page.goto(DOCK_PAGE);
-  await page.getByRole("button", { name: "Founder", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
   const dock = dockOf(page);
   const log = dock.getByRole("log", { name: "Conversation" });
   await say(page, "Load Customer contracts");
@@ -227,7 +231,10 @@ test("sends with Enter, never past what Send refuses, and gives the focus back",
   await mock.configure({ agentStepMs: 300 });
   await signIn(page);
   await page.goto(DOCK_PAGE);
-  const opener = page.getByRole("button", { name: "Founder", exact: true });
+  const opener = page.getByRole("button", {
+    name: "Founder side chat",
+    exact: true,
+  });
   await opener.click();
   const dock = dockOf(page),
     box = dock.getByRole("textbox", { name: "Message" });

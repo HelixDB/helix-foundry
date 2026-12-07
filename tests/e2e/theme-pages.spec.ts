@@ -232,7 +232,7 @@ test("every main page in both themes", async ({ page }, info) => {
   // opened.
   await page.goto(O);
   await expect(
-    page.getByRole("button", { name: "Founder", exact: true }),
+    page.getByRole("button", { name: "Founder side chat", exact: true }),
   ).toBeVisible();
   await page.keyboard.press("ControlOrMeta+j");
   const dock = page.getByRole("complementary", { name: "Founder" });

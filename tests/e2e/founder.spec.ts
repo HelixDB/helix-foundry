@@ -33,7 +33,9 @@ async function ready(page: Page) {
   });
   await signIn(page);
   await loadContracts(page);
-  await page.getByRole("button", { name: "Founder", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
   return dockOf(page);
 }
 

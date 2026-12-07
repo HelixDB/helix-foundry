@@ -1605,7 +1605,7 @@ test("Founder sets one up from a card its person runs, in the dock", async ({
   // ⌘J, once the shell (whose Founder button it presses) is on screen.
   await expect(
     page
-      .getByRole("button", { name: "Founder", exact: true })
+      .getByRole("button", { name: "Founder side chat", exact: true })
       .filter({ visible: true })
       .first(),
   ).toBeVisible();

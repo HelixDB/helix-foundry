@@ -398,17 +398,19 @@ export function Sidebar({
               "hf-nav-link hf-dock-toggle",
               shell.assistant.open && "is-active",
             )}
-            aria-label="Founder"
+            aria-label="Founder side chat"
             aria-pressed={shell.assistant.open}
             aria-keyshortcuts={ariaAssistantShortcut}
-            title={rail ? `Founder (${assistantShortcut})` : undefined}
+            title={
+              rail ? `Founder side chat (${assistantShortcut})` : undefined
+            }
             onClick={() => {
               onClose?.();
               shell.assistant.toggle("button");
             }}
           >
             <PanelRight size={17} aria-hidden />
-            <span className="hf-nav-text">Founder</span>
+            <span className="hf-nav-text">Side chat</span>
             <kbd className="hf-nav-kbd" aria-hidden>
               {assistantShortcut}
             </kbd>

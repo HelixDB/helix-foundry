@@ -158,7 +158,9 @@ test("opens / on Founder's page, which offers the load's questions, and the thre
   // Elsewhere, the dock holds the same thread, by its written title.
   const title = "What is each customer under contract";
   await page.goto("/dashboards");
-  await page.getByRole("button", { name: "Founder", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
   const dock = dockOf(page),
     menu = dock.getByRole("button", { name: /^Threads:/ });
   await expect(menu).toHaveText(title);
@@ -202,7 +204,9 @@ test("opens a thread started in the dock, and shows no dock of its own", async (
   await mock.configure({ agentStepMs: 100, agentDeltaMs: 10 });
   await signIn(page);
   await page.goto("/dashboards");
-  await page.getByRole("button", { name: "Founder", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
   const dock = dockOf(page);
   await dock
     .getByRole("textbox", { name: "Message" })
@@ -250,7 +254,7 @@ test("opens a thread started in the dock, and shows no dock of its own", async (
   // The page is Founder: no dock, nor a way to open one.
   await expect(dockOf(page)).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Founder", exact: true }),
+    page.getByRole("button", { name: "Founder side chat", exact: true }),
   ).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+j");
   await expect(dockOf(page)).toHaveCount(0);
@@ -538,7 +542,7 @@ test("on a phone, opens a new chat, with Founder's threads in the drawer", async
   const main = page.getByRole("main");
   await expect(page.getByRole("region", { name: "Threads" })).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Founder", exact: true }),
+    page.getByRole("button", { name: "Founder side chat", exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByRole("heading", { level: 1, name: HELLO }),

@@ -1297,7 +1297,7 @@ const assistantPanel = (page: Page) =>
 
 async function openDock(page: Page) {
   await page
-    .getByRole("button", { name: "Founder", exact: true })
+    .getByRole("button", { name: "Founder side chat", exact: true })
     .filter({ visible: true })
     .first()
     .click();
