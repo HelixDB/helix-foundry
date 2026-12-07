@@ -2071,7 +2071,7 @@
   gap: 2px;
   padding: 0 10px;
 }
-.ex-context-head h2 {
+.ex-context-head h3 {
   margin: 0;
   overflow: hidden;
   font-family: var(--hf-font-sans);

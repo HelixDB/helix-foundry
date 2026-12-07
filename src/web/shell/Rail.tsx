@@ -1,5 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
-import { Search, X } from "lucide-react";
+import { PanelRight, Search, X } from "lucide-react";
 import { cx } from "../kit";
 import { useWorkspace, type ShellUser, type ShellWorkspace } from "../ui";
 import { AccountMenu } from "../areas/workspace/account-menu";
@@ -13,7 +13,12 @@ import {
   onboardingNav,
   primaryNav,
 } from "./nav";
-import { ariaShortcut, shortcut } from "./shortcut";
+import {
+  ariaAssistantShortcut,
+  ariaShortcut,
+  assistantShortcut,
+  shortcut,
+} from "./shortcut";
 import { FeedbackButton } from "./feedback";
 import { SettingsLink } from "./Sidebar";
 
@@ -31,15 +36,18 @@ function HelixMark() {
 }
 
 /**
- * The sidebar as a column of icons, in a phone's drawer beside the open
- * section's panel (beside the page, the sidebar has the sections' names:
- * Sidebar.tsx). The mark, search and the drawer's close button, which every
- * link presses too, a link per section, then the workspace, the foot's
- * sections (Connectors), Feedback, the account and settings. While the
- * workspace is onboarding it holds only the mark, the way back to the
- * onboarding, the workspace and the account; for a grantee, no search,
- * Connectors or settings, and only Analyst, Dashboards, Ontologies and the
- * Explorer.
+ * The sidebar as a column of icons, each named by its label and title (its
+ * tooltip): beside the page while the open section has a panel, its own
+ * sidebar beside the rail (Shell.tsx), and in a phone's drawer beside that
+ * panel, with the drawer's close button, which every link presses too (else
+ * the sidebar has the sections' names: Sidebar.tsx). The mark, the
+ * workspace, search, a link per section, then the foot's sections
+ * (Connectors), Feedback, the account, Founder's dock (a column's icon, as
+ * Founder's own link wears the agent's) and settings, the open section's
+ * link on a background of its own. While the workspace is onboarding it
+ * holds only the mark, the way back to the onboarding, the workspace and the
+ * account; for a grantee, no search, Connectors or settings, and only
+ * Analyst, Dashboards, Ontologies and the Explorer.
  */
 export function Rail({
   workspaces,
@@ -52,7 +60,8 @@ export function Rail({
   current: ShellWorkspace;
   user: ShellUser;
   onSwitch: (id: string) => void;
-  onClose: () => void;
+  // In a drawer: its close button, pressed by every link too.
+  onClose?: () => void;
 }) {
   const shell = useShell(),
     { onboarding, grantee } = useWorkspace(),
@@ -68,16 +77,23 @@ export function Rail({
       >
         <HelixMark />
       </Link>
-      <button
-        type="button"
-        className="hf-btn hf-btn--ghost hf-btn--md hf-btn--icon"
-        aria-label="Close navigation"
-        title="Close navigation"
-        data-autofocus
-        onClick={onClose}
-      >
-        <X size={18} aria-hidden />
-      </button>
+      {onClose && (
+        <button
+          type="button"
+          className="hf-btn hf-btn--ghost hf-btn--md hf-btn--icon"
+          aria-label="Close navigation"
+          title="Close navigation"
+          data-autofocus
+          onClick={onClose}
+        >
+          <X size={18} aria-hidden />
+        </button>
+      )}
+      <WorkspaceSwitcher
+        workspaces={workspaces}
+        current={current}
+        onSwitch={onSwitch}
+      />
       {!onboarding && !grantee && (
         <button
           type="button"
@@ -114,11 +130,6 @@ export function Rail({
         </ul>
       </nav>
       <div className="hf-rail-foot">
-        <WorkspaceSwitcher
-          workspaces={workspaces}
-          current={current}
-          onSwitch={onSwitch}
-        />
         {!onboarding && !grantee && (
           <nav aria-label="Data" className="hf-rail-foot-nav">
             {footNav.map((n) => {
@@ -141,6 +152,25 @@ export function Rail({
         )}
         <FeedbackButton compact />
         <AccountMenu user={user} current={current} collapsed />
+        {shell.assistant.available && (
+          <button
+            type="button"
+            className={cx(
+              "hf-btn hf-btn--ghost hf-btn--md hf-btn--icon hf-settings-link",
+              shell.assistant.open && "is-active",
+            )}
+            aria-label="Founder"
+            aria-pressed={shell.assistant.open}
+            aria-keyshortcuts={ariaAssistantShortcut}
+            title={`Founder (${assistantShortcut})`}
+            onClick={() => {
+              onClose?.();
+              shell.assistant.toggle("button");
+            }}
+          >
+            <PanelRight size={17} aria-hidden />
+          </button>
+        )}
         {!onboarding && !grantee && <SettingsLink />}
       </div>
     </div>

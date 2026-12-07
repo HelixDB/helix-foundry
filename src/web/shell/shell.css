@@ -1,5 +1,5 @@
-/* App shell: banner, strip, sidebar, mobile bar, command palette, activity
-   tray, toast. */
+/* App shell: banner, sidebar, rail and a section's sidebar, mobile bar,
+   command palette, toast. */
 .hf-shell {
   display: flex;
   min-height: calc(100dvh - var(--hf-shell-top));
@@ -64,7 +64,9 @@ html {
   }
 }
 
-/* Sidebar */
+/* Sidebar: the labelled one, as wide as this browser chose (Shell.tsx sets
+   --hf-sidebar-width), or the rail of section icons beside a section's own
+   sidebar. */
 .hf-sidebar {
   position: sticky;
   top: var(--hf-shell-top);
@@ -73,8 +75,46 @@ html {
   height: calc(100dvh - var(--hf-shell-top));
   border-right: 1px solid var(--hf-border);
   background: var(--hf-sidebar);
-  transition: width 180ms var(--hf-ease);
   z-index: 20;
+}
+.hf-sidebar.is-rail {
+  width: var(--hf-sidebar-collapsed);
+}
+/* The right edge of the sidebar, or of a section's, as a handle
+   (width-handle.tsx): it takes no width of its own, and shows on the border
+   while it's hovered, focused or dragged. */
+.hf-width-handle {
+  position: absolute;
+  top: 0;
+  right: -5px;
+  bottom: 0;
+  z-index: 2;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.hf-app .hf-width-handle:focus-visible {
+  outline-offset: -2px;
+}
+.hf-width-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  transition: background var(--hf-duration) var(--hf-ease);
+}
+.hf-width-handle:hover::after,
+.hf-width-handle:focus-visible::after,
+.hf-width-handle.is-dragging::after {
+  background: var(--hf-focus);
+}
+/* While it is dragged, the page under the pointer neither selects text nor
+   changes the cursor. */
+:root:has(.hf-width-handle.is-dragging) {
+  cursor: col-resize;
+  user-select: none;
 }
 .hf-sidebar-inner {
   display: flex;
@@ -111,7 +151,6 @@ html {
 .hf-brand-name span {
   font-weight: 400;
 }
-.hf-collapse,
 .hf-search-button {
   color: var(--hf-faint);
 }
@@ -486,56 +525,6 @@ html {
 .hf-user .hf-menu-popover {
   min-width: 240px;
 }
-.hf-activity-trigger {
-  position: relative;
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border: 0;
-  border-radius: var(--hf-radius);
-  background: none;
-  color: var(--hf-muted);
-  cursor: pointer;
-}
-.hf-activity-trigger:hover,
-.hf-activity-trigger.is-open {
-  background: var(--hf-hover);
-  color: var(--hf-text);
-}
-.hf-activity-trigger.is-busy {
-  color: var(--hf-info);
-}
-.hf-activity-trigger.is-busy svg {
-  animation: hf-pulse 1.6s ease-in-out infinite;
-}
-.hf-activity-count {
-  position: absolute;
-  top: 2px;
-  right: 1px;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border: 1px solid color-mix(in srgb, var(--hf-info) 45%, transparent);
-  border-radius: var(--hf-radius-pill);
-  background: var(--hf-info-soft);
-  color: var(--hf-info-text);
-  line-height: 14px;
-  font-size: 10px;
-  font-weight: 700;
-  text-align: center;
-}
-.hf-activity-alert {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--hf-danger);
-  box-shadow: 0 0 0 2px var(--hf-sidebar);
-}
 .hf-settings-link {
   flex: none;
   color: var(--hf-muted);
@@ -594,8 +583,9 @@ html {
   color: var(--hf-text);
 }
 
-/* Rail: the sidebar as a column of icons, in a phone's drawer beside the
-   open section's panel. */
+/* Rail: the sidebar as a column of icons, beside the open section's own
+   sidebar, on a desk and in a phone's drawer; the open section's link on a
+   background of its own. */
 .hf-rail {
   display: flex;
   flex-direction: column;
@@ -659,7 +649,6 @@ html {
   background: var(--hf-selected);
   color: var(--hf-accent-text);
 }
-/* The open section is marked at the rail's edge too. */
 .hf-rail-foot {
   display: flex;
   flex-direction: column;
@@ -690,7 +679,9 @@ html {
   padding: 3px;
 }
 
-/* Section panel: beside the sidebar, scrolling on its own. */
+/* A section's own sidebar, beside the rail and as wide as the sidebar: its
+   head (Back, the title and its actions), then its body, scrolling on its
+   own, then the jobs and the review nudge. */
 .hf-section-panel {
   position: sticky;
   top: var(--hf-shell-top);
@@ -698,14 +689,55 @@ html {
   display: flex;
   flex: none;
   flex-direction: column;
-  width: 280px;
+  width: var(--hf-sidebar-width);
   height: calc(100dvh - var(--hf-shell-top));
+  border-right: 1px solid var(--hf-border);
+  background: var(--hf-sidebar);
+}
+.hf-side-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  margin: 14px 0 6px;
+  padding: 0 8px 0 6px;
+}
+.hf-side-back {
+  flex: none;
+  color: var(--hf-muted);
+}
+.hf-side-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--hf-text);
+  font-family: var(--hf-font-sans);
+  font-size: var(--hf-text-md);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hf-side-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  border-right: 1px solid var(--hf-border);
-  background: var(--hf-sidebar);
+}
+.hf-side-foot {
+  display: grid;
+  flex: none;
+  gap: 6px;
+  padding: 6px 10px 12px;
+}
+.hf-side-foot:empty {
+  display: none;
 }
 /* A page panel's slot: what the page portals in lays out as the panel's
    own children. */
@@ -764,142 +796,6 @@ main.hf-main:focus {
 }
 .hf-mobile-bar {
   display: none;
-}
-
-/* Activity tray */
-.hf-tray {
-  position: fixed;
-  left: calc(var(--hf-sidebar-width) + 10px);
-  bottom: 12px;
-  z-index: 50;
-  display: flex;
-  flex-direction: column;
-  width: 400px;
-  max-height: min(620px, calc(100dvh - 24px));
-  border: 1px solid var(--hf-border);
-  border-radius: var(--hf-radius-xl);
-  background: var(--hf-raised);
-  box-shadow: var(--hf-shadow-3);
-  animation: hf-pop 160ms var(--hf-ease);
-}
-.hf-tray:focus {
-  outline: none;
-}
-.hf-tray-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  padding: 14px 14px 10px 16px;
-  border-bottom: 1px solid var(--hf-border);
-}
-.hf-tray-head h2 {
-  margin: 0;
-  color: var(--hf-text);
-  font-family: var(--hf-font-sans);
-  font-size: var(--hf-text-md);
-  font-weight: 600;
-  letter-spacing: 0;
-}
-.hf-tray-head p {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 3px 0 0;
-  color: var(--hf-muted);
-  font-size: var(--hf-text-sm);
-}
-.hf-live-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--hf-faint);
-}
-.hf-live-dot.is-on {
-  background: var(--hf-success);
-  animation: hf-pulse 2s ease-in-out infinite;
-}
-.hf-tray-body {
-  flex: 1;
-  padding: 6px 8px;
-  overflow-y: auto;
-}
-.hf-tray-body section + section {
-  margin-top: 6px;
-}
-.hf-tray-body h3 {
-  margin: 8px 8px 4px;
-  color: var(--hf-muted);
-  font-size: var(--hf-text-xs);
-  font-family: var(--hf-font-mono);
-  font-weight: 500;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-.hf-tray-body ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.hf-tray-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px;
-  border-radius: var(--hf-radius);
-  color: var(--hf-text);
-  text-decoration: none;
-}
-.hf-tray-row:hover {
-  background: var(--hf-hover);
-}
-.hf-tray-icon {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--hf-radius);
-  background: var(--hf-sunken);
-  color: var(--hf-text-2);
-}
-.hf-tray-text {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-}
-.hf-tray-text strong {
-  overflow: hidden;
-  font-size: var(--hf-text-base);
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.hf-tray-text small {
-  overflow: hidden;
-  color: var(--hf-muted);
-  font-size: var(--hf-text-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.hf-tray-text em {
-  color: var(--hf-danger-text);
-  font-style: normal;
-}
-.hf-tray-foot {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 11px;
-  border-top: 1px solid var(--hf-border);
-  color: var(--hf-text-2);
-  font-size: var(--hf-text-base);
-  font-weight: 500;
-  text-decoration: none;
-}
-.hf-tray-foot:hover {
-  background: var(--hf-hover);
-  border-radius: 0 0 var(--hf-radius-xl) var(--hf-radius-xl);
 }
 
 /* Command palette */
@@ -1216,14 +1112,6 @@ main.hf-main:focus {
     font-size: var(--hf-text-sm);
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .hf-tray {
-    left: 8px;
-    right: 8px;
-    top: 60px;
-    bottom: auto;
-    width: auto;
-    max-height: calc(100dvh - 72px);
   }
   .hf-palette {
     margin-top: 8px;

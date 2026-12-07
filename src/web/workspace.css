@@ -45,7 +45,9 @@
 
   --hf-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --hf-duration: 160ms;
-  --hf-sidebar-width: 236px;
+  /* The sidebar's width until the shell sets this browser's choice
+     (shell/sidebar-width.ts), and the rail's beside a section's sidebar. */
+  --hf-sidebar-width: 288px;
   --hf-sidebar-collapsed: 60px;
   /* The height of what sits above the shell: shell.css's .hf-banner sets it. */
   --hf-shell-top: 0px;

@@ -30,6 +30,7 @@ export const dataShell: AreaShell = {
     data: {
       kind: "component",
       label: "Connectors explorer",
+      title: "Connectors",
       component: DataExplorer,
     },
   },

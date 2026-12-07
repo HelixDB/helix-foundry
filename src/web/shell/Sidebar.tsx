@@ -58,6 +58,34 @@ const ReviewNudge = lazy(() =>
   import("../areas/reviews/nudge").then((m) => ({ default: m.ReviewNudge })),
 );
 
+/**
+ * The jobs this browser follows, then the nudge to the load with the most
+ * cards to decide: at the labelled sidebar's foot, and at a section
+ * sidebar's (Shell.tsx), so they show beside the rail too.
+ */
+export function SidebarCards() {
+  const { id, onboarding, grantee, role } = useWorkspace(),
+    watching = useWatchedJobs(id).length > 0;
+  return (
+    <>
+      {watching && (
+        <ChromeBoundary name="Jobs in progress" fallback={null}>
+          <Suspense fallback={null}>
+            <JobDock />
+          </Suspense>
+        </ChromeBoundary>
+      )}
+      {!onboarding && !grantee && canManage(role) && (
+        <ChromeBoundary name="Cards to review" fallback={null}>
+          <Suspense fallback={null}>
+            <ReviewNudge />
+          </Suspense>
+        </ChromeBoundary>
+      )}
+    </>
+  );
+}
+
 // Settings sits beside the user in the footer rather than in the section list.
 export function SettingsLink() {
   const { pathname } = useLocation(),
@@ -233,12 +261,13 @@ function SectionSplit({
   );
 }
 
-// The sidebar, on every page beside the page (and in a phone's drawer where
-// the open section has no panel: Rail.tsx): the mark and search, the
-// workspace, the sections with their names, what the open section shows
-// under them (Ask's threads), then the jobs this browser follows, the foot's
-// sections (Connectors), Feedback, the account and settings. While the
-// workspace is onboarding it holds only the mark, the workspace, the way
+// The labelled sidebar, beside the page while the open section has no panel
+// (else the rail and the section's own sidebar: Shell.tsx, Rail.tsx), and in
+// a phone's drawer likewise: the mark and search, the workspace, the
+// sections with their names, what the open section shows under them (Ask's
+// threads), then the jobs this browser follows, the foot's sections
+// (Connectors), Feedback, the account, Founder's dock and settings. While
+// the workspace is onboarding it holds only the mark, the workspace, the way
 // back to the onboarding and the account; for a grantee, no search,
 // Connectors or settings, and only Analyst, Dashboards, Ontologies and the
 // Explorer.
@@ -257,8 +286,7 @@ export function Sidebar({
   onSwitch: (id: string) => void;
 }) {
   const shell = useShell(),
-    { id, onboarding, grantee, role } = useWorkspace(),
-    watching = useWatchedJobs(id).length > 0,
+    { onboarding, grantee } = useWorkspace(),
     { pathname } = useLocation(),
     section = activeSection(pathname),
     open = onboarding ? undefined : section && sectionSidebars[section],
@@ -334,20 +362,7 @@ export function Sidebar({
           </ChromeBoundary>
         </SectionSplit>
       )}
-      {watching && (
-        <ChromeBoundary name="Jobs in progress" fallback={null}>
-          <Suspense fallback={null}>
-            <JobDock />
-          </Suspense>
-        </ChromeBoundary>
-      )}
-      {!onboarding && !grantee && canManage(role) && (
-        <ChromeBoundary name="Cards to review" fallback={null}>
-          <Suspense fallback={null}>
-            <ReviewNudge />
-          </Suspense>
-        </ChromeBoundary>
-      )}
+      <SidebarCards />
       {!onboarding && !grantee && (
         <nav aria-label="Data" className="hf-foot-nav">
           {footNav.map((n) => {
