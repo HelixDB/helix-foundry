@@ -16,24 +16,45 @@ import (
 // The items a Microsoft 365 connector shares are its documents' files, by
 // file_id: SharePoint and OneDrive share item by item, a file inheriting its
 // folder's sharing unless it was shared on its own, and Graph gives each
-// file's permissions as they apply to it, inherited ones included.
+// file's permissions as they apply to it, inherited ones included. With
+// Teams on, its teams and channels are items too, by id: a team is shared
+// with its members, a standard channel with its team's, and a private or
+// shared channel with its own. None of their ids is another's or a
+// file_id: a team's is a GUID, a channel's "19:…@thread…", a file_id
+// "<drive>:<item>" with a drive id "b!…".
 
-// m365TableRows are how each table tells its rows' file: files by file_id,
-// which is the item. users, groups and their members are the directory,
-// which every member of the tenant may read, and no guest.
+// m365TableRows are how each table tells its rows' item: files by file_id;
+// teams and their members by team_id; channels and their members by
+// channel_id, and their messages and days by their keys' "<channel>|".
+// users, groups and their members are the directory, which every member of
+// the tenant may read, and no guest.
 var m365TableRows = map[string]access.RowRule{
-	"files":         access.ItemRows("file_id"),
-	"users":         access.DirectoryRows(),
-	"groups":        access.DirectoryRows(),
-	"group_members": access.DirectoryRows(),
+	"files":           access.ItemRows("file_id"),
+	"users":           access.DirectoryRows(),
+	"groups":          access.DirectoryRows(),
+	"group_members":   access.DirectoryRows(),
+	"teams":           access.ItemRows("team_id"),
+	"team_members":    access.ItemRows("team_id"),
+	"channels":        access.ItemRows("channel_id"),
+	"channel_members": access.ItemRows("channel_id"),
+	"messages":        access.ItemPrefixRows("message_id", "|"),
+	"channel_days":    access.ItemPrefixRows("channel_day_id", "|"),
 }
 
-// TableRows is how a table tells its rows' file (m365TableRows); none for
+// TableRows is how a table tells its rows' item (m365TableRows); none for
 // sites, drives and lists, which only full readers read.
 func (k *m365Kind) TableRows(table string) access.RowRule { return m365TableRows[table] }
 
-// ItemOfDocument is a document's file: its external id is its file_id.
+// ItemOfDocument is a document's item: a file's external id is its
+// file_id, and a Teams day's "<channel>|<day>" names its channel.
 func (k *m365Kind) ItemOfDocument(doc access.DocumentRef) (string, bool) {
+	if doc.Stream == m365TeamsStream.Name {
+		channel, day, found := strings.Cut(doc.ExternalID, "|")
+		if !found || channel == "" || day == "" {
+			return "", false
+		}
+		return channel, true
+	}
 	drive, item, found := strings.Cut(doc.ExternalID, ":")
 	if !found || drive == "" || item == "" || !slices.Contains([]string{m365FilesStream.Name, m365FileTextsStream.Name,
 		m365OneDriveStream.Name, m365OneDriveTextsStream.Name}, doc.Stream) {
@@ -72,7 +93,8 @@ type m365Permission struct {
 // site no group owns, shares with no one, so only full readers read what it
 // alone is shared with. "Everyone" and "Everyone except external users" are
 // everyone. A disabled directory user is no one, however a permission names
-// them. A file gone since it was listed stays unknown.
+// them. A file gone since it was listed stays unknown. With Teams on, the
+// teams and channels are read too (teamsAudiences).
 func (k *m365Kind) Audiences(ctx context.Context, src Source) (Audiences, error) {
 	c, err := k.client(src)
 	if err != nil {
@@ -177,7 +199,75 @@ func (k *m365Kind) Audiences(ctx context.Context, src Source) (Audiences, error)
 	if err != nil {
 		return Audiences{}, err
 	}
+	if c.settings.Teams {
+		if err := r.teamsAudiences(ctx, a); err != nil {
+			return Audiences{}, err
+		}
+	}
 	return a, nil
+}
+
+// teamsAudiences adds who each team the Teams package is in, and each of
+// its channels, is shared with: a team with its members, a standard
+// channel with its team's, and a private or shared channel with its own,
+// all of them (allMembers: a shared channel's direct members and the
+// members of the teams it is shared with). Members are named as person
+// names them: a disabled user is no one, and one with no email is left
+// out. A team or channel whose members are refused (the app isn't in it)
+// or gone since it was listed stays unknown, so only full readers read it,
+// and so do all the teams when the app can't list them.
+func (s *m365Sharing) teamsAudiences(ctx context.Context, a Audiences) error {
+	l, err := s.c.teamsListing(ctx)
+	if err != nil || l.why != "" {
+		return err
+	}
+	read := func(target, what, need string) ([]Email, bool, error) {
+		var emails []Email
+		_, err := s.c.pages(ctx, target, what, need, func(raw json.RawMessage) error {
+			var m m365Member
+			if err := json.Unmarshal(raw, &m); err != nil {
+				return fmt.Errorf("microsoft365 %s: a member is malformed", what)
+			}
+			if email, ok := s.person(m.UserID, m.Email); ok {
+				emails = append(emails, email)
+			}
+			return nil
+		})
+		switch {
+		case errors.Is(err, errM365Denied), errors.Is(err, errM365Gone):
+			return nil, false, nil
+		case err != nil:
+			return nil, false, err
+		}
+		return emails, true, nil
+	}
+	teams := map[string]Audience{}
+	for _, t := range l.teams {
+		members, ok, err := read("/teams/"+m365Escape(t.ID)+"/members?$top=999", "the members of team "+t.name(), m365TeamMembersRSC)
+		if err != nil {
+			return err
+		}
+		if ok {
+			teams[t.ID] = MembersAudience(members...)
+			a.Items[t.ID] = teams[t.ID]
+		}
+	}
+	for _, ch := range l.channels {
+		if ch.standard() {
+			if audience, ok := teams[ch.team.ID]; ok {
+				a.Items[ch.ID] = audience
+			}
+			continue
+		}
+		members, ok, err := read(ch.path()+"/allMembers", "the members of channel "+ch.name(), m365ChannelMembersRSC)
+		if err != nil {
+			return err
+		}
+		if ok {
+			a.Items[ch.ID] = MembersAudience(members...)
+		}
+	}
+	return nil
 }
 
 // m365Sharing reads whom permissions name: users' emails by their directory
@@ -239,9 +329,14 @@ func (s *m365Sharing) audience(ctx context.Context, drive m365Drive, perms []m36
 					members = append(members, email)
 				}
 				continue
-			case g.Group != nil:
+			case g.Group != nil && (g.SiteUser == nil || !strings.HasSuffix(strings.ToLower(g.SiteUser.LoginName), "_o")):
 				group = g.Group.ID
 			case g.SiteUser != nil:
+				// Graph names a Microsoft 365 group's owners claim by its group
+				// too ({group: {id: <group>, displayName: "<group> Owners"},
+				// siteUser: {loginName: "…|<group>_o"}}, as a live tenant lists
+				// it on every file of the group's site): its claim says it is
+				// the owners alone.
 				login := strings.ToLower(g.SiteUser.LoginName)
 				if slices.ContainsFunc(m365Everyone, func(claim string) bool { return strings.Contains(login, claim) }) {
 					return EveryoneAudience(), nil
@@ -261,7 +356,11 @@ func (s *m365Sharing) audience(ctx context.Context, drive m365Drive, perms []m36
 					relation = m365GroupOwners
 				}
 			case g.SiteGroup != nil && drive.Owner.Group != nil:
-				name, owner := cmp.Or(g.SiteGroup.DisplayName, g.SiteGroup.LoginName), drive.Owner.Group.DisplayName
+				// Graph names a group site's drive's owner by the group's owners
+				// claim, "<group> Owners", as a live tenant does, while the
+				// site's own groups are named after the group.
+				name := cmp.Or(g.SiteGroup.DisplayName, g.SiteGroup.LoginName)
+				owner := strings.TrimSuffix(drive.Owner.Group.DisplayName, " Owners")
 				switch {
 				case owner == "":
 					continue

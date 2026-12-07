@@ -212,7 +212,7 @@ func m365Tenant(f *m365Fake) {
 			`{"@odata.type":"#microsoft.graph.group","id":"g2","displayName":"Nested"}]}`),
 		"/sites/getAllSites": m365OK(`{"value":[{"id":"` + m365TestSite + `","name":"sales","displayName":"Sales","webUrl":"https://contoso.sharepoint.com/sites/sales","createdDateTime":"2024-01-03T00:00:00Z"},` +
 			`{"id":"contoso-my.sharepoint.com,3,4","displayName":"Ada","webUrl":"https://contoso-my.sharepoint.com/personal/ada","isPersonalSite":true}]}`),
-		"/sites/" + m365TestSite + "/drives": m365OK(`{"value":[{"id":"b!sales","name":"Documents","driveType":"documentLibrary","webUrl":"https://contoso.sharepoint.com/sites/sales/Shared%20Documents","owner":{"group":{"id":"g1","displayName":"Sales"}}}]}`),
+		"/sites/" + m365TestSite + "/drives": m365OK(`{"value":[{"id":"b!sales","name":"Documents","driveType":"documentLibrary","webUrl":"https://contoso.sharepoint.com/sites/sales/Shared%20Documents","owner":{"group":{"id":"g1","displayName":"Sales Owners"}}}]}`),
 		"/drives/b!sales/root/delta": func(r *http.Request) m365Reply {
 			if r.URL.Query().Get("token") == "latest" {
 				return m365Reply{status: 200, body: m365Page(f.url+"/v1.0", nil, "", "/drives/b!sales/root/delta?token=d1")}
@@ -1002,7 +1002,7 @@ func TestMicrosoft365Audiences(t *testing.T) {
 	md := f.routes["/drives/b!sales/items/i-md/permissions"]
 	f.routes["/drives/b!sales/items/i-md/permissions"] = func(r *http.Request) m365Reply {
 		if r.URL.Query().Get("page") == "2" {
-			return perms(`{"grantedToV2":{"group":{"id":"g9"}}}`, `{"grantedToV2":{"siteUser":{"loginName":"c:0o.c|federateddirectoryclaimprovider|g1_o"}}}`,
+			return perms(`{"grantedToV2":{"group":{"id":"g9"}}}`, `{"grantedToV2":{"group":{"id":"g1","displayName":"Sales Owners"},"siteUser":{"loginName":"c:0o.c|federateddirectoryclaimprovider|g1_o"}}}`,
 				`{"grantedToV2":{"siteUser":{"loginName":"i:0#.f|membership|grace@contoso.com"}}}`)(r)
 		}
 		return md(r)
@@ -1032,7 +1032,8 @@ func TestMicrosoft365Audiences(t *testing.T) {
 	if got := members("b!sales:i-docx"); got != "ada@contoso.com grace@contoso.com owner@contoso.com x@contoso.com" {
 		t.Fatalf("MSA = %s", got)
 	}
-	// The group's owners' claim (_o) is its owners only, not its members.
+	// The group's owners' claim (_o) is its owners only, not its members,
+	// though Graph names its group too, as a live tenant does.
 	if got := members("b!sales:i-md"); got != "grace@contoso.com owner@contoso.com partner@other.com" {
 		t.Fatalf("notes = %s", got)
 	}

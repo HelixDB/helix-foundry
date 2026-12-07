@@ -18,7 +18,7 @@ import {
   installFailure,
   startSlackInstall,
 } from "../workspace/slack-api";
-import { ConnectionGuide, SignInGuide } from "./connection-guides";
+import { ConnectionGuide, SignInGuide, TeamsGuide } from "./connection-guides";
 import { FileTableDetails, S3Fields, fileSummary } from "./connection-s3";
 import {
   createConnector,
@@ -144,6 +144,7 @@ export function ConnectionForm({
   installUrl,
   returnPath,
   focusCredential = false,
+  teams = false,
   onDone,
 }: {
   kind: CredentialKind;
@@ -152,6 +153,9 @@ export function ConnectionForm({
   // Opened to enter another key: the credential field takes the focus as
   // the dialog opens (the Data area's Modal focuses data-autofocus).
   focusCredential?: boolean;
+  // A new Microsoft 365 connection starts with Teams on (the picker's
+  // Microsoft Teams card, /data?add=teams).
+  teams?: boolean;
   // The kind's S3 role setup, where role access is configured.
   setup?: S3ConnectorSetup | null;
   // Slack's setup, where a connection may read through Helix's Slack app.
@@ -190,6 +194,7 @@ export function ConnectionForm({
       const f = emptyForm(kind);
       if (f.kind === "slack" && slack && !LOCAL)
         return { ...f, credential: "app", historyDays: "90" };
+      if (f.kind === "microsoft365" && teams) return { ...f, teams: true };
       return f.kind === "s3" && roleOff ? { ...f, access: "keys" } : f;
     }),
     [name, setName] = useState(connector?.name || ""),
@@ -474,6 +479,14 @@ export function ConnectionForm({
         ) : (
           !editing && <ConnectionGuide form={form} />
         )}
+        {editing &&
+          form.kind === "microsoft365" &&
+          form.teams &&
+          !(
+            stored &&
+            "microsoft365" in stored &&
+            stored.microsoft365.teams
+          ) && <TeamsGuide clientId={form.clientId} />}
         {account && (
           <p className="span2 muted small">
             {accountLine(connector!)}. Sign it in again from its page to change
@@ -902,6 +915,28 @@ export function ConnectionForm({
                   <small>
                     Every user’s OneDrive too: its files, and its PDFs, Office
                     and text files as documents in OneDrive sets.
+                  </small>
+                </span>
+              </label>
+            </div>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.teams}
+                  onChange={(e) => {
+                    const teams = e.target.checked;
+                    setForm((f) => ({ ...f, teams }) as Form);
+                    setDirty(true);
+                  }}
+                />
+                <span>
+                  Microsoft Teams
+                  <small>
+                    The channels of each team the app’s Teams package is added
+                    to: their messages and replies, and each channel’s day as a
+                    document in Teams conversations. Changing it syncs again in
+                    full.
                   </small>
                 </span>
               </label>
