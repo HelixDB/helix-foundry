@@ -59,8 +59,8 @@ message FoundryCatalogPlan {
 // ConnectorKind is one type of Helix Foundry data source.
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
-  // google, databuddy, attio, salesforce, atlassian, microsoft365, postgres,
-  // mysql, s3, sqlserver, snowflake or events.
+  // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
+  // postgres, mysql, s3, sqlserver, snowflake or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -432,6 +432,30 @@ message EventSourceField {
 }
 
 // ConnectorConfig is a connector's settings. Write-only fields come back empty.
+// PowerBIConnectorConfig reads Power BI semantic models as the customer's
+// own Entra app registration (a service principal, signed in with its
+// client secret) through the Power BI REST API: the models of the
+// workspaces the app was added to, each model table's rows through DAX
+// queries (Execute Queries), and the models and their measures (with their
+// DAX, never evaluated) as two tables of their own. Every sync reads every
+// table in full, at most once an hour.
+message PowerBIConnectorConfig {
+  // The app registration's directory (tenant) ID, or one of the tenant's domains.
+  string tenant_id = 1;
+  // The app registration's application (client) ID.
+  string client_id = 2;
+  // A client secret's value, from the app registration's Certificates &
+  // secrets; write-only.
+  string client_secret = 3;
+  // The workspaces read, by ID (or their address in Power BI); none reads
+  // every workspace the app is in.
+  repeated string workspaces = 4;
+  // Tables to sync, as the connection names them
+  // (<model>__<model id's first 8>.<table>, semantic_models, measures);
+  // empty means every table.
+  repeated string tables = 5;
+}
+
 message ConnectorConfig {
   oneof kind {
     StripeConnectorConfig stripe = 1;
@@ -457,6 +481,7 @@ message ConnectorConfig {
     AtlassianConnectorConfig atlassian = 23;
     Microsoft365ConnectorConfig microsoft365 = 19;
     SharePointServerConnectorConfig sharepoint_server = 24;
+    PowerBIConnectorConfig powerbi = 32;
   }
 }
 

@@ -1376,6 +1376,40 @@ func TestAtlassianConnectorConfig(t *testing.T) {
 // A Microsoft 365 connector stores its IDs, sites and OneDrive switch,
 // normalized; its client secret never comes back, and its target is the
 // tenant and app the secret is sent for.
+func TestPowerBIConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	const secret = "pBi8Q~0123456789abcdefghijklmnopqrstuv"
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Powerbi{
+		Powerbi: &foundryv1.PowerBIConnectorConfig{TenantId: "Contoso.onmicrosoft.com", ClientId: "00000000-0000-0000-0000-0000000000B1",
+			ClientSecret: " " + secret + "\n", Workspaces: []string{"https://app.powerbi.com/groups/AAAAAAAA-0000-0000-0000-000000000001/list"},
+			Tables: []string{"semantic_models"}}}})
+	if err != nil || kind.Name() != "powerbi" || kind.DisplayName() != "Power BI" || secretless || src.Secret != secret {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	want := `{"tenant_id":"contoso.onmicrosoft.com","client_id":"00000000-0000-0000-0000-0000000000b1",` +
+		`"workspaces":["aaaaaaaa-0000-0000-0000-000000000001"],"tables":["semantic_models"]}`
+	if err != nil || string(settings) != want || kind.Hint(src.Secret) != "pBi…" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("powerbi", settings)
+	wantConfig := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Powerbi{Powerbi: &foundryv1.PowerBIConnectorConfig{
+		TenantId: "contoso.onmicrosoft.com", ClientId: "00000000-0000-0000-0000-0000000000b1",
+		Workspaces: []string{"aaaaaaaa-0000-0000-0000-000000000001"}, Tables: []string{"semantic_models"}}}}
+	if err != nil || !proto.Equal(got, wantConfig) || got.GetPowerbi().GetClientSecret() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if target, err := kind.(connector.Targeted).Target(settings); err != nil || target != "contoso.onmicrosoft.com/00000000-0000-0000-0000-0000000000b1" {
+		t.Fatalf("target = %q, %v", target, err)
+	}
+	if floor := kind.(connector.IntervalFloor).MinInterval(src); floor != time.Hour {
+		t.Fatalf("floor = %s", floor)
+	}
+	if _, err := configToProto("powerbi", json.RawMessage(`{"workspaces":1}`)); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+}
+
 func TestMicrosoft365ConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	const secret = "abC8Q~0123456789abcdefghijklmnopqrstuv"
