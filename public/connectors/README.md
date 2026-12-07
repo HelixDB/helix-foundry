@@ -103,6 +103,11 @@ Brand guidelines: https://brand.databricks.com/Styleguide/Guide/
 Source: https://github.com/simple-icons/simple-icons
 License: https://creativecommons.org/publicdomain/zero/1.0/
 
+ClickHouse mark from Simple Icons v16.35.0 (CC0), its bars in near-black #151515 for light backgrounds; `clickhouse-dark.svg` fills them with ClickHouse's brand yellow #FFCC01, as ClickHouse shows the mark on dark backgrounds.
+Brand guidelines: https://clickhouse.com/legal/trademark-policy
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
 Dark variants (`<name>-dark.svg`,Dark variants (`<name>-dark.svg`, shown in the dark theme by `logoUrl` in `src/web/kit/SourceLogo.tsx`): the same artwork with its near-black or dark-blue parts made white, as the brands show on dark backgrounds. `planetscale-dark.svg` fills the mark with white, `mysql-wordmark-dark.svg` makes the blue wordmark white and keeps the orange dolphin, `posthog-dark.svg` makes the black hedgehog white, and `github-dark.svg`, `calcom-dark.svg`, `granola-dark.svg`, `slack-dark.svg` (its aubergine) `notion-dark.svg` and `attio-dark.svg` make the mark white, and `databuddy-dark.svg` is Databuddy's own white logomark.
 
 SharePoint Server has no logo file: Microsoft's SharePoint mark is not under a licence that lets Foundry draw it (Simple Icons carried it only under Microsoft's Fluent UI assets licence, and dropped Microsoft's marks in 13.0.0), so `src/web/kit/SourceLogo.tsx` draws Lucide's Server icon for it.

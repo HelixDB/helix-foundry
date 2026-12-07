@@ -774,6 +774,17 @@ function responseConfig(
         ...settings.sapHana,
       },
     };
+  if ("clickhouse" in settings)
+    return {
+      clickhouse: {
+        password: "",
+        databases: [],
+        tables: [],
+        cursorColumns: {},
+        keyColumns: {},
+        ...settings.clickhouse,
+      },
+    };
   if ("snowflake" in settings)
     return {
       snowflake: {
@@ -1619,7 +1630,8 @@ export const dataRoutes: MockRoute[] = [
               c.kind === "mysql" ||
               c.kind === "sqlserver" ||
               c.kind === "oracle" ||
-              c.kind === "sap_hana"
+              c.kind === "sap_hana" ||
+              c.kind === "clickhouse"
                 ? "password"
                 : c.kind === "github" || c.kind === "notion"
                   ? "token"

@@ -882,6 +882,57 @@ GRANT SELECT ON SCHEMA SALES TO FOUNDRY;`}</pre>
       </ol>
     </>
   ),
+  clickhouse: () => (
+    <>
+      <p>
+        Helix reads through ClickHouse’s HTTP interface, over HTTPS on port
+        8443. On ClickHouse Cloud, select your service, click{" "}
+        <strong>Connect</strong> and choose <strong>HTTPS</strong>: paste the
+        URL its <code>curl</code> example shows as the host.
+      </p>
+      <p>
+        Then make a read-only user, in the Cloud console’s SQL console or{" "}
+        <code>clickhouse-client</code>, replacing the database and password
+        (Cloud asks for at least 12 characters, mixing cases, digits and
+        symbols):
+      </p>
+      <pre>{`CREATE USER foundry_reader IDENTIFIED BY 'choose-a-Long-password-1'
+  SETTINGS readonly = 2;
+GRANT SELECT ON analytics.* TO foundry_reader;`}</pre>
+      <p>
+        The grant lets it only read. <code>readonly = 2</code> refuses writes
+        and lets Helix set how ClickHouse writes its answers, which{" "}
+        <code>readonly = 1</code> refuses. Helix reads tables, not views: a
+        materialized view’s rows are read from the table it writes to.
+      </p>
+      <p>
+        ClickHouse keeps no key unique. A ReplacingMergeTree, Collapsing,
+        Summing or Aggregating table is read with <code>FINAL</code>, one row
+        per sorting key, which is its key. Any other table is read as it is,
+        without a key, unless you name its key columns under Connection options.
+        To read a large keyed table’s changes instead of all of it on every
+        sync, name a cursor column, a <code>DateTime</code> or number its
+        application sets on every write; rows deleted since are found when Helix
+        next reads the table in full. Every sync wakes an idle Cloud service.
+      </p>
+      {!LOCAL && (
+        <p>
+          A server of your own needs its <code>https_port</code> on, with a
+          certificate for its host name: paste your CA under Connection options
+          if a public one didn’t sign it, or choose No TLS for port 8123, which
+          sends the password unencrypted.
+        </p>
+      )}
+      <DatabaseReach />
+      {!LOCAL && (
+        <p>
+          On ClickHouse Cloud, the service’s IP access list is under its{" "}
+          <strong>Settings</strong> › <strong>Security</strong>: click{" "}
+          <strong>Add IPs</strong> to allow Helix’s.
+        </p>
+      )}
+    </>
+  ),
   s3: () => (
     <>
       <p>

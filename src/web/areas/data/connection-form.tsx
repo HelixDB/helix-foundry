@@ -210,6 +210,8 @@ export function ConnectionForm({
                         ? stored.sapHana.tables
                         : "bigquery" in stored
                           ? stored.bigquery.tables
+                          : "clickhouse" in stored
+                            ? stored.clickhouse.tables
                   : "s3" in stored
                     ? stored.s3.tables
                     : undefined)) ||
@@ -303,7 +305,7 @@ export function ConnectionForm({
   const keyFocus = focusCredential ? { "data-autofocus": "" } : {};
   const label = connectorLabel(kind),
     // A database with Connection options: encryption and its certificate.
-    database = isDatabase(kind) || kind === "oracle",
+    database = isDatabase(kind) || kind === "oracle" || kind === "clickhouse",
     choice = hasTableChoice(kind),
     secretHint = connector?.secretHint;
   const value = (key: string) => String((form as Record<string, unknown>)[key]);
@@ -1528,6 +1530,72 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "clickhouse" && (
+          <>
+            <label className="span2">
+              Host
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="abc123.eu-west-1.aws.clickhouse.cloud"
+                value={form.host}
+                onChange={(e) => update("host", e.target.value)}
+              />
+              <small className="muted">
+                Its host name, or the HTTPS URL ClickHouse Cloud’s Connect
+                shows.
+              </small>
+            </label>
+            <label>
+              Port
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                autoComplete="off"
+                placeholder={form.tls === "disable" ? "8123" : "8443"}
+                value={form.port}
+                onChange={(e) => update("port", e.target.value)}
+              />
+            </label>
+            <label>
+              Username
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="foundry_reader"
+                value={form.user}
+                onChange={(e) => update("user", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Password
+              <input
+                type="password"
+                autoComplete="off"
+                required={credentialRequired}
+                placeholder={
+                  editing ? "Leave blank to keep the stored password" : ""
+                }
+                {...keyFocus}
+                value={form.password}
+                onChange={(e) => update("password", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Databases (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every database the user can read"
+                value={form.databases}
+                onChange={(e) => update("databases", e.target.value)}
+              />
+            </label>
+          </>
+        )}
         {form.kind === "s3" && (
           <S3Fields
             form={form}
@@ -1693,7 +1761,8 @@ export function ConnectionForm({
               )}
               {(form.kind === "postgres" ||
                 form.kind === "mysql" ||
-                form.kind === "sqlserver") && (
+                form.kind === "sqlserver" ||
+                form.kind === "clickhouse") && (
                 <>
                   <label className="span2">
                     Encryption
@@ -1722,6 +1791,45 @@ export function ConnectionForm({
                         onChange={(e) => update("ca", e.target.value)}
                       />
                     </label>
+                  )}
+                  {form.kind === "clickhouse" && (
+                    <>
+                      <label className="span2">
+                        Key columns (optional)
+                        <textarea
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder="analytics.events event_id"
+                          value={form.keyColumns}
+                          onChange={(e) => update("keyColumns", e.target.value)}
+                        />
+                        <small className="muted">
+                          One table and the columns that tell its rows apart per
+                          line. ClickHouse keeps no key unique: a
+                          ReplacingMergeTree or other merging table is read with{" "}
+                          <code>FINAL</code> and keyed by its sorting key; name
+                          one for any other table to follow its changes.
+                        </small>
+                      </label>
+                      <label className="span2">
+                        Cursor columns (optional)
+                        <textarea
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder="analytics.events updated_at"
+                          value={form.cursorColumns}
+                          onChange={(e) =>
+                            update("cursorColumns", e.target.value)
+                          }
+                        />
+                        <small className="muted">
+                          One keyed table and the <code>DateTime</code>,{" "}
+                          <code>Date</code> or integer column its application
+                          sets on every write per line: syncs read only the rows
+                          changed since the last.
+                        </small>
+                      </label>
+                    </>
                   )}
                   {form.kind === "sqlserver" && (
                     <label className="span2">
@@ -2165,7 +2273,10 @@ export function ConnectionForm({
         ) : (
           <p role="alert" className="error-box">
             {error.message}
-            {(isDatabase(kind) || kind === "oracle" || kind === "sap_hana") &&
+            {(isDatabase(kind) ||
+              kind === "oracle" ||
+              kind === "sap_hana" ||
+              kind === "clickhouse") &&
               tlsHint(error.message, kind) && (
                 <>
                   <br />

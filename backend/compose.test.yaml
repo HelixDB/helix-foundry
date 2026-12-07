@@ -1,6 +1,6 @@
 # The databases the tests use, where they look for them:
 #   docker compose -f compose.test.yaml up -d --wait
-#   HELIX_TEST_ROOT_DSN='root:helix@tcp(127.0.0.1:3307)/' HELIX_TEST_SQLSERVER=127.0.0.1:1434 HELIX_TEST_VITESS=127.0.0.1 go test ./...
+#   HELIX_TEST_ROOT_DSN='root:helix@tcp(127.0.0.1:3307)/' HELIX_TEST_SQLSERVER=127.0.0.1:1434 HELIX_TEST_VITESS=127.0.0.1 HELIX_TEST_CLICKHOUSE=127.0.0.1:8124 go test ./...
 #   The Oracle connector's: --profile oracle, HELIX_TEST_ORACLE=127.0.0.1:1523/FREEPDB1
 #   docker compose -f compose.test.yaml down -v
 services:
@@ -99,3 +99,20 @@ services:
       test: ["CMD", "healthcheck.sh"]
       interval: 5s
       retries: 60
+
+  # The ClickHouse connector's (HELIX_TEST_CLICKHOUSE=127.0.0.1:8124, its
+  # HTTP interface; its tests skip without it), with an admin that makes
+  # each test's database and reader.
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8
+    ports: ["127.0.0.1:8124:8123"]
+    environment:
+      CLICKHOUSE_USER: helix
+      CLICKHOUSE_PASSWORD: helix
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--user", "helix", "--password", "helix", "--query", "SELECT 1"]
+      interval: 2s
+      retries: 30

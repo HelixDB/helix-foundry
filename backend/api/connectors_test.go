@@ -1148,7 +1148,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "oracle", "redshift", "databricks", "sap_hana", "bigquery"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "oracle", "redshift", "databricks", "sap_hana", "bigquery", "clickhouse"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
@@ -1434,6 +1434,38 @@ func TestSAPHanaConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(src); err == nil {
 		t.Fatal("Prepare took SAP HANA Cloud without TLS")
+	}
+}
+
+// A ClickHouse connector stores its server (a pasted URL read as its host,
+// port and TLS), user, scope, cursor and key columns; its password is kept
+// byte for byte and never comes back.
+func TestClickHouseConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	in := &foundryv1.ClickHouseConnectorConfig{
+		Host: "https://abc123.eu-west-1.aws.clickhouse.cloud:8443", User: "foundry_reader", Password: " s3cret ",
+		Databases: []string{"analytics"}, Tables: []string{"analytics.events"}, Ca: "",
+		CursorColumns: map[string]string{"analytics.events": "updated_at"},
+		KeyColumns:    map[string]*foundryv1.ClickHouseKeyColumns{"analytics.events": {Columns: []string{"id", "day"}}},
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Clickhouse{Clickhouse: in}})
+	if err != nil || kind.Name() != "clickhouse" || kind.DisplayName() != "ClickHouse" || secretless || src.Secret != " s3cret " {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("clickhouse", settings)
+	want := proto.Clone(in).(*foundryv1.ClickHouseConnectorConfig)
+	want.Password, want.Host, want.Port = "", "abc123.eu-west-1.aws.clickhouse.cloud", 8443
+	if err != nil || !proto.Equal(got.GetClickhouse(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	// No key columns come back as none, not an empty map.
+	bare, err := configToProto("clickhouse", json.RawMessage(`{"host":"ch.example.com","port":8123,"user":"u","disable_tls":true}`))
+	if err != nil || bare.GetClickhouse().GetKeyColumns() != nil || !bare.GetClickhouse().GetDisableTls() {
+		t.Fatalf("config = (%v, %v)", bare, err)
 	}
 }
 

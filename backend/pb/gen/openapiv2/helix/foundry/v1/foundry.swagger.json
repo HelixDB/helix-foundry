@@ -8581,6 +8581,74 @@
         }
       }
     },
+    "v1ClickHouseConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "The server's host name; its URL (https://\u003cservice\u003e.clickhouse.cloud:8443)\nis taken too, its scheme setting TLS and its port the port."
+        },
+        "port": {
+          "type": "integer",
+          "format": "int32",
+          "description": "0 means 8443 with TLS, 8123 without."
+        },
+        "user": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "Write-only."
+        },
+        "databases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Databases to read; empty reads every database the user can see but\nClickHouse's own."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as DATABASE.TABLE; empty means every table."
+        },
+        "disableTls": {
+          "type": "boolean"
+        },
+        "ca": {
+          "type": "string",
+          "description": "PEM bundle trusted besides the system roots."
+        },
+        "cursorColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "DATABASE.TABLE to the column its application sets on every write (a\nDateTime, DateTime64, Date or integer); a change sync reads only rows\npast the column's last value. The table needs a key."
+        },
+        "keyColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/v1ClickHouseKeyColumns"
+          },
+          "description": "DATABASE.TABLE to the columns that tell its rows apart, in place of the\nkey its engine gives it, or none."
+        }
+      },
+      "description": "ClickHouseConnectorConfig reads tables of a ClickHouse server, self-hosted\nor ClickHouse Cloud, over its HTTP interface. ClickHouse enforces no key: a\ntable whose engine merges rows by their sorting key (ReplacingMergeTree,\nCollapsingMergeTree, SummingMergeTree, AggregatingMergeTree, …) is read\nwith FINAL and keyed by its sorting and partition key columns; any other\nhas a key only when key_columns names one."
+    },
+    "v1ClickHouseKeyColumns": {
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "v1Connector": {
       "type": "object",
       "properties": {
@@ -8813,6 +8881,9 @@
         },
         "bigquery": {
           "$ref": "#/definitions/v1BigQueryConnectorConfig"
+        },
+        "clickhouse": {
+          "$ref": "#/definitions/v1ClickHouseConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."

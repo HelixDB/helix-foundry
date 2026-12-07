@@ -1,5 +1,6 @@
 import type {
   AtlassianConnectorConfig,
+  ClickHouseConnectorConfig,
   Connector,
   ConnectorConfig,
   ConnectorForeignKey,
@@ -70,6 +71,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "sqlserver",
   "snowflake",
   "bigquery",
+  "clickhouse",
   "salesforce",
   "atlassian",
   "microsoft365",
@@ -98,16 +100,19 @@ export const isKnownKind = (kind: string): kind is ConnectorKindName =>
  * noTlsLabel("postgres"); // "No TLS"
  * noTlsLabel("sqlserver"); // "No TLS but the login’s, unverified"
  * noTlsLabel("oracle"); // "No TLS (the password stays encrypted)"
+ * noTlsLabel("clickhouse"); // "No TLS (port 8123)"
  * ```
  */
 export const noTlsLabel = (
-  kind: DatabaseKind | "oracle" | "sap_hana",
+  kind: DatabaseKind | "oracle" | "sap_hana" | "clickhouse",
 ): string =>
   kind === "sqlserver"
     ? "No TLS but the login’s, unverified"
     : kind === "oracle"
       ? "No TLS (the password stays encrypted)"
-      : "No TLS";
+      : kind === "clickhouse"
+        ? "No TLS (port 8123)"
+        : "No TLS";
 /**
  * What to try when a database's test fails TLS verification: the backend's
  * words name the CA and server name, but not that a database with no
@@ -125,7 +130,7 @@ export const noTlsLabel = (
  */
 export const tlsHint = (
   message: string,
-  kind: DatabaseKind | "oracle" | "sap_hana",
+  kind: DatabaseKind | "oracle" | "sap_hana" | "clickhouse",
 ): string | undefined =>
   /^TLS verification failed/i.test(message)
     ? `If the database has no certificate Helix can verify, paste its CA certificate, or choose ${noTlsLabel(kind)}, both under Connection options › Encryption.`
@@ -206,7 +211,8 @@ export const hasTableChoice = (
   | "redshift"
   | "databricks"
   | "sap_hana"
-  | "bigquery" =>
+  | "bigquery"
+  | "clickhouse" =>
   isDatabase(kind) ||
   kind === "s3" ||
   kind === "snowflake" ||
@@ -214,7 +220,8 @@ export const hasTableChoice = (
   kind === "redshift" ||
   kind === "databricks" ||
   kind === "sap_hana" ||
-  kind === "bigquery";
+  kind === "bigquery" ||
+  kind === "clickhouse";
 /** Oracle's listener port unless the form names another. */
 export const ORACLE_PORT = "1521";
 /** SAP HANA Cloud's SQL port, the SAP HANA form's default. */
@@ -1167,6 +1174,23 @@ export type ConnectionForm =
       cursorColumns: string;
     }
   | {
+      kind: "clickhouse";
+      // A host name, or the URL ClickHouse Cloud's Connect shows.
+      host: string;
+      // Blank: 8443 with TLS, 8123 without.
+      port: string;
+      user: string;
+      password: string;
+      // One per line or comma-separated; blank reads every database.
+      databases: string;
+      tls: "verify" | "disable";
+      ca: string;
+      // "DATABASE.TABLE COLUMN", one per line.
+      cursorColumns: string;
+      // "DATABASE.TABLE COLUMN, COLUMN", one per line.
+      keyColumns: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -1299,6 +1323,19 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         project: "",
         datasets: "",
         cursorColumns: "",
+      };
+    case "clickhouse":
+      return {
+        kind,
+        host: "",
+        port: "",
+        user: "",
+        password: "",
+        databases: "",
+        tls: "verify",
+        ca: "",
+        cursorColumns: "",
+        keyColumns: "",
       };
     case "atlassian":
       return {
@@ -1595,6 +1632,25 @@ export function formFromConfig(
           .join("\n"),
       };
     }
+    case "clickhouse": {
+      const c = (config as { clickhouse: ClickHouseConnectorConfig })
+        .clickhouse;
+      return {
+        ...form,
+        host: c.host || "",
+        port: c.port ? String(c.port) : "",
+        user: c.user || "",
+        databases: (c.databases || []).join("\n"),
+        tls: c.disableTls ? "disable" : "verify",
+        ca: c.ca || "",
+        cursorColumns: Object.entries(c.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+        keyColumns: Object.entries(c.keyColumns || {})
+          .map(([table, key]) => `${table} ${(key.columns || []).join(", ")}`)
+          .join("\n"),
+      };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -1678,9 +1734,10 @@ export function databuddyWebsites(text: string): string[] {
 }
 
 /**
- * The cursor columns a Snowflake, Oracle, Databricks, SAP HANA or SQL Server
- * form names: a line per table (Snowflake's, Oracle's and SAP HANA's SCHEMA.TABLE,
- * Databricks' CATALOG.SCHEMA.TABLE, SQL Server's table in the schema) and the
+ * The cursor columns a Snowflake, Oracle, Databricks, SAP HANA, SQL Server or
+ * ClickHouse form names: a line per table (Snowflake's, Oracle's and SAP
+ * HANA's SCHEMA.TABLE, Databricks' CATALOG.SCHEMA.TABLE, SQL Server's table in
+ * the schema, ClickHouse's DATABASE.TABLE) and the
  * column, apart by spaces, a colon or an equals sign. A line without both is
  * left out; the WFE checks the rest.
  *
@@ -1732,6 +1789,35 @@ export function bigqueryCursorColumns(text: string): Record<string, string> {
       .map((line) => line.trim().match(/^(.+?)\s*(?:[:=]\s*|\s+)([^\s:=]+)$/))
       .filter((m) => m !== null)
       .map((m) => [m[1], m[2]]),
+  );
+}
+
+/**
+ * The key columns a ClickHouse form names: a line per DATABASE.TABLE and
+ * its columns, the table apart from them by spaces, a colon or an equals
+ * sign, the columns by commas or spaces. A line without both is left out;
+ * the WFE checks the rest.
+ *
+ * @example
+ * parseKeyColumns("shop.events: id, at\nshop.orders id\nnope");
+ * // { "shop.events": { columns: ["id", "at"] }, "shop.orders": { columns: ["id"] } }
+ */
+export function parseKeyColumns(
+  text: string,
+): Record<string, { columns: string[] }> {
+  return Object.fromEntries(
+    text
+      .split("\n")
+      .map((line) => /^\s*([^\s:=]+)\s*[:=]?\s*(.*)$/.exec(line))
+      .map(
+        (m) =>
+          [
+            m?.[1] || "",
+            (m?.[2] || "").split(/[\s,]+/).filter(Boolean),
+          ] as const,
+      )
+      .filter(([table, columns]) => table && columns.length)
+      .map(([table, columns]) => [table, { columns }]),
   );
 }
 
@@ -2004,6 +2090,26 @@ export function toConfig(
         },
       };
     }
+    case "clickhouse": {
+      const databases = form.databases.split(/[\s,]+/).filter(Boolean),
+        cursorColumns = parseCursorColumns(form.cursorColumns),
+        keyColumns = parseKeyColumns(form.keyColumns);
+      return {
+        clickhouse: {
+          host: form.host.trim(),
+          port: Number(form.port) || 0,
+          user: form.user.trim(),
+          // Sent byte for byte: a password may start or end with spaces.
+          password: form.password,
+          ...(databases.length ? { databases } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(form.tls === "disable" ? { disableTls: true } : {}),
+          ...(form.tls === "verify" && form.ca.trim() ? { ca: form.ca } : {}),
+          ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+          ...(Object.keys(keyColumns).length ? { keyColumns } : {}),
+        },
+      };
+    }
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -2113,6 +2219,7 @@ export function hasCredential(form: ConnectionForm) {
     case "sqlserver":
     case "oracle":
     case "sap_hana":
+    case "clickhouse":
       return !!form.password;
     case "snowflake":
       return !!form.privateKey.trim();
@@ -2231,6 +2338,10 @@ export function suggestedName(form: ConnectionForm) {
             keyProject(form.serviceAccountKey) ||
             "BigQuery";
     }
+    case "clickhouse": {
+      const databases = form.databases.split(/[\s,]+/).filter(Boolean);
+      return databases.length === 1 ? databases[0]! : "ClickHouse";
+    }
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -2316,6 +2427,13 @@ export function sourceSummary(c: Connector): string {
     return datasets.length === 1
       ? `${b.project}.${datasets[0]}`
       : b.project || "";
+  }
+  if ("clickhouse" in config) {
+    const c = config.clickhouse,
+      databases = c.databases || [];
+    return `${c.user ? c.user + "@" : ""}${c.host}${c.port ? ":" + c.port : ""}${
+      databases.length ? "/" + databases.join(", ") : ""
+    }`;
   }
   if ("posthog" in config) {
     const p = config.posthog,

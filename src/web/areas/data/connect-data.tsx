@@ -103,6 +103,11 @@ const databaseChoices: [ConnectorKindName, string, string][] = [
   ],
   ["sap_hana", "SAP HANA", "Import tables from SAP HANA or SAP HANA Cloud."],
   ["bigquery", "BigQuery", "Import tables from BigQuery datasets."],
+  [
+    "clickhouse",
+    "ClickHouse",
+    "Import tables from ClickHouse or ClickHouse Cloud.",
+  ],
 ];
 const fileChoices: [ConnectorKindName, string, string][] = [
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket."],

@@ -1510,6 +1510,71 @@ test("connects BigQuery with a service account key and a cursor column, warning 
   for (const body of bodies) expect(body).not.toContain("e2eBigQuerySecret");
 });
 
+test("connects ClickHouse Cloud by its URL, with key and cursor columns", async ({
+  page,
+}) => {
+  const password = "e2eClickHouseSecret-1";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=1");
+  await dialog(page)
+    .getByRole("button", { name: /^ClickHouse/ })
+    .click();
+  await expect(dialog(page)).toHaveAttribute("aria-label", "ClickHouse");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("SETTINGS readonly = 2");
+  await expect(guide).toContainText("GRANT SELECT ON analytics.* TO");
+  // Fields with a hint below them are named by it too.
+  await form
+    .getByRole("textbox", { name: /^Host/ })
+    .fill("https://abc.eu-west-1.aws.clickhouse.cloud:8443");
+  await form.getByLabel("Username", { exact: true }).fill("foundry_reader");
+  await form.getByLabel("Password", { exact: true }).fill("bad-password-1");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "ClickHouse rejected the user and password",
+  );
+  await form.getByLabel("Password", { exact: true }).fill(password);
+  await form
+    .getByLabel("Databases (optional)", { exact: true })
+    .fill("shop, hr");
+  await form.locator("summary", { hasText: "Connection options" }).click();
+  await form
+    .getByRole("textbox", { name: /^Key columns \(optional\)/ })
+    .fill("shop.orders id, placed_at");
+  await form
+    .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
+    .fill("shop.orders placed_at");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "shop.daily_orders: a materialized view; Helix reads the table it writes to (its TO table)",
+    "hr: no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON `hr`.* TO …)",
+  ]);
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^shop\.orders/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "ClickHouse" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "foundry_reader@abc.eu-west-1.aws.clickhouse.cloud:8443/shop, hr",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("shop.orders (id, placed_at)")).toBeVisible();
+  await expect(page.getByText("shop.orders.placed_at")).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain(password);
+});
+
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
   page,
 }) => {

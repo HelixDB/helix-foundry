@@ -407,6 +407,8 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// and a page of its result is at most 10 MB.
 		&bigqueryKind{base: endpoints.BigQuery, tokenURL: endpoints.GoogleToken,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
+		// A ClickHouse server is the customer's, dialed through guard.
+		&clickhouseKind{guard: guard},
 		&salesforceKind{org: endpoints.Salesforce, http: guard.HTTPClient()},
 		// A site is the customer's, so its requests go through guard.
 		&atlassianKind{sites: endpoints.Atlassian, http: guard.HTTPClient()},

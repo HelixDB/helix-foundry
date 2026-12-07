@@ -60,6 +60,7 @@ import {
   parseCursorColumns,
   bigqueryCursorColumns,
   keyProject,
+  parseKeyColumns,
   sharepointConfig,
   sourceSummary,
   splitRedshiftEndpoint,
@@ -110,6 +111,7 @@ describe("kinds and roles", () => {
       "sqlserver",
       "snowflake",
       "bigquery",
+      "clickhouse",
       "salesforce",
       "atlassian",
       "microsoft365",
@@ -153,6 +155,7 @@ describe("kinds and roles", () => {
     expect(isDatabase("stripe")).toBe(false);
     expect(isDatabase("s3")).toBe(false);
     expect(isDatabase("sqlserver")).toBe(true);
+    expect(isDatabase("clickhouse")).toBe(false);
     expect(KINDS.filter(hasTableChoice)).toEqual([
       "postgres",
       "mysql",
@@ -160,6 +163,7 @@ describe("kinds and roles", () => {
       "sqlserver",
       "snowflake",
       "bigquery",
+      "clickhouse",
       "oracle",
       "redshift",
       "databricks",
@@ -2196,6 +2200,120 @@ describe("credential forms", () => {
         }),
       ),
     ).toBe("acme-analytics");
+  });
+
+  // ClickHouse's form sends its server, password byte for byte, scope,
+  // TLS and the cursor and key columns parsed from text; an edit comes
+  // back without the password.
+  it("round-trips a ClickHouse form through its config", () => {
+    expect(
+      parseKeyColumns(
+        "shop.events: id, at\n shop.orders id \nshop.x=a b\nshop.lone\n:\n",
+      ),
+    ).toEqual({
+      "shop.events": { columns: ["id", "at"] },
+      "shop.orders": { columns: ["id"] },
+      "shop.x": { columns: ["a", "b"] },
+    });
+    expect(emptyForm("clickhouse")).toEqual({
+      kind: "clickhouse",
+      host: "",
+      port: "",
+      user: "",
+      password: "",
+      databases: "",
+      tls: "verify",
+      ca: "",
+      cursorColumns: "",
+      keyColumns: "",
+    });
+    const form = {
+      ...emptyForm("clickhouse"),
+      host: " https://abc.eu-west-1.aws.clickhouse.cloud:8443 ",
+      user: " foundry_reader ",
+      password: " pw ",
+      databases: "shop, analytics",
+      ca: "-----BEGIN CERTIFICATE-----",
+      cursorColumns: "shop.orders updated_at",
+      keyColumns: "shop.events id, at",
+    } as ConnectionForm;
+    expect(toConfig(form, ["shop.orders", "shop.events"])).toEqual({
+      clickhouse: {
+        host: "https://abc.eu-west-1.aws.clickhouse.cloud:8443",
+        port: 0,
+        user: "foundry_reader",
+        password: " pw ",
+        databases: ["shop", "analytics"],
+        tables: ["shop.orders", "shop.events"],
+        ca: "-----BEGIN CERTIFICATE-----",
+        cursorColumns: { "shop.orders": "updated_at" },
+        keyColumns: { "shop.events": { columns: ["id", "at"] } },
+      },
+    });
+    // No TLS sends no CA, whatever the field holds.
+    expect(
+      toConfig({
+        ...form,
+        host: "ch.example.com",
+        port: "8124",
+        tls: "disable",
+        databases: "",
+        cursorColumns: "",
+        keyColumns: "",
+      } as ConnectionForm),
+    ).toEqual({
+      clickhouse: {
+        host: "ch.example.com",
+        port: 8124,
+        user: "foundry_reader",
+        password: " pw ",
+        disableTls: true,
+      },
+    });
+    const stored = {
+      clickhouse: {
+        host: "abc.eu-west-1.aws.clickhouse.cloud",
+        port: 8443,
+        user: "foundry_reader",
+        password: "",
+        databases: ["shop"],
+        tables: ["shop.orders"],
+        cursorColumns: { "shop.orders": "updated_at" },
+        keyColumns: { "shop.events": { columns: ["id", "at"] } },
+      },
+    };
+    expect(formFromConfig("clickhouse", stored)).toEqual({
+      ...emptyForm("clickhouse"),
+      host: "abc.eu-west-1.aws.clickhouse.cloud",
+      port: "8443",
+      user: "foundry_reader",
+      databases: "shop",
+      cursorColumns: "shop.orders updated_at",
+      keyColumns: "shop.events id, at",
+    });
+    expect(
+      formFromConfig("clickhouse", {
+        clickhouse: { host: "h", disableTls: true },
+      }),
+    ).toEqual({ ...emptyForm("clickhouse"), host: "h", tls: "disable" });
+    expect(hasCredential(emptyForm("clickhouse"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(emptyForm("clickhouse"))).toBe("ClickHouse");
+    expect(suggestedName(form)).toBe("ClickHouse");
+    expect(
+      suggestedName({ ...form, databases: " shop " } as ConnectionForm),
+    ).toBe("shop");
+    expect(
+      sourceSummary(connector({ kind: "clickhouse", config: stored })),
+    ).toBe("foundry_reader@abc.eu-west-1.aws.clickhouse.cloud:8443/shop");
+    expect(
+      sourceSummary(
+        connector({
+          kind: "clickhouse",
+          config: { clickhouse: { host: "h" } },
+        }),
+      ),
+    ).toBe("h");
   });
 
   it("sends a Salesforce org, its app's consumer key and its secret, trimmed", () => {

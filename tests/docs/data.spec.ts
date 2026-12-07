@@ -360,6 +360,13 @@ test("data: each connector's form", async ({ page }) => {
         "Datasets (optional)": "sales",
       },
     ],
+    [
+      "ClickHouse",
+      {
+        Host: "abc123.eu-west-1.aws.clickhouse.cloud",
+        Username: "foundry_reader",
+      },
+    ],
     ["Amazon S3", { Bucket: "acme-exports", "Folder (optional)": "exports/" }],
   ] as const) {
     await openPicker(page);

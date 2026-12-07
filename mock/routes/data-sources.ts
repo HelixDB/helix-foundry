@@ -18,6 +18,7 @@ import type {
   OracleConnectorConfig,
   SapHanaConnectorConfig,
   BigQueryConnectorConfig,
+  ClickHouseConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -178,6 +179,7 @@ export const kinds: MockKind[] = [
   { name: "sqlserver", displayName: "SQL Server", requiresPro: true },
   { name: "snowflake", displayName: "Snowflake", requiresPro: true },
   { name: "bigquery", displayName: "BigQuery", requiresPro: true },
+  { name: "clickhouse", displayName: "ClickHouse", requiresPro: true },
   { name: "salesforce", displayName: "Salesforce", requiresPro: false },
   { name: "atlassian", displayName: "Atlassian", requiresPro: false },
   { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
@@ -5336,6 +5338,149 @@ function discoverBigQuery(
   };
 }
 
+// ---------------------------------------------------------------- ClickHouse
+
+// A PostgreSQL column type as ClickHouse's system.columns names it.
+const clickhouseType = (pg: string, nullable?: true) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg),
+    base = numeric
+      ? `Decimal(${numeric[1]}, ${numeric[2]})`
+      : {
+          uuid: "UUID",
+          integer: "Int32",
+          bigint: "Int64",
+          boolean: "Bool",
+          date: "Date",
+          "timestamp with time zone": "DateTime64(3, 'UTC')",
+          "timestamp without time zone": "DateTime64(3)",
+        }[pg] || "String";
+  return nullable ? `Nullable(${base})` : base;
+};
+
+// The Shop database as ClickHouse holds it, in database shop: each table a
+// ReplacingMergeTree ordered by its key (connector/clickhouse.go reads it
+// with FINAL and keys it by its sorting key), without foreign keys, which
+// ClickHouse has none of; and a materialized view it doesn't read.
+const clickhouseShop: DbTable[] = shop.map((t) => ({
+  ...t,
+  name: "shop." + t.name,
+  foreignKeys: [],
+}));
+const CLICKHOUSE_UNREADABLE = [
+  "shop.daily_orders: a materialized view; Helix reads the table it writes to (its TO table)",
+];
+
+// ClickHouse's words (connector/clickhouse.go): a password containing "bad"
+// or "wrong" is rejected (the credential itself), a user containing
+// "locked" has readonly = 1, a host containing "idle" is a Cloud service
+// still waking (retried), a database other than shop holds no table the
+// user can see, and a cursor column off a table's key is warned of.
+function discoverClickHouse(
+  s: ClickHouseConnectorConfig,
+  password: string,
+): ConnectorDiscovery | SourceError {
+  const host = s.host || "";
+  if (PRIVATE_HOST.test(host))
+    return invalid(
+      "that host is not on the public internet; Helix can only reach public database hosts",
+    );
+  if (host.endsWith(".invalid"))
+    return refused(
+      "could not connect; check the host, port and connection settings, then test again",
+    );
+  if (host.includes("idle"))
+    return refused(
+      "ClickHouse is unavailable (HTTP 503); an idle ClickHouse Cloud service takes a minute to wake. Helix will retry",
+    );
+  if (host.includes("selfsigned") && !s.disableTls)
+    return refused(
+      "TLS verification failed; check the CA certificate and server name, then test again",
+    );
+  if (password.includes("bad") || password.includes("wrong"))
+    return {
+      ...refused(
+        "ClickHouse rejected the user and password; check them, then test again",
+      ),
+      rejected: true,
+    };
+  if ((s.user || "").includes("locked"))
+    return refused(
+      "the ClickHouse user has readonly = 1, which refuses the output settings Helix sends; set it to 2 (ALTER USER … SETTINGS readonly = 2), then test again",
+    );
+  const databases = s.databases?.length ? s.databases : ["shop"],
+    tables = databases.includes("shop")
+      ? clickhouseShop.map((t) => ({
+          ...dbTable(t, "postgres"),
+          columns: t.columns.map(([name, pg, , nullable]) => ({
+            name,
+            type: clickhouseType(pg, nullable),
+            ...(nullable ? { nullable } : {}),
+          })),
+        }))
+      : [];
+  for (const [table, key] of Object.entries(s.keyColumns || {})) {
+    const t = tables.find((x) => x.name === table);
+    if (!t)
+      return invalid(
+        `key columns name table ${table}, which is not in the databases read, or the user can't read it`,
+      );
+    const missing = (key.columns || []).find(
+      (c) => !t.columns!.some((x) => x.name === c),
+    );
+    if (missing)
+      return invalid(
+        `table ${table} has no column ${missing} to use in its key`,
+      );
+    t.primaryKey = key.columns || [];
+  }
+  const warnings: string[] = [];
+  for (const [table, column] of Object.entries(s.cursorColumns || {})) {
+    const t = tables.find((x) => x.name === table),
+      typ = t?.columns!.find((x) => x.name === column)?.type;
+    if (!t)
+      return invalid(
+        `cursor column ${column} names table ${table}, which is not in the databases read, or the user can't read it`,
+      );
+    if (!typ)
+      return invalid(
+        `table ${table} has no column ${column} to use as its cursor`,
+      );
+    if (
+      !/^(Nullable\()?(DateTime|DateTime64\(.*\)|Date|Date32|U?Int(8|16|32|64|128|256))\)?$/.test(
+        typ,
+      )
+    )
+      return invalid(
+        `cursor column ${column} of table ${table} is ${typ}; choose a DateTime, DateTime64, Date or integer column`,
+      );
+    if (!t.primaryKey?.includes(column))
+      warnings.push(
+        `cursor column ${column} of table ${table} is in neither its sorting key nor its partition key, so each change read scans the whole table`,
+      );
+  }
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  const unavailable = [
+    ...(databases.includes("shop") ? CLICKHOUSE_UNREADABLE : []),
+    ...databases
+      .filter((db) => db !== "shop")
+      .map(
+        (db) =>
+          `${db}: no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON \`${db}\`.* TO …)`,
+      ),
+  ];
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(warnings.length ? { warnings } : {}),
+  };
+}
+
 // ---------------------------------------------------------------- S3
 
 // The mock stamp's foundry-connector role: the one principal customers'
@@ -6343,6 +6488,109 @@ export function prepare(
         workspaceId,
       };
     }
+    case "clickhouse": {
+      // As connector/clickhouse.go's Prepare: the host may be pasted as a
+      // URL (its scheme sets TLS, its port the port) or as host:port.
+      const text = (v: unknown) => String(v || "").trim(),
+        list = (v: unknown) => [
+          ...new Set(((v as string[]) || []).map(text).filter(Boolean)),
+        ];
+      let host = text(raw.host),
+        port = Number(raw.port) || 0,
+        disableTls = !!raw.disableTls;
+      if (host.includes("://")) {
+        let u: URL;
+        try {
+          u = new URL(host);
+        } catch {
+          return invalid(
+            "enter the ClickHouse server's host name, or its https:// URL",
+          );
+        }
+        if (!["https:", "http:"].includes(u.protocol) || !u.hostname)
+          return invalid(
+            "enter the ClickHouse server's host name, or its https:// URL",
+          );
+        host = u.hostname;
+        disableTls ||= u.protocol === "http:";
+        if (!port && u.port) port = Number(u.port);
+      } else if (/^[^:]+:\d+$/.test(host) && !port) {
+        port = Number(host.split(":")[1]);
+        host = host.split(":")[0]!;
+      }
+      if (!host || /[/\s@?#[\]:]/.test(host))
+        return invalid("enter the ClickHouse server's host name or IP address");
+      if (!text(raw.user)) return invalid("enter the ClickHouse user");
+      if (!raw.password) return invalid("enter the ClickHouse user's password");
+      port ||= disableTls ? 8123 : 8443;
+      if (port < 1 || port > 65535)
+        return invalid("the port must be between 1 and 65535");
+      if (raw.ca && !String(raw.ca).includes("-----BEGIN CERTIFICATE-----"))
+        return invalid("the CA certificate is not a PEM certificate");
+      const databases = list(raw.databases),
+        tables = list(raw.tables);
+      const system = databases.find((d) =>
+        ["system", "INFORMATION_SCHEMA", "information_schema"].includes(d),
+      );
+      if (system)
+        return invalid(
+          `${system} is ClickHouse's own database; choose the databases that hold your tables`,
+        );
+      const checkTable = (t: string) => {
+        const [db, ...rest] = t.split(".");
+        if (!db || !rest.join("."))
+          return invalid(`name table ${t} as DATABASE.TABLE`);
+        if (databases.length && !databases.some((d) => t.startsWith(d + ".")))
+          return invalid(
+            `table ${t} is in database ${db}, which is not chosen`,
+          );
+      };
+      for (const t of tables) {
+        const bad = checkTable(t);
+        if (bad) return bad;
+      }
+      const named = (table: string, what: string) =>
+        checkTable(table) ||
+        (tables.length && !tables.includes(table)
+          ? invalid(`${what} names table ${table}, which is not chosen`)
+          : undefined);
+      const cursorColumns: Record<string, string> = {};
+      for (const [table, column] of Object.entries(raw.cursorColumns || {})) {
+        if (!text(table) || !text(column)) continue;
+        const bad = named(text(table), `cursor column ${text(column)}`);
+        if (bad) return bad;
+        cursorColumns[text(table)] = text(column);
+      }
+      const keyColumns: Record<string, { columns: string[] }> = {};
+      for (const [table, key] of Object.entries(
+        (raw.keyColumns || {}) as Record<string, { columns?: string[] }>,
+      )) {
+        const columns = list(key.columns);
+        if (!text(table) || !columns.length) continue;
+        const bad = named(text(table), `key columns ${columns.join(", ")}`);
+        if (bad) return bad;
+        keyColumns[text(table)] = { columns };
+      }
+      return {
+        kind,
+        settings: {
+          clickhouse: {
+            host,
+            port,
+            user: text(raw.user),
+            ...(databases.length ? { databases } : {}),
+            ...(tables.length ? { tables } : {}),
+            ...(disableTls ? { disableTls: true } : {}),
+            ...(raw.ca ? { ca: String(raw.ca) } : {}),
+            ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+            ...(Object.keys(keyColumns).length ? { keyColumns } : {}),
+          },
+        },
+        // Kept byte for byte, as a database's password.
+        secret: String(raw.password),
+        workspaceId,
+      };
+    }
     case "s3":
       return prepareS3(raw, workspaceId);
     case "redshift":
@@ -6535,6 +6783,10 @@ export function discover(
   }
   if ("bigquery" in s) {
     const d = discoverBigQuery(s.bigquery, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("clickhouse" in s) {
+    const d = discoverClickHouse(s.clickhouse, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   const db = databaseOf(s);
@@ -6900,7 +7152,8 @@ export function hint(src: Source) {
   return (
     (databaseKinds as string[]).includes(src.kind) ||
     src.kind === "oracle" ||
-    src.kind === "sap_hana"
+    src.kind === "sap_hana" ||
+    src.kind === "clickhouse"
   )
     ? "password set"
     : keyHint(
@@ -6967,7 +7220,9 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
                 ? s.sapHana
                 : "bigquery" in s
                   ? s.bigquery
-                  : undefined);
+                  : "clickhouse" in s
+                    ? s.clickhouse
+                    : undefined);
   const chosen = scoped?.tables?.length ? new Set(scoped.tables) : undefined;
   const objects = db
     ? databaseTables(db)
@@ -6981,7 +7236,9 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
             ? sapHanaShop
             : "bigquery" in s
               ? bigqueryShop
-              : (
+              : "clickhouse" in s
+                ? clickhouseShop
+                : (
             {
               stripe: stripeObjects,
               workos: workosObjects,
