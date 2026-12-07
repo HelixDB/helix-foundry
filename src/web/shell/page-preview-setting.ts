@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { readStorage, writeStorage } from "../kit/util";
+import { writeStorage } from "../kit/util";
 import { PREVIEWS_KEY, parsePreviews } from "./page-preview-model";
 
 // Whether the sidebar shows page previews (Settings › Appearance), kept per
@@ -20,17 +20,28 @@ function subscribe(listener: () => void): () => void {
     window.removeEventListener("storage", other);
   };
 }
-const read = () => parsePreviews(readStorage(PREVIEWS_KEY, ""));
+// This tab's own choice, which holds for the visit when storage is blocked
+// (the write fails, and reading it back would undo the choice).
+let chosen: boolean | undefined;
+/** Whether previews are on: stored, else this tab's choice, else on. */
+export const previewsOn = () => {
+  try {
+    return parsePreviews(localStorage.getItem(PREVIEWS_KEY));
+  } catch {
+    return chosen ?? true;
+  }
+};
+
+/** Stores whether previews are on, and tells every reader in this tab. */
+export function setPreviews(next: boolean) {
+  chosen = next;
+  // On is the default, so it clears the key.
+  writeStorage(PREVIEWS_KEY, next ? null : "off");
+  notify();
+}
 
 /** Whether previews are on, and a setter that stores it. On by default. */
 export function usePreviewsSetting() {
-  const on = useSyncExternalStore(subscribe, read, () => true);
-  return [
-    on,
-    (next: boolean) => {
-      // On is the default, so it clears the key.
-      writeStorage(PREVIEWS_KEY, next ? null : "off");
-      notify();
-    },
-  ] as const;
+  const on = useSyncExternalStore(subscribe, previewsOn, () => true);
+  return [on, setPreviews] as const;
 }

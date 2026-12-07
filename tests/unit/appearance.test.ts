@@ -185,6 +185,11 @@ describe("currentFont and subscribeFont", () => {
     page.otherTab(FONT_KEY, null);
     expect(page.dataset.font).toBeUndefined();
     expect(listener).toHaveBeenCalledTimes(2);
+    // Storage cleared there (no key): Helix Mono here too.
+    page.otherTab(FONT_KEY, "geist");
+    page.otherTab(null, null);
+    expect(page.dataset.font).toBeUndefined();
+    expect(listener).toHaveBeenCalledTimes(4);
   });
 });
 
@@ -194,5 +199,35 @@ describe("parsePreviews", () => {
     expect(parsePreviews("off")).toBe(false);
     for (const raw of [null, undefined, "", "on", "Off", "false"])
       expect(parsePreviews(raw)).toBe(true);
+  });
+});
+
+describe("previewsOn and setPreviews", () => {
+  const load = async () => {
+    vi.resetModules();
+    return import("@/web/shell/page-preview-setting");
+  };
+
+  it("stores off, and clears the key when on again", async () => {
+    const storage = fakeStorage();
+    vi.stubGlobal("localStorage", storage);
+    const { previewsOn, setPreviews } = await load();
+    expect(previewsOn()).toBe(true);
+    setPreviews(false);
+    expect(storage.values.get(PREVIEWS_KEY)).toBe("off");
+    expect(previewsOn()).toBe(false);
+    setPreviews(true);
+    expect(storage.values.has(PREVIEWS_KEY)).toBe(false);
+    expect(previewsOn()).toBe(true);
+  });
+
+  it("keeps this tab's choice for the visit when storage is blocked", async () => {
+    vi.stubGlobal("localStorage", fakeStorage(true));
+    const { previewsOn, setPreviews } = await load();
+    expect(previewsOn()).toBe(true);
+    setPreviews(false);
+    expect(previewsOn()).toBe(false);
+    setPreviews(true);
+    expect(previewsOn()).toBe(true);
   });
 });
