@@ -77,9 +77,9 @@ describe("pageContext", () => {
     ["/ask/ont_1", "?load=a%20b", { ontologyId: "ont_1" }],
     // A dashboard, which takes no load.
     ["/dashboards/dash_1", "?load=load_1", { dashboardId: "dash_1" }],
-    // The page that starts a new workflow, its conversation or a draft.
-    ["/workflows/new", "", { newAutomation: true }],
-    ["/workflows/new", "?template=blank", { newAutomation: true }],
+    // The page that starts a new agent, its conversation or a draft.
+    ["/agents/new", "", { newAutomation: true }],
+    ["/agents/new", "?template=blank", { newAutomation: true }],
   ])("%s%s names %j", (path, search, context) => {
     expect(pageContext(path, search)).toEqual(context);
   });
@@ -98,10 +98,11 @@ describe("pageContext", () => {
     ["/dashboards"],
     ["/dashboards/dash_1/edit"],
     ["/dashboards/has space"],
-    ["/workflows"],
-    ["/workflows/aut_1"],
-    ["/workflows/new/x"],
-    // Before automations became workflows.
+    ["/agents"],
+    ["/agents/aut_1"],
+    ["/agents/new/x"],
+    // Before the section was Agents.
+    ["/workflows/new"],
     ["/automations/new"],
   ])("%s names nothing", (path) => {
     expect(pageContext(path, "?load=load_1")).toBeNull();
@@ -110,7 +111,7 @@ describe("pageContext", () => {
   // A suggestion's ontology: Founder is told which ontology it was written
   // for where the page names none.
   it.each([
-    ["/workflows/new", "", { newAutomation: true, ontologyId: "ont_2" }],
+    ["/agents/new", "", { newAutomation: true, ontologyId: "ont_2" }],
     ["/data", "", { ontologyId: "ont_2" }],
     // The page's own ontology, and its load, stay.
     ["/ask/ont_1", "?load=load_4", { ontologyId: "ont_1", loadId: "load_4" }],
@@ -122,10 +123,10 @@ describe("pageContext", () => {
   });
 
   it("leaves out a suggestion's malformed or empty ontology", () => {
-    expect(pageContext("/workflows/new", "", "has space")).toEqual({
+    expect(pageContext("/agents/new", "", "has space")).toEqual({
       newAutomation: true,
     });
-    expect(pageContext("/workflows/new", "", "")).toEqual({
+    expect(pageContext("/agents/new", "", "")).toEqual({
       newAutomation: true,
     });
     expect(pageContext("/data", "", "x".repeat(129))).toBeNull();
@@ -166,9 +167,9 @@ describe("inAppPath", () => {
     ["/settings/ai", "/settings/ai"],
     ["/dashboards", "/dashboards"],
     ["/dashboards/dash_1?load=l_1", "/dashboards/dash_1"],
-    ["/workflows", "/workflows"],
-    ["/workflows/aut_1", "/workflows/aut_1"],
-    ["/workflows/aut_1/runs/run_2?x=1", "/workflows/aut_1/runs/run_2"],
+    ["/agents", "/agents"],
+    ["/agents/aut_1", "/agents/aut_1"],
+    ["/agents/aut_1/runs/run_2?x=1", "/agents/aut_1/runs/run_2"],
     ["/ontology/ont_1/usage", "/ontology/ont_1/usage"],
     ["/ontology/ont_1/usage/wf_1?tab=runs", "/ontology/ont_1/usage/wf_1"],
     [
@@ -186,8 +187,9 @@ describe("inAppPath", () => {
     "/papi/v1/whoami",
     "/settings/secrets",
     "/dashboards/dash_1/x",
-    "/workflows/new",
-    "/workflows/aut_1/edit",
+    "/agents/new",
+    "/agents/aut_1/edit",
+    "/workflows/aut_1",
     "/automations/aut_1",
     "/ontology/ont_1/workflows",
     "/ontology/ont_1/usage/wf_1/x",

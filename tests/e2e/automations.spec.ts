@@ -12,11 +12,11 @@ import {
   uploadInData,
 } from "./support/mock";
 
-// Workflows (the automations area, at /workflows): a person's steps Foundry
+// Agents (the automations area, at /agents; once Workflows, at /workflows): a person's steps Foundry
 // runs as them, on a schedule or when a sync, a load or documents arrive.
-// The overview counts the runs of the last days and lists the workflows; a
+// The overview counts the runs of the last days and lists the agents; an
 // new one starts as a conversation with Founder, from a template, or from
-// scratch; a workflow opens
+// scratch; an agent opens
 // on a full-page canvas, where its owner edits its steps (on a phone, in
 // the outline), saves them through the review of what runs unattended, and
 // goes Live; nothing runs until its owner approves exactly what runs; the
@@ -95,7 +95,7 @@ const ended = (page: Page, outcome: string) =>
       .getByText(outcome, { exact: true }),
   ).toBeVisible({ timeout: 20_000 });
 
-test("the overview counts the runs of the last days and lists the workflows, which the sidebar lists only on one", async ({
+test("the overview counts the runs of the last days and lists the agents, which the sidebar lists only on one", async ({
   page,
 }) => {
   await signIn(page);
@@ -110,7 +110,7 @@ test("the overview counts the runs of the last days and lists the workflows, whi
     { status: "succeeded", ago: 10 * DAY },
     { status: "cancelled", ago: 3 * HOUR },
   ]);
-  await page.goto("/workflows");
+  await page.goto("/agents");
   const stat = (label: string) =>
     page.locator(".au-stat").filter({ hasText: label }).locator("dd").first();
   await expect(stat("Runs")).toHaveText("3");
@@ -131,7 +131,7 @@ test("the overview counts the runs of the last days and lists the workflows, whi
   await expect(stat("Runs")).toHaveText("4");
   await expect(stat("Succeeded")).toHaveText("2");
 
-  const grid = page.getByRole("grid", { name: "Workflows" });
+  const grid = page.getByRole("grid", { name: "Agents" });
   const row = grid.getByRole("row", { name: /Morning check/ });
   await expect(row).toContainText("Live");
   await expect(row).toContainText("2d ago");
@@ -142,36 +142,36 @@ test("the overview counts the runs of the last days and lists the workflows, whi
 
   // The list in the sidebar is for going between automations: it shows on
   // one, never on the overview or a new one's page.
-  const list = page.getByRole("navigation", { name: "Workflows" });
+  const list = page.getByRole("navigation", { name: "Agents" });
   await expect(list).toHaveCount(0);
   // Its name's link opens it once: Back is the overview again.
   await grid.getByRole("link", { name: "Morning check" }).click();
-  await expect(page).toHaveURL(new RegExp(`/workflows/${morning}$`));
+  await expect(page).toHaveURL(new RegExp(`/agents/${morning}$`));
   await page.goBack();
-  await expect(page).toHaveURL(/\/workflows$/);
+  await expect(page).toHaveURL(/\/agents$/);
   await grid.getByRole("link", { name: "Morning check" }).click();
-  await expect(page).toHaveURL(new RegExp(`/workflows/${morning}$`));
+  await expect(page).toHaveURL(new RegExp(`/agents/${morning}$`));
   await expect(list).toContainText("Evening check");
   await list.getByRole("link", { name: /Evening check/ }).click();
-  await expect(page).toHaveURL(new RegExp(`/workflows/${evening}$`));
+  await expect(page).toHaveURL(new RegExp(`/agents/${evening}$`));
   await expect(title(page, "Evening check")).toBeVisible();
   await page
-    .getByRole("region", { name: "Workflows" })
-    .getByRole("link", { name: "New workflow" })
+    .getByRole("region", { name: "Agents" })
+    .getByRole("link", { name: "New agent" })
     .click();
-  await expect(page).toHaveURL(/\/workflows\/new$/);
+  await expect(page).toHaveURL(/\/agents\/new$/);
   await expect(list).toHaveCount(0);
 });
 
-test("a new workflow starts as a conversation with Founder, whose card opens it on its canvas", async ({
+test("a new agent starts as a conversation with Founder, whose card opens it on its canvas", async ({
   page,
 }) => {
   await mock.configure({ agentStepMs: 60, automationSuggestionsMs: 0 });
   await signIn(page);
-  await page.goto("/workflows");
-  await expect(page.getByText("No workflows yet")).toBeVisible();
-  await page.getByRole("link", { name: "New workflow" }).first().click();
-  await expect(page).toHaveURL(/\/workflows\/new$/);
+  await page.goto("/agents");
+  await expect(page.getByText("No agents yet")).toBeVisible();
+  await page.getByRole("link", { name: "New agent" }).first().click();
+  await expect(page).toHaveURL(/\/agents\/new$/);
   await expect(
     page.getByRole("heading", { name: "What should happen?" }),
   ).toBeVisible();
@@ -230,25 +230,23 @@ test("a new workflow starts as a conversation with Founder, whose card opens it 
   // What they type follows the prompt.
   await page.keyboard.type(" Only the ones over $10k.");
   await expect(message).toHaveValue(`${prompt} Only the ones over $10k.`);
-  await expect(page).toHaveURL(/\/workflows\/new$/);
+  await expect(page).toHaveURL(/\/agents\/new$/);
   // The person's words are theirs to change before they send them; the
   // page tells Founder they're making an automation.
-  await expect(page.getByText("Making a new workflow")).toBeVisible();
+  await expect(page.getByText("Making a new agent")).toBeVisible();
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page).toHaveURL(/\/workflows\/new\?thread=/);
+  await expect(page).toHaveURL(/\/agents\/new\?thread=/);
   const card = page.getByRole("region", {
-    name: /^Action: Set up the workflow/,
+    name: /^Action: Set up the agent/,
   });
   await expect(card).toBeVisible({ timeout: 20_000 });
   await expect(
     card.getByText(/documents arrive in “General”/).first(),
   ).toBeVisible();
   // Nothing is made until the person's click, which opens it.
-  await expect(page.getByRole("navigation", { name: "Workflows" })).toHaveCount(
-    0,
-  );
+  await expect(page.getByRole("navigation", { name: "Agents" })).toHaveCount(0);
   await card.getByRole("button", { name: "Create and turn on" }).click();
-  await expect(page).toHaveURL(/\/workflows\/aut_[^/?]+$/);
+  await expect(page).toHaveURL(/\/agents\/aut_[^/?]+$/);
   await expect(live(page)).toBeChecked();
   // When a document arrives in General, Founder's step, an email.
   await expect(canvas(page).locator(".react-flow__node")).toHaveCount(3);
@@ -275,7 +273,7 @@ test("on a phone a tap on a suggestion fills the composer, one under another", a
   const page = await context.newPage();
   await mock.configure({ automationSuggestionsMs: 0 });
   await signIn(page);
-  await page.goto("/workflows/new");
+  await page.goto("/agents/new");
   const chips = page
     .getByRole("list", { name: "Suggestions" })
     .getByRole("button");
@@ -302,7 +300,7 @@ test("on a phone a tap on a suggestion fills the composer, one under another", a
   ).toBe(true);
   await page.keyboard.type(" Weekdays only.");
   await expect(message).toHaveValue(/belong to\. Weekdays only\.$/);
-  await expect(page).toHaveURL(/\/workflows\/new$/);
+  await expect(page).toHaveURL(/\/agents\/new$/);
   await context.close();
 });
 
@@ -311,7 +309,7 @@ test("its composer wraps and never scrolls sideways, before and after sending", 
 }) => {
   await mock.configure({ agentStepMs: 400, automationSuggestionsMs: 0 });
   await signIn(page);
-  await page.goto("/workflows/new");
+  await page.goto("/agents/new");
   const message = page.getByRole("textbox", { name: "Message" });
   // Wider than it is: text wraps, the field grows down, never sideways.
   const fits = () =>
@@ -339,7 +337,7 @@ test("its composer wraps and never scrolls sideways, before and after sending", 
   expect(await fits()).toBe(true);
   await message.fill("Every Monday, email me what changed last week.");
   await message.press("Enter");
-  await expect(page).toHaveURL(/\/workflows\/new\?thread=/);
+  await expect(page).toHaveURL(/\/agents\/new\?thread=/);
   // While Founder works, Stop holds Send's place.
   await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
   expect(await fits()).toBe(true);
@@ -363,7 +361,7 @@ test("suggestions are written for the ontology last opened, and the picker chang
       ),
     )
     .toBe("ont_acme_sales");
-  await page.goto("/workflows/new");
+  await page.goto("/agents/new");
   const suggestions = page.getByRole("list", { name: "Suggestions" }),
     message = page.getByRole("textbox", { name: "Message" }),
     picker = page.getByRole("combobox", { name: "Suggestions for" });
@@ -393,7 +391,7 @@ test("suggestions are written for the ontology last opened, and the picker chang
     "Invoice watch",
     "Monday contracts brief",
   ]);
-  await expect(page).toHaveURL(/\/workflows\/new$/);
+  await expect(page).toHaveURL(/\/agents\/new$/);
   await page.reload();
   await expect(picker).toHaveText("Customer contracts");
   await expect(suggestions.getByRole("button").first()).toHaveText(
@@ -410,7 +408,7 @@ test("while Founder writes suggestions, the competency questions' or placeholder
 }) => {
   await mock.configure({ automationSuggestionsMs: 4000 });
   await signIn(page);
-  await page.goto("/workflows/new");
+  await page.goto("/agents/new");
   // Customer contracts' current version has no competency questions:
   // placeholders while it writes.
   const suggestions = page.getByRole("list", { name: "Suggestions" });
@@ -468,7 +466,7 @@ test("without an AI provider, suggestions come from the competency questions, el
 }) => {
   await mock.configure({ automationSuggestionsAi: false });
   await signIn(page);
-  await page.goto("/workflows/new");
+  await page.goto("/agents/new");
   const suggestions = page.getByRole("list", { name: "Suggestions" });
   // Customer contracts has no questions to make them from.
   await expect(suggestions.getByRole("button")).toHaveText([
@@ -493,7 +491,7 @@ test("someone who reads no ontology gets the fixed suggestions, with no picker",
 }) => {
   await mock.configure({ memberQueryRead: false });
   await signIn(page, "alan@example.com");
-  await page.goto("/workflows/new");
+  await page.goto("/agents/new");
   await expect(
     page.getByRole("list", { name: "Suggestions" }).getByRole("button"),
   ).toHaveText([
@@ -511,9 +509,9 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
   page,
 }) => {
   await signIn(page);
-  await page.goto("/workflows/new");
+  await page.goto("/agents/new");
   await page.getByRole("link", { name: "Start from scratch" }).click();
-  await expect(page).toHaveURL(/\/workflows\/new\?template=blank$/);
+  await expect(page).toHaveURL(/\/agents\/new\?template=blank$/);
   const nodes = canvas(page).locator(".react-flow__node"),
     edges = canvas(page).locator(".react-flow__edge");
   // Only its trigger, which it can't be saved with.
@@ -623,7 +621,7 @@ test("starts from scratch on the full canvas: adds, joins, tidies and inspects i
       .getByRole("listitem"),
   ).toHaveCount(3);
   await review.getByRole("button", { name: "Save and turn on" }).click();
-  await expect(page).toHaveURL(/\/workflows\/aut_[^/?]+$/);
+  await expect(page).toHaveURL(/\/agents\/aut_[^/?]+$/);
   await expect(live(page)).toBeChecked();
   await expect(title(page, "Count the ontologies")).toBeVisible();
 });
@@ -637,7 +635,7 @@ test("a step added after one that leads on slots in between, and a blank Founder
     step("ask", "assistant", { instruction: "Summarise." }, 150),
     step("tell", "notify", { message: "Done" }, 300),
   ]);
-  await page.goto(`/workflows/${id}`);
+  await page.goto(`/agents/${id}`);
   const nodes = canvas(page).locator(".react-flow__node");
   await expect(nodes).toHaveCount(3);
   await nodes.filter({ hasText: "Summarise." }).click();
@@ -675,8 +673,8 @@ test("starts from a template, runs only once approved, runs now, and colours the
 }) => {
   await mock.configure({ automationStepMs: 100, agentStepMs: 60 });
   await signIn(page);
-  await page.getByRole("link", { name: "Workflows", exact: true }).click();
-  await expect(page).toHaveURL(/\/workflows$/);
+  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  await expect(page).toHaveURL(/\/agents$/);
   await page.getByRole("link", { name: /^Sync, then summarise/ }).click();
   // The template's description leads; its steps, its connection the
   // workspace's first, are drawn on the canvas.
@@ -704,10 +702,10 @@ test("starts from a template, runs only once approved, runs now, and colours the
   await expect(unattended).toContainText("Changes nothing without asking you");
   await review.getByRole("button", { name: "Save and turn on" }).click();
 
-  await expect(page).toHaveURL(/\/workflows\/aut_[^/?]+$/);
+  await expect(page).toHaveURL(/\/agents\/aut_[^/?]+$/);
   await expect(live(page)).toBeChecked();
   await page.getByRole("button", { name: "Run now" }).click();
-  await expect(page).toHaveURL(/\/workflows\/aut_[^/]+\/runs\/arun_/);
+  await expect(page).toHaveURL(/\/agents\/aut_[^/]+\/runs\/arun_/);
   await ended(page, "Succeeded");
   const coloured = page.getByRole("region", {
     name: "Its steps on a canvas, coloured by how each went",
@@ -767,8 +765,8 @@ test("starts from a template, runs only once approved, runs now, and colours the
   await expect(inspector(page).getByText(/^Only its owner/)).toHaveCount(0);
 
   // The overview says how it last ran.
-  await page.goto("/workflows");
-  const row = page.getByRole("grid", { name: "Workflows" }).getByRole("row", {
+  await page.goto("/agents");
+  const row = page.getByRole("grid", { name: "Agents" }).getByRole("row", {
     name: /Morning Stripe summary/,
   });
   await expect(row).toContainText("Succeeded");
@@ -780,7 +778,7 @@ test("edits its steps on the canvas, and waits for approval until approved", asy
   page,
 }) => {
   await signIn(page);
-  await page.goto("/workflows/new?template=load-after-sync");
+  await page.goto("/agents/new?template=load-after-sync");
   const nodes = canvas(page).locator(".react-flow__node");
   // The load waits for nothing it can be told to: take it out, and email
   // instead.
@@ -813,7 +811,7 @@ test("edits its steps on the canvas, and waits for approval until approved", asy
   await page.getByRole("button", { name: "Save, turn on later" }).click();
 
   // Saved, it waits: what its owner approves is what it shows.
-  await expect(page).toHaveURL(/\/workflows\/aut_[^/?]+$/);
+  await expect(page).toHaveURL(/\/agents\/aut_[^/?]+$/);
   await expect(
     inspector(page).getByText("It waits for your approval"),
   ).toBeVisible();
@@ -863,7 +861,7 @@ test("undo goes back over the draft's changes and Discard, never over a rename s
     manual,
     step("hi", "notify", { message: "Hi" }, 150),
   ]);
-  await page.goto(`/workflows/${id}`);
+  await page.goto(`/agents/${id}`);
   const nodes = canvas(page).locator(".react-flow__node");
   await nodes.filter({ hasText: "Email you" }).click();
   await page.getByRole("button", { name: "Add step" }).click();
@@ -888,7 +886,7 @@ test("undo goes back over the draft's changes and Discard, never over a rename s
   await expect(page.getByText("Unsaved changes")).toBeVisible();
 });
 
-test("the Live switch approves a waiting workflow and pauses it; spaces are no change; a step deleted on the canvas keeps the chain joined; Settings renames and deletes it", async ({
+test("the Live switch approves a waiting agent and pauses it; spaces are no change; a step deleted on the canvas keeps the chain joined; Settings renames and deletes it", async ({
   page,
 }) => {
   await signIn(page);
@@ -910,7 +908,7 @@ test("the Live switch approves a waiting workflow and pauses it; spaces are no c
       }),
     })
   ).automation;
-  await page.goto(`/workflows/${made.id}`);
+  await page.goto(`/agents/${made.id}`);
   await expect(inspector(page).locator(".hf-status")).toHaveText(
     "Needs approval",
   );
@@ -962,13 +960,13 @@ test("the Live switch approves a waiting workflow and pauses it; spaces are no c
   await expect(
     page.getByRole("list", { name: "Approved steps" }).getByRole("listitem"),
   ).toHaveCount(3);
-  await page.getByRole("button", { name: "Delete workflow" }).click();
+  await page.getByRole("button", { name: "Delete agent" }).click();
   await page
     .getByRole("dialog", { name: "Delete “Invoice count”?" })
     .getByRole("button", { name: "Delete" })
     .click();
-  await expect(page).toHaveURL(/\/workflows$/);
-  await expect(page.getByText("No workflows yet")).toBeVisible();
+  await expect(page).toHaveURL(/\/agents$/);
+  await expect(page.getByText("No agents yet")).toBeVisible();
 });
 
 test("a rename in the bar that ends after a change keeps the change, which then saves", async ({
@@ -989,7 +987,7 @@ test("a rename in the bar that ends after a change keeps the change, which then 
     if (route.request().method() === "PATCH" && gate) await gate.held;
     await route.fallback();
   });
-  await page.goto(`/workflows/${id}`);
+  await page.goto(`/agents/${id}`);
   const nodes = canvas(page).locator(".react-flow__node");
   const addEmail = async () => {
     await page.getByRole("button", { name: "Add step" }).click();
@@ -1053,7 +1051,7 @@ test("its Runs tab counts the runs read so far, and says when there are more", a
       ago: (i + 1) * 60_000,
     })),
   );
-  await page.goto(`/workflows/${id}`);
+  await page.goto(`/agents/${id}`);
   await expect(page.getByRole("tab", { name: /^Runs\s*50\+$/ })).toBeVisible();
   await page.getByRole("tab", { name: /^Runs/ }).click();
   await page.getByRole("button", { name: "Show older runs" }).click();
@@ -1063,7 +1061,7 @@ test("its Runs tab counts the runs read so far, and says when there are more", a
   ).toHaveCount(51);
 });
 
-test("an old /automations link opens the workflow, keeping its query", async ({
+test("old /automations and /workflows links open the agent, keeping their query", async ({
   page,
 }) => {
   await signIn(page);
@@ -1072,13 +1070,17 @@ test("an old /automations link opens the workflow, keeping its query", async ({
     step("tell", "notify", { message: "Hi" }, 150),
   ]);
   await page.goto(`/automations/${id}?tab=runs`);
-  await expect(page).toHaveURL(new RegExp(`/workflows/${id}\\?tab=runs$`));
+  await expect(page).toHaveURL(new RegExp(`/agents/${id}\\?tab=runs$`));
   await expect(page.getByRole("tab", { name: /^Runs/ })).toHaveAttribute(
     "aria-selected",
     "true",
   );
   await page.goto("/automations");
-  await expect(page).toHaveURL(/\/workflows$/);
+  await expect(page).toHaveURL(/\/agents$/);
+  await page.goto(`/workflows/${id}?tab=runs#x`);
+  await expect(page).toHaveURL(new RegExp(`/agents/${id}\\?tab=runs#x$`));
+  await page.goto("/workflows/new");
+  await expect(page).toHaveURL(/\/agents\/new$/);
 });
 
 test("fires on its schedule when the time comes", async ({ page }) => {
@@ -1099,7 +1101,7 @@ test("fires on its schedule when the time comes", async ({ page }) => {
     },
     step("tell", "notify", { message: "Monday" }, 150),
   ]);
-  await page.goto(`/workflows/${id}?tab=runs`);
+  await page.goto(`/agents/${id}?tab=runs`);
   await expect(page.getByText("No runs yet")).toBeVisible();
   // A week on, by the mock's clock: the page sees the run its schedule fired.
   await mock.configure({ automationClockMs: 8 * 24 * 3_600_000 });
@@ -1143,11 +1145,11 @@ test("starts after a sync of its connection", async ({ page }) => {
     ],
   );
   // What ended before it was on starts nothing.
-  await page.goto(`/workflows/${id}?tab=runs`);
+  await page.goto(`/agents/${id}?tab=runs`);
   await expect(page.getByText("No runs yet")).toBeVisible();
   await page.goto("/data/connections/conn_acme_stripe");
   await page.getByRole("button", { name: "Sync now" }).click();
-  await page.goto(`/workflows/${id}?tab=runs`);
+  await page.goto(`/agents/${id}?tab=runs`);
   const runs = page.getByRole("list", { name: "Runs" });
   await expect(
     runs.getByRole("link", { name: /A sync of “Stripe” succeeded/ }),
@@ -1199,7 +1201,7 @@ test("emails when reviews wait in the current load: once, again after the count 
     name: /to review in “Customer contracts”/,
   });
   // The load current when it was turned on fires it, once.
-  await page.goto(`/workflows/${id}?tab=runs`);
+  await page.goto(`/agents/${id}?tab=runs`);
   await expect(
     runs.getByRole("link", {
       name: new RegExp(`${open} to review in “Customer contracts”`),
@@ -1219,7 +1221,7 @@ test("emails when reviews wait in the current load: once, again after the count 
     .first()
     .click();
   await expect(page.locator(".rv-toast")).toContainText("Rejected.");
-  await page.goto(`/workflows/${id}?tab=runs`);
+  await page.goto(`/agents/${id}?tab=runs`);
   await expect(fired).toHaveCount(1);
   await uploadInData(page, [
     file("second.md", HEDGED.replace("# Hedged deal", "# Second hedged deal")),
@@ -1227,7 +1229,7 @@ test("emails when reviews wait in the current load: once, again after the count 
   await expect
     .poll(
       async () => {
-        await page.goto(`/workflows/${id}?tab=runs`);
+        await page.goto(`/agents/${id}?tab=runs`);
         await expect(fired.first()).toBeVisible();
         return fired.count();
       },
@@ -1237,11 +1239,11 @@ test("emails when reviews wait in the current load: once, again after the count 
 
   // Under its threshold, or while the index is still counting, nothing runs.
   const high = await waiting("Thousands waiting", 10_000);
-  await page.goto(`/workflows/${high}?tab=runs`);
+  await page.goto(`/agents/${high}?tab=runs`);
   await expect(page.getByText("No runs yet")).toBeVisible();
   await mock.configure({ reviewIndexing: true });
   const counting = await waiting("While counting", 1);
-  await page.goto(`/workflows/${counting}?tab=runs`);
+  await page.goto(`/agents/${counting}?tab=runs`);
   await expect(page.getByText("No runs yet")).toBeVisible();
   await page.reload();
   await expect(page.getByText("No runs yet")).toBeVisible();
@@ -1253,13 +1255,13 @@ test("the walk's link drafts the reviews digest on the ontology it names, whose 
   await signIn(page);
   const drafted = canvas(page);
   // An id the workspace lacks drafts on its first ontology.
-  await page.goto("/workflows/new?template=reviews-digest&ontology=ont_nope");
+  await page.goto("/agents/new?template=reviews-digest&ontology=ont_nope");
   await expect(drafted).toContainText(
     "At least 50 cards wait for review in “Customer contracts”",
   );
   // Sales graph isn't the first: the draft is on the one the link names.
   await page.goto(
-    "/workflows/new?template=reviews-digest&ontology=ont_acme_sales",
+    "/agents/new?template=reviews-digest&ontology=ont_acme_sales",
   );
   await expect(drafted).toContainText(
     "At least 50 cards wait for review in “Sales graph”",
@@ -1349,7 +1351,7 @@ test("waits for the load its step started, and skips the sync another automation
   await runs.getByRole("link").first().click();
   await expect(
     inspector(page).getByText(
-      "Skipped: the sync was started by a workflow this one set off; running on it would loop.",
+      "Skipped: the sync was started by an agent this one set off; running on it would loop.",
     ),
   ).toBeVisible();
 });
@@ -1374,7 +1376,7 @@ test("pauses after three failed runs in a row, and says why", async ({
     step("tell", "notify", { message: "" }, 300),
   ]);
   for (let i = 0; i < 3; i++) {
-    await page.goto(`/workflows/${id}`);
+    await page.goto(`/agents/${id}`);
     await page.getByRole("button", { name: "Run now" }).click();
     await ended(page, "Failed");
     await expect(
@@ -1394,7 +1396,7 @@ test("pauses after three failed runs in a row, and says why", async ({
         .locator(".au-node--failed"),
     ).toHaveCount(1);
   }
-  await page.goto(`/workflows/${id}`);
+  await page.goto(`/agents/${id}`);
   await expect(
     inspector(page).getByText(
       "Paused after 3 failed runs in a row. Fix what failed, then resume it.",
@@ -1430,7 +1432,7 @@ test("leaves an action the owner didn't approve on the run, for them to run", as
       150,
     ),
   ]);
-  await page.goto(`/workflows/${id}`);
+  await page.goto(`/agents/${id}`);
   await page.getByRole("button", { name: "Run now" }).click();
   await ended(page, "Succeeded");
   await expect(
@@ -1444,18 +1446,18 @@ test("leaves an action the owner didn't approve on the run, for them to run", as
       .filter({ hasText: "Waiting for someone" })
       .locator("dd")
       .first();
-  await page.goto("/workflows");
+  await page.goto("/agents");
   await expect(waiting(page)).toHaveText("1");
   const context = await browser.newContext();
   const alan = await context.newPage();
   await signIn(alan, "alan@example.com");
-  await alan.goto("/workflows");
+  await alan.goto("/agents");
   await expect(
     alan.locator(".au-stat").filter({ hasText: "Runs" }).locator("dd").first(),
   ).toHaveText("1");
   await expect(waiting(alan)).toHaveText("0");
   await context.close();
-  await page.goto(`/workflows/${id}?tab=runs`);
+  await page.goto(`/agents/${id}?tab=runs`);
   await page.getByRole("list", { name: "Runs" }).getByRole("link").click();
   await ended(page, "Succeeded");
   const card = inspector(page).getByRole("region", {
@@ -1483,13 +1485,13 @@ test("shows another member its steps and how far a run went, never what it found
   const run = (
     await postToWfe(page, `${A}/${id}:run`, { clientToken: "member" })
   ).run.id as string;
-  await page.goto(`/workflows/${id}/runs/${run}`);
+  await page.goto(`/agents/${id}/runs/${run}`);
   await ended(page, "Succeeded");
 
   const context = await browser.newContext();
   const alan = await context.newPage();
   await signIn(alan, "alan@example.com");
-  await alan.goto(`/workflows/${id}`);
+  await alan.goto(`/agents/${id}`);
   await expect(title(alan, "Ada's summary")).toBeVisible();
   for (const name of ["Run now", "Rename Ada's summary", "Add step"])
     await expect(alan.getByRole("button", { name })).toHaveCount(0);
@@ -1522,17 +1524,17 @@ test("shows another member its steps and how far a run went, never what it found
     "readonly",
     "",
   );
-  await expect(
-    alan.getByRole("button", { name: "Delete workflow" }),
-  ).toHaveCount(0);
-  await alan.goto(`/workflows/${id}/runs/${run}`);
+  await expect(alan.getByRole("button", { name: "Delete agent" })).toHaveCount(
+    0,
+  );
+  await alan.goto(`/agents/${id}/runs/${run}`);
   await ended(alan, "Succeeded");
   await expect(inspector(alan).getByText("What Founder reported")).toHaveCount(
     0,
   );
   // On the Workbench, the run's steps: never the Founder step's calls,
   // whose turn is its owner's.
-  await alan.goto(`/workflows/${id}/runs/${run}?view=timeline`);
+  await alan.goto(`/agents/${id}/runs/${run}?view=timeline`);
   await alan
     .getByRole("region", { name: "Timeline" })
     .getByRole("button", { name: /^Ask Founder/ })
@@ -1544,8 +1546,8 @@ test("shows another member its steps and how far a run went, never what it found
     inspector(alan).getByRole("list", { name: "What it did" }),
   ).toHaveCount(0);
   // Their own, they may make.
-  await alan.goto("/workflows");
-  await expect(alan.getByRole("link", { name: "New workflow" })).toBeVisible();
+  await alan.goto("/agents");
+  await expect(alan.getByRole("link", { name: "New agent" })).toBeVisible();
   await context.close();
 });
 
@@ -1563,7 +1565,7 @@ test("on a phone the Editor tab is the outline, which edits the steps, and the i
     manual,
     step("ask", "assistant", { instruction: "Count the invoices." }, 150),
   ]);
-  await page.goto(`/workflows/${id}`);
+  await page.goto(`/agents/${id}`);
   const outline = page.getByRole("list", { name: "Steps" });
   await expect(outline.getByRole("listitem")).toHaveCount(2);
   await expect(canvas(page)).toHaveCount(0);
@@ -1599,7 +1601,7 @@ test("Founder sets one up from a card its person runs, in the dock", async ({
 }) => {
   await mock.configure({ agentStepMs: 60 });
   await signIn(page);
-  await page.goto("/workflows");
+  await page.goto("/agents");
   // ⌘J, once the shell (whose Founder button it presses) is on screen.
   await expect(
     page
@@ -1616,7 +1618,7 @@ test("Founder sets one up from a card its person runs, in the dock", async ({
     );
   await dock.getByRole("button", { name: "Send", exact: true }).click();
   const card = dock.getByRole("region", {
-    name: /^Action: Set up the workflow/,
+    name: /^Action: Set up the agent/,
   });
   await expect(card).toBeVisible({ timeout: 20_000 });
   const unattended = card.getByRole("list", { name: "Steps it approves" });
@@ -1627,15 +1629,15 @@ test("Founder sets one up from a card its person runs, in the dock", async ({
   await expect(card.getByText("Ran", { exact: true })).toBeVisible();
   // The overview reads it again.
   await expect(
-    page.getByRole("grid", { name: "Workflows" }).getByRole("row", {
+    page.getByRole("grid", { name: "Agents" }).getByRole("row", {
       name: /Weekly summary/,
     }),
   ).toBeVisible();
-  await dock.getByRole("link", { name: /\/workflows\/aut_/ }).click();
+  await dock.getByRole("link", { name: /\/agents\/aut_/ }).click();
   await expect(live(page)).toBeChecked();
-  await expect(
-    page.getByRole("navigation", { name: "Workflows" }),
-  ).toContainText("Weekly summary");
+  await expect(page.getByRole("navigation", { name: "Agents" })).toContainText(
+    "Weekly summary",
+  );
 });
 
 test.describe("in the browser's time zone", () => {
@@ -1646,7 +1648,7 @@ test.describe("in the browser's time zone", () => {
   }) => {
     await mock.configure({ agentStepMs: 60 });
     await signIn(page);
-    await page.goto("/workflows/new");
+    await page.goto("/agents/new");
     await page
       .getByRole("textbox", { name: "Message" })
       .fill(
@@ -1654,7 +1656,7 @@ test.describe("in the browser's time zone", () => {
       );
     await page.getByRole("button", { name: "Send", exact: true }).click();
     const card = page.getByRole("region", {
-      name: /^Action: Set up the workflow/,
+      name: /^Action: Set up the agent/,
     });
     await expect(card).toBeVisible({ timeout: 20_000 });
     // No question about the zone: the browser's went with the message.
@@ -1670,7 +1672,7 @@ test.describe("in the browser's time zone", () => {
       /\bont_\w+|\b[0-9A-HJKMNP-TV-Z]{26}\b/,
     );
     await card.getByRole("button", { name: "Create and turn on" }).click();
-    await expect(page).toHaveURL(/\/workflows\/aut_[^/?]+$/);
+    await expect(page).toHaveURL(/\/agents\/aut_[^/?]+$/);
     await expect(inspector(page).locator(".au-side-facts")).toContainText(
       "Every Monday at 08:00 New York time",
     );
@@ -1705,7 +1707,7 @@ test("a long Founder instruction reads in a line in its steps as a list, whole o
     step("ask", "assistant", { instruction }, 150),
     step("tell", "notify", { message: "Weekly changes" }, 300),
   ]);
-  await page.goto(`/workflows/${id}`);
+  await page.goto(`/agents/${id}`);
   // Without a description, its summary says nothing of its steps: the
   // canvas draws them.
   await expect(inspector(page).locator(".au-summary-head")).toBeVisible();
@@ -1746,13 +1748,13 @@ test("a long Founder instruction reads in a line in its steps as a list, whole o
     },
   });
   expect(patched.status(), await patched.text()).toBe(200);
-  await page.goto(`/workflows/${described}`);
+  await page.goto(`/agents/${described}`);
   await expect(inspector(page).locator(".au-summary-text")).toHaveText(
     "What the team reads every Monday.",
   );
 
   // Approving shows every step whole, each in a block of its own.
-  await page.goto(`/workflows/${id}`);
+  await page.goto(`/agents/${id}`);
   await canvas(page)
     .locator(".react-flow__node")
     .filter({ hasText: "Email you" })
@@ -1785,7 +1787,7 @@ test("steps moved on the canvas save on their own, keep its approval, and stay w
     manual,
     step("tell", "notify", { message: "Done" }, 150),
   ]);
-  await page.goto(`/workflows/${id}`);
+  await page.goto(`/agents/${id}`);
   await expect(live(page)).toBeChecked();
   const tell = canvas(page)
     .locator(".react-flow__node")
@@ -1809,8 +1811,8 @@ test("steps moved on the canvas save on their own, keep its approval, and stay w
   expect(moved).not.toBe("matrix(1, 0, 0, 1, 0, 150)");
 
   // Away and back: where it was put.
-  await page.goto("/workflows");
-  await page.goto(`/workflows/${id}`);
+  await page.goto("/agents");
+  await page.goto(`/agents/${id}`);
   await expect(tell).toHaveCSS("transform", moved);
   await expect(live(page)).toBeChecked();
   const saved = await readAutomation(page, id);
@@ -1825,8 +1827,8 @@ test("steps moved on the canvas save on their own, keep its approval, and stay w
   await expect(
     page.getByRole("status").getByText("Layout saved"),
   ).toBeVisible();
-  await page.goto("/workflows");
-  await page.goto(`/workflows/${id}`);
+  await page.goto("/agents");
+  await page.goto(`/agents/${id}`);
   await expect(tell).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 150)");
   await expect(tell).toContainText("Email you “Done”");
   await expect(live(page)).toBeChecked();
@@ -1879,7 +1881,7 @@ test("the Timeline lays a run out by branch, and the Workbench shows a Founder s
     .toBe("succeeded");
 
   // The Timeline: the branch taken and the one not, and the spend.
-  await page.goto(`/workflows/${id}/runs/${run.id}`);
+  await page.goto(`/agents/${id}/runs/${run.id}`);
   await page.getByRole("radio", { name: "Timeline" }).click();
   await expect(page).toHaveURL(/\?view=timeline$/);
   const timeline = page.getByRole("region", { name: "Timeline" });

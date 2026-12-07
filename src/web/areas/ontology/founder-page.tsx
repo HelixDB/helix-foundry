@@ -54,7 +54,7 @@ import { OntologyPicker, ontologyName, useOntology } from "./scope";
 // Analyst link still reads. A new chat asks what the user wants to
 // know, its composer centred, then Founder's suggestions for the ontology
 // (founder-suggestions.tsx): a tab per kind (Questions, Dashboards,
-// Ontologies, Workflows) over its 2 cards, which preview their prompt as
+// Ontologies, Agents) over its 2 cards, which preview their prompt as
 // the composer's placeholder and fill it on a click (a grantee's: the
 // load's competency questions, as cards); `?about=` (an entity page's Ask about this) starts its
 // message. While the ontology has no question yet, the new chat also offers

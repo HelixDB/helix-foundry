@@ -150,7 +150,7 @@ export function AutomationPage() {
   const a = query.data?.automation;
   if (!a)
     return (
-      <Frame bar={<Crumbs name={query.isPending ? "Workflow" : "Gone"} />}>
+      <Frame bar={<Crumbs name={query.isPending ? "Agent" : "Gone"} />}>
         <div className="au-frame">
           {query.isPending ? (
             <SkeletonText lines={6} />
@@ -158,12 +158,12 @@ export function AutomationPage() {
             <EmptyState
               title={
                 query.error instanceof ApiError && query.error.status === 404
-                  ? "This workflow is gone"
-                  : "Couldn’t load the workflow"
+                  ? "This agent is gone"
+                  : "Couldn’t load the agent"
               }
               text={query.error?.message}
               action={
-                <ButtonLink to={paths.automations()}>All workflows</ButtonLink>
+                <ButtonLink to={paths.automations()}>All agents</ButtonLink>
               }
             />
           )}
@@ -215,7 +215,7 @@ export function DraftPage({
   );
   if (!start)
     return (
-      <Frame bar={<Crumbs name="New workflow" />}>
+      <Frame bar={<Crumbs name="New agent" />}>
         <div className="au-frame">
           <SkeletonText lines={6} />
         </div>
@@ -252,7 +252,7 @@ export function Crumbs({
   return (
     <nav className="au-crumbs" aria-label="Breadcrumbs">
       <Link to={paths.automations()} className="au-crumb">
-        Workflows
+        Agents
       </Link>
       <ChevronRight size={14} aria-hidden className="au-crumb-sep" />
       {children ?? <h1 className="au-crumb-name">{name}</h1>}
@@ -653,7 +653,7 @@ function Editor({
 
   if (!current)
     return (
-      <Frame bar={<Crumbs name={a?.name || "Workflow"} />}>
+      <Frame bar={<Crumbs name={a?.name || "Agent"} />}>
         <div className="au-frame">
           <EmptyState
             title="Its steps can’t be read"
@@ -790,11 +790,11 @@ function Editor({
 
   const bar = (
     <>
-      <Crumbs name={current.name || "Untitled workflow"}>
+      <Crumbs name={current.name || "Untitled agent"}>
         {a ? (
           <NameInPlace
             key={current.name}
-            name={current.name || a.name || "Workflow"}
+            name={current.name || a.name || "Agent"}
             canRename={!!a.canEdit}
             onSave={rename}
           />
@@ -810,7 +810,7 @@ function Editor({
         )}
       </Crumbs>
       <Tabs
-        label="Workflow"
+        label="Agent"
         idPrefix="au"
         className="au-tabs"
         value={tab}
@@ -1209,7 +1209,7 @@ function Editor({
       </div>
       {phone && sheet && (
         <Dialog
-          title={node ? "Step" : current.name || "Workflow"}
+          title={node ? "Step" : current.name || "Agent"}
           variant="drawer"
           onClose={() => setSheet(false)}
         >

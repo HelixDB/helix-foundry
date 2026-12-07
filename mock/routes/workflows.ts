@@ -675,7 +675,7 @@ export function automationWorkflow(
     ontologyId,
     name: automationWorkflowName(a.name),
     description:
-      "Foundry records here each run of its workflow that uses this ontology: what the run read of it and what the run found, so each run's assessment says how much the ontology helped.",
+      "Foundry records here each run of its agent that uses this ontology: what the run read of it and what the run found, so each run's assessment says how much the ontology helped.",
     // Its own token: a person's workflow's never stands in its way.
     clientToken: id("wft"),
     createdByUserId: a.ownerUserId,

@@ -235,7 +235,7 @@ export const KIND_TOPIC: Record<SuggestionKind, string> = {
   question: "Question",
   dashboard: "Dashboard",
   ontology: "Ontology",
-  workflow: "Workflow",
+  workflow: "Agent",
 };
 /** Where the kind last chosen is kept, per browser. */
 export const SUGGESTION_KIND_KEY = "foundry.agent.suggestionKind";
@@ -269,7 +269,7 @@ const field = (v: unknown, max: number) => {
  * A response's suggestions for Founder's new chat, read without trust (a
  * model may have written them), in order: each with a title and prompt
  * within the WFE's limits once trimmed, of a known kind (none is a WFE
- * before kinds: a workflow), its topic the kind's own when it has none
+ * before kinds: an agent), its topic the kind's own when it has none
  * that fits, and a source it doesn't name read as fixed.
  *
  * @example
@@ -279,7 +279,7 @@ const field = (v: unknown, max: number) => {
  *   { title: "", prompt: "x", kind: "FOUNDRY_AUTOMATION_SUGGESTION_KIND_DASHBOARD" },
  * ] });
  * // [{ kind: "question", title: "Unpaid", prompt: "Which invoices are unpaid?", topic: "Revenue", source: "model" },
- * //  { kind: "workflow", title: "Brief", prompt: "Every Monday, email me a brief.", topic: "Workflow", source: "fixed" }]
+ * //  { kind: "workflow", title: "Brief", prompt: "Every Monday, email me a brief.", topic: "Agent", source: "fixed" }]
  */
 export function readFounderSuggestions(
   r?: ListAutomationSuggestionsResponse,
@@ -331,7 +331,7 @@ const named = (name: string) => {
  * none. Without a current version (`versioned` false), the ontology's
  * examples connect data or upload documents and draft its first version.
  * A dashboard's prompt says "dashboard", a change's "draft" (so Founder
- * prepares it), and a workflow's when it starts and what it does.
+ * prepares it), and an agent's when it starts and what it does.
  *
  * @example
  * founderSuggestions("Renewals", true).find((x) => x.kind === "dashboard")?.prompt;
@@ -468,7 +468,7 @@ const final = (x: FounderSuggestion) =>
  * What the new chat shows from its read of the suggestions. A grantee
  * never reads them: the load's competency questions (`questions`), else
  * nothing. A refusal (`refused`), or a failed read with nothing read before,
- * is the fixed examples (no workflows when refused: the WFE has none);
+ * is the fixed examples (no agents when refused: the WFE has none);
  * while the first read is pending, every kind is placeholders. Else a tab
  * per kind the response holds, a question, dashboard or change it lacks
  * filled from the fixed examples, each its first 2; while Founder writes

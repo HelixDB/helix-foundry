@@ -167,13 +167,13 @@ import { decisionTypes } from "../review-decisions";
 //   update_dashboard, after helix_foundry_get_dashboard);
 // - "every Monday at 9, sync Stripe and email me a summary of …" (or any
 //   "automate …", "every day …", or anything written on the page that
-//   starts a new workflow, its page context's newAutomation):
+//   starts a new agent, its page context's newAutomation):
 //   create_workflow of a schedule (UTC), or of documents arriving in
 //   the first set of the workspace's own ("when … uploaded"),
 //   that syncs the connection named (else the first, when asked to sync),
 //   asks the Assistant for the summary asked for and emails it, after
 //   helix_foundry_list_connectors; "run", "pause", "resume" or "delete" an
-//   workflow it names (run_workflow, pause_workflow,
+//   agent it names (run_workflow, pause_workflow,
 //   resume_workflow, delete_workflow, after
 //   helix_foundry_get_workflow);
 // - "create an ontology called X on database Y" (create_ontology; "on a new
@@ -3950,7 +3950,7 @@ export function queueAutomationTurn(p: {
     script: [],
   });
   const unusable = restrictedMember(p.workspaceId, p.userId)
-    ? "The workflow's owner now reads only through source grants; an owner or admin can take it over"
+    ? "The agent's owner now reads only through source grants; an owner or admin can take it over"
     : aiAssistantFailure(p.workspaceId);
   turn.script = unusable
     ? [
@@ -4301,9 +4301,9 @@ function continuationScript(a: StoredAction, ask: Ask): Step[] {
     case "create_workflow":
     case "update_workflow": {
       const name = String(
-          out.name || ("name" in a.display && a.display.name) || "the workflow",
+          out.name || ("name" in a.display && a.display.name) || "the agent",
         ),
-        link = `/workflows/${String(out.id)}`,
+        link = `/agents/${String(out.id)}`,
         on = out.status === "active";
       const made = a.operation === "create_workflow";
       return [
@@ -4321,10 +4321,8 @@ function continuationScript(a: StoredAction, ask: Ask): Step[] {
     case "resume_workflow":
     case "delete_workflow":
     case "run_workflow": {
-      const name = String(
-          out.name || a.display.automation.name || "the workflow",
-        ),
-        link = `/workflows/${a.display.automation.id}`;
+      const name = String(out.name || a.display.automation.name || "the agent"),
+        link = `/agents/${a.display.automation.id}`;
       const words = {
         pause_workflow: `“${name}” is paused: it runs only when it is run by hand. ${link}`,
         resume_workflow: `“${name}” is on again: ${link}`,

@@ -676,11 +676,12 @@ export function restrictedHoldingNothing(
  * of `pathname`, or undefined where it may stay: Ask, its ontologies'
  * overviews, the read-only pages of their shared loads (Records, an
  * entity's page and a document's view) and, with its Usage permission
- * (`workflows`), their Usage pages (old `/workflows` links too, which
+ * (`workflows`), their Usage pages (old `/ontology/<id>/workflows` links too, which
  * redirect there), and Founder in Slack (/data/slack, and /settings/slack,
  * which goes there), where they see the install and unlink their own Slack
  * account. Connectors' other pages, Settings' tabs,
- * workflows (people's alone, under `/workflows` and the old `/automations`)
+ * agents (people's alone, under `/agents` and the old `/workflows` and
+ * `/automations`)
  * and making an ontology open Ask; the Explorer's graph opens Records, and
  * an ontology's other pages its overview.
  *
@@ -689,7 +690,7 @@ export function restrictedHoldingNothing(
  *     granteeRedirect("/ontology/o/loads/l") // "/ontology/o"
  *     granteeRedirect("/ontology/o/usage/w", true) // undefined
  *     granteeRedirect("/ontology/o/usage/w") // "/ontology/o"
- *     granteeRedirect("/workflows/a") // "/ask"
+ *     granteeRedirect("/agents/a") // "/ask"
  *     granteeRedirect("/data/slack") // undefined
  *     granteeRedirect("/settings/slack") // undefined
  *     granteeRedirect("/settings/members") // "/ask"
@@ -727,6 +728,7 @@ export function granteeRedirect(
       return undefined;
     case "data":
       return second === "slack" && third === undefined ? undefined : "/ask";
+    case "agents":
     case "workflows":
     case "automations":
       return "/ask";

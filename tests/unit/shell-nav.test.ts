@@ -17,11 +17,11 @@ import {
 // other sections' panels, their own sidebars beside the rail.
 
 describe("the sections", () => {
-  it("lists Ask first, then Dashboards, Workflows and Ontologies, with Connectors at the foot", () => {
+  it("lists Ask first, then Dashboards, Agents and Ontologies, with Connectors at the foot", () => {
     expect(primaryNav.map((n) => [n.label, n.to])).toEqual([
       ["Analyst", "/ask"],
       ["Dashboards", "/dashboards"],
-      ["Workflows", "/workflows"],
+      ["Agents", "/agents"],
       ["Ontologies", "/ontology"],
     ]);
     expect(footNav.map((n) => [n.label, n.to])).toEqual([
@@ -95,14 +95,14 @@ describe("activeSection", () => {
     expect(activeSection("/explore/ont_1/records")).toBe("explore");
     expect(activeSection("/data/connections/conn_1")).toBe("data");
     expect(activeSection("/settings/ai")).toBe("settings");
-    expect(activeSection("/workflows/a/runs/r")).toBe("automations");
+    expect(activeSection("/agents/a/runs/r")).toBe("automations");
     expect(activeSection("/asks")).toBeUndefined();
     expect(activeSection("/nowhere")).toBeUndefined();
   });
 });
 
 describe("what a section shows beside the page", () => {
-  it("puts Ask's threads, the dashboards and the workflows in the sidebar, under the sections", () => {
+  it("puts Ask's threads, the dashboards and the agents in the sidebar, under the sections", () => {
     expect(Object.keys(sectionSidebars).sort()).toEqual([
       "ask",
       "automations",
@@ -110,7 +110,7 @@ describe("what a section shows beside the page", () => {
     ]);
     expect(sectionSidebars.ask?.label).toBe("Analyst threads");
     expect(sectionSidebars.dashboards?.label).toBe("Dashboards");
-    expect(sectionSidebars.automations?.label).toBe("Workflows");
+    expect(sectionSidebars.automations?.label).toBe("Agents");
   });
 
   it("gives Connectors, Ontologies and the Explorer a panel, their own sidebar beside the rail, and Ask none", () => {
