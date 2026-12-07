@@ -12,35 +12,50 @@ import (
 	"strings"
 )
 
-// m365Cursor is each drive's delta link, by drive id, and the settings it
-// was taken under: another tenant, other sites or OneDrive turned on or off
-// are not this read's drives.
+// m365Cursor is each drive's delta link, by drive id, the Teams tables'
+// cursor when they are followed, and the settings it was taken under:
+// another tenant, other sites or OneDrive turned on or off are not this
+// read's drives.
 type m365Cursor struct {
 	TenantID string            `json:"tenant_id"`
 	Sites    []string          `json:"sites"`
 	OneDrive bool              `json:"one_drive"`
 	Drives   map[string]string `json:"drives"`
+	Teams    *m365TeamsCursor  `json:"teams,omitempty"`
 }
 
-// Capture follows files through each drive's delta query. Graph keeps no
-// change feed of sites, users, groups or list items that a read of them in
-// full doesn't cost the same as, so every sync reads them in full.
+// Capture follows files through each drive's delta query, and Teams'
+// messages and days through each channel's threads (teamsChanges). Graph
+// keeps no change feed of sites, users, groups, list items, teams, channels
+// or members that a read of them in full doesn't cost the same as, so every
+// sync reads them in full.
 func (k *m365Kind) Capture(_ Source, table string) Capture {
-	if table == "files" {
+	if table == "files" || slices.Contains(m365TeamsFollowed, table) {
 		return CaptureCursor
 	}
 	return CaptureFull
 }
 
+// m365Follows reports tables holding one of names.
+func m365Follows(tables []Table, names ...string) bool {
+	return slices.ContainsFunc(tables, func(t Table) bool { return slices.Contains(names, t.Name) })
+}
+
 // Start takes each drive's delta link as of now, before the full read lists
-// anything: a delta query with token=latest answers its link and no items.
+// anything: a delta query with token=latest answers its link and no items;
+// and the Teams tables' cursor (startTeams).
 func (k *m365Kind) Start(ctx context.Context, src Source, tables []Table) (Start, error) {
 	c, err := k.client(src)
 	if err != nil {
 		return Start{}, err
 	}
 	cursor := m365Cursor{TenantID: c.settings.TenantID, Sites: c.settings.Sites, OneDrive: c.settings.OneDrive, Drives: map[string]string{}}
-	if slices.ContainsFunc(tables, func(t Table) bool { return t.Name == "files" }) {
+	if m365Follows(tables, m365TeamsFollowed...) {
+		if cursor.Teams, err = c.startTeams(ctx); err != nil {
+			return Start{}, err
+		}
+	}
+	if m365Follows(tables, "files") {
 		drives, err := c.allDrives(ctx)
 		if err != nil {
 			return Start{}, err
@@ -85,8 +100,10 @@ func (c *m365Client) allDrives(ctx context.Context) ([]m365Drive, error) {
 // fetched again; one now over its format's cap, or of no stream's type, loses
 // the document its stream holds.
 //
+// The Teams tables' changes are teamsChanges'.
+//
 // The cursor expires, and every table is read in full, when it was taken
-// under other settings, when the drives changed (a site, library or OneDrive
+// under other settings, or without the Teams tables it is now asked for, when the drives changed (a site, library or OneDrive
 // added or gone: a full read lists them as they are), when Graph no longer
 // takes a delta link (410 Gone, resyncRequired), and when a folder is
 // deleted, whose items' deletions Graph may not report one by one.
@@ -112,6 +129,18 @@ func (k *m365Kind) Changes(ctx context.Context, src Source, tables []Table, curs
 	if prev.TenantID != c.settings.TenantID || !slices.Equal(prev.Sites, c.settings.Sites) || prev.OneDrive != c.settings.OneDrive {
 		return nil, fmt.Errorf("the microsoft365 change cursor was taken under other settings: %w", ErrCursorExpired)
 	}
+	next := m365Cursor{TenantID: prev.TenantID, Sites: prev.Sites, OneDrive: prev.OneDrive, Drives: map[string]string{}}
+	if m365Follows(tables, m365TeamsFollowed...) {
+		if prev.Teams == nil || !c.settings.Teams {
+			return nil, fmt.Errorf("the microsoft365 change cursor follows no Teams tables: %w", ErrCursorExpired)
+		}
+		if next.Teams, err = c.teamsChanges(ctx, *prev.Teams, tables, w); err != nil {
+			return nil, err
+		}
+	}
+	if !m365Follows(tables, "files") {
+		return json.Marshal(next)
+	}
 	drives, err := c.allDrives(ctx)
 	if err != nil {
 		return nil, err
@@ -123,7 +152,6 @@ func (k *m365Kind) Changes(ctx context.Context, src Source, tables []Table, curs
 	if !slices.Equal(slices.Sorted(slices.Values(ids)), slices.Sorted(maps.Keys(prev.Drives))) {
 		return nil, fmt.Errorf("the tenant's drives changed since the cursor: %w", ErrCursorExpired)
 	}
-	next := m365Cursor{TenantID: prev.TenantID, Sites: prev.Sites, OneDrive: prev.OneDrive, Drives: map[string]string{}}
 	// pending are the documents to offer, by file id, as last shown.
 	pending := map[string][]m365Doc{}
 	for _, drive := range drives {
