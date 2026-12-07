@@ -811,31 +811,41 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_r
         {sp ? (
           <ol>
             <li>
-              Click your username in the top bar, then <strong>Settings</strong>{" "}
-              › <strong>Identity and access</strong>. Next to{" "}
-              <strong>Service principals</strong>, click <strong>Manage</strong>{" "}
-              › <strong>Add service principal</strong> ›{" "}
-              <strong>Add new</strong>, name it “Helix Foundry” and click{" "}
-              <strong>Add</strong>. On its <strong>Configuration</strong> tab,
-              keep <strong>Databricks SQL access</strong> on.
+              Click your user icon at the top right, then{" "}
+              <strong>Settings</strong> › <strong>Identity and access</strong>.
+              Next to <strong>Service principals</strong>, click{" "}
+              <strong>Manage</strong> › <strong>Add service principal</strong>,
+              open the <strong>Service principal</strong> list and choose{" "}
+              <strong>
+                Add new service principal to account and workspace
+              </strong>
+              . Name it “Helix Foundry” and click{" "}
+              <strong>Add service principal</strong>. Its page opens on{" "}
+              <strong>Configurations</strong>, where{" "}
+              <strong>Databricks SQL access</strong> is already on; its{" "}
+              <strong>Application Id</strong> is the client ID.
             </li>
             <li>
               On its <strong>Secrets</strong> tab, click{" "}
-              <strong>Generate secret</strong>, choose a lifetime (at most 730
-              days) and the <code>sql</code> scope, and click{" "}
-              <strong>Generate</strong>. Copy the secret and the client ID: the
-              secret shows only once.
+              <strong>Generate secret</strong>, enter a lifetime (at most 730
+              days), choose <strong>Other APIs</strong> ›{" "}
+              <strong>Add scope</strong> › <code>sql</code>, keep its access at{" "}
+              <strong>Read + Restricted query</strong> (Helix only reads), and
+              click <strong>Generate</strong>. Copy the secret: it shows only
+              once.
             </li>
           </ol>
         ) : (
           <ol>
             <li>
-              Click your username in the top bar, then <strong>Settings</strong>{" "}
-              › <strong>Developer</strong>. Next to{" "}
+              Click your user icon at the top right, then{" "}
+              <strong>Settings</strong> › <strong>Developer</strong>. Next to{" "}
               <strong>Access tokens</strong>, click <strong>Manage</strong> ›{" "}
               <strong>Generate new token</strong>, name it “Helix Foundry”,
-              choose a lifetime and, under <strong>Other APIs</strong>, the{" "}
-              <code>sql</code> scope, and click <strong>Generate</strong>.
+              enter a lifetime, choose <strong>Other APIs</strong> ›{" "}
+              <strong>Add scope</strong> › <code>sql</code>, keep its access at{" "}
+              <strong>Read + Restricted query</strong>, and click{" "}
+              <strong>Generate</strong>.
             </li>
             <li>
               The token reads as you, with your grants. For a connection the
@@ -846,10 +856,12 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_r
         <ol start={3}>
           <li>
             In <strong>SQL Warehouses</strong>, open the warehouse that runs the
-            reads: on <strong>Permissions</strong>, give{" "}
+            reads. Click <strong>Permissions</strong> and give{" "}
             {sp ? "the service principal" : "yourself"} <strong>Can use</strong>
-            . Copy its ID, the end of the <strong>HTTP path</strong> under{" "}
-            <strong>Connection details</strong> (or paste the whole path).
+            , unless <strong>All workspace users</strong> already can use it.
+            Its ID is beside its name on <strong>Overview</strong>, and ends the{" "}
+            <strong>HTTP path</strong> under <strong>Connection details</strong>{" "}
+            (paste either).
           </li>
           <li>
             In the SQL editor, grant {sp ? "it" : "yourself"} the catalog’s data
