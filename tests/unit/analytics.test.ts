@@ -578,7 +578,11 @@ describe("jobs", () => {
         { runtime: "api", section: "ask", status: "cancelled", steps: 0 },
       ],
     ]);
-    expect(local.values.has(PENDING)).toBe(false);
+    // The removed one is forgotten; the others are kept as ended turns.
+    expect(Object.keys(JSON.parse(local.values.get(PENDING)!)).sort()).toEqual([
+      "turn_h1",
+      "turn_h3",
+    ]);
   });
 
   it("follows the questions Founder asks in a turn this browser started, and no other", async () => {
