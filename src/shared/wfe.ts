@@ -3178,8 +3178,14 @@ export type AskResultStatus = AskResult["status"];
 // in is PERMISSION_DENIED. Refusals carry an ErrorInfo reason
 // (AGENT_REFUSALS); the user's hourly messages are RESOURCE_EXHAUSTED.
 
-/** v1FoundryAgentTurn.status. */
+/**
+ * v1FoundryAgentTurn.status. held: a message sent while the thread had a
+ * live turn (or a running action), waiting its turn; the oldest becomes
+ * queued once the thread is free. A held turn can be edited (:edit) or
+ * removed (:cancel); at most 5 wait in a thread (FOUNDRY_AGENT_QUEUE_FULL).
+ */
 export type FoundryAgentTurnStatus =
+  | "held"
   | "queued"
   | "running"
   | "done"
@@ -3233,11 +3239,15 @@ export type FoundryAgentSurface =
 /** v1FoundryAgentThread */
 export type FoundryAgentThread = {
   id: string;
-  // The first message's start.
+  // A short title a small model writes once the first turn ends; until
+  // then (or when no model can), the first message's start.
   title?: string;
   runtime?: AgentRuntime;
   createdAt?: string | null;
+  // Its last activity: a turn sent, or a turn ending.
   updatedAt?: string | null;
+  // A turn of it is queued or running (held ones don't count).
+  live?: boolean;
   // Where it was started: its first turn's surface.
   surface?: FoundryAgentSurface;
 };
@@ -3654,7 +3664,13 @@ export type SendAgentMessageRequest = {
     }
   | { threadId: string; answers: FoundryAgentAnswers; text?: never }
 );
-/** v1FoundryAgentTurnResponse: POST turns and turns/{id}:cancel. */
+/**
+ * POST .../agent/turns/{turnId}:edit: a held turn's new text (at most
+ * 4,000 characters). A turn that isn't held is FAILED_PRECONDITION,
+ * reason FOUNDRY_AGENT_TURN_NOT_HELD.
+ */
+export type EditAgentTurnRequest = { text: string };
+/** v1FoundryAgentTurnResponse: POST turns, turns/{id}:cancel and turns/{id}:edit. */
 export type AgentTurnResponse = {
   turn: FoundryAgentTurn;
   thread: FoundryAgentThread;
@@ -3720,6 +3736,10 @@ export const AGENT_REFUSALS = [
   // Answers to questions no longer open: answered already, or the
   // conversation went on.
   "FOUNDRY_AGENT_QUESTIONS_CLOSED",
+  // 5 messages already wait (held) in the thread.
+  "FOUNDRY_AGENT_QUEUE_FULL",
+  // An edit of a turn that is no longer held.
+  "FOUNDRY_AGENT_TURN_NOT_HELD",
 ] as const;
 export type AgentRefusalReason = (typeof AGENT_REFUSALS)[number];
 
