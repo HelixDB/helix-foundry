@@ -1949,7 +1949,7 @@ test("connects a hosted database from its card, with its service's guide", async
   await openPicker(page);
   await expect(
     dialog(page).getByRole("button", { name: "Supabase", exact: true }),
-  ).toHaveAccessibleDescription(/1 added/);
+  ).toHaveAccessibleDescription(/· Connected$/);
   await dialog(page)
     .getByRole("button", { name: "Amazon RDS and Aurora", exact: true })
     .click();
