@@ -642,6 +642,91 @@ test("connects Microsoft 365 with an app registration and says which permission 
   for (const body of bodies) expect(body).not.toContain(secret());
 });
 
+test("connects Power BI with a service principal, the tables chosen and why it can't read a model", async ({
+  page,
+}) => {
+  const secret = (word = "") =>
+    "pBi8Q~" + word + "x".repeat(28 - word.length) + "WXYZ";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await dialog(page)
+    .getByRole("button", { name: /^Power BI/ })
+    .click();
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Power BI");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("New registration");
+  await expect(guide).toContainText(
+    "Service principals can call Fabric public APIs",
+  );
+  await expect(guide).toContainText("Semantic Model Execute Queries REST API");
+  await expect(guide).toContainText("Add people or groups");
+  await form
+    .getByLabel("Directory (tenant) ID")
+    .fill("contoso.onmicrosoft.com");
+  await form
+    .getByLabel("Application (client) ID")
+    .fill("00000000-0000-0000-0000-0000000000b1");
+  const secretField = form.getByLabel("Client secret value");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await secretField.fill("short");
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+  );
+  await secretField.fill(secret("bad"));
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Microsoft rejected this client secret; check it and paste it again",
+  );
+  await secretField.fill(secret("nosp"));
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Service principals can call Fabric public APIs",
+  );
+  await secretField.fill(secret("viewer"));
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "add it to the workspace as a Contributor",
+  );
+  await secretField.fill(secret());
+  await form
+    .getByLabel("Workspaces (optional)")
+    .fill("cccccccc-0000-0000-0000-000000000000");
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "the app isn't in workspace cccccccc-0000-0000-0000-000000000000",
+  );
+  await form.getByLabel("Workspaces (optional)").fill("");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "Finance / Payroll: it has row-level security, under which Power BI lets no app query a model",
+  ]);
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form
+    .getByRole("checkbox", { name: /^revenue__3f2a1b9c\.Customers/ })
+    .check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Power BI" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("Every workspace");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByText("revenue__3f2a1b9c.Customers").first(),
+  ).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain(secret());
+});
+
 test("connects Microsoft Teams through a Microsoft 365 app's Teams package", async ({
   page,
 }) => {
