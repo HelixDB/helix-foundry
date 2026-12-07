@@ -1000,6 +1000,8 @@ export type ConnectorSync = {
   attempts?: number;
   // Why the last attempt failed, written for the customer.
   error?: string;
+  // The rows the connector's tables held once the sync ended (the sum of
+  // their snapshots), not the rows it changed.
   rowsSynced?: string;
   createdAt?: string | null;
   startedAt?: string | null;

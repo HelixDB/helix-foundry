@@ -736,15 +736,22 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   </span>
                 ),
               },
+              // rowsSynced is the rows the tables held once the sync
+              // ended, the snapshot's size, not the rows it changed: a
+              // sync of one new row reads as the whole table.
               {
                 key: "rowsSynced",
-                label: "Rows",
+                label: "Total rows",
                 type: "integer",
                 width: COL,
                 render: (r) =>
-                  r.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED"
-                    ? formatNumber(r.rowsSynced)
-                    : "—",
+                  r.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED" ? (
+                    <span title="Rows its tables held after this sync, not only those it changed">
+                      {formatNumber(r.rowsSynced)}
+                    </span>
+                  ) : (
+                    "—"
+                  ),
               },
               {
                 key: "error",
