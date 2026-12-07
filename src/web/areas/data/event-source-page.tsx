@@ -93,8 +93,8 @@ const COL = 170;
  * ends. ?token=new (the Helix MCP's token link) opens the send panel in a
  * dialog. Its text field (owners and admins choose it; members read it) makes
  * its newest pieces documents of its own set (Documents), which shows how
- * many it holds of how many, with a link into its folder of the Data
- * explorer, and Details what extracting them has spent of its allowance
+ * many it holds of how many, with a link into its folder of the Documents
+ * panel, and Details what extracting them has spent of its allowance
  * this month. `source` is the page's connector query's, re-read with it.
  */
 export function EventSourcePage({ source: c }: { source: Connector }) {
@@ -115,7 +115,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
     piecesLabel = pieces?.name || pieces?.id || "",
     readers = pieces?.readBy || [],
     spend = setSpend(pieces?.connector);
-  // Its newest piece's page opens the set's folder in the Data explorer. An
+  // Its newest piece's page opens the set's folder in the Documents panel. An
   // emptied set keeps no link to a piece it held.
   const listed = useInfiniteQuery({
       ...documentQueries.set(id, pieces?.id || ""),
@@ -417,7 +417,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
                     {newest ? (
                       <Link
                         to={paths.dataDocument(newest.id)}
-                        title="Its newest piece, in its folder of the Data explorer"
+                        title="Its newest piece, in its folder of the Documents panel"
                       >
                         {piecesLabel}
                       </Link>
