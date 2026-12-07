@@ -29,7 +29,7 @@ export function MessageQueue({
 }: {
   threadId: string;
   queue: readonly QueuedMessage[];
-  // The composer's field, which takes the focus once a row is gone.
+  // The composer's field, which takes the focus back from a row.
   composer: RefObject<HTMLTextAreaElement | null>;
 }) {
   const { id: ws, notify } = useWorkspace(),
@@ -37,10 +37,14 @@ export function MessageQueue({
   const [editing, setEditing] = useState<string | null>(null);
   const key = [ws, "agent", "thread", threadId];
   const held = queue.some((m) => m.kind === "held" && m.turnId === editing);
+  const done = () => {
+    setEditing(null);
+    composer.current?.focus();
+  };
   // The message being edited started (or went) before it was saved.
   useEffect(() => {
     if (!editing || held) return;
-    setEditing(null);
+    done();
     notify(STARTED);
   }, [editing, held]);
   // The turn as the WFE answered, in the thread read, before it is read again.
@@ -64,14 +68,15 @@ export function MessageQueue({
           <QueueEditor
             key={m.key}
             text={m.text}
-            onCancel={() => setEditing(null)}
+            onCancel={done}
             onSave={async (text) => {
               try {
                 settle(await editQueuedMessage(ws, m.turnId, text));
-                setEditing(null);
+                done();
               } catch (e) {
                 if (agentRefusal(e) !== "FOUNDRY_AGENT_TURN_NOT_HELD") throw e;
-                // The effect above says so once the queue reads it gone.
+                done();
+                notify(STARTED);
                 settle();
               }
             }}

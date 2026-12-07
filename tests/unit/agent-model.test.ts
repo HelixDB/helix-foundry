@@ -13,8 +13,8 @@ import {
   answerBlocks,
   autoState,
   cardState,
+  conversationTurns,
   helperAccount,
-  inConversation,
   isAgentOperation,
   madeDashboard,
   messageQueue,
@@ -2022,18 +2022,61 @@ describe("the composer's queue", () => {
     { id: "t5", status: "held" as const },
   ];
 
-  it("keeps held turns and turns cancelled before they started out of the conversation", () => {
-    expect(turns.filter(inConversation).map((t) => t.id)).toEqual(["t1", "t2"]);
-    // A turn stopped once it had started stays, saying so.
-    expect(
-      inConversation({
-        id: "t6",
-        status: "cancelled",
-        startedAt: "2026-12-07T10:00:00Z",
-      }),
-    ).toBe(true);
-    expect(inConversation({ id: "t7", status: "queued" })).toBe(true);
-    expect(inConversation({ id: "t8", status: "failed" })).toBe(true);
+  it("keeps held turns and messages removed from the queue out of the conversation", () => {
+    const at = (s: number) => `2026-12-07T10:00:${String(s).padStart(2, "0")}Z`;
+    const thread = [
+      {
+        id: "a",
+        status: "done" as const,
+        createdAt: at(0),
+        finishedAt: at(10),
+      },
+      // Sent while a was going, removed: no turn of the conversation.
+      {
+        id: "b",
+        status: "cancelled" as const,
+        createdAt: at(5),
+        finishedAt: at(6),
+      },
+      // Sent once the thread was free, stopped before it started: it shows.
+      {
+        id: "c",
+        status: "cancelled" as const,
+        createdAt: at(10),
+        finishedAt: at(11),
+      },
+      {
+        id: "d",
+        status: "running" as const,
+        createdAt: at(20),
+        startedAt: at(21),
+      },
+      // Sent while d runs (it hasn't finished), then removed.
+      {
+        id: "e",
+        status: "cancelled" as const,
+        createdAt: at(25),
+        finishedAt: at(26),
+      },
+      { id: "f", status: "held" as const, createdAt: at(27) },
+      // Stopped once it had started: it shows, saying so.
+      {
+        id: "g",
+        status: "cancelled" as const,
+        createdAt: at(30),
+        startedAt: at(31),
+      },
+      // No times to read: shown.
+      { id: "h", status: "cancelled" as const },
+    ];
+    expect(conversationTurns(thread).map((t) => t.id)).toEqual([
+      "a",
+      "c",
+      "d",
+      "g",
+      "h",
+    ]);
+    expect(conversationTurns([])).toEqual([]);
   });
 
   it("drops what the thread's turns show, whatever their status, and other threads' messages", () => {

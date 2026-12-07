@@ -112,17 +112,41 @@ export const isLiveTurn = (t?: { status?: FoundryAgentTurnStatus } | null) =>
 export const MAX_QUEUED = 5;
 
 /**
- * Whether a turn shows in the conversation: a held one waits in the
- * composer's queue instead, and one cancelled before it started (a held
- * message removed, or a turn stopped before Founder took it) never ran.
+ * The turns the conversation shows, in the thread's order: a held one waits
+ * in the composer's queue instead, and one removed from it never ran. The
+ * WFE reads a removed message as any turn cancelled before it started, so
+ * it is told from a turn stopped before Founder took it (which shows,
+ * saying so) as the WFE holds a message: sent while an earlier turn of the
+ * thread was still going (created before that one finished, or while it
+ * hasn't). A message held while only an action ran reads as stopped.
  *
  * @example
- * inConversation({ id: "t1", status: "held" }); // false
- * inConversation({ id: "t2", status: "cancelled" }); // false
- * inConversation({ id: "t3", status: "cancelled", startedAt: "2026-12-07T10:00:00Z" }); // true
+ * conversationTurns([
+ *   { id: "t1", status: "done", createdAt: "2026-12-07T10:00:00Z", finishedAt: "2026-12-07T10:01:00Z" },
+ *   { id: "t2", status: "cancelled", createdAt: "2026-12-07T10:00:30Z" },
+ *   { id: "t3", status: "cancelled", createdAt: "2026-12-07T10:02:00Z" },
+ *   { id: "t4", status: "held", createdAt: "2026-12-07T10:02:30Z" },
+ * ]); // t1 and t3: t2 was removed from the queue, t3 stopped before it started
  */
-export const inConversation = (t: FoundryAgentTurn) =>
-  t.status !== "held" && !(t.status === "cancelled" && !t.startedAt);
+export function conversationTurns(
+  turns: readonly FoundryAgentTurn[],
+): FoundryAgentTurn[] {
+  const time = (at?: string | null) => (at ? Date.parse(at) : NaN);
+  return turns.filter(
+    (t, i) =>
+      t.status !== "held" &&
+      !(
+        t.status === "cancelled" &&
+        !t.startedAt &&
+        turns.slice(0, i).some(
+          // NaN compares false: a turn that hasn't finished is still going.
+          (b) =>
+            time(b.createdAt) <= time(t.createdAt) &&
+            !(time(b.finishedAt) <= time(t.createdAt)),
+        )
+      ),
+  );
+}
 
 /**
  * A message this tab sent to a thread that holds messages (a turn of it was

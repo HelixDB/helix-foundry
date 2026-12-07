@@ -99,7 +99,7 @@ import {
   agentRefusal,
   answerBlocks,
   connectLink,
-  inConversation,
+  conversationTurns,
   isLiveTurn,
   messageQueue,
   pageContext,
@@ -457,7 +457,7 @@ export function Transcript({
   // What the conversation shows: a held message waits in the composer's
   // queue, and joins it once Founder takes it.
   const said = useMemo(
-      () => (data?.turns || []).filter(inConversation),
+      () => conversationTurns(data?.turns || []),
       [data?.turns],
     ),
     threadId = data?.thread.id,
@@ -1643,7 +1643,12 @@ export function Composer({
         void submit();
       }}
     >
-      <MessageQueue threadId={threadId} queue={queue} composer={input} />
+      <MessageQueue
+        key={threadId}
+        threadId={threadId}
+        queue={queue}
+        composer={input}
+      />
       <div className="ag-frame">
         <div
           className="ag-box"
