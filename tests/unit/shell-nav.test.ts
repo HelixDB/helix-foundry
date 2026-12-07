@@ -14,7 +14,7 @@ import {
 
 // The shell's sections (src/web/shell/nav.ts): Ask first and open on /,
 // the main page; Ask's threads in the sidebar under the sections, and the
-// other sections' panels beside it.
+// other sections' panels, their own sidebars beside the rail.
 
 describe("the sections", () => {
   it("lists Ask first, then Dashboards, Workflows and Ontologies, with Connectors at the foot", () => {
@@ -113,17 +113,20 @@ describe("what a section shows beside the page", () => {
     expect(sectionSidebars.automations?.label).toBe("Workflows");
   });
 
-  it("gives Connectors, Ontologies and the Explorer a panel beside the sidebar, and Ask none", () => {
+  it("gives Connectors, Ontologies and the Explorer a panel, their own sidebar beside the rail, and Ask none", () => {
     expect(
       Object.entries(sectionPanels)
-        .map(([id, p]) => [id, p!.kind, p!.label])
+        .map(([id, p]) => [id, p!.kind, p!.label, p!.title])
         .sort(),
     ).toEqual([
-      ["data", "component", "Connectors explorer"],
-      ["explore", "page", "Explorer panel"],
-      ["ontology", "component", "Ontologies"],
+      ["data", "component", "Connectors explorer", "Connectors"],
+      ["explore", "page", "Explorer panel", "Explorer"],
+      ["ontology", "component", "Ontologies", "Ontologies"],
     ]);
     expect(sectionPanels.ask).toBeUndefined();
+    // New ontology sits in the Ontologies panel's head.
+    expect(sectionPanels.ontology!.actions).toBeDefined();
+    expect(sectionPanels.explore!.actions).toBeUndefined();
   });
 
   it("keeps the Ontologies panel off the sample's tour, and every other panel on every path", () => {
