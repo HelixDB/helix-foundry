@@ -970,6 +970,13 @@ export type ConnectionForm =
       ca: string;
       // "TABLE COLUMN", one per line; SQL Server only.
       cursorColumns: string;
+      // Change data capture; PostgreSQL and MySQL only (cdcMethod).
+      cdc: boolean;
+      // PostgreSQL's publication; blank means helix_foundry.
+      publication: string;
+      // MySQL's replica server id, set only through the API; 0 derives one.
+      // Kept so an edit doesn't change it.
+      serverId: number;
     }
   | {
       kind: "atlassian";
@@ -1084,6 +1091,9 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         tls: "verify",
         ca: "",
         cursorColumns: "",
+        cdc: false,
+        publication: "",
+        serverId: 0,
       };
     case "snowflake":
       return {
@@ -1141,6 +1151,53 @@ export function configKind(
 ): ConnectorKindName | undefined {
   return config ? KINDS.find((k) => k in config) : undefined;
 }
+/**
+ * How change data capture reads a database form's server: PostgreSQL's
+ * write-ahead log, MySQL's binary log, or a PlanetScale MySQL database's
+ * VStream (its hosts end in .psdb.cloud). Null for a kind without it.
+ *
+ * @example
+ * cdcMethod({ ...emptyForm("mysql"), host: "aws.connect.psdb.cloud" }); // "vstream"
+ * cdcMethod(emptyForm("sqlserver")); // null
+ */
+export function cdcMethod(
+  form: ConnectionForm,
+): "wal" | "binlog" | "vstream" | null {
+  switch (form.kind) {
+    case "postgres":
+      return "wal";
+    case "mysql":
+      return /\.psdb\.cloud\.?$/i.test(form.host.trim()) ? "vstream" : "binlog";
+    default:
+      return null;
+  }
+}
+
+/**
+ * A CDC connection's line on its page: that it follows the log, and where it
+ * reads from and why it last read in full, for its tooltip. Null without CDC.
+ *
+ * @example
+ * cdcLine({ id: "c", kind: "mysql", config: { mysql: { cdc: { enabled: true } } } });
+ * // { label: "Change data capture", detail: "" }
+ */
+export function cdcLine(
+  c: Connector,
+): { label: string; detail: string } | null {
+  const d = c.config ? databaseOf(c.config) : undefined;
+  if (!d?.cdc?.enabled) return null;
+  const s = c.cdcStatus;
+  return {
+    label: "Change data capture",
+    detail: [
+      s?.position && `Reading from ${s.position}`,
+      s?.lastReset && `Last read in full: ${s.lastReset}`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  };
+}
+
 function databaseOf(
   config: ConnectorConfig,
 ): DatabaseConnectorConfig | undefined {
@@ -1229,6 +1286,9 @@ export function formFromConfig(
         cursorColumns: Object.entries(d.cursorColumns || {})
           .map(([table, column]) => `${table} ${column}`)
           .join("\n"),
+        cdc: !!d.cdc?.enabled,
+        publication: d.cdc?.publication || "",
+        serverId: Number(d.cdc?.serverId) || 0,
       };
     }
     case "snowflake": {
@@ -1482,6 +1542,19 @@ export function toConfig(
         ...(form.tls === "disable" ? { disableTls: true } : {}),
         ...(form.ca.trim() ? { ca: form.ca } : {}),
         ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        ...(form.cdc && cdcMethod(form)
+          ? {
+              cdc: {
+                enabled: true,
+                ...(form.kind === "postgres" && form.publication.trim()
+                  ? { publication: form.publication.trim() }
+                  : {}),
+                ...(form.kind === "mysql" && form.serverId
+                  ? { serverId: form.serverId }
+                  : {}),
+              },
+            }
+          : {}),
       };
       return form.kind === "postgres"
         ? { postgres: db }

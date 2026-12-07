@@ -1241,6 +1241,111 @@ test("offers databases on Foundry Max, as on Pro", async ({ page }) => {
   await expect(dialog(page).getByLabel("Host", { exact: true })).toBeVisible();
 });
 
+test("turns on change data capture on Foundry Max, PlanetScale's through its change stream", async ({
+  page,
+}) => {
+  await signIn(page);
+  const fill = async () => {
+    await openPicker(page);
+    await dialog(page)
+      .getByRole("button", { name: "MySQL", exact: true })
+      .click();
+    const form = dialog(page);
+    await form
+      .getByLabel("Host", { exact: true })
+      .fill("aws.connect.psdb.cloud");
+    await form.getByLabel("Database", { exact: true }).fill("shop");
+    await form.getByLabel("Username", { exact: true }).fill("foundry_ro");
+    await form.getByLabel("Password", { exact: true }).fill("pscale_pw_e2e");
+    await form.locator("summary", { hasText: "Connection options" }).click();
+    return form;
+  };
+
+  // Acme is on Pro: CDC is Max's, so the choice is off with the way to Max.
+  let form = await fill();
+  const cdc = form.getByRole("checkbox", { name: /Change data capture/ });
+  await expect(cdc).toBeDisabled();
+  await expect(form.getByRole("note")).toContainText(
+    "Change data capture needs Foundry Max",
+  );
+  await expect(
+    form.getByRole("link", { name: "Upgrade to Max" }),
+  ).toHaveAttribute("href", "/settings/billing");
+  await page.keyboard.press("Escape");
+
+  await page.goto("/settings/billing");
+  await page.getByRole("button", { name: "Switch to Max" }).click();
+  await page
+    .getByRole("dialog", { name: "Switch to Foundry Max?" })
+    .getByRole("button", { name: "Switch to Max" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: /Foundry Max/ }),
+  ).toContainText("Active", { timeout: 15_000 });
+
+  // On Max, a PlanetScale host follows its change stream with nothing to set up.
+  form = await fill();
+  await expect(cdc).toBeEnabled();
+  await expect(form.getByRole("note")).toHaveCount(0);
+  await expect(cdc).toHaveAccessibleName(/PlanetScale’s change stream/);
+  await cdc.check();
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await form
+    .getByRole("button", { name: /^Connect and sync every table/ })
+    .click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "shop" }),
+  ).toBeVisible();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const line = header(page).getByText("Change data capture", { exact: true });
+  await expect(line).toHaveAttribute(
+    "title",
+    /^Reading from shop\/-@MySQL56\//,
+  );
+
+  // The setting comes back on an edit.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  await dialog(page)
+    .locator("summary", { hasText: "Connection options" })
+    .click();
+  await expect(
+    dialog(page).getByRole("checkbox", { name: /Change data capture/ }),
+  ).toBeChecked();
+  await page.keyboard.press("Escape");
+
+  // Back on Pro, the stored setting can still be turned off, and a save that
+  // keeps it meets the Max gate, not Pro's.
+  const connection = page.url();
+  await page.goto("/settings/billing");
+  await page.getByRole("button", { name: "Switch to Pro" }).click();
+  await page
+    .getByRole("dialog", { name: "Switch to Foundry Pro?" })
+    .getByRole("button", { name: "Switch to Pro" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: /Foundry Pro/ }),
+  ).toContainText("Active", { timeout: 15_000 });
+  await page.goto(connection);
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  form = dialog(page);
+  await form.locator("summary", { hasText: "Connection options" }).click();
+  await expect(cdc).toBeChecked();
+  await expect(cdc).toBeEnabled();
+  await form.getByLabel("Password", { exact: true }).fill("pscale_pw_e2e");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(form.getByRole("note").last()).toContainText(
+    "Change data capture needs Foundry Max",
+  );
+  await expect(form).not.toContainText("MySQL connections need Foundry Pro");
+});
+
 test("gates a database connection's syncs once the workspace leaves Pro", async ({
   page,
 }) => {

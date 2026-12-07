@@ -2,6 +2,7 @@ import type {
   Connector,
   ConnectorAccount,
   ConnectorAccountBroken,
+  ConnectorCDCStatus,
   ConnectorConfig,
   ConnectorDiscovery,
   ConnectorKindName,
@@ -11,6 +12,7 @@ import type {
   ConnectorSync,
   ConnectorSyncResponse,
   ConnectorSyncStatus,
+  DatabaseConnectorConfig,
   EventsConnectorConfig,
   ListConnectorKindsResponse,
   ListConnectorSyncsResponse,
@@ -38,7 +40,7 @@ import {
   onReset,
   type Membership,
 } from "../state";
-import { isFoundryPro, proRequired } from "./billing";
+import { isFoundryMax, isFoundryPro, proRequired } from "./billing";
 import { dropConnectorDocuments, writeConnectorDocuments } from "./documents";
 import {
   GITHUB_APP_INSTALL_URL,
@@ -787,6 +789,7 @@ function responseConfig(
     disableTls: !!d.disableTls,
     ca: d.ca || "",
     ...(d.cursorColumns ? { cursorColumns: d.cursorColumns } : {}),
+    ...(d.cdc?.enabled ? { cdc: d.cdc } : {}),
   };
   return { [kind]: db } as ConnectorConfig;
 }
@@ -830,6 +833,30 @@ function toConnector(c: StoredConnector): Connector {
           },
     account: c.account ? toAccount(c, c.account) : null,
     slackStatus: c.slackApp ? slackStatusOf(c) : null,
+    cdcStatus: cdcStatusOf(c),
+  };
+}
+
+// Where a CDC connection reads from once a sync has succeeded, as the WFE
+// reads its change cursor (which a later failure keeps): a PostgreSQL slot, a
+// PlanetScale VStream's position per shard, or a MySQL binlog position.
+function cdcStatusOf(c: StoredConnector): ConnectorCDCStatus | null {
+  const settings = c.source.settings as Record<
+    string,
+    DatabaseConnectorConfig | undefined
+  >;
+  const d = settings.postgres || settings.mysql;
+  if (
+    !d?.cdc?.enabled ||
+    !syncsOf(c.id).some((s) => s.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED")
+  )
+    return null;
+  return {
+    position: settings.postgres
+      ? `helix_foundry_${c.id.toLowerCase()}`
+      : /\.psdb\.cloud$/i.test(d.host || "")
+        ? `${d.database}/-@MySQL56/7d4a3c2e-5b1f-11ef-9a3d-0a58a9feac02:1-4182`
+        : "binlog.000042:157",
   };
 }
 
@@ -1179,6 +1206,16 @@ export function testSource(
       workspaceId,
       `${kind.displayName} connectors need Foundry Pro`,
     );
+  // The WFE's requireLogCapture: CDC reads the log, which only Max allows.
+  const settings = prepared.settings as Record<
+    string,
+    { cdc?: { enabled?: boolean } } | undefined
+  >;
+  if (
+    (settings.postgres?.cdc?.enabled || settings.mysql?.cdc?.enabled) &&
+    !isFoundryMax(workspaceId)
+  )
+    return proRequired(workspaceId, "change data capture needs Foundry Max");
   const found = discover(prepared);
   if ("code" in found) return sourceFailure(found);
   return {

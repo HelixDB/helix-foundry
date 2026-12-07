@@ -4192,6 +4192,20 @@ function prepareDatabase(
     ...(c.disableTls ? { disableTls: true } : {}),
     ...(c.ca ? { ca: c.ca } : {}),
     ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+    // As the WFE stores it: off is no setting, and PostgreSQL's publication
+    // defaults to helix_foundry. SQL Server has no log capture.
+    ...(c.cdc?.enabled && kind !== "sqlserver"
+      ? {
+          cdc: {
+            enabled: true,
+            ...(kind === "postgres"
+              ? { publication: c.cdc.publication?.trim() || "helix_foundry" }
+              : c.cdc.serverId
+                ? { serverId: c.cdc.serverId }
+                : {}),
+          },
+        }
+      : {}),
   };
 }
 
