@@ -84,6 +84,7 @@ const databaseChoices: [ConnectorKindName, string, string][] = [
   ["mysql", "MySQL", "Import tables from your database."],
   ["sqlserver", "SQL Server", "Import tables from SQL Server or Azure SQL."],
   ["snowflake", "Snowflake", "Import tables from a Snowflake database."],
+  ["powerbi", "Power BI", "Import tables from Power BI semantic models."],
 ];
 const fileChoices: [ConnectorKindName, string, string][] = [
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket."],

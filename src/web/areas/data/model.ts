@@ -28,6 +28,7 @@ import type {
   SnowflakeConnectorConfig,
   SyncedTable,
   SalesforceConnectorConfig,
+  PowerBIConnectorConfig,
 } from "../../../shared/wfe";
 import type { Status } from "../../kit";
 import {
@@ -67,6 +68,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "salesforce",
   "atlassian",
   "microsoft365",
+  "powerbi",
   "events",
   "sharepoint_server",
 ];
@@ -156,11 +158,17 @@ export const DATABASE_DEFAULTS: Record<
   mysql: { port: "3306" },
   sqlserver: { port: "1433", schema: "dbo" },
 };
-/** Kinds whose test lists tables to choose from: the databases, S3 and Snowflake. */
+/**
+ * Kinds whose test lists tables to choose from: the databases, S3,
+ * Snowflake and Power BI's semantic models.
+ */
 export const hasTableChoice = (
   kind: string,
-): kind is DatabaseKind | "s3" | "snowflake" =>
-  isDatabase(kind) || kind === "s3" || kind === "snowflake";
+): kind is DatabaseKind | "s3" | "snowflake" | "powerbi" =>
+  isDatabase(kind) ||
+  kind === "s3" ||
+  kind === "snowflake" ||
+  kind === "powerbi";
 
 // ---------------------------------------------------------------- Syncs
 
@@ -1033,6 +1041,16 @@ export type ConnectionForm =
       oneDrive: boolean;
       // Microsoft Teams too, through the app's Teams package.
       teams: boolean;
+    }
+  | {
+      kind: "powerbi";
+      // The customer's own Entra app registration, a Power BI service principal.
+      tenantId: string;
+      clientId: string;
+      clientSecret: string;
+      // Workspace IDs or addresses, one per line or comma-separated; blank
+      // reads every workspace the app is in.
+      workspaces: string;
     };
 
 export function emptyForm(kind: CredentialKind): ConnectionForm {
@@ -1131,6 +1149,14 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         sites: "",
         oneDrive: false,
         teams: false,
+      };
+    case "powerbi":
+      return {
+        kind,
+        tenantId: "",
+        clientId: "",
+        clientSecret: "",
+        workspaces: "",
       };
   }
 }
@@ -1291,6 +1317,15 @@ export function formFromConfig(
         sites: (m.sites || []).join("\n"),
         oneDrive: !!m.oneDrive,
         teams: !!m.teams,
+      };
+    }
+    case "powerbi": {
+      const p = (config as { powerbi: PowerBIConnectorConfig }).powerbi;
+      return {
+        ...form,
+        tenantId: p.tenantId || "",
+        clientId: p.clientId || "",
+        workspaces: (p.workspaces || []).join("\n"),
       };
     }
     default:
@@ -1547,6 +1582,16 @@ export function toConfig(
           teams: form.teams,
         },
       };
+    case "powerbi":
+      return {
+        powerbi: {
+          tenantId: form.tenantId.trim(),
+          clientId: form.clientId.trim(),
+          clientSecret: form.clientSecret.trim(),
+          workspaces: form.workspaces.split(/[\s,]+/).filter(Boolean),
+          ...(tables.length ? { tables } : {}),
+        },
+      };
   }
 }
 
@@ -1634,6 +1679,7 @@ export function hasCredential(form: ConnectionForm) {
     case "atlassian":
       return !!form.apiToken.trim();
     case "microsoft365":
+    case "powerbi":
       return !!form.clientSecret.trim();
     default:
       return !!form.apiKey.trim();
@@ -1728,6 +1774,8 @@ export function suggestedName(form: ConnectionForm) {
       return "Salesforce";
     case "microsoft365":
       return "Microsoft 365";
+    case "powerbi":
+      return "Power BI";
   }
 }
 
@@ -1803,6 +1851,14 @@ export function sourceSummary(c: Connector): string {
     ]
       .filter(Boolean)
       .join(" · ");
+  }
+  if ("powerbi" in config) {
+    const workspaces = config.powerbi.workspaces || [];
+    return workspaces.length === 1
+      ? "1 workspace"
+      : workspaces.length
+        ? `${workspaces.length} workspaces`
+        : "Every workspace";
   }
   return c.secretHint || "";
 }

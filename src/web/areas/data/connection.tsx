@@ -208,6 +208,17 @@ function details(
         value: plural(config.databuddy.historyDays || 90, "day"),
       },
     );
+  if (config && "powerbi" in config)
+    items.push(
+      { label: "Tenant", value: config.powerbi.tenantId, mono: true },
+      { label: "App", value: config.powerbi.clientId, mono: true },
+      {
+        label: "Workspaces",
+        value:
+          (config.powerbi.workspaces || []).join(", ") || "Every workspace",
+        mono: !!config.powerbi.workspaces?.length,
+      },
+    );
   if (config && "salesforce" in config)
     items.push(
       {

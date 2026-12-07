@@ -573,6 +573,7 @@ export type ConnectorKindName =
   | "salesforce"
   | "atlassian"
   | "microsoft365"
+  | "powerbi"
   | "sharepoint_server";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
@@ -883,6 +884,24 @@ export type EventsConnectorConfig = {
   textField?: string;
 };
 /**
+ * v1PowerBIConnectorConfig: Power BI semantic models, read as the customer's
+ * own Entra app registration (a service principal) from the workspaces it
+ * was added to.
+ */
+export type PowerBIConnectorConfig = {
+  // The directory (tenant) ID, or one of the tenant's domains.
+  tenantId?: string;
+  // The application (client) ID.
+  clientId?: string;
+  // A client secret's value. Write-only.
+  clientSecret?: string;
+  // Workspace IDs (or addresses); empty reads every workspace the app is in.
+  workspaces?: string[];
+  // Tables to sync (<model>__<id>.<table>, semantic_models, measures); empty
+  // means every table.
+  tables?: string[];
+};
+/**
  * v1SharePointServerConnectorConfig: on-premises SharePoint (2016, 2019,
  * Subscription Edition) that the customer's Helix Gateway pushes to Foundry
  * through the foundry-events door with the connection's send tokens
@@ -929,6 +948,7 @@ export type ConnectorConfig =
   | { salesforce: SalesforceConnectorConfig }
   | { atlassian: AtlassianConnectorConfig }
   | { microsoft365: Microsoft365ConnectorConfig }
+  | { powerbi: PowerBIConnectorConfig }
   | { sharepointServer: SharePointServerConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */

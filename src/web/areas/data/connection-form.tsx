@@ -943,6 +943,62 @@ export function ConnectionForm({
             </div>
           </>
         )}
+        {form.kind === "powerbi" && (
+          <>
+            <label>
+              Directory (tenant) ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="contoso.onmicrosoft.com"
+                value={form.tenantId}
+                onChange={(e) => update("tenantId", e.target.value)}
+              />
+            </label>
+            <label>
+              Application (client) ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="00000000-0000-0000-0000-000000000000"
+                value={form.clientId}
+                onChange={(e) => update("clientId", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Client secret value
+              <input
+                {...keyFocus}
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint
+                    ? `Leave blank to keep ${secretHint}`
+                    : "The secret’s Value, not its ID"
+                }
+                value={form.clientSecret}
+                onChange={(e) => update("clientSecret", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Workspaces (optional)
+              <textarea
+                spellCheck={false}
+                placeholder="https://app.powerbi.com/groups/00000000-0000-0000-0000-000000000000/list"
+                value={form.workspaces}
+                onChange={(e) => update("workspaces", e.target.value)}
+              />
+              <small className="muted">
+                One workspace address or ID per line. Leave blank to sync every
+                workspace the app was added to.
+              </small>
+            </label>
+          </>
+        )}
         {form.kind === "github" && (
           <>
             {!noKey && (
