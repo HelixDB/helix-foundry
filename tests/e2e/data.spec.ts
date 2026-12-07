@@ -642,6 +642,89 @@ test("connects Microsoft 365 with an app registration and says which permission 
   for (const body of bodies) expect(body).not.toContain(secret());
 });
 
+test("connects Microsoft Teams through a Microsoft 365 app's Teams package", async ({
+  page,
+}) => {
+  const secret = (word = "") =>
+    "abC8Q~" + word + "x".repeat(28 - word.length) + "WXYZ";
+  await signIn(page);
+  // Its own card, beside Microsoft 365's, opens Microsoft 365's form with Teams on.
+  await openPicker(page);
+  await dialog(page).getByRole("button", { name: "Microsoft Teams" }).click();
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Microsoft Teams");
+  const teams = dialog(page).getByRole("checkbox", { name: /Microsoft Teams/ });
+  await expect(teams).toBeChecked();
+  await dialog(page).getByRole("button", { name: "← All sources" }).click();
+  await dialog(page).getByRole("button", { name: "Microsoft 365" }).click();
+  await expect(teams).not.toBeChecked();
+  // add=teams is the same form.
+  await page.goto("/data?add=teams");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Microsoft Teams");
+  await expect(teams).toBeChecked();
+  const guide = dialog(page).locator(".connection-guide");
+  await expect(guide.locator("code")).toContainText([
+    "Team.ReadBasic.All",
+    "ChannelMessage.Read.Group",
+    "ChannelSettings.Read.Group",
+    "TeamSettings.Read.Group",
+    "TeamMember.Read.Group",
+    "ChannelMember.Read.Group",
+  ]);
+  await expect(guide).toContainText("Upload new app");
+  const download = guide.getByRole("button", {
+    name: "Download Teams package",
+  });
+  await expect(download).toBeDisabled();
+  await dialog(page)
+    .getByLabel("Directory (tenant) ID")
+    .fill("contoso.onmicrosoft.com");
+  await dialog(page)
+    .getByLabel("Application (client) ID")
+    .fill("00000000-0000-0000-0000-000000000001");
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    download.click(),
+  ]);
+  expect(file.suggestedFilename()).toBe("helix-foundry-teams.zip");
+
+  const secretField = dialog(page).getByLabel("Client secret value");
+  const test = () =>
+    dialog(page).getByRole("button", { name: "Test connection" }).click();
+  await secretField.fill(secret("noteams"));
+  await test();
+  await expect(dialog(page).getByRole("alert")).toHaveText(
+    "reading Teams needs the Team.ReadBasic.All application permission, to list the teams; grant it with admin consent, or turn Teams off",
+  );
+  // A package missing from a team and a private channel is a warning.
+  await secretField.fill(secret("noinstall"));
+  await test();
+  await expect(
+    dialog(page).getByRole("list", { name: "Warnings" }).getByRole("listitem"),
+  ).toHaveText([
+    /isn't in team Support/,
+    /isn't in private or shared channel Sales › #Deals/,
+  ]);
+  await secretField.fill(secret());
+  await test();
+  const objects = dialog(page).getByRole("group", {
+    name: "Microsoft 365 objects this key can read",
+  });
+  await expect(objects).toContainText("channel_days");
+  await expect(objects).toContainText("team_members");
+  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+  await expect(header(page)).toContainText("Every site · Teams");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const documents = page.getByRole("region", { name: "Documents" });
+  await expect(
+    documents.getByRole("listitem", { name: "Teams conversations" }),
+  ).toContainText(/\d+ documents/, SYNCED);
+});
+
 test("connects SharePoint Server, whose Helix Gateway pushes its documents", async ({
   page,
 }) => {
