@@ -111,6 +111,10 @@ func agentRefusal(workspaceID string, err error) (error, bool) {
 		foundrymodel.FoundryAgentExpired:      "FOUNDRY_AGENT_ACTION_EXPIRED",
 		// The answers are to questions no longer open.
 		foundrymodel.FoundryAgentQuestionsClosed: "FOUNDRY_AGENT_QUESTIONS_CLOSED",
+		// The thread's queue holds as many held messages as it may.
+		foundrymodel.FoundryAgentQueueFull: "FOUNDRY_AGENT_QUEUE_FULL",
+		// An edit of a turn that no longer waits held.
+		foundrymodel.FoundryAgentTurnNotHeld: "FOUNDRY_AGENT_TURN_NOT_HELD",
 	}[r.Reason]
 	if r.Reason == foundrymodel.FoundryAgentPerHour {
 		return status.Error(codes.ResourceExhausted, r.Detail), true
@@ -125,7 +129,9 @@ func agentRefusal(workspaceID string, err error) (error, bool) {
 // generation's questions are sent to it first, as the person
 // (foundryagent.SendAnswers), while it still waits on that round
 // (FOUNDRY_AGENT_QUESTIONS_CLOSED once it doesn't). The same client token
-// returns the turn it queued. A thread a helper runs is refused while no
+// returns the turn it queued. A message on the site to a busy thread is held
+// (the store's CreateFoundryAgentTurn), at most 5 a thread
+// (FOUNDRY_AGENT_QUEUE_FULL). A thread a helper runs is refused while no
 // helper that runs it is online; one Foundry's worker runs, while the
 // workspace's model can't run. A grantee's page context keeps only what its
 // grants show (granteePage), and it relays no generation's answers: an owner
@@ -183,9 +189,9 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 	var answered *foundrymodel.FoundryAgentTurn
 	switch input := req.GetInput().(type) {
 	case *foundryv1.SendFoundryAgentMessageRequest_Text:
-		text := strings.TrimSpace(input.Text)
-		if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > maxAgentMessageChars {
-			return nil, status.Errorf(codes.InvalidArgument, "text is required, at most %d characters", maxAgentMessageChars)
+		text, err := agentMessageText(input.Text)
+		if err != nil {
+			return nil, err
 		}
 		t.Kind, t.Input = foundrymodel.FoundryAgentTurnMessage, text
 	case *foundryv1.SendFoundryAgentMessageRequest_Answers:
@@ -321,6 +327,16 @@ func (s *Service) SendFoundryAgentMessage(ctx context.Context, req *foundryv1.Se
 		return nil, status.Errorf(codes.Internal, "read the message: %v", err)
 	}
 	return s.agentTurnResponse(ctx, stored)
+}
+
+// agentMessageText is a message's text as it is stored, trimmed: at most
+// maxAgentMessageChars of valid UTF-8, and not empty.
+func agentMessageText(text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > maxAgentMessageChars {
+		return "", status.Errorf(codes.InvalidArgument, "text is required, at most %d characters", maxAgentMessageChars)
+	}
+	return text, nil
 }
 
 // granteePage is page as g may name it to Founder: an ontology whose current
@@ -589,6 +605,38 @@ func (s *Service) CancelFoundryAgentTurn(ctx context.Context, req *foundryv1.Can
 	return s.agentTurnResponse(ctx, t)
 }
 
+// EditFoundryAgentTurn gives the caller's held turn, a message waiting its
+// turn in its thread, new text, checked as a send's; one no longer held is
+// FAILED_PRECONDITION, reason FOUNDRY_AGENT_TURN_NOT_HELD. A restricted
+// member edits only in a thread agentThread finds for them.
+func (s *Service) EditFoundryAgentTurn(ctx context.Context, req *foundryv1.EditFoundryAgentTurnRequest) (*foundryv1.FoundryAgentTurnResponse, error) {
+	ws := req.GetWorkspaceId()
+	principal, err := s.agentPrincipal(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	text, err := agentMessageText(req.GetText())
+	if err != nil {
+		return nil, err
+	}
+	if _, grantee := access.GranteeFrom(ctx); grantee {
+		if _, err := s.agentTurn(ctx, ws, principal, req.GetId()); err != nil {
+			return nil, err
+		}
+	}
+	t, err := s.deps.DB.EditFoundryAgentTurn(ctx, ws, principal, req.GetId(), text)
+	if refused, ok := agentRefusal(ws, err); ok {
+		return nil, refused
+	}
+	switch {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return nil, status.Error(codes.NotFound, "turn not found")
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "edit the message: %v", err)
+	}
+	return s.agentTurnResponse(ctx, t)
+}
+
 // agentSessions is the host's session port, refusing while it has none.
 func (s *Service) agentSessions() (integration.SessionHost, error) {
 	if s.deps.AgentSessions == nil || s.deps.ConnectorKeys == nil {
@@ -845,7 +893,7 @@ func (s *Service) DismissFoundryAgentAction(ctx context.Context, req *foundryv1.
 
 func agentThreadToProto(t *foundrymodel.FoundryAgentThread) *foundryv1.FoundryAgentThread {
 	out := &foundryv1.FoundryAgentThread{Id: t.ID, Title: t.Title, Runtime: string(t.Runtime), CreatedAt: timestamppb.New(t.CreatedAt),
-		UpdatedAt: timestamppb.New(t.UpdatedAt)}
+		UpdatedAt: timestamppb.New(t.UpdatedAt), Live: t.Live}
 	if t.Surface == foundrymodel.FoundryAgentSurfaceSlack {
 		out.Surface = foundryv1.FoundryAgentSurface_FOUNDRY_AGENT_SURFACE_SLACK
 	}

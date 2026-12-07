@@ -283,6 +283,8 @@ type ReadStore interface {
 	GetFoundryAgentTurn(ctx context.Context, workspaceID, id string) (*model.FoundryAgentTurn, error)
 	GetFoundryAgentTurnByClientToken(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, clientToken string) (*model.FoundryAgentTurn, error)
 	ListFoundryAgentTurns(ctx context.Context, threadID string, limit int) ([]*model.FoundryAgentTurn, error)
+	// FoundryAgentThreadToTitle is the live chat whose first turn is turnID.
+	FoundryAgentThreadToTitle(ctx context.Context, workspaceID, turnID string) (*model.FoundryAgentThread, error)
 	ListFoundryAgentEvents(ctx context.Context, turnID string, afterSeq, limit int) ([]model.FoundryAgentEvent, error)
 	ListFoundryAgentMessages(ctx context.Context, threadID string) ([]model.FoundryAgentMessage, error)
 	GetFoundryAgentAction(ctx context.Context, workspaceID, id string) (*model.FoundryAgentAction, error)
@@ -625,6 +627,9 @@ type Store interface {
 	DeleteFoundryAgentThread(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id string) error
 	RecordFoundryAgentThreadGrants(ctx context.Context, workspaceID, id string, granted *model.FoundryAgentThreadGrants) error
 	CancelFoundryAgentTurn(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id string) (*model.FoundryAgentTurn, error)
+	EditFoundryAgentTurn(ctx context.Context, workspaceID string, principal model.FoundryAgentPrincipal, id, text string) (*model.FoundryAgentTurn, error)
+	// TitleFoundryAgentThread retitles a thread whose title is still from.
+	TitleFoundryAgentThread(ctx context.Context, workspaceID, id, from, to string) (bool, error)
 	ClaimFoundryAgentTurn(ctx context.Context, workerID string, claim model.FoundryAgentClaim) (*model.FoundryAgentTurn, error)
 	RenewFoundryAgentTurnLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	AppendFoundryAgentEvents(ctx context.Context, id, workerID string, events []json.RawMessage) error

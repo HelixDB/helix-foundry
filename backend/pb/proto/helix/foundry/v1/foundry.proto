@@ -602,6 +602,13 @@ service FoundryService {
       body: "*"
     };
   }
+  // A held turn's new text: a message waiting its turn in its thread.
+  rpc EditFoundryAgentTurn(EditFoundryAgentTurnRequest) returns (FoundryAgentTurnResponse) {
+    option (google.api.http) = {
+      post: "/v1/workspaces/{workspace_id}/foundry/agent/turns/{id}:edit"
+      body: "*"
+    };
+  }
   rpc ExecuteFoundryAgentAction(ExecuteFoundryAgentActionRequest) returns (FoundryAgentActionResponse) {
     option (google.api.http) = {
       post: "/v1/workspaces/{workspace_id}/foundry/agent/actions/{id}:execute"
@@ -2687,10 +2694,15 @@ message AssessFoundryWorkflowRunRequest {
 // SendFoundryAgentMessageRequest queues a person's message in their thread,
 // or in a new one when thread_id is empty, or their answers to the
 // questions their thread's newest turn asked them. The same client_token
-// returns the turn it queued. A thread with a live turn, or an action
-// running, is FAILED_PRECONDITION (reason FOUNDRY_AGENT_THREAD_BUSY); the
-// user's hourly messages and answers RESOURCE_EXHAUSTED; the month's budget
-// FAILED_PRECONDITION.
+// returns the turn it queued. A message on Foundry's site (surface
+// UNSPECIFIED) sent while the thread has a live turn, an action running or
+// messages waiting is held: it waits, editable (EditFoundryAgentTurn) and
+// cancellable, and the oldest held turn is queued once the thread is free;
+// at most 5 wait in a thread (FAILED_PRECONDITION, reason
+// FOUNDRY_AGENT_QUEUE_FULL). Answers, and a Slack message, sent to such a
+// thread are FAILED_PRECONDITION (reason FOUNDRY_AGENT_THREAD_BUSY). The
+// user's hourly messages and answers are RESOURCE_EXHAUSTED; the month's
+// budget FAILED_PRECONDITION, held messages included.
 message SendFoundryAgentMessageRequest {
   string workspace_id = 1;
   // Required with answers: the thread of the turn they answer.
@@ -2750,7 +2762,7 @@ message FoundryAgentThreadResponse {
   repeated FoundryAgentAction actions = 3;
 }
 // DeleteFoundryAgentThreadRequest deletes the caller's thread, cancelling its
-// live turn.
+// live turn and its held ones.
 message DeleteFoundryAgentThreadRequest {
   string workspace_id = 1;
   string id = 2;
@@ -2768,11 +2780,22 @@ message ListFoundryAgentTurnEventsResponse {
   string status = 2;
   int32 last_seq = 3;
 }
-// CancelFoundryAgentTurnRequest ends the caller's queued or running turn. One
-// that ended otherwise is FAILED_PRECONDITION.
+// CancelFoundryAgentTurnRequest ends the caller's held, queued or running
+// turn. A held one is taken out of its thread's queue, leaving the live turn
+// running; a live one's end queues the thread's oldest held turn. One that
+// ended otherwise is FAILED_PRECONDITION.
 message CancelFoundryAgentTurnRequest {
   string workspace_id = 1;
   string id = 2;
+}
+// EditFoundryAgentTurnRequest gives the caller's held turn new text, checked
+// as a message's (at most 4,000 characters). A turn that is no longer held
+// (queued since, or cancelled) is FAILED_PRECONDITION, reason
+// FOUNDRY_AGENT_TURN_NOT_HELD.
+message EditFoundryAgentTurnRequest {
+  string workspace_id = 1;
+  string id = 2;
+  string text = 3;
 }
 // ExecuteFoundryAgentActionRequest runs the caller's prepared action once,
 // for the payload they were shown (payload_hash), authorized again as the

@@ -470,9 +470,9 @@ export const papiRoutes = [
   },
 
   // Agent: the Assistant. A person's threads with it, their messages (turns)
-  // and turns' events, stopping a turn, and running, refreshing or
-  // dismissing an action it prepared. Only the person runs an action: the
-  // agent's own execute is never here.
+  // and turns' events, stopping a turn or a held message, editing a held
+  // message, and running, refreshing or dismissing an action it prepared.
+  // Only the person runs an action: the agent's own execute is never here.
   {
     area: "agent",
     method: "POST",
@@ -502,6 +502,11 @@ export const papiRoutes = [
     area: "agent",
     method: "POST",
     path: "/v1/workspaces/{workspaceId}/foundry/agent/turns/{id}:cancel",
+  },
+  {
+    area: "agent",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/agent/turns/{id}:edit",
   },
   {
     area: "agent",

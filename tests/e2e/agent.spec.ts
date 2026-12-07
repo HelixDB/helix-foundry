@@ -78,7 +78,7 @@ test("answers a question about the page it is opened on", async ({ page }) => {
   ).toBeVisible();
   await expect(
     dockOf(page).getByRole("button", { name: "Threads" }),
-  ).toContainText("What is this?");
+  ).toContainText("What is this");
 
   // Taken off, the page isn't sent; the palette closes the dock.
   await dockOf(page)

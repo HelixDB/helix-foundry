@@ -283,6 +283,11 @@ const STEP_MS = 400,
   TURNS = 100,
   EVENTS = 200,
   TITLE_CHARS = 80,
+  // How many messages wait held in a thread at most (FoundryAgentMaxHeld).
+  MAX_HELD = 5,
+  // A written title's words and characters at most (agent.CleanTitle).
+  TITLE_WORDS = 6,
+  WRITTEN_TITLE_CHARS = 60,
   ID = /^[A-Za-z0-9_-]{1,128}$/,
   MODEL = "claude-sonnet-5-5",
   // The site's origin, as the backend's mcp.foundry_url names it: the dock
@@ -357,6 +362,9 @@ type StoredTurn = {
   next: number;
   // When a step first held it.
   heldSince: number | null;
+  // A held message's script, written from its text once it is queued (an
+  // edit changes the text it is written from); null for any other turn.
+  compose: ((text: string) => Step[]) | null;
   stepMs: number;
   deltaMs: number;
   script: Step[];
@@ -438,6 +446,97 @@ export const whileOn = (routes: MockRoute[]): MockRoute[] =>
 
 const live = (t: { status: FoundryAgentTurnStatus }) =>
   t.status === "queued" || t.status === "running";
+
+/** A thread's title from its first message: its first line, cut (agent.Title). */
+const firstLine = (text: string) => {
+  const line = text.trim().split("\n")[0]!.trim();
+  return [...line].length <= TITLE_CHARS
+    ? line
+    : [...line]
+        .slice(0, TITLE_CHARS - 1)
+        .join("")
+        .trim() + "…";
+};
+
+/**
+ * The title the mock's "model" writes for a chat once its first turn ends
+ * done, deterministically: its first message's first line, at most 6 words
+ * and 60 characters, without punctuation at either end, its first letter a
+ * capital (as agent.CleanTitle keeps a model's); "" when nothing is left,
+ * keeping the first line.
+ */
+export function mockTitle(text: string) {
+  const words = (text.trim().split("\n")[0] || "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, TITLE_WORDS);
+  while (words.length > 1 && [...words.join(" ")].length > WRITTEN_TITLE_CHARS)
+    words.pop();
+  const title = [...words.join(" ")]
+    .slice(0, WRITTEN_TITLE_CHARS)
+    .join("")
+    .replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
+  return title && title[0]!.toUpperCase() + title.slice(1);
+}
+
+/** Why the thread is busy, without advancing it: a live turn, or a running action. */
+function busyNow(t: StoredThread) {
+  if (state.turns.some((x) => x.threadId === t.id && live(x)))
+    return "Founder is still answering in this thread";
+  if (
+    state.actions.some((a) => a.threadId === t.id && shown(a) === "executing")
+  )
+    return "an action of this thread is running";
+  return undefined;
+}
+
+/**
+ * Queues the thread's oldest held message once the thread is free (the
+ * store's wakeFoundryAgentThread): it takes its place in the thread then,
+ * after whatever ran while it waited, and its script is written from its
+ * text as it is now.
+ */
+function wake(thread: StoredThread) {
+  if (busyNow(thread)) return;
+  const held = state.turns.find(
+    (x) => x.threadId === thread.id && x.status === "held",
+  );
+  if (!held) return;
+  const at = Date.now();
+  Object.assign(held, {
+    status: "queued",
+    at,
+    next: at + 2 * held.stepMs,
+    createdAt: iso(at),
+    script: held.compose ? held.compose(held.text) : held.script,
+    compose: null,
+  });
+  state.turns.splice(state.turns.indexOf(held), 1);
+  state.turns.push(held);
+}
+
+/**
+ * A turn of the thread ended: it is the thread's last activity, the chat's
+ * first turn ending done titles it (mockTitle, while its title is still the
+ * first line), and the oldest held message is queued once the thread is
+ * free.
+ */
+function ended(t: StoredTurn) {
+  const thread = state.threads.find((x) => x.id === t.threadId);
+  if (!thread) return;
+  thread.updatedAt = now();
+  const first = state.turns.find((x) => x.threadId === thread.id);
+  if (
+    t.status === "done" &&
+    first === t &&
+    t.kind === "message" &&
+    thread.kind === "chat" &&
+    !thread.deletedAt &&
+    thread.title === firstLine(t.text)
+  )
+    thread.title = mockTitle(t.text) || thread.title;
+  if (!thread.deletedAt) wake(thread);
+}
 const iso = (ms: number) => new Date(ms).toISOString();
 const canonical = (payload: Record<string, unknown>) => JSON.stringify(payload);
 const hash = (p: Pick<Plan, "operation" | "target" | "payload">) =>
@@ -542,6 +641,7 @@ function advance(t: StoredTurn) {
       t.status = event.status;
       t.error = event.error || "";
       t.finishedAt = now();
+      ended(t);
     }
   }
 }
@@ -549,7 +649,8 @@ const advanceThread = (threadId: string) =>
   state.turns.filter((t) => t.threadId === threadId).forEach(advance);
 
 // A thread says where it was started: its first turn's surface, as the
-// backend's thread reads say it (Slack only; the site's is left unset).
+// backend's thread reads say it (Slack only; the site's is left unset), and
+// whether a turn of it is queued or running (held ones don't count).
 const toThread = (t: StoredThread): FoundryAgentThread => {
   const first = state.turns.find((x) => x.threadId === t.id);
   return {
@@ -558,6 +659,7 @@ const toThread = (t: StoredThread): FoundryAgentThread => {
     runtime: t.runtime,
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
+    live: state.turns.some((x) => x.threadId === t.id && live(x)),
     ...(first?.surface === "FOUNDRY_AGENT_SURFACE_SLACK" && {
       surface: first.surface,
     }),
@@ -676,13 +778,7 @@ function actionOf(workspaceId: string, userId: string, actionId: string) {
 /** Why the thread can't take a message or a click now. */
 function busy(t: StoredThread) {
   advanceThread(t.id);
-  if (state.turns.some((x) => x.threadId === t.id && live(x)))
-    return "Founder is still answering in this thread";
-  if (
-    state.actions.some((a) => a.threadId === t.id && shown(a) === "executing")
-  )
-    return "an action of this thread is running";
-  return undefined;
+  return busyNow(t);
 }
 
 // ---------------------------------------------------------------- the WFE
@@ -4547,7 +4643,7 @@ function queueTurn(
     StoredTurn,
     "kind" | "text" | "actionId" | "pageContext" | "clientToken" | "script"
   > &
-    Partial<Pick<StoredTurn, "answers" | "surface">>,
+    Partial<Pick<StoredTurn, "answers" | "surface" | "status">>,
   first?: AgentEvent,
 ) {
   const at = Date.now(),
@@ -4556,12 +4652,13 @@ function queueTurn(
     asked: null,
     answers: null,
     surface: "FOUNDRY_AGENT_SURFACE_UNSPECIFIED",
+    status: "queued",
+    compose: null,
     ...turn,
     id: id("turn"),
     threadId: thread.id,
     workspaceId: thread.workspaceId,
     userId: thread.userId,
-    status: "queued",
     error: "",
     attempts: 0,
     steps: 0,
@@ -4655,8 +4752,11 @@ function execute(req: MockRequest, userId: string) {
   }
   // A helper's thread goes on only while a helper runs it (the backend's
   // agentContinues): a turn queued for none would only wait.
-  if (thread.runtime !== "api" && hostOffline(ws, thread.runtime))
+  if (thread.runtime !== "api" && hostOffline(ws, thread.runtime)) {
+    // The thread is free again: a message held meanwhile goes on.
+    wake(thread);
     return ok({ action: toAction(a) } satisfies AgentActionResponse);
+  }
   const continuation = queueTurn(
     thread,
     {
@@ -4939,10 +5039,24 @@ export const agentRoutes: MockRoute[] = [
             `you have sent ${sent} messages in the last hour; try again later`,
           ),
         );
+      // A message on the site to a busy thread, or to one with messages
+      // waiting, waits held; answers and a Slack message need it free.
+      let hold = false;
       if (thread) {
-        const busyWhy = busy(thread);
-        if (busyWhy)
+        const busyWhy = busy(thread),
+          holds = !reply && body.surface !== "FOUNDRY_AGENT_SURFACE_SLACK",
+          held = state.turns.filter(
+            (t) => t.threadId === thread!.id && t.status === "held",
+          ).length;
+        if (busyWhy && !holds)
           return refused(ws, "FOUNDRY_AGENT_THREAD_BUSY", draftHas(busyWhy));
+        hold = holds && (!!busyWhy || held > 0);
+        if (hold && held >= MAX_HELD)
+          return refused(
+            ws,
+            "FOUNDRY_AGENT_QUEUE_FULL",
+            `${held} messages already wait in this thread; let Founder answer, or edit or remove one`,
+          );
         // Answerable while the asking turn is the thread's newest, done.
         const newest = state.turns
           .filter((t) => t.threadId === thread!.id)
@@ -4959,19 +5073,12 @@ export const agentRoutes: MockRoute[] = [
             ),
           );
       } else {
-        const line = text.split("\n")[0]!.trim();
         thread = {
           id: id("thr"),
           workspaceId: ws,
           userId: p.userId,
           kind: "chat",
-          title:
-            [...line].length <= TITLE_CHARS
-              ? line
-              : [...line]
-                  .slice(0, TITLE_CHARS - 1)
-                  .join("")
-                  .trim() + "…",
+          title: firstLine(text),
           runtime,
           // A restricted member's holds what their grants give now.
           granted: p.grantee ? [...p.grantee.targets] : null,
@@ -5037,6 +5144,7 @@ export const agentRoutes: MockRoute[] = [
           pageContext,
           clientToken: token,
           script: [],
+          ...(hold && { status: "held" as const }),
           surface: reply
             ? reply.asking.surface
             : body.surface === "FOUNDRY_AGENT_SURFACE_SLACK"
@@ -5060,44 +5168,38 @@ export const agentRoutes: MockRoute[] = [
       );
       // The worker runs on every provider kind, but not on a setting whose
       // tool check failed: it fails the turn for good, before it starts,
-      // in its words (agent.checkFailure).
-      const unusable =
-        runtime === "api" ? aiAssistantFailure(ws) : helperFailure(runtime);
-      turn.script = unusable
-        ? [
+      // in its words (agent.checkFailure). A held message's is written once
+      // it is queued, from its text then.
+      const threadId = thread.id,
+        who = p.grantee ? "grantee" : manages(p.m) ? "manager" : "member";
+      const compose = (said: string): Step[] => {
+        const unusable =
+          runtime === "api" ? aiAssistantFailure(ws) : helperFailure(runtime);
+        if (unusable)
+          return [
             () => ({
               type: "finished",
               status: "failed",
               reason: "failed",
               error: unusable,
             }),
-          ]
-        : reply
-          ? ending(
-              answersScript(
-                {
-                  ws,
-                  userId: p.userId,
-                  threadId: thread.id,
-                  text: "",
-                  page: pageContext,
-                },
-                reply.asking,
-                reply.answers,
-              ),
-            )
-          : ending(
-              messageScript(
-                {
-                  ws,
-                  userId: p.userId,
-                  threadId: thread.id,
-                  text,
-                  page: pageContext,
-                },
-                p.grantee ? "grantee" : manages(p.m) ? "manager" : "member",
-              ),
-            );
+          ];
+        const a = {
+          ws,
+          userId: p.userId,
+          threadId,
+          text: said,
+          page: pageContext,
+        };
+        return reply
+          ? ending(answersScript(a, reply.asking, reply.answers))
+          : ending(messageScript(a, who));
+      };
+      if (hold) turn.compose = compose;
+      else turn.script = compose(text);
+      // A thread free with messages held (a click that ended unknown) queues
+      // the oldest, this one after them.
+      if (hold) wake(thread);
       return ok({
         turn: toTurn(turn),
         thread: toThread(thread),
@@ -5110,19 +5212,20 @@ export const agentRoutes: MockRoute[] = [
     handle: (req) => {
       const p = person(req);
       if (!isPerson(p)) return p;
-      const mine = state.threads
-        .filter(
-          (t) =>
-            t.workspaceId === req.params.workspaceId &&
-            t.userId === p.userId &&
-            t.kind === "chat" &&
-            !t.deletedAt &&
-            granteeReads(t, p.grantee),
-        )
-        .sort(
-          (a, b) =>
-            b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id),
-        );
+      const mine = state.threads.filter(
+        (t) =>
+          t.workspaceId === req.params.workspaceId &&
+          t.userId === p.userId &&
+          t.kind === "chat" &&
+          !t.deletedAt &&
+          granteeReads(t, p.grantee),
+      );
+      // As the worker has them now: live, titled, active.
+      for (const t of mine) advanceThread(t.id);
+      mine.sort(
+        (a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id),
+      );
       // The tokens it returns: a later page's offset.
       const token = req.query.get("pageToken") || "",
         from = Number(token);
@@ -5179,7 +5282,7 @@ export const agentRoutes: MockRoute[] = [
       if (!t) return fail("NOT_FOUND", "thread not found");
       advanceThread(t.id);
       for (const x of state.turns)
-        if (x.threadId === t.id && live(x))
+        if (x.threadId === t.id && (live(x) || x.status === "held"))
           Object.assign(x, { status: "cancelled", finishedAt: now() });
       t.deletedAt = now();
       return ok({});
@@ -5217,12 +5320,44 @@ export const agentRoutes: MockRoute[] = [
       const ws = req.params.workspaceId!;
       const t = turnOf(ws, p.userId, req.params.id!, p.grantee);
       if (!t) return turnMissing(ws, p.userId, req.params.id!);
-      advance(t);
+      advanceThread(t.threadId);
       if (t.status !== "cancelled") {
-        if (!live(t))
+        if (!live(t) && t.status !== "held")
           return fail("FAILED_PRECONDITION", "the turn already ended");
         Object.assign(t, { status: "cancelled", finishedAt: now() });
+        ended(t);
       }
+      return ok({
+        turn: toTurn(t),
+        thread: toThread(threadOf(ws, p.userId, t.threadId, p.grantee)!),
+      } satisfies AgentTurnResponse);
+    },
+  },
+  {
+    method: "POST",
+    path: `${BASE}/turns/{id}:edit`,
+    handle: (req) => {
+      const p = person(req);
+      if (!isPerson(p)) return p;
+      const ws = req.params.workspaceId!;
+      const text = String(
+        (req.body as { text?: unknown } | undefined)?.text ?? "",
+      ).trim();
+      if (!text || [...text].length > MAX_TEXT)
+        return fail(
+          "INVALID_ARGUMENT",
+          `text is required, at most ${MAX_TEXT} characters`,
+        );
+      const t = turnOf(ws, p.userId, req.params.id!, p.grantee);
+      if (!t) return turnMissing(ws, p.userId, req.params.id!);
+      advanceThread(t.threadId);
+      if (t.status !== "held")
+        return refused(
+          ws,
+          "FOUNDRY_AGENT_TURN_NOT_HELD",
+          `the message is ${t.status}, no longer waiting: it can't be edited`,
+        );
+      t.text = text;
       return ok({
         turn: toTurn(t),
         thread: toThread(threadOf(ws, p.userId, t.threadId, p.grantee)!),

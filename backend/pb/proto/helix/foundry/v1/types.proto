@@ -3230,15 +3230,20 @@ message FoundryAgentPageContext {
 // FoundryAgentThread is a conversation with the Assistant, private to its user.
 message FoundryAgentThread {
   string id = 1;
-  // The first message's start.
+  // A short title the workspace's extraction model writes once its first
+  // turn ends done; until then, or when no model can, the first message's
+  // start.
   string title = 2;
   // api (Foundry's own worker), claude_code or codex.
   string runtime = 3;
   google.protobuf.Timestamp created_at = 4;
+  // Its last activity: a turn sent, or a turn ending.
   google.protobuf.Timestamp updated_at = 5;
   // Where it was started: Foundry's site (UNSPECIFIED) or Slack, by its
   // first turn's surface.
   FoundryAgentSurface surface = 6;
+  // A turn of it is queued or running; held turns don't count.
+  bool live = 7;
 }
 
 // FoundryAgentRuntime is where a local install's Assistant runs a
@@ -3320,7 +3325,9 @@ message FoundryAgentTurn {
   // The action an action_result turn goes on from.
   string action_id = 5;
   FoundryAgentPageContext page_context = 6;
-  // queued, running, done, failed or cancelled.
+  // held, queued, running, done, failed or cancelled. held: a message sent
+  // while its thread was busy, waiting its turn; the oldest is queued once
+  // the thread is free.
   string status = 7;
   string error = 8;
   int64 usd_micros = 9;
