@@ -3,6 +3,7 @@ package connector
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,10 +54,17 @@ type pbiModel struct {
 	// noInfo refuses INFO.VIEW, as a model Power BI won't describe does.
 	noInfo bool
 	// status, when set, answers every query with it.
-	status        int
-	tables        []*pbiTable
-	relationships []pbiRelationship
-	measures      []map[string]any
+	status int
+	// noCounts refuses the query that counts every table's rows, as a
+	// DirectQuery source that is down does.
+	noCounts bool
+	// definition answers getDefinition: 0 is the operation's way, another
+	// status that status; definitionFails fails the operation.
+	definition      int
+	definitionFails bool
+	tables          []*pbiTable
+	relationships   []pbiRelationship
+	measures        []map[string]any
 }
 
 // powerbiFake plays Entra and the Power BI REST API: its token endpoint
@@ -91,11 +99,14 @@ func newPowerBIFake(t *testing.T) (*powerbiFake, *powerbiKind) {
 	powerbiQueryInterval, powerbiInterval = 0, 0
 	retryBackoff = func(int, string) time.Duration { return 0 }
 	t.Cleanup(func() { powerbiQueryInterval, powerbiInterval, retryBackoff = savedQ, savedP, savedB })
+	savedPoll := powerbiOperationPoll
+	powerbiOperationPoll = 0
+	t.Cleanup(func() { powerbiOperationPoll = savedPoll })
 	f := &powerbiFake{t: t, maxRows: 100_000, workspaces: []powerbiWorkspace{{ID: powerbiTestWS, Name: "Finance"}}, models: map[string][]*pbiModel{}}
 	f.models[powerbiTestWS] = []*pbiModel{salesModel()}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	return f, &powerbiKind{api: srv.URL + "/v1.0/myorg", login: srv.URL + "/login", http: srv.Client()}
+	return f, &powerbiKind{api: srv.URL + "/v1.0/myorg", fabric: srv.URL + "/fabric/v1", login: srv.URL + "/login", http: srv.Client()}
 }
 
 // salesModel is a small model: customers (keyed), orders referencing them
@@ -112,10 +123,13 @@ func salesModel() *pbiModel {
 					{"OrderID": 2, "CustomerID": 2, "Amount": nil, "Placed": nil},
 				}},
 			{name: "LocalDateTable_1234", private: true, columns: []pbiColumn{{name: "Date", typ: "DateTime"}}},
+			{name: "Measures"},
 		},
 		relationships: []pbiRelationship{{from: "Orders", fromColumn: "CustomerID", to: "Customers", toColumn: "customerid", toCardinality: "One"}},
+		// Through Execute Queries, INFO.VIEW leaves a measure's DAX out.
 		measures: []map[string]any{
-			{"[Table]": "Orders", "[Name]": "Revenue", "[Expression]": "SUM(Orders[Amount])", "[FormatString]": "\\$#,0.00", "[IsHidden]": false, "[State]": "Ready"},
+			{"[Table]": "Orders", "[Name]": "Revenue", "[Expression]": nil, "[FormatString]": "\\$#,0.00", "[IsHidden]": false, "[State]": "Ready"},
+			{"[Table]": "Orders", "[Name]": "Big orders", "[Expression]": nil, "[IsHidden]": true, "[State]": "Ready"},
 		},
 	}
 }
@@ -134,9 +148,14 @@ func (f *powerbiFake) serve(r *http.Request) (int, string, map[string]string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if strings.HasPrefix(r.URL.Path, "/login/") {
-		if err := r.ParseForm(); err != nil || r.PostForm.Get("grant_type") != "client_credentials" || r.PostForm.Get("scope") != powerbiScope ||
+		if err := r.ParseForm(); err != nil || r.PostForm.Get("grant_type") != "client_credentials" ||
+			r.PostForm.Get("scope") != powerbiScope && r.PostForm.Get("scope") != powerbiFabricScope ||
 			r.PostForm.Get("client_id") != powerbiTestClient || r.URL.Path != "/login/contoso.onmicrosoft.com/oauth2/v2.0/token" {
 			f.t.Errorf("token request %s = %v, %v", r.URL.Path, r.PostForm, err)
+		}
+		if scope := r.PostForm.Get("scope"); scope == powerbiFabricScope {
+			f.tokens++
+			return 200, `{"access_token":"tok-fabric","token_type":"Bearer","expires_in":3600}`, nil
 		}
 		if r.PostForm.Get("client_secret") != powerbiTestSecret {
 			return 401, `{"error":"invalid_client","error_description":"AADSTS7000215: Invalid client secret provided."}`, nil
@@ -154,6 +173,9 @@ func (f *powerbiFake) serve(r *http.Request) (int, string, map[string]string) {
 	if f.limited > 0 {
 		f.limited--
 		return 429, `{}`, map[string]string{"Retry-After": "1"}
+	}
+	if strings.HasPrefix(r.URL.Path, "/fabric/v1/") {
+		return f.fabric(r, strings.TrimPrefix(r.URL.Path, "/fabric/v1"))
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/v1.0/myorg")
 	parts := strings.Split(strings.Trim(path, "/"), "/")
@@ -202,6 +224,66 @@ func (f *powerbiFake) serve(r *http.Request) (int, string, map[string]string) {
 		return f.run(m, req.Queries[0].Query)
 	}
 	f.t.Errorf("unexpected request %s %s", r.Method, r.URL)
+	return 404, `{}`, nil
+}
+
+// fabric plays Fabric's getDefinition, its operation and its result: a
+// TMSL model.bim of the model's measures, one expression as an array of
+// lines.
+func (f *powerbiFake) fabric(r *http.Request, path string) (int, string, map[string]string) {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	var m *pbiModel
+	switch {
+	case r.Method == http.MethodPost && len(parts) == 5 && parts[4] == "getDefinition" && r.URL.Query().Get("format") == "TMSL":
+		for _, candidate := range f.models[parts[1]] {
+			if candidate.id == parts[3] {
+				m = candidate
+			}
+		}
+		switch {
+		case m == nil:
+			return 404, `{"errorCode":"ItemNotFound"}`, nil
+		case m.definition != 0:
+			return m.definition, `{"errorCode":"InsufficientPrivileges","message":"The caller does not have sufficient permissions"}`, nil
+		}
+		f.queries = append(f.queries, "getDefinition "+m.id)
+		return 202, "", map[string]string{"x-ms-operation-id": "0000aaaa-0000-0000-0000-" + m.id[24:], "Location": "https://wabi-elsewhere.analysis.windows.net/op"}
+	case r.Method == http.MethodGet && len(parts) >= 2 && parts[0] == "operations":
+		for _, models := range f.models {
+			for _, candidate := range models {
+				if strings.HasSuffix(parts[1], candidate.id[24:]) {
+					m = candidate
+				}
+			}
+		}
+		if len(parts) == 2 {
+			if m.definitionFails {
+				return 200, `{"status":"Failed","error":{"errorCode":"OperationFailed","message":"the model can't be exported"}}`, nil
+			}
+			return 200, `{"status":"Succeeded","percentComplete":100}`, nil
+		}
+		var tables []map[string]any
+		for _, t := range m.tables {
+			var measures []map[string]any
+			for _, measure := range m.measures {
+				if measure["[Table]"] == t.name {
+					var expression any = "CALCULATE(SUM(Orders[Amount]), Orders[Amount] > 100)"
+					if measure["[Name]"] == "Revenue" {
+						expression = []string{"SUM(", "  Orders[Amount]", ")"}
+					}
+					measures = append(measures, map[string]any{"name": strings.ToLower(measure["[Name]"].(string)), "expression": expression})
+				}
+			}
+			tables = append(tables, map[string]any{"name": t.name, "measures": measures})
+		}
+		bim, _ := json.Marshal(map[string]any{"compatibilityLevel": 1604, "model": map[string]any{"tables": tables}})
+		body, _ := json.Marshal(map[string]any{"definition": map[string]any{"parts": []any{
+			map[string]any{"path": "definition.pbism", "payload": base64.StdEncoding.EncodeToString([]byte("{}")), "payloadType": "InlineBase64"},
+			map[string]any{"path": "model.bim", "payload": base64.StdEncoding.EncodeToString(bim), "payloadType": "InlineBase64"},
+		}}})
+		return 200, string(body), nil
+	}
+	f.t.Errorf("unexpected Fabric request %s %s", r.Method, r.URL)
 	return 404, `{}`, nil
 }
 
@@ -290,6 +372,8 @@ func (f *powerbiFake) run(m *pbiModel, dax string) (int, string, map[string]stri
 			count = nil // COUNTROWS of an empty table is BLANK
 		}
 		rows = append(rows, map[string]any{"[rows]": count})
+	case strings.Contains(dax, `ROW("table", `) && m.noCounts:
+		return daxError("OLE DB or ODBC error: the source is unreachable")
 	case strings.Contains(dax, `ROW("table", `):
 		for _, sub := range pbiCountsRE.FindAllStringSubmatch(dax, -1) {
 			t := m.table(unquote(sub[2]))
@@ -488,6 +572,14 @@ func TestPowerBIDiscover(t *testing.T) {
 		}
 		if slices.Contains(f.queries, "EVALUATE INFO.VIEW.MEASURES()") {
 			t.Fatalf("Discover evaluated the measures: %v", f.queries)
+		}
+	})
+	t.Run("lists a model that won't count its rows, without counts", func(t *testing.T) {
+		f, k := newPowerBIFake(t)
+		f.models[powerbiTestWS][0].noCounts = true
+		d, err := k.Discover(context.Background(), powerbiSource())
+		if err != nil || len(d.Tables) != 4 || d.Tables[2].EstimatedRows != nil {
+			t.Fatalf("Discover = %+v, %v", d, err)
 		}
 	})
 	t.Run("counts no rows for a sync", func(t *testing.T) {
@@ -729,12 +821,42 @@ func TestPowerBISync(t *testing.T) {
 		}
 		f.queries = nil
 		measures := &pbiRows{}
-		if _, err := k.Sync(context.Background(), powerbiSource(), Table{Name: powerbiMeasuresTable}, measures); err != nil || len(measures.rows) != 1 ||
-			!strings.Contains(measures.rows[0], `"expression":"SUM(Orders[Amount])"`) || !strings.Contains(measures.rows[0], `"model_id":"11111111-2222-3333-4444-555555555555"`) {
+		if _, err := k.Sync(context.Background(), powerbiSource(), Table{Name: powerbiMeasuresTable}, measures); err != nil || len(measures.rows) != 2 ||
+			!strings.Contains(measures.rows[0], `"expression":"SUM(\n  Orders[Amount]\n)"`) || !strings.Contains(measures.rows[0], `"model_id":"11111111-2222-3333-4444-555555555555"`) ||
+			!strings.Contains(measures.rows[1], `"expression":"CALCULATE(`) {
 			t.Fatalf("Sync = %v, rows %v", err, measures.rows)
 		}
-		if len(f.queries) != 2 {
-			t.Fatalf("queries = %v, want one of each model but the one with row-level security", f.queries)
+		// One INFO.VIEW query of each model but the one with row-level
+		// security, and one definition, of the model that has measures.
+		if len(f.queries) != 3 || f.queries[1] != "getDefinition "+powerbiTestModel {
+			t.Fatalf("queries = %v", f.queries)
+		}
+	})
+	t.Run("leaves a measure's DAX out where the app may not read the model's definition", func(t *testing.T) {
+		f, k := newPowerBIFake(t)
+		f.models[powerbiTestWS][0].definition = http.StatusForbidden
+		measures := &pbiRows{}
+		if _, err := k.Sync(context.Background(), powerbiSource(), Table{Name: powerbiMeasuresTable}, measures); err != nil || len(measures.rows) != 2 ||
+			!strings.Contains(measures.rows[0], `"expression":null`) {
+			t.Fatalf("Sync = %v, rows %v", err, measures.rows)
+		}
+	})
+	t.Run("fails the measures when Fabric fails the definition", func(t *testing.T) {
+		f, k := newPowerBIFake(t)
+		f.models[powerbiTestWS][0].definitionFails = true
+		if _, err := k.Sync(context.Background(), powerbiSource(), Table{Name: powerbiMeasuresTable}, &pbiRows{}); err == nil ||
+			!strings.Contains(err.Error(), "the model can't be exported") {
+			t.Fatalf("Sync = %v", err)
+		}
+	})
+	t.Run("reads no definition when INFO.VIEW gives the DAX", func(t *testing.T) {
+		f, k := newPowerBIFake(t)
+		f.models[powerbiTestWS][0].measures[0]["[Expression]"] = "SUM(Orders[Amount])"
+		f.queries = nil
+		measures := &pbiRows{}
+		if _, err := k.Sync(context.Background(), powerbiSource(), Table{Name: powerbiMeasuresTable}, measures); err != nil || len(f.queries) != 1 ||
+			!strings.Contains(measures.rows[0], `"expression":"SUM(Orders[Amount])"`) {
+			t.Fatalf("Sync = %v, rows %v, queries %v", err, measures.rows, f.queries)
 		}
 	})
 	t.Run("fails the measures of a model that lists one without a name", func(t *testing.T) {
@@ -965,6 +1087,27 @@ func TestPowerBIHelpers(t *testing.T) {
 		if err := c.status(status, []byte(`{}`), "x"); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("status(%d) = %v, want %q", status, err, want)
 		}
+	}
+	part := func(path, payload string) []byte {
+		b, _ := json.Marshal(map[string]any{"definition": map[string]any{"parts": []any{map[string]any{"path": path, "payload": payload}}}})
+		return b
+	}
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	for name, body := range map[string][]byte{
+		"not JSON":        []byte("nope"),
+		"no model.bim":    part("definition.pbism", b64("{}")),
+		"not base64":      part("model.bim", "%%%"),
+		"not TMSL":        part("model.bim", b64("[]")),
+		"no expression":   part("model.bim", b64(`{"model":{"tables":[{"name":"T","measures":[{"name":"m","expression":7}]}]}}`)),
+		"null expression": part("model.bim", b64(`{"model":{"tables":[{"name":"T","measures":[{"name":"m"}]}]}}`)),
+	} {
+		if _, err := powerbiDefinitionMeasures(body); err == nil {
+			t.Errorf("powerbiDefinitionMeasures of %s succeeded", name)
+		}
+	}
+	if got, err := powerbiDefinitionMeasures(part("model.bim", b64(`{"model":{"tables":[{"name":"Sales","measures":[{"name":"Total","expression":["SUM(","x)"]}]}]}}`))); err != nil ||
+		got[powerbiMeasureKey("sales", "TOTAL")] != "SUM(\nx)" {
+		t.Errorf("powerbiDefinitionMeasures = %v, %v", got, err)
 	}
 	if (&powerbiClient{}).status(200, nil, "x") != nil {
 		t.Error("status(200) is an error")

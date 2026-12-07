@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,8 +41,10 @@ var (
 
 const (
 	// powerbiScope asks for the Power BI API as the app; what it may read is
-	// the workspaces it is in, not API permissions.
-	powerbiScope = "https://analysis.windows.net/powerbi/api/.default"
+	// the workspaces it is in, not API permissions. powerbiFabricScope asks
+	// for the Fabric API the same way.
+	powerbiScope       = "https://analysis.windows.net/powerbi/api/.default"
+	powerbiFabricScope = "https://api.fabric.microsoft.com/.default"
 	// powerbiMinInterval is the least time between two scheduled syncs: each
 	// reads every table in full on the customer's capacity, under Power BI's
 	// 120 queries a minute per user, which the app shares with the
@@ -60,6 +63,12 @@ const (
 var (
 	powerbiQueryInterval = 600 * time.Millisecond
 	powerbiInterval      = 100 * time.Millisecond
+	// powerbiOperationPolls is how many times a model definition's
+	// operation is polled, each after the Retry-After Fabric gives, at most
+	// powerbiOperationWait, else powerbiOperationPoll.
+	powerbiOperationPolls = 60
+	powerbiOperationPoll  = time.Second
+	powerbiOperationWait  = 10 * time.Second
 )
 
 // Tests lower these.
@@ -96,9 +105,11 @@ var (
 
 type powerbiKind struct {
 	// api is the Power BI REST API's root for the caller's organization
-	// (https://api.powerbi.com/v1.0/myorg); login is Entra's.
-	api, login string
-	http       *http.Client
+	// (https://api.powerbi.com/v1.0/myorg); fabric is the Fabric REST API's
+	// (https://api.fabric.microsoft.com/v1), which alone gives a model's
+	// measures' DAX; login is Entra's.
+	api, fabric, login string
+	http               *http.Client
 }
 
 func (k *powerbiKind) Name() string        { return "powerbi" }
@@ -193,9 +204,10 @@ func (k *powerbiKind) MinInterval(Source) time.Duration { return powerbiMinInter
 type powerbiClient struct {
 	k        *powerbiKind
 	settings PowerBISettings
-	app      *entraApp
-	pace     *rate.Limiter
-	queries  *rate.Limiter
+	// app signs in to Power BI, fabric to Fabric, both as the same app.
+	app, fabric *entraApp
+	pace        *rate.Limiter
+	queries     *rate.Limiter
 }
 
 func (k *powerbiKind) client(src Source) (*powerbiClient, error) {
@@ -205,32 +217,39 @@ func (k *powerbiKind) client(src Source) (*powerbiClient, error) {
 	}
 	return &powerbiClient{k: k, settings: s,
 		app:     newEntraApp("Power BI", k.login, k.http, s.TenantID, s.ClientID, src.Secret, powerbiScope),
+		fabric:  newEntraApp("Power BI", k.login, k.http, s.TenantID, s.ClientID, src.Secret, powerbiFabricScope),
 		pace:    rate.NewLimiter(rate.Every(powerbiInterval), 1),
 		queries: rate.NewLimiter(rate.Every(powerbiQueryInterval), 1),
 	}, nil
 }
 
-// do sends one request to the Power BI API, paced, with the token each
-// attempt holds: path is under the API's root. It retries a 429 or a 5xx
-// after Retry-After, and a 401 once, at once, under a new token. A rate
-// limit that outlasts the retries is refused with when to try again.
+// do sends one request to the Power BI API: path is under its root.
 func (c *powerbiClient) do(ctx context.Context, method, path string, payload []byte) (int, []byte, error) {
 	pace := c.pace
 	if method == http.MethodPost {
 		pace = c.queries
 	}
+	status, _, body, err := c.send(ctx, c.app, pace, method, c.k.api+path, payload)
+	return status, body, err
+}
+
+// send sends one request to target, a URL of the API app signs in to,
+// paced by pace, with the token each attempt holds. It retries a 429 or a
+// 5xx after Retry-After, and a 401 once, at once, under a new token. A rate
+// limit that outlasts the retries is refused with when to try again.
+func (c *powerbiClient) send(ctx context.Context, app *entraApp, pace *rate.Limiter, method, target string, payload []byte) (int, http.Header, []byte, error) {
 	rejected := ""
 	for attempt := 0; ; attempt++ {
 		if err := pace.Wait(ctx); err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
-		token, err := c.app.tokenFor(ctx, rejected)
+		token, err := app.tokenFor(ctx, rejected)
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, method, c.k.api+path, bytes.NewReader(payload))
+		req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(payload))
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Accept", "application/json")
@@ -248,16 +267,16 @@ func (c *powerbiClient) do(ctx context.Context, method, path string, payload []b
 		}()
 		switch {
 		case ctx.Err() != nil:
-			return 0, nil, ctx.Err()
+			return 0, nil, nil, ctx.Err()
 		case err != nil:
-			return 0, nil, refused(err, "could not reach Power BI; try again")
+			return 0, nil, nil, refused(err, "could not reach Power BI; try again")
 		case status == http.StatusUnauthorized && rejected == "":
 			rejected = token
 			continue
 		case (status == http.StatusTooManyRequests || status >= 500) && attempt < maxRetries:
 			select {
 			case <-ctx.Done():
-				return 0, nil, ctx.Err()
+				return 0, nil, nil, ctx.Err()
 			case <-time.After(retryBackoff(attempt, header.Get("Retry-After"))):
 			}
 			continue
@@ -266,9 +285,9 @@ func (c *powerbiClient) do(ctx context.Context, method, path string, payload []b
 			if seconds, err := strconv.Atoi(header.Get("Retry-After")); err == nil && seconds > 0 {
 				when = "after " + time.Now().Add(time.Duration(seconds)*time.Second).UTC().Format("15:04 UTC")
 			}
-			return 0, nil, refused(nil, "Power BI is limiting this app's requests; try again %s", when)
+			return 0, nil, nil, refused(nil, "Power BI is limiting this app's requests; try again %s", when)
 		}
-		return status, body, nil
+		return status, header, body, nil
 	}
 }
 
@@ -585,12 +604,14 @@ func (s powerbiSchema) table(name string) *Table {
 	return nil
 }
 
-// powerbiTypes are the column types INFO.VIEW.COLUMNS writes, by what a
-// column holds: Whole number (Int64), Decimal number (Double), Fixed decimal
-// number (Decimal), Text, Date/time, True/false, Binary.
+// powerbiTypes are the column types INFO.VIEW.COLUMNS writes (Int64,
+// Number, Decimal, String, DateTime, Boolean, Binary, as a live model
+// writes them; Power BI Desktop's names too), by what a column holds:
+// Whole number (Int64), Decimal number (Double), Fixed decimal number
+// (Decimal), Text, Date/time, True/false, Binary.
 var powerbiTypes = map[string]string{
 	"int64": "Int64", "whole number": "Int64", "integer": "Int64",
-	"double": "Double", "decimal number": "Double",
+	"double": "Double", "decimal number": "Double", "number": "Double",
 	"decimal": "Decimal", "fixed decimal number": "Decimal", "currency": "Decimal",
 	"string": "String", "text": "String",
 	"datetime": "DateTime", "date/time": "DateTime", "date": "DateTime", "time": "DateTime",
@@ -785,9 +806,13 @@ func (k *powerbiKind) Discover(ctx context.Context, src Source) (Discovery, erro
 		case err != nil:
 			return Discovery{}, err
 		}
+		// A table of measures alone has no column to read.
+		s.tables = slices.DeleteFunc(s.tables, func(t *Table) bool { return len(t.Columns) == 0 })
+		// The counts are a test's hint: a model that won't count (a
+		// DirectQuery source that is down) is still listed.
 		var counts map[string]int64
 		if !src.ForSync {
-			if counts, err = c.counts(ctx, m, s.tables); err != nil {
+			if counts, err = c.counts(ctx, m, s.tables); err != nil && !errors.Is(err, errPowerBIQuery) {
 				return Discovery{}, err
 			}
 		}
@@ -892,7 +917,9 @@ func (k *powerbiKind) Sync(ctx context.Context, src Source, table Table, w RowWr
 
 // measures writes every measure of the models that INFO.VIEW describes; a
 // model with row-level security, or one whose INFO.VIEW query Power BI
-// refuses, has none to read.
+// refuses, has none to read. INFO.VIEW leaves out a measure's DAX through
+// the Execute Queries API, so each comes from the model's definition
+// (definitions) where the app may read it, and is null where not.
 func (c *powerbiClient) measures(ctx context.Context, models []powerbiModel, w RowWriter) error {
 	for _, m := range models {
 		if m.IsEffectiveIdentityRequired {
@@ -905,6 +932,8 @@ func (c *powerbiClient) measures(ctx context.Context, models []powerbiModel, w R
 		case err != nil:
 			return err
 		}
+		var rows []map[string]any
+		dax := false
 		for _, raw := range answer.rows {
 			row, err := powerbiRow(raw)
 			if err != nil {
@@ -918,12 +947,165 @@ func (c *powerbiClient) measures(ctx context.Context, models []powerbiModel, w R
 			if out["table"] == nil || out["name"] == nil {
 				return fmt.Errorf("powerbi semantic model %s: INFO.VIEW.MEASURES lists a measure without its table or name", m.ID)
 			}
+			dax = dax || out["expression"] != nil
+			rows = append(rows, out)
+		}
+		if len(rows) > 0 && !dax {
+			expressions, err := c.definitions(ctx, m)
+			if err != nil {
+				return err
+			}
+			for _, out := range rows {
+				if e, ok := expressions[powerbiMeasureKey(fmt.Sprint(out["table"]), fmt.Sprint(out["name"]))]; ok {
+					out["expression"] = e
+				}
+			}
+		}
+		for _, out := range rows {
 			if err := w.Write(out); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// powerbiMeasureKey names a measure as DAX matches names: case aside.
+func powerbiMeasureKey(table, name string) string {
+	return strings.ToLower(table) + "\x00" + strings.ToLower(name)
+}
+
+// definitions are model's measures' DAX by powerbiMeasureKey, from its
+// TMSL definition (Fabric's getDefinition, a long-running operation polled
+// by its id on Fabric's own host), which an app may read only with write
+// permission on the model: a Contributor of its workspace. A model the app
+// may not read so has none, and no error; Fabric failing does fail.
+func (c *powerbiClient) definitions(ctx context.Context, m powerbiModel) (map[string]string, error) {
+	what := "the definition of semantic model " + m.label()
+	status, header, body, err := c.send(ctx, c.fabric, c.pace, http.MethodPost,
+		c.k.fabric+"/workspaces/"+url.PathEscape(m.workspace.ID)+"/semanticModels/"+url.PathEscape(m.ID)+"/getDefinition?format=TMSL", []byte("{}"))
+	if err == nil {
+		err = c.status(status, body, what)
+	}
+	switch {
+	case errors.Is(err, errPowerBIDenied) || errors.Is(err, errPowerBIGone):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	if status == http.StatusAccepted {
+		operation := header.Get("x-ms-operation-id")
+		if !entraGUIDRE.MatchString(strings.ToLower(operation)) {
+			return nil, fmt.Errorf("powerbi %s: Fabric named no operation (%q)", what, operation)
+		}
+		for poll := 0; ; poll++ {
+			if poll == powerbiOperationPolls {
+				return nil, refused(nil, "Fabric took too long to give %s; Helix will try again", what)
+			}
+			wait := powerbiOperationPoll
+			if seconds, err := strconv.Atoi(header.Get("Retry-After")); err == nil && seconds > 0 {
+				wait = min(time.Duration(seconds)*time.Second, powerbiOperationWait)
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(wait):
+			}
+			if status, header, body, err = c.send(ctx, c.fabric, c.pace, http.MethodGet, c.k.fabric+"/operations/"+operation, nil); err == nil {
+				err = c.status(status, body, what)
+			}
+			if err != nil {
+				return nil, err
+			}
+			var state struct {
+				Status string `json:"status"`
+				Error  *struct {
+					ErrorCode string `json:"errorCode"`
+					Message   string `json:"message"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(body, &state); err != nil {
+				return nil, fmt.Errorf("powerbi %s: the operation's state is not JSON: %w", what, err)
+			}
+			if state.Status == "Failed" {
+				said := "no reason given"
+				if state.Error != nil {
+					said = cmp.Or(state.Error.Message, state.Error.ErrorCode, said)
+				}
+				return nil, refused(nil, "Fabric failed to give %s: %s", what, said)
+			}
+			if state.Status == "Succeeded" {
+				break
+			}
+		}
+		if status, _, body, err = c.send(ctx, c.fabric, c.pace, http.MethodGet, c.k.fabric+"/operations/"+operation+"/result", nil); err == nil {
+			err = c.status(status, body, what)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return powerbiDefinitionMeasures(body)
+}
+
+// powerbiDefinitionMeasures reads the measures' DAX from a getDefinition
+// result: its model.bim part, TMSL, whose expressions are a string or an
+// array of lines.
+func powerbiDefinitionMeasures(body []byte) (map[string]string, error) {
+	var result struct {
+		Definition struct {
+			Parts []struct {
+				Path    string `json:"path"`
+				Payload string `json:"payload"`
+			} `json:"parts"`
+		} `json:"definition"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("powerbi: a model definition is not JSON: %w", err)
+	}
+	payload := ""
+	for _, part := range result.Definition.Parts {
+		if part.Path == "model.bim" {
+			payload = part.Payload
+		}
+	}
+	if payload == "" {
+		return nil, errors.New("powerbi: a model definition has no model.bim")
+	}
+	bim, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		return nil, fmt.Errorf("powerbi: model.bim is not base64: %w", err)
+	}
+	var model struct {
+		Model struct {
+			Tables []struct {
+				Name     string `json:"name"`
+				Measures []struct {
+					Name       string          `json:"name"`
+					Expression json.RawMessage `json:"expression"`
+				} `json:"measures"`
+			} `json:"tables"`
+		} `json:"model"`
+	}
+	if err := json.Unmarshal(bim, &model); err != nil {
+		return nil, fmt.Errorf("powerbi: model.bim is not a TMSL model: %w", err)
+	}
+	expressions := map[string]string{}
+	for _, t := range model.Model.Tables {
+		for _, m := range t.Measures {
+			var text string
+			var lines []string
+			switch {
+			case json.Unmarshal(m.Expression, &text) == nil:
+			case json.Unmarshal(m.Expression, &lines) == nil:
+				text = strings.Join(lines, "\n")
+			default:
+				return nil, fmt.Errorf("powerbi: model.bim's measure %s has no expression", m.Name)
+			}
+			expressions[powerbiMeasureKey(t.Name, m.Name)] = text
+		}
+	}
+	return expressions, nil
 }
 
 // powerbiPageTypes are the column types a table is paged by, best first:

@@ -19,31 +19,39 @@ import (
 
 // TestPowerBILive runs the powerbi kind against a real Power BI tenant, as
 // the syncer does: Prepare, Discover, a full read of every table (one of
-// them in pages, under a lowered page size), and the refusals of a wrong
-// secret and a workspace the app isn't in. It runs only when
-// FOUNDRY_LIVE_POWERBI holds the connector's app registration and the
-// workspace it reads, as JSON:
+// them in pages, under a lowered page size), the measures' DAX, and the
+// refusals of a wrong secret and a workspace the app isn't in. It runs
+// only when FOUNDRY_LIVE_POWERBI holds the connector's app registration
+// and the workspace it reads, as JSON (AWS Secrets Manager
+// foundry-connector-tests/powerbi holds it):
 //
 //	{"tenant_id": "…", "client_id": "…", "client_secret": "…", "workspace_id": "…"}
 //
-// The tenant is set up as the site's Power BI guide says: "Service
-// principals can call Fabric public APIs" and "Semantic Model Execute
-// Queries REST API" on, and the app a Contributor of the workspace, which
-// is on a Fabric (trial) capacity. The test makes its fixture itself when
-// the workspace lacks it, through the Fabric API as the same app: the
-// semantic model "Foundry live test" (powerbiLiveModel), whose calculated
-// tables need no data source, refreshed once.
+// The tenant has no Power BI licence. Its tenant settings are as the
+// site's Power BI guide says ("Service principals can call Fabric public
+// APIs" and "Semantic Model Execute Queries REST API" on), and the app made
+// the workspace itself, on shared capacity, through the Power BI API while
+// "Service principals can create workspaces, connections, and deployment
+// pipelines" was on for a group holding it, so it is the workspace's
+// Admin. The test makes its fixture when the workspace lacks it, through
+// the Fabric API as the app: the semantic model "Foundry live test"
+// (powerbiLiveModel), whose calculated tables need no data source,
+// refreshed once.
 //
-// It settles, against Power BI itself, what the kind's design assumes:
+// It settled, against Power BI itself (2026-12-07), what the kind's design
+// assumes:
 //
 //	(a) Execute Queries runs INFO.VIEW.TABLES, COLUMNS, RELATIONSHIPS and
-//	    MEASURES for an app with Build and write permission on the model,
-//	    though its documentation says it runs no INFO functions (else the
-//	    kind falls back to COLUMNSTATISTICS, which the test reports).
-//	(b) INFO.VIEW.COLUMNS writes the DataType names powerbiTypes reads.
+//	    MEASURES for a service principal, though its documentation says it
+//	    runs no INFO functions; INFO.MEASURES it refuses.
+//	(b) INFO.VIEW.COLUMNS writes the DataType names Int64, Number (a
+//	    double), Decimal, String and DateTime, which powerbiTypes reads.
 //	(c) A model column comes back keyed Table[Column]; a fixed decimal as a
 //	    JSON number, a date/time as text without an offset.
 //	(d) TOPN … ORDER BY with a > filter pages a table exactly.
+//	(e) INFO.VIEW.MEASURES leaves every measure's Expression null through
+//	    Execute Queries, even for the workspace's Admin; Fabric's
+//	    getDefinition (format TMSL) gives them.
 func TestPowerBILive(t *testing.T) {
 	raw := os.Getenv("FOUNDRY_LIVE_POWERBI")
 	if raw == "" {
@@ -60,9 +68,11 @@ func TestPowerBILive(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	endpoints := DefaultEndpoints()
-	k := &powerbiKind{api: endpoints.PowerBI, login: endpoints.MicrosoftLogin,
-		http: &http.Client{Transport: Guard{}.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}}
+	kind, err := NewCatalog(DefaultEndpoints(), Guard{}, S3Options{}, EventsOptions{}).Kind("powerbi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := kind.(*powerbiKind)
 	powerbiLiveFixture(ctx, t, k, live.TenantID, live.ClientID, live.ClientSecret, live.WorkspaceID)
 
 	settings, err := k.Prepare(Source{Secret: live.ClientSecret, Settings: json.RawMessage(fmt.Sprintf(

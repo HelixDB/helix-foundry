@@ -333,9 +333,10 @@ type Endpoints struct {
 	// exchanged for a token.
 	MicrosoftGraph string
 	MicrosoftLogin string
-	// PowerBI is the Power BI REST API's root for the caller's organization;
-	// it signs in at MicrosoftLogin.
+	// PowerBI is the Power BI REST API's root for the caller's organization,
+	// and Fabric the Fabric REST API's; both sign in at MicrosoftLogin.
 	PowerBI string
+	Fabric  string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -359,6 +360,7 @@ func DefaultEndpoints() Endpoints {
 		MicrosoftGraph: "https://graph.microsoft.com/v1.0",
 		MicrosoftLogin: "https://login.microsoftonline.com",
 		PowerBI:        "https://api.powerbi.com/v1.0/myorg",
+		Fabric:         "https://api.fabric.microsoft.com/v1",
 	}
 }
 
@@ -401,7 +403,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&atlassianKind{sites: endpoints.Atlassian, http: guard.HTTPClient()},
 		&m365Kind{graph: endpoints.MicrosoftGraph, login: endpoints.MicrosoftLogin, http: saas, files: m365Files(guard)},
 		// A page of a model's rows may take a while to answer.
-		&powerbiKind{api: endpoints.PowerBI, login: endpoints.MicrosoftLogin,
+		&powerbiKind{api: endpoints.PowerBI, fabric: endpoints.Fabric, login: endpoints.MicrosoftLogin,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
