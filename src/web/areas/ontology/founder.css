@@ -233,3 +233,15 @@
     min-height: 0;
   }
 }
+
+/* Two threads side by side (`?side=`, from 1100px): the page's own, and the
+   one open to its side, a full chat under a slim bar with its title and
+   Close. */
+.fd-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-width: 0;
+}
+.fd-side {
+  border-left: 1px solid var(--hf-border);
+}

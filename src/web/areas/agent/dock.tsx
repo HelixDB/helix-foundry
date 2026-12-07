@@ -2,6 +2,7 @@ import "./agent.css";
 import {
   Suspense,
   lazy,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -103,13 +104,15 @@ import {
   pageContext,
   pretty,
   questionOf,
+  railCount,
+  railItems,
   textParts,
   threadKey,
   threadRuntime,
   type RuntimeState,
   type ThreadRuntime,
   type AgentBlock,
-  type AgentStep,
+  type RailItem,
   type TurnStream,
 } from "./model";
 import {
@@ -122,6 +125,7 @@ import {
   threadBusy,
   turnEvents,
 } from "./queries";
+import { TurnTraceContext, type TurnTrace } from "./turn-trace";
 
 // The Analyst's answer under the step that asked it: its card and the
 // explore reads it needs load only once a thread holds one.
@@ -704,13 +708,57 @@ function TurnView({
       : null;
   // An Analyst question shows once, under the last step that returned it.
   const answers = useMemo(() => answerBlocks(stream.blocks), [stream.blocks]);
-  // The steps, on the turn's rail; asking shows as its questions, so only a
-  // refusal to ask shows as a step.
-  const steps = stream.blocks.flatMap((b) =>
-    b.kind === "step" &&
-    (b.step.name !== ASK_PERSON || b.step.result?.kind === "failed")
-      ? [b.step]
-      : [],
+  // The steps, on the turn's rail; asking its person shows as its
+  // questions, so only a refusal to ask shows as a step, and each Analyst
+  // question's own steps show in place of the step that asked it.
+  const items = useMemo(
+    () =>
+      railItems(
+        stream.blocks.flatMap((b) =>
+          b.kind === "step" &&
+          (b.step.name !== ASK_PERSON || b.step.result?.kind === "failed")
+            ? [b.step]
+            : [],
+        ),
+      ),
+    [stream.blocks],
+  );
+  // The Worked disclosure, open; each question's steps and their place on
+  // the rail, by question id (the questions' cards say both).
+  const [opened, setOpened] = useState(false),
+    [counts, setCounts] = useState<ReadonlyMap<string, number>>(new Map()),
+    [slots, setSlots] = useState<ReadonlyMap<string, HTMLElement>>(new Map());
+  const count = useCallback(
+    (id: string, n: number | undefined) =>
+      setCounts((m) => {
+        if (m.get(id) === n) return m;
+        const next = new Map(m);
+        if (n === undefined) next.delete(id);
+        else next.set(id, n);
+        return next;
+      }),
+    [],
+  );
+  const place = useCallback(
+    (id: string, el: HTMLElement | null) =>
+      setSlots((m) => {
+        if ((m.get(id) ?? null) === el) return m;
+        const next = new Map(m);
+        if (el) next.set(id, el);
+        else next.delete(id);
+        return next;
+      }),
+    [],
+  );
+  const working = live && !read.failed;
+  const trace = useMemo<TurnTrace>(
+    () => ({
+      open: working || opened,
+      slot: (id) => slots.get(id) ?? null,
+      reveal: () => setOpened(true),
+      count,
+    }),
+    [working, opened, slots, count],
   );
   // What the person sent from Slack (through Helix Foundry's Slack app) says so.
   const slack = turn.surface === "FOUNDRY_AGENT_SURFACE_SLACK" && (
@@ -751,38 +799,51 @@ function TurnView({
             </Button>
           </p>
         )}
-        {live && !read.failed ? (
-          <Working
-            turn={turn}
-            helper={helper}
-            steps={steps}
-            writing={!!stream.live}
-          />
-        ) : (
-          steps.length > 0 && <Worked turn={turn} steps={steps} />
-        )}
-        {stream.blocks.map((b, i) =>
-          b.kind === "asked" ? (
-            <AskedBlock
-              key={i}
-              block={b}
+        <TurnTraceContext.Provider value={trace}>
+          {working ? (
+            <Working
               turn={turn}
-              state={asked}
-              busy={busy}
-              onNavigate={onNavigate}
+              helper={helper}
+              items={items}
+              counts={counts}
+              place={place}
+              writing={!!stream.live}
             />
           ) : (
-            <Block
-              key={i}
-              block={b}
-              answer={answers.has(i)}
-              compact={compact}
-              actions={actions}
-              busy={busy}
-              onNavigate={onNavigate}
-            />
-          ),
-        )}
+            items.length > 0 && (
+              <Worked
+                turn={turn}
+                items={items}
+                counts={counts}
+                place={place}
+                open={opened}
+                onToggle={setOpened}
+              />
+            )
+          )}
+          {stream.blocks.map((b, i) =>
+            b.kind === "asked" ? (
+              <AskedBlock
+                key={i}
+                block={b}
+                turn={turn}
+                state={asked}
+                busy={busy}
+                onNavigate={onNavigate}
+              />
+            ) : (
+              <Block
+                key={i}
+                block={b}
+                answer={answers.has(i)}
+                compact={compact}
+                actions={actions}
+                busy={busy}
+                onNavigate={onNavigate}
+              />
+            ),
+          )}
+        </TurnTraceContext.Provider>
         {stream.live && (
           <LiveText key={stream.live.step} text={stream.live.text} />
         )}
@@ -824,12 +885,16 @@ function TurnView({
 function Working({
   turn,
   helper,
-  steps,
+  items,
+  counts,
+  place,
   writing,
 }: {
   turn: FoundryAgentTurn;
   helper: boolean;
-  steps: readonly AgentStep[];
+  items: readonly RailItem[];
+  counts: ReadonlyMap<string, number>;
+  place: (questionId: string, el: HTMLElement | null) => void;
   writing: boolean;
 }) {
   const now = useNow(1000);
@@ -843,15 +908,13 @@ function Working({
           : "Waiting to start…"
         : "";
   const thinking =
-    turn.status === "running" && !writing && steps.every((s) => !!s.result);
+    turn.status === "running" &&
+    !writing &&
+    items.every((i) => !!i.step.result);
   return (
     <section className="ag-work is-live" aria-label="Founder’s steps">
       <p className="ag-work-head">
-        <span className="ag-work-mark" aria-hidden>
-          {Array.from({ length: 9 }, (_, i) => (
-            <i key={i} />
-          ))}
-        </span>
+        <WorkMark />
         <span role="status">{waiting || "Working"}</span>
         {!waiting && since && (
           <span className="ag-work-time">
@@ -859,55 +922,134 @@ function Working({
           </span>
         )}
       </p>
-      {(steps.length > 0 || thinking) && (
-        <StepRail steps={steps} live thinking={thinking} />
+      {(items.length > 0 || thinking) && (
+        <StepRail
+          items={items}
+          counts={counts}
+          place={place}
+          live
+          thinking={thinking}
+        />
       )}
     </section>
   );
 }
 
 /**
- * An ended turn's work, closed to how long it took and how many steps; it
- * opens on the rail.
+ * Nine dots that light in turn: a live turn's mark, and a live thread's in
+ * the sidebar (founder-threads.tsx), where it is named (`label`).
+ */
+export function WorkMark({ label }: { label?: string }) {
+  return (
+    <span
+      className="ag-work-mark"
+      {...(label
+        ? { role: "img", "aria-label": label }
+        : { "aria-hidden": true })}
+    >
+      {Array.from({ length: 9 }, (_, i) => (
+        <i key={i} />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * An ended turn's work, closed to how long it took and how many steps (an
+ * Analyst question's own counted in place of its ask); it opens on the
+ * rail, and opens itself when a citation lights one of a question's steps
+ * (`open`, TurnTrace's `reveal`).
  */
 function Worked({
   turn,
-  steps,
+  items,
+  counts,
+  place,
+  open,
+  onToggle,
 }: {
   turn: FoundryAgentTurn;
-  steps: readonly AgentStep[];
+  items: readonly RailItem[];
+  counts: ReadonlyMap<string, number>;
+  place: (questionId: string, el: HTMLElement | null) => void;
+  open: boolean;
+  onToggle: (open: boolean) => void;
 }) {
   const took = workedFor(turn.startedAt, turn.finishedAt);
   return (
-    <details className="ag-work" aria-label="Founder’s steps">
+    <details
+      className="ag-work"
+      aria-label="Founder’s steps"
+      open={open}
+      onToggle={(e) => onToggle(e.currentTarget.open)}
+    >
       <summary className="ag-work-head">
-        <ChevronRight size={14} className="ag-work-chevron" aria-hidden />
         {took ? `Worked for ${took}` : "Worked"}{" "}
-        <span className="ag-work-time">· {plural(steps.length, "step")}</span>
+        <span className="ag-work-time">
+          · {plural(railCount(items, counts), "step")}
+        </span>
+        <ChevronRight size={14} className="ag-work-chevron" aria-hidden />
       </summary>
-      <StepRail steps={steps} live={false} />
+      <StepRail items={items} counts={counts} place={place} live={false} />
     </details>
   );
 }
 
 /**
+ * Where an Analyst question's steps go on a turn's rail: the question's
+ * card (ask.tsx) renders them into it.
+ */
+function QuestionSlot({
+  id,
+  place,
+}: {
+  id: string;
+  place: (questionId: string, el: HTMLElement | null) => void;
+}) {
+  const ref = useRef<HTMLLIElement>(null);
+  useLayoutEffect(() => {
+    place(id, ref.current);
+    return () => place(id, null);
+  }, [id, place]);
+  return <li ref={ref} className="ag-rail-question" />;
+}
+
+/**
  * Steps on a vertical rail, one line each in words from its input, the
  * one running marked (`live`: the turn still runs); each opens on its raw
- * input and what it returned. `thinking` adds the model's call between
- * steps as the one running, which has nothing to open.
+ * input and what it returned. An Analyst question's steps take its ask's
+ * place once it has some (`counts`), rendered there by its card.
+ * `thinking` adds the model's call between steps as the one running, which
+ * has nothing to open.
  */
 function StepRail({
-  steps,
+  items,
+  counts,
+  place,
   live,
   thinking = false,
 }: {
-  steps: readonly AgentStep[];
+  items: readonly RailItem[];
+  counts: ReadonlyMap<string, number>;
+  place: (questionId: string, el: HTMLElement | null) => void;
   live: boolean;
   thinking?: boolean;
 }) {
   return (
     <ol className="ag-rail">
-      {steps.map((s) => {
+      {items.map((item) => {
+        if (
+          item.kind === "question" &&
+          (counts.get(item.question.questionId) ?? 0) > 0
+        )
+          return (
+            <QuestionSlot
+              key={item.step.id}
+              id={item.question.questionId}
+              place={place}
+            />
+          );
+        const s = item.step;
         const state = !s.result
           ? live
             ? "running"

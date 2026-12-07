@@ -1011,6 +1011,55 @@ export function answerBlocks(
   return new Set(last.values());
 }
 
+/** A line of a turn's rail: a step, or an Analyst question in its place. */
+export type RailItem =
+  | { kind: "step"; step: AgentStep }
+  | { kind: "question"; step: AgentStep; question: AgentQuestionRef };
+
+/**
+ * A turn's rail: its steps, each Analyst question in place of the first
+ * step naming it (its ask), whose own steps the rail shows there; a later
+ * step naming it (a get_question waiting on it) is left out.
+ *
+ * @example
+ * const ask = { id: "a", name: "helix_foundry_ask", input: { ontology_id: "o" }, result: { kind: "returned" as const, output: { id: "q_1" }, truncated: false } };
+ * railItems([{ id: "l", name: "helix_foundry_list_ontologies", input: {} }, ask, { ...ask, id: "b" }]).map((i) => i.kind); // ["step", "question"]
+ */
+export function railItems(steps: readonly AgentStep[]): RailItem[] {
+  const seen = new Set<string>();
+  return steps.flatMap((step): RailItem[] => {
+    const question = questionOf(step);
+    if (!question) return [{ kind: "step", step }];
+    const key = `${question.ontologyId}/${question.questionId}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ kind: "question", step, question }];
+  });
+}
+
+/**
+ * How many steps a turn's work line counts: its rail's, each question's
+ * own steps (`counts`, by question id) in place of its ask, which counts
+ * as one until they are read, or while there are none.
+ *
+ * @example
+ * const items = [{ kind: "step" as const, step: { id: "l", name: "x", input: {} } }, { kind: "question" as const, step: { id: "a", name: "helix_foundry_ask", input: {} }, question: { ontologyId: "o", questionId: "q_1" } }];
+ * railCount(items, new Map([["q_1", 6]])); // 7
+ * railCount(items, new Map()); // 2
+ */
+export const railCount = (
+  items: readonly RailItem[],
+  counts: ReadonlyMap<string, number>,
+) =>
+  items.reduce(
+    (n, i) =>
+      n +
+      (i.kind === "question"
+        ? Math.max(1, counts.get(i.question.questionId) ?? 0)
+        : 1),
+    0,
+  );
+
 /** JSON as the dock shows it: indented, or as it came when it isn't JSON. */
 export const pretty = (x: unknown) =>
   typeof x === "string" ? x : (JSON.stringify(x, null, 2) ?? "");

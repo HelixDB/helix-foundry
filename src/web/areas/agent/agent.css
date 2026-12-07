@@ -59,7 +59,7 @@
 }
 .ag-msg--person {
   justify-self: end;
-  max-width: 88%;
+  max-width: 80%;
   padding: var(--hf-space-1) var(--hf-space-15);
   border-radius: var(--hf-radius-lg);
   background: var(--hf-sunken);
@@ -145,13 +145,18 @@
   animation: hf-pulse 1s ease-in-out infinite;
 }
 
-/* What the person asked, as their turn's heading. */
+/* What the person asked, their turn's heading: a bubble on the right. */
 .ag-question {
+  justify-self: end;
+  max-width: 80%;
   margin: var(--hf-space-1) 0 0;
+  padding: var(--hf-space-1) var(--hf-space-15);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-sunken);
   color: var(--hf-text);
-  font-size: var(--hf-text-lg);
-  font-weight: 600;
-  line-height: 1.45;
+  font-size: var(--hf-text-base);
+  font-weight: 400;
+  line-height: 1.5;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -282,6 +287,15 @@ summary.ag-work-head:focus-visible {
   width: 1px;
   background: var(--hf-border);
 }
+/* An Analyst question's steps (ask.tsx), in its ask's place: each step's
+   mark on the rail where a step's dot would be. */
+.ag-rail-question {
+  min-width: 0;
+  animation: ag-step-in 240ms var(--hf-ease) both;
+}
+.ag-rail-question > .ak-calls {
+  padding: 0;
+}
 .ag-rail-step.is-done::before {
   background: var(--hf-accent);
 }
@@ -387,6 +401,7 @@ summary.ag-work-head:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .ag-work-mark i,
   .ag-rail-step,
+  .ag-rail-question,
   .ag-rail-step.is-running .ag-rail-text {
     animation: none;
   }

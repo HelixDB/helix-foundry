@@ -756,7 +756,7 @@ test("asks a thread as of a date, its follow-ups as of the same day", async ({
   const asked = page.getByRole("article", { name: `Question: ${first}` });
   await expect(asked).toContainText("As of 2026-03-01");
   await expect(asked.getByRole("region", { name: "Answer" })).toContainText(
-    "as of 2026-03-01",
+    "As of 2026-03-01",
     { timeout: 20_000 },
   );
   await expect(page.locator(".ak-bar .hf-tag")).toHaveText("As of 2026-03-01");
@@ -769,7 +769,7 @@ test("asks a thread as of a date, its follow-ups as of the same day", async ({
   const next = page.getByRole("article", { name: `Question: ${second}` });
   await expect(next).toContainText("As of 2026-03-01");
   await expect(next.getByRole("region", { name: "Answer" })).toContainText(
-    "as of 2026-03-01",
+    "As of 2026-03-01",
     { timeout: 20_000 },
   );
 });
