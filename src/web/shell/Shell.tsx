@@ -579,7 +579,7 @@ export function Shell({
                   <button
                     type="button"
                     className="hf-btn hf-btn--ghost hf-btn--md hf-btn--icon"
-                    aria-label="Founder"
+                    aria-label="Founder side chat"
                     aria-pressed={dockOpen}
                     onClick={() => toggleDock("button")}
                   >
