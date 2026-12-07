@@ -405,7 +405,15 @@ func salesforceSignInRefused(code, description string) error {
 		return rejectedCredential("Salesforce", nil, "Salesforce rejected the consumer key or secret (%s); copy both from the External Client App again", why)
 	case "unsupported_grant_type":
 		return rejectedCredential("Salesforce", nil, "the External Client App doesn't allow the client credentials flow (%s); enable it in the app's OAuth settings", why)
+	case "oauth_flow_disabled":
+		return rejectedCredential("Salesforce", nil, "the External Client App is disabled (%s); enable it in Setup › External Client App Manager", why)
 	case "invalid_grant":
+		// The client credentials flow grants only the api scope: an app
+		// without it (Full access alone included) is "no valid scopes defined".
+		if strings.Contains(description, "scope") {
+			return rejectedCredential("Salesforce", nil, "the External Client App has no scope this flow grants (%s); add the "+
+				"Manage user data via APIs (api) scope to its OAuth settings", why)
+		}
 		return rejectedCredential("Salesforce", nil, "Salesforce refused the client credentials flow (%s); enable it on the External Client App, "+
 			"choose its Run As user, and use the org's My Domain URL", why)
 	}
