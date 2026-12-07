@@ -712,6 +712,21 @@
   padding-left: 20px;
   list-style: decimal;
 }
+/* A SharePoint Server connection's gateway steps, in its setup callout. */
+.dc-gateway-steps {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  list-style: decimal;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-base);
+  line-height: 1.5;
+}
+.dc-gateway-steps li + li {
+  margin-top: 4px;
+}
+.dc-event-send .dc-gateway-note {
+  margin-top: 8px;
+}
 /* The connection form's fields are minimal.css inputs; its Selects match
    them. */
 .connect-data .hf-select-trigger {

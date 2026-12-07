@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Copy, ExternalLink, Server } from "lucide-react";
+import { Copy, Server } from "lucide-react";
 import type { Connector } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
 import { Button } from "../../kit";
@@ -25,10 +25,6 @@ const MAX_DESCRIPTION = 1000;
 // The foundry-events door's origin, per stamp in next.config.ts; empty where
 // there is none, and the kind is then not offered.
 export const GATEWAY_URL = process.env.NEXT_PUBLIC_HELIX_EVENTS_URL || "";
-/** Where the Helix Gateway's sync to Foundry is documented, in its repository. */
-const GATEWAY_DOCS =
-  "https://github.com/HelixDB/onprem-sharepoint-mcp/blob/main/docs/SETUP.md#6-optional-sync-to-helix-foundry";
-
 export function GatewaySourceForm({
   connector,
   onCreated,
@@ -156,9 +152,11 @@ export function GatewaySourceForm({
 }
 
 /**
- * "Set up your Helix Gateway": what the gateway's config.json and
- * secrets.env take (gatewaySettings), each with Copy, a link to the
- * gateway's documentation, then the connection's send tokens.
+ * "Set up your Helix Gateway": the steps from an installed gateway to its
+ * first push, written out here (the gateway's own guide isn't public): the
+ * permissions its sync needs beyond the gateway's, what its network must
+ * reach, then what its config.json and secrets.env take
+ * (gatewaySettings), each with Copy, then the connection's send tokens.
  */
 export function GatewaySetup({ source }: { source: Connector }) {
   const { notify } = useWorkspace(),
@@ -174,18 +172,53 @@ export function GatewaySetup({ source }: { source: Connector }) {
         icon={Server}
         tone="muted"
         title="Set up your Helix Gateway"
-        text={
-          <>
-            Add the <code>foundry</code> key to the gateway’s{" "}
-            <code>config.json</code> and a send token to its{" "}
-            <code>secrets.env</code>, restart it, then turn on Sync to Helix
-            Foundry in its dashboard. It pushes outbound over HTTPS only.{" "}
-            <a href={GATEWAY_DOCS} target="_blank" rel="noopener noreferrer">
-              Gateway setup guide <ExternalLink size={12} aria-hidden />
-            </a>
-          </>
-        }
-      />
+        text="The gateway runs on a server beside your farm and pushes to Foundry outbound over HTTPS; Foundry never connects to SharePoint."
+      >
+        <ol className="dc-gateway-steps" aria-label="Gateway setup steps">
+          <li>
+            Install and configure the Helix Gateway on that server, and check it
+            with its <code>doctor</code> command.
+          </li>
+          <li>
+            In the gateway’s Entra app registration, add the Microsoft Graph
+            application permissions <code>User.Read.All</code> and{" "}
+            <code>GroupMember.Read.All</code>, and grant admin consent. The sync
+            uses them to match SharePoint’s users to people and to expand AD
+            groups.
+          </li>
+          <li>
+            Give the gateway’s SharePoint service account read access to every
+            site it syncs, with Enumerate Permissions, so it can read who may
+            open each document: a Full Read user policy on the web application
+            gives both. A SharePoint group whose membership only its members can
+            see needs the account as a member or owner.
+          </li>
+          <li>
+            Allow outbound HTTPS from the gateway to{" "}
+            {settings.host ? (
+              <code>{settings.host}</code>
+            ) : (
+              "Foundry’s ingest host"
+            )}{" "}
+            and <code>graph.microsoft.com</code>.
+          </li>
+          <li>
+            Create a send token below. Add the <code>foundry</code> key below
+            (the ingest URL and this connection’s ID) to the gateway’s{" "}
+            <code>config.json</code> and the token to its{" "}
+            <code>secrets.env</code>, then restart the gateway.
+          </li>
+          <li>
+            In the gateway’s dashboard, open Connections › Sync to Helix Foundry
+            and choose Turn on sync. It pushes every 15 minutes, and at once
+            from its own Sync now.
+          </li>
+        </ol>
+        <p className="dc-gateway-note">
+          Sync now on this page syncs what the gateway has already sent; it
+          doesn’t make the gateway push.
+        </p>
+      </Callout>
       <figure className="dc-policy" aria-label="Gateway config.json">
         <pre>{settings.config}</pre>
         <Button

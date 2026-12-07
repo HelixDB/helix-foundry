@@ -161,7 +161,14 @@ describe("kinds and roles", () => {
       config:
         '{\n  "foundry": {\n    "url": "https://ingest.helix-db.com",\n    "connection": "conn_1"\n  }\n}',
       secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+      host: "ingest.helix-db.com",
     });
+    // The host (and port) the gateway's network must reach, without the
+    // scheme or path; none without a door.
+    expect(
+      gatewaySettings("https://ingest.dev.helix-db.com:8443/v1", "c").host,
+    ).toBe("ingest.dev.helix-db.com:8443");
+    expect(gatewaySettings("", "c").host).toBe("");
   });
 
   it("knows an API source by its kind alone", () => {

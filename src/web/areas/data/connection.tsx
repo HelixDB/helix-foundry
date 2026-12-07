@@ -599,6 +599,13 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     icon={RefreshCw}
                     pending={action.pending}
                     disabled={live || gated}
+                    // A gateway pushes on its own schedule: this syncs
+                    // what it has sent, and never asks it for more.
+                    title={
+                      isGatewaySource(c.kind)
+                        ? "Syncs what the gateway has already sent; it doesn’t make the gateway push"
+                        : undefined
+                    }
                     onClick={() =>
                       action.run(
                         () => syncConnector(id, c.id, "connection"),

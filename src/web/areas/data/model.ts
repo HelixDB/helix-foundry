@@ -142,14 +142,16 @@ export const sharepointConfig = (c: Connector) =>
 /**
  * What a Helix Gateway is told to push to a connection, as the gateway reads
  * it: `config` is the `foundry` key of its config.json (the door's origin
- * and the connection), and `secrets` the line of its secrets.env its send
- * token goes in.
+ * and the connection), `secrets` the line of its secrets.env its send
+ * token goes in, and `host` the door's host, which the gateway's network
+ * must let it reach (empty without a door).
  *
  * ```ts
  * gatewaySettings("https://ingest.helix-db.com/", "conn_1");
  * // {
  * //   config: '{\n  "foundry": {\n    "url": "https://ingest.helix-db.com",\n    "connection": "conn_1"\n  }\n}',
  * //   secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+ * //   host: "ingest.helix-db.com",
  * // }
  * ```
  */
@@ -160,6 +162,7 @@ export const gatewaySettings = (url: string, connectorId: string) => ({
     2,
   ),
   secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+  host: url.replace(/^[a-z]+:\/\//i, "").replace(/[/?#].*$/, ""),
 });
 /** The kinds that share the database form and config (host, port, password). */
 export type DatabaseKind = "postgres" | "mysql" | "sqlserver";
