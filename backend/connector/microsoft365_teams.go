@@ -340,7 +340,7 @@ func (c *m365Client) discoverTeams(ctx context.Context) ([]string, error) {
 			m365TeamsApp, m365Named(silent, "team", "teams"), m365MessagesRSC))
 	}
 	if len(closed) > 0 {
-		warnings = append(warnings, fmt.Sprintf("The %s app isn't in %s: add it to each private or shared channel to read, then test again",
+		warnings = append(warnings, fmt.Sprintf("The %s app isn't in %s: add it to each private or shared channel to read (the channel's ••• › Manage channel › Apps), then test again",
 			m365TeamsApp, m365Named(closed, "private or shared channel", "private or shared channels")))
 	}
 	return warnings, nil
@@ -495,11 +495,14 @@ func (c *m365Client) thread(ctx context.Context, ch m365Channel, root m365Messag
 	return t, nil
 }
 
-// threads lists ch's threads in Graph's order, the most recently changed
-// first ("sorted by the last modified date of the entire reply chain"),
-// each with every reply, and passes each to each until a page's threads
-// were all last changed before bound(), asked after each page, or the list
-// ends. A channel refused on its first page wraps errM365Denied: the app
+// threads lists ch's threads in Graph's order, and passes each, with every
+// reply, to each until a page's threads were all last changed before
+// bound(), asked after each page, or the list ends. Graph lists threads by
+// their last post, newest first: a reply moves its thread to the top, but
+// an edit or a deletion doesn't (as a live tenant shows; Graph's docs say
+// "by the last modified date of the entire reply chain"), so a thread
+// edited or deleted in past a page whose threads all predate bound() is
+// read only by a full read. A channel refused on its first page wraps errM365Denied: the app
 // isn't in it; gone, errM365Gone. A thread gone since the page listed it is
 // left out.
 func (c *m365Client) threads(ctx context.Context, ch m365Channel, bound func() time.Time, each func(m365Thread) error) error {
@@ -809,7 +812,8 @@ func (p *m365TeamsPass) write(table string, rows ...map[string]any) error {
 
 // syncTeams reads the Teams tables asked for in full: the teams the app is
 // in and their channels, each team's members, each private and shared
-// channel's (a channel the app wasn't added to has none), and the threads
+// channel's (Graph gives them under the team's RSC, the app added to the
+// channel or not; a channel refused has none), and the threads
 // of every channel it may read started in the window, with their days and
 // the finished days' documents. A channel the app may not read (a private
 // or shared one it wasn't added to) has its row and nothing else.
@@ -837,7 +841,7 @@ func (c *m365Client) syncTeams(ctx context.Context, rows map[string]RowWriter, d
 	}
 	if rows["team_members"] != nil {
 		for _, t := range l.teams {
-			err := c.members(ctx, "/teams/"+m365Escape(t.ID)+"/members", "the members of team "+t.name(), m365TeamMembersRSC,
+			err := c.members(ctx, "/teams/"+m365Escape(t.ID)+"/members?$top=999", "the members of team "+t.name(), m365TeamMembersRSC,
 				func(m m365Member) error { return p.write("team_members", m.row("team_id", t.ID)) })
 			if err != nil {
 				return err
@@ -893,8 +897,10 @@ func (m m365Member) row(key, id string) map[string]any {
 
 // members lists the members at target into each, but those with no user
 // id. A team or channel refused (the app isn't in it) or gone has none.
+// A team's members take $top; a channel's allMembers refuses it (400, "Query
+// option 'Top' is not allowed"), and Graph pages it as it chooses.
 func (c *m365Client) members(ctx context.Context, target, what, need string, each func(m365Member) error) error {
-	_, err := c.pages(ctx, target+"?$top=999", what, need, func(raw json.RawMessage) error {
+	_, err := c.pages(ctx, target, what, need, func(raw json.RawMessage) error {
 		var m m365Member
 		if err := json.Unmarshal(raw, &m); err != nil {
 			return fmt.Errorf("microsoft365 %s: a member is malformed", what)

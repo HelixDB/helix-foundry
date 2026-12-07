@@ -223,7 +223,7 @@ func (s *m365Sharing) teamsAudiences(ctx context.Context, a Audiences) error {
 	}
 	read := func(target, what, need string) ([]Email, bool, error) {
 		var emails []Email
-		_, err := s.c.pages(ctx, target+"?$top=999", what, need, func(raw json.RawMessage) error {
+		_, err := s.c.pages(ctx, target, what, need, func(raw json.RawMessage) error {
 			var m m365Member
 			if err := json.Unmarshal(raw, &m); err != nil {
 				return fmt.Errorf("microsoft365 %s: a member is malformed", what)
@@ -243,7 +243,7 @@ func (s *m365Sharing) teamsAudiences(ctx context.Context, a Audiences) error {
 	}
 	teams := map[string]Audience{}
 	for _, t := range l.teams {
-		members, ok, err := read("/teams/"+m365Escape(t.ID)+"/members", "the members of team "+t.name(), m365TeamMembersRSC)
+		members, ok, err := read("/teams/"+m365Escape(t.ID)+"/members?$top=999", "the members of team "+t.name(), m365TeamMembersRSC)
 		if err != nil {
 			return err
 		}
@@ -329,9 +329,14 @@ func (s *m365Sharing) audience(ctx context.Context, drive m365Drive, perms []m36
 					members = append(members, email)
 				}
 				continue
-			case g.Group != nil:
+			case g.Group != nil && (g.SiteUser == nil || !strings.HasSuffix(strings.ToLower(g.SiteUser.LoginName), "_o")):
 				group = g.Group.ID
 			case g.SiteUser != nil:
+				// Graph names a Microsoft 365 group's owners claim by its group
+				// too ({group: {id: <group>, displayName: "<group> Owners"},
+				// siteUser: {loginName: "…|<group>_o"}}, as a live tenant lists
+				// it on every file of the group's site): its claim says it is
+				// the owners alone.
 				login := strings.ToLower(g.SiteUser.LoginName)
 				if slices.ContainsFunc(m365Everyone, func(claim string) bool { return strings.Contains(login, claim) }) {
 					return EveryoneAudience(), nil
@@ -351,7 +356,11 @@ func (s *m365Sharing) audience(ctx context.Context, drive m365Drive, perms []m36
 					relation = m365GroupOwners
 				}
 			case g.SiteGroup != nil && drive.Owner.Group != nil:
-				name, owner := cmp.Or(g.SiteGroup.DisplayName, g.SiteGroup.LoginName), drive.Owner.Group.DisplayName
+				// Graph names a group site's drive's owner by the group's owners
+				// claim, "<group> Owners", as a live tenant does, while the
+				// site's own groups are named after the group.
+				name := cmp.Or(g.SiteGroup.DisplayName, g.SiteGroup.LoginName)
+				owner := strings.TrimSuffix(drive.Owner.Group.DisplayName, " Owners")
 				switch {
 				case owner == "":
 					continue

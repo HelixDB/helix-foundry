@@ -92,7 +92,13 @@ func m365TeamsTenant(f *m365Fake) {
 	f.routes["/teams/t-sales"] = m365OK(`{"webUrl":"https://teams.microsoft.com/l/team/sales","createdDateTime":"2024-01-01T00:00:00Z","isArchived":false}`)
 	f.routes["/teams/t-sales/members"] = m365OK(`{"value":[{"userId":"u1","email":"Ada@Contoso.com","displayName":"Ada Lovelace","roles":["owner"]},` +
 		`{"userId":"u2","email":"grace@contoso.com","displayName":"Grace Hopper","roles":[]},{"displayName":"Anonymous","roles":["guest"]}]}`)
-	f.routes["/teams/t-sales/channels/"+m365Deals+"/allMembers"] = m365OK(`{"value":[{"userId":"u1","email":"ada@contoso.com","displayName":"Ada Lovelace","roles":["owner"]}]}`)
+	// A channel's allMembers refuses $top, as Graph does.
+	f.routes["/teams/t-sales/channels/"+m365Deals+"/allMembers"] = func(r *http.Request) m365Reply {
+		if r.URL.Query().Has("$top") {
+			return m365Reply{status: http.StatusBadRequest, body: `{"error":{"code":"","message":"The query specified in the URI is not valid. Query option 'Top' is not allowed."}}`}
+		}
+		return m365OK(`{"value":[{"userId":"u1","email":"ada@contoso.com","displayName":"Ada Lovelace","roles":["owner"]}]}`)(r)
+	}
 	f.routes["/teams/t-sales/channels/"+m365Partners+"/allMembers"] = m365Fail(http.StatusForbidden, "Forbidden")
 	f.routes["/teams/t-sales/channels/"+m365Partners+"/messages"] = m365Fail(http.StatusForbidden, "Forbidden")
 
@@ -208,7 +214,7 @@ func TestMicrosoft365TeamsDiscover(t *testing.T) {
 		}
 		want := []string{
 			"The Helix Foundry app isn't in team Board: add it to each team to read (the team's ••• › Manage team › Apps), then test again",
-			"The Helix Foundry app isn't in private or shared channel Sales › #Partners: add it to each private or shared channel to read, then test again",
+			"The Helix Foundry app isn't in private or shared channel Sales › #Partners: add it to each private or shared channel to read (the channel's ••• › Manage channel › Apps), then test again",
 		}
 		if !slices.Equal(d.Warnings, want) {
 			t.Fatalf("warnings = %q", d.Warnings)

@@ -10,7 +10,7 @@ import (
 )
 
 // m365TeamsFollowed are the Teams tables a change read follows: a
-// channel's threads, which Graph lists most recently changed first. The
+// channel's threads, which Graph lists by their last post, newest first. The
 // teams, channels and members are listed with no "changed since" filter,
 // so every sync reads them in full.
 var m365TeamsFollowed = []string{"messages", "channel_days"}
@@ -25,8 +25,8 @@ var m365TeamsCascades = 64
 // begins, as the read before it left them.
 type m365TeamsCursor struct {
 	// Since is when that read began, ChangeOverlap ago: a thread changed
-	// from it on (a message or reply sent, edited, deleted or reacted to)
-	// is read again.
+	// from it on (a message or reply sent, edited or deleted) is read again,
+	// when the listing reaches it (teamsChanges).
 	Since time.Time `json:"since"`
 	// Today is the UTC day it ran on: the days from it on had no document,
 	// so the next read reads them again to write the ones now over.
@@ -62,8 +62,8 @@ type m365Upserts struct {
 func (u m365Upserts) Write(row map[string]any) error { return u.w.Upsert(u.table, row) }
 func (u m365Upserts) WriteJSON(row []byte) error     { return u.w.UpsertJSON(u.table, row) }
 
-// teamsChanges reads each channel's threads again, most recently changed
-// first, back to the cursor's day, and further back to the day of the
+// teamsChanges reads each channel's threads again, by their last post,
+// newest first, back to the cursor's day, and further back to the day of the
 // oldest thread changed since the cursor (a reply to an old thread moves
 // it up), so every thread started on a day it rewrites is read: a quiet
 // channel costs one page. Each day a changed thread was started on loses
@@ -79,8 +79,10 @@ func (u m365Upserts) WriteJSON(row []byte) error     { return u.w.UpsertJSON(u.t
 // past m365TeamsCascades DeleteWheres.
 //
 // Invisible here, until the daily reconcile reads in full: a thread Graph
-// stops listing rather than marking deleted, and the days that leave the
-// window, whose rows stay until then.
+// stops listing rather than marking deleted; an edit or a deletion in a
+// thread listed past the page where the read stops, since neither moves a
+// thread up as a reply does (threads); and the days that leave the window,
+// whose rows stay until then.
 func (c *m365Client) teamsChanges(ctx context.Context, prev m365TeamsCursor, tables []Table, w ChangeWriter) (*m365TeamsCursor, error) {
 	prevDay, err := time.Parse(time.DateOnly, prev.Today)
 	if err != nil || prev.Since.IsZero() {

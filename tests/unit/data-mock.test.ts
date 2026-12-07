@@ -1215,7 +1215,7 @@ describe("testing and creating", () => {
     );
     expect(tested(app("noinstall")).discovery.warnings).toEqual([
       "The Helix Foundry app isn't in team Support: add it to each team to read (the team's ••• › Manage team › Apps), then test again",
-      "The Helix Foundry app isn't in private or shared channel Sales › #Deals: add it to each private or shared channel to read, then test again",
+      "The Helix Foundry app isn't in private or shared channel Sales › #Deals: add it to each private or shared channel to read (the channel's ••• › Manage channel › Apps), then test again",
     ]);
 
     const src = (word = "") => ({
