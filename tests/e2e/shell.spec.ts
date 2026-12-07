@@ -706,7 +706,10 @@ test("eases between the labelled sidebar and the rail, every icon staying put", 
   expect(frames.at(-1)).toMatchObject({ sidebar: 60, panel: 288 });
   // Founder's dock, which Founder's page has none of, joins above the rows
   // without moving them.
-  expect(frames.at(-1)!.icons["Founder side chat (toggle)"]!.x).toBeCloseTo(30, 0);
+  expect(frames.at(-1)!.icons["Founder side chat (toggle)"]!.x).toBeCloseTo(
+    30,
+    0,
+  );
 
   // And out: the section's sidebar goes back under the rail as it widens.
   await recordSidebar(page);
