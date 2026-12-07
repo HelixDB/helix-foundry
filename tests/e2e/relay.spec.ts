@@ -3,14 +3,14 @@ import type { Browser, Page } from "@playwright/test";
 import { e2ePorts } from "../../mock/env";
 import { APP_ORIGIN, expect, signIn, test } from "./support/mock";
 
-// Helix's side of the Slack relay (/relay/link, Settings › Slack's linked
+// Helix's side of the Slack relay (/relay/link, Connectors › Slack's linked
 // installs) against the mock (mock/routes/relay.ts): an owner links a
 // Foundry on someone's computer to Acme, its request kept through a
 // sign-in and sent back only to that computer, the install's Add to Slack
 // finished here and sent back to it, then revoked; a request that would
 // leave the computer, or a member, links nothing; a cancelled or refused
 // Add to Slack goes back to the install too; and where the relay is
-// off, Settings › Slack doesn't mention it.
+// off, Connectors › Slack doesn't mention it.
 
 const MOCK = `http://127.0.0.1:${e2ePorts.mock}`;
 // The install's Settings › Slack: a port nothing listens on, answered here.
@@ -96,7 +96,7 @@ test("an owner links a Foundry on someone's computer, finishes its Add to Slack,
   await page.waitForURL(REDIRECT);
 
   // Refused once Slack came back: said here, with the way back to the
-  // install, never Helix's own Settings › Slack.
+  // install, never Helix's own Connectors › Slack.
   await fetch(`${MOCK}/__mock/config`, {
     method: "POST",
     body: JSON.stringify({ slackTeamTaken: true }),
@@ -114,13 +114,13 @@ test("an owner links a Foundry on someone's computer, finishes its Add to Slack,
     "connected to another Foundry workspace",
   );
   await expect(refusedAlert).toContainText(
-    "Add it again from Settings › Slack on the Foundry on your computer.",
+    "Add it again from Connectors › Slack on the Foundry on your computer.",
   );
   await expect(
     page.getByRole("link", { name: "Back to the Foundry on your computer" }),
   ).toHaveAttribute("href", REDIRECT);
   await expect(
-    page.getByRole("link", { name: "Open Settings › Slack" }),
+    page.getByRole("link", { name: "Open Connectors › Slack" }),
   ).toHaveCount(0);
   await fetch(`${MOCK}/__mock/config`, {
     method: "POST",
@@ -137,7 +137,7 @@ test("an owner links a Foundry on someone's computer, finishes its Add to Slack,
   await page.goto("/settings/slack");
   await expect(links).toContainText("Answers in Laptop Slack.");
   // Acme's own Slack is untouched.
-  await expect(settingsPanel(page, "Slack")).toContainText("Add to Slack");
+  await expect(settingsPanel(page, "Slack app")).toContainText("Add to Slack");
 
   await links.getByRole("button", { name: "Revoke Ada’s laptop" }).click();
   const dialog = page.getByRole("dialog", { name: "Revoke Ada’s laptop?" });
@@ -221,6 +221,6 @@ test("says nothing of linked installs where the relay is off", async ({
   );
   await page.goto("/settings/slack");
   expect((await asked).status()).toBe(400);
-  await expect(settingsPanel(page, "Slack")).toContainText("Add to Slack");
+  await expect(settingsPanel(page, "Slack app")).toContainText("Add to Slack");
   await expect(settingsPanel(page, "Linked Foundry installs")).toHaveCount(0);
 });

@@ -207,7 +207,7 @@ export function MoveDialog({
           <SkeletonText lines={1} />
         ) : !others.length ? (
           <p className="on-muted">
-            There is no other set. Create one in Connectors first.
+            There is no other set. Create one in Connectors › Documents first.
           </p>
         ) : (
           <label className="hf-field">

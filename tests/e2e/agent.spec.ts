@@ -621,7 +621,7 @@ test("settles a review from a card", async ({ page }) => {
   await expect(page).toHaveURL(/\/ontology\/ont_acme_contracts\/documents\//);
 });
 
-test("opens the Add data form from a connect link", async ({ page }) => {
+test("opens a connector's form from a connect link", async ({ page }) => {
   await mock.configure({ agentStepMs: 100 });
   await signIn(page);
   await page.goto(DOCK_PAGE);
@@ -633,8 +633,10 @@ test("opens the Add data form from a connect link", async ({ page }) => {
   ).toBeVisible();
   // The tool's link, as a link into this app: never the address it named.
   await dock.getByRole("link", { name: "Connect Slack" }).click();
-  await expect(page).toHaveURL(/\/data\?add=slack$/);
-  await expect(page.getByRole("dialog", { name: "Slack" })).toBeVisible();
+  await expect(page).toHaveURL(/\/data\/new\/slack$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Slack" }),
+  ).toBeVisible();
 });
 
 test("a member gets no card for any operation", async ({ page }) => {

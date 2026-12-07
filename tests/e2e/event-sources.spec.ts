@@ -3,7 +3,8 @@ import type { FoundryDocumentSet } from "@/shared/wfe";
 import {
   choose,
   createdOntology,
-  dataTree as tree,
+  addData,
+  explorer,
   expect,
   mock,
   postToWfe,
@@ -347,17 +348,14 @@ test("shows how to send over HTTP: the picker, the palette, and a source's curl 
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 
   // The picker and the palette say an app may send as well as an agent.
-  await page.goto("/data");
-  await page.getByRole("button", { name: "Add data" }).first().click();
-  const picker = page.getByRole("dialog", { name: "Where is your data?" });
+  await page.goto("/data/new");
   await expect(
-    picker
-      .getByRole("group", { name: "From your app or agent" })
-      .getByRole("button", { name: "API source", exact: true }),
-  ).toContainText(
+    page
+      .getByRole("region", { name: "From your app or agent" })
+      .getByRole("link", { name: "API source", exact: true }),
+  ).toHaveAccessibleDescription(
     "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece.",
   );
-  await picker.getByRole("button", { name: "Close" }).click();
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Search your workspace" });
   await palette.getByRole("combobox").fill("New API source");
@@ -418,7 +416,8 @@ test("manages an API source in the Data area: fields, refusals, tokens and delet
   const palette = page.getByRole("dialog", { name: "Search your workspace" });
   await palette.getByRole("combobox").fill("New API source");
   await palette.getByRole("option", { name: /New API source/ }).click();
-  const form = page.getByRole("dialog", { name: "API source" });
+  await expect(page).toHaveURL(/\/data\/new\/events$/);
+  const form = addData(page);
   await form.getByLabel("Name").fill("Order lines");
   const created = page.waitForResponse(
     (r) =>
@@ -428,25 +427,18 @@ test("manages an API source in the Data area: fields, refusals, tokens and delet
   await form.getByRole("button", { name: "Create API source" }).click();
   const source: string = (await (await created).json()).connector.id;
   await form.getByRole("button", { name: "Done" }).click();
-  // The picker says it's made and offers another source or its page.
-  const connected = page.getByRole("dialog", { name: "Connected" });
-  await expect(connected.getByRole("status")).toContainText(
-    "API source created.",
-  );
-  await connected.getByRole("button", { name: "Open Order lines" }).click();
+  // Its page takes the form's, and says it's made.
+  await expect(page.locator(".hf-toast")).toContainText("API source created");
   await expect(page).toHaveURL(new RegExp(`/data/connections/${source}$`));
   await expect(
     page.getByRole("heading", { level: 1, name: "Order lines" }),
   ).toBeVisible();
 
-  // The tree keeps it in a folder of its own, with no Sync.
-  const folder = tree(page).getByRole("treeitem", {
-    name: "API sources",
-    exact: true,
-  });
-  const item = folder.getByRole("treeitem", { name: /^Order lines,/ });
-  await expect(item).toBeVisible();
-  await expect(item.getByRole("button", { name: /^Sync/ })).toHaveCount(0);
+  // It has no Sync, and Applications lists it.
+  await expect(page.getByRole("button", { name: "Sync now" })).toHaveCount(0);
+  await expect(
+    explorer(page).getByRole("link", { name: /^Applications/ }),
+  ).toHaveAttribute("aria-current", "true");
 
   const header = page.locator(".hf-page-header");
   const fields = page.getByRole("grid", { name: "Fields" });
@@ -542,7 +534,9 @@ test("manages an API source in the Data area: fields, refusals, tokens and delet
     .click();
   await expect(page).toHaveURL(/\/data$/);
   await expect(page.getByText("API source deleted")).toBeVisible();
-  await expect(folder).toHaveCount(0);
+  await expect(
+    page.getByRole("grid", { name: "Connections" }).getByText("Order lines"),
+  ).toHaveCount(0);
 });
 
 test("generates from an API source beside Stripe, and Try again keeps it", async ({
@@ -616,11 +610,6 @@ test("shows a member an API source and its tokens without changes", async ({
   await expect(page.locator(".hf-page-header")).toContainText(
     /3 pieces, synced/,
   );
-  await expect(
-    tree(page)
-      .getByRole("treeitem", { name: "API sources", exact: true })
-      .getByRole("treeitem", { name: /^Order lines,/ }),
-  ).toBeVisible();
   const send = page.getByRole("region", { name: "Send pieces" });
   const tokens = send.getByRole("grid", { name: "Send tokens" });
   await expect(

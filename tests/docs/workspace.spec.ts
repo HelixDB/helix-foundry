@@ -93,7 +93,7 @@ test("workspace: the rail and a panel on a phone", async ({ page }) => {
   await page.goto("/data");
   await page.getByRole("button", { name: "Open navigation" }).click();
   await expect(
-    page.getByRole("complementary", { name: "Connectors explorer" }),
+    page.getByRole("complementary", { name: "Connectors" }),
   ).toBeVisible();
   await shot(page, "start-here", "phone-drawer");
 });

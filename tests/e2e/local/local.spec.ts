@@ -8,7 +8,9 @@ import { e2eLocalPorts } from "../../../mock/env";
 import {
   choose,
   createdOntology,
+  addData,
   explorer,
+  pickKind,
   file,
   postToWfe,
   reviewOntology,
@@ -345,9 +347,8 @@ test("keeps only settings and the theme in the account menu", async ({
   await menu.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "AI models" })).toBeVisible();
-  // Slack, through Helix's relay (tests/e2e/local/slack.spec.ts).
-  await expect(page.getByRole("tab", { name: "Slack" })).toBeVisible();
-  await expect(page.getByRole("tab")).toHaveCount(3);
+  // Slack is Connectors' (tests/e2e/local/slack.spec.ts).
+  await expect(page.getByRole("tab")).toHaveCount(2);
   await expect(page.getByText("Helix dashboard")).toHaveCount(0);
   // No connected apps: a local install has no Helix to register them with.
   await expect(page.getByRole("tab", { name: "Connected apps" })).toHaveCount(
@@ -375,13 +376,13 @@ test("offers every connector to a new workspace", async ({ page }) => {
   await page.getByRole("button", { name: "Skip" }).click();
   await page.getByRole("button", { name: "Add data" }).first().click();
   const picker = page.locator("dialog[open]");
-  await expect(picker).toHaveAccessibleName("Where is your data?");
+  await expect(picker).toHaveAccessibleName("Add data");
   for (const name of ["PostgreSQL", "MySQL", "Amazon S3"])
     await expect(
       picker.getByRole("button", { name, exact: true }),
     ).not.toHaveAccessibleDescription(/Foundry Pro/);
   // Local MCP supports connectors and documents; API sources remain hosted-only.
-  await expect(picker.getByText("From your agent")).toHaveCount(0);
+  await expect(picker.getByText(/From your/)).toHaveCount(0);
   await expect(
     picker.getByRole("button", { name: "API source", exact: true }),
   ).toHaveCount(0);
@@ -399,14 +400,16 @@ test("connects GitHub and Linear with a key, never by signing in", async ({
 }) => {
   // No accounts to sign in with: a local install has no WorkOS.
   await page.goto("/data?add=github");
-  const form = page.locator("dialog[open]");
-  await expect(form).toHaveAccessibleName("GitHub");
+  const form = addData(page);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "GitHub" }),
+  ).toBeVisible();
   await expect(form.getByLabel("Personal access token")).toBeVisible();
   await expect(
     form.getByRole("button", { name: /Connect with GitHub/ }),
   ).toHaveCount(0);
-  await form.getByRole("button", { name: "← All sources" }).click();
-  await form.getByRole("button", { name: "Linear", exact: true }).click();
+  await page.getByRole("link", { name: "New connector" }).click();
+  await pickKind(page, "Linear");
   await expect(form.getByLabel("Personal API key")).toBeVisible();
   await expect(form.getByText(/Connect with Linear/)).toHaveCount(0);
   // The local API offers neither kind by signing in.
@@ -997,7 +1000,7 @@ test("gates drafts and uploads until an AI provider is chosen", async ({
   ).toBeDisabled();
 
   // Uploads are refused too: any document may be read by a model.
-  await page.goto("/data");
+  await page.goto("/data/documents");
   const chooser = page.waitForEvent("filechooser");
   await explorer(page)
     .getByRole("button", { name: "Upload documents" })

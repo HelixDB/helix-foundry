@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import {
-  dataTree,
   expect,
   explorer,
   file,
@@ -44,13 +43,11 @@ test("tour: video", async ({ browser }) => {
   );
   await page.waitForTimeout(2000);
   const chooser = page.waitForEvent("filechooser");
-  await click(explorer(page).getByRole("button", { name: "Upload documents" }));
+  await click(page.getByRole("button", { name: "Upload documents" }));
   await (await chooser).setFiles(CONTRACT);
   await expect(uploadCard(page, "contract.md")).toContainText("Uploaded");
   await page.waitForTimeout(1500);
-  await click(
-    dataTree(page).getByRole("link", { name: "Stripe", exact: true }),
-  );
+  await click(explorer(page).getByRole("link", { name: /^Applications/ }));
   await page.waitForTimeout(2200);
 
   await caption(page, "2. Generate an ontology from the synced tables");

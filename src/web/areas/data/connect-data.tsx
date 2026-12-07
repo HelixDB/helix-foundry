@@ -80,15 +80,16 @@ export function KindTile({
   to?: string;
   onPick?: () => void;
 }) {
-  const describedBy = useId();
+  const id = useId(),
+    description = catalogDescription(entry, OVER_HTTP);
   const body = (
     <>
       <SourceLogo source={entry.kind} size={compact ? 24 : 32} />
       <span className="dc-tile-text">
         <strong>{entry.title}</strong>
         {!compact && (
-          <span id={describedBy} className="dc-tile-description">
-            {catalogDescription(entry, OVER_HTTP)}
+          <span id={`${id}-d`} className="dc-tile-description">
+            {description}
           </span>
         )}
         {count > 0 && <span className="dc-tile-count">{count} connected</span>}
@@ -96,6 +97,9 @@ export function KindTile({
       {!entry.available && (
         <span className="dc-tile-tags">
           <Tag tone="info">Pro</Tag>
+          <span id={`${id}-p`} className="hf-sr-only">
+            Needs Foundry Pro
+          </span>
         </span>
       )}
     </>
@@ -103,12 +107,12 @@ export function KindTile({
   const props = {
     className: cx("dc-tile", compact && "dc-tile--compact"),
     "aria-label": entry.title,
-    "aria-describedby": compact ? undefined : describedBy,
+    "aria-describedby":
+      [!compact && `${id}-d`, !entry.available && `${id}-p`]
+        .filter(Boolean)
+        .join(" ") || undefined,
     title: compact
-      ? [
-          catalogDescription(entry, OVER_HTTP),
-          !entry.available && "Needs Foundry Pro",
-        ]
+      ? [description, !entry.available && "Needs Foundry Pro"]
           .filter(Boolean)
           .join(". ")
       : undefined,

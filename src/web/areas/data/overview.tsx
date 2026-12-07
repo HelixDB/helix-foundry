@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Cable, Plus, SearchX, Upload } from "lucide-react";
+import { Cable, MessageSquarePlus, Plus, SearchX, Upload } from "lucide-react";
 import type { Connector } from "../../../shared/wfe";
 import { number } from "../../api";
 import { paths } from "../../paths";
@@ -36,6 +36,7 @@ import {
   rowTotal,
   type ConnectorCategory,
 } from "./model";
+import { RequestConnectorDialog } from "./request-connector";
 import { useDataUpload } from "./upload";
 
 // The Connectors pages: /data, every connection, and /data/databases and
@@ -45,7 +46,8 @@ import { useDataUpload } from "./upload";
 // kinds to add (Add more data sources: a tile each, to its form's page).
 // Owners and admins add a connection (New connector, /data/new) and, on
 // the overview, upload documents into the default set (./upload.tsx); the
-// sets themselves are the Documents page's (./documents-page.tsx). One
+// sets themselves are the Documents page's (./documents-page.tsx). Anyone
+// may request a connector Foundry lacks (./request-connector.tsx). One
 // list each, so it stays light.
 
 type ConnectionRow = Connector & {
@@ -82,6 +84,7 @@ export function ConnectorsPage({ category }: { category?: ConnectorCategory }) {
     sets = useQuery({ ...documentSetQueries.list(id), enabled: !category });
   const files = useDataUpload(),
     [term, setTerm] = useState(""),
+    [requesting, setRequesting] = useState(false),
     { kinds } = useAddableKinds({ category }),
     count = useKindCounts();
   const all = connectionsIn(connectors.data?.connectors || [], {
@@ -154,7 +157,20 @@ export function ConnectorsPage({ category }: { category?: ConnectorCategory }) {
       {files.chooser}
       {connectors.data && <RefreshFailed query={connectors} />}
       {files.list}
-      <Section title="Connections" id="dt-connections">
+      <Section
+        title="Connections"
+        id="dt-connections"
+        actions={
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={MessageSquarePlus}
+            onClick={() => setRequesting(true)}
+          >
+            Request a connector
+          </Button>
+        }
+      >
         {failed ? (
           <EmptyState
             icon={Cable}
@@ -231,6 +247,9 @@ export function ConnectorsPage({ category }: { category?: ConnectorCategory }) {
             ))}
           </div>
         </Section>
+      )}
+      {requesting && (
+        <RequestConnectorDialog onClose={() => setRequesting(false)} />
       )}
     </Page>
   );

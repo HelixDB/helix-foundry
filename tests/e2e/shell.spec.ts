@@ -153,18 +153,16 @@ test("navigates the shell", async ({ page }) => {
   await palette.getByRole("combobox").fill("onto");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/ontology/${CONTRACTS}$`));
-  // And its actions: Add data opens the source picker, Create an ontology
-  // its form.
+  // And its actions: New connector opens the kinds to add, Create an
+  // ontology its form.
   const search = page.getByRole("button", { name: "Search", exact: true });
   await search.click();
   await palette.getByRole("combobox").fill("add data");
-  await palette.getByRole("option", { name: /Add data/ }).click();
-  await expect(page).toHaveURL(/\/data\?add=1$/);
-  await expect(page.locator("dialog[open]")).toHaveAttribute(
-    "aria-label",
-    "Where is your data?",
-  );
-  await page.keyboard.press("Escape");
+  await palette.getByRole("option", { name: /New connector/ }).click();
+  await expect(page).toHaveURL(/\/data\/new$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "New connector" }),
+  ).toBeVisible();
   await search.click();
   await palette.getByRole("combobox").fill("create ontology");
   await palette.getByRole("option", { name: /Create an ontology/ }).click();
@@ -395,7 +393,7 @@ test("shows the labelled sidebar on every page, Ask's threads under its sections
     .getByRole("link", { name: "Connectors" });
   await connectors.click();
   await expect(
-    page.getByRole("complementary", { name: "Connectors explorer" }),
+    page.getByRole("complementary", { name: "Connectors" }),
   ).toBeVisible();
   await expect.poll(() => sectionNames(nav)).toEqual(sections);
   await expect(connectors).toHaveAttribute("aria-current", "page");
@@ -476,7 +474,7 @@ test("keeps Connectors at the sidebar's foot, above Feedback, on a desk and in a
   await expect(connectors).toHaveAttribute("aria-current", "page");
   await expect(nav.locator('[aria-current="page"]')).toHaveCount(0);
   await expect(
-    page.getByRole("complementary", { name: "Connectors explorer" }),
+    page.getByRole("complementary", { name: "Connectors" }),
   ).toBeVisible();
   await page.goto("/data/connections/conn_acme_stripe");
   await expect(connectors).toHaveAttribute("aria-current", "page");
@@ -515,7 +513,7 @@ test("keeps Connectors at the sidebar's foot, above Feedback, on a desk and in a
       .getByRole("link", { name: "Connectors" }),
   ).toHaveCount(0);
   await expect(
-    drawer.getByRole("complementary", { name: "Connectors explorer" }),
+    drawer.getByRole("complementary", { name: "Connectors" }),
   ).toBeVisible();
   const [icon, send] = await Promise.all([
     railLink.boundingBox(),
