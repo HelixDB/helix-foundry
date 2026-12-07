@@ -2514,7 +2514,7 @@ const hubspotObjects: HubSpotObject[] = [
     "tasks",
     "task",
     "0-27",
-    "crm.objects.tasks.read",
+    "crm.objects.contacts.read",
     ["hs_task_subject", "hs_task_status", "hs_timestamp", "hubspot_owner_id"],
     120,
   ),
@@ -2522,7 +2522,7 @@ const hubspotObjects: HubSpotObject[] = [
     "notes",
     "note",
     "0-46",
-    "crm.objects.notes.read",
+    "crm.objects.contacts.read",
     ["hs_note_body", "hs_timestamp", "hubspot_owner_id"],
     3,
   ),
@@ -2538,7 +2538,7 @@ const hubspotObjects: HubSpotObject[] = [
     "calls",
     "call",
     "0-48",
-    "crm.objects.calls.read",
+    "crm.objects.contacts.read",
     ["hs_call_title", "hs_call_body", "hs_call_duration", "hs_timestamp"],
     1,
   ),
@@ -2546,7 +2546,7 @@ const hubspotObjects: HubSpotObject[] = [
     "meetings",
     "meeting",
     "0-47",
-    "crm.objects.meetings.read",
+    "crm.objects.contacts.read",
     ["hs_meeting_title", "hs_meeting_body", "hs_meeting_start_time"],
     1,
   ),
@@ -2611,7 +2611,7 @@ const hubspotLacks = (secret: string) =>
       ? [
           "crm.objects.tickets.read",
           "sales-email-read",
-          "crm.objects.custom.read",
+          "crm.schemas.custom.read",
         ]
       : [],
   );
@@ -2697,7 +2697,7 @@ const hubspotTables = (): ApiObject[] => [
 // why.
 function discoverHubSpot(secret: string): ConnectorDiscovery {
   const lacks = hubspotLacks(secret),
-    custom = !lacks.has("crm.objects.custom.read"),
+    custom = !lacks.has("crm.schemas.custom.read"),
     objects = hubspotObjects.filter(
       (o) => custom || !o.typeId.startsWith("2-"),
     ),

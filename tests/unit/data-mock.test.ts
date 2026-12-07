@@ -1090,7 +1090,13 @@ describe("testing and creating", () => {
       ]),
     );
     const readable = Object.keys(keys(limited));
-    for (const name of ["tickets", "emails", "subscriptions", "note_tickets"])
+    for (const name of [
+      "tickets",
+      "emails",
+      "subscriptions",
+      "subscription_companies",
+      "note_tickets",
+    ])
       expect(readable).not.toContain(name);
     expect(readable).toEqual(
       expect.arrayContaining(["contacts", "pipelines", "note_contacts"]),

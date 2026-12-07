@@ -352,16 +352,15 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         <code>crm.objects.contacts.read</code>,{" "}
         <code>crm.objects.companies.read</code>,{" "}
         <code>crm.objects.deals.read</code>,{" "}
-        <code>crm.objects.tickets.read</code>, <code>tickets</code>,{" "}
-        <code>crm.objects.owners.read</code>,{" "}
-        <code>crm.objects.notes.read</code>, <code>crm.objects.calls.read</code>
-        , <code>crm.objects.meetings.read</code>, <code>sales-email-read</code>,{" "}
-        <code>crm.objects.tasks.read</code>,{" "}
+        <code>crm.objects.tickets.read</code>,{" "}
+        <code>crm.objects.owners.read</code>, <code>sales-email-read</code>,{" "}
         <code>crm.objects.products.read</code>,{" "}
         <code>crm.objects.line_items.read</code>,{" "}
         <code>crm.objects.quotes.read</code>,{" "}
         <code>crm.schemas.custom.read</code> and{" "}
-        <code>crm.objects.custom.read</code>. Tables whose scope the token lacks
+        <code>crm.objects.custom.read</code>. Notes, calls, meetings and tasks
+        are read with <code>crm.objects.contacts.read</code>, and emails also
+        need <code>sales-email-read</code>. Tables whose scope the token lacks
         aren’t read.
       </li>
       <li>
