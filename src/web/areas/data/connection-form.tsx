@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { LOCAL } from "../../../shared/deployment";
@@ -12,6 +13,7 @@ import { sentence } from "../../api";
 import { Button, Segmented, Select, Tag, connectorLabel } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
+import { planQuery } from "../workspace/plan";
 import { ProGate, isProRequired } from "../workspace/pro-gate";
 import {
   installFailed,
@@ -29,6 +31,7 @@ import {
 import {
   DATABASE_DEFAULTS,
   SLACK_APP_HISTORY_DAYS,
+  cdcMethod,
   emptyForm,
   formFromConfig,
   formatBytes,
@@ -134,6 +137,15 @@ const databaseFields = (kind: DatabaseKind): Field[] => [
       ]
     : []),
 ];
+
+// What change data capture follows, and what the server needs for it.
+const CDC_HINT = {
+  vstream:
+    "Syncs follow PlanetScale’s change stream and read only the rows that changed. Nothing to set up.",
+  binlog:
+    "Syncs follow the binary log and read only the rows that changed. It needs binlog_format ROW, binlog_row_image FULL, a day of retention, and REPLICATION SLAVE and REPLICATION CLIENT for this user; the test checks them.",
+  wal: "Syncs follow the write-ahead log and read only the rows that changed. It needs wal_level logical, a publication of the chosen tables and a user with REPLICATION; the test checks them.",
+} as const;
 
 export function ConnectionForm({
   kind,
@@ -271,6 +283,11 @@ export function ConnectionForm({
     choice = hasTableChoice(kind),
     secretHint = connector?.secretHint;
   const value = (key: string) => String((form as Record<string, unknown>)[key]);
+  // Change data capture is Max's (the WFE refuses it on other plans); a
+  // local build has no plans. A stored CDC setting can always be turned off.
+  const method = cdcMethod(form),
+    plan = useQuery({ ...planQuery(id), enabled: !LOCAL && !!method }),
+    cdcAllowed = LOCAL || plan.data?.tier === "FOUNDRY_TIER_MAX";
   // Counts changes to the settings, so a test can tell they changed while
   // it ran (an S3 test can take most of a minute).
   const edits = useRef(0);
@@ -1340,6 +1357,43 @@ export function ConnectionForm({
                         line: syncs read only the rows changed since the last.
                       </small>
                     </label>
+                  )}
+                  {method && (
+                    <div className="span2 selection-row">
+                      <label className="checkbox">
+                        <input
+                          type="checkbox"
+                          checked={form.cdc}
+                          disabled={!cdcAllowed && !form.cdc}
+                          onChange={(e) => change({ cdc: e.target.checked })}
+                        />
+                        <span>
+                          Change data capture
+                          <small>{CDC_HINT[method]}</small>
+                        </span>
+                      </label>
+                    </div>
+                  )}
+                  {form.kind === "postgres" && form.cdc && (
+                    <label className="span2">
+                      Publication (optional)
+                      <input
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="helix_foundry"
+                        value={form.publication}
+                        onChange={(e) => update("publication", e.target.value)}
+                      />
+                    </label>
+                  )}
+                  {method && !cdcAllowed && plan.isSuccess && (
+                    <ProGate
+                      compact
+                      tier="max"
+                      className="span2"
+                      feature="Change data capture"
+                      title="Change data capture needs Foundry Max"
+                    />
                   )}
                 </>
               )}

@@ -803,6 +803,17 @@ export type DatabaseConnectorConfig = {
   // sync reads only rows past the column's last value. The site sets it for
   // SQL Server only.
   cursorColumns?: Record<string, string>;
+  // Change data capture (PostgreSQL and MySQL): syncs read the database's
+  // log, or a PlanetScale database's VStream, on plans with log capture (Max).
+  cdc?: DatabaseCDCConfig | null;
+};
+/** v1DatabaseCDCConfig: change data capture from a database's log. */
+export type DatabaseCDCConfig = {
+  enabled?: boolean;
+  // PostgreSQL: the publication the customer created; empty means helix_foundry.
+  publication?: string;
+  // MySQL: the replica server id; 0 derives one from the connector.
+  serverId?: number;
 };
 /**
  * v1SnowflakeConnectorConfig: one database's tables through the SQL API, as
@@ -1069,6 +1080,20 @@ export type Connector = {
   account?: ConnectorAccount | null;
   // Set for a Slack connection through Helix's Slack app, or switching to it.
   slackStatus?: ConnectorSlackStatus | null;
+  // Where change data capture reads from; set once a CDC sync has run.
+  cdcStatus?: ConnectorCDCStatus | null;
+};
+
+/** v1ConnectorCDCStatus: a CDC connector's place in its database's log. */
+export type ConnectorCDCStatus = {
+  // The PostgreSQL slot, the MySQL binlog position, or a PlanetScale
+  // VStream's position per shard.
+  position?: string;
+  // Bytes of WAL the slot holds on the customer's database; PostgreSQL only. int64.
+  retainedBytes?: string;
+  lastResetAt?: string | null;
+  // Why the last sync read a table, or every table, in full.
+  lastReset?: string;
 };
 
 /** v1SlackFeedState: whether a Slack connection through Helix's Slack app can read. */

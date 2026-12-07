@@ -73,6 +73,7 @@ import {
 } from "./data-api";
 import {
   DATABASE_DEFAULTS,
+  cdcLine,
   connectorBadge,
   isDatabase,
   isEventSource,
@@ -557,6 +558,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       !gated &&
       !installAfterSync &&
       isKnownKind(c.kind);
+  const cdc = cdcLine(c);
   return (
     <Page>
       <PageHeader
@@ -570,6 +572,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
           <>
             <StatusBadge status={badge.status} label={badge.label} />
             <SlackStatusLine connector={c} />
+            {cdc && <span title={cdc.detail || undefined}>{cdc.label}</span>}
             {refreshed && <span>Synced {formatRelative(refreshed)}</span>}
             {current?.status === "CONNECTOR_SYNC_STATUS_FAILED" &&
               current.finishedAt && (
