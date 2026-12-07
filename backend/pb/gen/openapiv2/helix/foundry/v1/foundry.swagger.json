@@ -8767,7 +8767,8 @@
         "powerbi": {
           "$ref": "#/definitions/v1PowerBIConnectorConfig"
         }
-      }
+      },
+      "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
     },
     "v1ConnectorDiscovery": {
       "type": "object",
@@ -16132,7 +16133,7 @@
           "description": "Tables to sync, as the connection names them\n(\u003cmodel\u003e__\u003cmodel id's first 8\u003e.\u003ctable\u003e, semantic_models, measures);\nempty means every table."
         }
       },
-      "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty.\nPowerBIConnectorConfig reads Power BI semantic models as the customer's\nown Entra app registration (a service principal, signed in with its\nclient secret) through the Power BI REST API: the models of the\nworkspaces the app was added to, each model table's rows through DAX\nqueries (Execute Queries), and the models and their measures (with their\nDAX, never evaluated) as two tables of their own. Every sync reads every\ntable in full, at most once an hour."
+      "description": "PowerBIConnectorConfig reads Power BI semantic models as the customer's\nown Entra app registration (a service principal, signed in with its\nclient secret) through the Power BI REST API: the models of the\nworkspaces the app was added to, each model table's rows through DAX\nqueries (Execute Queries), and the models and their measures (with their\nDAX, never evaluated) as two tables of their own. Every sync reads every\ntable in full, at most once an hour."
     },
     "v1PreviewFoundryAccessChangeResponse": {
       "type": "object",

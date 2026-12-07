@@ -431,7 +431,6 @@ message EventSourceField {
   string type = 2;
 }
 
-// ConnectorConfig is a connector's settings. Write-only fields come back empty.
 // PowerBIConnectorConfig reads Power BI semantic models as the customer's
 // own Entra app registration (a service principal, signed in with its
 // client secret) through the Power BI REST API: the models of the
@@ -456,6 +455,7 @@ message PowerBIConnectorConfig {
   repeated string tables = 5;
 }
 
+// ConnectorConfig is a connector's settings. Write-only fields come back empty.
 message ConnectorConfig {
   oneof kind {
     StripeConnectorConfig stripe = 1;

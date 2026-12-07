@@ -4690,7 +4690,6 @@ func (x *EventSourceField) GetType() string {
 	return ""
 }
 
-// ConnectorConfig is a connector's settings. Write-only fields come back empty.
 // PowerBIConnectorConfig reads Power BI semantic models as the customer's
 // own Entra app registration (a service principal, signed in with its
 // client secret) through the Power BI REST API: the models of the
@@ -4784,6 +4783,7 @@ func (x *PowerBIConnectorConfig) GetTables() []string {
 	return nil
 }
 
+// ConnectorConfig is a connector's settings. Write-only fields come back empty.
 type ConnectorConfig struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache

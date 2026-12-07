@@ -8763,6 +8763,9 @@
         },
         "sharepointServer": {
           "$ref": "#/definitions/v1SharePointServerConnectorConfig"
+        },
+        "powerbi": {
+          "$ref": "#/definitions/v1PowerBIConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -8823,7 +8826,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, postgres,\nmysql, s3, sqlserver, snowflake or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\npostgres, mysql, s3, sqlserver, snowflake or events."
         },
         "displayName": {
           "type": "string"
@@ -16099,6 +16102,38 @@
           "$ref": "#/definitions/v1S3ConnectorConfig"
         }
       }
+    },
+    "v1PowerBIConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "description": "The app registration's directory (tenant) ID, or one of the tenant's domains."
+        },
+        "clientId": {
+          "type": "string",
+          "description": "The app registration's application (client) ID."
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "A client secret's value, from the app registration's Certificates \u0026\nsecrets; write-only."
+        },
+        "workspaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The workspaces read, by ID (or their address in Power BI); none reads\nevery workspace the app is in."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as the connection names them\n(\u003cmodel\u003e__\u003cmodel id's first 8\u003e.\u003ctable\u003e, semantic_models, measures);\nempty means every table."
+        }
+      },
+      "description": "PowerBIConnectorConfig reads Power BI semantic models as the customer's\nown Entra app registration (a service principal, signed in with its\nclient secret) through the Power BI REST API: the models of the\nworkspaces the app was added to, each model table's rows through DAX\nqueries (Execute Queries), and the models and their measures (with their\nDAX, never evaluated) as two tables of their own. Every sync reads every\ntable in full, at most once an hour."
     },
     "v1PreviewFoundryAccessChangeResponse": {
       "type": "object",
