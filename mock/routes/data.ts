@@ -626,6 +626,28 @@ export function queueEventSync(c: StoredConnector) {
 
 // ---------------------------------------------------------------- Connectors
 
+// The field of a kind's config that holds its secret, where a kept one goes
+// back in on an edit; apiKey for any other kind.
+const secretFields: Partial<Record<string, string>> = {
+  postgres: "password",
+  mysql: "password",
+  sqlserver: "password",
+  oracle: "password",
+  sap_hana: "password",
+  clickhouse: "password",
+  mongodb: "password",
+  github: "token",
+  notion: "token",
+  slack: "botToken",
+  google: "serviceAccountKey",
+  bigquery: "serviceAccountKey",
+  snowflake: "privateKey",
+  salesforce: "consumerSecret",
+  atlassian: "apiToken",
+  microsoft365: "clientSecret",
+  powerbi: "clientSecret",
+};
+
 // configToProto: the settings with every write-only field empty, and an API
 // source's fields, learned from its pieces (none for a test).
 function responseConfig(
@@ -1648,30 +1670,7 @@ export const dataRoutes: MockRoute[] = [
             kept = !!auth && !auth[field];
             if (kept) auth[field] = c.source.secret;
           } else {
-            const field =
-              c.kind === "postgres" ||
-              c.kind === "mysql" ||
-              c.kind === "sqlserver" ||
-              c.kind === "oracle" ||
-              c.kind === "sap_hana" ||
-              c.kind === "clickhouse" ||
-              c.kind === "mongodb"
-                ? "password"
-                : c.kind === "github" || c.kind === "notion"
-                  ? "token"
-                  : c.kind === "slack"
-                    ? "botToken"
-                    : c.kind === "google" || c.kind === "bigquery"
-                      ? "serviceAccountKey"
-                      : c.kind === "snowflake"
-                        ? "privateKey"
-                        : c.kind === "salesforce"
-                          ? "consumerSecret"
-                          : c.kind === "atlassian"
-                            ? "apiToken"
-                            : c.kind === "microsoft365" || c.kind === "powerbi"
-                              ? "clientSecret"
-                              : "apiKey";
+            const field = secretFields[c.kind] ?? "apiKey";
             // A MongoDB password may come in its connection string.
             kept =
               !part[field] &&
