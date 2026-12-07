@@ -370,12 +370,12 @@ test("shows the labelled sidebar with Ask's threads, and the rail beside a secti
     page.getByRole("main").getByRole("combobox", { name: "Ontology" }),
   ).toHaveText("Customer contracts");
 
-  // The sidebar's controls take focus in order, the threads after the
-  // sections.
+  // The sidebar's controls take focus in order, top to bottom, the threads
+  // after the sections.
   await page.getByRole("link", { name: "Helix Foundry home" }).focus();
   const expected = [
-    "Search",
     "Workspace: Acme",
+    "Search",
     ...sections,
     "Resize Threads",
     "New chat",
@@ -417,14 +417,14 @@ test("shows the labelled sidebar with Ask's threads, and the rail beside a secti
   await expect(back).toHaveAccessibleName("Back to Founder");
   await expect(back).toHaveAttribute("href", `/ask/${CONTRACTS}`);
   // The rail and the section's sidebar sit side by side, as wide together
-  // as the rail and the labelled sidebar.
+  // as the rail and the labelled sidebar, once they have moved there.
+  await expect.poll(async () => (await rail.boundingBox())!.width).toBe(60);
+  await expect.poll(async () => (await panel.boundingBox())!.width).toBe(288);
   const [railBox, panelBox] = await Promise.all([
     rail.boundingBox(),
     panel.boundingBox(),
   ]);
-  expect(railBox!.width).toBe(60);
   expect(panelBox!.x).toBe(railBox!.x + railBox!.width);
-  expect(panelBox!.width).toBe(288);
   await nav.getByRole("link", { name: "Ontologies" }).click();
   await expect(
     page.getByRole("complementary", { name: "Ontologies" }),
@@ -516,7 +516,7 @@ test("keeps Connectors at the sidebar's foot, above Feedback, on a desk and in a
   // Sub-pixel layout can differ in the last float bits between the two.
   expect(link!.height).toBeCloseTo(button!.height, 1);
   expect(link!.x).toBe(button!.x);
-  // The keys reach it where it shows: Feedback, then the account, next.
+  // The keys reach it where it shows: Feedback next.
   await connectors.focus();
   await page.keyboard.press("Tab");
   await expect(feedback).toBeFocused();
@@ -558,7 +558,7 @@ test("keeps Connectors at the sidebar's foot, above Feedback, on a desk and in a
   // There the drawer is the rail beside the explorer: Connectors current in
   // the rail's foot, right above Feedback.
   await page.getByRole("button", { name: "Open navigation" }).click();
-  const rail = drawer.locator(".hf-rail"),
+  const rail = drawer.locator(".hf-sidebar-inner.is-rail"),
     railLink = rail
       .getByRole("navigation", { name: "Data" })
       .getByRole("link", { name: "Connectors" });
@@ -573,11 +573,167 @@ test("keeps Connectors at the sidebar's foot, above Feedback, on a desk and in a
   ).toBeVisible();
   const [icon, send] = await Promise.all([
     railLink.boundingBox(),
-    rail.getByRole("button", { name: "Send feedback" }).boundingBox(),
+    rail.getByRole("button", { name: "Feedback" }).boundingBox(),
   ]);
   expect(send!.y).toBeGreaterThan(icon!.y + icon!.height - 1);
   expect(send!.y - (icon!.y + icon!.height)).toBeLessThan(10);
   expect(icon!.height).toBeCloseTo(send!.height, 1);
+});
+
+/** One frame of the sidebar: its width, its section sidebar's, and where
+ * each of its icons is, by its control's name (a toggle's with " (toggle)",
+ * so Founder's dock is told from Founder's link). */
+type SidebarFrame = {
+  sidebar: number;
+  panel: number | null;
+  icons: Record<string, { x: number; y: number }>;
+};
+
+/** Records the sidebar every frame from now on, into window.sidebarFrames. */
+const recordSidebar = (page: Page) =>
+  page.evaluate(() => {
+    const frames: SidebarFrame[] = [];
+    (window as unknown as { sidebarFrames: SidebarFrame[] }).sidebarFrames =
+      frames;
+    const start = performance.now();
+    const tick = () => {
+      const icons: SidebarFrame["icons"] = {};
+      for (const icon of document.querySelectorAll(
+        ".hf-sidebar :is(.hf-nav-link > svg, .hf-ws-mark, .hf-avatar)",
+      )) {
+        const control = icon.closest("a, button")!,
+          box = icon.getBoundingClientRect(),
+          name =
+            control.getAttribute("aria-label") || control.textContent!.trim();
+        icons[
+          control.hasAttribute("aria-pressed") ? `${name} (toggle)` : name
+        ] = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      }
+      const panel = document.querySelector(".hf-section-panel");
+      frames.push({
+        sidebar: document.querySelector(".hf-sidebar")!.getBoundingClientRect()
+          .width,
+        panel: panel && panel.getBoundingClientRect().width,
+        icons,
+      });
+      if (performance.now() - start < 1200) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+const recorded = async (page: Page) => {
+  await page.waitForTimeout(1300);
+  return page.evaluate(
+    () =>
+      (window as unknown as { sidebarFrames: SidebarFrame[] }).sidebarFrames,
+  );
+};
+
+test("eases between the labelled sidebar and the rail, every icon staying put", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // Whether the sidebar has moved since the page loaded.
+  await page.addInitScript(() => {
+    const w = window as unknown as { sidebarMoved: boolean };
+    w.sidebarMoved = false;
+    new MutationObserver(() => {
+      if (
+        document.querySelector(
+          ".hf-shell.is-resizing, .hf-section-panel:is(.is-entering, .is-leaving)",
+        )
+      )
+        w.sidebarMoved = true;
+    }).observe(document, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+  });
+  await signIn(page);
+  await expect(page).toHaveURL(new RegExp(`/ask/${CONTRACTS}$`));
+  const panel = page.locator(".hf-section-panel"),
+    connectors = page
+      .getByRole("navigation", { name: "Data" })
+      .getByRole("link", { name: "Connectors" }),
+    founder = page
+      .getByRole("navigation", { name: "Main navigation" })
+      .getByRole("link", { name: "Founder", exact: true }),
+    moved = () =>
+      page.evaluate(
+        () => (window as unknown as { sidebarMoved: boolean }).sidebarMoved,
+      );
+  expect(await moved()).toBe(false);
+  // Every icon of the sidebar's is on the rail's centre line.
+  await recordSidebar(page);
+  const still = (await recorded(page)).at(-1)!;
+  const names = Object.keys(still.icons);
+  expect(names).toEqual(
+    expect.arrayContaining([
+      "Helix Foundry home",
+      "Workspace: Acme",
+      "Search",
+      "Founder",
+      "Dashboards",
+      "Workflows",
+      "Ontologies",
+      "Connectors",
+      "Feedback",
+      "Settings",
+      "Account",
+    ]),
+  );
+  for (const name of names) expect(still.icons[name]!.x).toBeCloseTo(30, 0);
+
+  // Into the rail: the width eases down while the section's sidebar comes
+  // out beside it, and no icon moves, in any frame.
+  const steady = (frames: SidebarFrame[], from: SidebarFrame) => {
+    for (const frame of frames)
+      for (const name of names) {
+        const at = frame.icons[name]!;
+        expect(Math.abs(at.x - from.icons[name]!.x), name).toBeLessThan(0.5);
+        expect(Math.abs(at.y - from.icons[name]!.y), name).toBeLessThan(0.5);
+      }
+  };
+  await recordSidebar(page);
+  await connectors.click();
+  let frames = await recorded(page);
+  steady(frames, still);
+  expect(frames.some((f) => f.sidebar > 60 && f.sidebar < 288)).toBe(true);
+  expect(
+    frames.some((f) => f.panel !== null && f.panel > 1 && f.panel < 288),
+  ).toBe(true);
+  expect(frames.at(-1)).toMatchObject({ sidebar: 60, panel: 288 });
+  // Founder's dock, which Founder's page has none of, joins above the rows
+  // without moving them.
+  expect(frames.at(-1)!.icons["Founder (toggle)"]!.x).toBeCloseTo(30, 0);
+
+  // And out: the section's sidebar goes back under the rail as it widens.
+  await recordSidebar(page);
+  await founder.click();
+  frames = await recorded(page);
+  steady(frames, still);
+  expect(frames.some((f) => f.sidebar > 60 && f.sidebar < 288)).toBe(true);
+  expect(frames.some((f) => f.panel !== null && f.panel < 288)).toBe(true);
+  expect(frames.at(-1)).toMatchObject({ sidebar: 288, panel: null });
+  await expect(panel).toHaveCount(0);
+
+  // A page that opens in the rail starts there, without moving.
+  await page.goto("/data");
+  await expect(panel).toBeVisible();
+  await expect(page.locator(".hf-sidebar.is-rail")).toBeVisible();
+  expect(await moved()).toBe(false);
+
+  // A reader who asks for less motion gets none.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await recordSidebar(page);
+  await founder.click();
+  await expect(panel).toHaveCount(0);
+  frames = await recorded(page);
+  expect(frames.every((f) => f.sidebar === 60 || f.sidebar === 288)).toBe(true);
+  await connectors.click();
+  await expect(panel).toHaveCount(1);
+  expect(await moved()).toBe(false);
 });
 
 test("moves the line above Ask's threads by keys and by dragging, and remembers it", async ({
@@ -736,7 +892,9 @@ test("drags and keys the sidebar's width, keeps it per browser, and gives a sect
     .click();
   const panel = page.getByRole("complementary", { name: "Ontologies" });
   await expect(panel).toBeVisible();
-  expect(Math.round((await panel.boundingBox())!.width)).toBe(320);
+  await expect
+    .poll(async () => Math.round((await panel.boundingBox())!.width))
+    .toBe(320);
   await at(320);
   await handle.focus();
   await page.keyboard.press("ArrowLeft");
