@@ -1,6 +1,6 @@
 // Workspace area: route components lazy-loaded by main.tsx.
 import "./workspace.css";
-import { Route, Routes, useNavigate } from "react-router-dom";
+import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { LOCAL } from "../../../shared/deployment";
 import type { Workspace } from "../../../shared/wfe";
@@ -24,7 +24,6 @@ import { BillingTab } from "./billing";
 import { EnrichmentTab } from "./enrichment";
 import { publicLinks } from "../dashboards/public-links";
 import { SharingTab } from "./sharing";
-import { SlackTab } from "./slack";
 import { SlackInstalledPage } from "./slack-installed";
 import { SlackLinkPage } from "./slack-link";
 import { RelayLinkPage } from "./relay-link";
@@ -104,23 +103,17 @@ const tabs: { id: Tab; label: string }[] = [
         { id: "billing" as const, label: "Plan & billing" },
         { id: "enrichment" as const, label: "People enrichment" },
       ]),
-  { id: "slack" as const, label: "Slack" },
   // Public dashboard links, where the build has them (never a local one).
   ...(publicLinks ? [{ id: "sharing" as const, label: "Sharing" }] : []),
 ];
 
 function SettingsPage({ tab }: { tab: Tab }) {
-  const { name, role, grantee } = useWorkspace(),
+  const { name, role } = useWorkspace(),
     navigate = useNavigate();
-  // Access and Connected apps are owners' and admins'. A grantee reaches
-  // only Slack, to see the install and unlink their own account
-  // (granteeRedirect).
-  const shown = tabs.filter((t) =>
-    grantee
-      ? t.id === "slack"
-      : (t.id !== "access" && t.id !== "apps") ||
-        canManage(role) ||
-        tab === t.id,
+  // Access and Connected apps are owners' and admins'.
+  const shown = tabs.filter(
+    (t) =>
+      (t.id !== "access" && t.id !== "apps") || canManage(role) || tab === t.id,
   );
   return (
     <Page>
@@ -164,8 +157,6 @@ function SettingsPage({ tab }: { tab: Tab }) {
           <BillingTab />
         ) : tab === "sharing" ? (
           <SharingTab />
-        ) : tab === "slack" ? (
-          <SlackTab />
         ) : (
           <EnrichmentTab />
         )}
@@ -177,9 +168,11 @@ function SettingsPage({ tab }: { tab: Tab }) {
 // /settings, /settings/ai, /settings/members, /settings/access,
 // /settings/apps where the build offers connected apps,
 // /settings/billing (where Stripe Checkout returns) and
-// /settings/enrichment, /settings/slack, and /settings/sharing where the
-// build has public dashboard links; only /settings, /settings/ai and
-// /settings/slack in a local build.
+// /settings/enrichment, and /settings/sharing where the build has public
+// dashboard links; only /settings and /settings/ai in a local build.
+// /settings/slack, where Helix sends a local install back from linking it
+// (the relay's redirect, which hosted Helix checks) and Slack's install
+// returns without a return path, is Founder in Slack's page, /data/slack.
 export function SettingsRoutes() {
   return (
     <Routes>
@@ -199,7 +192,10 @@ export function SettingsRoutes() {
           />
         </>
       )}
-      <Route path="slack" element={<SettingsPage tab="slack" />} />
+      <Route
+        path="slack"
+        element={<Navigate to={paths.dataCategory("slack")} replace />}
+      />
       {publicLinks && (
         <Route path="sharing" element={<SettingsPage tab="sharing" />} />
       )}

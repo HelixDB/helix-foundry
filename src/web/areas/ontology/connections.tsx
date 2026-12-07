@@ -139,7 +139,7 @@ export function ConnectionsPage() {
               action={
                 manage && (
                   <>
-                    <ButtonLink icon={Plus} to={paths.connections(true)}>
+                    <ButtonLink icon={Plus} to={paths.newConnector()}>
                       Add data
                     </ButtonLink>
                     <ButtonLink

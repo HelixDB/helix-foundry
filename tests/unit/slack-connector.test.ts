@@ -284,17 +284,17 @@ describe("a Slack connection's badge", () => {
 
 describe("where an install returns", () => {
   it("does as its examples say", () => {
-    expect(slackReturnTo("/data?add=slack")).toBe("/data?add=slack");
+    expect(slackReturnTo("/data?add=slack")).toBe("/data/new/slack");
     expect(slackReturnTo("/data/connections/conn_1")).toBe(
       "/data/connections/conn_1",
     );
-    expect(slackReturnTo("")).toBe("/settings/slack");
+    expect(slackReturnTo("")).toBe("/data/slack");
     expect(slackReturnTo("https://evil.example/")).toBeNull();
   });
 
   it("returns to Settings › Slack by default, and nowhere else the WFE wouldn't name", () => {
-    expect(slackReturnTo(undefined)).toBe("/settings/slack");
-    expect(slackReturnTo("/settings/slack")).toBe("/settings/slack");
+    expect(slackReturnTo(undefined)).toBe("/data/slack");
+    expect(slackReturnTo("/settings/slack")).toBe("/data/slack");
     for (const p of [
       "/data/connections/",
       "/data/connections/a/b",

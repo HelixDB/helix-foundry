@@ -677,8 +677,9 @@ export function restrictedHoldingNothing(
  * overviews, the read-only pages of their shared loads (Records, an
  * entity's page and a document's view) and, with its Usage permission
  * (`workflows`), their Usage pages (old `/workflows` links too, which
- * redirect there), and Settings › Slack, where they see the install and
- * unlink their own Slack account. Connectors, Settings' other tabs,
+ * redirect there), and Founder in Slack (/data/slack, and /settings/slack,
+ * which goes there), where they see the install and unlink their own Slack
+ * account. Connectors' other pages, Settings' tabs,
  * workflows (people's alone, under `/workflows` and the old `/automations`)
  * and making an ontology open Ask; the Explorer's graph opens Records, and
  * an ontology's other pages its overview.
@@ -689,6 +690,7 @@ export function restrictedHoldingNothing(
  *     granteeRedirect("/ontology/o/usage/w", true) // undefined
  *     granteeRedirect("/ontology/o/usage/w") // "/ontology/o"
  *     granteeRedirect("/workflows/a") // "/ask"
+ *     granteeRedirect("/data/slack") // undefined
  *     granteeRedirect("/settings/slack") // undefined
  *     granteeRedirect("/settings/members") // "/ask"
  *     granteeRedirect("/oauth/authorize") // undefined: only owners and admins connect apps, it says
@@ -724,6 +726,7 @@ export function granteeRedirect(
     case "oauth":
       return undefined;
     case "data":
+      return second === "slack" && third === undefined ? undefined : "/ask";
     case "workflows":
     case "automations":
       return "/ask";

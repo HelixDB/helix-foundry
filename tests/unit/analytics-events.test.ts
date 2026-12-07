@@ -148,8 +148,8 @@ describe("custom events of API calls", () => {
   const jobs: [string, () => Promise<unknown>, unknown[], string | null][] = [
     [
       "a sync, with where it was queued",
-      () => syncConnector("ws", "c1", "tree"),
-      [{ job: "sync", from: "tree" }, "sync_1"],
+      () => syncConnector("ws", "c1", "connection"),
+      [{ job: "sync", from: "connection" }, "sync_1"],
       null,
     ],
     [

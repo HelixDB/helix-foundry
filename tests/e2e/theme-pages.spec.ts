@@ -135,21 +135,22 @@ test("every main page in both themes", async ({ page }, info) => {
   const load = new URL(page.url()).pathname;
 
   await visit("data", "/data");
+  await visit("data-databases", "/data/databases");
+  await visit("data-documents", "/data/documents");
   await visit("data-connection", "/data/connections/conn_acme_stripe");
   await visit(
     "data-table",
     "/data/connections/conn_acme_stripe/tables/customers",
   );
-  await page.goto("/data");
+  await page.goto("/data/documents");
   await dataTree(page).getByRole("link", { name: "contract.md" }).click();
   await expect(page.getByLabel("Document text")).toBeVisible();
   await settle(page);
   await shoot("data-document");
-  await visit("data-add", "/data?add=1");
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "PostgreSQL" })
-    .click();
+  await visit("data-add", "/data/new");
+  await page.getByRole("link", { name: "PostgreSQL", exact: true }).click();
+  await expect(page.getByLabel("Host", { exact: true })).toBeVisible();
+  await settle(page);
   await shoot("data-add-postgres");
 
   await visit("ontologies", "/ontology");
@@ -330,13 +331,13 @@ test("every main page in both themes", async ({ page }, info) => {
   await page.getByRole("button", { name: "Sources for Eve Adler" }).click();
   await shoot("access-sources");
   await page.keyboard.press("Escape");
-  await visit("slack", "/settings/slack");
+  await visit("slack", "/data/slack");
   // Helix's Slack app added, lacking new permissions, with a Slack
   // connection through it, its callouts, and the form binding one.
   await page.getByRole("button", { name: "Add to Slack" }).click();
   await page.waitForURL(/\/mock\/slack\/authorize\?/);
   await page.getByRole("button", { name: "Allow" }).click();
-  await expect(page).toHaveURL(/\/settings\/slack$/);
+  await expect(page).toHaveURL(/\/data\/slack$/);
   await visit("slack-data-form", "/data?add=slack");
   const slackConnection = (
     await postToWfe(page, "/v1/workspaces/ws_acme/foundry/connectors", {
@@ -349,7 +350,7 @@ test("every main page in both themes", async ({ page }, info) => {
     slackEventsLimited: true,
     slackLossyDays: 2,
   });
-  await visit("slack-installed", "/settings/slack");
+  await visit("slack-installed", "/data/slack");
   // The shared bot, its key refused: the mode cards and its error.
   await page.getByRole("radio", { name: "Shared bot" }).check();
   await page
@@ -358,7 +359,7 @@ test("every main page in both themes", async ({ page }, info) => {
     .click();
   await expect(page.getByRole("heading", { name: "Shared bot" })).toBeVisible();
   await mock.configure({ slackBotBroken: true });
-  await visit("slack-bot", "/settings/slack");
+  await visit("slack-bot", "/data/slack");
   await visit("slack-connection", `/data/connections/${slackConnection}`);
   // A Foundry on someone's computer asking to be linked through Helix's relay.
   await visit(

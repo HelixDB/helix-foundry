@@ -125,13 +125,17 @@ const ConnectCallback = area(data, "ConnectCallback"),
 
 // The onboarding's wizard, in place of a page it doesn't offer. The Helix
 // MCP's connector links (/data?add=<kind>, with the sign-in an agent
-// started: &sign_in=<id>) open their form on it, and its API source token
-// links (/data/connections/<id>?token=new) the source's send panel
+// started: &sign_in=<id>) and the new-connector pages (/data/new,
+// /data/new/<kind>) open their form on it, and its API source token links
+// (/data/connections/<id>?token=new) the source's send panel
 // (?event_source=<id>&token=new); a link's workspace is kept.
 function ToOnboarding() {
   const { pathname, search } = useLocation(),
     params = new URLSearchParams(search),
-    add = pathname === "/data" && params.get("add"),
+    add =
+      (pathname === "/data" && params.get("add")) ||
+      matchPath("/data/new/:kind", pathname)?.params.kind ||
+      (pathname === "/data/new" && "1"),
     signIn = add && params.get("sign_in"),
     source =
       params.get("token") === "new" &&
@@ -170,12 +174,13 @@ function ToWorkflows() {
 // offers only the new-ontology wizard, which connects data and uploads
 // documents in place, the pages of the ontology it creates (they open
 // before the list has it), Settings, for the plan a database connection
-// needs, the callback of a sign-in started from the wizard, and Slack's
-// return and link pages (hosted), and a partner app's request to read the
+// needs, the callback of a sign-in started from the wizard, Founder in
+// Slack (/data/slack) and Slack's return and link pages (hosted), and a
+// partner app's request to read the
 // workspace (/oauth/authorize, where offered). One table either way, so a page open as
 // the first ontology arrives stays mounted. A grantee (restricted to what
 // source grants give) is never onboarding, and stays on Ask, its
-// ontologies' overviews, Slack's link page and Settings › Slack
+// ontologies' overviews, Slack's link page and Founder in Slack
 // (granteeRedirect).
 function WorkspaceRoutes({
   onboarding,
@@ -198,7 +203,12 @@ function WorkspaceRoutes({
           <Navigate to={{ pathname: "/ask", search }} replace />,
         )}
       />
-      <Route path="/data/*" element={offered(<DataRoutes />)} />
+      <Route
+        path="/data/*"
+        element={
+          pathname === "/data/slack" ? <DataRoutes /> : offered(<DataRoutes />)
+        }
+      />
       {onboarding && <Route path="/ontology" element={<ToOnboarding />} />}
       <Route path="/ontology/*" element={<OntologyRoutes />} />
       <Route path="/explore/*" element={offered(<ExploreRoutes />)} />

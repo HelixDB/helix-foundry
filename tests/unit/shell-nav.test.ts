@@ -119,7 +119,7 @@ describe("what a section shows beside the page", () => {
         .map(([id, p]) => [id, p!.kind, p!.label, p!.title])
         .sort(),
     ).toEqual([
-      ["data", "component", "Connectors explorer", "Connectors"],
+      ["data", "component", "Connectors", "Connectors"],
       ["explore", "page", "Explorer panel", "Explorer"],
       ["ontology", "component", "Ontologies", "Ontologies"],
     ]);

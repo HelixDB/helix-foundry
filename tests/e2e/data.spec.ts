@@ -4,7 +4,9 @@ import {
   createFirstOntology,
   createWorkspace,
   csrfToken,
-  dataTree as tree,
+  addData,
+  explorer,
+  pickKind,
   expect,
   mock,
   postToWfe,
@@ -24,12 +26,12 @@ import {
 // A sync runs about 2.5 s in the mock, and the page polls every 1.5 s.
 const SYNCED = { timeout: 15_000 };
 
-const dialog = (page: Page) => page.locator("dialog[open]");
 const header = (page: Page) => page.locator(".hf-page-header");
-// A connection's row in the Data explorer, by its name: the row's name is
-// the connection's and its sync's status.
-const item = (page: Page, name: string) =>
-  tree(page).getByRole("treeitem", { name: `${name}, ` });
+// The Connectors pages' grid of connections, and a connection's row in it.
+const connections = (page: Page) =>
+  page.getByRole("grid", { name: "Connections" });
+const row = (page: Page, name: string) =>
+  connections(page).getByRole("row").filter({ hasText: name });
 
 // Every /papi response body the page received, to search for credentials.
 function recordResponses(page: Page) {
@@ -43,11 +45,11 @@ function recordResponses(page: Page) {
 
 async function openPicker(page: Page) {
   await page.goto("/data");
-  await page.getByRole("button", { name: "Add data" }).first().click();
-  await expect(dialog(page)).toHaveAttribute(
-    "aria-label",
-    "Where is your data?",
-  );
+  await page.getByRole("link", { name: "New connector" }).click();
+  await expect(page).toHaveURL(/\/data\/new$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "New connector" }),
+  ).toBeVisible();
 }
 
 /**
@@ -58,10 +60,7 @@ async function openPicker(page: Page) {
 async function openOnboardingPicker(page: Page) {
   await page.goto("/ontology/new?step=sources");
   await page.getByRole("button", { name: "Add data" }).first().click();
-  await expect(dialog(page)).toHaveAttribute(
-    "aria-label",
-    "Where is your data?",
-  );
+  await expect(addData(page)).toHaveAttribute("aria-label", "Add data");
 }
 
 test("connects Stripe, syncs it and opens its tables and keys", async ({
@@ -71,14 +70,12 @@ test("connects Stripe, syncs it and opens its tables and keys", async ({
   const bodies = recordResponses(page);
   await signIn(page);
   await openPicker(page);
-  await dialog(page)
-    .getByRole("button", { name: "Stripe", exact: true })
-    .click();
-  await chooseKeyForm(dialog(page));
+  await pickKind(page, "Stripe");
+  await chooseKeyForm(addData(page));
   // The numbered steps end "paste it below": they sit above the key field.
-  const guide = dialog(page).locator(".connection-guide");
+  const guide = addData(page).locator(".connection-guide");
   await expect(guide).toContainText("paste it below");
-  const keyField = dialog(page).getByLabel("Restricted API key");
+  const keyField = addData(page).getByLabel("Restricted API key");
   expect((await guide.boundingBox())!.y).toBeLessThan(
     (await keyField.boundingBox())!.y,
   );
@@ -87,18 +84,15 @@ test("connects Stripe, syncs it and opens its tables and keys", async ({
       .locator("ol")
       .evaluate((el) => getComputedStyle(el).listStyleType),
   ).toBe("decimal");
-  await dialog(page).getByLabel("Restricted API key").fill(key);
-  await dialog(page).getByRole("button", { name: "Test connection" }).click();
+  await addData(page).getByLabel("Restricted API key").fill(key);
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(
-    dialog(page).getByText("Stripe objects this key can read"),
+    addData(page).getByText("Stripe objects this key can read"),
   ).toBeVisible();
-  await expect(dialog(page)).toContainText(
+  await expect(addData(page)).toContainText(
     "This key cannot read: disputes, payouts, balance_transactions.",
   );
-  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(page).toHaveURL(/\/data\/connections\/conn_/);
   await expect(
@@ -174,47 +168,44 @@ test("connects Cal.com, syncs it and edits it keeping the stored key", async ({
   });
   await signIn(page);
   await openPicker(page);
-  await dialog(page)
-    .getByRole("button", { name: "Cal.com", exact: true })
-    .click();
-  await expect(dialog(page)).toHaveAttribute("aria-label", "Cal.com");
-  await chooseKeyForm(dialog(page));
-  const guide = dialog(page).locator(".connection-guide");
+  await pickKind(page, "Cal.com");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Cal.com" }),
+  ).toBeVisible();
+  await chooseKeyForm(addData(page));
+  const guide = addData(page).locator(".connection-guide");
   await expect(
     guide.getByRole("link", { name: "Settings → Developer → API keys" }),
   ).toHaveAttribute("href", "https://app.cal.com/settings/developer/api-keys");
   await expect(guide).toContainText("Never expires");
-  const keyField = dialog(page).getByLabel("API key");
+  const keyField = addData(page).getByLabel("API key");
   await expect(keyField).toHaveAttribute("placeholder", "cal_live_…");
   expect((await guide.boundingBox())!.y).toBeLessThan(
     (await keyField.boundingBox())!.y,
   );
   // Another app's key is refused as the WFE refuses it.
   await keyField.fill("lin_api_notcalcom");
-  await dialog(page).getByRole("button", { name: "Test connection" }).click();
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "enter a Cal.com API key (cal_live_… or cal_…)",
   );
   // A key whose user administers none of its teams connects, with a warning.
   await keyField.fill("cal_live_member0123456789");
-  await dialog(page).getByRole("button", { name: "Test connection" }).click();
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(
-    dialog(page).getByRole("list", { name: "Warnings" }),
+    addData(page).getByRole("list", { name: "Warnings" }),
   ).toContainText(
     "This key's user is not an admin of its Cal.com teams, so team_memberships and users leave out the other members; use a team admin's key to read them.",
   );
   await keyField.fill(key);
-  await dialog(page).getByRole("button", { name: "Test connection" }).click();
-  const objects = dialog(page).getByRole("group", {
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  const objects = addData(page).getByRole("group", {
     name: "Cal.com objects this key can read",
   });
   await expect(objects.getByRole("listitem")).toHaveCount(8);
   await expect(objects).toContainText("Every object listed is synced.");
   await expect(objects).not.toContainText("cannot read");
-  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(page).toHaveURL(/\/data\/connections\/conn_/);
   await expect(
@@ -228,9 +219,6 @@ test("connects Cal.com, syncs it and edits it keeping the stored key", async ({
   await expect(
     page.getByRole("list", { name: "Synced tables" }).getByRole("listitem"),
   ).toHaveCount(8);
-  await expect(
-    tree(page).getByRole("treeitem", { name: "Cal.com", exact: true }),
-  ).toBeVisible();
 
   // An edit starts with the key blank; a key typed and cleared again is
   // sent blank, and the WFE keeps the stored one.
@@ -269,8 +257,10 @@ test("connects Granola and says what its key can't read", async ({ page }) => {
   await signIn(page);
   // The Helix MCP's connector link opens Granola's form.
   await page.goto("/data?add=granola");
-  await expect(dialog(page)).toHaveAttribute("aria-label", "Granola");
-  const guide = dialog(page).locator(".connection-guide");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Granola" }),
+  ).toBeVisible();
+  const guide = addData(page).locator(".connection-guide");
   await expect(guide).toContainText("Settings → Connectors → API keys");
   await expect(guide).toContainText(
     "Transcripts are kept only when you turn them on below.",
@@ -278,21 +268,21 @@ test("connects Granola and says what its key can't read", async ({ page }) => {
   await expect(
     guide.getByRole("link", { name: "Granola Business and Enterprise" }),
   ).toBeVisible();
-  const keyField = dialog(page).getByLabel("API key");
+  const keyField = addData(page).getByLabel("API key");
   await expect(keyField).toHaveAttribute("placeholder", "grn_…");
   await keyField.fill("grn_badE2eGranolaKey");
-  await dialog(page).getByRole("button", { name: "Test connection" }).click();
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "Granola rejected this key; check it and enter it again",
   );
   await expect(
-    dialog(page).getByRole("button", { name: "Connect and sync" }),
+    addData(page).getByRole("button", { name: "Connect and sync" }),
   ).toHaveCount(0);
   // A personal key can't read spaces: the rest is listed and synced. Enter
   // tests it, as Test connection does.
   await keyField.fill("grn_personalE2eGranolaKeyQRST");
   await keyField.press("Enter");
-  const objects = dialog(page).getByRole("group", {
+  const objects = addData(page).getByRole("group", {
     name: "Granola objects this key can read",
   });
   await expect(objects.getByRole("listitem")).toHaveCount(4);
@@ -301,17 +291,14 @@ test("connects Granola and says what its key can't read", async ({ page }) => {
   await keyField.fill("grn_personalE2eGranolaKeyQRSU");
   await keyField.fill("grn_personalE2eGranolaKeyQRST");
   await expect(
-    dialog(page).getByRole("button", { name: "Connect and sync" }),
+    addData(page).getByRole("button", { name: "Connect and sync" }),
   ).toHaveCount(0);
-  await expect(dialog(page)).toContainText(
+  await expect(addData(page)).toContainText(
     "The settings changed since the last test.",
   );
   await keyField.press("Enter");
   await expect(objects.getByRole("listitem")).toHaveCount(4);
-  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "Granola" }),
@@ -340,44 +327,43 @@ test("connects Databuddy with the websites chosen and its days of history", asyn
   const bodies = recordResponses(page);
   await signIn(page);
   await page.goto("/data?add=databuddy");
-  await expect(dialog(page)).toHaveAttribute("aria-label", "Databuddy");
-  const guide = dialog(page).locator(".connection-guide");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Databuddy" }),
+  ).toBeVisible();
+  const guide = addData(page).locator(".connection-guide");
   await expect(guide).toContainText("Organization settings → API keys");
   await expect(guide).toContainText("read:data");
   await expect(
     guide.getByRole("link", { name: "your Databuddy dashboard" }),
   ).toHaveAttribute("href", "https://app.databuddy.cc");
-  const keyField = dialog(page).getByLabel("API key");
+  const keyField = addData(page).getByLabel("API key");
   await expect(keyField).toHaveAttribute("placeholder", "dbdy_…");
-  await expect(dialog(page).getByLabel("Days of history")).toHaveValue("90");
+  await expect(addData(page).getByLabel("Days of history")).toHaveValue("90");
   await keyField.fill("dbdy_badE2eKey");
-  await dialog(page).getByRole("button", { name: "Test connection" }).click();
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "Databuddy rejected this key; check it and enter it again",
   );
   // A key without website permission can't read custom events or profiles.
   await keyField.fill("dbdy_nocustomE2eKey");
-  await dialog(page).getByRole("button", { name: "Test connection" }).click();
-  const objects = dialog(page).getByRole("group", {
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  const objects = addData(page).getByRole("group", {
     name: "Databuddy objects this key can read",
   });
   await expect(objects).toContainText("Website permission required");
   // A website the key doesn't read fails the test.
   await keyField.fill(key);
-  const websites = dialog(page).getByLabel("Websites (optional)");
+  const websites = addData(page).getByLabel("Websites (optional)");
   await websites.fill("web_acme\nweb_gone");
-  await dialog(page).getByRole("button", { name: "Test connection" }).click();
-  await expect(dialog(page).getByRole("alert")).toContainText(
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  await expect(addData(page).getByRole("alert")).toContainText(
     "cannot read the website web_gone",
   );
   await websites.fill("web_acme");
-  await dialog(page).getByLabel("Days of history").fill("30");
-  await dialog(page).getByRole("button", { name: "Test connection" }).click();
+  await addData(page).getByLabel("Days of history").fill("30");
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
   await expect(objects.getByRole("listitem")).toHaveCount(9);
-  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "Databuddy" }),
@@ -403,16 +389,18 @@ test("connects Attio with an access token and says which scopes a token lacks", 
   const bodies = recordResponses(page);
   await signIn(page);
   await page.goto("/data?add=attio");
-  await expect(dialog(page)).toHaveAttribute("aria-label", "Attio");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Attio" }),
+  ).toBeVisible();
   // Attio signs in where the stamp offers it; its token is the way back.
   await expect(
-    dialog(page).getByRole("button", { name: "Connect with Attio" }),
+    addData(page).getByRole("button", { name: "Connect with Attio" }),
   ).toBeVisible();
-  await expect(dialog(page).locator(".connection-guide")).toContainText(
+  await expect(addData(page).locator(".connection-guide")).toContainText(
     "Only an admin of the Attio workspace can authorize it.",
   );
-  await chooseKeyForm(dialog(page));
-  const guide = dialog(page).locator(".connection-guide");
+  await chooseKeyForm(addData(page));
+  const guide = addData(page).locator(".connection-guide");
   await expect(guide).toContainText("Workspace settings → Developers");
   await expect(guide).toContainText("User management");
   await expect(
@@ -421,30 +409,30 @@ test("connects Attio with an access token and says which scopes a token lacks", 
     "href",
     "https://attio.com/help/apps/other-apps/generating-an-api-key",
   );
-  const keyField = dialog(page).getByLabel("Access token");
+  const keyField = addData(page).getByLabel("Access token");
   await expect(keyField).toHaveAttribute("placeholder", "64 characters");
   const test = () =>
-    dialog(page).getByRole("button", { name: "Test connection" }).click();
+    addData(page).getByRole("button", { name: "Test connection" }).click();
   await keyField.fill("too-short");
   await test();
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "enter an Attio access token (64 characters)",
   );
   await keyField.fill(token("bad"));
   await test();
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "Attio rejected this token; check it and enter it again",
   );
   // A token without the notes and tasks scopes reads the rest, and says
   // which scope each table it can't read needs.
   await keyField.fill(token("noscope"));
   await test();
-  const objects = dialog(page).getByRole("group", {
+  const objects = addData(page).getByRole("group", {
     name: "Attio objects this key can read",
   });
   const listed = objects.locator(".table-selection > [role=listitem]");
   await expect(listed).toHaveCount(7);
-  await expect(dialog(page).locator(".dc-unavailable li")).toHaveText([
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
     "notes: the token lacks the note:read scope",
     "tasks: the token lacks the task:read scope",
     "task_assignees: the token lacks the task:read scope",
@@ -455,11 +443,8 @@ test("connects Attio with an access token and says which scopes a token lacks", 
   await expect(listed).toHaveCount(11);
   for (const name of ["people", "companies", "deals", "list_sales_pipeline"])
     await expect(objects).toContainText(name);
-  await expect(dialog(page).locator(".dc-unavailable li")).toHaveCount(0);
-  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveCount(0);
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "Attio" }),
@@ -487,8 +472,10 @@ test("connects Atlassian's Jira and Confluence with an API token, and says what 
   const bodies = recordResponses(page);
   await signIn(page);
   await page.goto("/data?add=atlassian");
-  await expect(dialog(page)).toHaveAttribute("aria-label", "Atlassian");
-  const guide = dialog(page).locator(".connection-guide");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Atlassian" }),
+  ).toBeVisible();
+  const guide = addData(page).locator(".connection-guide");
   await expect(guide).toContainText("Browse users and groups");
   await expect(
     guide.getByRole("link", {
@@ -498,7 +485,7 @@ test("connects Atlassian's Jira and Confluence with an API token, and says what 
     "href",
     "https://id.atlassian.com/manage-profile/security/api-tokens",
   );
-  const form = dialog(page);
+  const form = addData(page);
   // Both products start on.
   await expect(form.getByRole("checkbox", { name: /^Jira\b/ })).toBeChecked();
   await expect(
@@ -539,7 +526,6 @@ test("connects Atlassian's Jira and Confluence with an API token, and says what 
   ).toHaveCount(7);
   await expect(form.locator(".dc-unavailable li")).toHaveCount(0);
   await form.getByRole("button", { name: "Connect and sync" }).click();
-  await form.getByRole("button", { name: /^Open / }).click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "Jira and Confluence (acme)" }),
@@ -572,8 +558,10 @@ test("connects Microsoft 365 with an app registration and says which permission 
   const bodies = recordResponses(page);
   await signIn(page);
   await page.goto("/data?add=microsoft365");
-  await expect(dialog(page)).toHaveAttribute("aria-label", "Microsoft 365");
-  const guide = dialog(page).locator(".connection-guide");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Microsoft 365" }),
+  ).toBeVisible();
+  const guide = addData(page).locator(".connection-guide");
   await expect(guide).toContainText("New registration");
   await expect(guide).toContainText("Grant admin consent for");
   await expect(guide.locator("code")).toContainText([
@@ -582,47 +570,44 @@ test("connects Microsoft 365 with an app registration and says which permission 
     "User.Read.All",
     "GroupMember.Read.All",
   ]);
-  await dialog(page)
+  await addData(page)
     .getByLabel("Directory (tenant) ID")
     .fill("contoso.onmicrosoft.com");
-  await dialog(page)
+  await addData(page)
     .getByLabel("Application (client) ID")
     .fill("00000000-0000-0000-0000-000000000001");
-  const secretField = dialog(page).getByLabel("Client secret value");
+  const secretField = addData(page).getByLabel("Client secret value");
   const test = () =>
-    dialog(page).getByRole("button", { name: "Test connection" }).click();
+    addData(page).getByRole("button", { name: "Test connection" }).click();
   await secretField.fill("short");
   await test();
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
   );
   await secretField.fill(secret("bad"));
   await test();
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "Microsoft rejected this client secret; check it and paste it again",
   );
   // A secret without User.Read.All reads the rest, and says what users need.
   await secretField.fill(secret("nousers"));
   await test();
-  const objects = dialog(page).getByRole("group", {
+  const objects = addData(page).getByRole("group", {
     name: "Microsoft 365 objects this key can read",
   });
   const listed = objects.locator(".table-selection > [role=listitem]");
   await expect(listed).toHaveCount(6);
-  await expect(dialog(page).locator(".dc-unavailable li")).toHaveText([
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
     "users: needs User.Read.All",
   ]);
   await secretField.fill(secret());
-  await dialog(page)
+  await addData(page)
     .getByRole("checkbox", { name: /OneDrive/ })
     .check();
   await test();
   await expect(listed).toHaveCount(7);
   await expect(objects).toContainText("list_customers__");
-  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "Microsoft 365" }),
@@ -647,11 +632,9 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
 }) => {
   await signIn(page);
   await openPicker(page);
-  await dialog(page)
-    .getByRole("button", { name: /SharePoint Server/ })
-    .click();
-  await dialog(page).getByLabel("Name").fill("Finance intranet");
-  await dialog(page)
+  await pickKind(page, "SharePoint Server");
+  await addData(page).getByLabel("Name").fill("Finance intranet");
+  await addData(page)
     .getByLabel("Description (optional)")
     .fill("Contracts and policies from the Finance site.");
   const created = page.waitForResponse(
@@ -659,10 +642,12 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
       r.request().method() === "POST" &&
       new URL(r.url()).pathname.endsWith("/connectors"),
   );
-  await dialog(page).getByRole("button", { name: "Create connection" }).click();
+  await addData(page)
+    .getByRole("button", { name: "Create connection" })
+    .click();
   const id = ((await (await created).json()) as { connector: { id: string } })
     .connector.id;
-  const setup = dialog(page).getByRole("region", {
+  const setup = addData(page).getByRole("region", {
     name: "Set up your Helix Gateway",
   });
   await expect(
@@ -680,7 +665,7 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
     .getByLabel("New send token")
     .getByRole("button", { name: "Done" })
     .click();
-  await dialog(page).getByRole("button", { name: "Done" }).click();
+  await addData(page).getByRole("button", { name: "Done" }).click();
 
   // The gateway pushes two files; a sync writes them.
   const doc = (name: string) => ({
@@ -726,10 +711,8 @@ test("connects a PostgreSQL database with the tables chosen", async ({
   const bodies = recordResponses(page);
   await signIn(page);
   await openPicker(page);
-  await dialog(page)
-    .getByRole("button", { name: "PostgreSQL", exact: true })
-    .click();
-  const form = dialog(page);
+  await pickKind(page, "PostgreSQL");
+  const form = addData(page);
   // The guide gives the stamp's outbound addresses to allow.
   await expect(form).toContainText(
     "allow these addresses: 192.0.2.10, 192.0.2.11.",
@@ -751,9 +734,6 @@ test("connects a PostgreSQL database with the tables chosen", async ({
     form.getByRole("checkbox", { name: /^products/ }),
   ).toHaveAccessibleName(/Related to your selection/);
   await form.getByRole("button", { name: "Connect and sync 2 tables" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "warehouse" }),
@@ -802,8 +782,10 @@ test("connects a SQL Server database, saying what a login can't read", async ({
   const bodies = recordResponses(page);
   await signIn(page);
   await page.goto("/data?add=sqlserver");
-  await expect(dialog(page)).toHaveAttribute("aria-label", "SQL Server");
-  const form = dialog(page);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "SQL Server" }),
+  ).toBeVisible();
+  const form = addData(page);
   const guide = form.locator(".connection-guide");
   await expect(guide).toContainText("GRANT SELECT ON SCHEMA::dbo");
   await expect(guide).toContainText("rowversion");
@@ -838,9 +820,6 @@ test("connects a SQL Server database, saying what a login can't read", async ({
   await form
     .getByRole("button", { name: "Connect and sync every table" })
     .click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "sales" }),
@@ -871,8 +850,10 @@ test("connects Snowflake with a key pair and a cursor column, warning of full re
   const bodies = recordResponses(page);
   await signIn(page);
   await page.goto("/data?add=snowflake");
-  await expect(dialog(page)).toHaveAttribute("aria-label", "Snowflake");
-  const form = dialog(page);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Snowflake" }),
+  ).toBeVisible();
+  const form = addData(page);
   const guide = form.locator(".connection-guide");
   await expect(guide).toContainText("openssl pkcs8 -topk8 -nocrypt");
   await expect(guide).toContainText("AUTO_SUSPEND = 60");
@@ -910,9 +891,6 @@ test("connects Snowflake with a key pair and a cursor column, warning of full re
   await form.getByRole("button", { name: "Clear" }).click();
   await form.getByRole("checkbox", { name: /^SALES\.ORDERS/ }).check();
   await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "ANALYTICS" }),
@@ -930,32 +908,29 @@ test("shows the WFE's reasons for bad credentials and unreachable hosts", async 
 }) => {
   await signIn(page);
   await openPicker(page);
-  await dialog(page)
-    .getByRole("button", { name: "Stripe", exact: true })
-    .click();
-  await chooseKeyForm(dialog(page));
-  await dialog(page)
+  await pickKind(page, "Stripe");
+  await chooseKeyForm(addData(page));
+  await addData(page)
     .getByLabel("Restricted API key")
     .fill("pk_test_publishable");
-  await dialog(page).getByRole("button", { name: "Test connection" }).click();
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "enter a Stripe secret or restricted key (sk_… or rk_…)",
   );
-  await dialog(page).getByLabel("Restricted API key").fill("sk_test_badkey42");
-  await dialog(page).getByRole("button", { name: "Test connection" }).click();
-  await expect(dialog(page).getByRole("alert")).toHaveText(
+  await addData(page).getByLabel("Restricted API key").fill("sk_test_badkey42");
+  await addData(page).getByRole("button", { name: "Test connection" }).click();
+  await expect(addData(page).getByRole("alert")).toHaveText(
     "Stripe rejected this key; check it and test again",
   );
   // No objects were discovered, so there is nothing to connect.
   await expect(
-    dialog(page).getByRole("button", { name: "Connect and sync" }),
+    addData(page).getByRole("button", { name: "Connect and sync" }),
   ).toHaveCount(0);
 
-  await dialog(page).getByRole("button", { name: "← All sources" }).click();
-  await dialog(page)
-    .getByRole("button", { name: "MySQL", exact: true })
-    .click();
-  const form = dialog(page);
+  // Back to the kinds, from the form's breadcrumbs.
+  await page.getByRole("link", { name: "New connector" }).click();
+  await pickKind(page, "MySQL");
+  const form = addData(page);
   // MySQL can't share one snapshot between connections, so the guide says so.
   await expect(form.locator(".connection-guide")).toContainText(
     "A sync reads each table in its own transaction, so tables can reflect slightly different moments.",
@@ -988,9 +963,6 @@ test("shows the WFE's reasons for bad credentials and unreachable hosts", async 
   await choose(form.getByRole("combobox", { name: "Encryption" }), "No TLS");
   await form.getByRole("button", { name: "Test connection" }).click();
   await expect(form.getByRole("alert")).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(dialog(page)).toHaveCount(0);
-  await expect(page).toHaveURL(/\/data$/);
 });
 
 test("says no data is connected when the first ontology read only documents", async ({
@@ -1004,18 +976,23 @@ test("says no data is connected when the first ontology read only documents", as
     connections.getByRole("heading", { name: "No data connected" }),
   ).toBeVisible();
   await expect(header(page)).toContainText("0 connections");
-  // Its document is there, in General.
+  await expect(header(page)).toContainText("1 document");
+  // The kinds to add sit under it, each a link to its form.
+  await page
+    .getByRole("region", { name: "Add more data sources" })
+    .getByRole("link", { name: "Stripe", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/data\/new\/stripe$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Stripe" }),
+  ).toBeVisible();
+  // Its document is on the Documents page, in General.
+  await page.goto("/data/documents");
   await expect(
     page
       .getByRole("list", { name: "Document sets" })
       .getByRole("listitem", { name: "General", exact: true }),
   ).toContainText("1 document");
-  // The empty state connects from here.
-  await connections.getByRole("button", { name: "Add data" }).click();
-  await expect(dialog(page)).toHaveAttribute(
-    "aria-label",
-    "Where is your data?",
-  );
 });
 
 test("offers databases once the workspace upgrades to Foundry Pro", async ({
@@ -1029,16 +1006,16 @@ test("offers databases once the workspace upgrades to Foundry Pro", async ({
     page.getByRole("heading", { name: "No connectors yet" }),
   ).toBeVisible();
   await openOnboardingPicker(page);
-  const postgres = dialog(page).getByRole("button", {
+  const postgres = addData(page).getByRole("button", {
     name: "PostgreSQL",
     exact: true,
   });
   await expect(postgres).toHaveAccessibleDescription(/Needs Foundry Pro/);
   await expect(
-    dialog(page).getByRole("button", { name: "Amazon S3", exact: true }),
+    addData(page).getByRole("button", { name: "Amazon S3", exact: true }),
   ).toHaveAccessibleDescription(/Needs Foundry Pro/);
   await postgres.click();
-  const gate = dialog(page).getByRole("note");
+  const gate = addData(page).getByRole("note");
   await expect(gate).toContainText("PostgreSQL connections need Foundry Pro");
   await expect(gate).toContainText(
     "Pro adds PostgreSQL, MySQL and S3 to Globex",
@@ -1092,19 +1069,15 @@ test("offers databases once the workspace upgrades to Foundry Pro", async ({
   // The wizard carries on where it was, now offering databases.
   await openOnboardingPicker(page);
   await expect(
-    dialog(page).getByRole("button", { name: "PostgreSQL", exact: true }),
+    addData(page).getByRole("button", { name: "PostgreSQL", exact: true }),
   ).not.toHaveAccessibleDescription(/Needs Foundry Pro/);
-  await dialog(page)
-    .getByRole("button", { name: "PostgreSQL", exact: true })
-    .click();
-  await expect(dialog(page).getByRole("note")).toHaveCount(0);
-  await expect(dialog(page).getByLabel("Host", { exact: true })).toBeVisible();
-  await dialog(page).getByRole("button", { name: "← All sources" }).click();
-  await dialog(page)
-    .getByRole("button", { name: "Amazon S3", exact: true })
-    .click();
-  await expect(dialog(page).getByRole("note")).toHaveCount(0);
-  await expect(dialog(page).getByLabel("Bucket")).toBeVisible();
+  await pickKind(page, "PostgreSQL");
+  await expect(addData(page).getByRole("note")).toHaveCount(0);
+  await expect(addData(page).getByLabel("Host", { exact: true })).toBeVisible();
+  await addData(page).getByRole("button", { name: "All connectors" }).click();
+  await pickKind(page, "Amazon S3");
+  await expect(addData(page).getByRole("note")).toHaveCount(0);
+  await expect(addData(page).getByLabel("Bucket")).toBeVisible();
 });
 
 test("offers databases on Foundry Max, as on Pro", async ({ page }) => {
@@ -1123,13 +1096,11 @@ test("offers databases on Foundry Max, as on Pro", async ({ page }) => {
   await openOnboardingPicker(page);
   for (const name of ["PostgreSQL", "MySQL", "Amazon S3"])
     await expect(
-      dialog(page).getByRole("button", { name, exact: true }),
+      addData(page).getByRole("button", { name, exact: true }),
     ).not.toHaveAccessibleDescription(/Needs Foundry Pro/);
-  await dialog(page)
-    .getByRole("button", { name: "PostgreSQL", exact: true })
-    .click();
-  await expect(dialog(page).getByRole("note")).toHaveCount(0);
-  await expect(dialog(page).getByLabel("Host", { exact: true })).toBeVisible();
+  await pickKind(page, "PostgreSQL");
+  await expect(addData(page).getByRole("note")).toHaveCount(0);
+  await expect(addData(page).getByLabel("Host", { exact: true })).toBeVisible();
 });
 
 test("gates a database connection's syncs once the workspace leaves Pro", async ({
@@ -1168,10 +1139,8 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
 }) => {
   await signIn(page);
   await openPicker(page);
-  await dialog(page)
-    .getByRole("button", { name: "PostHog", exact: true })
-    .click();
-  const form = dialog(page);
+  await pickKind(page, "PostHog");
+  const form = addData(page);
   await chooseKeyForm(form);
   await form.getByLabel("Personal API key").fill("phx_e2eKey123");
   await form.getByLabel("Event history (days)").fill("120");
@@ -1180,9 +1149,6 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
   await expect(form.getByLabel("Project ID (optional)")).toHaveValue("12345");
   await expect(form).toContainText("PostHog objects this key can read");
   await form.getByRole("button", { name: "Connect and sync" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "PostHog" }),
@@ -1257,15 +1223,8 @@ test("shows a failed sync, refuses a second live sync and deletes the connection
     .click();
   await expect(page).toHaveURL(/\/data$/);
   await expect(page.locator(".hf-toast")).toContainText("Connection deleted");
-  await expect(
-    tree(page).getByRole("link", { name: "PostHog", exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    tree(page).getByRole("treeitem", { name: "PostHog", exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    tree(page).getByRole("link", { name: "Stripe", exact: true }),
-  ).toBeVisible();
+  await expect(row(page, "PostHog")).toHaveCount(0);
+  await expect(row(page, "Stripe")).toBeVisible();
 });
 
 test("warns of a table past the row limit, pauses on it and edits in the fix", async ({
@@ -1273,10 +1232,8 @@ test("warns of a table past the row limit, pauses on it and edits in the fix", a
 }) => {
   await signIn(page);
   await openPicker(page);
-  await dialog(page)
-    .getByRole("button", { name: "PostgreSQL", exact: true })
-    .click();
-  const form = dialog(page);
+  await pickKind(page, "PostgreSQL");
+  const form = addData(page);
   await form.getByLabel("Host", { exact: true }).fill("db.example.com");
   await form.getByLabel("Database", { exact: true }).fill("bigshop");
   await form.getByLabel("Username", { exact: true }).fill("foundry");
@@ -1289,9 +1246,6 @@ test("warns of a table past the row limit, pauses on it and edits in the fix", a
   await expect(form).toContainText("about 412 rows");
   // A hint: Connect stays open.
   await form.getByRole("button", { name: /^Connect and sync/ }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
   // Named after its database; wait for its page, since /data's own heading
   // shows until the link opens it.
   const name = "bigshop";
@@ -1309,7 +1263,6 @@ test("warns of a table past the row limit, pauses on it and edits in the fix", a
     SYNCED,
   );
   await expect(header(page).getByText("Paused", { exact: true })).toBeVisible();
-  await expect(item(page, name)).toHaveAccessibleName(`${name}, Paused`);
 
   // Its fix in Sync now's place: the edit, with the key field focused.
   await page.getByRole("button", { name: "Edit connection" }).click();
@@ -1335,7 +1288,8 @@ test("warns of a table past the row limit, pauses on it and edits in the fix", a
     }),
   ).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
-  await expect(item(page, name)).toHaveAccessibleName(`${name}, Synced`);
+  await page.goto("/data/databases");
+  await expect(row(page, name)).toContainText("Synced");
 });
 
 test("pauses a connection whose key the provider rejects until a new key is saved", async ({
@@ -1377,7 +1331,7 @@ test("pauses a connection whose key the provider rejects until a new key is save
 test("edits a connection and keeps its stored credential", async ({ page }) => {
   await signIn(page);
   await page.goto("/data");
-  await tree(page).getByRole("link", { name: "Shop database" }).click();
+  await connections(page).getByRole("link", { name: "Shop database" }).click();
   await page.getByRole("button", { name: "Connection actions" }).click();
   await page.getByRole("menuitem", { name: "Edit connection" }).click();
   const form = page.getByRole("dialog", { name: "Edit Shop database" });
@@ -1415,28 +1369,24 @@ test("finds connections and tables, and keeps Data routes on the allowlist", asy
 }) => {
   await signIn(page);
   await page.goto("/data");
-  const search = page.getByRole("searchbox", { name: "Filter data" });
-  // A table's name finds its connection, open with the tables it matched.
+  const search = page.getByRole("searchbox", { name: "Search connections" });
+  // A table's name finds its connection; a kind's name its connections; a
+  // name that matches nothing says so.
   await search.fill("order_it");
-  await expect(tree(page).getByRole("link")).toHaveText([
+  await expect(connections(page).getByRole("link")).toHaveText([
     "Shop database",
-    "order_items",
   ]);
-  await tree(page)
-    .getByRole("link", { name: /^order_items/ })
-    .click();
-  await expect(
-    page.getByRole("heading", { level: 1, name: "order_items" }),
-  ).toBeVisible();
-  await page.goBack();
-  // A kind's name finds its connections, without their tables; a name that
-  // matches nothing says so.
-  await search.fill("postgresql");
-  await expect(tree(page).getByRole("link")).toHaveText(["Shop database"]);
+  await search.fill("stripe");
+  await expect(connections(page).getByRole("link")).toHaveText(["Stripe"]);
   await search.fill("zzz");
   await expect(
-    page.getByText("No sources, tables or documents match “zzz”."),
+    page.getByRole("heading", { name: "No connection matches “zzz”" }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(connections(page).getByRole("link")).toHaveText([
+    "Stripe",
+    "Shop database",
+  ]);
 
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Search your workspace" });
@@ -1461,144 +1411,120 @@ test("finds connections and tables, and keeps Data routes on the allowlist", asy
   expect((await mock.stats()).requests.join("\n")).not.toMatch(/PUT|secret/);
 });
 
-test("lists connections in a folder per kind that keeps closed", async ({
+test("lists connections by category, with the kinds to add under them", async ({
   page,
 }) => {
   await signIn(page);
   await page.goto("/data");
   await addBillingReplica(page);
   await page.reload();
-  // Folders in the kinds' order, connections as they were created, then
-  // the documents.
-  const roots = tree(page).locator(":scope > [role=treeitem] > .dt-row");
-  await expect(roots.locator(".dt-name")).toHaveText([
-    "Stripe",
-    "PostgreSQL",
-    "Documents",
-  ]);
-  await expect(roots.locator(".dt-count")).toHaveText(["1", "2", "0"]);
-  const postgres = tree(page).getByRole("treeitem", {
-    name: "PostgreSQL",
-    exact: true,
+  // The panel lists the section's pages with how many each holds, and
+  // marks the page open.
+  const nav = explorer(page).getByRole("navigation", {
+    name: "Connectors pages",
   });
-  await expect(postgres).toHaveAttribute("aria-expanded", "true");
-  await expect(postgres).toHaveAttribute("aria-level", "1");
-  await expect(postgres.getByRole("link")).toHaveText([
+  const entry = (name: string) => nav.getByRole("link", { name });
+  await expect(nav.getByRole("link")).toHaveText([
+    "All connectors3",
+    "Databases2",
+    "Applications1",
+    "Slack0",
+    "Documents0",
+  ]);
+  await expect(entry("All connectors")).toHaveAttribute("aria-current", "page");
+  await expect(header(page)).toContainText("3 connections");
+  // Created without a sync: not synced yet.
+  await expect(row(page, "Billing replica")).toContainText("Not synced");
+  await expect(row(page, "Shop database")).toContainText("PostgreSQL");
+
+  // Databases: its connections, and only its kinds to add.
+  await entry("Databases").click();
+  await expect(page).toHaveURL(/\/data\/databases$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Databases" }),
+  ).toBeVisible();
+  await expect(entry("Databases")).toHaveAttribute("aria-current", "page");
+  await expect(connections(page).getByRole("link")).toHaveText([
     "Shop database",
     "Billing replica",
   ]);
-  // Created without a sync; its row syncs it. Its status is a dot, said in
-  // the row's name; what it holds is in its name's tooltip.
-  const billing = item(page, "Billing replica"),
-    name = billing.getByRole("link", { name: "Billing replica" });
-  await expect(billing).toHaveAccessibleName("Billing replica, Not synced");
-  await expect(billing).toHaveAttribute("aria-level", "2");
-  await expect(name).toHaveAttribute(
-    "title",
-    "Billing replica\nTables appear after the first sync",
-  );
-  await billing.getByRole("button", { name: "Sync Billing replica" }).click();
-  await expect(page.locator(".hf-toast")).toContainText("Sync queued");
-  await expect(billing).toHaveAccessibleName("Billing replica, Synced", SYNCED);
-  await expect(name).toHaveAttribute(
-    "title",
-    /\d+ tables · [\d,]+ records · synced/,
-  );
-
-  // Closed by a click on its row, it stays closed on the next visit; a
-  // filter opens what it finds.
-  await postgres.locator(":scope > .dt-row .dt-chevron").click();
-  await expect(postgres).toHaveAttribute("aria-expanded", "false");
-  await expect(postgres.getByRole("link")).toHaveCount(0);
-  await page.reload();
-  await expect(postgres).toHaveAttribute("aria-expanded", "false");
-  await expect(item(page, "Shop database")).toHaveCount(0);
-  const search = page.getByRole("searchbox", { name: "Filter data" });
-  await search.fill("billing");
-  await expect(tree(page).getByRole("link")).toHaveText(["Billing replica"]);
-  await search.fill("");
-  await expect(postgres).toHaveAttribute("aria-expanded", "false");
-  await postgres.locator(":scope > .dt-row .dt-chevron").click();
-
-  // Anywhere on a row opens its connection: its link covers it, so a click
-  // on its logo lands on the link.
-  await item(page, "Billing replica")
-    .getByRole("img", { name: "PostgreSQL" })
-    .click({ force: true });
+  const tiles = page
+    .getByRole("region", { name: "Add more data sources" })
+    .getByRole("link");
+  await expect(tiles).toHaveText([
+    "Snowflake",
+    "SQL Server",
+    "SharePoint Server",
+    "PostgreSQL2 connected",
+    "MySQL",
+    "Amazon S3",
+  ]);
+  // A connection's page marks its category.
+  await connections(page)
+    .getByRole("link", { name: "Billing replica" })
+    .click();
   await expect(
     page.getByRole("heading", { level: 1, name: "Billing replica" }),
   ).toBeVisible();
+  await expect(entry("Databases")).toHaveAttribute("aria-current", "true");
+
+  // Applications: the apps and API sources, enterprise first.
+  await entry("Applications").click();
+  await expect(connections(page).getByRole("link")).toHaveText(["Stripe"]);
+  await expect(tiles.first()).toHaveAccessibleName("Salesforce");
+  await expect(tiles.last()).toHaveAccessibleName("API source");
+  await tiles.filter({ hasText: "Linear" }).click();
+  await expect(page).toHaveURL(/\/data\/new\/linear$/);
+  await expect(entry("Applications")).toHaveAttribute("aria-current", "true");
 });
 
-test("renames a connection in place, for owners and admins only", async ({
+test("finds a connector to add, and requests one Foundry lacks", async ({
   page,
 }) => {
   await signIn(page);
-  await page.goto("/data");
-  const rename = page.getByRole("button", { name: "Rename Shop database" }),
-    field = page.getByRole("textbox", { name: "Name for Shop database" });
-  // Escape keeps the name, and focus goes back to its row.
-  await rename.click();
-  await expect(field).toBeFocused();
-  await expect(field).toHaveValue("Shop database");
-  await field.fill("Not this");
-  await field.press("Escape");
-  await expect(field).toHaveCount(0);
-  await expect(item(page, "Shop database")).toBeFocused();
-  await expect(
-    tree(page).getByRole("link", { name: "Shop database", exact: true }),
-  ).toBeVisible();
-  // A blank or unchanged name saves nothing.
-  await rename.click();
-  await field.fill("   ");
-  await field.press("Enter");
-  await rename.click();
-  await field.press("Enter");
-  const renames = async () =>
-    (await mock.stats()).requests.filter((r) =>
-      r.startsWith("PATCH /v1/workspaces/ws_acme/foundry/connectors/"),
-    );
-  expect(await renames()).toEqual([]);
-  // Enter saves it, as the connection's page then shows.
-  await rename.click();
-  await field.fill("  Shop (primary) ");
-  await field.press("Enter");
-  await expect(page.locator(".hf-toast")).toContainText("Connection renamed");
-  await expect(
-    tree(page).getByRole("link", { name: "Shop (primary)", exact: true }),
-  ).toBeVisible();
-  // Leaving the field saves it too.
-  await page.getByRole("button", { name: "Rename Shop (primary)" }).click();
-  await page
-    .getByRole("textbox", { name: "Name for Shop (primary)" })
-    .fill("Shop");
-  await page.getByRole("heading", { level: 1, name: "Connectors" }).click();
-  await expect(
-    tree(page).getByRole("link", { name: "Shop", exact: true }),
-  ).toBeVisible();
-  expect(await renames()).toEqual([
-    "PATCH /v1/workspaces/ws_acme/foundry/connectors/conn_acme_shop 200",
-    "PATCH /v1/workspaces/ws_acme/foundry/connectors/conn_acme_shop 200",
+  await page.goto("/data/new");
+  const groups = page.locator(".dc-picker-group h2");
+  await expect(groups).toHaveText([
+    "Enterprise",
+    "Databases",
+    "Applications",
+    "From your app or agent",
   ]);
-  await tree(page).getByRole("link", { name: "Shop", exact: true }).click();
+  const search = page.getByRole("searchbox", { name: "Search connectors" });
+  await expect(search).toBeFocused();
+  // By name or by what it reads.
+  await search.fill("jira");
+  await expect(page.locator(".dc-picker").getByRole("link")).toHaveText([
+    /^Atlassian/,
+  ]);
+  await search.fill("crm");
+  const found = page.locator(".dc-picker").getByRole("link");
+  await expect(found).toHaveCount(2);
+  await expect(found.first()).toHaveAccessibleName("Salesforce");
+  await expect(found.last()).toHaveAccessibleName("Attio");
+  await search.fill("oracle");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Shop" }),
+    page.getByRole("heading", { name: "No connector matches “oracle”" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Request a connector" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Request a connector" }),
   ).toBeVisible();
 
-  // A member reads the tree without renames or syncs.
+  // A member sees the kinds, and is told who adds them.
   await page.context().clearCookies();
   await signIn(page, "alan@example.com");
   await page.goto("/data");
+  await expect(page.getByRole("link", { name: "New connector" })).toHaveCount(
+    0,
+  );
   await expect(
-    tree(page).getByRole("link", { name: "Stripe", exact: true }),
+    page.getByRole("region", { name: "Add more data sources" }),
+  ).toHaveCount(0);
+  await page.goto("/data/new/stripe");
+  await expect(
+    page.getByRole("heading", { name: "An owner or admin adds data" }),
   ).toBeVisible();
-  await expect(tree(page).getByRole("button", { name: /^Rename/ })).toHaveCount(
-    0,
-  );
-  await expect(tree(page).getByRole("button", { name: /^Sync/ })).toHaveCount(
-    0,
-  );
-  await expect(page.getByRole("button", { name: "Add data" })).toHaveCount(0);
 });
 
 test("keeps a loaded page when a refresh fails, and says what failed", async ({
@@ -1666,11 +1592,13 @@ test("keeps a loaded page when a refresh fails, and says what failed", async ({
 
 async function openS3(page: Page) {
   await openPicker(page);
-  await dialog(page)
+  await addData(page)
     .getByRole("group", { name: "Or read files" })
     .getByRole("button", { name: "Amazon S3", exact: true })
     .click();
-  await expect(dialog(page)).toHaveAttribute("aria-label", "Amazon S3");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Amazon S3" }),
+  ).toBeVisible();
 }
 const ROLE = "arn:aws:iam::123456789012:role/helix-foundry";
 // A secret in a response would show as a non-empty secretAccessKey.
@@ -1684,7 +1612,7 @@ test("connects Amazon S3 with an IAM role, syncs the chosen tables and opens one
   const bodies = recordResponses(page);
   await signIn(page);
   await openS3(page);
-  const form = dialog(page);
+  const form = addData(page);
   await expect(form.locator(".connection-guide")).toContainText(
     "must require that ID",
   );
@@ -1759,9 +1687,6 @@ test("connects Amazon S3 with an IAM role, syncs the chosen tables and opens one
   for (const name of ["customers", "events", "orders"])
     await form.getByRole("checkbox", { name: new RegExp(`^${name}`) }).check();
   await form.getByRole("button", { name: "Connect and sync 3 tables" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "acme-exports/e2e" }),
@@ -1826,7 +1751,7 @@ test("drops an S3 test's result when the settings change while it runs", async (
   );
   await signIn(page);
   await openS3(page);
-  const form = dialog(page);
+  const form = addData(page);
   await form.getByLabel("Bucket").fill("acme-exports");
   await form.getByLabel("Role ARN").fill(ROLE);
   const testButton = form.getByRole("button", { name: /^Test/ });
@@ -1854,7 +1779,7 @@ test("takes an S3 role connection's region when the test asks for it", async ({
   const tested = page.waitForRequest("**/foundry/connectors:test");
   await signIn(page);
   await openS3(page);
-  const form = dialog(page);
+  const form = addData(page);
   await form.getByLabel("Bucket").fill("acme-exports");
   await form.getByLabel("Role ARN").fill(ROLE);
   // A role has no endpoint, so Advanced holds only the region.
@@ -1886,7 +1811,7 @@ test("connects Amazon S3 with an access key once S3 accepts it, and edits it kee
   await mock.configure({ s3RoleAccess: false });
   await signIn(page);
   await openS3(page);
-  const form = dialog(page);
+  const form = addData(page);
   await expect(
     form.getByRole("radio", { name: "IAM role (recommended)" }),
   ).toBeDisabled();
@@ -1914,9 +1839,6 @@ test("connects Amazon S3 with an access key once S3 accepts it, and edits it kee
   await expect(form.getByText("Choose tables to sync")).toBeVisible();
   await form
     .getByRole("button", { name: "Connect and sync every table" })
-    .click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
     .click();
 
   await expect(
@@ -2046,7 +1968,7 @@ test("previews S3 tables, warns of a problem and holds Connect over the size lim
   });
   await signIn(page);
   await openS3(page);
-  const form = dialog(page);
+  const form = addData(page);
   await form.getByLabel("Bucket").fill("s3://bad-records/e2e");
   await form.getByLabel("Role ARN").fill(ROLE);
   // The URI splits once the field is left.
@@ -2086,9 +2008,6 @@ test("previews S3 tables, warns of a problem and holds Connect over the size lim
   await expect(form.getByRole("status")).toHaveText("Selected 6.1 MB of 1 GB.");
   await expect(connect).toHaveText("Connect and sync 4 tables");
   await connect.click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
 
   // events is in the sync, so it fails on the record the test sampled: for
   // good, so automatic syncs pause until the connection changes.
@@ -2115,11 +2034,11 @@ test("opens a connector's form from a link to its workspace", async ({
   await page.goto(link);
   await expect(page).toHaveURL(/\/login\?return_to=/);
   await signIn(page);
-  await expect(dialog(page)).toHaveAttribute("aria-label", "PostgreSQL");
-  await expect(dialog(page).getByLabel("Host", { exact: true })).toBeVisible();
-  await expect(page).toHaveURL(/\/data\?add=postgres$/);
-  await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(/\/data$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "PostgreSQL" }),
+  ).toBeVisible();
+  await expect(addData(page).getByLabel("Host", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/data\/new\/postgres$/);
 
   // A workspace without an ontology has no Data pages: a link of its own
   // opens the form over its onboarding wizard, and the wizard stays.
@@ -2134,11 +2053,11 @@ test("opens a connector's form from a link to its workspace", async ({
     name: "Your first ontology",
   });
   await page.goto("/data?add=stripe");
-  await expect(dialog(page)).toHaveAttribute("aria-label", "Stripe");
+  await expect(page.getByRole("dialog", { name: "Stripe" })).toBeVisible();
   await expect(page).toHaveURL(/\/ontology\/new$/);
   await expect(wizard).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(dialog(page)).toHaveCount(0);
+  await expect(addData(page)).toHaveCount(0);
   await expect(page).toHaveURL(/\/ontology\/new$/);
   await expect(
     page.getByRole("button", { name: "Workspace: Initech" }),
@@ -2149,7 +2068,9 @@ test("opens a connector's form from a link to its workspace", async ({
   await expect(
     page.getByRole("button", { name: "Workspace: Acme" }),
   ).toBeVisible();
-  await expect(dialog(page)).toHaveAttribute("aria-label", "PostgreSQL");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "PostgreSQL" }),
+  ).toBeVisible();
   await page.goto("/");
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts$/);
   await expect(
@@ -2162,11 +2083,10 @@ test("opens a connector's form from a link to its workspace", async ({
   await expect(page.locator(".hf-toast")).toContainText(
     "That link is for a workspace you aren’t a member of.",
   );
-  await expect(dialog(page)).toHaveAttribute(
-    "aria-label",
-    "Where is your data?",
-  );
-  await expect(page).toHaveURL(/\/data\?add=oracle$/);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "New connector" }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/data\/new$/);
   await expect(
     page.getByRole("button", { name: "Workspace: Acme" }),
   ).toBeVisible();
@@ -2179,50 +2099,49 @@ test("connects Salesforce with its My Domain and an External Client App's key an
   const bodies = recordResponses(page);
   await signIn(page);
   await page.goto("/data?add=salesforce");
-  await expect(dialog(page)).toHaveAttribute("aria-label", "Salesforce");
-  const guide = dialog(page).locator(".connection-guide");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Salesforce" }),
+  ).toBeVisible();
+  const guide = addData(page).locator(".connection-guide");
   await expect(guide).toContainText("External Client App Manager");
   await expect(guide).toContainText("Enable Client Credentials Flow");
   await expect(guide).toContainText("Run As");
-  const domain = dialog(page).getByLabel("My Domain URL"),
-    key = dialog(page).getByLabel("Consumer key"),
-    secretField = dialog(page).getByLabel("Consumer secret");
+  const domain = addData(page).getByLabel("My Domain URL"),
+    key = addData(page).getByLabel("Consumer key"),
+    secretField = addData(page).getByLabel("Consumer secret");
   const test = () =>
-    dialog(page).getByRole("button", { name: "Test connection" }).click();
+    addData(page).getByRole("button", { name: "Test connection" }).click();
   await domain.fill("https://acme.lightning.force.com");
   await key.fill("3MVG9e2eKey");
   await secretField.fill(secret);
   await test();
-  await expect(dialog(page).getByRole("alert")).toContainText(
+  await expect(addData(page).getByRole("alert")).toContainText(
     "ends in .my.salesforce.com",
   );
   await domain.fill("https://acme.my.salesforce.com");
   await secretField.fill("badSecret");
   await test();
-  await expect(dialog(page).getByRole("alert")).toContainText(
+  await expect(addData(page).getByRole("alert")).toContainText(
     "Salesforce rejected the consumer key or secret",
   );
   // A Run As user with minimal access reads accounts, contacts and leads.
   await secretField.fill("minimal" + secret);
   await test();
-  const objects = dialog(page).getByRole("group", {
+  const objects = addData(page).getByRole("group", {
     name: "Salesforce objects this key can read",
   });
   const listed = objects.locator(".table-selection > [role=listitem]");
   await expect(listed).toHaveCount(3);
-  await expect(dialog(page).locator(".dc-unavailable li")).toHaveCount(18);
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveCount(18);
   await secretField.fill(secret);
   await test();
   await expect(listed).toHaveCount(20);
   for (const name of ["Account", "Opportunity", "Invoice__c"])
     await expect(objects).toContainText(name);
-  await expect(dialog(page).locator(".dc-unavailable li")).toHaveText([
+  await expect(addData(page).locator(".dc-unavailable li")).toHaveText([
     /^Quote: /,
   ]);
-  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
 
   await expect(
     page.getByRole("heading", { level: 1, name: "Salesforce" }),

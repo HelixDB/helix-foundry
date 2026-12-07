@@ -39,8 +39,8 @@ import {
 import { isRecord } from "../../../shared/json";
 
 // The Data area's logic, kept apart from its components so it is tested on
-// its own: connector kinds, the Data page's tree of them and of the
-// documents' sets, the credential
+// its own: connector kinds, the Connectors pages' catalog and categories,
+// the trees of connectors and of the documents' sets, the credential
 // forms and the configs they send, sync states, API sources' states,
 // capacity, text fields and documents, how synced tables link to each
 // other, and S3's policies, sizes and previews.
@@ -167,6 +167,28 @@ export const hasTableChoice = (
 export const isLiveSync = (s?: ConnectorSync | null) =>
   s?.status === "CONNECTOR_SYNC_STATUS_QUEUED" ||
   s?.status === "CONNECTOR_SYNC_STATUS_RUNNING";
+
+/**
+ * How long a finished sync ran, from when it started (else was queued) to
+ * when it finished; "—" while either is unknown.
+ *
+ * @example
+ * syncDuration({ id: "s", startedAt: "2026-12-01T10:00:00Z", finishedAt: "2026-12-01T10:02:05Z" }); // "2m 5s"
+ * syncDuration({ id: "s", startedAt: "2026-12-01T10:00:00Z" }); // "—"
+ */
+export function syncDuration(
+  s: Pick<ConnectorSync, "startedAt" | "createdAt" | "finishedAt">,
+) {
+  const from = Date.parse(s.startedAt || s.createdAt || ""),
+    to = Date.parse(s.finishedAt || "");
+  if (Number.isNaN(from) || Number.isNaN(to)) return "—";
+  const secs = Math.max(0, Math.round((to - from) / 1000));
+  return secs < 60
+    ? `${secs}s`
+    : secs < 3600
+      ? `${Math.floor(secs / 60)}m ${secs % 60}s`
+      : `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
+}
 
 /**
  * A sync as a status badge. A queued sync that has already run and waits
@@ -764,12 +786,294 @@ export function setHolding(s: FoundryDocumentSet) {
   return max ? `${held} of ${formatNumber(max)}` : held;
 }
 
+// ---------------------------------------------------------------- Catalog
+
+/**
+ * The Connectors pages a connection is listed on: Databases (databases,
+ * warehouses and files: PostgreSQL, MySQL, SQL Server, Snowflake, Amazon
+ * S3, SharePoint Server), Slack, and Applications (every other kind, the
+ * SaaS apps and API sources).
+ */
+export type ConnectorCategory = "databases" | "applications" | "slack";
+/** Where a kind sits on the new-connector page, in this order. */
+export type ConnectorGroup =
+  | "enterprise"
+  | "databases"
+  | "applications"
+  | "agent";
+/** A kind the new-connector page offers: what it is called and reads. */
+export type CatalogEntry = {
+  kind: ConnectorKindName;
+  title: string;
+  description: string;
+  group: ConnectorGroup;
+};
+
+const DATABASE_KINDS: ReadonlySet<string> = new Set([
+  "postgres",
+  "mysql",
+  "sqlserver",
+  "snowflake",
+  "s3",
+  "sharepoint_server",
+]);
+
+/**
+ * The Connectors page a connection of `kind` is listed on; a kind this
+ * build doesn't know is an application.
+ *
+ * @example
+ * connectorCategory("snowflake"); // "databases"
+ * connectorCategory("slack"); // "slack"
+ * connectorCategory("events"); // "applications"
+ */
+export const connectorCategory = (kind: string): ConnectorCategory =>
+  kind === "slack"
+    ? "slack"
+    : DATABASE_KINDS.has(kind)
+      ? "databases"
+      : "applications";
+
+/**
+ * Every kind a connection can be made of, enterprise systems first, then
+ * databases, applications and, last, API sources: the order of the
+ * new-connector page and of the tiles of kinds to add. The API source's
+ * description is the one for a stamp that takes pieces over the Helix MCP
+ * only; `catalogDescription` words it for one that takes HTTP too.
+ */
+export const CATALOG: readonly CatalogEntry[] = [
+  [
+    "salesforce",
+    "Salesforce",
+    "CRM: accounts, contacts, opportunities, cases and custom objects",
+    "enterprise",
+  ],
+  [
+    "microsoft365",
+    "Microsoft 365",
+    "SharePoint and OneDrive files, lists, people and groups",
+    "enterprise",
+  ],
+  ["snowflake", "Snowflake", "Tables from a Snowflake database", "enterprise"],
+  [
+    "sqlserver",
+    "SQL Server",
+    "Tables from SQL Server or Azure SQL",
+    "enterprise",
+  ],
+  ["atlassian", "Atlassian", "Jira issues and Confluence pages", "enterprise"],
+  [
+    "google",
+    "Google Workspace",
+    "Drive docs, calendars and people",
+    "enterprise",
+  ],
+  ["slack", "Slack", "Channels, messages and people", "enterprise"],
+  ["notion", "Notion", "Pages and databases", "enterprise"],
+  [
+    "sharepoint_server",
+    "SharePoint Server",
+    "Document libraries on your own servers, pushed by your Helix Gateway",
+    "enterprise",
+  ],
+  ["postgres", "PostgreSQL", "Tables from your database", "databases"],
+  ["mysql", "MySQL", "Tables from your database", "databases"],
+  ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket", "databases"],
+  ["stripe", "Stripe", "Customers and payments", "applications"],
+  ["workos", "WorkOS", "Users and organizations", "applications"],
+  ["github", "GitHub", "Issues and pull requests", "applications"],
+  ["linear", "Linear", "Issues, projects and cycles", "applications"],
+  ["posthog", "PostHog", "Product usage and events", "applications"],
+  ["calcom", "Cal.com", "Bookings and event types", "applications"],
+  ["granola", "Granola", "Meeting notes and attendees", "applications"],
+  [
+    "databuddy",
+    "Databuddy",
+    "Web analytics: sessions, pages, visitors and events",
+    "applications",
+  ],
+  [
+    "attio",
+    "Attio",
+    "CRM: people, companies, deals, lists, notes and tasks",
+    "applications",
+  ],
+  [
+    "events",
+    "API source",
+    "Send pieces of data from your agent, over the Helix MCP. Foundry keeps every piece.",
+    "agent",
+  ],
+].map(([kind, title, description, group]) => ({
+  kind: kind as ConnectorKindName,
+  title: title!,
+  description: description!,
+  group: group as ConnectorGroup,
+}));
+
+/** The new-connector page's groups, in order, with their headings. */
+export const CATALOG_GROUPS: readonly {
+  group: ConnectorGroup;
+  label: string;
+}[] = [
+  { group: "enterprise", label: "Enterprise" },
+  { group: "databases", label: "Databases" },
+  { group: "applications", label: "Applications" },
+  { group: "agent", label: "From your agent" },
+];
+
+/**
+ * A kind's title on the Connectors pages, else the kit's label for it.
+ *
+ * @example
+ * catalogTitle("events"); // "API source"
+ */
+export const catalogTitle = (kind: string) =>
+  CATALOG.find((e) => e.kind === kind)?.title;
+
+/**
+ * What a kind reads, as its tile says it. An API source takes pieces over
+ * HTTP too where the stamp has an events URL (`overHttp`).
+ *
+ * @example
+ * catalogDescription(CATALOG.find((e) => e.kind === "events")!, true);
+ * // "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece."
+ */
+export const catalogDescription = (entry: CatalogEntry, overHttp: boolean) =>
+  entry.kind === "events" && overHttp
+    ? "Send pieces of data from your app or agent, over HTTP or the Helix MCP. Foundry keeps every piece."
+    : entry.description;
+
+/** A kind the workspace may add: its catalog entry, and whether its plan includes it. */
+export type Addable = CatalogEntry & { available: boolean };
+
+/**
+ * The kinds the WFE offers (`offered`, its connector kinds: a local build's
+ * query drops API sources), in the catalog's order, with whether the
+ * workspace's plan includes each (`available: false` opens the Pro gate).
+ * SharePoint Server needs the stamp's foundry-events door (`gateway`); a
+ * kind the catalog doesn't hold is left out. `category` keeps one
+ * Connectors page's kinds; a search `term` (any case) keeps those whose
+ * title or description holds it.
+ *
+ * @example
+ * addableKinds(
+ *   [{ kind: "stripe" }, { kind: "postgres", available: false }, { kind: "sharepoint_server" }],
+ *   { gateway: false },
+ * ).map((k) => [k.kind, k.available]);
+ * // [["postgres", false], ["stripe", true]]
+ */
+export function addableKinds(
+  offered: readonly { kind: string; available?: boolean }[],
+  {
+    gateway,
+    category,
+    term = "",
+    overHttp = false,
+  }: {
+    gateway: boolean;
+    category?: ConnectorCategory;
+    term?: string;
+    overHttp?: boolean;
+  },
+): Addable[] {
+  const kinds = new Map(offered.map((k) => [k.kind, k])),
+    wanted = term.trim().toLowerCase();
+  return CATALOG.flatMap((entry): Addable[] => {
+    const k = kinds.get(entry.kind);
+    if (!k || (isGatewaySource(entry.kind) && !gateway)) return [];
+    if (category && connectorCategory(entry.kind) !== category) return [];
+    if (
+      wanted &&
+      !`${entry.title}\n${catalogDescription(entry, overHttp)}`
+        .toLowerCase()
+        .includes(wanted)
+    )
+      return [];
+    return [{ ...entry, available: k.available !== false }];
+  });
+}
+
+/**
+ * `kinds` by the new-connector page's groups, in their order, leaving out
+ * the groups none falls in.
+ *
+ * @example
+ * catalogGroups(addableKinds([{ kind: "events" }, { kind: "stripe" }], { gateway: true }))
+ *   .map((g) => [g.label, g.kinds.map((k) => k.kind)]);
+ * // [["Applications", ["stripe"]], ["From your agent", ["events"]]]
+ */
+export function catalogGroups(kinds: readonly Addable[]) {
+  return CATALOG_GROUPS.map(({ group, label }) => ({
+    group,
+    label,
+    kinds: kinds.filter((k) => k.group === group),
+  })).filter((g) => g.kinds.length);
+}
+
+/**
+ * The connections a Connectors page lists: those of `category` (all
+ * without one) whose name, kind's label or table names hold a search `term`
+ * (any case), in the WFE's order. A connection without a name is called by
+ * its kind's `label`, as the pages call it.
+ *
+ * @example
+ * connectionsIn(
+ *   [{ id: "a", kind: "postgres", name: "Shop" }, { id: "b", kind: "stripe" }],
+ *   { category: "databases" },
+ * ).map((c) => c.id);
+ * // ["a"]
+ */
+export function connectionsIn(
+  connectors: readonly Connector[],
+  {
+    category,
+    term = "",
+    label = (kind: string) => kind,
+  }: {
+    category?: ConnectorCategory;
+    term?: string;
+    label?: (kind: string) => string;
+  },
+): Connector[] {
+  const wanted = term.trim().toLowerCase();
+  return connectors.filter(
+    (c) =>
+      (!category || connectorCategory(c.kind) === category) &&
+      (!wanted ||
+        [
+          c.name || label(c.kind),
+          label(c.kind),
+          ...(c.tables || []).map((t) => t.name),
+        ]
+          .join("\n")
+          .toLowerCase()
+          .includes(wanted)),
+  );
+}
+
+/**
+ * How many connections each Connectors page lists.
+ *
+ * @example
+ * categoryCounts([{ id: "a", kind: "postgres" }, { id: "b", kind: "slack" }, { id: "c", kind: "s3" }]);
+ * // { databases: 2, applications: 0, slack: 1 }
+ */
+export function categoryCounts(
+  connectors: readonly Pick<Connector, "kind">[],
+): Record<ConnectorCategory, number> {
+  const counts = { databases: 0, applications: 0, slack: 0 };
+  for (const c of connectors) counts[connectorCategory(c.kind)]++;
+  return counts;
+}
+
 // ---------------------------------------------------------------- Tree
 
 /**
- * A connector in the Data page's tree with what it lists: its tables, then
- * its own document sets (FoundryDocumentSet.connector), or with a search
- * those the search found it by (none when its name or kind matched).
+ * A connector in a picker's tree (Generate's) with what it lists: its
+ * tables, then its own document sets (FoundryDocumentSet.connector), or
+ * with a search those the search found it by (none when its name or kind
+ * matched).
  */
 export type TreeItem = {
   connector: Connector;
@@ -780,8 +1084,8 @@ export type TreeItem = {
 export type KindFolder = { kind: string; items: TreeItem[] };
 
 /**
- * The Data page's tree: a folder per kind that has a connector, in `kinds`'
- * order (the WFE's connector kinds), then any kind it doesn't list, in the
+ * A picker's tree of connectors: a folder per kind that has a connector, in
+ * `kinds`' order (the WFE's connector kinds), then any kind it doesn't list, in the
  * order of its first connector. Each folder keeps its connectors in the
  * order the WFE lists them (as created), each with its tables and the sets
  * of `sets` it owns. A search `term` (any case) keeps a connector its name
@@ -832,7 +1136,7 @@ export function kindFolders(
     .filter((f) => f.items.length);
 }
 
-/** A folder of the tree's documents/: one set and the documents it holds. */
+/** A folder of the documents tree: one set and the documents it holds. */
 export type SetFolder = {
   set: FoundryDocumentSet;
   documents: FoundryDocument[];
@@ -841,8 +1145,8 @@ export type SetFolder = {
 /**
  * A folder per set in the order the WFE lists them (oldest first), each
  * holding those of `documents` in it in the order they were uploaded
- * (oldest first), so new ones go to the end: documents/ of a picker, and
- * an ontology's documents. A document whose set isn't listed (lists read at
+ * (oldest first), so new ones go to the end: the Documents panel's tree, a
+ * picker's sets, and an ontology's documents. A document whose set isn't listed (lists read at
  * different times) waits for the next read. The workspace's list is its
  * uploads, so a connector's set finds none in it.
  * Without a search every set shows, empty ones too. A search `term` (any
@@ -875,6 +1179,163 @@ export function setFolders(
     const found = held.filter((d) => matches(d.name));
     return found.length ? [{ set, documents: found }] : [];
   });
+}
+
+/**
+ * The Documents panel's folders: the sets people made, with their uploads
+ * (setFolders, a search keeping a set its name matches, else the documents
+ * it matches), then the connections' own sets (a search keeping those its
+ * name matches), whose documents the tree pages in itself.
+ *
+ * @example
+ * documentFolders(
+ *   [{ id: "n", name: "Notes", connector: { connectorId: "c", stream: "notes" } }, { id: "g", name: "General" }],
+ *   [{ id: "d", name: "a.md", setId: "g", createdAt: "2026-10-01" }],
+ * ).map((f) => [f.set.id, f.documents.length]);
+ * // [["g", 1], ["n", 0]]
+ */
+export function documentFolders(
+  sets: readonly FoundryDocumentSet[],
+  documents: readonly FoundryDocument[],
+  term = "",
+): SetFolder[] {
+  const wanted = term.trim().toLowerCase();
+  return [
+    ...setFolders(
+      sets.filter((s) => !s.connector),
+      documents,
+      term,
+    ),
+    ...sets
+      .filter(
+        (s) =>
+          s.connector &&
+          (!wanted ||
+            `${s.connector.connectorName || ""} ${s.name || ""}`
+              .toLowerCase()
+              .includes(wanted)),
+      )
+      .map((set) => ({ set, documents: [] })),
+  ];
+}
+
+/**
+ * A row of a tree, in the order shown: a set (`set:<id>`) or a document
+ * (`d:<id>`) of the Documents panel's. A folder is open or closed;
+ * documents are leaves.
+ */
+export type TreeRow = {
+  key: string;
+  // 1 at the root.
+  level: number;
+  state: "open" | "closed" | "leaf";
+};
+
+/**
+ * The Documents panel's rows as shown: each set and, while it is open
+ * (`isOpen`, by key), its documents: a set people made those its folder
+ * holds, a connection's those `documentsOf` it has read so far.
+ *
+ * @example
+ * treeRows(
+ *   [{ set: { id: "g", name: "General" }, documents: [{ id: "d", name: "a.md" }] }, { set: { id: "b", name: "Board" }, documents: [] }],
+ *   (key) => key !== "set:b",
+ * );
+ * // [{ key: "set:g", level: 1, state: "open" },
+ * //  { key: "d:d", level: 2, state: "leaf" },
+ * //  { key: "set:b", level: 1, state: "closed" }]
+ */
+export function treeRows(
+  folders: readonly SetFolder[],
+  isOpen: (key: string) => boolean,
+  documentsOf: (setId: string) => readonly FoundryDocument[] = () => [],
+): TreeRow[] {
+  return folders.flatMap(({ set, documents }): TreeRow[] => {
+    const key = `set:${set.id}`;
+    if (!isOpen(key)) return [{ key, level: 1, state: "closed" }];
+    return [
+      { key, level: 1, state: "open" },
+      ...(set.connector ? documentsOf(set.id) : documents).map(
+        (d): TreeRow => ({ key: `d:${d.id}`, level: 2, state: "leaf" }),
+      ),
+    ];
+  });
+}
+
+/** What a key pressed on a tree's row does, to that row or another. */
+export type RowKeyAction = {
+  type: "focus" | "toggle" | "open" | "rename";
+  key: string;
+};
+
+/**
+ * What the key `pressed` (a KeyboardEvent's `key`) does on the row `key`,
+ * as in a tree: Down and Up move to the next or previous row, Home and End
+ * to the first or last; Right opens a closed folder or moves into an open
+ * one, Left closes an open one or moves to the row's folder; Enter opens
+ * the row (a folder opens or closes) and F2 renames it. Null for any other
+ * key, a move past either end, or a row `rows` don't hold.
+ *
+ * @example
+ * const rows: TreeRow[] = [
+ *   { key: "set:g", level: 1, state: "open" },
+ *   { key: "d:a", level: 2, state: "leaf" },
+ * ];
+ * rowKeyAction(rows, "d:a", "ArrowLeft"); // { type: "focus", key: "set:g" }
+ * rowKeyAction(rows, "set:g", "ArrowLeft"); // { type: "toggle", key: "set:g" }
+ * rowKeyAction(rows, "d:a", "ArrowDown"); // null
+ */
+export function rowKeyAction(
+  rows: readonly TreeRow[],
+  key: string,
+  pressed: string,
+): RowKeyAction | null {
+  const at = rows.findIndex((r) => r.key === key),
+    row = rows[at];
+  if (!row) return null;
+  const focus = (to: TreeRow | undefined): RowKeyAction | null =>
+    to ? { type: "focus", key: to.key } : null;
+  const child =
+    rows[at + 1]?.level === row.level + 1 ? rows[at + 1] : undefined;
+  switch (pressed) {
+    case "ArrowDown":
+      return focus(rows[at + 1]);
+    case "ArrowUp":
+      return focus(rows[at - 1]);
+    case "Home":
+      return focus(rows[0]);
+    case "End":
+      return focus(rows.at(-1));
+    case "ArrowRight":
+      if (row.state === "closed") return { type: "toggle", key };
+      return row.state === "open" ? focus(child) : null;
+    case "ArrowLeft":
+      if (row.state === "open") return { type: "toggle", key };
+      return focus(rows.slice(0, at).findLast((r) => r.level < row.level));
+    case "Enter":
+      return { type: "open", key };
+    case "F2":
+      return { type: "rename", key };
+    default:
+      return null;
+  }
+}
+
+/**
+ * The document a Data page's URL opens (/data/documents/:id), else null.
+ *
+ * @example
+ * documentOf("/data/documents/doc%201"); // "doc 1"
+ * documentOf("/data/documents"); // null
+ */
+export function documentOf(pathname: string): string | null {
+  const m = /^\/data\/documents\/([^/]+)\/?$/.exec(pathname);
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]!);
+  } catch {
+    return null;
+  }
 }
 
 /** How much of a group is picked. */

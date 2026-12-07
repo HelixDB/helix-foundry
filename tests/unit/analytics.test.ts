@@ -1087,7 +1087,7 @@ describe("jobs", () => {
 
   it("reports a sync's start, and its end with the connector's kind", async () => {
     const a = await load();
-    a.jobStarted({ job: "sync", from: "tree" }, "sync_1");
+    a.jobStarted({ job: "sync", from: "connection" }, "sync_1");
     a.jobStarted({ job: "sync", from: "created" }, "sync_2");
     a.jobSeen("sync", [
       { id: "sync_1", status: "CONNECTOR_SYNC_STATUS_RUNNING", kind: "stripe" },
@@ -1102,7 +1102,7 @@ describe("jobs", () => {
       },
     ]);
     expect(sent()).toEqual([
-      ["connector_sync_started", { from: "tree" }],
+      ["connector_sync_started", { from: "connection" }],
       ["connector_sync_started", { from: "created" }],
       ["connector_sync_failed", { kind: "other" }],
       ["connector_synced", { kind: "stripe" }],

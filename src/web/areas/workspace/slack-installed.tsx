@@ -31,23 +31,23 @@ import { clearSlackReturn, readSlackReturn } from "./slack-return";
 // (the root layout's SLACK_RETURN_BOOT), so a sign-in on the way keeps it. Here it
 // is finished once (a ref keeps <StrictMode>'s second effect from spending
 // the state again), then the page goes where the install was started from
-// (Settings › Slack, the Data area's Slack form or a Slack connection's
+// (Connectors › Slack, the Data area's Slack form or a Slack connection's
 // page: the WFE's returnPath, read by slackReturnTo) in the workspace the
 // state was for, or, for an install a linked local install started through
-// Helix's relay, that install's own Settings › Slack on this computer (the
+// Helix's relay, that install's own Connectors › Slack on this computer (the
 // WFE's returnTo, read by relayRedirect). A refusal is said in place, in the WFE's words: another
 // Foundry workspace has the Slack workspace, Helix is still disconnecting
 // it, an org-wide install, a permission left out, an expired state. Slack's
 // own ?error= is said in fixed words (slackReturnCopy), never echoed.
 // A cancel (?error= with the state) is told to the WFE, which spends the
-// state and, for a linked local install's, says where its Settings › Slack
+// state and, for a linked local install's, says where its Connectors › Slack
 // is: the page goes back there. A refusal says so too (installReturnTo),
-// and its way back is that install's, never Helix's own Settings › Slack,
+// and its way back is that install's, never Helix's own Connectors › Slack,
 // which would add Helix Foundry to this Helix workspace instead. When the
 // WFE can't say whose install it was (no state, an expired one), the page
 // tells someone who started from a Foundry on their computer to go back.
 
-/** Where a failure's button goes: Helix's Settings › Slack, or a local install's. */
+/** Where a failure's button goes: Helix's Connectors › Slack, or a local install's. */
 type WayBack = { kind: "helix" } | { kind: "local"; url: string };
 
 type Phase =
@@ -55,14 +55,14 @@ type Phase =
   // Slack's cancel, told to the WFE: where it goes back to is not known yet.
   | { kind: "cancelling" }
   | { kind: "failed"; title: string; text: string; back: WayBack }
-  // For a local install: on the way back to its Settings › Slack.
+  // For a local install: on the way back to its Connectors › Slack.
   | { kind: "leaving"; title: string }
   // This tab holds nothing to finish: opened again, or in another tab.
   | { kind: "lost" };
 
 /** Said under every failure: the way back for a local install's owner. */
 const LOCAL_WAY_BACK =
-  "Adding it for the Foundry on your computer? Go back there and add it again from its Settings › Slack.";
+  "Adding it for the Foundry on your computer? Go back there and add it again from its Connectors › Slack.";
 
 export function SlackInstalledPage() {
   const navigate = useNavigate(),
@@ -122,7 +122,7 @@ export function SlackInstalledPage() {
           );
         const team = slack.install?.teamName || "Slack";
         notify(
-          returnPath === paths.settings("slack")
+          returnPath === paths.dataCategory("slack")
             ? `Helix Foundry is in ${team}. Message it there to link your Slack account.`
             : `Helix Foundry is in ${team}.`,
         );
@@ -142,7 +142,7 @@ export function SlackInstalledPage() {
           kind: "failed",
           title: "Helix Foundry wasn’t added to Slack",
           text: local
-            ? `${sentence(e.message)} Add it again from Settings › Slack on the Foundry on your computer.`
+            ? `${sentence(e.message)} Add it again from Connectors › Slack on the Foundry on your computer.`
             : sentence(e.message),
           back: local ? { kind: "local", url: local } : { kind: "helix" },
         });
@@ -150,8 +150,8 @@ export function SlackInstalledPage() {
     );
   }, []);
   const helixBack = (
-    <ButtonLink size="sm" variant="primary" to={paths.settings("slack")}>
-      Open Settings › Slack
+    <ButtonLink size="sm" variant="primary" to={paths.dataCategory("slack")}>
+      Open Connectors › Slack
     </ButtonLink>
   );
   return (
@@ -201,7 +201,7 @@ export function SlackInstalledPage() {
         <EmptyState
           icon={MessageSquare}
           title="Nothing to finish here"
-          text={`This tab didn’t add Helix Foundry to Slack, or it was finished already. Add it from Settings › Slack. ${LOCAL_WAY_BACK}`}
+          text={`This tab didn’t add Helix Foundry to Slack, or it was finished already. Add it from Connectors › Slack. ${LOCAL_WAY_BACK}`}
           action={helixBack}
         />
       )}

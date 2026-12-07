@@ -10,8 +10,7 @@ export type SettingsTab =
   | "apps"
   | "billing"
   | "enrichment"
-  | "sharing"
-  | "slack";
+  | "sharing";
 
 export const workspacePaths = {
   settings: (tab?: SettingsTab) => "/settings" + (tab ? "/" + tab : ""),

@@ -847,12 +847,29 @@ export const file = (name: string, text: string | Buffer) => ({
   buffer: Buffer.isBuffer(text) ? text : Buffer.from(text, "utf8"),
 });
 
-/** The Data explorer, beside every Data page. */
+/**
+ * Where data is added: the new-connector pages (the kinds, a kind's form)
+ * or, from an ontology's wizard and Generate, their dialog; a dialog over
+ * them while one is open.
+ */
+export const addData = (page: Page) =>
+  page.locator("dialog[open], .hf-page .dc-picker, .dc-connect-page").last();
+/**
+ * Picks a kind to add: a link on the new-connector page, a button in the
+ * wizard's dialog.
+ */
+export const pickKind = (page: Page, name: string) =>
+  addData(page)
+    .getByRole("link", { name, exact: true })
+    .or(addData(page).getByRole("button", { name, exact: true }))
+    .click();
+
+/** The Connectors panel, beside every Connectors page. */
 export const explorer = (page: Page) =>
-  page.getByRole("complementary", { name: "Connectors explorer" });
-/** The Data explorer's tree. */
+  page.getByRole("complementary", { name: "Connectors" });
+/** The Documents panel's tree, beside the Documents pages. */
 export const dataTree = (page: Page) =>
-  explorer(page).getByRole("tree", { name: "Connectors" });
+  explorer(page).getByRole("tree", { name: "Documents" });
 
 /**
  * The card of an upload, in the explorer's or the Data page's uploads
@@ -862,17 +879,17 @@ export const uploadCard = (page: Page, name: string) =>
   page.getByRole("list", { name: "Uploads" }).getByRole("listitem", { name });
 
 /**
- * Uploads files from the Data explorer: into `set` with its row's button,
+ * Uploads files from the Documents panel: into `set` with its row's button,
  * else with Upload documents (the default set, General), and waits for
- * each to end. Opens /data unless a Data page is open.
+ * each to end. Opens /data/documents unless a Documents page is open.
  */
 export async function uploadInData(
   page: Page,
   files: ReturnType<typeof file>[],
   set?: string,
 ) {
-  if (!new URL(page.url(), "http://x").pathname.startsWith("/data"))
-    await page.goto("/data");
+  if (!new URL(page.url(), "http://x").pathname.startsWith("/data/documents"))
+    await page.goto("/data/documents");
   const chooser = page.waitForEvent("filechooser");
   await (
     set

@@ -94,10 +94,13 @@ test("walks a new workspace through the sample company, from its database to Ask
 
   // One Acme Corp database in Data, and one set of its documents.
   await page.goto("/data");
-  await expect(explorer(page).getByText("Acme Corp sample")).toBeVisible();
   await expect(
-    explorer(page).getByText("Acme Corp", { exact: true }),
+    page
+      .getByRole("grid", { name: "Connections" })
+      .getByText("Acme Corp", { exact: true }),
   ).toHaveCount(1);
+  await page.goto("/data/documents");
+  await expect(explorer(page).getByText("Acme Corp sample")).toBeVisible();
 });
 
 test("holds a question asked while the sample loads, asks it the moment it is ready and opens its answer", async ({
@@ -211,10 +214,13 @@ test("says it is sample data, and its link back to the tour shows every step don
   // The only ontology: the banner is on every page, and there is one of
   // everything.
   await page.goto("/data");
-  await expect(explorer(page).getByText("Acme Corp sample")).toBeVisible();
   await expect(
-    explorer(page).getByText("Acme Corp", { exact: true }),
+    page
+      .getByRole("grid", { name: "Connections" })
+      .getByText("Acme Corp", { exact: true }),
   ).toHaveCount(1);
+  await page.goto("/data/documents");
+  await expect(explorer(page).getByText("Acme Corp sample")).toBeVisible();
   // The sample isn't the workspace's own ontology: creating one comes first.
   await page.goto("/ask");
   await expect(page).toHaveURL(/\/ask\/[^/]+$/);
@@ -449,7 +455,9 @@ test("keeps the sample's data out of an ontology of the user's own", async ({
   // upload sent to it from its own row.
   await page.goto("/data");
   await expect(
-    explorer(page).getByText("Acme Corp", { exact: true }),
+    page
+      .getByRole("grid", { name: "Connections" })
+      .getByText("Acme Corp", { exact: true }),
   ).toHaveCount(1);
   await uploadInData(page, [file("extra.md", "# Extra\n")], "Acme Corp sample");
   await expect(uploadCard(page, "extra.md")).toContainText(

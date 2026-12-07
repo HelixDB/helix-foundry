@@ -191,12 +191,13 @@ const LINKABLE = new RegExp(
       `/ask(?:/${SEG})?`,
       `/dashboards(?:/${SEG})?`,
       `/workflows(?:/${SEG}(?:/runs/${SEG})?)?`,
-      `/data(?:/documents/${SEG}|/connections/${SEG})?`,
+      `/data(?:/documents(?:/${SEG})?|/connections/${SEG}|/databases|/applications|/slack|/new(?:/[a-z][a-z0-9_]{0,31})?)?`,
       "/settings(?:/(?:ai|members|access|billing|enrichment))?",
     ].join("|") +
     ")$",
 );
-// A connector kind, in the link helix_foundry_connect gives (/data?add=<kind>).
+// A connector kind, in the link helix_foundry_connect gives (/data?add=<kind>,
+// whose page is /data/new/<kind>).
 const KIND = /^[a-z][a-z0-9_]{0,31}$/;
 const CANDIDATE =
   /https?:\/\/[^\s<>"'`]+|(?<![\w/])\/(?:ontology|explore|ask|dashboards|workflows|data|settings)(?:[/?#][^\s<>"'`]*)?/g;
@@ -204,13 +205,15 @@ const TRAILING = /[.,;:!?)\]'"]+$/;
 
 /**
  * Where a link of the model's text goes in this app: a page LINKABLE
- * names, with only the query it may carry (a view's `load=<id>`, the
- * connect link's `add=<kind>` on /data) and no hash; undefined for any
- * other. So text can't switch the person's workspace (`?workspace=`), open
- * a dialog (`?new-load=1`) or pack words into a path.
+ * names, with only the query it may carry (a view's `load=<id>`) and no
+ * hash; the connect link's /data?add=<kind> is its form's page,
+ * /data/new/<kind>. Undefined for any other. So text can't switch the
+ * person's workspace (`?workspace=`), open a dialog (`?new-load=1`) or
+ * pack words into a path.
  *
  * @example
  * inAppPath(new URL("https://f.example/explore/o_1?load=l_2&workspace=w")); // "/explore/o_1?load=l_2"
+ * inAppPath(new URL("https://f.example/data?add=slack&workspace=w")); // "/data/new/slack"
  * inAppPath(new URL("https://f.example/ontology/sample")); // undefined
  */
 export function inAppPath(url: URL): string | undefined {
@@ -219,8 +222,8 @@ export function inAppPath(url: URL): string | undefined {
   const q = new URLSearchParams(),
     load = url.searchParams.get("load") ?? "",
     add = url.searchParams.get("add") ?? "";
+  if (path === "/data" && KIND.test(add)) return `/data/new/${add}`;
   if (/^\/(explore|ask)\//.test(path) && ID.test(load)) q.set("load", load);
-  if (path === "/data" && KIND.test(add)) q.set("add", add);
   return path + (q.size ? "?" + q : "");
 }
 
@@ -2327,7 +2330,7 @@ export function resultLink(
       );
     case "create_document_set":
     case "update_document_set":
-      return on(dataPaths.connections(), "Open Data");
+      return on(dataPaths.dataDocuments(), "Open Documents");
     case "move_document": {
       const doc = isRecord(result.document)
         ? ids(result.document.id)
@@ -2383,11 +2386,12 @@ export const payloadText = (a: FoundryAgentAction) => {
 /**
  * The form a connect step links: helix_foundry_connect's `/data?add=<kind>`
  * (its address is the site's, its workspace the thread's), as this app's
- * path; undefined for any other step, or an address that isn't that form.
+ * path, the kind's form's page; undefined for any other step, or an address
+ * that isn't that form.
  *
  * @example
  * connectLink({ id: "t", name: "helix_foundry_connect", input: {}, result: { kind: "returned", output: { url: "https://f.example/data?add=slack&workspace=ws_1", display_name: "Slack" }, truncated: false } });
- * // { to: "/data?add=slack", name: "Slack" }
+ * // { to: "/data/new/slack", name: "Slack" }
  */
 export function connectLink(
   step: AgentStep,
@@ -2399,7 +2403,7 @@ export function connectLink(
   if (!url || !/^https?:$/.test(url.protocol) || url.pathname !== "/data")
     return undefined;
   const to = inAppPath(url);
-  if (!to?.startsWith("/data?add=")) return undefined;
+  if (!to?.startsWith("/data/new/")) return undefined;
   const kind = url.searchParams.get("add")!;
   return {
     to,

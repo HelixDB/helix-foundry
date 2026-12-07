@@ -271,7 +271,7 @@ describe("Helix's answer back on the local install", () => {
         NOW,
       ),
     ).toBe(true);
-    expect(replace).toHaveBeenCalledWith("/settings/slack");
+    expect(replace).toHaveBeenCalledWith("/data/slack");
     expect(
       readSlackReturn(storage, ["relay_return", "relay_error"], NOW),
     ).toEqual({ kind: "relay_return", code: "c1", state: STATE, at: NOW });
@@ -299,7 +299,7 @@ describe("Helix's answer back on the local install", () => {
         captureSlackReturn(at("/settings/slack", search), storage, replace),
         search,
       ).toBe(false);
-      expect(replace).toHaveBeenLastCalledWith("/settings/slack");
+      expect(replace).toHaveBeenLastCalledWith("/data/slack");
       expect(
         readSlackReturn(storage, ["relay_return", "relay_error"], NOW),
       ).toBeNull();
@@ -399,7 +399,7 @@ describe("the boot script in <head>", () => {
     expect(back.history.replaceState).toHaveBeenCalledWith(
       { idx: 1 },
       "",
-      "/settings/slack",
+      "/data/slack",
     );
     expect(readSlackReturn(back.storage, "relay_return")?.code).toBe("c1");
   });
@@ -416,7 +416,7 @@ describe("anything else", () => {
     const storage = new Memory(),
       replace = vi.fn();
     for (const url of [
-      // Settings › Slack's own links: no code, state or error.
+      // A plain visit to the old address: no code, state or error.
       at("/settings/slack", "?workspace=ws_acme", `#t=${TOKEN}`),
       at("/settings/slack"),
       at("/slack/linked", "", `#t=${TOKEN}`),

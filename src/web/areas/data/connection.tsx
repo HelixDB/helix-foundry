@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Table2,
   Trash2,
+  TriangleAlert,
 } from "lucide-react";
 import { LOCAL } from "../../../shared/deployment";
 import type { Connector, ConnectorSync } from "../../../shared/wfe";
@@ -27,6 +28,7 @@ import {
   Button,
   ButtonLink,
   ConfirmDialog,
+  Dialog,
   DataGrid,
   DropdownMenu,
   EmptyState,
@@ -52,7 +54,6 @@ import { readersText } from "../documents/model";
 import { useOntologyNames } from "../documents/sets";
 import { Callout } from "../ontology/parts";
 import { ProGate } from "../workspace/pro-gate";
-import { Modal } from "./connect-data";
 import { ConnectionForm } from "./connection-form";
 import { EventSourcePage } from "./event-source-page";
 import { GatewaySetup, GatewaySourceForm } from "./gateway-source";
@@ -85,8 +86,10 @@ import {
   readsThroughApp,
   sourceSummary,
   syncBadge,
+  syncDuration,
 } from "./model";
 import { SlackNotices, SlackStatusLine } from "./slack-status";
+import { SyncDetailDialog } from "./sync-detail";
 import { useAccessCheck } from "../workspace/access-guard";
 import {
   AccountNotices,
@@ -98,21 +101,9 @@ import { accountLine, needsSignIn } from "./sign-ins";
 
 const crumbs = [{ label: "Connectors", to: paths.data() }];
 // The kit's grid widens every column to its widest one, so the sync history
-// gives all four the same width: together they fill the panel at 1440px.
-const COL = 170;
-
-// How long a finished sync ran: "4s", "2m 5s", "1h 3m".
-function duration(s: ConnectorSync) {
-  const from = Date.parse(s.startedAt || s.createdAt || ""),
-    to = Date.parse(s.finishedAt || "");
-  if (Number.isNaN(from) || Number.isNaN(to)) return "—";
-  const secs = Math.max(0, Math.round((to - from) / 1000));
-  return secs < 60
-    ? `${secs}s`
-    : secs < 3600
-      ? `${Math.floor(secs / 60)}m ${secs % 60}s`
-      : `${Math.floor(secs / 3600)}h ${Math.floor((secs % 3600) / 60)}m`;
-}
+// gives all four the same width: together they fill the panel at 1440px,
+// beside the Connectors panel.
+const COL = 120;
 
 // What a connector's settings say, never its credential: one connected by
 // signing in says whose access it reads with instead, and for GitHub where
@@ -453,7 +444,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
   const [editing, setEditing] = useState<"settings" | "credential" | null>(
       null,
     ),
-    [deleting, setDeleting] = useState<"confirm" | "pending" | null>(null);
+    [deleting, setDeleting] = useState<"confirm" | "pending" | null>(null),
+    // The sync whose details are open (a Recent syncs row, or the failure's
+    // Details), read live from the history or the polled sync.
+    [shownSync, setShownSync] = useState<string | null>(null);
   // Who would stop reading through source grants, asked before it goes.
   const access = useAccessCheck();
   useEffect(() => {
@@ -512,6 +506,10 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
     );
   const c = connector.data.connector;
   if (isEventSource(c.kind)) return <EventSourcePage source={c} />;
+  const shown =
+    shownSync === current?.id
+      ? current
+      : syncs.data?.syncs?.find((r) => r.id === shownSync);
   const name = c.name || connectorLabel(c.kind),
     // Nothing syncs while its account needs signing in again.
     broken = needsSignIn(c),
@@ -699,9 +697,49 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         !installAfterSync &&
         // What keeps Slack's app from reading says it already.
         !(pushed && c.slackStatus?.state !== "SLACK_FEED_STATE_LIVE") && (
-          <p role="alert" className="error-box dc-sync-error">
-            <strong>The last sync failed.</strong> {current.error}
-          </p>
+          <div className="dc-sync-failed">
+            <Callout
+              icon={TriangleAlert}
+              tone="danger"
+              title={`The last sync failed${current.finishedAt ? ` ${formatRelative(current.finishedAt)}` : ""}`}
+              text={<span className="dc-error-text">{current.error}</span>}
+            >
+              <span className="dc-callout-actions">
+                {manage && !pushed && !gated && (
+                  <Button
+                    size="sm"
+                    icon={RefreshCw}
+                    pending={action.pending}
+                    disabled={live}
+                    onClick={() =>
+                      action.run(
+                        () => syncConnector(id, c.id, "connection"),
+                        "Sync queued",
+                      )
+                    }
+                  >
+                    Sync now
+                  </Button>
+                )}
+                {manage && isKnownKind(c.kind) && (
+                  <Button
+                    size="sm"
+                    icon={Pencil}
+                    onClick={() => setEditing("settings")}
+                  >
+                    Edit connection
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setShownSync(current.id)}
+                >
+                  Sync details
+                </Button>
+              </span>
+            </Callout>
+          </div>
         )}
       <div className="dc-connection-grid">
         <Panel title="Recent syncs" padded={false}>
@@ -710,6 +748,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
             loading={syncs.isPending}
             rows={syncs.data?.syncs || []}
             getRowKey={(r) => r.id}
+            onRowClick={(r) => setShownSync(r.id)}
             maxHeight={360}
             emptyText="No syncs yet."
             columns={[
@@ -755,7 +794,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   const text =
                     r.error ||
                     [
-                      r.finishedAt && `Took ${duration(r)}`,
+                      r.finishedAt && `Took ${syncDuration(r)}`,
                       (r.attempts || 0) > 1 && `${r.attempts} attempts`,
                     ]
                       .filter(Boolean)
@@ -871,8 +910,12 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         </Section>
       )}
       {editing && isGatewaySource(c.kind) && (
-        <Modal title={`Edit ${name}`} onClose={() => setEditing(null)}>
-          <div className="pad connection-dialog">
+        <Dialog
+          title={`Edit ${name}`}
+          size="lg"
+          onClose={() => setEditing(null)}
+        >
+          <div className="dc-connect-form">
             <GatewaySourceForm
               connector={c}
               onDone={async (_, message) => {
@@ -882,14 +925,18 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
               }}
             />
           </div>
-        </Modal>
+        </Dialog>
       )}
       {editing &&
         isKnownKind(c.kind) &&
         !isEventSource(c.kind) &&
         !isGatewaySource(c.kind) && (
-          <Modal title={`Edit ${name}`} onClose={() => setEditing(null)}>
-            <div className="pad connection-dialog">
+          <Dialog
+            title={`Edit ${name}`}
+            size="lg"
+            onClose={() => setEditing(null)}
+          >
+            <div className="dc-connect-form">
               {/* The kind's S3 setup decides the form's access choices, and
                 Slack's whether it may read through Helix's app, so those
                 forms wait for the kinds. */}
@@ -916,8 +963,11 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                 <Loading />
               )}
             </div>
-          </Modal>
+          </Dialog>
         )}
+      {shown && (
+        <SyncDetailDialog sync={shown} onClose={() => setShownSync(null)} />
+      )}
       {deleting && (
         <ConfirmDialog
           title={`Delete ${name}?`}

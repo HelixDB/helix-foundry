@@ -668,7 +668,7 @@ export type GranolaConnectorConfig = {
 };
 /**
  * v1SlackAppCredential: read through the workspace's install of Helix's
- * Slack app (Settings › Slack). noticeVersion is the storage notice the
+ * Slack app (Connectors › Slack). noticeVersion is the storage notice the
  * owner or admin binding it accepted (SlackConnectorSetup.noticeVersion),
  * required to bind; a response carries the one accepted. now, on an update
  * of a connection switching from its token (slackStatus.switching): read
@@ -2415,30 +2415,6 @@ export type DocumentSetResponse = { set: FoundryDocumentSet };
 
 /** helixwfev1DeleteFoundryDocumentSetResponse: empty. */
 export type DeleteDocumentSetResponse = Record<string, never>;
-
-// ---------------------------------------------------------------- Data: layout
-// GET and PUT /v1/workspaces/{workspaceId}/foundry/data-layout: how the
-// workspace's Data tree is arranged, one JSON object per workspace. The
-// backend stores it as it is, beyond requiring an object of at most 64 KiB
-// as protojson writes it; the site owns its shape
-// (src/web/areas/data/layout.ts). `revision` counts writes: a PUT names the
-// revision it read, and FAILED_PRECONDITION means another write came first,
-// a first write at "0" included. Reading needs workspace.read, writing
-// workspace.connectors.manage.
-
-/** helixwfev1FoundryDataLayoutResponse: GET and PUT. {} and "0" before the first write. */
-export type DataLayoutResponse = {
-  layout?: Record<string, unknown> | null;
-  // int64: how many writes it has had.
-  revision?: string;
-};
-
-/** v1WfeServicePutFoundryDataLayoutBody: PUT .../data-layout. */
-export type PutDataLayoutRequest = {
-  layout: Record<string, unknown>;
-  // int64: the revision read.
-  expectedRevision: string;
-};
 
 // ---------------------------------------------------------------- Ontology: company research
 // POST /v1/workspaces/{workspaceId}/foundry/company-research reads a
@@ -6405,10 +6381,10 @@ export type FoundrySlack = {
 export type FoundrySlackResponse = {
   slack?: FoundrySlack;
   // :finish-install's: the site path the install was started from
-  // (StartFoundrySlackInstallRequest.returnPath); empty for Settings › Slack.
+  // (StartFoundrySlackInstallRequest.returnPath); empty for Connectors › Slack.
   returnPath?: string;
   // :finish-install's, for an install a linked local install started: its
-  // own Settings › Slack, an http://localhost or 127.0.0.1 URL, where the
+  // own Connectors › Slack, an http://localhost or 127.0.0.1 URL, where the
   // site sends the browser instead.
   returnTo?: string;
 };
@@ -6444,7 +6420,7 @@ export type StartFoundrySlackInstallResponse = { authorizeUrl?: string };
  * FOUNDRY_SLACK_SCOPES, FOUNDRY_SLACK_REFUSED, FOUNDRY_SLACK_TEAM_TAKEN,
  * FOUNDRY_SLACK_DISCONNECTING, FOUNDRY_SLACK_INSTALLED. Every refusal past
  * the state of an install a linked local install started carries that
- * install's Settings › Slack as its ErrorInfo's metadata `return_to` (one
+ * install's Connectors › Slack as its ErrorInfo's metadata `return_to` (one
  * of no reason of its own: FOUNDRY_SLACK_INSTALL_FAILED). The same Slack
  * workspace again is a reinstall, which keeps its links.
  */
@@ -6547,7 +6523,7 @@ export type FoundrySlackLinkResponse = { link?: FoundrySlackLink };
  * FoundryServiceAuthorizeFoundryRelayLinkBody: POST
  * .../foundry/relay-links:authorize, from Helix's /relay/link page. state is
  * the install's own (16 to 256 URL-safe characters), codeChallenge its PKCE
- * S256 challenge, redirectUri its Settings › Slack
+ * S256 challenge, redirectUri its Connectors › Slack
  * (http://localhost[:port]/settings/slack or http://127.0.0.1[:port]/...),
  * name its name (1 to 128 bytes). FAILED_PRECONDITION
  * FOUNDRY_SLACK_NOT_OFFERED off the install list.
@@ -6621,7 +6597,7 @@ export type StartFoundryRelayLinkResponse = { authorizeUrl?: string };
 
 /**
  * FoundryServiceCompleteFoundryRelayLinkBody: what Helix handed back to
- * Settings › Slack. FAILED_PRECONDITION FOUNDRY_RELAY_LINK_EXPIRED for a
+ * Connectors › Slack. FAILED_PRECONDITION FOUNDRY_RELAY_LINK_EXPIRED for a
  * state unknown, spent or expired.
  */
 export type CompleteFoundryRelayLinkRequest = { code: string; state: string };

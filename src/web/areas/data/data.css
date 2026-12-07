@@ -133,8 +133,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The explorer: its head, filter and notes over the tree, on the sidebar's
-   surface. The head stays in view while the tree scrolls. */
+/* The Documents panel (documents-tree.tsx): the way back, its head, filter
+   and notes over the tree, on the sidebar's surface. The head stays in view
+   while the tree scrolls. */
 .dx {
   display: flex;
   flex-direction: column;
@@ -150,15 +151,6 @@
   min-height: 48px;
   padding: 10px 8px 6px 14px;
   background: var(--hf-sidebar);
-}
-.dx-head h2 {
-  flex: 1;
-  margin: 0;
-  color: var(--hf-text);
-  font-family: var(--hf-font-sans);
-  font-size: var(--hf-text-md);
-  font-weight: 600;
-  letter-spacing: 0;
 }
 .dx-actions {
   display: flex;
@@ -211,18 +203,13 @@
 /* The tree, as in an IDE: rows of 28px, indented a step per level with a
    guide line under each folder's chevron, so the whole row lights up on
    hover and for the page open (the sidebar's colors). A row's actions show
-   over its end while it is hovered or has the focus. A grip sits in the
-   indent left of the chevron, so the tree leaves room for it while it can
-   be arranged. */
+   over its end while it is hovered or has the focus. */
 .dt-tree {
   --dt-indent: 14px;
   --dt-gutter: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
-}
-.dt-tree.is-arranging {
-  --dt-gutter: 20px;
 }
 .dt-group {
   margin: 0;
@@ -304,25 +291,9 @@
   flex: none;
   width: 14px;
 }
-/* A connection's chevron sits over the link its name spreads across the
-   row, so a click on it opens the connection here, not its page. */
-.dt-toggle {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 14px;
-  height: 20px;
-  cursor: pointer;
-}
-.dt-toggle:hover .dt-chevron {
-  color: var(--hf-text);
-}
-/* A connection's logo reads larger than its row's text, in its row and in
-   the copy that follows a drag: a 20px box, its glyph filling more of it than
-   the kit's (a wordmark already does). */
-:is(.dt-row, .dt-drag) > .hf-logo :is(img, svg) {
+/* A connection's set's logo reads larger than its row's text: its glyph
+   fills more of its box than the kit's (a wordmark already does). */
+.dt-row > .hf-logo :is(img, svg) {
   width: 88%;
   height: 88%;
 }
@@ -463,82 +434,11 @@
   outline: 1.5px dashed var(--hf-accent);
   outline-offset: -1px;
 }
-/* A row's grip: hidden until the row is hovered or it has the focus; it
-   drags the row, and a click opens its menu. A row being dragged fades. */
-.dt-row > .dt-grip {
-  position: absolute;
-  top: 50%;
-  left: calc(
-    var(--dt-gutter) + (var(--dt-level) - 1) * var(--dt-indent) - 18px
-  );
-  z-index: 1;
-  display: inline-flex;
-  transform: translateY(-50%);
-}
-.dt-grip-button {
-  justify-content: center;
-  width: 16px;
-  height: 22px;
-  padding: 0;
-  border-radius: var(--hf-radius-sm);
-  color: var(--hf-muted);
-  opacity: 0;
-  cursor: grab;
-  transition: opacity 0.15s;
-}
-.dt-grip-icon {
-  display: inline-flex;
-}
-.dt-row:hover .dt-grip-button,
-.dt-grip-button:focus-visible,
-.dt-grip-button[aria-expanded="true"] {
-  opacity: 1;
-}
-.dt-grip-button:hover,
-.dt-grip-button[aria-expanded="true"] {
-  background: var(--hf-sunken);
-  color: var(--hf-text);
-}
-.dt-grip-button:focus-visible {
-  outline: 2px solid var(--hf-focus);
-  outline-offset: 1px;
-}
-@media (hover: none) {
-  .dt-grip-button {
-    opacity: 0.55;
-  }
-}
-.dt-tree .is-dragging {
-  opacity: 0.4;
-}
-.dt-drag {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: max-content;
-  max-width: 260px;
-  min-height: 30px;
-  padding: 4px 12px 4px 8px;
-  border: 1px solid var(--hf-border-strong);
-  border-radius: var(--hf-radius-sm);
-  background: var(--hf-raised);
-  box-shadow: var(--hf-shadow-2);
-  color: var(--hf-text);
-  font-size: var(--hf-text-base);
-  cursor: grabbing;
-}
-.dt-drag .dt-name {
-  font-weight: 600;
-}
-/* A folder's copy has no icon, so its name sits as far from either end. */
-.dt-drag > .dt-name:first-child {
-  padding-left: 4px;
-}
 
-/* The Data page: the connections' grid, and the document sets as a list
-   on the Datasets card's surface. A set a drag of files would land in
-   lights up as in the explorer; the list does when only connections' sets
-   are in it, as the first upload makes General. */
+/* The Connectors pages' grid, and the Documents page's sets as a list on
+   the Datasets card's surface. A set a drag of files would land in lights
+   up as in the panel's tree; the list does when only connections' sets are
+   in it, as the first upload makes General. */
 .dt-page {
   min-height: 100%;
 }
@@ -620,7 +520,7 @@
   color: var(--hf-muted);
   font-size: inherit;
 }
-.dc-sync-error,
+.dc-sync-failed,
 .dc-pro-gate {
   margin-bottom: var(--hf-space-2);
 }
@@ -954,40 +854,16 @@
   font-size: var(--hf-text-sm);
 }
 
-/* The picker after a connect (connect-data.tsx Connected): the connection
-   made, then Add another source or Open it. */
-.dc-connected {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  gap: var(--hf-space-3);
-  padding: var(--hf-space-3);
-  border: 1px solid color-mix(in srgb, var(--hf-success) 40%, var(--hf-border));
-  border-radius: var(--hf-radius);
-  background: var(--hf-success-soft);
-}
-.dc-connected-text {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  color: var(--hf-text);
-}
-.dc-connected-text span {
-  color: var(--hf-text-2);
-  font-size: var(--hf-text-sm);
-}
-.dc-connected-actions {
+/* Request a connector (request-connector.tsx): under the picker's kinds,
+   its form in a dialog. */
+.dc-request-line {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  grid-column: 1 / -1;
-}
-
-/* Request a connector (request-connector.tsx): under the picker's kinds,
-   and its form in the picker's place or a dialog. */
-.dc-request-line {
-  margin: 0;
+  align-items: center;
+  gap: 4px 8px;
+  margin: var(--hf-space-4) 0 0;
+  padding-top: var(--hf-space-3);
+  border-top: 1px solid var(--hf-border);
   color: var(--hf-text-2);
   font-size: var(--hf-text-sm);
 }
@@ -998,4 +874,264 @@
 }
 .dc-request .hf-form-actions {
   margin-top: var(--hf-space-3);
+}
+
+/* Kinds to add (connect-data.tsx KindTile): a tile each, its logo, name,
+   what it reads and how many the workspace has, and a Pro tag at its end.
+   The overview's are compact: no description. A tile lights up as a row
+   does. */
+.dc-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: var(--hf-space-2);
+}
+.dc-tiles {
+  grid-auto-rows: 1fr;
+}
+.dc-tiles--compact {
+  grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
+}
+.dc-tiles > [role="listitem"] {
+  display: grid;
+  min-width: 0;
+}
+.dc-tile {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 12px;
+  width: 100%;
+  min-height: 84px;
+  padding: 14px;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius-lg);
+  background: var(--hf-raised);
+  color: var(--hf-text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    border-color var(--hf-duration) var(--hf-ease),
+    background var(--hf-duration) var(--hf-ease);
+}
+.dc-tile:hover {
+  border-color: var(--hf-border-strong);
+  background: var(--hf-hover);
+}
+.dc-tile:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: 2px;
+}
+.dc-tile--compact {
+  align-items: center;
+  min-height: 52px;
+  padding: 10px 12px;
+}
+.dc-tile-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.dc-tile-text strong {
+  overflow: hidden;
+  font-size: var(--hf-text-base);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dc-tile-description {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+  line-height: 1.45;
+}
+.dc-tile-tags {
+  display: flex;
+  align-items: center;
+  grid-column: 3;
+  grid-row: 1;
+}
+.dc-tile-count {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The new-connector picker: its search, then a group of tiles each. */
+.dc-picker {
+  display: grid;
+  gap: var(--hf-space-4);
+}
+.dc-picker-search.hf-search {
+  max-width: 420px;
+}
+.dc-picker-group {
+  display: grid;
+  gap: var(--hf-space-2);
+}
+.dc-picker-group h2 {
+  margin: 0;
+  color: var(--hf-text-2);
+  font-family: var(--hf-font-sans);
+  font-size: var(--hf-text-sm);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.dc-picker .dc-request-line {
+  margin-top: 0;
+}
+
+/* A kind's form: its page (new-connector.tsx), and the dialogs that add or
+   edit a connection in place. */
+.dc-connect-form .form-grid,
+.dc-connect-page .form-grid {
+  margin-top: 0;
+}
+:is(.dc-connect-form, .dc-connect-page) pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dc-connect-back {
+  margin: 0 0 var(--hf-space-2) -8px;
+}
+.dc-search.hf-search {
+  max-width: 360px;
+  margin-bottom: var(--hf-space-2);
+}
+
+/* A failed sync: its whole message, then what to do. */
+.dc-error-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.dc-callout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--hf-space-2);
+}
+.dc-sync-detail-error {
+  display: grid;
+  gap: 6px;
+  margin-top: var(--hf-space-3);
+}
+.dc-sync-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dc-sync-detail-error pre {
+  max-height: 280px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--hf-border);
+  border-radius: var(--hf-radius);
+  background: var(--hf-sunken);
+  color: var(--hf-text);
+  font-family: var(--hf-font-mono);
+  font-size: var(--hf-text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* The Connectors panel (panel.tsx): the section's pages, the page open on
+   the sidebar's selected colour. The Documents panel's way back is the
+   same row. */
+.dp-nav ul {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+}
+.dp-link,
+.dx-back {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--hf-radius-sm);
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-base);
+  text-decoration: none;
+}
+.dp-link svg,
+.dx-back svg {
+  flex: none;
+  color: var(--hf-muted);
+}
+.dp-link:hover,
+.dx-back:hover {
+  background: var(--hf-hover);
+  color: var(--hf-text);
+}
+.dp-link[aria-current] {
+  background: var(--hf-selected);
+  color: var(--hf-text);
+  font-weight: 600;
+}
+.dp-link[aria-current] svg {
+  color: var(--hf-text);
+}
+.dp-link:focus-visible,
+.dx-back:focus-visible,
+.dx-title:focus-visible {
+  outline: 2px solid var(--hf-focus);
+  outline-offset: -2px;
+}
+.dp-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dp-count {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.dx-back {
+  margin: 8px 8px 0;
+  gap: 4px;
+  padding-left: 6px;
+}
+.dx-title {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border-radius: var(--hf-radius-sm);
+  color: var(--hf-text);
+  font-size: var(--hf-text-md);
+  font-weight: 600;
+  text-decoration: none;
+}
+.dx-title svg {
+  color: var(--hf-muted);
+}
+.dx-title:hover,
+.dx-title[aria-current] {
+  background: var(--hf-hover);
+}
+.dx-none.is-over {
+  outline: 1.5px dashed var(--hf-accent);
+  outline-offset: 4px;
+}
+
+/* Founder in Slack (../workspace/slack.tsx): its panels, a step apart, as
+   on a settings page. */
+.dc-slack-app {
+  display: grid;
+  gap: var(--hf-space-2);
 }

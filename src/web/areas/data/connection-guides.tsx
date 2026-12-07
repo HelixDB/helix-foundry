@@ -329,7 +329,7 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
   ),
   slack: (form) =>
     form.kind === "slack" && form.credential === "app" ? (
-      // Helix's own Slack app, added in Settings › Slack.
+      // Helix's own Slack app, added in Connectors › Slack.
       <p>
         Helix Foundry reads the channels you invite it to (
         <code>/invite @Helix Foundry</code>), public or private, never direct

@@ -4,19 +4,45 @@
 import "../ontology/ontology.css";
 import "../documents/documents.css";
 import "./data.css";
-import { Route, Routes, useParams } from "react-router-dom";
+import {
+  Navigate,
+  Route,
+  Routes,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
+import { paths } from "../../paths";
 import { NotFound } from "../../shell/ErrorBoundary";
 import { ConnectCallbackPage } from "./connect-callback";
 import { ConnectGitHubPage } from "./github-install-step";
 import { ConnectionDetail } from "./connection";
 import { DataDocumentPage } from "./document";
-import { DataOverview } from "./overview";
+import { DocumentsPage } from "./documents-page";
+import { NewConnectionPage, NewConnectorPage } from "./new-connector";
+import { isKnownKind } from "./model";
+import { ConnectorsPage } from "./overview";
+import { SlackPage } from "./slack-page";
 import { SyncedTablePage } from "./table";
 
-// /data (?add=1 opens the connector picker): the workspace's data at a
-// glance
+// /data: every connection. The Helix MCP's connector links (?add=<kind>,
+// with the sign-in an agent started: &sign_in=<id>; ?add=1, or a kind
+// this build doesn't know, for any kind) open the new-connector pages in
+// its place.
 export function DataHome() {
-  return <DataOverview />;
+  const [params] = useSearchParams(),
+    add = params.get("add");
+  if (add)
+    return (
+      <Navigate
+        to={
+          isKnownKind(add)
+            ? paths.newConnector(add, params.get("sign_in"))
+            : paths.newConnector()
+        }
+        replace
+      />
+    );
+  return <ConnectorsPage />;
 }
 // /data/connections/:connectorId
 export function ConnectionPage() {
@@ -50,17 +76,29 @@ export function ConnectGitHub() {
   return <ConnectGitHubPage />;
 }
 // /data/*: the Data area's route table (main.tsx delegates the whole
-// prefix). The Data explorer is the section's panel beside the sidebar
-// (shell.ts), outside these routes.
+// prefix). The section's panel (./panel.tsx) sits beside the sidebar,
+// outside these routes.
 export function DataRoutes() {
   return (
     <Routes>
       <Route index element={<DataHome />} />
+      <Route
+        path="databases"
+        element={<ConnectorsPage key="databases" category="databases" />}
+      />
+      <Route
+        path="applications"
+        element={<ConnectorsPage key="applications" category="applications" />}
+      />
+      <Route path="slack" element={<SlackPage />} />
+      <Route path="new" element={<NewConnectorPage />} />
+      <Route path="new/:kind" element={<NewConnectionPage />} />
       <Route path="connections/:connectorId" element={<ConnectionPage />} />
       <Route
         path="connections/:connectorId/tables/:table"
         element={<TablePage />}
       />
+      <Route path="documents" element={<DocumentsPage />} />
       <Route path="documents/:documentId" element={<DocumentPage />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

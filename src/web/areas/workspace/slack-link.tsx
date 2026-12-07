@@ -68,8 +68,8 @@ export function SlackLinkPage() {
     }
   };
   const settings = (
-    <ButtonLink size="sm" to={paths.settings("slack")}>
-      Open Settings › Slack
+    <ButtonLink size="sm" to={paths.dataCategory("slack")}>
+      Open Connectors › Slack
     </ButtonLink>
   );
   const body = linked ? (
@@ -130,7 +130,7 @@ export function SlackLinkPage() {
             </p>
             <p className="wk-note">
               {LOCAL
-                ? "Helix Foundry then answers that Slack account as you, and it may approve changes from Slack while Settings › Slack allows it."
+                ? "Helix Foundry then answers that Slack account as you, and it may approve changes from Slack while Connectors › Slack allows it."
                 : "Helix Foundry then answers that Slack account as you, with what you can see and do in Foundry."}
             </p>
             {refusal && (
@@ -153,7 +153,7 @@ export function SlackLinkPage() {
                 Link
               </Button>
               <ButtonLink
-                to={paths.settings("slack")}
+                to={paths.dataCategory("slack")}
                 onClick={() => clearSlackReturn(tabStorage())}
               >
                 Cancel

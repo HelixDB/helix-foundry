@@ -93,7 +93,7 @@ function Usage({ workspaceId }: { workspaceId: string }) {
 
 // The signed-in user in the sidebar's footer: the workspace's settings,
 // members and plan (only the plan while it is onboarding), this month's AI
-// usage, the theme, and sign out; a grantee's only Settings › Slack (hosted:
+// usage, the theme, and sign out; a grantee's only Connectors › Slack (hosted:
 // its install and their own link), the theme and sign out. A local build has
 // only its settings and the theme: it bills nothing.
 export function AccountMenu({
@@ -155,7 +155,7 @@ export function AccountMenu({
         </MenuItem>
       )}
       {!LOCAL && grantee && (
-        <MenuItem icon={MessageSquare} to={paths.settings("slack")}>
+        <MenuItem icon={MessageSquare} to={paths.dataCategory("slack")}>
           Slack
         </MenuItem>
       )}
