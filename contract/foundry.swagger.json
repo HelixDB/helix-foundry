@@ -8529,6 +8529,41 @@
         }
       }
     },
+    "v1BigQueryConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "serviceAccountKey": {
+          "type": "string",
+          "description": "The service account's JSON key; write-only. The account needs BigQuery\nData Viewer on the datasets and BigQuery Job User on the project."
+        },
+        "project": {
+          "type": "string",
+          "description": "Project ID holding the datasets, where the queries run; empty takes the\nkey's project_id."
+        },
+        "datasets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Dataset IDs to read; empty reads every dataset the account can see."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as DATASET.TABLE; empty means every table."
+        },
+        "cursorColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "DATASET.TABLE to the column its application sets on every write (a\nTIMESTAMP, DATETIME, DATE or INT64); a change sync reads only rows past\nthe column's last value."
+        }
+      },
+      "description": "BigQueryConnectorConfig reads tables of one Google Cloud project's\nBigQuery datasets as a service account, with query jobs that run in, and\nare billed to, the project."
+    },
     "v1CalcomConnectorConfig": {
       "type": "object",
       "properties": {
@@ -8763,6 +8798,9 @@
         },
         "sharepointServer": {
           "$ref": "#/definitions/v1SharePointServerConnectorConfig"
+        },
+        "bigquery": {
+          "$ref": "#/definitions/v1BigQueryConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."

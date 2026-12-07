@@ -405,6 +405,29 @@ function details(
       },
     );
   }
+  if (config && "bigquery" in config) {
+    const b = config.bigquery,
+      cursors = Object.entries(b.cursorColumns || {});
+    items.push(
+      { label: "Project", value: b.project, mono: true },
+      {
+        label: "Datasets",
+        value: b.datasets?.length
+          ? b.datasets.join(", ")
+          : "Every dataset it can read",
+      },
+      {
+        label: "Tables",
+        value: b.tables?.length ? b.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
   items.push({
     label: "Created",
     value: c.createdAt && formatDate(c.createdAt),

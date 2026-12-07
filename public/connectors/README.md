@@ -83,6 +83,11 @@ Snowflake mark from Simple Icons v16.35.0 (CC0), using Snowflake's brand color #
 Brand guidelines: https://www.snowflake.com/brand-guidelines/
 Source: https://github.com/simple-icons/simple-icons
 
+Google BigQuery mark from Simple Icons v16.35.0 (CC0), using its #669DF6, which reads on both themes, so it has no dark variant.
+Brand guidelines: https://about.google/brand-resource-center
+Source: https://github.com/simple-icons/simple-icons (icons/googlebigquery.svg, from https://cloud.google.com/icons)
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
 Salesforce cloud mark from Simple Icons 15.22.0 (CC0), using Salesforce's blue #00A1E0, which reads on both themes, so it has no dark variant. Simple Icons dropped it in 16.0.0 at Salesforce's request, as it did Slack's; 15.22.0 is its last release with it.
 Brand guidelines: https://www.salesforce.com/news/press-kit/
 Source: https://github.com/simple-icons/simple-icons/blob/15.22.0/icons/salesforce.svg

@@ -51,6 +51,8 @@ import {
   setHolding,
   setSpend,
   parseCursorColumns,
+  bigqueryCursorColumns,
+  keyProject,
   sharepointConfig,
   sourceSummary,
   suggestedName,
@@ -98,6 +100,7 @@ describe("kinds and roles", () => {
       "s3",
       "sqlserver",
       "snowflake",
+      "bigquery",
       "salesforce",
       "atlassian",
       "microsoft365",
@@ -135,6 +138,7 @@ describe("kinds and roles", () => {
       "s3",
       "sqlserver",
       "snowflake",
+      "bigquery",
     ]);
   });
 
@@ -1656,6 +1660,94 @@ describe("credential forms", () => {
     expect(
       sourceSummary(connector({ kind: "snowflake", config: stored })),
     ).toBe("FOUNDRY@myorg-myaccount/ANALYTICS");
+  });
+
+  // BigQuery's form sends its key, its project only when typed, its datasets
+  // and its cursor columns, whose table names may hold spaces; it comes back
+  // without the key.
+  it("round-trips a BigQuery form through its config", () => {
+    expect(
+      bigqueryCursorColumns(
+        "sales.orders updated_at\n sales.Line Items: id \nacme:sales.x=v\nnope\n\n",
+      ),
+    ).toEqual({
+      "sales.orders": "updated_at",
+      "sales.Line Items": "id",
+      "acme:sales.x": "v",
+    });
+    const form = {
+      ...emptyForm("bigquery"),
+      serviceAccountKey: '\n{"type":"service_account"}\n',
+      datasets: "sales, marketing",
+      cursorColumns: "sales.orders updated_at",
+    } as ConnectionForm;
+    expect(toConfig(form, ["sales.orders"])).toEqual({
+      bigquery: {
+        serviceAccountKey: '{"type":"service_account"}',
+        datasets: ["sales", "marketing"],
+        tables: ["sales.orders"],
+        cursorColumns: { "sales.orders": "updated_at" },
+      },
+    });
+    expect(
+      toConfig({
+        ...form,
+        project: " acme-analytics ",
+        datasets: "",
+        cursorColumns: "",
+      } as ConnectionForm),
+    ).toEqual({
+      bigquery: {
+        serviceAccountKey: '{"type":"service_account"}',
+        project: "acme-analytics",
+      },
+    });
+    const stored = {
+      bigquery: {
+        serviceAccountKey: "",
+        project: "acme-analytics",
+        datasets: ["sales"],
+        tables: ["sales.orders"],
+        cursorColumns: { "sales.orders": "updated_at" },
+      },
+    };
+    expect(formFromConfig("bigquery", stored)).toEqual({
+      ...emptyForm("bigquery"),
+      project: "acme-analytics",
+      datasets: "sales",
+      cursorColumns: "sales.orders updated_at",
+    });
+    expect(hasCredential(emptyForm("bigquery"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(emptyForm("bigquery"))).toBe("BigQuery");
+    expect(suggestedName(form)).toBe("BigQuery");
+    expect(keyProject("{")).toBe("");
+    expect(keyProject("[1]")).toBe("");
+    expect(keyProject('{"project_id":7}')).toBe("");
+    expect(
+      suggestedName({
+        ...form,
+        serviceAccountKey:
+          '{"type":"service_account","project_id":" acme-analytics "}',
+      } as ConnectionForm),
+    ).toBe("acme-analytics");
+    expect(
+      suggestedName({ ...form, project: "acme-analytics" } as ConnectionForm),
+    ).toBe("acme-analytics");
+    expect(
+      suggestedName({ ...form, datasets: "sales" } as ConnectionForm),
+    ).toBe("sales");
+    expect(sourceSummary(connector({ kind: "bigquery", config: stored }))).toBe(
+      "acme-analytics.sales",
+    );
+    expect(
+      sourceSummary(
+        connector({
+          kind: "bigquery",
+          config: { bigquery: { ...stored.bigquery, datasets: [] } },
+        }),
+      ),
+    ).toBe("acme-analytics");
   });
 
   it("sends a Salesforce org, its app's consumer key and its secret, trimmed", () => {

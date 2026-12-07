@@ -1034,6 +1034,70 @@ test("connects Snowflake with a key pair and a cursor column, warning of full re
   for (const body of bodies) expect(body).not.toContain("e2eSnowflakeSecret");
 });
 
+test("connects BigQuery with a service account key and a cursor column, warning of what full reads scan", async ({
+  page,
+}) => {
+  const key = (marker: string) =>
+    JSON.stringify({
+      type: "service_account",
+      project_id: "acme-analytics",
+      private_key_id: "5c1e0d9f1a2b",
+      private_key: `-----BEGIN PRIVATE KEY-----\n${marker}\n-----END PRIVATE KEY-----\n`,
+      client_email: "foundry@acme-analytics.iam.gserviceaccount.com",
+    });
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=bigquery");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "BigQuery");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("BigQuery Job User");
+  await expect(guide).toContainText("BigQuery Data Viewer");
+  await expect(guide).toContainText("iam.disableServiceAccountKeyCreation");
+  const keyField = form.getByRole("textbox", {
+    name: "Service account JSON key",
+    exact: true,
+  });
+  await keyField.fill(key("bad"));
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Google rejected this service account key",
+  );
+  await keyField.fill(key("e2eBigQuerySecret"));
+  await form
+    .getByLabel("Datasets (optional)", { exact: true })
+    .fill("sales, private_hr");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toContainText([
+    "private_hr: BigQuery: Access Denied",
+  ]);
+  await expect(form).toContainText("6 tables have no cursor column");
+  await expect(form).toContainText("in project acme-analytics");
+  await form
+    .getByLabel("Cursor columns (optional)", { exact: true })
+    .fill("sales.orders placed_at");
+  await test();
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^sales\.orders/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "acme-analytics" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("acme-analytics");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("sales.orders.placed_at")).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain("e2eBigQuerySecret");
+});
+
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
   page,
 }) => {

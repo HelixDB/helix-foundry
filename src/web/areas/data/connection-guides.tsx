@@ -574,6 +574,56 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
       )}
     </>
   ),
+  bigquery: () => (
+    <>
+      <ol>
+        <li>
+          In the{" "}
+          <External href="https://console.cloud.google.com/iam-admin/serviceaccounts/create">
+            Google Cloud console
+          </External>
+          , pick the project that holds the datasets and create a service
+          account (“foundry-reader”). Click <strong>Create and continue</strong>
+          , grant it <strong>BigQuery Job User</strong> on the project, then
+          click <strong>Done</strong>.
+        </li>
+        <li>
+          In{" "}
+          <External href="https://console.cloud.google.com/bigquery">
+            BigQuery
+          </External>
+          ’s Explorer, open each dataset to read, click <strong>Sharing</strong>{" "}
+          › <strong>Permissions</strong> › <strong>Add principal</strong>, enter
+          the service account’s email and grant it{" "}
+          <strong>BigQuery Data Viewer</strong>. Granted on the project instead,
+          it reads every dataset there.
+        </li>
+        <li>
+          Back in Service accounts, click the account’s email ›{" "}
+          <strong>Keys</strong> › <strong>Add key</strong> ›{" "}
+          <strong>Create new key</strong> › <strong>JSON</strong>, and paste the
+          file it downloads here. If key creation is off (the{" "}
+          <code>iam.disableServiceAccountKeyCreation</code> policy, on by
+          default in organizations made since May 2024), an organization policy
+          admin must allow it for this project.
+        </li>
+      </ol>
+      <p>
+        Helix runs read-only queries in the project, billed to it by the bytes
+        of the columns they read, and reads tables, not views. A table without a
+        cursor column is read in full, so such a connection syncs at most every
+        six hours, and a test says how much a full read scans. Give large tables
+        a cursor column, a <code>TIMESTAMP</code>, <code>DATETIME</code>,{" "}
+        <code>DATE</code> or <code>INT64</code> the application sets on every
+        write, to read only their changes: it needs the table’s primary key
+        declared (
+        <code>ALTER TABLE sales.orders ADD PRIMARY KEY (id) NOT ENFORCED</code>
+        ), and a table partitioned by that column is read only from its recent
+        partitions. Rows deleted since are found when Helix next reads the table
+        in full.
+      </p>
+    </>
+  ),
   s3: () => (
     <>
       <p>

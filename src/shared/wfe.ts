@@ -569,6 +569,7 @@ export type ConnectorKindName =
   | "s3"
   | "sqlserver"
   | "snowflake"
+  | "bigquery"
   | "events"
   | "salesforce"
   | "atlassian"
@@ -830,6 +831,22 @@ export type SnowflakeConnectorConfig = {
   // SCHEMA.TABLE to the column its application updates on every write.
   cursorColumns?: Record<string, string>;
 };
+/**
+ * v1BigQueryConnectorConfig: tables of one Google Cloud project's BigQuery
+ * datasets, read as a service account with query jobs billed to the project.
+ */
+export type BigQueryConnectorConfig = {
+  // Write-only: the service account's JSON key.
+  serviceAccountKey?: string;
+  // Empty takes the key's project_id.
+  project?: string;
+  // Dataset IDs; empty reads every dataset the account can see.
+  datasets?: string[];
+  // DATASET.TABLE; empty means every table.
+  tables?: string[];
+  // DATASET.TABLE to the column its application sets on every write.
+  cursorColumns?: Record<string, string>;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -925,6 +942,7 @@ export type ConnectorConfig =
   | { s3: S3ConnectorConfig }
   | { sqlserver: DatabaseConnectorConfig }
   | { snowflake: SnowflakeConnectorConfig }
+  | { bigquery: BigQueryConnectorConfig }
   | { events: EventsConnectorConfig }
   | { salesforce: SalesforceConnectorConfig }
   | { atlassian: AtlassianConnectorConfig }

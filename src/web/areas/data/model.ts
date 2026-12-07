@@ -26,6 +26,7 @@ import type {
   SlackConnectorConfig,
   SlackConnectorSetup,
   SnowflakeConnectorConfig,
+  BigQueryConnectorConfig,
   SyncedTable,
   SalesforceConnectorConfig,
 } from "../../../shared/wfe";
@@ -64,6 +65,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "s3",
   "sqlserver",
   "snowflake",
+  "bigquery",
   "salesforce",
   "atlassian",
   "microsoft365",
@@ -156,11 +158,14 @@ export const DATABASE_DEFAULTS: Record<
   mysql: { port: "3306" },
   sqlserver: { port: "1433", schema: "dbo" },
 };
-/** Kinds whose test lists tables to choose from: the databases, S3 and Snowflake. */
+/** Kinds whose test lists tables to choose from: the databases, S3, Snowflake and BigQuery. */
 export const hasTableChoice = (
   kind: string,
-): kind is DatabaseKind | "s3" | "snowflake" =>
-  isDatabase(kind) || kind === "s3" || kind === "snowflake";
+): kind is DatabaseKind | "s3" | "snowflake" | "bigquery" =>
+  isDatabase(kind) ||
+  kind === "s3" ||
+  kind === "snowflake" ||
+  kind === "bigquery";
 
 // ---------------------------------------------------------------- Syncs
 
@@ -1014,6 +1019,16 @@ export type ConnectionForm =
       cursorColumns: string;
     }
   | {
+      kind: "bigquery";
+      serviceAccountKey: string;
+      // Blank takes the key's project.
+      project: string;
+      // One per line or comma-separated; blank reads every dataset.
+      datasets: string;
+      // "DATASET.TABLE COLUMN", one per line.
+      cursorColumns: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -1095,6 +1110,14 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         warehouse: "",
         database: "",
         schemas: "",
+        cursorColumns: "",
+      };
+    case "bigquery":
+      return {
+        kind,
+        serviceAccountKey: "",
+        project: "",
+        datasets: "",
         cursorColumns: "",
       };
     case "atlassian":
@@ -1246,6 +1269,17 @@ export function formFromConfig(
           .join("\n"),
       };
     }
+    case "bigquery": {
+      const b = (config as { bigquery: BigQueryConnectorConfig }).bigquery;
+      return {
+        ...form,
+        project: b.project || "",
+        datasets: (b.datasets || []).join("\n"),
+        cursorColumns: Object.entries(b.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+      };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -1344,6 +1378,44 @@ export function parseCursorColumns(text: string): Record<string, string> {
       .split("\n")
       .map((line) => line.trim().split(/\s*[:=]\s*|\s+/))
       .filter((parts) => parts.length === 2 && parts[0] && parts[1]),
+  );
+}
+
+/**
+ * The project a pasted service account JSON key belongs to, which a
+ * BigQuery connection reads when its form names none; "" for anything else.
+ *
+ * @example
+ * keyProject('{"type":"service_account","project_id":"acme"}'); // "acme"
+ */
+export function keyProject(key: string): string {
+  try {
+    const parsed: unknown = JSON.parse(key);
+    return isRecord(parsed) && typeof parsed.project_id === "string"
+      ? parsed.project_id.trim()
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The cursor columns a BigQuery form names: a line per table, its
+ * DATASET.TABLE (whose name may hold spaces) and then the column, apart by
+ * spaces, a colon or an equals sign. A line without both is left out; the
+ * WFE checks the rest.
+ *
+ * @example
+ * bigqueryCursorColumns("sales.orders updated_at\nsales.Line Items: id\nnope");
+ * // { "sales.orders": "updated_at", "sales.Line Items": "id" }
+ */
+export function bigqueryCursorColumns(text: string): Record<string, string> {
+  return Object.fromEntries(
+    text
+      .split("\n")
+      .map((line) => line.trim().match(/^(.+?)\s*(?:[:=]\s*|\s+)([^\s:=]+)$/))
+      .filter((m) => m !== null)
+      .map((m) => [m[1], m[2]]),
   );
 }
 
@@ -1507,6 +1579,20 @@ export function toConfig(
         },
       };
     }
+    case "bigquery": {
+      const datasets = form.datasets.split(/[\s,]+/).filter(Boolean),
+        cursorColumns = bigqueryCursorColumns(form.cursorColumns),
+        project = form.project.trim();
+      return {
+        bigquery: {
+          serviceAccountKey: form.serviceAccountKey.trim(),
+          ...(project ? { project } : {}),
+          ...(datasets.length ? { datasets } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        },
+      };
+    }
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -1617,6 +1703,8 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.password;
     case "snowflake":
       return !!form.privateKey.trim();
+    case "bigquery":
+      return !!form.serviceAccountKey.trim();
     case "s3":
       return form.access === "role"
         ? !!form.roleArn.trim()
@@ -1702,6 +1790,14 @@ export function suggestedName(form: ConnectionForm) {
       return form.database.trim() || "SQL Server";
     case "snowflake":
       return form.database.trim() || "Snowflake";
+    case "bigquery": {
+      const datasets = form.datasets.split(/[\s,]+/).filter(Boolean);
+      return datasets.length === 1
+        ? datasets[0]
+        : form.project.trim() ||
+            keyProject(form.serviceAccountKey) ||
+            "BigQuery";
+    }
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -1749,6 +1845,13 @@ export function sourceSummary(c: Connector): string {
   if ("snowflake" in config) {
     const s = config.snowflake;
     return `${s.user ? s.user + "@" : ""}${s.account}/${s.database}`;
+  }
+  if ("bigquery" in config) {
+    const b = config.bigquery,
+      datasets = b.datasets || [];
+    return datasets.length === 1
+      ? `${b.project}.${datasets[0]}`
+      : b.project || "";
   }
   if ("posthog" in config) {
     const p = config.posthog,

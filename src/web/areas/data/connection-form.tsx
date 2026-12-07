@@ -182,9 +182,11 @@ export function ConnectionForm({
               ? stored.sqlserver.tables
               : "snowflake" in stored
                 ? stored.snowflake.tables
-                : "s3" in stored
-                  ? stored.s3.tables
-                  : undefined)) ||
+                : "bigquery" in stored
+                  ? stored.bigquery.tables
+                  : "s3" in stored
+                    ? stored.s3.tables
+                    : undefined)) ||
       [],
     storedKey = !!stored && "s3" in stored && "keys" in stored.s3;
   const roleOff = !setup?.principalArn;
@@ -1062,6 +1064,56 @@ export function ConnectionForm({
                 max={365}
                 value={form.eventDays}
                 onChange={(e) => update("eventDays", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {form.kind === "bigquery" && (
+          <>
+            <label className="span2">
+              Service account JSON key
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  secretHint
+                    ? `Leave blank to keep ${secretHint}`
+                    : '{"type": "service_account", …}'
+                }
+                {...keyFocus}
+                value={form.serviceAccountKey}
+                onChange={(e) => update("serviceAccountKey", e.target.value)}
+              />
+            </label>
+            <label>
+              Project ID (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="The key’s project"
+                value={form.project}
+                onChange={(e) => update("project", e.target.value)}
+              />
+            </label>
+            <label>
+              Datasets (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every dataset it can read"
+                value={form.datasets}
+                onChange={(e) => update("datasets", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Cursor columns (optional)
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="sales.orders updated_at"
+                value={form.cursorColumns}
+                onChange={(e) => update("cursorColumns", e.target.value)}
               />
             </label>
           </>

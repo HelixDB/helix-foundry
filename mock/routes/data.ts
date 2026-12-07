@@ -743,6 +743,16 @@ function responseConfig(
         ...settings.snowflake,
       },
     };
+  if ("bigquery" in settings)
+    return {
+      bigquery: {
+        serviceAccountKey: "",
+        datasets: [],
+        tables: [],
+        cursorColumns: {},
+        ...settings.bigquery,
+      },
+    };
   if ("s3" in settings) {
     const s = settings.s3;
     return {
@@ -1502,7 +1512,7 @@ export const dataRoutes: MockRoute[] = [
                   ? "token"
                   : c.kind === "slack"
                     ? "botToken"
-                    : c.kind === "google"
+                    : c.kind === "google" || c.kind === "bigquery"
                       ? "serviceAccountKey"
                       : c.kind === "snowflake"
                         ? "privateKey"
