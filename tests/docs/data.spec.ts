@@ -140,9 +140,10 @@ test("data: the Connectors pages and the Documents panel", async ({ page }) => {
     .getByRole("button", { name: "Upload documents" })
     .click();
   await (await chooser).setFiles([CONTRACT]);
-  await expect(uploadCard(page, "contract.md")).toContainText(
-    "Already uploaded",
-  );
+  // The panel lists both uploads: the first card, and this one.
+  await expect(
+    uploadCard(page, "contract.md").filter({ hasText: "Already uploaded" }),
+  ).toBeVisible();
   await shot(page, "data", "upload-duplicate", explorer(page));
 
   await page.goto("/data");
@@ -190,7 +191,7 @@ test("data: a PDF document's page, once its text is read", async ({ page }) => {
 test("data: connect Stripe, sync it and read a table", async ({ page }) => {
   await signIn(page);
   // Tall enough for every kind in the picker, the API source included.
-  await page.setViewportSize({ width: 1280, height: 1300 });
+  await page.setViewportSize({ width: 1280, height: 1500 });
   await openPicker(page);
   await expect(
     addData(page).getByRole("link", { name: "API source", exact: true }),
