@@ -442,6 +442,11 @@ func TestSalesforceRefusals(t *testing.T) {
 		{"an unknown key", `{"error":"invalid_client_id","error_description":"client identifier invalid"}`, "rejected the consumer key or secret"},
 		{"no Run As user", `{"error":"invalid_grant","error_description":"no client credentials user enabled"}`, "choose its Run As user"},
 		{"the flow off", `{"error":"unsupported_grant_type","error_description":"grant type not supported"}`, "doesn't allow the client credentials flow"},
+		// As a Developer Edition org answers an app without the api scope
+		// (Full access alone) and a disabled app.
+		{"no api scope", `{"error":"invalid_grant","error_description":"no valid scopes defined"}`, "add the Manage user data via APIs (api) scope"},
+		{"a disabled app", `{"error":"oauth_flow_disabled","error_description":"The external client app or the OAuth plugin is disabled."}`,
+			"the External Client App is disabled (The external client app or the OAuth plugin is disabled.); enable it in Setup › External Client App Manager"},
 		{"another refusal", `{"error":"inactive_org"}`, "refused to sign in (inactive_org)"},
 	} {
 		t.Run("rejects "+tc.name, func(t *testing.T) {

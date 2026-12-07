@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/microsoft/go-mssqldb/msdsn"
 )
 
@@ -285,6 +286,40 @@ func TestSQLServerConfig(t *testing.T) {
 	if err != nil || on.Encryption != msdsn.EncryptionRequired || on.TLSConfig == nil || on.TLSConfig.InsecureSkipVerify ||
 		on.TrustServerCertificate || on.TLSConfig.ServerName != "db.example.com" {
 		t.Fatalf("TLS = (encryption %v, tls %+v, %v), want it verified", on.Encryption, on.TLSConfig, err)
+	}
+}
+
+// A refused login is worded by every error the server sent, as Azure SQL
+// sends them: a missing database before the 18456 that ends the login, and
+// the firewall's refusal naming the address it refused.
+func TestSQLServerConnectFailure(t *testing.T) {
+	chain := func(errs ...mssql.Error) mssql.Error {
+		last := errs[len(errs)-1]
+		last.All = errs
+		return last
+	}
+	missing := mssql.Error{Number: 4060, Message: `Cannot open database "sales" requested by the login. The login failed.`}
+	login := mssql.Error{Number: 18456, Message: "Login failed for user 'reader'."}
+	firewall := mssql.Error{Number: 40615, Message: "Cannot open server 'acme' requested by the login. Client with IP address '203.0.113.7' is not allowed to access the server."}
+	for _, c := range []struct {
+		name string
+		err  error
+		says string
+		auth bool
+	}{
+		{"a wrong password", chain(login), "refused the login", true},
+		{"a missing database", chain(missing, login), "can't open database sales", false},
+		{"a database the login may not open", chain(mssql.Error{Number: 4063}, login), "can't open database sales", false},
+		{"the firewall", chain(firewall), "firewall doesn't allow connections from 203.0.113.7", false},
+		{"the firewall without an address", chain(mssql.Error{Number: 40615, Message: "Cannot open server"}), "connections from Helix's address", false},
+		{"another server error", chain(mssql.Error{Number: 2, Message: "network"}), "could not connect", false},
+		{"not the server's", errors.New("dial tcp: i/o timeout"), "could not connect", false},
+	} {
+		err := sqlserverConnectFailure(c.err, "sales")
+		var authErr *AuthError
+		if msg := refusedMessage(t, err); !strings.Contains(msg, c.says) || errors.As(err, &authErr) != c.auth {
+			t.Errorf("%s: %v (auth %v), want it to say %q (auth %v)", c.name, err, errors.As(err, &authErr), c.says, c.auth)
+		}
 	}
 }
 
