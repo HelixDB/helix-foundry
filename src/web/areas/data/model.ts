@@ -2040,20 +2040,22 @@ export function databuddyWebsites(text: string): string[] {
  * ClickHouse form names, or a MongoDB form's cursor fields: a line per table
  * (Snowflake's, Oracle's and SAP HANA's SCHEMA.TABLE, Databricks'
  * CATALOG.SCHEMA.TABLE, SQL Server's table in the schema, ClickHouse's
- * DATABASE.TABLE, MongoDB's DATABASE.COLLECTION) and the
- * column, apart by spaces, a colon or an equals sign. A line without both is
- * left out; the WFE checks the rest.
+ * DATABASE.TABLE, MongoDB's DATABASE.COLLECTION, BigQuery's DATASET.TABLE or
+ * PROJECT:DATASET.TABLE) and then the column, apart by spaces, a colon or an
+ * equals sign; the table's name may hold spaces and colons, the column's
+ * none. A line without both is left out; the WFE checks the rest.
  *
  * @example
- * parseCursorColumns("SALES.ORDERS UPDATED_AT\nSALES.ITEMS: ID\nnope");
- * // { "SALES.ORDERS": "UPDATED_AT", "SALES.ITEMS": "ID" }
+ * parseCursorColumns("SALES.ORDERS UPDATED_AT\nsales.Line Items: id\nnope");
+ * // { "SALES.ORDERS": "UPDATED_AT", "sales.Line Items": "id" }
  */
 export function parseCursorColumns(text: string): Record<string, string> {
   return Object.fromEntries(
     text
       .split("\n")
-      .map((line) => line.trim().split(/\s*[:=]\s*|\s+/))
-      .filter((parts) => parts.length === 2 && parts[0] && parts[1]),
+      .map((line) => line.trim().match(/^(.+?)\s*(?:[:=]\s*|\s+)([^\s:=]+)$/))
+      .filter((m) => m !== null)
+      .map((m) => [m[1], m[2]]),
   );
 }
 
@@ -2073,26 +2075,6 @@ export function keyProject(key: string): string {
   } catch {
     return "";
   }
-}
-
-/**
- * The cursor columns a BigQuery form names: a line per table, its
- * DATASET.TABLE (whose name may hold spaces) and then the column, apart by
- * spaces, a colon or an equals sign. A line without both is left out; the
- * WFE checks the rest.
- *
- * @example
- * bigqueryCursorColumns("sales.orders updated_at\nsales.Line Items: id\nnope");
- * // { "sales.orders": "updated_at", "sales.Line Items": "id" }
- */
-export function bigqueryCursorColumns(text: string): Record<string, string> {
-  return Object.fromEntries(
-    text
-      .split("\n")
-      .map((line) => line.trim().match(/^(.+?)\s*(?:[:=]\s*|\s+)([^\s:=]+)$/))
-      .filter((m) => m !== null)
-      .map((m) => [m[1], m[2]]),
-  );
 }
 
 /**
@@ -2417,7 +2399,7 @@ export function toConfig(
     }
     case "bigquery": {
       const datasets = form.datasets.split(/[\s,]+/).filter(Boolean),
-        cursorColumns = bigqueryCursorColumns(form.cursorColumns),
+        cursorColumns = parseCursorColumns(form.cursorColumns),
         project = form.project.trim();
       return {
         bigquery: {

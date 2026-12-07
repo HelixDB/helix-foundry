@@ -60,7 +60,6 @@ import {
   mongodbHost,
   mongodbSignIn,
   parseCursorColumns,
-  bigqueryCursorColumns,
   keyProject,
   parseKeyColumns,
   sharepointConfig,
@@ -2201,7 +2200,7 @@ describe("credential forms", () => {
   // without the key.
   it("round-trips a BigQuery form through its config", () => {
     expect(
-      bigqueryCursorColumns(
+      parseCursorColumns(
         "sales.orders updated_at\n sales.Line Items: id \nacme:sales.x=v\nnope\n\n",
       ),
     ).toEqual({
