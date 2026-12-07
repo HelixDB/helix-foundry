@@ -67,6 +67,10 @@ import { layout, type Listed } from "./data-files";
 //   the note:read and task:read scopes, so notes, tasks, task_assignees and
 //   task_records can't be read (each saying which scope it lacks) and
 //   nothing is a document.
+//   A HubSpot token is pat-, its region and 36 characters
+//   (`pat-na1-` then a UUID); one containing "noscope" lacks the tickets',
+//   emails' and custom schemas' scopes, so tickets, emails, custom objects
+//   and their associations can't be read, each saying which scope.
 //   A Salesforce org is its My Domain (https://<name>.my.salesforce.com,
 //   as salesforce.go takes it), read with an External Client App's
 //   consumer key and secret. A secret containing "bad" is rejected, as is
@@ -110,7 +114,9 @@ import { layout, type Listed } from "./data-files";
 //   Slack sync reads each day with messages of the channels the app is in
 //   (two of every three of the history_days before the sync's, in each of
 //   five channels, private #leadership among them) into Conversations, a Notion sync its 60 pages with a
-//   body into Pages, an Attio sync its 23 notes with a body into Notes, an
+//   body into Pages, an Attio sync its 23 notes with a body into Notes, a
+//   HubSpot sync its 2 notes with a body, 2 emails, a call and a meeting
+//   into Notes, Emails, Calls and Meetings, an
 //   Atlassian sync its Confluence spaces' 40 pages with a body into Pages,
 //   and a Google Workspace sync its 14 Docs into Docs and
 //   its 4 meeting transcripts (.vtt files in Drive, as WebVTT with
@@ -204,6 +210,7 @@ export const kinds: MockKind[] = [
   { name: "atlassian", displayName: "Atlassian", requiresPro: false },
   { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
   { name: "powerbi", displayName: "Power BI", requiresPro: false },
+  { name: "hubspot", displayName: "HubSpot", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -2426,6 +2433,524 @@ const attioNotes = Array.from({ length: 24 }, (_, i) => {
   };
 });
 
+// ---------------------------------------------------------------- HubSpot
+
+// A HubSpot account, as hubspot.go reads it with a service key or private
+// app token (pat-<region>-…): portal 4242 on app.hubspot.com, each CRM
+// object a table (id, created_at, updated_at, then its properties), one
+// custom object (Subscriptions, schema 2-1001), its owners, its deal and
+// ticket pipelines and their stages, and a table per association (its
+// singular, then the other object's table: contact_companies, note_deals).
+// Each object needs a read scope; a token containing "noscope" lacks the
+// tickets', the emails' and the custom schemas' scopes, so tickets, emails,
+// custom objects and every association with tickets or emails can't be
+// read (the pipelines still read the deals'), and emails are no
+// documents.
+const HUBSPOT_PORTAL = "4242";
+type HubSpotObject = {
+  table: string;
+  singular: string;
+  typeId: string;
+  scope: string;
+  columns: string[];
+  rows: number;
+};
+const hubspotObject = (
+  table: string,
+  singular: string,
+  typeId: string,
+  scope: string,
+  columns: string[],
+  rows: number,
+): HubSpotObject => ({
+  table,
+  singular,
+  typeId,
+  scope,
+  columns: ["id", "created_at", "updated_at", ...[...columns].sort()],
+  rows,
+});
+const hubspotObjects: HubSpotObject[] = [
+  hubspotObject(
+    "contacts",
+    "contact",
+    "0-1",
+    "crm.objects.contacts.read",
+    ["email", "firstname", "lastname", "lifecyclestage", "hubspot_owner_id"],
+    240,
+  ),
+  hubspotObject(
+    "companies",
+    "company",
+    "0-2",
+    "crm.objects.companies.read",
+    ["name", "domain", "industry", "hubspot_owner_id"],
+    60,
+  ),
+  hubspotObject(
+    "deals",
+    "deal",
+    "0-3",
+    "crm.objects.deals.read",
+    [
+      "dealname",
+      "amount",
+      "closedate",
+      "dealstage",
+      "pipeline",
+      "hubspot_owner_id",
+    ],
+    85,
+  ),
+  hubspotObject(
+    "tickets",
+    "ticket",
+    "0-5",
+    "crm.objects.tickets.read",
+    ["subject", "hs_pipeline", "hs_pipeline_stage", "hubspot_owner_id"],
+    40,
+  ),
+  hubspotObject(
+    "tasks",
+    "task",
+    "0-27",
+    "crm.objects.tasks.read",
+    ["hs_task_subject", "hs_task_status", "hs_timestamp", "hubspot_owner_id"],
+    120,
+  ),
+  hubspotObject(
+    "notes",
+    "note",
+    "0-46",
+    "crm.objects.notes.read",
+    ["hs_note_body", "hs_timestamp", "hubspot_owner_id"],
+    3,
+  ),
+  hubspotObject(
+    "emails",
+    "email",
+    "0-49",
+    "sales-email-read",
+    ["hs_email_subject", "hs_email_text", "hs_email_direction", "hs_timestamp"],
+    2,
+  ),
+  hubspotObject(
+    "calls",
+    "call",
+    "0-48",
+    "crm.objects.calls.read",
+    ["hs_call_title", "hs_call_body", "hs_call_duration", "hs_timestamp"],
+    1,
+  ),
+  hubspotObject(
+    "meetings",
+    "meeting",
+    "0-47",
+    "crm.objects.meetings.read",
+    ["hs_meeting_title", "hs_meeting_body", "hs_meeting_start_time"],
+    1,
+  ),
+  hubspotObject(
+    "products",
+    "product",
+    "0-7",
+    "crm.objects.products.read",
+    ["name", "price", "hs_sku"],
+    12,
+  ),
+  hubspotObject(
+    "line_items",
+    "line_item",
+    "0-8",
+    "crm.objects.line_items.read",
+    ["name", "quantity", "amount", "hs_product_id"],
+    140,
+  ),
+  hubspotObject(
+    "quotes",
+    "quote",
+    "0-14",
+    "crm.objects.quotes.read",
+    ["hs_title", "hs_status", "hs_expiration_date"],
+    18,
+  ),
+  hubspotObject(
+    "subscriptions",
+    "subscription",
+    "2-1001",
+    "crm.objects.custom.read",
+    ["plan", "seats", "renews_on"],
+    30,
+  ),
+];
+/** hubspot.go's hubspotPairs: an association's two tables, from and to. */
+const hubspotPairs: [string, string][] = [
+  ["contacts", "companies"],
+  ["deals", "contacts"],
+  ["deals", "companies"],
+  ["tickets", "contacts"],
+  ["tickets", "companies"],
+  ["tickets", "deals"],
+  ["deals", "line_items"],
+  ["quotes", "deals"],
+  ["quotes", "line_items"],
+  ["quotes", "contacts"],
+  ["quotes", "companies"],
+  ["companies", "companies"],
+  ...["tasks", "notes", "emails", "calls", "meetings"].flatMap((from) =>
+    ["contacts", "companies", "deals", "tickets"].map(
+      (to): [string, string] => [from, to],
+    ),
+  ),
+  ["subscriptions", "companies"],
+];
+/** The scopes a mock HubSpot token lacks. */
+const hubspotLacks = (secret: string) =>
+  new Set(
+    secret.includes("noscope")
+      ? [
+          "crm.objects.tickets.read",
+          "sales-email-read",
+          "crm.objects.custom.read",
+        ]
+      : [],
+  );
+/** Each association table: its name, columns and key, as hubspot.go names them. */
+const hubspotPairTables = hubspotPairs.map(([from, to]) => {
+  const f = hubspotObjects.find((o) => o.table === from)!,
+    t = hubspotObjects.find((o) => o.table === to)!,
+    fromCol = `${f.singular}_id`,
+    toCol = from === to ? `associated_${t.singular}_id` : `${t.singular}_id`;
+  return {
+    from: f,
+    to: t,
+    object: object(
+      `${f.singular}_${to}`,
+      [fromCol, toCol, "type_id"],
+      [fromCol, toCol, "type_id", "category", "label"],
+      from === to ? 4 : Math.min(f.rows, t.rows) * 2,
+    ),
+  };
+});
+const hubspotFixedTables = [
+  object(
+    "owners",
+    "id",
+    [
+      "id",
+      "email",
+      "first_name",
+      "last_name",
+      "user_id",
+      "archived",
+      "teams",
+      "created_at",
+      "updated_at",
+    ],
+    4,
+  ),
+  object(
+    "pipelines",
+    ["object_type", "pipeline_id"],
+    [
+      "object_type",
+      "pipeline_id",
+      "label",
+      "display_order",
+      "archived",
+      "created_at",
+      "updated_at",
+    ],
+    3,
+  ),
+  object(
+    "pipeline_stages",
+    ["object_type", "pipeline_id", "stage_id"],
+    [
+      "object_type",
+      "pipeline_id",
+      "stage_id",
+      "label",
+      "display_order",
+      "probability",
+      "is_closed",
+      "ticket_state",
+      "archived",
+      "created_at",
+      "updated_at",
+    ],
+    17,
+  ),
+];
+/** Every table a HubSpot account may hold, for syncTables. */
+const hubspotTables = (): ApiObject[] => [
+  ...hubspotObjects.map((o) => object(o.table, "id", o.columns, o.rows)),
+  ...hubspotFixedTables,
+  ...hubspotPairTables.map((p) => p.object),
+];
+
+// hubspot.go's Discover: the objects (the custom ones last), the owners,
+// the pipelines and their stages, then the associations; an object whose
+// scope the token lacks is unavailable, naming it, and so is an
+// association with an unreadable end. Custom objects are listed from their
+// schemas: without the schemas' scope, none is, and "custom objects" says
+// why.
+function discoverHubSpot(secret: string): ConnectorDiscovery {
+  const lacks = hubspotLacks(secret),
+    custom = !lacks.has("crm.objects.custom.read"),
+    objects = hubspotObjects.filter(
+      (o) => custom || !o.typeId.startsWith("2-"),
+    ),
+    why = (o: HubSpotObject) =>
+      lacks.has(o.scope) ? `the token lacks the ${o.scope} scope` : "",
+    readable = new Set(objects.filter((o) => !why(o)).map((o) => o.table));
+  const tables: ConnectorTable[] = [],
+    unavailable: string[] = [];
+  const add = (
+    t: ApiObject,
+    reason: string,
+    foreignKeys: ConnectorForeignKey[] = [],
+  ) => {
+    if (reason) unavailable.push(`${t.name}: ${reason}`);
+    else tables.push({ name: t.name, primaryKey: t.key, foreignKeys });
+  };
+  for (const o of objects)
+    add(object(o.table, "id", o.columns, o.rows), why(o), [
+      ...(o.columns.includes("hubspot_owner_id")
+        ? [fk("hubspot_owner_id", "owners", "id")]
+        : []),
+      ...(o.table === "line_items" && readable.has("products")
+        ? [fk("hs_product_id", "products", "id")]
+        : []),
+    ]);
+  if (!custom)
+    unavailable.push(
+      "custom objects: the token lacks the crm.schemas.custom.read scope, or the account's plan has no custom objects",
+    );
+  for (const t of hubspotFixedTables) add(t, "");
+  for (const p of hubspotPairTables) {
+    if (!objects.includes(p.from) || !objects.includes(p.to)) continue;
+    const end = [p.from, p.to].find((o) => why(o));
+    add(
+      p.object,
+      end ? `the ${end.table} table can't be read: ${why(end)}` : "",
+      [
+        fk(p.object.key[0]!, p.from.table, "id"),
+        fk(p.object.key[1]!, p.to.table, "id"),
+      ],
+    );
+  }
+  return unavailable.length ? { tables, unavailable } : { tables };
+}
+
+// The activities' streams, as hubspot.go's hubspotStreams name and describe
+// them.
+const hubspotStreams: MockStream[] = [
+  {
+    name: "notes",
+    table: "notes",
+    title: "Notes",
+    description:
+      "Notes logged in HubSpot on its records, one document each: a heading from the note's first line, when " +
+      "it was logged, its owner and the contacts, companies, deals and tickets it is on, then its body. The notes " +
+      "table holds each note's properties, and note_contacts, note_companies, note_deals and note_tickets its records.",
+    mediaType: "text/markdown",
+  },
+  {
+    name: "emails",
+    table: "emails",
+    title: "Emails",
+    description:
+      "Emails logged in HubSpot, one document each: the subject as a heading, when it was sent, its owner, " +
+      "direction, status, sender and recipients, and the contacts, companies, deals and tickets it is on, then its " +
+      "text. The emails table holds each email's properties, and email_contacts, email_companies, email_deals and " +
+      "email_tickets its records.",
+    mediaType: "text/markdown",
+  },
+  {
+    name: "calls",
+    table: "calls",
+    title: "Calls",
+    description:
+      "Calls logged in HubSpot, one document each: the call's title as a heading, when it was, its owner, " +
+      "direction, status, length and numbers, and the contacts, companies, deals and tickets it is on, then its " +
+      "notes. The calls table holds each call's properties, and call_contacts, call_companies, call_deals and " +
+      "call_tickets its records.",
+    mediaType: "text/markdown",
+  },
+  {
+    name: "meetings",
+    table: "meetings",
+    title: "Meetings",
+    description:
+      "Meetings logged in HubSpot, one document each: the meeting's title as a heading, when it was, its " +
+      "owner, start, end, location and outcome, and the contacts, companies, deals and tickets it is on, then its " +
+      "description and internal notes. The meetings table holds each meeting's properties, and meeting_contacts, " +
+      "meeting_companies, meeting_deals and meeting_tickets its records.",
+    mediaType: "text/markdown",
+  },
+];
+/** A record an activity is on: its object's type id, its id and name. */
+type HubSpotRecord = [typeId: string, id: string, name: string];
+const hubspotGlobex: HubSpotRecord = ["0-2", "201", "Globex"],
+  hubspotInitech: HubSpotRecord = ["0-2", "202", "Initech"],
+  hubspotAda: HubSpotRecord = ["0-1", "101", "Ada Lovelace"],
+  hubspotGrace: HubSpotRecord = ["0-1", "102", "Grace Hopper"],
+  hubspotRenewal: HubSpotRecord = ["0-3", "301", "Globex renewal"];
+/**
+ * The account's activities, newest first, each with what its document
+ * shows: its title, owner, its stream's details, the records it is on
+ * (contacts, companies, deals, tickets, in that order) and its body. The
+ * oldest note has no body, so it is no document.
+ */
+const hubspotActivities: {
+  stream: string;
+  id: string;
+  at: string;
+  title: string;
+  owner: string;
+  details: [string, string][];
+  related: HubSpotRecord[];
+  body: string;
+}[] = [
+  {
+    stream: "meetings",
+    id: "701",
+    at: "2026-10-20T15:00:00.000Z",
+    title: "Globex QBR",
+    owner: "Ada Lovelace",
+    details: [
+      ["Start", "2026-10-20 15:00 UTC"],
+      ["End", "2026-10-20 15:45 UTC"],
+      ["Location", "Zoom"],
+      ["Outcome", "Completed"],
+    ],
+    related: [hubspotAda, hubspotGlobex, hubspotRenewal],
+    body: "Usage is up 40% this quarter.\n\n## Internal notes\n\nThey want SSO before the renewal.",
+  },
+  {
+    stream: "calls",
+    id: "601",
+    at: "2026-10-18T10:30:00.000Z",
+    title: "Pricing call",
+    owner: "Grace Hopper",
+    details: [
+      ["Direction", "Outbound"],
+      ["Status", "Completed"],
+      ["Length", "12:04"],
+    ],
+    related: [hubspotGrace, hubspotInitech],
+    body: "Initech asked for annual pricing with a **volume discount**.",
+  },
+  {
+    stream: "emails",
+    id: "501",
+    at: "2026-10-16T09:12:00.000Z",
+    title: "Renewal terms",
+    owner: "Ada Lovelace",
+    details: [
+      ["Direction", "Sent"],
+      ["Status", "Sent"],
+      ["From", "Ada Lovelace <ada@example.com>"],
+      ["To", "buyer@globex.example"],
+    ],
+    related: [hubspotGlobex, hubspotRenewal],
+    body: "Hi,\n\nThe renewal terms are attached: two years at 12% off.\n\nAda",
+  },
+  {
+    stream: "emails",
+    id: "502",
+    at: "2026-10-14T17:40:00.000Z",
+    title: "Re: Security review",
+    owner: "Ada Lovelace",
+    details: [
+      ["Direction", "Received"],
+      ["Status", "Sent"],
+      ["From", "buyer@globex.example"],
+      ["To", "ada@example.com"],
+    ],
+    related: [hubspotAda, hubspotGlobex],
+    body: "Thanks, the SOC 2 report answers our questions.",
+  },
+  {
+    stream: "notes",
+    id: "401",
+    at: "2026-10-12T11:00:00.000Z",
+    title: "Renewal is on track for next quarter.",
+    owner: "Ada Lovelace",
+    details: [],
+    related: [hubspotAda, hubspotGlobex, hubspotRenewal],
+    body: "Renewal is on track for next quarter.\n\n- Wants SSO before signing.\n- Budget is approved.",
+  },
+  {
+    stream: "notes",
+    id: "402",
+    at: "2026-10-08T13:20:00.000Z",
+    title: "Initech is evaluating a second team.",
+    owner: "Grace Hopper",
+    details: [],
+    related: [hubspotInitech],
+    body: "Initech is evaluating a second team.",
+  },
+  {
+    stream: "notes",
+    id: "403",
+    at: "2026-10-01T08:00:00.000Z",
+    title: "Note",
+    owner: "Grace Hopper",
+    details: [],
+    related: [hubspotGrace],
+    body: "",
+  },
+];
+/** hubspot.go's link to a record: its object's type id and its id. */
+const hubspotUrl = ([typeId, id]: HubSpotRecord) =>
+  `https://app.hubspot.com/contacts/${HUBSPOT_PORTAL}/record/${typeId}/${id}`;
+/**
+ * hubspot.go's document of an activity: its title as a heading, then when,
+ * its owner, its stream's details and the records it is on by object, then
+ * its body; it links the first record it is on.
+ */
+const hubspotDocument = (
+  a: (typeof hubspotActivities)[number],
+): MockSourceDocument => {
+  const words: [string, string][] = [
+    ["0-1", "Contacts"],
+    ["0-2", "Companies"],
+    ["0-3", "Deals"],
+    ["0-5", "Tickets"],
+  ];
+  const lines: [string, string][] = [
+    ["When", `${a.at.slice(0, 10)} ${a.at.slice(11, 16)} UTC`],
+    ["Owner", a.owner],
+    ...a.details,
+    ...words
+      .map(([typeId, word]): [string, string] => [
+        word,
+        a.related
+          .filter((r) => r[0] === typeId)
+          .map((r) => `[${r[2]}](${hubspotUrl(r)})`)
+          .join(", "),
+      ])
+      .filter(([, v]) => v),
+  ];
+  const text =
+    `# ${a.title}\n\n` +
+    lines.map(([k, v]) => `- ${k}: ${v}\n`).join("") +
+    `\n${a.body}\n`;
+  const first = words
+    .flatMap(([typeId]) => a.related.filter((r) => r[0] === typeId))
+    .at(0);
+  return {
+    externalId: a.id,
+    version: `1|${sha(text, 32)}`,
+    at: a.at,
+    title: a.title,
+    url: first ? hubspotUrl(first) : "",
+    text,
+  };
+};
+
 // ---------------------------------------------------------------- Microsoft 365
 
 // A Microsoft 365 tenant, as microsoft365.go reads it through Graph with the
@@ -3061,7 +3586,8 @@ export function slackAudiences(src: Source): MockAudiences | string {
  * edited one's is the sync's time), a channel day's "2|" and hashes of its
  * messages and of the names they show, a Notion page's "2|", last edit and
  * week of its weekly re-read, an Attio note's "1|" and 32 hex digits of
- * a hash of its title and body, and a Drive file's (a Doc, a transcript or a
+ * a hash of its title and body, a HubSpot activity's "1|" and 32 of a hash
+ * of its text, and a Drive file's (a Doc, a transcript or a
  * PDF) "1|", modified time, Drive's version and a hash of its name, owner
  * and link. A PDF's body is the file itself.
  */
@@ -3272,6 +3798,17 @@ export function documentStreams(
       },
     ];
   }
+  if ("hubspot" in s)
+    return hubspotStreams.map((stream) => ({
+      stream,
+      documents: hubspotLacks(src.secret).has(
+        hubspotObjects.find((o) => o.table === stream.table)!.scope,
+      )
+        ? null
+        : hubspotActivities
+            .filter((a) => a.stream === stream.name && a.body)
+            .map(hubspotDocument),
+    }));
   if ("atlassian" in s) {
     const spaces = atlassianSpaces(s.atlassian);
     return s.atlassian.confluence && !src.secret.includes("noconfluence")
@@ -6724,6 +7261,17 @@ export function prepare(
         return invalid("enter an Attio access token (64 characters)");
       return { kind, settings: { attio: {} }, secret: token, workspaceId };
     }
+    case "hubspot": {
+      if (signIn) return signedIn(kind, { hubspot: {} }, workspaceId);
+      // hubspot.go's check: pat-, a region (two letters and a digit), then
+      // 36 characters.
+      const token = String(raw.apiKey || "").trim();
+      if (!/^pat-[a-z]{2}[0-9]-[0-9A-Za-z-]{36}$/.test(token))
+        return invalid(
+          "enter a HubSpot service key or private app access token (pat-…)",
+        );
+      return { kind, settings: { hubspot: {} }, secret: token, workspaceId };
+    }
     case "salesforce": {
       // salesforce.go's checks: an https My Domain under my.salesforce.com
       // (or .mil), its host alone, and a key and secret of at most 255
@@ -7504,6 +8052,7 @@ export function discover(
             databuddy:
               "Databuddy rejected this key; check it and enter it again",
             attio: "Attio rejected this token; check it and enter it again",
+            hubspot: "HubSpot rejected this token; check it and enter it again",
             salesforce:
               "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
             microsoft365:
@@ -7712,6 +8261,8 @@ export function discover(
       settings: s,
     };
   }
+  if ("hubspot" in s)
+    return { discovery: discoverHubSpot(src.secret), settings: s };
   if ("salesforce" in s) {
     if (s.salesforce.consumerKey?.includes("norunas"))
       return {
@@ -7825,7 +8376,8 @@ export function hint(src: Source) {
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   if (src.kind === "redshift") return src.secret ? "password set" : "IAM role";
   // An Attio token has no prefix: only its last four characters.
-  if (src.kind === "attio") return keyHint(src.secret, 0);
+  if (src.kind === "attio" || src.kind === "hubspot")
+    return keyHint(src.secret, 0);
   // A token's type (dapi, dose) and its last four characters.
   if (src.kind === "databricks")
     return /^(dapi|dose)/.test(src.secret) && src.secret.length >= 12
@@ -7964,6 +8516,7 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
           }),
           microsoft365: [...m365Objects, ...m365TeamsObjects],
           powerbi: powerbiObjects(),
+          hubspot: hubspotTables(),
           mongodb: mongoShop.map((c) =>
             object(`shop.${c.name}`, "_id", [], c.rows),
           ),

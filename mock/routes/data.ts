@@ -98,7 +98,7 @@ import {
 // then, with a text field, keeps its newest pieces as documents.
 //
 // The kinds Pipes signs in to (GitHub, Linear, Slack, Notion, PostHog,
-// Cal.com, Stripe, Google Workspace, Attio) also connect by signing in at the
+// Cal.com, Stripe, Google Workspace, Attio, HubSpot) also connect by signing in at the
 // provider (./sign-ins.ts), except in a local build or with `{"signIn":
 // false}`: such a connector has an account in place of a key, and only the
 // account's member may widen what it reads (widensReach). A signed-in
@@ -207,6 +207,7 @@ const SIGN_IN_KINDS: readonly ConnectorKindName[] = PROD_STAMP
       "stripe",
       "google",
       "attio",
+      "hubspot",
     ];
 
 /**
@@ -691,6 +692,7 @@ function responseConfig(
   if ("linear" in settings) return { linear: { apiKey: "" } };
   if ("calcom" in settings) return { calcom: { apiKey: "" } };
   if ("attio" in settings) return { attio: { apiKey: "" } };
+  if ("hubspot" in settings) return { hubspot: { apiKey: "" } };
   if ("salesforce" in settings)
     return {
       salesforce: {
