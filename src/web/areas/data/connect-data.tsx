@@ -87,12 +87,19 @@ export function KindTile({
       <SourceLogo source={entry.kind} size={compact ? 36 : 44} />
       <span className="dc-tile-text">
         <strong>{entry.title}</strong>
-        {!compact && (
-          <span id={`${id}-d`} className="dc-tile-description">
-            {description}
+        {/* A compact tile shows its description as a tooltip, and says it
+            to a screen reader all the same. */}
+        <span
+          id={`${id}-d`}
+          className={compact ? "hf-sr-only" : "dc-tile-description"}
+        >
+          {description}
+        </span>
+        {count > 0 && (
+          <span id={`${id}-c`} className="dc-tile-count">
+            {count} connected
           </span>
         )}
-        {count > 0 && <span className="dc-tile-count">{count} connected</span>}
       </span>
       {!entry.available && (
         <span className="dc-tile-tags">
@@ -107,10 +114,15 @@ export function KindTile({
   const props = {
     className: cx("dc-tile", compact && "dc-tile--compact"),
     "aria-label": entry.title,
-    "aria-describedby":
-      [!compact && `${id}-d`, !entry.available && `${id}-p`]
-        .filter(Boolean)
-        .join(" ") || undefined,
+    // The name is the kind's; its description, how many are connected and
+    // whether it needs Pro describe it.
+    "aria-describedby": [
+      `${id}-d`,
+      count > 0 && `${id}-c`,
+      !entry.available && `${id}-p`,
+    ]
+      .filter(Boolean)
+      .join(" "),
     title: compact
       ? [description, !entry.available && "Needs Foundry Pro"]
           .filter(Boolean)
