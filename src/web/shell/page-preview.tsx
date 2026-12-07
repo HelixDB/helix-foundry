@@ -14,12 +14,13 @@ import {
   UNSAFE_LocationContext,
   UNSAFE_NavigationContext,
 } from "react-router-dom";
+import { FOUNDER } from "../../shared/deployment";
 import { PageVisitContext, PreviewContext, SkeletonText } from "../kit";
 import { WorkspaceRoutes } from "../routes";
 import { WorkspaceContext, useWorkspace } from "../ui";
 import { PanelSlotContext, ShellContext, useShell } from "./context";
 import { ChromeBoundary } from "./ErrorBoundary";
-import type { NavItem } from "./nav";
+import { activeSection, type NavItem } from "./nav";
 import {
   placeBeside,
   previewAt,
@@ -62,13 +63,22 @@ function Miniature({ to }: { to: string }) {
     [at],
   );
   // What the page may call on the shell and the workspace does nothing.
+  // Founder's dock is offered as the shell offers it on the page's section
+  // (Shell.tsx), so the page shows what it will once open.
+  const docked = FOUNDER && activeSection(at.pathname) !== "ask",
+    dockOpen = shell.assistant.open;
   const quietShell = useMemo(
     () => ({
       openPalette: noop,
       togglePanel: noop,
-      assistant: { ...shell.assistant, toggle: noop, compose: noop },
+      assistant: {
+        available: docked,
+        open: docked && dockOpen,
+        toggle: noop,
+        compose: noop,
+      },
     }),
-    [shell.assistant],
+    [docked, dockOpen],
   );
   const quietWorkspace = useMemo(
     () => ({ ...workspace, notify: noop }),
