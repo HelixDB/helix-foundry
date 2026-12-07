@@ -204,7 +204,7 @@ test("links nothing off this computer, for a member, or off the install list", a
   ).toBeVisible();
   // Nor does he see the linked installs.
   await alan.goto("/settings/slack");
-  await expect(settingsPanel(alan, "Slack")).toBeVisible();
+  await expect(settingsPanel(alan, "Slack app")).toBeVisible();
   await expect(settingsPanel(alan, "Linked Foundry installs")).toHaveCount(0);
 });
 
