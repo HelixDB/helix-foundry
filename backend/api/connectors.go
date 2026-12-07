@@ -702,6 +702,18 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, secret = "microsoft365", strings.TrimSpace(m.GetClientSecret())
 		settings = connector.Microsoft365Settings{TenantID: m.GetTenantId(), ClientID: m.GetClientId(), Sites: m.GetSites(), OneDrive: m.GetOneDrive(),
 			Teams: m.GetTeams()}
+	case *foundryv1.ConnectorConfig_Redshift:
+		r := k.Redshift
+		rs := connector.RedshiftSettings{Host: r.GetHost(), Port: int(r.GetPort()), Database: r.GetDatabase(), Schema: r.GetSchema(),
+			Tables: r.GetTables(), CursorColumns: r.GetCursorColumns()}
+		switch auth := r.GetAuth().(type) {
+		case *foundryv1.RedshiftConnectorConfig_Password:
+			// Kept byte for byte, as every database password.
+			rs.Password, secret = &connector.RedshiftPassword{User: auth.Password.GetUser()}, auth.Password.GetPassword()
+		case *foundryv1.RedshiftConnectorConfig_Role:
+			rs.Role, secretless = &connector.RedshiftRole{ARN: auth.Role.GetRoleArn()}, true
+		}
+		name, settings = "redshift", rs
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -874,6 +886,20 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Microsoft365{Microsoft365: &foundryv1.Microsoft365ConnectorConfig{
 			TenantId: m.TenantID, ClientId: m.ClientID, Sites: m.Sites, OneDrive: m.OneDrive, Teams: m.Teams,
 		}}}, nil
+	case "redshift":
+		var r connector.RedshiftSettings
+		if err := json.Unmarshal(settings, &r); err != nil {
+			return nil, err
+		}
+		c := &foundryv1.RedshiftConnectorConfig{Host: r.Host, Port: int32(r.Port), Database: r.Database, Schema: r.Schema,
+			Tables: r.Tables, CursorColumns: r.CursorColumns}
+		switch {
+		case r.Password != nil:
+			c.Auth = &foundryv1.RedshiftConnectorConfig_Password{Password: &foundryv1.RedshiftPasswordAuth{User: r.Password.User}}
+		case r.Role != nil:
+			c.Auth = &foundryv1.RedshiftConnectorConfig_Role{Role: &foundryv1.RedshiftRoleAuth{RoleArn: r.Role.ARN}}
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Redshift{Redshift: c}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings
 		if err := json.Unmarshal(settings, &sp); err != nil {

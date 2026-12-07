@@ -8763,6 +8763,9 @@
         },
         "sharepointServer": {
           "$ref": "#/definitions/v1SharePointServerConnectorConfig"
+        },
+        "redshift": {
+          "$ref": "#/definitions/v1RedshiftConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -16170,6 +16173,70 @@
         }
       },
       "description": "ReadFoundryGraphResponse is the agent's ReadResult (read_result.json): one\nresult per read, in order, each its value or its own error."
+    },
+    "v1RedshiftConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "The cluster's or workgroup's endpoint, without its port or database:\n\u003ccluster\u003e.\u003cid\u003e.\u003cregion\u003e.redshift.amazonaws.com or\n\u003cworkgroup\u003e.\u003caccount\u003e.\u003cregion\u003e.redshift-serverless.amazonaws.com. An\nIAM role needs one of these, which name the cluster or workgroup and\nits region; a password takes any host, such as a custom domain."
+        },
+        "port": {
+          "type": "integer",
+          "format": "int32",
+          "description": "0 means 5439."
+        },
+        "database": {
+          "type": "string"
+        },
+        "schema": {
+          "type": "string",
+          "description": "Empty means public."
+        },
+        "password": {
+          "$ref": "#/definitions/v1RedshiftPasswordAuth"
+        },
+        "role": {
+          "$ref": "#/definitions/v1RedshiftRoleAuth"
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync; empty means every table."
+        },
+        "cursorColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Table to the column its application updates on every write (a\ntimestamp, date or integer); a change sync reads only rows past the\ncolumn's last value."
+        }
+      },
+      "description": "RedshiftConnectorConfig reads one schema of an Amazon Redshift database,\na provisioned cluster's or a Serverless workgroup's, over its PostgreSQL\nwire protocol with TLS verified against Amazon's certificate authorities.\nIt signs in as a database user with a password, or through the\ncustomer's IAM role, which Foundry assumes with the workspace's external\nID (the kind carries the s3 kind's S3ConnectorSetup) to get temporary\ndatabase credentials. A table with a cursor column is followed by change\nreads; every other table is read in full."
+    },
+    "v1RedshiftPasswordAuth": {
+      "type": "object",
+      "properties": {
+        "user": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "Write-only."
+        }
+      },
+      "description": "RedshiftPasswordAuth signs in as a database user."
+    },
+    "v1RedshiftRoleAuth": {
+      "type": "object",
+      "properties": {
+        "roleArn": {
+          "type": "string"
+        }
+      },
+      "description": "RedshiftRoleAuth signs in through an IAM role the customer's account\nholds, which trusts Helix's connector role with the workspace's external\nID and may call redshift:GetClusterCredentialsWithIAM (a cluster) or\nredshift-serverless:GetCredentials (a workgroup). Redshift signs it in\nas the database user IAMR:\u003crole name\u003e."
     },
     "v1ResearchFoundryCompanyResponse": {
       "type": "object",

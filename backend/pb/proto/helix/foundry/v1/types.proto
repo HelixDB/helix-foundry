@@ -394,6 +394,54 @@ message Microsoft365ConnectorConfig {
   bool teams = 6;
 }
 
+// RedshiftConnectorConfig reads one schema of an Amazon Redshift database,
+// a provisioned cluster's or a Serverless workgroup's, over its PostgreSQL
+// wire protocol with TLS verified against Amazon's certificate authorities.
+// It signs in as a database user with a password, or through the
+// customer's IAM role, which Foundry assumes with the workspace's external
+// ID (the kind carries the s3 kind's S3ConnectorSetup) to get temporary
+// database credentials. A table with a cursor column is followed by change
+// reads; every other table is read in full.
+message RedshiftConnectorConfig {
+  // The cluster's or workgroup's endpoint, without its port or database:
+  // <cluster>.<id>.<region>.redshift.amazonaws.com or
+  // <workgroup>.<account>.<region>.redshift-serverless.amazonaws.com. An
+  // IAM role needs one of these, which name the cluster or workgroup and
+  // its region; a password takes any host, such as a custom domain.
+  string host = 1;
+  // 0 means 5439.
+  int32 port = 2;
+  string database = 3;
+  // Empty means public.
+  string schema = 4;
+  oneof auth {
+    RedshiftPasswordAuth password = 5;
+    RedshiftRoleAuth role = 6;
+  }
+  // Tables to sync; empty means every table.
+  repeated string tables = 7;
+  // Table to the column its application updates on every write (a
+  // timestamp, date or integer); a change sync reads only rows past the
+  // column's last value.
+  map<string, string> cursor_columns = 8;
+}
+
+// RedshiftPasswordAuth signs in as a database user.
+message RedshiftPasswordAuth {
+  string user = 1;
+  // Write-only.
+  string password = 2;
+}
+
+// RedshiftRoleAuth signs in through an IAM role the customer's account
+// holds, which trusts Helix's connector role with the workspace's external
+// ID and may call redshift:GetClusterCredentialsWithIAM (a cluster) or
+// redshift-serverless:GetCredentials (a workgroup). Redshift signs it in
+// as the database user IAMR:<role name>.
+message RedshiftRoleAuth {
+  string role_arn = 1;
+}
+
 // SharePointServerConnectorConfig is on-premises SharePoint (2016, 2019,
 // Subscription Edition) that the customer's Helix Gateway pushes to Foundry
 // through the foundry-events door with the connection's send tokens
@@ -457,6 +505,7 @@ message ConnectorConfig {
     AtlassianConnectorConfig atlassian = 23;
     Microsoft365ConnectorConfig microsoft365 = 19;
     SharePointServerConnectorConfig sharepoint_server = 24;
+    RedshiftConnectorConfig redshift = 25;
   }
 }
 

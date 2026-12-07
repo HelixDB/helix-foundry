@@ -333,6 +333,10 @@ type Endpoints struct {
 	// exchanged for a token.
 	MicrosoftGraph string
 	MicrosoftLogin string
+	// Redshift and RedshiftServerless replace AWS's Redshift API endpoints
+	// in tests; empty uses AWS's.
+	Redshift           string
+	RedshiftServerless string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -398,6 +402,8 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&m365Kind{graph: endpoints.MicrosoftGraph, login: endpoints.MicrosoftLogin, http: saas, files: m365Files(guard)},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
+		// Its role connections take the s3 kind's chain into the customer's role.
+		&redshiftKind{guard: guard, files: files, redshift: endpoints.Redshift, serverless: endpoints.RedshiftServerless},
 	}}
 }
 
