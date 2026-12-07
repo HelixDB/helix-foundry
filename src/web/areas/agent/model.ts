@@ -24,6 +24,7 @@ import type {
   AgentRuntime,
   FoundryAgentHost,
   FoundryAgentRuntime,
+  FoundryAgentTurn,
   FoundryAgentTurnStatus,
   FoundryAgentAction,
   ListAgentTurnEventsResponse,
@@ -104,6 +105,97 @@ const parse = (text: string): unknown => {
 /** A turn queued or running: its thread's one live turn. A held turn waits, and isn't live. */
 export const isLiveTurn = (t?: { status?: FoundryAgentTurnStatus } | null) =>
   t?.status === "queued" || t?.status === "running";
+
+// ---------------------------------------------------------------- queue
+
+/** How many messages wait held in a thread at most (FOUNDRY_AGENT_QUEUE_FULL). */
+export const MAX_QUEUED = 5;
+
+/**
+ * Whether a turn shows in the conversation: a held one waits in the
+ * composer's queue instead, and one cancelled before it started (a held
+ * message removed, or a turn stopped before Founder took it) never ran.
+ *
+ * @example
+ * inConversation({ id: "t1", status: "held" }); // false
+ * inConversation({ id: "t2", status: "cancelled" }); // false
+ * inConversation({ id: "t3", status: "cancelled", startedAt: "2026-12-07T10:00:00Z" }); // true
+ */
+export const inConversation = (t: FoundryAgentTurn) =>
+  t.status !== "held" && !(t.status === "cancelled" && !t.startedAt);
+
+/**
+ * A message this tab sent to a thread that holds messages (a turn of it was
+ * live, an action of it running, or messages already waited), shown in the
+ * queue at once: its client token, and its turn once the WFE answered.
+ */
+export type SentMessage = {
+  threadId: string;
+  token: string;
+  text: string;
+  turnId?: string;
+};
+
+/**
+ * One row of a thread's queue: a held turn, which can be edited or
+ * removed, or a message still on its way (sent, but not yet read back in
+ * the thread's turns).
+ */
+export type QueuedMessage =
+  | { kind: "held"; key: string; turnId: string; text: string }
+  | { kind: "sending"; key: string; text: string };
+
+/**
+ * What this tab sent to `threadId` that its turns don't show yet: a sent
+ * message is reconciled once a turn of the thread has the id its send
+ * returned (one client token is one turn), whatever that turn's status.
+ *
+ * @example
+ * unseenSent(
+ *   [{ threadId: "th", token: "a", text: "Hi", turnId: "t1" }, { threadId: "th", token: "b", text: "And?" }],
+ *   "th",
+ *   [{ id: "t1", status: "held" }],
+ * ); // [{ threadId: "th", token: "b", text: "And?" }]
+ */
+export function unseenSent(
+  sent: readonly SentMessage[],
+  threadId: string,
+  turns: readonly FoundryAgentTurn[] | undefined,
+): SentMessage[] {
+  const seen = new Set((turns || []).map((t) => t.id));
+  return sent.filter(
+    (s) => s.threadId === threadId && !(s.turnId && seen.has(s.turnId)),
+  );
+}
+
+/**
+ * A thread's queue, oldest first: its held turns in the thread's order
+ * (oldest first, as the WFE lists them), then the messages still on their
+ * way, in the order they were sent.
+ *
+ * @example
+ * messageQueue(
+ *   [{ id: "t1", status: "running", text: "Hi" }, { id: "t2", status: "held", text: "And?" }],
+ *   [{ threadId: "th", token: "a", text: "Also" }],
+ * );
+ * // [{ kind: "held", key: "t2", turnId: "t2", text: "And?" },
+ * //  { kind: "sending", key: "a", text: "Also" }]
+ */
+export function messageQueue(
+  turns: readonly FoundryAgentTurn[] | undefined,
+  unseen: readonly SentMessage[],
+): QueuedMessage[] {
+  return [
+    ...(turns || []).flatMap((t): QueuedMessage[] =>
+      t.status === "held"
+        ? [{ kind: "held", key: t.id, turnId: t.id, text: t.text || "" }]
+        : [],
+    ),
+    ...unseen.map(
+      (s): QueuedMessage => ({ kind: "sending", key: s.token, text: s.text }),
+    ),
+  ];
+}
 
 // ---------------------------------------------------------------- page
 

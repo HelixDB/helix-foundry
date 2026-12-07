@@ -11,7 +11,6 @@ import {
   useState,
   type ReactNode,
   type RefObject,
-  type TextareaHTMLAttributes,
 } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -90,7 +89,7 @@ import {
   HELPER_COMMANDS,
   RUNTIMES,
   MAX_MESSAGE,
-  promptHeight,
+  MAX_QUEUED,
   NOT_RUN_TEXT,
   STARTS_WORK,
   STOP_TEXT,
@@ -100,7 +99,9 @@ import {
   agentRefusal,
   answerBlocks,
   connectLink,
+  inConversation,
   isLiveTurn,
+  messageQueue,
   pageContext,
   pretty,
   questionOf,
@@ -109,7 +110,9 @@ import {
   textParts,
   threadKey,
   threadRuntime,
+  unseenSent,
   type RuntimeState,
+  type SentMessage,
   type ThreadRuntime,
   type AgentBlock,
   type RailItem,
@@ -126,6 +129,8 @@ import {
   turnEvents,
 } from "./queries";
 import { TurnTraceContext, type TurnTrace } from "./turn-trace";
+import { PromptInput } from "./prompt-input";
+import { MessageQueue } from "./queue";
 
 // The Analyst's answer under the step that asked it: its card and the
 // explore reads it needs load only once a thread holds one.
@@ -449,8 +454,14 @@ export function Transcript({
     lastHeight = useRef(0),
     readerAt = useRef(-Infinity),
     turnsSeen = useRef(0);
-  const threadId = data?.thread.id,
-    turns = data?.turns?.length ?? 0;
+  // What the conversation shows: a held message waits in the composer's
+  // queue, and joins it once Founder takes it.
+  const said = useMemo(
+      () => (data?.turns || []).filter(inConversation),
+      [data?.turns],
+    ),
+    threadId = data?.thread.id,
+    turns = said.length;
   useLayoutEffect(() => {
     const el = log.current,
       inner = body.current;
@@ -530,7 +541,7 @@ export function Transcript({
           />
         ) : loading ? (
           <SkeletonText lines={4} />
-        ) : !data?.turns?.length ? (
+        ) : !data || !said.length ? (
           <EmptyState
             size="sm"
             icon={Sparkles}
@@ -544,15 +555,13 @@ export function Transcript({
         ) : (
           <>
             {/* A Slack-born thread: only Slack makes turns in it. */}
-            {data.turns.some(
-              (t) => t.surface === "FOUNDRY_AGENT_SURFACE_SLACK",
-            ) && (
+            {said.some((t) => t.surface === "FOUNDRY_AGENT_SURFACE_SLACK") && (
               <p className="ag-note">
                 This conversation is from Slack. Helix deletes Slack
                 conversations 30 days after their last message.
               </p>
             )}
-            {data.turns.map((t, i, all) => (
+            {said.map((t, i, all) => (
               <TurnView
                 key={t.id}
                 turn={t}
@@ -1458,10 +1467,13 @@ function PlainText({
 /**
  * What the person writes, in a box over a strip that says the page they're
  * on (which they can take off) and the model Founder runs on (the
- * workspace's Questions model, linking to Settings › AI models). Send waits while a turn of the thread is live or an action of
- * it runs, and while the setting's tool check failed (its turns would fail
- * at once, each a message of the hour's), saying why; Stop ends the live
- * turn. A page that holds a conversation gives its own `placeholder` and
+ * workspace's Questions model, linking to Settings › AI models). While a
+ * turn of the thread is live, an action of it runs or messages of it wait,
+ * a message sent waits in the thread's queue (MessageQueue, over the box:
+ * it shows there at once, reconciled with its held turn by the turn its
+ * send returned), and Stop beside Send ends the live turn. Send waits
+ * while the setting's tool check failed (its turns would fail at once,
+ * each a message of the hour's), saying why. A page that holds a conversation gives its own `placeholder` and
  * may start it with `initialText` (a suggestion's prompt) and `about`, the
  * ontology that suggestion was written for, which joins the page context
  * where the page names none (a new workflow's page), on the chip too; a new
@@ -1509,7 +1521,9 @@ export function Composer({
   const [text, setText] = useState(initialText),
     [token, setToken] = useState(() => crypto.randomUUID()),
     [pending, setPending] = useState(false),
-    [error, setError] = useState<unknown>(null);
+    [error, setError] = useState<unknown>(null),
+    // Messages sent to the queue that the thread's turns don't show yet.
+    [sent, setSent] = useState<readonly SentMessage[]>([]);
   const onModel = runtime === "api",
     aiReady = useAiConfigured(),
     modelReady = onModel ? aiReady : true;
@@ -1539,12 +1553,17 @@ export function Composer({
     return () => cancelAnimationFrame(frame);
   }, []);
   const live = thread?.turns?.find(isLiveTurn);
-  const busy = threadBusy(thread) || (!!threadId && !thread);
+  const queue = messageQueue(
+    thread?.turns,
+    unseenSent(sent, threadId, thread?.turns),
+  );
+  // A message sent now waits in the queue.
+  const queues = threadBusy(thread) || queue.length > 0;
   const length = [...text.trim()].length,
     tooLong = length > MAX_MESSAGE;
   const blocked =
-    busy ||
-    !!live ||
+    // The thread isn't read yet.
+    (!!threadId && !thread) ||
     !text.trim() ||
     tooLong ||
     modelReady === false ||
@@ -1554,24 +1573,39 @@ export function Composer({
     // same checks, and one send at a time.
     if (blocked || sending.current) return;
     sending.current = true;
-    setPending(true);
+    const words = text.trim(),
+      queued = queues && !!threadId;
+    // Queued, it shows in the queue at once and the box is free again.
+    if (queued) {
+      setSent((s) => [...s, { threadId, token, text: words }]);
+      setText("");
+    } else setPending(true);
     setError(null);
     try {
       const r = await sendAgentMessage(
         ws,
         {
           ...(threadId ? { threadId } : {}),
-          text: text.trim(),
+          text: words,
           ...(context ? { pageContext: context } : {}),
           clientToken: token,
         },
         activeSection(location.pathname) ?? "none",
       );
-      setText("");
+      if (queued)
+        setSent((s) =>
+          s.map((m) => (m.token === token ? { ...m, turnId: r.turn.id } : m)),
+        );
+      else setText("");
       setToken(crypto.randomUUID());
       void recordQuestionAsked();
       onSent(r.thread.id);
     } catch (e) {
+      // Nothing was queued: the message goes back in the box.
+      if (queued) {
+        setSent((s) => s.filter((m) => m.token !== token));
+        setText((t) => (t.trim() ? `${words}\n${t}` : words));
+      }
       setError(e);
       // Nothing was queued: read whether its helper runs again.
       if (agentRefusal(e) === "FOUNDRY_AGENT_HOST_OFFLINE")
@@ -1597,9 +1631,7 @@ export function Composer({
     </span>
   ) : tooLong ? (
     `${length - MAX_MESSAGE} characters too long.`
-  ) : busy ? (
-    "You can send once Founder has finished."
-  ) : // Nothing to say while idle; the line keeps its height so nothing jumps.
+  ) : // Nothing to say otherwise; the line keeps its height so nothing jumps.
   null;
   return (
     <form
@@ -1611,6 +1643,7 @@ export function Composer({
         void submit();
       }}
     >
+      <MessageQueue threadId={threadId} queue={queue} composer={input} />
       <div className="ag-frame">
         <div
           className="ag-box"
@@ -1627,9 +1660,8 @@ export function Composer({
             maxRows={8}
             value={text}
             placeholder={
-              // While a turn runs, the caption says when it can be sent.
-              live
-                ? "Founder is working…"
+              queues
+                ? "Queue a message…"
                 : (placeholder ??
                   (grantee
                     ? "Ask about the data shared with you…"
@@ -1647,27 +1679,28 @@ export function Composer({
               }
             }}
           />
-          {live ? (
-            <button
-              type="button"
-              className="ag-send"
-              aria-label="Stop"
-              title="Stop"
-              onClick={async () => {
-                await cancelAgentTurn(ws, live.id).catch(() => undefined);
-                await qc.invalidateQueries({
-                  queryKey: [ws, "agent", "thread", threadId],
-                });
-              }}
-            >
-              <Square size={13} fill="currentColor" aria-hidden />
-            </button>
-          ) : (
+          <span className="ag-sends">
+            {live && (
+              <button
+                type="button"
+                className="ag-send ag-stop"
+                aria-label="Stop"
+                title="Stop"
+                onClick={async () => {
+                  await cancelAgentTurn(ws, live.id).catch(() => undefined);
+                  await qc.invalidateQueries({
+                    queryKey: [ws, "agent", "thread", threadId],
+                  });
+                }}
+              >
+                <Square size={13} fill="currentColor" aria-hidden />
+              </button>
+            )}
             <button
               type="submit"
               className="ag-send"
               aria-label="Send"
-              title="Send"
+              title={queues ? "Queue" : "Send"}
               disabled={blocked || pending}
             >
               {pending ? (
@@ -1676,7 +1709,7 @@ export function Composer({
                 <ArrowUp size={17} aria-hidden />
               )}
             </button>
-          )}
+          </span>
         </div>
         {(context || model) && (
           <div className="ag-strip">
@@ -1706,7 +1739,9 @@ export function Composer({
       <AiRefusal action="Founder" error={error} ready={modelReady}>
         {!!error && (
           <p className="ag-status is-error" role="alert">
-            {agentRefusal(error) !== "FOUNDRY_AGENT_HOST_OFFLINE" ? (
+            {agentRefusal(error) === "FOUNDRY_AGENT_QUEUE_FULL" ? (
+              `Up to ${MAX_QUEUED} messages can wait; remove one or wait for Founder.`
+            ) : agentRefusal(error) !== "FOUNDRY_AGENT_HOST_OFFLINE" ? (
               sentence((error as Error).message)
             ) : hostState === "unpaired" ? (
               <SettingsLinked
@@ -1725,55 +1760,6 @@ export function Composer({
       </AiRefusal>
     </form>
   );
-}
-
-/**
- * A textarea that grows with its text from `minRows` to `maxRows` lines,
- * then scrolls down, never sideways (promptHeight): Founder's composer's
- * and the Analyst's. It sets its own height, so a long placeholder (a
- * suggestion previewed) never moves the page.
- */
-export function PromptInput({
-  value,
-  minRows,
-  maxRows,
-  inputRef,
-  ...rest
-}: {
-  value: string;
-  minRows: number;
-  maxRows: number;
-  inputRef: RefObject<HTMLTextAreaElement | null>;
-} & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "rows">) {
-  useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    const fit = () => {
-      const style = getComputedStyle(el);
-      el.style.height = "auto";
-      const { height, scrolls } = promptHeight({
-        line: parseFloat(style.lineHeight) || 22,
-        padding: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
-        content: el.scrollHeight,
-        minRows,
-        maxRows,
-      });
-      el.style.height = `${height}px`;
-      el.style.overflowY = scrolls ? "auto" : "hidden";
-    };
-    fit();
-    if (typeof ResizeObserver === "undefined") return;
-    // A new width rewraps the text.
-    let width = el.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (width === el.clientWidth) return;
-      width = el.clientWidth;
-      fit();
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [value, minRows, maxRows]);
-  return <textarea {...rest} ref={inputRef} rows={minRows} value={value} />;
 }
 
 /**

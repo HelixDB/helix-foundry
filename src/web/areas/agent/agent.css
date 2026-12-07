@@ -764,7 +764,7 @@ summary.ag-work-head:focus-visible {
   color: var(--hf-muted);
   opacity: 1;
 }
-/* Send, and Stop in its place while a turn is live: a rounded square in
+/* Send, and Stop beside it while a turn is live: a rounded square in
    the box's corner, filled once there is something to send, the same size
    in every state. */
 .ag-send {
@@ -798,6 +798,130 @@ summary.ag-work-head:focus-visible {
   color: var(--hf-text);
   cursor: progress;
 }
+/* Stop and Send side by side while a turn is live: Send queues. */
+.ag-sends {
+  display: flex;
+  gap: 6px;
+}
+.ag-send.ag-stop {
+  background: var(--hf-sunken);
+  box-shadow: inset 0 0 0 1px var(--hf-border);
+  color: var(--hf-text);
+}
+@media (hover: hover) {
+  .ag-send.ag-stop:hover {
+    background: var(--hf-hover);
+  }
+}
+/* The messages waiting for Founder: a tab of rows over the box, joined to
+   it, oldest first. */
+.ag-queue {
+  display: grid;
+  margin: 0 var(--hf-space-15) -6px;
+  padding: 0;
+  border: 1px solid var(--hf-border);
+  border-bottom: 0;
+  border-radius: var(--hf-radius-lg) var(--hf-radius-lg) 0 0;
+  background: var(--hf-surface);
+  list-style: none;
+  overflow: hidden;
+}
+.ag-queued {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--hf-space-1);
+  min-width: 0;
+  padding: 5px 6px 5px 12px;
+}
+.ag-queued + .ag-queued {
+  border-top: 1px solid var(--hf-border);
+}
+.ag-queued-text {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.ag-queued.is-sending .ag-queued-text {
+  color: var(--hf-muted);
+}
+.ag-queued-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 2px;
+  padding: 0 7px;
+  border-radius: var(--hf-radius-pill);
+  background: var(--hf-sunken);
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.ag-queued-acts {
+  display: flex;
+  gap: 2px;
+}
+/* A queued message in place: its field, ringed while it has the focus. */
+.ag-queued.is-editing {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 6px 8px 6px 12px;
+  background: var(--hf-field);
+}
+.ag-queued.is-editing:focus-within {
+  box-shadow: inset 0 0 0 1px var(--hf-faint);
+}
+.ag-queued-input {
+  min-width: 0;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--hf-text);
+  font: inherit;
+  font-size: var(--hf-text-sm);
+  line-height: 20px;
+  overflow-x: hidden;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  resize: none;
+}
+.ag-queued-input:focus,
+.ag-queued-input:focus-visible {
+  border: 0;
+  outline: none;
+}
+.ag-queued-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ag-queued-hint {
+  flex: 1;
+  min-width: 0;
+  color: var(--hf-muted);
+  font-size: var(--hf-text-xs);
+}
+.ag-queued-hint.is-error {
+  color: var(--hf-danger-text);
+}
+/* The keys are no help without a keyboard. */
+@media (hover: none) {
+  .ag-queued-hint:not(.is-error) {
+    visibility: hidden;
+  }
+}
 .ag-status {
   margin: 0;
   /* Empty while idle; one line's height kept, so a message never jumps the layout. */
@@ -818,7 +942,8 @@ summary.ag-work-head:focus-visible {
 }
 @media (max-width: 800px) {
   /* iOS zooms into focused fields under 16px. */
-  .ag-input {
+  .ag-input,
+  .ag-queued-input {
     font-size: 16px;
   }
   .ag-dock-composer {

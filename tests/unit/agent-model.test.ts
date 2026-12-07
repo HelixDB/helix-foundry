@@ -14,8 +14,10 @@ import {
   autoState,
   cardState,
   helperAccount,
+  inConversation,
   isAgentOperation,
   madeDashboard,
+  messageQueue,
   pageContext,
   parseAgentEvent,
   planName,
@@ -34,6 +36,7 @@ import {
   textParts,
   threadKey,
   threadRuntime,
+  unseenSent,
   type AgentBlock,
   type AgentQuestionRef,
   type AgentStep,
@@ -2007,5 +2010,58 @@ describe("promptHeight", () => {
   });
   it("takes one row as both bounds", () => {
     expect(at(500, 1, 1)).toEqual({ height: 36, scrolls: true });
+  });
+});
+
+describe("the composer's queue", () => {
+  const turns = [
+    { id: "t1", status: "done" as const, text: "Hi" },
+    { id: "t2", status: "running" as const, text: "Next" },
+    { id: "t3", status: "held" as const, text: "Then this" },
+    { id: "t4", status: "cancelled" as const, text: "Removed" },
+    { id: "t5", status: "held" as const },
+  ];
+
+  it("keeps held turns and turns cancelled before they started out of the conversation", () => {
+    expect(turns.filter(inConversation).map((t) => t.id)).toEqual(["t1", "t2"]);
+    // A turn stopped once it had started stays, saying so.
+    expect(
+      inConversation({
+        id: "t6",
+        status: "cancelled",
+        startedAt: "2026-12-07T10:00:00Z",
+      }),
+    ).toBe(true);
+    expect(inConversation({ id: "t7", status: "queued" })).toBe(true);
+    expect(inConversation({ id: "t8", status: "failed" })).toBe(true);
+  });
+
+  it("drops what the thread's turns show, whatever their status, and other threads' messages", () => {
+    const sent = [
+      { threadId: "th", token: "a", text: "Then this", turnId: "t3" },
+      { threadId: "th", token: "b", text: "Next", turnId: "t2" },
+      { threadId: "th", token: "c", text: "On its way", turnId: "t9" },
+      { threadId: "th", token: "d", text: "Not answered yet" },
+      { threadId: "other", token: "e", text: "Elsewhere" },
+    ];
+    expect(unseenSent(sent, "th", turns).map((s) => s.token)).toEqual([
+      "c",
+      "d",
+    ]);
+    // Before the thread is read, nothing of it is seen.
+    expect(unseenSent(sent, "th", undefined)).toHaveLength(4);
+    expect(unseenSent([], "th", turns)).toEqual([]);
+  });
+
+  it("lists held turns oldest first, then the messages on their way", () => {
+    expect(
+      messageQueue(turns, [{ threadId: "th", token: "c", text: "On its way" }]),
+    ).toEqual([
+      { kind: "held", key: "t3", turnId: "t3", text: "Then this" },
+      { kind: "held", key: "t5", turnId: "t5", text: "" },
+      { kind: "sending", key: "c", text: "On its way" },
+    ]);
+    expect(messageQueue(undefined, [])).toEqual([]);
+    expect(messageQueue(turns.slice(0, 2), [])).toEqual([]);
   });
 });
