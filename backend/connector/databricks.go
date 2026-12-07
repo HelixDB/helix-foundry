@@ -467,9 +467,39 @@ func (c *databricksClient) bearer(ctx context.Context, stale string) (string, er
 	if held.token != "" && held.token != stale && time.Until(held.expires) > time.Minute {
 		return held.token, nil
 	}
-	// The sql scope covers the Statement Execution API, and a secret made
-	// for SQL alone grants it; a secret for every API does too.
-	form := url.Values{"grant_type": {"client_credentials"}, "scope": {"sql"}}.Encode()
+	for _, scope := range databricksScopes {
+		token, expiresIn, err := c.signIn(ctx, scope)
+		if err == nil {
+			held = databricksToken{token: token, expires: time.Now().Add(time.Duration(max(expiresIn, 120)) * time.Second)}
+			c.kind.mu.Lock()
+			// Expired tokens go as new ones come, so the map holds one per live principal.
+			maps.DeleteFunc(c.kind.tokens, func(_ [32]byte, t databricksToken) bool { return time.Now().After(t.expires) })
+			c.kind.tokens[key] = held
+			c.kind.mu.Unlock()
+			return held.token, nil
+		}
+		if !errors.Is(err, errDatabricksScope) {
+			return "", err
+		}
+	}
+	return "", rejectedCredential("Databricks", nil, "the service principal's OAuth secret doesn't grant the sql scope; "+
+		"generate a secret with the sql scope (its default access, Read + Restricted query, is enough) or all APIs")
+}
+
+// databricksScopes are the OAuth scopes a service principal's token is
+// asked for, in turn: sql:read:restricted-query first, a session that
+// reads and can't write, which any secret with the sql scope (of any
+// access level) or all APIs grants; then sql, for a workspace that doesn't
+// know scopes that fine.
+var databricksScopes = []string{"sql:read:restricted-query", "sql"}
+
+// errDatabricksScope is a sign-in refused for the scope asked for.
+var errDatabricksScope = errors.New("databricks: the secret doesn't grant the scope")
+
+// signIn exchanges the service principal's client ID and secret for a
+// token of scope, and its lifetime in seconds.
+func (c *databricksClient) signIn(ctx context.Context, scope string) (string, int64, error) {
+	form := url.Values{"grant_type": {"client_credentials"}, "scope": {scope}}.Encode()
 	status, body, err := fetch(ctx, c.kind.http, func() (*http.Request, error) {
 		req, err := http.NewRequest(http.MethodPost, c.origin()+"/oidc/v1/token", strings.NewReader(form))
 		if err == nil {
@@ -481,7 +511,7 @@ func (c *databricksClient) bearer(ctx context.Context, stale string) (string, er
 		return req, err
 	})
 	if err != nil {
-		return "", databricksUnreachable(err, c.settings.Host)
+		return "", 0, databricksUnreachable(err, c.settings.Host)
 	}
 	var answer struct {
 		AccessToken string `json:"access_token"`
@@ -492,27 +522,23 @@ func (c *databricksClient) bearer(ctx context.Context, stale string) (string, er
 	decodeErr := json.Unmarshal(body, &answer)
 	switch {
 	case status == http.StatusOK && answer.AccessToken != "":
-		held = databricksToken{token: answer.AccessToken, expires: time.Now().Add(time.Duration(max(answer.ExpiresIn, 120)) * time.Second)}
-		c.kind.mu.Lock()
-		// Expired tokens go as new ones come, so the map holds one per live principal.
-		maps.DeleteFunc(c.kind.tokens, func(_ [32]byte, t databricksToken) bool { return time.Now().After(t.expires) })
-		c.kind.tokens[key] = held
-		c.kind.mu.Unlock()
-		return held.token, nil
+		return answer.AccessToken, answer.ExpiresIn, nil
 	case status == http.StatusOK:
-		return "", fmt.Errorf("databricks token: the answer holds no access token")
-	case answer.Error == "invalid_scope":
-		return "", rejectedCredential("Databricks", nil, "the service principal's OAuth secret doesn't grant the sql scope; generate a secret with the sql scope (or all APIs)")
+		return "", 0, fmt.Errorf("databricks token: the answer holds no access token")
+	// A secret without the scope: invalid_scope, or access_denied saying
+	// "Scopes 'sql' are not assigned to the client".
+	case answer.Error == "invalid_scope" || answer.Error == "access_denied" && strings.Contains(strings.ToLower(answer.Description), "scope"):
+		return "", 0, errDatabricksScope
 	case answer.Error == "invalid_client" || answer.Error == "unauthorized_client" || answer.Error == "access_denied" ||
 		status == http.StatusUnauthorized:
-		return "", rejectedCredential("Databricks", nil, "Databricks rejected the client ID or OAuth secret; check both, and that the service principal is added to this workspace")
+		return "", 0, rejectedCredential("Databricks", nil, "Databricks rejected the client ID or OAuth secret; check both, and that the service principal is added to this workspace")
 	case status == http.StatusNotFound && decodeErr != nil:
-		return "", refused(nil, "no Databricks workspace answers at %s; check the workspace URL", c.settings.Host)
+		return "", 0, refused(nil, "no Databricks workspace answers at %s; check the workspace URL", c.settings.Host)
 	case status == http.StatusBadRequest:
-		return "", rejectedCredential("Databricks", nil, "Databricks refused to sign in the service principal (%s)",
+		return "", 0, rejectedCredential("Databricks", nil, "Databricks refused to sign in the service principal (%s)",
 			cmp.Or(strings.TrimSpace(answer.Description), cmp.Or(answer.Error, "no reason given")))
 	}
-	return "", refused(fmt.Errorf("status %d", status), "Databricks's sign-in failed; Helix will retry")
+	return "", 0, refused(fmt.Errorf("status %d", status), "Databricks's sign-in failed; Helix will retry")
 }
 
 // call sends one API request with the token, retrying 429 and 5xx answers
@@ -565,9 +591,10 @@ func databricksUnreachable(err error, host string) error {
 	return refused(err, "could not reach Databricks at %s; check the workspace URL, then test again", host)
 }
 
-// databricksAPIError is the API's refusal of a request: {"error_code", "message"}.
+// databricksAPIError is the API's refusal of a request: {"error_code",
+// "message"}, whose error_code is a name ("NOT_FOUND") or, from the
+// workspace's front door, the HTTP status as a number (403).
 type databricksAPIError struct {
-	Code    string `json:"error_code"`
 	Message string `json:"message"`
 }
 
@@ -578,7 +605,7 @@ type databricksAPIError struct {
 // the host. Databricks' messages name only the customer's objects.
 func databricksRefusal(status int, body []byte, token bool) error {
 	var e databricksAPIError
-	decodeErr := json.Unmarshal(body, &e)
+	notJSON := json.Unmarshal(body, &e) != nil
 	says := databricksSays(e.Message, body)
 	warehouse := strings.Contains(strings.ToLower(e.Message), "warehouse")
 	lower := strings.ToLower(says)
@@ -586,16 +613,22 @@ func databricksRefusal(status int, body []byte, token bool) error {
 	case status == http.StatusForbidden && (strings.Contains(lower, "invalid access token") || strings.Contains(lower, "token") && strings.Contains(lower, "expired")):
 		// Databricks answers a bad personal access token 403 Invalid access token.
 		return rejectedCredential("Databricks", nil, "Databricks rejected the token (%s); generate a new one", says)
+	case status == http.StatusForbidden && strings.Contains(lower, "required scopes"):
+		// "Provided access token does not have required scopes: sql".
+		return rejectedCredential("Databricks", nil, "the token doesn't grant the sql scope (%s); generate one with the sql scope "+
+			"(its default access, Read + Restricted query, is enough)", says)
 	case status == http.StatusUnauthorized && token:
 		return rejectedCredential("Databricks", nil, "Databricks rejected the personal access token; it may have expired or been revoked: generate a new one")
 	case status == http.StatusUnauthorized:
 		return rejectedCredential("Databricks", nil, "Databricks rejected the service principal's token; check that it is added to this workspace")
 	case status == http.StatusForbidden && warehouse:
-		return refused(nil, "Databricks refused the warehouse (%s); give the principal Can use on it (SQL Warehouses › the warehouse › Permissions)", says)
+		// Databricks answers a warehouse ID it doesn't know the same way.
+		return refused(nil, "Databricks refused the warehouse (%s); check the warehouse ID, and give the principal Can use on it "+
+			"(SQL Warehouses › the warehouse › Permissions)", says)
 	case status == http.StatusForbidden:
 		return refused(nil, "Databricks refused the request (%s); give the principal the Databricks SQL access entitlement and Can use on the warehouse, "+
 			"and check the workspace's IP access list", says)
-	case status == http.StatusNotFound && decodeErr != nil:
+	case status == http.StatusNotFound && notJSON:
 		return refused(nil, "no Databricks workspace answers at this URL; check the workspace URL")
 	case (status == http.StatusNotFound || status == http.StatusBadRequest) && warehouse:
 		return refused(nil, "Databricks: %s; check the warehouse ID (SQL Warehouses › the warehouse › Connection details)", says)
@@ -607,14 +640,26 @@ func databricksRefusal(status int, body []byte, token bool) error {
 	return refused(fmt.Errorf("status %d: %s", status, says), "Databricks failed the request; Helix will retry")
 }
 
-// databricksSays is Databricks' message, its first line and at most 400
-// characters, or as much of the body as reads.
+// databricksSays is Databricks' message on one line, at most 400
+// characters, or as much of the body as reads: its first line, and the
+// lines after one that ends in a colon, which name its detail
+// ("Insufficient privileges:\nPrincipal … does not have USE CATALOG on
+// Catalog …"), up to a blank line or the statement's "== SQL ==". Other
+// messages' later lines are advice for a person at a SQL prompt.
 func databricksSays(message string, body []byte) string {
 	s := strings.TrimSpace(message)
 	if s == "" {
 		s = strings.TrimSpace(string(body[:min(len(body), 200)]))
 	}
-	s, _, _ = strings.Cut(s, "\n")
+	var lines []string
+	for line := range strings.Lines(s) {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "==") || len(lines) > 0 && !strings.HasSuffix(lines[len(lines)-1], ":") {
+			break
+		}
+		lines = append(lines, line)
+	}
+	s = strings.Join(lines, " ")
 	if len(s) > 400 {
 		s = s[:400] + "…"
 	}
@@ -847,7 +892,10 @@ func databricksFailed(message string, inlineOnly bool) error {
 	switch {
 	case strings.Contains(message, "INSUFFICIENT_PERMISSIONS") || strings.Contains(message, "PERMISSION_DENIED"):
 		return refused(nil, "Databricks: %s; grant the principal USE CATALOG on the catalog, USE SCHEMA on its schemas and SELECT on the tables", says)
-	case strings.Contains(message, "NO_SUCH_CATALOG") || strings.Contains(message, "CATALOG_NOT_FOUND"):
+	case strings.Contains(message, "NO_SUCH_CATALOG") || strings.Contains(message, "CATALOG_NOT_FOUND") ||
+		// A catalog that doesn't exist, or the principal can't see, has no
+		// information_schema to read.
+		strings.Contains(message, "TABLE_OR_VIEW_NOT_FOUND") && strings.Contains(message, "`information_schema`"):
 		return refused(nil, "Databricks: %s; check the catalog's name (Catalog in the workspace's sidebar), and grant the principal USE CATALOG on it", says)
 	case strings.Contains(message, "SCHEMA_NOT_FOUND") || strings.Contains(message, "TABLE_OR_VIEW_NOT_FOUND"):
 		return refused(nil, "Databricks: %s; check the name, and grant the principal USE SCHEMA on the schema and SELECT on the table", says)

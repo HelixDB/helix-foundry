@@ -66,6 +66,11 @@ type dbxFake struct {
 	body   string
 	// tokenError answers the token endpoint with this OAuth error.
 	tokenError string
+	// grants is the scopes the secret grants, as Databricks answers a
+	// token request for another: nil grants sql:read:restricted-query and
+	// sql. scopes records each token request's scope.
+	grants []string
+	scopes []string
 	// expireTokens refuses the next n service principal tokens with 401.
 	expireTokens int
 
@@ -113,14 +118,23 @@ func (f *dbxFake) handle(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/oidc/v1/token" {
 		id, secret, ok := r.BasicAuth()
 		_ = r.ParseForm()
+		grants := f.grants
+		if grants == nil {
+			grants = []string{"sql:read:restricted-query", "sql"}
+		}
 		switch {
 		case f.tokenError != "":
 			f.reply(w, http.StatusUnauthorized, map[string]string{"error": f.tokenError, "error_description": "Client authentication failed"})
 		case !ok || id != dbxClientID || secret != dbxSecret:
 			f.reply(w, http.StatusUnauthorized, map[string]string{"error": "invalid_client", "error_description": "Client authentication failed"})
-		case r.Form.Get("grant_type") != "client_credentials" || r.Form.Get("scope") != "sql":
+		case r.Form.Get("grant_type") != "client_credentials":
 			f.reply(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+		case !slices.Contains(grants, r.Form.Get("scope")):
+			f.scopes = append(f.scopes, r.Form.Get("scope"))
+			f.reply(w, http.StatusBadRequest, map[string]string{"error": "access_denied", "request_id": "r-1",
+				"error_description": fmt.Sprintf("Scopes '%s' are not assigned to the client %s", r.Form.Get("scope"), id)})
 		default:
+			f.scopes = append(f.scopes, r.Form.Get("scope"))
 			f.tokens++
 			f.reply(w, http.StatusOK, map[string]any{"access_token": fmt.Sprintf("sp-token-%d", f.tokens), "token_type": "Bearer", "expires_in": 3600})
 		}
@@ -691,12 +705,29 @@ func TestDatabricksDiscover(t *testing.T) {
 		if f.tokens != 2 {
 			t.Fatalf("tokens = %d, want 2 (one refused, one more)", f.tokens)
 		}
+		// The read-only scope, which any secret with the sql scope grants.
+		if !slices.Equal(f.scopes, []string{"sql:read:restricted-query", "sql:read:restricted-query"}) {
+			t.Fatalf("scopes asked for %v", f.scopes)
+		}
 		f.mu.Lock()
 		f.tokenError = "invalid_client"
 		f.mu.Unlock()
 		var rejected *AuthError
 		if _, err := kind.Discover(ctx, Source{Settings: src.Settings, Secret: dbxSecret + "-rotated"}); !errors.As(err, &rejected) {
 			t.Fatalf("Discover with another secret = %v, want it to sign in again and be rejected", err)
+		}
+	})
+
+	t.Run("asks for sql where a workspace doesn't grant the read-only scope", func(t *testing.T) {
+		f := newDbxFake(t)
+		dbxShop(f)
+		f.grants = []string{"sql"}
+		kind := dbxKindFor(t, f.serve(), Guard{AllowPrivate: true})
+		if _, err := kind.Discover(ctx, dbxSource(t, kind, dbxSettings+`,"client_id":"`+dbxClientID+`"}`, dbxSecret)); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(f.scopes, []string{"sql:read:restricted-query", "sql"}) || f.tokens != 1 {
+			t.Fatalf("scopes asked for %v, tokens %d", f.scopes, f.tokens)
 		}
 	})
 
@@ -714,7 +745,15 @@ func TestDatabricksDiscover(t *testing.T) {
 		"a wrong OAuth secret": {settings: dbxSettings + `,"client_id":"` + dbxClientID + `"}`, secret: "dose" + strings.Repeat("1", 32),
 			says: "client ID or OAuth secret", rejected: true},
 		"a secret without the sql scope": {settings: dbxSettings + `,"client_id":"` + dbxClientID + `"}`, secret: dbxSecret,
+			says: "sql scope", rejected: true, prepare: func(f *dbxFake) { f.grants = []string{"unity-catalog"} }},
+		"a sign-in refused for its scope": {settings: dbxSettings + `,"client_id":"` + dbxClientID + `"}`, secret: dbxSecret,
 			says: "sql scope", rejected: true, prepare: func(f *dbxFake) { f.tokenError = "invalid_scope" }},
+		"a token without the sql scope": {settings: dbxSettings + `}`, secret: dbxToken, says: "sql scope", rejected: true, prepare: func(f *dbxFake) {
+			f.status, f.body = http.StatusForbidden, `{"error_code":403,"message":"Provided access token does not have required scopes: sql [ReqId: r-1]"}`
+		}},
+		"a warehouse not found, its error code a number": {settings: dbxSettings + `}`, secret: dbxToken, says: "check the warehouse ID", prepare: func(f *dbxFake) {
+			f.status, f.body = http.StatusNotFound, `{"error_code":404,"message":"The warehouse abcdef0123456789 was not found."}`
+		}},
 		"a token refused twice": {settings: dbxSettings + `,"client_id":"` + dbxClientID + `"}`, secret: dbxSecret,
 			says: "service principal's token", rejected: true, prepare: func(f *dbxFake) { f.expireTokens = 2 }},
 		"a warehouse that doesn't exist": {settings: `{"host":"dbc-1.cloud.databricks.com","warehouse_id":"fedcba9876543210","catalogs":["main"]}`,
@@ -734,6 +773,16 @@ func TestDatabricksDiscover(t *testing.T) {
 		"a catalog the principal can't use": {settings: dbxSettings + `}`, secret: dbxToken, says: "SELECT on the tables", prepare: func(f *dbxFake) {
 			f.fail["`main`.information_schema"] = "[INSUFFICIENT_PERMISSIONS] Insufficient privileges:\nUser does not have USE CATALOG on Catalog 'main'."
 		}},
+		"a catalog that doesn't exist, read through its information_schema": {settings: dbxSettings + `}`, secret: dbxToken, says: "check the catalog's name",
+			prepare: func(f *dbxFake) {
+				f.fail["`main`.information_schema"] = "[TABLE_OR_VIEW_NOT_FOUND] The table or view `main`.`information_schema`.`columns` cannot be found. " +
+					"Verify the spelling and correctness of the schema and catalog.\nIf you did not qualify the name with a schema, verify the current_schema() output. " +
+					"SQLSTATE: 42P01; line 2 pos 5"
+			}},
+		"a grant the principal lacks, named on the message's next line": {settings: dbxSettings + `}`, secret: dbxToken,
+			says: "Insufficient privileges: Principal 'Helix Foundry' does not have USE CATALOG on Catalog 'main'", prepare: func(f *dbxFake) {
+				f.fail["`main`.information_schema"] = "[INSUFFICIENT_PERMISSIONS] Insufficient privileges:\nPrincipal 'Helix Foundry' does not have USE CATALOG on Catalog 'main'. SQLSTATE: 42501"
+			}},
 		"an outage that doesn't lift": {settings: dbxSettings + `}`, secret: dbxToken, says: "Helix will retry", prepare: func(f *dbxFake) {
 			f.status, f.body = http.StatusServiceUnavailable, `{"error_code":"TEMPORARILY_UNAVAILABLE","message":"try later"}`
 		}},
@@ -998,6 +1047,25 @@ func TestDatabricksSync(t *testing.T) {
 }
 
 // Each malformed value is an error naming its type, never a guess.
+func TestDatabricksSays(t *testing.T) {
+	for _, c := range []struct{ message, body, want string }{
+		{"[INSUFFICIENT_PERMISSIONS] Insufficient privileges:\nPrincipal 'p' does not have SELECT on Table 'a.b.c'. SQLSTATE: 42501", "",
+			"[INSUFFICIENT_PERMISSIONS] Insufficient privileges: Principal 'p' does not have SELECT on Table 'a.b.c'. SQLSTATE: 42501"},
+		{"[PARSE_SYNTAX_ERROR] Syntax error at or near 'x'. SQLSTATE: 42601 (line 1, pos 7)\n\n== SQL ==\nSELECT x x x\n-------^^^", "",
+			"[PARSE_SYNTAX_ERROR] Syntax error at or near 'x'. SQLSTATE: 42601 (line 1, pos 7)"},
+		{"Line one\n== SQL ==\nSELECT 1", "", "Line one"},
+		{"[TABLE_OR_VIEW_NOT_FOUND] The table or view `a`.`b`.`c` cannot be found.\nSearch path: [`system`.`session`].\nIf you did not qualify the name, verify current_schema(). SQLSTATE: 42P01", "",
+			"[TABLE_OR_VIEW_NOT_FOUND] The table or view `a`.`b`.`c` cannot be found"},
+		{"Ends with a period.", "", "Ends with a period"},
+		{"", "<html>Bad gateway</html>", "<html>Bad gateway</html>"},
+		{strings.Repeat("x", 500), "", strings.Repeat("x", 400) + "…"},
+	} {
+		if got := databricksSays(c.message, []byte(c.body)); got != c.want {
+			t.Errorf("databricksSays(%q) = %q, want %q", c.message, got, c.want)
+		}
+	}
+}
+
 func TestDatabricksValue(t *testing.T) {
 	for _, c := range []struct{ typ, in, want string }{
 		{"BIGINT", "-42", "-42"},
