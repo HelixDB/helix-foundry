@@ -26,6 +26,7 @@ import type {
   SlackConnectorConfig,
   SlackConnectorSetup,
   SnowflakeConnectorConfig,
+  OracleConnectorConfig,
   SyncedTable,
   SalesforceConnectorConfig,
 } from "../../../shared/wfe";
@@ -69,6 +70,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "microsoft365",
   "events",
   "sharepoint_server",
+  "oracle",
 ];
 /**
  * A kind connected through a credential form (connection-form.tsx): every
@@ -177,11 +179,16 @@ export const DATABASE_DEFAULTS: Record<
   mysql: { port: "3306" },
   sqlserver: { port: "1433", schema: "dbo" },
 };
-/** Kinds whose test lists tables to choose from: the databases, S3 and Snowflake. */
+/** Kinds whose test lists tables to choose from: the databases, S3, Snowflake and Oracle. */
 export const hasTableChoice = (
   kind: string,
-): kind is DatabaseKind | "s3" | "snowflake" =>
-  isDatabase(kind) || kind === "s3" || kind === "snowflake";
+): kind is DatabaseKind | "s3" | "snowflake" | "oracle" =>
+  isDatabase(kind) ||
+  kind === "s3" ||
+  kind === "snowflake" ||
+  kind === "oracle";
+/** Oracle's listener port unless the form names another. */
+export const ORACLE_PORT = "1521";
 
 // ---------------------------------------------------------------- Syncs
 
@@ -1042,6 +1049,23 @@ export type ConnectionForm =
       cursorColumns: string;
     }
   | {
+      kind: "oracle";
+      host: string;
+      port: string;
+      serviceName: string;
+      user: string;
+      password: string;
+      // One per line or comma-separated; blank reads every schema the user
+      // can read tables of.
+      schemas: string;
+      tls: "verify" | "disable";
+      ca: string;
+      // The certificate's subject DN, checked in place of the host name.
+      serverCertDn: string;
+      // "SCHEMA.TABLE COLUMN", one per line.
+      cursorColumns: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -1126,6 +1150,20 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         warehouse: "",
         database: "",
         schemas: "",
+        cursorColumns: "",
+      };
+    case "oracle":
+      return {
+        kind,
+        host: "",
+        port: ORACLE_PORT,
+        serviceName: "",
+        user: "",
+        password: "",
+        schemas: "",
+        tls: "verify",
+        ca: "",
+        serverCertDn: "",
         cursorColumns: "",
       };
     case "atlassian":
@@ -1327,6 +1365,23 @@ export function formFromConfig(
           .join("\n"),
       };
     }
+    case "oracle": {
+      const o = (config as { oracle: OracleConnectorConfig }).oracle;
+      return {
+        ...form,
+        host: o.host || "",
+        port: o.port ? String(o.port) : form.port,
+        serviceName: o.serviceName || "",
+        user: o.user || "",
+        schemas: (o.schemas || []).join("\n"),
+        tls: o.disableTls ? "disable" : "verify",
+        ca: o.ca || "",
+        serverCertDn: o.serverCertDn || "",
+        cursorColumns: Object.entries(o.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+      };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -1410,8 +1465,8 @@ export function databuddyWebsites(text: string): string[] {
 }
 
 /**
- * The cursor columns a Snowflake or SQL Server form names: a line per table
- * (Snowflake's SCHEMA.TABLE, SQL Server's table in the schema) and the
+ * The cursor columns a Snowflake, Oracle or SQL Server form names: a line per
+ * table (Snowflake's and Oracle's SCHEMA.TABLE, SQL Server's table in the schema) and the
  * column, apart by spaces, a colon or an equals sign. A line without both is
  * left out; the WFE checks the rest.
  *
@@ -1601,6 +1656,29 @@ export function toConfig(
         },
       };
     }
+    case "oracle": {
+      const schemas = form.schemas.split(/[\s,]+/).filter(Boolean),
+        cursorColumns = parseCursorColumns(form.cursorColumns),
+        verify = form.tls === "verify";
+      return {
+        oracle: {
+          host: form.host.trim(),
+          port: Number(form.port) || 0,
+          serviceName: form.serviceName.trim(),
+          user: form.user.trim(),
+          // Sent byte for byte: a password may start or end with spaces.
+          password: form.password,
+          ...(schemas.length ? { schemas } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(verify ? {} : { disableTls: true }),
+          ...(verify && form.ca.trim() ? { ca: form.ca } : {}),
+          ...(verify && form.serverCertDn.trim()
+            ? { serverCertDn: form.serverCertDn.trim() }
+            : {}),
+          ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        },
+      };
+    }
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -1708,6 +1786,7 @@ export function hasCredential(form: ConnectionForm) {
     case "postgres":
     case "mysql":
     case "sqlserver":
+    case "oracle":
       return !!form.password;
     case "snowflake":
       return !!form.privateKey.trim();
@@ -1796,6 +1875,8 @@ export function suggestedName(form: ConnectionForm) {
       return form.database.trim() || "SQL Server";
     case "snowflake":
       return form.database.trim() || "Snowflake";
+    case "oracle":
+      return form.serviceName.trim() || "Oracle";
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -1843,6 +1924,10 @@ export function sourceSummary(c: Connector): string {
   if ("snowflake" in config) {
     const s = config.snowflake;
     return `${s.user ? s.user + "@" : ""}${s.account}/${s.database}`;
+  }
+  if ("oracle" in config) {
+    const o = config.oracle;
+    return `${o.user ? o.user + "@" : ""}${o.host}${o.port ? ":" + o.port : ""}/${o.serviceName}`;
   }
   if ("posthog" in config) {
     const p = config.posthog,

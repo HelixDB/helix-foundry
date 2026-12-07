@@ -148,6 +148,7 @@ describe("connector kinds", () => {
       "microsoft365:true",
       "events:true",
       "sharepoint_server:true",
+      "oracle:true",
     ]);
     expect(kinds(GLOBEX)).toEqual([
       "stripe:true",
@@ -172,6 +173,7 @@ describe("connector kinds", () => {
       "microsoft365:true",
       "events:true",
       "sharepoint_server:true",
+      "oracle:false",
     ]);
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
     expect(kinds(GLOBEX)).toEqual(
@@ -1955,6 +1957,203 @@ describe("testing and creating", () => {
       refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: sf() }))
         .message,
     ).toBe("Snowflake connectors need Foundry Pro");
+  });
+
+  // Oracle reads SCHEMA.TABLE names of the SALES schema with a password:
+  // connector/oracle.go's checks and folding, its words for a refused
+  // password, a locked account, a service the listener doesn't know and a
+  // certificate that names no host, a schema it can't read, and a cursor
+  // column without an index.
+  it("tests an Oracle database with its checks and triggers", () => {
+    const ora = (extra: object = {}) => ({
+      oracle: {
+        host: "db.example.com",
+        serviceName: "ORCLPDB1",
+        user: "foundry",
+        password: "s3cret",
+        ...extra,
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config })).discovery;
+    for (const [extra, message] of [
+      [
+        { host: "db.example.com:1521" },
+        "enter the host alone; its port has a field of its own",
+      ],
+      [
+        { host: "(ADDRESS=(HOST=x))" },
+        "enter the database server's host name or IP address",
+      ],
+      [
+        { serviceName: " " },
+        "enter the database's service name, such as FREEPDB1",
+      ],
+      [
+        { serviceName: "db:1521/ORCLPDB1" },
+        "enter the service name alone (letters, digits and . _ - $ #), not a connect descriptor or EZConnect string",
+      ],
+      [
+        { user: "sys" },
+        "sign in as a user made for Helix, not SYS: the connection guide's user can only read",
+      ],
+      [{ password: "" }, "enter the database password"],
+      [{ port: 70000 }, "the database port must be between 1 and 65535"],
+      [{ ca: "nope" }, "the CA certificate is not a PEM certificate"],
+      [
+        { serverCertDn: "db.example.com" },
+        "the server certificate DN must read as CN=…,O=…: each part is TYPE=value",
+      ],
+      [{ tables: ["ORDERS"] }, "name table ORDERS as SCHEMA.TABLE"],
+      [
+        { schemas: ["hr"], tables: ["sales.orders"] },
+        "table SALES.ORDERS is in schema SALES, which is not chosen",
+      ],
+      [
+        { cursorColumns: { ORDERS: "ID" } },
+        "name cursor column ID's table ORDERS as SCHEMA.TABLE",
+      ],
+      [
+        { host: "10.0.0.5" },
+        "that host is not on the public internet; Helix can only reach public database hosts",
+      ],
+      [
+        { serviceName: "NOSUCH_PDB" },
+        "the listener doesn't know service NOSUCH_PDB (ORA-12514); check the service name (lsnrctl services lists them, an Autonomous Database's are under Database connection), then test again",
+      ],
+      [
+        { password: "bad-password" },
+        "Oracle refused the user name or password (ORA-01017); check them, then test again",
+      ],
+      [
+        { user: "locked_user" },
+        "the account locked_user is locked (ORA-28000); unlock it with ALTER USER locked_user ACCOUNT UNLOCK, then test again",
+      ],
+      [
+        { host: "selfsigned.example.com" },
+        "TLS verification failed: the server's certificate isn't for host selfsigned.example.com; enter the host name it names, or, for one that names no host (as orapki makes them), its DN as Server certificate DN",
+      ],
+      [
+        { cursorColumns: { "sales.orders": "status" } },
+        "cursor column STATUS of table SALES.ORDERS is VARCHAR2; choose a DATE, TIMESTAMP or NUMBER column",
+      ],
+      [
+        { cursorColumns: { "sales.orders": "nope" } },
+        "table SALES.ORDERS has no column NOPE to use as its cursor",
+      ],
+    ] as [object, string][])
+      expect(test(ora(extra)).message).toBe(message);
+    // A certificate that names no host passes by its DN, and No TLS checks none.
+    expect(
+      tested(
+        ora({ host: "selfsigned.example.com", serverCertDn: "CN=db,O=Acme" }),
+      ).tables,
+    ).not.toHaveLength(0);
+    expect(
+      tested(ora({ host: "selfsigned.example.com", disableTls: true })).tables,
+    ).not.toHaveLength(0);
+    const all = tested(ora({ schemas: ["sales", "finance"] }));
+    expect(all.tables.map((t: any) => t.name)).toContain("SALES.ORDERS");
+    expect(
+      all.tables.find((t: any) => t.name === "SALES.ORDERS"),
+    ).toMatchObject({
+      primaryKey: ["ID"],
+      foreignKeys: [
+        {
+          column: "ACCOUNT_ID",
+          referencedTable: "SALES.ACCOUNTS",
+          referencedColumn: "ID",
+        },
+        {
+          column: "USER_ID",
+          referencedTable: "SALES.USERS",
+          referencedColumn: "ID",
+        },
+      ],
+    });
+    const columns = all.tables.find(
+      (t: any) => t.name === "SALES.ORDERS",
+    ).columns;
+    expect(columns).toContainEqual({
+      name: "TOTAL",
+      type: "NUMBER(12,2)",
+      nullable: false,
+    });
+    expect(columns).toContainEqual({
+      name: "PLACED_AT",
+      type: "TIMESTAMP(6) WITH TIME ZONE",
+      nullable: false,
+    });
+    expect(all.unavailable).toEqual([
+      "FINANCE: no table the user can read; check the schema's name, and grant the user SELECT on its tables",
+    ]);
+    const followed = tested(
+      ora({
+        tables: ["sales.orders"],
+        cursorColumns: { "sales.orders": "placed_at" },
+      }),
+    );
+    expect(followed.warnings).toEqual([
+      'no index starts with cursor column SALES.ORDERS.PLACED_AT, so every change read scans the whole table: CREATE INDEX "ORDERS_PLACED_AT_HELIX" ON "SALES"."ORDERS" ("PLACED_AT")',
+    ]);
+    expect(
+      tested(ora({ cursorColumns: { "sales.orders": "id" } })).warnings,
+    ).toEqual([]);
+
+    const c = create(
+      ora({
+        tables: ["sales.orders"],
+        cursorColumns: { "sales.orders": "placed_at" },
+        serverCertDn: " CN=db ",
+      }),
+      "Orders",
+    );
+    expect(c.config).toEqual({
+      oracle: {
+        host: "db.example.com",
+        port: 1521,
+        serviceName: "ORCLPDB1",
+        user: "foundry",
+        password: "",
+        schemas: [],
+        tables: ["SALES.ORDERS"],
+        disableTls: false,
+        ca: "",
+        serverCertDn: "CN=db",
+        cursorColumns: { "SALES.ORDERS": "PLACED_AT" },
+      },
+    });
+    expect(c.secretHint).toBe("password set");
+    expect(JSON.stringify(c)).not.toContain("s3cret");
+    // A kept password goes only to the server and certificate it was
+    // entered for.
+    for (const extra of [
+      { host: "other.example.com" },
+      { serverCertDn: "CN=other" },
+    ])
+      expect(
+        refusal(
+          call("PATCH", `${base()}/connectors/${c.id}`, {
+            name: c.name,
+            config: ora({ ...extra, password: "" }),
+          }),
+        ).message,
+      ).toBe(
+        "these settings connect to a different server; enter the credential again",
+      );
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toEqual(["SALES.ORDERS"]);
+    expect(
+      refusal(
+        call("POST", `${base(GLOBEX)}/connectors:test`, { config: ora() }),
+      ).message,
+    ).toBe("Oracle connectors need Foundry Pro");
   });
 
   it("tests a SQL Server database with its defaults and triggers", () => {

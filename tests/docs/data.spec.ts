@@ -329,6 +329,14 @@ test("data: each connector's form", async ({ page }) => {
         Database: "ANALYTICS",
       },
     ],
+    [
+      "Oracle",
+      {
+        Host: "db.example.com",
+        "Service name": "ORCLPDB1",
+        Username: "FOUNDRY",
+      },
+    ],
     ["Amazon S3", { Bucket: "acme-exports", "Folder (optional)": "exports/" }],
   ] as const) {
     await openPicker(page);

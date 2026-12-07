@@ -734,6 +734,19 @@ function responseConfig(
         eventDays: settings.google.eventDays || 0,
       },
     };
+  if ("oracle" in settings)
+    return {
+      oracle: {
+        password: "",
+        schemas: [],
+        tables: [],
+        disableTls: false,
+        ca: "",
+        serverCertDn: "",
+        cursorColumns: {},
+        ...settings.oracle,
+      },
+    };
   if ("snowflake" in settings)
     return {
       snowflake: {
@@ -1533,7 +1546,8 @@ export const dataRoutes: MockRoute[] = [
             const field =
               c.kind === "postgres" ||
               c.kind === "mysql" ||
-              c.kind === "sqlserver"
+              c.kind === "sqlserver" ||
+              c.kind === "oracle"
                 ? "password"
                 : c.kind === "github" || c.kind === "notion"
                   ? "token"
@@ -1557,7 +1571,7 @@ export const dataRoutes: MockRoute[] = [
           if ("status" in tested) return tested;
           // As the backend's connector.Targeted: a kept credential goes only
           // to the server it was entered for (a database's host, port, TLS
-          // and CA, PostHog's region and host, a Snowflake account,
+          // and CA (Oracle's certificate DN too), PostHog's region and host, a Snowflake account,
           // Salesforce's org and app, an Atlassian site, Microsoft 365's
           // tenant and app).
           const target = (settings: ConnectorConfig) => {
@@ -1567,6 +1581,7 @@ export const dataRoutes: MockRoute[] = [
               s.port,
               s.disableTls,
               s.ca,
+              s.serverCertDn,
               s.region,
               s.account,
               s.myDomain,

@@ -69,6 +69,7 @@ const labels: Record<string, string> = {
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
   sharepoint_server: "SharePoint Server",
+  oracle: "Oracle",
 };
 // Kinds without a logo file draw these; Microsoft's marks aren't vendored
 // (its brand guidelines license them case by case).
@@ -83,6 +84,9 @@ const generic: Record<string, LucideIcon> = {
   // Microsoft's SharePoint mark has no licence that lets Foundry draw it
   // (public/connectors/README.md), so a server stands for the farm.
   sharepoint_server: Server,
+  // Oracle licenses its logos to its partners only (public/connectors/README.md),
+  // so a database stands for it.
+  oracle: Database,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",
@@ -94,6 +98,7 @@ const aliases: Record<string, string> = {
   "ingestion api": "api",
   "microsoft sql server": "sqlserver",
   mssql: "sqlserver",
+  "oracle database": "oracle",
 };
 
 // Logos drawn for light backgrounds that have a variant for dark ones,

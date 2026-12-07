@@ -13,6 +13,7 @@ import type {
   S3ConnectorConfig,
   S3ConnectorSetup,
   SnowflakeConnectorConfig,
+  OracleConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -173,6 +174,7 @@ export const kinds: MockKind[] = [
     displayName: "SharePoint Server",
     requiresPro: false,
   },
+  { name: "oracle", displayName: "Oracle", requiresPro: true },
 ];
 /** An API source's description, in characters. */
 export const MAX_EVENT_DESCRIPTION = 1000;
@@ -4103,9 +4105,28 @@ const snowflakeShop: DbTable[] = shop.map((t) => ({
   ]),
 }));
 
+// A PostgreSQL column type as Oracle's ALL_TAB_COLUMNS names it, a NUMBER
+// with its precision and scale (connector/oracle.go's oracleColumnType).
+const oracleType = (pg: string) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  return numeric
+    ? `NUMBER(${numeric[1]},${numeric[2]})`
+    : {
+        integer: "NUMBER(10,0)",
+        bigint: "NUMBER(19,0)",
+        boolean: "NUMBER(1,0)",
+        date: "DATE",
+        "timestamp with time zone": "TIMESTAMP(6) WITH TIME ZONE",
+        "timestamp without time zone": "TIMESTAMP(6)",
+      }[pg] || "VARCHAR2";
+};
+
 // A table as a test lists it, with the database's estimate of its rows: none
 // for an empty one, as neither database's 0 is an estimate.
-function dbTable(t: DbTable, kind: DatabaseKind | "snowflake"): ConnectorTable {
+function dbTable(
+  t: DbTable,
+  kind: DatabaseKind | "snowflake" | "oracle",
+): ConnectorTable {
   return {
     name: t.name,
     ...(t.rows > 0 ? { estimatedRows: String(t.rows) } : {}),
@@ -4119,7 +4140,9 @@ function dbTable(t: DbTable, kind: DatabaseKind | "snowflake"): ConnectorTable {
               ? my
               : kind === "sqlserver"
                 ? sqlserverType(pg)
-                : snowflakeType(pg),
+                : kind === "oracle"
+                  ? oracleType(pg)
+                  : snowflakeType(pg),
         ...(nullable ? { nullable } : {}),
       }),
     ),
@@ -4319,6 +4342,202 @@ function discoverSnowflake(
           ],
         }
       : {}),
+  };
+}
+
+// ---------------------------------------------------------------- Oracle
+
+/**
+ * A name as Oracle stores it (connector/oracle.go's oracleName): one in
+ * double quotes as it is, one SQL reads unquoted in upper case, any other as
+ * typed.
+ */
+const oracleName = (name: string) =>
+  name.length >= 2 && name.startsWith('"') && name.endsWith('"')
+    ? name.slice(1, -1)
+    : /^[A-Za-z][A-Za-z0-9_$#]*$/.test(name)
+      ? name.toUpperCase()
+      : name;
+/** SCHEMA.TABLE with both parts folded; a name without its dot as it is. */
+const oracleTable = (table: string) => {
+  const dot = table.indexOf(".");
+  return dot < 0
+    ? table
+    : oracleName(table.slice(0, dot)) + "." + oracleName(table.slice(dot + 1));
+};
+
+/** connector/oracle.go's Prepare, its checks and words. */
+function prepareOracle(
+  raw: OracleConnectorConfig,
+  password: string,
+): OracleConnectorConfig | SourceError {
+  const text = (v: unknown) => String(v || "").trim(),
+    host = text(raw.host),
+    serviceName = text(raw.serviceName),
+    user = text(raw.user),
+    folded = (names: string[] | undefined, fold: (n: string) => string) => [
+      ...new Set((names || []).map((n) => fold(text(n))).filter(Boolean)),
+    ];
+  const ip = /^[\d.]+$|:/.test(host) && /^[\d.]+$|^[\da-f:]+$/i.test(host);
+  if (!ip && !/^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(host))
+    return invalid(
+      /^[^:\s]+:\d+$/.test(host)
+        ? "enter the host alone; its port has a field of its own"
+        : "enter the database server's host name or IP address",
+    );
+  if (!serviceName)
+    return invalid("enter the database's service name, such as FREEPDB1");
+  if (!/^[A-Za-z0-9_$#][A-Za-z0-9_$#.-]*$/.test(serviceName))
+    return invalid(
+      "enter the service name alone (letters, digits and . _ - $ #), not a connect descriptor or EZConnect string",
+    );
+  if (!user) return invalid("enter the database user");
+  if (user.replace(/"/g, "").toUpperCase() === "SYS")
+    return invalid(
+      "sign in as a user made for Helix, not SYS: the connection guide's user can only read",
+    );
+  if (!password) return invalid("enter the database password");
+  const port = raw.port || 1521;
+  if (port < 1 || port > 65535)
+    return invalid("the database port must be between 1 and 65535");
+  const tls = !raw.disableTls,
+    ca = tls ? raw.ca || "" : "",
+    serverCertDn = tls ? text(raw.serverCertDn) : "";
+  if (ca && !ca.includes("-----BEGIN CERTIFICATE-----"))
+    return invalid("the CA certificate is not a PEM certificate");
+  if (
+    serverCertDn &&
+    serverCertDn.split(/[,;]/).some((part) => !/^\s*\w+\s*=\s*\S/.test(part))
+  )
+    return invalid(
+      "the server certificate DN must read as CN=…,O=…: each part is TYPE=value",
+    );
+  const schemas = folded(raw.schemas, oracleName),
+    tables = folded(raw.tables, oracleTable);
+  for (const t of tables) {
+    const [schema, name] = [t.split(".")[0], t.slice(t.indexOf(".") + 1)];
+    if (!t.includes(".") || !schema || !name)
+      return invalid(`name table ${t} as SCHEMA.TABLE`);
+    if (schemas.length && !schemas.includes(schema))
+      return invalid(`table ${t} is in schema ${schema}, which is not chosen`);
+  }
+  const cursorColumns: Record<string, string> = {};
+  for (const [rawTable, rawColumn] of Object.entries(raw.cursorColumns || {})) {
+    const table = oracleTable(text(rawTable)),
+      column = oracleName(text(rawColumn));
+    if (!table || !column) continue;
+    if (!table.includes("."))
+      return invalid(
+        `name cursor column ${column}'s table ${table} as SCHEMA.TABLE`,
+      );
+    if (tables.length && !tables.includes(table))
+      return invalid(
+        `cursor column ${column} names table ${table}, which is not chosen`,
+      );
+    cursorColumns[table] = column;
+  }
+  return {
+    host,
+    port,
+    serviceName,
+    user,
+    ...(schemas.length ? { schemas } : {}),
+    ...(tables.length ? { tables } : {}),
+    ...(tls ? {} : { disableTls: true }),
+    ...(ca ? { ca } : {}),
+    ...(serverCertDn ? { serverCertDn } : {}),
+    ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+  };
+}
+
+// Oracle's words (connector/oracle.go): a password containing "bad" (or
+// "wrong") is the credential refused (ORA-01017), a user containing
+// "locked" a locked account (ORA-28000, the credential too), a service
+// containing "nosuch" one the listener doesn't know (ORA-12514), a host
+// containing "selfsigned" has a certificate that names no host, so TCPS
+// verifies it only by its DN, a schema other than SALES holds no table the
+// user can read, and a cursor column no index starts with is warned of.
+function discoverOracle(
+  s: OracleConnectorConfig,
+  password: string,
+): ConnectorDiscovery | SourceError {
+  if (PRIVATE_HOST.test(s.host!))
+    return invalid(
+      "that host is not on the public internet; Helix can only reach public database hosts",
+    );
+  if (s.host!.endsWith(".invalid"))
+    return refused(
+      "could not connect; check the host, port and connection settings, then test again",
+    );
+  if (s.serviceName!.toLowerCase().includes("nosuch"))
+    return refused(
+      `the listener doesn't know service ${s.serviceName} (ORA-12514); check the service name (lsnrctl services lists them, an Autonomous Database's are under Database connection), then test again`,
+    );
+  if (s.host!.includes("selfsigned") && !s.disableTls && !s.serverCertDn)
+    return refused(
+      `TLS verification failed: the server's certificate isn't for host ${s.host}; enter the host name it names, or, for one that names no host (as orapki makes them), its DN as Server certificate DN`,
+    );
+  if (password === "wrong" || password.includes("bad"))
+    return {
+      ...refused(
+        "Oracle refused the user name or password (ORA-01017); check them, then test again",
+      ),
+      rejected: true,
+    };
+  if (s.user!.toLowerCase().includes("locked"))
+    return {
+      ...refused(
+        `the account ${s.user} is locked (ORA-28000); unlock it with ALTER USER ${s.user} ACCOUNT UNLOCK, then test again`,
+      ),
+      rejected: true,
+    };
+  const schemas = s.schemas?.length ? s.schemas : ["SALES"],
+    tables = schemas.includes("SALES")
+      ? snowflakeShop.map((t) => dbTable(t, "oracle"))
+      : [];
+  for (const [table, column] of Object.entries(s.cursorColumns || {})) {
+    const t = tables.find((x) => x.name === table),
+      type = t?.columns?.find((c) => c.name === column)?.type;
+    if (!t)
+      return invalid(
+        `cursor column ${column} names table ${table}, which is not in the schemas read`,
+      );
+    if (!type)
+      return invalid(
+        `table ${table} has no column ${column} to use as its cursor`,
+      );
+    if (!/^(DATE|TIMESTAMP|NUMBER|FLOAT)/.test(type))
+      return invalid(
+        `cursor column ${column} of table ${table} is ${type}; choose a DATE, TIMESTAMP or NUMBER column`,
+      );
+  }
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  const unavailable = schemas
+    .filter((schema) => schema !== "SALES")
+    .map(
+      (schema) =>
+        `${schema}: no table the user can read; check the schema's name, and grant the user SELECT on its tables`,
+    );
+  // Only the primary keys are indexed.
+  const warnings = Object.entries(s.cursorColumns || {})
+    .filter(
+      ([table, column]) =>
+        tables.find((t) => t.name === table)?.primaryKey?.[0] !== column,
+    )
+    .map(([table, column]) => {
+      const [schema, name] = table.split(".");
+      return `no index starts with cursor column ${table}.${column}, so every change read scans the whole table: CREATE INDEX "${name}_${column}_HELIX" ON "${schema}"."${name}" ("${column}")`;
+    });
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(warnings.length ? { warnings } : {}),
   };
 }
 
@@ -5075,6 +5294,12 @@ export function prepare(
         workspaceId,
       };
     }
+    case "oracle": {
+      const password = String(raw.password || ""),
+        s = prepareOracle(raw, password);
+      if ("code" in s) return s;
+      return { kind, settings: { oracle: s }, secret: password, workspaceId };
+    }
     case "snowflake": {
       // As connector/snowflake.go's Prepare: the account may be pasted as
       // its URL, and the key must be unencrypted PKCS#8.
@@ -5319,6 +5544,10 @@ export function discover(
     };
   if ("snowflake" in s) {
     const d = discoverSnowflake(s.snowflake, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("oracle" in s) {
+    const d = discoverOracle(s.oracle, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   const db = databaseOf(s);
@@ -5675,7 +5904,7 @@ export function hint(src: Source) {
   // A client secret's first three characters, as Entra shows it.
   if (src.kind === "microsoft365")
     return src.secret.length < 16 ? "…" : src.secret.slice(0, 3) + "…";
-  return (databaseKinds as string[]).includes(src.kind)
+  return (databaseKinds as string[]).includes(src.kind) || src.kind === "oracle"
     ? "password set"
     : keyHint(
         src.secret,
@@ -5727,11 +5956,13 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
   if ("posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays)
     return rowLimitFailure("events");
   const db = databaseOf(s),
-    scoped = db ?? ("snowflake" in s ? s.snowflake : undefined);
+    scoped =
+      db ??
+      ("snowflake" in s ? s.snowflake : "oracle" in s ? s.oracle : undefined);
   const chosen = scoped?.tables?.length ? new Set(scoped.tables) : undefined;
   const objects = db
     ? databaseTables(db)
-    : "snowflake" in s
+    : "snowflake" in s || "oracle" in s
       ? snowflakeShop
       : (
           {
