@@ -512,12 +512,13 @@ test("a grantee asks Founder about what's shared, and gets no cards", async ({
   ).toBeVisible({ timeout: 20_000 });
   await expect(log.getByRole("region", { name: /^Action: / })).toHaveCount(0);
 
-  // Elsewhere, the dock holds the same thread.
+  // Elsewhere, the dock holds the same thread, by its written title (the
+  // mock's: the first message's first 6 words).
   await as.goto("/dashboards");
   await as.getByRole("button", { name: "Founder", exact: true }).click();
   const dock = as.getByRole("complementary", { name: "Founder" });
-  await expect(dock.getByRole("button", { name: /^Threads:/ })).toContainText(
-    asked,
+  await expect(dock.getByRole("button", { name: /^Threads:/ })).toHaveText(
+    "Make a dashboard of how the",
   );
   await expect(
     dock

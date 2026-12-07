@@ -122,9 +122,15 @@ test("opens / on Founder's page, which offers the load's questions, and the thre
       .getByRole("article", { name: `Question: ${question}` })
       .getByRole("region", { name: "Answer" }),
   ).toBeVisible();
-  // The bar holds the thread's title; the sidebar lists it today, open.
+  // The bar holds the thread's title, written once its first turn ended
+  // (the mock's: the message's first 6 words); the sidebar lists it today,
+  // open.
   await expect(
-    page.getByRole("heading", { level: 1, name: question }),
+    page.getByRole("heading", {
+      level: 1,
+      name: "What is each customer under contract",
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(
     threadsOf(page)
@@ -147,18 +153,19 @@ test("opens / on Founder's page, which offers the load's questions, and the thre
   expect(foot.y + foot.height).toBeGreaterThan(900 - 120);
   expect(foot.y + foot.height).toBeLessThanOrEqual(900);
 
-  // Elsewhere, the dock holds the same thread.
+  // Elsewhere, the dock holds the same thread, by its written title.
+  const title = "What is each customer under contract";
   await page.goto("/dashboards");
   await page.getByRole("button", { name: "Founder", exact: true }).click();
   const dock = dockOf(page),
     menu = dock.getByRole("button", { name: /^Threads:/ });
-  await expect(menu).toContainText(question);
+  await expect(menu).toHaveText(title);
   await expect(
     dock.getByRole("log", { name: "Conversation" }).getByText(ANSWERED),
   ).toBeVisible();
   await menu.click();
   await expect(
-    page.getByRole("menuitemradio", { name: question }),
+    page.getByRole("menuitemradio", { name: title }),
   ).toHaveAttribute("aria-checked", "true");
 });
 
@@ -219,11 +226,12 @@ test("opens a thread started in the dock, and shows no dock of its own", async (
   await expect(
     page.getByRole("heading", {
       level: 1,
-      name: "What ontologies do I have?",
+      name: "What ontologies do I have",
+      exact: true,
     }),
   ).toBeVisible();
   const link = threadsOf(page).getByRole("link", {
-    name: /^What ontologies do I have\?/,
+    name: /^What ontologies do I have/,
   });
   await expect(link).toHaveAttribute("aria-current", "page");
 
@@ -519,10 +527,10 @@ test("on a phone, shows Founder's threads as the page until one is chosen, and i
   ).toHaveCount(0);
   await expect(main.getByRole("heading", { level: 1 })).toHaveText("Founder");
   const list = main.getByRole("navigation", { name: "Threads" }),
-    thread = list.getByRole("link", { name: /^What ontologies do I have\?/ });
+    thread = list.getByRole("link", { name: /^What ontologies do I have/ });
   await expect(
     list.getByRole("list", { name: "Today" }).getByRole("link"),
-  ).toHaveText([/^What ontologies do I have\?/]);
+  ).toHaveText([/^What ontologies do I have/]);
   await expect(
     main.getByRole("link", { name: "New chat" }),
   ).not.toHaveAttribute("aria-current");
@@ -555,7 +563,7 @@ test("on a phone, shows Founder's threads as the page until one is chosen, and i
   const threads = drawer.getByRole("region", { name: "Threads" });
   await expect(threads.getByRole("link", { name: "New chat" })).toBeVisible();
   await threads
-    .getByRole("link", { name: /^What ontologies do I have\?/ })
+    .getByRole("link", { name: /^What ontologies do I have/ })
     .click();
   await expect(drawer).toHaveCount(0);
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts\?chat=thr_\w+$/);
