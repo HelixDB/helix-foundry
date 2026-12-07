@@ -1174,9 +1174,6 @@ export function ConnectionForm({
                 value={form.connectionString}
                 onChange={(e) => update("connectionString", e.target.value)}
               />
-              <small className="muted">
-                A password in it is taken out and kept apart, never shown again.
-              </small>
             </label>
             <label>
               Password

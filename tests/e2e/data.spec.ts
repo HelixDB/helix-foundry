@@ -1063,9 +1063,9 @@ test("connects MongoDB from a connection string, keeping its password apart", as
   await form
     .getByLabel("Databases (optional)", { exact: true })
     .fill("shop, crm");
-  await form.getByText("Connection options").click();
+  await form.getByText("Connection options", { exact: true }).click();
   await form
-    .getByLabel("Cursor fields (optional)", { exact: true })
+    .getByRole("textbox", { name: /^Cursor fields \(optional\)/ })
     .fill("shop.orders updatedAt");
   await test();
   await expect(form.getByText("Choose tables to sync")).toBeVisible();

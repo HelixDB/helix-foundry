@@ -813,7 +813,9 @@ func (k *mongodbKind) Discover(ctx context.Context, src Source) (Discovery, erro
 	for _, db := range databases {
 		specs, err := client.Database(db).ListCollectionSpecifications(ctx, bson.D{},
 			options.ListCollections().SetNameOnly(true).SetAuthorizedCollections(true))
-		if err != nil && mongodbUnauthorizedErr(err) {
+		// A sync never reads a chosen database it can't list as empty: the
+		// user losing its role would otherwise drop every table it held.
+		if err != nil && mongodbUnauthorizedErr(err) && !src.ForSync {
 			d.Unavailable = append(d.Unavailable, Unavailable{Name: db, Reason: "the user may not list its collections; grant it the read role on " + db})
 			continue
 		}
@@ -838,7 +840,11 @@ func (k *mongodbKind) Discover(ctx context.Context, src Source) (Discovery, erro
 			byDatabase[db] = append(byDatabase[db], spec.Name)
 		}
 		if readable == 0 && len(s.Databases) > 0 && len(s.Tables) == 0 && !slices.ContainsFunc(d.Unavailable, func(x Unavailable) bool { return strings.HasPrefix(x.Name, db+".") }) {
-			d.Unavailable = append(d.Unavailable, Unavailable{Name: db, Reason: "no collection the user can read; check the database's name and that the user has the read role on it"})
+			const why = "no collection the user can read; check the database's name and that the user has the read role on it"
+			if src.ForSync {
+				return Discovery{}, refused(nil, "database %s holds %s", db, why)
+			}
+			d.Unavailable = append(d.Unavailable, Unavailable{Name: db, Reason: why})
 		}
 	}
 

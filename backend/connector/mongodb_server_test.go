@@ -109,6 +109,8 @@ func TestMongoDBServer(t *testing.T) {
 			{Key: "actions", Value: bson.A{"find", "listCollections", "listIndexes"}}}}}})
 	mongoExec(t, db, bson.D{{Key: "createUser", Value: "nostream"}, {Key: "pwd", Value: "nostream-pw"}, {Key: "roles", Value: bson.A{"nostream"}}})
 	mongoExec(t, db, bson.D{{Key: "createUser", Value: "nobody"}, {Key: "pwd", Value: "nobody-pw"}, {Key: "roles", Value: bson.A{}}})
+	mongoExec(t, db, bson.D{{Key: "createUser", Value: "empty"}, {Key: "pwd", Value: "empty-pw"},
+		{Key: "roles", Value: bson.A{bson.D{{Key: "role", Value: "read"}, {Key: "db", Value: name + "_empty"}}}}})
 	k := newMongoDBKind(Guard{AllowPrivate: true})
 	settings := func(user, extra string) string {
 		return fmt.Sprintf(`{"uri":"mongodb://%s@%s/?authSource=%s","databases":[%q]%s}`, user, host, name, name, extra)
@@ -157,6 +159,26 @@ func TestMongoDBServer(t *testing.T) {
 	if _, d, err := discoverMongoDB(t, k, settings("nobody", ""), "nobody-pw"); err != nil || len(d.Tables) != 0 ||
 		!slices.ContainsFunc(d.Unavailable, func(u Unavailable) bool { return u.Name == name && strings.Contains(u.Reason, "the read role") }) {
 		t.Fatalf("no privileges = (%+v, %v)", d, err)
+	}
+	// A sync refuses rather than read the database as empty: the user losing
+	// its role would drop every table.
+	if nobody, _, err := discoverMongoDB(t, k, settings("nobody", ""), "nobody-pw"); err == nil {
+		nobody.ForSync = true
+		var refusedErr *RefusedError
+		if _, err := k.Discover(ctx, nobody); !errors.As(err, &refusedErr) || !strings.Contains(err.Error(), "the user may not list the collections of "+name) {
+			t.Fatalf("a sync without privileges = %v", err)
+		}
+	}
+	// A database the user may read that holds nothing: listed for a test,
+	// refused for a sync.
+	emptySettings := fmt.Sprintf(`{"uri":"mongodb://empty@%s/?authSource=%s","databases":[%q]}`, host, name, name+"_empty")
+	if empty, d, err := discoverMongoDB(t, k, emptySettings, "empty-pw"); err != nil || len(d.Tables) != 0 ||
+		!slices.Equal(d.Unavailable, []Unavailable{{Name: name + "_empty", Reason: "no collection the user can read; check the database's name and that the user has the read role on it"}}) {
+		t.Fatalf("empty database = (%+v, %v)", d, err)
+	} else if empty.ForSync = true; true {
+		if _, err := k.Discover(ctx, empty); err == nil || !strings.Contains(err.Error(), "database "+name+"_empty holds no collection the user can read") {
+			t.Fatalf("a sync of an empty database = %v", err)
+		}
 	}
 	if _, _, err := discoverMongoDB(t, k, settings("reader", fmt.Sprintf(`,"tables":[%q]`, name+".nope")), "reader-pw"); err == nil ||
 		!strings.Contains(err.Error(), "is not in this deployment") {

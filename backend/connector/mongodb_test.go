@@ -557,6 +557,17 @@ func TestMongoDBRow(t *testing.T) {
 	if !json.Valid(row) {
 		t.Fatal("the row is not JSON")
 	}
+	var typeNames []string
+	for _, e := range must(d.Elements()) {
+		typeNames = append(typeNames, mongodbTypeName(e.Value()))
+	}
+	if strings.Join(typeNames, ",") != "objectId,string,int,long,double,double,double,double,decimal,date,timestamp,bool,null,null,uuid,binData,binData,"+
+		"object,regex,javascript,symbol,javascriptWithScope,dbPointer,minKey,maxKey" {
+		t.Fatalf("types = %v", typeNames)
+	}
+	if defaultAuthSource("PLAIN") != "$external" || defaultAuthSource("") != "admin" {
+		t.Fatal("default authSource")
+	}
 
 	// A widened ("string") column's values are text, a decimal column's
 	// numbers its digits, and a field without a column is text, said in extra.
