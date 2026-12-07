@@ -53,7 +53,7 @@ export async function buildView(view: (typeof VIEWS)[number]): Promise<string> {
   if (/<\/script/i.test(script) || /<\/style/i.test(style))
     throw new Error(`${view.entry}: its output closes its own element`);
   return [
-    "<!doctype html>",
+    "<!DOCTYPE html>",
     '<html lang="en">',
     "<head>",
     '<meta charset="utf-8">',
