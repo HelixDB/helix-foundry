@@ -78,8 +78,9 @@ type PreviewBindings = {
   onPointerEnter: (e: PointerEvent<HTMLElement>) => void;
   onPointerLeave: () => void;
   onPointerDown: () => void;
+  onClick: () => void;
   onFocus: (e: FocusEvent<HTMLElement>) => void;
-  onBlur: () => void;
+  onBlur: (e: FocusEvent<HTMLElement>) => void;
 };
 
 /**
@@ -103,7 +104,7 @@ function usePagePreviews(enabled: boolean) {
     [anchor, setAnchor] = useState<HTMLElement | null>(null),
     { pathname } = useLocation(),
     shown = enabled ? shownPreview(intent) : null,
-    open = !!shown;
+    live = enabled && intent.at !== "idle";
   useEffect(() => {
     const ms = intentDelay(intent);
     if (ms === null) return;
@@ -115,14 +116,17 @@ function usePagePreviews(enabled: boolean) {
     if (intent.at === "waiting") void loadPreview();
   }, [intent.at]);
   useEffect(() => cue({ type: "close" }), [pathname, enabled]);
+  // Escape closes it, or stops it opening, and is the page's no more.
   useEffect(() => {
-    if (!open) return;
+    if (!live) return;
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") cue({ type: "close" });
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      cue({ type: "close" });
     };
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
-  }, [open]);
+  }, [live]);
   const enter = (n: NavItem, el: HTMLElement) => {
     setAnchor(el);
     cue({ type: "enter", key: n });
@@ -135,11 +139,22 @@ function usePagePreviews(enabled: boolean) {
           },
           onPointerLeave: () => cue({ type: "leave" }),
           onPointerDown: () => cue({ type: "close" }),
+          // Enter on the page already open moves no address.
+          onClick: () => cue({ type: "close" }),
           onFocus: (e) => {
             if (e.currentTarget.matches(":focus-visible"))
               enter(n, e.currentTarget);
           },
-          onBlur: () => cue({ type: "leave" }),
+          // A press on the card takes the focus: the pointer holds it there.
+          onBlur: (e) => {
+            if (
+              !(
+                e.relatedTarget instanceof Element &&
+                e.relatedTarget.closest(".hf-preview")
+              )
+            )
+              cue({ type: "leave" });
+          },
         }
       : undefined;
   const card = shown && anchor && (
@@ -219,11 +234,14 @@ function NavLink({
   return (
     <Link
       to={n.to}
-      onClick={onNavigate}
       className={cx("hf-nav-link", active && "is-active")}
       title={rail && !preview ? n.label : undefined}
       aria-current={current ? "page" : undefined}
       {...preview}
+      onClick={() => {
+        preview?.onClick();
+        onNavigate?.();
+      }}
     >
       <n.icon size={17} aria-hidden />
       <span className="hf-nav-text">{n.label}</span>
