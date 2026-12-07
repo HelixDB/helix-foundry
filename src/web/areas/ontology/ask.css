@@ -162,7 +162,7 @@
   --ak-gutter: var(--hf-space-3);
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - var(--hf-shell-top));
+  height: calc(var(--hf-viewport-height) - var(--hf-shell-top));
   min-width: 0;
   min-height: 0;
 }
@@ -955,7 +955,7 @@ button.ak-card:hover {
   .ak-chat {
     --ak-gutter: var(--hf-space-2);
     /* Under the mobile bar. */
-    height: calc(100dvh - var(--hf-shell-top) - 52px);
+    height: calc(var(--hf-viewport-height) - var(--hf-shell-top) - 52px);
   }
   .ak-bar {
     padding: 6px var(--hf-space-2);

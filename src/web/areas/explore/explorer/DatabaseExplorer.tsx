@@ -24,6 +24,7 @@ import {
 } from "../database-query";
 import { holds, type Scope } from "../load-scope";
 import { PanelContent, usePanelSlot, useShell } from "../../../shell/context";
+import { usePreview } from "../../../kit";
 import { useCurrentTheme } from "../../../shell/theme";
 import { trackEvent } from "../../../analytics";
 import { cn } from "./ui";
@@ -296,7 +297,8 @@ export function DatabaseExplorer({
     () => injectedExecute ?? createQueryExecutor(target),
     [injectedExecute, target],
   );
-  const storageKey = explorerStorageKey(target);
+  const storageKey = explorerStorageKey(target),
+    preview = usePreview();
   // A compare's side is half the page: it lays out as on a tablet (its
   // labels and inspector over its canvas), and as on a phone on one.
   const windowViewport = useViewportMode();
@@ -1050,11 +1052,13 @@ export function DatabaseExplorer({
         return;
     }
   };
+  // A page preview's explorer takes no keys: its page isn't open.
   useEffect(() => {
+    if (preview) return;
     const onKeyDown = (event: KeyboardEvent) => keyHandler.current(event);
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [preview]);
 
   // ============ Derived views ============
 

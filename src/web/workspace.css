@@ -51,6 +51,9 @@
   --hf-sidebar-collapsed: 60px;
   /* The height of what sits above the shell: shell.css's .hf-banner sets it. */
   --hf-shell-top: 0px;
+  /* The viewport's height, for a page that fills it: a page preview
+     (shell/page-preview.css) makes it its virtual page's. */
+  --hf-viewport-height: 100dvh;
 
   /* helix-website's landing palette: cream surfaces, warm brown ink, hairlines
      and its orange (#ff5c01; #ff7a2e on the dark set's warm browns). Text on an

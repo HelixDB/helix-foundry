@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from "react";
+import { useLocation } from "react-router-dom";
 import { Compass, RefreshCw, TriangleAlert } from "lucide-react";
 import { pageCrashed } from "../analytics";
 import { Button, ButtonLink, EmptyState, Page } from "../kit";
@@ -96,7 +97,8 @@ export class ChromeBoundary extends Component<
 }
 
 export function NotFound() {
-  const shell = useShell();
+  const shell = useShell(),
+    { pathname } = useLocation();
   return (
     <Page width="narrow">
       <h1 className="hf-sr-only">Page not found</h1>
@@ -106,8 +108,8 @@ export function NotFound() {
         title="We couldn’t find that page"
         text={
           <>
-            Nothing lives at <code>{window.location.pathname}</code>. It may
-            have moved, or the link may be out of date.
+            Nothing lives at <code>{pathname}</code>. It may have moved, or the
+            link may be out of date.
           </>
         }
         action={

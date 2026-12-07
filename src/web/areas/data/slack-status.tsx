@@ -10,7 +10,7 @@ import type {
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
 import { sentence } from "../../api";
-import { Button, formatDate, plural } from "../../kit";
+import { Button, formatDate, plural, usePreview } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
@@ -31,11 +31,12 @@ import { slackStatusLine } from "./model";
 
 /** The connection's Slack line, for its header: how it reads now. */
 export function SlackStatusLine({ connector: c }: { connector: Connector }) {
-  const backfill = !!c.slackStatus?.backfill;
+  const backfill = !!c.slackStatus?.backfill,
+    preview = usePreview();
   // Once a page shows a backfill, it says so.
   useEffect(() => {
-    if (backfill) trackEvent("slack_backfill_shown");
-  }, [backfill]);
+    if (backfill && !preview) trackEvent("slack_backfill_shown");
+  }, [backfill, preview]);
   return c.slackStatus ? <span>{slackStatusLine(c.slackStatus)}</span> : null;
 }
 

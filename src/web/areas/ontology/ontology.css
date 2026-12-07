@@ -1560,7 +1560,7 @@ button.on-stepper-button:hover {
   grid-template-rows: 1fr;
   min-height: calc(
     min(
-        clamp(320px, 100dvh - 200px, 900px),
+        clamp(320px, var(--hf-viewport-height) - 200px, 900px),
         max(min((100cqi - 50px) * 0.788, 638px), (100cqi - 50px) * 0.591) + 48px
       ) +
       31px

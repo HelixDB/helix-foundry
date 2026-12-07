@@ -5,7 +5,14 @@ import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { ApiError } from "../../api";
-import { IconButton, cx, useMedia, useTitle, writeStorage } from "../../kit";
+import {
+  IconButton,
+  cx,
+  useMedia,
+  usePreview,
+  useTitle,
+  writeStorage,
+} from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import {
@@ -87,15 +94,17 @@ export function FounderPage() {
     retry: false,
   });
   const where = useThreadRuntime("", undefined);
-  const gone = isGone(thread.error);
-  // The thread open here is the dock's too, on every other page.
+  const gone = isGone(thread.error),
+    previewed = usePreview();
+  // The thread open here is the dock's too, on every other page (not one a
+  // page preview shows).
   useEffect(() => {
-    if (chat && !gone) writeStorage(threadKey(ws), chat);
-  }, [ws, chat, gone]);
+    if (chat && !gone && !previewed) writeStorage(threadKey(ws), chat);
+  }, [ws, chat, gone, previewed]);
   // A thread deleted elsewhere starts a new chat.
   useEffect(() => {
     if (!gone) return;
-    writeStorage(threadKey(ws), null);
+    if (!previewed) writeStorage(threadKey(ws), null);
     go({ new: true }, true);
   }, [gone]);
   // An Analyst thread's questions, and its asker's budget; in a new chat,

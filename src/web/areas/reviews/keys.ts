@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { usePreview } from "../../kit";
 
 // The review walkthrough's keys. A digit saves its choice at once (Z undoes
 // it); Enter accepts Founder's suggestion; nothing is preselected. Keys are
@@ -116,19 +117,20 @@ export function placeOf(
 
 /**
  * Calls `on` with each key command on the page while `enabled`, for a card
- * offering `choices`.
+ * offering `choices` (never in a page preview, whose page isn't open).
  */
 export function useWalkKeys(
   on: (c: KeyCommand) => void,
   enabled: boolean,
   choices: number,
 ): void {
-  const handler = useRef(on);
+  const handler = useRef(on),
+    preview = usePreview();
   useEffect(() => {
     handler.current = on;
   });
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || preview) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
       const command = keyCommand(
@@ -145,5 +147,5 @@ export function useWalkKeys(
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [enabled, choices]);
+  }, [enabled, choices, preview]);
 }

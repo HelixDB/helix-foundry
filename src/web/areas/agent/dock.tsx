@@ -55,6 +55,7 @@ import {
   readStorage,
   useNow,
   writeStorage,
+  usePreview,
 } from "../../kit";
 import type { DockSeed } from "../../shell/context";
 import { activeSection } from "../../shell/nav";
@@ -1525,7 +1526,8 @@ export function Composer({
     [pending, setPending] = useState(false),
     [error, setError] = useState<unknown>(null),
     // Messages sent to the queue that the thread's turns don't show yet.
-    [sent, setSent] = useState<readonly SentMessage[]>([]);
+    [sent, setSent] = useState<readonly SentMessage[]>([]),
+    preview = usePreview();
   const onModel = runtime === "api",
     aiReady = useAiConfigured(),
     modelReady = onModel ? aiReady : true;
@@ -1554,8 +1556,10 @@ export function Composer({
   }, [text]);
   // The dock opens ready to write, the caret after any text it starts with
   // and that end in view: before paint, and again once the field has sized
-  // itself to its text (PromptInput), which a resize may redo after.
+  // itself to its text (PromptInput), which a resize may redo after. A page
+  // preview's leaves the focus where it is.
   useLayoutEffect(() => {
+    if (preview) return;
     const end = () => {
       const el = input.current;
       if (!el) return;
