@@ -8870,11 +8870,11 @@
         "redshift": {
           "$ref": "#/definitions/v1RedshiftConnectorConfig"
         },
-        "oracle": {
-          "$ref": "#/definitions/v1OracleConnectorConfig"
-        },
         "databricks": {
           "$ref": "#/definitions/v1DatabricksConnectorConfig"
+        },
+        "oracle": {
+          "$ref": "#/definitions/v1OracleConnectorConfig"
         },
         "sapHana": {
           "$ref": "#/definitions/v1SapHanaConnectorConfig"

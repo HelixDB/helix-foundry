@@ -725,8 +725,8 @@ message ConnectorConfig {
     Microsoft365ConnectorConfig microsoft365 = 19;
     SharePointServerConnectorConfig sharepoint_server = 24;
     RedshiftConnectorConfig redshift = 25;
-    OracleConnectorConfig oracle = 27;
     DatabricksConnectorConfig databricks = 26;
+    OracleConnectorConfig oracle = 27;
     SapHanaConnectorConfig sap_hana = 28;
     BigQueryConnectorConfig bigquery = 29;
     ClickHouseConnectorConfig clickhouse = 30;
