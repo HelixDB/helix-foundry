@@ -72,6 +72,19 @@ export function inAppBrowser(userAgent: string): InAppBrowser | null {
 }
 
 /**
+ * Whether `userAgent` is a phone's, its own browser or an app's: every
+ * phone browser says `Mobi` (Mobile Safari, Chrome's `Mobile`, Firefox's
+ * `Mobile;`), and a tablet's or a computer's doesn't, but for an iPad's web
+ * views, which say it too. The sign-in page asks a phone for an email to
+ * remind its visitor to try Foundry on a computer (./remind.tsx).
+ *
+ * @example
+ * isPhone("Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) … Mobile/15E148 Twitter for iPhone/10.2"); // true
+ * isPhone("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) … Chrome/158.0.0.0 Safari/537.36"); // false
+ */
+export const isPhone = (userAgent: string) => /\bMobi/.test(userAgent);
+
+/**
  * An Android intent link that opens `url` in Chrome: apps' web views hand
  * `intent:` links to the system rather than load them. A phone without
  * Chrome loads `fallback` instead (`S.browser_fallback_url`), where the app

@@ -15,10 +15,12 @@ import { Button, ButtonAnchor, Dialog, useTitle } from "./kit";
 import {
   chromeIntent,
   inAppBrowser,
+  isPhone,
   safariLink,
   type InAppBrowser,
 } from "./in-app-browser";
 import { PasswordSignIn } from "./password";
+import { Remind } from "./remind";
 import { whoamiQuery } from "./workspaces";
 import { LOCAL } from "../shared/deployment";
 import { parseReturnPath, signInPath } from "../shared/return-path";
@@ -32,6 +34,8 @@ import { parseReturnPath, signInPath } from "../shared/return-path";
 // built-in browser (./in-app-browser.ts), where Google refuses to sign in,
 // Continue with Google opens this page in the phone's browser with
 // ?start=google, which starts it there at once (GoogleInApp).
+// A phone is first asked for an email to remind its visitor to try Foundry
+// on a computer (./remind.tsx), with the ways to sign in under it.
 
 type Provider = { id: "github" | "google" | "microsoft"; label: string };
 const providers: Provider[] = [
@@ -237,6 +241,10 @@ export function SignInPage() {
   const [inApp] = useState(() =>
     LOCAL ? null : inAppBrowser(navigator.userAgent),
   );
+  // A phone, its own browser or an app's, is first asked for an email to
+  // remind its visitor to try Foundry on a computer (./remind.tsx): few
+  // phones sign in, and fewer go on. A local build has no door to keep one.
+  const [phone] = useState(() => !LOCAL && isPhone(navigator.userAgent));
   useEffect(() => {
     if (isSignInError(code)) trackEvent("sign_in_failed", { reason: code });
   }, [code]);
@@ -302,6 +310,7 @@ export function SignInPage() {
           <span>{error.text}</span>
         </div>
       )}
+      {phone && <Remind inApp={inApp?.app ?? "none"} />}
       <div className="hf-gate-body">{providers.map(button)}</div>
       <PasswordSignIn returnTo={returnTo} disabled={!!pending} />
       {DEMO_URL && (
