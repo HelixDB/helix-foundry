@@ -12,6 +12,7 @@ import {
   type LucideIcon,
   Waypoints,
   Server,
+  ServerCog,
   Warehouse,
 } from "lucide-react";
 import type { Theme } from "../../shared/theme";
@@ -117,8 +118,9 @@ const generic: Record<string, LucideIcon> = {
   sap_hana: DatabaseZap,
   // Hosted databases whose marks aren't vendored (AWS's, Google Cloud's
   // and Microsoft's trademark terms license them case by case): a
-  // generic icon each (public/connectors/README.md).
-  rds: DatabaseZap,
+  // generic icon each (public/connectors/README.md), RDS's a managed
+  // server, so it isn't SAP HANA's.
+  rds: ServerCog,
   cloudsql: CloudCog,
   azure: Cloud,
 };
