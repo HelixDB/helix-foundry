@@ -4493,16 +4493,20 @@ const bigqueryShop: DbTable[] = shop.map((t) => ({
 // A table as a test lists it, with the database's estimate of its rows: none
 // for an empty one, as neither database's 0 is an estimate. Unity Catalog's
 // information_schema keeps no estimate.
+// Each kind's name for a PostgreSQL column type, as its catalog writes it.
+const columnTypes = {
+  postgres: (pg: string) => pg,
+  sqlserver: sqlserverType,
+  snowflake: snowflakeType,
+  oracle: oracleType,
+  redshift: redshiftType,
+  databricks: databricksType,
+  sap_hana: sapHanaType,
+  bigquery: bigqueryType,
+};
 function dbTable(
   t: DbTable,
-  kind:
-    | DatabaseKind
-    | "snowflake"
-    | "oracle"
-    | "redshift"
-    | "databricks"
-    | "sap_hana"
-    | "bigquery",
+  kind: keyof typeof columnTypes | "mysql",
 ): ConnectorTable {
   return {
     name: t.name,
@@ -4512,24 +4516,7 @@ function dbTable(
     columns: t.columns.map(
       ([name, pg, my, nullable]): ConnectorColumn => ({
         name,
-        type:
-          kind === "postgres"
-            ? pg
-            : kind === "mysql"
-              ? my
-              : kind === "sqlserver"
-                ? sqlserverType(pg)
-                : kind === "oracle"
-                  ? oracleType(pg)
-                  : kind === "redshift"
-                    ? redshiftType(pg)
-                    : kind === "databricks"
-                      ? databricksType(pg)
-                      : kind === "sap_hana"
-                        ? sapHanaType(pg)
-                        : kind === "bigquery"
-                          ? bigqueryType(pg)
-                          : snowflakeType(pg),
+        type: kind === "mysql" ? my : columnTypes[kind](pg),
         ...(nullable ? { nullable } : {}),
       }),
     ),
@@ -7855,12 +7842,10 @@ export function hint(src: Source) {
   // A client secret's first three characters, as Entra shows it.
   if (src.kind === "microsoft365" || src.kind === "powerbi")
     return src.secret.length < 16 ? "…" : src.secret.slice(0, 3) + "…";
-  return (
-    (databaseKinds as string[]).includes(src.kind) ||
+  return (databaseKinds as string[]).includes(src.kind) ||
     src.kind === "oracle" ||
     src.kind === "sap_hana" ||
     src.kind === "clickhouse"
-  )
     ? "password set"
     : keyHint(
         src.secret,
@@ -7912,80 +7897,78 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
   if ("posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays)
     return rowLimitFailure("events");
   const db = databaseOf(s),
+    // A warehouse's or another table-choice kind's settings, whose tables
+    // scope the sync.
     scoped =
       db ??
-      ("snowflake" in s
-        ? s.snowflake
-        : "oracle" in s
-          ? s.oracle
-          : "redshift" in s
-            ? s.redshift
-            : "databricks" in s
-              ? s.databricks
-              : "sapHana" in s
-                ? s.sapHana
-                : "bigquery" in s
-                  ? s.bigquery
-                  : "clickhouse" in s
-                    ? s.clickhouse
-                    : "mongodb" in s
-                      ? s.mongodb
-                      : "powerbi" in s
-                        ? s.powerbi
-                        : undefined);
+      (
+        [
+          "snowflake",
+          "oracle",
+          "redshift",
+          "databricks",
+          "sapHana",
+          "bigquery",
+          "clickhouse",
+          "mongodb",
+          "powerbi",
+        ] as const
+      )
+        .map((k) => (s as Partial<Record<typeof k, { tables?: string[] }>>)[k])
+        .find(Boolean);
   const chosen = scoped?.tables?.length ? new Set(scoped.tables) : undefined;
+  // A warehouse's tables: the shop's, as its catalog names their types.
+  const shops: Partial<Record<ConnectorKindName, DbTable[]>> = {
+    snowflake: snowflakeShop,
+    bigquery: bigqueryShop,
+    redshift: shop,
+    ...("databricks" in s && {
+      databricks: databricksShop(s.databricks.catalogs![0]!),
+    }),
+    clickhouse: clickhouseShop,
+    oracle: snowflakeShop,
+    sap_hana: sapHanaShop,
+  };
   const objects = db
     ? databaseTables(db)
-    : "redshift" in s
-      ? shop
-      : "snowflake" in s || "oracle" in s
-        ? snowflakeShop
-        : "databricks" in s
-          ? databricksShop(s.databricks.catalogs![0]!)
-          : "sapHana" in s
-            ? sapHanaShop
-            : "bigquery" in s
-              ? bigqueryShop
-              : "clickhouse" in s
-                ? clickhouseShop
-                : "mongodb" in s
-                  ? mongoShop.map((c) =>
-                      object(`shop.${c.name}`, "_id", [], c.rows),
+    : (shops[src.kind] ??
+      (
+        {
+          stripe: stripeObjects,
+          workos: workosObjects,
+          posthog: posthogObjects,
+          github: githubObjects,
+          linear: linearObjects,
+          calcom: calcomObjects,
+          granola: granolaObjects,
+          slack: slackObjects,
+          notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
+          google: googleObjects,
+          databuddy: databuddyObjects,
+          attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
+          salesforce: salesforceObjects.map((o) =>
+            object(o.name, "Id", [], o.rows),
+          ),
+          ...("atlassian" in s && {
+            atlassian: Object.values(
+              atlassianObjects(
+                (s.atlassian.projectKeys?.length
+                  ? ATLASSIAN_PROJECTS.filter((k) =>
+                      s.atlassian.projectKeys!.includes(k),
                     )
-                  : (
-            {
-              stripe: stripeObjects,
-              workos: workosObjects,
-              posthog: posthogObjects,
-              github: githubObjects,
-              linear: linearObjects,
-              calcom: calcomObjects,
-              granola: granolaObjects,
-              slack: slackObjects,
-              notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
-              google: googleObjects,
-              databuddy: databuddyObjects,
-              attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
-              salesforce: salesforceObjects.map((o) =>
-                object(o.name, "Id", [], o.rows),
+                  : ATLASSIAN_PROJECTS
+                ).length,
+                atlassianSpaces(s.atlassian),
               ),
-              ...("atlassian" in s && {
-                atlassian: Object.values(
-                  atlassianObjects(
-                    (s.atlassian.projectKeys?.length
-                      ? ATLASSIAN_PROJECTS.filter((k) =>
-                          s.atlassian.projectKeys!.includes(k),
-                        )
-                      : ATLASSIAN_PROJECTS
-                    ).length,
-                    atlassianSpaces(s.atlassian),
-                  ),
-                ).flat(),
-              }),
-              microsoft365: [...m365Objects, ...m365TeamsObjects],
-              powerbi: powerbiObjects(),
-            } as Partial<Record<ConnectorKindName, ApiObject[]>>
-          )[src.kind]!;
+            ).flat(),
+          }),
+          microsoft365: [...m365Objects, ...m365TeamsObjects],
+          powerbi: powerbiObjects(),
+          mongodb: mongoShop.map((c) =>
+            object(`shop.${c.name}`, "_id", [], c.rows),
+          ),
+        } as Partial<Record<ConnectorKindName, ApiObject[]>>
+      )[src.kind]!);
   // Slack's history is what its days hold: two messages each (a fed day
   // its own), as history lists them (a thread's reply is no row), and none
   // (nor members) where
