@@ -9,9 +9,15 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, MessagesSquare, Plus, X } from "lucide-react";
+import { MessagesSquare, Plus, X } from "lucide-react";
 import type { Connector, ConnectorKindName } from "../../../shared/wfe";
-import { Button, SourceLogo, connectorLabel, sourceMark } from "../../kit";
+import {
+  Button,
+  SourceLogo,
+  StatusBadge,
+  connectorLabel,
+  sourceMark,
+} from "../../kit";
 import { paths } from "../../paths";
 import { useCurrentTheme, type Theme } from "../../shell/theme";
 import { Loading, canManage, useWorkspace } from "../../ui";
@@ -217,11 +223,12 @@ function ConnectionCard({
   disabled?: boolean;
   onClick: () => void;
 }) {
-  const descriptionId = useId();
+  const descriptionId = useId(),
+    connected = count > 1 ? `${count} connected` : "Connected";
   return (
     <button
       type="button"
-      className={`choice-card connection-card${count ? " added" : ""}`}
+      className="choice-card connection-card"
       disabled={disabled}
       onClick={onClick}
       aria-label={title}
@@ -232,24 +239,22 @@ function ConnectionCard({
         {icon}
       </span>
       <span className="choice-card-heading">
-        <span
-          className={`connection-indicator${count ? " added" : ""}`}
-          aria-hidden="true"
-        >
-          {count > 1 ? (
-            count
-          ) : count === 1 ? (
-            <Check size={12} strokeWidth={2.5} />
-          ) : null}
-        </span>
         <strong>{title}</strong>
       </span>
       <span id={descriptionId} className="choice-card-description">
         {description}
-        <span className="sr-only">
-          {count ? ` · ${count} added` : " · None added"}
-        </span>
+        {count > 0 && <span className="sr-only"> · {connected}</span>}
       </span>
+      {/* A status, as the Data area shows a connection's, never a box
+          that reads as chosen: the card opens a form for another. */}
+      {count > 0 && (
+        <StatusBadge
+          status="healthy"
+          size="sm"
+          label={connected}
+          className="connection-card-status"
+        />
+      )}
     </button>
   );
 }

@@ -71,9 +71,21 @@ test("connects Stripe, syncs it and opens its tables and keys", async ({
   const bodies = recordResponses(page);
   await signIn(page);
   await openPicker(page);
-  await dialog(page)
-    .getByRole("button", { name: "Stripe", exact: true })
-    .click();
+  // A kind already connected says so as a status, never a ticked box that
+  // reads as chosen; one not connected says nothing.
+  const stripeCard = dialog(page).getByRole("button", {
+    name: "Stripe",
+    exact: true,
+  });
+  await expect(stripeCard.locator(".hf-status")).toHaveText("Connected");
+  await expect(stripeCard).toHaveAccessibleDescription(/ · Connected$/);
+  await expect(stripeCard.getByRole("checkbox")).toHaveCount(0);
+  await expect(
+    dialog(page)
+      .getByRole("button", { name: "MySQL", exact: true })
+      .locator(".hf-status"),
+  ).toHaveCount(0);
+  await stripeCard.click();
   await chooseKeyForm(dialog(page));
   // The numbered steps end "paste it below": they sit above the key field.
   const guide = dialog(page).locator(".connection-guide");
@@ -774,6 +786,22 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
   const setup = dialog(page).getByRole("region", {
     name: "Set up your Helix Gateway",
   });
+  // The steps are on the page, with what the sync needs beyond the
+  // gateway's own setup: no link to a guide customers can't open.
+  const steps = setup.getByRole("list", { name: "Gateway setup steps" });
+  await expect(steps.getByRole("listitem")).toHaveCount(6);
+  await expect(steps).toContainText(
+    "application permissions User.Read.All and GroupMember.Read.All, and grant admin consent",
+  );
+  await expect(steps).toContainText("a Full Read user policy");
+  await expect(steps).toContainText(
+    "Allow outbound HTTPS from the gateway to ingest.dev.helix-db.com and graph.microsoft.com",
+  );
+  await expect(steps).toContainText("choose Turn on sync");
+  await expect(setup).toContainText(
+    "Sync now on this page syncs what the gateway has already sent; it doesn’t make the gateway push.",
+  );
+  await expect(setup.getByRole("link")).toHaveCount(0);
   await expect(
     setup.getByRole("figure", { name: "Gateway config.json" }),
   ).toContainText('"url": "https://ingest.dev.helix-db.com"');
@@ -820,6 +848,13 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
   ).toBeVisible();
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
+  );
+  // Sync now syncs what the gateway sent; it never asks it to push.
+  await expect(
+    header(page).getByRole("button", { name: "Sync now" }),
+  ).toHaveAttribute(
+    "title",
+    "Syncs what the gateway has already sent; it doesn’t make the gateway push",
   );
   await expect(
     page

@@ -82,6 +82,7 @@ import {
   isLiveSync,
   keyLabel,
   lastSyncedAt,
+  noTlsLabel,
   pausedReason,
   readsThroughApp,
   sourceSummary,
@@ -360,13 +361,12 @@ function details(
       },
       {
         label: "Encryption",
-        value: d.disableTls
-          ? c.kind === "sqlserver"
-            ? "No TLS but the login’s, unverified"
-            : "No TLS"
-          : d.ca
-            ? "TLS, verified with your CA"
-            : "TLS, verified",
+        value:
+          d.disableTls && isDatabase(c.kind)
+            ? noTlsLabel(c.kind)
+            : d.ca
+              ? "TLS, verified with your CA"
+              : "TLS, verified",
       },
       ...(c.kind === "sqlserver"
         ? [
@@ -611,6 +611,13 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     icon={RefreshCw}
                     pending={action.pending}
                     disabled={live || gated}
+                    // A gateway pushes on its own schedule: this syncs
+                    // what it has sent, and never asks it for more.
+                    title={
+                      isGatewaySource(c.kind)
+                        ? "Syncs what the gateway has already sent; it doesn’t make the gateway push"
+                        : undefined
+                    }
                     onClick={() =>
                       action.run(
                         () => syncConnector(id, c.id, "connection"),
@@ -748,15 +755,22 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   </span>
                 ),
               },
+              // rowsSynced is the rows the tables held once the sync
+              // ended, the snapshot's size, not the rows it changed: a
+              // sync of one new row reads as the whole table.
               {
                 key: "rowsSynced",
-                label: "Rows",
+                label: "Total rows",
                 type: "integer",
                 width: COL,
                 render: (r) =>
-                  r.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED"
-                    ? formatNumber(r.rowsSynced)
-                    : "—",
+                  r.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED" ? (
+                    <span title="Rows its tables held after this sync, not only those it changed">
+                      {formatNumber(r.rowsSynced)}
+                    </span>
+                  ) : (
+                    "—"
+                  ),
               },
               {
                 key: "error",
@@ -812,7 +826,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                       {t.name}
                     </strong>
                     <span className="dc-dataset-meta">
-                      {formatNumber(t.rowCount)} rows ·{" "}
+                      {plural(Number(t.rowCount || 0), "row")} ·{" "}
                       {plural((t.columns || []).length, "column")}
                     </span>
                     <span className="dc-dataset-meta dc-dataset-keys">

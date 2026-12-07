@@ -79,20 +79,38 @@ export type CredentialKind = ConnectionForm["kind"];
 export const isKnownKind = (kind: string): kind is ConnectorKindName =>
   (KINDS as readonly string[]).includes(kind);
 /**
- * What to try when a database's test fails TLS verification: the backend's
- * words name the CA and server name, but not that a database with no
- * certificate (a self-hosted or sample one) connects with No TLS, which
- * sits under Connection options. Undefined for any other failure.
+ * The label of the database form's Encryption option that turns TLS off:
+ * SQL Server still encrypts its login, so its option says so. The form, the
+ * connection page and `tlsHint` all name it from here.
  *
  * ```ts
- * tlsHint("TLS verification failed; check the CA certificate and server name, then test again");
- * // "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS, both under Connection options › Encryption."
- * tlsHint("authentication failed; …"); // undefined
+ * noTlsLabel("postgres"); // "No TLS"
+ * noTlsLabel("sqlserver"); // "No TLS but the login’s, unverified"
  * ```
  */
-export const tlsHint = (message: string): string | undefined =>
+export const noTlsLabel = (kind: DatabaseKind): string =>
+  kind === "sqlserver" ? "No TLS but the login’s, unverified" : "No TLS";
+/**
+ * What to try when a database's test fails TLS verification: the backend's
+ * words name the CA and server name, but not that a database with no
+ * certificate (a self-hosted or sample one) connects with TLS off
+ * (`noTlsLabel`), which sits under Connection options. Undefined for any
+ * other failure.
+ *
+ * ```ts
+ * tlsHint("TLS verification failed; check the CA certificate and server name, then test again", "postgres");
+ * // "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS, both under Connection options › Encryption."
+ * tlsHint("TLS verification failed; …", "sqlserver");
+ * // "… or choose No TLS but the login’s, unverified, both under Connection options › Encryption."
+ * tlsHint("authentication failed; …", "postgres"); // undefined
+ * ```
+ */
+export const tlsHint = (
+  message: string,
+  kind: DatabaseKind,
+): string | undefined =>
   /^TLS verification failed/i.test(message)
-    ? "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS, both under Connection options › Encryption."
+    ? `If the database has no certificate Helix can verify, paste its CA certificate, or choose ${noTlsLabel(kind)}, both under Connection options › Encryption.`
     : undefined;
 
 /**
@@ -124,14 +142,16 @@ export const sharepointConfig = (c: Connector) =>
 /**
  * What a Helix Gateway is told to push to a connection, as the gateway reads
  * it: `config` is the `foundry` key of its config.json (the door's origin
- * and the connection), and `secrets` the line of its secrets.env its send
- * token goes in.
+ * and the connection), `secrets` the line of its secrets.env its send
+ * token goes in, and `host` the door's host, which the gateway's network
+ * must let it reach (empty without a door).
  *
  * ```ts
  * gatewaySettings("https://ingest.helix-db.com/", "conn_1");
  * // {
  * //   config: '{\n  "foundry": {\n    "url": "https://ingest.helix-db.com",\n    "connection": "conn_1"\n  }\n}',
  * //   secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+ * //   host: "ingest.helix-db.com",
  * // }
  * ```
  */
@@ -142,6 +162,7 @@ export const gatewaySettings = (url: string, connectorId: string) => ({
     2,
   ),
   secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+  host: url.replace(/^[a-z]+:\/\//i, "").replace(/[/?#].*$/, ""),
 });
 /** The kinds that share the database form and config (host, port, password). */
 export type DatabaseKind = "postgres" | "mysql" | "sqlserver";

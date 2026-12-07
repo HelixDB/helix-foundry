@@ -1314,28 +1314,12 @@ td {
   animation: sample-highlight 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   animation-delay: calc(var(--i, 0) * 80ms);
 }
-.connection-card.highlighted .connection-indicator {
-  border-color: var(--hf-accent);
-  background: radial-gradient(
-    circle,
-    var(--hf-accent) 0 3.5px,
-    var(--hf-raised) 4px
-  );
-  animation: sample-highlight-dot 0.3s ease backwards;
-  animation-delay: calc(var(--i, 0) * 80ms + 120ms);
-}
 @keyframes sample-highlight {
   from {
     border-color: var(--hf-border);
     box-shadow:
       inset 0 0 0 1px transparent,
       0 0 0 10px color-mix(in srgb, var(--hf-accent) 0%, transparent);
-  }
-}
-@keyframes sample-highlight-dot {
-  from {
-    border-color: var(--hf-border-strong);
-    background: var(--hf-raised);
   }
 }
 .choice-card:focus-within {
@@ -1425,22 +1409,10 @@ td {
   font: inherit;
   box-shadow: none;
 }
-.connection-indicator {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-  border: 1.5px solid var(--hf-border-strong);
-  border-radius: var(--hf-radius-sm);
-  font-size: 11px;
-  font-weight: 600;
-}
-.connection-indicator.added {
-  background: var(--hf-text-2);
-  border-color: var(--hf-text-2);
-  color: var(--hf-on-ink);
+/* Kinds already connected say so as a status under the description. */
+.connection-card-status {
+  grid-column: 1;
+  grid-row: 3;
 }
 .connection-notice {
   font-size: 13px;
@@ -1542,8 +1514,7 @@ td {
   padding-top: 3px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .connection-card.highlighted,
-  .connection-card.highlighted .connection-indicator {
+  .connection-card.highlighted {
     animation: none;
   }
 }

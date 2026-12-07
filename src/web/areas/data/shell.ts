@@ -1,6 +1,6 @@
 import { lazy } from "react";
 import { Cable, FileText, Table2 } from "lucide-react";
-import { connectorLabel, formatNumber } from "../../kit";
+import { connectorLabel, plural } from "../../kit";
 import type { AreaShell } from "../../shell/types";
 import { paths } from "../../paths";
 import {
@@ -60,7 +60,7 @@ export const dataShell: AreaShell = {
             title: t.name,
             subtitle: [
               c.name || connectorLabel(c.kind),
-              `${formatNumber(t.rowCount)} rows`,
+              plural(Number(t.rowCount || 0), "row"),
             ].join(" · "),
             description: (t.columns || []).map((col) => col.name).join(" "),
             href: paths.syncedTable(c.id, t.name),
