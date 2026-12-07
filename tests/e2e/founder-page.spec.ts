@@ -728,6 +728,14 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
   const today = threadsOf(page).getByRole("list", { name: "Today" }),
     row = (name: RegExp) => today.getByRole("link", { name });
   const menu = page.getByRole("menu", { name: /^Thread: / });
+  // The thread is read and its composer focused before the menu takes the
+  // focus.
+  await expect(
+    logOf(page).getByText("What ontologies do I have?", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    composerOf(page).getByRole("textbox", { name: "Message" }),
+  ).toBeFocused();
 
   // A right-click opens it, its first item focused; Escape closes it and
   // gives the focus back to the row.
