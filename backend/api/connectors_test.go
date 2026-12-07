@@ -1148,7 +1148,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "databricks"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
@@ -1419,5 +1419,55 @@ func TestMicrosoft365ConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Secret: "short", Settings: src.Settings}); err == nil {
 		t.Fatal("Prepare took a secret too short to be one")
+	}
+}
+
+// A Databricks connector stores its workspace's host, warehouse, scope,
+// cursor columns and, signed in as a service principal, its client ID; its
+// OAuth secret or personal access token never comes back. Signing in
+// another way, or as another principal, is another target, so the stored
+// secret isn't kept for it.
+func TestDatabricksConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	in := &foundryv1.DatabricksConnectorConfig{
+		WorkspaceUrl: "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com/?o=1", WarehouseId: "abcdef0123456789", Catalogs: []string{"main"},
+		Schemas: []string{"main.sales"}, Tables: []string{"main.sales.orders"}, CursorColumns: map[string]string{"main.sales.orders": "updated_at"},
+		Auth: &foundryv1.DatabricksConnectorConfig_Oauth{Oauth: &foundryv1.DatabricksOAuth{
+			ClientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab", ClientSecret: " dose0123456789abcdef0123456789abcdef\n"}},
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Databricks{Databricks: in}})
+	if err != nil || kind.Name() != "databricks" || kind.DisplayName() != "Databricks" || secretless || src.Secret != "dose0123456789abcdef0123456789abcdef" {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("databricks", settings)
+	want := proto.Clone(in).(*foundryv1.DatabricksConnectorConfig)
+	want.WorkspaceUrl, want.GetOauth().ClientSecret = "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com", ""
+	if err != nil || !proto.Equal(got.GetDatabricks(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	oauth, _ := kind.(connector.Targeted).Target(settings)
+
+	in.Auth = &foundryv1.DatabricksConnectorConfig_Token{Token: &foundryv1.DatabricksTokenAuth{Token: "dapi-fake-test-token-0000"}}
+	kind, src, _, err = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Databricks{Databricks: in}})
+	if err != nil || src.Secret != "dapi-fake-test-token-0000" {
+		t.Fatalf("source = (%s, %v)", src.Settings, err)
+	}
+	if settings, err = kind.Prepare(src); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := configToProto("databricks", settings); err != nil || got.GetDatabricks().GetToken() == nil || got.GetDatabricks().GetToken().GetToken() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if token, _ := kind.(connector.Targeted).Target(settings); token == oauth {
+		t.Fatalf("a token and a service principal share the target %q", token)
+	}
+
+	in.Auth = nil
+	if _, _, _, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Databricks{Databricks: in}}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a config without its sign-in = %v", err)
 	}
 }

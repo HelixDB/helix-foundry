@@ -333,6 +333,9 @@ type Endpoints struct {
 	// exchanged for a token.
 	MicrosoftGraph string
 	MicrosoftLogin string
+	// Databricks replaces a workspace's own https://<host> in tests; empty
+	// sends each connector's requests to its workspace.
+	Databricks string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -398,6 +401,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&m365Kind{graph: endpoints.MicrosoftGraph, login: endpoints.MicrosoftLogin, http: saas, files: m365Files(guard)},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
+		newDatabricksKind(endpoints.Databricks, guard),
 	}}
 }
 

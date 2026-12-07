@@ -8763,6 +8763,9 @@
         },
         "sharepointServer": {
           "$ref": "#/definitions/v1SharePointServerConnectorConfig"
+        },
+        "databricks": {
+          "$ref": "#/definitions/v1DatabricksConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -9342,6 +9345,78 @@
           "description": "Change data capture from the database's log; plans with log capture\nonly. Not SQL Server, which follows tables by cursor column."
         }
       }
+    },
+    "v1DatabricksConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "workspaceUrl": {
+          "type": "string",
+          "description": "The workspace URL, https://\u003cworkspace\u003e.cloud.databricks.com (or\nadb-….azuredatabricks.net, ….gcp.databricks.com); stored as its host."
+        },
+        "warehouseId": {
+          "type": "string",
+          "description": "The SQL warehouse's ID; its HTTP path (/sql/1.0/warehouses/\u003cid\u003e) is\ntaken too."
+        },
+        "oauth": {
+          "$ref": "#/definitions/v1DatabricksOAuth"
+        },
+        "token": {
+          "$ref": "#/definitions/v1DatabricksTokenAuth"
+        },
+        "catalogs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Catalogs read through their information_schema; at least one, at most 10."
+        },
+        "schemas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Schemas to read, as CATALOG.SCHEMA; a catalog none is named in is read\nwhole. With one catalog, SCHEMA alone is taken."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as CATALOG.SCHEMA.TABLE; empty means every table. With\none catalog, SCHEMA.TABLE is taken."
+        },
+        "cursorColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "CATALOG.SCHEMA.TABLE to the column its application updates on every\nwrite (a timestamp, date or integer); a change sync reads only rows\npast the column's last value."
+        }
+      },
+      "description": "DatabricksConnectorConfig reads Unity Catalog tables through a Databricks\nSQL warehouse's Statement Execution API, signed in as a service principal\nwith OAuth (its client ID and OAuth secret) or with a personal access\ntoken, on the warehouse named: every read spends its DBUs. Names are\nUnity Catalog's, folded to lower case as it stores them."
+    },
+    "v1DatabricksOAuth": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "description": "The service principal's client ID (its application ID), a UUID."
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "An OAuth secret of the service principal, with the sql scope;\nwrite-only."
+        }
+      },
+      "description": "DatabricksOAuth signs in as a service principal, OAuth machine-to-machine."
+    },
+    "v1DatabricksTokenAuth": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "description": "Write-only."
+        }
+      },
+      "description": "DatabricksTokenAuth signs in with a personal access token."
     },
     "v1DatabuddyConnectorConfig": {
       "type": "object",

@@ -405,6 +405,51 @@ message SharePointServerConnectorConfig {
   string description = 1;
 }
 
+// DatabricksConnectorConfig reads Unity Catalog tables through a Databricks
+// SQL warehouse's Statement Execution API, signed in as a service principal
+// with OAuth (its client ID and OAuth secret) or with a personal access
+// token, on the warehouse named: every read spends its DBUs. Names are
+// Unity Catalog's, folded to lower case as it stores them.
+message DatabricksConnectorConfig {
+  // The workspace URL, https://<workspace>.cloud.databricks.com (or
+  // adb-….azuredatabricks.net, ….gcp.databricks.com); stored as its host.
+  string workspace_url = 1;
+  // The SQL warehouse's ID; its HTTP path (/sql/1.0/warehouses/<id>) is
+  // taken too.
+  string warehouse_id = 2;
+  oneof auth {
+    DatabricksOAuth oauth = 3;
+    DatabricksTokenAuth token = 4;
+  }
+  // Catalogs read through their information_schema; at least one, at most 10.
+  repeated string catalogs = 5;
+  // Schemas to read, as CATALOG.SCHEMA; a catalog none is named in is read
+  // whole. With one catalog, SCHEMA alone is taken.
+  repeated string schemas = 6;
+  // Tables to sync, as CATALOG.SCHEMA.TABLE; empty means every table. With
+  // one catalog, SCHEMA.TABLE is taken.
+  repeated string tables = 7;
+  // CATALOG.SCHEMA.TABLE to the column its application updates on every
+  // write (a timestamp, date or integer); a change sync reads only rows
+  // past the column's last value.
+  map<string, string> cursor_columns = 8;
+}
+
+// DatabricksOAuth signs in as a service principal, OAuth machine-to-machine.
+message DatabricksOAuth {
+  // The service principal's client ID (its application ID), a UUID.
+  string client_id = 1;
+  // An OAuth secret of the service principal, with the sql scope;
+  // write-only.
+  string client_secret = 2;
+}
+
+// DatabricksTokenAuth signs in with a personal access token.
+message DatabricksTokenAuth {
+  // Write-only.
+  string token = 1;
+}
+
 // EventsConnectorConfig is an event source: pieces of data, JSON objects
 // with an id, that people and their agents send to Foundry. It has no
 // credential.
@@ -457,6 +502,7 @@ message ConnectorConfig {
     AtlassianConnectorConfig atlassian = 23;
     Microsoft365ConnectorConfig microsoft365 = 19;
     SharePointServerConnectorConfig sharepoint_server = 24;
+    DatabricksConnectorConfig databricks = 26;
   }
 }
 
