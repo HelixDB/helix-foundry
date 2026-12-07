@@ -1148,7 +1148,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "oracle"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
@@ -1292,6 +1292,52 @@ func TestSnowflakeConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Settings: src.Settings, Secret: "not a key"}); err == nil {
 		t.Fatal("Prepare took a secret that is no private key")
+	}
+}
+
+// An Oracle connector stores its server, service, user, scope, TLS checks
+// and cursor columns, names folded as Oracle stores them; its password never
+// comes back, and another server's settings need it entered again.
+func TestOracleConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	in := &foundryv1.OracleConnectorConfig{
+		Host: " db.example.com ", Port: 2484, ServiceName: "ORCLPDB1", User: "foundry", Password: " s3cret ",
+		Schemas: []string{"sales"}, Tables: []string{"sales.orders"}, ServerCertDn: "CN=db.example.com,O=Acme",
+		CursorColumns: map[string]string{"sales.orders": "updated_at"},
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Oracle{Oracle: in}})
+	if err != nil || kind.Name() != "oracle" || kind.DisplayName() != "Oracle" || secretless || src.Secret != " s3cret " {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("oracle", settings)
+	want := &foundryv1.OracleConnectorConfig{
+		Host: "db.example.com", Port: 2484, ServiceName: "ORCLPDB1", User: "foundry",
+		Schemas: []string{"SALES"}, Tables: []string{"SALES.ORDERS"}, ServerCertDn: "CN=db.example.com,O=Acme",
+		CursorColumns: map[string]string{"SALES.ORDERS": "UPDATED_AT"},
+	}
+	if err != nil || !proto.Equal(got.GetOracle(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	other := proto.Clone(want).(*foundryv1.OracleConnectorConfig)
+	other.Host = "other.example.com"
+	_, moved, _, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Oracle{Oracle: other}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved.Secret = "x"
+	prepared, err := kind.Prepare(moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targeted := kind.(connector.Targeted)
+	a, _ := targeted.Target(settings)
+	b, _ := targeted.Target(prepared)
+	if a == b {
+		t.Fatalf("another host has the same target %s", a)
 	}
 }
 

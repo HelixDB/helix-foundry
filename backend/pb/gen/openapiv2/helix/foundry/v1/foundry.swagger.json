@@ -8763,6 +8763,9 @@
         },
         "sharepointServer": {
           "$ref": "#/definitions/v1SharePointServerConnectorConfig"
+        },
+        "oracle": {
+          "$ref": "#/definitions/v1OracleConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -16066,6 +16069,64 @@
         }
       },
       "description": "OntologyVersionResponse leaves version unset when the ontology has no current version."
+    },
+    "v1OracleConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "format": "int32",
+          "description": "0 means 1521."
+        },
+        "serviceName": {
+          "type": "string",
+          "description": "The database service: a pluggable database's (FREEPDB1, ORCLPDB1) or\nan Autonomous Database's (\u003cname\u003e_low.adb.oraclecloud.com)."
+        },
+        "user": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "Write-only."
+        },
+        "schemas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Schemas (owners) to read; empty reads every schema the user can read\ntables of, except Oracle's own."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as SCHEMA.TABLE; empty means every table."
+        },
+        "disableTls": {
+          "type": "boolean",
+          "description": "TCP without TLS: the password is still never sent (Oracle's O5LOGON),\nbut the rows are not encrypted."
+        },
+        "ca": {
+          "type": "string",
+          "description": "PEM bundle trusted besides the system roots."
+        },
+        "serverCertDn": {
+          "type": "string",
+          "description": "The server certificate's subject DN (CN=db.example.com,O=Acme,C=US),\nchecked in place of the host name, as Oracle's SSL_SERVER_CERT_DN: for a\ncertificate that names no host, as orapki makes them. Empty checks the\nhost name."
+        },
+        "cursorColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "SCHEMA.TABLE to the column its application updates on every write (a\nDATE, TIMESTAMP or NUMBER); a change sync reads only rows past the\ncolumn's last value."
+        }
+      },
+      "description": "OracleConnectorConfig reads tables of an Oracle Database (12c and later,\non premises or Autonomous) over Oracle Net, as a database user signing in\nwith a password: TCPS (TLS) by default, verified without a wallet."
     },
     "v1PostHogConnectorConfig": {
       "type": "object",

@@ -1,6 +1,7 @@
 # The databases the tests use, where they look for them:
 #   docker compose -f compose.test.yaml up -d --wait
 #   HELIX_TEST_ROOT_DSN='root:helix@tcp(127.0.0.1:3307)/' HELIX_TEST_SQLSERVER=127.0.0.1:1434 HELIX_TEST_VITESS=127.0.0.1 go test ./...
+#   The Oracle connector's: --profile oracle, HELIX_TEST_ORACLE=127.0.0.1:1523/FREEPDB1
 #   docker compose -f compose.test.yaml down -v
 services:
   # The store's and migrations' tests (HELIX_TEST_ROOT_DSN), and the MySQL
@@ -83,4 +84,18 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -P Helix-test-1 -Q 'SELECT 1' -b -o /dev/null"]
       interval: 3s
+      retries: 60
+
+  # The Oracle connector's syncer test (HELIX_TEST_ORACLE=127.0.0.1:1523/FREEPDB1;
+  # it skips without it). A large image, so only with --profile oracle:
+  #   docker compose -f compose.test.yaml --profile oracle up -d --wait oracle
+  oracle:
+    profiles: [oracle]
+    image: gvenzl/oracle-free:23-slim
+    ports: ["127.0.0.1:1523:1521"]
+    environment:
+      ORACLE_PASSWORD: Helix-test-1
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
       retries: 60
