@@ -424,6 +424,9 @@ func (c *bigqueryClient) refusal(status int, body []byte) error {
 		return refused(e, "enable the BigQuery API in project %s (APIs & Services › Library › BigQuery API)", project)
 	case e.Reason == "billingNotEnabled":
 		return refused(e, "BigQuery: %s; enable billing on project %s, or read from a project that has it", says, project)
+	// A result over BigQuery's 10 GB answers 403 too.
+	case e.Reason == "responseTooLarge":
+		return refused(e, "BigQuery: %s; give the table a cursor column, so a sync reads only its changes", says)
 	case status == http.StatusForbidden && strings.Contains(e.Message, "bigquery.jobs.create"):
 		return refused(e, "the service account may not run queries in project %s: grant it BigQuery Job User (roles/bigquery.jobUser) on the project", project)
 	case status == http.StatusForbidden && slices.Contains(bigqueryLimits, e.Reason):
@@ -434,8 +437,6 @@ func (c *bigqueryClient) refusal(status int, body []byte) error {
 		return refused(e, "BigQuery: %s; check the project ID and the dataset and table names, and that the service account may read them", says)
 	case strings.Contains(e.Message, "without a filter over column(s)"):
 		return refused(e, "BigQuery: %s; a table that requires a partition filter can't be read in full: give it a cursor column on its partitioning column, or turn off require_partition_filter", says)
-	case e.Reason == "responseTooLarge":
-		return refused(e, "BigQuery: %s; choose fewer columns' worth of tables, or give the table a cursor column", says)
 	case status == http.StatusBadRequest:
 		return refused(e, "BigQuery refused a query: %s", says)
 	case status >= 500:

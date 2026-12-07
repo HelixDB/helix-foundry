@@ -576,6 +576,20 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
   ),
   bigquery: () => (
     <>
+      <p>
+        Helix runs read-only queries in the project, billed to it by the bytes
+        of the columns they read, and reads tables, not views. A table without a
+        cursor column is read in full, so such a connection syncs at most every
+        six hours, and a test says how much a full read scans. Give large tables
+        a cursor column, a <code>TIMESTAMP</code>, <code>DATETIME</code>,{" "}
+        <code>DATE</code> or <code>INT64</code> the application sets on every
+        write, to read only their changes: it needs the table’s primary key
+        declared (
+        <code>ALTER TABLE sales.orders ADD PRIMARY KEY (id) NOT ENFORCED</code>
+        ), and a table partitioned by that column is read only from its recent
+        partitions. Rows deleted since are found when Helix next reads the table
+        in full.
+      </p>
       <ol>
         <li>
           In the{" "}
@@ -608,20 +622,6 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
           admin must allow it for this project.
         </li>
       </ol>
-      <p>
-        Helix runs read-only queries in the project, billed to it by the bytes
-        of the columns they read, and reads tables, not views. A table without a
-        cursor column is read in full, so such a connection syncs at most every
-        six hours, and a test says how much a full read scans. Give large tables
-        a cursor column, a <code>TIMESTAMP</code>, <code>DATETIME</code>,{" "}
-        <code>DATE</code> or <code>INT64</code> the application sets on every
-        write, to read only their changes: it needs the table’s primary key
-        declared (
-        <code>ALTER TABLE sales.orders ADD PRIMARY KEY (id) NOT ENFORCED</code>
-        ), and a table partitioned by that column is read only from its recent
-        partitions. Rows deleted since are found when Helix next reads the table
-        in full.
-      </p>
     </>
   ),
   s3: () => (
