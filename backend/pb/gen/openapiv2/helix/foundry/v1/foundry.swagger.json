@@ -8763,6 +8763,9 @@
         },
         "sharepointServer": {
           "$ref": "#/definitions/v1SharePointServerConnectorConfig"
+        },
+        "sapHana": {
+          "$ref": "#/definitions/v1SapHanaConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -16272,6 +16275,57 @@
         }
       },
       "description": "SalesforceConnectorConfig reads a Salesforce org through the REST API,\nsigned in with the client credentials flow of an External Client App the\ncustomer makes: its standard CRM objects (accounts, contacts, leads,\nopportunities, cases, …) and every custom object, as far as the app's Run\nAs user may read them."
+    },
+    "v1SapHanaConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "The SQL endpoint's host: SAP HANA Cloud's\n\u003cinstance\u003e.hana.\u003cregion\u003e.hanacloud.ondemand.com, or an on-premises\nserver's name."
+        },
+        "port": {
+          "type": "integer",
+          "format": "int32",
+          "description": "0 means 443, SAP HANA Cloud's. An on-premises tenant database's SQL\nport is 3\u003cinstance\u003e15 or 3\u003cinstance\u003e41."
+        },
+        "user": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "description": "Write-only."
+        },
+        "schemas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Schemas to read; empty reads every schema with a table the user can\nread, but SAP's own."
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tables to sync, as SCHEMA.TABLE; empty means every table."
+        },
+        "disableTls": {
+          "type": "boolean",
+          "description": "No TLS: refused for SAP HANA Cloud, which requires it."
+        },
+        "ca": {
+          "type": "string",
+          "description": "PEM bundle trusted besides the system roots."
+        },
+        "cursorColumns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "SCHEMA.TABLE to the column its application updates on every write (a\ntimestamp, date or integer); a change sync reads only rows past the\ncolumn's last value."
+        }
+      },
+      "description": "SapHanaConnectorConfig reads SAP HANA or SAP HANA Cloud tables over SQL\n(the hdb protocol), as a database user with a password: the schemas'\ncolumn and row tables, followed by cursor columns."
     },
     "v1SetFoundryAccessGrantsResponse": {
       "type": "object",
