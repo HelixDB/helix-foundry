@@ -409,6 +409,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
 		// A ClickHouse server is the customer's, dialed through guard.
 		&clickhouseKind{guard: guard},
+		newMongoDBKind(guard),
 		&salesforceKind{org: endpoints.Salesforce, http: guard.HTTPClient()},
 		// A site is the customer's, so its requests go through guard.
 		&atlassianKind{sites: endpoints.Atlassian, http: guard.HTTPClient()},

@@ -108,6 +108,7 @@ const databaseChoices: [ConnectorKindName, string, string][] = [
     "ClickHouse",
     "Import tables from ClickHouse or ClickHouse Cloud.",
   ],
+  ["mongodb", "MongoDB", "Import collections from MongoDB or MongoDB Atlas."],
 ];
 const fileChoices: [ConnectorKindName, string, string][] = [
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket."],

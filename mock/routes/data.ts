@@ -50,6 +50,7 @@ import {
   documentStreams,
   hint,
   kinds,
+  mongoURI,
   prepare,
   s3Setup,
   slackAudiences,
@@ -783,6 +784,18 @@ function responseConfig(
         cursorColumns: {},
         keyColumns: {},
         ...settings.clickhouse,
+      },
+    };
+  if ("mongodb" in settings)
+    return {
+      mongodb: {
+        password: "",
+        databases: [],
+        tables: [],
+        cursorFields: {},
+        ca: "",
+        changeStreams: false,
+        ...settings.mongodb,
       },
     };
   if ("snowflake" in settings)
@@ -1631,7 +1644,8 @@ export const dataRoutes: MockRoute[] = [
               c.kind === "sqlserver" ||
               c.kind === "oracle" ||
               c.kind === "sap_hana" ||
-              c.kind === "clickhouse"
+              c.kind === "clickhouse" ||
+              c.kind === "mongodb"
                 ? "password"
                 : c.kind === "github" || c.kind === "notion"
                   ? "token"
@@ -1648,7 +1662,13 @@ export const dataRoutes: MockRoute[] = [
                             : c.kind === "microsoft365"
                               ? "clientSecret"
                               : "apiKey";
-            kept = !part[field];
+            // A MongoDB password may come in its connection string.
+            kept =
+              !part[field] &&
+              !(
+                c.kind === "mongodb" &&
+                mongoURI(part.connectionString || "")?.password
+              );
             if (kept) part[field] = c.source.secret;
           }
           const tested = testSource(c.workspaceId, config);
@@ -1657,7 +1677,7 @@ export const dataRoutes: MockRoute[] = [
           // to the server it was entered for (a database's host, port, TLS
           // and CA (Oracle's certificate DN too), PostHog's region and host, a Snowflake account,
           // Salesforce's org and app, an Atlassian site, Microsoft 365's
-          // tenant and app, a Databricks workspace and who signs in to it).
+          // tenant and app, a Databricks workspace and who signs in to it, a MongoDB deployment's hosts and CA).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, any> = Object.values(settings)[0] || {};
             return JSON.stringify([
@@ -1676,6 +1696,9 @@ export const dataRoutes: MockRoute[] = [
               s.siteUrl,
               s.tenantId,
               s.clientId,
+              typeof s.connectionString === "string"
+                ? mongoURI(s.connectionString)?.hosts
+                : undefined,
             ]);
           };
           if (

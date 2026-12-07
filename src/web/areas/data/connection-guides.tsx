@@ -516,6 +516,60 @@ GRANT SELECT ON SCHEMA::dbo TO foundry_readonly;`}</pre>
       <DatabaseReach />
     </>
   ),
+  mongodb: () => (
+    <>
+      <p>
+        On MongoDB Atlas, open your project’s Database &amp; Network Access page
+        (under Security in the sidebar). On Database Users, click Add New
+        Database User, choose Password, and give it a read-only role: the
+        built-in role <code>readAnyDatabase</code>, or under Specific
+        Privileges, <code>read</code> on each database to read. Then, under IP
+        Access List, click Add IP Address and add{" "}
+        {LOCAL
+          ? "this computer’s public address"
+          : EGRESS_IPS.length
+            ? EGRESS_IPS.map((ip, i) => (
+                <span key={ip}>
+                  {i > 0 && ", "}
+                  <code>{ip}</code>
+                </span>
+              ))
+            : "Helix’s outbound address"}
+        . On Clusters, click Connect, choose Drivers and copy the connection
+        string.
+      </p>
+      <p>On your own server, run this in mongosh, replacing the database:</p>
+      <pre>{`use admin
+db.createUser({
+  user: "foundry",
+  pwd: passwordPrompt(),
+  roles: [{ role: "read", db: "app" }]
+})`}</pre>
+      <p>
+        Paste the connection string here; a password in it is taken out and kept
+        apart. Each collection becomes a table keyed by <code>_id</code>, its
+        columns the top-level fields of 1,000 of its documents (nested documents
+        and arrays are JSON). On a replica set or sharded cluster, as Atlas
+        always is, syncs read only what changed through change streams, which
+        the <code>read</code> role allows. A standalone server has none: name a
+        field the application sets on every write under Connection options ›
+        Cursor fields, or each sync reads every collection.
+      </p>
+      {LOCAL ? (
+        <p>
+          Foundry connects from inside Docker, so a server on this computer is{" "}
+          <code>host.docker.internal</code>, not <code>localhost</code>.
+        </p>
+      ) : (
+        <p>
+          A server of your own must accept connections from the internet: Helix
+          connects only to public addresses, and verifies TLS when the string
+          has <code>tls=true</code> (paste a private CA under Connection
+          options).
+        </p>
+      )}
+    </>
+  ),
   snowflake: () => (
     <>
       <p>

@@ -57,6 +57,8 @@ import {
   s3TrustPolicy,
   setHolding,
   setSpend,
+  mongodbHost,
+  mongodbSignIn,
   parseCursorColumns,
   bigqueryCursorColumns,
   keyProject,
@@ -112,6 +114,7 @@ describe("kinds and roles", () => {
       "snowflake",
       "bigquery",
       "clickhouse",
+      "mongodb",
       "salesforce",
       "atlassian",
       "microsoft365",
@@ -156,6 +159,7 @@ describe("kinds and roles", () => {
     expect(isDatabase("s3")).toBe(false);
     expect(isDatabase("sqlserver")).toBe(true);
     expect(isDatabase("clickhouse")).toBe(false);
+    expect(isDatabase("mongodb")).toBe(false);
     expect(KINDS.filter(hasTableChoice)).toEqual([
       "postgres",
       "mysql",
@@ -164,6 +168,7 @@ describe("kinds and roles", () => {
       "snowflake",
       "bigquery",
       "clickhouse",
+      "mongodb",
       "oracle",
       "redshift",
       "databricks",
@@ -2314,6 +2319,118 @@ describe("credential forms", () => {
         }),
       ),
     ).toBe("h");
+  });
+
+  // MongoDB sends its connection string as typed (the WFE takes a password
+  // out of it), its password byte for byte, its databases, chosen
+  // collections and cursor fields; an edit's form comes back without one.
+  it("sends a MongoDB connection string, password, databases and cursor fields", () => {
+    expect(emptyForm("mongodb")).toEqual({
+      kind: "mongodb",
+      connectionString: "",
+      password: "",
+      databases: "",
+      cursorFields: "",
+      sampleSize: "",
+      ca: "",
+    });
+    const form = {
+      ...emptyForm("mongodb"),
+      connectionString: " mongodb+srv://foundry@cluster0.abcde.mongodb.net/ ",
+      password: " s3cret ",
+      databases: "shop, crm\nshop",
+      cursorFields: "shop.orders updatedAt\nnope",
+      sampleSize: "500",
+      ca: " PEM ",
+    } as ConnectionForm;
+    expect(toConfig(form, ["shop.orders"])).toEqual({
+      mongodb: {
+        connectionString: "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
+        password: " s3cret ",
+        databases: ["shop", "crm", "shop"],
+        tables: ["shop.orders"],
+        cursorFields: { "shop.orders": "updatedAt" },
+        sampleSize: 500,
+        ca: "PEM",
+      },
+    });
+    // Blank optional fields are the WFE's defaults.
+    expect(
+      toConfig({
+        ...emptyForm("mongodb"),
+        connectionString: "mongodb://db.example.com",
+      } as ConnectionForm),
+    ).toEqual({ mongodb: { connectionString: "mongodb://db.example.com" } });
+    const stored = {
+      mongodb: {
+        connectionString: "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
+        password: "",
+        databases: ["shop", "crm"],
+        tables: ["shop.orders"],
+        cursorFields: { "shop.orders": "updatedAt" },
+        sampleSize: 1000,
+        ca: "",
+        changeStreams: true,
+      },
+    };
+    expect(formFromConfig("mongodb", stored)).toEqual({
+      ...emptyForm("mongodb"),
+      connectionString: "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
+      databases: "shop\ncrm",
+      cursorFields: "shop.orders updatedAt",
+      sampleSize: "1000",
+    });
+    // A credential: a password, one in the string, or a server without
+    // sign-in, which needs none.
+    expect(hasCredential(formFromConfig("mongodb", stored))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    for (const [text, signIn, has] of [
+      [
+        "mongodb+srv://ada:s3cret@cluster0.abcde.mongodb.net/",
+        "password",
+        true,
+      ],
+      ["mongodb://ada:p@ss@db.example.com/", "password", true],
+      ["mongodb://ada@db.example.com/", "user", false],
+      ["mongodb://ada:@db.example.com/", "user", false],
+      ["mongodb://db.example.com/shop", "none", true],
+      ["mongodb://db.example.com/sh@p", "none", true],
+      ["", "none", true],
+    ] as const) {
+      expect(mongodbSignIn(text)).toBe(signIn);
+      expect(
+        hasCredential({
+          ...emptyForm("mongodb"),
+          connectionString: text,
+        } as ConnectionForm),
+      ).toBe(has);
+    }
+    expect(suggestedName(emptyForm("mongodb"))).toBe("MongoDB");
+    expect(suggestedName(form)).toBe("cluster0.abcde.mongodb.net");
+    expect(
+      suggestedName({ ...form, databases: " shop " } as ConnectionForm),
+    ).toBe("shop");
+    expect(
+      mongodbHost("mongodb://a.Example.com:27018,b.example.com/shop"),
+    ).toBe("a.example.com");
+    expect(mongodbHost("mongodb://ada:pw@[::1]:27017/")).toBe("[::1]");
+    expect(mongodbHost("postgres://x")).toBe("");
+    expect(sourceSummary(connector({ kind: "mongodb", config: stored }))).toBe(
+      "foundry@cluster0.abcde.mongodb.net · shop, crm",
+    );
+    expect(
+      sourceSummary(
+        connector({
+          kind: "mongodb",
+          config: {
+            mongodb: {
+              connectionString: "mongodb://h:27017/",
+              databases: ["a", "b", "c"],
+            },
+          },
+        }),
+      ),
+    ).toBe("h:27017 · 3 databases");
   });
 
   it("sends a Salesforce org, its app's consumer key and its secret, trimmed", () => {

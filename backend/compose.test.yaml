@@ -1,6 +1,7 @@
 # The databases the tests use, where they look for them:
 #   docker compose -f compose.test.yaml up -d --wait
-#   HELIX_TEST_ROOT_DSN='root:helix@tcp(127.0.0.1:3307)/' HELIX_TEST_SQLSERVER=127.0.0.1:1434 HELIX_TEST_VITESS=127.0.0.1 HELIX_TEST_CLICKHOUSE=127.0.0.1:8124 go test ./...
+#   HELIX_TEST_ROOT_DSN='root:helix@tcp(127.0.0.1:3307)/' HELIX_TEST_SQLSERVER=127.0.0.1:1434 HELIX_TEST_VITESS=127.0.0.1 \
+#     HELIX_TEST_CLICKHOUSE=127.0.0.1:8124 HELIX_TEST_MONGODB=mongodb://helix:helix@127.0.0.1:27018/ go test ./...
 #   The Oracle connector's: --profile oracle, HELIX_TEST_ORACLE=127.0.0.1:1523/FREEPDB1
 #   docker compose -f compose.test.yaml down -v
 services:
@@ -116,3 +117,29 @@ services:
       test: ["CMD", "clickhouse-client", "--user", "helix", "--password", "helix", "--query", "SELECT 1"]
       interval: 2s
       retries: 30
+
+  # The MongoDB connector's (HELIX_TEST_MONGODB=mongodb://helix:helix@127.0.0.1:27018/;
+  # its tests skip without it): a single-node replica set, for change
+  # streams, with sign-in on. The healthcheck initiates the set and makes
+  # the root user over the localhost exception, once.
+  mongodb:
+    image: mongo:8.0
+    ports: ["127.0.0.1:27018:27018"]
+    entrypoint: ["bash", "-c"]
+    command:
+      - head -c 756 /dev/urandom | base64 -w0 > /tmp/rs.key && chmod 400 /tmp/rs.key &&
+        exec mongod --replSet rs0 --keyFile /tmp/rs.key --port 27018 --bind_ip_all
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --port
+        - "27018"
+        - --quiet
+        - --eval
+        - >-
+          try { rs.status() } catch (e) { if (e.codeName !== 'Unauthorized') rs.initiate({_id: 'rs0', members: [{_id: 0, host: '127.0.0.1:27018'}]}) }
+          if (!db.hello().isWritablePrimary) quit(1);
+          try { db.getSiblingDB('admin').createUser({user: 'helix', pwd: 'helix', roles: ['root']}) } catch (e) {}
+      interval: 2s
+      retries: 60

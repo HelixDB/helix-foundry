@@ -93,6 +93,11 @@ Brand guidelines: https://www.salesforce.com/news/press-kit/
 Source: https://github.com/simple-icons/simple-icons/blob/15.22.0/icons/salesforce.svg
 License: https://creativecommons.org/publicdomain/zero/1.0/
 
+MongoDB leaf from Simple Icons v16.35.0 (CC0), using MongoDB's brand color #47A248.
+Brand guidelines: https://www.mongodb.com/company/newsroom/brand-resources
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
 Atlassian mark from Simple Icons v16.35.0 (CC0), using Atlassian's blue #0052CC.
 Brand guidelines: https://atlassian.design/foundations/logos
 Source: https://github.com/simple-icons/simple-icons

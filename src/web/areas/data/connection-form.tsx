@@ -212,6 +212,8 @@ export function ConnectionForm({
                           ? stored.bigquery.tables
                           : "clickhouse" in stored
                             ? stored.clickhouse.tables
+                            : "mongodb" in stored
+                              ? stored.mongodb.tables
                   : "s3" in stored
                     ? stored.s3.tables
                     : undefined)) ||
@@ -1596,6 +1598,47 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "mongodb" && (
+          <>
+            <label className="span2">
+              Connection string
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="mongodb+srv://foundry@cluster0.abcde.mongodb.net/"
+                value={form.connectionString}
+                onChange={(e) => update("connectionString", e.target.value)}
+              />
+            </label>
+            <label>
+              Password
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={
+                  editing
+                    ? "Leave blank to keep the stored password"
+                    : "Or in the connection string"
+                }
+                {...keyFocus}
+                value={form.password}
+                onChange={(e) => update("password", e.target.value)}
+              />
+            </label>
+            <label>
+              Databases (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every database the user can read"
+                value={form.databases}
+                onChange={(e) => update("databases", e.target.value)}
+              />
+            </label>
+          </>
+        )}
         {form.kind === "s3" && (
           <S3Fields
             form={form}
@@ -1744,7 +1787,7 @@ export function ConnectionForm({
               />
             </label>
           ))}
-        {(!editing || database || form.kind === "sap_hana") && (
+        {(!editing || database || form.kind === "sap_hana" || form.kind === "mongodb") && (
           <details className="span2 disclosure">
             <summary>Connection options</summary>
             <div className="form-grid">
@@ -2003,6 +2046,52 @@ export function ConnectionForm({
                   </label>
                 </>
               )}
+              {form.kind === "mongodb" && (
+                <>
+                  <label className="span2">
+                    CA certificate (optional)
+                    <textarea
+                      placeholder="-----BEGIN CERTIFICATE-----"
+                      value={form.ca}
+                      onChange={(e) => update("ca", e.target.value)}
+                    />
+                    <small className="muted">
+                      For a server whose certificate isn’t signed by a public
+                      authority; the connection string needs{" "}
+                      <code>tls=true</code>.
+                    </small>
+                  </label>
+                  <label className="span2">
+                    Cursor fields (optional)
+                    <textarea
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="shop.orders updatedAt"
+                      value={form.cursorFields}
+                      onChange={(e) => update("cursorFields", e.target.value)}
+                    />
+                    <small className="muted">
+                      One collection and the date or number field its
+                      application sets on every write, per line: where change
+                      streams don’t follow it, syncs read only what changed.
+                    </small>
+                  </label>
+                  <label>
+                    Sample size
+                    <input
+                      type="number"
+                      min={100}
+                      max={10000}
+                      placeholder="1000"
+                      value={form.sampleSize}
+                      onChange={(e) => update("sampleSize", e.target.value)}
+                    />
+                    <small className="muted">
+                      Documents per collection its columns are read from.
+                    </small>
+                  </label>
+                </>
+              )}
             </div>
           </details>
         )}
@@ -2022,7 +2111,9 @@ export function ConnectionForm({
                 ? untestable
                   ? "use a database user and test the connection."
                   : "test the connection."
-                : "enter the password and test the connection."}
+                : form.kind === "mongodb"
+                  ? "enter the password, or leave it blank for a server without sign-in, and test the connection."
+                  : "enter the password and test the connection."}
           </p>
         )}
         {signingIn && (
@@ -2165,7 +2256,10 @@ export function ConnectionForm({
                         )}
                       </span>
                     </label>
-                    {t.format && <FileTableDetails table={t} />}
+                    {/* A file's table, or a collection's sampled columns. */}
+                    {(t.format || !!t.preview?.length) && (
+                      <FileTableDetails table={t} />
+                    )}
                   </div>
                 );
               })}
@@ -2185,7 +2279,9 @@ export function ConnectionForm({
             <p className="muted small">
               {names.length
                 ? "Only selected tables are synced. Selecting every table also syncs tables added later."
-                : "No tables found. Check the schema and the user’s read permissions."}
+                : form.kind === "mongodb"
+                  ? "No collections found. Check the databases and the user’s read role."
+                  : "No tables found. Check the schema and the user’s read permissions."}
             </p>
             {!!unavailable.length && cantRead}
           </fieldset>

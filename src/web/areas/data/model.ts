@@ -19,6 +19,7 @@ import type {
   GitHubConnectorConfig,
   GoogleWorkspaceConnectorConfig,
   Microsoft365ConnectorConfig,
+  MongoDBConnectorConfig,
   GranolaConnectorConfig,
   ListFoundryEventBatchesResponse,
   PostHogConnectorConfig,
@@ -72,6 +73,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "snowflake",
   "bigquery",
   "clickhouse",
+  "mongodb",
   "salesforce",
   "atlassian",
   "microsoft365",
@@ -212,7 +214,8 @@ export const hasTableChoice = (
   | "databricks"
   | "sap_hana"
   | "bigquery"
-  | "clickhouse" =>
+  | "clickhouse"
+  | "mongodb" =>
   isDatabase(kind) ||
   kind === "s3" ||
   kind === "snowflake" ||
@@ -221,7 +224,8 @@ export const hasTableChoice = (
   kind === "databricks" ||
   kind === "sap_hana" ||
   kind === "bigquery" ||
-  kind === "clickhouse";
+  kind === "clickhouse" ||
+  kind === "mongodb";
 /** Oracle's listener port unless the form names another. */
 export const ORACLE_PORT = "1521";
 /** SAP HANA Cloud's SQL port, the SAP HANA form's default. */
@@ -1191,6 +1195,19 @@ export type ConnectionForm =
       keyColumns: string;
     }
   | {
+      kind: "mongodb";
+      // mongodb:// or mongodb+srv://, perhaps with the password in it.
+      connectionString: string;
+      password: string;
+      // One per line or comma-separated; blank reads every database.
+      databases: string;
+      // "DATABASE.COLLECTION FIELD", one per line.
+      cursorFields: string;
+      // Blank for the WFE's 1,000.
+      sampleSize: string;
+      ca: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -1336,6 +1353,16 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         ca: "",
         cursorColumns: "",
         keyColumns: "",
+      };
+    case "mongodb":
+      return {
+        kind,
+        connectionString: "",
+        password: "",
+        databases: "",
+        cursorFields: "",
+        sampleSize: "",
+        ca: "",
       };
     case "atlassian":
       return {
@@ -1651,6 +1678,19 @@ export function formFromConfig(
           .join("\n"),
       };
     }
+    case "mongodb": {
+      const m = (config as { mongodb: MongoDBConnectorConfig }).mongodb;
+      return {
+        ...form,
+        connectionString: m.connectionString || "",
+        databases: (m.databases || []).join("\n"),
+        cursorFields: Object.entries(m.cursorFields || {})
+          .map(([table, field]) => `${table} ${field}`)
+          .join("\n"),
+        sampleSize: m.sampleSize ? String(m.sampleSize) : "",
+        ca: m.ca || "",
+      };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -1735,9 +1775,10 @@ export function databuddyWebsites(text: string): string[] {
 
 /**
  * The cursor columns a Snowflake, Oracle, Databricks, SAP HANA, SQL Server or
- * ClickHouse form names: a line per table (Snowflake's, Oracle's and SAP
- * HANA's SCHEMA.TABLE, Databricks' CATALOG.SCHEMA.TABLE, SQL Server's table in
- * the schema, ClickHouse's DATABASE.TABLE) and the
+ * ClickHouse form names, or a MongoDB form's cursor fields: a line per table
+ * (Snowflake's, Oracle's and SAP HANA's SCHEMA.TABLE, Databricks'
+ * CATALOG.SCHEMA.TABLE, SQL Server's table in the schema, ClickHouse's
+ * DATABASE.TABLE, MongoDB's DATABASE.COLLECTION) and the
  * column, apart by spaces, a colon or an equals sign. A line without both is
  * left out; the WFE checks the rest.
  *
@@ -1819,6 +1860,42 @@ export function parseKeyColumns(
       .filter(([table, columns]) => table && columns.length)
       .map(([table, columns]) => [table, { columns }]),
   );
+}
+
+/**
+ * Who a MongoDB connection string signs in as: no one (a server without
+ * sign-in), a user whose password is entered apart, or a user with the
+ * password in the string (user:password before the last @ ahead of its
+ * options).
+ *
+ * @example
+ * mongodbSignIn("mongodb+srv://ada:s3cret@cluster0.abcde.mongodb.net/"); // "password"
+ * mongodbSignIn("mongodb://ada@db.example.com/"); // "user"
+ * mongodbSignIn("mongodb://db.example.com/shop"); // "none"
+ */
+export function mongodbSignIn(text: string): "none" | "user" | "password" {
+  const userinfo = /^mongodb(?:\+srv)?:\/\/([^?]*)@/i.exec(text.trim())?.[1];
+  if (!userinfo || userinfo.includes("/")) return "none";
+  return /^[^:]+:./.test(userinfo) ? "password" : "user";
+}
+
+/**
+ * The host a MongoDB connection string names first, for a connection's
+ * name: its first host without the port, or a mongodb+srv:// name; "" for
+ * anything else.
+ *
+ * @example
+ * mongodbHost("mongodb+srv://ada:pw@cluster0.abcde.mongodb.net/?appName=x"); // "cluster0.abcde.mongodb.net"
+ * mongodbHost("mongodb://a.example.com:27018,b.example.com/shop"); // "a.example.com"
+ */
+export function mongodbHost(text: string): string {
+  const m = /^mongodb(?:\+srv)?:\/\/([^/?]*)/i.exec(text.trim());
+  if (!m) return "";
+  const hosts = m[1]!.slice(m[1]!.lastIndexOf("@") + 1),
+    first = hosts.split(",")[0]!;
+  return first.startsWith("[")
+    ? first.slice(0, first.indexOf("]") + 1)
+    : first.replace(/:\d*$/, "").toLowerCase();
 }
 
 /**
@@ -2110,6 +2187,24 @@ export function toConfig(
         },
       };
     }
+    case "mongodb": {
+      // A password is kept byte for byte, as a database's.
+      const databases = form.databases.split(/[\s,]+/).filter(Boolean),
+        cursorFields = parseCursorColumns(form.cursorFields),
+        sampleSize = Number(form.sampleSize) || 0,
+        ca = form.ca.trim();
+      return {
+        mongodb: {
+          connectionString: form.connectionString.trim(),
+          ...(form.password ? { password: form.password } : {}),
+          ...(databases.length ? { databases } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(Object.keys(cursorFields).length ? { cursorFields } : {}),
+          ...(sampleSize ? { sampleSize } : {}),
+          ...(ca ? { ca } : {}),
+        },
+      };
+    }
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -2231,6 +2326,10 @@ export function hasCredential(form: ConnectionForm) {
         : !!form.token.trim();
     case "bigquery":
       return !!form.serviceAccountKey.trim();
+    case "mongodb":
+      // A password in the string is one too, and a server without sign-in
+      // needs none.
+      return !!form.password || mongodbSignIn(form.connectionString) !== "user";
     case "s3":
       return form.access === "role"
         ? !!form.roleArn.trim()
@@ -2342,6 +2441,12 @@ export function suggestedName(form: ConnectionForm) {
       const databases = form.databases.split(/[\s,]+/).filter(Boolean);
       return databases.length === 1 ? databases[0]! : "ClickHouse";
     }
+    case "mongodb": {
+      const databases = form.databases.split(/[\s,]+/).filter(Boolean);
+      return databases.length === 1
+        ? databases[0]!
+        : mongodbHost(form.connectionString) || "MongoDB";
+    }
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -2434,6 +2539,18 @@ export function sourceSummary(c: Connector): string {
     return `${c.user ? c.user + "@" : ""}${c.host}${c.port ? ":" + c.port : ""}${
       databases.length ? "/" + databases.join(", ") : ""
     }`;
+  }
+  if ("mongodb" in config) {
+    // The stored string holds no password: its user and hosts.
+    const m = config.mongodb,
+      dbs = m.databases || [],
+      where = /^mongodb(?:\+srv)?:\/\/([^/?]*)/.exec(m.connectionString || "");
+    return [
+      where?.[1],
+      dbs.length > 2 ? `${dbs.length} databases` : dbs.join(", "),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
   if ("posthog" in config) {
     const p = config.posthog,

@@ -40,6 +40,7 @@ const logoFiles: Record<string, string> = {
   databricks: "databricks",
   bigquery: "bigquery",
   clickhouse: "clickhouse",
+  mongodb: "mongodb",
   salesforce: "salesforce",
   atlassian: "atlassian",
 };
@@ -73,6 +74,7 @@ const labels: Record<string, string> = {
   databricks: "Databricks",
   bigquery: "BigQuery",
   clickhouse: "ClickHouse",
+  mongodb: "MongoDB",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -119,6 +121,8 @@ const aliases: Record<string, string> = {
   hana: "sap_hana",
   "sap hana cloud": "sap_hana",
   "google bigquery": "bigquery",
+  "mongodb atlas": "mongodb",
+  mongo: "mongodb",
 };
 
 // Logos drawn for light backgrounds that have a variant for dark ones,

@@ -145,6 +145,7 @@ describe("connector kinds", () => {
       "snowflake:true",
       "bigquery:true",
       "clickhouse:true",
+      "mongodb:true",
       "salesforce:true",
       "atlassian:true",
       "microsoft365:true",
@@ -175,6 +176,7 @@ describe("connector kinds", () => {
       "snowflake:false",
       "bigquery:false",
       "clickhouse:false",
+      "mongodb:false",
       "salesforce:true",
       "atlassian:true",
       "microsoft365:true",
@@ -2878,6 +2880,170 @@ describe("testing and creating", () => {
       refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: ch() }))
         .message,
     ).toBe("ClickHouse connectors need Foundry Pro");
+  });
+
+  // MongoDB takes the password out of its connection string, keeps only the
+  // options the backend reads, and has its own words for a refused sign-in,
+  // a user that may not read, a database holding nothing, a standalone
+  // server and a private host.
+  it("tests a MongoDB deployment with its checks and triggers", () => {
+    const mongo = (extra: object = {}) => ({
+      mongodb: {
+        connectionString:
+          "mongodb+srv://foundry:s3cret@cluster0.abcde.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0",
+        ...extra,
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(mongo({ connectionString: "postgres://x" })).message).toBe(
+      "enter the connection string, starting mongodb:// or mongodb+srv://",
+    );
+    expect(
+      test(
+        mongo({
+          connectionString:
+            "mongodb+srv://foundry:<db_password>@cluster0.abcde.mongodb.net/",
+        }),
+      ).message,
+    ).toContain("replace <db_password> in the connection string");
+    expect(
+      test(mongo({ connectionString: "mongodb://foundry@db.example.com/" }))
+        .message,
+    ).toBe("enter the password of user foundry");
+    expect(
+      test(
+        mongo({
+          connectionString: "mongodb://db.example.com/",
+          password: "p",
+        }),
+      ).message,
+    ).toContain("add the user to the connection string");
+    expect(
+      test(
+        mongo({
+          connectionString:
+            "mongodb://foundry:p@db.example.com/?tlsAllowInvalidCertificates=true",
+        }),
+      ).message,
+    ).toContain("always verifies the server's certificate");
+    expect(
+      test(
+        mongo({
+          connectionString:
+            "mongodb://foundry:p@db.example.com/?authMechanism=MONGODB-AWS",
+        }),
+      ).message,
+    ).toContain("authMechanism MONGODB-AWS isn't supported");
+    expect(test(mongo({ tables: ["orders"] })).message).toBe(
+      "name collection orders as DATABASE.COLLECTION",
+    );
+    expect(test(mongo({ sampleSize: 50 })).message).toBe(
+      "the sample size must be between 100 and 10000 documents",
+    );
+    expect(
+      test(mongo({ connectionString: "mongodb://foundry:p@10.0.0.5/" }))
+        .message,
+    ).toContain("not on the public internet");
+    expect(test(mongo({ password: "a-bad-one" }))).toEqual({
+      status: 400,
+      message:
+        "MongoDB refused the sign-in; check the user, the password and the authSource (the database the user was made in, usually admin), then test again",
+    });
+    expect(
+      test(mongo({ cursorFields: { "shop.orders": "status" } })).message,
+    ).toBe(
+      "cursor field status of shop.orders holds string; choose a field holding dates, timestamps or integers",
+    );
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: mongo({ databases: ["shop", "crm"] }),
+      }),
+    );
+    expect(tested.discovery.tables.map((t: any) => t.name)).toEqual([
+      "shop.customers",
+      "shop.orders",
+      "shop.events",
+    ]);
+    expect(tested.discovery.tables[1]).toMatchObject({
+      primaryKey: ["_id"],
+      estimatedRows: "9604",
+    });
+    expect(JSON.parse(tested.discovery.tables[1].preview[0])).toMatchObject({
+      total: "1200.50",
+    });
+    expect(tested.discovery.unavailable).toEqual([
+      "crm: no collection the user can read; check the database's name and that the user has the read role on it",
+      "shop.big_customers: a view; Helix reads collections, so choose the ones it is built on",
+    ]);
+    expect(tested.discovery.warnings).toEqual([
+      "in the 1000 documents sampled per collection, shop.orders.status holds string, int; such a field is read as text",
+    ]);
+    // Stored without the password, and change streams decided.
+    expect(tested.config.mongodb).toMatchObject({
+      connectionString: "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
+      changeStreams: true,
+      password: "",
+    });
+    const noread = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: mongo({ password: "noread-pw" }),
+      }),
+    ).discovery;
+    expect(noread.tables.map((t: any) => t.name)).toEqual(["shop.customers"]);
+    expect(noread.unavailable).toContain(
+      "shop.orders: the user may not read it; grant it the read role on shop",
+    );
+    const standalone = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: mongo({
+          connectionString:
+            "mongodb://foundry:p@standalone.example.com:27017/shop",
+          cursorFields: { "shop.orders": "updatedAt" },
+        }),
+      }),
+    );
+    expect(standalone.config.mongodb.changeStreams).toBe(false);
+    expect(standalone.config.mongodb.databases).toEqual(["shop"]);
+    expect(standalone.discovery.warnings[1]).toBe(
+      "this is a standalone server, which has no change streams, so 2 collections without a cursor field are read in full on every sync: run it as a replica set, or give large collections a cursor field",
+    );
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Shop",
+        config: mongo({ tables: ["shop.orders"] }),
+      }),
+    ).connector;
+    expect(created.secretHint).toBe("password set");
+    expect(JSON.stringify(created)).not.toContain("s3cret");
+    // An edit that leaves the password out keeps it, for the same hosts only.
+    const update = (config: unknown) =>
+      call("PATCH", `${base()}/connectors/${created.id}`, { config });
+    ok(
+      update({
+        mongodb: {
+          connectionString: "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
+          tables: ["shop.orders", "shop.customers"],
+        },
+      }),
+    );
+    expect(
+      refusal(
+        update({
+          mongodb: {
+            connectionString:
+              "mongodb+srv://foundry@cluster1.other.mongodb.net/",
+          },
+        }),
+      ).message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    expect(
+      refusal(
+        call("POST", `${base(GLOBEX)}/connectors:test`, { config: mongo() }),
+      ).message,
+    ).toBe("MongoDB connectors need Foundry Pro");
   });
 
   it("tests a SQL Server database with its defaults and triggers", () => {
