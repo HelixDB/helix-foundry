@@ -183,7 +183,7 @@ func (f *powerbiFake) serve(r *http.Request) (int, string, map[string]string) {
 			return 404, `{"error":{"code":"PowerBIEntityNotFound"}}`, nil
 		}
 		var req struct {
-			Queries []struct{ Query string }
+			Queries    []struct{ Query string }
 			Serializer struct {
 				IncludeNulls bool `json:"includeNulls"`
 			} `json:"serializerSettings"`
