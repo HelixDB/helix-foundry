@@ -132,7 +132,7 @@ test("connects Slack through Helix's app from its form, adding the app to Slack 
     page
       .getByRole("grid", { name: "Connections" })
       .getByRole("row")
-      .filter({ hasText: "Acme Slack" }),
+      .filter({ hasText: "Live" }),
   ).toBeVisible();
   await settingsPanel(page, "Slack app")
     .getByRole("link", { name: "a Slack connection" })
