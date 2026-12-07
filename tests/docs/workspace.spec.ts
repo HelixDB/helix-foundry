@@ -23,18 +23,17 @@ import {
 // sidebar, a new workspace's first steps) and foundry/workspace (members,
 // access, plans and billing, AI models, usage).
 
-/** Sends `text` from Founder's page and waits for the Analyst's answer. */
+/** Sends `text` from Founder's page and waits for Founder's reply. */
 async function send(page: Page, text: string) {
   const main = page.getByRole("main"),
-    composer = main.getByRole("form", { name: "Message Founder" });
+    composer = main.getByRole("form", { name: "Message Founder" }),
+    replies = main
+      .getByRole("log", { name: "Conversation" })
+      .getByRole("button", { name: "Copy Founder’s reply" }),
+    before = await replies.count();
   await composer.getByRole("textbox", { name: "Message" }).fill(text);
   await composer.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(
-    main
-      .getByRole("log", { name: "Conversation" })
-      .getByRole("article", { name: `Question: ${text}` })
-      .getByRole("region", { name: "Answer" }),
-  ).toBeVisible({ timeout: 30_000 });
+  await expect(replies).toHaveCount(before + 1, { timeout: 30_000 });
 }
 
 const signInPage = (page: Page) =>
