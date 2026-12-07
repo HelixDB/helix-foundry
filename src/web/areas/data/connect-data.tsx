@@ -109,6 +109,7 @@ const databaseChoices: [ConnectorKindName, string, string][] = [
     "Import tables from ClickHouse or ClickHouse Cloud.",
   ],
   ["mongodb", "MongoDB", "Import collections from MongoDB or MongoDB Atlas."],
+  ["powerbi", "Power BI", "Import tables from Power BI semantic models."],
 ];
 const fileChoices: [ConnectorKindName, string, string][] = [
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket."],

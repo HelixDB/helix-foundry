@@ -118,6 +118,7 @@ describe("kinds and roles", () => {
       "salesforce",
       "atlassian",
       "microsoft365",
+      "powerbi",
       "events",
       "sharepoint_server",
       "oracle",
@@ -139,6 +140,8 @@ describe("kinds and roles", () => {
     expect(isDatabase("atlassian")).toBe(false);
     expect(isKnownKind("microsoft365")).toBe(true);
     expect(isDatabase("microsoft365")).toBe(false);
+    expect(isKnownKind("powerbi")).toBe(true);
+    expect(isDatabase("powerbi")).toBe(false);
     expect(isKnownKind("databuddy")).toBe(true);
     expect(isDatabase("databuddy")).toBe(false);
     expect(isKnownKind("attio")).toBe(true);
@@ -173,6 +176,7 @@ describe("kinds and roles", () => {
       "redshift",
       "databricks",
       "sap_hana",
+      "powerbi",
     ]);
   });
 
@@ -1487,6 +1491,80 @@ describe("credential forms", () => {
     );
     expect(summary(["a", "b", "c"], true)).toBe("3 sites · OneDrive");
     expect(summary([], false, true)).toBe("Every site · Teams");
+  });
+
+  it("sends a Power BI app with its workspaces and chosen tables", () => {
+    expect(emptyForm("powerbi")).toEqual({
+      kind: "powerbi",
+      tenantId: "",
+      clientId: "",
+      clientSecret: "",
+      workspaces: "",
+    });
+    const ws =
+      "https://app.powerbi.com/groups/aaaaaaaa-0000-0000-0000-000000000001/list";
+    expect(
+      toConfig(
+        {
+          kind: "powerbi",
+          tenantId: " contoso.onmicrosoft.com ",
+          clientId: " 00000000-0000-0000-0000-0000000000b1\n",
+          clientSecret: " pBi8Q~secret \n",
+          workspaces: `${ws}\n\n bbbbbbbb-0000-0000-0000-000000000002, `,
+        },
+        ["revenue__3f2a1b9c.Customers", "measures"],
+      ),
+    ).toEqual({
+      powerbi: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-0000000000b1",
+        clientSecret: "pBi8Q~secret",
+        workspaces: [ws, "bbbbbbbb-0000-0000-0000-000000000002"],
+        tables: ["revenue__3f2a1b9c.Customers", "measures"],
+      },
+    });
+    // Every table (none chosen) sends no tables: those added later sync too.
+    expect(toConfig(emptyForm("powerbi"))).toEqual({
+      powerbi: { tenantId: "", clientId: "", clientSecret: "", workspaces: [] },
+    });
+    // An edit's blank secret is sent blank, so the WFE keeps the stored one.
+    const edit = formFromConfig("powerbi", {
+      powerbi: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-0000000000b1",
+        clientSecret: "",
+        workspaces: [
+          "aaaaaaaa-0000-0000-0000-000000000001",
+          "bbbbbbbb-0000-0000-0000-000000000002",
+        ],
+        tables: ["measures"],
+      },
+    });
+    expect(edit).toEqual({
+      kind: "powerbi",
+      tenantId: "contoso.onmicrosoft.com",
+      clientId: "00000000-0000-0000-0000-0000000000b1",
+      clientSecret: "",
+      workspaces:
+        "aaaaaaaa-0000-0000-0000-000000000001\nbbbbbbbb-0000-0000-0000-000000000002",
+    });
+    expect(formFromConfig("powerbi", { powerbi: {} })).toEqual(
+      emptyForm("powerbi"),
+    );
+    expect(hasCredential(edit)).toBe(false);
+    expect(
+      hasCredential({ ...edit, clientSecret: "pBi8Q~x" } as ConnectionForm),
+    ).toBe(true);
+    expect(suggestedName(edit)).toBe("Power BI");
+    expect(signInConfig(edit)).toBeUndefined();
+    expect(hasTableChoice("powerbi")).toBe(true);
+    const summary = (workspaces?: string[]) =>
+      sourceSummary(
+        connector({ kind: "powerbi", config: { powerbi: { workspaces } } }),
+      );
+    expect(summary()).toBe("Every workspace");
+    expect(summary(["a"])).toBe("1 workspace");
+    expect(summary(["a", "b", "c"])).toBe("3 workspaces");
   });
 
   it("sends a Databuddy key with its websites and days of history", () => {

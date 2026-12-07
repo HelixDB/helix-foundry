@@ -273,6 +273,7 @@ test("data: each connector's form", async ({ page }) => {
     "Google Workspace": "google",
     "SQL Server": "sqlserver",
     "Microsoft 365": "microsoft365",
+    "Power BI": "powerbi",
   };
   for (const [kind, fill] of [
     ["WorkOS", { "API key": "sk_live_DocsExample" }],
@@ -373,6 +374,13 @@ test("data: each connector's form", async ({ page }) => {
         "Connection string":
           "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
         "Databases (optional)": "shop",
+      },
+    ],
+    [
+      "Power BI",
+      {
+        "Directory (tenant) ID": "contoso.onmicrosoft.com",
+        "Application (client) ID": "00000000-0000-0000-0000-000000000000",
       },
     ],
     ["Amazon S3", { Bucket: "acme-exports", "Folder (optional)": "exports/" }],

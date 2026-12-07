@@ -1,5 +1,6 @@
 import {
   Braces,
+  ChartColumnBig,
   Database,
   DatabaseZap,
   FileStack,
@@ -78,6 +79,7 @@ const labels: Record<string, string> = {
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
+  powerbi: "Power BI",
   sharepoint_server: "SharePoint Server",
   oracle: "Oracle",
   redshift: "Amazon Redshift",
@@ -93,6 +95,9 @@ const generic: Record<string, LucideIcon> = {
   api: Braces,
   pipeline: Workflow,
   microsoft365: FileStack,
+  // Nor is its Power BI mark (public/connectors/README.md): a column chart
+  // stands for the reports' models.
+  powerbi: ChartColumnBig,
   // Microsoft's SharePoint mark has no licence that lets Foundry draw it
   // (public/connectors/README.md), so a server stands for the farm.
   sharepoint_server: Server,
@@ -123,6 +128,7 @@ const aliases: Record<string, string> = {
   "google bigquery": "bigquery",
   "mongodb atlas": "mongodb",
   mongo: "mongodb",
+  "power bi": "powerbi",
 };
 
 // Logos drawn for light backgrounds that have a variant for dark ones,

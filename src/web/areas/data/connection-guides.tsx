@@ -466,6 +466,66 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  powerbi: () => (
+    <ol>
+      <li>
+        In the{" "}
+        <External href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade">
+          Microsoft Entra admin center
+        </External>
+        , open Entra ID › <strong>App registrations</strong> and click{" "}
+        <strong>New registration</strong>. Name it “Helix Foundry”, keep{" "}
+        <strong>Accounts in this organizational directory only</strong>, leave
+        the redirect URI blank and click <strong>Register</strong>. Copy its{" "}
+        <strong>Application (client) ID</strong> and{" "}
+        <strong>Directory (tenant) ID</strong> from its Overview. Add no API
+        permissions: Power BI goes by the workspaces the app is in.
+      </li>
+      <li>
+        Under <strong>Certificates &amp; secrets</strong> ›{" "}
+        <strong>Client secrets</strong>, click{" "}
+        <strong>New client secret</strong>, choose when it expires and copy its{" "}
+        <strong>Value</strong> (shown once) into Client secret value.
+      </li>
+      <li>
+        To allow only this app, make a security group for it: Entra ID ›{" "}
+        <strong>Groups</strong> › <strong>New group</strong>, type{" "}
+        <strong>Security</strong>, with the Helix Foundry app as a member.
+      </li>
+      <li>
+        A Fabric administrator opens the tenant settings in{" "}
+        <External href="https://app.fabric.microsoft.com">Fabric</External>:{" "}
+        <strong>OneLake catalog</strong> › <strong>Govern</strong> ›{" "}
+        <strong>Configurations</strong> › <strong>Tenant settings</strong>{" "}
+        (where Govern hasn’t reached yet, <strong>Settings</strong> ›{" "}
+        <strong>Admin portal</strong> › <strong>Tenant settings</strong>). Under{" "}
+        <strong>Developer settings</strong>, turn on{" "}
+        <strong>Service principals can call Fabric public APIs</strong>, for{" "}
+        <strong>Specific security groups</strong> with the group above (or the
+        entire organization). Under <strong>Integration settings</strong>, check
+        that <strong>Semantic Model Execute Queries REST API</strong> is on for
+        the app too (
+        <External href="https://learn.microsoft.com/fabric/admin/service-admin-portal-developer">
+          Microsoft’s guide
+        </External>
+        ). A change takes up to 15 minutes.
+      </li>
+      <li>
+        In each workspace to read, click <strong>Manage access</strong> ›{" "}
+        <strong>Add people or groups</strong>, enter “Helix Foundry”, choose{" "}
+        <strong>Contributor</strong> and click <strong>Add</strong>. A
+        Contributor may query every model and read its measures’ DAX; a Viewer
+        reads only the models it has Build permission on, without their DAX.
+      </li>
+      <li>
+        Foundry reads each semantic model’s tables with DAX queries, a page of
+        rows at a time, and lists the models and their measures (their DAX,
+        never evaluated) as tables of their own. Every sync reads every table
+        again, at most once an hour, on the workspace’s capacity. Power BI lets
+        no app query a model with row-level security.
+      </li>
+    </ol>
+  ),
   postgres: () => (
     <>
       <p>Run this as an administrator, replacing the database and password:</p>

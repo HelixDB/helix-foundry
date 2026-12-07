@@ -12,6 +12,7 @@ import type {
   GitHubConnectorConfig,
   PostHogConnectorConfig,
   RedshiftConnectorConfig,
+  PowerBIConnectorConfig,
   S3ConnectorConfig,
   S3ConnectorSetup,
   SnowflakeConnectorConfig,
@@ -80,6 +81,14 @@ import { layout, type Listed } from "./data-files";
 //   unavailable. A token containing "nousers" lacks Browse users and groups
 //   (users can't be read), and one containing "nojira" or "noconfluence"
 //   reaches no Jira or no Confluence on the site (both: the test fails).
+//   A Power BI app (powerbi.go) is in the workspaces Finance and Sales:
+//   Finance holds the semantic models Revenue (Customers, Invoices) and
+//   Payroll, which has row-level security and is unavailable; Sales holds
+//   Pipeline (Accounts, Opportunities). A client secret containing "bad"
+//   is rejected, one containing "nosp" is an app the tenant settings don't
+//   let use Power BI's APIs, and one containing "viewer" is a Viewer
+//   without Build permission, which may query no model (the test fails);
+//   a workspace the app isn't in fails the test too.
 // - Databases: the password "wrong" fails authentication, a host ending in
 //   ".invalid" cannot be reached, a host containing "selfsigned" fails TLS
 //   verification unless the form asks for No TLS, and private or loopback hosts are refused
@@ -185,6 +194,7 @@ export const kinds: MockKind[] = [
   { name: "salesforce", displayName: "Salesforce", requiresPro: false },
   { name: "atlassian", displayName: "Atlassian", requiresPro: false },
   { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
+  { name: "powerbi", displayName: "Power BI", requiresPro: false },
   { name: "events", displayName: "API source", requiresPro: false },
   {
     name: "sharepoint_server",
@@ -3498,6 +3508,250 @@ const salesforceObjects: SalesforceObject[] = [
     lookups: { Account__c: "Account" },
   },
 ];
+// A Power BI tenant, as powerbi.go reads it: its workspaces, their
+// semantic models (Payroll with row-level security), and each model's
+// tables, typed as INFO.VIEW.COLUMNS types them, named
+// <model slug>__<the model id's first 8>.<table>, with the relationships'
+// one sides as keys and their many sides as foreign keys.
+const POWERBI_WORKSPACES = [
+  { id: "aaaaaaaa-1111-4111-8111-000000000001", name: "Finance" },
+  { id: "aaaaaaaa-1111-4111-8111-000000000002", name: "Sales" },
+];
+type PowerBIModel = {
+  id: string;
+  name: string;
+  workspace: string;
+  rls?: true;
+  tables: {
+    name: string;
+    columns: [string, string][];
+    key: string;
+    rows: number;
+    references?: [column: string, table: string];
+  }[];
+  measures: number;
+};
+const powerbiModels: PowerBIModel[] = [
+  {
+    id: "3f2a1b9c-5d6e-4f70-8a91-b2c3d4e5f601",
+    name: "Revenue",
+    workspace: POWERBI_WORKSPACES[0].id,
+    measures: 2,
+    tables: [
+      {
+        name: "Customers",
+        columns: [
+          ["CustomerID", "Int64"],
+          ["Name", "String"],
+          ["Country", "String"],
+        ],
+        key: "CustomerID",
+        rows: 48,
+      },
+      {
+        name: "Invoices",
+        columns: [
+          ["InvoiceID", "Int64"],
+          ["CustomerID", "Int64"],
+          ["Amount", "Decimal"],
+          ["IssuedAt", "DateTime"],
+          ["Paid", "Boolean"],
+        ],
+        key: "InvoiceID",
+        rows: 1240,
+        references: ["CustomerID", "Customers"],
+      },
+    ],
+  },
+  {
+    id: "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d03",
+    name: "Payroll",
+    workspace: POWERBI_WORKSPACES[0].id,
+    rls: true,
+    measures: 0,
+    tables: [],
+  },
+  {
+    id: "7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e02",
+    name: "Pipeline",
+    workspace: POWERBI_WORKSPACES[1].id,
+    measures: 1,
+    tables: [
+      {
+        name: "Accounts",
+        columns: [
+          ["AccountID", "Int64"],
+          ["Name", "String"],
+          ["Industry", "String"],
+        ],
+        key: "AccountID",
+        rows: 32,
+      },
+      {
+        name: "Opportunities",
+        columns: [
+          ["OpportunityID", "String"],
+          ["AccountID", "Int64"],
+          ["Stage", "String"],
+          ["Value", "Double"],
+          ["CloseDate", "DateTime"],
+        ],
+        key: "OpportunityID",
+        rows: 210,
+        references: ["AccountID", "Accounts"],
+      },
+    ],
+  },
+];
+// powerbi.go's powerbiModelColumns and powerbiMeasureColumns.
+const POWERBI_MODEL_COLUMNS: ConnectorColumn[] = [
+  ["id", "string"],
+  ["name", "string"],
+  ["workspace_id", "string"],
+  ["workspace", "string"],
+  ["web_url", "string", true],
+  ["configured_by", "string", true],
+  ["created_at", "string", true],
+  ["storage_mode", "string", true],
+  ["refreshable", "boolean"],
+  ["row_level_security", "boolean"],
+  ["table_prefix", "string"],
+].map(([name, type, nullable]) => ({
+  name: name as string,
+  type: type as string,
+  ...(nullable ? { nullable: true } : {}),
+}));
+const POWERBI_MEASURE_COLUMNS: ConnectorColumn[] = [
+  ["model_id", "string"],
+  ["table", "string"],
+  ["name", "string"],
+  ["expression", "string", true],
+  ["description", "string", true],
+  ["format_string", "string", true],
+  ["display_folder", "string", true],
+  ["data_type", "string", true],
+  ["hidden", "boolean", true],
+  ["state", "string", true],
+].map(([name, type, nullable]) => ({
+  name: name as string,
+  type: type as string,
+  ...(nullable ? { nullable: true } : {}),
+}));
+const powerbiPrefix = (m: PowerBIModel) =>
+  `${m.name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}__${m.id.slice(0, 8)}`;
+const powerbiLabel = (m: PowerBIModel) =>
+  `${POWERBI_WORKSPACES.find((w) => w.id === m.workspace)!.name} / ${m.name}`;
+// Every table a Power BI connection may hold, as syncTables writes them.
+const powerbiObjects = (): ApiObject[] => [
+  {
+    name: "semantic_models",
+    key: ["id"],
+    columns: [],
+    rows: powerbiModels.length,
+  },
+  {
+    name: "measures",
+    key: ["model_id", "table", "name"],
+    columns: [],
+    rows: powerbiModels.reduce((n, m) => n + m.measures, 0),
+  },
+  ...powerbiModels.flatMap((m) =>
+    m.tables.map((t) => ({
+      name: `${powerbiPrefix(m)}.${t.name}`,
+      key: [t.key],
+      columns: t.columns.map(([name]) => name),
+      rows: t.rows,
+    })),
+  ),
+];
+
+// powerbi.go's Discover: the app's workspaces (or the ones named), their
+// models' tables, and the models and measures tables.
+function discoverPowerBI(
+  p: PowerBIConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  if (secret.includes("nosp"))
+    return refused(
+      'Power BI won\'t let the app read the workspaces (PowerBINotAuthorizedException): a Fabric administrator must turn on "Service principals can call Fabric public APIs" for it in the tenant settings',
+    );
+  const missing = (p.workspaces || []).find(
+    (id) => !POWERBI_WORKSPACES.some((w) => w.id === id),
+  );
+  if (missing)
+    return refused(
+      `the app isn't in workspace ${missing}: add it as a Contributor (Manage access in the workspace), and check the ID`,
+    );
+  const read = powerbiModels.filter(
+    (m) => !p.workspaces?.length || p.workspaces.includes(m.workspace),
+  );
+  const unavailable = read
+    .filter((m) => m.rls)
+    .map(
+      (m) =>
+        `${powerbiLabel(m)}: it has row-level security, under which Power BI lets no app query a model`,
+    );
+  if (secret.includes("viewer")) {
+    const first = read.find((m) => !m.rls)!;
+    return refused(
+      `the app can read no semantic model: Power BI won't let the app read semantic model ${powerbiLabel(first)} (the app has no Build permission on it): add it to the workspace as a Contributor, and have a Fabric administrator turn on "Semantic Model Execute Queries REST API"`,
+    );
+  }
+  const data: ConnectorTable[] = read.flatMap((m) =>
+    m.tables.map((t) => ({
+      name: `${powerbiPrefix(m)}.${t.name}`,
+      estimatedRows: String(t.rows),
+      columns: t.columns.map(([name, type]) => ({
+        name,
+        type,
+        ...(name === t.key ? {} : { nullable: true }),
+      })),
+      primaryKey: [t.key],
+      foreignKeys: t.references
+        ? [
+            {
+              column: t.references[0],
+              referencedTable: `${powerbiPrefix(m)}.${t.references[1]}`,
+              referencedColumn: t.references[0],
+            },
+          ]
+        : [],
+    })),
+  );
+  if (!data.length)
+    return refused(
+      "the app's workspaces hold no semantic model with a table to read",
+    );
+  const tables: ConnectorTable[] = [
+    {
+      name: "semantic_models",
+      columns: POWERBI_MODEL_COLUMNS,
+      primaryKey: ["id"],
+    },
+    {
+      name: "measures",
+      columns: POWERBI_MEASURE_COLUMNS,
+      primaryKey: ["model_id", "table", "name"],
+      foreignKeys: [
+        {
+          column: "model_id",
+          referencedTable: "semantic_models",
+          referencedColumn: "id",
+        },
+      ],
+    },
+    ...data.sort((a, b) => a.name!.localeCompare(b.name!)),
+  ];
+  const chosen = (p.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (chosen)
+    return invalid(
+      `table "${chosen}" is not in the semantic models the app can read`,
+    );
+  return unavailable.length ? { tables, unavailable } : { tables };
+}
+
 // What a Run As user with minimal access reads.
 const salesforceMinimal = new Set(["Account", "Contact", "Lead"]);
 
@@ -7023,6 +7277,74 @@ export function prepare(
         workspaceId,
       };
     }
+    case "powerbi": {
+      // powerbi.go's checks: a client secret's value, a tenant's GUID or
+      // domain, the app's GUID, and each workspace as its ID or address.
+      const secret = String(raw.clientSecret || "").trim(),
+        tenantId = String(raw.tenantId || "")
+          .trim()
+          .toLowerCase(),
+        clientId = String(raw.clientId || "")
+          .trim()
+          .toLowerCase(),
+        guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+      if (
+        secret.length < 16 ||
+        secret.length > 256 ||
+        /[^\x21-\x7e]/.test(secret)
+      )
+        return invalid(
+          "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+        );
+      if (
+        !guid.test(tenantId) &&
+        !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(
+          tenantId,
+        )
+      )
+        return invalid(
+          "enter the directory (tenant) ID from the app registration's Overview",
+        );
+      if (!guid.test(clientId))
+        return invalid(
+          "enter the application (client) ID from the app registration's Overview",
+        );
+      const workspaces: string[] = [];
+      for (const given of (raw.workspaces || []) as string[]) {
+        let id = String(given).trim().toLowerCase();
+        const address = /\/groups\/([0-9a-f-]{36})(\/|$|\?)/.exec(id);
+        if (address && id.startsWith("https://")) id = address[1];
+        if (!guid.test(id))
+          return invalid(
+            `enter each workspace as its ID, or its address in Power BI (https://app.powerbi.com/groups/<ID>/…); "${given}" is neither`,
+          );
+        if (!workspaces.includes(id)) workspaces.push(id);
+      }
+      if (workspaces.length > 100)
+        return invalid(
+          "name at most 100 workspaces, or none to read every workspace the app is in",
+        );
+      const tables = [
+        ...new Set(
+          ((raw.tables || []) as string[])
+            .map((t) => String(t).trim())
+            .filter(Boolean),
+        ),
+      ];
+      return {
+        kind,
+        settings: {
+          powerbi: {
+            tenantId,
+            clientId,
+            workspaces,
+            ...(tables.length ? { tables } : {}),
+          },
+        },
+        secret,
+        workspaceId,
+      };
+    }
     case "events": {
       // A description and a text field, each only when sent (null is not
       // sent, as protojson reads it), so an update that leaves one out
@@ -7180,6 +7502,8 @@ export function discover(
             salesforce:
               "Salesforce rejected the consumer key or secret (invalid client credentials); copy both from the External Client App again",
             microsoft365:
+              "Microsoft rejected this client secret; check it and paste it again",
+            powerbi:
               "Microsoft rejected this client secret; check it and paste it again",
           } as Partial<Record<ConnectorKindName, string>>
         )[src.kind]!,
@@ -7446,6 +7770,10 @@ export function discover(
       ];
     return { discovery, settings: s };
   }
+  if ("powerbi" in s) {
+    const d = discoverPowerBI(s.powerbi, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
   if ("databuddy" in s) {
     const lost = (s.databuddy.websiteIds || []).find(
       (id) => !databuddySites.includes(id),
@@ -7507,7 +7835,7 @@ export function hint(src: Source) {
   if (src.kind === "salesforce" || src.kind === "atlassian")
     return keyHint(src.secret, 0);
   // A client secret's first three characters, as Entra shows it.
-  if (src.kind === "microsoft365")
+  if (src.kind === "microsoft365" || src.kind === "powerbi")
     return src.secret.length < 16 ? "…" : src.secret.slice(0, 3) + "…";
   return (
     (databaseKinds as string[]).includes(src.kind) ||
@@ -7584,7 +7912,9 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
                     ? s.clickhouse
                     : "mongodb" in s
                       ? s.mongodb
-                      : undefined);
+                      : "powerbi" in s
+                        ? s.powerbi
+                        : undefined);
   const chosen = scoped?.tables?.length ? new Set(scoped.tables) : undefined;
   const objects = db
     ? databaseTables(db)
@@ -7635,6 +7965,7 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
                 ).flat(),
               }),
               microsoft365: [...m365Objects, ...m365TeamsObjects],
+              powerbi: powerbiObjects(),
             } as Partial<Record<ConnectorKindName, ApiObject[]>>
           )[src.kind]!;
   // Slack's history is what its days hold: two messages each (a fed day

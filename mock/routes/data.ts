@@ -716,6 +716,16 @@ function responseConfig(
         historyDays: settings.databuddy.historyDays || 0,
       },
     };
+  if ("powerbi" in settings)
+    return {
+      powerbi: {
+        tenantId: settings.powerbi.tenantId || "",
+        clientId: settings.powerbi.clientId || "",
+        clientSecret: "",
+        workspaces: settings.powerbi.workspaces || [],
+        tables: settings.powerbi.tables || [],
+      },
+    };
   if ("microsoft365" in settings)
     return {
       microsoft365: {
@@ -1659,7 +1669,7 @@ export const dataRoutes: MockRoute[] = [
                           ? "consumerSecret"
                           : c.kind === "atlassian"
                             ? "apiToken"
-                            : c.kind === "microsoft365"
+                            : c.kind === "microsoft365" || c.kind === "powerbi"
                               ? "clientSecret"
                               : "apiKey";
             // A MongoDB password may come in its connection string.
@@ -1677,7 +1687,7 @@ export const dataRoutes: MockRoute[] = [
           // to the server it was entered for (a database's host, port, TLS
           // and CA (Oracle's certificate DN too), PostHog's region and host, a Snowflake account,
           // Salesforce's org and app, an Atlassian site, Microsoft 365's
-          // tenant and app, a Databricks workspace and who signs in to it, a MongoDB deployment's hosts and CA).
+          // and Power BI's tenant and app, a Databricks workspace and who signs in to it, a MongoDB deployment's hosts and CA).
           const target = (settings: ConnectorConfig) => {
             const s: Record<string, any> = Object.values(settings)[0] || {};
             return JSON.stringify([

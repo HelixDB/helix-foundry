@@ -766,6 +766,10 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 			return nil, connector.Source{}, false, status.Error(codes.InvalidArgument, "choose how Helix signs in to Databricks: oauth or token")
 		}
 		name, settings = "databricks", db
+	case *foundryv1.ConnectorConfig_Powerbi:
+		p := k.Powerbi
+		name, secret = "powerbi", strings.TrimSpace(p.GetClientSecret())
+		settings = connector.PowerBISettings{TenantID: p.GetTenantId(), ClientID: p.GetClientId(), Workspaces: p.GetWorkspaces(), Tables: p.GetTables()}
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -1016,6 +1020,14 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			c.Auth = &foundryv1.RedshiftConnectorConfig_Role{Role: &foundryv1.RedshiftRoleAuth{RoleArn: r.Role.ARN}}
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Redshift{Redshift: c}}, nil
+	case "powerbi":
+		var p connector.PowerBISettings
+		if err := json.Unmarshal(settings, &p); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Powerbi{Powerbi: &foundryv1.PowerBIConnectorConfig{
+			TenantId: p.TenantID, ClientId: p.ClientID, Workspaces: p.Workspaces, Tables: p.Tables,
+		}}}, nil
 	case foundrymodel.ConnectorKindSharePointServer:
 		var sp connector.SharePointServerSettings
 		if err := json.Unmarshal(settings, &sp); err != nil {
