@@ -1,10 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { THEME_BACKGROUNDS, THEME_BOOT } from "@/shared/theme";
-import { helixMono } from "@/web/fonts";
+import { FONT_BOOT } from "@/shared/font";
+import { fontVariables } from "@/web/fonts";
 // The app's tokens and kit, without its shell: a published dashboard's page
-// is drawn as the app draws a dashboard, light or dark as the viewer's
-// browser is.
+// is drawn as the app draws a dashboard, light or dark and in the font the
+// viewer's browser chose.
 import "@/web/style.css";
 import "@/web/minimal.css";
 import "@/web/workspace.css";
@@ -33,9 +34,9 @@ export const viewport: Viewport = {
 
 export default function ShareLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={helixMono.variable} suppressHydrationWarning>
+    <html lang="en" className={fontVariables} suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT + FONT_BOOT }} />
       </head>
       <body>{children}</body>
     </html>
