@@ -1444,6 +1444,21 @@ func (u Unimplemented) CancelFoundryAgentTurn(context.Context, string, model.Fou
 	return nil, nil
 }
 
+func (u Unimplemented) EditFoundryAgentTurn(context.Context, string, model.FoundryAgentPrincipal, string, string) (*model.FoundryAgentTurn, error) {
+	u.unimplemented("EditFoundryAgentTurn")
+	return nil, nil
+}
+
+func (u Unimplemented) FoundryAgentThreadToTitle(context.Context, string, string) (*model.FoundryAgentThread, error) {
+	u.unimplemented("FoundryAgentThreadToTitle")
+	return nil, nil
+}
+
+func (u Unimplemented) TitleFoundryAgentThread(context.Context, string, string, string, string) (bool, error) {
+	u.unimplemented("TitleFoundryAgentThread")
+	return false, nil
+}
+
 func (u Unimplemented) ClaimFoundryAgentTurn(context.Context, string, model.FoundryAgentClaim) (*model.FoundryAgentTurn, error) {
 	u.unimplemented("ClaimFoundryAgentTurn")
 	return nil, nil

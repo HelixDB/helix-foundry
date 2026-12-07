@@ -1057,6 +1057,51 @@
         ]
       }
     },
+    "/v1/workspaces/{workspaceId}/foundry/agent/turns/{id}:edit": {
+      "post": {
+        "summary": "A held turn's new text: a message waiting its turn in its thread.",
+        "operationId": "FoundryService_EditFoundryAgentTurn",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1FoundryAgentTurnResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/FoundryServiceEditFoundryAgentTurnBody"
+            }
+          }
+        ],
+        "tags": [
+          "FoundryService"
+        ]
+      }
+    },
     "/v1/workspaces/{workspaceId}/foundry/ai": {
       "get": {
         "summary": "Helix Foundry model providers",
@@ -7411,7 +7456,7 @@
     },
     "FoundryServiceCancelFoundryAgentTurnBody": {
       "type": "object",
-      "description": "CancelFoundryAgentTurnRequest ends the caller's queued or running turn. One\nthat ended otherwise is FAILED_PRECONDITION."
+      "description": "CancelFoundryAgentTurnRequest ends the caller's held, queued or running\nturn. A held one is taken out of its thread's queue, leaving the live turn\nrunning; a live one's end queues the thread's oldest held turn. One that\nended otherwise is FAILED_PRECONDITION."
     },
     "FoundryServiceCancelFoundryAutomationRunBody": {
       "type": "object",
@@ -7710,6 +7755,15 @@
       },
       "description": "DrawFoundryReviewSpotChecksRequest draws the spot checks of load_id,\nwhich must be the current load (FAILED_PRECONDITION otherwise)."
     },
+    "FoundryServiceEditFoundryAgentTurnBody": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "description": "EditFoundryAgentTurnRequest gives the caller's held turn new text, checked\nas a message's (at most 4,000 characters). A turn that is no longer held\n(queued since, or cancelled) is FAILED_PRECONDITION, reason\nFOUNDRY_AGENT_TURN_NOT_HELD."
+    },
     "FoundryServiceExecuteFoundryAgentActionBody": {
       "type": "object",
       "properties": {
@@ -7979,7 +8033,7 @@
           "description": "The turn only reads and asks, whatever its person may do: a standalone\ninstall's Slack users the owner allowed read-only, and the owner's own\nwhile approving from Slack is off. It only narrows the turn, so any\ncaller may set it."
         }
       },
-      "description": "SendFoundryAgentMessageRequest queues a person's message in their thread,\nor in a new one when thread_id is empty, or their answers to the\nquestions their thread's newest turn asked them. The same client_token\nreturns the turn it queued. A thread with a live turn, or an action\nrunning, is FAILED_PRECONDITION (reason FOUNDRY_AGENT_THREAD_BUSY); the\nuser's hourly messages and answers RESOURCE_EXHAUSTED; the month's budget\nFAILED_PRECONDITION."
+      "description": "SendFoundryAgentMessageRequest queues a person's message in their thread,\nor in a new one when thread_id is empty, or their answers to the\nquestions their thread's newest turn asked them. The same client_token\nreturns the turn it queued. A message on Foundry's site (surface\nUNSPECIFIED) sent while the thread has a live turn, an action running or\nmessages waiting is held: it waits, editable (EditFoundryAgentTurn) and\ncancellable, and the oldest held turn is queued once the thread is free;\nat most 5 wait in a thread (FAILED_PRECONDITION, reason\nFOUNDRY_AGENT_QUEUE_FULL). Answers, and a Slack message, sent to such a\nthread are FAILED_PRECONDITION (reason FOUNDRY_AGENT_THREAD_BUSY). The\nuser's hourly messages and answers are RESOURCE_EXHAUSTED; the month's\nbudget FAILED_PRECONDITION, held messages included."
     },
     "FoundryServiceSetCurrentFoundryLoadBody": {
       "type": "object",
@@ -10232,7 +10286,7 @@
         },
         "title": {
           "type": "string",
-          "description": "The first message's start."
+          "description": "A short title the workspace's extraction model writes once its first\nturn ends done; until then, or when no model can, the first message's\nstart."
         },
         "runtime": {
           "type": "string",
@@ -10244,11 +10298,16 @@
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time"
+          "format": "date-time",
+          "description": "Its last activity: a turn sent, or a turn ending."
         },
         "surface": {
           "$ref": "#/definitions/v1FoundryAgentSurface",
           "description": "Where it was started: Foundry's site (UNSPECIFIED) or Slack, by its\nfirst turn's surface."
+        },
+        "live": {
+          "type": "boolean",
+          "description": "A turn of it is queued or running; held turns don't count."
         }
       },
       "description": "FoundryAgentThread is a conversation with the Assistant, private to its user."
@@ -10302,7 +10361,7 @@
         },
         "status": {
           "type": "string",
-          "description": "queued, running, done, failed or cancelled."
+          "description": "held, queued, running, done, failed or cancelled. held: a message sent\nwhile its thread was busy, waiting its turn; the oldest is queued once\nthe thread is free."
         },
         "error": {
           "type": "string"

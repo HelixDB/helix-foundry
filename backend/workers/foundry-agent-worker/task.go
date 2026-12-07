@@ -1,7 +1,8 @@
 // Package foundryagentworker runs the Assistant's turns (package agent): it
 // claims queued turns, reserving each one's cap against its workspace's
 // monthly Assistant budget, runs an attempt on the workspace's model provider
-// with its person's tools, renewing its lease, and settles what it spent. It
+// with its person's tools, renewing its lease, and settles what it spent;
+// once a chat's first turn ends done it titles the chat (agent.Titler). It
 // also writes the suggestions for a new automation (package suggest), each
 // in one call on the workspace's extraction model, under the same budget.
 // Off (foundry.agent.enabled false) it claims nothing, so a host may list it
@@ -87,6 +88,13 @@ type Task struct {
 	running     sync.WaitGroup
 	// suggestions writes suggestions for new automations, beside the turns.
 	suggestions *suggester
+	// titles titles a chat once its first turn ends done.
+	titles titler
+}
+
+// titler titles a turn's chat; *agent.Titler.
+type titler interface {
+	Write(ctx context.Context, turn *model.FoundryAgentTurn) bool
 }
 
 func New(d Deps) (*Task, error) {
@@ -110,6 +118,7 @@ func New(d Deps) (*Task, error) {
 	t.queue = d.DB
 	t.suggestions = &suggester{db: d.DB, ai: resolver, models: llm.NewFor, catalog: catalog, monthly: cfg.MonthlyMicros(),
 		workerID: t.workerID, now: time.Now, writers: suggestionWriters, retryWait: suggestionRetryWait}
+	t.titles = &agent.Titler{DB: d.DB, AI: resolver, Models: llm.NewFor, Catalog: catalog, Monthly: cfg.MonthlyMicros(), Now: time.Now}
 	t.runner = &agent.Runner{
 		DB: d.DB, Sessions: d.Sessions, AI: resolver, Models: llm.New, Catalog: catalog, Keys: resolver.Keyring, Databases: d.Databases,
 		Cfg: cfg, WorkerID: t.workerID, Now: time.Now, ProposalTTL: d.Cfg.Foundry.Slack.Bot.ProposalTTL,
@@ -209,7 +218,10 @@ func (t *Task) process(ctx context.Context, turn *model.FoundryAgentTurn) {
 		logger.Info("agent turn: the lease was lost; nothing more is recorded")
 	case err == nil:
 		spent.Status = model.FoundryAgentTurnDone
-		t.settle(ctx, turn, spent)
+		if t.settle(ctx, turn, spent) && turn.Kind == model.FoundryAgentTurnMessage {
+			// Beside the turns, so the title's call holds no slot.
+			t.running.Go(func() { t.titles.Write(ctx, turn) })
+		}
 	default:
 		t.fail(ctx, turn, spent, err, ctx.Err() != nil)
 	}
@@ -250,8 +262,9 @@ func (t *Task) end(ctx context.Context, turn *model.FoundryAgentTurn, spent mode
 	t.settle(ctx, turn, spent)
 }
 
-// settle records an attempt's outcome, with a bound of its own.
-func (t *Task) settle(ctx context.Context, turn *model.FoundryAgentTurn, outcome model.FoundryAgentTurnOutcome) {
+// settle records an attempt's outcome, with a bound of its own, and
+// reports whether it did.
+func (t *Task) settle(ctx context.Context, turn *model.FoundryAgentTurn, outcome model.FoundryAgentTurnOutcome) bool {
 	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	defer cancel()
 	err := t.queue.SettleFoundryAgentTurn(settleCtx, turn.ID, t.workerID, outcome)
@@ -265,6 +278,7 @@ func (t *Task) settle(ctx context.Context, turn *model.FoundryAgentTurn, outcome
 	default:
 		turns.WithLabelValues(string(outcome.Status)).Inc()
 	}
+	return err == nil
 }
 
 // renewLease keeps the turn's lease while its attempt runs. ErrNotFound means
