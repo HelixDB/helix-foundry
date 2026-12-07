@@ -92,7 +92,12 @@ import { layout, type Listed } from "./data-files";
 // - Databases: the password "wrong" fails authentication, a host ending in
 //   ".invalid" cannot be reached, a host containing "selfsigned" fails TLS
 //   verification unless the form asks for No TLS, and private or loopback hosts are refused
-//   as the connector guard refuses them. Every database holds the same small
+//   as the connector guard refuses them. Supabase (*.supabase.co/com) and
+//   RDS (*.rds.amazonaws.com, not an RDS Proxy's .proxy- host) hosts fail
+//   TLS verification until a CA certificate is pasted, as their own CAs
+//   do, and Supabase's pooler (*.pooler.supabase.com) can't connect a user
+//   without its .<project-ref>, as Supavisor's "Tenant or user not found"
+//   reads. Every database holds the same small
 //   shop schema (in `public` for PostgreSQL); other schemas are empty. But
 //   the database named acme, the sample company's (a local stack's
 //   acme-db or a stamp's RDS), holds Acme Corp's tables as
@@ -4646,7 +4651,20 @@ function discoverDatabase(
     return refused(
       "authentication failed; check the username, password and read permissions, then test again",
     );
-  if (s.host!.includes("selfsigned") && !s.disableTls)
+  // Supabase's pooler knows a user only as <role>.<project-ref>: its
+  // "Tenant or user not found" has none of the words connectFailure reads as
+  // a refused login.
+  const host = s.host!.toLowerCase();
+  if (host.endsWith(".pooler.supabase.com") && !s.user!.includes("."))
+    return refused(
+      "could not connect; check the host, port and connection settings, then test again",
+    );
+  // Supabase and RDS (not RDS Proxy) sign with CAs of their own, which
+  // verify only once pasted.
+  const ownCa =
+    /\.supabase\.(co|com)$/.test(host) ||
+    (/\.rds\.amazonaws\.com$/.test(host) && !/\.proxy-/.test(host));
+  if ((host.includes("selfsigned") || (ownCa && !s.ca)) && !s.disableTls)
     return refused(
       "TLS verification failed; check the CA certificate and server name, then test again",
     );

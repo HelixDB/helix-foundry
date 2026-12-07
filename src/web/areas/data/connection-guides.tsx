@@ -3,7 +3,13 @@ import { Copy, Download } from "lucide-react";
 import { LOCAL } from "../../../shared/deployment";
 import { Button } from "../../kit";
 import { useWorkspace } from "../../ui";
-import { noTlsLabel, type ConnectionForm, type CredentialKind } from "./model";
+import {
+  noTlsLabel,
+  rdsBundleUrl,
+  type ConnectionForm,
+  type CredentialKind,
+  type DatabaseProvider,
+} from "./model";
 import type { SignInKind } from "./sign-ins";
 import {
   TEAMS_APP_NAME,
@@ -37,8 +43,48 @@ const EGRESS_IPS = (process.env.NEXT_PUBLIC_HELIX_EGRESS_IPS || "")
   .map((ip) => ip.trim())
   .filter(Boolean);
 
-function DatabaseReach() {
+// Helix's outbound addresses (as /32s with `cidr`), ending a sentence with
+// `end` and a Copy button; where the stamp names none, words for them. A
+// local build reaches a hosted database from this computer's own public
+// address.
+function HelixAddresses({
+  cidr = false,
+  end = ".",
+}: {
+  cidr?: boolean;
+  end?: string;
+}) {
   const { notify } = useWorkspace();
+  if (LOCAL) return <>this computer’s public IP address{end}</>;
+  if (!EGRESS_IPS.length) return <>Helix’s outbound address{end}</>;
+  const shown = EGRESS_IPS.map((ip) => (cidr ? `${ip}/32` : ip));
+  return (
+    <>
+      {shown.map((ip, i) => (
+        <span key={ip}>
+          {i > 0 && ", "}
+          <code>{ip}</code>
+        </span>
+      ))}
+      {end}{" "}
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={Copy}
+        onClick={() =>
+          navigator.clipboard
+            .writeText(shown.join(", "))
+            .then(() => notify("Copied Helix’s addresses."))
+            .catch(() => notify("Couldn’t copy the addresses.", true))
+        }
+      >
+        Copy
+      </Button>
+    </>
+  );
+}
+
+function DatabaseReach() {
   if (LOCAL)
     return (
       <p>
@@ -61,26 +107,7 @@ function DatabaseReach() {
     <p>
       {intro} If it only accepts known addresses, allow{" "}
       {EGRESS_IPS.length === 1 ? "this address" : "these addresses"}:{" "}
-      {EGRESS_IPS.map((ip, i) => (
-        <span key={ip}>
-          {i > 0 && ", "}
-          <code>{ip}</code>
-        </span>
-      ))}
-      .{" "}
-      <Button
-        size="sm"
-        variant="ghost"
-        icon={Copy}
-        onClick={() =>
-          navigator.clipboard
-            .writeText(EGRESS_IPS.join(", "))
-            .then(() => notify("Copied Helix’s addresses."))
-            .catch(() => notify("Couldn’t copy the addresses.", true))
-        }
-      >
-        Copy
-      </Button>
+      <HelixAddresses />
     </p>
   );
 }
@@ -1401,10 +1428,213 @@ export function TeamsGuide({ clientId }: { clientId: string }) {
   );
 }
 
-export function ConnectionGuide({ form }: { form: ConnectionForm }) {
+// A read-only user's SQL, in the engine's words, for the database named.
+const readOnlyUser = (
+  kind: "postgres" | "mysql",
+  database: string,
+  password = "choose-a-password",
+) =>
+  kind === "postgres"
+    ? `CREATE ROLE foundry_readonly LOGIN PASSWORD '${password}';
+GRANT CONNECT ON DATABASE ${database} TO foundry_readonly;
+GRANT USAGE ON SCHEMA public TO foundry_readonly;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO foundry_readonly;`
+    : `CREATE USER 'foundry'@'%' IDENTIFIED BY '${password}';
+GRANT SELECT ON ${database}.* TO 'foundry'@'%';`;
+
+// What a hosted service's guide reads of the form: its engine and host (an
+// RDS host's region names its CA bundle).
+type ProviderForm = { kind: "postgres" | "mysql"; host: string };
+
+// Each hosted service's steps, from its own docs (console labels as they
+// read): the read-only user, where the host and port are, letting Helix's
+// addresses in, and what its TLS needs of the form.
+const providerGuides: Record<
+  DatabaseProvider,
+  (form: ProviderForm) => ReactNode
+> = {
+  supabase: () => (
+    <ol>
+      <li>
+        In the project’s <strong>SQL Editor</strong>, make a read-only role:
+        <pre>{readOnlyUser("postgres", "postgres")}</pre>
+      </li>
+      <li>
+        Click <strong>Connect</strong> at the top of the project and choose{" "}
+        <strong>Session pooler</strong>. Copy its host (
+        <code>aws-….pooler.supabase.com</code>) and port <code>5432</code>; the
+        database is <code>postgres</code>. On the pooler the username is the
+        role, a dot and the project ref (the dialog shows{" "}
+        <code>postgres.&lt;project-ref&gt;</code>): enter{" "}
+        <code>foundry_readonly.&lt;project-ref&gt;</code>.
+      </li>
+      <li>
+        The session pooler suits Helix, which connects for each sync and reads
+        each table in one long transaction. Not the transaction pooler (port{" "}
+        <code>6543</code>): it doesn’t keep the prepared statements a sync reads
+        with. The direct host (<code>db.&lt;project-ref&gt;.supabase.co</code>,
+        the role alone as the username) works where the project has the IPv4
+        add-on; without it, it answers over IPv6 only.
+      </li>
+      <li>
+        Supabase signs its certificates with its own CA. In{" "}
+        <strong>Database Settings › SSL Configuration</strong>, click{" "}
+        <strong>Download certificate</strong> and paste it under Connection
+        options › CA certificate. You can turn on{" "}
+        <strong>Enforce SSL on incoming connections</strong> there too.
+      </li>
+      <li>
+        If the project has <strong>Network Restrictions</strong> (Database
+        Settings), allow <HelixAddresses cidr />
+      </li>
+    </ol>
+  ),
+  neon: () => (
+    <ol>
+      <li>
+        In the <strong>SQL Editor</strong>, on the branch and database to
+        import, make a read-only role. Neon refuses a password of under 60 bits
+        of entropy: use 12 or more mixed characters.
+        <pre>
+          {readOnlyUser("postgres", "neondb", "Choose-a-l0ng-Passw0rd")}
+        </pre>
+      </li>
+      <li>
+        Click <strong>Connect</strong> on the project’s dashboard, choose the
+        branch, database and role, and turn <strong>Connection pooling</strong>{" "}
+        off. Copy the host (<code>ep-….neon.tech</code>, without{" "}
+        <code>-pooler</code>): a sync reads each table in one long transaction,
+        which Neon advises a direct connection for.
+      </li>
+      <li>
+        Neon requires TLS, with a certificate from a public CA Helix trusts:
+        leave Encryption as it is, with no CA certificate.
+      </li>
+      <li>
+        If the project allows only listed addresses (
+        <strong>Settings › Networking › Public internet access</strong>, then{" "}
+        <strong>Save changes</strong>), add <HelixAddresses />
+      </li>
+    </ol>
+  ),
+  rds: ({ kind, host }) => (
+    <ol>
+      <li>
+        Connect as the master user and make a read-only user:
+        <pre>{readOnlyUser(kind, "app")}</pre>
+      </li>
+      <li>
+        In the RDS console, open the database’s{" "}
+        <strong>Connectivity &amp; security</strong> tab and copy its{" "}
+        <strong>Endpoint</strong> and <strong>Port</strong>. An Aurora cluster
+        has a writer endpoint (<code>….cluster-…</code>) and a reader endpoint (
+        <code>….cluster-ro-…</code>); either reads the same data.
+      </li>
+      <li>
+        It must be reachable from the internet: <strong>Public access</strong>{" "}
+        on (Modify › Connectivity › Additional configuration), in subnets with
+        an internet gateway.
+      </li>
+      <li>
+        Under <strong>VPC security groups</strong>, open its group, then{" "}
+        <strong>Inbound rules › Edit inbound rules › Add rule</strong>, with
+        Type{" "}
+        <strong>{kind === "postgres" ? "PostgreSQL" : "MYSQL/Aurora"}</strong>{" "}
+        and Source <strong>Custom</strong>, then <strong>Save rules</strong>.
+        Allow <HelixAddresses cidr />
+      </li>
+      <li>
+        RDS signs its certificates with Amazon’s RDS CA. Download{" "}
+        <External href={rdsBundleUrl(host)}>
+          {rdsBundleUrl(host).includes("/global/")
+            ? "the RDS CA bundle"
+            : "your region’s RDS CA bundle"}
+        </External>{" "}
+        and paste it under Connection options › CA certificate. An RDS Proxy
+        endpoint has a public certificate and needs none.
+      </li>
+    </ol>
+  ),
+  cloudsql: ({ kind }) => (
+    <ol>
+      <li>
+        Connect as the <code>{kind === "postgres" ? "postgres" : "root"}</code>{" "}
+        user and make a read-only user:
+        <pre>{readOnlyUser(kind, "app")}</pre>
+      </li>
+      <li>
+        The host is the instance’s public IP address, on its Overview page. In
+        its <strong>Connections › Networking</strong>, check{" "}
+        <strong>Public IP</strong>, click <strong>Add network</strong> and name
+        it “Helix Foundry”, then click <strong>Done</strong> and{" "}
+        <strong>Save</strong>. Its <strong>Network</strong>:{" "}
+        <HelixAddresses cidr />
+      </li>
+      <li>
+        Encryption: Helix verifies that the server’s certificate names the host
+        it connects to. A Cloud SQL certificate names the instance, not its IP
+        address, so a connection by IP can’t be verified. To verify it, put the
+        instance on a{" "}
+        <External href="https://docs.cloud.google.com/sql/docs/postgres/customer-managed-ca">
+          customer-managed CA
+        </External>{" "}
+        with a{" "}
+        <External href="https://docs.cloud.google.com/sql/docs/postgres/custom-dns-name">
+          custom DNS name
+        </External>{" "}
+        of yours that resolves to its public IP, enter that name as the host and
+        paste your CA under Connection options. Otherwise the only way in is No
+        TLS under Connection options, with the instance’s SSL mode (
+        <strong>Connections › Security</strong>) allowing unencrypted traffic,
+        and the data then crosses the internet unencrypted.
+      </li>
+    </ol>
+  ),
+  azure: ({ kind }) => (
+    <ol>
+      <li>
+        Connect as the server’s administrator and make a read-only user:
+        <pre>{readOnlyUser(kind, "app")}</pre>
+      </li>
+      <li>
+        The host is the <strong>Server name</strong> on the server’s Overview (
+        <code>
+          ….{kind === "postgres" ? "postgres" : "mysql"}.database.azure.com
+        </code>
+        ), and the username the user alone.
+      </li>
+      <li>
+        Under <strong>Settings › Networking</strong>, with public access
+        (allowed IP addresses), add a firewall rule per address, the address
+        both its <strong>Start IP address</strong> and{" "}
+        <strong>End IP address</strong>, then click <strong>Save</strong>. The
+        addresses: <HelixAddresses />
+      </li>
+      <li>
+        Azure requires TLS, with certificates from public roots (DigiCert Global
+        Root G2, Microsoft RSA Root CA 2017) that Helix trusts: leave Encryption
+        as it is, with no CA certificate.
+      </li>
+    </ol>
+  ),
+};
+
+/**
+ * A form's steps: for PostgreSQL and MySQL on a hosted service
+ * (`provider`), that service's; else its kind's own.
+ */
+export function ConnectionGuide({
+  form,
+  provider,
+}: {
+  form: ConnectionForm;
+  provider?: DatabaseProvider;
+}) {
   return (
     <div className="span2 muted small connection-guide">
-      {guides[form.kind](form)}
+      {provider && (form.kind === "postgres" || form.kind === "mysql")
+        ? providerGuides[provider]({ kind: form.kind, host: form.host })
+        : guides[form.kind](form)}
     </div>
   );
 }

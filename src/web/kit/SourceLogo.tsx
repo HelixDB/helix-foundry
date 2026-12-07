@@ -1,6 +1,8 @@
 import {
   Braces,
   ChartColumnBig,
+  Cloud,
+  CloudCog,
   Database,
   DatabaseZap,
   FileStack,
@@ -84,6 +86,9 @@ const labels: Record<string, string> = {
   oracle: "Oracle",
   redshift: "Amazon Redshift",
   sap_hana: "SAP HANA",
+  rds: "Amazon RDS and Aurora",
+  cloudsql: "Google Cloud SQL",
+  azure: "Azure Database",
 };
 // Kinds without a logo file draw these; Microsoft's marks aren't vendored
 // (its brand guidelines license them case by case).
@@ -110,6 +115,12 @@ const generic: Record<string, LucideIcon> = {
   // SAP licenses its logo to partners only (public/connectors/README.md),
   // so an in-memory database stands for SAP HANA.
   sap_hana: DatabaseZap,
+  // Hosted databases whose marks aren't vendored (AWS's, Google Cloud's
+  // and Microsoft's trademark terms license them case by case): a
+  // generic icon each (public/connectors/README.md).
+  rds: DatabaseZap,
+  cloudsql: CloudCog,
+  azure: Cloud,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",

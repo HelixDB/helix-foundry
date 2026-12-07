@@ -124,3 +124,5 @@ Amazon Redshift has no logo file: Simple Icons carried an `amazonredshift` mark 
 SAP HANA has no logo file: SAP's trademark guidelines (https://www.sap.com/about/legal/trademark.html) let third parties name SAP products in text but give the SAP logo only under licence, as official partner logos, so Simple Icons' SAP mark is not vendored and `src/web/kit/SourceLogo.tsx` draws Lucide's DatabaseZap icon for it.
 
 Power BI has no logo file: Microsoft's Power BI mark is not under a licence that lets Foundry draw it (Simple Icons dropped Microsoft's marks in 13.0.0), so `src/web/kit/SourceLogo.tsx` draws Lucide's ChartColumnBig icon for it.
+
+The hosted database cards (`DATABASE_PROVIDERS` in `src/web/areas/data/model.ts`) reuse the Supabase and Neon logomarks above. Amazon RDS and Aurora, Google Cloud SQL and Azure Database have no logo file: their marks are licensed by AWS's, Google's and Microsoft's trademark guidelines case by case, so `src/web/kit/SourceLogo.tsx` draws Lucide's DatabaseZap, CloudCog and Cloud icons for them.

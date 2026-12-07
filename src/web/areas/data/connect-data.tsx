@@ -13,6 +13,7 @@ import { MessagesSquare, Plus, X } from "lucide-react";
 import type { Connector, ConnectorKindName } from "../../../shared/wfe";
 import {
   Button,
+  Segmented,
   SourceLogo,
   StatusBadge,
   connectorLabel,
@@ -27,7 +28,15 @@ import { connectorKindsQuery, connectorsQuery, signInQuery } from "./data-api";
 import { EventSourceForm } from "./event-source-form";
 import { GATEWAY_URL, GatewaySourceForm } from "./gateway-source";
 import { RequestConnectorForm } from "./request-connector";
-import { isEventSource, isGatewaySource, isKnownKind } from "./model";
+import {
+  DATABASE_PROVIDERS,
+  connectorProvider,
+  isDatabaseProvider,
+  isEventSource,
+  isGatewaySource,
+  isKnownKind,
+  type DatabaseProvider,
+} from "./model";
 import { AgentSignIn, SignInReturn } from "./sign-in";
 
 // "Add data": helix-foundry's connector picker and per-kind form in its
@@ -55,6 +64,13 @@ import { AgentSignIn, SignInReturn } from "./sign-in";
 // Microsoft Teams is read by a Microsoft 365 connection with Teams on, not
 // a kind of its own: its card, beside Microsoft 365's, and add=teams open
 // the Microsoft 365 form with Teams on.
+//
+// Hosted databases (Supabase, Neon, Amazon RDS and Aurora, Google Cloud SQL,
+// Azure Database) are PostgreSQL and MySQL connections too: each card, and
+// add=<provider>, opens its engine's form with the service's guide
+// (model.ts DATABASE_PROVIDERS), a service of both engines with a choice of
+// engine above the form. A card counts the connections whose host is the
+// service's (connectorProvider).
 
 const appChoices: [ConnectorKindName, string, string][] = [
   ["stripe", "Stripe", "Customers and payments"],
@@ -111,6 +127,7 @@ const databaseChoices: [ConnectorKindName, string, string][] = [
   ["mongodb", "MongoDB", "Import collections from MongoDB or MongoDB Atlas."],
   ["powerbi", "Power BI", "Import tables from Power BI semantic models."],
 ];
+const providerChoices = Object.keys(DATABASE_PROVIDERS) as DatabaseProvider[];
 const fileChoices: [ConnectorKindName, string, string][] = [
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket."],
   // Its Helix Gateway pushes through the foundry-events door, which a stamp
@@ -142,7 +159,7 @@ const titles = Object.fromEntries(
     ([kind, title]) => [kind, title],
   ),
 ) as Record<ConnectorKindName, string>;
-function logo(kind: ConnectorKindName, theme: Theme) {
+function logo(kind: string, theme: Theme) {
   const { url, wordmark, Icon } = sourceMark(kind, theme);
   return url ? (
     <img
@@ -346,12 +363,18 @@ export function ConnectData({
   const [kind, setKind] = useState<ConnectorKindName | null>(
       initialKind === "teams"
         ? "microsoft365"
-        : initialKind && isKnownKind(initialKind)
-          ? initialKind
-          : null,
+        : initialKind && isDatabaseProvider(initialKind)
+          ? DATABASE_PROVIDERS[initialKind].kinds[0]!
+          : initialKind && isKnownKind(initialKind)
+            ? initialKind
+            : null,
     ),
     // The Microsoft 365 form opens with Teams on.
-    [teams, setTeams] = useState(initialKind === "teams");
+    [teams, setTeams] = useState(initialKind === "teams"),
+    // The hosted database whose card opened the form.
+    [provider, setProvider] = useState<DatabaseProvider | null>(
+      initialKind && isDatabaseProvider(initialKind) ? initialKind : null,
+    );
   // A link's sign-in opens its own kind's form, whatever kind the link
   // named, and shows under no other.
   const boundRead = useQuery({
@@ -360,8 +383,10 @@ export function ConnectData({
     }),
     boundKind = boundRead.data?.signIn.kind;
   useEffect(() => {
-    if (bound && boundKind && isKnownKind(boundKind) && boundKind !== kind)
+    if (bound && boundKind && isKnownKind(boundKind) && boundKind !== kind) {
+      setProvider(null);
       setKind(boundKind);
+    }
   }, [bound, boundKind]);
   const offered = new Map(
     (kinds.data?.kinds || [])
@@ -413,6 +438,7 @@ export function ConnectData({
             count={count(value)}
             onClick={() => {
               setTeams(false);
+              setProvider(null);
               setKind(value);
             }}
             icon={logo(value, theme)}
@@ -439,13 +465,48 @@ export function ConnectData({
             }
             onClick={() => {
               setTeams(true);
+              setProvider(null);
               setKind(value);
             }}
             icon={<MessagesSquare />}
           />,
         ];
       });
+  // A hosted database's card: its first engine's form, gated as that
+  // engine is; none while the catalog offers neither engine.
+  const providerCards = providerChoices.flatMap((p) => {
+    const { title, description, kinds: engines } = DATABASE_PROVIDERS[p],
+      first = engines.find((k) => offered.has(k));
+    if (!first) return [];
+    return [
+      <ConnectionCard
+        key={p}
+        title={title}
+        description={
+          engines.every((k) => offered.get(k)?.available === false)
+            ? "Needs Foundry Pro"
+            : description
+        }
+        count={
+          (connectors.data?.connectors || []).filter(
+            (c) => connectorProvider(c) === p,
+          ).length
+        }
+        onClick={() => {
+          setTeams(false);
+          setProvider(p);
+          setKind(first);
+        }}
+        icon={logo(p, theme)}
+      />,
+    ];
+  });
   const chosen = kind ? offered.get(kind) : undefined;
+  // The engines the chosen hosted database runs, where it runs both.
+  const engines =
+    provider && kind
+      ? DATABASE_PROVIDERS[provider].kinds.filter((k) => offered.has(k))
+      : [];
   return (
     <Modal
       title={
@@ -456,7 +517,9 @@ export function ConnectData({
             : kind && chosen
               ? kind === "microsoft365" && teams
                 ? "Microsoft Teams"
-                : titles[kind]
+                : provider
+                  ? DATABASE_PROVIDERS[provider].title
+                  : titles[kind]
               : "Where is your data?"
       }
       onClose={onClose}
@@ -471,6 +534,7 @@ export function ConnectData({
               setBound(null);
               setKind(null);
               setTeams(false);
+              setProvider(null);
               // The picker's first kind takes the focus the panel had.
               requestAnimationFrame(() =>
                 document
@@ -521,6 +585,7 @@ export function ConnectData({
               aria-labelledby="database-sources-label"
             >
               {cards(databaseChoices)}
+              {providerCards}
             </div>
             <hr className="connection-divider" />
             <p className="setup-intro" id="file-sources-label">
@@ -558,10 +623,24 @@ export function ConnectData({
                 setBound(null);
                 setKind(null);
                 setTeams(false);
+                setProvider(null);
               }}
             >
               ← All sources
             </button>
+            {engines.length > 1 && !bound && (
+              <div className="dc-engine">
+                <Segmented
+                  label="Engine"
+                  value={kind}
+                  onChange={(v) => setKind(v as ConnectorKindName)}
+                  options={engines.map((k) => ({
+                    value: k,
+                    label: titles[k],
+                  }))}
+                />
+              </div>
+            )}
             {bound &&
             !boundRead.error &&
             (!boundKind || (isKnownKind(boundKind) && boundKind !== kind)) ? (
@@ -578,7 +657,9 @@ export function ConnectData({
                 feature={
                   isEventSource(kind)
                     ? "API sources"
-                    : `${titles[kind]} connections`
+                    : provider
+                      ? `${DATABASE_PROVIDERS[provider].title} connections`
+                      : `${titles[kind]} connections`
                 }
               />
             ) : isEventSource(kind) ? (
@@ -587,9 +668,10 @@ export function ConnectData({
               <GatewaySourceForm onCreated={onCreated} onDone={done} />
             ) : (
               <ConnectionForm
-                key={kind + (teams ? ":teams" : "")}
+                key={kind + (teams ? ":teams" : "") + (provider ?? "")}
                 kind={kind}
                 teams={teams}
+                provider={provider ?? undefined}
                 setup={chosen.s3}
                 slack={chosen.slack}
                 // Where Helix's Slack app reads Slack, it is how Slack

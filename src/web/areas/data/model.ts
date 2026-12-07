@@ -204,6 +204,243 @@ export const DATABASE_DEFAULTS: Record<
   mysql: { port: "3306" },
   sqlserver: { port: "1433", schema: "dbo" },
 };
+/**
+ * A hosted PostgreSQL or MySQL service the picker offers a card for: no kind
+ * of its own, but the postgres or mysql form preset for it, with its own
+ * guide. Which one a connection is comes from its host (detectProvider), else
+ * from the card it was opened from.
+ */
+export type DatabaseProvider =
+  | "supabase"
+  | "neon"
+  | "rds"
+  | "cloudsql"
+  | "azure";
+export const DATABASE_PROVIDERS: Record<
+  DatabaseProvider,
+  {
+    title: string;
+    // What a connection's suggested name says of it.
+    name: string;
+    description: string;
+    // The engines it runs, the first its card opens with.
+    kinds: readonly ("postgres" | "mysql")[];
+    // The form's placeholders, where they differ from a plain database's.
+    placeholders: Partial<Record<"host" | "database" | "user", string>>;
+  }
+> = {
+  supabase: {
+    name: "Supabase",
+    title: "Supabase",
+    description: "Import tables from a Supabase project’s Postgres.",
+    kinds: ["postgres"],
+    placeholders: {
+      host: "aws-0-us-east-1.pooler.supabase.com",
+      database: "postgres",
+      user: "foundry_readonly.abcdefghijklmnopqrst",
+    },
+  },
+  neon: {
+    name: "Neon",
+    title: "Neon",
+    description: "Import tables from a Neon branch.",
+    kinds: ["postgres"],
+    placeholders: {
+      host: "ep-cool-darkness-123456.us-east-2.aws.neon.tech",
+      database: "neondb",
+    },
+  },
+  rds: {
+    name: "Amazon RDS",
+    title: "Amazon RDS and Aurora",
+    description: "Import tables from RDS or Aurora, PostgreSQL or MySQL.",
+    kinds: ["postgres", "mysql"],
+    placeholders: {
+      host: "app.c7tj4example.us-east-1.rds.amazonaws.com",
+    },
+  },
+  cloudsql: {
+    name: "Cloud SQL",
+    title: "Google Cloud SQL",
+    description: "Import tables from Cloud SQL, PostgreSQL or MySQL.",
+    kinds: ["postgres", "mysql"],
+    placeholders: { host: "The instance’s public IP address" },
+  },
+  azure: {
+    name: "Azure",
+    title: "Azure Database",
+    description:
+      "Import tables from an Azure PostgreSQL or MySQL flexible server.",
+    kinds: ["postgres", "mysql"],
+    placeholders: { host: "app.postgres.database.azure.com" },
+  },
+};
+export const isDatabaseProvider = (v: string): v is DatabaseProvider =>
+  Object.hasOwn(DATABASE_PROVIDERS, v);
+
+/**
+ * The hosted service a database host belongs to, by the names each gives its
+ * hosts; undefined for any other host, an IP address among them (a Cloud SQL
+ * instance's public IP says nothing).
+ *
+ * ```ts
+ * detectProvider("aws-0-eu-west-2.pooler.supabase.com"); // "supabase"
+ * detectProvider("ep-x-123.us-east-2.aws.neon.tech"); // "neon"
+ * detectProvider("db.example.com"); // undefined
+ * ```
+ */
+export function detectProvider(host: string): DatabaseProvider | undefined {
+  const h = host.trim().toLowerCase().replace(/\.$/, "");
+  if (/\.supabase\.(co|com)$/.test(h)) return "supabase";
+  if (/\.neon\.tech$/.test(h)) return "neon";
+  if (/\.rds\.amazonaws\.com(\.cn)?$/.test(h)) return "rds";
+  if (/\.sql\.goog$/.test(h)) return "cloudsql";
+  if (
+    /\.(postgres|mysql)\.database\.(azure\.com|usgovcloudapi\.net|chinacloudapi\.cn)$/.test(
+      h,
+    )
+  )
+    return "azure";
+  return undefined;
+}
+
+/**
+ * The hosted service a PostgreSQL or MySQL connection reads, by its host (a
+ * Cloud SQL instance reached by IP is none).
+ *
+ * ```ts
+ * connectorProvider({ id: "c", kind: "postgres", config: { postgres: { host: "ep-x.us-east-2.aws.neon.tech" } } });
+ * // "neon"
+ * ```
+ */
+export function connectorProvider(
+  c: Pick<Connector, "kind" | "config">,
+): DatabaseProvider | undefined {
+  const host =
+    c.config && "postgres" in c.config
+      ? c.config.postgres.host
+      : c.config && "mysql" in c.config
+        ? c.config.mysql.host
+        : undefined;
+  const provider = host ? detectProvider(host) : undefined;
+  return provider &&
+    (DATABASE_PROVIDERS[provider].kinds as readonly string[]).includes(c.kind)
+    ? provider
+    : undefined;
+}
+
+/**
+ * The URL of the RDS CA bundle for an RDS or Aurora host's region (GovCloud's
+ * from its own trust store), else the global bundle that holds every
+ * commercial region's.
+ *
+ * ```ts
+ * rdsBundleUrl("app.c7tj4example.eu-west-2.rds.amazonaws.com");
+ * // "https://truststore.pki.rds.amazonaws.com/eu-west-2/eu-west-2-bundle.pem"
+ * ```
+ */
+export function rdsBundleUrl(host: string): string {
+  const region = /\.([a-z]{2}(?:-gov)?-[a-z]+-\d+)\.rds\.amazonaws\.com$/.exec(
+    host.trim().toLowerCase(),
+  )?.[1];
+  if (!region)
+    return "https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem";
+  const store = region.includes("-gov-")
+    ? "truststore.pki.us-gov-west-1.rds.amazonaws.com"
+    : "truststore.pki.rds.amazonaws.com";
+  return `https://${store}/${region}/${region}-bundle.pem`;
+}
+
+/**
+ * What a database form's host says about it: a provider's quirks that its
+ * test would only report as a failed connection, as sentences to show under
+ * the fields. `provider` is the guide shown (the host's, else the card's).
+ *
+ * ```ts
+ * providerHints(
+ *   { ...emptyForm("postgres"), host: "aws-0-us-east-1.pooler.supabase.com", port: "6543" },
+ *   "supabase",
+ * );
+ * // ["Port 6543 is Supabase’s transaction pooler, …"]
+ * ```
+ */
+export function providerHints(
+  f: ConnectionForm,
+  provider: DatabaseProvider | undefined,
+): string[] {
+  const form =
+    f.kind === "postgres" || f.kind === "mysql" || f.kind === "sqlserver"
+      ? f
+      : undefined;
+  if (!provider || !form) return [];
+  const host = form.host.trim().toLowerCase(),
+    user = form.user.trim(),
+    { title, kinds } = DATABASE_PROVIDERS[provider],
+    hints: string[] = [];
+  const engine = (kind: DatabaseKind) =>
+    kind === "postgres" ? "PostgreSQL" : "MySQL";
+  // A host whose name says its engine (Azure's), or a provider of one engine.
+  const azureEngine = /\.(postgres|mysql)\.database\./.exec(host)?.[1],
+    wants =
+      provider === "azure" && azureEngine
+        ? azureEngine === "postgres"
+          ? "postgres"
+          : "mysql"
+        : kinds.length === 1
+          ? kinds[0]
+          : undefined;
+  if (wants && wants !== form.kind) {
+    hints.push(
+      `This is ${provider === "azure" ? `an Azure Database for ${engine(wants)} server` : `${title}, which runs ${engine(wants)}`}: connect it as ${engine(wants)}.`,
+    );
+    return hints;
+  }
+  if (provider === "supabase") {
+    const direct = /^db\.([a-z0-9]+)\.supabase\.co$/.exec(host)?.[1],
+      pooler = host.endsWith(".pooler.supabase.com");
+    if (direct)
+      hints.push(
+        "Supabase’s direct host answers over IPv6 only, unless the project has the IPv4 add-on. If the test can’t connect, use the Session pooler’s host from Supabase’s Connect dialog, on port 5432.",
+      );
+    if (direct && user.endsWith(`.${direct}`))
+      hints.push(
+        `The direct host takes the role alone: ${user.slice(0, -direct.length - 1)}, without .${direct}.`,
+      );
+    if (pooler && form.port.trim() === "6543")
+      hints.push(
+        "Port 6543 is Supabase’s transaction pooler, which doesn’t keep the prepared statements a sync reads with: use port 5432, the session pooler.",
+      );
+    if (pooler && user && !user.includes("."))
+      hints.push(
+        `On Supabase’s pooler the username is the role, a dot and the project ref: ${user}.<project-ref>. Without it the pooler answers “Tenant or user not found”.`,
+      );
+  }
+  if (provider === "neon" && /^ep-[^.]+-pooler\./.test(host))
+    hints.push(
+      "This is Neon’s pooled host. A sync reads each table in one long transaction, which Neon advises a direct connection for: remove -pooler from the host.",
+    );
+  if (
+    provider === "cloudsql" &&
+    form.tls === "verify" &&
+    /^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+  )
+    hints.push(
+      "Cloud SQL’s certificates name the instance, not its IP address, so Helix can’t verify one reached by IP: see the guide’s Encryption step.",
+    );
+  // Once a host is typed: before, the guide says it.
+  if (host && form.tls === "verify" && !form.ca.trim()) {
+    if (provider === "supabase")
+      hints.push(
+        "Supabase signs its certificates with its own CA: paste it under Connection options › CA certificate (Database Settings › SSL Configuration › Download certificate).",
+      );
+    if (provider === "rds" && !/\.proxy-[^.]+\./.test(host))
+      hints.push(
+        "RDS signs its certificates with Amazon’s RDS CA: paste the region’s bundle under Connection options › CA certificate.",
+      );
+  }
+  return hints;
+}
+
 /** Kinds whose test lists tables to choose from: the databases, S3 and the warehouses. */
 export const hasTableChoice = (
   kind: string,
@@ -2409,7 +2646,10 @@ const utf8 = new TextEncoder();
  * @example
  * suggestedName({ kind: "stripe", apiKey: "rk_live_abc" }); // "Stripe (live)"
  */
-export function suggestedName(form: ConnectionForm) {
+export function suggestedName(
+  form: ConnectionForm,
+  provider?: DatabaseProvider,
+) {
   switch (form.kind) {
     case "stripe": {
       const mode = /^(?:sk|rk)_(live|test)_/.exec(form.apiKey.trim())?.[1];
@@ -2450,9 +2690,15 @@ export function suggestedName(form: ConnectionForm) {
       return site ? `${product} (${site})` : product;
     }
     case "postgres":
-      return form.database.trim() || "PostgreSQL";
-    case "mysql":
-      return form.database.trim() || "MySQL";
+    case "mysql": {
+      const database = form.database.trim(),
+        on = provider && DATABASE_PROVIDERS[provider].name;
+      return on
+        ? database
+          ? `${database} (${on})`
+          : on
+        : database || (form.kind === "postgres" ? "PostgreSQL" : "MySQL");
+    }
     case "sqlserver":
       return form.database.trim() || "SQL Server";
     case "snowflake":

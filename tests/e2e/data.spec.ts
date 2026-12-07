@@ -1829,6 +1829,166 @@ test("says no data is connected when the first ontology read only documents", as
   );
 });
 
+// Hosted databases are PostgreSQL and MySQL connections with their
+// service's guide: a card opens the engine's form for it, the host typed
+// switches the guide, the hints under the fields say what the service would
+// refuse, and an edit keeps the guide in a disclosure.
+test("connects a hosted database from its card, with its service's guide", async ({
+  page,
+}) => {
+  const ca =
+    "-----BEGIN CERTIFICATE-----\nMIIDsupabaseRoot2021\n-----END CERTIFICATE-----";
+  await signIn(page);
+  await openPicker(page);
+  await dialog(page)
+    .getByRole("button", { name: "Supabase", exact: true })
+    .click();
+  const form = dialog(page);
+  await expect(form).toHaveAttribute("aria-label", "Supabase");
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Session pooler");
+  await expect(guide).toContainText("allow 192.0.2.10/32, 192.0.2.11/32.");
+  // A Supabase project's database is postgres, and its pooler's username
+  // carries the project ref.
+  await expect(form.getByLabel("Database", { exact: true })).toHaveValue(
+    "postgres",
+  );
+  await expect(form.getByLabel("Username", { exact: true })).toHaveAttribute(
+    "placeholder",
+    "foundry_readonly.abcdefghijklmnopqrst",
+  );
+  // No engine to choose: Supabase runs PostgreSQL only.
+  await expect(form.getByRole("radiogroup", { name: "Engine" })).toHaveCount(0);
+  const hints = form.getByRole("list", { name: "About this host" });
+  await form
+    .getByLabel("Host", { exact: true })
+    .fill("aws-0-us-east-1.pooler.supabase.com");
+  await form.getByLabel("Port", { exact: true }).fill("6543");
+  await form.getByLabel("Username", { exact: true }).fill("foundry_readonly");
+  await form.getByLabel("Password", { exact: true }).fill("secret");
+  await expect(hints).toContainText(
+    "Port 6543 is Supabase’s transaction pooler",
+  );
+  await expect(hints).toContainText(
+    "On Supabase’s pooler the username is the role, a dot and the project ref: foundry_readonly.<project-ref>.",
+  );
+  await expect(hints).toContainText("Supabase signs its certificates");
+  // The test can only say it couldn't connect; the hint says why.
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(form.getByRole("alert")).toHaveText(
+    "could not connect; check the host, port and connection settings, then test again",
+  );
+  await form.getByLabel("Port", { exact: true }).fill("5432");
+  await form
+    .getByLabel("Username", { exact: true })
+    .fill("foundry_readonly.abcdefghijklmnopqrst");
+  await expect(hints.getByRole("listitem")).toHaveCount(1);
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(form.getByRole("alert")).toContainText(
+    "TLS verification failed",
+  );
+  // Its CA, pasted, verifies it.
+  await form.locator("summary", { hasText: "Connection options" }).click();
+  await form.getByLabel("CA certificate (optional)").fill(ca);
+  await expect(hints).toHaveCount(0);
+  await expect(form.getByLabel("Connection name (optional)")).toHaveAttribute(
+    "placeholder",
+    "postgres (Supabase)",
+  );
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await form
+    .getByRole("button", { name: "Connect and sync every table" })
+    .click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "postgres (Supabase)" }),
+  ).toBeVisible();
+
+  // Editing it, its guide is a disclosure and its hints still show.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", {
+    name: "Edit postgres (Supabase)",
+  });
+  await expect(edit.locator(".connection-guide")).toBeHidden();
+  await edit.locator("summary", { hasText: "How to connect Supabase" }).click();
+  await expect(edit.locator(".connection-guide")).toContainText(
+    "Session pooler",
+  );
+  await edit.getByLabel("Username", { exact: true }).fill("foundry_readonly");
+  await expect(
+    edit.getByRole("list", { name: "About this host" }),
+  ).toContainText("foundry_readonly.<project-ref>");
+  // Another service's host changes the guide, still open.
+  await edit
+    .getByLabel("Host", { exact: true })
+    .fill("ep-cool-darkness-123456-pooler.us-east-2.aws.neon.tech");
+  await expect(
+    edit.locator("summary", { hasText: "How to connect Neon" }),
+  ).toBeVisible();
+  await expect(edit.locator(".connection-guide")).toContainText(
+    "Connection pooling",
+  );
+  await expect(
+    edit.getByRole("list", { name: "About this host" }),
+  ).toContainText("remove -pooler from the host");
+  await page.keyboard.press("Escape");
+
+  // The card counts the connection; RDS offers both engines, its guide
+  // following the one chosen.
+  await openPicker(page);
+  await expect(
+    dialog(page).getByRole("button", { name: "Supabase", exact: true }),
+  ).toHaveAccessibleDescription(/1 added/);
+  await dialog(page)
+    .getByRole("button", { name: "Amazon RDS and Aurora", exact: true })
+    .click();
+  const rds = dialog(page);
+  const engine = rds.getByRole("radiogroup", { name: "Engine" });
+  await expect(engine.getByRole("radio", { name: "PostgreSQL" })).toBeChecked();
+  await expect(rds.locator(".connection-guide")).toContainText(
+    "Type PostgreSQL and Source Custom",
+  );
+  await engine.getByRole("radio", { name: "MySQL" }).click();
+  await expect(rds.locator(".connection-guide")).toContainText(
+    "Type MYSQL/Aurora and Source Custom",
+  );
+  // A host in eu-west-2 links that region's CA bundle, which a test needs.
+  await rds
+    .getByLabel("Host", { exact: true })
+    .fill("app.cluster-ro-c7tj4example.eu-west-2.rds.amazonaws.com");
+  await expect(
+    rds.getByRole("link", { name: "your region’s RDS CA bundle" }),
+  ).toHaveAttribute(
+    "href",
+    "https://truststore.pki.rds.amazonaws.com/eu-west-2/eu-west-2-bundle.pem",
+  );
+  await rds.getByLabel("Database", { exact: true }).fill("shop");
+  await rds.getByLabel("Username", { exact: true }).fill("foundry");
+  await rds.getByLabel("Password", { exact: true }).fill("secret");
+  await rds.getByRole("button", { name: "Test connection" }).click();
+  await expect(rds.getByRole("alert")).toContainText("TLS verification failed");
+  // A Supabase host on the MySQL form asks for PostgreSQL.
+  await rds
+    .getByLabel("Host", { exact: true })
+    .fill("db.abcdefghijklmnopqrst.supabase.co");
+  await expect(
+    rds.getByRole("list", { name: "About this host" }),
+  ).toContainText(
+    "This is Supabase, which runs PostgreSQL: connect it as PostgreSQL.",
+  );
+  await page.keyboard.press("Escape");
+
+  // A link opens a service's form, as add=<kind> does a kind's.
+  await page.goto("/data?add=neon");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Neon");
+  await expect(dialog(page).locator(".connection-guide")).toContainText(
+    "turn Connection pooling off",
+  );
+});
+
 test("offers databases once the workspace upgrades to Foundry Pro", async ({
   page,
 }) => {
@@ -1847,6 +2007,10 @@ test("offers databases once the workspace upgrades to Foundry Pro", async ({
   await expect(postgres).toHaveAccessibleDescription(/Needs Foundry Pro/);
   await expect(
     dialog(page).getByRole("button", { name: "Amazon S3", exact: true }),
+  ).toHaveAccessibleDescription(/Needs Foundry Pro/);
+  // A hosted database's card is gated as its engine is.
+  await expect(
+    dialog(page).getByRole("button", { name: "Supabase", exact: true }),
   ).toHaveAccessibleDescription(/Needs Foundry Pro/);
   await postgres.click();
   const gate = dialog(page).getByRole("note");
