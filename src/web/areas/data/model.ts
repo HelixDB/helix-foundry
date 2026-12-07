@@ -20,6 +20,7 @@ import type {
   GranolaConnectorConfig,
   ListFoundryEventBatchesResponse,
   PostHogConnectorConfig,
+  RedshiftConnectorConfig,
   S3ConnectorConfig,
   S3ConnectorSetup,
   ConnectorSlackStatus,
@@ -71,6 +72,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "events",
   "sharepoint_server",
   "oracle",
+  "redshift",
 ];
 /**
  * A kind connected through a credential form (connection-form.tsx): every
@@ -185,14 +187,15 @@ export const DATABASE_DEFAULTS: Record<
   mysql: { port: "3306" },
   sqlserver: { port: "1433", schema: "dbo" },
 };
-/** Kinds whose test lists tables to choose from: the databases, S3, Snowflake and Oracle. */
+/** Kinds whose test lists tables to choose from: the databases, S3, Snowflake, Oracle and Redshift. */
 export const hasTableChoice = (
   kind: string,
-): kind is DatabaseKind | "s3" | "snowflake" | "oracle" =>
+): kind is DatabaseKind | "s3" | "snowflake" | "oracle" | "redshift" =>
   isDatabase(kind) ||
   kind === "s3" ||
   kind === "snowflake" ||
-  kind === "oracle";
+  kind === "oracle" ||
+  kind === "redshift";
 /** Oracle's listener port unless the form names another. */
 export const ORACLE_PORT = "1521";
 
@@ -1072,6 +1075,24 @@ export type ConnectionForm =
       cursorColumns: string;
     }
   | {
+      kind: "redshift";
+      // The endpoint, without its port or database (a pasted endpoint is
+      // split into the three by splitRedshiftEndpoint).
+      host: string;
+      // Blank is 5439.
+      port: string;
+      database: string;
+      // Blank is public.
+      schema: string;
+      // Both credentials stay in the form; `access` says which is sent.
+      access: "password" | "role";
+      user: string;
+      password: string;
+      roleArn: string;
+      // "TABLE COLUMN", one per line.
+      cursorColumns: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -1194,6 +1215,19 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         accessKeyId: "",
         secretAccessKey: "",
         endpoint: "",
+      };
+    case "redshift":
+      return {
+        kind,
+        host: "",
+        port: "",
+        database: "",
+        schema: "",
+        access: "password",
+        user: "",
+        password: "",
+        roleArn: "",
+        cursorColumns: "",
       };
     case "salesforce":
       return { kind, myDomain: "", consumerKey: "", consumerSecret: "" };
@@ -1384,6 +1418,22 @@ export function formFromConfig(
         ca: o.ca || "",
         serverCertDn: o.serverCertDn || "",
         cursorColumns: Object.entries(o.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+      };
+    }
+    case "redshift": {
+      const r = (config as { redshift: RedshiftConnectorConfig }).redshift;
+      return {
+        ...form,
+        host: r.host || "",
+        port: r.port ? String(r.port) : "",
+        database: r.database || "",
+        schema: r.schema || "",
+        access: "role" in r ? "role" : "password",
+        user: ("password" in r && r.password?.user) || "",
+        roleArn: ("role" in r && r.role?.roleArn) || "",
+        cursorColumns: Object.entries(r.cursorColumns || {})
           .map(([table, column]) => `${table} ${column}`)
           .join("\n"),
       };
@@ -1685,6 +1735,23 @@ export function toConfig(
         },
       };
     }
+    case "redshift": {
+      const schema = form.schema.trim(),
+        cursorColumns = parseCursorColumns(form.cursorColumns);
+      const redshift: RedshiftConnectorConfig = {
+        host: form.host.trim(),
+        port: Number(form.port) || 0,
+        database: form.database.trim(),
+        ...(schema ? { schema } : {}),
+        ...(tables.length ? { tables } : {}),
+        ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        ...(form.access === "role"
+          ? { role: { roleArn: form.roleArn.trim() } }
+          : // Sent byte for byte: a password may start or end with spaces.
+            { password: { user: form.user.trim(), password: form.password } }),
+      };
+      return { redshift };
+    }
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -1796,6 +1863,8 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.password;
     case "snowflake":
       return !!form.privateKey.trim();
+    case "redshift":
+      return form.access === "role" ? !!form.roleArn.trim() : !!form.password;
     case "s3":
       return form.access === "role"
         ? !!form.roleArn.trim()
@@ -1883,6 +1952,8 @@ export function suggestedName(form: ConnectionForm) {
       return form.database.trim() || "Snowflake";
     case "oracle":
       return form.serviceName.trim() || "Oracle";
+    case "redshift":
+      return form.database.trim() || "Amazon Redshift";
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -1934,6 +2005,13 @@ export function sourceSummary(c: Connector): string {
   if ("oracle" in config) {
     const o = config.oracle;
     return `${o.user ? o.user + "@" : ""}${o.host}${o.port ? ":" + o.port : ""}/${o.serviceName}`;
+  }
+  if ("redshift" in config) {
+    const r = config.redshift,
+      where = `${r.host}${r.port ? ":" + r.port : ""}/${r.database}`;
+    return "role" in r
+      ? `${where} · IAM role`
+      : `${r.password?.user ? r.password.user + "@" : ""}${where}`;
   }
   if ("posthog" in config) {
     const p = config.posthog,
@@ -2155,6 +2233,136 @@ export function s3PermissionsPolicy(bucket: string, prefix: string) {
       Resource: `arn:aws:s3:::${b}/${folder}*`,
     },
   ]);
+}
+
+/**
+ * A Redshift endpoint pasted whole, as the console shows it
+ * (host:5439/dev) or as a JDBC URL, split into its host, port and
+ * database; null for a host alone. The WFE splits it again.
+ *
+ * @example
+ * splitRedshiftEndpoint("jdbc:redshift://default.123456789012.us-east-1.redshift-serverless.amazonaws.com:5439/dev");
+ * // { host: "default.123456789012.us-east-1.redshift-serverless.amazonaws.com", port: "5439", database: "dev" }
+ */
+export function splitRedshiftEndpoint(
+  value: string,
+): { host: string; port: string; database: string } | null {
+  const m =
+    /^(?:[a-z:]+:\/\/)?([^:/?\s]+)(?::(\d+))?(?:\/([^?\s]*))?(?:\?.*)?$/i.exec(
+      value.trim(),
+    );
+  if (!m || (!m[2] && m[3] === undefined && !/:\/\//.test(value))) return null;
+  return {
+    host: m[1]!.toLowerCase(),
+    port: m[2] || "",
+    database: (m[3] || "").replace(/\/+$/, ""),
+  };
+}
+
+/**
+ * What a Redshift endpoint names, as the WFE reads it: a cluster
+ * (<cluster>.<id>.<region>.redshift.amazonaws.com) or a Serverless
+ * workgroup (<workgroup>.<account>.<region>.redshift-serverless.amazonaws.com);
+ * null for any other host, such as a custom domain, which an IAM role
+ * can't sign in to.
+ *
+ * @example
+ * redshiftEndpoint("sales.c1abc2.us-west-2.redshift.amazonaws.com");
+ * // { serverless: false, name: "sales", region: "us-west-2", account: "" }
+ */
+export function redshiftEndpoint(host: string): {
+  serverless: boolean;
+  name: string;
+  region: string;
+  account: string;
+} | null {
+  const h = host.trim().toLowerCase(),
+    cluster =
+      /^([a-z][a-z0-9-]{0,62})\.[a-z0-9]+\.([a-z]{2}(?:-[a-z]+)+-\d{1,2})\.redshift\.amazonaws\.com$/.exec(
+        h,
+      ),
+    workgroup =
+      /^([a-z0-9-]{3,64})\.(\d{12})\.([a-z]{2}(?:-[a-z]+)+-\d{1,2})\.redshift-serverless\.amazonaws\.com$/.exec(
+        h,
+      );
+  if (cluster)
+    return {
+      serverless: false,
+      name: cluster[1]!,
+      region: cluster[2]!,
+      account: "",
+    };
+  if (workgroup)
+    return {
+      serverless: true,
+      name: workgroup[1]!,
+      account: workgroup[2]!,
+      region: workgroup[3]!,
+    };
+  return null;
+}
+
+/**
+ * The database user Redshift maps an IAM role to, IAMR:<role name>, quoted
+ * as a GRANT names it; a placeholder until the ARN names a role.
+ *
+ * @example
+ * redshiftRoleUser("arn:aws:iam::123456789012:role/helix-foundry"); // '"IAMR:helix-foundry"'
+ */
+export function redshiftRoleUser(roleArn: string) {
+  const name = /^arn:aws:iam::\d{12}:role\/(?:.*\/)?([^/]+)$/.exec(
+    roleArn.trim(),
+  )?.[1];
+  return `"IAMR:${name || "<role name>"}"`;
+}
+
+/**
+ * The permissions a Redshift role needs: temporary credentials for the
+ * cluster's database (GetClusterCredentialsWithIAM) or the workgroup's
+ * (GetCredentials), as narrow as the endpoint and role say; what they
+ * don't name is a wildcard. A workgroup's ARN ends in its id, which no
+ * endpoint names.
+ */
+export function redshiftPermissionsPolicy(
+  host: string,
+  database: string,
+  roleArn: string,
+) {
+  const ep = redshiftEndpoint(host),
+    db = database.trim() || "*",
+    account =
+      ep?.account || /^arn:aws:iam::(\d{12}):/.exec(roleArn.trim())?.[1] || "*",
+    region = ep?.region || "*";
+  return policy(
+    ep && !ep.serverless
+      ? [
+          {
+            Effect: "Allow",
+            Action: "redshift:GetClusterCredentialsWithIAM",
+            Resource: `arn:aws:redshift:${region}:${account}:dbname:${ep.name}/${db}`,
+          },
+        ]
+      : ep
+        ? [
+            {
+              Effect: "Allow",
+              Action: "redshift-serverless:GetCredentials",
+              Resource: `arn:aws:redshift-serverless:${region}:${account}:workgroup/*`,
+            },
+          ]
+        : [
+            {
+              Effect: "Allow",
+              Action: "redshift:GetClusterCredentialsWithIAM",
+              Resource: `arn:aws:redshift:${region}:${account}:dbname:*/${db}`,
+            },
+            {
+              Effect: "Allow",
+              Action: "redshift-serverless:GetCredentials",
+              Resource: `arn:aws:redshift-serverless:${region}:${account}:workgroup/*`,
+            },
+          ],
+  );
 }
 
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];

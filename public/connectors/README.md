@@ -98,3 +98,5 @@ Dark variants (`<name>-dark.svg`,Dark variants (`<name>-dark.svg`, shown in the 
 SharePoint Server has no logo file: Microsoft's SharePoint mark is not under a licence that lets Foundry draw it (Simple Icons carried it only under Microsoft's Fluent UI assets licence, and dropped Microsoft's marks in 13.0.0), so `src/web/kit/SourceLogo.tsx` draws Lucide's Server icon for it.
 
 Oracle has no logo file: Oracle's Third Party Usage Guidelines for Oracle Logos (https://www.oracle.com/legal/logos/) allow its logos only to those it licenses (Oracle PartnerNetwork members, or by written permission), and Simple Icons no longer carries the mark, so `src/web/kit/SourceLogo.tsx` draws Lucide's Database icon for it.
+
+Amazon Redshift has no logo file: Simple Icons carried an `amazonredshift` mark (13.0.0 has it) but dropped it (15.22.0 and 16.35.0 have none), and Amazon's own icons come under AWS's trademark terms, so `src/web/kit/SourceLogo.tsx` draws Lucide's Warehouse icon for it.

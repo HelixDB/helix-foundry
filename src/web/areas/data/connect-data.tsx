@@ -91,6 +91,11 @@ const databaseChoices: [ConnectorKindName, string, string][] = [
   ["sqlserver", "SQL Server", "Import tables from SQL Server or Azure SQL."],
   ["snowflake", "Snowflake", "Import tables from a Snowflake database."],
   ["oracle", "Oracle", "Import tables from Oracle or Autonomous Database."],
+  [
+    "redshift",
+    "Amazon Redshift",
+    "Import tables from a Redshift cluster or Serverless workgroup.",
+  ],
 ];
 const fileChoices: [ConnectorKindName, string, string][] = [
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket."],

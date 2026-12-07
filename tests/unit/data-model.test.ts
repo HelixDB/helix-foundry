@@ -44,6 +44,9 @@ import {
   picked,
   piecesSet,
   previewGrid,
+  redshiftEndpoint,
+  redshiftPermissionsPolicy,
+  redshiftRoleUser,
   referencesTo,
   relatedTables,
   rowTotal,
@@ -55,6 +58,7 @@ import {
   parseCursorColumns,
   sharepointConfig,
   sourceSummary,
+  splitRedshiftEndpoint,
   suggestedName,
   signInConfig,
   syncBadge,
@@ -107,9 +111,12 @@ describe("kinds and roles", () => {
       "events",
       "sharepoint_server",
       "oracle",
+      "redshift",
     ]);
     expect(isKnownKind("oracle")).toBe(true);
     expect(isDatabase("oracle")).toBe(false);
+    expect(isKnownKind("redshift")).toBe(true);
+    expect(isDatabase("redshift")).toBe(false);
     expect(isKnownKind("salesforce")).toBe(true);
     expect(isDatabase("salesforce")).toBe(false);
     expect(isKnownKind("atlassian")).toBe(true);
@@ -142,12 +149,15 @@ describe("kinds and roles", () => {
       "sqlserver",
       "snowflake",
       "oracle",
+      "redshift",
     ]);
   });
 
   it("knows a SharePoint Server connection by its kind, and tells its gateway where to push", () => {
     expect(KINDS.filter(isGatewaySource)).toEqual(["sharepoint_server"]);
-    expect(KINDS.at(-2)).toBe("sharepoint_server");
+    expect(KINDS.indexOf("sharepoint_server")).toBe(
+      KINDS.indexOf("events") + 1,
+    );
     expect(isGatewaySource("sharepoint")).toBe(false);
     expect(isEventSource("sharepoint_server")).toBe(false);
     const c: Connector = {
@@ -1792,6 +1802,100 @@ describe("credential forms", () => {
     ).toBe("db/S");
   });
 
+  // Redshift sends its endpoint, database and schema with one sign-in: a
+  // database user's password, byte for byte, or an IAM role, which has
+  // none; it comes back without the password.
+  it("round-trips a Redshift form through its config, with either sign-in", () => {
+    const host = "sales.c1abc2.us-west-2.redshift.amazonaws.com";
+    const form = {
+      ...emptyForm("redshift"),
+      host: ` ${host} `,
+      database: " dev ",
+      user: " foundry_reader ",
+      password: " pw ",
+      cursorColumns: "orders updated_at",
+    } as ConnectionForm;
+    expect(emptyForm("redshift")).toMatchObject({
+      access: "password",
+      port: "",
+      schema: "",
+    });
+    expect(toConfig(form, ["orders"])).toEqual({
+      redshift: {
+        host,
+        port: 0,
+        database: "dev",
+        tables: ["orders"],
+        cursorColumns: { orders: "updated_at" },
+        password: { user: "foundry_reader", password: " pw " },
+      },
+    });
+    const role = {
+      ...form,
+      access: "role",
+      roleArn: " arn:aws:iam::222222222222:role/helix-foundry ",
+      port: "5440",
+      schema: " sales ",
+      cursorColumns: "",
+    } as ConnectionForm;
+    expect(toConfig(role)).toEqual({
+      redshift: {
+        host,
+        port: 5440,
+        database: "dev",
+        schema: "sales",
+        role: { roleArn: "arn:aws:iam::222222222222:role/helix-foundry" },
+      },
+    });
+    const stored = {
+      redshift: {
+        host,
+        port: 5439,
+        database: "dev",
+        schema: "public",
+        tables: ["orders"],
+        cursorColumns: { orders: "updated_at" },
+        password: { user: "foundry_reader", password: "" },
+      },
+    };
+    expect(formFromConfig("redshift", stored)).toEqual({
+      ...emptyForm("redshift"),
+      host,
+      port: "5439",
+      database: "dev",
+      schema: "public",
+      user: "foundry_reader",
+      cursorColumns: "orders updated_at",
+    });
+    const storedRole = {
+      redshift: {
+        host,
+        database: "dev",
+        role: { roleArn: "arn:aws:iam::222222222222:role/helix-foundry" },
+      },
+    };
+    expect(formFromConfig("redshift", storedRole)).toMatchObject({
+      access: "role",
+      roleArn: "arn:aws:iam::222222222222:role/helix-foundry",
+      user: "",
+      port: "",
+    });
+    expect(hasCredential(emptyForm("redshift"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(hasCredential({ ...role, roleArn: " " } as ConnectionForm)).toBe(
+      false,
+    );
+    expect(hasCredential(role)).toBe(true);
+    expect(suggestedName(emptyForm("redshift"))).toBe("Amazon Redshift");
+    expect(suggestedName(form)).toBe("dev");
+    expect(sourceSummary(connector({ kind: "redshift", config: stored }))).toBe(
+      `foundry_reader@${host}:5439/dev`,
+    );
+    expect(
+      sourceSummary(connector({ kind: "redshift", config: storedRole })),
+    ).toBe(`${host}/dev · IAM role`);
+  });
+
   it("sends a Salesforce org, its app's consumer key and its secret, trimmed", () => {
     expect(emptyForm("salesforce")).toEqual({
       kind: "salesforce",
@@ -2879,6 +2983,107 @@ describe("S3", () => {
     expect(parseS3Uri("acme-exports")).toBeNull();
     expect(parseS3Uri("acme-exports/foundry")).toBeNull();
     expect(parseS3Uri("https://acme.s3.amazonaws.com/x")).toBeNull();
+  });
+
+  it("splits a pasted Redshift endpoint and reads what it names", () => {
+    const serverless =
+      "default.123456789012.us-east-1.redshift-serverless.amazonaws.com";
+    expect(
+      splitRedshiftEndpoint(`jdbc:redshift://${serverless}:5439/dev`),
+    ).toEqual({
+      host: serverless,
+      port: "5439",
+      database: "dev",
+    });
+    expect(
+      splitRedshiftEndpoint(
+        `jdbc:redshift:iam://${serverless.toUpperCase()}/Dev?ssl=true`,
+      ),
+    ).toEqual({ host: serverless, port: "", database: "Dev" });
+    expect(splitRedshiftEndpoint(`${serverless}:5440`)).toEqual({
+      host: serverless,
+      port: "5440",
+      database: "",
+    });
+    expect(splitRedshiftEndpoint(`${serverless}/dev/`)).toEqual({
+      host: serverless,
+      port: "",
+      database: "dev",
+    });
+    // A host alone is left as typed, and anything else isn't split.
+    expect(splitRedshiftEndpoint(serverless)).toBeNull();
+    expect(splitRedshiftEndpoint("a b:5439")).toBeNull();
+    expect(splitRedshiftEndpoint("host:port/db")).toBeNull();
+
+    expect(redshiftEndpoint(serverless)).toEqual({
+      serverless: true,
+      name: "default",
+      region: "us-east-1",
+      account: "123456789012",
+    });
+    expect(
+      redshiftEndpoint("Sales.c1abc2.us-west-2.redshift.amazonaws.com "),
+    ).toEqual({
+      serverless: false,
+      name: "sales",
+      region: "us-west-2",
+      account: "",
+    });
+    for (const other of [
+      "warehouse.acme.com",
+      "a.b.redshift.amazonaws.com",
+      "wg.123.us-east-1.redshift-serverless.amazonaws.com",
+      "a.b.us-west-2.redshift.amazonaws.com.evil.com",
+    ])
+      expect(redshiftEndpoint(other)).toBeNull();
+    expect(
+      redshiftRoleUser(" arn:aws:iam::123456789012:role/svc/helix-foundry "),
+    ).toBe('"IAMR:helix-foundry"');
+    expect(redshiftRoleUser("")).toBe('"IAMR:<role name>"');
+  });
+
+  it("writes a Redshift role's permissions for a cluster, a workgroup, or either", () => {
+    const role = "arn:aws:iam::222222222222:role/helix-foundry";
+    const statements = (host: string, database = "dev", arn = role) =>
+      JSON.parse(redshiftPermissionsPolicy(host, database, arn)).Statement;
+    expect(statements("sales.c1abc2.us-west-2.redshift.amazonaws.com")).toEqual(
+      [
+        {
+          Effect: "Allow",
+          Action: "redshift:GetClusterCredentialsWithIAM",
+          Resource: "arn:aws:redshift:us-west-2:222222222222:dbname:sales/dev",
+        },
+      ],
+    );
+    // A workgroup's account is its endpoint's, and its id no endpoint names.
+    expect(
+      statements(
+        "default.123456789012.eu-west-1.redshift-serverless.amazonaws.com",
+      ),
+    ).toEqual([
+      {
+        Effect: "Allow",
+        Action: "redshift-serverless:GetCredentials",
+        Resource:
+          "arn:aws:redshift-serverless:eu-west-1:123456789012:workgroup/*",
+      },
+    ]);
+    // Before the endpoint is known: either, as narrow as the role says.
+    expect(statements("", "", "")).toEqual([
+      {
+        Effect: "Allow",
+        Action: "redshift:GetClusterCredentialsWithIAM",
+        Resource: "arn:aws:redshift:*:*:dbname:*/*",
+      },
+      {
+        Effect: "Allow",
+        Action: "redshift-serverless:GetCredentials",
+        Resource: "arn:aws:redshift-serverless:*:*:workgroup/*",
+      },
+    ]);
+    expect(statements("x", "dev")[0].Resource).toBe(
+      "arn:aws:redshift:*:222222222222:dbname:*/dev",
+    );
   });
 
   it("writes the trust policy of the guide exactly", () => {

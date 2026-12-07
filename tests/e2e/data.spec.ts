@@ -1142,6 +1142,150 @@ test("connects Oracle over TCPS checked by its certificate's DN, with a cursor c
   for (const body of bodies) expect(body).not.toContain(password);
 });
 
+const REDSHIFT_HOST =
+  "analytics.123456789012.us-west-1.redshift-serverless.amazonaws.com";
+
+test("connects Amazon Redshift as a database user from the picker, a pasted endpoint filling its port and database", async ({
+  page,
+}) => {
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await dialog(page)
+    .getByRole("button", { name: "Amazon Redshift", exact: true })
+    .click();
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Amazon Redshift");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("CREATE USER foundry_reader PASSWORD");
+  await expect(guide).toContainText("Publicly accessible");
+  await expect(
+    form.getByRole("radio", { name: "Database user" }),
+  ).toBeChecked();
+  // The console's JDBC URL, pasted whole, is split when the field is left.
+  await form
+    .getByLabel("Endpoint", { exact: true })
+    .fill(`jdbc:redshift://${REDSHIFT_HOST}:5439/dev`);
+  await form.getByLabel("Endpoint", { exact: true }).blur();
+  await expect(form.getByLabel("Endpoint", { exact: true })).toHaveValue(
+    REDSHIFT_HOST,
+  );
+  await expect(form.getByLabel("Database", { exact: true })).toHaveValue("dev");
+  await form.getByText("Advanced", { exact: true }).click();
+  await expect(form.getByLabel("Port", { exact: true })).toHaveValue("5439");
+  await form.getByLabel("Username", { exact: true }).fill("foundry_reader");
+  await form.getByLabel("Password", { exact: true }).fill("e2e-bad-Redshift1");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Redshift refused the sign-in; check the user and password",
+  );
+  await form.getByLabel("Password", { exact: true }).fill("e2e-Redshift1");
+  await form.getByLabel("Schema", { exact: true }).fill("Finance");
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    'GRANT USAGE ON SCHEMA "finance" TO "foundry_reader"',
+  );
+  await form.getByLabel("Schema", { exact: true }).fill("");
+  // Its help names what a cursor column must be.
+  await form
+    .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
+    .fill("orders placed_at");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^orders/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "dev" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    `foundry_reader@${REDSHIFT_HOST}:5439/dev`,
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("orders.placed_at")).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain("e2e-Redshift1");
+});
+
+test("connects Amazon Redshift through an IAM role, with its trust, permissions and grants to paste", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/data?add=redshift");
+  const form = dialog(page);
+  await expect(form).toHaveAttribute("aria-label", "Amazon Redshift");
+  await form.getByLabel("Endpoint", { exact: true }).fill(REDSHIFT_HOST);
+  await form.getByLabel("Database", { exact: true }).fill("dev");
+  await form.getByRole("radio", { name: "IAM role" }).check();
+  await expect(form.getByLabel("External ID", { exact: true })).toHaveValue(
+    "helix-foundry-ws_acme",
+  );
+  const trust = form
+    .getByRole("figure", { name: "trust policy" })
+    .locator("pre");
+  expect(JSON.parse((await trust.textContent())!).Statement[0]).toMatchObject({
+    Principal: {
+      AWS: "arn:aws:iam::000000000000:role/helix-mock-foundry-connector",
+    },
+    Condition: { StringEquals: { "sts:ExternalId": "helix-foundry-ws_acme" } },
+  });
+  const permissions = form
+    .getByRole("figure", { name: "permissions policy" })
+    .locator("pre");
+  expect(JSON.parse((await permissions.textContent())!).Statement).toEqual([
+    {
+      Effect: "Allow",
+      Action: "redshift-serverless:GetCredentials",
+      Resource:
+        "arn:aws:redshift-serverless:us-west-1:123456789012:workgroup/*",
+    },
+  ]);
+  const grants = form.getByRole("figure", { name: "grants" });
+  await expect(grants).toContainText('CREATE USER "IAMR:<role name>"');
+  await form
+    .getByLabel("Role ARN")
+    .fill("arn:aws:iam::222222222222:role/nocreds");
+  await expect(grants).toContainText(
+    'GRANT USAGE ON SCHEMA public TO "IAMR:nocreds"',
+  );
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "the role may not get database credentials; allow redshift-serverless:GetCredentials",
+  );
+  // A custom domain can't take a role, and says so before any test.
+  await form.getByLabel("Endpoint", { exact: true }).fill("warehouse.acme.com");
+  await expect(
+    form.getByText(
+      "An IAM role needs the cluster’s or workgroup’s own endpoint",
+    ),
+  ).toBeVisible();
+  await form.getByLabel("Endpoint", { exact: true }).fill(REDSHIFT_HOST);
+  await form
+    .getByLabel("Role ARN")
+    .fill("arn:aws:iam::222222222222:role/helix-foundry");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await form.getByRole("button", { name: /^Connect and sync/ }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+  await expect(header(page)).toContainText(
+    `${REDSHIFT_HOST}:5439/dev · IAM role`,
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+});
+
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
   page,
 }) => {

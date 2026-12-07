@@ -10,6 +10,7 @@ import type {
   EventsConnectorConfig,
   GitHubConnectorConfig,
   PostHogConnectorConfig,
+  RedshiftConnectorConfig,
   S3ConnectorConfig,
   S3ConnectorSetup,
   SnowflakeConnectorConfig,
@@ -110,6 +111,14 @@ import { layout, type Listed } from "./data-files";
 //   in bad-records a sample of events is malformed, so its syncs fail.
 //   `{"s3RoleAccess": false}` turns role access off, as a WFE without the
 //   foundry-connector role has it.
+// - Amazon Redshift (Pro): the Shop database's tables in schema public,
+//   with Redshift's column types; another schema holds none the user can
+//   see. A password containing "bad" or "wrong" is refused (the credential,
+//   for good), a database containing "missing" doesn't exist, and a host
+//   containing "closed" doesn't answer (not publicly accessible, or its
+//   security group). An IAM role takes the s3 kind's setup: one containing
+//   "untrusted" can't be assumed, "open" doesn't require the external ID,
+//   and "nocreds" may not get the database's credentials.
 // - API sources (events, on every plan): no credential and nothing to dial.
 //   Their pieces, fields and syncs are ./event-sources.ts's.
 // - SharePoint Server (on every plan): no credential and nothing to dial;
@@ -175,6 +184,7 @@ export const kinds: MockKind[] = [
     requiresPro: false,
   },
   { name: "oracle", displayName: "Oracle", requiresPro: true },
+  { name: "redshift", displayName: "Amazon Redshift", requiresPro: true },
 ];
 /** An API source's description, in characters. */
 export const MAX_EVENT_DESCRIPTION = 1000;
@@ -4091,6 +4101,16 @@ const snowflakeType = (pg: string) => {
       }[pg] || "TEXT";
 };
 
+// A PostgreSQL column type as Redshift's svv_columns writes it, a string
+// with its length and a decimal with its precision and scale
+// (connector/redshift.go's redshiftType): Redshift has no uuid, and its
+// text is VARCHAR(256).
+const redshiftType = (pg: string) =>
+  ({
+    uuid: "character(36)",
+    text: "character varying(256)",
+  })[pg] || pg;
+
 // The Shop database as a Snowflake database holds it: its tables in the
 // SALES schema, named SCHEMA.TABLE, in upper case.
 const snowflakeShop: DbTable[] = shop.map((t) => ({
@@ -4125,7 +4145,7 @@ const oracleType = (pg: string) => {
 // for an empty one, as neither database's 0 is an estimate.
 function dbTable(
   t: DbTable,
-  kind: DatabaseKind | "snowflake" | "oracle",
+  kind: DatabaseKind | "snowflake" | "oracle" | "redshift",
 ): ConnectorTable {
   return {
     name: t.name,
@@ -4142,6 +4162,8 @@ function dbTable(
                 ? sqlserverType(pg)
                 : kind === "oracle"
                   ? oracleType(pg)
+                  : kind === "redshift"
+                    ? redshiftType(pg)
                   : snowflakeType(pg),
         ...(nullable ? { nullable } : {}),
       }),
@@ -4539,6 +4561,228 @@ function discoverOracle(
     ...(unavailable.length ? { unavailable } : {}),
     ...(warnings.length ? { warnings } : {}),
   };
+}
+
+// ---------------------------------------------------------------- Redshift
+
+const REDSHIFT_CLUSTER =
+  /^([a-z][a-z0-9-]{0,62})\.[a-z0-9]+\.([a-z]{2}(?:-[a-z]+)+-\d{1,2})\.redshift\.amazonaws\.com$/;
+const REDSHIFT_WORKGROUP =
+  /^([a-z0-9-]{3,64})\.(\d{12})\.([a-z]{2}(?:-[a-z]+)+-\d{1,2})\.redshift-serverless\.amazonaws\.com$/;
+// A name as Redshift stores it: quoted, as typed; read unquoted, in lower case.
+const redshiftName = (name: string) =>
+  /^".*"$/.test(name) && name.length >= 2
+    ? name.slice(1, -1).replaceAll('""', '"')
+    : /^[A-Za-z_][A-Za-z0-9_$]*$/.test(name)
+      ? name.toLowerCase()
+      : name;
+
+// connector/redshift.go's Prepare: a pasted endpoint gives its port and
+// database, names fold as Redshift folds them, and exactly one of a
+// password and a role, a role only for Amazon's own endpoints.
+function prepareRedshift(
+  raw: Record<string, any>,
+  workspaceId: string,
+): Source | SourceError {
+  let rest = String(raw.host || "").trim();
+  if (rest.includes("://")) rest = rest.slice(rest.indexOf("://") + 3);
+  rest = rest.split("?")[0]!;
+  const [hostPort = "", ...db] = rest.split("/"),
+    pastedDatabase = db.join("/").replace(/\/+$/, "").trim(),
+    [hostPart = "", portPart] = hostPort.split(":");
+  if (portPart !== undefined && !/^\d+$/.test(portPart))
+    return invalid("the endpoint's port must be a number, like 5439");
+  const host = hostPart.trim().toLowerCase(),
+    pastedPort = portPart ? Number(portPart) : 0,
+    given = Number(raw.port) || 0,
+    typedDatabase = String(raw.database || "").trim();
+  if (!host || /[\s/]/.test(host))
+    return invalid(
+      "enter the endpoint, like examplecluster.abc123xyz789.us-west-2.redshift.amazonaws.com",
+    );
+  if (pastedPort && given && pastedPort !== given)
+    return invalid(
+      `the endpoint names port ${pastedPort} but the port is ${given}; keep one`,
+    );
+  if (pastedDatabase && typedDatabase && pastedDatabase !== typedDatabase)
+    return invalid(
+      `the endpoint names database ${pastedDatabase} but the database is ${typedDatabase}; keep one`,
+    );
+  const port = given || pastedPort || 5439,
+    database = typedDatabase || pastedDatabase;
+  if (port < 1 || port > 65535)
+    return invalid("the port must be between 1 and 65535");
+  if (!database) return invalid("enter the database name, like dev");
+  const schema = redshiftName(String(raw.schema || "").trim()) || "public";
+  if (!raw.password === !raw.role)
+    return invalid("choose a database user with a password, or an IAM role");
+  const tables = [
+    ...new Set(
+      ((raw.tables || []) as unknown[])
+        .map((t) => redshiftName(String(t).trim()))
+        .filter(Boolean),
+    ),
+  ];
+  const cursorColumns: Record<string, string> = {};
+  for (const [table, column] of Object.entries(raw.cursorColumns || {})) {
+    const [t, col] = [
+      redshiftName(table.trim()),
+      redshiftName(String(column).trim()),
+    ];
+    if (!t || !col) continue;
+    if (tables.length && !tables.includes(t))
+      return invalid(
+        `cursor column ${col} names table ${t}, which is not chosen`,
+      );
+    cursorColumns[t] = col;
+  }
+  const base = {
+    host,
+    port,
+    database,
+    schema,
+    ...(tables.length ? { tables } : {}),
+    ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+  };
+  if (raw.password) {
+    const user = String(raw.password.user || "").trim(),
+      password = String(raw.password.password || "");
+    if (!user) return invalid("enter the database user");
+    if (!password) return invalid("enter the database user's password");
+    return {
+      kind: "redshift",
+      settings: { redshift: { ...base, password: { user } } },
+      secret: password,
+      workspaceId,
+    };
+  }
+  const roleArn = String(raw.role.roleArn || "").trim(),
+    account = ROLE_ARN.exec(roleArn)?.[1],
+    region = (REDSHIFT_CLUSTER.exec(host)?.[2] ||
+      REDSHIFT_WORKGROUP.exec(host)?.[3]) as string | undefined;
+  if (!account || account === S3_ACCOUNT)
+    return invalid(
+      "enter the role ARN from your AWS account, like arn:aws:iam::123456789012:role/helix-foundry",
+    );
+  if (!region)
+    return invalid(
+      "an IAM role needs the cluster's or workgroup's own endpoint, ending .redshift.amazonaws.com or .redshift-serverless.amazonaws.com, which names it and its region; a custom domain signs in with a password",
+    );
+  if (/^(cn-|us-gov-|us-iso)/.test(region))
+    return invalid(
+      `IAM role sign-in isn't available in ${region}; sign in with a password`,
+    );
+  if (!s3Setup(workspaceId))
+    return invalid(
+      "IAM role sign-in is not available here; sign in with a database user and password",
+    );
+  return {
+    kind: "redshift",
+    settings: { redshift: { ...base, role: { roleArn } } },
+    secret: "",
+    workspaceId,
+  };
+}
+
+// connector/redshift.go's Discover, in its words.
+function discoverRedshift(
+  src: Source,
+  s: RedshiftConnectorConfig,
+): ConnectorDiscovery | SourceError {
+  if (PRIVATE_HOST.test(s.host!))
+    return invalid(
+      "that host is not on the public internet; Helix can only reach a publicly accessible cluster or workgroup",
+    );
+  const user =
+    "role" in s
+      ? `"IAMR:${(s.role.roleArn || "").split("/").at(-1)}"`
+      : `"${s.password.user}"`;
+  if ("role" in s) {
+    const setup = s3Setup(src.workspaceId),
+      arn = s.role.roleArn || "",
+      cluster = REDSHIFT_CLUSTER.exec(s.host!),
+      workgroup = REDSHIFT_WORKGROUP.exec(s.host!),
+      account = ROLE_ARN.exec(arn)?.[1] || "*";
+    if (!setup)
+      return invalid(
+        "IAM role sign-in is not available here; sign in with a database user and password",
+      );
+    if (arn.includes("untrusted"))
+      return {
+        ...refused(
+          `Helix could not assume the role; check its trust policy names ${setup.principalArn} and requires external ID ${setup.externalId}`,
+        ),
+        rejected: true,
+      };
+    if (arn.includes("open"))
+      return invalid(
+        `your role's trust policy must require external ID ${setup.externalId}; Helix won't use a role that doesn't`,
+      );
+    if (arn.includes("nocreds"))
+      return {
+        ...refused(
+          cluster
+            ? `the role may not get database credentials; allow redshift:GetClusterCredentialsWithIAM on arn:aws:redshift:${cluster[2]}:${account}:dbname:${cluster[1]}/${s.database}`
+            : `the role may not get database credentials; allow redshift-serverless:GetCredentials on arn:aws:redshift-serverless:${workgroup?.[3]}:${workgroup?.[2]}:workgroup/*`,
+        ),
+        rejected: true,
+      };
+  }
+  if (s.host!.includes("closed"))
+    return refused(
+      `could not connect to ${s.host}:${s.port}; check the endpoint and port, that the cluster or workgroup is publicly accessible, and that its security group allows Helix's address`,
+    );
+  if (src.secret.includes("bad") || src.secret === "wrong")
+    return {
+      ...refused(
+        "Redshift refused the sign-in; check the user and password, then test again",
+      ),
+      rejected: true,
+    };
+  if (s.database!.includes("missing"))
+    return refused(
+      `database ${s.database} does not exist on this cluster or workgroup; check its name`,
+    );
+  if (s.schema !== "public")
+    return refused(
+      `schema ${s.schema} has no tables ${user} can see; check the schema's name, then GRANT USAGE ON SCHEMA "${s.schema}" TO ${user}`,
+    );
+  const tables = shop
+    .map((t) => dbTable(t, "redshift"))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  for (const [table, column] of Object.entries(s.cursorColumns || {})) {
+    const t = tables.find((x) => x.name === table);
+    const typ = t?.columns?.find((c) => c.name === column)?.type;
+    if (!t)
+      return invalid(
+        `cursor column ${column} names table ${table}, which is not in this schema or the user can't read`,
+      );
+    if (!typ)
+      return invalid(
+        `table ${table} has no column ${column} to use as its cursor`,
+      );
+    if (
+      ![
+        "timestamp without time zone",
+        "timestamp with time zone",
+        "date",
+        "smallint",
+        "integer",
+        "bigint",
+      ].includes(typ)
+    )
+      return invalid(
+        `cursor column ${column} of table ${table} is ${typ}; choose a timestamp, date or integer column`,
+      );
+  }
+  return { tables };
 }
 
 // ---------------------------------------------------------------- S3
@@ -5378,6 +5622,8 @@ export function prepare(
     }
     case "s3":
       return prepareS3(raw, workspaceId);
+    case "redshift":
+      return prepareRedshift(raw, workspaceId);
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -5548,6 +5794,10 @@ export function discover(
   }
   if ("oracle" in s) {
     const d = discoverOracle(s.oracle, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("redshift" in s) {
+    const d = discoverRedshift(src, s.redshift);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   const db = databaseOf(s);
@@ -5893,6 +6143,7 @@ export function hint(src: Source) {
     return src.secret.length < 12 ? "…" : "xoxb…" + src.secret.slice(-4);
   if (src.kind === "s3")
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
+  if (src.kind === "redshift") return src.secret ? "password set" : "IAM role";
   // An Attio token has no prefix: only its last four characters.
   if (src.kind === "attio") return keyHint(src.secret, 0);
   // The public key's fingerprint, as DESC USER shows it.
@@ -5958,45 +6209,53 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
   const db = databaseOf(s),
     scoped =
       db ??
-      ("snowflake" in s ? s.snowflake : "oracle" in s ? s.oracle : undefined);
+      ("snowflake" in s
+        ? s.snowflake
+        : "oracle" in s
+          ? s.oracle
+          : "redshift" in s
+            ? s.redshift
+          : undefined);
   const chosen = scoped?.tables?.length ? new Set(scoped.tables) : undefined;
   const objects = db
     ? databaseTables(db)
-    : "snowflake" in s || "oracle" in s
-      ? snowflakeShop
-      : (
-          {
-            stripe: stripeObjects,
-            workos: workosObjects,
-            posthog: posthogObjects,
-            github: githubObjects,
-            linear: linearObjects,
-            calcom: calcomObjects,
-            granola: granolaObjects,
-            slack: slackObjects,
-            notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
-            google: googleObjects,
-            databuddy: databuddyObjects,
-            attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
-            salesforce: salesforceObjects.map((o) =>
-              object(o.name, "Id", [], o.rows),
-            ),
-            ...("atlassian" in s && {
-              atlassian: Object.values(
-                atlassianObjects(
-                  (s.atlassian.projectKeys?.length
-                    ? ATLASSIAN_PROJECTS.filter((k) =>
-                        s.atlassian.projectKeys!.includes(k),
-                      )
-                    : ATLASSIAN_PROJECTS
-                  ).length,
-                  atlassianSpaces(s.atlassian),
-                ),
-              ).flat(),
-            }),
-            microsoft365: [...m365Objects, ...m365TeamsObjects],
-          } as Partial<Record<ConnectorKindName, ApiObject[]>>
-        )[src.kind]!;
+    : "redshift" in s
+      ? shop
+      : "snowflake" in s || "oracle" in s
+        ? snowflakeShop
+        : (
+            {
+              stripe: stripeObjects,
+              workos: workosObjects,
+              posthog: posthogObjects,
+              github: githubObjects,
+              linear: linearObjects,
+              calcom: calcomObjects,
+              granola: granolaObjects,
+              slack: slackObjects,
+              notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
+              google: googleObjects,
+              databuddy: databuddyObjects,
+              attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
+              salesforce: salesforceObjects.map((o) =>
+                object(o.name, "Id", [], o.rows),
+              ),
+              ...("atlassian" in s && {
+                atlassian: Object.values(
+                  atlassianObjects(
+                    (s.atlassian.projectKeys?.length
+                      ? ATLASSIAN_PROJECTS.filter((k) =>
+                          s.atlassian.projectKeys!.includes(k),
+                        )
+                      : ATLASSIAN_PROJECTS
+                    ).length,
+                    atlassianSpaces(s.atlassian),
+                  ),
+                ).flat(),
+              }),
+              microsoft365: [...m365Objects, ...m365TeamsObjects],
+            } as Partial<Record<ConnectorKindName, ApiObject[]>>
+          )[src.kind]!;
   // Slack's history is what its days hold: two messages each (a fed day
   // its own), as history lists them (a thread's reply is no row), and none
   // (nor members) where

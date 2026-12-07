@@ -758,6 +758,23 @@ function responseConfig(
         ...settings.snowflake,
       },
     };
+  if ("redshift" in settings) {
+    const r = settings.redshift;
+    return {
+      redshift: {
+        host: r.host || "",
+        port: r.port || 0,
+        database: r.database || "",
+        schema: r.schema || "",
+        tables: r.tables || [],
+        cursorColumns: r.cursorColumns || {},
+        // The auth oneof: only the member set is emitted, without a password.
+        ...("role" in r
+          ? { role: { roleArn: r.role.roleArn || "" } }
+          : { password: { user: r.password.user || "", password: "" } }),
+      },
+    };
+  }
   if ("s3" in settings) {
     const s = settings.s3;
     return {
@@ -1319,9 +1336,11 @@ export const dataRoutes: MockRoute[] = [
           requiresPro: k.requiresPro,
           available: !k.requiresPro || isFoundryPro(req.params.workspaceId!),
           signIn: signInOffered(k.name),
-          // The setup oneof: set for s3 where role access is configured,
+          // The setup oneof: set for s3 (and redshift, whose roles trust
+          // the same principal) where role access is configured,
           // and for GitHub where it signs in.
-          ...(k.name === "s3" && s3Setup(req.params.workspaceId!)
+          ...((k.name === "s3" || k.name === "redshift") &&
+          s3Setup(req.params.workspaceId!)
             ? { s3: s3Setup(req.params.workspaceId!) }
             : {}),
           ...(k.name === "github" && signInOffered(k.name)
@@ -1542,6 +1561,10 @@ export const dataRoutes: MockRoute[] = [
           if (c.kind === "s3") {
             if (part.keys && !part.keys.secretAccessKey)
               part.keys.secretAccessKey = c.source.secret;
+          } else if (c.kind === "redshift") {
+            // As S3: a role stores no password, so moving to one drops it.
+            kept = !!part.password && !part.password.password;
+            if (kept) part.password.password = c.source.secret;
           } else {
             const field =
               c.kind === "postgres" ||

@@ -8,6 +8,7 @@ import {
   type LucideIcon,
   Waypoints,
   Server,
+  Warehouse,
 } from "lucide-react";
 import type { Theme } from "../../shared/theme";
 import { useCurrentTheme } from "../shell/theme";
@@ -70,6 +71,7 @@ const labels: Record<string, string> = {
   microsoft365: "Microsoft 365",
   sharepoint_server: "SharePoint Server",
   oracle: "Oracle",
+  redshift: "Amazon Redshift",
 };
 // Kinds without a logo file draw these; Microsoft's marks aren't vendored
 // (its brand guidelines license them case by case).
@@ -87,6 +89,9 @@ const generic: Record<string, LucideIcon> = {
   // Oracle licenses its logos to its partners only (public/connectors/README.md),
   // so a database stands for it.
   oracle: Database,
+  // Amazon's Redshift mark isn't vendored either (public/connectors/README.md):
+  // a warehouse stands for it.
+  redshift: Warehouse,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",
@@ -99,6 +104,7 @@ const aliases: Record<string, string> = {
   "microsoft sql server": "sqlserver",
   mssql: "sqlserver",
   "oracle database": "oracle",
+  redshift: "redshift",
 };
 
 // Logos drawn for light backgrounds that have a variant for dark ones,

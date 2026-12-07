@@ -623,6 +623,73 @@ END;
       <DatabaseReach />
     </>
   ),
+  redshift: (form) => {
+    const schema = (form.kind === "redshift" && form.schema.trim()) || "public";
+    return (
+      <>
+        <p>
+          Helix reads one schema of a provisioned cluster or a Serverless
+          workgroup over TLS, verified against Amazon’s certificate authorities.
+          In the{" "}
+          <External href="https://console.aws.amazon.com/redshiftv2/">
+            Redshift console
+          </External>
+          , copy the endpoint from the <strong>General information</strong> of
+          your workgroup (<strong>Redshift Serverless</strong> ›{" "}
+          <strong>Workgroup configuration</strong>) or cluster (
+          <strong>Clusters</strong>) and paste it whole: its port and database
+          fill in.
+        </p>
+        {form.kind === "redshift" && form.access === "password" && (
+          <>
+            <p>
+              Then, as an administrator, in Query editor v2 or any SQL client,
+              make a user that reads the schema (a password needs 8 to 64
+              characters, with an upper-case letter, a lower-case letter and a
+              digit):
+            </p>
+            <pre>{`CREATE USER foundry_reader PASSWORD 'Choose-a-passw0rd';
+GRANT USAGE ON SCHEMA ${schema} TO foundry_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA ${schema} TO foundry_reader;
+ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT ON TABLES TO foundry_reader;`}</pre>
+          </>
+        )}
+        <p>
+          Helix connects from the internet, so turn on{" "}
+          <strong>Publicly accessible</strong> (a workgroup’s{" "}
+          <strong>Data access</strong> › <strong>Network and security</strong> ›{" "}
+          <strong>Edit</strong>; a cluster’s <strong>Actions</strong> ›{" "}
+          <strong>Modify publicly accessible setting</strong>) and add an
+          inbound rule for port 5439 to its VPC security group
+          {!LOCAL && EGRESS_IPS.length > 0 ? (
+            <>
+              {" "}
+              from{" "}
+              {EGRESS_IPS.map((ip, i) => (
+                <span key={ip}>
+                  {i > 0 && ", "}
+                  <code>{ip}/32</code>
+                </span>
+              ))}
+            </>
+          ) : (
+            <> from Helix’s outbound address</>
+          )}
+          .
+        </p>
+        <p>
+          A table without a cursor column is read in full on every sync, which a
+          Serverless workgroup bills as compute. Give large tables a cursor
+          column (under Advanced), a timestamp, date or integer your application
+          sets on every write, to read only their changes. Redshift doesn’t
+          enforce keys, but Helix merges changed rows by the table’s primary
+          key, so declare one (
+          <code>ALTER TABLE orders ADD PRIMARY KEY (id)</code>). Rows deleted
+          since are found when Helix next reads the table in full.
+        </p>
+      </>
+    );
+  },
   s3: () => (
     <>
       <p>

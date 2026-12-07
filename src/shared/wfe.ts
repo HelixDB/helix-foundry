@@ -574,7 +574,8 @@ export type ConnectorKindName =
   | "atlassian"
   | "microsoft365"
   | "sharepoint_server"
-  | "oracle";
+  | "oracle"
+  | "redshift";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -890,6 +891,32 @@ export type S3ConnectorConfig = {
   // Tables to sync; empty means every table.
   tables?: string[];
 } & ({ role: S3RoleAuth } | { keys: S3KeyAuth });
+/** v1RedshiftPasswordAuth: a database user; the password is write-only. */
+export type RedshiftPasswordAuth = { user?: string; password?: string };
+/**
+ * v1RedshiftRoleAuth: an IAM role Helix assumes with the workspace's
+ * external ID (the kind's `s3` setup), signing in as IAMR:<role name>.
+ */
+export type RedshiftRoleAuth = { roleArn?: string };
+/**
+ * v1RedshiftConnectorConfig: one schema of an Amazon Redshift database, a
+ * cluster's or a Serverless workgroup's, over TLS verified against Amazon's
+ * CAs. `password` and `role` are a proto oneof (auth), so exactly one is set.
+ */
+export type RedshiftConnectorConfig = {
+  // The endpoint, without its port or database; a role needs Amazon's own
+  // (….redshift.amazonaws.com or ….redshift-serverless.amazonaws.com).
+  host?: string;
+  // 0 means 5439.
+  port?: number;
+  database?: string;
+  // Empty means public.
+  schema?: string;
+  // Tables to sync; empty means every table.
+  tables?: string[];
+  // Table to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
+} & ({ password: RedshiftPasswordAuth } | { role: RedshiftRoleAuth });
 /** v1EventSourceField: one top-level field of an API source's pieces. */
 export type EventSourceField = {
   name: string;
@@ -967,7 +994,8 @@ export type ConnectorConfig =
   | { atlassian: AtlassianConnectorConfig }
   | { microsoft365: Microsoft365ConnectorConfig }
   | { sharepointServer: SharePointServerConnectorConfig }
-  | { oracle: OracleConnectorConfig };
+  | { oracle: OracleConnectorConfig }
+  | { redshift: RedshiftConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

@@ -21,6 +21,7 @@ import {
   startSlackInstall,
 } from "../workspace/slack-api";
 import { ConnectionGuide, SignInGuide, TeamsGuide } from "./connection-guides";
+import { RedshiftFields } from "./connection-redshift";
 import { FileTableDetails, S3Fields, fileSummary } from "./connection-s3";
 import {
   createConnector,
@@ -85,7 +86,8 @@ import {
 //
 // S3 offers an IAM role only where the kind carries its setup (the
 // principal and external ID to trust); otherwise a new connection reads with
-// a key, and a stored role can be renamed but not tested.
+// a key, and a stored role can be renamed but not tested. Redshift offers
+// its IAM role the same way, beside a database user's password.
 //
 // Granola writes each note as a document, and its transcript too when
 // Transcripts is on: a choice of what to sync, not of what the key reads,
@@ -198,11 +200,15 @@ export function ConnectionForm({
                 ? stored.snowflake.tables
                 : "oracle" in stored
                   ? stored.oracle.tables
+                  : "redshift" in stored
+                    ? stored.redshift.tables
                   : "s3" in stored
                     ? stored.s3.tables
                     : undefined)) ||
       [],
-    storedKey = !!stored && "s3" in stored && "keys" in stored.s3;
+    storedKey = !!stored && "s3" in stored && "keys" in stored.s3,
+    storedPassword =
+      !!stored && "redshift" in stored && "password" in stored.redshift;
   const roleOff = !setup?.principalArn;
   const [form, setForm] = useState<Form>(() => {
       // An edit keeps the stored access, so a stored role stays one.
@@ -474,7 +480,10 @@ export function ConnectionForm({
   // app.
   const credentialRequired = !editing || (form.kind === "slack" && storedApp),
     // A role can't be tested where role access is off.
-    untestable = form.kind === "s3" && form.access === "role" && roleOff,
+    untestable =
+      (form.kind === "s3" || form.kind === "redshift") &&
+      form.access === "role" &&
+      roleOff,
     testable =
       !signingIn &&
       !slackApp &&
@@ -1257,6 +1266,16 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "redshift" && (
+          <RedshiftFields
+            form={form}
+            setup={setup}
+            editing={editing}
+            storedPassword={storedPassword}
+            keyFocus={keyFocus}
+            onChange={change}
+          />
+        )}
         {form.kind === "s3" && (
           <S3Fields
             form={form}
@@ -1587,7 +1606,11 @@ export function ConnectionForm({
                 : untestable
                   ? "use an access key and test the connection."
                   : "test the connection."
-              : "enter the password and test the connection."}
+              : form.kind === "redshift" && form.access === "role"
+                ? untestable
+                  ? "use a database user and test the connection."
+                  : "test the connection."
+                : "enter the password and test the connection."}
           </p>
         )}
         {signingIn && (

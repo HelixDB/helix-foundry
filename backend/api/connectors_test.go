@@ -1148,7 +1148,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "oracle"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "oracle", "redshift"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
@@ -1338,6 +1338,62 @@ func TestOracleConnectorConfig(t *testing.T) {
 	b, _ := targeted.Target(prepared)
 	if a == b {
 		t.Fatalf("another host has the same target %s", a)
+	}
+}
+
+// A Redshift connector stores its endpoint, database, schema, scope,
+// cursor columns and either its user or its role; the password, kept byte
+// for byte, never comes back, and a role has none.
+func TestRedshiftConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{},
+		connector.S3Options{RoleARN: "arn:aws:iam::111122223333:role/example-foundry-connector"}, connector.EventsOptions{})
+	in := &foundryv1.RedshiftConnectorConfig{
+		Host: "sales.c1abc2.us-west-2.redshift.amazonaws.com", Port: 5439, Database: "dev", Schema: "sales",
+		Tables: []string{"orders"}, CursorColumns: map[string]string{"orders": "updated_at"},
+		Auth: &foundryv1.RedshiftConnectorConfig_Password{Password: &foundryv1.RedshiftPasswordAuth{User: "foundry_reader", Password: " pw "}},
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Redshift{Redshift: in}})
+	if err != nil || kind.Name() != "redshift" || kind.DisplayName() != "Amazon Redshift" || secretless || src.Secret != " pw " {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("redshift", settings)
+	want := proto.Clone(in).(*foundryv1.RedshiftConnectorConfig)
+	want.GetPassword().Password = ""
+	if err != nil || !proto.Equal(got.GetRedshift(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if kind.Hint(src.Secret) != "password set" {
+		t.Fatal(kind.Hint(src.Secret))
+	}
+
+	role := proto.Clone(in).(*foundryv1.RedshiftConnectorConfig)
+	role.Auth = &foundryv1.RedshiftConnectorConfig_Role{Role: &foundryv1.RedshiftRoleAuth{RoleArn: "arn:aws:iam::222222222222:role/helix-foundry"}}
+	kind, src, secretless, err = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Redshift{Redshift: role}})
+	if err != nil || !secretless || src.Secret != "" {
+		t.Fatalf("source = (%s, %v, %v)", src.Settings, secretless, err)
+	}
+	if settings, err = kind.Prepare(src); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = configToProto("redshift", settings); err != nil || !proto.Equal(got.GetRedshift(), role) || kind.Hint("") != "IAM role" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	// The same server with another user keeps its target; another host moves it.
+	targeted := kind.(connector.Targeted)
+	a, _ := targeted.Target(settings)
+	moved := proto.Clone(in).(*foundryv1.RedshiftConnectorConfig)
+	moved.Host = "other.c1abc2.us-west-2.redshift.amazonaws.com"
+	_, src, _, _ = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Redshift{Redshift: moved}})
+	prepared, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := targeted.Target(prepared); a == b {
+		t.Fatal("another host has the same target")
 	}
 }
 

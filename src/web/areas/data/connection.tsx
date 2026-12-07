@@ -445,6 +445,30 @@ function details(
       },
     );
   }
+  if (config && "redshift" in config) {
+    const r = config.redshift,
+      cursors = Object.entries(r.cursorColumns || {});
+    items.push(
+      { label: "Endpoint", value: r.host, mono: true },
+      { label: "Port", value: String(r.port || 5439), mono: true },
+      { label: "Database", value: r.database, mono: true },
+      { label: "Schema", value: r.schema || "public", mono: true },
+      "role" in r
+        ? { label: "IAM role", value: r.role.roleArn, mono: true }
+        : { label: "User", value: r.password.user, mono: true },
+      {
+        label: "Tables",
+        value: r.tables?.length ? r.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+      { label: "Encryption", value: "TLS, verified against Amazon’s CAs" },
+    );
+  }
   items.push({
     label: "Created",
     value: c.createdAt && formatDate(c.createdAt),
@@ -955,10 +979,13 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
         !isGatewaySource(c.kind) && (
           <Modal title={`Edit ${name}`} onClose={() => setEditing(null)}>
             <div className="pad connection-dialog">
-              {/* The kind's S3 setup decides the form's access choices, and
-                Slack's whether it may read through Helix's app, so those
-                forms wait for the kinds. */}
-              {(c.kind !== "s3" && c.kind !== "slack") || kinds.data ? (
+              {/* The kind's S3 setup decides the form's access choices (S3's
+                and Redshift's), and Slack's whether it may read through
+                Helix's app, so those forms wait for the kinds. */}
+              {(c.kind !== "s3" &&
+                c.kind !== "redshift" &&
+                c.kind !== "slack") ||
+              kinds.data ? (
                 <ConnectionForm
                   kind={c.kind}
                   connector={c}
