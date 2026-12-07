@@ -42,6 +42,7 @@ import {
   type PreviewCue,
   type PreviewIntent,
 } from "./page-preview-model";
+import { usePreviewsSetting } from "./page-preview-setting";
 import { useShell } from "./context";
 import { ChromeBoundary } from "./ErrorBoundary";
 import {
@@ -92,7 +93,9 @@ type PreviewBindings = {
  * to reach the card; so do Escape, a press or click on a link and a
  * navigation. Only
  * where a pointer hovers finely (`enabled`: not on a touch screen, in the
- * phone's drawer or while onboarding). Every section previews, the one open
+ * phone's drawer or while onboarding), unless this browser turned them off
+ * in Settings › Appearance (usePreviewsSetting); without them the rail's
+ * links have their titles back. Every section previews, the one open
  * too: its link may open another page of it (a new chat, the overview).
  */
 function usePagePreviews(enabled: boolean) {
@@ -430,7 +433,8 @@ export function Sidebar({
     open = onboarding || rail ? undefined : section && sectionSidebars[section],
     extra = open && (!open.shows || open.shows(pathname)) ? open : undefined,
     hovers = useMedia("(hover: hover) and (pointer: fine)"),
-    previews = usePagePreviews(hovers && !onClose && !onboarding);
+    [previewsOn] = usePreviewsSetting(),
+    previews = usePagePreviews(previewsOn && hovers && !onClose && !onboarding);
   const close = onClose && (
     <button
       type="button"

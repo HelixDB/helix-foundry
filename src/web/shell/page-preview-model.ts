@@ -198,3 +198,20 @@ export function previewNavigator(
     replace: follow,
   };
 }
+
+/**
+ * Where this browser keeps whether the sidebar shows page previews
+ * (Settings › Appearance): on unless it holds "off".
+ */
+export const PREVIEWS_KEY = "foundry.sidebar.previews";
+
+/**
+ * A stored value as the setting: only "off" turns previews off, so a
+ * browser that never chose, or whose storage is blocked, shows them.
+ *
+ * @example
+ * parsePreviews(null); // true
+ * parsePreviews("off"); // false
+ */
+export const parsePreviews = (raw: string | null | undefined): boolean =>
+  raw !== "off";

@@ -5,13 +5,14 @@ import { workspacePaths } from "./paths";
 
 // Workspace owns the Settings section. Settings' pages are not
 // listed in the sidebar (Settings sits in its footer); the command palette
-// finds them by name. A local build has no Members, Access, Plan & billing,
-// People enrichment or Sharing (public dashboard links). Slack is the
-// Connectors section's (/data/slack).
+// finds them by name. Appearance is every role's, in every build. A local
+// build has no Members, Access, Plan & billing, People enrichment or Sharing
+// (public dashboard links). Slack is the Connectors section's (/data/slack).
 export const workspaceShell: AreaShell = {
   subnav: {
     settings: [
       { to: workspacePaths.settings(), label: "General", end: true },
+      { to: workspacePaths.settings("appearance"), label: "Appearance" },
       { to: workspacePaths.settings("ai"), label: "AI models" },
       ...(LOCAL
         ? []

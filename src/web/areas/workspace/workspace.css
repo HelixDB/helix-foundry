@@ -25,6 +25,32 @@
   text-underline-offset: 2px;
 }
 
+/* Appearance: the font cards, each set in the face it offers (Geist's
+   variables are on <html> even while the tokens name Helix Mono). */
+.wk-appearance {
+  justify-items: stretch;
+}
+.wk-appearance .choice-options {
+  margin-bottom: 0;
+}
+.wk-font-card--helix-mono {
+  font-family:
+    var(--font-helix-mono), ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+.wk-font-card--geist {
+  font-family:
+    var(--font-geist-sans),
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+}
+.wk-font-sample {
+  font-size: var(--hf-text-2xl);
+  line-height: 1;
+  color: var(--hf-text-2);
+}
+
 /* AI models: helix-foundry's provider cards (minimal.css choice-options
    provider-options), then the chosen kind's fields at full width. */
 .wk-ai-form {

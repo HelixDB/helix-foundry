@@ -4,6 +4,7 @@
 // /settings is General; the other tabs are pages of their own, because the
 // WFE's Foundry billing return URL is https://<host>/settings/billing.
 export type SettingsTab =
+  | "appearance"
   | "ai"
   | "members"
   | "access"

@@ -20,6 +20,7 @@ import { NotFound } from "../../shell/ErrorBoundary";
 import { canManage, useWorkspace } from "../../ui";
 import { AccessTab } from "./access";
 import { AiTab } from "./ai";
+import { AppearanceTab } from "./appearance";
 import { BillingTab } from "./billing";
 import { EnrichmentTab } from "./enrichment";
 import { publicLinks } from "../dashboards/public-links";
@@ -88,6 +89,8 @@ function GeneralTab() {
 type Tab = "general" | SettingsTab;
 const tabs: { id: Tab; label: string }[] = [
   { id: "general", label: "General" },
+  // How Foundry looks in this browser: every role's, in every build.
+  { id: "appearance", label: "Appearance" },
   { id: "ai", label: "AI models" },
   // A local build has no team, access, billing or People enrichment (its
   // lookups are a hosted service's). Its Slack goes through Helix's relay.
@@ -145,6 +148,8 @@ function SettingsPage({ tab }: { tab: Tab }) {
       >
         {tab === "general" ? (
           <GeneralTab />
+        ) : tab === "appearance" ? (
+          <AppearanceTab />
         ) : tab === "ai" ? (
           <AiTab />
         ) : tab === "members" ? (
@@ -165,11 +170,12 @@ function SettingsPage({ tab }: { tab: Tab }) {
   );
 }
 
-// /settings, /settings/ai, /settings/members, /settings/access,
-// /settings/apps where the build offers connected apps,
+// /settings, /settings/appearance, /settings/ai, /settings/members,
+// /settings/access, /settings/apps where the build offers connected apps,
 // /settings/billing (where Stripe Checkout returns) and
 // /settings/enrichment, and /settings/sharing where the build has public
-// dashboard links; only /settings and /settings/ai in a local build.
+// dashboard links; only /settings, /settings/appearance and /settings/ai in
+// a local build.
 // /settings/slack, where Helix sends a local install back from linking it
 // (the relay's redirect, which hosted Helix checks) and Slack's install
 // returns without a return path, is Founder in Slack's page, /data/slack.
@@ -177,6 +183,7 @@ export function SettingsRoutes() {
   return (
     <Routes>
       <Route index element={<SettingsPage tab="general" />} />
+      <Route path="appearance" element={<SettingsPage tab="appearance" />} />
       <Route path="ai" element={<SettingsPage tab="ai" />} />
       {!LOCAL && (
         <>
