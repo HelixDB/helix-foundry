@@ -652,11 +652,16 @@ test("connects Microsoft Teams through a Microsoft 365 app's Teams package", asy
   await openPicker(page);
   await dialog(page).getByRole("button", { name: "Microsoft Teams" }).click();
   await expect(dialog(page)).toHaveAttribute("aria-label", "Microsoft Teams");
-  const teams = dialog(page).getByRole("checkbox", { name: /Microsoft Teams/ });
+  const teamsSwitch = page.getByRole("checkbox", { name: /Microsoft Teams/ }),
+    teams = dialog(page).locator(teamsSwitch);
+  // The switch's row, the last above Connection options.
+  const teamsRow = () =>
+    dialog(page).locator(".selection-row").filter({ has: teamsSwitch });
   await expect(teams).toBeChecked();
   await dialog(page).getByRole("button", { name: "← All sources" }).click();
   await dialog(page).getByRole("button", { name: "Microsoft 365" }).click();
   await expect(teams).not.toBeChecked();
+  await expect(teamsRow()).toHaveCSS("border-bottom-width", "0px");
   // add=teams is the same form.
   await page.goto("/data?add=teams");
   await expect(dialog(page)).toHaveAttribute("aria-label", "Microsoft Teams");
@@ -704,11 +709,32 @@ test("connects Microsoft Teams through a Microsoft 365 app's Teams package", asy
     /isn't in team Support/,
     /isn't in private or shared channel Sales › #Deals/,
   ]);
-  await secretField.fill(secret());
-  await test();
+  // Its tables are the Microsoft 365 ones, then Teams': the list scrolls
+  // to them.
   const objects = dialog(page).getByRole("group", {
     name: "Microsoft 365 objects this key can read",
   });
+  const names = objects.locator(
+    ".table-selection > [role=listitem] .checkbox > span",
+  );
+  await expect(names).toHaveCount(13);
+  for (const table of [
+    "teams",
+    "team_members",
+    "channels",
+    "channel_members",
+    "messages",
+    "channel_days",
+  ]) {
+    const row = names.filter({ hasText: new RegExp(`^${table}Key`) });
+    await expect(row).toHaveCount(1);
+    await row.scrollIntoViewIfNeeded();
+    await expect(row).toBeInViewport();
+  }
+  // No empty band between the last switch and Connection options: one rule.
+  await expect(teamsRow()).toHaveCSS("border-bottom-width", "0px");
+  await secretField.fill(secret());
+  await test();
   await expect(objects).toContainText("channel_days");
   await expect(objects).toContainText("team_members");
   await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
