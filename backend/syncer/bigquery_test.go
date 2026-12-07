@@ -86,7 +86,7 @@ func (p *bigqueryProject) serve(t *testing.T) string {
 			rows = []any{row("1796119200000000", "2026-12-01T00:00:00")}
 		case strings.HasPrefix(q, "SELECT CAST(MAX("):
 			fields, rows = text("max"), []any{row(strconv.Itoa(p.orders))}
-		case strings.HasSuffix(q, "WHERE `id` > @after"):
+		case strings.HasSuffix(q, "WHERE `id` > CAST(@after AS INT64)"):
 			after, _ := strconv.Atoi(body.Params[0].Value["value"])
 			orders(after)
 		case q == "SELECT `id`, `total` FROM `acme-foundry`.`sales`.`orders`":

@@ -97,8 +97,10 @@ var (
 )
 
 // bigqueryParamOf is a cursor's After as the query parameter its column
-// is compared with, in the forms BigQuery's own clients send; ok is false
-// for a value no cursor of kind holds.
+// is compared with, in the forms BigQuery's own clients send, of the type
+// the column is; ok is false for a value no cursor of kind holds. The
+// parameter goes as a STRING the query casts to that type (bigqueryAfter),
+// which BigQuery folds to a constant, so it still prunes partitions.
 func bigqueryParamOf(kind, after string) (bigqueryParam, bool) {
 	switch kind {
 	case bigqueryCursorInstant:
@@ -198,11 +200,13 @@ func (k *bigqueryKind) cursorChanges(ctx context.Context, src Source, tables []T
 		case !readable:
 			w.Reset(t.Name, "cursor unreadable")
 		default:
-			op := " >= @after"
+			op := " >= "
 			if kind == bigqueryCursorInt {
-				op = " > @after"
+				op = " > "
 			}
-			if err := c.rows(ctx, bigquerySelect(c.settings.Project, t)+" WHERE "+bigqueryIdentifier(column)+op, []bigqueryParam{param},
+			after := "CAST(@after AS " + param.Type + ")"
+			param.Type = "STRING"
+			if err := c.rows(ctx, bigquerySelect(c.settings.Project, t)+" WHERE "+bigqueryIdentifier(column)+op+after, []bigqueryParam{param},
 				func(row []byte) error { return w.UpsertJSON(t.Name, row) }); err != nil {
 				return nil, fmt.Errorf("read changed rows of %s: %w", t.Name, err)
 			}

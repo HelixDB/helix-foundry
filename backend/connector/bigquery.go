@@ -1027,6 +1027,9 @@ func (c *bigqueryClient) warnings(ctx context.Context, d *Discovery, extra map[s
 			total += scanned[t.Name]
 		}
 		w := fmt.Sprintf("%d tables have no cursor column, so every sync reads them in full, at most every %s", len(full), bigqueryMinInterval)
+		if len(full) == 1 {
+			w = fmt.Sprintf("1 table has no cursor column, so every sync reads it in full, at most every %s", bigqueryMinInterval)
+		}
 		if total > 0 {
 			w += fmt.Sprintf(", and each full read scans about %s in project %s (on-demand: $6.25 per TiB)", FormatBytes(total), s.Project)
 		}

@@ -400,9 +400,12 @@ func bqMatch(table *bqTable, row []any, where string, req bqRequest) bool {
 		return true
 	}
 	p := req.QueryParameters[0]
+	if p.ParameterType["type"] != "STRING" {
+		panic("a cursor parameter goes as a STRING")
+	}
 	value := row[i].(string)
 	var cmp int
-	switch p.ParameterType["type"] {
+	switch typ := strings.TrimSuffix(strings.SplitN(where, "CAST(@after AS ", 2)[1], ")"); typ {
 	case "INT64":
 		cmp = int(mustInt(value) - mustInt(p.ParamValue["value"]))
 	case "TIMESTAMP":
@@ -941,8 +944,8 @@ func TestBigQueryChanges(t *testing.T) {
 		if got := log.upserts(t, "sales.orders", "id"); len(got) != 1 || !strings.HasPrefix(got["[13]"], `{"id":13,"customer_id":2,`) {
 			t.Fatalf("upserts = %v", got)
 		}
-		if p := f.requests[len(f.requests)-1]; !strings.HasSuffix(p.Query, "WHERE `id` > @after") || p.QueryParameters[0].ParamValue["value"] != "12" ||
-			p.QueryParameters[0].ParameterType["type"] != "INT64" || p.ParameterMode != "NAMED" {
+		if p := f.requests[len(f.requests)-1]; !strings.HasSuffix(p.Query, "WHERE `id` > CAST(@after AS INT64)") || p.QueryParameters[0].ParamValue["value"] != "12" ||
+			p.QueryParameters[0].ParameterType["type"] != "STRING" || p.ParameterMode != "NAMED" {
 			t.Fatalf("change query = %+v", p)
 		}
 		again := &mysqlChangeLog{}
@@ -984,7 +987,8 @@ func TestBigQueryChanges(t *testing.T) {
 		var params []string
 		for _, req := range f.requests {
 			for _, p := range req.QueryParameters {
-				params = append(params, p.ParameterType["type"]+" "+p.ParamValue["value"])
+				_, cast, _ := strings.Cut(req.Query, "CAST(@after AS ")
+				params = append(params, strings.TrimSuffix(cast, ")")+" "+p.ParamValue["value"])
 			}
 		}
 		if !slices.Equal(params, []string{"TIMESTAMP 2026-12-07 09:58:00+00:00", "DATETIME 2026-12-06 21:58:00"}) {
@@ -1003,8 +1007,8 @@ func TestBigQueryChanges(t *testing.T) {
 		if err != nil || len(log.upserts(t, "sales.orders", "id")) != 2 || string(next) != `{"tables":{"sales.orders":{"column":"placed","after":"2026-12-06"}}}` {
 			t.Fatalf("Changes = (%s, %d, %v)", next, len(log.changes), err)
 		}
-		if p := f.requests[len(f.requests)-1].QueryParameters[0]; p.ParameterType["type"] != "DATE" || p.ParamValue["value"] != "2026-12-02" {
-			t.Fatalf("param = %+v", p)
+		if r := f.requests[len(f.requests)-1]; !strings.HasSuffix(r.Query, "WHERE `placed` >= CAST(@after AS DATE)") || r.QueryParameters[0].ParamValue["value"] != "2026-12-02" {
+			t.Fatalf("change query = %+v", r)
 		}
 	})
 
