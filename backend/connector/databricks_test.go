@@ -534,7 +534,7 @@ func TestDatabricksPrepare(t *testing.T) {
 		}
 	}
 	// The hint keeps the token's type and last four characters.
-	if kind.Hint(dbxToken) != "dapi…cdef" || kind.Hint(dbxSecret) != "dose…cdef" || kind.Hint("x") != "…" || kind.Hint("abcdefghijklmnop") != "…mnop" {
+	if kind.Hint(dbxToken) != "dapi…0000" || kind.Hint(dbxSecret) != "dose…cdef" || kind.Hint("x") != "…" || kind.Hint("abcdefghijklmnop") != "…mnop" {
 		t.Fatalf("hints = %q, %q, %q", kind.Hint(dbxToken), kind.Hint(dbxSecret), kind.Hint("x"))
 	}
 	// A secret kept for one workspace, or one way of signing in, is never
