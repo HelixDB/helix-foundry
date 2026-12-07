@@ -800,7 +800,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                       {t.name}
                     </strong>
                     <span className="dc-dataset-meta">
-                      {formatNumber(t.rowCount)} rows ·{" "}
+                      {plural(Number(t.rowCount || 0), "row")} ·{" "}
                       {plural((t.columns || []).length, "column")}
                     </span>
                     <span className="dc-dataset-meta dc-dataset-keys">

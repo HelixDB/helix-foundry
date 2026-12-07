@@ -535,7 +535,7 @@ function ConnectorItem({
                       ? `${plural(rowTotal(c), "piece")}${refreshed ? ` · synced ${relative(refreshed)}` : ""}`
                       : "Pieces appear after their first sync"
                     : all.length
-                      ? `${plural(all.length, "table")} · ${number(rowTotal(c))} records${refreshed ? ` · synced ${relative(refreshed)}` : ""}`
+                      ? `${plural(all.length, "table")} · ${plural(rowTotal(c), "record")}${refreshed ? ` · synced ${relative(refreshed)}` : ""}`
                       : live
                         ? "Copying tables…"
                         : "Tables appear after the first sync"
@@ -618,7 +618,7 @@ function TableItem({
         <Link
           to={paths.syncedTable(connectorId, t.name)}
           className="dt-link"
-          title={`${t.name}\n${rows} rows`}
+          title={`${t.name}\n${plural(Number(t.rowCount || 0), "row")}`}
           tabIndex={-1}
         >
           {t.name}

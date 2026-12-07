@@ -13,7 +13,6 @@ import {
   SkeletonText,
   Tag,
   connectorLabel,
-  formatNumber,
   formatRelative,
   plural,
 } from "../../kit";
@@ -226,7 +225,7 @@ export function SyncedTablePage({
           </Panel>
           <Panel title="Snapshot">
             <p className="muted small">
-              {formatNumber(t.rowCount)} rows
+              {plural(Number(t.rowCount || 0), "row")}
               {t.syncedAt && `, synced ${formatRelative(t.syncedAt)}`}.{" "}
               <Link to={paths.connection(c.id)}>See recent syncs</Link>
             </p>
