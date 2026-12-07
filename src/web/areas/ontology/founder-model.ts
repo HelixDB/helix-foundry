@@ -43,6 +43,9 @@ export function founderView(params: URLSearchParams): FounderView {
   return chat ? { kind: "chat", id: chat } : { kind: "new" };
 }
 
+/** Where Founder's page shows a thread to the side of its own. */
+export const SIDE_BY_SIDE = "(min-width: 1100px)";
+
 /**
  * The thread open to the side of the main pane (`?side=`), unless it is the
  * main pane's own chat.

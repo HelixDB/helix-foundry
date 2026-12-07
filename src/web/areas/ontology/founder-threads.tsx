@@ -42,6 +42,7 @@ import { readAccess } from "../workspace/access-model";
 import { AskThreads } from "./ask-threads";
 import { askOntologyId, threadGroups, threadsOf } from "./ask-model";
 import {
+  SIDE_BY_SIDE,
   founderParams,
   founderSide,
   founderThreads,
@@ -77,9 +78,6 @@ export function AskSidebar({ onNavigate }: { onNavigate?: () => void }) {
     <AskThreads onNavigate={onNavigate} />
   );
 }
-
-/** Where Founder's page shows two threads side by side. */
-export const SIDE_BY_SIDE = "(min-width: 1100px)";
 
 /** A thread's row, as its context menu and delete confirmation name it. */
 type Row = { id: string; title: string };

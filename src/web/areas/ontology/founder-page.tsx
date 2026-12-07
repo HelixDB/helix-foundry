@@ -22,13 +22,13 @@ import { AskPage, ChatBar, ThreadView } from "./ask";
 import { askSuggestions, threadsOf } from "./ask-model";
 import { AskStart, asksInOneClick } from "./ask-start";
 import {
+  SIDE_BY_SIDE,
   founderParams,
   founderSide,
   founderView,
   type FounderOpen,
 } from "./founder-model";
 import { FounderSuggestions } from "./founder-suggestions";
-import { SIDE_BY_SIDE } from "./founder-threads";
 import {
   LoadNotice,
   LoadPicker,
