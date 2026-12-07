@@ -148,6 +148,7 @@ describe("connector kinds", () => {
       "microsoft365:true",
       "events:true",
       "sharepoint_server:true",
+      "redshift:true",
     ]);
     expect(kinds(GLOBEX)).toEqual([
       "stripe:true",
@@ -172,6 +173,7 @@ describe("connector kinds", () => {
       "microsoft365:true",
       "events:true",
       "sharepoint_server:true",
+      "redshift:false",
     ]);
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
     expect(kinds(GLOBEX)).toEqual(
@@ -208,6 +210,12 @@ describe("connector kinds", () => {
           "arn:aws:iam::000000000000:role/helix-mock-foundry-connector",
         externalId: "helix-foundry-ws_acme",
       },
+      // Redshift's roles trust the same principal, with the same ID.
+      redshift: {
+        principalArn:
+          "arn:aws:iam::000000000000:role/helix-mock-foundry-connector",
+        externalId: "helix-foundry-ws_acme",
+      },
     });
     // Each workspace has its own external ID.
     expect(setups(GLOBEX).s3).toMatchObject({
@@ -215,6 +223,7 @@ describe("connector kinds", () => {
     });
     Object.assign(config, { s3RoleAccess: false });
     expect(setups(ACME).s3).toBeUndefined();
+    expect(setups(ACME).redshift).toBeUndefined();
     // A reset turns it back on.
     resetState();
     expect(setups(ACME).s3).toBeDefined();
@@ -1955,6 +1964,144 @@ describe("testing and creating", () => {
       refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: sf() }))
         .message,
     ).toBe("Snowflake connectors need Foundry Pro");
+  });
+
+  // Redshift reads the Shop database's public schema with its own checks:
+  // a pasted endpoint, names folded as Redshift folds them, a password or an
+  // IAM role (the s3 kind's setup), and its words for each trigger.
+  it("tests an Amazon Redshift database with its checks and triggers", () => {
+    const host =
+      "analytics.123456789012.us-west-1.redshift-serverless.amazonaws.com";
+    const rs = (extra: object = {}) => ({
+      redshift: {
+        host,
+        database: "dev",
+        password: { user: "foundry_reader", password: "Secret-pw1" },
+        ...extra,
+      },
+    });
+    const role = (roleArn: string, extra: object = {}) =>
+      rs({ password: undefined, role: { roleArn }, ...extra });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(rs({ host: "" })).message).toMatch(/^enter the endpoint/);
+    expect(test(rs({ host: `${host}:5440`, port: 5439 })).message).toBe(
+      "the endpoint names port 5440 but the port is 5439; keep one",
+    );
+    expect(test(rs({ database: "" })).message).toBe(
+      "enter the database name, like dev",
+    );
+    expect(
+      test(rs({ role: { roleArn: "arn:aws:iam::222222222222:role/x" } }))
+        .message,
+    ).toBe("choose a database user with a password, or an IAM role");
+    expect(
+      test(rs({ password: { user: "foundry_reader", password: "" } })).message,
+    ).toBe("enter the database user's password");
+    expect(
+      test(
+        role("arn:aws:iam::222222222222:role/helix-foundry", {
+          host: "warehouse.acme.com",
+        }),
+      ).message,
+    ).toMatch(/needs the cluster's or workgroup's own endpoint/);
+    expect(
+      test(rs({ password: { user: "foundry_reader", password: "bad-pw" } })),
+    ).toEqual({
+      status: 400,
+      message:
+        "Redshift refused the sign-in; check the user and password, then test again",
+    });
+    expect(test(rs({ database: "missing_db" })).message).toBe(
+      "database missing_db does not exist on this cluster or workgroup; check its name",
+    );
+    expect(
+      test(rs({ host: "closed.c1.us-west-1.redshift.amazonaws.com" })).message,
+    ).toBe(
+      "could not connect to closed.c1.us-west-1.redshift.amazonaws.com:5439; check the endpoint and port, that the cluster or workgroup is publicly accessible, and that its security group allows Helix's address",
+    );
+    expect(test(rs({ schema: "Finance" })).message).toBe(
+      'schema finance has no tables "foundry_reader" can see; check the schema\'s name, then GRANT USAGE ON SCHEMA "finance" TO "foundry_reader"',
+    );
+    expect(
+      test(role("arn:aws:iam::222222222222:role/untrusted")).message,
+    ).toMatch(/^Helix could not assume the role/);
+    expect(test(role("arn:aws:iam::222222222222:role/open")).message).toBe(
+      "your role's trust policy must require external ID helix-foundry-ws_acme; Helix won't use a role that doesn't",
+    );
+    expect(test(role("arn:aws:iam::222222222222:role/nocreds")).message).toBe(
+      "the role may not get database credentials; allow redshift-serverless:GetCredentials on arn:aws:redshift-serverless:us-west-1:123456789012:workgroup/*",
+    );
+    expect(
+      test(rs({ cursorColumns: { orders: "status" }, tables: ["orders"] }))
+        .message,
+    ).toBe(
+      "cursor column status of table orders is character varying(256); choose a timestamp, date or integer column",
+    );
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: rs({ host: `jdbc:redshift://${host.toUpperCase()}:5439/dev` }),
+      }),
+    );
+    expect(tested.discovery.tables.map((t: any) => t.name)).toContain("orders");
+    expect(
+      tested.discovery.tables.find((t: any) => t.name === "orders").columns,
+    ).toContainEqual({
+      name: "account_id",
+      type: "character(36)",
+      nullable: false,
+    });
+    expect(tested.config).toEqual({
+      redshift: {
+        host,
+        port: 5439,
+        database: "dev",
+        schema: "public",
+        tables: [],
+        cursorColumns: {},
+        password: { user: "foundry_reader", password: "" },
+      },
+    });
+    expect(JSON.stringify(tested)).not.toContain("Secret-pw1");
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Warehouse",
+        config: role("arn:aws:iam::222222222222:role/helix-foundry", {
+          tables: ["Orders"],
+          cursorColumns: { ORDERS: "Placed_At" },
+        }),
+      }),
+    ).connector;
+    expect(created.config.redshift).toMatchObject({
+      tables: ["orders"],
+      cursorColumns: { orders: "placed_at" },
+      role: { roleArn: "arn:aws:iam::222222222222:role/helix-foundry" },
+    });
+    expect(created.config.redshift.password).toBeUndefined();
+    expect(created.secretHint).toBe("IAM role");
+    expect(
+      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: rs() }))
+        .message,
+    ).toBe("Amazon Redshift connectors need Foundry Pro");
+    // A password is kept on an edit only for the same endpoint and port.
+    const withPassword = create(rs(), "Warehouse 2");
+    const edit = (config: unknown) =>
+      call("PATCH", `${base()}/connectors/${withPassword.id}`, { config });
+    expect(
+      edit(rs({ password: { user: "foundry_reader", password: "" } })).status,
+    ).toBe(200);
+    expect(
+      refusal(
+        edit(
+          rs({
+            host: "other.123456789012.us-west-1.redshift-serverless.amazonaws.com",
+            password: { user: "foundry_reader", password: "" },
+          }),
+        ),
+      ).message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
   });
 
   it("tests a SQL Server database with its defaults and triggers", () => {
