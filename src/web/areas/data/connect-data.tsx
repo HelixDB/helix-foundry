@@ -101,12 +101,20 @@ const appChoices: [ConnectorKindName, string, string][] = [
     "SharePoint and OneDrive files, lists, people and groups",
   ],
 ];
+// Databases a team runs its app on, then (providerChoices) the hosted
+// services of PostgreSQL and MySQL; warehouses and BI models apart, so
+// neither group is a wall of cards.
 const databaseChoices: [ConnectorKindName, string, string][] = [
   ["postgres", "PostgreSQL", "Import tables from your database."],
   ["mysql", "MySQL", "Import tables from your database."],
   ["sqlserver", "SQL Server", "Import tables from SQL Server or Azure SQL."],
-  ["snowflake", "Snowflake", "Import tables from a Snowflake database."],
   ["oracle", "Oracle", "Import tables from Oracle or Autonomous Database."],
+  ["sap_hana", "SAP HANA", "Import tables from SAP HANA or SAP HANA Cloud."],
+  ["mongodb", "MongoDB", "Import collections from MongoDB or MongoDB Atlas."],
+];
+const warehouseChoices: [ConnectorKindName, string, string][] = [
+  ["snowflake", "Snowflake", "Import tables from a Snowflake database."],
+  ["bigquery", "BigQuery", "Import tables from BigQuery datasets."],
   [
     "redshift",
     "Amazon Redshift",
@@ -117,14 +125,11 @@ const databaseChoices: [ConnectorKindName, string, string][] = [
     "Databricks",
     "Import Unity Catalog tables through a SQL warehouse.",
   ],
-  ["sap_hana", "SAP HANA", "Import tables from SAP HANA or SAP HANA Cloud."],
-  ["bigquery", "BigQuery", "Import tables from BigQuery datasets."],
   [
     "clickhouse",
     "ClickHouse",
     "Import tables from ClickHouse or ClickHouse Cloud.",
   ],
-  ["mongodb", "MongoDB", "Import collections from MongoDB or MongoDB Atlas."],
   ["powerbi", "Power BI", "Import tables from Power BI semantic models."],
 ];
 const providerChoices = Object.keys(DATABASE_PROVIDERS) as DatabaseProvider[];
@@ -155,7 +160,13 @@ const agentChoices: [ConnectorKindName, string, string][] = [
   ],
 ];
 const titles = Object.fromEntries(
-  [...appChoices, ...databaseChoices, ...fileChoices, ...agentChoices].map(
+  [
+    ...appChoices,
+    ...databaseChoices,
+    ...warehouseChoices,
+    ...fileChoices,
+    ...agentChoices,
+  ].map(
     ([kind, title]) => [kind, title],
   ),
 ) as Record<ConnectorKindName, string>;
@@ -587,6 +598,21 @@ export function ConnectData({
               {cards(databaseChoices)}
               {providerCards}
             </div>
+            {warehouseChoices.some(([value]) => offered.has(value)) && (
+              <>
+                <hr className="connection-divider" />
+                <p className="setup-intro" id="warehouse-sources-label">
+                  Or connect a warehouse or BI model
+                </p>
+                <div
+                  className="connection-options choice-options"
+                  role="group"
+                  aria-labelledby="warehouse-sources-label"
+                >
+                  {cards(warehouseChoices)}
+                </div>
+              </>
+            )}
             <hr className="connection-divider" />
             <p className="setup-intro" id="file-sources-label">
               Or read files
