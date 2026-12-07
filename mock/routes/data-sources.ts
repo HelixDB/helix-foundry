@@ -13,6 +13,7 @@ import type {
   S3ConnectorConfig,
   S3ConnectorSetup,
   SnowflakeConnectorConfig,
+  MongoDBConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -164,6 +165,7 @@ export const kinds: MockKind[] = [
   { name: "s3", displayName: "Amazon S3", requiresPro: true },
   { name: "sqlserver", displayName: "SQL Server", requiresPro: true },
   { name: "snowflake", displayName: "Snowflake", requiresPro: true },
+  { name: "mongodb", displayName: "MongoDB", requiresPro: true },
   { name: "salesforce", displayName: "Salesforce", requiresPro: false },
   { name: "atlassian", displayName: "Atlassian", requiresPro: false },
   { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
@@ -4308,6 +4310,342 @@ function discoverSnowflake(
   };
 }
 
+// ---------------------------------------------------------------- MongoDB
+
+// The Shop database as MongoDB holds it (connector/mongodb.go): collections
+// keyed by _id, their columns a sample's top-level fields typed by
+// MongoDB's $type names, orders' status widened to text, and a view the
+// kind doesn't read.
+type MongoCollection = {
+  name: string;
+  columns: ConnectorColumn[];
+  rows: number;
+  preview: Record<string, unknown>[];
+};
+const mongoShop: MongoCollection[] = [
+  {
+    name: "customers",
+    columns: [
+      { name: "_id", type: "objectId" },
+      { name: "name", type: "string" },
+      { name: "email", type: "string" },
+      { name: "plan", type: "string" },
+      { name: "address", type: "object", nullable: true },
+      { name: "tags", type: "array", nullable: true },
+      { name: "createdAt", type: "date" },
+      { name: "updatedAt", type: "date" },
+    ],
+    rows: 412,
+    preview: [
+      {
+        _id: "65f0c0ffee0000000000a001",
+        name: "Globex",
+        email: "billing@globex.example",
+        plan: "pro",
+        address: { city: "Springfield", country: "US" },
+        tags: ["b2b"],
+        createdAt: "2026-03-02T10:15:00.000Z",
+        updatedAt: "2026-11-30T08:00:00.000Z",
+      },
+    ],
+  },
+  {
+    name: "orders",
+    columns: [
+      { name: "_id", type: "objectId" },
+      { name: "customerId", type: "objectId" },
+      { name: "status", type: "string" },
+      { name: "total", type: "decimal" },
+      { name: "items", type: "array" },
+      { name: "placedAt", type: "date" },
+      { name: "updatedAt", type: "date" },
+    ],
+    rows: 9604,
+    preview: [
+      {
+        _id: "65f0c0ffee0000000000b001",
+        customerId: "65f0c0ffee0000000000a001",
+        status: "paid",
+        total: "1200.50",
+        items: [{ sku: "W-1", quantity: 2 }],
+        placedAt: "2026-11-28T14:02:11.000Z",
+        updatedAt: "2026-11-28T14:05:00.000Z",
+      },
+    ],
+  },
+  {
+    name: "events",
+    columns: [
+      { name: "_id", type: "objectId" },
+      { name: "type", type: "string" },
+      { name: "customerId", type: "objectId" },
+      { name: "at", type: "date" },
+      { name: "payload", type: "object", nullable: true },
+    ],
+    rows: 22417,
+    preview: [
+      {
+        _id: "65f0c0ffee0000000000c001",
+        type: "login",
+        customerId: "65f0c0ffee0000000000a001",
+        at: "2026-12-01T09:00:00.000Z",
+        payload: { ip: "203.0.113.7" },
+      },
+    ],
+  },
+];
+
+/**
+ * A MongoDB connection string's parts as connector/mongodb.go reads them:
+ * SRV or not, its user, password (from user:password@ before the last @
+ * ahead of the options) and hosts, its database and options.
+ */
+export function mongoURI(text: string) {
+  const m = /^(mongodb(?:\+srv)?):\/\/([^?]*?)(?:\?(.*))?$/i.exec(text.trim());
+  if (!m) return undefined;
+  const [, scheme, rest, query = ""] = m;
+  const at = rest!.lastIndexOf("@"),
+    userinfo =
+      at >= 0 && !rest!.slice(0, at).split(":")[0]!.includes("/")
+        ? rest!.slice(0, at)
+        : "",
+    hostPath = userinfo ? rest!.slice(at + 1) : rest!,
+    [hosts = "", database = ""] = hostPath.split(/\/(.*)/s),
+    colon = userinfo.indexOf(":");
+  return {
+    srv: scheme!.toLowerCase() === "mongodb+srv",
+    user: decodeURIComponent(colon >= 0 ? userinfo.slice(0, colon) : userinfo),
+    password: colon >= 0 ? decodeURIComponent(userinfo.slice(colon + 1)) : "",
+    hosts: hosts
+      .toLowerCase()
+      .split(",")
+      .filter(Boolean)
+      .map((h) =>
+        scheme!.toLowerCase() === "mongodb" && !/:\d+$/.test(h)
+          ? h + ":27017"
+          : h,
+      ),
+    database,
+    options: new URLSearchParams(query),
+  };
+}
+
+// The options Foundry keeps, and those it refuses with why.
+const MONGO_KEPT = [
+  "authSource",
+  "authMechanism",
+  "replicaSet",
+  "tls",
+  "directConnection",
+  "loadBalanced",
+  "srvServiceName",
+];
+const MONGO_REFUSED: Record<string, string> = {
+  tlsinsecure:
+    "Helix always verifies the server's certificate; paste its CA certificate instead of tlsInsecure",
+  tlsallowinvalidcertificates:
+    "Helix always verifies the server's certificate; paste its CA certificate instead of tlsAllowInvalidCertificates",
+  tlscafile:
+    "Helix can't read files; paste the CA certificate in the CA field instead of tlsCAFile",
+};
+
+function prepareMongoDB(
+  raw: MongoDBConnectorConfig,
+  workspaceId: string,
+): Source | SourceError {
+  const u = mongoURI(raw.connectionString || "");
+  if (!u)
+    return invalid(
+      "enter the connection string, starting mongodb:// or mongodb+srv://",
+    );
+  if (/^<[^<>]*password[^<>]*>$/.test(u.password))
+    return invalid(
+      `replace ${u.password} in the connection string with the user's password, or take it out and enter the password below`,
+    );
+  if (!u.hosts.length) return invalid("the connection string names no host");
+  if (u.srv && (u.hosts.length > 1 || /:\d+$/.test(u.hosts[0]!)))
+    return invalid(
+      "a mongodb+srv:// host takes no port; its DNS records name them",
+    );
+  for (const [key, value] of u.options) {
+    if (MONGO_REFUSED[key.toLowerCase()])
+      return invalid(MONGO_REFUSED[key.toLowerCase()]!);
+    if (
+      key.toLowerCase() === "authmechanism" &&
+      !["SCRAM-SHA-1", "SCRAM-SHA-256", "PLAIN"].includes(value.toUpperCase())
+    )
+      return invalid(
+        `Helix signs in with a user and password (SCRAM, or PLAIN for LDAP); authMechanism ${value} isn't supported`,
+      );
+  }
+  // The password field wins over the string's.
+  const secret = raw.password || u.password;
+  if (u.user && !secret) return invalid(`enter the password of user ${u.user}`);
+  if (!u.user && secret)
+    return invalid(
+      "add the user to the connection string, as mongodb://user@host, or leave the password blank for a server without sign-in",
+    );
+  const list = (v?: string[]) => [
+    ...new Set((v || []).map((x) => x.trim()).filter(Boolean)),
+  ];
+  let databases = list(raw.databases);
+  if (!databases.length && u.database) databases = [u.database];
+  const tables = list(raw.tables);
+  for (const t of tables) {
+    const [db, coll] = [t.split(".")[0]!, t.slice(t.indexOf(".") + 1)];
+    if (!t.includes(".") || !coll)
+      return invalid(`name collection ${t} as DATABASE.COLLECTION`);
+    if (databases.length && !databases.includes(db))
+      return invalid(
+        `collection ${t} is in database ${db}, which is not chosen`,
+      );
+  }
+  const cursorFields: Record<string, string> = {};
+  for (const [table, field] of Object.entries(raw.cursorFields || {})) {
+    const t = table.trim(),
+      f = field.trim();
+    if (!t || !f) continue;
+    if (tables.length && !tables.includes(t))
+      return invalid(
+        `cursor field ${f} names collection ${t}, which is not chosen`,
+      );
+    if (/[.$]/.test(f))
+      return invalid(`cursor field ${f} of ${t}: name a top-level field`);
+    cursorFields[t] = f;
+  }
+  const sampleSize = raw.sampleSize || 1000;
+  if (sampleSize < 100 || sampleSize > 10000)
+    return invalid("the sample size must be between 100 and 10000 documents");
+  const tls = u.options.get("tls") ?? u.options.get("ssl");
+  if (raw.ca?.trim() && !(tls === "true" || (u.srv && tls !== "false")))
+    return invalid(
+      "a CA certificate needs TLS; add tls=true to the connection string",
+    );
+  // Stored without the password, with only the options Foundry reads.
+  const kept = new URLSearchParams(
+    MONGO_KEPT.flatMap((k) => {
+      const v = [...u.options].find(
+        ([key]) => key.toLowerCase() === k.toLowerCase(),
+      )?.[1];
+      return v === undefined ? [] : [[k, v] as [string, string]];
+    }),
+  ).toString();
+  const connectionString = `${u.srv ? "mongodb+srv" : "mongodb"}://${u.user ? encodeURIComponent(u.user) + "@" : ""}${u.hosts.join(",")}/${u.database}${kept ? "?" + kept : ""}`;
+  return {
+    kind: "mongodb",
+    settings: {
+      mongodb: {
+        connectionString,
+        ...(databases.length ? { databases } : {}),
+        ...(tables.length ? { tables } : {}),
+        ...(Object.keys(cursorFields).length ? { cursorFields } : {}),
+        sampleSize,
+        ...(raw.ca?.trim() ? { ca: raw.ca.trim() } : {}),
+      },
+    },
+    secret,
+    workspaceId,
+  };
+}
+
+// MongoDB's words (connector/mongodb.go): a password containing "bad" is a
+// sign-in it refuses, one containing "noread" may not read orders and events,
+// a private host is refused, a host containing "standalone" is a server
+// without change streams, a database other than shop holds nothing the user
+// can read, and orders' status holds strings and numbers, read as text.
+function discoverMongoDB(
+  s: MongoDBConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  const u = mongoURI(s.connectionString || "")!;
+  if (u.hosts.some((h) => PRIVATE_HOST.test(h)))
+    return invalid(
+      "a host of this deployment is not on the public internet; Helix can only reach public hosts (Atlas: use the public connection string, not a private endpoint's)",
+    );
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        "MongoDB refused the sign-in; check the user, the password and the authSource (the database the user was made in, usually admin), then test again",
+      ),
+      rejected: true,
+    };
+  const databases = s.databases?.length ? [...s.databases].sort() : ["shop"],
+    noread = secret.includes("noread"),
+    unavailable: string[] = [];
+  const tables: ConnectorTable[] = [];
+  for (const db of databases) {
+    if (db !== "shop") {
+      unavailable.push(
+        `${db}: no collection the user can read; check the database's name and that the user has the read role on it`,
+      );
+      continue;
+    }
+    for (const c of mongoShop) {
+      const name = `shop.${c.name}`;
+      if (s.tables?.length && !s.tables.includes(name)) continue;
+      if (noread && c.name !== "customers") {
+        unavailable.push(
+          `${name}: the user may not read it; grant it the read role on shop`,
+        );
+        continue;
+      }
+      tables.push({
+        name,
+        columns: c.columns,
+        primaryKey: ["_id"],
+        estimatedRows: String(c.rows),
+        preview: c.preview.map((r) => JSON.stringify(r)),
+      });
+    }
+    if (!s.tables?.length || s.tables.includes("shop.big_customers"))
+      unavailable.push(
+        "shop.big_customers: a view; Helix reads collections, so choose the ones it is built on",
+      );
+  }
+  for (const t of s.tables || [])
+    if (
+      !tables.some((x) => x.name === t) &&
+      !unavailable.some((x) => x.startsWith(t + ":"))
+    )
+      return invalid(
+        `collection "${t}" is not in this deployment, or the user cannot read it`,
+      );
+  for (const [t, f] of Object.entries(s.cursorFields || {})) {
+    const table = tables.find((x) => x.name === t);
+    if (!table) {
+      if (unavailable.some((x) => x.startsWith(t + ":"))) continue;
+      return invalid(
+        `cursor field ${f} names collection ${t}, which is not in this deployment`,
+      );
+    }
+    const type = table.columns?.find((c) => c.name === f)?.type;
+    if (!type)
+      return invalid(
+        `collection ${t} has no field ${f} in its sample to use as its cursor`,
+      );
+    if (!["date", "timestamp", "int", "long"].includes(type))
+      return invalid(
+        `cursor field ${f} of ${t} holds ${type}; choose a field holding dates, timestamps or integers`,
+      );
+  }
+  const standalone = u.hosts.some((h) => h.includes("standalone")),
+    warnings: string[] = [];
+  if (tables.some((t) => t.name === "shop.orders"))
+    warnings.push(
+      `in the ${s.sampleSize || 1000} documents sampled per collection, shop.orders.status holds string, int; such a field is read as text`,
+    );
+  const unfollowed = tables.filter((t) => !s.cursorFields?.[t.name]).length;
+  if (standalone && unfollowed)
+    warnings.push(
+      `this is a standalone server, which has no change streams, so ${unfollowed} collections without a cursor field are read in full on every sync: run it as a replica set, or give large collections a cursor field`,
+    );
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(warnings.length ? { warnings } : {}),
+  };
+}
+
 // ---------------------------------------------------------------- S3
 
 // The mock stamp's foundry-connector role: the one principal customers'
@@ -5139,6 +5477,8 @@ export function prepare(
     }
     case "s3":
       return prepareS3(raw, workspaceId);
+    case "mongodb":
+      return prepareMongoDB(raw, workspaceId);
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -5306,6 +5646,24 @@ export function discover(
   if ("snowflake" in s) {
     const d = discoverSnowflake(s.snowflake, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
+  }
+  // Discover decides whether change streams follow it (a deployment that
+  // isn't a standalone server), as the backend's does.
+  if ("mongodb" in s) {
+    const d = discoverMongoDB(s.mongodb, src.secret);
+    if ("code" in d) return d;
+    const standalone = mongoURI(s.mongodb.connectionString || "")!.hosts.some(
+      (h) => h.includes("standalone"),
+    );
+    return {
+      discovery: d,
+      settings: {
+        mongodb: {
+          ...s.mongodb,
+          ...(standalone ? {} : { changeStreams: true }),
+        },
+      },
+    };
   }
   const db = databaseOf(s);
   if (db) {
@@ -5652,6 +6010,8 @@ export function hint(src: Source) {
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   // An Attio token has no prefix: only its last four characters.
   if (src.kind === "attio") return keyHint(src.secret, 0);
+  if (src.kind === "mongodb")
+    return src.secret ? "password set" : "no password";
   // The public key's fingerprint, as DESC USER shows it.
   if (src.kind === "snowflake")
     return "SHA256:" + createHash("sha256").update(src.secret).digest("base64");
@@ -5713,45 +6073,49 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
   if ("posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays)
     return rowLimitFailure("events");
   const db = databaseOf(s),
-    scoped = db ?? ("snowflake" in s ? s.snowflake : undefined);
+    scoped =
+      db ??
+      ("snowflake" in s ? s.snowflake : "mongodb" in s ? s.mongodb : undefined);
   const chosen = scoped?.tables?.length ? new Set(scoped.tables) : undefined;
   const objects = db
     ? databaseTables(db)
     : "snowflake" in s
       ? snowflakeShop
-      : (
-          {
-            stripe: stripeObjects,
-            workos: workosObjects,
-            posthog: posthogObjects,
-            github: githubObjects,
-            linear: linearObjects,
-            calcom: calcomObjects,
-            granola: granolaObjects,
-            slack: slackObjects,
-            notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
-            google: googleObjects,
-            databuddy: databuddyObjects,
-            attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
-            salesforce: salesforceObjects.map((o) =>
-              object(o.name, "Id", [], o.rows),
-            ),
-            ...("atlassian" in s && {
-              atlassian: Object.values(
-                atlassianObjects(
-                  (s.atlassian.projectKeys?.length
-                    ? ATLASSIAN_PROJECTS.filter((k) =>
-                        s.atlassian.projectKeys!.includes(k),
-                      )
-                    : ATLASSIAN_PROJECTS
-                  ).length,
-                  atlassianSpaces(s.atlassian),
-                ),
-              ).flat(),
-            }),
-            microsoft365: [...m365Objects, ...m365TeamsObjects],
-          } as Partial<Record<ConnectorKindName, ApiObject[]>>
-        )[src.kind]!;
+      : "mongodb" in s
+        ? mongoShop.map((c) => object(`shop.${c.name}`, "_id", [], c.rows))
+        : (
+            {
+              stripe: stripeObjects,
+              workos: workosObjects,
+              posthog: posthogObjects,
+              github: githubObjects,
+              linear: linearObjects,
+              calcom: calcomObjects,
+              granola: granolaObjects,
+              slack: slackObjects,
+              notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
+              google: googleObjects,
+              databuddy: databuddyObjects,
+              attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
+              salesforce: salesforceObjects.map((o) =>
+                object(o.name, "Id", [], o.rows),
+              ),
+              ...("atlassian" in s && {
+                atlassian: Object.values(
+                  atlassianObjects(
+                    (s.atlassian.projectKeys?.length
+                      ? ATLASSIAN_PROJECTS.filter((k) =>
+                          s.atlassian.projectKeys!.includes(k),
+                        )
+                      : ATLASSIAN_PROJECTS
+                    ).length,
+                    atlassianSpaces(s.atlassian),
+                  ),
+                ).flat(),
+              }),
+              microsoft365: [...m365Objects, ...m365TeamsObjects],
+            } as Partial<Record<ConnectorKindName, ApiObject[]>>
+          )[src.kind]!;
   // Slack's history is what its days hold: two messages each (a fed day
   // its own), as history lists them (a thread's reply is no row), and none
   // (nor members) where

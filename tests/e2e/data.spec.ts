@@ -1034,6 +1034,82 @@ test("connects Snowflake with a key pair and a cursor column, warning of full re
   for (const body of bodies) expect(body).not.toContain("e2eSnowflakeSecret");
 });
 
+test("connects MongoDB from a connection string, keeping its password apart", async ({
+  page,
+}) => {
+  const uri = (password: string) =>
+    `mongodb+srv://foundry:${password}@cluster0.abcde.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`;
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await dialog(page)
+    .getByRole("button", { name: "MongoDB", exact: true })
+    .click();
+  await expect(dialog(page)).toHaveAttribute("aria-label", "MongoDB");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Database & Network Access");
+  await expect(guide).toContainText("Add New Database User");
+  await expect(guide).toContainText('roles: [{ role: "read", db: "app" }]');
+  const connection = form.getByLabel("Connection string", { exact: true });
+  await connection.fill(uri("badMongoSecret"));
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "MongoDB refused the sign-in",
+  );
+  await connection.fill(uri("e2eMongoSecret"));
+  await form
+    .getByLabel("Databases (optional)", { exact: true })
+    .fill("shop, crm");
+  await form.getByText("Connection options").click();
+  await form
+    .getByLabel("Cursor fields (optional)", { exact: true })
+    .fill("shop.orders updatedAt");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "crm: no collection the user can read; check the database's name and that the user has the read role on it",
+    "shop.big_customers: a view; Helix reads collections, so choose the ones it is built on",
+  ]);
+  await expect(form).toContainText(
+    "shop.orders.status holds string, int; such a field is read as text",
+  );
+  // A collection's sampled columns and first documents.
+  const orders = form.locator(".selection-row", { hasText: "shop.orders" });
+  await orders.getByText("Columns and preview").click();
+  await expect(
+    orders.getByRole("list", { name: "shop.orders columns" }),
+  ).toContainText("decimal");
+  await expect(
+    orders.getByRole("table", { name: "shop.orders preview" }),
+  ).toContainText("1200.50");
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^shop\.orders/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "cluster0.abcde.mongodb.net" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "foundry@cluster0.abcde.mongodb.net · shop, crm",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByText("Change streams, where the plan reads"),
+  ).toBeVisible();
+  await expect(
+    page.getByText("mongodb+srv://foundry@cluster0.abcde.mongodb.net/"),
+  ).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain("e2eMongoSecret");
+});
+
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
   page,
 }) => {

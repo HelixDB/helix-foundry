@@ -35,6 +35,7 @@ const logoFiles: Record<string, string> = {
   supabase: "supabase",
   sqlserver: "sqlserver",
   snowflake: "snowflake",
+  mongodb: "mongodb",
   salesforce: "salesforce",
   atlassian: "atlassian",
 };
@@ -65,6 +66,7 @@ const labels: Record<string, string> = {
   pipeline: "Pipeline output",
   sqlserver: "SQL Server",
   snowflake: "Snowflake",
+  mongodb: "MongoDB",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -94,6 +96,8 @@ const aliases: Record<string, string> = {
   "ingestion api": "api",
   "microsoft sql server": "sqlserver",
   mssql: "sqlserver",
+  "mongodb atlas": "mongodb",
+  mongo: "mongodb",
 };
 
 // Logos drawn for light backgrounds that have a variant for dark ones,

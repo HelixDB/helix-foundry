@@ -405,6 +405,39 @@ function details(
       },
     );
   }
+  if (config && "mongodb" in config) {
+    const m = config.mongodb,
+      fields = Object.entries(m.cursorFields || {});
+    items.push(
+      // Stored without its password.
+      { label: "Connection string", value: m.connectionString, mono: true },
+      {
+        label: "Databases",
+        value: m.databases?.length
+          ? m.databases.join(", ")
+          : "Every database the user can read",
+      },
+      {
+        label: "Collections",
+        value: m.tables?.length ? m.tables.join(", ") : "Every collection",
+      },
+      {
+        label: "Changes",
+        value: m.changeStreams
+          ? "Change streams, where the plan reads a database’s log"
+          : fields.length
+            ? `Cursor fields: ${fields.map(([t, f]) => `${t}.${f}`).join(", ")}`
+            : "None: every sync reads every collection",
+      },
+      {
+        label: "Sample",
+        value: `${(m.sampleSize || 1000).toLocaleString("en")} documents per collection`,
+      },
+      ...(m.ca
+        ? [{ label: "Encryption", value: "TLS, verified with your CA" }]
+        : []),
+    );
+  }
   items.push({
     label: "Created",
     value: c.createdAt && formatDate(c.createdAt),

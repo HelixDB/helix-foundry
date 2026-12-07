@@ -329,6 +329,14 @@ test("data: each connector's form", async ({ page }) => {
         Database: "ANALYTICS",
       },
     ],
+    [
+      "MongoDB",
+      {
+        "Connection string":
+          "mongodb+srv://foundry@cluster0.abcde.mongodb.net/",
+        "Databases (optional)": "shop",
+      },
+    ],
     ["Amazon S3", { Bucket: "acme-exports", "Folder (optional)": "exports/" }],
   ] as const) {
     await openPicker(page);

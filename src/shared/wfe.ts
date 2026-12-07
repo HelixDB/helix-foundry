@@ -569,6 +569,7 @@ export type ConnectorKindName =
   | "s3"
   | "sqlserver"
   | "snowflake"
+  | "mongodb"
   | "events"
   | "salesforce"
   | "atlassian"
@@ -830,6 +831,33 @@ export type SnowflakeConnectorConfig = {
   // SCHEMA.TABLE to the column its application updates on every write.
   cursorColumns?: Record<string, string>;
 };
+/**
+ * v1MongoDBConnectorConfig: a MongoDB deployment's collections (self-hosted
+ * or Atlas), each DATABASE.COLLECTION a table keyed by _id whose columns
+ * are the top-level fields of a sample of its documents.
+ */
+export type MongoDBConnectorConfig = {
+  // mongodb:// or mongodb+srv://. A password in it is taken out and kept as
+  // the password: it comes back without one.
+  connectionString?: string;
+  // Write-only. Empty takes the connection string's, or keeps the stored one.
+  password?: string;
+  // Empty reads the string's database when it names one, else every
+  // database the user may read.
+  databases?: string[];
+  // DATABASE.COLLECTION; empty means every collection.
+  tables?: string[];
+  // DATABASE.COLLECTION to a top-level field its application sets on every
+  // write (dates, timestamps or integers).
+  cursorFields?: Record<string, string>;
+  // Documents a collection's columns are inferred from; 0 means 1,000.
+  sampleSize?: number;
+  // PEM bundle trusted besides the system roots; needs TLS.
+  ca?: string;
+  // Output only: change streams follow the collections on plans with log
+  // capture.
+  changeStreams?: boolean;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -925,6 +953,7 @@ export type ConnectorConfig =
   | { s3: S3ConnectorConfig }
   | { sqlserver: DatabaseConnectorConfig }
   | { snowflake: SnowflakeConnectorConfig }
+  | { mongodb: MongoDBConnectorConfig }
   | { events: EventsConnectorConfig }
   | { salesforce: SalesforceConnectorConfig }
   | { atlassian: AtlassianConnectorConfig }
