@@ -267,26 +267,23 @@ VALUES (1, 1, '6F9619FF-8B86-D011-B42D-00C04FC964FF', '2024-01-02T03:04:05.123',
 	if fks := tables["kinds"].ForeignKeys; !slices.Equal(fks, []ForeignKey{{Column: "parent_id", ReferencedTable: "parent", ReferencedColumn: "id"}}) {
 		t.Errorf("kinds foreign keys %+v", fks)
 	}
-	raw0 := &mysqlRawRows{}
-	if _, err := kind.Sync(ctx, own, tables["kinds"], raw0); err != nil || len(raw0.rows) != 1 {
-		t.Fatalf("Sync kinds = (%d rows, %v)", len(raw0.rows), err)
+	kindsRows := &mysqlRawRows{}
+	if _, err := kind.Sync(ctx, own, tables["kinds"], kindsRows); err != nil || len(kindsRows.rows) != 1 {
+		t.Fatalf("Sync kinds = (%d rows, %v)", len(kindsRows.rows), err)
 	}
 	var kinds map[string]json.RawMessage
-	if err := json.Unmarshal(raw0.rows[0], &kinds); err != nil {
+	if err := json.Unmarshal(kindsRows.rows[0], &kinds); err != nil {
 		t.Fatal(err)
 	}
 	for column, want := range map[string]string{
 		"id": `1`, "parent_id": `1`, "guid": `"6F9619FF-8B86-D011-B42D-00C04FC964FF"`, "dt": `"2024-01-02T03:04:05.123"`,
 		"dt2": `"2024-01-02T03:04:05.1234567"`, "dto": `"2024-01-02T03:04:05.1234567+05:30"`, "d": `"2024-01-02"`, "tm": `"03:04:05.1234567"`,
 		"sdt": `"2024-01-02T03:04:00"`, "m": `"922337203685477.5807"`, "sm": `"-214748.3648"`, "dec": `"-1234567890123456789012345678.0123456789"`,
-		"num": `"123.45"`, "b": `true`, "bf": `false`, "vb": `"AQL/"`, "vb0": `""`, "x": `"\u003ca b=\"1\"\u003ex\u003c/a\u003e"`, "txt": `"héllo ☃ 𝄞"`,
+		"num": `"123.45"`, "b": `true`, "bf": `false`, "vb": `"AQL/"`, "vb0": `""`, "x": `"<a b=\"1\">x</a>"`, "txt": `"héllo ☃ 𝄞"`,
 		"vc": `"plain"`, "f": `1.5`, "r": `2.5`, "big": `9223372036854775807`, "tiny": `255`, "ch": `"abc"`, "nul": `null`,
 	} {
-		got := string(kinds[column])
-		if column == "x" && got == `"<a b=\"1\">x</a>"` {
-			continue
-		}
-		if got != want {
+		// The row's encoder may escape < and > for HTML; either is the value.
+		if got := strings.NewReplacer(`\u003c`, "<", `\u003e`, ">").Replace(string(kinds[column])); got != want {
 			t.Errorf("kinds.%s = %s, want %s", column, got, want)
 		}
 	}
