@@ -30,7 +30,9 @@ import (
 // Integration licence, Minimum Access - API Only Integrations profile, the
 // Salesforce API Integration permission set licence) with a permission set
 // that reads Account, Contact, Lead, Opportunity, Case, Campaign, Contract,
-// Order, Product2, Pricebook2 and Foundry_Test__c, and no other object.
+// Order, Product2, Pricebook2 and Foundry_Test__c, every field of them and
+// of the objects whose access follows theirs (line items, case comments,
+// campaign members, price book entries), and no other object.
 // writer_* is a second app, run as an admin, that the test edits the org
 // with. The org holds the seed the test expects: 8 accounts with billing
 // addresses, each with 3 contacts, 2 opportunities and 2 cases, 6 leads, and
