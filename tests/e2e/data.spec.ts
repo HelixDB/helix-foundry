@@ -2211,7 +2211,10 @@ test("shows a failed sync's whole message and each sync's details", async ({
   await expect(details).toContainText("Failed");
   await expect(details).toContainText("Attempts");
   await expect(details.getByLabel("Why it failed")).toHaveText(error);
-  await details.getByRole("button", { name: "Close" }).click();
+  await details
+    .getByRole("button", { name: "Close" })
+    .filter({ hasText: "Close" })
+    .click();
   await expect(details).toHaveCount(0);
 
   // Its Recent syncs row opens the same details.
