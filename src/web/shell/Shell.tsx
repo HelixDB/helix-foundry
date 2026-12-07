@@ -226,7 +226,8 @@ function PanelAside({
 // sidebar, whose Back returns to where the reader was before the section
 // (section-trail.ts). Either is as wide as this browser chose, by its right
 // edge's handle. Going between them moves on a desk (sidebar-motion.ts):
-// never on the first page, nor for a reader who asks for less motion. Closing the column gives the focus back to what opened it.
+// never on the first page, nor for a reader who asks for less motion.
+// Closing the column gives the focus back to what opened it.
 // A grantee's Founder only reads and asks about what its grants cover.
 // Founder's own page (/ask, and /, which opens it) has no dock, nor a way to
 // open one: the page is Founder. While the workspace is onboarding, the
@@ -318,11 +319,11 @@ export function Shell({
       setMotion((m) => (m === motion ? null : m));
     };
     void getComputedStyle(el).width;
-    const moving = (el.getAnimations?.({ subtree: true }) ?? []).filter(
-      (a) =>
-        (a instanceof CSSTransition && a.transitionProperty === "width") ||
-        (a instanceof CSSAnimation && a.animationName.startsWith("hf-side-")),
-    );
+    const moving = [
+      ...el.querySelectorAll<HTMLElement>(
+        ":scope > :is(.hf-sidebar, .hf-section-panel)",
+      ),
+    ].flatMap((side) => side.getAnimations?.() ?? []);
     void Promise.allSettled(moving.map((a) => a.finished)).then(end);
     const timer = setTimeout(end, SIDEBAR_MOTION_MS * 5);
     return () => {
