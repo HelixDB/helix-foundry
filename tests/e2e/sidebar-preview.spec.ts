@@ -1,10 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import {
-  expect,
-  signIn,
-  signInToNewWorkspace,
-  test,
-} from "./support/mock";
+import { expect, signIn, signInToNewWorkspace, test } from "./support/mock";
 
 // The sidebar's page previews (src/web/shell/page-preview.tsx): resting on a
 // section's link shows the page it opens, live and in miniature, beside it;
@@ -154,11 +149,9 @@ test("opens after a moment, switches after a shorter one, and closes on Escape, 
   await link(sidebar(page), "Founder").hover();
   await expect(card(page)).toContainText("Opens a new chat");
   const thumb = (await miniature(page).boundingBox())!;
-  await page.mouse.move(
-    thumb.x + thumb.width / 2,
-    thumb.y + thumb.height / 2,
-    { steps: 12 },
-  );
+  await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2, {
+    steps: 12,
+  });
   await page.waitForTimeout(400);
   await expect(card(page)).toContainText("Opens a new chat");
   // Leaving the link and the card closes it.
