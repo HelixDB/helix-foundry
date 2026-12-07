@@ -196,6 +196,10 @@ export const kinds: MockKind[] = [
   { name: "bigquery", displayName: "BigQuery", requiresPro: true },
   { name: "clickhouse", displayName: "ClickHouse", requiresPro: true },
   { name: "mongodb", displayName: "MongoDB", requiresPro: true },
+  { name: "oracle", displayName: "Oracle", requiresPro: true },
+  { name: "redshift", displayName: "Amazon Redshift", requiresPro: true },
+  { name: "databricks", displayName: "Databricks", requiresPro: true },
+  { name: "sap_hana", displayName: "SAP HANA", requiresPro: true },
   { name: "salesforce", displayName: "Salesforce", requiresPro: false },
   { name: "atlassian", displayName: "Atlassian", requiresPro: false },
   { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
@@ -206,10 +210,6 @@ export const kinds: MockKind[] = [
     displayName: "SharePoint Server",
     requiresPro: false,
   },
-  { name: "oracle", displayName: "Oracle", requiresPro: true },
-  { name: "redshift", displayName: "Amazon Redshift", requiresPro: true },
-  { name: "databricks", displayName: "Databricks", requiresPro: true },
-  { name: "sap_hana", displayName: "SAP HANA", requiresPro: true },
 ];
 /** An API source's description, in characters. */
 export const MAX_EVENT_DESCRIPTION = 1000;

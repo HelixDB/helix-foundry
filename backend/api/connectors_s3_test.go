@@ -109,7 +109,7 @@ func TestS3ConnectorKinds(t *testing.T) {
 		if !proto.Equal(redshift.GetS3(), s3.GetS3()) || !redshift.GetRequiresPro() {
 			t.Fatalf("redshift = %+v", redshift)
 		}
-		if strings.Join(names, ",") != "stripe,workos,posthog,github,linear,calcom,granola,slack,notion,google,databuddy,attio,postgres,mysql,s3,sqlserver,snowflake,bigquery,clickhouse,mongodb,salesforce,atlassian,microsoft365,powerbi,events,sharepoint_server,oracle,redshift,databricks,sap_hana" || !s3.GetAvailable() || !s3.GetRequiresPro() ||
+		if strings.Join(names, ",") != "stripe,workos,posthog,github,linear,calcom,granola,slack,notion,google,databuddy,attio,postgres,mysql,s3,sqlserver,snowflake,bigquery,clickhouse,mongodb,oracle,redshift,databricks,sap_hana,salesforce,atlassian,microsoft365,powerbi,events,sharepoint_server" || !s3.GetAvailable() || !s3.GetRequiresPro() ||
 			s3.GetS3().GetPrincipalArn() != "arn:aws:iam::111122223333:role/example-foundry-connector" ||
 			s3.GetS3().GetExternalId() != "helix-foundry-ws-1" {
 			t.Fatalf("kinds = %v, s3 = %+v", names, s3)

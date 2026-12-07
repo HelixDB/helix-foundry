@@ -416,6 +416,11 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// A ClickHouse server is the customer's, dialed through guard.
 		&clickhouseKind{guard: guard},
 		newMongoDBKind(guard),
+		&oracleKind{guard: guard},
+		// Its role connections take the s3 kind's chain into the customer's role.
+		&redshiftKind{guard: guard, files: files, redshift: endpoints.Redshift, serverless: endpoints.RedshiftServerless},
+		newDatabricksKind(endpoints.Databricks, guard),
+		&sapHanaKind{guard: guard},
 		&salesforceKind{org: endpoints.Salesforce, http: guard.HTTPClient()},
 		// A site is the customer's, so its requests go through guard.
 		&atlassianKind{sites: endpoints.Atlassian, http: guard.HTTPClient()},
@@ -425,11 +430,6 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
-		&oracleKind{guard: guard},
-		// Its role connections take the s3 kind's chain into the customer's role.
-		&redshiftKind{guard: guard, files: files, redshift: endpoints.Redshift, serverless: endpoints.RedshiftServerless},
-		newDatabricksKind(endpoints.Databricks, guard),
-		&sapHanaKind{guard: guard},
 	}}
 }
 

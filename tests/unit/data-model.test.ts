@@ -93,7 +93,7 @@ const connector = (c: Partial<Connector>): Connector => ({
 });
 
 describe("kinds and roles", () => {
-  it("knows the WFE's seventeen kinds, which are databases and which offer tables", () => {
+  it("knows the WFE's kinds, which are databases and which offer tables", () => {
     expect(KINDS).toEqual([
       "stripe",
       "workos",
@@ -115,16 +115,16 @@ describe("kinds and roles", () => {
       "bigquery",
       "clickhouse",
       "mongodb",
+      "oracle",
+      "redshift",
+      "databricks",
+      "sap_hana",
       "salesforce",
       "atlassian",
       "microsoft365",
       "powerbi",
       "events",
       "sharepoint_server",
-      "oracle",
-      "redshift",
-      "databricks",
-      "sap_hana",
     ]);
     expect(isKnownKind("oracle")).toBe(true);
     expect(isDatabase("oracle")).toBe(false);
@@ -182,8 +182,7 @@ describe("kinds and roles", () => {
 
   it("knows a SharePoint Server connection by its kind, and tells its gateway where to push", () => {
     expect(KINDS.filter(isGatewaySource)).toEqual(["sharepoint_server"]);
-    // Kinds added after it follow it, as the catalog appends them.
-    expect(KINDS.slice(KINDS.indexOf("events"))).toContain("sharepoint_server");
+    expect(KINDS.at(-1)).toBe("sharepoint_server");
     expect(isGatewaySource("sharepoint")).toBe(false);
     expect(isEventSource("sharepoint_server")).toBe(false);
     const c: Connector = {

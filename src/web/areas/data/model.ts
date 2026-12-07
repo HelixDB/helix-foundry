@@ -75,16 +75,16 @@ export const KINDS: readonly ConnectorKindName[] = [
   "bigquery",
   "clickhouse",
   "mongodb",
+  "oracle",
+  "redshift",
+  "databricks",
+  "sap_hana",
   "salesforce",
   "atlassian",
   "microsoft365",
   "powerbi",
   "events",
   "sharepoint_server",
-  "oracle",
-  "redshift",
-  "databricks",
-  "sap_hana",
 ];
 /**
  * A kind connected through a credential form (connection-form.tsx): every
@@ -441,32 +441,26 @@ export function providerHints(
   return hints;
 }
 
-/** Kinds whose test lists tables to choose from: the databases, S3 and the warehouses. */
+const TABLE_CHOICE_KINDS = [
+  "s3",
+  "snowflake",
+  "oracle",
+  "redshift",
+  "databricks",
+  "sap_hana",
+  "bigquery",
+  "clickhouse",
+  "mongodb",
+  "powerbi",
+] as const;
+/**
+ * Kinds whose test lists tables to choose from: the databases, S3, the
+ * warehouses, MongoDB's collections and Power BI's semantic models.
+ */
 export const hasTableChoice = (
   kind: string,
-): kind is
-  | DatabaseKind
-  | "s3"
-  | "snowflake"
-  | "oracle"
-  | "redshift"
-  | "databricks"
-  | "sap_hana"
-  | "bigquery"
-  | "clickhouse"
-  | "mongodb"
-  | "powerbi" =>
-  isDatabase(kind) ||
-  kind === "s3" ||
-  kind === "snowflake" ||
-  kind === "oracle" ||
-  kind === "redshift" ||
-  kind === "databricks" ||
-  kind === "sap_hana" ||
-  kind === "bigquery" ||
-  kind === "clickhouse" ||
-  kind === "mongodb" ||
-  kind === "powerbi";
+): kind is DatabaseKind | (typeof TABLE_CHOICE_KINDS)[number] =>
+  isDatabase(kind) || (TABLE_CHOICE_KINDS as readonly string[]).includes(kind);
 /** Oracle's listener port unless the form names another. */
 export const ORACLE_PORT = "1521";
 /** SAP HANA Cloud's SQL port, the SAP HANA form's default. */
