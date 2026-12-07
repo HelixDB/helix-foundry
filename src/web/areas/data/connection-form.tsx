@@ -35,6 +35,7 @@ import {
   hasCredential,
   hasTableChoice,
   isDatabase,
+  noTlsLabel,
   tlsHint,
   keySummary,
   relatedTables,
@@ -1305,10 +1306,7 @@ export function ConnectionForm({
                         },
                         {
                           value: "disable",
-                          label:
-                            form.kind === "sqlserver"
-                              ? "No TLS but the login’s, unverified"
-                              : "No TLS",
+                          label: noTlsLabel(form.kind),
                         },
                       ]}
                     />
@@ -1599,10 +1597,10 @@ export function ConnectionForm({
         ) : (
           <p role="alert" className="error-box">
             {error.message}
-            {database && tlsHint(error.message) && (
+            {isDatabase(kind) && tlsHint(error.message, kind) && (
               <>
                 <br />
-                {tlsHint(error.message)}
+                {tlsHint(error.message, kind)}
               </>
             )}
           </p>

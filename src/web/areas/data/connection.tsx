@@ -81,6 +81,7 @@ import {
   isLiveSync,
   keyLabel,
   lastSyncedAt,
+  noTlsLabel,
   pausedReason,
   readsThroughApp,
   sourceSummary,
@@ -350,13 +351,12 @@ function details(
       },
       {
         label: "Encryption",
-        value: d.disableTls
-          ? c.kind === "sqlserver"
-            ? "No TLS but the login’s, unverified"
-            : "No TLS"
-          : d.ca
-            ? "TLS, verified with your CA"
-            : "TLS, verified",
+        value:
+          d.disableTls && isDatabase(c.kind)
+            ? noTlsLabel(c.kind)
+            : d.ca
+              ? "TLS, verified with your CA"
+              : "TLS, verified",
       },
       ...(c.kind === "sqlserver"
         ? [

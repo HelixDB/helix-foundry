@@ -61,6 +61,7 @@ import {
   textFieldChoices,
   textFieldConfirm,
   textFieldProblem,
+  noTlsLabel,
   tlsHint,
   toConfig,
   type ConnectionForm,
@@ -3002,22 +3003,34 @@ describe("signInConfig", () => {
   });
 });
 
+describe("noTlsLabel", () => {
+  it("names the form's option for each database", () => {
+    expect(noTlsLabel("postgres")).toBe("No TLS");
+    expect(noTlsLabel("mysql")).toBe("No TLS");
+    expect(noTlsLabel("sqlserver")).toBe("No TLS but the login’s, unverified");
+  });
+});
+
 describe("tlsHint", () => {
+  const failed =
+    "TLS verification failed; check the CA certificate and server name, then test again";
   it("says where No TLS and the CA are when verification fails", () => {
-    expect(
-      tlsHint(
-        "TLS verification failed; check the CA certificate and server name, then test again",
-      ),
-    ).toBe(
+    expect(tlsHint(failed, "postgres")).toBe(
       "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS, both under Connection options › Encryption.",
+    );
+  });
+  it("names SQL Server's option as its form does", () => {
+    expect(tlsHint(failed, "sqlserver")).toBe(
+      "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS but the login’s, unverified, both under Connection options › Encryption.",
     );
   });
   it("adds nothing to any other failure", () => {
     expect(
       tlsHint(
         "authentication failed; check the username, password and read permissions, then test again",
+        "postgres",
       ),
     ).toBeUndefined();
-    expect(tlsHint("")).toBeUndefined();
+    expect(tlsHint("", "sqlserver")).toBeUndefined();
   });
 });

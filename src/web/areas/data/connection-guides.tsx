@@ -3,7 +3,7 @@ import { Copy } from "lucide-react";
 import { LOCAL } from "../../../shared/deployment";
 import { Button } from "../../kit";
 import { useWorkspace } from "../../ui";
-import type { ConnectionForm, CredentialKind } from "./model";
+import { noTlsLabel, type ConnectionForm, type CredentialKind } from "./model";
 import type { SignInKind } from "./sign-ins";
 
 // How to make a read-only credential for each kind, shown above its form
@@ -485,7 +485,7 @@ GRANT SELECT ON SCHEMA::dbo TO foundry_readonly;`}</pre>
         host name (in its subject alternative names), from a public CA or your
         own, and paste your CA under Connection options. The certificate SQL
         Server makes for itself when it has none can’t be verified, and is made
-        again at every restart. Without one, choose “No TLS but the login’s”:
+        again at every restart. Without one, choose “{noTlsLabel("sqlserver")}”:
         the password is encrypted, but nothing is verified and the data isn’t.
       </p>
       <DatabaseReach />
