@@ -250,10 +250,7 @@ function NotInstalled({
   };
   return (
     <>
-      <Panel
-        title="Slack app"
-        subtitle={LOCAL ? LOCAL_PURPOSE : PURPOSE}
-      >
+      <Panel title="Slack app" subtitle={LOCAL ? LOCAL_PURPOSE : PURPOSE}>
         <div className="wk-pad">
           {canManage ? (
             <>

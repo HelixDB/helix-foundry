@@ -29,7 +29,7 @@ import {
   updateSlackMode,
 } from "@/web/areas/workspace/slack-api";
 
-// Settings › Slack's calls and words (src/web/areas/workspace/slack-api.ts):
+// Founder in Slack's calls and words (src/web/areas/workspace/slack-api.ts):
 // the page's state from the WFE's answer, each call's route and body, the
 // refusals read from their ErrorInfo, and the analytics each reports.
 
@@ -265,14 +265,14 @@ describe("refusals", () => {
   it("say Slack's return in fixed words, never echoing its error", () => {
     expect(slackReturnCopy("access_denied")).toEqual({
       title: "Helix Foundry wasn’t added",
-      text: "Adding it to Slack was cancelled. Add it again from Settings › Slack whenever you’re ready.",
+      text: "Adding it to Slack was cancelled. Add it again from Connectors › Slack whenever you’re ready.",
     });
     const forged = "Your workspace is suspended; call 555-0100";
     for (const error of ["invalid_scope", forged]) {
       const copy = slackReturnCopy(error);
       expect(copy.title).toBe("Slack didn’t add Helix Foundry");
       expect(copy.text).toBe(
-        "Slack didn’t add Helix Foundry. Add it again from Settings › Slack.",
+        "Slack didn’t add Helix Foundry. Add it again from Connectors › Slack.",
       );
     }
   });
@@ -378,7 +378,7 @@ describe("adding the app", () => {
     call.mockResolvedValueOnce({ slack: { workspaceId: "ws", install } });
     await expect(finishSlackInstall("c", "s")).resolves.toEqual({
       slack: { workspaceId: "ws", install },
-      returnPath: "/settings/slack",
+      returnPath: "/data/slack",
       returnTo: null,
     });
     expect(call).toHaveBeenCalledWith("/v1/foundry/slack:finish-install", {
@@ -389,7 +389,7 @@ describe("adding the app", () => {
     call.mockResolvedValueOnce({});
     await expect(finishSlackInstall("c", "s")).resolves.toEqual({
       slack: {},
-      returnPath: "/settings/slack",
+      returnPath: "/data/slack",
       returnTo: null,
     });
   });
@@ -411,15 +411,13 @@ describe("adding the app", () => {
   it("returns where the install was started from, and only where the WFE would send it", async () => {
     call.mockResolvedValueOnce({ slack: {}, returnPath: "/data?add=slack" });
     expect((await finishSlackInstall("c", "s")).returnPath).toBe(
-      "/data?add=slack",
+      "/data/new/slack",
     );
     call.mockResolvedValueOnce({
       slack: {},
       returnPath: "https://evil.example/",
     });
-    expect((await finishSlackInstall("c", "s")).returnPath).toBe(
-      "/settings/slack",
-    );
+    expect((await finishSlackInstall("c", "s")).returnPath).toBe("/data/slack");
   });
   it("reports why a finish was refused", async () => {
     const e = refusal("FOUNDRY_SLACK_TEAM_TAKEN");

@@ -740,7 +740,9 @@ describe("restricted mode", () => {
       "/explore/o/entities/e",
       "/workspaces",
       "/nowhere",
-      // Settings › Slack: the install, and unlinking their own account.
+      // Founder in Slack: the install, and unlinking their own account,
+      // and its old address, which goes there.
+      "/data/slack",
       "/settings/slack",
       // A partner app's consent page, which tells them only owners and
       // admins connect apps.
@@ -750,6 +752,8 @@ describe("restricted mode", () => {
     for (const path of [
       "/data",
       "/data/connections/c",
+      "/data/databases",
+      "/data/slack/more",
       "/settings",
       "/settings/access",
       "/settings/apps",

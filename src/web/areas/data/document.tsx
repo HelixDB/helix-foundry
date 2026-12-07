@@ -163,7 +163,9 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
           }
           text={doc.error?.message}
           action={
-            <ButtonLink to={paths.dataDocuments()}>Back to Documents</ButtonLink>
+            <ButtonLink to={paths.dataDocuments()}>
+              Back to Documents
+            </ButtonLink>
           }
         />
       </Page>

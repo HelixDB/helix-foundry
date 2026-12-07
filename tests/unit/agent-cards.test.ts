@@ -1445,12 +1445,12 @@ describe("resultLink", () => {
     [
       "a set",
       ran("create_document_set", d("a set"), { id: "set9" }),
-      { to: "/data", label: "Open Data" },
+      { to: "/data/documents", label: "Open Documents" },
     ],
     [
       "a set changed",
       ran("update_document_set", d("a set renamed"), { id: "set1" }),
-      { to: "/data", label: "Open Data" },
+      { to: "/data/documents", label: "Open Documents" },
     ],
     [
       "a moved document",
@@ -1605,10 +1605,10 @@ describe("connectLink", () => {
           display_name: "Slack",
         }),
       ),
-    ).toEqual({ to: "/data?add=slack", name: "Slack" });
+    ).toEqual({ to: "/data/new/slack", name: "Slack" });
     expect(
       connectLink(step({ url: "http://localhost:3000/data?add=postgres" })),
-    ).toEqual({ to: "/data?add=postgres", name: "PostgreSQL" });
+    ).toEqual({ to: "/data/new/postgres", name: "PostgreSQL" });
   });
 
   it.each<[string, AgentStep]>([
