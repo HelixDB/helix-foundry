@@ -6,6 +6,7 @@ import {
   PREVIEW_GAP,
   PREVIEW_HOPS,
   PREVIEW_OPEN_MS,
+  PREVIEW_SWITCH_MS,
   intentDelay,
   placeBeside,
   previewAt,
@@ -46,17 +47,64 @@ describe("previewIntent", () => {
     ).toEqual({ at: "waiting", key: "data" });
   });
 
-  it("switches at once to another link while one is open or closing", () => {
+  it("switches to another link after a short rest while one shows, and back to its own at once", () => {
     const open = run([{ type: "enter", key: "ask" }, { type: "elapsed" }]);
-    expect(previewIntent(open, { type: "enter", key: "data" })).toEqual({
+    const switching = previewIntent(open, { type: "enter", key: "data" });
+    expect(switching).toEqual({ at: "switching", key: "ask", next: "data" });
+    expect(previewIntent(switching, { type: "elapsed" })).toEqual({
       at: "open",
       key: "data",
+    });
+    // Entering the same link again keeps the wait running.
+    expect(previewIntent(switching, { type: "enter", key: "data" })).toBe(
+      switching,
+    );
+    expect(previewIntent(switching, { type: "enter", key: "bills" })).toEqual({
+      at: "switching",
+      key: "ask",
+      next: "bills",
+    });
+    expect(previewIntent(switching, { type: "enter", key: "ask" })).toEqual({
+      at: "open",
+      key: "ask",
     });
     const closing = previewIntent(open, { type: "leave" });
     expect(previewIntent(closing, { type: "enter", key: "data" })).toEqual({
-      at: "open",
-      key: "data",
+      at: "switching",
+      key: "ask",
+      next: "data",
     });
+    expect(previewIntent(closing, { type: "enter", key: "ask" })).toEqual({
+      at: "open",
+      key: "ask",
+    });
+    expect(previewIntent(open, { type: "enter", key: "ask" })).toEqual(open);
+  });
+
+  it("keeps the card shown while the pointer crosses other rows on its way to it", () => {
+    // Founder open; the pointer crosses Dashboards and Agents, then the card.
+    expect(
+      run([
+        { type: "enter", key: "ask" },
+        { type: "elapsed" },
+        { type: "leave" },
+        { type: "enter", key: "dashboards" },
+        { type: "leave" },
+        { type: "enter", key: "agents" },
+        { type: "leave" },
+        { type: "hold" },
+      ]),
+    ).toEqual({ at: "open", key: "ask" });
+    // The card reached straight from a row crossed holds it too.
+    expect(
+      run([
+        { type: "enter", key: "ask" },
+        { type: "elapsed" },
+        { type: "leave" },
+        { type: "enter", key: "dashboards" },
+        { type: "hold" },
+      ]),
+    ).toEqual({ at: "open", key: "ask" });
   });
 
   it("gives the pointer time to reach the card, which holds it open", () => {
@@ -96,21 +144,31 @@ describe("previewIntent", () => {
         { type: "elapsed" },
         { type: "leave" },
       ]),
+      run([
+        { type: "enter", key: "ask" },
+        { type: "elapsed" },
+        { type: "enter", key: "data" },
+      ]),
     ])
       expect(previewIntent(s, { type: "close" })).toEqual(idle);
   });
 
-  it("times waiting and closing, and shows the card while open or closing", () => {
+  it("times waiting, closing and switching, and shows the card while open, closing or switching", () => {
     expect(intentDelay(idle)).toBeNull();
     expect(intentDelay({ at: "waiting", key: "a" })).toBe(PREVIEW_OPEN_MS);
     expect(intentDelay({ at: "open", key: "a" })).toBeNull();
     expect(intentDelay({ at: "closing", key: "a" })).toBe(PREVIEW_CLOSE_MS);
+    expect(intentDelay({ at: "switching", key: "a", next: "b" })).toBe(
+      PREVIEW_SWITCH_MS,
+    );
     expect(PREVIEW_OPEN_MS).toBe(250);
     expect(PREVIEW_CLOSE_MS).toBe(150);
+    expect(PREVIEW_SWITCH_MS).toBe(100);
     expect(shownPreview(idle)).toBeNull();
     expect(shownPreview({ at: "waiting", key: "a" })).toBeNull();
     expect(shownPreview({ at: "open", key: "a" })).toBe("a");
     expect(shownPreview({ at: "closing", key: "a" })).toBe("a");
+    expect(shownPreview({ at: "switching", key: "a", next: "b" })).toBe("a");
   });
 });
 

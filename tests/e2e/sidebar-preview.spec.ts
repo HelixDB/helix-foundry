@@ -114,7 +114,7 @@ test("resting on a section shows its page, inert, and leaves no trace until the 
   ).toBeVisible();
 });
 
-test("opens after a moment, switches at once, and closes on Escape, on leaving and from the keyboard", async ({
+test("opens after a moment, switches after a shorter one, and closes on Escape, on leaving and from the keyboard", async ({
   page,
 }) => {
   await openDashboards(page);
@@ -123,12 +123,12 @@ test("opens after a moment, switches at once, and closes on Escape, on leaving a
   await page.mouse.move(700, 400);
   await page.waitForTimeout(500);
   await expect(card(page)).toHaveCount(0);
-  // Resting does; another link then switches at once.
+  // Resting does; another link then switches after a shorter rest.
   await link(sidebar(page), "Agents").hover();
   await expect(card(page)).toBeVisible();
   await link(sidebar(page), "Settings").hover();
   await expect(card(page)).toContainText("Opens workspace settings", {
-    timeout: 200,
+    timeout: 400,
   });
   await page.keyboard.press("Escape");
   await expect(card(page)).toHaveCount(0);

@@ -8,18 +8,26 @@ import { parsePath, type Navigator, type To } from "react-router-dom";
 export const PREVIEW_OPEN_MS = 250;
 /** How long an open preview waits, once left, for the pointer to come back. */
 export const PREVIEW_CLOSE_MS = 150;
+/**
+ * How long the pointer or the focus rests on another section, while one is
+ * shown, before the card switches to it: a pointer on its way to the card
+ * crosses the rows below its link, and those switch nothing.
+ */
+export const PREVIEW_SWITCH_MS = 100;
 
 /**
  * Which section's preview shows: none; one about to open (the pointer or
- * the focus resting on its link); one open; or one open that is about to
- * close (its link and card were left, and the pointer may yet reach the
- * card).
+ * the focus resting on its link); one open; one open that is about to close
+ * (its link and card were left, and the pointer may yet reach the card); or
+ * one open that is about to give way to `next` (the pointer or the focus
+ * resting on another section's link).
  */
 export type PreviewIntent<K> =
   | { at: "idle" }
   | { at: "waiting"; key: K }
   | { at: "open"; key: K }
-  | { at: "closing"; key: K };
+  | { at: "closing"; key: K }
+  | { at: "switching"; key: K; next: K };
 
 /**
  * What moves it: a section's link entered (hovered, or focused from the
@@ -34,9 +42,10 @@ export type PreviewCue<K> =
   | { type: "close" };
 
 /**
- * The next intent: a link entered waits before it opens, unless a preview is
- * already open, which switches at once; leaving an open one gives the
- * pointer time to reach the card, which holds it open.
+ * The next intent: a link entered waits before it opens; while a card
+ * shows, its own link holds it and another link switches to it after a
+ * shorter rest, so the rows a pointer crosses on its way to the card don't.
+ * Leaving gives the pointer time to reach the card, which holds it open.
  *
  * @example
  * previewIntent({ at: "idle" }, { type: "enter", key: "dashboards" });
@@ -48,23 +57,31 @@ export function previewIntent<K>(
 ): PreviewIntent<K> {
   switch (cue.type) {
     case "enter":
-      return s.at === "open" || s.at === "closing"
-        ? { at: "open", key: cue.key }
-        : { at: "waiting", key: cue.key };
+      return s.at === "idle" || s.at === "waiting"
+        ? { at: "waiting", key: cue.key }
+        : s.key === cue.key
+          ? { at: "open", key: s.key }
+          : s.at === "switching" && s.next === cue.key
+            ? s
+            : { at: "switching", key: s.key, next: cue.key };
     case "leave":
-      return s.at === "open"
+      return s.at === "open" || s.at === "switching"
         ? { at: "closing", key: s.key }
         : s.at === "waiting"
           ? { at: "idle" }
           : s;
     case "hold":
-      return s.at === "closing" ? { at: "open", key: s.key } : s;
+      return s.at === "closing" || s.at === "switching"
+        ? { at: "open", key: s.key }
+        : s;
     case "elapsed":
       return s.at === "waiting"
         ? { at: "open", key: s.key }
-        : s.at === "closing"
-          ? { at: "idle" }
-          : s;
+        : s.at === "switching"
+          ? { at: "open", key: s.next }
+          : s.at === "closing"
+            ? { at: "idle" }
+            : s;
     case "close":
       return { at: "idle" };
   }
@@ -76,11 +93,13 @@ export const intentDelay = (s: PreviewIntent<unknown>): number | null =>
     ? PREVIEW_OPEN_MS
     : s.at === "closing"
       ? PREVIEW_CLOSE_MS
-      : null;
+      : s.at === "switching"
+        ? PREVIEW_SWITCH_MS
+        : null;
 
 /** The section whose card shows, if any. */
 export const shownPreview = <K>(s: PreviewIntent<K>): K | null =>
-  s.at === "open" || s.at === "closing" ? s.key : null;
+  s.at === "idle" || s.at === "waiting" ? null : s.key;
 
 /** The card's gap from the sidebar's edge, and its least from the viewport's. */
 export const PREVIEW_GAP = 8,

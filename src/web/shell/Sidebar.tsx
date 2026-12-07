@@ -85,9 +85,11 @@ type PreviewBindings = {
 /**
  * The sidebar's page previews: resting on a section's link, the pointer
  * (a mouse's or a pen's) or the keyboard's focus opens its preview after a
- * moment, beside the link; once one is open, another link switches at once.
+ * moment, beside the link; once one is open, another link switches after a
+ * shorter one, so the rows the pointer crosses on its way to the card don't.
  * Leaving the link and the card closes it, after a moment for the pointer
- * to reach the card; so do Escape, a press on a link and a navigation. Only
+ * to reach the card; so do Escape, a press or click on a link and a
+ * navigation. Only
  * where a pointer hovers finely (`enabled`: not on a touch screen, in the
  * phone's drawer or while onboarding). Every section previews, the one open
  * too: its link may open another page of it (a new chat, the overview).
