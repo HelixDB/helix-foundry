@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -119,17 +120,40 @@ func (k *sqlserverKind) conn(ctx context.Context, s DatabaseSettings, password s
 		_ = conn.Close()
 	}
 	_ = db.Close()
-	// 18456 is any refused login (SQL Server says why only in its own log);
-	// 4060 and 4063 a database the login can't open.
-	var sqlErr mssql.Error
-	switch {
-	case errors.As(err, &sqlErr) && sqlErr.Number == 18456:
-		return nil, nil, rejectedCredential("SQL Server", err, "SQL Server refused the login; check the user and password, then test again")
-	case errors.As(err, &sqlErr) && (sqlErr.Number == 4060 || sqlErr.Number == 4063):
-		return nil, nil, refused(err, "the login can't open database %s; check its name and that the user is mapped to it", s.Database)
-	}
-	return nil, nil, connectFailure(err)
+	return nil, nil, sqlserverConnectFailure(err, s.Database)
 }
+
+// sqlserverConnectFailure words a failed connection for the customer. A
+// refused login sends every error it met, the last on top: a database the
+// login can't open (4060, 4063) comes before the 18456 that ends any refused
+// login (SQL Server says why only in its own log), so a database is looked
+// for first. 40615 is Azure SQL's firewall refusing the address.
+func sqlserverConnectFailure(err error, database string) error {
+	var sqlErr mssql.Error
+	if !errors.As(err, &sqlErr) {
+		return connectFailure(err)
+	}
+	numbers := []int32{sqlErr.Number}
+	for _, e := range sqlErr.All {
+		numbers = append(numbers, e.Number)
+	}
+	switch {
+	case slices.Contains(numbers, 40615):
+		address := "Helix's address"
+		if m := sqlserverFirewallAddressRE.FindStringSubmatch(sqlErr.Error()); m != nil {
+			address = m[1]
+		}
+		return refused(err, "the server's firewall doesn't allow connections from %s; add a firewall rule for it, then test again", address)
+	case slices.Contains(numbers, 4060) || slices.Contains(numbers, 4063):
+		return refused(err, "the login can't open database %s; check its name and that the user is mapped to it", database)
+	case slices.Contains(numbers, 18456):
+		return rejectedCredential("SQL Server", err, "SQL Server refused the login; check the user and password, then test again")
+	}
+	return connectFailure(err)
+}
+
+// sqlserverFirewallAddressRE finds the address in Azure SQL's 40615.
+var sqlserverFirewallAddressRE = regexp.MustCompile(`IP address '([0-9A-Fa-f.:]+)'`)
 
 func (k *sqlserverKind) Discover(ctx context.Context, src Source) (Discovery, error) {
 	var s DatabaseSettings
