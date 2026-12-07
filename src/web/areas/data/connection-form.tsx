@@ -39,6 +39,7 @@ import {
   emptyForm,
   formFromConfig,
   formatBytes,
+  credentialName,
   hasCredential,
   hasTableChoice,
   isDatabase,
@@ -205,34 +206,13 @@ export function ConnectionForm({
   const { id, notify, user } = useWorkspace();
   const editing = !!connector,
     stored = connector?.config,
+    // The tables a stored connection syncs, for a kind whose test lists
+    // tables to choose from: its config's (one member of the oneof) own.
     storedTables =
-      (stored &&
-        ("postgres" in stored
-          ? stored.postgres.tables
-          : "mysql" in stored
-            ? stored.mysql.tables
-            : "sqlserver" in stored
-              ? stored.sqlserver.tables
-              : "snowflake" in stored
-                ? stored.snowflake.tables
-                : "oracle" in stored
-                  ? stored.oracle.tables
-                  : "redshift" in stored
-                    ? stored.redshift.tables
-                    : "databricks" in stored
-                      ? stored.databricks.tables
-                      : "sapHana" in stored
-                        ? stored.sapHana.tables
-                        : "bigquery" in stored
-                          ? stored.bigquery.tables
-                          : "clickhouse" in stored
-                            ? stored.clickhouse.tables
-                            : "mongodb" in stored
-                              ? stored.mongodb.tables
-                  : "s3" in stored
-                    ? stored.s3.tables
-                    : undefined)) ||
-      [],
+      (stored && connector && hasTableChoice(connector.kind)
+        ? (Object.values(stored)[0] as { tables?: string[] } | undefined)
+            ?.tables
+        : undefined) || [],
     storedKey = !!stored && "s3" in stored && "keys" in stored.s3,
     storedPassword =
       !!stored && "redshift" in stored && "password" in stored.redshift;
@@ -2205,19 +2185,17 @@ export function ConnectionForm({
               ? `Syncs ${storedTables.join(", ")}.`
               : "Syncs every table."}{" "}
             To change which tables sync,{" "}
-            {form.kind === "s3"
-              ? form.access === "keys"
-                ? "enter the secret access key and test the connection."
-                : untestable
-                  ? "use an access key and test the connection."
-                  : "test the connection."
+            {form.kind === "s3" && form.access === "role"
+              ? untestable
+                ? "use an access key and test the connection."
+                : "test the connection."
               : form.kind === "redshift" && form.access === "role"
                 ? untestable
                   ? "use a database user and test the connection."
                   : "test the connection."
                 : form.kind === "mongodb"
                   ? "enter the password, or leave it blank for a server without sign-in, and test the connection."
-                  : "enter the password and test the connection."}
+                  : `enter ${credentialName(form)} and test the connection.`}
           </p>
         )}
         {signingIn && (

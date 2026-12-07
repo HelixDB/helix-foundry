@@ -2558,6 +2558,33 @@ export function signInConfig(
 }
 
 /**
+ * The credential an edit leaves blank and must enter again to test, so it
+ * can change which tables sync, as its field is labelled.
+ *
+ * @example
+ * credentialName(emptyForm("bigquery")); // "the service account JSON key"
+ * credentialName(emptyForm("oracle")); // "the password"
+ */
+export function credentialName(form: ConnectionForm): string {
+  switch (form.kind) {
+    case "snowflake":
+      return "the private key";
+    case "databricks":
+      return form.auth === "oauth"
+        ? "the OAuth secret"
+        : "the personal access token";
+    case "bigquery":
+      return "the service account JSON key";
+    case "powerbi":
+      return "the client secret's value";
+    case "s3":
+      return "the secret access key";
+    default:
+      return "the password";
+  }
+}
+
+/**
  * Whether the form holds a credential (an edit may leave it blank): an S3
  * role needs its ARN, an S3 key its secret.
  */

@@ -29,6 +29,7 @@ import {
   formatBytes,
   gatewaySettings,
   githubRepos,
+  credentialName,
   hasCredential,
   hasTableChoice,
   isDatabase,
@@ -1392,6 +1393,26 @@ describe("credential forms", () => {
     });
   });
 
+  // An edit with a table choice names the credential to enter again, as
+  // its field is labelled.
+  it("names each kind's credential to enter before a test", () => {
+    expect(credentialName(emptyForm("oracle"))).toBe("the password");
+    expect(credentialName(emptyForm("snowflake"))).toBe("the private key");
+    expect(credentialName(emptyForm("bigquery"))).toBe(
+      "the service account JSON key",
+    );
+    expect(credentialName(emptyForm("powerbi"))).toBe(
+      "the client secret's value",
+    );
+    expect(credentialName(emptyForm("s3"))).toBe("the secret access key");
+    const databricks = emptyForm("databricks") as ConnectionForm & {
+      kind: "databricks";
+    };
+    expect(credentialName(databricks)).toBe("the OAuth secret");
+    expect(credentialName({ ...databricks, auth: "token" })).toBe(
+      "the personal access token",
+    );
+  });
   it("sends a Microsoft 365 app with its sites, OneDrive and Teams", () => {
     expect(emptyForm("microsoft365")).toEqual({
       kind: "microsoft365",

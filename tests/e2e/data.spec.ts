@@ -736,6 +736,14 @@ test("connects Power BI with a service principal, the tables chosen and why it c
   await expect(
     page.getByText("revenue__3f2a1b9c.Customers").first(),
   ).toBeVisible();
+  // An edit keeps the table chosen, until a test with the secret lists them.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Edit Power BI" }),
+  ).toContainText(
+    "Syncs revenue__3f2a1b9c.Customers. To change which tables sync, enter the client secret's value and test the connection.",
+  );
   for (const body of bodies) expect(body).not.toContain(secret());
 });
 
