@@ -105,3 +105,5 @@ SharePoint Server has no logo file: Microsoft's SharePoint mark is not under a l
 Oracle has no logo file: Oracle's Third Party Usage Guidelines for Oracle Logos (https://www.oracle.com/legal/logos/) allow its logos only to those it licenses (Oracle PartnerNetwork members, or by written permission), and Simple Icons no longer carries the mark, so `src/web/kit/SourceLogo.tsx` draws Lucide's Database icon for it.
 
 Amazon Redshift has no logo file: Simple Icons carried an `amazonredshift` mark (13.0.0 has it) but dropped it (15.22.0 and 16.35.0 have none), and Amazon's own icons come under AWS's trademark terms, so `src/web/kit/SourceLogo.tsx` draws Lucide's Warehouse icon for it.
+
+SAP HANA has no logo file: SAP's trademark guidelines (https://www.sap.com/about/legal/trademark.html) let third parties name SAP products in text but give the SAP logo only under licence, as official partner logos, so Simple Icons' SAP mark is not vendored and `src/web/kit/SourceLogo.tsx` draws Lucide's DatabaseZap icon for it.

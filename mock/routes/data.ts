@@ -762,6 +762,18 @@ function responseConfig(
       },
     };
   }
+  if ("sapHana" in settings)
+    return {
+      sapHana: {
+        password: "",
+        schemas: [],
+        tables: [],
+        disableTls: false,
+        ca: "",
+        cursorColumns: {},
+        ...settings.sapHana,
+      },
+    };
   if ("snowflake" in settings)
     return {
       snowflake: {
@@ -1479,8 +1491,12 @@ export const dataRoutes: MockRoute[] = [
       if (body.config !== undefined && body.config !== null) {
         // A blank credential keeps the stored one.
         const config = structuredClone(body.config) as Record<string, any>;
+        // protojson's field: sap_hana's is sapHana.
+        const key = c.kind.replace(/_([a-z])/g, (_, l: string) =>
+          l.toUpperCase(),
+        );
         const kind = Object.keys(config)[0];
-        if (kind && kind !== c.kind)
+        if (kind && kind !== key)
           return fail(
             "INVALID_ARGUMENT",
             "a connector's kind cannot change; create a new connector",
@@ -1569,7 +1585,7 @@ export const dataRoutes: MockRoute[] = [
           source = tested.source;
           discovery = tested.discovery;
         } else {
-          const part = config[c.kind] || (config[c.kind] = {});
+          const part = config[key] || (config[key] = {});
           let kept = false;
           // S3 keeps it only in key mode: a role stores no secret, so moving
           // to one drops the old key.
@@ -1592,7 +1608,8 @@ export const dataRoutes: MockRoute[] = [
               c.kind === "postgres" ||
               c.kind === "mysql" ||
               c.kind === "sqlserver" ||
-              c.kind === "oracle"
+              c.kind === "oracle" ||
+              c.kind === "sap_hana"
                 ? "password"
                 : c.kind === "github" || c.kind === "notion"
                   ? "token"

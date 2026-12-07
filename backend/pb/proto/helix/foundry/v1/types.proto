@@ -328,6 +328,35 @@ message SnowflakeConnectorConfig {
   map<string, string> cursor_columns = 9;
 }
 
+// SapHanaConnectorConfig reads SAP HANA or SAP HANA Cloud tables over SQL
+// (the hdb protocol), as a database user with a password: the schemas'
+// column and row tables, followed by cursor columns.
+message SapHanaConnectorConfig {
+  // The SQL endpoint's host: SAP HANA Cloud's
+  // <instance>.hana.<region>.hanacloud.ondemand.com, or an on-premises
+  // server's name.
+  string host = 1;
+  // 0 means 443, SAP HANA Cloud's. An on-premises tenant database's SQL
+  // port is 3<instance>15 or 3<instance>41.
+  int32 port = 2;
+  string user = 3;
+  // Write-only.
+  string password = 4;
+  // Schemas to read; empty reads every schema with a table the user can
+  // read, but SAP's own.
+  repeated string schemas = 5;
+  // Tables to sync, as SCHEMA.TABLE; empty means every table.
+  repeated string tables = 6;
+  // No TLS: refused for SAP HANA Cloud, which requires it.
+  bool disable_tls = 7;
+  // PEM bundle trusted besides the system roots.
+  string ca = 8;
+  // SCHEMA.TABLE to the column its application updates on every write (a
+  // timestamp, date or integer); a change sync reads only rows past the
+  // column's last value.
+  map<string, string> cursor_columns = 9;
+}
+
 // SalesforceConnectorConfig reads a Salesforce org through the REST API,
 // signed in with the client credentials flow of an External Client App the
 // customer makes: its standard CRM objects (accounts, contacts, leads,
@@ -587,6 +616,7 @@ message ConnectorConfig {
     RedshiftConnectorConfig redshift = 25;
     OracleConnectorConfig oracle = 27;
     DatabricksConnectorConfig databricks = 26;
+    SapHanaConnectorConfig sap_hana = 28;
   }
 }
 

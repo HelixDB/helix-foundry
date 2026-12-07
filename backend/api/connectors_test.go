@@ -1148,7 +1148,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "oracle", "redshift", "databricks"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "oracle", "redshift", "databricks", "sap_hana"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
@@ -1394,6 +1394,46 @@ func TestRedshiftConnectorConfig(t *testing.T) {
 	}
 	if b, _ := targeted.Target(prepared); a == b {
 		t.Fatal("another host has the same target")
+	}
+}
+
+// An SAP HANA connector stores its server, user, scope, TLS and cursor
+// columns, folded as SAP HANA folds names; its password never comes back,
+// and an edit to another server needs it entered again (Targeted).
+func TestSAPHanaConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	in := &foundryv1.SapHanaConnectorConfig{
+		Host: "abc.hana.prod-eu10.hanacloud.ondemand.com:443", User: "FOUNDRY", Password: " pass word ", Schemas: []string{"sales"},
+		Tables: []string{"sales.orders"}, CursorColumns: map[string]string{"sales.orders": "updated_at"},
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_SapHana{SapHana: in}})
+	if err != nil || kind.Name() != "sap_hana" || kind.DisplayName() != "SAP HANA" || secretless || src.Secret != " pass word " {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("sap_hana", settings)
+	want := &foundryv1.SapHanaConnectorConfig{Host: "abc.hana.prod-eu10.hanacloud.ondemand.com", Port: 443, User: "FOUNDRY", Schemas: []string{"SALES"},
+		Tables: []string{"SALES.ORDERS"}, CursorColumns: map[string]string{"SALES.ORDERS": "UPDATED_AT"}}
+	if err != nil || !proto.Equal(got.GetSapHana(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	targeted := kind.(connector.Targeted)
+	same, _ := targeted.Target(settings)
+	moved, _ := kind.Prepare(connector.Source{Settings: json.RawMessage(`{"host":"other.example.com","user":"FOUNDRY"}`), Secret: "x"})
+	other, _ := targeted.Target(moved)
+	if same == other {
+		t.Fatal("another server has the same target")
+	}
+	disabled := &foundryv1.SapHanaConnectorConfig{Host: "abc.hana.prod-eu10.hanacloud.ondemand.com", User: "U", Password: "x", DisableTls: true}
+	kind, src, _, err = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_SapHana{SapHana: disabled}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kind.Prepare(src); err == nil {
+		t.Fatal("Prepare took SAP HANA Cloud without TLS")
 	}
 }
 

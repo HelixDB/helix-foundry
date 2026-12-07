@@ -151,6 +151,7 @@ describe("connector kinds", () => {
       "oracle:true",
       "redshift:true",
       "databricks:true",
+      "sap_hana:true",
     ]);
     expect(kinds(GLOBEX)).toEqual([
       "stripe:true",
@@ -178,6 +179,7 @@ describe("connector kinds", () => {
       "oracle:false",
       "redshift:false",
       "databricks:false",
+      "sap_hana:false",
     ]);
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
     expect(kinds(GLOBEX)).toEqual(
@@ -2464,6 +2466,127 @@ describe("testing and creating", () => {
       refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: db() }))
         .message,
     ).toBe("Databricks connectors need Foundry Pro");
+  });
+
+  // SAP HANA takes SAP HANA Cloud Central's endpoint, folds names as SAP
+  // HANA does, refuses No TLS for SAP HANA Cloud, and has its own words for
+  // a refused login (a rejected credential), a user whose initial password
+  // must change, an instance whose allowed connections leave Helix out, a
+  // schema it can't read and a cursor column it can't follow; a blank
+  // password keeps the stored one for the same server only.
+  it("tests an SAP HANA database with its checks and triggers", () => {
+    const hana = (extra: object = {}) => ({
+      sapHana: {
+        host: "abc.hana.prod-eu10.hanacloud.ondemand.com:443",
+        user: "FOUNDRY",
+        password: "Secret-1",
+        ...extra,
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(hana({ host: "https://h.example.com" })).message).toContain(
+      "enter the SQL endpoint's host",
+    );
+    expect(test(hana({ port: 30015 })).message).toBe(
+      "the host names port 443 but the port is 30015; give one",
+    );
+    expect(test(hana({ password: "" })).message).toBe(
+      "enter the database user's password",
+    );
+    expect(test(hana({ disableTls: true })).message).toBe(
+      "SAP HANA Cloud takes TLS connections only; choose Require TLS",
+    );
+    expect(test(hana({ tables: ["ORDERS"] })).message).toBe(
+      "name table ORDERS as SCHEMA.TABLE",
+    );
+    expect(test(hana({ host: "10.0.0.5:30015" })).message).toContain(
+      "not on the public internet",
+    );
+    expect(test(hana({ password: "bad-1" }))).toEqual({
+      status: 400,
+      message:
+        "SAP HANA refused the login; check the user and password, then test again",
+    });
+    expect(test(hana({ user: "FRESH_USER" })).message).toContain(
+      "SAP HANA wants the user's password changed first",
+    );
+    expect(
+      test(hana({ host: "closed.hana.prod-eu10.hanacloud.ondemand.com" }))
+        .message,
+    ).toContain("allowed connections include Helix's outbound address");
+    expect(
+      test(hana({ cursorColumns: { "sales.orders": "status" } })).message,
+    ).toBe(
+      "cursor column STATUS of table SALES.ORDERS is NVARCHAR; choose a TIMESTAMP, SECONDDATE, DATE or integer column",
+    );
+    expect(
+      test(hana({ cursorColumns: { "SALES.NOPE": "ID" } })).message,
+    ).toContain("which is not in the schemas read");
+    expect(test(hana({ schemas: ["finance"] })).message).toBe(
+      "the user can read no table in the schemas chosen; GRANT SELECT ON SCHEMA … TO the user, then test again",
+    );
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: hana({
+          schemas: ["sales", "finance"],
+          cursorColumns: { "sales.orders": "placed_at" },
+        }),
+      }),
+    ).discovery;
+    expect(tested.tables.map((t: any) => t.name)).toContain("SALES.ORDERS");
+    expect(
+      tested.tables.find((t: any) => t.name === "SALES.ORDERS").columns,
+    ).toContainEqual({ name: "TOTAL", type: "DECIMAL(12,2)", nullable: false });
+    expect(tested.unavailable).toEqual([
+      `FINANCE: no table the user can read; GRANT SELECT ON SCHEMA "FINANCE" TO the user, or check the name's case`,
+    ]);
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Sales",
+        config: hana({ tables: ["sales.orders"] }),
+      }),
+    ).connector;
+    expect(created.config).toEqual({
+      sapHana: {
+        host: "abc.hana.prod-eu10.hanacloud.ondemand.com",
+        port: 443,
+        user: "FOUNDRY",
+        password: "",
+        schemas: [],
+        tables: ["SALES.ORDERS"],
+        disableTls: false,
+        ca: "",
+        cursorColumns: {},
+      },
+    });
+    expect(created.secretHint).toBe("password set");
+    const edit = (extra: object) =>
+      call("PATCH", `${base()}/connectors/${created.id}`, {
+        config: hana({ password: "", tables: ["SALES.ORDERS"], ...extra }),
+      });
+    expect(refusal(edit({ host: "other.example.com" }))).toEqual({
+      status: 400,
+      message:
+        "these settings connect to a different server; enter the credential again",
+    });
+    expect(
+      ok<any>(edit({ user: "READER" })).connector.config.sapHana.user,
+    ).toBe("READER");
+    // Connecting, and the edit, queued its syncs.
+    vi.advanceTimersByTime(6000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${created.id}`),
+    ).connector;
+    expect(read.tables!.map((t) => t.name)).toEqual(["SALES.ORDERS"]);
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain("Secret-1");
+    expect(
+      refusal(
+        call("POST", `${base(GLOBEX)}/connectors:test`, { config: hana() }),
+      ).message,
+    ).toBe("SAP HANA connectors need Foundry Pro");
   });
 
   it("tests a SQL Server database with its defaults and triggers", () => {

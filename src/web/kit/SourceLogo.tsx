@@ -1,6 +1,7 @@
 import {
   Braces,
   Database,
+  DatabaseZap,
   FileStack,
   FileUp,
   Globe2,
@@ -74,6 +75,7 @@ const labels: Record<string, string> = {
   sharepoint_server: "SharePoint Server",
   oracle: "Oracle",
   redshift: "Amazon Redshift",
+  sap_hana: "SAP HANA",
 };
 // Kinds without a logo file draw these; Microsoft's marks aren't vendored
 // (its brand guidelines license them case by case).
@@ -94,6 +96,9 @@ const generic: Record<string, LucideIcon> = {
   // Amazon's Redshift mark isn't vendored either (public/connectors/README.md):
   // a warehouse stands for it.
   redshift: Warehouse,
+  // SAP licenses its logo to partners only (public/connectors/README.md),
+  // so an in-memory database stands for SAP HANA.
+  sap_hana: DatabaseZap,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",
@@ -107,6 +112,8 @@ const aliases: Record<string, string> = {
   mssql: "sqlserver",
   "oracle database": "oracle",
   redshift: "redshift",
+  hana: "sap_hana",
+  "sap hana cloud": "sap_hana",
 };
 
 // Logos drawn for light backgrounds that have a variant for dark ones,

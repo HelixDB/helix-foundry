@@ -346,6 +346,13 @@ test("data: each connector's form", async ({ page }) => {
         Catalogs: "main",
       },
     ],
+    [
+      "SAP HANA",
+      {
+        Host: "abc.hana.prod-eu10.hanacloud.ondemand.com",
+        Username: "FOUNDRY",
+      },
+    ],
     ["Amazon S3", { Bucket: "acme-exports", "Folder (optional)": "exports/" }],
   ] as const) {
     await openPicker(page);

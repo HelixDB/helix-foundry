@@ -409,6 +409,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// Its role connections take the s3 kind's chain into the customer's role.
 		&redshiftKind{guard: guard, files: files, redshift: endpoints.Redshift, serverless: endpoints.RedshiftServerless},
 		newDatabricksKind(endpoints.Databricks, guard),
+		&sapHanaKind{guard: guard},
 	}}
 }
 

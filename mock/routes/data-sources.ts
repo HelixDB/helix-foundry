@@ -16,6 +16,7 @@ import type {
   S3ConnectorSetup,
   SnowflakeConnectorConfig,
   OracleConnectorConfig,
+  SapHanaConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -187,6 +188,7 @@ export const kinds: MockKind[] = [
   { name: "oracle", displayName: "Oracle", requiresPro: true },
   { name: "redshift", displayName: "Amazon Redshift", requiresPro: true },
   { name: "databricks", displayName: "Databricks", requiresPro: true },
+  { name: "sap_hana", displayName: "SAP HANA", requiresPro: true },
 ];
 /** An API source's description, in characters. */
 export const MAX_EVENT_DESCRIPTION = 1000;
@@ -4173,12 +4175,40 @@ const databricksShop = (catalog: string): DbTable[] =>
     ]),
   }));
 
+// A PostgreSQL column type as SAP HANA's SYS.TABLE_COLUMNS names it, a
+// DECIMAL with its precision and scale (connector/sap_hana.go).
+const sapHanaType = (pg: string) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  return numeric
+    ? `DECIMAL(${numeric[1]},${numeric[2]})`
+    : {
+        uuid: "NVARCHAR",
+        text: "NVARCHAR",
+        integer: "INTEGER",
+        bigint: "BIGINT",
+        boolean: "BOOLEAN",
+        date: "DATE",
+        "timestamp with time zone": "TIMESTAMP",
+        "timestamp without time zone": "TIMESTAMP",
+      }[pg] || "NVARCHAR";
+};
+
+// The Shop database as an SAP HANA database holds it: its tables in the
+// SALES schema, named SCHEMA.TABLE, in upper case.
+const sapHanaShop: DbTable[] = snowflakeShop;
+
 // A table as a test lists it, with the database's estimate of its rows: none
 // for an empty one, as neither database's 0 is an estimate. Unity Catalog's
 // information_schema keeps no estimate.
 function dbTable(
   t: DbTable,
-  kind: DatabaseKind | "snowflake" | "oracle" | "redshift" | "databricks",
+  kind:
+    | DatabaseKind
+    | "snowflake"
+    | "oracle"
+    | "redshift"
+    | "databricks"
+    | "sap_hana",
 ): ConnectorTable {
   return {
     name: t.name,
@@ -4201,7 +4231,9 @@ function dbTable(
                     ? redshiftType(pg)
                     : kind === "databricks"
                       ? databricksType(pg)
-                      : snowflakeType(pg),
+                      : kind === "sap_hana"
+                        ? sapHanaType(pg)
+                        : snowflakeType(pg),
         ...(nullable ? { nullable } : {}),
       }),
     ),
@@ -5055,6 +5087,105 @@ function prepareDatabricks(
   };
 }
 
+// SAP HANA's words (connector/sap_hana.go): a password containing "bad" or
+// "wrong" is a login it refuses (the credential itself), a user containing
+// "fresh" one whose password must change first (rejected too), an SAP HANA Cloud
+// host containing "closed" an instance whose allowed connections leave
+// Helix out, a host containing "selfsigned" a certificate that doesn't
+// verify, and a schema other than SALES holds no table the user can read
+// (with none, the test fails).
+// A cursor column is checked as Discover checks it.
+function discoverSapHana(
+  s: SapHanaConnectorConfig,
+  password: string,
+): ConnectorDiscovery | SourceError {
+  const host = s.host!;
+  if (PRIVATE_HOST.test(host))
+    return invalid(
+      "that host is not on the public internet; Helix can only reach public database hosts",
+    );
+  if (host.includes("selfsigned") && !s.disableTls)
+    return refused(
+      "TLS verification failed; check the CA certificate and server name, then test again",
+    );
+  if (/\.hanacloud\.ondemand\.com$/i.test(host) && host.includes("closed"))
+    return refused(
+      "could not connect to the SAP HANA Cloud instance; check that it is running and that its allowed connections include Helix's outbound address (SAP HANA Cloud Central › the instance › Manage Configuration › Connections), then test again",
+    );
+  if (host.endsWith(".invalid"))
+    return refused(
+      "could not connect; check the host and the tenant database's SQL port, and that the server is running and reachable, then test again",
+    );
+  if (password.includes("bad") || password.includes("wrong"))
+    return {
+      ...refused(
+        "SAP HANA refused the login; check the user and password, then test again",
+      ),
+      rejected: true,
+    };
+  if (s.user!.toLowerCase().includes("fresh"))
+    return {
+      ...refused(
+        "SAP HANA wants the user's password changed first (a new user's, or one past its lifetime); set a new one with ALTER USER … PASSWORD … NO FORCE_FIRST_PASSWORD_CHANGE and DISABLE PASSWORD LIFETIME, then enter it here",
+      ),
+      rejected: true,
+    };
+  const schemas = s.schemas || [],
+    tables = (
+      !schemas.length || schemas.includes("SALES")
+        ? sapHanaShop.map((t) => dbTable(t, "sap_hana"))
+        : []
+    ).sort((a, b) => a.name.localeCompare(b.name));
+  if (!tables.length)
+    return refused(
+      "the user can read no table in the schemas chosen; GRANT SELECT ON SCHEMA … TO the user, then test again",
+    );
+  for (const [table, column] of Object.entries(s.cursorColumns || {})) {
+    const t = tables.find((x) => x.name === table),
+      type = t?.columns?.find((c) => c.name === column)?.type;
+    if (!t)
+      return invalid(
+        `cursor column ${column} names table ${table}, which is not in the schemas read`,
+      );
+    if (!type)
+      return invalid(
+        `table ${table} has no column ${column} to use as its cursor`,
+      );
+    if (
+      ![
+        "TIMESTAMP",
+        "SECONDDATE",
+        "DATE",
+        "TINYINT",
+        "SMALLINT",
+        "INTEGER",
+        "BIGINT",
+      ].includes(type)
+    )
+      return invalid(
+        `cursor column ${column} of table ${table} is ${type}; choose a TIMESTAMP, SECONDDATE, DATE or integer column`,
+      );
+    if (!t.primaryKey?.length)
+      return invalid(
+        `table ${table} has no primary key, so its changes can't be followed: add one (ALTER TABLE … ADD PRIMARY KEY) or remove its cursor column`,
+      );
+  }
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  const unavailable = schemas
+    .filter((schema) => schema !== "SALES")
+    .map(
+      (schema) =>
+        `${schema}: no table the user can read; GRANT SELECT ON SCHEMA "${schema}" TO the user, or check the name's case`,
+    );
+  return { tables, ...(unavailable.length ? { unavailable } : {}) };
+}
+
 // ---------------------------------------------------------------- S3
 
 // The mock stamp's foundry-connector role: the one principal customers'
@@ -5501,9 +5632,10 @@ export function prepare(
   signIn = false,
 ): Source | SourceError {
   const c = (config || {}) as Partial<Record<string, any>>;
-  // protojson names sharepoint_server's field sharepointServer.
+  // protojson names sharepoint_server's field sharepointServer, sap_hana's
+  // sapHana.
   const field = (k: ConnectorKindName) =>
-    k === "sharepoint_server" ? "sharepointServer" : k;
+    k.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
   const set = kinds.map((k) => k.name).filter((k) => c[field(k)] !== undefined);
   if (set.length !== 1) return invalid("config is required");
   const kind = set[0]!,
@@ -5814,6 +5946,100 @@ export function prepare(
       if ("code" in s) return s;
       return { kind, settings: { oracle: s }, secret: password, workspaceId };
     }
+    case "sap_hana": {
+      // As connector/sap_hana.go's Prepare: the host may be pasted as SAP
+      // HANA Cloud Central's SQL endpoint, host:port, and names fold as SAP
+      // HANA folds them.
+      const text = (v: unknown) => String(v || "").trim(),
+        name = (n: string) =>
+          n.length >= 2 && n.startsWith('"') && n.endsWith('"')
+            ? n.slice(1, -1).replaceAll('""', '"')
+            : /^[A-Za-z_][A-Za-z0-9_#$]*$/.test(n)
+              ? n.toUpperCase()
+              : n,
+        table = (t: string) => {
+          const dot = t.indexOf(".");
+          return dot < 0
+            ? t
+            : name(t.slice(0, dot)) + "." + name(t.slice(dot + 1));
+        },
+        list = (v: unknown, fold: (n: string) => string) => [
+          ...new Set(
+            ((v as string[]) || []).map((n) => fold(text(n))).filter(Boolean),
+          ),
+        ];
+      let host = text(raw.host),
+        port = Number(raw.port) || 0;
+      const endpoint = /^(.+):(\d+)$/.exec(host);
+      if (endpoint && !host.includes("::")) {
+        const named = Number(endpoint[2]);
+        if (port && port !== named)
+          return invalid(
+            `the host names port ${named} but the port is ${port}; give one`,
+          );
+        [host, port] = [endpoint[1]!, named];
+      }
+      if (!host || /[/\s@]/.test(host) || host.includes(":"))
+        return invalid(
+          "enter the SQL endpoint's host, such as the one SAP HANA Cloud Central's Copy SQL Endpoint gives",
+        );
+      const user = text(raw.user);
+      if (!user) return invalid("enter the database user");
+      if (!raw.password) return invalid("enter the database user's password");
+      port ||= 443;
+      if (port < 1 || port > 65535)
+        return invalid("the SQL port must be between 1 and 65535");
+      if (raw.disableTls && /\.hanacloud\.ondemand\.com$/i.test(host))
+        return invalid(
+          "SAP HANA Cloud takes TLS connections only; choose Require TLS",
+        );
+      const ca = raw.disableTls ? "" : String(raw.ca || "");
+      if (ca && !ca.includes("-----BEGIN CERTIFICATE-----"))
+        return invalid("the CA certificate is not a PEM certificate");
+      const schemas = list(raw.schemas, name),
+        tables = list(raw.tables, table);
+      for (const t of tables) {
+        const [schema, rest] = [t.split(".")[0]!, t.slice(t.indexOf(".") + 1)];
+        if (!t.includes(".") || !schema || !rest)
+          return invalid(`name table ${t} as SCHEMA.TABLE`);
+        if (schemas.length && !schemas.includes(schema))
+          return invalid(
+            `table ${t} is in schema ${schema}, which is not chosen`,
+          );
+      }
+      const cursorColumns: Record<string, string> = {};
+      for (const [t, c] of Object.entries(raw.cursorColumns || {})) {
+        const [tt, cc] = [table(text(t)), name(text(c))];
+        if (!tt || !cc) continue;
+        if (!tt.includes("."))
+          return invalid(
+            `name cursor column ${cc}'s table ${tt} as SCHEMA.TABLE`,
+          );
+        if (tables.length && !tables.includes(tt))
+          return invalid(
+            `cursor column ${cc} names table ${tt}, which is not chosen`,
+          );
+        cursorColumns[tt] = cc;
+      }
+      return {
+        kind,
+        settings: {
+          sapHana: {
+            host,
+            port,
+            user,
+            ...(schemas.length ? { schemas } : {}),
+            ...(tables.length ? { tables } : {}),
+            ...(raw.disableTls ? { disableTls: true } : {}),
+            ...(ca ? { ca } : {}),
+            ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+          },
+        },
+        // Sent byte for byte, as a database password.
+        secret: String(raw.password),
+        workspaceId,
+      };
+    }
     case "snowflake": {
       // As connector/snowflake.go's Prepare: the account may be pasted as
       // its URL, and the key must be unencrypted PKCS#8.
@@ -6074,6 +6300,10 @@ export function discover(
   }
   if ("databricks" in s) {
     const d = discoverDatabricks(s.databricks, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("sapHana" in s) {
+    const d = discoverSapHana(s.sapHana, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   const db = databaseOf(s);
@@ -6436,7 +6666,11 @@ export function hint(src: Source) {
   // A client secret's first three characters, as Entra shows it.
   if (src.kind === "microsoft365")
     return src.secret.length < 16 ? "…" : src.secret.slice(0, 3) + "…";
-  return (databaseKinds as string[]).includes(src.kind) || src.kind === "oracle"
+  return (
+    (databaseKinds as string[]).includes(src.kind) ||
+    src.kind === "oracle" ||
+    src.kind === "sap_hana"
+  )
     ? "password set"
     : keyHint(
         src.secret,
@@ -6498,7 +6732,9 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
             ? s.redshift
             : "databricks" in s
               ? s.databricks
-              : undefined);
+              : "sapHana" in s
+                ? s.sapHana
+                : undefined);
   const chosen = scoped?.tables?.length ? new Set(scoped.tables) : undefined;
   const objects = db
     ? databaseTables(db)
@@ -6508,7 +6744,9 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
         ? snowflakeShop
         : "databricks" in s
           ? databricksShop(s.databricks.catalogs![0]!)
-          : (
+          : "sapHana" in s
+            ? sapHanaShop
+            : (
             {
               stripe: stripeObjects,
               workos: workosObjects,

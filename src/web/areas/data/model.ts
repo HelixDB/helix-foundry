@@ -29,6 +29,7 @@ import type {
   SlackConnectorSetup,
   SnowflakeConnectorConfig,
   OracleConnectorConfig,
+  SapHanaConnectorConfig,
   SyncedTable,
   SalesforceConnectorConfig,
 } from "../../../shared/wfe";
@@ -75,6 +76,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "oracle",
   "redshift",
   "databricks",
+  "sap_hana",
 ];
 /**
  * A kind connected through a credential form (connection-form.tsx): every
@@ -96,7 +98,9 @@ export const isKnownKind = (kind: string): kind is ConnectorKindName =>
  * noTlsLabel("oracle"); // "No TLS (the password stays encrypted)"
  * ```
  */
-export const noTlsLabel = (kind: DatabaseKind | "oracle"): string =>
+export const noTlsLabel = (
+  kind: DatabaseKind | "oracle" | "sap_hana",
+): string =>
   kind === "sqlserver"
     ? "No TLS but the login’s, unverified"
     : kind === "oracle"
@@ -119,7 +123,7 @@ export const noTlsLabel = (kind: DatabaseKind | "oracle"): string =>
  */
 export const tlsHint = (
   message: string,
-  kind: DatabaseKind | "oracle",
+  kind: DatabaseKind | "oracle" | "sap_hana",
 ): string | undefined =>
   /^TLS verification failed/i.test(message)
     ? `If the database has no certificate Helix can verify, paste its CA certificate, or choose ${noTlsLabel(kind)}, both under Connection options › Encryption.`
@@ -192,15 +196,34 @@ export const DATABASE_DEFAULTS: Record<
 /** Kinds whose test lists tables to choose from: the databases, S3 and the warehouses. */
 export const hasTableChoice = (
   kind: string,
-): kind is DatabaseKind | "s3" | "snowflake" | "oracle" | "redshift" | "databricks" =>
+): kind is
+  | DatabaseKind
+  | "s3"
+  | "snowflake"
+  | "oracle"
+  | "redshift"
+  | "databricks"
+  | "sap_hana" =>
   isDatabase(kind) ||
   kind === "s3" ||
   kind === "snowflake" ||
   kind === "oracle" ||
   kind === "redshift" ||
-  kind === "databricks";
+  kind === "databricks" ||
+  kind === "sap_hana";
 /** Oracle's listener port unless the form names another. */
 export const ORACLE_PORT = "1521";
+/** SAP HANA Cloud's SQL port, the SAP HANA form's default. */
+export const SAP_HANA_PORT = "443";
+/**
+ * An SAP HANA Cloud instance's SQL endpoint, which takes TLS only: the WFE
+ * refuses No TLS for it.
+ *
+ * @example
+ * isHanaCloudHost("abc.hana.prod-eu10.hanacloud.ondemand.com:443"); // true
+ */
+export const isHanaCloudHost = (host: string) =>
+  /\.hanacloud\.ondemand\.com(:\d+)?$/i.test(host.trim());
 
 // ---------------------------------------------------------------- Syncs
 
@@ -1115,6 +1138,21 @@ export type ConnectionForm =
       cursorColumns: string;
     }
   | {
+      kind: "sap_hana";
+      // The SQL endpoint's host; host:port as SAP HANA Cloud Central copies
+      // it is taken too.
+      host: string;
+      port: string;
+      user: string;
+      password: string;
+      // One per line or comma-separated; blank reads every schema.
+      schemas: string;
+      tls: "verify" | "disable";
+      ca: string;
+      // "SCHEMA.TABLE COLUMN", one per line.
+      cursorColumns: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -1228,6 +1266,18 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         schemas: "",
         cursorColumns: "",
       };
+    case "sap_hana":
+      return {
+        kind,
+        host: "",
+        port: SAP_HANA_PORT,
+        user: "",
+        password: "",
+        schemas: "",
+        tls: "verify",
+        ca: "",
+        cursorColumns: "",
+      };
     case "atlassian":
       return {
         kind,
@@ -1283,7 +1333,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
 export function configKind(
   config?: ConnectorConfig | null,
 ): ConnectorKindName | undefined {
-  return config ? KINDS.find((k) => k in config) : undefined;
+  return config ? KINDS.find((k) => configKey(k) in config) : undefined;
 }
 /**
  * How change data capture reads a database form's server: PostgreSQL's
@@ -1332,6 +1382,14 @@ export function cdcLine(
   };
 }
 
+/**
+ * A kind's field in a config, as protojson names it: sap_hana's is sapHana.
+ *
+ * @example
+ * configKey("sharepoint_server"); // "sharepointServer"
+ */
+export const configKey = (kind: ConnectorKindName) =>
+  kind.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 function databaseOf(
   config: ConnectorConfig,
 ): DatabaseConnectorConfig | undefined {
@@ -1489,6 +1547,21 @@ export function formFromConfig(
           .join("\n"),
       };
     }
+    case "sap_hana": {
+      const h = (config as { sapHana: SapHanaConnectorConfig }).sapHana;
+      return {
+        ...form,
+        host: h.host || "",
+        port: h.port ? String(h.port) : form.port,
+        user: h.user || "",
+        schemas: (h.schemas || []).join("\n"),
+        tls: h.disableTls ? "disable" : "verify",
+        ca: h.ca || "",
+        cursorColumns: Object.entries(h.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+      };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -1572,8 +1645,8 @@ export function databuddyWebsites(text: string): string[] {
 }
 
 /**
- * The cursor columns a Snowflake, Oracle, Databricks or SQL Server form
- * names: a line per table (Snowflake's and Oracle's SCHEMA.TABLE,
+ * The cursor columns a Snowflake, Oracle, Databricks, SAP HANA or SQL Server
+ * form names: a line per table (Snowflake's, Oracle's and SAP HANA's SCHEMA.TABLE,
  * Databricks' CATALOG.SCHEMA.TABLE, SQL Server's table in the schema) and the
  * column, apart by spaces, a colon or an equals sign. A line without both is
  * left out; the WFE checks the rest.
@@ -1827,6 +1900,25 @@ export function toConfig(
       };
       return { databricks };
     }
+    case "sap_hana": {
+      const schemas = form.schemas.split(/[\s,]+/).filter(Boolean),
+        cursorColumns = parseCursorColumns(form.cursorColumns),
+        disableTls = form.tls === "disable";
+      return {
+        sapHana: {
+          host: form.host.trim(),
+          port: Number(form.port) || 0,
+          user: form.user.trim(),
+          // Sent byte for byte: a password may start or end with spaces.
+          password: form.password,
+          ...(schemas.length ? { schemas } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(disableTls ? { disableTls } : {}),
+          ...(!disableTls && form.ca.trim() ? { ca: form.ca } : {}),
+          ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        },
+      };
+    }
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -1935,6 +2027,7 @@ export function hasCredential(form: ConnectionForm) {
     case "mysql":
     case "sqlserver":
     case "oracle":
+    case "sap_hana":
       return !!form.password;
     case "snowflake":
       return !!form.privateKey.trim();
@@ -2039,6 +2132,10 @@ export function suggestedName(form: ConnectionForm) {
         ? `${catalogs[0]!.replace(/`/g, "")} (Databricks)`
         : "Databricks";
     }
+    case "sap_hana": {
+      const schemas = form.schemas.split(/[\s,]+/).filter(Boolean);
+      return schemas.length === 1 ? schemas[0]! : "SAP HANA";
+    }
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -2106,6 +2203,17 @@ export function sourceSummary(c: Connector): string {
     ]
       .filter(Boolean)
       .join(" · ");
+  }
+  if ("sapHana" in config) {
+    const h = config.sapHana,
+      schemas = h.schemas || [];
+    return `${h.user ? h.user + "@" : ""}${h.host}${h.port ? ":" + h.port : ""}${
+      schemas.length > 2
+        ? ` · ${schemas.length} schemas`
+        : schemas.length
+          ? " · " + schemas.join(", ")
+          : ""
+    }`;
   }
   if ("posthog" in config) {
     const p = config.posthog,

@@ -777,6 +777,61 @@ GRANT SELECT ON CATALOG main TO \`${who}\`;`}</pre>
       </>
     );
   },
+  sap_hana: () => (
+    <>
+      <p>
+        In SAP HANA Cloud Central, open the instance’s actions menu and choose{" "}
+        <strong>Copy SQL Endpoint</strong>: paste it as the host (it includes
+        port 443). Then choose <strong>Open SQL Console</strong> and, as an
+        administrator such as DBADMIN, make a read-only user, replacing the
+        schema and password:
+      </p>
+      <pre>{`CREATE USER FOUNDRY PASSWORD "Choose-a-password1"
+  NO FORCE_FIRST_PASSWORD_CHANGE;
+ALTER USER FOUNDRY DISABLE PASSWORD LIFETIME;
+GRANT SELECT ON SCHEMA SALES TO FOUNDRY;`}</pre>
+      <p>
+        Grant each schema to read, or leave Schemas blank to read every schema
+        the user can (never SAP’s own). Helix reads tables, not views. To read a
+        table’s changes instead of all of it on every sync, name a timestamp or
+        integer column its application sets on every write under Connection
+        options › Cursor columns; the table needs a primary key, and rows
+        deleted since are found when Helix next reads it in full.
+      </p>
+      {LOCAL ? (
+        <DatabaseReach />
+      ) : (
+        <p>
+          SAP HANA Cloud takes connections only from the addresses its instance
+          allows: in SAP HANA Cloud Central, open the instance’s{" "}
+          <strong>Manage Configuration</strong>, and under{" "}
+          <strong>Connections</strong> choose{" "}
+          <strong>
+            Allow specific IP addresses and IP ranges (in addition to BTP)
+          </strong>{" "}
+          and add{" "}
+          {EGRESS_IPS.length
+            ? EGRESS_IPS.map((ip, i) => (
+                <span key={ip}>
+                  {i > 0 && ", "}
+                  <code>{ip}</code>
+                </span>
+              ))
+            : "Helix’s outbound address"}
+          .
+        </p>
+      )}
+      <p>
+        For SAP HANA on your own servers, the host is the server’s name and the
+        port is the tenant database’s SQL port: <code>3&lt;instance&gt;15</code>{" "}
+        for the first tenant, <code>3&lt;instance&gt;41</code> and up for later
+        ones (the system database’s <code>SYS_DATABASES.M_SERVICES</code> lists
+        them). Helix verifies the server’s certificate: the one SAP HANA makes
+        for itself names no host, so give it one for its host name, from a
+        public CA or your own pasted under Connection options, or choose No TLS.
+      </p>
+    </>
+  ),
   s3: () => (
     <>
       <p>

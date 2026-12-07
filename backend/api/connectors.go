@@ -668,6 +668,11 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		settings = connector.OracleSettings{Host: o.GetHost(), Port: int(o.GetPort()), ServiceName: o.GetServiceName(), User: o.GetUser(),
 			Schemas: o.GetSchemas(), Tables: o.GetTables(), DisableTLS: o.GetDisableTls(), CA: o.GetCa(), ServerCertDN: o.GetServerCertDn(),
 			CursorColumns: o.GetCursorColumns()}
+	case *foundryv1.ConnectorConfig_SapHana:
+		h := k.SapHana
+		name, secret = "sap_hana", h.GetPassword()
+		settings = connector.SAPHanaSettings{Host: h.GetHost(), Port: int(h.GetPort()), User: h.GetUser(), Schemas: h.GetSchemas(),
+			Tables: h.GetTables(), DisableTLS: h.GetDisableTls(), CA: h.GetCa(), CursorColumns: h.GetCursorColumns()}
 	case *foundryv1.ConnectorConfig_S3:
 		c := k.S3
 		s3 := connector.S3Settings{Bucket: c.GetBucket(), Prefix: c.GetPrefix(), Region: c.GetRegion(), Tables: c.GetTables()}
@@ -883,6 +888,15 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			c.Auth = &foundryv1.DatabricksConnectorConfig_Token{Token: &foundryv1.DatabricksTokenAuth{}}
 		}
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Databricks{Databricks: c}}, nil
+	case "sap_hana":
+		var h connector.SAPHanaSettings
+		if err := json.Unmarshal(settings, &h); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_SapHana{SapHana: &foundryv1.SapHanaConnectorConfig{
+			Host: h.Host, Port: int32(h.Port), User: h.User, Schemas: h.Schemas, Tables: h.Tables, DisableTls: h.DisableTLS, Ca: h.CA,
+			CursorColumns: h.CursorColumns,
+		}}}, nil
 	case "s3":
 		var s connector.S3Settings
 		if err := json.Unmarshal(settings, &s); err != nil {

@@ -1367,6 +1367,85 @@ test("connects Databricks as a service principal on a warehouse, warning of full
   for (const body of bodies) expect(body).not.toContain("e2eDatabricksSecret");
 });
 
+test("connects SAP HANA Cloud from its card with a cursor column, refusing No TLS", async ({
+  page,
+}) => {
+  const password = "e2eHanaSecret-1";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await dialog(page)
+    .getByRole("button", { name: /^SAP HANA/ })
+    .click();
+  await expect(dialog(page)).toHaveAttribute("aria-label", "SAP HANA");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Copy SQL Endpoint");
+  await expect(guide).toContainText("NO FORCE_FIRST_PASSWORD_CHANGE");
+  await expect(guide).toContainText("Manage Configuration");
+  await expect(form.getByLabel("Port", { exact: true })).toHaveValue("443");
+  await form
+    .getByLabel("Host", { exact: true })
+    .fill("abc.hana.prod-eu10.hanacloud.ondemand.com:443");
+  await form.getByLabel("Username", { exact: true }).fill("FOUNDRY");
+  await form.getByLabel("Password", { exact: true }).fill("bad-password");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "SAP HANA refused the login; check the user and password",
+  );
+  await form.getByLabel("Password", { exact: true }).fill(password);
+  await form
+    .getByLabel("Schemas (optional)", { exact: true })
+    .fill("sales, finance");
+  // SAP HANA Cloud takes TLS only: No TLS can't be chosen for it.
+  await form.locator("summary", { hasText: "Connection options" }).click();
+  await form.getByRole("combobox", { name: "Encryption" }).click();
+  await expect(
+    page.getByRole("listbox").getByRole("option", { name: /^No TLS/ }),
+  ).toHaveAttribute("aria-disabled", "true");
+  await page
+    .getByRole("listbox")
+    .getByRole("option", { name: "Require TLS with certificate verification" })
+    .click();
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    `FINANCE: no table the user can read; GRANT SELECT ON SCHEMA "FINANCE" TO the user, or check the name's case`,
+  ]);
+  await form
+    .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
+    .fill("sales.orders status");
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "cursor column STATUS of table SALES.ORDERS is NVARCHAR",
+  );
+  await form
+    .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
+    .fill("SALES.ORDERS PLACED_AT");
+  await test();
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^SALES\.ORDERS/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "SAP HANA" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "FOUNDRY@abc.hana.prod-eu10.hanacloud.ondemand.com:443 · SALES, FINANCE",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("SALES.ORDERS.PLACED_AT")).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain(password);
+});
+
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
   page,
 }) => {
