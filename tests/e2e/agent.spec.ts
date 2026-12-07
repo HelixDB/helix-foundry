@@ -254,7 +254,9 @@ test("sends with Enter, never past what Send refuses, and gives the focus back",
   await expect(queue.getByRole("listitem")).toHaveText(
     /^Queued · 1 And another\?$/,
   );
-  await expect(dock.getByRole("button", { name: "Send" })).toBeVisible();
+  await expect(
+    dock.getByRole("button", { name: "Send", exact: true }),
+  ).toBeVisible();
   await dock.getByRole("button", { name: "Stop" }).click();
   await expect(dock.getByText("Stopped.")).toBeVisible();
   await expect(queue).toHaveCount(0);
