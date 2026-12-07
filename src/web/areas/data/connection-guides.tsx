@@ -416,8 +416,8 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
         <External href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade">
           Microsoft Entra admin center
         </External>
-        , open Identity › Applications › <strong>App registrations</strong> and
-        click <strong>New registration</strong>. Name it “Helix Foundry”, keep{" "}
+        , open Entra ID › <strong>App registrations</strong> and click{" "}
+        <strong>New registration</strong>. Name it “Helix Foundry”, keep{" "}
         <strong>Accounts in this organizational directory only</strong>, leave
         the redirect URI blank and click <strong>Register</strong>. Copy its{" "}
         <strong>Application (client) ID</strong> and{" "}
@@ -876,14 +876,16 @@ function TeamsSteps({ clientId }: { clientId: string }) {
         <External href="https://admin.teams.microsoft.com/policies/manage-apps">
           Teams admin center
         </External>{" "}
-        (Teams apps › Manage apps › <strong>Upload new app</strong>), or in
-        Teams under Apps › Manage your apps ›{" "}
+        (Teams apps › Manage apps › Actions › <strong>Upload new app</strong>),
+        or in Teams under Apps › Manage your apps ›{" "}
         <strong>Upload a custom app</strong> where your organization allows it.
       </li>
       <li>
         Add <strong>{TEAMS_APP_NAME}</strong> to each team to read (the team’s
         ••• › Manage team › Apps), and to each private or shared channel to read
-        in it. Test the connection to see which teams and channels it is in.
+        in it (the channel’s ••• › Manage channel › Apps: select it and click{" "}
+        <strong>Add</strong>). Test the connection to see which teams and
+        channels it is in.
       </li>
     </>
   );
