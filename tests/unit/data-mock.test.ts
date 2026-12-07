@@ -1065,6 +1065,7 @@ describe("testing and creating", () => {
         clientSecret: "",
         sites: ["https://contoso.sharepoint.com/sites/sales"],
         oneDrive: false,
+        teams: false,
       },
     });
     const list = Object.keys(keys(all)).find((t) => t.startsWith("list_"))!;
@@ -1172,6 +1173,95 @@ describe("testing and creating", () => {
         new Date().toISOString(),
       ).map((s) => s.stream.name),
     ).toEqual(["files", "files_text"]);
+  });
+
+  it("reads Microsoft Teams with Teams on: its tables, warnings and conversations", () => {
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    const secret = (word = "") =>
+      "abC8Q~" + word + "x".repeat(32 - word.length);
+    const app = (word = "", teams = true) => ({
+      microsoft365: {
+        tenantId: "contoso.onmicrosoft.com",
+        clientId: "00000000-0000-0000-0000-00000000000a",
+        clientSecret: secret(word),
+        teams,
+      },
+    });
+    const on = tested(app());
+    expect(on.config.microsoft365.teams).toBe(true);
+    expect(keys(on)).toMatchObject({
+      teams: "team_id",
+      team_members: "team_id+user_id",
+      channels: "channel_id",
+      channel_members: "channel_id+user_id",
+      messages: "message_id",
+      channel_days: "channel_day_id",
+    });
+    expect(links(on, "messages")).toEqual([
+      "channel_id>channels.channel_id",
+      "team_id>teams.team_id",
+      "channel_day_id>channel_days.channel_day_id",
+      "from_user_id>users.user_id",
+    ]);
+    expect(on.discovery.warnings || []).toEqual([]);
+    expect(Object.keys(keys(tested(app("", false))))).not.toContain("teams");
+    expect(
+      refusal(
+        call("POST", `${base()}/connectors:test`, { config: app("noteams") }),
+      ).message,
+    ).toBe(
+      "reading Teams needs the Team.ReadBasic.All application permission, to list the teams; grant it with admin consent, or turn Teams off",
+    );
+    expect(tested(app("noinstall")).discovery.warnings).toEqual([
+      "The Helix Foundry app isn't in team Support: add it to each team to read (the team's ••• › Manage team › Apps), then test again",
+      "The Helix Foundry app isn't in private or shared channel Sales › #Deals: add it to each private or shared channel to read, then test again",
+    ]);
+
+    const src = (word = "") => ({
+      kind: "microsoft365" as const,
+      settings: { microsoft365: { tenantId: "t", clientId: "c", teams: true } },
+      secret: secret(word),
+      workspaceId: ACME,
+    });
+    const syncedAt = "2026-11-20T12:00:00.000Z";
+    const streams = documentStreams(src(), syncedAt);
+    expect(streams.map((s) => s.stream.name)).toEqual([
+      "files",
+      "files_text",
+      "teams",
+    ]);
+    const days = streams[2]!.documents!;
+    expect(streams[2]!.stream).toMatchObject({
+      title: "Teams conversations",
+      table: "channel_days",
+      mediaType: "text/markdown",
+    });
+    // One of every three days of 90, per channel, newest first.
+    expect(days.length).toBeGreaterThan(80);
+    expect(days.every((d, i) => i === 0 || d.at <= days[i - 1]!.at)).toBe(true);
+    const day = days[0]!;
+    expect(day.externalId).toMatch(
+      /^19:mock-[a-z-]+@thread\.tacv2\|2026-11-\d\d$/,
+    );
+    expect(day.title).toMatch(
+      /^(Sales|Support) › #(General|Deals), 2026-11-\d\d$/,
+    );
+    expect(day.version).toMatch(/^1\|[0-9a-f]{40}$/);
+    expect(String(day.text)).toMatch(
+      /^# (Sales|Support) › #\w+, 2026-11-\d\d\n\nTeam: \w+\nChannel: #\w+ \((standard|private)\)\n\n\*\*[A-Z][a-z]+ [A-Z][a-z]+\*\* 09:\d\d: .+\n {2}- \*\*/,
+    );
+    expect(
+      days.some((d) => d.externalId.startsWith("19:mock-sales-deals")),
+    ).toBe(true);
+    // Without the app in Support or Deals, neither has a conversation.
+    const noinstall = documentStreams(src("noinstall"), syncedAt)[2]!
+      .documents!;
+    expect(
+      noinstall.every((d) => d.externalId.startsWith("19:mock-sales-general")),
+    ).toBe(true);
+    // The same sync gives the same documents.
+    expect(documentStreams(src(), syncedAt)[2]!.documents).toEqual(days);
   });
 
   it("syncs Cal.com and Granola tables with their key hints, never the key", () => {
