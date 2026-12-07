@@ -679,11 +679,24 @@ func TestDatabricksDiscover(t *testing.T) {
 		dbxShop(f)
 		f.expireTokens = 1
 		kind := dbxKindFor(t, f.serve(), Guard{AllowPrivate: true})
-		if _, err := kind.Discover(ctx, dbxSource(t, kind, dbxSettings+`,"client_id":"`+dbxClientID+`"}`, dbxSecret)); err != nil {
+		src := dbxSource(t, kind, dbxSettings+`,"client_id":"`+dbxClientID+`"}`, dbxSecret)
+		if _, err := kind.Discover(ctx, src); err != nil {
+			t.Fatal(err)
+		}
+		// Every later read of the connector, a client of its own, reuses
+		// the token; a secret entered again signs in again.
+		if _, err := kind.Discover(ctx, src); err != nil {
 			t.Fatal(err)
 		}
 		if f.tokens != 2 {
 			t.Fatalf("tokens = %d, want 2 (one refused, one more)", f.tokens)
+		}
+		f.mu.Lock()
+		f.tokenError = "invalid_client"
+		f.mu.Unlock()
+		var rejected *AuthError
+		if _, err := kind.Discover(ctx, Source{Settings: src.Settings, Secret: dbxSecret + "-rotated"}); !errors.As(err, &rejected) {
+			t.Fatalf("Discover with another secret = %v, want it to sign in again and be rejected", err)
 		}
 	})
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -94,6 +95,9 @@ type databricksKind struct {
 	// http sends the workspace's API calls; files downloads results from the
 	// presigned links the API hands out. Both dial through the guard.
 	http, files *http.Client
+
+	mu     sync.Mutex
+	tokens map[[32]byte]databricksToken
 }
 
 // newDatabricksKind dials the workspace and its result links through guard.
@@ -103,9 +107,10 @@ func newDatabricksKind(base string, guard Guard) *databricksKind {
 	files := guard.Transport()
 	files.ResponseHeaderTimeout = time.Minute
 	return &databricksKind{
-		base:  base,
-		http:  &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects},
-		files: &http.Client{Transport: files, Timeout: 30 * time.Minute, CheckRedirect: noRedirects},
+		tokens: map[[32]byte]databricksToken{},
+		base:   base,
+		http:   &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects},
+		files:  &http.Client{Transport: files, Timeout: 30 * time.Minute, CheckRedirect: noRedirects},
 	}
 }
 
@@ -406,16 +411,26 @@ func (k *databricksKind) MinInterval(src Source) time.Duration {
 	return 0
 }
 
-// databricksClient runs statements for one source, holding the service
-// principal's token while it lasts.
+// databricksToken is a service principal's access token and when it expires.
+type databricksToken struct {
+	token   string
+	expires time.Time
+}
+
+// databricksTokenKey names a service principal's token by its workspace,
+// client ID and secret, hashed: a secret entered again is a new key, and
+// the map holds no secret.
+func databricksTokenKey(s DatabricksSettings, secret string) [32]byte {
+	return sha256.Sum256([]byte(s.Host + "\x00" + s.ClientID + "\x00" + secret))
+}
+
+// databricksClient runs statements for one source.
 type databricksClient struct {
 	kind     *databricksKind
 	settings DatabricksSettings
 	secret   string
 
-	mu      sync.Mutex
-	token   string
-	expires time.Time
+	mu sync.Mutex
 	// inline is set once the workspace refuses EXTERNAL_LINKS results: every
 	// later statement asks for its rows inline, at most 25 MiB.
 	inline bool
@@ -438,15 +453,19 @@ func (c *databricksClient) origin() string {
 
 // bearer is the token to send: a personal access token as it is, else the
 // service principal's token, a new one when it is about to expire or was
-// refused (stale).
+// refused (stale). The kind keeps each principal's token for every read of
+// its connector, so a sync of many tables signs in once an hour, not once
+// a table.
 func (c *databricksClient) bearer(ctx context.Context, stale string) (string, error) {
 	if c.settings.ClientID == "" {
 		return c.secret, nil
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.token != "" && c.token != stale && time.Until(c.expires) > time.Minute {
-		return c.token, nil
+	key := databricksTokenKey(c.settings, c.secret)
+	c.kind.mu.Lock()
+	held := c.kind.tokens[key]
+	c.kind.mu.Unlock()
+	if held.token != "" && held.token != stale && time.Until(held.expires) > time.Minute {
+		return held.token, nil
 	}
 	// The sql scope covers the Statement Execution API, and a secret made
 	// for SQL alone grants it; a secret for every API does too.
@@ -473,8 +492,13 @@ func (c *databricksClient) bearer(ctx context.Context, stale string) (string, er
 	decodeErr := json.Unmarshal(body, &answer)
 	switch {
 	case status == http.StatusOK && answer.AccessToken != "":
-		c.token, c.expires = answer.AccessToken, time.Now().Add(time.Duration(max(answer.ExpiresIn, 120))*time.Second)
-		return c.token, nil
+		held = databricksToken{token: answer.AccessToken, expires: time.Now().Add(time.Duration(max(answer.ExpiresIn, 120)) * time.Second)}
+		c.kind.mu.Lock()
+		// Expired tokens go as new ones come, so the map holds one per live principal.
+		maps.DeleteFunc(c.kind.tokens, func(_ [32]byte, t databricksToken) bool { return time.Now().After(t.expires) })
+		c.kind.tokens[key] = held
+		c.kind.mu.Unlock()
+		return held.token, nil
 	case status == http.StatusOK:
 		return "", fmt.Errorf("databricks token: the answer holds no access token")
 	case answer.Error == "invalid_scope":
