@@ -87,14 +87,11 @@ export function KindTile({
       <SourceLogo source={entry.kind} size={compact ? 36 : 44} />
       <span className="dc-tile-text">
         <strong>{entry.title}</strong>
-        {/* A compact tile shows its description as a tooltip, and says it
-            to a screen reader all the same. */}
-        <span
-          id={`${id}-d`}
-          className={compact ? "hf-sr-only" : "dc-tile-description"}
-        >
-          {description}
-        </span>
+        {!compact && (
+          <span id={`${id}-d`} className="dc-tile-description">
+            {description}
+          </span>
+        )}
         {count > 0 && (
           <span id={`${id}-c`} className="dc-tile-count">
             {count} connected
@@ -129,7 +126,7 @@ export function KindTile({
           .join(". ")
       : undefined,
   };
-  return to ? (
+  const tile = to ? (
     <Link to={to} {...props}>
       {body}
     </Link>
@@ -137,6 +134,18 @@ export function KindTile({
     <button type="button" onClick={onPick} {...props}>
       {body}
     </button>
+  );
+  // A compact tile shows its description as a tooltip; a screen reader is
+  // told it from a hidden span beside it, which its text leaves out.
+  return compact ? (
+    <>
+      {tile}
+      <span id={`${id}-d`} hidden>
+        {description}
+      </span>
+    </>
+  ) : (
+    tile
   );
 }
 
