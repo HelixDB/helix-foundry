@@ -82,16 +82,22 @@ export const isKnownKind = (kind: string): kind is ConnectorKindName =>
   (KINDS as readonly string[]).includes(kind);
 /**
  * The label of the database form's Encryption option that turns TLS off:
- * SQL Server still encrypts its login, so its option says so. The form, the
- * connection page and `tlsHint` all name it from here.
+ * SQL Server still encrypts its login, and Oracle never sends the password
+ * (O5LOGON), so their options say so. The form, the connection page and
+ * `tlsHint` all name it from here.
  *
  * ```ts
  * noTlsLabel("postgres"); // "No TLS"
  * noTlsLabel("sqlserver"); // "No TLS but the login’s, unverified"
+ * noTlsLabel("oracle"); // "No TLS (the password stays encrypted)"
  * ```
  */
-export const noTlsLabel = (kind: DatabaseKind): string =>
-  kind === "sqlserver" ? "No TLS but the login’s, unverified" : "No TLS";
+export const noTlsLabel = (kind: DatabaseKind | "oracle"): string =>
+  kind === "sqlserver"
+    ? "No TLS but the login’s, unverified"
+    : kind === "oracle"
+      ? "No TLS (the password stays encrypted)"
+      : "No TLS";
 /**
  * What to try when a database's test fails TLS verification: the backend's
  * words name the CA and server name, but not that a database with no
@@ -109,7 +115,7 @@ export const noTlsLabel = (kind: DatabaseKind): string =>
  */
 export const tlsHint = (
   message: string,
-  kind: DatabaseKind,
+  kind: DatabaseKind | "oracle",
 ): string | undefined =>
   /^TLS verification failed/i.test(message)
     ? `If the database has no certificate Helix can verify, paste its CA certificate, or choose ${noTlsLabel(kind)}, both under Connection options › Encryption.`

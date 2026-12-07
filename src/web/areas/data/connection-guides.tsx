@@ -610,7 +610,7 @@ END;
         CA, paste the CA under Connection options. A certificate{" "}
         <code>orapki</code> makes names no host: give its subject as Server
         certificate DN (<code>orapki wallet display</code> lists it). Without
-        TCPS, choose No TLS: the password stays encrypted, the rows don’t.
+        TCPS, choose “{noTlsLabel("oracle")}”: the rows aren’t.
       </p>
       <p>
         To read a table’s changes instead of all of it on every sync, name a{" "}

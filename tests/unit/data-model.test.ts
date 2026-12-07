@@ -1767,6 +1767,14 @@ describe("credential forms", () => {
     expect(formFromConfig("oracle", { snowflake: {} })).toEqual(
       emptyForm("oracle"),
     );
+    expect(
+      tlsHint(
+        "TLS verification failed: the server's certificate isn't for host db",
+        "oracle",
+      ),
+    ).toBe(
+      "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS (the password stays encrypted), both under Connection options › Encryption.",
+    );
     expect(hasCredential(emptyForm("oracle"))).toBe(false);
     expect(hasCredential(form)).toBe(true);
     expect(suggestedName(emptyForm("oracle"))).toBe("Oracle");

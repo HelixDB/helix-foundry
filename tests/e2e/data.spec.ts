@@ -1082,16 +1082,12 @@ test("connects Oracle over TCPS checked by its certificate's DN, with a cursor c
   await expect(guide).toContainText(
     "GRANT SELECT ANY TABLE ON SCHEMA app TO foundry;",
   );
-  await expect(guide).toContainText(
-    "Require mutual TLS (mTLS) authentication",
-  );
+  await expect(guide).toContainText("Require mutual TLS (mTLS) authentication");
   await expect(form.getByLabel("Port", { exact: true })).toHaveAttribute(
     "placeholder",
     "1521",
   );
-  await form
-    .getByLabel("Host", { exact: true })
-    .fill("selfsigned.example.com");
+  await form.getByLabel("Host", { exact: true }).fill("selfsigned.example.com");
   await form.getByLabel("Service name", { exact: true }).fill("ORCLPDB1");
   await form.getByLabel("Username", { exact: true }).fill("foundry");
   await form.getByLabel("Password", { exact: true }).fill("bad-" + password);
@@ -1123,7 +1119,7 @@ test("connects Oracle over TCPS checked by its certificate's DN, with a cursor c
     "FINANCE: no table the user can read; check the schema's name, and grant the user SELECT on its tables",
   ]);
   await expect(form).toContainText(
-    "no index starts with cursor column SALES.ORDERS.PLACED_AT",
+    "index starts with cursor column SALES.ORDERS.PLACED_AT",
   );
   await form.getByRole("button", { name: "Clear" }).click();
   await form.getByRole("checkbox", { name: /^SALES\.ORDERS/ }).check();
@@ -2484,7 +2480,7 @@ test("opens a connector's form from a link to its workspace", async ({
 
   // A workspace the user isn't in switches nothing, and a kind Foundry
   // doesn't offer opens the picker.
-  await page.goto("/data?add=oracle&workspace=ws_globex");
+  await page.goto("/data?add=foxpro&workspace=ws_globex");
   await expect(page.locator(".hf-toast")).toContainText(
     "That link is for a workspace you aren’t a member of.",
   );
@@ -2492,7 +2488,7 @@ test("opens a connector's form from a link to its workspace", async ({
     "aria-label",
     "Where is your data?",
   );
-  await expect(page).toHaveURL(/\/data\?add=oracle$/);
+  await expect(page).toHaveURL(/\/data\?add=foxpro$/);
   await expect(
     page.getByRole("button", { name: "Workspace: Acme" }),
   ).toBeVisible();

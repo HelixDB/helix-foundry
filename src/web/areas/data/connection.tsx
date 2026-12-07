@@ -430,7 +430,7 @@ function details(
       {
         label: "Encryption",
         value: o.disableTls
-          ? "No TLS"
+          ? noTlsLabel("oracle")
           : o.serverCertDn
             ? `TCPS, verified as ${o.serverCertDn}`
             : o.ca

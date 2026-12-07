@@ -1522,11 +1522,7 @@ export function ConnectionForm({
                           value: "verify",
                           label: "TCPS (TLS) with certificate verification",
                         },
-                        {
-                          value: "disable",
-                          label:
-                            "No TLS: the password stays encrypted, the rows don’t",
-                        },
+                        { value: "disable", label: noTlsLabel("oracle") },
                       ]}
                     />
                   </label>
@@ -1842,12 +1838,13 @@ export function ConnectionForm({
         ) : (
           <p role="alert" className="error-box">
             {error.message}
-            {isDatabase(kind) && tlsHint(error.message, kind) && (
-              <>
-                <br />
-                {tlsHint(error.message, kind)}
-              </>
-            )}
+            {(isDatabase(kind) || kind === "oracle") &&
+              tlsHint(error.message, kind) && (
+                <>
+                  <br />
+                  {tlsHint(error.message, kind)}
+                </>
+              )}
           </p>
         ))}
     </div>
