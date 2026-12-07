@@ -23,6 +23,8 @@ import {
   payloadText,
   pretty,
   questionOf,
+  railCount,
+  railItems,
   stepLabel,
   stepTime,
   turnCopy,
@@ -1281,6 +1283,92 @@ describe("tools", () => {
     ];
     expect([...answerBlocks(blocks)].sort()).toEqual([2, 3]);
     expect(answerBlocks([]).size).toBe(0);
+  });
+
+  it("puts each question on the rail in place of the first step naming it", () => {
+    const step = (id: string, name: string, q: string): AgentStep => ({
+      ...returned(name, { ontology_id: "ont_1" }, { id: q }),
+      id,
+    });
+    const list: AgentStep = {
+      id: "l",
+      name: "helix_foundry_list_ontologies",
+      input: {},
+    };
+    const items = railItems([
+      list,
+      step("a", "helix_foundry_ask", "q_1"),
+      step("b", "helix_foundry_get_question", "q_1"),
+      step("c", "helix_foundry_ask", "q_2"),
+      step("d", "helix_foundry_get_load", "load_1"),
+    ]);
+    expect(
+      items.map((i) =>
+        i.kind === "question"
+          ? `${i.step.id}:${i.question.questionId}`
+          : i.step.id,
+      ),
+    ).toEqual(["l", "a:q_1", "c:q_2", "d"]);
+    // The same question id of another ontology is another question.
+    const other = {
+      ...returned("helix_foundry_ask", { ontology_id: "ont_2" }, { id: "q_1" }),
+      id: "e",
+    };
+    expect(
+      railItems([step("a", "helix_foundry_ask", "q_1"), other]),
+    ).toHaveLength(2);
+    // A failed or running ask is a step like any other.
+    expect(
+      railItems([
+        { id: "f", name: "helix_foundry_ask", input: { ontology_id: "ont_1" } },
+      ]),
+    ).toEqual([
+      {
+        kind: "step",
+        step: {
+          id: "f",
+          name: "helix_foundry_ask",
+          input: { ontology_id: "ont_1" },
+        },
+      },
+    ]);
+    expect(railItems([])).toEqual([]);
+  });
+
+  it("counts a question's own steps in place of its ask, one until they are read", () => {
+    const items = railItems([
+      { id: "l", name: "helix_foundry_list_ontologies", input: {} },
+      {
+        ...returned(
+          "helix_foundry_ask",
+          { ontology_id: "ont_1" },
+          { id: "q_1" },
+        ),
+        id: "a",
+      },
+      {
+        ...returned(
+          "helix_foundry_ask",
+          { ontology_id: "ont_1" },
+          { id: "q_2" },
+        ),
+        id: "b",
+      },
+    ]);
+    expect(railCount(items, new Map())).toBe(3);
+    expect(railCount(items, new Map([["q_1", 6]]))).toBe(8);
+    expect(
+      railCount(
+        items,
+        new Map([
+          ["q_1", 6],
+          ["q_2", 4],
+        ]),
+      ),
+    ).toBe(11);
+    // A question with no steps yet still counts its ask.
+    expect(railCount(items, new Map([["q_1", 0]]))).toBe(3);
+    expect(railCount([], new Map([["q_1", 6]]))).toBe(0);
   });
 
   it("shows JSON indented and text as it is", () => {

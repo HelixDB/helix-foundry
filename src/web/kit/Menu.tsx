@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -179,6 +180,124 @@ export function DropdownMenu({
           </MenuClose.Provider>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Where a context menu opens, and the element it was opened on. */
+export type ContextMenuAt = { x: number; y: number; from: HTMLElement };
+
+/**
+ * The handlers that open a context menu on an element: a right-click opens
+ * it at the pointer, the ContextMenu key or Shift+F10 at the element's
+ * lower left (as does a contextmenu event the keyboard sent, which has no
+ * pointer).
+ */
+export function contextMenuTrigger(open: (at: ContextMenuAt) => void) {
+  const atElement = (el: HTMLElement): ContextMenuAt => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + 8, y: r.bottom, from: el };
+  };
+  return {
+    onContextMenu: (e: MouseEvent<HTMLElement>) => {
+      e.preventDefault();
+      open(
+        e.clientX || e.clientY
+          ? { x: e.clientX, y: e.clientY, from: e.currentTarget }
+          : atElement(e.currentTarget),
+      );
+    },
+    onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+      if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+      e.preventDefault();
+      open(atElement(e.currentTarget));
+    },
+  };
+}
+
+// A context menu's corner at the point, moved to its other side where it
+// would leave the viewport, and kept inside it.
+function placeAt(el: HTMLElement, x: number, y: number) {
+  const vw = window.innerWidth,
+    vh = window.innerHeight,
+    w = el.offsetWidth,
+    h = el.offsetHeight;
+  const left = x + w > vw - EDGE ? x - w : x,
+    top = y + h > vh - EDGE ? y - h : y;
+  el.style.left = `${Math.max(EDGE, Math.min(left, vw - w - EDGE))}px`;
+  el.style.top = `${Math.max(EDGE, Math.min(top, vh - h - EDGE))}px`;
+}
+
+/**
+ * A menu opened at a point (`at`, from contextMenuTrigger), as DropdownMenu's
+ * list: in the top layer, its first item focused, the arrow keys, Home and
+ * End moving through its items, Escape closing it and giving the focus back
+ * to the element it was opened on, as choosing an item does; Tab, a click
+ * outside it, the window resizing or the page scrolling close it. The
+ * caller holds whether it is open, and `onClose` closes it.
+ */
+export function ContextMenu({
+  label,
+  at,
+  onClose,
+  children,
+}: {
+  // Accessible name of the menu.
+  label: string;
+  at: ContextMenuAt;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const menu = useRef<HTMLDivElement>(null);
+  const items = () => [
+    ...(menu.current?.querySelectorAll<HTMLElement>(
+      '[role^="menuitem"]:not([aria-disabled="true"])',
+    ) || []),
+  ];
+  const close = (refocus = true) => {
+    onClose();
+    if (refocus) at.from.focus();
+  };
+  useLayoutEffect(() => {
+    const el = menu.current!;
+    try {
+      el.showPopover?.();
+    } catch {
+      /* already shown, or no Popover API: position: fixed still applies */
+    }
+    placeAt(el, at.x, at.y);
+    items()[0]?.focus();
+    const outside = (e: PointerEvent) => {
+      if (!el.contains(e.target as Node)) onClose();
+    };
+    const away = (e: Event) => {
+      if (!(e.target instanceof Node && el.contains(e.target))) onClose();
+    };
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("resize", away);
+    window.addEventListener("scroll", away, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("resize", away);
+      window.removeEventListener("scroll", away, true);
+      try {
+        el.hidePopover?.();
+      } catch {
+        /* already hidden */
+      }
+    };
+  }, [at]);
+  return (
+    <div
+      ref={menu}
+      role="menu"
+      popover="manual"
+      aria-label={label}
+      className="hf-menu-popover"
+      onKeyDown={(e) => void listKey(e, items(), close)}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <MenuClose.Provider value={() => close()}>{children}</MenuClose.Provider>
     </div>
   );
 }

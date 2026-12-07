@@ -1,10 +1,11 @@
 import "./ask.css";
 import "./founder.css";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { X } from "lucide-react";
 import { ApiError } from "../../api";
-import { readStorage, useMedia, useTitle, writeStorage } from "../../kit";
+import { IconButton, useMedia, useTitle, writeStorage } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import {
@@ -20,9 +21,14 @@ import { PartNote } from "../explore/part-note";
 import { AskPage, ChatBar, ThreadView } from "./ask";
 import { askSuggestions, threadsOf } from "./ask-model";
 import { AskStart, asksInOneClick } from "./ask-start";
-import { founderView } from "./founder-model";
+import {
+  founderParams,
+  founderSide,
+  founderView,
+  type FounderOpen,
+} from "./founder-model";
 import { FounderSuggestions } from "./founder-suggestions";
-import { FounderThreads } from "./founder-threads";
+import { SIDE_BY_SIDE } from "./founder-threads";
 import {
   LoadNotice,
   LoadPicker,
@@ -39,10 +45,13 @@ import { OntologyPicker, ontologyName, useOntology } from "./scope";
 // inline, cards, Undo) and composer, which sends this page (the ontology
 // and the load picked) with each message. Its
 // threads are the dock's, in the sidebar (founder-threads.tsx): `?chat=`
-// opens one and makes it the dock's too, so Founder holds one conversation
-// wherever it is asked; without it, the page opens the dock's thread, else a
-// new chat. `?thread=` is an Analyst thread from before Founder, read only,
-// so every Analyst link still reads. A new chat asks what the user wants to
+// opens one and makes it the dock's too, so the dock goes on from it on
+// other pages; without it, the page is a new chat (Founder in the nav, and
+// /, which opens it, never reopen a thread, on any screen). `?side=` opens a
+// second thread beside it (from 1100px wide: below, the main pane alone),
+// a full chat of its own under a slim bar with its title and Close.
+// `?thread=` is an Analyst thread from before Founder, read only, so every
+// Analyst link still reads. A new chat asks what the user wants to
 // know, its composer centred, then Founder's suggestions for the ontology
 // (founder-suggestions.tsx): a tab per kind (Questions, Dashboards,
 // Ontologies, Workflows) over its 2 cards, which preview their prompt as
@@ -62,42 +71,31 @@ export function FounderPage() {
   const { id: ws, grantee } = useWorkspace(),
     qc = useQueryClient(),
     { id: o, ontology } = useOntology(),
-    access = useReadAccess(),
-    part = useReadsPart();
+    access = useReadAccess();
   const [params, setParams] = useSearchParams();
   const selection = useLoadSelection();
   const load =
     selection.choice.kind === "load" ? selection.choice.load : undefined;
   const threads = useQuery(agentQueries.threads(ws));
   const list = threads.data === "off" ? undefined : threads.data?.threads;
-  // The thread the dock holds, which the page opens without `?chat=`.
-  const [stored, setStored] = useState(() => readStorage(threadKey(ws)));
-  useEffect(() => setStored(readStorage(threadKey(ws))), [ws]);
-  const view = founderView(
-    params,
-    useMedia("(max-width: 800px)"),
-    list,
-    stored,
-  );
+  const view = founderView(params),
+    side = useMedia(SIDE_BY_SIDE) ? founderSide(params) : undefined;
   const chat = view.kind === "chat" ? view.id : "";
   const thread = useQuery({
     ...agentQueries.thread(ws, chat),
     enabled: !!chat,
     retry: false,
   });
-  const where = useThreadRuntime(chat, thread.data);
-  const gone = thread.error instanceof ApiError && thread.error.status === 404;
+  const where = useThreadRuntime("", undefined);
+  const gone = isGone(thread.error);
   // The thread open here is the dock's too, on every other page.
   useEffect(() => {
-    if (!chat || gone) return;
-    writeStorage(threadKey(ws), chat);
-    setStored(chat);
+    if (chat && !gone) writeStorage(threadKey(ws), chat);
   }, [ws, chat, gone]);
   // A thread deleted elsewhere starts a new chat.
   useEffect(() => {
     if (!gone) return;
     writeStorage(threadKey(ws), null);
-    setStored("");
     go({ new: true }, true);
   }, [gone]);
   // An Analyst thread's questions, and its asker's budget; in a new chat,
@@ -144,23 +142,18 @@ export function FounderPage() {
           : undefined
         : "Founder",
   );
-  // Opens a chat, a new one, or (empty) the threads, keeping `?load=`.
-  function go(to: { chat?: string; new?: boolean }, replace = false) {
-    setParams(
-      (p) => {
-        const next = new URLSearchParams(p);
-        for (const k of ["chat", "thread", "new", "focus", "about"])
-          next.delete(k);
-        if (to.chat) next.set("chat", to.chat);
-        if (to.new) next.set("new", "1");
-        return next;
-      },
-      { replace },
-    );
+  // Opens a chat, a new one or one to the side, keeping `?load=`.
+  function go(to: FounderOpen, replace = false) {
+    setParams((p) => founderParams(p, to), { replace });
   }
-  const sent = (id: string) => {
+  // A message sent to a thread: the list and the thread read again.
+  const refresh = (id: string) => {
     void qc.invalidateQueries({ queryKey: [ws, "agent", "threads"] });
     void qc.invalidateQueries({ queryKey: [ws, "agent", "thread", id] });
+  };
+  // From the main pane: a new chat's first message opens its thread.
+  const sent = (id: string) => {
+    refresh(id);
     setSeed((s) => ({ text: "", n: s.n + 1 }));
     if (id !== chat) go({ chat: id });
   };
@@ -171,15 +164,21 @@ export function FounderPage() {
       <LoadPicker selection={selection} />
     </>
   );
-  const back = list?.length ? () => go({}) : undefined;
-  const runtime = where && where.runtime !== "api" && (
-    <RuntimeLine
-      runtime={where.runtime}
-      state={where.state}
-      helper={where.helper}
-      thread={!!chat}
-    />
-  );
+  // The page, and the thread open to the side of it.
+  const paned = (page: ReactNode) =>
+    side ? (
+      <div className="fd-split">
+        {page}
+        <SideChat
+          key={side}
+          id={side}
+          onSent={refresh}
+          onClose={() => go({ side: null })}
+        />
+      </div>
+    ) : (
+      page
+    );
 
   // Read only through grants that don't cover the current load: nothing to
   // ask about, so no composer, whichever view the link names.
@@ -199,7 +198,7 @@ export function FounderPage() {
 
   if (view.kind === "analyst") {
     const asked = threadsOf(questions.data?.questions || []);
-    return (
+    return paned(
       <ThreadView
         key={view.id}
         readOnly
@@ -214,63 +213,37 @@ export function FounderPage() {
             <LoadNotice selection={selection} />
           </>
         }
-        onBack={() => go({})}
-      />
+        onBack={() => go({ new: true })}
+      />,
     );
   }
 
-  if (view.kind === "threads")
-    return (
-      <div className="ak-chat">
-        <ChatBar title="Founder">{picker}</ChatBar>
-        <div className="ak-scroll">
-          <FounderThreads />
-        </div>
-      </div>
-    );
-
   if (view.kind === "chat")
-    return (
+    return paned(
       <div className="ak-chat">
-        <ChatBar title={thread.data?.thread.title || "Thread"} onBack={back}>
+        <ChatBar title={thread.data?.thread.title || "Thread"}>
           {picker}
         </ChatBar>
-        <div className="fd-chat" data-replay-block>
-          {part && (
-            <div className="fd-notice">
-              <PartNote />
-            </div>
-          )}
-          {runtime}
-          <Transcript
-            data={thread.data}
-            loading={thread.isPending}
-            failed={thread.isError && !gone}
-            onRetry={() => void thread.refetch()}
-          />
-          <div className="fd-composer">
-            <Composer
-              key={chat}
-              threadId={chat}
-              thread={thread.data}
-              runtime={where?.runtime ?? "api"}
-              hostState={where?.state ?? "ready"}
-              placeholder="Reply to Founder…"
-              minRows={1}
-              onSent={sent}
-            />
-          </div>
-        </div>
-      </div>
+        <FounderChat key={chat} id={chat} onSent={sent} />
+      </div>,
     );
+
+  const runtime = where && where.runtime !== "api" && (
+    <RuntimeLine
+      runtime={where.runtime}
+      state={where.state}
+      helper={where.helper}
+      thread={false}
+    />
+  );
 
   // Nothing loaded: the Analyst has nothing to answer from, but Founder can
   // load data, or say how (a grantee's can't: it only reads).
   const nothing = selection.choice.kind === "none" && !selection.pending;
   const name = ontologyName(ontology);
-  return (
+  return paned(
     <div className="ak-chat">
-      <ChatBar onBack={back}>{picker}</ChatBar>
+      <ChatBar>{picker}</ChatBar>
       <div className="ak-scroll">
         <div className="ak-start fd-start" data-replay-block>
           <LoadNotice selection={selection} />
@@ -321,6 +294,103 @@ export function FounderPage() {
           />
         </div>
       </div>
+    </div>,
+  );
+}
+
+const isGone = (e: unknown) => e instanceof ApiError && e.status === 404;
+
+/**
+ * One of Founder's threads as a chat: a part reader's note, where it runs
+ * (a helper's state), its turns, and its composer, which replies to it.
+ */
+function FounderChat({
+  id,
+  onSent,
+}: {
+  id: string;
+  onSent: (id: string) => void;
+}) {
+  const { id: ws } = useWorkspace(),
+    part = useReadsPart();
+  const thread = useQuery({
+    ...agentQueries.thread(ws, id),
+    retry: false,
+  });
+  const where = useThreadRuntime(id, thread.data);
+  return (
+    <div className="fd-chat" data-replay-block>
+      {part && (
+        <div className="fd-notice">
+          <PartNote />
+        </div>
+      )}
+      {where && where.runtime !== "api" && (
+        <RuntimeLine
+          runtime={where.runtime}
+          state={where.state}
+          helper={where.helper}
+          thread
+        />
+      )}
+      <Transcript
+        data={thread.data}
+        loading={thread.isPending}
+        failed={thread.isError && !isGone(thread.error)}
+        onRetry={() => void thread.refetch()}
+      />
+      <div className="fd-composer">
+        <Composer
+          threadId={id}
+          thread={thread.data}
+          runtime={where?.runtime ?? "api"}
+          hostState={where?.state ?? "ready"}
+          placeholder="Reply to Founder…"
+          minRows={1}
+          onSent={onSent}
+        />
+      </div>
     </div>
+  );
+}
+
+/**
+ * The thread open to the side of the page's own: a full chat under a slim
+ * bar with its title and Close. One deleted elsewhere closes.
+ */
+function SideChat({
+  id,
+  onSent,
+  onClose,
+}: {
+  id: string;
+  onSent: (id: string) => void;
+  onClose: () => void;
+}) {
+  const { id: ws } = useWorkspace();
+  const thread = useQuery({
+    ...agentQueries.thread(ws, id),
+    retry: false,
+  });
+  const gone = isGone(thread.error);
+  useEffect(() => {
+    if (gone) onClose();
+  }, [gone]);
+  const title = thread.data?.thread.title || "Thread";
+  return (
+    <section className="ak-chat fd-side" aria-label="Side chat">
+      <header className="ak-bar">
+        <h2 className="ak-bar-title" title={title}>
+          {title}
+        </h2>
+        <IconButton
+          size="sm"
+          icon={X}
+          label="Close the side chat"
+          onClick={onClose}
+        />
+      </header>
+      <FounderChat id={id} onSent={onSent} />
+    </section>
   );
 }

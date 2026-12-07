@@ -8,63 +8,109 @@ import type {
 
 // Founder's page (/ask/:ontologyId, founder-page.tsx) and its threads in the
 // sidebar (founder-threads.tsx), as pure functions: what the page shows from
-// its URL, Founder's threads as the sidebar lists them, and the new chat's
-// suggestions (founder-suggestions.tsx): which kinds it offers, the cards
-// of each, and the fixed examples where the WFE gives none.
+// its URL (its main pane and the thread open to the side), the links that
+// open a thread there, Founder's threads as the sidebar lists them and when
+// each last changed, and the new chat's suggestions (founder-suggestions.tsx):
+// which kinds it offers, the cards of each, and the fixed examples where the
+// WFE gives none.
 
-/** What Founder's page shows. */
+/** What Founder's page shows in its main pane. */
 export type FounderView =
   // One of Founder's threads.
   | { kind: "chat"; id: string }
   // A new chat: the composer, centred.
   | { kind: "new" }
   // An Analyst thread from before Founder, read only.
-  | { kind: "analyst"; id: string }
-  // A narrow screen's list of threads, where a wide one has the sidebar.
-  | { kind: "threads" };
+  | { kind: "analyst"; id: string };
 
 /**
- * What Founder's page shows, from its URL, the screen, Founder's threads
- * (undefined while they're read or when they couldn't be) and the thread the
- * dock last held (`stored`, "" for none): `?thread=` is an Analyst thread,
- * `?chat=` one of Founder's; `?new`, or no threads at all, a new chat; else,
- * on a narrow screen, the threads; else the dock's thread, while the list
- * names it (or isn't read yet), so the page and the dock hold one
- * conversation; else a new chat.
+ * What Founder's page shows in its main pane, from its URL: `?thread=` is an
+ * Analyst thread, `?chat=` one of Founder's, anything else a new chat (the
+ * page never opens a thread its URL doesn't name, on any screen: the
+ * threads are in the sidebar, and on a phone in its drawer).
  *
  * @example
  * const p = (q: string) => new URLSearchParams(q);
- * founderView(p("thread=q1"), false, [], ""); // { kind: "analyst", id: "q1" }
- * founderView(p("chat=t1"), true, undefined, ""); // { kind: "chat", id: "t1" }
- * founderView(p("new=1"), true, [{ id: "t1" }], "t1"); // { kind: "new" }
- * founderView(p(""), true, [{ id: "t1" }], "t1"); // { kind: "threads" }
- * founderView(p(""), false, [{ id: "t1" }], "t1"); // { kind: "chat", id: "t1" }
- * founderView(p(""), false, [{ id: "t1" }], "t9"); // { kind: "new" }
- * founderView(p(""), false, [], "t1"); // { kind: "new" }
+ * founderView(p("thread=q1&chat=t1")); // { kind: "analyst", id: "q1" }
+ * founderView(p("chat=t1&side=t2")); // { kind: "chat", id: "t1" }
+ * founderView(p("new=1")); // { kind: "new" }
+ * founderView(p("")); // { kind: "new" }
  */
-export function founderView(
-  params: URLSearchParams,
-  narrow: boolean,
-  threads: readonly { id: string }[] | undefined,
-  stored: string,
-): FounderView {
+export function founderView(params: URLSearchParams): FounderView {
   const analyst = params.get("thread");
   if (analyst) return { kind: "analyst", id: analyst };
   const chat = params.get("chat");
-  if (chat) return { kind: "chat", id: chat };
-  if (params.has("new") || threads?.length === 0) return { kind: "new" };
-  if (narrow) return { kind: "threads" };
-  return stored && (!threads || threads.some((t) => t.id === stored))
-    ? { kind: "chat", id: stored }
-    : { kind: "new" };
+  return chat ? { kind: "chat", id: chat } : { kind: "new" };
+}
+
+/**
+ * The thread open to the side of the main pane (`?side=`), unless it is the
+ * main pane's own chat.
+ *
+ * @example
+ * const p = (q: string) => new URLSearchParams(q);
+ * founderSide(p("chat=t1&side=t2")); // "t2"
+ * founderSide(p("side=t2")); // "t2"
+ * founderSide(p("chat=t1&side=t1")); // undefined
+ */
+export function founderSide(params: URLSearchParams): string | undefined {
+  const side = params.get("side");
+  return side && side !== params.get("chat") ? side : undefined;
+}
+
+/**
+ * What a link opens on Founder's page: a chat, a new chat or an Analyst
+ * thread in the main pane (the side pane kept), or a thread to the side (the
+ * main pane kept; `null` closes it).
+ */
+export type FounderOpen =
+  | { chat: string }
+  | { new: true }
+  | { thread: string }
+  | { side: string | null };
+
+/**
+ * The page's query once `to` opens, from the query it has now: `?load=` and
+ * the side pane stay; opening the main pane drops what named the last one
+ * (`chat`, `thread`, `new`, and a new chat's `focus` and `about`), and a
+ * side pane that the main pane now holds. A thread opened to the side that
+ * the main pane already holds changes nothing.
+ *
+ * @example
+ * const p = (q: string) => new URLSearchParams(q);
+ * String(founderParams(p("load=l1&chat=t1&side=t2"), { chat: "t3" })); // "load=l1&side=t2&chat=t3"
+ * String(founderParams(p("chat=t1&side=t2"), { chat: "t2" })); // "chat=t2"
+ * String(founderParams(p("chat=t1"), { side: "t2" })); // "chat=t1&side=t2"
+ * String(founderParams(p("chat=t1&side=t2"), { side: null })); // "chat=t1"
+ * String(founderParams(p("about=Globex&new=1&side=t2"), { new: true })); // "side=t2&new=1"
+ */
+export function founderParams(
+  params: URLSearchParams,
+  to: FounderOpen,
+): URLSearchParams {
+  const next = new URLSearchParams(params);
+  if ("side" in to) {
+    if (to.side === null) next.delete("side");
+    else if (to.side !== params.get("chat")) next.set("side", to.side);
+    return next;
+  }
+  for (const k of ["chat", "thread", "new", "focus", "about"]) next.delete(k);
+  if ("chat" in to) {
+    if (next.get("side") === to.chat) next.delete("side");
+    next.set("chat", to.chat);
+  } else if ("thread" in to) next.set("thread", to.thread);
+  else next.set("new", "1");
+  return next;
 }
 
 /** One of Founder's threads as the sidebar lists it. */
 export type FounderThread = {
   id: string;
   title: string;
-  // When it last changed (threadGroups groups by it).
+  // Its last activity (threadGroups groups by it).
   last: string;
+  // A turn of it is queued or running.
+  live: boolean;
   // Started in Slack (its first turn's surface), through Helix Foundry's
   // Slack app.
   slack: boolean;
@@ -72,16 +118,16 @@ export type FounderThread = {
 
 /**
  * Founder's threads as the sidebar lists them, in the list's order (newest
- * first): untitled ones named so, dated by their last change, else by
- * their start, and those started in Slack said so.
+ * first): untitled ones named so, dated by their last activity, else by
+ * their start, live ones said so, and those started in Slack said so.
  *
  * @example
  * founderThreads([
- *   { id: "t1", title: "Unpaid invoices", updatedAt: "2026-11-16T09:00:00Z" },
+ *   { id: "t1", title: "Unpaid invoices", updatedAt: "2026-11-16T09:00:00Z", live: true },
  *   { id: "t2", createdAt: "2026-11-15T09:00:00Z", surface: "FOUNDRY_AGENT_SURFACE_SLACK" },
  * ]);
- * // [{ id: "t1", title: "Unpaid invoices", last: "2026-11-16T09:00:00Z", slack: false },
- * //  { id: "t2", title: "Untitled", last: "2026-11-15T09:00:00Z", slack: true }]
+ * // [{ id: "t1", title: "Unpaid invoices", last: "2026-11-16T09:00:00Z", live: true, slack: false },
+ * //  { id: "t2", title: "Untitled", last: "2026-11-15T09:00:00Z", live: false, slack: true }]
  * founderThreads(undefined); // []
  */
 export function founderThreads(
@@ -91,8 +137,69 @@ export function founderThreads(
     id: t.id,
     title: t.title || "Untitled",
     last: t.updatedAt || t.createdAt || "",
+    live: t.live === true,
     slack: t.surface === "FOUNDRY_AGENT_SURFACE_SLACK",
   }));
+}
+
+/** How often the sidebar reads Founder's threads: often while one is live. */
+export const THREADS_POLL_MS = { live: 2000, idle: 15_000 } as const;
+
+/**
+ * How long until the sidebar reads Founder's threads again.
+ *
+ * @example
+ * threadsPollMs([{ id: "t1", live: true }]); // 2000
+ * threadsPollMs([{ id: "t1" }]); // 15000
+ * threadsPollMs(undefined); // 15000
+ */
+export const threadsPollMs = (
+  threads: readonly FoundryAgentThread[] | undefined,
+) =>
+  threads?.some((t) => t.live) ? THREADS_POLL_MS.live : THREADS_POLL_MS.idle;
+
+const MONTH_DAY = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+});
+const MONTH_DAY_YEAR = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+
+/**
+ * How long ago a thread last changed, as its row says it in a few
+ * characters: "now" under a minute (and for a time ahead of the clock),
+ * then minutes, hours, days and weeks ("5m", "2h", "1d", "3w"), and from
+ * four weeks the day ("25 Nov", with its year when it isn't this one's);
+ * "" for no time.
+ *
+ * @example
+ * const now = new Date(2026, 11, 7, 12).getTime();
+ * shortAgo(new Date(2026, 11, 7, 11, 55).toISOString(), now); // "5m"
+ * shortAgo(new Date(2026, 11, 7, 10).toISOString(), now); // "2h"
+ * shortAgo(new Date(2026, 10, 16, 12).toISOString(), now); // "3w"
+ * shortAgo(new Date(2026, 10, 2, 12).toISOString(), now); // "2 Nov"
+ * shortAgo(new Date(2025, 10, 25, 12).toISOString(), now); // "25 Nov 2025"
+ */
+export function shortAgo(iso: string, now: number): string {
+  const t = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(t)) return "";
+  const minutes = Math.floor((now - t) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d`;
+  if (days < 28) return `${Math.floor(days / 7)}w`;
+  const at = new Date(t);
+  return (
+    at.getFullYear() === new Date(now).getFullYear()
+      ? MONTH_DAY
+      : MONTH_DAY_YEAR
+  ).format(at);
 }
 
 // -------------------------------------------------------------- suggestions
