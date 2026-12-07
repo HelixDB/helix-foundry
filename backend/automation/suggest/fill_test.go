@@ -123,7 +123,8 @@ func TestFillWithoutAModel(t *testing.T) {
 	require.Len(t, got, suggest.MaxSuggestions)
 	for _, s := range got {
 		assert.Equal(t, suggest.SourceFixed, s.Source, s.Title)
-		assert.Equal(t, strings.ToUpper(string(s.Kind[:1]))+string(s.Kind[1:]), s.Topic, s.Title)
+		assert.Equal(t, map[suggest.Kind]string{suggest.Question: "Question", suggest.Dashboard: "Dashboard",
+			suggest.Ontology: "Ontology", suggest.Workflow: "Agent"}[s.Kind], s.Topic, s.Title)
 	}
 }
 

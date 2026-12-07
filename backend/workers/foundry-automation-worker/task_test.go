@@ -677,7 +677,7 @@ func TestAFailedTurnFailsItsStep(t *testing.T) {
 	why := "the workspace has spent this month's $20.00 of agents"
 	turn.Error = &why
 	f.task.advance(context.Background(), run)
-	assert.Equal(t, "The workspace has spent this month's $20.00 of workflows.", *f.db.nodes[run.ID]["ask"].Error)
+	assert.Equal(t, "The workspace has spent this month's $20.00 of agents.", *f.db.nodes[run.ID]["ask"].Error)
 	assert.Equal(t, model.FoundryAutomationRunFailed, f.db.finished[run.ID].Status)
 }
 

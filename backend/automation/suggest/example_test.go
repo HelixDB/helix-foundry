@@ -97,10 +97,10 @@ func ExampleFill() {
 	// dashboard/fixed/Dashboard: Build me a dashboard of Customer contracts at a glance: how many of each type it holds and what was added most recently.
 	// ontology/setup/Missing link: Draft a new version of Customer contracts with a link for “supplier of”, which 12 claims in your documents state.
 	// ontology/fixed/Ontology: Draft a new version of Customer contracts that adds the properties people ask about most but it doesn't hold yet.
-	// workflow/questions/Workflow: Every Monday, answer: "Which contracts renew in the next 30 days?" from Customer contracts, and email me the answer.
-	// workflow/fixed/Workflow: Every Monday at 9am, summarise what changed in Customer contracts last week and email me.
-	// workflow/fixed/Workflow: Every day at 6am, sync my connections, then load Customer contracts.
-	// workflow/fixed/Workflow: When a load of Customer contracts is ready, check for records missing key details and email me any it finds.
+	// workflow/questions/Agent: Every Monday, answer: "Which contracts renew in the next 30 days?" from Customer contracts, and email me the answer.
+	// workflow/fixed/Agent: Every Monday at 9am, summarise what changed in Customer contracts last week and email me.
+	// workflow/fixed/Agent: Every day at 6am, sync my connections, then load Customer contracts.
+	// workflow/fixed/Agent: When a load of Customer contracts is ready, check for records missing key details and email me any it finds.
 }
 
 // Starter answers an ontology without a current version: fixed examples,
