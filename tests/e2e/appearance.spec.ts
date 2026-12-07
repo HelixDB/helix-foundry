@@ -132,6 +132,25 @@ test("applies the stored font before first paint, on sign-in too", async ({
   await page.unrouteAll();
 });
 
+test("a font chosen in one tab shows in another that never offered it", async ({
+  page,
+  context,
+}) => {
+  await signIn(page);
+  // The other tab sits on Ask and never opens the palette, Appearance or
+  // the Explorer.
+  const other = await context.newPage();
+  await other.goto("/ask");
+  await expect(other).toHaveURL(/\/ask\//);
+  expect(await dataFont(other)).toBeNull();
+  await openAppearance(page);
+  await page.getByRole("radio", { name: "Geist" }).check();
+  await expect.poll(() => dataFont(other)).toBe("geist");
+  await page.getByRole("radio", { name: "Helix Mono" }).check();
+  await expect.poll(() => dataFont(other)).toBeNull();
+  await other.close();
+});
+
 test("switches the font from the command palette", async ({ page }) => {
   await signIn(page);
   await expect(page).toHaveURL(/\/ask\/[^/?]+/);

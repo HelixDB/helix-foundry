@@ -37,6 +37,7 @@ import { ChromeBoundary, RouteErrorBoundary } from "./shell/ErrorBoundary";
 import { StarPrompt } from "./shell/star-prompt";
 import { WorkspaceRoutes } from "./routes";
 import { applyTheme, readTheme } from "./shell/theme";
+import { currentFont } from "./shell/font";
 import { SignInPage, SignedInAs, VerifyEmailPage } from "./sign-in";
 import { ForgotPasswordPage, ResetPasswordPage, SignUpPage } from "./password";
 import { WorkspacePicker } from "./areas/workspace/picker";
@@ -71,6 +72,9 @@ import {
 // (./areas/workspace/slack-return.ts, SLACK_RETURN_BOOT).
 if (typeof window !== "undefined") {
   applyTheme(readTheme());
+  // Starts the font's watcher, so every page follows a choice made in
+  // another tab, not only those that offer or draw the font.
+  currentFont();
   captureCallback(window.location, tabStorage(), (path) =>
     window.history.replaceState(window.history.state, "", path),
   );

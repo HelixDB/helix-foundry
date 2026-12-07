@@ -43,9 +43,11 @@ function watch() {
     attributes: true,
     attributeFilter: ["data-font"],
   });
-  // A choice made in another tab applies here too.
+  // A choice made in another tab applies here too (main.tsx starts this
+  // watcher on every page); storage cleared there is Helix Mono.
   window.addEventListener("storage", (e) => {
-    if (e.key === FONT_KEY) applyFont(parseFont(e.newValue));
+    if (e.key === FONT_KEY || e.key === null)
+      applyFont(parseFont(e.newValue));
   });
 }
 
