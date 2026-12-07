@@ -59,7 +59,9 @@ type ConnectionRow = Connector & {
   syncedAt: string;
 };
 
-const TITLES: Record<ConnectorCategory, [string, string]> = {
+// Slack's page is its own (./slack-page.tsx).
+type ListedCategory = Exclude<ConnectorCategory, "slack">;
+const TITLES: Record<ListedCategory, [string, string]> = {
   databases: [
     "Databases",
     "Databases, warehouses and files Foundry reads tables from.",
@@ -68,10 +70,9 @@ const TITLES: Record<ConnectorCategory, [string, string]> = {
     "Applications",
     "The apps your team works in, and the API sources your agents send to.",
   ],
-  slack: ["Slack", "Slack’s channels, and Founder in Slack."],
 };
 
-export function ConnectorsPage({ category }: { category?: ConnectorCategory }) {
+export function ConnectorsPage({ category }: { category?: ListedCategory }) {
   const { id, role } = useWorkspace(),
     manage = canManage(role),
     navigate = useNavigate();
