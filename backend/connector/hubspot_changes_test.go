@@ -168,50 +168,123 @@ func TestHubSpotChanges(t *testing.T) {
 			t.Fatalf("puts = %+v, drops = %v", changes.puts, changes.drops)
 		}
 	})
-	t.Run("reads a window past the search's cap as several searches", func(t *testing.T) {
+	t.Run("replaces the associations of changed records, and drops those of records merged away", func(t *testing.T) {
+		a := hsCRM(t)
+		contacts := a.objects["contacts"]
+		contacts.records[0].props["lastmodifieddate"] = hsStamp(since.Add(time.Minute))
+		contacts.records[0].props["hs_merged_object_ids"] = "101;150;151"
+		k := hsKind(t, a.serve())
+		d := hsDiscover(t, k)
+		a.paths = nil
+		changes := newHSChanges()
+		_, err := k.Changes(ctx, hsSource(), []Table{findTable(t, d, "contact_companies"), findTable(t, d, "deal_contacts")},
+			hsCursor(t, hsPortal, map[string]time.Time{"contact_companies": since, "deal_contacts": since}), changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"delete contact_companies where contact_id = 150", "delete contact_companies where contact_id = 151",
+			"delete contact_companies where contact_id = 101", "upsert contact_companies 201/101/279", "upsert contact_companies 201/101/1",
+			"delete deal_contacts where contact_id = 150", "delete deal_contacts where contact_id = 151"}
+		if !slices.Equal(changes.ops, want) {
+			t.Fatalf("ops = %v", changes.ops)
+		}
+		// The contacts' merges are read once for both tables.
+		if n := strings.Count(strings.Join(a.paths, "\n"), "POST "+hsAPI("objects", "contacts", "batch", "read")); n != 1 {
+			t.Fatalf("%d batch reads of contacts", n)
+		}
+	})
+	t.Run("pages a window by key, never by offset", func(t *testing.T) {
 		a := hsCRM(t)
 		companies := a.objects["companies"]
 		companies.records = nil
-		for i := range hubspotSearchCap + 100 {
+		for i := range 1000 {
 			at := since.Add(time.Duration(i/2) * time.Millisecond)
 			companies.records = append(companies.records, hsRec{id: strconv.Itoa(100_000 + i), props: map[string]string{"hs_lastmodifieddate": hsStamp(at)}})
 		}
-		ids, err := hsKind(t, a.serve()).client(hsSource()).changedSince(ctx, hubspotObjects[1], since)
-		if err != nil {
-			t.Fatal(err)
+		ids, ok, err := hsKind(t, a.serve()).client(hsSource()).changedSince(ctx, hubspotObjects[1], since)
+		if err != nil || !ok {
+			t.Fatal(ok, err)
 		}
-		if len(ids) != hubspotSearchCap+100 || len(a.searches) != 2 ||
-			!strings.Contains(a.searches[1], fmt.Sprintf(`"operator":"GTE","propertyName":"hs_lastmodifieddate","value":"%d"`, since.Add(4999*time.Millisecond).UnixMilli())) {
+		if len(ids) != 1000 || len(slices.Compact(slices.Sorted(slices.Values(ids)))) != 1000 ||
+			a.searches[1] != fmt.Sprintf(`[{"filters":[{"operator":"GTE","propertyName":"hs_lastmodifieddate","value":"%d"}]}]`, since.Add(99*time.Millisecond).UnixMilli()) {
 			t.Fatalf("%d ids, searches %v", len(ids), a.searches)
 		}
 	})
-	t.Run("reads records changed in one millisecond past the search's cap by id", func(t *testing.T) {
+	t.Run("finds every record when records it read change or are archived while it pages", func(t *testing.T) {
 		a := hsCRM(t)
 		companies := a.objects["companies"]
 		companies.records = nil
-		for i := range hubspotSearchCap + 30 {
+		for i := range 500 {
+			at := since.Add(time.Duration(i) * time.Millisecond)
+			companies.records = append(companies.records, hsRec{id: strconv.Itoa(100_000 + i), props: map[string]string{"hs_lastmodifieddate": hsStamp(at)}})
+		}
+		// After the first page, one record it read changes again and another is archived.
+		a.afterSearch = func(n int) {
+			if n == 1 {
+				companies.records[10].props["hs_lastmodifieddate"] = hsStamp(since.Add(time.Hour))
+				companies.records = slices.Delete(companies.records, 20, 21)
+			}
+		}
+		ids, ok, err := hsKind(t, a.serve()).client(hsSource()).changedSince(ctx, hubspotObjects[1], since)
+		if err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		for i := range 500 {
+			if !slices.Contains(ids, strconv.Itoa(100_000+i)) {
+				t.Fatalf("lost %d of %d ids", 100_000+i, len(ids))
+			}
+		}
+		if len(ids) != 500 {
+			t.Fatalf("%d ids", len(ids))
+		}
+	})
+	t.Run("reads records changed in one millisecond past a page by id", func(t *testing.T) {
+		a := hsCRM(t)
+		companies := a.objects["companies"]
+		companies.records = nil
+		for i := range hubspotSearchPage + 30 {
 			companies.records = append(companies.records, hsRec{id: strconv.Itoa(100_000 + i), props: map[string]string{"hs_lastmodifieddate": hsStamp(since)}})
 		}
 		companies.records = append(companies.records, hsRec{id: "99", props: map[string]string{"hs_lastmodifieddate": hsStamp(since.Add(time.Second))}})
-		ids, err := hsKind(t, a.serve()).client(hsSource()).changedSince(ctx, hubspotObjects[1], since)
-		if err != nil {
-			t.Fatal(err)
+		ids, ok, err := hsKind(t, a.serve()).client(hsSource()).changedSince(ctx, hubspotObjects[1], since)
+		if err != nil || !ok {
+			t.Fatal(ok, err)
 		}
-		if len(ids) != hubspotSearchCap+31 || ids[len(ids)-1] != "99" || len(a.searches) != 4 {
-			t.Fatalf("%d ids, last %s, %d searches", len(ids), ids[len(ids)-1], len(a.searches))
+		if len(ids) != hubspotSearchPage+31 || ids[len(ids)-1] != "99" {
+			t.Fatalf("%d ids, last %s", len(ids), ids[len(ids)-1])
 		}
 		ms := since.UnixMilli()
 		want := []string{
 			fmt.Sprintf(`[{"filters":[{"operator":"GTE","propertyName":"hs_lastmodifieddate","value":"%d"}]}]`, ms),
 			fmt.Sprintf(`[{"filters":[{"operator":"EQ","propertyName":"hs_lastmodifieddate","value":"%d"},{"operator":"GT","propertyName":"hs_object_id","value":"0"}]}]`, ms),
-			fmt.Sprintf(`[{"filters":[{"operator":"EQ","propertyName":"hs_lastmodifieddate","value":"%d"},{"operator":"GT","propertyName":"hs_object_id","value":"109999"}]}]`, ms),
+			fmt.Sprintf(`[{"filters":[{"operator":"EQ","propertyName":"hs_lastmodifieddate","value":"%d"},{"operator":"GT","propertyName":"hs_object_id","value":"100199"}]}]`, ms),
 			fmt.Sprintf(`[{"filters":[{"operator":"GT","propertyName":"hs_lastmodifieddate","value":"%d"}]}]`, ms),
 		}
 		if !slices.Equal(a.searches, want) {
 			t.Fatalf("searches = %v", a.searches)
 		}
 	})
-	t.Run("leaves deletes past the archived cap to the next full read", func(t *testing.T) {
+	t.Run("resets the tables of an object with too many changes, to read them in full", func(t *testing.T) {
+		saved := hubspotChangedCap
+		hubspotChangedCap = 2
+		t.Cleanup(func() { hubspotChangedCap = saved })
+		a := hsCRM(t)
+		for i, r := range a.objects["contacts"].records {
+			r.props["lastmodifieddate"] = hsStamp(since.Add(time.Duration(i) * time.Minute))
+		}
+		k := hsKind(t, a.serve())
+		d := hsDiscover(t, k)
+		changes := newHSChanges()
+		_, err := k.Changes(ctx, hsSource(), []Table{findTable(t, d, "contacts"), findTable(t, d, "contact_companies"), findTable(t, d, "deal_contacts")},
+			hsCursor(t, hsPortal, map[string]time.Time{"contacts": since, "contact_companies": since, "deal_contacts": since}), changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(changes.ops) != 0 || !slices.Equal(changes.resets, []string{"contacts", "contact_companies", "deal_contacts"}) {
+			t.Fatalf("ops = %v, resets = %v", changes.ops, changes.resets)
+		}
+	})
+	t.Run("leaves deletes past the archived cap to the full reads, and stops listing them", func(t *testing.T) {
 		saved := hubspotArchivedCap
 		hubspotArchivedCap = 2
 		t.Cleanup(func() { hubspotArchivedCap = saved })
@@ -222,11 +295,26 @@ func TestHubSpotChanges(t *testing.T) {
 		k := hsKind(t, a.serve())
 		d := hsDiscover(t, k)
 		changes := newHSChanges()
-		if _, err := k.Changes(ctx, hsSource(), []Table{findTable(t, d, "contacts")}, hsCursor(t, hsPortal, map[string]time.Time{"contacts": since}), changes); err != nil {
+		raw, err := k.Changes(ctx, hsSource(), []Table{findTable(t, d, "contacts")}, hsCursor(t, hsPortal, map[string]time.Time{"contacts": since}), changes)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(changes.ops, []string{"delete contacts 170", "delete contacts 171"}) {
-			t.Fatalf("ops = %v", changes.ops)
+		var cursor hubspotCursor
+		if err := json.Unmarshal(raw, &cursor); err != nil || !slices.Equal(cursor.ArchivedOver, []string{"contacts"}) ||
+			!slices.Equal(changes.ops, []string{"delete contacts 170", "delete contacts 171"}) {
+			t.Fatalf("ops = %v, cursor = %s", changes.ops, raw)
+		}
+		a.paths = nil
+		again := newHSChanges()
+		raw, err = k.Changes(ctx, hsSource(), []Table{findTable(t, d, "contacts")}, raw, again)
+		if err != nil || slices.Contains(a.paths, "GET "+hsAPI("objects", "contacts")) || len(again.ops) != 0 ||
+			!strings.Contains(string(raw), `"archived_over":["contacts"]`) {
+			t.Fatalf("listed the recycle bin again: %v, ops = %v, cursor = %s, %v", a.paths, again.ops, raw, err)
+		}
+		// A full read's cursor starts afresh.
+		start, err := k.Start(ctx, hsSource(), []Table{{Name: "contacts"}})
+		if err != nil || strings.Contains(string(start.Cursor), "archived_over") {
+			t.Fatalf("Start = %s, %v", start.Cursor, err)
 		}
 	})
 	for name, cursor := range map[string]json.RawMessage{

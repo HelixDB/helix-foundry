@@ -73,9 +73,11 @@ type hsAccount struct {
 	// answers every request with the daily limit's.
 	limited int
 	daily   bool
-	// paths are the requests, method and path; searches each search's filters.
-	paths    []string
-	searches []string
+	// paths are the requests, method and path; searches each search's
+	// filters; afterSearch, when set, runs after each search is answered.
+	paths       []string
+	searches    []string
+	afterSearch func(n int)
 }
 
 // hsLink is one association of a record.
@@ -211,10 +213,12 @@ func (a *hsAccount) answer(r *http.Request) (int, string) {
 		case len(parts) == 3 && parts[1] == "batch" && parts[2] == "read":
 			return a.batchRead(o, body)
 		case len(parts) == 2 && parts[1] == "search":
-			if body["after"] == nil { // a search's first page
-				a.searches = append(a.searches, encodeHS(body["filterGroups"]))
+			a.searches = append(a.searches, encodeHS(body["filterGroups"]))
+			status, out := a.search(o, body)
+			if a.afterSearch != nil {
+				a.afterSearch(len(a.searches))
 			}
-			return a.search(o, body)
+			return status, out
 		}
 	}
 	a.t.Errorf("unexpected request %s %s", r.Method, r.URL)
@@ -327,13 +331,12 @@ func (a *hsAccount) search(o *hsObject, body map[string]any) (int, string) {
 	}
 	sort := body["sorts"].([]any)[0].(map[string]any)["propertyName"].(string)
 	slices.SortStableFunc(found, func(x, y hsRec) int { return cmp.Compare(value(x, sort), value(y, sort)) })
+	// The kind pages by key: an offset skips records that move meanwhile.
+	if body["after"] != nil {
+		a.t.Errorf("a search paged by offset: %v", body["after"])
+		return http.StatusBadRequest, `{"status":"error","category":"VALIDATION_ERROR","message":"paged by offset"}`
+	}
 	after := 0
-	if v, ok := body["after"].(string); ok {
-		after, _ = strconv.Atoi(v)
-	}
-	if after >= hubspotSearchCap {
-		return http.StatusBadRequest, `{"status":"error","category":"VALIDATION_ERROR","message":"paging past 10,000 results"}`
-	}
 	limit := int(body["limit"].(float64))
 	end := min(after+limit, len(found))
 	results := []any{}

@@ -45,13 +45,11 @@ const hubspotVersion = "2026-09"
 
 const (
 	// hubspotListPage is the records a list page asks for (HubSpot's most),
-	// hubspotBatch the records a batch read asks for (its most),
-	// hubspotSearchPage a search page's (its most) and hubspotSearchCap the
-	// most one search returns, past which HubSpot refuses its next page.
+	// hubspotBatch the records a batch read asks for (its most) and
+	// hubspotSearchPage a search page's (its most).
 	hubspotListPage   = 100
 	hubspotBatch      = 100
 	hubspotSearchPage = 200
-	hubspotSearchCap  = 10_000
 	// hubspotAssociationBatch is the records a batch read of associations
 	// asks about (its most).
 	hubspotAssociationBatch = 1000

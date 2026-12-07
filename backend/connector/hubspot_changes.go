@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,16 +25,29 @@ const hubspotOverlap = 5 * time.Minute
 const hubspotDeletedWindow = 30 * 24 * time.Hour
 
 // hubspotArchivedCap bounds the archived records a change read lists of
-// one object: past it, the rest of its deletes wait for the next full read
-// (Pro and Max reconcile daily), so a large recycle bin doesn't spend the
-// account's daily limit on every sync.
-var hubspotArchivedCap = 10_000
+// one object: 10 list pages. HubSpot lists them by id, not by when they
+// were archived, and can't filter them by that, so past the cap a read
+// can't tell which are new: the object's recycle bin is then left to the
+// full reads (Pro and Max reconcile daily) for the rest of its cursor's
+// life, and its change reads spend nothing on it.
+var hubspotArchivedCap = 1_000
 
-// hubspotCursor is where each table's next change read begins, and the
-// account it was taken in.
+// hubspotChangedCap bounds the ids a change read holds of one object's
+// records changed since its cursor: past it (an import, a bulk edit or a
+// workflow that touched most records), each table that needs them is
+// reset, and the syncer reads it in full, streaming, in the same sync.
+var hubspotChangedCap = 100_000
+
+// hubspotTooMany is the reason a table past hubspotChangedCap is reset.
+const hubspotTooMany = "too many records changed since the last sync"
+
+// hubspotCursor is where each table's next change read begins, the
+// account it was taken in, and the objects (by api name) whose recycle
+// bins outgrew hubspotArchivedCap since the full read that started it.
 type hubspotCursor struct {
-	Portal string               `json:"portal"`
-	Tables map[string]time.Time `json:"tables"`
+	Portal       string               `json:"portal"`
+	Tables       map[string]time.Time `json:"tables"`
+	ArchivedOver []string             `json:"archived_over,omitempty"`
 }
 
 // hubspotCursorAt is the cursor time of a read starting at start.
@@ -70,13 +85,14 @@ func (k *hubspotKind) Start(ctx context.Context, src Source, tables []Table) (St
 // (archived records, from the recycle bin), then its records changed since
 // (a search by last change, then a batch read), in that order, so a record
 // deleted and restored since stays. A record merged into another is
-// deleted when the record it became changes. An association's table
-// replaces the associations of every record of its from object that
-// changed, and drops those of deleted records; an association added or
-// removed without changing its from record's last change (HubSpot doesn't
-// always move it) waits for the next full read. A table the cursor has no
-// time for is reset and read in full; a cursor of another account, or older
-// than HubSpot keeps deletes, is expired.
+// deleted, with its associations, when the record it became changes. An
+// association's table replaces the associations of every record of its
+// from object that changed, and drops those of deleted and merged records;
+// an association added or removed without changing its from record's last
+// change (HubSpot doesn't always move it) waits for the next full read. A
+// table the cursor has no time for, or whose object changed past
+// hubspotChangedCap records, is reset and read in full; a cursor of another
+// account, or older than HubSpot keeps deletes, is expired.
 func (k *hubspotKind) Changes(ctx context.Context, src Source, tables []Table, cursor json.RawMessage, w ChangeWriter) (json.RawMessage, error) {
 	now := time.Now()
 	next := hubspotCursorAt(now)
@@ -94,7 +110,11 @@ func (k *hubspotKind) Changes(ctx context.Context, src Source, tables []Table, c
 			return nil, fmt.Errorf("hubspot change cursor at %s is older than HubSpot keeps deletes: %w", at, ErrCursorExpired)
 		}
 	}
-	ch := &hubspotChanges{c: c, w: w, archived: map[string][]hubspotRecord{}, changed: map[string][]string{}}
+	ch := &hubspotChanges{c: c, w: w, archived: map[string][]hubspotRecord{}, changed: map[string]hubspotChanged{},
+		merged: map[string][]string{}, over: map[string]bool{}}
+	for _, api := range prev.ArchivedOver {
+		ch.over[api] = true
+	}
 	out := hubspotCursor{Portal: acct.portal, Tables: map[string]time.Time{}}
 	for _, t := range tables {
 		out.Tables[t.Name] = next
@@ -120,6 +140,7 @@ func (k *hubspotKind) Changes(ctx context.Context, src Source, tables []Table, c
 			return nil, err
 		}
 	}
+	out.ArchivedOver = slices.Sorted(maps.Keys(ch.over))
 	return json.Marshal(out)
 }
 
@@ -129,18 +150,38 @@ type hubspotChanges struct {
 	c *hubspotClient
 	w ChangeWriter
 	// archived are each object's archived records, by its api name;
-	// changed the ids of its records changed since a time, by api name
-	// and time.
+	// changed its records changed since a time, and merged the records
+	// merged into those, by api name and time; over the objects whose
+	// recycle bins outgrew hubspotArchivedCap, by api name.
 	archived map[string][]hubspotRecord
-	changed  map[string][]string
+	changed  map[string]hubspotChanged
+	merged   map[string][]string
+	over     map[string]bool
 }
 
-// deleted are the ids of o's records archived since.
+// hubspotChanged is the ids of an object's records changed since a time,
+// or, past hubspotChangedCap, none and tooMany.
+type hubspotChanged struct {
+	ids     []string
+	tooMany bool
+}
+
+// hubspotSince keys what a change read learned of o since a time.
+func hubspotSince(o hubspotObject, since time.Time) string {
+	return o.api + "@" + since.Format(time.RFC3339Nano)
+}
+
+// deleted are the ids of o's records archived since, of the first
+// hubspotArchivedCap its recycle bin lists; none once it outgrew them.
 func (ch *hubspotChanges) deleted(ctx context.Context, o hubspotObject, since time.Time) ([]string, error) {
+	if ch.over[o.api] {
+		return nil, nil
+	}
 	records, ok := ch.archived[o.api]
 	if !ok {
 		err := ch.c.list(ctx, o, true, hubspotListPage, func(r hubspotRecord) error {
 			if records = append(records, r); len(records) >= hubspotArchivedCap {
+				ch.over[o.api] = true
 				return errStopPaging
 			}
 			return nil
@@ -160,17 +201,54 @@ func (ch *hubspotChanges) deleted(ctx context.Context, o hubspotObject, since ti
 }
 
 // updated are the ids of o's records changed since, once each.
-func (ch *hubspotChanges) updated(ctx context.Context, o hubspotObject, since time.Time) ([]string, error) {
-	key := o.api + "@" + since.Format(time.RFC3339Nano)
-	if ids, ok := ch.changed[key]; ok {
-		return ids, nil
+func (ch *hubspotChanges) updated(ctx context.Context, o hubspotObject, since time.Time) (hubspotChanged, error) {
+	key := hubspotSince(o, since)
+	if changed, ok := ch.changed[key]; ok {
+		return changed, nil
 	}
-	ids, err := ch.c.changedSince(ctx, o, since)
+	ids, ok, err := ch.c.changedSince(ctx, o, since)
 	if err != nil {
-		return nil, err
+		return hubspotChanged{}, err
 	}
-	ch.changed[key] = ids
-	return ids, nil
+	changed := hubspotChanged{ids: ids, tooMany: !ok}
+	ch.changed[key] = changed
+	return changed, nil
+}
+
+// mergedInto are the ids of the records merged into o's records changed
+// since: HubSpot deletes a merged record without archiving it. The object's
+// own table learns them as it reads those records; any other table reads
+// them here.
+func (ch *hubspotChanges) mergedInto(ctx context.Context, o hubspotObject, since time.Time) ([]string, bool, error) {
+	changed, err := ch.updated(ctx, o, since)
+	if err != nil || changed.tooMany {
+		return nil, false, err
+	}
+	key := hubspotSince(o, since)
+	if ids, ok := ch.merged[key]; ok {
+		return ids, true, nil
+	}
+	var ids []string
+	err = hubspotBatches(changed.ids, hubspotBatch, func(chunk []string) error {
+		records, err := ch.c.read(ctx, o, chunk, []string{"hs_merged_object_ids"})
+		if err != nil {
+			return err
+		}
+		for _, r := range records {
+			ids = append(ids, hubspotMerged(r)...)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	ch.merged[key] = ids
+	return ids, true, nil
+}
+
+// hubspotMerged are the ids of the records merged into r.
+func hubspotMerged(r hubspotRecord) []string {
+	return slices.DeleteFunc(hubspotSplit(r.prop("hs_merged_object_ids")), func(id string) bool { return id == r.ID })
 }
 
 // object writes the deletes, then the changes, of o's table t: each
@@ -181,14 +259,18 @@ func (ch *hubspotChanges) object(ctx context.Context, t Table, o hubspotObject, 
 	if err != nil {
 		return err
 	}
+	changed, err := ch.updated(ctx, o, since)
+	if err != nil {
+		return err
+	}
+	if changed.tooMany {
+		ch.w.Reset(t.Name, hubspotTooMany)
+		return nil
+	}
 	for _, id := range deleted {
 		if err := ch.w.Delete(t.Name, map[string]any{"id": id}); err != nil {
 			return err
 		}
-	}
-	ids, err := ch.updated(ctx, o, since)
-	if err != nil {
-		return err
 	}
 	stream, isStream := hubspotStreamOf(t.Name)
 	on := isStream && !ch.w.Paused(stream.Name)
@@ -196,18 +278,18 @@ func (ch *hubspotChanges) object(ctx context.Context, t Table, o hubspotObject, 
 	if on {
 		props = hubspotUnion(props, stream.props, []string{"hs_timestamp", "hubspot_owner_id"})
 	}
-	return hubspotBatches(ids, hubspotBatch, func(chunk []string) error {
+	var merged []string
+	err = hubspotBatches(changed.ids, hubspotBatch, func(chunk []string) error {
 		records, err := ch.c.read(ctx, o, chunk, props)
 		if err != nil {
 			return err
 		}
 		var activities []*hubspotActivity
 		for _, r := range records {
-			for _, merged := range hubspotSplit(r.prop("hs_merged_object_ids")) {
-				if merged != r.ID {
-					if err := ch.w.Delete(t.Name, map[string]any{"id": merged}); err != nil {
-						return err
-					}
+			for _, id := range hubspotMerged(r) {
+				merged = append(merged, id)
+				if err := ch.w.Delete(t.Name, map[string]any{"id": id}); err != nil {
+					return err
 				}
 			}
 			if err := ch.w.Upsert(t.Name, r.row(t.Columns)); err != nil {
@@ -227,6 +309,13 @@ func (ch *hubspotChanges) object(ctx context.Context, t Table, o hubspotObject, 
 		}
 		return ch.c.offer(ctx, stream, o, activities, ch.w)
 	})
+	if err != nil {
+		return err
+	}
+	if _, known := ch.merged[hubspotSince(o, since)]; !known {
+		ch.merged[hubspotSince(o, since)] = merged
+	}
+	return nil
 }
 
 // hubspotSplit is a multiple value's parts: HubSpot joins them with ";".
@@ -234,28 +323,45 @@ func hubspotSplit(v string) []string {
 	return strings.FieldsFunc(v, func(r rune) bool { return r == ';' || unicode.IsSpace(r) })
 }
 
-// pair drops the associations of the records of either end deleted since,
-// then replaces those of each from record changed since.
+// pair drops the associations of the records of either end deleted or
+// merged since, then replaces those of each from record changed since.
 func (ch *hubspotChanges) pair(ctx context.Context, t Table, p hubspotPair, since time.Time) error {
-	for _, end := range []struct {
+	changed, err := ch.updated(ctx, p.from, since)
+	if err != nil {
+		return err
+	}
+	if changed.tooMany {
+		ch.w.Reset(t.Name, hubspotTooMany)
+		return nil
+	}
+	ends := []struct {
 		object hubspotObject
 		column string
-	}{{p.from, p.fromCol}, {p.to, p.toCol}} {
+		gone   []string
+	}{{object: p.from, column: p.fromCol}, {object: p.to, column: p.toCol}}
+	for i, end := range ends {
 		deleted, err := ch.deleted(ctx, end.object, since)
 		if err != nil {
 			return err
 		}
-		for _, id := range deleted {
+		merged, ok, err := ch.mergedInto(ctx, end.object, since)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			ch.w.Reset(t.Name, hubspotTooMany)
+			return nil
+		}
+		ends[i].gone = slices.Concat(deleted, merged)
+	}
+	for _, end := range ends {
+		for _, id := range end.gone {
 			if err := ch.w.DeleteWhere(t.Name, end.column, id); err != nil {
 				return err
 			}
 		}
 	}
-	ids, err := ch.updated(ctx, p.from, since)
-	if err != nil {
-		return err
-	}
-	return hubspotBatches(ids, hubspotAssociationBatch, func(chunk []string) error {
+	return hubspotBatches(changed.ids, hubspotAssociationBatch, func(chunk []string) error {
 		for _, id := range chunk {
 			if err := ch.w.DeleteWhere(t.Name, p.fromCol, id); err != nil {
 				return err
@@ -273,54 +379,74 @@ type hubspotFilter struct {
 }
 
 // changedSince is the ids of o's records changed since, in the order of
-// their last change, each once. One search returns at most
-// hubspotSearchCap records, so a longer window is read as several: each
-// next one from the last change the one before reached; records that all
-// changed in one millisecond past the cap are read by id at that time.
-func (c *hubspotClient) changedSince(ctx context.Context, o hubspotObject, since time.Time) ([]string, error) {
-	var ids []string
+// their last change, each once; with ok false, more than hubspotChangedCap
+// changed, and it returns none. It pages by key, never by HubSpot's offset
+// (which skips a record when one before it changes or is archived while
+// it pages): each search is a fresh one from the last change the one
+// before reached, so a record changed meanwhile moves past the key, where
+// this read or the next finds it. A page that all changed in one
+// millisecond is followed by searches of that millisecond by id.
+func (c *hubspotClient) changedSince(ctx context.Context, o hubspotObject, since time.Time) (ids []string, ok bool, err error) {
 	seen := map[string]bool{}
-	add := func(id string) {
-		if !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
+	add := func(found []hubspotFound) bool {
+		for _, f := range found {
+			if !seen[f.id] {
+				seen[f.id] = true
+				ids = append(ids, f.id)
+			}
 		}
+		return len(ids) <= hubspotChangedCap
 	}
 	from, op := since.UnixMilli(), "GTE"
 	for {
-		filters := []hubspotFilter{{o.modified, op, strconv.FormatInt(from, 10)}}
-		n, last, _, err := c.search(ctx, o, filters, o.modified, add)
+		found, err := c.search(ctx, o, []hubspotFilter{{o.modified, op, strconv.FormatInt(from, 10)}}, o.modified)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
+		if !add(found) {
+			return nil, false, nil
+		}
+		if len(found) < hubspotSearchPage {
+			return ids, true, nil
+		}
+		last := found[len(found)-1].modified
 		switch {
-		case n < hubspotSearchCap:
-			return ids, nil
 		case last > from:
 			from, op = last, "GTE"
 			continue
+		case last < from:
+			return nil, false, fmt.Errorf("hubspot search of %s: record %s has no last change past %d", o.api, found[len(found)-1].id, from)
 		}
-		// Every record of the search changed at from: page them by id.
+		// The whole page changed at from: page that millisecond by id.
 		lastID := "0"
 		for {
-			filters := []hubspotFilter{{o.modified, "EQ", strconv.FormatInt(from, 10)}, {"hs_object_id", "GT", lastID}}
-			n, _, id, err := c.search(ctx, o, filters, "hs_object_id", add)
+			found, err := c.search(ctx, o, []hubspotFilter{{o.modified, "EQ", strconv.FormatInt(from, 10)}, {"hs_object_id", "GT", lastID}}, "hs_object_id")
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
-			if n < hubspotSearchCap {
+			if !add(found) {
+				return nil, false, nil
+			}
+			if len(found) < hubspotSearchPage {
 				break
 			}
-			lastID = id
+			lastID = found[len(found)-1].id
 		}
 		op = "GT"
 	}
 }
 
-// search pages one search of o's records matching every filter, sorted
-// ascending by sort, calling each with every id. It returns how many it
-// read, at most hubspotSearchCap, and the last one's last change and id.
-func (c *hubspotClient) search(ctx context.Context, o hubspotObject, filters []hubspotFilter, sort string, each func(string)) (int, int64, string, error) {
+// hubspotFound is a record a search found: its id and last change, in
+// epoch milliseconds.
+type hubspotFound struct {
+	id       string
+	modified int64
+}
+
+// search is the first hubspotSearchPage of o's records matching every
+// filter, sorted ascending by sort. It never asks for a next page: a
+// caller pages by key.
+func (c *hubspotClient) search(ctx context.Context, o hubspotObject, filters []hubspotFilter, sort string) ([]hubspotFound, error) {
 	path := "/crm/objects/" + hubspotVersion + "/" + url.PathEscape(o.api) + "/search"
 	body := map[string]any{
 		"filterGroups": []map[string]any{{"filters": filters}},
@@ -328,38 +454,18 @@ func (c *hubspotClient) search(ctx context.Context, o hubspotObject, filters []h
 		"properties":   []string{o.modified, "hs_object_id"},
 		"limit":        hubspotSearchPage,
 	}
-	var (
-		n      int
-		last   int64
-		lastID string
-	)
-	for n < hubspotSearchCap {
-		var page struct {
-			Results []hubspotRecord `json:"results"`
-			Paging  struct {
-				Next struct {
-					After string `json:"after"`
-				} `json:"next"`
-			} `json:"paging"`
-		}
-		if err := c.call(ctx, http.MethodPost, path, nil, body, &page); err != nil {
-			return 0, 0, "", err
-		}
-		for _, r := range page.Results {
-			if r.ID == "" {
-				return 0, 0, "", fmt.Errorf("hubspot %s: a found record has no id", path)
-			}
-			each(r.ID)
-			n++
-			lastID = r.ID
-			if t := hubspotTime(r.prop(o.modified)); !t.IsZero() {
-				last = t.UnixMilli()
-			}
-		}
-		if page.Paging.Next.After == "" || len(page.Results) == 0 {
-			break
-		}
-		body["after"] = page.Paging.Next.After
+	var page struct {
+		Results []hubspotRecord `json:"results"`
 	}
-	return n, last, lastID, nil
+	if err := c.call(ctx, http.MethodPost, path, nil, body, &page); err != nil {
+		return nil, err
+	}
+	found := make([]hubspotFound, len(page.Results))
+	for i, r := range page.Results {
+		if r.ID == "" {
+			return nil, fmt.Errorf("hubspot %s: a found record has no id", path)
+		}
+		found[i] = hubspotFound{id: r.ID, modified: hubspotTime(r.prop(o.modified)).UnixMilli()}
+	}
+	return found, nil
 }
