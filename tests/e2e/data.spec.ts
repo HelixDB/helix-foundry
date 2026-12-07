@@ -1104,7 +1104,7 @@ test("connects Oracle over TCPS checked by its certificate's DN, with a cursor c
   );
   await form.locator("summary", { hasText: "Connection options" }).click();
   await form
-    .getByLabel("Server certificate DN (optional)", { exact: true })
+    .getByRole("textbox", { name: /^Server certificate DN \(optional\)/ })
     .fill("CN=db,O=Acme");
   await test();
   await expect(form.getByRole("alert")).toContainText(
@@ -1115,7 +1115,7 @@ test("connects Oracle over TCPS checked by its certificate's DN, with a cursor c
     .getByLabel("Schemas (optional)", { exact: true })
     .fill("sales, finance");
   await form
-    .getByLabel("Cursor columns (optional)", { exact: true })
+    .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
     .fill("sales.orders placed_at");
   await test();
   await expect(form.getByText("Choose tables to sync")).toBeVisible();
