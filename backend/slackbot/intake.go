@@ -490,7 +490,7 @@ func (b *Bot) answer(ctx context.Context, c claim, at slack.Conversation, user s
 
 // localAccess answers a Slack user of a standalone install who isn't linked
 // and didn't install it: their wish to use it is recorded for the owner,
-// who allows them in Settings › Slack, and they are told so once.
+// who allows them in Connectors › Slack, and they are told so once.
 func (b *Bot) localAccess(ctx context.Context, c claim, m said, u slack.User) (model.SlackIntakeOutcome, error) {
 	requested, err := b.db.RequestFoundrySlackAccess(ctx, &model.SlackAccessRequest{InstallID: c.install.ID, SlackUserID: m.user, SlackName: speaker(u)})
 	switch {
@@ -500,7 +500,7 @@ func (b *Bot) localAccess(ctx context.Context, c claim, m said, u slack.User) (m
 	case err != nil:
 		return nil, fmt.Errorf("record the access request: %w", err)
 	}
-	text := "The owner of this Foundry hasn't let you use it yet. I've asked them: they can allow you in Settings › Slack."
+	text := "The owner of this Foundry hasn't let you use it yet. I've asked them: they can allow you in Connectors › Slack."
 	if err := b.tell(ctx, c.bot, m.at.ChannelID, m.at.ThreadTS, m.user, b.say(text)); err != nil {
 		return nil, err
 	}
@@ -509,7 +509,7 @@ func (b *Bot) localAccess(ctx context.Context, c claim, m said, u slack.User) (m
 
 // botOff is what someone talking to the install's bot is told once its key
 // no longer works: Founder refuses it, revoked, changed, or bot mode off.
-const botOff = "Bot mode is off: an owner or admin can turn it on again in Settings › Slack."
+const botOff = "Bot mode is off: an owner or admin can turn it on again in Connectors › Slack."
 
 // threadLost is what someone is told in a Slack thread whose Founder thread
 // read a source taken from whom it answers as since: it can't go on.
@@ -531,29 +531,42 @@ func speaker(u slack.User) string {
 
 // busy waits for a busy thread's live turn (the follower wakes the row when
 // it ends), at most busyPoll at a time, until foundry.slack.busy_wait after
-// the message came; then it tells its person to send it again. A thread
-// busy with an action running has no turn to wait on, and is deferred.
-// Neither counts as a failure.
+// the message came, and a busy_wait more for each message held on the site
+// ahead of it: each end queues the next held one at once, so the thread is
+// free for this message only once that queue has run. Then it tells its
+// person to send it again. A thread busy with an action running has no turn
+// to wait on, and is deferred. Neither counts as a failure.
 func (b *Bot) busy(ctx context.Context, c claim, m said, thread *model.SlackThread) (model.SlackIntakeOutcome, error) {
+	var live *model.FoundryAgentTurn
+	held := 0
+	if thread != nil {
+		// Only held turns follow the live one, so it is among the newest
+		// FoundryAgentMaxHeld+1.
+		turns, err := b.db.ListFoundryAgentTurns(ctx, thread.AgentThreadID, model.FoundryAgentMaxHeld+1)
+		if err != nil {
+			return nil, fmt.Errorf("read the thread's turns: %w", err)
+		}
+		for _, t := range turns {
+			switch {
+			case t.Status.Live():
+				live = t
+			case t.Status == model.FoundryAgentTurnHeld:
+				held++
+			}
+		}
+	}
+	limit := b.cfg.BusyWait * time.Duration(1+held)
 	waited := b.now().Sub(c.in.CreatedAt)
-	if waited >= b.cfg.BusyWait {
+	if waited >= limit {
 		if err := b.tell(ctx, c.bot, m.at.ChannelID, m.at.ThreadTS, m.user,
 			b.say("Founder is still answering in this thread; send it again when it's done.")); err != nil {
 			return nil, err
 		}
 		return model.SlackIntakeEnded{}, nil
 	}
-	wait := min(b.cfg.BusyWait-waited, busyPoll)
-	if thread != nil {
-		turns, err := b.db.ListFoundryAgentTurns(ctx, thread.AgentThreadID, 5)
-		if err != nil {
-			return nil, fmt.Errorf("read the thread's turns: %w", err)
-		}
-		for _, t := range turns {
-			if t.Status.Live() {
-				return model.SlackIntakeWait{TurnID: t.ID, For: wait}, nil
-			}
-		}
+	wait := min(limit-waited, busyPoll)
+	if live != nil {
+		return model.SlackIntakeWait{TurnID: live.ID, For: wait}, nil
 	}
 	return model.SlackIntakeDeferred{After: wait, Error: "the thread is busy"}, nil
 }

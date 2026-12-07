@@ -210,3 +210,22 @@ func TestClaimKeepsAutomationsApart(t *testing.T) {
 	require.Equal(t, 1, claim.Automations.Running)
 	require.Equal(t, claim.Limits.Since, claim.Automations.Since)
 }
+
+// fakeWaker records the sweeps it was asked for.
+type fakeWaker struct{ before []time.Time }
+
+func (w *fakeWaker) WakeHeldFoundryAgentThreads(_ context.Context, before time.Time) (int64, error) {
+	w.before = append(w.before, before)
+	return 0, nil
+}
+
+// The sweep wakes threads whose held messages waited past a click's run.
+func TestWakeHeldSweepsPastAClicksRun(t *testing.T) {
+	task, _ := newTask(nil)
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	w := &fakeWaker{}
+	task.held, task.now = w, func() time.Time { return now }
+	task.wakeHeld(context.Background())
+	require.Len(t, w.before, 1)
+	assert.Equal(t, now.Add(-model.FoundryAgentExecutingFor), w.before[0])
+}

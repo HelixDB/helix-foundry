@@ -1499,6 +1499,11 @@ func (u Unimplemented) EndUnclaimedFoundryAgentTurns(context.Context, model.Foun
 	return 0, nil
 }
 
+func (u Unimplemented) WakeHeldFoundryAgentThreads(context.Context, time.Time) (int64, error) {
+	u.unimplemented("WakeHeldFoundryAgentThreads")
+	return 0, nil
+}
+
 func (u Unimplemented) RecordFoundryAgentAction(context.Context, string, *model.FoundryAgentAction, int, func(*model.FoundryAgentAction) (json.RawMessage, error)) (*model.FoundryAgentAction, error) {
 	u.unimplemented("RecordFoundryAgentAction")
 	return nil, nil

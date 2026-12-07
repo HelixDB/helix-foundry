@@ -644,6 +644,10 @@ type Store interface {
 	// EndUnclaimedFoundryAgentTurns fails a helper runtime's turns that have
 	// waited for a claim since before: how many.
 	EndUnclaimedFoundryAgentTurns(ctx context.Context, runtime model.FoundryAgentRuntime, before time.Time, why string) (int64, error)
+	// WakeHeldFoundryAgentThreads queues the oldest held turn of each thread
+	// whose messages wait held since before with no live turn: a click that
+	// never finished kept it busy. How many it queued.
+	WakeHeldFoundryAgentThreads(ctx context.Context, before time.Time) (int64, error)
 	RecordFoundryAgentAction(ctx context.Context, workerID string, a *model.FoundryAgentAction, maxPending int,
 		card func(*model.FoundryAgentAction) (json.RawMessage, error)) (*model.FoundryAgentAction, error)
 	ClaimFoundryAgentAction(ctx context.Context, workspaceID, userID, id, payloadHash string) (*model.FoundryAgentAction, error)

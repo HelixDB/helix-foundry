@@ -185,7 +185,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 		since := limits.Since.UTC()
 		if err := tx.db.QueryRowContext(ctx, `SELECT
   (SELECT COUNT(*) FROM foundry_agent_turns WHERE workspace_id=? AND user_id=? AND principal_kind=? AND kind IN ('message', 'answers')
-     AND created_at >= NOW(6) - INTERVAL 1 HOUR),
+     AND sent_at >= NOW(6) - INTERVAL 1 HOUR),
   `+foundryAssistantSettled,
 			t.WorkspaceID, principal.ID, principal.Kind.String(), t.WorkspaceID, since, t.WorkspaceID, since).Scan(&lastHour, &settled); err != nil {
 			return err
@@ -224,7 +224,7 @@ SELECT ?, ?, ?, ?, ?, runtime, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM foundry_agent_thre
 			return err
 		}
 		if hold && busy == nil {
-			if err := tx.wakeFoundryAgentThread(ctx, t.ThreadID); err != nil {
+			if _, err := tx.wakeFoundryAgentThread(ctx, t.ThreadID); err != nil {
 				return err
 			}
 		}
@@ -244,8 +244,11 @@ SELECT ?, ?, ?, ?, ?, runtime, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM foundry_agent_thre
 func (s *mysqlDB) openFoundryAgentQuestions(ctx context.Context, threadID, askedID string) error {
 	var newest, status string
 	var asked bool
+	// A message still held, or removed before it started, never went on
+	// from the questions.
 	err := s.db.QueryRowContext(ctx, `SELECT id, status, asked IS NOT NULL FROM foundry_agent_turns
-WHERE thread_id=? ORDER BY created_at DESC, id DESC LIMIT 1`, threadID).Scan(&newest, &status, &asked)
+WHERE thread_id=? AND status<>'held' AND NOT (status='cancelled' AND started_at IS NULL)
+ORDER BY created_at DESC, id DESC LIMIT 1`, threadID).Scan(&newest, &status, &asked)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -363,22 +366,75 @@ func (s *mysqlDB) liveFoundryAgentTurn(ctx context.Context, threadID string) (bo
 }
 
 // wakeFoundryAgentThread queues the locked thread's oldest held turn once the
-// thread is free: no live turn and no action running. The turn takes its
-// place in the thread then (created_at), after whatever ran while it
-// waited, an action's result among them. The caller holds the thread's lock
-// and read nothing plainly before it (busyFoundryAgentThread).
-func (s *mysqlDB) wakeFoundryAgentThread(ctx context.Context, threadID string) error {
+// thread is free: no live turn and no action running; whether it queued one.
+// The turn takes its place in the thread then (created_at), after whatever
+// ran while it waited, an action's result among them; sent_at keeps when it
+// was sent. The caller holds the thread's lock and read nothing plainly
+// before it (busyFoundryAgentThread).
+func (s *mysqlDB) wakeFoundryAgentThread(ctx context.Context, threadID string) (bool, error) {
 	err := s.busyFoundryAgentThread(ctx, threadID)
 	var busy model.FoundryAgentRefusal
 	switch {
 	case errors.As(err, &busy):
-		return nil
+		return false, nil
 	case err != nil:
-		return err
+		return false, err
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE foundry_agent_turns SET status='queued', next_attempt_at=NOW(6), created_at=NOW(6)
+	res, err := s.db.ExecContext(ctx, `UPDATE foundry_agent_turns SET status='queued', next_attempt_at=NOW(6), created_at=NOW(6)
 WHERE thread_id=? AND status='held' ORDER BY created_at, id LIMIT 1`, threadID)
-	return err
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// WakeHeldFoundryAgentThreads wakes each thread whose held turns wait since
+// before with no live turn (wakeFoundryAgentThread): a send, an end or a
+// click's finish wakes a thread, and a click whose run stopped without
+// finishing (a restart mid-run) leaves it executing, ended unknown only by
+// the next write to the thread. Its caller sweeps every
+// model.FoundryAgentExecutingFor or so; a thread whose click still runs
+// stays held. The runtimes name the claim index's leading column, so the
+// read stays on it.
+func (s *mysqlDB) WakeHeldFoundryAgentThreads(ctx context.Context, before time.Time) (int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT h.thread_id FROM foundry_agent_turns h
+WHERE h.runtime IN (?, ?, ?) AND h.status='held' AND h.created_at < ?
+  AND NOT EXISTS (SELECT 1 FROM foundry_agent_turns l WHERE l.live_thread = h.thread_id)`,
+		string(model.FoundryAgentRuntimeAPI), string(model.FoundryAgentRuntimeClaudeCode), string(model.FoundryAgentRuntimeCodex), before.UTC())
+	if err != nil {
+		return 0, err
+	}
+	var threads []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		threads = append(threads, id)
+	}
+	if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
+		return 0, err
+	}
+	var woken int64
+	for _, threadID := range threads {
+		err := s.WithTx(ctx, func(txDB Store) error {
+			tx := txDB.(*mysqlDB)
+			if err := tx.lockFoundryAgentThreadByID(ctx, threadID); err != nil {
+				return err
+			}
+			queued, err := tx.wakeFoundryAgentThread(ctx, threadID)
+			if queued {
+				woken++
+			}
+			return err
+		})
+		if err != nil {
+			return woken, err
+		}
+	}
+	return woken, nil
 }
 
 // endedFoundryAgentThread records that a turn of the locked thread ended:
@@ -387,7 +443,8 @@ func (s *mysqlDB) endedFoundryAgentThread(ctx context.Context, threadID string) 
 	if _, err := s.db.ExecContext(ctx, `UPDATE foundry_agent_threads SET updated_at=NOW(6) WHERE id=?`, threadID); err != nil {
 		return err
 	}
-	return s.wakeFoundryAgentThread(ctx, threadID)
+	_, err := s.wakeFoundryAgentThread(ctx, threadID)
+	return err
 }
 
 // foundryAgentTurnThread is the thread of turnID, read before the
@@ -888,7 +945,10 @@ WHERE turn_id=? AND JSON_UNQUOTE(JSON_EXTRACT(event, '$.type'))='text_delta' AND
 	})
 }
 
-// ownFoundryAgentTurn locks the turn while workerID holds its lease.
+// ownFoundryAgentTurn locks the turn while workerID holds its lease. A
+// transaction that also locks the turn's thread locks the thread first
+// (lockFoundryAgentThreadByID), as sends, cancels, claims and ends do, or the
+// two orders deadlock.
 func (s *mysqlDB) ownFoundryAgentTurn(ctx context.Context, id, workerID string) error {
 	var held string
 	err := s.db.QueryRowContext(ctx, `SELECT id FROM foundry_agent_turns`+ownedFoundryAgentTurn+` FOR UPDATE`, id, workerID).Scan(&held)
@@ -1035,13 +1095,20 @@ func (s *mysqlDB) SetFoundryAgentThreadSession(ctx context.Context, turnID, work
 	if len(sessionID) > 128 {
 		return fmt.Errorf("foundry agent session id is longer than 128 bytes")
 	}
+	threadID, err := s.foundryAgentTurnThread(ctx, turnID, nil, "")
+	if err != nil {
+		return err
+	}
 	return s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
+		// The thread's lock before the turn's, as every path takes them.
+		if err := tx.lockFoundryAgentThreadByID(ctx, threadID); err != nil {
+			return err
+		}
 		if err := tx.ownFoundryAgentTurn(ctx, turnID, workerID); err != nil {
 			return err
 		}
-		_, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_threads h JOIN foundry_agent_turns t ON t.thread_id = h.id
-SET h.runtime_session_id=? WHERE t.id=?`, nullString(sessionID), turnID)
+		_, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_threads SET runtime_session_id=? WHERE id=?`, nullString(sessionID), threadID)
 		return err
 	})
 }
@@ -1360,7 +1427,8 @@ WHERE id=? AND status='executing'`,
 			return err
 		}
 		if continuation == nil {
-			return tx.wakeFoundryAgentThread(ctx, threadID)
+			_, err := tx.wakeFoundryAgentThread(ctx, threadID)
+			return err
 		}
 		t := continuation
 		// A helper's thread runs on its owner's subscription: its turns' cap is 0.

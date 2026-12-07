@@ -1108,6 +1108,81 @@ func TestFoundryAgentHeldTurnFollowsAClick(t *testing.T) {
 	assert.Equal(t, model.FoundryAgentTurnQueued, f.status(t, 2))
 }
 
+// A click whose run stopped without finishing (a restart) leaves its
+// held message waiting until the sweep, once the click has run too long,
+// ends it unknown and queues the message; a click still running keeps it.
+func TestFoundryAgentSweepWakesHeldBehindAStoppedClick(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "heldsweep")
+	require.NoError(t, f.send(1, 0))
+	turn := f.claimed(t)
+	a, err := f.prepare(turn, 1, time.Now().Add(5*time.Minute))
+	require.NoError(t, err)
+	f.settle(t, turn)
+	_, err = f.db.ClaimFoundryAgentAction(ctx, f.workspaceID, agentUser, a.ID, a.PayloadHash)
+	require.NoError(t, err)
+	require.NoError(t, f.send(2, 1))
+	require.Equal(t, model.FoundryAgentTurnHeld, f.status(t, 2))
+	sweep := func() int64 {
+		t.Helper()
+		n, err := f.db.WakeHeldFoundryAgentThreads(ctx, time.Now().Add(-model.FoundryAgentExecutingFor))
+		require.NoError(t, err)
+		return n
+	}
+	assert.Zero(t, sweep(), "a message held just now waits")
+	_, err = testDB.Exec(`UPDATE foundry_agent_turns SET created_at = NOW(6) - INTERVAL 3 MINUTE WHERE id=?`, f.turnID(2))
+	require.NoError(t, err)
+	assert.Zero(t, sweep(), "the click may still be running")
+	assert.Equal(t, model.FoundryAgentTurnHeld, f.status(t, 2))
+	_, err = testDB.Exec(`UPDATE foundry_agent_actions SET decided_at = NOW(6) - INTERVAL 3 MINUTE WHERE id=?`, a.ID)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, sweep())
+	assert.Equal(t, model.FoundryAgentTurnQueued, f.status(t, 2))
+	ended, err := f.db.GetFoundryAgentAction(ctx, f.workspaceID, a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, model.FoundryAgentActionUnknown, ended.Status)
+	assert.Zero(t, sweep(), "a thread with a live turn is left alone")
+}
+
+// A message queued behind the asking turn and removed before it started
+// never went on from the questions: they stay open.
+func TestFoundryAgentRemovedHeldTurnLeavesQuestionsOpen(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "heldask")
+	require.NoError(t, f.send(1, 0))
+	asking := f.claimed(t)
+	require.NoError(t, f.db.AskFoundryAgentQuestions(ctx, asking.ID, "w1", agentQuestions, json.RawMessage(`{"type":"questions"}`)))
+	require.NoError(t, f.send(2, 1))
+	require.Equal(t, model.FoundryAgentTurnHeld, f.status(t, 2))
+	_, err := f.db.CancelFoundryAgentTurn(ctx, f.workspaceID, agentPerson, f.turnID(2))
+	require.NoError(t, err)
+	f.settle(t, asking)
+	answers := []agentquestion.Answer{{QuestionID: "q1", Options: []string{"Sales graph"}}}
+	require.NoError(t, f.answer(3, 1, asking.ID, answers))
+}
+
+// A held message counts toward the hour from when it was sent, not again
+// from when it was queued.
+func TestFoundryAgentHeldTurnCountsFromItsSend(t *testing.T) {
+	ctx := context.Background()
+	f := newAgentFixture(t, "heldhour")
+	require.NoError(t, f.send(1, 0))
+	first := f.claimed(t)
+	require.NoError(t, f.send(2, 1))
+	_, err := testDB.Exec(`UPDATE foundry_agent_turns SET created_at = NOW(6) - INTERVAL 2 HOUR, sent_at = NOW(6) - INTERVAL 2 HOUR
+WHERE workspace_id=?`, f.workspaceID)
+	require.NoError(t, err)
+	f.settle(t, first)
+	require.Equal(t, model.FoundryAgentTurnQueued, f.status(t, 2))
+	limits := f.limits()
+	limits.PerHour = 1
+	token := "send-3"
+	t3 := &model.FoundryAgentTurn{ID: f.turnID(3), WorkspaceID: f.workspaceID, ThreadID: f.threadID(3), Principal: agentPerson,
+		Kind: model.FoundryAgentTurnMessage, Input: "three", ClientToken: &token, MaxUSDMicros: 500_000}
+	require.NoError(t, f.db.CreateFoundryAgentTurn(ctx, t3, &model.FoundryAgentThread{ID: f.threadID(3), WorkspaceID: f.workspaceID,
+		Principal: agentPerson, Title: "three", Runtime: model.FoundryAgentRuntimeAPI}, limits, nil))
+}
+
 // A chat is titled by its first turn only, while its title is the one it
 // started with.
 func TestFoundryAgentThreadTitle(t *testing.T) {

@@ -13,8 +13,8 @@ const foundryAgentHeldTurns = 20261230000000
 // hash) and on one that keeps their names, the migration leaves exactly the
 // wide status and finished checks: a held message without finished_at is
 // stored, a held turn that isn't a message, a held turn that finished and an
-// unknown status are refused. Down cancels the held turns and narrows the
-// checks again.
+// unknown status are refused; a turn from before was sent when it was
+// created. Down cancels the held turns and narrows the checks again.
 func TestFoundryAgentHeldTurnsMigration(t *testing.T) {
 	for _, vitess := range []bool{true, false} {
 		t.Run(map[bool]string{true: "vitess names", false: "mysql names"}[vitess], func(t *testing.T) {
@@ -45,6 +45,10 @@ VALUES (?, 'ws1', 'th1', 'user-ada', 'api', ?, 'hi', ?, 1, `+finished+`)`, id, k
 			if err := insert("early", "message", "held", "NULL"); err == nil {
 				t.Fatal("a held turn was stored before the migration")
 			}
+			if err := exec(`INSERT INTO foundry_agent_turns (id, workspace_id, thread_id, user_id, runtime, kind, input, status, max_usd_micros, finished_at, created_at)
+VALUES ('before', 'ws1', 'th1', 'user-ada', 'api', 'message', 'hi', 'done', 1, NOW(6), NOW(6) - INTERVAL 2 HOUR)`); err != nil {
+				t.Fatal(err)
+			}
 			if err := goose.UpTo(db, ".", foundryAgentHeldTurns); err != nil {
 				t.Fatal(err)
 			}
@@ -68,6 +72,13 @@ WHERE constraint_schema = DATABASE() AND table_name = 'foundry_agent_turns' AND 
 			}
 			if got := checks(); len(got) != 2 || !got["foundry_agent_turns_status_chk"] || !got["foundry_agent_turns_finished_chk"] {
 				t.Fatalf("checks %v, want only the wide status and finished checks", got)
+			}
+			var sentAsCreated bool
+			if err := db.QueryRow(`SELECT sent_at = created_at FROM foundry_agent_turns WHERE id='before'`).Scan(&sentAsCreated); err != nil {
+				t.Fatal(err)
+			}
+			if !sentAsCreated {
+				t.Fatal("a turn from before the migration wasn't sent when it was created")
 			}
 			if err := insert("held", "message", "held", "NULL"); err != nil {
 				t.Fatalf("a held message: %v", err)
