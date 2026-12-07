@@ -336,6 +336,12 @@ export type AnalyticsEvents = {
     steps: number;
   };
   agent_turn_refused: { reason: Refusal };
+  // A message sent while its thread was busy, which waits held in the
+  // composer's queue; then the person editing or removing one, and how
+  // that went (`started`: it no longer waited).
+  agent_message_queued: { section: AgentSection };
+  agent_queued_message_edited: { outcome: "saved" | "started" | "error" };
+  agent_queued_message_removed: { outcome: "removed" | "started" | "error" };
   agent_action_prepared: {
     operation: AgentOperationName;
     target_named_by_user: boolean;

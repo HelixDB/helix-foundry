@@ -860,3 +860,141 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
     page.getByRole("heading", { level: 1, name: HELLO }),
   ).toBeVisible();
 });
+
+test("queues messages while Founder works: edits and removes them in place, runs the next once the live turn ends, and keeps a sixth in the box", async ({
+  page,
+}) => {
+  // A slow turn to queue behind; what is queued runs fast.
+  await mock.configure({ agentStepMs: 5000, agentDeltaMs: 10 });
+  await signIn(page);
+  await page.goto("/ask/ont_acme_contracts");
+  await send(page, "What ontologies do I have?");
+  await mock.configure({ agentStepMs: 100, agentDeltaMs: 10 });
+  const composer = composerOf(page),
+    box = composer.getByRole("textbox", { name: "Message" }),
+    queue = composer.getByRole("list", { name: "Queued messages" }),
+    rows = queue.getByRole("listitem");
+  // Stop and Send side by side: Send queues.
+  await expect(composer.getByRole("button", { name: "Stop" })).toBeVisible();
+  await expect(box).toHaveAttribute("placeholder", "Queue a message…");
+  for (const text of ["First", "Second", "Third", "Fourth", "Fifth"]) {
+    await box.fill(text);
+    await box.press("Enter");
+    // In the queue at once, the box free again.
+    await expect(box).toHaveValue("");
+    await expect(queue).toContainText(text);
+  }
+  await expect(rows).toHaveText([
+    "Queued · 1 First",
+    "Queued · 2 Second",
+    "Queued · 3 Third",
+    "Queued · 4 Fourth",
+    "Queued · 5 Fifth",
+  ]);
+  // Held, they aren't in the conversation.
+  await expect(logOf(page).getByText("First", { exact: true })).toHaveCount(0);
+  // A sixth can't wait: it stays in the box, saying why.
+  await box.fill("Sixth");
+  await box.press("Enter");
+  await expect(
+    composer.getByText(
+      "Up to 5 messages can wait; remove one or wait for Founder.",
+    ),
+  ).toBeVisible();
+  await expect(box).toHaveValue("Sixth");
+  await expect(rows).toHaveCount(5);
+  // Remove takes one out.
+  for (const text of ["Second", "Third", "Fourth", "Fifth"])
+    await rows
+      .filter({ hasText: text })
+      .getByRole("button", { name: "Remove queued message" })
+      .click();
+  await expect(rows).toHaveText(["Queued · 1 First"]);
+  // Edit in place: Escape keeps the text, Enter saves.
+  await rows.getByRole("button", { name: "Edit queued message" }).click();
+  const field = queue.getByRole("textbox", { name: "Queued message" });
+  await expect(field).toBeFocused();
+  await field.fill("Not this");
+  await field.press("Escape");
+  await expect(rows).toHaveText(["Queued · 1 First"]);
+  await rows.getByRole("button", { name: "Edit queued message" }).click();
+  await field.fill("Which one was loaded last?");
+  await field.press("Enter");
+  await expect(rows).toHaveText(["Queued · 1 Which one was loaded last?"]);
+  // The live turn stops; the queued message runs after it, in the
+  // conversation, and the removed ones never show.
+  await composer.getByRole("button", { name: "Stop" }).click();
+  await expect(logOf(page).getByText("Stopped.")).toBeVisible();
+  await expect(queue).toHaveCount(0);
+  await expect(
+    logOf(page).getByText("Which one was loaded last?", { exact: true }),
+  ).toBeVisible();
+  await expect(logOf(page).getByText("Second", { exact: true })).toHaveCount(0);
+  await expect(composer.getByRole("button", { name: "Stop" })).toHaveCount(0, {
+    timeout: 15_000,
+  });
+  await expect(box).not.toHaveAttribute("placeholder", "Queue a message…");
+});
+
+test("says a queued message already started when it starts while it is edited", async ({
+  page,
+}) => {
+  await mock.configure({ agentStepMs: 5000, agentDeltaMs: 10 });
+  await signIn(page);
+  await page.goto("/ask/ont_acme_contracts");
+  await send(page, "What ontologies do I have?");
+  await mock.configure({ agentStepMs: 100, agentDeltaMs: 10 });
+  const composer = composerOf(page),
+    box = composer.getByRole("textbox", { name: "Message" }),
+    rows = composer
+      .getByRole("list", { name: "Queued messages" })
+      .getByRole("listitem"),
+    field = composer.getByRole("textbox", { name: "Queued message" }),
+    toast = page.getByRole("status").filter({ hasText: "already started" });
+  for (const text of ["And Globex?", "And Initech?"]) {
+    await box.fill(text);
+    await box.press("Enter");
+    await expect(rows.filter({ hasText: text })).toHaveCount(1);
+  }
+  // The WFE refuses the edit of one that no longer waits.
+  await page.route("**/papi/**/turns/*:edit", (route) =>
+    route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      body: JSON.stringify({
+        code: 9,
+        message: "the message is queued, no longer waiting: it can't be edited",
+        details: [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            reason: "FOUNDRY_AGENT_TURN_NOT_HELD",
+          },
+        ],
+      }),
+    }),
+  );
+  await rows
+    .filter({ hasText: "And Initech?" })
+    .getByRole("button", { name: "Edit queued message" })
+    .click();
+  await field.fill("And Umbrella?");
+  await field.press("Enter");
+  await expect(toast).toHaveText("That message already started");
+  await expect(field).toHaveCount(0);
+  await expect(box).toBeFocused();
+  await toast.getByRole("button", { name: "Dismiss" }).click();
+  // One the WFE takes while its text is open leaves the queue for the
+  // conversation, saying so.
+  await rows
+    .filter({ hasText: "And Globex?" })
+    .getByRole("button", { name: "Edit queued message" })
+    .click();
+  await expect(field).toBeFocused();
+  await composer.getByRole("button", { name: "Stop" }).click();
+  await expect(toast).toHaveText("That message already started");
+  await expect(field).toHaveCount(0);
+  await expect(
+    logOf(page).getByText("And Globex?", { exact: true }),
+  ).toBeVisible();
+  await expect(rows).toHaveText(["Queued · 1 And Initech?"]);
+});

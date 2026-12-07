@@ -243,13 +243,28 @@ test("sends with Enter, never past what Send refuses, and gives the focus back",
       .getByRole("log", { name: "Conversation" })
       .getByText("What ontologies do I have?", { exact: true }),
   ).toBeVisible();
-  // While it answers, Stop stands in for Send, and Enter sends nothing.
+  // While it answers, Enter queues the next message over the box, and Stop
+  // beside Send ends the live turn: the queued one runs after it.
+  await expect(box).toHaveAttribute("placeholder", "Queue a message…");
   await box.fill("And another?");
   await box.press("Enter");
   await expect(dock.getByRole("alert")).toHaveCount(0);
-  await expect(box).toHaveValue("And another?");
+  await expect(box).toHaveValue("");
+  const queue = dock.getByRole("list", { name: "Queued messages" });
+  await expect(queue.getByRole("listitem")).toHaveText(
+    /^Queued · 1 And another\?$/,
+  );
+  await expect(
+    dock.getByRole("button", { name: "Send", exact: true }),
+  ).toBeVisible();
   await dock.getByRole("button", { name: "Stop" }).click();
   await expect(dock.getByText("Stopped.")).toBeVisible();
+  await expect(queue).toHaveCount(0);
+  await expect(
+    dock
+      .getByRole("log", { name: "Conversation" })
+      .getByText("And another?", { exact: true }),
+  ).toBeVisible();
   // Closing the column gives the focus back to what opened it.
   await dock.getByRole("button", { name: "Close Founder" }).click();
   await expect(dockOf(page)).toHaveCount(0);

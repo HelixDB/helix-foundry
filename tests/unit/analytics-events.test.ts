@@ -24,8 +24,10 @@ import { EMPTY_STREAM } from "@/web/areas/agent/model";
 import {
   agentQueries,
   dismissAgentAction,
+  editQueuedMessage,
   executeAgentAction,
   pairAgentHelper,
+  removeQueuedMessage,
   revokeAgentHelper,
   sendAgentMessage,
   setAgentRuntime,
@@ -473,6 +475,75 @@ describe("Founder's events", () => {
     expect(vi.mocked(trackEvent).mock.calls).toEqual([
       ["agent_turn_refused", { reason: "rate_limit" }],
     ]);
+  });
+
+  it("says a message sent to a busy thread waits in its queue", async () => {
+    call.mockResolvedValueOnce({
+      turn: { id: "turn_3", status: "held" },
+      thread: { id: "t" },
+    });
+    await sendAgentMessage(
+      "ws",
+      { threadId: "t", text: "And?", clientToken: "f" },
+      "ask",
+    );
+    expect(vi.mocked(trackEvent).mock.calls).toEqual([
+      ["agent_message_queued", { section: "ask" }],
+    ]);
+  });
+
+  it("reports a queued message edited or removed, and one that started meanwhile", async () => {
+    const turn = { id: "turn_3", status: "held" };
+    call.mockResolvedValueOnce({ turn, thread: { id: "t" } });
+    await editQueuedMessage("ws", "turn_3", "And now?");
+    expect(call).toHaveBeenLastCalledWith(
+      "/v1/workspaces/ws/foundry/agent/turns/turn_3:edit",
+      { text: "And now?" },
+    );
+    call.mockRejectedValueOnce(
+      new ApiError("the message is running", 400, 9, [
+        { reason: "FOUNDRY_AGENT_TURN_NOT_HELD" },
+      ]),
+    );
+    await expect(
+      editQueuedMessage("ws", "turn_3", "Too late"),
+    ).rejects.toThrow();
+    call.mockRejectedValueOnce(new ApiError("down", 503));
+    await expect(editQueuedMessage("ws", "turn_3", "Down")).rejects.toThrow();
+    call.mockResolvedValueOnce({
+      turn: { ...turn, status: "cancelled" },
+      thread: { id: "t" },
+    });
+    await removeQueuedMessage("ws", "turn_3");
+    expect(call).toHaveBeenLastCalledWith(
+      "/v1/workspaces/ws/foundry/agent/turns/turn_3:cancel",
+      {},
+    );
+    call.mockRejectedValueOnce(new ApiError("the turn already ended", 400, 9));
+    await expect(removeQueuedMessage("ws", "turn_3")).rejects.toThrow();
+    call.mockRejectedValueOnce(new ApiError("down", 503));
+    await expect(removeQueuedMessage("ws", "turn_3")).rejects.toThrow();
+    expect(vi.mocked(trackEvent).mock.calls).toEqual([
+      ["agent_queued_message_edited", { outcome: "saved" }],
+      ["agent_queued_message_edited", { outcome: "started" }],
+      ["agent_queued_message_edited", { outcome: "error" }],
+      ["agent_queued_message_removed", { outcome: "removed" }],
+      ["agent_queued_message_removed", { outcome: "started" }],
+      ["agent_queued_message_removed", { outcome: "error" }],
+    ]);
+  });
+
+  it("polls a thread while it is busy or holds a message", () => {
+    const poll = (turns: object[], actions: object[] = []) =>
+      agentQueries.thread("ws", "t").refetchInterval({
+        state: { data: { thread: { id: "t" }, turns, actions } as never },
+      });
+    expect(poll([{ id: "a", status: "done" }])).toBe(false);
+    expect(poll([{ id: "a", status: "running" }])).toBe(1500);
+    expect(poll([{ id: "a", status: "held" }])).toBe(1500);
+    expect(
+      poll([{ id: "a", status: "done" }], [{ id: "x", status: "executing" }]),
+    ).toBe(1500);
   });
 
   it("hands a thread's turns to jobSeen", async () => {

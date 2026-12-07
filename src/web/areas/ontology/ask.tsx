@@ -133,7 +133,7 @@ import {
   questionEvents,
   questionQueries,
 } from "./queries";
-import { PromptInput } from "../agent/dock";
+import { PromptInput } from "../agent/prompt-input";
 import { useTurnTrace } from "../agent/turn-trace";
 import {
   AnswerFoot,

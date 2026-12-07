@@ -13,9 +13,11 @@ import {
   answerBlocks,
   autoState,
   cardState,
+  conversationTurns,
   helperAccount,
   isAgentOperation,
   madeDashboard,
+  messageQueue,
   pageContext,
   parseAgentEvent,
   planName,
@@ -34,6 +36,7 @@ import {
   textParts,
   threadKey,
   threadRuntime,
+  unseenSent,
   type AgentBlock,
   type AgentQuestionRef,
   type AgentStep,
@@ -2009,5 +2012,101 @@ describe("promptHeight", () => {
   });
   it("takes one row as both bounds", () => {
     expect(at(500, 1, 1)).toEqual({ height: 36, scrolls: true });
+  });
+});
+
+describe("the composer's queue", () => {
+  const turns = [
+    { id: "t1", status: "done" as const, text: "Hi" },
+    { id: "t2", status: "running" as const, text: "Next" },
+    { id: "t3", status: "held" as const, text: "Then this" },
+    { id: "t4", status: "cancelled" as const, text: "Removed" },
+    { id: "t5", status: "held" as const },
+  ];
+
+  it("keeps held turns and messages removed from the queue out of the conversation", () => {
+    const at = (s: number) => `2026-12-07T10:00:${String(s).padStart(2, "0")}Z`;
+    const thread = [
+      {
+        id: "a",
+        status: "done" as const,
+        createdAt: at(0),
+        finishedAt: at(10),
+      },
+      // Sent while a was going, removed: no turn of the conversation.
+      {
+        id: "b",
+        status: "cancelled" as const,
+        createdAt: at(5),
+        finishedAt: at(6),
+      },
+      // Sent once the thread was free, stopped before it started: it shows.
+      {
+        id: "c",
+        status: "cancelled" as const,
+        createdAt: at(10),
+        finishedAt: at(11),
+      },
+      {
+        id: "d",
+        status: "running" as const,
+        createdAt: at(20),
+        startedAt: at(21),
+      },
+      // Sent while d runs (it hasn't finished), then removed.
+      {
+        id: "e",
+        status: "cancelled" as const,
+        createdAt: at(25),
+        finishedAt: at(26),
+      },
+      { id: "f", status: "held" as const, createdAt: at(27) },
+      // Stopped once it had started: it shows, saying so.
+      {
+        id: "g",
+        status: "cancelled" as const,
+        createdAt: at(30),
+        startedAt: at(31),
+      },
+      // No times to read: shown.
+      { id: "h", status: "cancelled" as const },
+    ];
+    expect(conversationTurns(thread).map((t) => t.id)).toEqual([
+      "a",
+      "c",
+      "d",
+      "g",
+      "h",
+    ]);
+    expect(conversationTurns([])).toEqual([]);
+  });
+
+  it("drops what the thread's turns show, whatever their status, and other threads' messages", () => {
+    const sent = [
+      { threadId: "th", token: "a", text: "Then this", turnId: "t3" },
+      { threadId: "th", token: "b", text: "Next", turnId: "t2" },
+      { threadId: "th", token: "c", text: "On its way", turnId: "t9" },
+      { threadId: "th", token: "d", text: "Not answered yet" },
+      { threadId: "other", token: "e", text: "Elsewhere" },
+    ];
+    expect(unseenSent(sent, "th", turns).map((s) => s.token)).toEqual([
+      "c",
+      "d",
+    ]);
+    // Before the thread is read, nothing of it is seen.
+    expect(unseenSent(sent, "th", undefined)).toHaveLength(4);
+    expect(unseenSent([], "th", turns)).toEqual([]);
+  });
+
+  it("lists held turns oldest first, then the messages on their way", () => {
+    expect(
+      messageQueue(turns, [{ threadId: "th", token: "c", text: "On its way" }]),
+    ).toEqual([
+      { kind: "held", key: "t3", turnId: "t3", text: "Then this" },
+      { kind: "held", key: "t5", turnId: "t5", text: "" },
+      { kind: "sending", key: "c", text: "On its way" },
+    ]);
+    expect(messageQueue(undefined, [])).toEqual([]);
+    expect(messageQueue(turns.slice(0, 2), [])).toEqual([]);
   });
 });
