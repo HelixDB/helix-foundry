@@ -9,7 +9,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigationType } from "react-router-dom";
 import { Bot, ChevronLeft, Menu, Search } from "lucide-react";
 import { FOUNDER } from "../../shared/deployment";
 import { trackEvent } from "../analytics";
@@ -40,10 +40,10 @@ import {
 } from "./nav";
 import { recordRecent } from "./recents";
 import {
+  EMPTY_TRAIL,
   backFrom,
-  enterSection,
-  type TrailSection,
-  type TrailStep,
+  navigateTrail,
+  type TrailState,
 } from "./section-trail";
 import { Sidebar, SidebarCards } from "./Sidebar";
 import {
@@ -263,17 +263,22 @@ export function Shell({
   const [hiddenIn, setHiddenIn] = useState<SectionId | null>(null),
     panelOpen = !section || hiddenIn !== section;
   if (hiddenIn && hiddenIn !== section) setHiddenIn(null);
-  // The sections entered and where from, for Back; a workspace starts afresh.
-  const [trail, setTrail] = useState<TrailStep[]>([]),
-    last = useRef<{ section: TrailSection; at: string } | null>(null);
+  // The sections entered and where from, for Back; a workspace starts
+  // afresh. A replaced page (a redirect, a callback) is no Back target.
+  const navigation = useNavigationType(),
+    [trailState, setTrailState] = useState<TrailState>(EMPTY_TRAIL),
+    trail = trailState.trail;
   useEffect(() => {
-    const from = last.current,
-      to = section ?? null;
-    last.current = { section: to, at: here };
-    if (from && from.section !== to) setTrail((t) => enterSection(t, from, to));
+    setTrailState((t) =>
+      navigateTrail(
+        t,
+        { section: section ?? null, at: here },
+        navigation === "REPLACE",
+      ),
+    );
   }, [here, section]);
   useEffect(() => {
-    setTrail([]);
+    setTrailState((t) => ({ ...t, trail: [], before: [] }));
   }, [current.id]);
   const backTo = backFrom(trail, section ?? null),
     backSection = allSections.find(
@@ -296,14 +301,25 @@ export function Shell({
     },
     still = useMedia("(prefers-reduced-motion: reduce)"),
     [was, setWas] = useState({ ...form, narrow }),
-    [motion, setMotion] = useState<SidebarMotion | null>(null);
+    [motion, setMotion] = useState<SidebarMotion | null>(null),
+    // Where the reader arrived, while every page since replaced the one
+    // before it (a redirect, a callback): null once they went anywhere.
+    [arrival, setArrival] = useState<string | null>(here);
+  // A change a replace makes (the arrival's redirect among them) has no
+  // motion: the page it leaves was never the reader's.
+  const quiet =
+    navigation === "REPLACE" || (arrival !== null && here === arrival);
+  if (arrival !== null && here !== arrival)
+    setArrival(navigation === "REPLACE" ? here : null);
   if (
     was.rail !== form.rail ||
     was.beside !== form.beside ||
     was.narrow !== narrow
   ) {
     setWas({ ...form, narrow });
-    setMotion(still || narrow || was.narrow ? null : sidebarMotion(was, form));
+    setMotion(
+      still || narrow || was.narrow || quiet ? null : sidebarMotion(was, form),
+    );
   }
   // The move ends when the sidebar's width and the section's sidebar have
   // finished moving (read once the styles that start them apply), or, if
@@ -521,6 +537,13 @@ export function Shell({
               >
                 {form.beside && handle}
               </PanelAside>
+            )}
+            {rail && !besidePanel && (
+              // The section's sidebar is hidden ([): its cards (jobs
+              // followed, cards to decide) wait beside the rail instead.
+              <div className="hf-rail-cards">
+                <SidebarCards />
+              </div>
             )}
             <div className="hf-main-col">
               <header className="hf-mobile-bar">

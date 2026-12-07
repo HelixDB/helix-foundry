@@ -123,6 +123,16 @@ html {
   cursor: col-resize;
   user-select: none;
 }
+/* A finger needs more to hold: the strip widens either side of the border. */
+@media (hover: none) {
+  .hf-width-handle {
+    right: -10px;
+    width: 20px;
+  }
+  .hf-width-handle::after {
+    left: 10px;
+  }
+}
 /* One column of rows in both forms (Sidebar.tsx): each row's icon sits in a
    36px slot whose centre is the rail's (12px of padding each side of 36px
    makes --hf-sidebar-collapsed), its name after it. In the rail the rows
@@ -740,6 +750,20 @@ html {
   padding: 6px 10px 12px;
 }
 .hf-side-foot:empty {
+  display: none;
+}
+/* With the section's sidebar hidden ([), its cards wait beside the rail's
+   foot, over the page. */
+.hf-rail-cards {
+  position: fixed;
+  bottom: 12px;
+  left: calc(var(--hf-sidebar-collapsed) + 10px);
+  z-index: 19;
+  display: grid;
+  gap: 6px;
+  width: 260px;
+}
+.hf-rail-cards:empty {
   display: none;
 }
 /* A page panel's slot: what the page portals in lays out as the panel's

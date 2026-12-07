@@ -43,3 +43,66 @@ export function enterSection(
 /** Where Back goes from a page of `section`. */
 export const backFrom = (trail: TrailStep[], section: TrailSection) =>
   trail.find((s) => s.section === section)?.from ?? TRAIL_HOME;
+
+/** A place the reader was: its section and its location (path and query). */
+export type TrailPlace = { section: TrailSection; at: string };
+
+/**
+ * The trail as navigation builds it: `last`, where the reader is; `origin`,
+ * where the latest navigation that stays in history (a push or pop) came
+ * from, and `before`, the trail before it. A replace throws the page it
+ * replaces away (a redirect, a sign-in's callback), so it is no Back
+ * target: the latest navigation is taken to have come to the new page
+ * from `origin`.
+ */
+export type TrailState = {
+  trail: TrailStep[];
+  last: TrailPlace | null;
+  origin: TrailPlace | null;
+  before: TrailStep[];
+};
+
+export const EMPTY_TRAIL: TrailState = {
+  trail: [],
+  last: null,
+  origin: null,
+  before: [],
+};
+
+/**
+ * The trail once the reader reaches `to`, by a push or pop, or by a
+ * replace of the page they were on.
+ *
+ * @example
+ * const ask = navigateTrail(EMPTY_TRAIL, { section: "ask", at: "/ask" }, false);
+ * const settings = navigateTrail(ask, { section: "settings", at: "/settings/slack" }, false);
+ * navigateTrail(settings, { section: "data", at: "/data/slack" }, true).trail;
+ * // [{ section: "data", from: "/ask", fromSection: "ask" }]
+ */
+export function navigateTrail(
+  state: TrailState,
+  to: TrailPlace,
+  replace: boolean,
+): TrailState {
+  if (replace) {
+    const { origin, before } = state;
+    return {
+      ...state,
+      trail:
+        origin && origin.section !== to.section
+          ? enterSection(before, origin, to.section)
+          : before,
+      last: to,
+    };
+  }
+  const from = state.last;
+  return {
+    trail:
+      from && from.section !== to.section
+        ? enterSection(state.trail, from, to.section)
+        : state.trail,
+    last: to,
+    origin: from,
+    before: state.trail,
+  };
+}
