@@ -1,12 +1,17 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, signIn, test } from "./support/mock";
+import {
+  expect,
+  signIn,
+  signInToNewWorkspace,
+  test,
+} from "./support/mock";
 
 // The sidebar's page previews (src/web/shell/page-preview.tsx): resting on a
 // section's link shows the page it opens, live and in miniature, beside it;
 // the card opens that page, Escape closes it, the keyboard's focus shows it
-// too, the rail has it, a touch screen doesn't. A previewed page leaves no
-// trace: the title, the address, what the browser stores and what is sent
-// stay as they were.
+// too, the rail has it; a touch screen, the phone's drawer and onboarding
+// don't. A previewed page leaves no trace: the title, the address, what the
+// browser stores and what is sent stay as they were.
 
 const HELLO = "What do you want to know about Customer contracts?";
 
@@ -125,6 +130,8 @@ test("opens after a moment, switches after a shorter one, and closes on Escape, 
   page,
 }) => {
   await openDashboards(page);
+  const before = await traces(page),
+    sent = sends(page);
   // A pointer passing over opens nothing.
   await link(sidebar(page), "Agents").hover();
   await page.mouse.move(700, 400);
@@ -137,15 +144,35 @@ test("opens after a moment, switches after a shorter one, and closes on Escape, 
   await expect(card(page)).toContainText("Opens workspace settings", {
     timeout: 400,
   });
+  await expect(miniature(page).locator("h1")).toHaveText("Settings");
+  await page.waitForTimeout(800);
+  expect(await traces(page)).toEqual(before);
+  expect(sent).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(card(page)).toHaveCount(0);
-  // Leaving the link and the card closes it.
+  // The rows a pointer crosses on its way to the card switch nothing.
   await link(sidebar(page), "Founder").hover();
-  await expect(card(page)).toBeVisible();
+  await expect(card(page)).toContainText("Opens a new chat");
+  const thumb = (await miniature(page).boundingBox())!;
+  await page.mouse.move(
+    thumb.x + thumb.width / 2,
+    thumb.y + thumb.height / 2,
+    { steps: 12 },
+  );
+  await page.waitForTimeout(400);
+  await expect(card(page)).toContainText("Opens a new chat");
+  // Leaving the link and the card closes it.
   await page.mouse.move(900, 700);
   await expect(card(page)).toHaveCount(0);
 
-  // The keyboard's focus shows it as well, beside the focused link.
+  // The keyboard's focus shows it as well, beside the focused link; Escape
+  // during the wait stops it opening.
+  await page.goto("/agents");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Agents" }),
+  ).toBeVisible();
+  const atAgents = await traces(page),
+    sentAtAgents = sends(page);
   await page.getByRole("button", { name: "Search" }).focus();
   await page.keyboard.press("Tab");
   await expect(link(sidebar(page), "Founder")).toBeFocused();
@@ -153,14 +180,29 @@ test("opens after a moment, switches after a shorter one, and closes on Escape, 
   await page.keyboard.press("Tab");
   await expect(link(sidebar(page), "Dashboards")).toBeFocused();
   await expect(miniature(page).locator("h1")).toHaveText("Dashboards");
+  await page.waitForTimeout(800);
+  expect(await traces(page)).toEqual(atAgents);
+  expect(sentAtAgents).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(card(page)).toHaveCount(0);
   await expect(link(sidebar(page), "Dashboards")).toBeFocused();
-  // Enter on the link is the way in from the keyboard.
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  await expect(card(page)).toHaveCount(0);
+  // Enter on the link is the way in from the keyboard; on the page already
+  // open it closes the card.
   await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(link(sidebar(page), "Agents")).toBeFocused();
   await expect(card(page)).toBeVisible();
   await page.keyboard.press("Enter");
+  await expect(card(page)).toHaveCount(0);
   await expect(page).toHaveURL(/\/agents$/);
+  await page.keyboard.press("Shift+Tab");
+  await expect(card(page)).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/dashboards$/);
   await expect(card(page)).toHaveCount(0);
 });
 
@@ -215,5 +257,31 @@ test("a touch screen shows no previews", async ({ browser }) => {
   await link(sidebar(page), "Agents").hover();
   await page.waitForTimeout(600);
   await expect(card(page)).toHaveCount(0);
+  // The rail's links keep their titles there, beside their hidden names.
+  await page.goto("/data/databases");
+  const rail = page.locator("aside.hf-sidebar.is-rail");
+  await expect(rail).toBeVisible();
+  await expect(link(rail, "Connectors")).toHaveAttribute("title", "Connectors");
+  await link(rail, "Dashboards").hover();
+  await page.waitForTimeout(600);
+  await expect(card(page)).toHaveCount(0);
   await context.close();
+});
+
+test("the phone's drawer shows no previews", async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/dashboards");
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  const drawer = page.getByRole("dialog", { name: "Navigation" });
+  await link(drawer, "Agents").hover();
+  await page.waitForTimeout(600);
+  await expect(card(page)).toHaveCount(0);
+});
+
+test("onboarding shows no previews", async ({ page }) => {
+  await signInToNewWorkspace(page);
+  await link(sidebar(page), "Get started").hover();
+  await page.waitForTimeout(600);
+  await expect(card(page)).toHaveCount(0);
 });

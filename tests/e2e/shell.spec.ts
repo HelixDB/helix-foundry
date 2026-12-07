@@ -406,10 +406,11 @@ test("shows the labelled sidebar with Ask's threads, and the rail beside a secti
   ).toBeVisible();
   await expect(rail).toBeVisible();
   await expect.poll(() => sectionNames(nav)).toEqual(sections);
-  await expect(nav.getByRole("link", { name: "Dashboards" })).toHaveAttribute(
-    "title",
-    "Dashboards",
-  );
+  // Named by their hidden names; a fine pointer's page preview shows the
+  // name in place of a title (sidebar-preview.spec.ts).
+  await expect(
+    nav.getByRole("link", { name: "Dashboards", exact: true }),
+  ).not.toHaveAttribute("title", /./);
   await expect(connectors).toHaveAttribute("aria-current", "page");
   await expect(nav.locator('[aria-current="page"]')).toHaveCount(0);
   await expect(threads).toHaveCount(0);
