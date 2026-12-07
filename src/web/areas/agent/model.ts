@@ -110,18 +110,18 @@ export const isLiveTurn = (t?: { status?: FoundryAgentTurnStatus } | null) =>
 /**
  * What the person is looking at, from the URL: an ontology's pages, its
  * Explorer or Analyst, and the load they read (a load's page, or `?load=`),
- * a dashboard, or the page that starts a new workflow. Ids only, never
+ * a dashboard, or the page that starts a new agent. Ids only, never
  * names; null anywhere else. `about`, the ontology a suggestion picked there
  * was written for, names the ontology where the page names neither an
- * ontology nor a dashboard (the new workflow's page; anywhere else
+ * ontology nor a dashboard (the new agent's page; anywhere else
  * Founder's suggestions show, the page's ontology is theirs).
  *
  * @example
  * pageContext("/ontology/ont_1/loads/load_2", ""); // { ontologyId: "ont_1", loadId: "load_2" }
  * pageContext("/explore/ont_1/records", "?load=load_3"); // { ontologyId: "ont_1", loadId: "load_3" }
  * pageContext("/dashboards/dash_1", ""); // { dashboardId: "dash_1" }
- * pageContext("/workflows/new", "?thread=thr_1"); // { newAutomation: true }
- * pageContext("/workflows/new", "", "ont_1"); // { newAutomation: true, ontologyId: "ont_1" }
+ * pageContext("/agents/new", "?thread=thr_1"); // { newAutomation: true }
+ * pageContext("/agents/new", "", "ont_1"); // { newAutomation: true, ontologyId: "ont_1" }
  * pageContext("/ask/ont_1", "", "ont_2"); // { ontologyId: "ont_1" }
  * pageContext("/ontology/ont_1/review", "?card=9f…"); // { ontologyId: "ont_1", reviewCardId: "9f…" }
  * pageContext("/ontology/new", ""); // null
@@ -143,7 +143,7 @@ const CARD_ID = /^[0-9a-f]{64}$/;
 
 function urlContext(pathname: string, search: string): AgentPageContext | null {
   const [, section, ontologyId = "", sub, loadId = ""] = pathname.split("/");
-  if (section === "workflows")
+  if (section === "agents")
     return ontologyId === "new" && sub === undefined
       ? { newAutomation: true }
       : null;
@@ -191,7 +191,7 @@ const LINKABLE = new RegExp(
       `/explore(?:/${SEG}(?:/records|/entities/${SEG})?)?`,
       `/ask(?:/${SEG})?`,
       `/dashboards(?:/${SEG})?`,
-      `/workflows(?:/${SEG}(?:/runs/${SEG})?)?`,
+      `/agents(?:/${SEG}(?:/runs/${SEG})?)?`,
       `/data(?:/documents(?:/${SEG})?|/connections/${SEG}|/databases|/applications|/slack|/new(?:/[a-z][a-z0-9_]{0,31})?)?`,
       "/settings(?:/(?:ai|members|access|billing|enrichment))?",
     ].join("|") +
@@ -201,7 +201,7 @@ const LINKABLE = new RegExp(
 // whose page is /data/new/<kind>).
 const KIND = /^[a-z][a-z0-9_]{0,31}$/;
 const CANDIDATE =
-  /https?:\/\/[^\s<>"'`]+|(?<![\w/])\/(?:ontology|explore|ask|dashboards|workflows|data|settings)(?:[/?#][^\s<>"'`]*)?/g;
+  /https?:\/\/[^\s<>"'`]+|(?<![\w/])\/(?:ontology|explore|ask|dashboards|agents|data|settings)(?:[/?#][^\s<>"'`]*)?/g;
 const TRAILING = /[.,;:!?)\]'"]+$/;
 
 /**
@@ -733,7 +733,7 @@ export function reduceTurnEvents(
 
 /**
  * The operations whose run starts work that goes on after it (a draft, a
- * load, a sync, a workflow's run): a ran one says it started, any other
+ * load, a sync, an agent's run): a ran one says it started, any other
  * that it succeeded.
  */
 export const STARTS_WORK: ReadonlySet<string> = new Set([
@@ -811,22 +811,19 @@ export const TOOL_LABELS: Record<
     "Trying a dashboard tile",
     "Tried a dashboard tile",
   ],
-  helix_foundry_list_workflows: [
-    "Listing the workflows",
-    "Listed the workflows",
-  ],
-  helix_foundry_get_workflow: ["Reading a workflow", "Read a workflow"],
+  helix_foundry_list_workflows: ["Listing the agents", "Listed the agents"],
+  helix_foundry_get_workflow: ["Reading an agent", "Read an agent"],
   helix_foundry_list_workflow_runs: [
-    "Listing a workflow’s runs",
-    "Listed a workflow’s runs",
+    "Listing an agent’s runs",
+    "Listed an agent’s runs",
   ],
   helix_foundry_get_workflow_run: [
-    "Reading a workflow’s run",
-    "Read a workflow’s run",
+    "Reading an agent’s run",
+    "Read an agent’s run",
   ],
   helix_foundry_workflow_report: [
-    "Reporting to its workflow",
-    "Reported to its workflow",
+    "Reporting to its agent",
+    "Reported to its agent",
   ],
   helix_foundry_list_use_cases: [
     "Listing the use cases",
@@ -920,7 +917,7 @@ function stepDetail(step: AgentStep): string | undefined {
 /**
  * What a step's line says, from its tool and its input: while it runs
  * ("Asking the data: “…”") and once it ran ("Asked the data: “…”"); a
- * prepare that ran at once (a workflow's approved action, or a dashboard
+ * prepare that ran at once (an agent's approved action, or a dashboard
  * the person asked for) "Ran an action". The raw input stays behind the
  * step's disclosure.
  *
@@ -2091,58 +2088,58 @@ const VIEWS: {
     target: nameOf(d.dashboard),
   }),
   create_workflow: (d) => ({
-    title: `Set up the workflow “${d.name}”`,
+    title: `Set up the agent “${d.name}”`,
     facts: [{ label: "Name", value: `“${d.name}” (as Founder wrote it)` }],
-    does: "Saves this workflow and turns it on. You can pause or change it on its page.",
-    cost: "Its Founder steps spend the workspace’s workflows budget.",
+    does: "Saves this agent and turns it on. You can pause or change it on its page.",
+    cost: "Its Founder steps spend the workspace’s agents budget.",
     run: "Create and turn on",
     target: d.name,
   }),
   update_workflow: (d) => ({
-    title: `Change the workflow ${quoted(d.automation)}`,
+    title: `Change the agent ${quoted(d.automation)}`,
     facts: [
-      { label: "Workflow", value: automationText(d.automation) },
+      { label: "Agent", value: automationText(d.automation) },
       ...(d.name !== undefined
         ? [{ label: "New name", value: `“${d.name}”` }]
         : []),
     ],
     does: d.steps
-      ? "Saves these changes to the workflow, and your click approves its steps."
-      : "Saves these changes to the workflow. Its steps don’t change, so this approves nothing.",
+      ? "Saves these changes to the agent, and your click approves its steps."
+      : "Saves these changes to the agent. Its steps don’t change, so this approves nothing.",
     run: "Save",
     target: nameOf(d.automation),
   }),
   pause_workflow: (d) => ({
-    title: `Pause the workflow ${quoted(d.automation)}`,
-    facts: [{ label: "Workflow", value: automationText(d.automation) }],
+    title: `Pause the agent ${quoted(d.automation)}`,
+    facts: [{ label: "Agent", value: automationText(d.automation) }],
     does: "It stops running when it would start. A run already going finishes.",
     run: "Pause",
     target: nameOf(d.automation),
   }),
   resume_workflow: (d) => ({
-    title: `Turn the workflow ${quoted(d.automation)} back on`,
-    facts: [{ label: "Workflow", value: automationText(d.automation) }],
+    title: `Turn the agent ${quoted(d.automation)} back on`,
+    facts: [{ label: "Agent", value: automationText(d.automation) }],
     does: "It runs again each time it starts, from now on.",
     run: "Turn on",
     target: nameOf(d.automation),
   }),
   delete_workflow: (d) => ({
-    title: `Delete the workflow ${quoted(d.automation)}`,
-    facts: [{ label: "Workflow", value: automationText(d.automation) }],
-    does: "Deletes the workflow and its runs. Nothing it already did is undone.",
+    title: `Delete the agent ${quoted(d.automation)}`,
+    facts: [{ label: "Agent", value: automationText(d.automation) }],
+    does: "Deletes the agent and its runs. Nothing it already did is undone.",
     run: "Delete",
     target: nameOf(d.automation),
   }),
   run_workflow: (d) => ({
-    title: `Run the workflow ${quoted(d.automation)} now`,
-    facts: [{ label: "Workflow", value: automationText(d.automation) }],
+    title: `Run the agent ${quoted(d.automation)} now`,
+    facts: [{ label: "Agent", value: automationText(d.automation) }],
     does: "Runs its approved steps once, now, as you.",
     run: "Run now",
     target: nameOf(d.automation),
   }),
 };
 
-/** A workflow as a card names it, with whether it runs. */
+/** An agent as a card names it, with whether it runs. */
 const automationText = (a: AgentAutomationRef) =>
   [
     nameOf(a),
@@ -2366,13 +2363,13 @@ export function resultLink(
     case "delete_workflow":
       return undefined;
     case "create_workflow":
-      return on(made && automationPaths.automation(made), "Open the workflow");
+      return on(made && automationPaths.automation(made), "Open the agent");
     case "update_workflow":
     case "pause_workflow":
     case "resume_workflow":
       return on(
         automationPaths.automation(card.display.automation.id),
-        "Open the workflow",
+        "Open the agent",
       );
     case "run_workflow":
       return on(

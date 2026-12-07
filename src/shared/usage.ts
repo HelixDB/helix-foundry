@@ -33,10 +33,14 @@ export const MASK_PATTERNS = [
   "/explore/*",
   "/ask/*",
   "/dashboards/*",
+  "/agents/new/**",
+  "/agents/*/runs/*",
+  "/agents/*",
+  // The old addresses of agents (once workflows, before that automations),
+  // which redirect.
   "/workflows/new/**",
   "/workflows/*/runs/*",
   "/workflows/*",
-  // The old addresses of workflows, which redirect.
   "/automations/new/**",
   "/automations/*/runs/*",
   "/automations/*",

@@ -102,7 +102,7 @@ const SettingsRoutes = area(workspace, "SettingsRoutes"),
   RelayRoutes = area(workspace, "RelayRoutes"),
   // A partner app's request to read a workspace (hosted, where offered).
   OAuthRoutes = area(workspace, "OAuthRoutes");
-// Data, Ontology, Dashboards and Automations (Workflows, at /workflows) own
+// Data, Ontology, Dashboards and Automations (Agents, at /agents) own
 // their whole URL prefix, and the
 // Ontology area also the Explorer's and Ask's: each *Routes component holds
 // its nested route table.
@@ -153,15 +153,18 @@ function ToOnboarding() {
     <Navigate to={paths.newOntology() + (q.size ? "?" + q : "")} replace />
   );
 }
-// /automations/*, before automations became workflows: old links (notify
-// emails, agents', the backend's before the rename) keep their query and
-// hash.
-function ToWorkflows() {
+// /workflows/* and /automations/*, the section's addresses before it was
+// Agents: old links (notify emails, Slack messages, the Helix MCP's and
+// agents', the backend's before the rename) keep their query and hash.
+function ToAgents() {
   const { pathname, search, hash } = useLocation();
   return (
     <Navigate
       to={{
-        pathname: pathname.replace(/^\/automations(?=\/|$)/, "/workflows"),
+        pathname: pathname.replace(
+          /^\/(?:workflows|automations)(?=\/|$)/,
+          "/agents",
+        ),
         search,
         hash,
       }}
@@ -214,8 +217,9 @@ function WorkspaceRoutes({
       <Route path="/explore/*" element={offered(<ExploreRoutes />)} />
       <Route path="/ask/*" element={offered(<AskRoutes />)} />
       <Route path="/dashboards/*" element={offered(<DashboardsRoutes />)} />
-      <Route path="/workflows/*" element={offered(<AutomationsRoutes />)} />
-      <Route path="/automations/*" element={<ToWorkflows />} />
+      <Route path="/agents/*" element={offered(<AutomationsRoutes />)} />
+      <Route path="/workflows/*" element={<ToAgents />} />
+      <Route path="/automations/*" element={<ToAgents />} />
       <Route path="/settings/*" element={<SettingsRoutes />} />
       <Route path="/slack/*" element={<SlackRoutes />} />
       {!LOCAL && <Route path="/relay/*" element={<RelayRoutes />} />}

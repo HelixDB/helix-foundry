@@ -1782,7 +1782,7 @@ test("makes dashboards, with no public link", async ({ page }) => {
   expect(shared.status()).toBe(404);
 });
 
-test("runs a workflow, which notes what it found where it can't email", async ({
+test("runs an agent, which notes what it found where it can't email", async ({
   page,
 }) => {
   await configure({ agentStepMs: 60, automationStepMs: 100 });
@@ -1797,7 +1797,7 @@ test("runs a workflow, which notes what it found where it can't email", async ({
       await route.continue();
     },
   );
-  await page.goto("/workflows");
+  await page.goto("/agents");
   const templates = page.getByRole("list", { name: "Templates" });
   const digest = templates.getByRole("link", {
     name: /^Email me when reviews wait/,
@@ -1813,7 +1813,7 @@ test("runs a workflow, which notes what it found where it can't email", async ({
   await listed;
   await expect(digest).toHaveCount(0);
   // A new one starts with Founder here too, or from scratch.
-  await page.getByRole("link", { name: "New workflow" }).first().click();
+  await page.getByRole("link", { name: "New agent" }).first().click();
   await expect(
     page.getByRole("heading", { name: "What should happen?" }),
   ).toBeVisible();
@@ -1851,12 +1851,12 @@ test("runs a workflow, which notes what it found where it can't email", async ({
   );
 });
 
-test("records how much an ontology helped a workflow, as a hosted Foundry does", async ({
+test("records how much an ontology helped an agent, as a hosted Foundry does", async ({
   page,
 }) => {
   await configure({ agentStepMs: 40, automationStepMs: 100, loadStepMs: 100 });
   await uploadAndLoadContract(page);
-  await page.goto("/workflows/new?template=blank");
+  await page.goto("/agents/new?template=blank");
   await page.getByRole("textbox", { name: "Name" }).fill("Invoice check");
   await page.getByRole("button", { name: "Add step" }).click();
   await page.getByRole("menuitem", { name: "Ask Founder" }).click();
@@ -1882,6 +1882,6 @@ test("records how much an ontology helped a workflow, as a hosted Foundry does",
     .getByRole("link", { name: "Customer contracts: its run" })
     .click();
   await expect(
-    page.getByRole("note").filter({ hasText: "Made by the workflow" }),
+    page.getByRole("note").filter({ hasText: "Made by the agent" }),
   ).toContainText("Invoice check");
 });

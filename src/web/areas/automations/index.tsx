@@ -99,12 +99,12 @@ function Overview() {
   const query = useQuery(automationQueries.overview(ws, days, here()));
   const header = (
     <PageHeader
-      title="Workflows"
+      title="Agents"
       subtitle="Steps Foundry runs for you on a schedule, or when a sync, a load or new documents arrive: syncs, loads, Founder’s checks, and emails."
       actions={
         query.data?.canCreate && (
           <ButtonLink to={paths.newAutomation()} variant="primary" icon={Plus}>
-            New workflow
+            New agent
           </ButtonLink>
         )
       }
@@ -124,13 +124,13 @@ function Overview() {
         {automationsUnavailable(query.error) ? (
           <EmptyState
             icon={Zap}
-            title="Workflows aren’t available here"
+            title="Agents aren’t available here"
             text="They are off for this Foundry."
           />
         ) : (
           <EmptyState
             icon={Zap}
-            title="Couldn’t load the workflows"
+            title="Couldn’t load the agents"
             text={query.error?.message}
             action={<Button onClick={() => void query.refetch()}>Retry</Button>}
           />
@@ -146,7 +146,7 @@ function Overview() {
         {header}
         <EmptyState
           icon={Zap}
-          title="No workflows yet"
+          title="No agents yet"
           text="Describe what should happen and Founder sets it up, or start from a template. Nothing runs until you approve it."
           action={
             query.data.canCreate && (
@@ -155,7 +155,7 @@ function Overview() {
                 variant="primary"
                 icon={Plus}
               >
-                New workflow
+                New agent
               </ButtonLink>
             )
           }
@@ -224,7 +224,7 @@ function Overview() {
       </section>
       <DataGrid<FoundryAutomation>
         className="au-grid"
-        label="Workflows"
+        label="Agents"
         rows={automations}
         getRowKey={(a) => a.id}
         onRowClick={(a) => navigate(paths.automation(a.id))}
@@ -232,7 +232,7 @@ function Overview() {
         columns={[
           {
             key: "name",
-            label: "Workflow",
+            label: "Agent",
             type: "string",
             render: (a) => (
               <span className="au-list-name">

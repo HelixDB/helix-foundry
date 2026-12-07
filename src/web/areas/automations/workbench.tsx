@@ -68,7 +68,7 @@ import { Wires } from "./wires";
 // documents that arrived, when they did) and the request the step was
 // given, the step at work with its checklist (and, to whoever may see its
 // output, the model it ran, its tokens and its tool calls), and what the
-// workflow works on, with a light on the one in use. Its owner reads the step's tool
+// agent works on, with a light on the one in use. Its owner reads the step's tool
 // calls (the turn is theirs alone); another member sees the run's steps.
 // What the step found, failed with and left waiting follows (StepOutcome).
 

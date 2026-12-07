@@ -59,7 +59,7 @@ async function runOnce(page: Page, id: string, n: number) {
   const run = (
     await postToWfe(page, `${A}/${id}:run`, { clientToken: `run-${id}-${n}` })
   ).run;
-  await page.goto(`/workflows/${id}/runs/${run.id}`);
+  await page.goto(`/agents/${id}/runs/${run.id}`);
   await expect(
     page
       .getByRole("complementary", { name: "Inspector" })
@@ -126,14 +126,14 @@ test("a workflow that reads an ontology records each run in one use case, which 
   );
   const origin = page
     .getByRole("note")
-    .filter({ hasText: "Made by the workflow" });
+    .filter({ hasText: "Made by the agent" });
   await expect(origin).toContainText("Invoice check");
   await expect(
     page.getByRole("list", { name: "Recorded calls" }).getByRole("article"),
   ).toHaveCount(1);
   await expect(
     page.getByText(
-      'Run by hand. The workflow "Invoice check" ran these steps, in order:',
+      'Run by hand. The agent "Invoice check" ran these steps, in order:',
       { exact: false },
     ),
   ).toBeVisible();
@@ -156,7 +156,7 @@ test("a workflow that reads an ontology records each run in one use case, which 
   );
   expect(forged.status()).toBe(404);
   await origin.getByRole("link", { name: "one of its runs" }).click();
-  await expect(page).toHaveURL(new RegExp(`/workflows/${id}/runs/${first}$`));
+  await expect(page).toHaveURL(new RegExp(`/agents/${id}/runs/${first}$`));
 
   // A second run reuses the workflow, with a run of its own.
   await runOnce(page, id, 2);
@@ -170,7 +170,7 @@ test("a workflow that reads an ontology records each run in one use case, which 
   expect(again[0]!.runs).toBe("2");
 
   // The automation's page says how much each ontology helped, overall.
-  await page.goto(`/workflows/${id}`);
+  await page.goto(`/agents/${id}`);
   const impact = page.getByRole("region", {
     name: "How much its ontologies helped",
   });
@@ -185,15 +185,15 @@ test("a workflow that reads an ontology records each run in one use case, which 
     new RegExp(`/ontology/ont_acme_contracts/usage/${made[0]!.id}$`),
   );
   await expect(
-    page.getByRole("note").filter({ hasText: "Made by the workflow" }),
-  ).toContainText("It goes only once the workflow is deleted.");
+    page.getByRole("note").filter({ hasText: "Made by the agent" }),
+  ).toContainText("It goes only once the agent is deleted.");
   // Only Foundry starts its runs, and it isn't deleted while its automation is.
   await expect(page.getByRole("button", { name: "Delete" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Connect agent" })).toHaveCount(
     0,
   );
   const runs = page.getByRole("list", { name: "Runs", exact: true });
-  await expect(runs.getByText(/Workflow: Invoice check/)).toHaveCount(2);
+  await expect(runs.getByText(/Agent: Invoice check/)).toHaveCount(2);
   const refused = await page.request.delete(`/papi${W}/${made[0]!.id}`, {
     headers: {
       origin: new URL(page.url()).origin,
@@ -202,7 +202,7 @@ test("a workflow that reads an ontology records each run in one use case, which 
   });
   expect(refused.status()).toBe(400);
   expect((await refused.json()).message).toContain(
-    "only once the workflow is deleted",
+    "only once the agent is deleted",
   );
   const started = await mock.agent("POST", `${W}/${made[0]!.id}/runs`, {
     input: "Mine",
@@ -213,10 +213,10 @@ test("a workflow that reads an ontology records each run in one use case, which 
   await page.goto("/ontology/ont_acme_contracts/usage");
   const insights = page.getByRole("region", { name: "Insights" });
   await insights.getByRole("combobox", { name: "Started by" }).click();
-  await page.getByRole("option", { name: /^Workflow: Invoice check/ }).click();
+  await page.getByRole("option", { name: /^Agent: Invoice check/ }).click();
   await expect(
     insights.getByRole("combobox", { name: "Started by" }),
-  ).toContainText("Workflow: Invoice check");
+  ).toContainText("Agent: Invoice check");
   await expect(
     insights.getByRole("group", { name: "Metrics" }).getByRole("button", {
       name: /^Runs/,
@@ -227,9 +227,9 @@ test("a workflow that reads an ontology records each run in one use case, which 
   await mock.pruneRun(id, first);
   await page.goto(workflowRun);
   await expect(
-    page.getByRole("note").filter({ hasText: "Made by the workflow" }),
+    page.getByRole("note").filter({ hasText: "Made by the agent" }),
   ).toContainText(
-    "this run records one of its runs, which the workflow no longer keeps.",
+    "this run records one of its runs, which the agent no longer keeps.",
   );
   await expect(page.getByRole("link", { name: "one of its runs" })).toHaveCount(
     0,
@@ -245,7 +245,7 @@ test("a workflow that reads an ontology records each run in one use case, which 
   expect(res.status()).toBe(200);
   await page.goto(`/ontology/ont_acme_contracts/usage/${made[0]!.id}`);
   await expect(
-    page.getByRole("note").filter({ hasText: "Made by a deleted workflow" }),
+    page.getByRole("note").filter({ hasText: "Made by a deleted agent" }),
   ).toContainText("it keeps the runs it recorded as history.");
   await expect(runs.getByRole("listitem")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Delete" })).toBeVisible();
@@ -261,7 +261,7 @@ test("a run that uses no ontology records none", async ({ page }) => {
   ).toHaveCount(0);
   expect((await workflows(page)).some((w) => w.automation)).toBe(false);
   // Its page says nothing of ontologies, once it shows the run.
-  await page.goto(`/workflows/${id}`);
+  await page.goto(`/agents/${id}`);
   await expect(
     page
       .getByRole("complementary", { name: "Inspector" })

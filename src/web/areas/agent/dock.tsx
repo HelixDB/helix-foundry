@@ -1197,7 +1197,7 @@ function Block({
     case "report":
       return (
         <p className="ag-ran">
-          Reported to its workflow: {block.summary}
+          Reported to its agent: {block.summary}
           {block.answer !== undefined &&
             ` (answer: ${block.answer ? "yes" : "no"})`}
           {block.count !== undefined && ` (count: ${block.count})`}
@@ -1464,7 +1464,7 @@ function PlainText({
  * turn. A page that holds a conversation gives its own `placeholder` and
  * may start it with `initialText` (a suggestion's prompt) and `about`, the
  * ontology that suggestion was written for, which joins the page context
- * where the page names none (a new workflow's page), on the chip too; a new
+ * where the page names none (a new agent's page), on the chip too; a new
  * conversation's box starts taller (`minRows`) than a reply's. A grantee's
  * Founder only reads and asks about what its grants cover, so its default
  * says so, and the workspace's AI setting (which it can't read) isn't read.
@@ -1778,7 +1778,7 @@ export function PromptInput({
 
 /**
  * "Looking at: <ontology> / <load>" or "<dashboard>", or "Making a new
- * workflow" (for an ontology, a suggestion's), named from what the app has
+ * agent" (for an ontology, a suggestion's), named from what the app has
  * read.
  */
 function PageChip({
@@ -1793,7 +1793,7 @@ function PageChip({
     return (
       <span className="ag-looking">
         <Eye size={13} aria-hidden />
-        <span className="ag-looking-text">Making a new workflow</span>
+        <span className="ag-looking-text">Making a new agent</span>
         <DropChip onDrop={onDrop} />
       </span>
     );
@@ -1846,7 +1846,7 @@ function NamedChip({
       <Eye size={13} aria-hidden />
       <span className="ag-looking-text">
         {context.newAutomation
-          ? `Making a new workflow for ${name}`
+          ? `Making a new agent for ${name}`
           : `Looking at: ${name}${
               context.loadId
                 ? ` / ${load ? `${loadVersion(load)} load` : "a load"}`

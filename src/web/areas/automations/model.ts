@@ -424,12 +424,12 @@ export function parseSpec(raw: string | unknown, name = byId): SpecResult {
   if (wn.length < 2 || wn.length > LIMITS.nodes)
     return {
       ok: false,
-      error: `a workflow has a trigger and at least one step, at most ${LIMITS.nodes} nodes in all, not ${wn.length}`,
+      error: `an agent has a trigger and at least one step, at most ${LIMITS.nodes} nodes in all, not ${wn.length}`,
     };
   if (we.length > LIMITS.edges)
     return {
       ok: false,
-      error: `a workflow has at most ${LIMITS.edges} edges, not ${we.length}`,
+      error: `an agent has at most ${LIMITS.edges} edges, not ${we.length}`,
     };
   const nodes: AutomationNode[] = [];
   for (const w of wn) {
@@ -473,7 +473,7 @@ function checkGraph(
   const triggers = spec.nodes.filter((n) => n.kind === "trigger");
   if (triggers.length !== 1)
     return {
-      error: `a workflow has exactly one trigger, not ${triggers.length}`,
+      error: `an agent has exactly one trigger, not ${triggers.length}`,
     };
   const seen = new Set<string>();
   for (const e of spec.edges) {
@@ -487,7 +487,7 @@ function checkGraph(
       return { error: `${name(e.from)} has an edge to itself`, nodeId: e.from };
     if (to.kind === "trigger")
       return {
-        error: `the trigger ${e.to} starts the workflow: no edge goes into it`,
+        error: `the trigger ${e.to} starts the agent: no edge goes into it`,
       };
     if (seen.has(e.from + "\0" + e.to))
       return {
@@ -586,7 +586,7 @@ function checkGraph(
   const missing = spec.nodes.find((n) => !order.includes(n.id))!;
   return reaches(spec, trigger, missing.id)
     ? {
-        error: `${name(missing.id)} is in a cycle: a workflow's edges go one way`,
+        error: `${name(missing.id)} is in a cycle: an agent's edges go one way`,
         nodeId: missing.id,
       }
     : {
@@ -1187,9 +1187,9 @@ const ICONS: Record<FoundryAutomationSuggestionIcon, SuggestionIcon> = {
 };
 
 /**
- * A response's workflow suggestions, read without trust (a model may have
+ * A response's agent suggestions, read without trust (a model may have
  * written them): those of kind WORKFLOW, or of none (a WFE before kinds,
- * whose suggestions are all workflows; Founder's other kinds are its new
+ * whose suggestions are all agents; Founder's other kinds are its new
  * chat's, founder-model.ts), and not the fixed examples the WFE fills the
  * kind with (the page has its own, AUTOMATION_SUGGESTIONS), each with a
  * title and a prompt within the WFE's limits once trimmed, at most 4, its
@@ -1607,7 +1607,7 @@ export const TEMPLATES: readonly Template[] = [
     description: "Only what starts it: choose a trigger, then add steps.",
     needs: [],
     build: () => ({
-      name: "New workflow",
+      name: "New agent",
       description: "",
       spec: {
         v: 1,
@@ -2240,7 +2240,7 @@ export const automationsUnavailable = (error: unknown) =>
 // ---------------------------------------------------------------- ontologies' impact
 
 // How much each ontology an automation uses helped its runs: Foundry
-// records each run that uses one in a workflow of it (the backend's
+// records each run that uses one in a use case of it (the backend's
 // automation workflows), and each run's assessment gives a verdict.
 
 /** Verdicts that say the ontology helped. */

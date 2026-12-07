@@ -244,12 +244,12 @@ test("walks from the dock's Review N: Enter accepts, Z takes it back, S skips, a
   await expect(
     done.getByRole("link", { name: "Ask about it" }),
   ).toHaveAttribute("href", "/ask/ont_acme_contracts?new=1");
-  // A workflow to be emailed when cards pile up again, on this ontology.
+  // An agent to email when cards pile up again, on this ontology.
   await expect(
     done.getByRole("link", { name: "Email me when reviews wait" }),
   ).toHaveAttribute(
     "href",
-    "/workflows/new?template=reviews-digest&ontology=ont_acme_contracts",
+    "/agents/new?template=reviews-digest&ontology=ont_acme_contracts",
   );
   await done.getByRole("button", { name: "Go through 1 skipped" }).click();
   await expect(heading(page)).toContainText(first);

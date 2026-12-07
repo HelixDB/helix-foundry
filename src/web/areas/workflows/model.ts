@@ -789,14 +789,14 @@ export const starterKey = (s?: Starter) =>
       : principalKey(s.principal);
 
 /**
- * A workflow (an automation, internally) as the pages name it among who
+ * An agent (an automation, internally) as the pages name it among who
  * started runs.
  *
  *   automationLabel({ automationId: "a", name: "Weekly digest", deleted: true })
- *   // "Workflow: Weekly digest (deleted)"
+ *   // "Agent: Weekly digest (deleted)"
  */
 export const automationLabel = (a: FoundryWorkflowAutomation) =>
-  `Workflow: ${a.name || "unnamed"}${a.deleted ? " (deleted)" : ""}`;
+  `Agent: ${a.name || "unnamed"}${a.deleted ? " (deleted)" : ""}`;
 
 /** A starter as the pages name it: a workflow, else as starterLabel names a principal. */
 export const starterText = (

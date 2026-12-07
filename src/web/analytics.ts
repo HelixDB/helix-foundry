@@ -107,7 +107,7 @@ export type DashboardAction =
   | "publish"
   | "unpublish";
 
-/** A workflow (automation) call that may be refused (src/web/areas/automations/queries.ts). */
+/** An agent (automation) call that may be refused (src/web/areas/automations/queries.ts). */
 export type AutomationCall =
   | "create"
   | "edit"
@@ -392,8 +392,8 @@ export type AnalyticsEvents = {
   dashboard_public_links_set: { on: boolean };
   dashboard_refused: { action: DashboardAction; reason: Refusal };
 
-  // Workflows (src/web/areas/automations; the events keep their automation_
-  // names): made (from which template, or
+  // Agents (src/web/areas/automations, once Automations, then Workflows;
+  // the events keep their automation_ names): made (from which template, or
   // the Assistant's card, which agent_action_executed reports), edited (its
   // steps, or only its name or description), approved by its owner,
   // paused, resumed, run by hand, deleted, a run cancelled, or why a call
@@ -408,7 +408,7 @@ export type AnalyticsEvents = {
   automation_run_cancelled: undefined;
   automation_refused: { action: AutomationCall; reason: Refusal };
   // How much an ontology helped it: its use case opened from the
-  // workflow's page, or a run's use case run from the run's.
+  // agent's page, or a run's use case run from the run's.
   automation_ontology_opened: { from: "automation" | "run" };
 
   // An ontology's versions, loads and reviews.

@@ -59,7 +59,7 @@ func TestAnAutomationRunsWhatItsOwnerApproved(t *testing.T) {
 	assert.Equal(t, 2, len(h.host.actors), "a session for the turn, and one as its owner for the action")
 
 	system := h.model.requests[0].System
-	assert.Contains(t, system, `workflow "Nightly load"`)
+	assert.Contains(t, system, `a step of "Nightly load", one of the person's agents`)
 	assert.Contains(t, system, "unattended")
 	assert.Contains(t, system, "create_load on ontology:<this workspace>/ont1")
 	assert.Contains(t, h.model.requests[0].Messages[0].Content[0].(llm.Text).Text, "<workflow_context>")

@@ -164,7 +164,7 @@ test("lists the ontologies in the section's own sidebar, with the open one's pag
   await expect(nav.getByRole("link")).toHaveText([
     "Founder",
     "Dashboards",
-    "Workflows",
+    "Agents",
     "Ontologies",
   ]);
   await expect(panel).toBeVisible();
