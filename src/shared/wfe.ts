@@ -573,7 +573,8 @@ export type ConnectorKindName =
   | "salesforce"
   | "atlassian"
   | "microsoft365"
-  | "sharepoint_server";
+  | "sharepoint_server"
+  | "databricks";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -830,6 +831,40 @@ export type SnowflakeConnectorConfig = {
   // SCHEMA.TABLE to the column its application updates on every write.
   cursorColumns?: Record<string, string>;
 };
+/** v1DatabricksOAuth: a service principal, OAuth machine-to-machine. */
+export type DatabricksOAuth = {
+  // The service principal's client ID (its application ID), a UUID.
+  clientId?: string;
+  // Write-only: an OAuth secret with the sql scope.
+  clientSecret?: string;
+};
+/** v1DatabricksTokenAuth: a personal access token. */
+export type DatabricksTokenAuth = {
+  // Write-only.
+  token?: string;
+};
+/**
+ * v1DatabricksConnectorConfig: Unity Catalog tables through a SQL
+ * warehouse's Statement Execution API, on the warehouse named. Names are
+ * folded to lower case. `oauth` and `token` are a proto oneof (auth), so
+ * exactly one is set.
+ */
+export type DatabricksConnectorConfig = {
+  // https://<workspace>.cloud.databricks.com, adb-….azuredatabricks.net or
+  // ….gcp.databricks.com; comes back as https:// and its host.
+  workspaceUrl?: string;
+  // The warehouse's ID; its HTTP path is taken too.
+  warehouseId?: string;
+  // At least one, at most 10.
+  catalogs?: string[];
+  // CATALOG.SCHEMA (SCHEMA alone with one catalog); a catalog none is named
+  // in is read whole.
+  schemas?: string[];
+  // CATALOG.SCHEMA.TABLE; empty means every table.
+  tables?: string[];
+  // CATALOG.SCHEMA.TABLE to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
+} & ({ oauth: DatabricksOAuth } | { token: DatabricksTokenAuth });
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -929,7 +964,8 @@ export type ConnectorConfig =
   | { salesforce: SalesforceConnectorConfig }
   | { atlassian: AtlassianConnectorConfig }
   | { microsoft365: Microsoft365ConnectorConfig }
-  | { sharepointServer: SharePointServerConnectorConfig };
+  | { sharepointServer: SharePointServerConnectorConfig }
+  | { databricks: DatabricksConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {

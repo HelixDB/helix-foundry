@@ -35,6 +35,7 @@ const logoFiles: Record<string, string> = {
   supabase: "supabase",
   sqlserver: "sqlserver",
   snowflake: "snowflake",
+  databricks: "databricks",
   salesforce: "salesforce",
   atlassian: "atlassian",
 };
@@ -65,6 +66,7 @@ const labels: Record<string, string> = {
   pipeline: "Pipeline output",
   sqlserver: "SQL Server",
   snowflake: "Snowflake",
+  databricks: "Databricks",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",

@@ -182,9 +182,11 @@ export function ConnectionForm({
               ? stored.sqlserver.tables
               : "snowflake" in stored
                 ? stored.snowflake.tables
-                : "s3" in stored
-                  ? stored.s3.tables
-                  : undefined)) ||
+                : "databricks" in stored
+                  ? stored.databricks.tables
+                  : "s3" in stored
+                    ? stored.s3.tables
+                    : undefined)) ||
       [],
     storedKey = !!stored && "s3" in stored && "keys" in stored.s3;
   const roleOff = !setup?.principalArn;
@@ -448,7 +450,19 @@ export function ConnectionForm({
         : !!discovered);
   // Leaving the app for a token takes a token: a blank one would keep the
   // app.
-  const credentialRequired = !editing || (form.kind === "slack" && storedApp),
+  // A Databricks secret signs in one way, as one principal: signing in
+  // another way, or as another service principal, takes its own.
+  const storedDatabricks =
+      stored && "databricks" in stored ? stored.databricks : undefined,
+    databricksMoved =
+      form.kind === "databricks" &&
+      !!storedDatabricks &&
+      (form.auth === "oauth"
+        ? !("oauth" in storedDatabricks) ||
+          storedDatabricks.oauth.clientId !== form.clientId.trim()
+        : !("token" in storedDatabricks));
+  const credentialRequired =
+      !editing || (form.kind === "slack" && storedApp) || databricksMoved,
     // A role can't be tested where role access is off.
     untestable = form.kind === "s3" && form.access === "role" && roleOff,
     testable =
@@ -1154,6 +1168,125 @@ export function ConnectionForm({
                 autoComplete="off"
                 spellCheck={false}
                 placeholder="SALES.ORDERS UPDATED_AT"
+                value={form.cursorColumns}
+                onChange={(e) => update("cursorColumns", e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {form.kind === "databricks" && (
+          <>
+            <label className="span2">
+              Workspace URL
+              <input
+                required
+                inputMode="url"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="https://dbc-a1b2c3d4-e5f6.cloud.databricks.com"
+                value={form.workspaceUrl}
+                onChange={(e) => update("workspaceUrl", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              SQL warehouse ID
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="a1b2c3d4e5f67890, or its HTTP path"
+                value={form.warehouseId}
+                onChange={(e) => update("warehouseId", e.target.value)}
+              />
+            </label>
+            <div className="span2">
+              <Segmented
+                label="Sign in with"
+                value={form.auth}
+                onChange={(v) => update("auth", v)}
+                options={[
+                  { value: "oauth", label: "Service principal (OAuth)" },
+                  { value: "token", label: "Personal access token" },
+                ]}
+              />
+            </div>
+            {form.auth === "oauth" ? (
+              <>
+                <label>
+                  Client ID
+                  <input
+                    required
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="6f1c2b0e-8d3a-4c5e-9f00-…"
+                    value={form.clientId}
+                    onChange={(e) => update("clientId", e.target.value)}
+                  />
+                </label>
+                <label>
+                  OAuth secret
+                  <input
+                    {...keyFocus}
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    required={credentialRequired}
+                    placeholder={
+                      secretHint && !databricksMoved
+                        ? `Leave blank to keep ${secretHint}`
+                        : "dose…"
+                    }
+                    value={form.clientSecret}
+                    onChange={(e) => update("clientSecret", e.target.value)}
+                  />
+                </label>
+              </>
+            ) : (
+              <label className="span2">
+                Personal access token
+                <input
+                  {...keyFocus}
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  required={credentialRequired}
+                  placeholder={
+                    secretHint && !databricksMoved
+                      ? `Leave blank to keep ${secretHint}`
+                      : "dapi…"
+                  }
+                  value={form.token}
+                  onChange={(e) => update("token", e.target.value)}
+                />
+              </label>
+            )}
+            <label className="span2">
+              Catalogs
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="main"
+                value={form.catalogs}
+                onChange={(e) => update("catalogs", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Schemas (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every schema of the catalogs"
+                value={form.schemas}
+                onChange={(e) => update("schemas", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Cursor columns (optional)
+              <textarea
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="main.sales.orders updated_at"
                 value={form.cursorColumns}
                 onChange={(e) => update("cursorColumns", e.target.value)}
               />

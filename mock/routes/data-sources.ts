@@ -7,6 +7,7 @@ import type {
   ConnectorKindName,
   ConnectorTable,
   DatabaseConnectorConfig,
+  DatabricksConnectorConfig,
   EventsConnectorConfig,
   GitHubConnectorConfig,
   PostHogConnectorConfig,
@@ -173,6 +174,7 @@ export const kinds: MockKind[] = [
     displayName: "SharePoint Server",
     requiresPro: false,
   },
+  { name: "databricks", displayName: "Databricks", requiresPro: true },
 ];
 /** An API source's description, in characters. */
 export const MAX_EVENT_DESCRIPTION = 1000;
@@ -4103,12 +4105,48 @@ const snowflakeShop: DbTable[] = shop.map((t) => ({
   ]),
 }));
 
+// A PostgreSQL column type as Unity Catalog's information_schema names it
+// (full_data_type, which connector/databricks.go reads in upper case).
+const databricksType = (pg: string) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  return numeric
+    ? `DECIMAL(${numeric[1]},${numeric[2]})`
+    : {
+        integer: "INT",
+        bigint: "BIGINT",
+        boolean: "BOOLEAN",
+        date: "DATE",
+        "timestamp with time zone": "TIMESTAMP",
+        "timestamp without time zone": "TIMESTAMP_NTZ",
+      }[pg] || "STRING";
+};
+
+// The Shop database as a Unity Catalog catalog holds it: its tables in the
+// sales schema of the connection's first catalog, named
+// CATALOG.SCHEMA.TABLE, in lower case.
+const databricksShop = (catalog: string): DbTable[] =>
+  shop.map((t) => ({
+    ...t,
+    name: `${catalog}.sales.${t.name}`,
+    foreignKeys: t.foreignKeys.map(([column, table, referenced]) => [
+      column,
+      `${catalog}.sales.${table}`,
+      referenced,
+    ]),
+  }));
+
 // A table as a test lists it, with the database's estimate of its rows: none
-// for an empty one, as neither database's 0 is an estimate.
-function dbTable(t: DbTable, kind: DatabaseKind | "snowflake"): ConnectorTable {
+// for an empty one, as neither database's 0 is an estimate. Unity Catalog's
+// information_schema keeps no estimate.
+function dbTable(
+  t: DbTable,
+  kind: DatabaseKind | "snowflake" | "databricks",
+): ConnectorTable {
   return {
     name: t.name,
-    ...(t.rows > 0 ? { estimatedRows: String(t.rows) } : {}),
+    ...(t.rows > 0 && kind !== "databricks"
+      ? { estimatedRows: String(t.rows) }
+      : {}),
     columns: t.columns.map(
       ([name, pg, my, nullable]): ConnectorColumn => ({
         name,
@@ -4119,7 +4157,9 @@ function dbTable(t: DbTable, kind: DatabaseKind | "snowflake"): ConnectorTable {
               ? my
               : kind === "sqlserver"
                 ? sqlserverType(pg)
-                : snowflakeType(pg),
+                : kind === "databricks"
+                  ? databricksType(pg)
+                  : snowflakeType(pg),
         ...(nullable ? { nullable } : {}),
       }),
     ),
@@ -4305,6 +4345,239 @@ function discoverSnowflake(
           ],
         }
       : {}),
+  };
+}
+
+// Databricks' words (connector/databricks.go): a secret containing "bad"
+// is one Databricks rejects, a warehouse ID containing "nouse" one the
+// principal hasn't Can use on, a catalog containing "noaccess" one it hasn't
+// USE CATALOG on; the shop's tables are in the first catalog's sales schema,
+// another catalog or schema holds no table the principal can read, and a
+// test warns of the tables read in full on every sync.
+function discoverDatabricks(
+  s: DatabricksConnectorConfig,
+  secret: string,
+): ConnectorDiscovery | SourceError {
+  const oauth = "oauth" in s;
+  if (secret.includes("bad"))
+    return {
+      ...refused(
+        oauth
+          ? "Databricks rejected the client ID or OAuth secret; check both, and that the service principal is added to this workspace"
+          : "Databricks rejected the personal access token; it may have expired or been revoked: generate a new one",
+      ),
+      rejected: true,
+    };
+  if (s.warehouseId!.toLowerCase().includes("nouse"))
+    return refused(
+      "Databricks refused the warehouse (You do not have permission to use the SQL warehouse); give the principal Can use on it (SQL Warehouses › the warehouse › Permissions)",
+    );
+  const catalogs = s.catalogs || [],
+    denied = catalogs.find((c) => c.includes("noaccess"));
+  if (denied)
+    return refused(
+      `Databricks: [INSUFFICIENT_PERMISSIONS] Insufficient privileges: User does not have USE CATALOG on Catalog '${denied}'; grant the principal USE CATALOG on the catalog, USE SCHEMA on its schemas and SELECT on the tables`,
+    );
+  const first = catalogs[0]!,
+    schemasOf = (catalog: string) =>
+      (s.schemas || []).filter((x) => x.startsWith(catalog + "."));
+  const shopRead =
+      !schemasOf(first).length || schemasOf(first).includes(`${first}.sales`),
+    tables = shopRead
+      ? databricksShop(first).map((t) => dbTable(t, "databricks"))
+      : [];
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  const full = tables.filter(
+    (t) =>
+      (!s.tables?.length || s.tables.includes(t.name)) &&
+      !s.cursorColumns?.[t.name],
+  ).length;
+  const unavailable = [
+    ...(s.schemas || [])
+      .filter((schema) => schema !== `${first}.sales`)
+      .map(
+        (schema) =>
+          `${schema}: no table the principal can read; grant it USE SCHEMA on the schema and SELECT on its tables`,
+      ),
+    ...catalogs
+      .slice(1)
+      .filter((c) => !schemasOf(c).length)
+      .map(
+        (c) =>
+          `${c}: no table the principal can read; grant it USE CATALOG, USE SCHEMA and SELECT`,
+      ),
+  ];
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(full
+      ? {
+          warnings: [
+            `${full} tables have no cursor column, so every sync reads them in full on the warehouse, at most every 6h0m0s: give the large ones a cursor column (a timestamp the application sets on every write) to read only their changes`,
+          ],
+        }
+      : {}),
+  };
+}
+
+// As connector/databricks.go's Prepare: the workspace may be pasted as its
+// URL (under a Databricks domain, not the account console), the warehouse
+// as its HTTP path; names fold to lower case, and with one catalog a schema
+// or table may leave it out.
+const DATABRICKS_DOMAINS = [
+  ".cloud.databricks.com",
+  ".cloud.databricks.us",
+  ".gcp.databricks.com",
+  ".azuredatabricks.net",
+  ".databricks.azure.us",
+  ".databricks.azure.cn",
+];
+function prepareDatabricks(
+  raw: Record<string, any>,
+  workspaceId: string,
+): Source | SourceError {
+  const text = (v: unknown) => String(v || "").trim(),
+    typed = text(raw.workspaceUrl).toLowerCase(),
+    host = typed
+      .replace(/^https?:\/\//, "")
+      .split(/[/?#:]/)[0]!
+      .replace(/\.$/, "");
+  if (!host)
+    return invalid(
+      "enter the workspace URL, such as https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+    );
+  if (
+    !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(
+      host,
+    ) ||
+    !DATABRICKS_DOMAINS.some((d) => host.endsWith(d))
+  )
+    return invalid(
+      `${host} is no Databricks workspace URL: copy it from your browser's address bar in the workspace, such as https://dbc-a1b2c3d4-e5f6.cloud.databricks.com or https://adb-1234567890123456.7.azuredatabricks.net`,
+    );
+  if (host.startsWith("accounts."))
+    return invalid(
+      `${host} is the account console; enter the URL of the workspace whose SQL warehouse runs the reads`,
+    );
+  let warehouse = text(raw.warehouseId);
+  const at = warehouse.lastIndexOf("/warehouses/");
+  if (at >= 0)
+    warehouse = warehouse.slice(at + "/warehouses/".length).replace(/\/+$/, "");
+  if (!/^[A-Za-z0-9]{6,64}$/.test(warehouse))
+    return invalid(
+      "enter the SQL warehouse's ID, the end of its HTTP path (SQL Warehouses › the warehouse › Connection details)",
+    );
+  const oauth = raw.oauth as { clientId?: string; clientSecret?: string },
+    token = raw.token as { token?: string };
+  if (!oauth === !token)
+    return invalid("choose how Helix signs in to Databricks: oauth or token");
+  const clientId = text(oauth?.clientId).toLowerCase(),
+    secret = text(oauth ? oauth.clientSecret : token.token);
+  if (
+    oauth &&
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+      clientId,
+    )
+  )
+    return invalid(
+      "enter the service principal's client ID, a UUID (Settings › Identity and access › Service principals)",
+    );
+  if (!secret)
+    return invalid(
+      oauth
+        ? "paste the service principal's OAuth secret"
+        : "paste the personal access token",
+    );
+  if (secret.length < 16 || /\s/.test(secret))
+    return invalid(
+      "the secret doesn't look like a Databricks OAuth secret or token; copy it again",
+    );
+  const names = (v: unknown) => [
+    ...new Set(
+      ((v as string[]) || [])
+        .map((n) => text(n).replace(/`/g, "").toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+  const catalogs = names(raw.catalogs);
+  if (!catalogs.length) return invalid("enter at least one catalog to read");
+  if (catalogs.length > 10)
+    return invalid("a connection reads at most 10 catalogs");
+  if (catalogs.includes("hive_metastore"))
+    return invalid(
+      "hive_metastore has no information_schema to read; upgrade its tables to Unity Catalog, or choose a Unity Catalog catalog",
+    );
+  const within = (list: string[], parts: number) =>
+    list.map((n) =>
+      catalogs.length === 1 && n.split(".").length === parts - 1
+        ? `${catalogs[0]}.${n}`
+        : n,
+    );
+  const schemas = within(names(raw.schemas), 2);
+  for (const schema of schemas) {
+    const parts = schema.split(".");
+    if (parts.length !== 2 || parts.some((p) => !p))
+      return invalid(`name ${schema} as CATALOG.SCHEMA`);
+    if (!catalogs.includes(parts[0]!))
+      return invalid(
+        `schema ${schema} is in catalog ${parts[0]}, which is not chosen`,
+      );
+  }
+  const covers = (table: string) => {
+    const [catalog, schema] = table.split(".");
+    if (!catalogs.includes(catalog!))
+      return `table ${table} is in catalog ${catalog}, which is not chosen`;
+    if (
+      schemas.some((x) => x.startsWith(catalog + ".")) &&
+      !schemas.includes(`${catalog}.${schema}`)
+    )
+      return `table ${table} is in schema ${catalog}.${schema}, which is not chosen`;
+  };
+  const tables = within(names(raw.tables), 3);
+  for (const t of tables) {
+    if (t.split(".").length !== 3 || t.split(".").some((p) => !p))
+      return invalid(`name ${t} as CATALOG.SCHEMA.TABLE`);
+    const outside = covers(t);
+    if (outside) return invalid(outside);
+  }
+  const cursorColumns: Record<string, string> = {};
+  for (const [typedTable, column] of Object.entries(
+    (raw.cursorColumns || {}) as Record<string, string>,
+  )) {
+    const [table] = within(names([typedTable]), 3),
+      col = text(column).replace(/^`|`$/g, "");
+    if (!table || !col) continue;
+    if (table.split(".").length !== 3)
+      return invalid(`name ${table} as CATALOG.SCHEMA.TABLE`);
+    if (tables.length && !tables.includes(table))
+      return invalid(
+        `cursor column ${col} names table ${table}, which is not chosen`,
+      );
+    const outside = covers(table);
+    if (outside) return invalid(outside);
+    cursorColumns[table] = col;
+  }
+  return {
+    kind: "databricks",
+    settings: {
+      databricks: {
+        workspaceUrl: "https://" + host,
+        warehouseId: warehouse,
+        catalogs,
+        ...(schemas.length ? { schemas } : {}),
+        ...(tables.length ? { tables } : {}),
+        ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        ...(oauth ? { oauth: { clientId } } : { token: {} }),
+      },
+    },
+    secret,
+    workspaceId,
   };
 }
 
@@ -5139,6 +5412,8 @@ export function prepare(
     }
     case "s3":
       return prepareS3(raw, workspaceId);
+    case "databricks":
+      return prepareDatabricks(raw, workspaceId);
     case "atlassian":
       return prepareAtlassian(raw, workspaceId);
     case "microsoft365": {
@@ -5305,6 +5580,10 @@ export function discover(
     };
   if ("snowflake" in s) {
     const d = discoverSnowflake(s.snowflake, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("databricks" in s) {
+    const d = discoverDatabricks(s.databricks, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   const db = databaseOf(s);
@@ -5652,6 +5931,11 @@ export function hint(src: Source) {
     return src.secret ? "secret …" + src.secret.slice(-4) : "IAM role";
   // An Attio token has no prefix: only its last four characters.
   if (src.kind === "attio") return keyHint(src.secret, 0);
+  // A token's type (dapi, dose) and its last four characters.
+  if (src.kind === "databricks")
+    return /^(dapi|dose)/.test(src.secret) && src.secret.length >= 12
+      ? src.secret.slice(0, 4) + "…" + src.secret.slice(-4)
+      : keyHint(src.secret, 0);
   // The public key's fingerprint, as DESC USER shows it.
   if (src.kind === "snowflake")
     return "SHA256:" + createHash("sha256").update(src.secret).digest("base64");
@@ -5713,45 +5997,53 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
   if ("posthog" in s && (s.posthog.eventDays || 30) > posthogRowLimitDays)
     return rowLimitFailure("events");
   const db = databaseOf(s),
-    scoped = db ?? ("snowflake" in s ? s.snowflake : undefined);
+    scoped =
+      db ??
+      ("snowflake" in s
+        ? s.snowflake
+        : "databricks" in s
+          ? s.databricks
+          : undefined);
   const chosen = scoped?.tables?.length ? new Set(scoped.tables) : undefined;
   const objects = db
     ? databaseTables(db)
     : "snowflake" in s
       ? snowflakeShop
-      : (
-          {
-            stripe: stripeObjects,
-            workos: workosObjects,
-            posthog: posthogObjects,
-            github: githubObjects,
-            linear: linearObjects,
-            calcom: calcomObjects,
-            granola: granolaObjects,
-            slack: slackObjects,
-            notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
-            google: googleObjects,
-            databuddy: databuddyObjects,
-            attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
-            salesforce: salesforceObjects.map((o) =>
-              object(o.name, "Id", [], o.rows),
-            ),
-            ...("atlassian" in s && {
-              atlassian: Object.values(
-                atlassianObjects(
-                  (s.atlassian.projectKeys?.length
-                    ? ATLASSIAN_PROJECTS.filter((k) =>
-                        s.atlassian.projectKeys!.includes(k),
-                      )
-                    : ATLASSIAN_PROJECTS
-                  ).length,
-                  atlassianSpaces(s.atlassian),
-                ),
-              ).flat(),
-            }),
-            microsoft365: [...m365Objects, ...m365TeamsObjects],
-          } as Partial<Record<ConnectorKindName, ApiObject[]>>
-        )[src.kind]!;
+      : "databricks" in s
+        ? databricksShop(s.databricks.catalogs![0]!)
+        : (
+            {
+              stripe: stripeObjects,
+              workos: workosObjects,
+              posthog: posthogObjects,
+              github: githubObjects,
+              linear: linearObjects,
+              calcom: calcomObjects,
+              granola: granolaObjects,
+              slack: slackObjects,
+              notion: notionTables.map((t) => object(t.name, [], [], t.rows)),
+              google: googleObjects,
+              databuddy: databuddyObjects,
+              attio: attioTables.map((t) => object(t.name, [], [], t.rows)),
+              salesforce: salesforceObjects.map((o) =>
+                object(o.name, "Id", [], o.rows),
+              ),
+              ...("atlassian" in s && {
+                atlassian: Object.values(
+                  atlassianObjects(
+                    (s.atlassian.projectKeys?.length
+                      ? ATLASSIAN_PROJECTS.filter((k) =>
+                          s.atlassian.projectKeys!.includes(k),
+                        )
+                      : ATLASSIAN_PROJECTS
+                    ).length,
+                    atlassianSpaces(s.atlassian),
+                  ),
+                ).flat(),
+              }),
+              microsoft365: [...m365Objects, ...m365TeamsObjects],
+            } as Partial<Record<ConnectorKindName, ApiObject[]>>
+          )[src.kind]!;
   // Slack's history is what its days hold: two messages each (a fed day
   // its own), as history lists them (a thread's reply is no row), and none
   // (nor members) where

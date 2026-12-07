@@ -574,6 +574,93 @@ GRANT ROLE FOUNDRY_READER TO USER FOUNDRY;`}</pre>
       )}
     </>
   ),
+  databricks: (form) => {
+    const sp = form.kind === "databricks" && form.auth === "oauth",
+      who = sp ? "<client ID>" : "<your email>";
+    return (
+      <>
+        <p>
+          Helix reads Unity Catalog tables and views through a SQL warehouse’s
+          Statement Execution API. As a workspace admin:
+        </p>
+        {sp ? (
+          <ol>
+            <li>
+              Click your username in the top bar, then <strong>Settings</strong>{" "}
+              › <strong>Identity and access</strong>. Next to{" "}
+              <strong>Service principals</strong>, click <strong>Manage</strong>{" "}
+              › <strong>Add service principal</strong> ›{" "}
+              <strong>Add new</strong>, name it “Helix Foundry” and click{" "}
+              <strong>Add</strong>. On its <strong>Configuration</strong> tab,
+              keep <strong>Databricks SQL access</strong> on.
+            </li>
+            <li>
+              On its <strong>Secrets</strong> tab, click{" "}
+              <strong>Generate secret</strong>, choose a lifetime (at most 730
+              days) and the <code>sql</code> scope, and click{" "}
+              <strong>Generate</strong>. Copy the secret and the client ID: the
+              secret shows only once.
+            </li>
+          </ol>
+        ) : (
+          <ol>
+            <li>
+              Click your username in the top bar, then <strong>Settings</strong>{" "}
+              › <strong>Developer</strong>. Next to{" "}
+              <strong>Access tokens</strong>, click <strong>Manage</strong> ›{" "}
+              <strong>Generate new token</strong>, name it “Helix Foundry”,
+              choose a lifetime and, under <strong>Other APIs</strong>, the{" "}
+              <code>sql</code> scope, and click <strong>Generate</strong>.
+            </li>
+            <li>
+              The token reads as you, with your grants. For a connection the
+              team shares, use a service principal instead.
+            </li>
+          </ol>
+        )}
+        <ol start={3}>
+          <li>
+            In <strong>SQL Warehouses</strong>, open the warehouse that runs the
+            reads: on <strong>Permissions</strong>, give{" "}
+            {sp ? "the service principal" : "yourself"} <strong>Can use</strong>
+            . Copy its ID, the end of the <strong>HTTP path</strong> under{" "}
+            <strong>Connection details</strong> (or paste the whole path).
+          </li>
+          <li>
+            In the SQL editor, grant {sp ? "it" : "yourself"} the catalog’s data
+            {sp ? ", naming the service principal by its client ID" : ""}:
+          </li>
+        </ol>
+        <pre>{`GRANT USE CATALOG ON CATALOG main TO \`${who}\`;
+GRANT USE SCHEMA ON CATALOG main TO \`${who}\`;
+GRANT SELECT ON CATALOG main TO \`${who}\`;`}</pre>
+        <p>
+          Grants on the catalog cover the schemas and tables made later too.
+          Every read runs on the warehouse and spends its DBUs: a table without
+          a cursor column is read in full, so such a connection syncs at most
+          every six hours, and a stopped warehouse starts for it (a serverless
+          one in seconds, a classic one in minutes). Give large tables a cursor
+          column, a timestamp or number the application sets on every write, to
+          read only their changes. A cursor column needs the table’s primary key
+          declared (<code>ALTER TABLE … ADD CONSTRAINT … PRIMARY KEY (id)</code>
+          , on NOT NULL columns), and rows deleted since are found when Helix
+          next reads the table in full.
+        </p>
+        {!LOCAL && EGRESS_IPS.length > 0 && (
+          <p>
+            If an IP access list limits the workspace, allow{" "}
+            {EGRESS_IPS.map((ip, i) => (
+              <span key={ip}>
+                {i > 0 && ", "}
+                <code>{ip}</code>
+              </span>
+            ))}
+            .
+          </p>
+        )}
+      </>
+    );
+  },
   s3: () => (
     <>
       <p>
