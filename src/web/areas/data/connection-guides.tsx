@@ -990,8 +990,8 @@ const providerGuides: Record<
         <strong>Session pooler</strong>. Copy its host (
         <code>aws-….pooler.supabase.com</code>) and port <code>5432</code>; the
         database is <code>postgres</code>. On the pooler the username is the
-        role, a dot and the project ref, as the dialog’s{" "}
-        <code>postgres.&lt;project-ref&gt;</code> is: enter{" "}
+        role, a dot and the project ref (the dialog shows{" "}
+        <code>postgres.&lt;project-ref&gt;</code>): enter{" "}
         <code>foundry_readonly.&lt;project-ref&gt;</code>.
       </li>
       <li>
@@ -1052,9 +1052,9 @@ const providerGuides: Record<
       <li>
         In the RDS console, open the database’s{" "}
         <strong>Connectivity &amp; security</strong> tab and copy its{" "}
-        <strong>Endpoint</strong> and <strong>Port</strong>. For an Aurora
-        cluster, its reader endpoint (<code>….cluster-ro-…</code>) keeps the
-        reads off the writer.
+        <strong>Endpoint</strong> and <strong>Port</strong>. An Aurora cluster
+        has a writer endpoint (<code>….cluster-…</code>) and a reader endpoint (
+        <code>….cluster-ro-…</code>); either reads the same data.
       </li>
       <li>
         It must be reachable from the internet: <strong>Public access</strong>{" "}

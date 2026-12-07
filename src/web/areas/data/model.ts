@@ -208,7 +208,7 @@ export const DATABASE_PROVIDERS: Record<
     description: "Import tables from RDS or Aurora, PostgreSQL or MySQL.",
     kinds: ["postgres", "mysql"],
     placeholders: {
-      host: "app.cluster-ro-c7tj4example.us-east-1.rds.amazonaws.com",
+      host: "app.c7tj4example.us-east-1.rds.amazonaws.com",
     },
   },
   cloudsql: {
@@ -379,12 +379,13 @@ export function providerHints(
     hints.push(
       "Cloud SQL’s certificates name the instance, not its IP address, so Helix can’t verify one reached by IP: see the guide’s Encryption step.",
     );
-  if (form.tls === "verify" && !form.ca.trim()) {
+  // Once a host is typed: before, the guide says it.
+  if (host && form.tls === "verify" && !form.ca.trim()) {
     if (provider === "supabase")
       hints.push(
         "Supabase signs its certificates with its own CA: paste it under Connection options › CA certificate (Database Settings › SSL Configuration › Download certificate).",
       );
-    if (provider === "rds" && host && !/\.proxy-[^.]+\./.test(host))
+    if (provider === "rds" && !/\.proxy-[^.]+\./.test(host))
       hints.push(
         "RDS signs its certificates with Amazon’s RDS CA: paste the region’s bundle under Connection options › CA certificate.",
       );

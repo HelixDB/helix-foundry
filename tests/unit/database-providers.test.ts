@@ -205,6 +205,8 @@ describe("providerHints", () => {
         "supabase",
       ),
     ).toEqual([]);
+    // Before a host is typed, the guide says it all.
+    expect(providerHints(pg({ database: "postgres" }), "supabase")).toEqual([]);
     // No TLS asks for no CA; a blank username says nothing yet.
     expect(
       providerHints(
