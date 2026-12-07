@@ -154,6 +154,7 @@ describe("connector kinds", () => {
       "atlassian:true",
       "microsoft365:true",
       "powerbi:true",
+      "hubspot:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -186,6 +187,7 @@ describe("connector kinds", () => {
       "atlassian:true",
       "microsoft365:true",
       "powerbi:true",
+      "hubspot:true",
       "events:true",
       "sharepoint_server:true",
     ]);
@@ -1016,6 +1018,97 @@ describe("testing and creating", () => {
       primaryKey: ["record_id"],
     });
     expect(read(scoped.id).tables!.map((t) => t.name)).not.toContain("notes");
+    expect(
+      JSON.stringify(call("GET", `${base()}/connectors`).body),
+    ).not.toContain(key);
+  });
+
+  it("checks a HubSpot token, lists its objects, owners, pipelines and associations, and says which scopes a token lacks", () => {
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config }));
+    // pat-, a region, then 36 characters (built here, never written whole).
+    const token = (word = "") =>
+      ["pat", "na1", word + "k".repeat(32 - word.length) + "4f2a"].join("-");
+    for (const apiKey of [
+      "",
+      "k".repeat(64),
+      token().slice(0, -1),
+      token().replace("na1", "nax"),
+      token() + "k",
+    ])
+      expect(test({ hubspot: { apiKey } })).toEqual({
+        status: 400,
+        message:
+          "enter a HubSpot service key or private app access token (pat-…)",
+      });
+    expect(test({ hubspot: { apiKey: token("bad") } })).toEqual({
+      status: 400,
+      message: "HubSpot rejected this token; check it and enter it again",
+    });
+
+    const all = tested({ hubspot: { apiKey: ` ${token()}\n` } });
+    expect(all.config).toEqual({ hubspot: { apiKey: "" } });
+    expect(all.discovery.unavailable).toEqual([]);
+    expect(keys(all)).toMatchObject({
+      contacts: "id",
+      companies: "id",
+      deals: "id",
+      tickets: "id",
+      tasks: "id",
+      notes: "id",
+      emails: "id",
+      calls: "id",
+      meetings: "id",
+      products: "id",
+      line_items: "id",
+      quotes: "id",
+      subscriptions: "id",
+      owners: "id",
+      pipelines: "object_type+pipeline_id",
+      pipeline_stages: "object_type+pipeline_id+stage_id",
+      contact_companies: "contact_id+company_id+type_id",
+      company_companies: "company_id+associated_company_id+type_id",
+      note_deals: "note_id+deal_id+type_id",
+    });
+    expect(links(all, "contacts")).toEqual(["hubspot_owner_id>owners.id"]);
+    expect(links(all, "line_items")).toEqual(["hs_product_id>products.id"]);
+    expect(links(all, "deal_contacts")).toEqual([
+      "deal_id>deals.id",
+      "contact_id>contacts.id",
+    ]);
+
+    const limited = tested({ hubspot: { apiKey: token("noscope") } });
+    expect(limited.discovery.unavailable).toEqual(
+      expect.arrayContaining([
+        "tickets: the token lacks the crm.objects.tickets.read scope",
+        "emails: the token lacks the sales-email-read scope",
+        "custom objects: the token lacks the crm.schemas.custom.read scope, or the account's plan has no custom objects",
+        "ticket_contacts: the tickets table can't be read: the token lacks the crm.objects.tickets.read scope",
+        "email_deals: the emails table can't be read: the token lacks the sales-email-read scope",
+      ]),
+    );
+    const readable = Object.keys(keys(limited));
+    for (const name of ["tickets", "emails", "subscriptions", "note_tickets"])
+      expect(readable).not.toContain(name);
+    expect(readable).toEqual(
+      expect.arrayContaining(["contacts", "pipelines", "note_contacts"]),
+    );
+
+    const key = token();
+    const c = create({ hubspot: { apiKey: key } });
+    expect(c.secretHint).toBe("…4f2a");
+    expect(c.config).toEqual({ hubspot: { apiKey: "" } });
+    syncOf(c.id);
+    vi.advanceTimersByTime(3000);
+    const read = ok<{ connector: Connector }>(
+      call("GET", `${base()}/connectors/${c.id}`),
+    ).connector;
+    expect(read.tables!.find((t) => t.name === "deals")).toMatchObject({
+      rowCount: "85",
+      primaryKey: ["id"],
+    });
     expect(
       JSON.stringify(call("GET", `${base()}/connectors`).body),
     ).not.toContain(key);
