@@ -662,6 +662,16 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, secret = "snowflake", strings.TrimSpace(sf.GetPrivateKey())
 		settings = connector.SnowflakeSettings{Account: sf.GetAccount(), User: sf.GetUser(), Role: sf.GetRole(), Warehouse: sf.GetWarehouse(),
 			Database: sf.GetDatabase(), Schemas: sf.GetSchemas(), Tables: sf.GetTables(), CursorColumns: sf.GetCursorColumns()}
+	case *foundryv1.ConnectorConfig_Clickhouse:
+		ch := k.Clickhouse
+		keys := map[string][]string{}
+		for table, key := range ch.GetKeyColumns() {
+			keys[table] = key.GetColumns()
+		}
+		// A password is kept byte for byte, as a database's.
+		name, secret = "clickhouse", ch.GetPassword()
+		settings = connector.ClickHouseSettings{Host: ch.GetHost(), Port: int(ch.GetPort()), User: ch.GetUser(), Databases: ch.GetDatabases(),
+			Tables: ch.GetTables(), DisableTLS: ch.GetDisableTls(), CA: ch.GetCa(), CursorColumns: ch.GetCursorColumns(), KeyColumns: keys}
 	case *foundryv1.ConnectorConfig_S3:
 		c := k.S3
 		s3 := connector.S3Settings{Bucket: c.GetBucket(), Prefix: c.GetPrefix(), Region: c.GetRegion(), Tables: c.GetTables()}
@@ -829,6 +839,22 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Snowflake{Snowflake: &foundryv1.SnowflakeConnectorConfig{
 			Account: s.Account, User: s.User, Role: s.Role, Warehouse: s.Warehouse, Database: s.Database,
 			Schemas: s.Schemas, Tables: s.Tables, CursorColumns: s.CursorColumns,
+		}}}, nil
+	case "clickhouse":
+		var s connector.ClickHouseSettings
+		if err := json.Unmarshal(settings, &s); err != nil {
+			return nil, err
+		}
+		var keys map[string]*foundryv1.ClickHouseKeyColumns
+		for table, columns := range s.KeyColumns {
+			if keys == nil {
+				keys = map[string]*foundryv1.ClickHouseKeyColumns{}
+			}
+			keys[table] = &foundryv1.ClickHouseKeyColumns{Columns: columns}
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Clickhouse{Clickhouse: &foundryv1.ClickHouseConnectorConfig{
+			Host: s.Host, Port: int32(s.Port), User: s.User, Databases: s.Databases, Tables: s.Tables,
+			DisableTls: s.DisableTLS, Ca: s.CA, CursorColumns: s.CursorColumns, KeyColumns: keys,
 		}}}, nil
 	case "s3":
 		var s connector.S3Settings
