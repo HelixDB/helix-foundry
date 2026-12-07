@@ -157,8 +157,8 @@ test("lists the section's pages, and the documents on theirs", async ({
   ).toBeVisible();
   await filter.fill("");
 
-  // Connectors goes back to the list of pages.
-  await explorer(page).getByRole("link", { name: "Connectors" }).click();
+  // All connectors goes back to the list of pages.
+  await explorer(page).getByRole("link", { name: "All connectors" }).click();
   await expect(page).toHaveURL(/\/data$/);
   await expect(nav).toBeVisible();
 });

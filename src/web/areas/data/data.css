@@ -882,7 +882,7 @@
    does. */
 .dc-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: var(--hf-space-2);
 }
 .dc-tiles {

@@ -16,7 +16,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import {
-  ChevronLeft,
+  ArrowLeft,
   ChevronRight,
   FileText,
   FolderInput,
@@ -79,7 +79,7 @@ import { useDataUpload } from "./upload";
 
 // The Documents panel: the workspace's documents as a file system, beside
 // the Documents pages (/data/documents and a document's page). Under a way
-// back to the Connectors list, its head links the Documents page and holds
+// back to the Connectors list (All connectors), its head links the Documents page and holds
 // Upload documents and New set; a filter, then the tree: the sets people
 // made, each a folder of its uploads, then the connections' own sets
 // ("Granola / Notes"), which page their documents in once opened (50 at a
@@ -276,8 +276,8 @@ export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
       }}
     >
       <Link to={paths.data()} className="dx-back">
-        <ChevronLeft size={15} aria-hidden />
-        Connectors
+        <ArrowLeft size={15} aria-hidden />
+        All connectors
       </Link>
       <div className="dx-head">
         <Link

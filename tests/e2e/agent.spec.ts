@@ -261,8 +261,10 @@ test("is a drawer beside a section's panel on a laptop, and on a phone", async (
 }) => {
   await mock.configure({ agentStepMs: 100 });
   await signIn(page);
+  // Under 1212px (the rail, a section's sidebar, the dock and the page's
+  // least width: sidebar-width.ts dockDrawerBelow) the dock is a drawer.
   for (const size of [
-    { width: 1280, height: 800 },
+    { width: 1180, height: 800 },
     { width: 390, height: 844 },
   ]) {
     await page.setViewportSize(size);

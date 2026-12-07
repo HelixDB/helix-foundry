@@ -42,7 +42,7 @@ export function SyncDetailDialog({
         : null;
   return (
     <Dialog
-      title="Sync"
+      title="Sync details"
       description={<StatusBadge status={badge.status} label={badge.label} />}
       size="md"
       onClose={onClose}
