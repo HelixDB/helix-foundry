@@ -137,13 +137,13 @@ function SlackSettings({
   const view = query.data;
   if (query.isPending)
     return (
-      <Panel title="Founder in Slack">
+      <Panel title="Slack app">
         <SkeletonText lines={3} />
       </Panel>
     );
   if (!view)
     return (
-      <Panel title="Founder in Slack">
+      <Panel title="Slack app">
         <div className="wk-pad">
           <p role="alert" className="hf-form-error">
             Couldn’t read Slack’s setting. {query.error?.message}
@@ -157,7 +157,7 @@ function SlackSettings({
   switch (view.kind) {
     case "unavailable":
       return (
-        <Panel title="Founder in Slack">
+        <Panel title="Slack app">
           <p className="wk-note">
             Helix Foundry for Slack isn’t available here.
           </p>
@@ -166,7 +166,7 @@ function SlackSettings({
     case "not_offered":
       return (
         <>
-          <Panel title="Founder in Slack" subtitle={PURPOSE}>
+          <Panel title="Slack app" subtitle={PURPOSE}>
             <p className="wk-note">
               Helix offers Helix Foundry for Slack to a few workspaces while
               Slack reviews the app. Ask Helix to add this one.
@@ -251,7 +251,7 @@ function NotInstalled({
   return (
     <>
       <Panel
-        title="Founder in Slack"
+        title="Slack app"
         subtitle={LOCAL ? LOCAL_PURPOSE : PURPOSE}
       >
         <div className="wk-pad">
@@ -342,7 +342,7 @@ function Installed({
   const added = install.updatedAt || install.createdAt;
   return (
     <Panel
-      title="Founder in Slack"
+      title="Slack app"
       subtitle={
         LOCAL
           ? LOCAL_PURPOSE

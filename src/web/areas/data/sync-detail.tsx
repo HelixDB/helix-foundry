@@ -26,8 +26,13 @@ export function SyncDetailDialog({
 }) {
   const { notify } = useWorkspace(),
     badge = syncBadge(s),
-    at = (iso?: string | null) =>
-      iso ? `${formatDate(iso)} (${formatRelative(iso)})` : "—",
+    // A time, and how long ago where that says more than its date.
+    at = (iso?: string | null) => {
+      if (!iso) return "—";
+      const when = formatDate(iso),
+        ago = formatRelative(iso);
+      return when.startsWith(ago) ? when : `${when} · ${ago}`;
+    },
     // A queued sync's next attempt, while it is ahead.
     next =
       isLiveSync(s) &&
@@ -44,7 +49,6 @@ export function SyncDetailDialog({
       footer={<Button onClick={onClose}>Close</Button>}
     >
       <KeyValue
-        columns={2}
         items={[
           { label: "Queued", value: at(s.createdAt) },
           { label: "Started", value: at(s.startedAt) },

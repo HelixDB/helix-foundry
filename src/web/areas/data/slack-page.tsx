@@ -91,7 +91,9 @@ export function SlackPage() {
         </Section>
       )}
       <Section title="Founder in Slack" id="dc-founder-slack">
-        <SlackTab />
+        <div className="dc-slack-app">
+          <SlackTab />
+        </div>
       </Section>
     </Page>
   );

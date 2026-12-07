@@ -101,8 +101,9 @@ import { accountLine, needsSignIn } from "./sign-ins";
 
 const crumbs = [{ label: "Connectors", to: paths.data() }];
 // The kit's grid widens every column to its widest one, so the sync history
-// gives all four the same width: together they fill the panel at 1440px.
-const COL = 170;
+// gives all four the same width: together they fill the panel at 1440px,
+// beside the Connectors panel.
+const COL = 120;
 
 // What a connector's settings say, never its credential: one connected by
 // signing in says whose access it reads with instead, and for GitHub where
@@ -702,43 +703,42 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
               tone="danger"
               title={`The last sync failed${current.finishedAt ? ` ${formatRelative(current.finishedAt)}` : ""}`}
               text={<span className="dc-error-text">{current.error}</span>}
-              action={
-                <span className="dc-callout-actions">
-                  {manage && !pushed && !gated && (
-                    <Button
-                      size="sm"
-                      icon={RefreshCw}
-                      pending={action.pending}
-                      disabled={live}
-                      onClick={() =>
-                        action.run(
-                          () => syncConnector(id, c.id, "connection"),
-                          "Sync queued",
-                        )
-                      }
-                    >
-                      Sync now
-                    </Button>
-                  )}
-                  {manage && isKnownKind(c.kind) && (
-                    <Button
-                      size="sm"
-                      icon={Pencil}
-                      onClick={() => setEditing("settings")}
-                    >
-                      Edit connection
-                    </Button>
-                  )}
+            >
+              <span className="dc-callout-actions">
+                {manage && !pushed && !gated && (
                   <Button
                     size="sm"
-                    variant="ghost"
-                    onClick={() => setShownSync(current.id)}
+                    icon={RefreshCw}
+                    pending={action.pending}
+                    disabled={live}
+                    onClick={() =>
+                      action.run(
+                        () => syncConnector(id, c.id, "connection"),
+                        "Sync queued",
+                      )
+                    }
                   >
-                    Details
+                    Sync now
                   </Button>
-                </span>
-              }
-            />
+                )}
+                {manage && isKnownKind(c.kind) && (
+                  <Button
+                    size="sm"
+                    icon={Pencil}
+                    onClick={() => setEditing("settings")}
+                  >
+                    Edit connection
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setShownSync(current.id)}
+                >
+                  Sync details
+                </Button>
+              </span>
+            </Callout>
           </div>
         )}
       <div className="dc-connection-grid">

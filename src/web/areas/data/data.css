@@ -876,13 +876,17 @@
   margin-top: var(--hf-space-3);
 }
 
-/* Kinds to add (connect-data.tsx KindTile): a tile each, its logo, name and
-   what it reads, a Pro tag and how many the workspace has. The overview's
-   are compact: logo and name. A tile lights up as a row does. */
+/* Kinds to add (connect-data.tsx KindTile): a tile each, its logo, name,
+   what it reads and how many the workspace has, and a Pro tag at its end.
+   The overview's are compact: no description. A tile lights up as a row
+   does. */
 .dc-tiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
   gap: var(--hf-space-2);
+}
+.dc-tiles {
+  grid-auto-rows: 1fr;
 }
 .dc-tiles--compact {
   grid-template-columns: repeat(auto-fill, minmax(min(190px, 100%), 1fr));
@@ -893,7 +897,7 @@
 }
 .dc-tile {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start;
   gap: 4px 12px;
   width: 100%;
@@ -943,18 +947,9 @@
 }
 .dc-tile-tags {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  grid-column: 2;
-}
-.dc-tile--compact .dc-tile-tags {
-  grid-column: auto;
+  grid-column: 3;
   grid-row: 1;
-  grid-column-start: 3;
-}
-.dc-tile--compact {
-  grid-template-columns: auto minmax(0, 1fr) auto;
 }
 .dc-tile-count {
   color: var(--hf-muted);
@@ -1015,7 +1010,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  flex: none;
+  margin-top: var(--hf-space-2);
 }
 .dc-sync-detail-error {
   display: grid;
@@ -1132,4 +1127,11 @@
 .dx-none.is-over {
   outline: 1.5px dashed var(--hf-accent);
   outline-offset: 4px;
+}
+
+/* Founder in Slack (../workspace/slack.tsx): its panels, a step apart, as
+   on a settings page. */
+.dc-slack-app {
+  display: grid;
+  gap: var(--hf-space-2);
 }

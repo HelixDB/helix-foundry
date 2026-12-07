@@ -139,7 +139,10 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
   // How each ontology's current version reads it, when it is a table file.
   const mappings = useFileMappings(d ?? { id: documentId }),
     mappedBy = mappings.filter((m) => m.mapping?.kind === "mapped");
-  const crumbs = [{ label: "Connectors", to: paths.data() }];
+  const crumbs = [
+    { label: "Connectors", to: paths.data() },
+    { label: "Documents", to: paths.dataDocuments() },
+  ];
   if (doc.isPending)
     return (
       <Page>
@@ -159,7 +162,9 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
               : "Couldn’t load this document"
           }
           text={doc.error?.message}
-          action={<ButtonLink to={paths.data()}>Back to Connectors</ButtonLink>}
+          action={
+            <ButtonLink to={paths.dataDocuments()}>Back to Documents</ButtonLink>
+          }
         />
       </Page>
     );
@@ -204,7 +209,7 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
       await deleteDocument(id, d.id);
       await documentsChanged(qc, id);
       notify(`Deleted ${d.name}.`);
-      navigate(paths.data());
+      navigate(paths.dataDocuments());
     } catch (e) {
       notify((e as Error).message, true);
       setDeleting(false);

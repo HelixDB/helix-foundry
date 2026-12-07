@@ -91,13 +91,11 @@ export function KindTile({
             {catalogDescription(entry, OVER_HTTP)}
           </span>
         )}
+        {count > 0 && <span className="dc-tile-count">{count} connected</span>}
       </span>
-      {(!entry.available || count > 0) && (
+      {!entry.available && (
         <span className="dc-tile-tags">
-          {!entry.available && <Tag tone="info">Pro</Tag>}
-          {count > 0 && (
-            <span className="dc-tile-count">{count} connected</span>
-          )}
+          <Tag tone="info">Pro</Tag>
         </span>
       )}
     </>

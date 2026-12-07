@@ -259,7 +259,7 @@ export function ConnectionsGrid({
         {
           key: "nameText",
           label: "Name",
-          width: 220,
+          width: 190,
           render: (c) => (
             <span className="dt-grid-name">
               <SourceLogo source={c.kind} size={18} />
@@ -274,11 +274,11 @@ export function ConnectionsGrid({
             </span>
           ),
         },
-        { key: "kindText", label: "Kind", width: 140 },
+        { key: "kindText", label: "Kind", width: 120 },
         {
           key: "statusText",
           label: "Status",
-          width: 130,
+          width: 110,
           render: (c) => {
             const b = connectorBadge(c);
             return (
@@ -294,18 +294,18 @@ export function ConnectionsGrid({
             );
           },
         },
-        { key: "tableCount", label: "Tables", width: 80, type: "integer" },
+        { key: "tableCount", label: "Tables", width: 90, type: "integer" },
         {
           key: "records",
           label: "Records",
-          width: 110,
+          width: 100,
           type: "integer",
           render: (c) => number(c.records),
         },
         {
           key: "syncedAt",
           label: "Last synced",
-          width: 130,
+          width: 120,
           type: "timestamp",
           render: (c) =>
             c.syncedAt ? (
@@ -319,7 +319,7 @@ export function ConnectionsGrid({
         {
           key: "createdAt",
           label: "Created",
-          width: 130,
+          width: 110,
           type: "timestamp",
           render: (c) =>
             c.createdAt ? (
