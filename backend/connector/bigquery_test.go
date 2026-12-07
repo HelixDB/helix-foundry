@@ -665,6 +665,27 @@ func TestBigQueryDiscover(t *testing.T) {
 		}
 	})
 
+	t.Run("fails rather than find no table", func(t *testing.T) {
+		for settings, want := range map[string]string{
+			`{}`:                      "the service account can read no table in project acme-foundry; it can see no dataset: grant it BigQuery Data Viewer",
+			`{"datasets":["secret"]}`: "the service account can read no table in project acme-foundry; secret: BigQuery: Access Denied",
+			`{"datasets":["empty"]}`:  "the service account can read no table in project acme-foundry; the datasets hold no table",
+		} {
+			f := newBigQueryFake(t)
+			f.datasets["empty"] = map[string]*bqTable{}
+			if settings == `{}` {
+				delete(f.datasets, "empty")
+			}
+			f.failures["`secret`.INFORMATION_SCHEMA"] = bqError(http.StatusForbidden, "accessDenied", "Access Denied: Dataset acme-foundry:secret")
+			kind := f.serve()
+			src := bigquerySource(t, kind, settings)
+			src.ForSync = true
+			if _, err := kind.Discover(ctx, src); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("Discover(%s) = %v, want %q", settings, err, want)
+			}
+		}
+	})
+
 	t.Run("words what the project, key or settings need", func(t *testing.T) {
 		for name, tc := range map[string]struct {
 			fail     func() (int, string)

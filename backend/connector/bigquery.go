@@ -835,6 +835,17 @@ func (k *bigqueryKind) Discover(ctx context.Context, src Source) (Discovery, err
 			d.Unavailable = append(d.Unavailable, Unavailable{Name: ds.name, Reason: ds.unavailable})
 		}
 	}
+	// No table at all is access lost, or nothing yet to read: a sync that
+	// took it would publish every table empty, so it fails instead.
+	if len(d.Tables) == 0 {
+		why := "the datasets hold no table"
+		if len(datasets) == 0 {
+			why = "it can see no dataset: grant it BigQuery Data Viewer (roles/bigquery.dataViewer) on the datasets to read"
+		} else if len(d.Unavailable) > 0 {
+			why = d.Unavailable[0].Name + ": " + d.Unavailable[0].Reason
+		}
+		return Discovery{}, refused(nil, "the service account can read no table in project %s; %s", s.Project, why)
+	}
 	if !src.ForSync {
 		if d.Warnings, err = c.warnings(ctx, &d, extra); err != nil {
 			return Discovery{}, err
