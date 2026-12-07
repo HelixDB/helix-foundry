@@ -326,7 +326,9 @@ const LINKABLE = new RegExp(
       `/explore(?:/${SEG}(?:/records|/entities/${SEG})?)?`,
       `/ask(?:/${SEG})?`,
       `/dashboards(?:/${SEG})?`,
-      `/agents(?:/${SEG}(?:/runs/${SEG})?)?`,
+      // Agents were workflows and automations before: older threads, and
+      // a backend before the rename, still name them so (inAppPath renames).
+      `/(?:agents|workflows|automations)(?:/${SEG}(?:/runs/${SEG})?)?`,
       `/data(?:/documents(?:/${SEG})?|/connections/${SEG}|/databases|/applications|/slack|/new(?:/[a-z][a-z0-9_]{0,31})?)?`,
       "/settings(?:/(?:ai|members|access|billing|enrichment))?",
     ].join("|") +
@@ -336,7 +338,7 @@ const LINKABLE = new RegExp(
 // whose page is /data/new/<kind>).
 const KIND = /^[a-z][a-z0-9_]{0,31}$/;
 const CANDIDATE =
-  /https?:\/\/[^\s<>"'`]+|(?<![\w/])\/(?:ontology|explore|ask|dashboards|agents|data|settings)(?:[/?#][^\s<>"'`]*)?/g;
+  /https?:\/\/[^\s<>"'`]+|(?<![\w/])\/(?:ontology|explore|ask|dashboards|agents|workflows|automations|data|settings)(?:[/?#][^\s<>"'`]*)?/g;
 const TRAILING = /[.,;:!?)\]'"]+$/;
 
 /**
@@ -350,11 +352,13 @@ const TRAILING = /[.,;:!?)\]'"]+$/;
  * @example
  * inAppPath(new URL("https://f.example/explore/o_1?load=l_2&workspace=w")); // "/explore/o_1?load=l_2"
  * inAppPath(new URL("https://f.example/data?add=slack&workspace=w")); // "/data/new/slack"
+ * inAppPath(new URL("https://f.example/workflows/aut_1")); // "/agents/aut_1"
  * inAppPath(new URL("https://f.example/ontology/sample")); // undefined
  */
 export function inAppPath(url: URL): string | undefined {
-  const path = url.pathname.replace(/(.)\/$/, "$1");
-  if (!LINKABLE.test(path)) return undefined;
+  const named = url.pathname.replace(/(.)\/$/, "$1");
+  if (!LINKABLE.test(named)) return undefined;
+  const path = named.replace(/^\/(?:workflows|automations)(?=\/|$)/, "/agents");
   const q = new URLSearchParams(),
     load = url.searchParams.get("load") ?? "",
     add = url.searchParams.get("add") ?? "";

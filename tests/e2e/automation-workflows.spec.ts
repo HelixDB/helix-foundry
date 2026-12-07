@@ -126,7 +126,7 @@ test("a workflow that reads an ontology records each run in one use case, which 
   );
   const origin = page
     .getByRole("note")
-    .filter({ hasText: "Made by the agent" });
+    .filter({ hasText: "Made by the Foundry agent" });
   await expect(origin).toContainText("Invoice check");
   await expect(
     page.getByRole("list", { name: "Recorded calls" }).getByRole("article"),
@@ -185,7 +185,7 @@ test("a workflow that reads an ontology records each run in one use case, which 
     new RegExp(`/ontology/ont_acme_contracts/usage/${made[0]!.id}$`),
   );
   await expect(
-    page.getByRole("note").filter({ hasText: "Made by the agent" }),
+    page.getByRole("note").filter({ hasText: "Made by the Foundry agent" }),
   ).toContainText("It goes only once the agent is deleted.");
   // Only Foundry starts its runs, and it isn't deleted while its automation is.
   await expect(page.getByRole("button", { name: "Delete" })).toHaveCount(0);
@@ -193,7 +193,7 @@ test("a workflow that reads an ontology records each run in one use case, which 
     0,
   );
   const runs = page.getByRole("list", { name: "Runs", exact: true });
-  await expect(runs.getByText(/Agent: Invoice check/)).toHaveCount(2);
+  await expect(runs.getByText(/Foundry agent: Invoice check/)).toHaveCount(2);
   const refused = await page.request.delete(`/papi${W}/${made[0]!.id}`, {
     headers: {
       origin: new URL(page.url()).origin,
@@ -213,10 +213,12 @@ test("a workflow that reads an ontology records each run in one use case, which 
   await page.goto("/ontology/ont_acme_contracts/usage");
   const insights = page.getByRole("region", { name: "Insights" });
   await insights.getByRole("combobox", { name: "Started by" }).click();
-  await page.getByRole("option", { name: /^Agent: Invoice check/ }).click();
+  await page
+    .getByRole("option", { name: /^Foundry agent: Invoice check/ })
+    .click();
   await expect(
     insights.getByRole("combobox", { name: "Started by" }),
-  ).toContainText("Agent: Invoice check");
+  ).toContainText("Foundry agent: Invoice check");
   await expect(
     insights.getByRole("group", { name: "Metrics" }).getByRole("button", {
       name: /^Runs/,
@@ -227,7 +229,7 @@ test("a workflow that reads an ontology records each run in one use case, which 
   await mock.pruneRun(id, first);
   await page.goto(workflowRun);
   await expect(
-    page.getByRole("note").filter({ hasText: "Made by the agent" }),
+    page.getByRole("note").filter({ hasText: "Made by the Foundry agent" }),
   ).toContainText(
     "this run records one of its runs, which the agent no longer keeps.",
   );
@@ -245,7 +247,9 @@ test("a workflow that reads an ontology records each run in one use case, which 
   expect(res.status()).toBe(200);
   await page.goto(`/ontology/ont_acme_contracts/usage/${made[0]!.id}`);
   await expect(
-    page.getByRole("note").filter({ hasText: "Made by a deleted agent" }),
+    page
+      .getByRole("note")
+      .filter({ hasText: "Made by a deleted Foundry agent" }),
   ).toContainText("it keeps the runs it recorded as history.");
   await expect(runs.getByRole("listitem")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Delete" })).toBeVisible();

@@ -495,7 +495,7 @@ test("widening the shared bot to the whole workspace asks first", async ({
   ).toHaveCount(0);
   // Settings › Access says its key's sources don't limit it now.
   await page.goto("/settings/access");
-  await page.getByRole("tab", { name: "Agents" }).click();
+  await page.getByRole("tab", { name: "Agent keys" }).click();
   await expect(
     page.getByRole("listitem", { name: "Slack bot (Acme Slack)" }),
   ).toContainText(
@@ -511,7 +511,7 @@ test("a link to a revoked key's sources says so", async ({ page }) => {
   await page.goto("/settings/access?principal=service_credential:sc_gone");
   await expect(page.getByText("That agent key was revoked.")).toBeVisible();
   await expect(page).toHaveURL(/\/settings\/access$/);
-  await expect(page.getByRole("tab", { name: "Agents" })).toHaveAttribute(
+  await expect(page.getByRole("tab", { name: "Agent keys" })).toHaveAttribute(
     "aria-selected",
     "true",
   );

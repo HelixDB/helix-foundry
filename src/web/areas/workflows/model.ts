@@ -793,10 +793,10 @@ export const starterKey = (s?: Starter) =>
  * started runs.
  *
  *   automationLabel({ automationId: "a", name: "Weekly digest", deleted: true })
- *   // "Agent: Weekly digest (deleted)"
+ *   // "Foundry agent: Weekly digest (deleted)"
  */
 export const automationLabel = (a: FoundryWorkflowAutomation) =>
-  `Agent: ${a.name || "unnamed"}${a.deleted ? " (deleted)" : ""}`;
+  `Foundry agent: ${a.name || "unnamed"}${a.deleted ? " (deleted)" : ""}`;
 
 /** A starter as the pages name it: a workflow, else as starterLabel names a principal. */
 export const starterText = (

@@ -173,6 +173,10 @@ describe("inAppPath", () => {
     ["/agents", "/agents"],
     ["/agents/aut_1", "/agents/aut_1"],
     ["/agents/aut_1/runs/run_2?x=1", "/agents/aut_1/runs/run_2"],
+    // Agents' names before the rename, which older threads hold.
+    ["/workflows/aut_1?workspace=ws_9", "/agents/aut_1"],
+    ["/automations/aut_1/runs/run_2", "/agents/aut_1/runs/run_2"],
+    ["/workflows", "/agents"],
     ["/ontology/ont_1/usage", "/ontology/ont_1/usage"],
     ["/ontology/ont_1/usage/wf_1?tab=runs", "/ontology/ont_1/usage/wf_1"],
     [
@@ -192,8 +196,8 @@ describe("inAppPath", () => {
     "/dashboards/dash_1/x",
     "/agents/new",
     "/agents/aut_1/edit",
-    "/workflows/aut_1",
-    "/automations/aut_1",
+    "/workflows/new",
+    "/automations/aut_1/edit",
     "/ontology/ont_1/workflows",
     "/ontology/ont_1/usage/wf_1/x",
     "/share/hxd_token",

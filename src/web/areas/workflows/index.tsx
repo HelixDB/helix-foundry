@@ -157,14 +157,15 @@ function MadeBy({
       <Zap size={14} aria-hidden />
       {a.deleted ? (
         <span>
-          Made by a deleted agent, {a.name ? <q>{a.name}</q> : "unnamed"}:{" "}
+          Made by a deleted Foundry agent,{" "}
+          {a.name ? <q>{a.name}</q> : "unnamed"}:{" "}
           {runId
             ? "this run records one of its runs."
             : "it keeps the runs it recorded as history."}
         </span>
       ) : (
         <span>
-          Made by the agent{" "}
+          Made by the Foundry agent{" "}
           <Link to={paths.automation(a.automationId)}>
             {a.name || "unnamed"}
           </Link>
@@ -358,8 +359,8 @@ export function WorkflowsPage() {
                         {w.automation ? (
                           <span className="on-cell-text on-muted">
                             {w.automation.deleted
-                              ? "From a deleted agent"
-                              : "An agent’s runs"}
+                              ? "From a deleted Foundry agent"
+                              : "A Foundry agent’s runs"}
                           </span>
                         ) : (
                           w.description && (

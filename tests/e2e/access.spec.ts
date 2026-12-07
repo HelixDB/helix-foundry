@@ -113,7 +113,7 @@ test("an agent's key reads the ontologies its sources cover", async ({
   await signIn(page);
   await uploadAndLoadContract(page);
   await page.goto("/settings/access");
-  await expect(page.getByRole("tab", { name: "Agents" })).toHaveAttribute(
+  await expect(page.getByRole("tab", { name: "Agent keys" })).toHaveAttribute(
     "aria-selected",
     "true",
   );

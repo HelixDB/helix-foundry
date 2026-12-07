@@ -125,7 +125,8 @@ import { slackQuery } from "./slack-api";
 
 type Tab = "agents" | "people" | "teams" | "ontologies" | "sources";
 const TABS: { id: Tab; label: string }[] = [
-  { id: "agents", label: "Agents" },
+  // Outside agents' Helix MCP keys, apart from Foundry's own agents.
+  { id: "agents", label: "Agent keys" },
   { id: "people", label: "People" },
   { id: "teams", label: "Teams" },
   { id: "ontologies", label: "Ontologies" },
@@ -874,7 +875,7 @@ function AgentsPanel({
   return (
     <>
       <Panel
-        title="Agents"
+        title="Agent keys"
         subtitle="Keys your agents use through the Helix MCP. A key reads and asks only the ontologies its sources cover."
         actions={
           <Button
