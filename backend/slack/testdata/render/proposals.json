@@ -74,6 +74,57 @@
       ]
     }
   ],
+  "proposal of an agent's run": [
+    {
+      "text": "Run an agent now",
+      "blocks": [
+        {
+          "type": "header",
+          "text": {
+            "type": "plain_text",
+            "text": "Run an agent now",
+            "emoji": true
+          }
+        },
+        {
+          "type": "actions",
+          "elements": [
+            {
+              "type": "button",
+              "action_id": "foundry.review",
+              "text": {
+                "type": "plain_text",
+                "text": "Review",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\",\"h\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}",
+              "style": "primary"
+            },
+            {
+              "type": "button",
+              "action_id": "foundry.dismiss",
+              "text": {
+                "type": "plain_text",
+                "text": "Dismiss",
+                "emoji": true
+              },
+              "value": "{\"a\":\"01JBACTXN0000000000000000A\"}"
+            }
+          ]
+        },
+        {
+          "type": "context",
+          "elements": [
+            {
+              "type": "mrkdwn",
+              "text": "Proposed for \u003c@U0ADA0001\u003e. An owner or admin reviews and runs it as themselves.",
+              "verbatim": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
   "proposal open": [
     {
       "text": "Load a version",
