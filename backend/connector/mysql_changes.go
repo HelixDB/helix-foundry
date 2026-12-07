@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -142,7 +143,7 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 		case !seen || old.Column != column:
 			w.Reset(t.Name, "cursor column changed")
 		default:
-			if err := mysqlReadPastCursor(ctx, conn, t.Name, columns[t.Name], column, kind, old.After, w); err != nil {
+			if err := mysqlReadPastCursor(ctx, conn, s.Database, t.Name, columns[t.Name], col, kind, old.After, w); err != nil {
 				return nil, err
 			}
 		}
@@ -150,20 +151,20 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 	return json.Marshal(next)
 }
 
-func mysqlReadPastCursor(ctx context.Context, conn *sql.Conn, table string, columns []mysqlColumn, column, kind, after string, w ChangeWriter) error {
-	names := make([]string, len(columns))
-	for i, c := range columns {
-		names[i] = c.Name
-	}
-	query := mysqlRowSelect(table, names) + " WHERE " + mysqlIdentifier(column)
+// mysqlReadPastCursor reads the rows whose cursor column moved past after, a
+// page at a time in the order of the column and then the table's unique key;
+// a table without one is read in one query.
+func mysqlReadPastCursor(ctx context.Context, conn *sql.Conn, database, table string, columns []mysqlColumn,
+	cursor mysqlColumn, kind, after string, w ChangeWriter) error {
+	where := mysqlIdentifier(cursor.Name)
 	var args []any
 	switch {
 	case kind == mysqlCursorDate:
-		query, args = query+" >= DATE(?)", []any{after}
+		where, args = where+" >= DATE(?)", []any{after}
 	case kind == mysqlCursorTime:
-		query, args = query+" > ?", []any{after}
+		where, args = where+" > ?", []any{after}
 	case after == "":
-		query += " IS NOT NULL"
+		where += " IS NOT NULL"
 	default:
 		// Integers bind as integers: MySQL compares an integer with a string as doubles, which lose large ids.
 		if v, err := strconv.ParseInt(after, 10, 64); err == nil {
@@ -174,15 +175,26 @@ func mysqlReadPastCursor(ctx context.Context, conn *sql.Conn, table string, colu
 			w.Reset(table, "cursor unreadable")
 			return nil
 		}
-		query += " > ?"
+		where += " > ?"
 	}
-	if err := sqlRows(ctx, conn, query, args, func(r *sql.Rows) error {
-		var row []byte
-		if err := r.Scan(&row); err != nil {
-			return err
-		}
-		return w.UpsertJSON(table, row)
-	}); err != nil {
+	key, err := mysqlPageKey(ctx, conn, database, table, columns)
+	if err != nil {
+		return connectFailure(err)
+	}
+	upsert := func(row []byte) error { return w.UpsertJSON(table, row) }
+	if key == nil {
+		err = sqlRows(ctx, conn, mysqlRowSelect(table, mysqlColumnNames(columns))+" WHERE "+where, args, func(r *sql.Rows) error {
+			var row []byte
+			if err := r.Scan(&row); err != nil {
+				return err
+			}
+			return upsert(row)
+		})
+	} else {
+		by := append([]mysqlColumn{cursor}, slices.DeleteFunc(key, func(c mysqlColumn) bool { return c.Name == cursor.Name })...)
+		err = mysqlPages(ctx, conn, table, mysqlColumnNames(columns), by, where, args, upsert)
+	}
+	if err != nil {
 		return fmt.Errorf("read changed rows of %s: %w", table, err)
 	}
 	return nil

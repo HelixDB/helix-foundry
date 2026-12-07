@@ -191,7 +191,7 @@ func (k *mysqlKind) Hint(string) string { return "password set" }
 func (k *mysqlKind) Target(settings json.RawMessage) (string, error) { return databaseTarget(settings) }
 
 // Sync copies one table from a consistent snapshot, with MySQL encoding each
-// row as a JSON object.
+// row as a JSON object, a page at a time by the table's unique key.
 func (k *mysqlKind) Sync(ctx context.Context, src Source, table Table, w RowWriter) (Table, error) {
 	return table, k.copyRows(ctx, src, table.Name, w)
 }
@@ -208,20 +208,16 @@ func (k *mysqlKind) copyRows(ctx context.Context, src Source, table string, w Ro
 		return connectFailure(err)
 	}
 	defer conn.Close()
-	var columns []string
-	if err := sqlRows(ctx, conn, `SELECT COLUMN_NAME FROM information_schema.COLUMNS
-WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION`, []any{s.Database, table}, func(r *sql.Rows) error {
-		var name string
-		if err := r.Scan(&name); err != nil {
-			return err
-		}
-		columns = append(columns, name)
-		return nil
-	}); err != nil {
+	columns, err := mysqlColumnsOf(ctx, conn, s.Database, []string{table})
+	if err != nil {
 		return connectFailure(err)
 	}
-	if len(columns) == 0 {
+	if len(columns[table]) == 0 {
 		return invalid("table %q is not in this database, or the user cannot read it", table)
+	}
+	key, err := mysqlPageKey(ctx, conn, s.Database, table, columns[table])
+	if err != nil {
+		return connectFailure(err)
 	}
 	if _, err := conn.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"); err != nil {
 		return connectFailure(err)
@@ -230,24 +226,32 @@ WHERE TABLE_SCHEMA=? AND TABLE_NAME=? ORDER BY ORDINAL_POSITION`, []any{s.Databa
 		return connectFailure(err)
 	}
 	defer func() { _, _ = conn.ExecContext(context.Background(), "ROLLBACK") }() // ends the read-only snapshot
-	return sqlRows(ctx, conn, mysqlRowSelect(table, columns), nil,
-		func(r *sql.Rows) error {
+	names := mysqlColumnNames(columns[table])
+	if key == nil {
+		// No unique key to page by: one read, which a server's result cap may refuse.
+		return sqlRows(ctx, conn, mysqlRowSelect(table, names), nil, func(r *sql.Rows) error {
 			var row []byte
 			if err := r.Scan(&row); err != nil {
 				return err
 			}
 			return w.WriteJSON(row)
 		})
+	}
+	return mysqlPages(ctx, conn, table, names, key, "", nil, w.WriteJSON)
 }
 
 // mysqlRowSelect reads each row of table as MySQL encodes it in JSON. Change
 // reads fetch rows with it too, so a row's bytes match its full read.
 func mysqlRowSelect(table string, columns []string) string {
-	pairs := make([]string, len(columns))
+	return "SELECT " + mysqlRowObject(columns) + " FROM " + mysqlIdentifier(table)
+}
+
+func mysqlColumnNames(columns []mysqlColumn) []string {
+	names := make([]string, len(columns))
 	for i, c := range columns {
-		pairs[i] = "'" + strings.ReplaceAll(strings.ReplaceAll(c, `\`, `\\`), "'", `\'`) + "', " + mysqlIdentifier(c)
+		names[i] = c.Name
 	}
-	return "SELECT JSON_OBJECT(" + strings.Join(pairs, ", ") + ") FROM " + mysqlIdentifier(table)
+	return names
 }
 
 func mysqlIdentifier(name string) string { return "`" + strings.ReplaceAll(name, "`", "``") + "`" }
