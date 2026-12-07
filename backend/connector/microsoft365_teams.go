@@ -313,7 +313,7 @@ func (c *m365Client) discoverTeams(ctx context.Context) ([]string, error) {
 	case len(l.teams) == 0:
 		return []string{"The " + m365TeamsApp + " app is in no team yet: upload its Teams package and add it to each team to read, then test again"}, nil
 	case len(l.notIn) > 0:
-		warnings = append(warnings, fmt.Sprintf("The %s app isn't in %s: add it to each team to read (the team's ⋯ › Manage team › Apps), then test again",
+		warnings = append(warnings, fmt.Sprintf("The %s app isn't in %s: add it to each team to read (the team's ••• › Manage team › Apps), then test again",
 			m365TeamsApp, m365Named(l.notIn, "team", "teams")))
 	}
 	var silent, closed []string
