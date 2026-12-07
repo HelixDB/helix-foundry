@@ -1,15 +1,18 @@
 import {
   Suspense,
   lazy,
+  useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
+  type FocusEvent,
+  type PointerEvent,
   type ReactNode,
 } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { PanelRight, Search, Settings, X } from "lucide-react";
-import { SkeletonText, cx, useStoredState } from "../kit";
-import { paths } from "../paths";
+import { PanelRight, Search, X } from "lucide-react";
+import { SkeletonText, cx, useMedia, useStoredState } from "../kit";
 import {
   canManage,
   useWorkspace,
@@ -28,9 +31,17 @@ import {
   navSection,
   onboardingNav,
   primaryNav,
+  secondaryNav,
   sectionSidebars,
   type NavItem,
 } from "./nav";
+import {
+  intentDelay,
+  previewIntent,
+  shownPreview,
+  type PreviewCue,
+  type PreviewIntent,
+} from "./page-preview-model";
 import { useShell } from "./context";
 import { ChromeBoundary } from "./ErrorBoundary";
 import {
@@ -57,6 +68,93 @@ const JobDock = lazy(() =>
 const ReviewNudge = lazy(() =>
   import("../areas/reviews/nudge").then((m) => ({ default: m.ReviewNudge })),
 );
+// A section's page preview (page-preview.tsx), loaded once a pointer or the
+// focus rests on a section's link.
+const loadPreview = () => import("./page-preview"),
+  PagePreview = lazy(loadPreview);
+
+/** What a section's link does for its page preview. */
+type PreviewBindings = {
+  onPointerEnter: (e: PointerEvent<HTMLElement>) => void;
+  onPointerLeave: () => void;
+  onPointerDown: () => void;
+  onFocus: (e: FocusEvent<HTMLElement>) => void;
+  onBlur: () => void;
+};
+
+/**
+ * The sidebar's page previews: resting on a section's link, the pointer
+ * (a mouse's or a pen's) or the keyboard's focus opens its preview after a
+ * moment, beside the link; once one is open, another link switches at once.
+ * Leaving the link and the card closes it, after a moment for the pointer
+ * to reach the card; so do Escape, a press on a link and a navigation. Only
+ * where a pointer hovers finely (`enabled`: not on a touch screen, in the
+ * phone's drawer or while onboarding). Every section previews, the one open
+ * too: its link may open another page of it (a new chat, the overview).
+ */
+function usePagePreviews(enabled: boolean) {
+  const [intent, cue] = useReducer(
+      (s: PreviewIntent<NavItem>, c: PreviewCue<NavItem>) =>
+        previewIntent(s, c),
+      { at: "idle" },
+    ),
+    [anchor, setAnchor] = useState<HTMLElement | null>(null),
+    { pathname } = useLocation(),
+    shown = enabled ? shownPreview(intent) : null,
+    open = !!shown;
+  useEffect(() => {
+    const ms = intentDelay(intent);
+    if (ms === null) return;
+    const timer = setTimeout(() => cue({ type: "elapsed" }), ms);
+    return () => clearTimeout(timer);
+  }, [intent]);
+  // Its code loads while the pointer rests, so it opens drawn.
+  useEffect(() => {
+    if (intent.at === "waiting") void loadPreview();
+  }, [intent.at]);
+  useEffect(() => cue({ type: "close" }), [pathname, enabled]);
+  useEffect(() => {
+    if (!open) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") cue({ type: "close" });
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [open]);
+  const enter = (n: NavItem, el: HTMLElement) => {
+    setAnchor(el);
+    cue({ type: "enter", key: n });
+  };
+  const bind = (n: NavItem): PreviewBindings | undefined =>
+    enabled
+      ? {
+          onPointerEnter: (e) => {
+            if (e.pointerType !== "touch") enter(n, e.currentTarget);
+          },
+          onPointerLeave: () => cue({ type: "leave" }),
+          onPointerDown: () => cue({ type: "close" }),
+          onFocus: (e) => {
+            if (e.currentTarget.matches(":focus-visible"))
+              enter(n, e.currentTarget);
+          },
+          onBlur: () => cue({ type: "leave" }),
+        }
+      : undefined;
+  const card = shown && anchor && (
+    <ChromeBoundary name="Page preview" fallback={null}>
+      <Suspense fallback={null}>
+        <PagePreview
+          item={shown}
+          anchor={anchor}
+          onHold={() => cue({ type: "hold" })}
+          onLeave={() => cue({ type: "leave" })}
+          onOpen={() => cue({ type: "close" })}
+        />
+      </Suspense>
+    </ChromeBoundary>
+  );
+  return { bind, card };
+}
 
 /**
  * The jobs this browser follows, then the nudge to the load with the most
@@ -99,26 +197,31 @@ function HelixMark() {
   );
 }
 
+// A section's link. In the rail its name is hidden but still names it, and
+// its page preview (else its title) shows the name.
 function NavLink({
   n,
   active,
   current,
   rail,
   onNavigate,
+  preview,
 }: {
   n: NavItem;
   active: boolean;
   current: boolean;
   rail: boolean;
   onNavigate?: () => void;
+  preview?: PreviewBindings;
 }) {
   return (
     <Link
       to={n.to}
       onClick={onNavigate}
       className={cx("hf-nav-link", active && "is-active")}
-      title={rail ? n.label : undefined}
+      title={rail && !preview ? n.label : undefined}
       aria-current={current ? "page" : undefined}
+      {...preview}
     >
       <n.icon size={17} aria-hidden />
       <span className="hf-nav-text">{n.label}</span>
@@ -131,12 +234,14 @@ function NavLinks({
   label,
   rail,
   onNavigate,
+  preview,
 }: {
   items: NavItem[];
   label: string;
   rail: boolean;
   // Closes the mobile drawer, also when a link opens the page already shown.
   onNavigate?: () => void;
+  preview: (n: NavItem) => PreviewBindings | undefined;
 }) {
   const { pathname } = useLocation(),
     section = navSection(activeSection(pathname));
@@ -153,6 +258,7 @@ function NavLinks({
               current={active && (pathname === n.to || !children.length)}
               rail={rail}
               onNavigate={onNavigate}
+              preview={preview(n)}
             />
             {active && !!children.length && (
               <ul className="hf-subnav">
@@ -263,9 +369,11 @@ function SectionSplit({
  * phone's drawer. They are one column of rows, each an icon in a 36px slot
  * on the rail's centre line and its name after it, so going between them
  * eases the width and fades the names while every icon stays put; in the
- * rail the names are hidden but still name each row (and its tooltip, its
- * title). Top to bottom: the mark, the drawer's close button, the
- * workspace, search, the sections, what the open section shows under them
+ * rail the names are hidden but still name each row (and show in its page
+ * preview, else its tooltip, its title). A section's link previews its
+ * page (usePagePreviews). Top to bottom: the mark, the drawer's close
+ * button, the workspace, search, the sections, what the open section shows
+ * under them
  * (Ask's threads, labelled only), then the jobs this browser follows
  * (labelled only: the section's sidebar has them beside the rail), then the
  * foot, held to the bottom: Founder's dock (a column's icon, as Founder's
@@ -300,7 +408,9 @@ export function Sidebar({
     shown = navSection(section),
     full = !onboarding && !grantee,
     open = onboarding || rail ? undefined : section && sectionSidebars[section],
-    extra = open && (!open.shows || open.shows(pathname)) ? open : undefined;
+    extra = open && (!open.shows || open.shows(pathname)) ? open : undefined,
+    hovers = useMedia("(hover: hover) and (pointer: fine)"),
+    previews = usePagePreviews(hovers && !onClose && !onboarding);
   const close = onClose && (
     <button
       type="button"
@@ -360,6 +470,7 @@ export function Sidebar({
           label="Workspace"
           rail={rail}
           onNavigate={onClose}
+          preview={previews.bind}
         />
         {!extra && <div className="hf-nav-spacer" />}
       </nav>
@@ -428,28 +539,30 @@ export function Sidebar({
                   current={active}
                   rail={rail}
                   onNavigate={onClose}
+                  preview={previews.bind(n)}
                 />
               );
             })}
           </nav>
         )}
         <FeedbackButton rail={rail} />
-        {full && (
-          <Link
-            to={paths.settings()}
-            onClick={onClose}
-            className={cx("hf-nav-link", shown === "settings" && "is-active")}
-            title={rail ? "Settings" : undefined}
-            aria-current={shown === "settings" ? "page" : undefined}
-          >
-            <Settings size={17} aria-hidden />
-            <span className="hf-nav-text">Settings</span>
-          </Link>
-        )}
+        {full &&
+          secondaryNav.map((n) => (
+            <NavLink
+              key={n.id}
+              n={n}
+              active={shown === n.id}
+              current={shown === n.id}
+              rail={rail}
+              onNavigate={onClose}
+              preview={previews.bind(n)}
+            />
+          ))}
         <div className="hf-account-row">
           <AccountMenu user={user} current={current} />
         </div>
       </div>
+      {previews.card}
     </div>
   );
 }
