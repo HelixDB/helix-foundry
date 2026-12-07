@@ -84,6 +84,7 @@ const databaseChoices: [ConnectorKindName, string, string][] = [
   ["mysql", "MySQL", "Import tables from your database."],
   ["sqlserver", "SQL Server", "Import tables from SQL Server or Azure SQL."],
   ["snowflake", "Snowflake", "Import tables from a Snowflake database."],
+  ["sap_hana", "SAP HANA", "Import tables from SAP HANA or SAP HANA Cloud."],
 ];
 const fileChoices: [ConnectorKindName, string, string][] = [
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket."],

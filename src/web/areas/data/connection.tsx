@@ -405,6 +405,40 @@ function details(
       },
     );
   }
+  if (config && "sapHana" in config) {
+    const h = config.sapHana,
+      cursors = Object.entries(h.cursorColumns || {});
+    items.push(
+      {
+        label: "Host",
+        value: `${h.host}${h.port ? ":" + h.port : ""}`,
+        mono: true,
+      },
+      { label: "User", value: h.user, mono: true },
+      {
+        label: "Schemas",
+        value: h.schemas?.length ? h.schemas.join(", ") : "Every schema",
+      },
+      {
+        label: "Tables",
+        value: h.tables?.length ? h.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Encryption",
+        value: h.disableTls
+          ? "No TLS"
+          : h.ca
+            ? "TLS, verified with your CA"
+            : "TLS, verified",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
   items.push({
     label: "Created",
     value: c.createdAt && formatDate(c.createdAt),

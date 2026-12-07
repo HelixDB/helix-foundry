@@ -1,6 +1,7 @@
 import {
   Braces,
   Database,
+  DatabaseZap,
   FileStack,
   FileUp,
   Globe2,
@@ -69,6 +70,7 @@ const labels: Record<string, string> = {
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
   sharepoint_server: "SharePoint Server",
+  sap_hana: "SAP HANA",
 };
 // Kinds without a logo file draw these; Microsoft's marks aren't vendored
 // (its brand guidelines license them case by case).
@@ -83,6 +85,9 @@ const generic: Record<string, LucideIcon> = {
   // Microsoft's SharePoint mark has no licence that lets Foundry draw it
   // (public/connectors/README.md), so a server stands for the farm.
   sharepoint_server: Server,
+  // SAP licenses its logo to partners only (public/connectors/README.md),
+  // so an in-memory database stands for SAP HANA.
+  sap_hana: DatabaseZap,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",
@@ -94,6 +99,8 @@ const aliases: Record<string, string> = {
   "ingestion api": "api",
   "microsoft sql server": "sqlserver",
   mssql: "sqlserver",
+  hana: "sap_hana",
+  "sap hana cloud": "sap_hana",
 };
 
 // Logos drawn for light backgrounds that have a variant for dark ones,

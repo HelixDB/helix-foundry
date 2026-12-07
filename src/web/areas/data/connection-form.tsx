@@ -35,6 +35,8 @@ import {
   hasCredential,
   hasTableChoice,
   isDatabase,
+  isHanaCloudHost,
+  SAP_HANA_PORT,
   tlsHint,
   keySummary,
   relatedTables,
@@ -182,9 +184,11 @@ export function ConnectionForm({
               ? stored.sqlserver.tables
               : "snowflake" in stored
                 ? stored.snowflake.tables
-                : "s3" in stored
-                  ? stored.s3.tables
-                  : undefined)) ||
+                : "sapHana" in stored
+                  ? stored.sapHana.tables
+                  : "s3" in stored
+                    ? stored.s3.tables
+                    : undefined)) ||
       [],
     storedKey = !!stored && "s3" in stored && "keys" in stored.s3;
   const roleOff = !setup?.principalArn;
@@ -1160,6 +1164,69 @@ export function ConnectionForm({
             </label>
           </>
         )}
+        {form.kind === "sap_hana" && (
+          <>
+            <label>
+              Host
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="…hanacloud.ondemand.com"
+                value={form.host}
+                onChange={(e) => update("host", e.target.value)}
+              />
+            </label>
+            <label>
+              Port
+              <input
+                type="number"
+                min={1}
+                max={65535}
+                autoComplete="off"
+                placeholder={SAP_HANA_PORT}
+                value={form.port}
+                onChange={(e) => update("port", e.target.value)}
+              />
+            </label>
+            <label>
+              Username
+              <input
+                required
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="FOUNDRY"
+                value={form.user}
+                onChange={(e) => update("user", e.target.value)}
+              />
+            </label>
+            <label>
+              Password
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                required={credentialRequired}
+                placeholder={
+                  editing ? "Leave blank to keep the stored password" : ""
+                }
+                {...keyFocus}
+                value={form.password}
+                onChange={(e) => update("password", e.target.value)}
+              />
+            </label>
+            <label className="span2">
+              Schemas (optional)
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="Every schema the user can read"
+                value={form.schemas}
+                onChange={(e) => update("schemas", e.target.value)}
+              />
+            </label>
+          </>
+        )}
         {form.kind === "s3" && (
           <S3Fields
             form={form}
@@ -1308,7 +1375,7 @@ export function ConnectionForm({
               />
             </label>
           ))}
-        {(!editing || database) && (
+        {(!editing || database || form.kind === "sap_hana") && (
           <details className="span2 disclosure">
             <summary>Connection options</summary>
             <div className="form-grid">
@@ -1376,6 +1443,58 @@ export function ConnectionForm({
                       </small>
                     </label>
                   )}
+                </>
+              )}
+              {form.kind === "sap_hana" && (
+                <>
+                  <label className="span2">
+                    Encryption
+                    <Select
+                      label="Encryption"
+                      value={form.tls}
+                      onChange={(v) => update("tls", v)}
+                      options={[
+                        {
+                          value: "verify",
+                          label: "Require TLS with certificate verification",
+                        },
+                        // SAP HANA Cloud takes TLS only.
+                        isHanaCloudHost(form.host)
+                          ? {
+                              value: "disable",
+                              label: "No TLS",
+                              hint: "SAP HANA Cloud takes TLS only",
+                              disabled: true,
+                            }
+                          : { value: "disable", label: "No TLS" },
+                      ]}
+                    />
+                  </label>
+                  {form.tls === "verify" && (
+                    <label className="span2">
+                      CA certificate (optional)
+                      <textarea
+                        placeholder="-----BEGIN CERTIFICATE-----"
+                        value={form.ca}
+                        onChange={(e) => update("ca", e.target.value)}
+                      />
+                    </label>
+                  )}
+                  <label className="span2">
+                    Cursor columns (optional)
+                    <textarea
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="SALES.ORDERS UPDATED_AT"
+                      value={form.cursorColumns}
+                      onChange={(e) => update("cursorColumns", e.target.value)}
+                    />
+                    <small className="muted">
+                      One <code>SCHEMA.TABLE</code> and its timestamp, date or
+                      integer column per line, set on every write: syncs read
+                      only the rows changed since the last.
+                    </small>
+                  </label>
                 </>
               )}
             </div>
@@ -1634,12 +1753,13 @@ export function ConnectionForm({
         ) : (
           <p role="alert" className="error-box">
             {error.message}
-            {database && tlsHint(error.message) && (
-              <>
-                <br />
-                {tlsHint(error.message)}
-              </>
-            )}
+            {(database || form.kind === "sap_hana") &&
+              tlsHint(error.message) && (
+                <>
+                  <br />
+                  {tlsHint(error.message)}
+                </>
+              )}
           </p>
         ))}
     </div>

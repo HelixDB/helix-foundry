@@ -12,6 +12,7 @@ import {
   KINDS,
   MAX_NAME_BYTES,
   configKind,
+  configKey,
   connectorBadge,
   atlassianSite,
   databuddyWebsites,
@@ -31,6 +32,7 @@ import {
   isDatabase,
   isEventSource,
   isGatewaySource,
+  isHanaCloudHost,
   isKnownKind,
   isLiveSync,
   keyLabel,
@@ -103,7 +105,10 @@ describe("kinds and roles", () => {
       "microsoft365",
       "events",
       "sharepoint_server",
+      "sap_hana",
     ]);
+    expect(isKnownKind("sap_hana")).toBe(true);
+    expect(isDatabase("sap_hana")).toBe(false);
     expect(isKnownKind("salesforce")).toBe(true);
     expect(isDatabase("salesforce")).toBe(false);
     expect(isKnownKind("atlassian")).toBe(true);
@@ -135,12 +140,13 @@ describe("kinds and roles", () => {
       "s3",
       "sqlserver",
       "snowflake",
+      "sap_hana",
     ]);
   });
 
   it("knows a SharePoint Server connection by its kind, and tells its gateway where to push", () => {
     expect(KINDS.filter(isGatewaySource)).toEqual(["sharepoint_server"]);
-    expect(KINDS.at(-1)).toBe("sharepoint_server");
+    expect(KINDS.at(-2)).toBe("sharepoint_server");
     expect(isGatewaySource("sharepoint")).toBe(false);
     expect(isEventSource("sharepoint_server")).toBe(false);
     const c: Connector = {
@@ -1656,6 +1662,115 @@ describe("credential forms", () => {
     expect(
       sourceSummary(connector({ kind: "snowflake", config: stored })),
     ).toBe("FOUNDRY@myorg-myaccount/ANALYTICS");
+  });
+
+  // SAP HANA's form sends its endpoint, user and password, its schemas and
+  // cursor columns parsed from text, a CA only with TLS on, and comes back
+  // without the password, under protojson's sapHana.
+  it("round-trips an SAP HANA form through its config", () => {
+    expect(emptyForm("sap_hana")).toEqual({
+      kind: "sap_hana",
+      host: "",
+      port: "443",
+      user: "",
+      password: "",
+      schemas: "",
+      tls: "verify",
+      ca: "",
+      cursorColumns: "",
+    });
+    const form = {
+      ...emptyForm("sap_hana"),
+      host: " abc.hana.prod-eu10.hanacloud.ondemand.com ",
+      user: " FOUNDRY ",
+      password: " pass ",
+      schemas: "SALES, FINANCE",
+      ca: "-----BEGIN CERTIFICATE-----",
+      cursorColumns: "SALES.ORDERS UPDATED_AT",
+    } as ConnectionForm;
+    expect(toConfig(form, ["SALES.ORDERS"])).toEqual({
+      sapHana: {
+        host: "abc.hana.prod-eu10.hanacloud.ondemand.com",
+        port: 443,
+        user: "FOUNDRY",
+        password: " pass ",
+        schemas: ["SALES", "FINANCE"],
+        tables: ["SALES.ORDERS"],
+        ca: "-----BEGIN CERTIFICATE-----",
+        cursorColumns: { "SALES.ORDERS": "UPDATED_AT" },
+      },
+    });
+    // No TLS sends no CA, and a blank port lets the WFE give 443.
+    expect(
+      toConfig({
+        ...form,
+        host: "hana.internal.example.com",
+        port: "",
+        tls: "disable",
+        schemas: "",
+        cursorColumns: "",
+      } as ConnectionForm),
+    ).toEqual({
+      sapHana: {
+        host: "hana.internal.example.com",
+        port: 0,
+        user: "FOUNDRY",
+        password: " pass ",
+        disableTls: true,
+      },
+    });
+    const stored = {
+      sapHana: {
+        host: "hana.internal.example.com",
+        port: 30015,
+        user: "FOUNDRY",
+        password: "",
+        schemas: ["SALES"],
+        tables: ["SALES.ORDERS"],
+        disableTls: true,
+        ca: "",
+        cursorColumns: { "SALES.ORDERS": "UPDATED_AT" },
+      },
+    };
+    expect(configKind(stored)).toBe("sap_hana");
+    expect(formFromConfig("sap_hana", stored)).toEqual({
+      ...emptyForm("sap_hana"),
+      host: "hana.internal.example.com",
+      port: "30015",
+      user: "FOUNDRY",
+      schemas: "SALES",
+      tls: "disable",
+      cursorColumns: "SALES.ORDERS UPDATED_AT",
+    });
+    expect(formFromConfig("sap_hana", { sapHana: {} })).toEqual(
+      emptyForm("sap_hana"),
+    );
+    expect(hasCredential(emptyForm("sap_hana"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    expect(suggestedName(emptyForm("sap_hana"))).toBe("SAP HANA");
+    expect(suggestedName({ ...form, schemas: "SALES" } as ConnectionForm)).toBe(
+      "SALES",
+    );
+    expect(suggestedName(form)).toBe("SAP HANA");
+    expect(sourceSummary(connector({ kind: "sap_hana", config: stored }))).toBe(
+      "FOUNDRY@hana.internal.example.com:30015 · SALES",
+    );
+    expect(
+      sourceSummary(
+        connector({
+          kind: "sap_hana",
+          config: { sapHana: { host: "h", schemas: ["A", "B", "C"] } },
+        }),
+      ),
+    ).toBe("h · 3 schemas");
+    expect(
+      isHanaCloudHost("abc.hana.prod-eu10.hanacloud.ondemand.com:443"),
+    ).toBe(true);
+    expect(isHanaCloudHost(" ABC.HANACLOUD.ONDEMAND.COM ")).toBe(true);
+    expect(isHanaCloudHost("hana.example.com")).toBe(false);
+    expect(configKey("sap_hana")).toBe("sapHana");
+    expect(configKey("sharepoint_server")).toBe("sharepointServer");
+    expect(configKey("stripe")).toBe("stripe");
   });
 
   it("sends a Salesforce org, its app's consumer key and its secret, trimmed", () => {

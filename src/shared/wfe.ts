@@ -573,7 +573,8 @@ export type ConnectorKindName =
   | "salesforce"
   | "atlassian"
   | "microsoft365"
-  | "sharepoint_server";
+  | "sharepoint_server"
+  | "sap_hana";
 
 /** v1S3ConnectorSetup: what a customer's IAM role must trust. */
 export type S3ConnectorSetup = {
@@ -830,6 +831,29 @@ export type SnowflakeConnectorConfig = {
   // SCHEMA.TABLE to the column its application updates on every write.
   cursorColumns?: Record<string, string>;
 };
+/**
+ * v1SapHanaConnectorConfig: SAP HANA or SAP HANA Cloud tables over SQL, as a
+ * database user with a password.
+ */
+export type SapHanaConnectorConfig = {
+  // The SQL endpoint's host; SAP HANA Cloud Central's host:443 is taken too.
+  host?: string;
+  // 0 or unset means 443, SAP HANA Cloud's.
+  port?: number;
+  user?: string;
+  // Write-only.
+  password?: string;
+  // Empty reads every schema with a table the user can read, but SAP's own.
+  schemas?: string[];
+  // SCHEMA.TABLE; empty means every table.
+  tables?: string[];
+  // Refused for SAP HANA Cloud, which requires TLS.
+  disableTls?: boolean;
+  // PEM bundle trusted besides the system roots.
+  ca?: string;
+  // SCHEMA.TABLE to the column its application updates on every write.
+  cursorColumns?: Record<string, string>;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -929,7 +953,8 @@ export type ConnectorConfig =
   | { salesforce: SalesforceConnectorConfig }
   | { atlassian: AtlassianConnectorConfig }
   | { microsoft365: Microsoft365ConnectorConfig }
-  | { sharepointServer: SharePointServerConnectorConfig };
+  | { sharepointServer: SharePointServerConnectorConfig }
+  | { sapHana: SapHanaConnectorConfig };
 
 /** v1ConnectorColumn. App connectors (Stripe, PostHog…) have names only. */
 export type ConnectorColumn = {
