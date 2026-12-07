@@ -62,6 +62,9 @@ test("resting on a section shows its page, inert, and leaves no trace until the 
   page,
 }) => {
   await openDashboards(page);
+  // A sidebar link clicked keeps the focus, as Chrome leaves it.
+  await link(sidebar(page), "Dashboards").click();
+  await expect(link(sidebar(page), "Dashboards")).toBeFocused();
   const before = await traces(page),
     sent = sends(page);
   await link(sidebar(page), "Agents").hover();
@@ -69,12 +72,12 @@ test("resting on a section shows its page, inert, and leaves no trace until the 
   await expect(card(page)).toContainText("Agents");
   await expect(card(page)).toContainText("Opens your agents");
   await expect(miniature(page).locator("h1")).toHaveText("Agents");
-  // The page in it is shown, not open: hidden from assistive tech, inert.
-  await expect(miniature(page)).toHaveAttribute("aria-hidden", "true");
+  // The page in it is shown, not open: inert. The card is the pointer's
+  // (the sidebar's link is the accessible one): hidden from assistive tech,
+  // and no link of its own in the page's.
   await expect(miniature(page)).toHaveAttribute("inert", "");
-  await expect(
-    card(page).getByRole("link", { name: "Open Agents" }),
-  ).toBeVisible();
+  await expect(card(page)).toHaveAttribute("aria-hidden", "true");
+  await expect(page.getByRole("link", { name: "Open Agents" })).toHaveCount(0);
   // It sits right of the sidebar, level with the link.
   const [side, box, item] = await Promise.all([
     sidebar(page).boundingBox(),
@@ -102,11 +105,15 @@ test("resting on a section shows its page, inert, and leaves no trace until the 
   expect(sent).toEqual([]);
   expect(await focusInCard(page)).toBe(false);
 
-  // The pointer reaches the card, which stays, and opens the section.
+  // The pointer reaches the card, which stays, and opens the section, also
+  // pressed a while (the press takes the focus from the sidebar's link).
   await card(page).hover();
   await page.waitForTimeout(400);
   await expect(card(page)).toBeVisible();
-  await card(page).getByRole("link", { name: "Open Ontologies" }).click();
+  await page.mouse.down();
+  await page.waitForTimeout(400);
+  await expect(card(page)).toBeVisible();
+  await page.mouse.up();
   await expect(page).toHaveURL(/\/ontology\/ont_acme_contracts$/);
   await expect(card(page)).toHaveCount(0);
   await expect(

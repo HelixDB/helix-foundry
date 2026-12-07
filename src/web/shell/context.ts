@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { usePreview } from "../kit";
 
 /** Where the person opened Founder from, for analytics. */
 export type AssistantFrom =
@@ -63,7 +62,7 @@ export const usePanelSlot = () => useContext(PanelSlotContext);
  * panel shows (nothing otherwise, as when it is hidden or in a phone's
  * closed drawer). Portaled, they keep the page's state and context. One
  * per page, rendering something: the panel's fallback shows only while
- * none is mounted. A page preview (usePreview) has no panel: nothing shows.
+ * none is mounted.
  *
  * @example
  * <PanelContent label="Labels"><LabelRail … /></PanelContent>
@@ -75,9 +74,7 @@ export function PanelContent({
   label: string;
   children: ReactNode;
 }) {
-  const preview = usePreview(),
-    open = usePanelSlot(),
-    slot = preview ? null : open,
+  const slot = usePanelSlot(),
     claim = slot?.claim;
   useEffect(() => claim?.(label), [claim, label]);
   return slot && createPortal(children, slot.element);

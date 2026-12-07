@@ -1,6 +1,7 @@
 import "./page-preview.css";
 import {
   Suspense,
+  memo,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -15,10 +16,10 @@ import {
   UNSAFE_NavigationContext,
 } from "react-router-dom";
 import { FOUNDER } from "../../shared/deployment";
-import { PageVisitContext, PreviewContext, SkeletonText } from "../kit";
+import { PreviewContext, SkeletonText } from "../kit";
 import { WorkspaceRoutes } from "../routes";
 import { WorkspaceContext, useWorkspace } from "../ui";
-import { PanelSlotContext, ShellContext, useShell } from "./context";
+import { PanelSlotContext, ShellContext } from "./context";
 import { ChromeBoundary } from "./ErrorBoundary";
 import { activeSection, type NavItem } from "./nav";
 import {
@@ -45,11 +46,13 @@ const noop = () => {};
 const PAGE_WIDTH = 1280,
   CARD_WIDTH = 360;
 
-/** The section's page, at `to`, in miniature. */
-function Miniature({ to }: { to: string }) {
+/**
+ * The section's page, at `to`, in miniature. Memoised: the card's hover
+ * cues re-render its parent, and nothing here changes with them.
+ */
+const Miniature = memo(function Miniature({ to }: { to: string }) {
   const outer = useContext(UNSAFE_NavigationContext),
-    workspace = useWorkspace(),
-    shell = useShell();
+    workspace = useWorkspace();
   const [at, setAt] = useState<PreviewAt>(() => previewAt(to));
   const navigation = useMemo(
     () => ({ ...outer, navigator: previewNavigator(outer.navigator, setAt) }),
@@ -65,27 +68,26 @@ function Miniature({ to }: { to: string }) {
   // What the page may call on the shell and the workspace does nothing.
   // Founder's dock is offered as the shell offers it on the page's section
   // (Shell.tsx), so the page shows what it will once open.
-  const docked = FOUNDER && activeSection(at.pathname) !== "ask",
-    dockOpen = shell.assistant.open;
+  const docked = FOUNDER && activeSection(at.pathname) !== "ask";
   const quietShell = useMemo(
     () => ({
       openPalette: noop,
       togglePanel: noop,
       assistant: {
         available: docked,
-        open: docked && dockOpen,
+        open: false,
         toggle: noop,
         compose: noop,
       },
     }),
-    [docked, dockOpen],
+    [docked],
   );
   const quietWorkspace = useMemo(
     () => ({ ...workspace, notify: noop }),
     [workspace],
   );
   return (
-    <div className="hf-preview-frame" aria-hidden inert data-replay-block>
+    <div className="hf-preview-frame" inert data-replay-block>
       <div
         className="hf-app hf-preview-page"
         style={{ transform: `scale(${CARD_WIDTH / PAGE_WIDTH})` }}
@@ -93,43 +95,41 @@ function Miniature({ to }: { to: string }) {
         <PreviewContext.Provider value>
           <ShellContext.Provider value={quietShell}>
             <PanelSlotContext.Provider value={null}>
-              <PageVisitContext.Provider value={noop}>
-                <WorkspaceContext.Provider value={quietWorkspace}>
-                  <UNSAFE_NavigationContext.Provider value={navigation}>
-                    <UNSAFE_LocationContext.Provider value={location}>
-                      <ChromeBoundary
-                        name="Page preview"
+              <WorkspaceContext.Provider value={quietWorkspace}>
+                <UNSAFE_NavigationContext.Provider value={navigation}>
+                  <UNSAFE_LocationContext.Provider value={location}>
+                    <ChromeBoundary
+                      name="Page preview"
+                      fallback={
+                        <p className="hf-preview-note">
+                          This page can’t be previewed.
+                        </p>
+                      }
+                    >
+                      <Suspense
                         fallback={
-                          <p className="hf-preview-note">
-                            This page can’t be previewed.
-                          </p>
+                          <div className="hf-page hf-page--default">
+                            <SkeletonText lines={5} />
+                          </div>
                         }
                       >
-                        <Suspense
-                          fallback={
-                            <div className="hf-page hf-page--default">
-                              <SkeletonText lines={5} />
-                            </div>
-                          }
-                        >
-                          <WorkspaceRoutes
-                            onboarding={workspace.onboarding}
-                            grantee={workspace.grantee}
-                            workflows={workspace.workflows}
-                          />
-                        </Suspense>
-                      </ChromeBoundary>
-                    </UNSAFE_LocationContext.Provider>
-                  </UNSAFE_NavigationContext.Provider>
-                </WorkspaceContext.Provider>
-              </PageVisitContext.Provider>
+                        <WorkspaceRoutes
+                          onboarding={workspace.onboarding}
+                          grantee={workspace.grantee}
+                          workflows={workspace.workflows}
+                        />
+                      </Suspense>
+                    </ChromeBoundary>
+                  </UNSAFE_LocationContext.Provider>
+                </UNSAFE_NavigationContext.Provider>
+              </WorkspaceContext.Provider>
             </PanelSlotContext.Provider>
           </ShellContext.Provider>
         </PreviewContext.Provider>
       </div>
     </div>
   );
-}
+});
 
 /**
  * The card for `item`, beside `anchor` (its sidebar link), in the top layer
@@ -202,6 +202,7 @@ export default function PagePreview({
       ref={card}
       popover="manual"
       className="hf-preview"
+      aria-hidden
       data-testid="page-preview"
       onPointerEnter={onHold}
       onPointerLeave={onLeave}
