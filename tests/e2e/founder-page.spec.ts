@@ -494,12 +494,12 @@ test("groups Founder's threads by when they last changed, the Analyst's under th
   await expect(
     threads.getByRole("list", { name: "Previous 7 days" }).getByRole("link"),
   ).toHaveText([/^Which invoices bill no customer under contract\?\dd$/]);
-  // From four weeks, the day it last changed; undated, nothing.
+  // From four weeks, the day it last changed.
   await expect(
     threads.getByRole("list", { name: "Older" }).getByRole("link"),
   ).toHaveText([
     /^What did Globex sign last year\?\d{1,2} [A-Z][a-z]{2}( \d{4})?$/,
-    "Untitled",
+    /^Untitled\d{1,2} [A-Z][a-z]{2}( \d{4})?$/,
   ]);
   await expect(
     threads.getByRole("list", { name: "Earlier questions" }).getByRole("link"),
@@ -739,7 +739,9 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
     "Copy link",
     "Delete",
   ]);
-  await expect(menu.getByRole("menuitem", { name: "Open" })).toBeFocused();
+  await expect(
+    menu.getByRole("menuitem", { name: "Open", exact: true }),
+  ).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(
     menu.getByRole("menuitem", { name: "Open to the side" }),
