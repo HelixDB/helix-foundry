@@ -3938,7 +3938,9 @@ function prepareDatabase(
             enabled: true,
             ...(kind === "postgres"
               ? { publication: c.cdc.publication?.trim() || "helix_foundry" }
-              : {}),
+              : c.cdc.serverId
+                ? { serverId: c.cdc.serverId }
+                : {}),
           },
         }
       : {}),

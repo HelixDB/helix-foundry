@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"maps"
 	"regexp"
@@ -27,7 +28,10 @@ type capped struct {
 	q     queryer
 	limit int
 	// refuse refuses this many queries first, whatever their size.
-	refuse  atomic.Int64
+	refuse atomic.Int64
+	// unpaged refuses every read of rows without a LIMIT, as Vitess refuses
+	// a large one.
+	unpaged bool
 	queries atomic.Int64
 	limits  []int
 }
@@ -35,7 +39,7 @@ type capped struct {
 var limitRE = regexp.MustCompile(`LIMIT (\d+)$`)
 
 func (c *capped) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	if c.refuse.Add(-1) >= 0 {
+	if c.refuse.Add(-1) >= 0 || c.unpaged && strings.Contains(query, "JSON_OBJECT(") && !limitRE.MatchString(query) {
 		return nil, errors.New("rpc error: code = ResourceExhausted desc = grpc: trying to send message larger than max (74385488 vs. 67108864)")
 	}
 	if m := limitRE.FindStringSubmatch(query); m != nil {
@@ -116,6 +120,8 @@ INSERT INTO t SELECT n - 12, n FROM (` + mysqlNumbers(25) + `) s;`, []string{"id
 INSERT INTO t VALUES (0x00000000, 1), (0x01000000, 2), (0x02, 3), (0xff000000, 4), (0xffffffff, 5), (0x7f7f0000, 6);`, []string{"id"}},
 		{"case-insensitive string key", `CREATE TABLE t (id VARCHAR(10) COLLATE utf8mb4_0900_ai_ci PRIMARY KEY, v INT);
 INSERT INTO t VALUES ('a', 1), ('B', 2), ('c', 3), ('D', 4), ('é', 5), ('f ', 6), ('Z', 7);`, []string{"id"}},
+		{"timestamp key, read in one query", `CREATE TABLE t (at TIMESTAMP(6) PRIMARY KEY, v INT);
+INSERT INTO t SELECT TIMESTAMP('2026-01-01 00:00:00') + INTERVAL n SECOND, n FROM (` + mysqlNumbers(9) + `) s;`, []string{"at"}},
 		{"datetime key", `CREATE TABLE t (at DATETIME(6) PRIMARY KEY, v INT);
 INSERT INTO t SELECT TIMESTAMP('2026-01-01 00:00:00') + INTERVAL n MICROSECOND, n FROM (` + mysqlNumbers(13) + `) s;`, []string{"at"}},
 		{"unique NOT NULL index when there is no primary key", `CREATE TABLE t (code VARCHAR(10) NOT NULL, v INT, UNIQUE KEY (code));
@@ -162,7 +168,8 @@ CREATE TABLE primary_and_unique (id INT PRIMARY KEY, code VARCHAR(10) NOT NULL U
 CREATE TABLE nullable_unique (code VARCHAR(10) NULL UNIQUE, other INT NOT NULL, UNIQUE KEY z_other (other));
 CREATE TABLE prefix_unique (body VARCHAR(100) NOT NULL, UNIQUE KEY (body(10)));
 CREATE TABLE decimal_primary (id DECIMAL(10,2) PRIMARY KEY, code CHAR(3) NOT NULL UNIQUE);
-CREATE TABLE functional_unique (v INT NOT NULL, UNIQUE KEY ((v + 1)));`)
+CREATE TABLE functional_unique (v INT NOT NULL, UNIQUE KEY ((v + 1)));
+CREATE TABLE timestamp_primary (at TIMESTAMP PRIMARY KEY);`)
 	db, err := sql.Open("mysql", "root:helix@tcp("+testMySQLAddr+")/"+database)
 	if err != nil {
 		t.Fatal(err)
@@ -185,6 +192,7 @@ CREATE TABLE functional_unique (v INT NOT NULL, UNIQUE KEY ((v + 1)));`)
 		"prefix_unique":      nil,
 		"decimal_primary":    {"code"},
 		"functional_unique":  nil,
+		"timestamp_primary":  nil,
 		"notes":              nil,
 	} {
 		if got := keyOf(table); !slices.Equal(got, want) {
@@ -286,13 +294,17 @@ func TestMySQLTooLarge(t *testing.T) {
 	}
 }
 
-// A cursor read pages by the cursor column, then the key: rows that share a
-// cursor value straddle pages, and every one must still arrive once.
+// A cursor read streams as MySQL sends it; where Vitess refuses the whole
+// result as too large it pages by the cursor column, then the key: rows that
+// share a cursor value straddle pages, and every one must still arrive.
 func TestMySQLPagedCursorRead(t *testing.T) {
 	ctx := context.Background()
 	kind := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mysql")
 	reader := kind.(ChangeReader)
 	smallPages(t, 3)
+	const events = `CREATE TABLE events (id INT PRIMARY KEY, name VARCHAR(50), version BIGINT UNSIGNED NOT NULL,
+  updated_at DATETIME(6) NOT NULL);
+INSERT INTO events SELECT n, CONCAT('e', n), n, NOW(6) - INTERVAL 1 DAY FROM (`
 	for _, c := range []struct {
 		name, column, update string
 	}{
@@ -301,29 +313,63 @@ func TestMySQLPagedCursorRead(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			database := mysqlFixture(t)
-			seedMySQL(t, database, `CREATE TABLE events (id INT PRIMARY KEY, name VARCHAR(50), version BIGINT UNSIGNED NOT NULL,
-  updated_at DATETIME(6) NOT NULL);
-INSERT INTO events SELECT n, CONCAT('e', n), n, NOW(6) - INTERVAL 1 DAY FROM (`+mysqlNumbers(30)+`) s;`)
-			events := Table{Name: "events", PrimaryKey: []string{"id"}}
+			seedMySQL(t, database, events+mysqlNumbers(30)+`) s;`)
+			table := Table{Name: "events", PrimaryKey: []string{"id"}}
 			src := mysqlSource(t, kind, map[string]any{"database": database, "cursor_columns": map[string]string{"events": c.column}}, "")
-			start, err := reader.Start(ctx, src, []Table{events})
+			start, err := reader.Start(ctx, src, []Table{table})
 			if err != nil {
 				t.Fatal(err)
 			}
 			seedMySQL(t, database, c.update)
-			log := &mysqlChangeLog{}
-			if _, err := reader.Changes(ctx, src, []Table{events}, start.Cursor, log); err != nil {
+			full := func(log *mysqlChangeLog) {
+				t.Helper()
+				got := log.upserts(t, "events", "id")
+				if len(got) != 20 || len(log.changes) != 20 {
+					t.Fatalf("upserted %d keys in %d changes, want each of 20 once", len(got), len(log.changes))
+				}
+				rows := mysqlFullRead(t, kind, src, "events", "id")
+				for key, row := range got {
+					if row != rows[key] {
+						t.Fatalf("upsert %s = %s, full read has %s", key, row, rows[key])
+					}
+				}
+			}
+			// MySQL streams the read whole.
+			streamed := &mysqlChangeLog{}
+			if _, err := reader.Changes(ctx, src, []Table{table}, start.Cursor, streamed); err != nil {
 				t.Fatal(err)
 			}
-			got := log.upserts(t, "events", "id")
-			if len(got) != 20 || len(log.changes) != 20 {
-				t.Fatalf("upserted %d keys in %d changes, want each of 20 once", len(got), len(log.changes))
+			full(streamed)
+
+			// Vitess refuses it: the read pages.
+			db, err := sql.Open("mysql", "root:helix@tcp("+testMySQLAddr+")/"+database)
+			if err != nil {
+				t.Fatal(err)
 			}
-			full := mysqlFullRead(t, kind, src, "events", "id")
-			for key, row := range got {
-				if row != full[key] {
-					t.Fatalf("upsert %s = %s, full read has %s", key, row, full[key])
+			defer db.Close()
+			columns, err := mysqlColumnsOf(ctx, db, database, []string{"events"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cursor mysqlColumn
+			for _, col := range columns["events"] {
+				if col.Name == c.column {
+					cursor = col
 				}
+			}
+			var prev mysqlCursors
+			if err := json.Unmarshal(start.Cursor, &prev); err != nil {
+				t.Fatal(err)
+			}
+			q := &capped{q: db, limit: 3, unpaged: true}
+			paged := &mysqlChangeLog{}
+			if err := mysqlReadPastCursor(ctx, q, database, "events", columns["events"], cursor, mysqlCursorKind(cursor.DataType),
+				prev.Tables["events"].After, paged); err != nil {
+				t.Fatal(err)
+			}
+			full(paged)
+			if q.queries.Load() < 7 {
+				t.Fatalf("ran %d queries, want the 20 rows paged 3 at a time", q.queries.Load())
 			}
 		})
 	}
@@ -351,6 +397,22 @@ INSERT INTO prices SELECT n / 4, n FROM (`+mysqlNumbers(9)+`) s;`)
 	}
 	if len(log.changes) != 9 {
 		t.Fatalf("upserted %d rows, want all 9 once", len(log.changes))
+	}
+
+	// Without a key to page by, a read Vitess refuses stays refused.
+	db, err := sql.Open("mysql", "root:helix@tcp("+testMySQLAddr+")/"+database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	columns, err := mysqlColumnsOf(ctx, db, database, []string{"prices"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = mysqlReadPastCursor(ctx, &capped{q: db, limit: 1000, unpaged: true}, database, "prices", columns["prices"], columns["prices"][1],
+		mysqlCursorInt, "0", &mysqlChangeLog{})
+	if !mysqlTooLarge(err) {
+		t.Fatalf("err = %v, want the refusal", err)
 	}
 }
 

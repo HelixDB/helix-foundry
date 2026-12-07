@@ -1651,7 +1651,17 @@ export function ConnectionForm({
           becomes the gate, with its way to upgrade. */}
       {error &&
         (isProRequired(error) ? (
-          <ProGate feature={`${label} connections`} />
+          // Change data capture is refused below Max, the kind below Pro.
+          /change data capture/i.test(error.message) ? (
+            <ProGate
+              tier="max"
+              feature="Change data capture"
+              title="Change data capture needs Foundry Max"
+              pitch="Max follows PostgreSQL’s and MySQL’s logs, so syncs read only the rows that changed. Or turn change data capture off under Connection options."
+            />
+          ) : (
+            <ProGate feature={`${label} connections`} />
+          )
         ) : (
           <p role="alert" className="error-box">
             {error.message}

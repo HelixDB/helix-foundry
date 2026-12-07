@@ -155,10 +155,14 @@ func (k *mysqlKind) cursorChanges(ctx context.Context, s DatabaseSettings, src S
 	return json.Marshal(next)
 }
 
-// mysqlReadPastCursor reads the rows whose cursor column moved past after, a
-// page at a time in the order of the column and then the table's unique key;
-// a table without one is read in one query.
-func mysqlReadPastCursor(ctx context.Context, conn *sql.Conn, database, table string, columns []mysqlColumn,
+// mysqlReadPastCursor reads the rows whose cursor column moved past after, in
+// one streaming read as a MySQL server sends them. Vitess (PlanetScale) sends
+// a transaction's result whole and refuses one over 64 MiB: the read is then
+// done again a page at a time, in the order of the column and then the
+// table's unique key. Pages are only for that case, since each page scans
+// for its rows, which without an index on the column is the whole table.
+// Rows the refused read handed on are upserted again: the last change wins.
+func mysqlReadPastCursor(ctx context.Context, q queryer, database, table string, columns []mysqlColumn,
 	cursor mysqlColumn, kind, after string, w ChangeWriter) error {
 	where := mysqlIdentifier(cursor.Name)
 	var args []any
@@ -181,22 +185,23 @@ func mysqlReadPastCursor(ctx context.Context, conn *sql.Conn, database, table st
 		}
 		where += " > ?"
 	}
-	key, err := mysqlPageKey(ctx, conn, database, table, columns)
-	if err != nil {
-		return connectFailure(err)
-	}
 	upsert := func(row []byte) error { return w.UpsertJSON(table, row) }
-	if key == nil {
-		err = sqlRows(ctx, conn, mysqlRowSelect(table, mysqlColumnNames(columns))+" WHERE "+where, args, func(r *sql.Rows) error {
-			var row []byte
-			if err := r.Scan(&row); err != nil {
-				return err
-			}
-			return upsert(row)
-		})
-	} else {
-		by := append([]mysqlColumn{cursor}, slices.DeleteFunc(key, func(c mysqlColumn) bool { return c.Name == cursor.Name })...)
-		err = mysqlPages(ctx, conn, table, mysqlColumnNames(columns), by, where, args, upsert)
+	err := sqlRows(ctx, q, mysqlRowSelect(table, mysqlColumnNames(columns))+" WHERE "+where, args, func(r *sql.Rows) error {
+		var row []byte
+		if err := r.Scan(&row); err != nil {
+			return err
+		}
+		return upsert(row)
+	})
+	if mysqlTooLarge(err) {
+		key, keyErr := mysqlPageKey(ctx, q, database, table, columns)
+		switch {
+		case keyErr != nil:
+			return connectFailure(keyErr)
+		case key != nil:
+			by := append([]mysqlColumn{cursor}, slices.DeleteFunc(key, func(c mysqlColumn) bool { return c.Name == cursor.Name })...)
+			err = mysqlPages(ctx, q, table, mysqlColumnNames(columns), by, where, args, upsert)
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("read changed rows of %s: %w", table, err)

@@ -458,7 +458,8 @@ func vstreamValues(row *querypb.Row) [][]byte {
 		if n < 0 || offset+n > int64(len(row.Values)) {
 			continue
 		}
-		out[i] = row.Values[offset : offset+n]
+		// An empty value is not NULL, even when proto3 left Values out because every value is empty.
+		out[i] = append([]byte{}, row.Values[offset:offset+n]...)
 		offset += n
 	}
 	return out

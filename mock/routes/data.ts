@@ -832,23 +832,23 @@ function toConnector(c: StoredConnector): Connector {
           },
     account: c.account ? toAccount(c, c.account) : null,
     slackStatus: c.slackApp ? slackStatusOf(c) : null,
-    cdcStatus: cdcStatusOf(c, newest?.status),
+    cdcStatus: cdcStatusOf(c),
   };
 }
 
-// Where a CDC connection reads from once a sync has run, as the WFE reads
-// its change cursor: a PostgreSQL slot, a PlanetScale VStream's position per
-// shard, or a MySQL binlog position.
-function cdcStatusOf(
-  c: StoredConnector,
-  newest: string | undefined,
-): ConnectorCDCStatus | null {
+// Where a CDC connection reads from once a sync has succeeded, as the WFE
+// reads its change cursor (which a later failure keeps): a PostgreSQL slot, a
+// PlanetScale VStream's position per shard, or a MySQL binlog position.
+function cdcStatusOf(c: StoredConnector): ConnectorCDCStatus | null {
   const settings = c.source.settings as Record<
     string,
     DatabaseConnectorConfig | undefined
   >;
   const d = settings.postgres || settings.mysql;
-  if (!d?.cdc?.enabled || newest !== "CONNECTOR_SYNC_STATUS_SUCCEEDED")
+  if (
+    !d?.cdc?.enabled ||
+    !syncsOf(c.id).some((s) => s.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED")
+  )
     return null;
   return {
     position: settings.postgres

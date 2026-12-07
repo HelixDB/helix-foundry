@@ -234,6 +234,25 @@ func TestMySQLVStream(t *testing.T) {
 		}
 	})
 
+	// A "current" stream sends its position at once, so a database nobody
+	// writes to still starts and tests.
+	t.Run("reads the position of a database nobody is writing to", func(t *testing.T) {
+		s := DatabaseSettings{Host: host, Port: testVitessMySQLPort, Database: testVitessKeyspace, User: "root", DisableTLS: true}
+		gate := kind.gate(s)
+		started := time.Now()
+		first, err := kind.vstreamCurrent(ctx, gate, s, src.Secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := kind.vstreamCurrent(ctx, gate, s, src.Secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if vstreamPosition(first) != vstreamPosition(second) || time.Since(started) > 10*time.Second {
+			t.Fatalf("positions %v then %v in %s, want the same one at once", first, second, time.Since(started))
+		}
+	})
+
 	t.Run("asks for a full read when the cursor is not a VStream's", func(t *testing.T) {
 		for _, cursor := range []string{`{"file":"binlog.000003","offset":4}`, `not json`, `{"vgtid":[]}`} {
 			if _, err := kind.Changes(ctx, src, nil, json.RawMessage(cursor), &mysqlChangeLog{}); !errors.Is(err, ErrCursorExpired) {
@@ -452,6 +471,22 @@ func TestVStreamEvents(t *testing.T) {
 		}
 		if err := r.vstreamRows(ctx, fields, &binlogdatapb.RowEvent{TableName: "ks.other"}); err != nil {
 			t.Fatal(err)
+		}
+	})
+	// proto3 leaves Values out when every value is empty: an empty key is still a key.
+	t.Run("follows an empty string key", func(t *testing.T) {
+		log := &mysqlChangeLog{}
+		r := newMySQLKeyRead(nil, "ks", log, []Table{{Name: "tags", PrimaryKey: []string{"name"}}},
+			map[string][]mysqlColumn{"tags": {{Name: "name", DataType: "varchar", Charset: "utf8mb4"}}})
+		fields := map[string]*vstreamFields{}
+		r.vstreamFields(fields, &binlogdatapb.FieldEvent{TableName: "ks.tags", Fields: []*querypb.Field{{Name: "name"}}})
+		err := r.vstreamRows(ctx, fields, &binlogdatapb.RowEvent{TableName: "ks.tags",
+			RowChanges: []*binlogdatapb.RowChange{{After: &querypb.Row{Lengths: []int64{0}}}}})
+		if err != nil || len(log.resets) != 0 {
+			t.Fatalf("err = %v, resets = %v", err, log.resets)
+		}
+		if _, ok := r.tables["tags"].pending[`[""]`]; !ok {
+			t.Fatalf("pending = %v, want the empty key", r.tables["tags"].pending)
 		}
 	})
 	t.Run("reads in full when the stream drops a key column", func(t *testing.T) {
