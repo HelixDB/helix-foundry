@@ -673,6 +673,11 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 		name, secret = "sap_hana", h.GetPassword()
 		settings = connector.SAPHanaSettings{Host: h.GetHost(), Port: int(h.GetPort()), User: h.GetUser(), Schemas: h.GetSchemas(),
 			Tables: h.GetTables(), DisableTLS: h.GetDisableTls(), CA: h.GetCa(), CursorColumns: h.GetCursorColumns()}
+	case *foundryv1.ConnectorConfig_Bigquery:
+		bq := k.Bigquery
+		name, secret = "bigquery", strings.TrimSpace(bq.GetServiceAccountKey())
+		settings = connector.BigQuerySettings{Project: bq.GetProject(), Datasets: bq.GetDatasets(), Tables: bq.GetTables(),
+			CursorColumns: bq.GetCursorColumns()}
 	case *foundryv1.ConnectorConfig_S3:
 		c := k.S3
 		s3 := connector.S3Settings{Bucket: c.GetBucket(), Prefix: c.GetPrefix(), Region: c.GetRegion(), Tables: c.GetTables()}
@@ -896,6 +901,14 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_SapHana{SapHana: &foundryv1.SapHanaConnectorConfig{
 			Host: h.Host, Port: int32(h.Port), User: h.User, Schemas: h.Schemas, Tables: h.Tables, DisableTls: h.DisableTLS, Ca: h.CA,
 			CursorColumns: h.CursorColumns,
+		}}}, nil
+	case "bigquery":
+		var s connector.BigQuerySettings
+		if err := json.Unmarshal(settings, &s); err != nil {
+			return nil, err
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Bigquery{Bigquery: &foundryv1.BigQueryConnectorConfig{
+			Project: s.Project, Datasets: s.Datasets, Tables: s.Tables, CursorColumns: s.CursorColumns,
 		}}}, nil
 	case "s3":
 		var s connector.S3Settings

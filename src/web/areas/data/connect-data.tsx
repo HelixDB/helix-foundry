@@ -102,6 +102,7 @@ const databaseChoices: [ConnectorKindName, string, string][] = [
     "Import Unity Catalog tables through a SQL warehouse.",
   ],
   ["sap_hana", "SAP HANA", "Import tables from SAP HANA or SAP HANA Cloud."],
+  ["bigquery", "BigQuery", "Import tables from BigQuery datasets."],
 ];
 const fileChoices: [ConnectorKindName, string, string][] = [
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket."],

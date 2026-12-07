@@ -17,6 +17,7 @@ import type {
   SnowflakeConnectorConfig,
   OracleConnectorConfig,
   SapHanaConnectorConfig,
+  BigQueryConnectorConfig,
 } from "../../src/shared/wfe";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -176,6 +177,7 @@ export const kinds: MockKind[] = [
   { name: "s3", displayName: "Amazon S3", requiresPro: true },
   { name: "sqlserver", displayName: "SQL Server", requiresPro: true },
   { name: "snowflake", displayName: "Snowflake", requiresPro: true },
+  { name: "bigquery", displayName: "BigQuery", requiresPro: true },
   { name: "salesforce", displayName: "Salesforce", requiresPro: false },
   { name: "atlassian", displayName: "Atlassian", requiresPro: false },
   { name: "microsoft365", displayName: "Microsoft 365", requiresPro: false },
@@ -4197,6 +4199,34 @@ const sapHanaType = (pg: string) => {
 // SALES schema, named SCHEMA.TABLE, in upper case.
 const sapHanaShop: DbTable[] = snowflakeShop;
 
+// A PostgreSQL column type as BigQuery's INFORMATION_SCHEMA.COLUMNS names it
+// (connector/bigquery.go).
+const bigqueryType = (pg: string) => {
+  const numeric = /^numeric\((\d+),(\d+)\)/.exec(pg);
+  return numeric
+    ? `NUMERIC(${numeric[1]}, ${numeric[2]})`
+    : {
+        integer: "INT64",
+        bigint: "INT64",
+        boolean: "BOOL",
+        date: "DATE",
+        "timestamp with time zone": "TIMESTAMP",
+        "timestamp without time zone": "DATETIME",
+      }[pg] || "STRING";
+};
+
+// The Shop database as a BigQuery dataset holds it: its tables in the sales
+// dataset, named DATASET.TABLE.
+const bigqueryShop: DbTable[] = shop.map((t) => ({
+  ...t,
+  name: "sales." + t.name,
+  foreignKeys: t.foreignKeys.map(([column, table, referenced]) => [
+    column,
+    "sales." + table,
+    referenced,
+  ]),
+}));
+
 // A table as a test lists it, with the database's estimate of its rows: none
 // for an empty one, as neither database's 0 is an estimate. Unity Catalog's
 // information_schema keeps no estimate.
@@ -4208,7 +4238,8 @@ function dbTable(
     | "oracle"
     | "redshift"
     | "databricks"
-    | "sap_hana",
+    | "sap_hana"
+    | "bigquery",
 ): ConnectorTable {
   return {
     name: t.name,
@@ -4233,7 +4264,9 @@ function dbTable(
                       ? databricksType(pg)
                       : kind === "sap_hana"
                         ? sapHanaType(pg)
-                        : snowflakeType(pg),
+                        : kind === "bigquery"
+                          ? bigqueryType(pg)
+                          : snowflakeType(pg),
         ...(nullable ? { nullable } : {}),
       }),
     ),
@@ -5186,6 +5219,123 @@ function discoverSapHana(
   return { tables, ...(unavailable.length ? { unavailable } : {}) };
 }
 
+// The bytes a mock BigQuery table's columns hold: 128 a row, as the backend's
+// dry run would say a full read scans.
+const bigqueryBytes = (t: DbTable) => t.rows * 128;
+
+/** connector.FormatBytes: binary units named KB, MB, GB and TB, one decimal at most. */
+function formatBytes(n: number) {
+  if (n < 1024) return `${n} bytes`;
+  let value = n,
+    unit = "";
+  for (const u of ["KB", "MB", "GB", "TB"]) {
+    if (value < 1024 && unit) break;
+    value /= 1024;
+    unit = u;
+  }
+  return `${value.toFixed(1).replace(/\.0$/, "")} ${unit}`;
+}
+
+// BigQuery's words (connector/bigquery.go): a key containing "bad" is one
+// Google rejects (deleted or disabled); a key whose service account's email
+// contains "nojobs" may not run queries in the project (no BigQuery Job
+// User); every dataset it can see is sales, holding the Shop tables; a
+// chosen dataset whose name contains "private" it may not read, and any
+// other but sales isn't in the project. A test warns of the tables read in
+// full on every sync, with what a full read scans, and of the cursor
+// columns a change read can't prune by: no mock table is partitioned.
+function discoverBigQuery(
+  s: BigQueryConnectorConfig,
+  key: string,
+): ConnectorDiscovery | SourceError {
+  if (key.includes("bad"))
+    return {
+      ...refused(
+        "Google rejected this service account key: the key, or its service account, was deleted or disabled; create a new JSON key and paste it",
+      ),
+      rejected: true,
+    };
+  const project = s.project!;
+  if (serviceAccount(key)?.client_email.includes("nojobs"))
+    return refused(
+      `the service account may not run queries in project ${project}: grant it BigQuery Job User (roles/bigquery.jobUser) on the project`,
+    );
+  const datasets = s.datasets?.length ? s.datasets : ["sales"],
+    tables = datasets.includes("sales")
+      ? bigqueryShop.map((t) => dbTable(t, "bigquery"))
+      : [];
+  const missing = (s.tables || []).find(
+    (t) => !tables.some((x) => x.name === t),
+  );
+  if (missing)
+    return invalid(
+      `table "${missing}" is not in this database, or the user cannot read it`,
+    );
+  for (const [table, column] of Object.entries(s.cursorColumns || {})) {
+    const t = bigqueryShop.find((x) => x.name === table);
+    if (!t || !tables.length)
+      return invalid(
+        `cursor column ${column} names table ${table}, which is not in the datasets read`,
+      );
+    const col = t.columns.find(
+      ([name]) => name.toLowerCase() === column.toLowerCase(),
+    );
+    if (!col)
+      return invalid(
+        `table ${table} has no column ${column} to use as its cursor`,
+      );
+    const typ = bigqueryType(col[1]);
+    if (!["TIMESTAMP", "DATETIME", "DATE", "INT64"].includes(typ))
+      return invalid(
+        `cursor column ${column} of table ${table} is ${typ}; choose a TIMESTAMP, DATETIME, DATE or INT64 column`,
+      );
+    if (!t.primaryKey.length)
+      return invalid(
+        `table ${table} has no primary key, so its changes can't be followed: declare one (ALTER TABLE … ADD PRIMARY KEY (…) NOT ENFORCED) or remove its cursor column`,
+      );
+  }
+  const unavailable = datasets
+    .filter((d) => d !== "sales")
+    .map((d) =>
+      d.includes("private")
+        ? `${d}: BigQuery: Access Denied: Dataset ${project}:${d}: Permission bigquery.tables.list denied on dataset ${project}:${d}; grant the service account BigQuery Data Viewer (roles/bigquery.dataViewer) on the dataset`
+        : `${d}: BigQuery: Not found: Dataset ${project}:${d} was not found in location US; check the project ID and the dataset and table names, and that the service account may read them`,
+    );
+  const chosen = bigqueryShop.filter(
+      (t) => tables.length && (!s.tables?.length || s.tables.includes(t.name)),
+    ),
+    full = chosen.filter((t) => !s.cursorColumns?.[t.name]),
+    bytes = full.reduce((sum, t) => sum + bigqueryBytes(t), 0);
+  const warnings = [
+    ...(full.length
+      ? [
+          (full.length === 1
+            ? "1 table has no cursor column, so every sync reads it in full, at most every 6h0m0s"
+            : `${full.length} tables have no cursor column, so every sync reads them in full, at most every 6h0m0s`) +
+            (bytes > 0
+              ? `, and each full read scans about ${formatBytes(bytes)} in project ${project} (on-demand: $6.25 per TiB)`
+              : "") +
+            ": give the large ones a cursor column (a timestamp the application sets on every write) to read only their changes",
+        ]
+      : []),
+    ...chosen
+      .filter((t) => s.cursorColumns?.[t.name])
+      .map(
+        (t) =>
+          `table ${t.name} isn't partitioned by its cursor column ${s.cursorColumns![t.name]}, so each change read scans the whole table's columns` +
+          (bigqueryBytes(t) > 0
+            ? ` (about ${formatBytes(bigqueryBytes(t))})`
+            : "") +
+          ": partition it by that column, so a change read scans only its recent partitions",
+      ),
+  ];
+  return {
+    tables,
+    ...(unavailable.length ? { unavailable } : {}),
+    ...(warnings.length ? { warnings } : {}),
+  };
+}
+
 // ---------------------------------------------------------------- S3
 
 // The mock stamp's foundry-connector role: the one principal customers'
@@ -6116,6 +6266,83 @@ export function prepare(
         workspaceId,
       };
     }
+    case "bigquery": {
+      // As connector/bigquery.go's Prepare: an empty project is the key's;
+      // a dataset or table pasted with its project drops it.
+      const key = String(raw.serviceAccountKey || "").trim();
+      if (!serviceAccount(key))
+        return invalid(
+          "paste the service account's JSON key (IAM & Admin › Service accounts › Keys › Add key › Create new key › JSON)",
+        );
+      const keyProject = String(
+          (JSON.parse(key) as { project_id?: unknown }).project_id || "",
+        ),
+        project =
+          String(raw.project || "")
+            .trim()
+            .toLowerCase() || keyProject,
+        bare = (v: string) => {
+          const t = v.trim();
+          for (const sep of [".", ":"])
+            if (t.startsWith(project + sep)) return t.slice(project.length + 1);
+          return t;
+        },
+        list = (v: unknown) => [
+          ...new Set(((v as string[]) || []).map(bare).filter(Boolean)),
+        ];
+      if (
+        !/^([a-z0-9][a-z0-9.-]*[a-z0-9]:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(
+          project,
+        )
+      )
+        return invalid(
+          "enter the project ID that holds the datasets, such as my-project-123 (the project picker in the Google Cloud console shows it)",
+        );
+      const datasets = list(raw.datasets),
+        tables = list(raw.tables);
+      for (const d of datasets)
+        if (!/^[A-Za-z0-9_]{1,1024}$/.test(d))
+          return invalid(
+            `dataset ${d}: a dataset ID has only letters, digits and underscores, and is in project ${project}`,
+          );
+      for (const t of tables) {
+        const [dataset, ...rest] = t.split("."),
+          name = rest.join(".");
+        if (
+          !/^[A-Za-z0-9_]{1,1024}$/.test(dataset!) ||
+          !name ||
+          [...name].some((c) => c === "`" || c === "\\" || c < " ")
+        )
+          return invalid(`name table ${t} as DATASET.TABLE`);
+        if (datasets.length && !datasets.includes(dataset!))
+          return invalid(
+            `table ${t} is in dataset ${dataset}, which is not chosen`,
+          );
+      }
+      const cursorColumns: Record<string, string> = {};
+      for (const [table, column] of Object.entries(raw.cursorColumns || {})) {
+        const [t, col] = [bare(table), String(column || "").trim()];
+        if (!t || !col) continue;
+        if (tables.length && !tables.includes(t))
+          return invalid(
+            `cursor column ${col} names table ${t}, which is not chosen`,
+          );
+        cursorColumns[t] = col;
+      }
+      return {
+        kind,
+        settings: {
+          bigquery: {
+            project,
+            ...(datasets.length ? { datasets } : {}),
+            ...(tables.length ? { tables } : {}),
+            ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+          },
+        },
+        secret: key,
+        workspaceId,
+      };
+    }
     case "s3":
       return prepareS3(raw, workspaceId);
     case "redshift":
@@ -6304,6 +6531,10 @@ export function discover(
   }
   if ("sapHana" in s) {
     const d = discoverSapHana(s.sapHana, src.secret);
+    return "code" in d ? d : { discovery: d, settings: s };
+  }
+  if ("bigquery" in s) {
+    const d = discoverBigQuery(s.bigquery, src.secret);
     return "code" in d ? d : { discovery: d, settings: s };
   }
   const db = databaseOf(s);
@@ -6641,7 +6872,7 @@ export function discover(
 export function hint(src: Source) {
   if (src.kind === "events" || src.kind === "sharepoint_server") return "";
   // The key's service account and its key id's last four characters.
-  if (src.kind === "google") {
+  if (src.kind === "google" || src.kind === "bigquery") {
     const k = serviceAccount(src.secret);
     return k ? `${k.client_email}…${k.private_key_id.slice(-4)}` : "…";
   }
@@ -6734,7 +6965,9 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
               ? s.databricks
               : "sapHana" in s
                 ? s.sapHana
-                : undefined);
+                : "bigquery" in s
+                  ? s.bigquery
+                  : undefined);
   const chosen = scoped?.tables?.length ? new Set(scoped.tables) : undefined;
   const objects = db
     ? databaseTables(db)
@@ -6746,7 +6979,9 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
           ? databricksShop(s.databricks.catalogs![0]!)
           : "sapHana" in s
             ? sapHanaShop
-            : (
+            : "bigquery" in s
+              ? bigqueryShop
+              : (
             {
               stripe: stripeObjects,
               workos: workosObjects,

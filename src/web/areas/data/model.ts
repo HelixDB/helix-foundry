@@ -30,6 +30,7 @@ import type {
   SnowflakeConnectorConfig,
   OracleConnectorConfig,
   SapHanaConnectorConfig,
+  BigQueryConnectorConfig,
   SyncedTable,
   SalesforceConnectorConfig,
 } from "../../../shared/wfe";
@@ -68,6 +69,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "s3",
   "sqlserver",
   "snowflake",
+  "bigquery",
   "salesforce",
   "atlassian",
   "microsoft365",
@@ -203,14 +205,16 @@ export const hasTableChoice = (
   | "oracle"
   | "redshift"
   | "databricks"
-  | "sap_hana" =>
+  | "sap_hana"
+  | "bigquery" =>
   isDatabase(kind) ||
   kind === "s3" ||
   kind === "snowflake" ||
   kind === "oracle" ||
   kind === "redshift" ||
   kind === "databricks" ||
-  kind === "sap_hana";
+  kind === "sap_hana" ||
+  kind === "bigquery";
 /** Oracle's listener port unless the form names another. */
 export const ORACLE_PORT = "1521";
 /** SAP HANA Cloud's SQL port, the SAP HANA form's default. */
@@ -1153,6 +1157,16 @@ export type ConnectionForm =
       cursorColumns: string;
     }
   | {
+      kind: "bigquery";
+      serviceAccountKey: string;
+      // Blank takes the key's project.
+      project: string;
+      // One per line or comma-separated; blank reads every dataset.
+      datasets: string;
+      // "DATASET.TABLE COLUMN", one per line.
+      cursorColumns: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -1276,6 +1290,14 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         schemas: "",
         tls: "verify",
         ca: "",
+        cursorColumns: "",
+      };
+    case "bigquery":
+      return {
+        kind,
+        serviceAccountKey: "",
+        project: "",
+        datasets: "",
         cursorColumns: "",
       };
     case "atlassian":
@@ -1562,6 +1584,17 @@ export function formFromConfig(
           .join("\n"),
       };
     }
+    case "bigquery": {
+      const b = (config as { bigquery: BigQueryConnectorConfig }).bigquery;
+      return {
+        ...form,
+        project: b.project || "",
+        datasets: (b.datasets || []).join("\n"),
+        cursorColumns: Object.entries(b.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+      };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -1661,6 +1694,44 @@ export function parseCursorColumns(text: string): Record<string, string> {
       .split("\n")
       .map((line) => line.trim().split(/\s*[:=]\s*|\s+/))
       .filter((parts) => parts.length === 2 && parts[0] && parts[1]),
+  );
+}
+
+/**
+ * The project a pasted service account JSON key belongs to, which a
+ * BigQuery connection reads when its form names none; "" for anything else.
+ *
+ * @example
+ * keyProject('{"type":"service_account","project_id":"acme"}'); // "acme"
+ */
+export function keyProject(key: string): string {
+  try {
+    const parsed: unknown = JSON.parse(key);
+    return isRecord(parsed) && typeof parsed.project_id === "string"
+      ? parsed.project_id.trim()
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The cursor columns a BigQuery form names: a line per table, its
+ * DATASET.TABLE (whose name may hold spaces) and then the column, apart by
+ * spaces, a colon or an equals sign. A line without both is left out; the
+ * WFE checks the rest.
+ *
+ * @example
+ * bigqueryCursorColumns("sales.orders updated_at\nsales.Line Items: id\nnope");
+ * // { "sales.orders": "updated_at", "sales.Line Items": "id" }
+ */
+export function bigqueryCursorColumns(text: string): Record<string, string> {
+  return Object.fromEntries(
+    text
+      .split("\n")
+      .map((line) => line.trim().match(/^(.+?)\s*(?:[:=]\s*|\s+)([^\s:=]+)$/))
+      .filter((m) => m !== null)
+      .map((m) => [m[1], m[2]]),
   );
 }
 
@@ -1919,6 +1990,20 @@ export function toConfig(
         },
       };
     }
+    case "bigquery": {
+      const datasets = form.datasets.split(/[\s,]+/).filter(Boolean),
+        cursorColumns = bigqueryCursorColumns(form.cursorColumns),
+        project = form.project.trim();
+      return {
+        bigquery: {
+          serviceAccountKey: form.serviceAccountKey.trim(),
+          ...(project ? { project } : {}),
+          ...(datasets.length ? { datasets } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        },
+      };
+    }
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -2037,6 +2122,8 @@ export function hasCredential(form: ConnectionForm) {
       return form.auth === "oauth"
         ? !!form.clientSecret.trim()
         : !!form.token.trim();
+    case "bigquery":
+      return !!form.serviceAccountKey.trim();
     case "s3":
       return form.access === "role"
         ? !!form.roleArn.trim()
@@ -2136,6 +2223,14 @@ export function suggestedName(form: ConnectionForm) {
       const schemas = form.schemas.split(/[\s,]+/).filter(Boolean);
       return schemas.length === 1 ? schemas[0]! : "SAP HANA";
     }
+    case "bigquery": {
+      const datasets = form.datasets.split(/[\s,]+/).filter(Boolean);
+      return datasets.length === 1
+        ? datasets[0]
+        : form.project.trim() ||
+            keyProject(form.serviceAccountKey) ||
+            "BigQuery";
+    }
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -2214,6 +2309,13 @@ export function sourceSummary(c: Connector): string {
           ? " · " + schemas.join(", ")
           : ""
     }`;
+  }
+  if ("bigquery" in config) {
+    const b = config.bigquery,
+      datasets = b.datasets || [];
+    return datasets.length === 1
+      ? `${b.project}.${datasets[0]}`
+      : b.project || "";
   }
   if ("posthog" in config) {
     const p = config.posthog,

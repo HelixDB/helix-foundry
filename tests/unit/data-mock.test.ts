@@ -143,6 +143,7 @@ describe("connector kinds", () => {
       "s3:true",
       "sqlserver:true",
       "snowflake:true",
+      "bigquery:true",
       "salesforce:true",
       "atlassian:true",
       "microsoft365:true",
@@ -171,6 +172,7 @@ describe("connector kinds", () => {
       "s3:false",
       "sqlserver:false",
       "snowflake:false",
+      "bigquery:false",
       "salesforce:true",
       "atlassian:true",
       "microsoft365:true",
@@ -212,6 +214,7 @@ describe("connector kinds", () => {
       sqlserver: undefined,
       snowflake: undefined,
       databricks: undefined,
+      bigquery: undefined,
       s3: {
         principalArn:
           "arn:aws:iam::000000000000:role/helix-mock-foundry-connector",
@@ -2587,6 +2590,148 @@ describe("testing and creating", () => {
         call("POST", `${base(GLOBEX)}/connectors:test`, { config: hana() }),
       ).message,
     ).toBe("SAP HANA connectors need Foundry Pro");
+  });
+
+  // BigQuery reads the Shop tables as the sales dataset with a service
+  // account's key: its own checks (the key's project by default, a project
+  // pasted before a dataset or table dropped), its words for a rejected key,
+  // a service account that may not run queries ("nojobs") and datasets it
+  // can't read ("private") or that aren't there, and its cost warnings.
+  it("tests a BigQuery project with its checks and triggers", () => {
+    const key = (email = "foundry@acme-analytics.iam.gserviceaccount.com") =>
+      JSON.stringify({
+        type: "service_account",
+        project_id: "acme-analytics",
+        private_key_id: "5c1e0d9f1a2b",
+        private_key:
+          "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n",
+        client_email: email,
+      });
+    const bq = (extra: object = {}) => ({
+      bigquery: { serviceAccountKey: key(), ...extra },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(bq({ serviceAccountKey: "{}" })).message).toContain(
+      "paste the service account's JSON key",
+    );
+    expect(test(bq({ project: "My Project" })).message).toContain(
+      "enter the project ID that holds the datasets",
+    );
+    expect(test(bq({ datasets: ["sales-eu"] })).message).toContain(
+      "dataset sales-eu: a dataset ID has only letters, digits and underscores",
+    );
+    expect(test(bq({ tables: ["orders"] })).message).toBe(
+      "name table orders as DATASET.TABLE",
+    );
+    expect(
+      test(bq({ datasets: ["sales"], tables: ["marketing.campaigns"] }))
+        .message,
+    ).toBe(
+      "table marketing.campaigns is in dataset marketing, which is not chosen",
+    );
+    expect(
+      test(bq({ serviceAccountKey: key().replace("MIIE", "bad") })),
+    ).toMatchObject({
+      message:
+        "Google rejected this service account key: the key, or its service account, was deleted or disabled; create a new JSON key and paste it",
+    });
+    expect(
+      test(
+        bq({
+          serviceAccountKey: key(
+            "nojobs@acme-analytics.iam.gserviceaccount.com",
+          ),
+        }),
+      ).message,
+    ).toBe(
+      "the service account may not run queries in project acme-analytics: grant it BigQuery Job User (roles/bigquery.jobUser) on the project",
+    );
+    expect(
+      test(bq({ cursorColumns: { "sales.orders": "total" } })).message,
+    ).toBe(
+      "cursor column total of table sales.orders is NUMERIC(12, 2); choose a TIMESTAMP, DATETIME, DATE or INT64 column",
+    );
+    expect(
+      test(bq({ cursorColumns: { "sales.orders": "nope" } })).message,
+    ).toBe("table sales.orders has no column nope to use as its cursor");
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: bq({
+          datasets: ["acme-analytics.sales", "private_hr", "gone"],
+        }),
+      }),
+    ).discovery;
+    expect(tested.tables.map((t: any) => t.name)).toContain("sales.orders");
+    expect(
+      tested.tables.find((t: any) => t.name === "sales.orders"),
+    ).toMatchObject({
+      primaryKey: ["id"],
+      foreignKeys: [
+        {
+          column: "account_id",
+          referencedTable: "sales.accounts",
+          referencedColumn: "id",
+        },
+        {
+          column: "user_id",
+          referencedTable: "sales.users",
+          referencedColumn: "id",
+        },
+      ],
+    });
+    expect(
+      tested.tables.find((t: any) => t.name === "sales.orders").columns,
+    ).toContainEqual({
+      name: "total",
+      type: "NUMERIC(12, 2)",
+      nullable: false,
+    });
+    expect(tested.unavailable).toHaveLength(2);
+    expect(tested.unavailable[0]).toMatch(
+      /^private_hr: BigQuery: Access Denied.*grant the service account BigQuery Data Viewer/,
+    );
+    expect(tested.unavailable[1]).toMatch(
+      /^gone: BigQuery: Not found: Dataset/,
+    );
+    expect(tested.warnings[0]).toMatch(
+      /^6 tables have no cursor column, so every sync reads them in full, at most every 6h0m0s, and each full read scans about [\d.]+ [KMG]B in project acme-analytics/,
+    );
+    const followed = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: bq({
+          tables: ["sales.orders"],
+          cursorColumns: { "acme-analytics.sales.orders": "placed_at" },
+        }),
+      }),
+    ).discovery;
+    expect(followed.warnings).toEqual([
+      expect.stringMatching(
+        /^table sales\.orders isn't partitioned by its cursor column placed_at, so each change read scans the whole table's columns/,
+      ),
+    ]);
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Sales",
+        config: bq({ datasets: ["sales"] }),
+      }),
+    ).connector;
+    expect(created.config).toEqual({
+      bigquery: {
+        serviceAccountKey: "",
+        project: "acme-analytics",
+        datasets: ["sales"],
+        tables: [],
+        cursorColumns: {},
+      },
+    });
+    expect(created.secretHint).toBe(
+      "foundry@acme-analytics.iam.gserviceaccount.com…1a2b",
+    );
+    expect(
+      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: bq() }))
+        .message,
+    ).toBe("BigQuery connectors need Foundry Pro");
   });
 
   it("tests a SQL Server database with its defaults and triggers", () => {

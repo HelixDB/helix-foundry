@@ -353,6 +353,13 @@ test("data: each connector's form", async ({ page }) => {
         Username: "FOUNDRY",
       },
     ],
+    [
+      "BigQuery",
+      {
+        "Project ID (optional)": "acme-analytics",
+        "Datasets (optional)": "sales",
+      },
+    ],
     ["Amazon S3", { Bucket: "acme-exports", "Folder (optional)": "exports/" }],
   ] as const) {
     await openPicker(page);

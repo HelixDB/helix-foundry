@@ -38,6 +38,7 @@ const logoFiles: Record<string, string> = {
   sqlserver: "sqlserver",
   snowflake: "snowflake",
   databricks: "databricks",
+  bigquery: "bigquery",
   salesforce: "salesforce",
   atlassian: "atlassian",
 };
@@ -69,6 +70,7 @@ const labels: Record<string, string> = {
   sqlserver: "SQL Server",
   snowflake: "Snowflake",
   databricks: "Databricks",
+  bigquery: "BigQuery",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -114,6 +116,7 @@ const aliases: Record<string, string> = {
   redshift: "redshift",
   hana: "sap_hana",
   "sap hana cloud": "sap_hana",
+  "google bigquery": "bigquery",
 };
 
 // Logos drawn for light backgrounds that have a variant for dark ones,
