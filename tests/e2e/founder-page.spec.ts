@@ -768,7 +768,7 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
 
   // Shift+F10 opens it from the keyboard too. Its own thread opens to no
   // side; a new tab and its link name the thread alone.
-  await row(/^What ontologies do I have\?/).focus();
+  await row(/^What ontologies do I have/).focus();
   await page.keyboard.press("Shift+F10");
   await expect(
     menu.getByRole("menuitem", { name: "Open to the side" }),
@@ -802,7 +802,7 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
       .getByRole("log", { name: "Conversation" })
       .getByText("Which loads are current?", { exact: true }),
   ).toBeVisible();
-  await expect(row(/^What ontologies do I have\?/)).toHaveAttribute(
+  await expect(row(/^What ontologies do I have/)).toHaveAttribute(
     "aria-current",
     "page",
   );
@@ -819,7 +819,7 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
 
   // Opening a thread replaces the main pane and keeps the side; a new chat
   // too.
-  await row(/^What ontologies do I have\?/).click({ button: "right" });
+  await row(/^What ontologies do I have/).click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Open", exact: true }).click();
   await expect(side).toBeVisible();
   await page.getByRole("link", { name: "New chat" }).click();
@@ -846,15 +846,15 @@ test("a thread's context menu opens it, to the side, in a tab, copies its link a
 
   // Delete asks first; the thread goes, and the page open on it starts a
   // new chat.
-  await row(/^What ontologies do I have\?/).click({ button: "right" });
+  await row(/^What ontologies do I have/).click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Delete" }).click();
   const confirm = page.getByRole("dialog", { name: "Delete this thread?" });
   await confirm.getByRole("button", { name: "Cancel" }).click();
-  await expect(row(/^What ontologies do I have\?/)).toBeVisible();
-  await row(/^What ontologies do I have\?/).click({ button: "right" });
+  await expect(row(/^What ontologies do I have/)).toBeVisible();
+  await row(/^What ontologies do I have/).click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Delete" }).click();
   await confirm.getByRole("button", { name: "Delete" }).click();
-  await expect(row(/^What ontologies do I have\?/)).toHaveCount(0);
+  await expect(row(/^What ontologies do I have/)).toHaveCount(0);
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts\?new=1$/);
   await expect(
     page.getByRole("heading", { level: 1, name: HELLO }),
