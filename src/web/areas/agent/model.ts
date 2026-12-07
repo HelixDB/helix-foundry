@@ -101,6 +101,7 @@ const parse = (text: string): unknown => {
   }
 };
 
+/** A turn queued or running: its thread's one live turn. A held turn waits, and isn't live. */
 export const isLiveTurn = (t?: { status?: FoundryAgentTurnStatus } | null) =>
   t?.status === "queued" || t?.status === "running";
 
@@ -713,8 +714,12 @@ export function reduceTurnEvents(
           };
       }
     }, stream);
+  // A held turn hasn't started: nothing of it has ended.
   const complete =
-    !!page.status && !isLiveTurn(page) && next.lastSeq >= (page.lastSeq || 0);
+    !!page.status &&
+    !isLiveTurn(page) &&
+    page.status !== "held" &&
+    next.lastSeq >= (page.lastSeq || 0);
   // Deltas stream only while an attempt runs: a turn back in the queue to
   // retry, or ended, broke off what was live.
   const live = page.status === "running" ? next.live : undefined;
