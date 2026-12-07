@@ -307,6 +307,9 @@ export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
           </span>
         )}
       </div>
+      {files.chooser}
+      {/* The head's uploads, above the filter so it is next to the tree. */}
+      {files.list}
       <SearchInput
         className="dx-filter"
         value={search}
@@ -314,8 +317,6 @@ export function DocumentsTree({ onNavigate }: { onNavigate?: () => void }) {
         label="Filter documents"
         placeholder="Filter"
       />
-      {files.chooser}
-      {files.list}
       {sets.data && <RefreshFailed query={sets} />}
       {sets.isPending || documents.isPending ? (
         <div className="dx-loading" aria-busy="true">

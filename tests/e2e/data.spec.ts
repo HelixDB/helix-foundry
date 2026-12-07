@@ -1382,7 +1382,11 @@ test("finds connections and tables, and keeps Data routes on the allowlist", asy
   await expect(
     page.getByRole("heading", { name: "No connection matches “zzz”" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Clear search" }).click();
+  // The empty state's Clear search (the field's own is its × button).
+  await page
+    .getByRole("button", { name: "Clear search" })
+    .filter({ hasText: "Clear search" })
+    .click();
   await expect(connections(page).getByRole("link")).toHaveText([
     "Stripe",
     "Shop database",
@@ -1450,6 +1454,7 @@ test("lists connections by category, with the kinds to add under them", async ({
   ]);
   const tiles = page
     .getByRole("region", { name: "Add more data sources" })
+    .getByRole("list")
     .getByRole("link");
   await expect(tiles).toHaveText([
     "Snowflake",
@@ -1592,10 +1597,7 @@ test("keeps a loaded page when a refresh fails, and says what failed", async ({
 
 async function openS3(page: Page) {
   await openPicker(page);
-  await addData(page)
-    .getByRole("group", { name: "Or read files" })
-    .getByRole("button", { name: "Amazon S3", exact: true })
-    .click();
+  await pickKind(page, "Amazon S3");
   await expect(
     page.getByRole("heading", { level: 1, name: "Amazon S3" }),
   ).toBeVisible();
