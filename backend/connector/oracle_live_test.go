@@ -364,6 +364,23 @@ func TestOracleLive(t *testing.T) {
 		}
 	}
 
+	t.Run("reads a schema granted whole (23ai)", func(t *testing.T) {
+		if version < 23 {
+			t.Skip("schema privileges are 23ai's")
+		}
+		exec("GRANT CREATE SESSION TO " + nosession)
+		exec("GRANT SELECT ANY TABLE ON SCHEMA " + owner + " TO " + nosession)
+		defer exec("REVOKE CREATE SESSION FROM " + nosession)
+		defer exec("REVOKE SELECT ANY TABLE ON SCHEMA " + owner + " FROM " + nosession)
+		sd, err := kind.Discover(ctx, prepare(t, map[string]any{"user": nosession}, password))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if names := tableNames(sd); !slices.Contains(names, q("INSERT_ONLY")) || !slices.Contains(names, q("KINDS")) {
+			t.Errorf("tables %v, want every table of the schema", names)
+		}
+	})
+
 	t.Run("refuses a cursor on a table without a key, and reads it in full in a sync", func(t *testing.T) {
 		src := prepare(t, map[string]any{"cursor_columns": map[string]string{q("KEYLESS"): "UPDATED"}}, password)
 		_, err := kind.Discover(ctx, src)

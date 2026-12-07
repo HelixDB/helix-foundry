@@ -863,6 +863,17 @@ func (k *oracleKind) Discover(ctx context.Context, src Source) (Discovery, error
 	defer db.Close()
 	defer conn.Close()
 
+	// 23ai grants a privilege on a whole schema (GRANT SELECT ANY TABLE ON
+	// SCHEMA), which only its own view, SESSION_SCHEMA_PRIVS, lists.
+	var major int
+	if err := conn.QueryRowContext(ctx, `SELECT TO_NUMBER(REGEXP_SUBSTR(version, '^[0-9]+')) FROM product_component_version WHERE ROWNUM = 1`).Scan(&major); err != nil {
+		return Discovery{}, oracleConnectFailure(err, s)
+	}
+	schemaGrant := ""
+	if major >= 23 {
+		schemaGrant = `
+    OR EXISTS (SELECT 1 FROM session_schema_privs g WHERE g.schema = t.owner AND g.privilege IN ('SELECT ANY TABLE', 'READ ANY TABLE'))`
+	}
 	// ALL_TABLES lists the tables the user holds any privilege on: one it
 	// may see but not SELECT (or READ) is unavailable. Dropped (recycle
 	// bin), temporary, nested, IOT overflow and secondary (a domain index's)
@@ -874,7 +885,7 @@ func (k *oracleKind) Discover(ctx context.Context, src Source) (Discovery, error
 	if err := sqlRows(ctx, conn, `SELECT t.owner, t.table_name, t.num_rows,
   CASE WHEN t.owner = USER
     OR EXISTS (SELECT 1 FROM all_tab_privs p WHERE p.table_schema = t.owner AND p.table_name = t.table_name AND p.privilege IN ('SELECT', 'READ'))
-    OR EXISTS (SELECT 1 FROM session_privs WHERE privilege IN ('SELECT ANY TABLE', 'READ ANY TABLE'))
+    OR EXISTS (SELECT 1 FROM session_privs WHERE privilege IN ('SELECT ANY TABLE', 'READ ANY TABLE'))`+schemaGrant+`
   THEN 1 ELSE 0 END
 FROM all_tables t
 WHERE `+scope+` AND t.dropped = 'NO' AND t.temporary = 'N' AND t.secondary = 'N' AND t.nested = 'NO'
