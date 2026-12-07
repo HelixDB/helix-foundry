@@ -71,9 +71,21 @@ test("connects Stripe, syncs it and opens its tables and keys", async ({
   const bodies = recordResponses(page);
   await signIn(page);
   await openPicker(page);
-  await dialog(page)
-    .getByRole("button", { name: "Stripe", exact: true })
-    .click();
+  // A kind already connected says so as a status, never a ticked box that
+  // reads as chosen; one not connected says nothing.
+  const stripeCard = dialog(page).getByRole("button", {
+    name: "Stripe",
+    exact: true,
+  });
+  await expect(stripeCard.locator(".hf-status")).toHaveText("Connected");
+  await expect(stripeCard).toHaveAccessibleDescription(/ · Connected$/);
+  await expect(stripeCard.getByRole("checkbox")).toHaveCount(0);
+  await expect(
+    dialog(page)
+      .getByRole("button", { name: "MySQL", exact: true })
+      .locator(".hf-status"),
+  ).toHaveCount(0);
+  await stripeCard.click();
   await chooseKeyForm(dialog(page));
   // The numbered steps end "paste it below": they sit above the key field.
   const guide = dialog(page).locator(".connection-guide");
