@@ -35,6 +35,7 @@ const logoFiles: Record<string, string> = {
   supabase: "supabase",
   sqlserver: "sqlserver",
   snowflake: "snowflake",
+  clickhouse: "clickhouse",
   salesforce: "salesforce",
   atlassian: "atlassian",
 };
@@ -65,6 +66,7 @@ const labels: Record<string, string> = {
   pipeline: "Pipeline output",
   sqlserver: "SQL Server",
   snowflake: "Snowflake",
+  clickhouse: "ClickHouse",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
@@ -110,6 +112,7 @@ const darkLogos = new Set([
   "databuddy",
   "attio",
   "atlassian",
+  "clickhouse",
 ]);
 /** The URL of a logo file in public/connectors, in the page's theme. */
 const logoUrl = (file: string, theme: Theme) =>

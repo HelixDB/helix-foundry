@@ -275,8 +275,8 @@ func (c *clickhouseClient) Close() { c.http.CloseIdleConnections() }
 //   - a query that loses its client stopped, compressed answers, and
 //     log_comment, which finds Helix's queries in system.query_log.
 //
-// A user with readonly = 1 can't set them; readonly = 2 still writes
-// nothing.
+// A user with readonly = 1 can't set them; readonly = 2 can, and its
+// grants still decide what it may do.
 var clickhouseOutput = url.Values{
 	"output_format_json_quote_64bit_integers":      {"1"},
 	"output_format_json_quote_decimals":            {"1"},
@@ -416,7 +416,7 @@ func clickhouseRefusal(status int, code, body string) error {
 		return refused(cause, "ClickHouse refused the read: %s", says)
 	case "164":
 		// READONLY: readonly = 1 refuses every setting a query sends.
-		return refused(cause, "the ClickHouse user is read-only with readonly = 1, which refuses the output settings Helix sends; set its readonly to 2 (ALTER USER … SETTINGS readonly = 2), which still writes nothing, then test again")
+		return refused(cause, "the ClickHouse user has readonly = 1, which refuses the output settings Helix sends; set it to 2 (ALTER USER … SETTINGS readonly = 2), then test again")
 	case "452":
 		return refused(cause, "the ClickHouse user's settings profile refuses a setting Helix sends: %s", says)
 	case "115":

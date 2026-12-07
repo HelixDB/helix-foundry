@@ -143,6 +143,7 @@ describe("connector kinds", () => {
       "s3:true",
       "sqlserver:true",
       "snowflake:true",
+      "clickhouse:true",
       "salesforce:true",
       "atlassian:true",
       "microsoft365:true",
@@ -167,6 +168,7 @@ describe("connector kinds", () => {
       "s3:false",
       "sqlserver:false",
       "snowflake:false",
+      "clickhouse:false",
       "salesforce:true",
       "atlassian:true",
       "microsoft365:true",
@@ -203,6 +205,7 @@ describe("connector kinds", () => {
       mysql: undefined,
       sqlserver: undefined,
       snowflake: undefined,
+      clickhouse: undefined,
       s3: {
         principalArn:
           "arn:aws:iam::000000000000:role/helix-mock-foundry-connector",
@@ -1955,6 +1958,149 @@ describe("testing and creating", () => {
       refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: sf() }))
         .message,
     ).toBe("Snowflake connectors need Foundry Pro");
+  });
+
+  // ClickHouse reads the Shop tables of database shop as DATABASE.TABLE: its
+  // own checks of a pasted URL and the scope, its words for a rejected
+  // password, a user with readonly = 1 and a Cloud service still waking,
+  // a database it can't see, key columns and a cursor off a table's key.
+  it("tests a ClickHouse server with its checks and triggers", () => {
+    const ch = (extra: object = {}) => ({
+      clickhouse: {
+        host: "https://abc.eu-west-1.aws.clickhouse.cloud:8443",
+        user: "foundry_reader",
+        password: "Long-password-1",
+        ...extra,
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    const tested = (config: unknown) =>
+      ok<any>(call("POST", `${base()}/connectors:test`, { config })).discovery;
+    expect(test(ch({ host: "tcp://ch.example.com" })).message).toBe(
+      "enter the ClickHouse server's host name, or its https:// URL",
+    );
+    expect(test(ch({ host: "ch.example.com/x" })).message).toBe(
+      "enter the ClickHouse server's host name or IP address",
+    );
+    expect(test(ch({ user: " " })).message).toBe("enter the ClickHouse user");
+    expect(test(ch({ password: "" })).message).toBe(
+      "enter the ClickHouse user's password",
+    );
+    expect(test(ch({ port: 70000 })).message).toBe(
+      "the port must be between 1 and 65535",
+    );
+    expect(test(ch({ ca: "nope" })).message).toBe(
+      "the CA certificate is not a PEM certificate",
+    );
+    expect(test(ch({ databases: ["system"] })).message).toBe(
+      "system is ClickHouse's own database; choose the databases that hold your tables",
+    );
+    expect(test(ch({ tables: ["orders"] })).message).toBe(
+      "name table orders as DATABASE.TABLE",
+    );
+    expect(
+      test(ch({ databases: ["shop"], tables: ["hr.people"] })).message,
+    ).toBe("table hr.people is in database hr, which is not chosen");
+    expect(
+      test(
+        ch({
+          tables: ["shop.orders"],
+          cursorColumns: { "shop.users": "created_at" },
+        }),
+      ).message,
+    ).toBe(
+      "cursor column created_at names table shop.users, which is not chosen",
+    );
+    expect(test(ch({ host: "127.0.0.1" })).message).toContain(
+      "not on the public internet",
+    );
+    expect(test(ch({ password: "bad-pw" })).message).toBe(
+      "ClickHouse rejected the user and password; check them, then test again",
+    );
+    expect(test(ch({ user: "locked_reader" })).message).toContain(
+      "readonly = 2",
+    );
+    expect(test(ch({ host: "idle.clickhouse.cloud" })).message).toContain(
+      "an idle ClickHouse Cloud service takes a minute to wake",
+    );
+    expect(
+      test(ch({ keyColumns: { "shop.orders": { columns: ["nope"] } } }))
+        .message,
+    ).toBe("table shop.orders has no column nope to use in its key");
+    expect(
+      test(ch({ cursorColumns: { "shop.orders": "status" } })).message,
+    ).toBe(
+      "cursor column status of table shop.orders is String; choose a DateTime, DateTime64, Date or integer column",
+    );
+    const found = tested(ch({ databases: ["shop", "hr"] }));
+    expect(found.tables.map((t: any) => t.name)).toContain("shop.orders");
+    expect(
+      found.tables.find((t: any) => t.name === "shop.orders"),
+    ).toMatchObject({ primaryKey: ["id"], foreignKeys: [] });
+    expect(
+      found.tables.find((t: any) => t.name === "shop.orders").columns,
+    ).toContainEqual({
+      name: "total",
+      type: "Decimal(12, 2)",
+      nullable: false,
+    });
+    expect(
+      found.tables.find((t: any) => t.name === "shop.users").columns,
+    ).toContainEqual({
+      name: "name",
+      type: "Nullable(String)",
+      nullable: true,
+    });
+    expect(found.unavailable).toEqual([
+      "shop.daily_orders: a materialized view; Helix reads the table it writes to (its TO table)",
+      "hr: no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON `hr`.* TO …)",
+    ]);
+    const followed = tested(
+      ch({
+        keyColumns: { "shop.orders": { columns: ["id", "placed_at"] } },
+        cursorColumns: {
+          "shop.orders": "placed_at",
+          "shop.users": "created_at",
+        },
+      }),
+    );
+    expect(
+      followed.tables.find((t: any) => t.name === "shop.orders").primaryKey,
+    ).toEqual(["id", "placed_at"]);
+    expect(followed.warnings).toEqual([
+      "cursor column created_at of table shop.users is in neither its sorting key nor its partition key, so each change read scans the whole table",
+    ]);
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, {
+        name: "Shop",
+        config: ch({ databases: [" shop "], tables: ["shop.orders"] }),
+      }),
+    ).connector;
+    expect(created.config).toEqual({
+      clickhouse: {
+        host: "abc.eu-west-1.aws.clickhouse.cloud",
+        port: 8443,
+        user: "foundry_reader",
+        password: "",
+        databases: ["shop"],
+        tables: ["shop.orders"],
+        cursorColumns: {},
+        keyColumns: {},
+      },
+    });
+    expect(created.secretHint).toBe("password set");
+    expect(
+      ok<any>(
+        call("POST", `${base()}/connectors:test`, {
+          config: ch({ host: "http://ch.example.com" }),
+        }),
+      ).config.clickhouse,
+    ).toMatchObject({ host: "ch.example.com", port: 8123, disableTls: true });
+    expect(
+      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: ch() }))
+        .message,
+    ).toBe("ClickHouse connectors need Foundry Pro");
   });
 
   it("tests a SQL Server database with its defaults and triggers", () => {

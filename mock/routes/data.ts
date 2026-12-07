@@ -732,6 +732,17 @@ function responseConfig(
         eventDays: settings.google.eventDays || 0,
       },
     };
+  if ("clickhouse" in settings)
+    return {
+      clickhouse: {
+        password: "",
+        databases: [],
+        tables: [],
+        cursorColumns: {},
+        keyColumns: {},
+        ...settings.clickhouse,
+      },
+    };
   if ("snowflake" in settings)
     return {
       snowflake: {
@@ -1496,7 +1507,8 @@ export const dataRoutes: MockRoute[] = [
             const field =
               c.kind === "postgres" ||
               c.kind === "mysql" ||
-              c.kind === "sqlserver"
+              c.kind === "sqlserver" ||
+              c.kind === "clickhouse"
                 ? "password"
                 : c.kind === "github" || c.kind === "notion"
                   ? "token"

@@ -1,5 +1,6 @@
 import type {
   AtlassianConnectorConfig,
+  ClickHouseConnectorConfig,
   Connector,
   ConnectorConfig,
   ConnectorForeignKey,
@@ -64,6 +65,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "s3",
   "sqlserver",
   "snowflake",
+  "clickhouse",
   "salesforce",
   "atlassian",
   "microsoft365",
@@ -156,11 +158,14 @@ export const DATABASE_DEFAULTS: Record<
   mysql: { port: "3306" },
   sqlserver: { port: "1433", schema: "dbo" },
 };
-/** Kinds whose test lists tables to choose from: the databases, S3 and Snowflake. */
+/** Kinds whose test lists tables to choose from: the databases, S3, Snowflake and ClickHouse. */
 export const hasTableChoice = (
   kind: string,
-): kind is DatabaseKind | "s3" | "snowflake" =>
-  isDatabase(kind) || kind === "s3" || kind === "snowflake";
+): kind is DatabaseKind | "s3" | "snowflake" | "clickhouse" =>
+  isDatabase(kind) ||
+  kind === "s3" ||
+  kind === "snowflake" ||
+  kind === "clickhouse";
 
 // ---------------------------------------------------------------- Syncs
 
@@ -1014,6 +1019,23 @@ export type ConnectionForm =
       cursorColumns: string;
     }
   | {
+      kind: "clickhouse";
+      // A host name, or the URL ClickHouse Cloud's Connect shows.
+      host: string;
+      // Blank: 8443 with TLS, 8123 without.
+      port: string;
+      user: string;
+      password: string;
+      // One per line or comma-separated; blank reads every database.
+      databases: string;
+      tls: "verify" | "disable";
+      ca: string;
+      // "DATABASE.TABLE COLUMN", one per line.
+      cursorColumns: string;
+      // "DATABASE.TABLE COLUMN, COLUMN", one per line.
+      keyColumns: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -1096,6 +1118,19 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         database: "",
         schemas: "",
         cursorColumns: "",
+      };
+    case "clickhouse":
+      return {
+        kind,
+        host: "",
+        port: "",
+        user: "",
+        password: "",
+        databases: "",
+        tls: "verify",
+        ca: "",
+        cursorColumns: "",
+        keyColumns: "",
       };
     case "atlassian":
       return {
@@ -1246,6 +1281,25 @@ export function formFromConfig(
           .join("\n"),
       };
     }
+    case "clickhouse": {
+      const c = (config as { clickhouse: ClickHouseConnectorConfig })
+        .clickhouse;
+      return {
+        ...form,
+        host: c.host || "",
+        port: c.port ? String(c.port) : "",
+        user: c.user || "",
+        databases: (c.databases || []).join("\n"),
+        tls: c.disableTls ? "disable" : "verify",
+        ca: c.ca || "",
+        cursorColumns: Object.entries(c.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+        keyColumns: Object.entries(c.keyColumns || {})
+          .map(([table, key]) => `${table} ${(key.columns || []).join(", ")}`)
+          .join("\n"),
+      };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -1329,8 +1383,9 @@ export function databuddyWebsites(text: string): string[] {
 }
 
 /**
- * The cursor columns a Snowflake or SQL Server form names: a line per table
- * (Snowflake's SCHEMA.TABLE, SQL Server's table in the schema) and the
+ * The cursor columns a Snowflake, SQL Server or ClickHouse form names: a line
+ * per table (Snowflake's SCHEMA.TABLE, SQL Server's table in the schema,
+ * ClickHouse's DATABASE.TABLE) and the
  * column, apart by spaces, a colon or an equals sign. A line without both is
  * left out; the WFE checks the rest.
  *
@@ -1344,6 +1399,35 @@ export function parseCursorColumns(text: string): Record<string, string> {
       .split("\n")
       .map((line) => line.trim().split(/\s*[:=]\s*|\s+/))
       .filter((parts) => parts.length === 2 && parts[0] && parts[1]),
+  );
+}
+
+/**
+ * The key columns a ClickHouse form names: a line per DATABASE.TABLE and
+ * its columns, the table apart from them by spaces, a colon or an equals
+ * sign, the columns by commas or spaces. A line without both is left out;
+ * the WFE checks the rest.
+ *
+ * @example
+ * parseKeyColumns("shop.events: id, at\nshop.orders id\nnope");
+ * // { "shop.events": { columns: ["id", "at"] }, "shop.orders": { columns: ["id"] } }
+ */
+export function parseKeyColumns(
+  text: string,
+): Record<string, { columns: string[] }> {
+  return Object.fromEntries(
+    text
+      .split("\n")
+      .map((line) => /^\s*([^\s:=]+)\s*[:=]?\s*(.*)$/.exec(line))
+      .map(
+        (m) =>
+          [
+            m?.[1] || "",
+            (m?.[2] || "").split(/[\s,]+/).filter(Boolean),
+          ] as const,
+      )
+      .filter(([table, columns]) => table && columns.length)
+      .map(([table, columns]) => [table, { columns }]),
   );
 }
 
@@ -1507,6 +1591,26 @@ export function toConfig(
         },
       };
     }
+    case "clickhouse": {
+      const databases = form.databases.split(/[\s,]+/).filter(Boolean),
+        cursorColumns = parseCursorColumns(form.cursorColumns),
+        keyColumns = parseKeyColumns(form.keyColumns);
+      return {
+        clickhouse: {
+          host: form.host.trim(),
+          port: Number(form.port) || 0,
+          user: form.user.trim(),
+          // Sent byte for byte: a password may start or end with spaces.
+          password: form.password,
+          ...(databases.length ? { databases } : {}),
+          ...(tables.length ? { tables } : {}),
+          ...(form.tls === "disable" ? { disableTls: true } : {}),
+          ...(form.tls === "verify" && form.ca.trim() ? { ca: form.ca } : {}),
+          ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+          ...(Object.keys(keyColumns).length ? { keyColumns } : {}),
+        },
+      };
+    }
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -1614,6 +1718,7 @@ export function hasCredential(form: ConnectionForm) {
     case "postgres":
     case "mysql":
     case "sqlserver":
+    case "clickhouse":
       return !!form.password;
     case "snowflake":
       return !!form.privateKey.trim();
@@ -1702,6 +1807,10 @@ export function suggestedName(form: ConnectionForm) {
       return form.database.trim() || "SQL Server";
     case "snowflake":
       return form.database.trim() || "Snowflake";
+    case "clickhouse": {
+      const databases = form.databases.split(/[\s,]+/).filter(Boolean);
+      return databases.length === 1 ? databases[0]! : "ClickHouse";
+    }
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -1749,6 +1858,13 @@ export function sourceSummary(c: Connector): string {
   if ("snowflake" in config) {
     const s = config.snowflake;
     return `${s.user ? s.user + "@" : ""}${s.account}/${s.database}`;
+  }
+  if ("clickhouse" in config) {
+    const c = config.clickhouse,
+      databases = c.databases || [];
+    return `${c.user ? c.user + "@" : ""}${c.host}${c.port ? ":" + c.port : ""}${
+      databases.length ? "/" + databases.join(", ") : ""
+    }`;
   }
   if ("posthog" in config) {
     const p = config.posthog,

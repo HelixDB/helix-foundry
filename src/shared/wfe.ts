@@ -569,6 +569,7 @@ export type ConnectorKindName =
   | "s3"
   | "sqlserver"
   | "snowflake"
+  | "clickhouse"
   | "events"
   | "salesforce"
   | "atlassian"
@@ -830,6 +831,33 @@ export type SnowflakeConnectorConfig = {
   // SCHEMA.TABLE to the column its application updates on every write.
   cursorColumns?: Record<string, string>;
 };
+/**
+ * v1ClickHouseConnectorConfig: tables of a ClickHouse server (self-hosted or
+ * ClickHouse Cloud) over its HTTP interface. A table whose engine merges
+ * rows by key (ReplacingMergeTree, …) is read with FINAL and keyed by its
+ * sorting and partition key columns; any other has a key only when
+ * `keyColumns` names one.
+ */
+export type ClickHouseConnectorConfig = {
+  // Host name, or its URL (https://<service>.clickhouse.cloud:8443).
+  host?: string;
+  // 0: 8443 with TLS, 8123 without.
+  port?: number;
+  user?: string;
+  // Write-only.
+  password?: string;
+  // Empty reads every database the user can see but ClickHouse's own.
+  databases?: string[];
+  // DATABASE.TABLE; empty means every table.
+  tables?: string[];
+  disableTls?: boolean;
+  // PEM bundle trusted besides the system roots.
+  ca?: string;
+  // DATABASE.TABLE to the column its application sets on every write.
+  cursorColumns?: Record<string, string>;
+  // DATABASE.TABLE to the columns that tell its rows apart.
+  keyColumns?: Record<string, { columns?: string[] }>;
+};
 /** v1S3RoleAuth: an IAM role Helix assumes with the workspace's external ID. */
 export type S3RoleAuth = { roleArn?: string };
 /** v1S3KeyAuth: an access key; the only way to reach S3-compatible stores. */
@@ -925,6 +953,7 @@ export type ConnectorConfig =
   | { s3: S3ConnectorConfig }
   | { sqlserver: DatabaseConnectorConfig }
   | { snowflake: SnowflakeConnectorConfig }
+  | { clickhouse: ClickHouseConnectorConfig }
   | { events: EventsConnectorConfig }
   | { salesforce: SalesforceConnectorConfig }
   | { atlassian: AtlassianConnectorConfig }

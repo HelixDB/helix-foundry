@@ -405,6 +405,47 @@ function details(
       },
     );
   }
+  if (config && "clickhouse" in config) {
+    const ch = config.clickhouse,
+      cursors = Object.entries(ch.cursorColumns || {}),
+      keys = Object.entries(ch.keyColumns || {});
+    items.push(
+      {
+        label: "Server",
+        value: `${ch.host}${ch.port ? ":" + ch.port : ""}`,
+        mono: true,
+      },
+      { label: "User", value: ch.user, mono: true },
+      {
+        label: "Encryption",
+        value: ch.disableTls ? "No TLS" : "TLS, certificate verified",
+      },
+      {
+        label: "Databases",
+        value: ch.databases?.length
+          ? ch.databases.join(", ")
+          : "Every database",
+      },
+      {
+        label: "Tables",
+        value: ch.tables?.length ? ch.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Key columns",
+        value: keys.length
+          ? keys
+              .map(([t, k]) => `${t} (${(k.columns || []).join(", ")})`)
+              .join(", ")
+          : "Merging engines’ sorting keys only",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
   items.push({
     label: "Created",
     value: c.createdAt && formatDate(c.createdAt),
