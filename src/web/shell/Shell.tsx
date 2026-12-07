@@ -38,7 +38,6 @@ import {
   linkedSections,
   sectionPanels,
 } from "./nav";
-import { Rail } from "./Rail";
 import { recordRecent } from "./recents";
 import {
   backFrom,
@@ -48,12 +47,18 @@ import {
 } from "./section-trail";
 import { Sidebar, SidebarCards } from "./Sidebar";
 import {
+  SIDEBAR_MOTION_MS,
+  sidebarMotion,
+  type SidebarForm,
+  type SidebarMotion,
+} from "./sidebar-motion";
+import {
   RAIL_WIDTH,
   SIDEBAR_WIDTH_KEY,
   dockDrawerBelow,
   storedSidebarWidth,
 } from "./sidebar-width";
-import type { SectionPanel } from "./types";
+import type { SectionId, SectionPanel } from "./types";
 import { WidthHandle } from "./width-handle";
 
 // Founder (areas/agent): in this build (next.config.ts), its dock
@@ -129,10 +134,13 @@ function SidebarFallback() {
 // the labelled sidebar has them; if it fails, the rail keeps the app
 // navigable. A page panel holds the slot the page portals into, and shows its
 // fallback while no page has claimed it, named as the page's content is once
-// one has.
+// one has. Beside the rail on a desk it slides out from behind it as it
+// enters, and back under it as it leaves, out of reach while it does (a
+// page panel's content left with its page).
 function PanelAside({
   panel,
   back,
+  motion,
   onNavigate,
   slotRef,
   claimed,
@@ -140,6 +148,7 @@ function PanelAside({
 }: {
   panel: SectionPanel;
   back: { to: string; label: string };
+  motion?: "entering" | "leaving";
   onNavigate?: () => void;
   slotRef: (element: HTMLElement | null) => void;
   claimed: string | null;
@@ -147,12 +156,15 @@ function PanelAside({
   children?: ReactNode;
 }) {
   const page = panel.kind === "page",
+    leaving = motion === "leaving",
     Own = page ? panel.fallback : panel.component,
     Actions = panel.actions;
   return (
     <aside
-      className="hf-section-panel"
+      className={cx("hf-section-panel", motion && `is-${motion}`)}
       aria-label={(page && claimed) || panel.label}
+      aria-hidden={leaving || undefined}
+      inert={leaving}
     >
       <div className="hf-side-head">
         <Link
@@ -174,8 +186,8 @@ function PanelAside({
         )}
       </div>
       <div className="hf-side-body">
-        {page && <div ref={slotRef} className="hf-panel-slot" />}
-        {!(page && claimed) && (
+        {page && !leaving && <div ref={slotRef} className="hf-panel-slot" />}
+        {!(page && (claimed || leaving)) && (
           <ChromeBoundary
             name={panel.label}
             fallback={
@@ -213,7 +225,9 @@ function PanelAside({
 // the rail of section icons with the panel beside it as the section's own
 // sidebar, whose Back returns to where the reader was before the section
 // (section-trail.ts). Either is as wide as this browser chose, by its right
-// edge's handle. Closing the column gives the focus back to what opened it.
+// edge's handle. Going between them moves on a desk (sidebar-motion.ts):
+// never on the first page, nor for a reader who asks for less motion.
+// Closing the column gives the focus back to what opened it.
 // A grantee's Founder only reads and asks about what its grants cover.
 // Founder's own page (/ask, and /, which opens it) has no dock, nor a way to
 // open one: the page is Founder. While the workspace is onboarding, the
@@ -246,9 +260,9 @@ export function Shell({
     given = onboarding ? undefined : section && sectionPanels[section],
     panel =
       given && (!given.shows || given.shows(pathname)) ? given : undefined;
-  const [panelHidden, setPanelHidden] = useState(false),
-    panelOpen = !panelHidden;
-  useEffect(() => setPanelHidden(false), [section]);
+  const [hiddenIn, setHiddenIn] = useState<SectionId | null>(null),
+    panelOpen = !section || hiddenIn !== section;
+  if (hiddenIn && hiddenIn !== section) setHiddenIn(null);
   // The sections entered and where from, for Back; a workspace starts afresh.
   const [trail, setTrail] = useState<TrailStep[]>([]),
     last = useRef<{ section: TrailSection; at: string } | null>(null);
@@ -272,6 +286,53 @@ export function Shell({
   // A phone shows the panel in the drawer only.
   const narrow = useMedia("(max-width: 800px)"),
     rail = !!panel && !narrow;
+  // How the sidebar moves when its form changes (sidebar-motion.ts), worked
+  // out as the change renders so the move starts with it, and kept for the
+  // move's length: the section's sidebar that leaves stays until it has.
+  // Crossing a phone's width, or a reader who asks for less motion, has none.
+  const form: SidebarForm = {
+      rail,
+      beside: rail && panelOpen ? (section ?? null) : null,
+    },
+    still = useMedia("(prefers-reduced-motion: reduce)"),
+    [was, setWas] = useState({ ...form, narrow }),
+    [motion, setMotion] = useState<SidebarMotion | null>(null);
+  if (
+    was.rail !== form.rail ||
+    was.beside !== form.beside ||
+    was.narrow !== narrow
+  ) {
+    setWas({ ...form, narrow });
+    setMotion(still || narrow || was.narrow ? null : sidebarMotion(was, form));
+  }
+  // The move ends when the sidebar's width and the section's sidebar have
+  // finished moving (read once the styles that start them apply), or, if
+  // something keeps them from running, a while after it should have.
+  const shellRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = shellRef.current;
+    if (!motion || !el) return;
+    let over = false;
+    const end = () => {
+      if (over) return;
+      over = true;
+      setMotion((m) => (m === motion ? null : m));
+    };
+    void getComputedStyle(el).width;
+    const moving = [
+      ...el.querySelectorAll<HTMLElement>(
+        ":scope > :is(.hf-sidebar, .hf-section-panel)",
+      ),
+    ].flatMap((side) => side.getAnimations?.() ?? []);
+    void Promise.allSettled(moving.map((a) => a.finished)).then(end);
+    const timer = setTimeout(end, SIDEBAR_MOTION_MS * 5);
+    return () => {
+      over = true;
+      clearTimeout(timer);
+    };
+  }, [motion]);
+  const leaving = !form.beside ? (motion?.leaving ?? null) : null,
+    besidePanel = form.beside ? panel : leaving && sectionPanels[leaving];
   const [widthStored, setWidthStored] = useStoredState(SIDEBAR_WIDTH_KEY, ""),
     width = storedSidebarWidth(widthStored),
     handle = (
@@ -395,7 +456,9 @@ export function Shell({
         setPalette({ query });
       },
       togglePanel: () =>
-        narrow ? setDrawer((d) => !d) : setPanelHidden((h) => !h),
+        narrow
+          ? setDrawer((d) => !d)
+          : setHiddenIn((h) => (h === section ? null : (section ?? null))),
       assistant: {
         available: assistant,
         open: dockOpen,
@@ -403,7 +466,7 @@ export function Shell({
         compose: composeDock,
       },
     }),
-    [narrow, assistant, dockOpen, toggleDock, composeDock],
+    [narrow, section, assistant, dockOpen, toggleDock, composeDock],
   );
   const visit = useCallback(
     (title: string) =>
@@ -431,28 +494,32 @@ export function Shell({
             </ChromeBoundary>
           )}
           <div
-            className="hf-shell"
+            ref={shellRef}
+            className={cx("hf-shell", motion?.resize && "is-resizing")}
             style={{ "--hf-sidebar-width": `${width}px` } as CSSProperties}
           >
             <aside className={cx("hf-sidebar", rail && "is-rail")}>
               <ChromeBoundary name="Sidebar" fallback={<SidebarFallback />}>
-                {rail ? (
-                  <Rail {...sidebarProps} />
-                ) : (
-                  <Sidebar {...sidebarProps} />
-                )}
+                <Sidebar {...sidebarProps} rail={rail} />
               </ChromeBoundary>
               {!rail && handle}
             </aside>
-            {rail && panelOpen && (
+            {besidePanel && (
               <PanelAside
-                key={section}
-                panel={panel}
+                key={form.beside ?? leaving}
+                panel={besidePanel}
                 back={back}
+                motion={
+                  !form.beside
+                    ? "leaving"
+                    : motion?.entering === form.beside
+                      ? "entering"
+                      : undefined
+                }
                 slotRef={setPageSlot}
                 claimed={claimed}
               >
-                {handle}
+                {form.beside && handle}
               </PanelAside>
             )}
             <div className="hf-main-col">
@@ -561,7 +628,7 @@ export function Shell({
                 >
                   {panel ? (
                     <div className="hf-drawer-rail">
-                      <Rail {...sidebarProps} onClose={closeDrawer} />
+                      <Sidebar {...sidebarProps} rail onClose={closeDrawer} />
                       <PanelAside
                         key={section}
                         panel={panel}

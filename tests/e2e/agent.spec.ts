@@ -261,8 +261,10 @@ test("is a drawer beside a section's panel on a laptop, and on a phone", async (
 }) => {
   await mock.configure({ agentStepMs: 100 });
   await signIn(page);
+  // Under 1212px the rail (60), Connectors' sidebar (288), the dock (400)
+  // and the page's least (464) don't fit side by side.
   for (const size of [
-    { width: 1280, height: 800 },
+    { width: 1200, height: 800 },
     { width: 390, height: 844 },
   ]) {
     await page.setViewportSize(size);

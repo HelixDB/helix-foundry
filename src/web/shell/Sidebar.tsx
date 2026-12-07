@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Bot, Search, Settings, X } from "lucide-react";
+import { PanelRight, Search, Settings, X } from "lucide-react";
 import { SkeletonText, cx, useStoredState } from "../kit";
 import { paths } from "../paths";
 import {
@@ -86,34 +86,30 @@ export function SidebarCards() {
   );
 }
 
-// Settings sits beside the user in the footer rather than in the section list.
-export function SettingsLink() {
-  const { pathname } = useLocation(),
-    active = activeSection(pathname) === "settings";
+/** Helix's mark (helix-website's favicon), in the text's color. */
+function HelixMark() {
   return (
-    <Link
-      to={paths.settings()}
-      className={cx(
-        "hf-btn hf-btn--ghost hf-btn--md hf-btn--icon hf-settings-link",
-        active && "is-active",
-      )}
-      aria-label="Settings"
-      title="Settings"
-      aria-current={active ? "page" : undefined}
-    >
-      <Settings size={17} aria-hidden />
-    </Link>
+    <svg viewBox="0 0 428 428" aria-hidden>
+      <path d="M0 293L67 248V428H0V293Z" />
+      <path d="M428 135.75L361 181V0H428V135.75Z" />
+      <path d="M67 181H361V248H67V181Z" />
+      <path d="M0 135.75L67 181V157H277V146H338.5V135H67V111H216V100H277.5V89H67V65H153V54H214.5V43H67V22H110V11H171.5V0L67 0H0V135.75Z" />
+      <path d="M428 293L361 248V272H152.387V283H91V294H361V318H212.84V329H151V340H361V363H276.5V374H215V385H361V406H318.794V417H257V428H361H428V293Z" />
+    </svg>
   );
 }
+
 function NavLink({
   n,
   active,
-  pathname,
+  current,
+  rail,
   onNavigate,
 }: {
   n: NavItem;
   active: boolean;
-  pathname: string;
+  current: boolean;
+  rail: boolean;
   onNavigate?: () => void;
 }) {
   return (
@@ -121,11 +117,8 @@ function NavLink({
       to={n.to}
       onClick={onNavigate}
       className={cx("hf-nav-link", active && "is-active")}
-      aria-current={
-        active && (pathname === n.to || !n.children(pathname).length)
-          ? "page"
-          : undefined
-      }
+      title={rail ? n.label : undefined}
+      aria-current={current ? "page" : undefined}
     >
       <n.icon size={17} aria-hidden />
       <span className="hf-nav-text">{n.label}</span>
@@ -136,10 +129,12 @@ function NavLink({
 function NavLinks({
   items,
   label,
+  rail,
   onNavigate,
 }: {
   items: NavItem[];
   label: string;
+  rail: boolean;
   // Closes the mobile drawer, also when a link opens the page already shown.
   onNavigate?: () => void;
 }) {
@@ -149,13 +144,14 @@ function NavLinks({
     <ul className="hf-nav-list" aria-label={label}>
       {items.map((n) => {
         const active = section === n.id,
-          children = n.children(pathname);
+          children = rail ? [] : n.children(pathname);
         return (
           <li key={n.id}>
             <NavLink
               n={n}
               active={active}
-              pathname={pathname}
+              current={active && (pathname === n.to || !children.length)}
+              rail={rail}
               onNavigate={onNavigate}
             />
             {active && !!children.length && (
@@ -261,27 +257,39 @@ function SectionSplit({
   );
 }
 
-// The labelled sidebar, beside the page while the open section has no panel
-// (else the rail and the section's own sidebar: Shell.tsx, Rail.tsx), and in
-// a phone's drawer likewise: the mark and search, the workspace, the
-// sections with their names, what the open section shows under them (Ask's
-// threads), then the jobs this browser follows, the foot's sections
-// (Connectors), Feedback, the account, Founder's dock and settings. While
-// the workspace is onboarding it holds only the mark, the workspace, the way
-// back to the onboarding and the account; for a grantee, no search,
-// Connectors or settings, and only Analyst, Dashboards, Ontologies and the
-// Explorer.
+/**
+ * The sidebar: labelled while the open section has no panel, else the rail
+ * of icons beside the section's own sidebar (Shell.tsx), on a desk and in a
+ * phone's drawer. They are one column of rows, each an icon in a 36px slot
+ * on the rail's centre line and its name after it, so going between them
+ * eases the width and fades the names while every icon stays put; in the
+ * rail the names are hidden but still name each row (and its tooltip, its
+ * title). Top to bottom: the mark, the drawer's close button, the
+ * workspace, search, the sections, what the open section shows under them
+ * (Ask's threads, labelled only), then the jobs this browser follows
+ * (labelled only: the section's sidebar has them beside the rail), then the
+ * foot, held to the bottom: Founder's dock (a column's icon, as Founder's
+ * link wears the agent's; first, as Founder's page has none, so the rows
+ * under it stay put), the foot's sections (Connectors), Feedback, settings
+ * and the account. While the
+ * workspace is onboarding it holds only the mark, the workspace, the way
+ * back to the onboarding, Feedback and the account; for a grantee, no
+ * search, Connectors or settings, and only Analyst, Dashboards, Ontologies
+ * and the Explorer.
+ */
 export function Sidebar({
   workspaces,
   current,
   user,
+  rail = false,
   onClose,
   onSwitch,
 }: {
   workspaces: ShellWorkspace[];
   current: ShellWorkspace;
   user: ShellUser;
-  // A visible close control.
+  rail?: boolean;
+  // In a drawer: its close button, pressed by every link too.
   onClose?: () => void;
   onSwitch: (id: string) => void;
 }) {
@@ -289,46 +297,60 @@ export function Sidebar({
     { onboarding, grantee } = useWorkspace(),
     { pathname } = useLocation(),
     section = activeSection(pathname),
-    open = onboarding ? undefined : section && sectionSidebars[section],
+    shown = navSection(section),
+    full = !onboarding && !grantee,
+    open = onboarding || rail ? undefined : section && sectionSidebars[section],
     extra = open && (!open.shows || open.shows(pathname)) ? open : undefined;
+  const close = onClose && (
+    <button
+      type="button"
+      className="hf-btn hf-btn--ghost hf-btn--md hf-btn--icon hf-side-close"
+      aria-label="Close navigation"
+      title="Close navigation"
+      data-autofocus
+      onClick={onClose}
+    >
+      <X size={18} aria-hidden />
+    </button>
+  );
   return (
-    <div className="hf-sidebar-inner">
+    <div className={cx("hf-sidebar-inner", rail && "is-rail")}>
       <div className="hf-brand-row">
-        <Link to="/" className="hf-brand" aria-label="Helix Foundry home">
-          <span className="hf-brand-name">
+        <Link
+          to="/"
+          className="hf-nav-link hf-brand-link"
+          aria-label="Helix Foundry home"
+          onClick={onClose}
+        >
+          <HelixMark />
+          <span className="hf-brand-name hf-nav-text">
             helix<span>foundry</span>
           </span>
         </Link>
-        {!onboarding && !grantee && (
-          <button
-            type="button"
-            className="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon hf-search-button"
-            aria-label="Search"
-            aria-keyshortcuts={ariaShortcut}
-            title={`Search (${shortcut})`}
-            onClick={() => shell.openPalette()}
-          >
-            <Search size={16} aria-hidden />
-          </button>
-        )}
-        {onClose && (
-          <button
-            type="button"
-            className="hf-btn hf-btn--ghost hf-btn--md hf-btn--icon"
-            aria-label="Close navigation"
-            title="Close navigation"
-            data-autofocus
-            onClick={onClose}
-          >
-            <X size={18} aria-hidden />
-          </button>
-        )}
+        {!rail && close}
       </div>
+      {rail && close}
       <WorkspaceSwitcher
         workspaces={workspaces}
         current={current}
         onSwitch={onSwitch}
       />
+      {full && (
+        <button
+          type="button"
+          className="hf-nav-link hf-search-button"
+          aria-label="Search"
+          aria-keyshortcuts={ariaShortcut}
+          title={rail ? `Search (${shortcut})` : undefined}
+          onClick={() => shell.openPalette()}
+        >
+          <Search size={17} aria-hidden />
+          <span className="hf-nav-text">Search</span>
+          <kbd className="hf-nav-kbd" aria-hidden>
+            {shortcut}
+          </kbd>
+        </button>
+      )}
       <nav
         aria-label="Main navigation"
         className={cx("hf-nav", extra && "has-section")}
@@ -336,6 +358,7 @@ export function Sidebar({
         <NavLinks
           items={onboarding ? onboardingNav : grantee ? granteeNav : primaryNav}
           label="Workspace"
+          rail={rail}
           onNavigate={onClose}
         />
         {!extra && <div className="hf-nav-spacer" />}
@@ -362,52 +385,68 @@ export function Sidebar({
           </ChromeBoundary>
         </SectionSplit>
       )}
-      <SidebarCards />
-      {!onboarding && !grantee && (
-        <nav aria-label="Data" className="hf-foot-nav">
-          {footNav.map((n) => {
-            const active = navSection(section) === n.id;
-            return (
-              <Link
-                key={n.id}
-                to={n.to}
-                onClick={onClose}
-                className={cx(
-                  "hf-btn hf-btn--ghost hf-btn--sm hf-foot-link",
-                  active && "is-active",
-                )}
-                aria-current={active ? "page" : undefined}
-              >
-                <n.icon size={15} aria-hidden />
-                {n.label}
-              </Link>
-            );
-          })}
-        </nav>
+      {!rail && (
+        <div className="hf-sidebar-cards">
+          <SidebarCards />
+        </div>
       )}
-      <FeedbackButton />
       <div className="hf-sidebar-foot">
-        <AccountMenu user={user} current={current} collapsed={false} />
         {shell.assistant.available && (
           <button
             type="button"
             className={cx(
-              "hf-btn hf-btn--ghost hf-btn--md hf-btn--icon hf-settings-link",
+              "hf-nav-link hf-dock-toggle",
               shell.assistant.open && "is-active",
             )}
             aria-label="Founder"
             aria-pressed={shell.assistant.open}
             aria-keyshortcuts={ariaAssistantShortcut}
-            title={`Founder (${assistantShortcut})`}
+            title={rail ? `Founder (${assistantShortcut})` : undefined}
             onClick={() => {
               onClose?.();
               shell.assistant.toggle("button");
             }}
           >
-            <Bot size={17} aria-hidden />
+            <PanelRight size={17} aria-hidden />
+            <span className="hf-nav-text">Founder</span>
+            <kbd className="hf-nav-kbd" aria-hidden>
+              {assistantShortcut}
+            </kbd>
           </button>
         )}
-        {!onboarding && !grantee && <SettingsLink />}
+        {full && (
+          <nav aria-label="Data" className="hf-foot-nav">
+            {footNav.map((n) => {
+              const active = shown === n.id;
+              return (
+                <NavLink
+                  key={n.id}
+                  n={n}
+                  active={active}
+                  current={active}
+                  rail={rail}
+                  onNavigate={onClose}
+                />
+              );
+            })}
+          </nav>
+        )}
+        <FeedbackButton rail={rail} />
+        {full && (
+          <Link
+            to={paths.settings()}
+            onClick={onClose}
+            className={cx("hf-nav-link", shown === "settings" && "is-active")}
+            title={rail ? "Settings" : undefined}
+            aria-current={shown === "settings" ? "page" : undefined}
+          >
+            <Settings size={17} aria-hidden />
+            <span className="hf-nav-text">Settings</span>
+          </Link>
+        )}
+        <div className="hf-account-row">
+          <AccountMenu user={user} current={current} />
+        </div>
       </div>
     </div>
   );

@@ -99,11 +99,9 @@ function Usage({ workspaceId }: { workspaceId: string }) {
 export function AccountMenu({
   user,
   current,
-  collapsed,
 }: {
   user: ShellUser;
   current: ShellWorkspace;
-  collapsed: boolean;
 }) {
   const [theme, setTheme] = useTheme(),
     [leaving, setLeaving] = useState(false),
@@ -119,12 +117,10 @@ export function AccountMenu({
           <span className="hf-avatar" aria-hidden data-replay-block>
             {initials(user.name)}
           </span>
-          {!collapsed && (
-            <span className="hf-user-text" data-replay-block>
-              <strong>{user.name}</strong>
-              <small>{user.email}</small>
-            </span>
-          )}
+          <span className="hf-user-text" data-replay-block>
+            <strong>{user.name}</strong>
+            <small>{user.email}</small>
+          </span>
         </>
       }
     >

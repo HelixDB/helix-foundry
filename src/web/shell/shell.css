@@ -66,7 +66,11 @@ html {
 
 /* Sidebar: the labelled one, as wide as this browser chose (Shell.tsx sets
    --hf-sidebar-width), or the rail of section icons beside a section's own
-   sidebar. */
+   sidebar. Going between them (sidebar-motion.ts) eases its width while the
+   shell is .is-resizing, over --hf-sidebar-motion (SIDEBAR_MOTION_MS). */
+.hf-shell {
+  --hf-sidebar-motion: 200ms;
+}
 .hf-sidebar {
   position: sticky;
   top: var(--hf-shell-top);
@@ -79,6 +83,9 @@ html {
 }
 .hf-sidebar.is-rail {
   width: var(--hf-sidebar-collapsed);
+}
+.hf-shell.is-resizing .hf-sidebar {
+  transition: width var(--hf-sidebar-motion) var(--hf-ease);
 }
 /* The right edge of the sidebar, or of a section's, as a handle
    (width-handle.tsx): it takes no width of its own, and shows on the border
@@ -116,29 +123,111 @@ html {
   cursor: col-resize;
   user-select: none;
 }
+/* One column of rows in both forms (Sidebar.tsx): each row's icon sits in a
+   36px slot whose centre is the rail's (12px of padding each side of 36px
+   makes --hf-sidebar-collapsed), its name after it. In the rail the rows
+   are 36px squares and the names, clipped by their row, fade out; nothing
+   else moves. */
 .hf-sidebar-inner {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
   height: 100%;
-  padding: 16px 10px 12px;
-  overflow-y: auto;
+  padding: 12px;
   overflow-x: hidden;
+  overflow-y: auto;
+}
+.hf-sidebar-inner.is-rail {
+  scrollbar-width: none;
+}
+.hf-sidebar-inner
+  :is(
+    .hf-nav-text,
+    .hf-nav-kbd,
+    .hf-switcher-text,
+    .hf-switcher-chevron,
+    .hf-user-text
+  ) {
+  opacity: 1;
+}
+.hf-sidebar-inner.is-rail
+  :is(
+    .hf-nav-text,
+    .hf-nav-kbd,
+    .hf-switcher-text,
+    .hf-switcher-chevron,
+    .hf-user-text
+  ) {
+  opacity: 0;
+}
+/* Leaving the rail, the names fade in once their rows have room; going to
+   it, they fade out at once. */
+.hf-shell.is-resizing
+  .hf-sidebar-inner
+  :is(
+    .hf-nav-text,
+    .hf-nav-kbd,
+    .hf-switcher-text,
+    .hf-switcher-chevron,
+    .hf-user-text
+  ) {
+  transition: opacity calc(var(--hf-sidebar-motion) * 0.6) var(--hf-ease)
+    calc(var(--hf-sidebar-motion) * 0.4);
+}
+.hf-shell.is-resizing
+  .hf-sidebar-inner.is-rail
+  :is(
+    .hf-nav-text,
+    .hf-nav-kbd,
+    .hf-switcher-text,
+    .hf-switcher-chevron,
+    .hf-user-text
+  ) {
+  transition: opacity calc(var(--hf-sidebar-motion) * 0.4) var(--hf-ease);
+}
+/* What only the labelled sidebar holds (the section's content, the jobs)
+   keeps its width as the sidebar widens out of the rail, cut by its edge
+   rather than wrapping, and fades in with the names. */
+.hf-shell.is-resizing :is(.hf-sidebar-split, .hf-sidebar-cards) {
+  min-width: calc(var(--hf-sidebar-width) - 1px);
+  animation: hf-side-fade calc(var(--hf-sidebar-motion) * 0.6) var(--hf-ease)
+    calc(var(--hf-sidebar-motion) * 0.4) backwards;
+}
+.hf-shell.is-resizing .hf-sidebar-cards {
+  min-width: calc(var(--hf-sidebar-width) - 25px);
+}
+.hf-sidebar-cards {
+  display: grid;
+  flex: none;
+  gap: 6px;
+  margin-top: 4px;
+}
+.hf-sidebar-cards:empty {
+  display: none;
 }
 .hf-brand-row {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 2px;
-  min-height: 32px;
-  padding: 0 2px 0 6px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
-.hf-brand {
-  margin-right: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
+.hf-brand-row > .hf-brand-link {
+  flex: 1;
   min-width: 0;
+  color: var(--hf-text);
+}
+.hf-brand-link > svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+/* The mark is a row of the rail's, its home link a wordmark beside it. */
+.hf-sidebar-inner:not(.is-rail) .hf-brand-link:hover {
+  background: none;
+}
+.hf-brand,
+.hf-brand-link .hf-brand-name {
   color: var(--hf-text);
   text-decoration: none;
 }
@@ -151,8 +240,12 @@ html {
 .hf-brand-name span {
   font-weight: 400;
 }
-.hf-search-button {
-  color: var(--hf-faint);
+/* A drawer's close button: at the brand row's end, or a row of the rail's. */
+.hf-sidebar-inner .hf-side-close {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  color: var(--hf-muted);
 }
 
 /* Workspace switcher */
@@ -161,8 +254,12 @@ html {
   width: 100%;
 }
 .hf-switcher-trigger {
+  flex: none;
   gap: 9px;
-  padding: 6px;
+  height: 36px;
+  /* Its mark centred on the rail's line, as wide as the rail's rows. */
+  padding: 0 8px 0 3px;
+  overflow: hidden;
   border: 1px solid var(--hf-border);
   border-radius: var(--hf-radius);
   background: var(--hf-raised);
@@ -190,6 +287,9 @@ html {
   background: var(--hf-ink);
   color: var(--hf-on-ink);
   font-size: var(--hf-text-xs);
+}
+.hf-switcher {
+  margin-bottom: 6px;
 }
 .hf-switcher-text,
 .hf-user-text {
@@ -240,9 +340,11 @@ html {
   flex: 1;
   flex-direction: column;
   min-height: 0;
+  margin-top: 6px;
   /* A long chat history scrolls here, keeping the footer in view. The
      gutter leaves room for focus rings. */
-  margin: 0 -4px;
+  margin-right: -4px;
+  margin-left: -4px;
   padding: 0 4px;
   overflow-x: hidden;
   overflow-y: auto;
@@ -259,7 +361,7 @@ html {
   display: grid;
   /* Long chat titles shrink to an ellipsis instead of widening the list. */
   grid-template-columns: minmax(0, 1fr);
-  gap: 1px;
+  gap: 2px;
 }
 .hf-nav-spacer {
   flex: 1;
@@ -276,7 +378,7 @@ html {
   display: flex;
   flex: 1;
   flex-direction: column;
-  margin: 4px -10px 0;
+  margin: 4px -12px 0;
 }
 .hf-sidebar-section {
   display: flex;
@@ -320,33 +422,65 @@ html {
     margin: -10px 0;
   }
 }
+/* A row: a section's link, search, Feedback, Founder's dock, settings. */
 .hf-nav-link {
-  display: flex;
+  display: grid;
+  flex: none;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
-  height: 34px;
-  padding: 0 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px 0 0;
+  overflow: hidden;
+  border: 0;
   border-radius: var(--hf-radius);
+  background: none;
   color: var(--hf-text-2);
+  font: inherit;
   font-size: var(--hf-text-base);
   font-weight: 500;
+  text-align: left;
   text-decoration: none;
   white-space: nowrap;
+  cursor: pointer;
 }
-.hf-nav-link svg {
-  flex: none;
+.hf-nav-link > svg {
+  justify-self: center;
   color: var(--hf-muted);
+}
+.hf-nav-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* In the rail a name is cut by its row, not shortened: it fades as it goes. */
+.hf-sidebar-inner.is-rail
+  :is(
+    .hf-nav-text,
+    .hf-switcher-text strong,
+    .hf-user-text strong,
+    .hf-user-text small
+  ) {
+  text-overflow: clip;
+}
+.hf-nav-kbd {
+  color: var(--hf-faint);
+  font-family: var(--hf-font-sans);
+  font-size: var(--hf-text-xs);
 }
 .hf-nav-link:hover {
   background: var(--hf-hover);
   color: var(--hf-text);
+}
+.hf-nav-link:hover > svg {
+  color: var(--hf-text-2);
 }
 .hf-nav-link.is-active {
   background: var(--hf-selected);
   color: var(--hf-text);
   font-weight: 600;
 }
-.hf-nav-link.is-active svg {
+.hf-nav-link.is-active > svg {
   color: var(--hf-accent-text);
 }
 .hf-subnav {
@@ -499,23 +633,45 @@ html {
   margin: 7px 8px;
 }
 
-/* Footer: account and settings */
+/* The foot, held to the bottom: Founder's dock, the foot's sections
+   (Connectors: footNav in nav.ts), Feedback and settings as rows, then the
+   account under a line. The dock's row comes and goes with Founder's page
+   (it has none), fading in as the sidebar moves. */
 .hf-sidebar-foot {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
   margin-top: 6px;
-  padding-top: 10px;
+}
+.hf-foot-nav {
+  display: grid;
+  gap: 2px;
+}
+.hf-shell.is-resizing .hf-dock-toggle {
+  transition: opacity var(--hf-sidebar-motion) var(--hf-ease);
+}
+@starting-style {
+  .hf-shell.is-resizing .hf-dock-toggle {
+    opacity: 0;
+  }
+}
+.hf-account-row {
+  margin-top: 6px;
+  padding-top: 8px;
   border-top: 1px solid var(--hf-border);
 }
 .hf-user {
-  flex: 1;
-  min-width: 0;
+  display: flex;
+  width: 100%;
 }
 .hf-user-trigger {
   width: 100%;
+  height: 36px;
   gap: 9px;
-  padding: 5px 6px;
+  /* The avatar centred on the rail's line. */
+  padding: 0 6px 0 4px;
+  overflow: hidden;
   border-radius: var(--hf-radius);
   text-align: left;
 }
@@ -524,159 +680,6 @@ html {
 }
 .hf-user .hf-menu-popover {
   min-width: 240px;
-}
-.hf-settings-link {
-  flex: none;
-  color: var(--hf-muted);
-}
-/* Feedback (./feedback.tsx), above the account at the sidebar's foot, and
-   an icon in the rail's. */
-.hf-feedback-button {
-  flex: none;
-  justify-content: flex-start;
-  gap: 8px;
-  margin-top: 6px;
-  color: var(--hf-text-2);
-}
-.hf-sidebar-inner > .hf-feedback-button {
-  align-self: stretch;
-}
-.hf-rail-foot .hf-feedback-button {
-  margin-top: 0;
-  color: var(--hf-muted);
-}
-/* The foot's sections (Connectors: footNav in nav.ts), right above
-   Feedback and drawn as it is, the open one marked as a section's link is. */
-.hf-foot-nav {
-  display: grid;
-  flex: none;
-  margin-top: 6px;
-}
-/* Close under it, as the sections' links sit, past the sidebar's gap. */
-.hf-foot-nav + .hf-feedback-button {
-  margin-top: -5px;
-}
-.hf-foot-link {
-  justify-content: flex-start;
-  gap: 8px;
-}
-.hf-foot-link.is-active,
-.hf-foot-link.is-active:hover:not(:disabled) {
-  background: var(--hf-selected);
-  color: var(--hf-text);
-  font-weight: 600;
-}
-.hf-foot-link.is-active svg {
-  color: var(--hf-accent-text);
-}
-/* In the rail's foot, the size of the buttons beside it, its mark still at
-   the rail's edge. */
-.hf-rail-foot-nav {
-  display: grid;
-}
-.hf-rail-foot .hf-rail-link {
-  width: 34px;
-  height: 34px;
-}
-.hf-settings-link.is-active {
-  background: var(--hf-sunken);
-  color: var(--hf-text);
-}
-
-/* Rail: the sidebar as a column of icons, beside the open section's own
-   sidebar, on a desk and in a phone's drawer; the open section's link on a
-   background of its own. */
-.hf-rail {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  height: 100%;
-  padding: 14px 0 12px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-.hf-rail-mark {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  margin-bottom: 4px;
-  border-radius: var(--hf-radius);
-  color: var(--hf-text);
-}
-.hf-rail-mark:hover {
-  background: var(--hf-hover);
-}
-.hf-rail-mark svg {
-  width: 20px;
-  height: 20px;
-  fill: currentColor;
-}
-.hf-rail-nav {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  width: 100%;
-  margin-top: 6px;
-  padding-top: 10px;
-  border-top: 1px solid var(--hf-border);
-}
-.hf-rail-list {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.hf-rail-link {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--hf-radius);
-  color: var(--hf-muted);
-}
-.hf-rail-link:hover {
-  background: var(--hf-hover);
-  color: var(--hf-text);
-}
-.hf-rail-link.is-active {
-  background: var(--hf-selected);
-  color: var(--hf-accent-text);
-}
-.hf-rail-foot {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  margin-top: 6px;
-  padding-top: 10px;
-  border-top: 1px solid var(--hf-border);
-}
-.hf-rail .hf-switcher,
-.hf-rail .hf-switcher-trigger {
-  width: auto;
-}
-.hf-rail .hf-switcher-trigger {
-  justify-content: center;
-  padding: 3px;
-}
-.hf-rail .hf-switcher-text,
-.hf-rail .hf-switcher-chevron {
-  display: none;
-}
-.hf-rail .hf-user {
-  flex: none;
-}
-.hf-rail .hf-user-trigger {
-  justify-content: center;
-  padding: 3px;
 }
 
 /* A section's own sidebar, beside the rail and as wide as the sidebar: its
@@ -750,6 +753,61 @@ html {
   color: var(--hf-muted);
   font-size: var(--hf-text-sm);
   line-height: 1.45;
+}
+
+/* Entering, a section's sidebar grows from the rail's edge with its content
+   held at its full width against its right edge, so the content slides out
+   from behind the rail as the labelled sidebar narrows into it; leaving, it
+   goes back under. */
+.hf-section-panel:is(.is-entering, .is-leaving) {
+  align-items: flex-end;
+  overflow: hidden;
+}
+.hf-section-panel:is(.is-entering, .is-leaving) > :not(.hf-width-handle) {
+  width: calc(var(--hf-sidebar-width) - 1px);
+}
+.hf-section-panel.is-entering {
+  animation: hf-side-grow var(--hf-sidebar-motion) var(--hf-ease);
+}
+.hf-section-panel.is-entering > * {
+  animation: hf-side-fade var(--hf-sidebar-motion) var(--hf-ease);
+}
+.hf-section-panel.is-leaving {
+  animation: hf-side-shrink var(--hf-sidebar-motion) var(--hf-ease) forwards;
+}
+.hf-section-panel.is-leaving > * {
+  animation: hf-side-fade-out calc(var(--hf-sidebar-motion) * 0.6)
+    var(--hf-ease) forwards;
+}
+@keyframes hf-side-grow {
+  from {
+    width: 0;
+  }
+}
+@keyframes hf-side-shrink {
+  to {
+    width: 0;
+  }
+}
+@keyframes hf-side-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes hf-side-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hf-shell.is-resizing .hf-sidebar,
+  .hf-shell.is-resizing .hf-sidebar-inner *,
+  .hf-shell.is-resizing :is(.hf-sidebar-split, .hf-sidebar-cards),
+  .hf-section-panel:is(.is-entering, .is-leaving),
+  .hf-section-panel:is(.is-entering, .is-leaving) > * {
+    animation: none;
+    transition: none;
+  }
 }
 
 /* Founder's dock (areas/agent): a column right of the page, in view as
@@ -1071,7 +1129,7 @@ main.hf-main:focus {
   display: flex;
   height: 100%;
 }
-.hf-drawer-rail .hf-rail {
+.hf-drawer-rail .hf-sidebar-inner {
   flex: none;
   width: var(--hf-sidebar-collapsed);
   border-right: 1px solid var(--hf-border);
