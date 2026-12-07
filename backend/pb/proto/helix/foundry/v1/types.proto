@@ -60,7 +60,7 @@ message FoundryCatalogPlan {
 message ConnectorKind {
   // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
   // google, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,
-  // postgres, mysql, s3, sqlserver, snowflake or events.
+  // hubspot, postgres, mysql, s3, sqlserver, snowflake or events.
   string kind = 1;
   string display_name = 2;
   bool requires_pro = 3;
@@ -300,6 +300,17 @@ message DatabuddyConnectorConfig {
 message AttioConnectorConfig {
   // Attio access token (64 characters), made under Workspace settings ›
   // Developers with read scopes; write-only.
+  string api_key = 1;
+}
+
+// HubSpotConnectorConfig reads a HubSpot account's CRM: contacts,
+// companies, deals, tickets, tasks, products, line items, quotes and custom
+// objects, the associations between them, owners and pipelines, and notes,
+// emails, calls and meetings (each also a Markdown document), as far as the
+// token's scopes allow.
+message HubSpotConnectorConfig {
+  // HubSpot service key or private app access token (pat-<region>-…), made
+  // with read scopes; write-only.
   string api_key = 1;
 }
 
@@ -732,6 +743,7 @@ message ConnectorConfig {
     ClickHouseConnectorConfig clickhouse = 30;
     MongoDBConnectorConfig mongodb = 31;
     PowerBIConnectorConfig powerbi = 32;
+    HubSpotConnectorConfig hubspot = 33;
   }
 }
 
