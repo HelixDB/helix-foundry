@@ -326,6 +326,7 @@ test("every main page in both themes", async ({ page }, info) => {
   await visit("automations", "/agents");
 
   await visit("settings", "/settings");
+  await visit("appearance", "/settings/appearance");
   await visit("members", "/settings/members");
   await visit("access", "/settings/access?tab=people");
   await page.getByRole("button", { name: "Sources for Eve Adler" }).click();
