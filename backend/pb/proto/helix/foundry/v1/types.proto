@@ -405,6 +405,26 @@ message SharePointServerConnectorConfig {
   string description = 1;
 }
 
+// BigQueryConnectorConfig reads tables of one Google Cloud project's
+// BigQuery datasets as a service account, with query jobs that run in, and
+// are billed to, the project.
+message BigQueryConnectorConfig {
+  // The service account's JSON key; write-only. The account needs BigQuery
+  // Data Viewer on the datasets and BigQuery Job User on the project.
+  string service_account_key = 1;
+  // Project ID holding the datasets, where the queries run; empty takes the
+  // key's project_id.
+  string project = 2;
+  // Dataset IDs to read; empty reads every dataset the account can see.
+  repeated string datasets = 3;
+  // Tables to sync, as DATASET.TABLE; empty means every table.
+  repeated string tables = 4;
+  // DATASET.TABLE to the column its application sets on every write (a
+  // TIMESTAMP, DATETIME, DATE or INT64); a change sync reads only rows past
+  // the column's last value.
+  map<string, string> cursor_columns = 5;
+}
+
 // EventsConnectorConfig is an event source: pieces of data, JSON objects
 // with an id, that people and their agents send to Foundry. It has no
 // credential.
@@ -457,6 +477,7 @@ message ConnectorConfig {
     AtlassianConnectorConfig atlassian = 23;
     Microsoft365ConnectorConfig microsoft365 = 19;
     SharePointServerConnectorConfig sharepoint_server = 24;
+    BigQueryConnectorConfig bigquery = 29;
   }
 }
 

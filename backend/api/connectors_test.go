@@ -1148,7 +1148,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
@@ -1419,5 +1419,45 @@ func TestMicrosoft365ConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Secret: "short", Settings: src.Settings}); err == nil {
 		t.Fatal("Prepare took a secret too short to be one")
+	}
+}
+
+// A BigQuery connector stores its project (the key's when left empty), its
+// datasets, tables and cursor columns; its key never comes back.
+func TestBigQueryConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	private, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := json.Marshal(map[string]string{
+		"type": "service_account", "project_id": "acme-analytics", "client_email": "foundry@acme-analytics.iam.gserviceaccount.com",
+		"private_key_id": "5c1e0d9f1a2b", "private_key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
+	})
+	in := &foundryv1.BigQueryConnectorConfig{ServiceAccountKey: "\n" + string(key) + " ", Datasets: []string{"sales"},
+		Tables: []string{"sales.orders"}, CursorColumns: map[string]string{"sales.orders": "updated_at"}}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Bigquery{Bigquery: in}})
+	if err != nil || kind.Name() != "bigquery" || kind.DisplayName() != "BigQuery" || secretless || src.Secret != string(key) {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || kind.Hint(src.Secret) != "foundry@acme-analytics.iam.gserviceaccount.com…1a2b" {
+		t.Fatalf("prepare = (%s, %v)", settings, err)
+	}
+	got, err := configToProto("bigquery", settings)
+	want := proto.Clone(in).(*foundryv1.BigQueryConnectorConfig)
+	want.ServiceAccountKey, want.Project = "", "acme-analytics"
+	if err != nil || !proto.Equal(got.GetBigquery(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("bigquery", json.RawMessage(`{"datasets":1}`)); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+	if _, err := kind.Prepare(connector.Source{Settings: src.Settings, Secret: "not a key"}); err == nil {
+		t.Fatal("Prepare took a secret that is no key")
 	}
 }
