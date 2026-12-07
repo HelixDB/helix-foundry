@@ -928,6 +928,15 @@
   min-height: 52px;
   padding: 10px 12px;
 }
+/* A kind's logo reads at a glance: the glyph fills most of its box. */
+.dc-tile > .hf-logo {
+  border-radius: var(--hf-radius);
+}
+.dc-tile > .hf-logo:not(.is-wordmark) img,
+.dt-grid-name > .hf-logo:not(.is-wordmark) img {
+  width: 78%;
+  height: 78%;
+}
 .dc-tile-text {
   display: grid;
   gap: 2px;

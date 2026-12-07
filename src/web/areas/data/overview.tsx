@@ -281,7 +281,7 @@ export function ConnectionsGrid({
           width: 190,
           render: (c) => (
             <span className="dt-grid-name">
-              <SourceLogo source={c.kind} size={18} />
+              <SourceLogo source={c.kind} size={24} />
               <Link
                 to={paths.connection(c.id)}
                 className="on-row-link dc-clip"

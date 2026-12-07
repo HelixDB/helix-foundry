@@ -84,7 +84,7 @@ export function KindTile({
     description = catalogDescription(entry, OVER_HTTP);
   const body = (
     <>
-      <SourceLogo source={entry.kind} size={compact ? 24 : 32} />
+      <SourceLogo source={entry.kind} size={compact ? 36 : 44} />
       <span className="dc-tile-text">
         <strong>{entry.title}</strong>
         {!compact && (
