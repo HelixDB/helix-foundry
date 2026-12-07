@@ -24,16 +24,24 @@ func smallPages(t *testing.T, size int) {
 // capped refuses any page asking for more than limit rows as Vitess refuses
 // a result over its message cap, and counts the queries it passes on.
 type capped struct {
-	q       queryer
-	limit   int
+	q     queryer
+	limit int
+	// refuse refuses this many queries first, whatever their size.
+	refuse  atomic.Int64
 	queries atomic.Int64
+	limits  []int
 }
 
 var limitRE = regexp.MustCompile(`LIMIT (\d+)$`)
 
 func (c *capped) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if c.refuse.Add(-1) >= 0 {
+		return nil, errors.New("rpc error: code = ResourceExhausted desc = grpc: trying to send message larger than max (74385488 vs. 67108864)")
+	}
 	if m := limitRE.FindStringSubmatch(query); m != nil {
-		if n, _ := strconv.Atoi(m[1]); n > c.limit {
+		n, _ := strconv.Atoi(m[1])
+		c.limits = append(c.limits, n)
+		if n > c.limit {
 			return nil, errors.New("target: prod.-.primary: vttablet: rpc error: code = ResourceExhausted desc = grpc: trying to send message larger than max (74385488 vs. 67108864)")
 		}
 	}
@@ -213,6 +221,19 @@ func TestMySQLPagesTooLarge(t *testing.T) {
 		}
 		if len(keys) != 40 || len(slices.Compact(slices.Clone(keys))) != 40 {
 			t.Fatalf("read %d keys (%d distinct), want each of 40 once", len(keys), len(slices.Compact(slices.Clone(keys))))
+		}
+	})
+	// One large page halves only itself: the pages after it grow back.
+	t.Run("grows the page back after a refusal", func(t *testing.T) {
+		smallPages(t, 8)
+		q := &capped{q: db, limit: 1 << 30}
+		q.refuse.Store(1)
+		keys, err := read(q)
+		if err != nil || len(keys) != 40 {
+			t.Fatalf("read %d keys, err %v", len(keys), err)
+		}
+		if !slices.Equal(q.limits[:3], []int{4, 8, 8}) {
+			t.Fatalf("page sizes = %v, want 4 after the refusal, then 8 again", q.limits)
 		}
 	})
 	t.Run("fails when one row alone is too large", func(t *testing.T) {

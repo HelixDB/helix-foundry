@@ -285,9 +285,11 @@ export function ConnectionForm({
   const value = (key: string) => String((form as Record<string, unknown>)[key]);
   // Change data capture is Max's (the WFE refuses it on other plans); a
   // local build has no plans. A stored CDC setting can always be turned off.
+  // A plan that can't be read leaves it to the WFE, whose refusal shows the gate.
   const method = cdcMethod(form),
     plan = useQuery({ ...planQuery(id), enabled: !LOCAL && !!method }),
-    cdcAllowed = LOCAL || plan.data?.tier === "FOUNDRY_TIER_MAX";
+    cdcAllowed =
+      LOCAL || plan.isError || plan.data?.tier === "FOUNDRY_TIER_MAX";
   // Counts changes to the settings, so a test can tell they changed while
   // it ran (an S3 test can take most of a minute).
   const edits = useRef(0);

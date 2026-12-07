@@ -41,7 +41,7 @@ func vitessKind(t *testing.T, host string) *mysqlKind {
 	t.Helper()
 	k := kindOf(t, NewCatalog(DefaultEndpoints(), Guard{AllowPrivate: true}, S3Options{}, EventsOptions{}), "mysql").(*mysqlKind)
 	k.vtgate = func(DatabaseSettings) *vtgateTarget {
-		return &vtgateTarget{Addr: fmt.Sprintf("%s:%d", host, testVitessGRPCPort)}
+		return &vtgateTarget{Addr: fmt.Sprintf("%s:%d", host, testVitessGRPCPort), Plaintext: true}
 	}
 	return k
 }
@@ -256,7 +256,7 @@ func TestMySQLVStream(t *testing.T) {
 			t.Fatalf("Discover = %v", err)
 		}
 		closed := vitessKind(t, host)
-		closed.vtgate = func(DatabaseSettings) *vtgateTarget { return &vtgateTarget{Addr: host + ":1"} }
+		closed.vtgate = func(DatabaseSettings) *vtgateTarget { return &vtgateTarget{Addr: host + ":1", Plaintext: true} }
 		var refusal *RefusedError
 		if _, err := closed.Discover(ctx, Source{Settings: src.Settings, Secret: src.Secret}); !errors.As(err, &refusal) {
 			t.Fatalf("Discover = %v, want the stream refused", err)
@@ -297,7 +297,7 @@ func TestMySQLVStreamCapture(t *testing.T) {
 		if (gate != nil) != want {
 			t.Errorf("gate(%s) = %+v, want PlanetScale %v", host, gate, want)
 		}
-		if gate != nil && (gate.Addr != host+":443" || gate.Cells == "") {
+		if gate != nil && (gate.Addr != host+":443" || gate.Cells == "" || gate.Plaintext) {
 			t.Errorf("gate(%s) = %+v, want port 443 of the same host", host, gate)
 		}
 	}
@@ -367,6 +367,9 @@ func TestVStreamValues(t *testing.T) {
 	if got, ok := vstreamKeyValue(mysqlColumn{DataType: "varbinary"}, []byte{0, 1}).([]byte); !ok || len(got) != 2 {
 		t.Errorf("vstreamKeyValue(varbinary) = %v, want the bytes", got)
 	}
+	if vitessKeyspace("shop@replica") != "shop" || vitessKeyspace("shop") != "shop" {
+		t.Error("vitessKeyspace must drop a tablet type")
+	}
 	if vstreamTable("ks.orders", "ks") != "orders" || vstreamTable("orders", "ks") != "orders" {
 		t.Error("vstreamTable must drop vtgate's keyspace prefix")
 	}
@@ -387,6 +390,9 @@ func TestVStreamFailure(t *testing.T) {
 			return errors.As(err, &refusal) && strings.Contains(refusal.Message, "could not reach")
 		}},
 		{status.Error(codes.Internal, "boom"), func(err error) bool { return errors.As(err, &refusal) }},
+		{status.Error(codes.InvalidArgument, "GTIDSet Mismatch: requested source position:x, current target vrep position: y"), func(err error) bool {
+			return errors.As(err, &lost) && strings.Contains(lost.Reason, "history")
+		}},
 		{errVStreamIdle, func(err error) bool { return errors.Is(err, errVStreamIdle) && !errors.As(err, &refusal) }},
 		{ErrCursorExpired, func(err error) bool { return errors.Is(err, ErrCursorExpired) }},
 		{fmt.Errorf("dial: %w", ErrPrivateAddress), func(err error) bool { return errors.As(err, new(*InvalidError)) }},

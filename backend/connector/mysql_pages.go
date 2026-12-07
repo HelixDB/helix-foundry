@@ -176,6 +176,9 @@ func mysqlPages(ctx context.Context, q queryer, table string, columns []string, 
 			return err
 		case read < size:
 			return nil
+		default:
+			// Back toward the full size: one large row halves only its own pages.
+			size = min(size*2, mysqlPageRows)
 		}
 	}
 }

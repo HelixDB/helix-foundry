@@ -974,6 +974,9 @@ export type ConnectionForm =
       cdc: boolean;
       // PostgreSQL's publication; blank means helix_foundry.
       publication: string;
+      // MySQL's replica server id, set only through the API; 0 derives one.
+      // Kept so an edit doesn't change it.
+      serverId: number;
     }
   | {
       kind: "atlassian";
@@ -1088,6 +1091,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         cursorColumns: "",
         cdc: false,
         publication: "",
+        serverId: 0,
       };
     case "snowflake":
       return {
@@ -1281,6 +1285,7 @@ export function formFromConfig(
           .join("\n"),
         cdc: !!d.cdc?.enabled,
         publication: d.cdc?.publication || "",
+        serverId: Number(d.cdc?.serverId) || 0,
       };
     }
     case "snowflake": {
@@ -1539,6 +1544,9 @@ export function toConfig(
                 enabled: true,
                 ...(form.kind === "postgres" && form.publication.trim()
                   ? { publication: form.publication.trim() }
+                  : {}),
+                ...(form.kind === "mysql" && form.serverId
+                  ? { serverId: form.serverId }
                   : {}),
               },
             }

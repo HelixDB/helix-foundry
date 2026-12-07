@@ -2140,6 +2140,7 @@ describe("editing a stored connector", () => {
       cursorColumns: "",
       cdc: false,
       publication: "",
+      serverId: 0,
     });
     expect(
       formFromConfig("mysql", {
@@ -3117,6 +3118,21 @@ describe("change data capture", () => {
       sqlserver: { cdc?: object };
     };
     expect(config.sqlserver.cdc).toBeUndefined();
+  });
+
+  it("keeps a MySQL replica id the API set through an edit", () => {
+    const form = formFromConfig("mysql", {
+      mysql: { host: "h", cdc: { enabled: true, serverId: 4242 } },
+    });
+    expect(form).toMatchObject({ cdc: true, serverId: 4242 });
+    expect(
+      toConfig({
+        ...form,
+        database: "app",
+        user: "ro",
+        password: "pw",
+      } as ConnectionForm),
+    ).toMatchObject({ mysql: { cdc: { enabled: true, serverId: 4242 } } });
   });
 
   it("keeps the stored setting on an edit", () => {

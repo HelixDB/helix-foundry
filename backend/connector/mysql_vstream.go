@@ -38,6 +38,17 @@ type vtgateTarget struct {
 	Addr string
 	// Cells are the Vitess cells to stream from; empty for vtgate's own.
 	Cells string
+	// Plaintext talks to a test vtgate without TLS. The password travels as a
+	// basic auth header, so PlanetScale's is always TLS, whatever the
+	// settings say for MySQL.
+	Plaintext bool
+}
+
+// vitessKeyspace is the keyspace a database name names: PlanetScale takes a
+// tablet type after an @ ("shop@replica").
+func vitessKeyspace(database string) string {
+	keyspace, _, _ := strings.Cut(database, "@")
+	return keyspace
 }
 
 // gate is where s's VStream is read, nil for a server whose changes come from its binlog.
@@ -106,11 +117,11 @@ func (a vstreamBasicAuth) RequireTransportSecurity() bool { return a.secure }
 // cancels ctx to end it.
 func (k *mysqlKind) vstream(ctx context.Context, gate *vtgateTarget, s DatabaseSettings, password string,
 	vgtid []vstreamShard, tables []string) (grpc.ClientStream, func(), error) {
-	creds := insecure.NewCredentials()
-	if !s.DisableTLS {
-		creds = credentials.NewTLS(s.tlsConfig())
+	creds := credentials.NewTLS((&DatabaseSettings{Host: s.Host, CA: s.CA}).tlsConfig())
+	if gate.Plaintext {
+		creds = insecure.NewCredentials()
 	}
-	auth := vstreamBasicAuth{header: "Basic " + base64.StdEncoding.EncodeToString([]byte(s.User+":"+password)), secure: !s.DisableTLS}
+	auth := vstreamBasicAuth{header: "Basic " + base64.StdEncoding.EncodeToString([]byte(s.User+":"+password)), secure: !gate.Plaintext}
 	conn, err := grpc.NewClient("passthrough:///"+gate.Addr,
 		grpc.WithTransportCredentials(creds),
 		grpc.WithPerRPCCredentials(auth),
@@ -160,7 +171,7 @@ func (k *mysqlKind) vstreamCurrent(ctx context.Context, gate *vtgateTarget, s Da
 	ctx, cancel := context.WithTimeout(ctx, mysqlBinlogIdle)
 	defer cancel()
 	stream, closeConn, err := k.vstream(ctx, gate, s, password,
-		[]vstreamShard{{Keyspace: s.Database, GTID: vstreamCurrent}}, []string{"/.*/"})
+		[]vstreamShard{{Keyspace: vitessKeyspace(s.Database), GTID: vstreamCurrent}}, []string{"/.*/"})
 	if err != nil {
 		return nil, err
 	}
@@ -260,11 +271,12 @@ func (k *mysqlKind) vstreamChanges(ctx context.Context, gate *vtgateTarget, s Da
 	}
 	db := k.open(s, src.Secret)
 	defer db.Close()
-	columns, err := mysqlColumnsOf(ctx, db, s.Database, mysqlTableNames(tables))
+	keyspace := vitessKeyspace(s.Database)
+	columns, err := mysqlColumnsOf(ctx, db, keyspace, mysqlTableNames(tables))
 	if err != nil {
 		return nil, connectFailure(err)
 	}
-	r := newMySQLKeyRead(db, s.Database, w, tables, columns)
+	r := newMySQLKeyRead(db, keyspace, w, tables, columns)
 	target, err := k.vstreamCurrent(ctx, gate, s, src.Secret)
 	if err != nil {
 		return nil, vstreamFailure(err)
@@ -301,10 +313,11 @@ func (k *mysqlKind) vstreamChanges(ctx context.Context, gate *vtgateTarget, s Da
 
 // readVStream streams from the cursor until every shard reaches target and
 // returns the position it reached. A stream that sends nothing for a minute
-// is an outage, retried at the next attempt.
-func (k *mysqlKind) readVStream(ctx context.Context, gate *vtgateTarget, s DatabaseSettings, password string,
+// is an outage, retried at the next attempt; the minute counts only the wait
+// for the stream, not the fetches of changed rows, which use the caller's ctx.
+func (k *mysqlKind) readVStream(parent context.Context, gate *vtgateTarget, s DatabaseSettings, password string,
 	r *mysqlBinlogRead, from, target []vstreamShard) ([]vstreamShard, error) {
-	ctx, cancel := context.WithCancelCause(ctx)
+	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	idle := time.AfterFunc(mysqlBinlogIdle, func() { cancel(errVStreamIdle) })
 	defer idle.Stop()
@@ -330,13 +343,13 @@ func (k *mysqlKind) readVStream(ctx context.Context, gate *vtgateTarget, s Datab
 			}
 			return nil, vstreamFailure(err)
 		}
-		idle.Reset(mysqlBinlogIdle)
+		idle.Stop()
 		for _, ev := range res.Events {
 			switch ev.Type {
 			case binlogdatapb.VEventType_FIELD:
 				r.vstreamFields(fields, ev.FieldEvent)
 			case binlogdatapb.VEventType_ROW:
-				if err := r.vstreamRows(ctx, fields, ev.RowEvent); err != nil {
+				if err := r.vstreamRows(parent, fields, ev.RowEvent); err != nil {
 					return nil, err
 				}
 			case binlogdatapb.VEventType_DDL:
@@ -352,6 +365,7 @@ func (k *mysqlKind) readVStream(ctx context.Context, gate *vtgateTarget, s Datab
 		if vstreamReached(at, target) {
 			return at, nil
 		}
+		idle.Reset(mysqlBinlogIdle)
 	}
 }
 
@@ -480,6 +494,11 @@ func vstreamFailure(err error) error {
 	case strings.Contains(strings.ToLower(st.Message()), "purged"):
 		cdcResets.WithLabelValues("mysql", "purged").Inc()
 		return &PositionLostError{Reason: "every table was read in full: the binlog after the cursor was purged"}
+	case strings.Contains(st.Message(), "GTIDSet Mismatch"):
+		// The cursor is not in the server's history: a restored branch, or a
+		// primary that lost transactions. Waiting never brings it back.
+		cdcResets.WithLabelValues("mysql", "history").Inc()
+		return &PositionLostError{Reason: "every table was read in full: the database's history no longer holds the cursor"}
 	case st.Code() == codes.Unauthenticated || st.Code() == codes.PermissionDenied:
 		return refused(err, "the change stream refused the password; check it can read this database, then test again")
 	case st.Code() == codes.Unavailable || st.Code() == codes.DeadlineExceeded || st.Code() == codes.Canceled:

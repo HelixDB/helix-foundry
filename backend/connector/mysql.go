@@ -59,6 +59,11 @@ func (k *mysqlKind) open(s DatabaseSettings, password string) *sql.DB {
 	}
 	cfg.Addr = net.JoinHostPort(s.Host, strconv.Itoa(s.Port))
 	cfg.User, cfg.Passwd, cfg.DBName = s.User, password, s.Database
+	if s.CDC != nil && k.gate(s) != nil {
+		// The VStream follows the primary, so every read of a change-following
+		// copy does too: a lagging replica would miss rows the stream reported.
+		cfg.DBName = vitessKeyspace(s.Database) + "@primary"
+	}
 	cfg.TLS = s.tlsConfig()
 	cfg.Timeout, cfg.ReadTimeout, cfg.WriteTimeout = 10*time.Second, 30*time.Second, 30*time.Second
 	// Arguments go into the query text: Vitess (PlanetScale) reads a bound
