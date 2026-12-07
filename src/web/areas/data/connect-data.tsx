@@ -90,6 +90,11 @@ const appChoices: [ConnectorKindName, string, string][] = [
   ],
   ["attio", "Attio", "CRM: people, companies, deals, lists, notes and tasks"],
   [
+    "hubspot",
+    "HubSpot",
+    "CRM: contacts, companies, deals, tickets, activities and custom objects",
+  ],
+  [
     "salesforce",
     "Salesforce",
     "CRM: accounts, contacts, opportunities, cases and custom objects",

@@ -83,6 +83,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "atlassian",
   "microsoft365",
   "powerbi",
+  "hubspot",
   "events",
   "sharepoint_server",
 ];
@@ -1213,7 +1214,7 @@ export function picked(
 /** The credential form of one kind. Every field is text as typed. */
 export type ConnectionForm =
   | {
-      kind: "stripe" | "workos" | "linear" | "calcom" | "attio";
+      kind: "stripe" | "workos" | "linear" | "calcom" | "attio" | "hubspot";
       apiKey: string;
     }
   | {
@@ -1481,6 +1482,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
     case "linear":
     case "calcom":
     case "attio":
+    case "hubspot":
       return { kind, apiKey: "" };
     case "granola":
       return { kind, apiKey: "", transcripts: false };
@@ -2183,6 +2185,8 @@ export function toConfig(
       return { calcom: { apiKey: form.apiKey.trim() } };
     case "attio":
       return { attio: { apiKey: form.apiKey.trim() } };
+    case "hubspot":
+      return { hubspot: { apiKey: form.apiKey.trim() } };
     case "granola":
       return {
         granola: {
@@ -2509,7 +2513,8 @@ export function toConfig(
  * Slack's history, PostHog's project and event history (US Cloud only: EU
  * Cloud and self-hosted keep their key), Google's event history (it reads as the
  * person who signs in, with no service account or subject); nothing for
- * Linear, Notion, Cal.com, Stripe and Attio. Undefined for a kind that can't.
+ * Linear, Notion, Cal.com, Stripe, Attio and HubSpot. Undefined for a kind
+ * that can't.
  *
  * @example
  * signInConfig({ kind: "slack", credential: "token", botToken: "", historyDays: "30", noticeVersion: 0 }); // { slack: { historyDays: 30 } }
@@ -2552,6 +2557,8 @@ export function signInConfig(
       return { stripe: {} };
     case "attio":
       return { attio: {} };
+    case "hubspot":
+      return { hubspot: {} };
     default:
       return undefined;
   }
@@ -2676,6 +2683,8 @@ export function suggestedName(
       return "Databuddy";
     case "attio":
       return "Attio";
+    case "hubspot":
+      return "HubSpot";
     case "slack":
       return "Slack";
     case "notion":
