@@ -747,6 +747,21 @@ function responseConfig(
         ...settings.oracle,
       },
     };
+  if ("databricks" in settings) {
+    const d = settings.databricks;
+    // The auth oneof: only the member set is emitted, its secret empty.
+    return {
+      databricks: {
+        schemas: [],
+        tables: [],
+        cursorColumns: {},
+        ...d,
+        ...("oauth" in d
+          ? { oauth: { clientId: d.oauth.clientId || "", clientSecret: "" } }
+          : { token: { token: "" } }),
+      },
+    };
+  }
   if ("snowflake" in settings)
     return {
       snowflake: {
@@ -1565,6 +1580,13 @@ export const dataRoutes: MockRoute[] = [
             // As S3: a role stores no password, so moving to one drops it.
             kept = !!part.password && !part.password.password;
             if (kept) part.password.password = c.source.secret;
+          } else if (c.kind === "databricks") {
+            // The secret sits in the auth the request chose: an OAuth
+            // secret or a token.
+            const auth = part.oauth || part.token,
+              field = part.oauth ? "clientSecret" : "token";
+            kept = !!auth && !auth[field];
+            if (kept) auth[field] = c.source.secret;
           } else {
             const field =
               c.kind === "postgres" ||
@@ -1596,10 +1618,13 @@ export const dataRoutes: MockRoute[] = [
           // to the server it was entered for (a database's host, port, TLS
           // and CA (Oracle's certificate DN too), PostHog's region and host, a Snowflake account,
           // Salesforce's org and app, an Atlassian site, Microsoft 365's
-          // tenant and app).
+          // tenant and app, a Databricks workspace and who signs in to it).
           const target = (settings: ConnectorConfig) => {
-            const s: Record<string, unknown> = Object.values(settings)[0] || {};
+            const s: Record<string, any> = Object.values(settings)[0] || {};
             return JSON.stringify([
+              s.workspaceUrl,
+              s.oauth?.clientId,
+              !!s.token,
               s.host,
               s.port,
               s.disableTls,

@@ -337,6 +337,9 @@ type Endpoints struct {
 	// in tests; empty uses AWS's.
 	Redshift           string
 	RedshiftServerless string
+	// Databricks replaces a workspace's own https://<host> in tests; empty
+	// sends each connector's requests to its workspace.
+	Databricks string
 }
 
 func DefaultEndpoints() Endpoints {
@@ -405,6 +408,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		&oracleKind{guard: guard},
 		// Its role connections take the s3 kind's chain into the customer's role.
 		&redshiftKind{guard: guard, files: files, redshift: endpoints.Redshift, serverless: endpoints.RedshiftServerless},
+		newDatabricksKind(endpoints.Databricks, guard),
 	}}
 }
 

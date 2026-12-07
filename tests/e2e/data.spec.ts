@@ -1286,6 +1286,87 @@ test("connects Amazon Redshift through an IAM role, with its trust, permissions 
   );
 });
 
+test("connects Databricks as a service principal on a warehouse, warning of full reads", async ({
+  page,
+}) => {
+  const secret = "dose0123e2eDatabricksSecret";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=databricks");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Databricks");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  // The guide follows the way in chosen: a service principal's secret, or
+  // a personal access token.
+  await expect(guide).toContainText("Generate secret");
+  await expect(guide).toContainText("GRANT USE CATALOG ON CATALOG main");
+  await form.getByRole("radio", { name: "Personal access token" }).click();
+  await expect(guide).toContainText("Generate new token");
+  await expect(form.getByLabel("Client ID", { exact: true })).toHaveCount(0);
+  await form.getByRole("radio", { name: "Service principal (OAuth)" }).click();
+  await form
+    .getByLabel("Workspace URL", { exact: true })
+    .fill("https://dbc-a1b2c3d4-e5f6.cloud.databricks.com/?o=1");
+  await form
+    .getByLabel("SQL warehouse ID", { exact: true })
+    .fill("/sql/1.0/warehouses/0000nouse0000");
+  await form
+    .getByLabel("Client ID", { exact: true })
+    .fill("6f1c2b0e-8d3a-4c5e-9f00-0123456789ab");
+  await form
+    .getByLabel("OAuth secret", { exact: true })
+    .fill(secret.replace("e2e", "bad"));
+  await form.getByLabel("Catalogs", { exact: true }).fill("main");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Databricks rejected the client ID or OAuth secret",
+  );
+  await form.getByLabel("OAuth secret", { exact: true }).fill(secret);
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "give the principal Can use on it",
+  );
+  await form
+    .getByLabel("SQL warehouse ID", { exact: true })
+    .fill("/sql/1.0/warehouses/abcdef0123456789");
+  await form
+    .getByLabel("Schemas (optional)", { exact: true })
+    .fill("sales, hr");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "main.hr: no table the principal can read; grant it USE SCHEMA on the schema and SELECT on its tables",
+  ]);
+  await expect(form).toContainText("6 tables have no cursor column");
+  await form
+    .getByLabel("Cursor columns (optional)", { exact: true })
+    .fill("main.sales.orders placed_at");
+  await test();
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^main\.sales\.orders/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "main (Databricks)" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "dbc-a1b2c3d4-e5f6.cloud.databricks.com · main",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("main.sales.orders.placed_at")).toBeVisible();
+  await expect(
+    page.getByText("Service principal 6f1c2b0e-8d3a-4c5e-9f00-0123456789ab"),
+  ).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain("e2eDatabricksSecret");
+});
+
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
   page,
 }) => {

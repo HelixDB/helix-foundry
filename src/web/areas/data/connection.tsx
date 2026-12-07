@@ -469,6 +469,42 @@ function details(
       { label: "Encryption", value: "TLS, verified against Amazon’s CAs" },
     );
   }
+  if (config && "databricks" in config) {
+    const d = config.databricks,
+      cursors = Object.entries(d.cursorColumns || {});
+    items.push(
+      {
+        label: "Workspace",
+        value: (d.workspaceUrl || "").replace(/^https:\/\//, ""),
+        mono: true,
+      },
+      { label: "SQL warehouse", value: d.warehouseId, mono: true },
+      {
+        label: "Signs in as",
+        value:
+          "oauth" in d
+            ? `Service principal ${d.oauth.clientId || ""}`
+            : "A personal access token",
+      },
+      { label: "Catalogs", value: (d.catalogs || []).join(", "), mono: true },
+      {
+        label: "Schemas",
+        value: d.schemas?.length
+          ? d.schemas.join(", ")
+          : "Every schema of the catalogs",
+      },
+      {
+        label: "Tables",
+        value: d.tables?.length ? d.tables.join(", ") : "Every table",
+      },
+      {
+        label: "Cursor columns",
+        value: cursors.length
+          ? cursors.map(([t, col]) => `${t}.${col}`).join(", ")
+          : "None: every sync reads every table",
+      },
+    );
+  }
   items.push({
     label: "Created",
     value: c.createdAt && formatDate(c.createdAt),

@@ -7,6 +7,7 @@ import type {
   ConnectorSync,
   ConnectorTable,
   DatabaseConnectorConfig,
+  DatabricksConnectorConfig,
   DatabuddyConnectorConfig,
   DocumentSetConnector,
   EventSourceCapacity,
@@ -73,6 +74,7 @@ export const KINDS: readonly ConnectorKindName[] = [
   "sharepoint_server",
   "oracle",
   "redshift",
+  "databricks",
 ];
 /**
  * A kind connected through a credential form (connection-form.tsx): every
@@ -187,15 +189,16 @@ export const DATABASE_DEFAULTS: Record<
   mysql: { port: "3306" },
   sqlserver: { port: "1433", schema: "dbo" },
 };
-/** Kinds whose test lists tables to choose from: the databases, S3, Snowflake, Oracle and Redshift. */
+/** Kinds whose test lists tables to choose from: the databases, S3 and the warehouses. */
 export const hasTableChoice = (
   kind: string,
-): kind is DatabaseKind | "s3" | "snowflake" | "oracle" | "redshift" =>
+): kind is DatabaseKind | "s3" | "snowflake" | "oracle" | "redshift" | "databricks" =>
   isDatabase(kind) ||
   kind === "s3" ||
   kind === "snowflake" ||
   kind === "oracle" ||
-  kind === "redshift";
+  kind === "redshift" ||
+  kind === "databricks";
 /** Oracle's listener port unless the form names another. */
 export const ORACLE_PORT = "1521";
 
@@ -1093,6 +1096,25 @@ export type ConnectionForm =
       cursorColumns: string;
     }
   | {
+      kind: "databricks";
+      // The workspace's URL, or its host.
+      workspaceUrl: string;
+      // The SQL warehouse's ID, or its HTTP path.
+      warehouseId: string;
+      // Both credentials stay in the form; `auth` says which is sent.
+      auth: "oauth" | "token";
+      clientId: string;
+      clientSecret: string;
+      token: string;
+      // One per line or comma-separated; at least one.
+      catalogs: string;
+      // CATALOG.SCHEMA (SCHEMA alone with one catalog), one per line or
+      // comma-separated; blank reads the catalogs whole.
+      schemas: string;
+      // "CATALOG.SCHEMA.TABLE COLUMN", one per line.
+      cursorColumns: string;
+    }
+  | {
       kind: "salesforce";
       // The org's My Domain URL, or its host.
       myDomain: string;
@@ -1191,6 +1213,19 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         tls: "verify",
         ca: "",
         serverCertDn: "",
+        cursorColumns: "",
+      };
+    case "databricks":
+      return {
+        kind,
+        workspaceUrl: "",
+        warehouseId: "",
+        auth: "oauth",
+        clientId: "",
+        clientSecret: "",
+        token: "",
+        catalogs: "",
+        schemas: "",
         cursorColumns: "",
       };
     case "atlassian":
@@ -1438,6 +1473,22 @@ export function formFromConfig(
           .join("\n"),
       };
     }
+    case "databricks": {
+      const d = (config as { databricks: DatabricksConnectorConfig })
+        .databricks;
+      return {
+        ...form,
+        workspaceUrl: d.workspaceUrl || "",
+        warehouseId: d.warehouseId || "",
+        auth: "token" in d ? "token" : "oauth",
+        clientId: ("oauth" in d && d.oauth.clientId) || "",
+        catalogs: (d.catalogs || []).join("\n"),
+        schemas: (d.schemas || []).join("\n"),
+        cursorColumns: Object.entries(d.cursorColumns || {})
+          .map(([table, column]) => `${table} ${column}`)
+          .join("\n"),
+      };
+    }
     case "s3": {
       const s = (config as { s3: S3ConnectorConfig }).s3,
         keys = "keys" in s ? s.keys : undefined;
@@ -1521,8 +1572,9 @@ export function databuddyWebsites(text: string): string[] {
 }
 
 /**
- * The cursor columns a Snowflake, Oracle or SQL Server form names: a line per
- * table (Snowflake's and Oracle's SCHEMA.TABLE, SQL Server's table in the schema) and the
+ * The cursor columns a Snowflake, Oracle, Databricks or SQL Server form
+ * names: a line per table (Snowflake's and Oracle's SCHEMA.TABLE,
+ * Databricks' CATALOG.SCHEMA.TABLE, SQL Server's table in the schema) and the
  * column, apart by spaces, a colon or an equals sign. A line without both is
  * left out; the WFE checks the rest.
  *
@@ -1752,6 +1804,29 @@ export function toConfig(
       };
       return { redshift };
     }
+    case "databricks": {
+      const list = (text: string) => text.split(/[\s,]+/).filter(Boolean),
+        catalogs = list(form.catalogs),
+        schemas = list(form.schemas),
+        cursorColumns = parseCursorColumns(form.cursorColumns);
+      const databricks: DatabricksConnectorConfig = {
+        workspaceUrl: form.workspaceUrl.trim(),
+        warehouseId: form.warehouseId.trim(),
+        catalogs,
+        ...(schemas.length ? { schemas } : {}),
+        ...(tables.length ? { tables } : {}),
+        ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        ...(form.auth === "oauth"
+          ? {
+              oauth: {
+                clientId: form.clientId.trim(),
+                clientSecret: form.clientSecret.trim(),
+              },
+            }
+          : { token: { token: form.token.trim() } }),
+      };
+      return { databricks };
+    }
     case "s3": {
       const prefix = form.prefix.trim(),
         region = form.region.trim(),
@@ -1865,6 +1940,10 @@ export function hasCredential(form: ConnectionForm) {
       return !!form.privateKey.trim();
     case "redshift":
       return form.access === "role" ? !!form.roleArn.trim() : !!form.password;
+    case "databricks":
+      return form.auth === "oauth"
+        ? !!form.clientSecret.trim()
+        : !!form.token.trim();
     case "s3":
       return form.access === "role"
         ? !!form.roleArn.trim()
@@ -1954,6 +2033,12 @@ export function suggestedName(form: ConnectionForm) {
       return form.serviceName.trim() || "Oracle";
     case "redshift":
       return form.database.trim() || "Amazon Redshift";
+    case "databricks": {
+      const catalogs = form.catalogs.split(/[\s,]+/).filter(Boolean);
+      return catalogs.length === 1
+        ? `${catalogs[0]!.replace(/`/g, "")} (Databricks)`
+        : "Databricks";
+    }
     case "s3": {
       const bucket = form.bucket.trim(),
         folder = form.prefix.trim().replace(/^\/+|\/+$/g, ""),
@@ -2012,6 +2097,15 @@ export function sourceSummary(c: Connector): string {
     return "role" in r
       ? `${where} · IAM role`
       : `${r.password?.user ? r.password.user + "@" : ""}${where}`;
+  }
+  if ("databricks" in config) {
+    const d = config.databricks;
+    return [
+      (d.workspaceUrl || "").replace(/^https:\/\//, ""),
+      (d.catalogs || []).join(", "),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
   if ("posthog" in config) {
     const p = config.posthog,

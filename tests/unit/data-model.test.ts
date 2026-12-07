@@ -112,12 +112,15 @@ describe("kinds and roles", () => {
       "sharepoint_server",
       "oracle",
       "redshift",
+      "databricks",
     ]);
     expect(isKnownKind("oracle")).toBe(true);
     expect(isDatabase("oracle")).toBe(false);
     expect(isKnownKind("redshift")).toBe(true);
     expect(isDatabase("redshift")).toBe(false);
     expect(isKnownKind("salesforce")).toBe(true);
+    expect(isKnownKind("databricks")).toBe(true);
+    expect(isDatabase("databricks")).toBe(false);
     expect(isDatabase("salesforce")).toBe(false);
     expect(isKnownKind("atlassian")).toBe(true);
     expect(isDatabase("atlassian")).toBe(false);
@@ -150,14 +153,14 @@ describe("kinds and roles", () => {
       "snowflake",
       "oracle",
       "redshift",
+      "databricks",
     ]);
   });
 
   it("knows a SharePoint Server connection by its kind, and tells its gateway where to push", () => {
     expect(KINDS.filter(isGatewaySource)).toEqual(["sharepoint_server"]);
-    expect(KINDS.indexOf("sharepoint_server")).toBe(
-      KINDS.indexOf("events") + 1,
-    );
+    // Kinds added after it follow it, as the catalog appends them.
+    expect(KINDS.slice(KINDS.indexOf("events"))).toContain("sharepoint_server");
     expect(isGatewaySource("sharepoint")).toBe(false);
     expect(isEventSource("sharepoint_server")).toBe(false);
     const c: Connector = {
@@ -1894,6 +1897,98 @@ describe("credential forms", () => {
     expect(
       sourceSummary(connector({ kind: "redshift", config: storedRole })),
     ).toBe(`${host}/dev · IAM role`);
+  });
+
+  // Databricks' form sends its workspace, warehouse and catalogs, its
+  // schemas and cursor columns parsed from text, and the one credential its
+  // sign-in names; it comes back without the secret, its sign-in kept.
+  it("round-trips a Databricks form through its config, either way it signs in", () => {
+    const form = {
+      ...emptyForm("databricks"),
+      workspaceUrl: " https://dbc-a1b2c3d4-e5f6.cloud.databricks.com ",
+      warehouseId: " /sql/1.0/warehouses/abcdef0123456789 ",
+      clientId: " 6f1c2b0e-8d3a-4c5e-9f00-0123456789ab ",
+      clientSecret: "\ndose0123 ",
+      token: "dapi-not-sent",
+      catalogs: "main, finance",
+      schemas: "main.sales\nfinance.ledger",
+      cursorColumns: "main.sales.orders updated_at",
+    } as ConnectionForm;
+    expect(form.kind === "databricks" && form.auth).toBe("oauth");
+    expect(toConfig(form, ["main.sales.orders"])).toEqual({
+      databricks: {
+        workspaceUrl: "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+        warehouseId: "/sql/1.0/warehouses/abcdef0123456789",
+        catalogs: ["main", "finance"],
+        schemas: ["main.sales", "finance.ledger"],
+        tables: ["main.sales.orders"],
+        cursorColumns: { "main.sales.orders": "updated_at" },
+        oauth: {
+          clientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab",
+          clientSecret: "dose0123",
+        },
+      },
+    });
+    const token = {
+      ...form,
+      auth: "token",
+      token: " dapi0123 ",
+      schemas: "",
+      cursorColumns: "",
+    } as ConnectionForm;
+    expect(toConfig(token)).toEqual({
+      databricks: {
+        workspaceUrl: "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+        warehouseId: "/sql/1.0/warehouses/abcdef0123456789",
+        catalogs: ["main", "finance"],
+        token: { token: "dapi0123" },
+      },
+    });
+    const stored = {
+      databricks: {
+        workspaceUrl: "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+        warehouseId: "abcdef0123456789",
+        catalogs: ["main"],
+        schemas: ["main.sales"],
+        tables: ["main.sales.orders"],
+        cursorColumns: { "main.sales.orders": "updated_at" },
+        oauth: { clientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab" },
+      },
+    };
+    expect(formFromConfig("databricks", stored)).toEqual({
+      ...emptyForm("databricks"),
+      workspaceUrl: "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+      warehouseId: "abcdef0123456789",
+      clientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab",
+      catalogs: "main",
+      schemas: "main.sales",
+      cursorColumns: "main.sales.orders updated_at",
+    });
+    expect(
+      formFromConfig("databricks", {
+        databricks: {
+          workspaceUrl: stored.databricks.workspaceUrl,
+          catalogs: ["main"],
+          token: {},
+        },
+      }),
+    ).toMatchObject({ auth: "token", clientId: "" });
+    expect(hasCredential(emptyForm("databricks"))).toBe(false);
+    expect(hasCredential(form)).toBe(true);
+    // The token in the form isn't the credential while OAuth is chosen.
+    expect(hasCredential({ ...form, clientSecret: "" } as ConnectionForm)).toBe(
+      false,
+    );
+    expect(hasCredential(token)).toBe(true);
+    expect(suggestedName(emptyForm("databricks"))).toBe("Databricks");
+    expect(suggestedName(form)).toBe("Databricks");
+    expect(
+      suggestedName({ ...form, catalogs: "`main`" } as ConnectionForm),
+    ).toBe("main (Databricks)");
+    expect(
+      sourceSummary(connector({ kind: "databricks", config: stored })),
+    ).toBe("dbc-a1b2c3d4-e5f6.cloud.databricks.com · main");
+    expect(configKind(stored)).toBe("databricks");
   });
 
   it("sends a Salesforce org, its app's consumer key and its secret, trimmed", () => {

@@ -337,6 +337,15 @@ test("data: each connector's form", async ({ page }) => {
         Username: "FOUNDRY",
       },
     ],
+    [
+      "Databricks",
+      {
+        "Workspace URL": "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+        "SQL warehouse ID": "a1b2c3d4e5f67890",
+        "Client ID": "00000000-0000-0000-0000-000000000000",
+        Catalogs: "main",
+      },
+    ],
     ["Amazon S3", { Bucket: "acme-exports", "Folder (optional)": "exports/" }],
   ] as const) {
     await openPicker(page);

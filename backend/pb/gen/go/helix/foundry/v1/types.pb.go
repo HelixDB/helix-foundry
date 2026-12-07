@@ -2213,7 +2213,7 @@ func (x FoundryPrincipal_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FoundryPrincipal_Kind.Descriptor instead.
 func (FoundryPrincipal_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{146, 0}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{149, 0}
 }
 
 type FoundryAccessTarget_Kind int32
@@ -2279,7 +2279,7 @@ func (x FoundryAccessTarget_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FoundryAccessTarget_Kind.Descriptor instead.
 func (FoundryAccessTarget_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{147, 0}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{150, 0}
 }
 
 // FoundryPlan is a workspace's Foundry plan as the billing system reports it now.
@@ -4812,6 +4812,254 @@ func (x *SharePointServerConnectorConfig) GetDescription() string {
 	return ""
 }
 
+// DatabricksConnectorConfig reads Unity Catalog tables through a Databricks
+// SQL warehouse's Statement Execution API, signed in as a service principal
+// with OAuth (its client ID and OAuth secret) or with a personal access
+// token, on the warehouse named: every read spends its DBUs. Names are
+// Unity Catalog's, folded to lower case as it stores them.
+type DatabricksConnectorConfig struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	// The workspace URL, https://<workspace>.cloud.databricks.com (or
+	// adb-….azuredatabricks.net, ….gcp.databricks.com); stored as its host.
+	WorkspaceUrl string `protobuf:"bytes,1,opt,name=workspace_url,json=workspaceUrl,proto3" json:"workspace_url,omitempty"`
+	// The SQL warehouse's ID; its HTTP path (/sql/1.0/warehouses/<id>) is
+	// taken too.
+	WarehouseId string `protobuf:"bytes,2,opt,name=warehouse_id,json=warehouseId,proto3" json:"warehouse_id,omitempty"`
+	// Types that are assignable to Auth:
+	//
+	//	*DatabricksConnectorConfig_Oauth
+	//	*DatabricksConnectorConfig_Token
+	Auth isDatabricksConnectorConfig_Auth `protobuf_oneof:"auth"`
+	// Catalogs read through their information_schema; at least one, at most 10.
+	Catalogs []string `protobuf:"bytes,5,rep,name=catalogs,proto3" json:"catalogs,omitempty"`
+	// Schemas to read, as CATALOG.SCHEMA; a catalog none is named in is read
+	// whole. With one catalog, SCHEMA alone is taken.
+	Schemas []string `protobuf:"bytes,6,rep,name=schemas,proto3" json:"schemas,omitempty"`
+	// Tables to sync, as CATALOG.SCHEMA.TABLE; empty means every table. With
+	// one catalog, SCHEMA.TABLE is taken.
+	Tables []string `protobuf:"bytes,7,rep,name=tables,proto3" json:"tables,omitempty"`
+	// CATALOG.SCHEMA.TABLE to the column its application updates on every
+	// write (a timestamp, date or integer); a change sync reads only rows
+	// past the column's last value.
+	CursorColumns map[string]string `protobuf:"bytes,8,rep,name=cursor_columns,json=cursorColumns,proto3" json:"cursor_columns,omitempty" protobuf_key:"bytes,1,opt,name=key,proto3" protobuf_val:"bytes,2,opt,name=value,proto3"`
+}
+
+func (x *DatabricksConnectorConfig) Reset() {
+	*x = DatabricksConnectorConfig{}
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DatabricksConnectorConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DatabricksConnectorConfig) ProtoMessage() {}
+
+func (x *DatabricksConnectorConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DatabricksConnectorConfig.ProtoReflect.Descriptor instead.
+func (*DatabricksConnectorConfig) Descriptor() ([]byte, []int) {
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *DatabricksConnectorConfig) GetWorkspaceUrl() string {
+	if x != nil {
+		return x.WorkspaceUrl
+	}
+	return ""
+}
+
+func (x *DatabricksConnectorConfig) GetWarehouseId() string {
+	if x != nil {
+		return x.WarehouseId
+	}
+	return ""
+}
+
+func (m *DatabricksConnectorConfig) GetAuth() isDatabricksConnectorConfig_Auth {
+	if m != nil {
+		return m.Auth
+	}
+	return nil
+}
+
+func (x *DatabricksConnectorConfig) GetOauth() *DatabricksOAuth {
+	if x, ok := x.GetAuth().(*DatabricksConnectorConfig_Oauth); ok {
+		return x.Oauth
+	}
+	return nil
+}
+
+func (x *DatabricksConnectorConfig) GetToken() *DatabricksTokenAuth {
+	if x, ok := x.GetAuth().(*DatabricksConnectorConfig_Token); ok {
+		return x.Token
+	}
+	return nil
+}
+
+func (x *DatabricksConnectorConfig) GetCatalogs() []string {
+	if x != nil {
+		return x.Catalogs
+	}
+	return nil
+}
+
+func (x *DatabricksConnectorConfig) GetSchemas() []string {
+	if x != nil {
+		return x.Schemas
+	}
+	return nil
+}
+
+func (x *DatabricksConnectorConfig) GetTables() []string {
+	if x != nil {
+		return x.Tables
+	}
+	return nil
+}
+
+func (x *DatabricksConnectorConfig) GetCursorColumns() map[string]string {
+	if x != nil {
+		return x.CursorColumns
+	}
+	return nil
+}
+
+type isDatabricksConnectorConfig_Auth interface {
+	isDatabricksConnectorConfig_Auth()
+}
+
+type DatabricksConnectorConfig_Oauth struct {
+	Oauth *DatabricksOAuth `protobuf:"bytes,3,opt,name=oauth,proto3,oneof"`
+}
+
+type DatabricksConnectorConfig_Token struct {
+	Token *DatabricksTokenAuth `protobuf:"bytes,4,opt,name=token,proto3,oneof"`
+}
+
+func (*DatabricksConnectorConfig_Oauth) isDatabricksConnectorConfig_Auth() {}
+
+func (*DatabricksConnectorConfig_Token) isDatabricksConnectorConfig_Auth() {}
+
+// DatabricksOAuth signs in as a service principal, OAuth machine-to-machine.
+type DatabricksOAuth struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	// The service principal's client ID (its application ID), a UUID.
+	ClientId string `protobuf:"bytes,1,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	// An OAuth secret of the service principal, with the sql scope;
+	// write-only.
+	ClientSecret string `protobuf:"bytes,2,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
+}
+
+func (x *DatabricksOAuth) Reset() {
+	*x = DatabricksOAuth{}
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DatabricksOAuth) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DatabricksOAuth) ProtoMessage() {}
+
+func (x *DatabricksOAuth) ProtoReflect() protoreflect.Message {
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DatabricksOAuth.ProtoReflect.Descriptor instead.
+func (*DatabricksOAuth) Descriptor() ([]byte, []int) {
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *DatabricksOAuth) GetClientId() string {
+	if x != nil {
+		return x.ClientId
+	}
+	return ""
+}
+
+func (x *DatabricksOAuth) GetClientSecret() string {
+	if x != nil {
+		return x.ClientSecret
+	}
+	return ""
+}
+
+// DatabricksTokenAuth signs in with a personal access token.
+type DatabricksTokenAuth struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	// Write-only.
+	Token string `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+}
+
+func (x *DatabricksTokenAuth) Reset() {
+	*x = DatabricksTokenAuth{}
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DatabricksTokenAuth) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DatabricksTokenAuth) ProtoMessage() {}
+
+func (x *DatabricksTokenAuth) ProtoReflect() protoreflect.Message {
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DatabricksTokenAuth.ProtoReflect.Descriptor instead.
+func (*DatabricksTokenAuth) Descriptor() ([]byte, []int) {
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *DatabricksTokenAuth) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
 // EventsConnectorConfig is an event source: pieces of data, JSON objects
 // with an id, that people and their agents send to Foundry. It has no
 // credential.
@@ -4838,7 +5086,7 @@ type EventsConnectorConfig struct {
 
 func (x *EventsConnectorConfig) Reset() {
 	*x = EventsConnectorConfig{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[33]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4850,7 +5098,7 @@ func (x *EventsConnectorConfig) String() string {
 func (*EventsConnectorConfig) ProtoMessage() {}
 
 func (x *EventsConnectorConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[33]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4863,7 +5111,7 @@ func (x *EventsConnectorConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventsConnectorConfig.ProtoReflect.Descriptor instead.
 func (*EventsConnectorConfig) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{33}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *EventsConnectorConfig) GetDescription() string {
@@ -4899,7 +5147,7 @@ type EventSourceField struct {
 
 func (x *EventSourceField) Reset() {
 	*x = EventSourceField{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[34]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4911,7 +5159,7 @@ func (x *EventSourceField) String() string {
 func (*EventSourceField) ProtoMessage() {}
 
 func (x *EventSourceField) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[34]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4924,7 +5172,7 @@ func (x *EventSourceField) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventSourceField.ProtoReflect.Descriptor instead.
 func (*EventSourceField) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{34}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *EventSourceField) GetName() string {
@@ -4981,7 +5229,7 @@ type OracleConnectorConfig struct {
 
 func (x *OracleConnectorConfig) Reset() {
 	*x = OracleConnectorConfig{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[35]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4993,7 +5241,7 @@ func (x *OracleConnectorConfig) String() string {
 func (*OracleConnectorConfig) ProtoMessage() {}
 
 func (x *OracleConnectorConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[35]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5006,7 +5254,7 @@ func (x *OracleConnectorConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OracleConnectorConfig.ProtoReflect.Descriptor instead.
 func (*OracleConnectorConfig) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{35}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *OracleConnectorConfig) GetHost() string {
@@ -5118,12 +5366,13 @@ type ConnectorConfig struct {
 	//	*ConnectorConfig_SharepointServer
 	//	*ConnectorConfig_Redshift
 	//	*ConnectorConfig_Oracle
+	//	*ConnectorConfig_Databricks
 	Kind isConnectorConfig_Kind `protobuf_oneof:"kind"`
 }
 
 func (x *ConnectorConfig) Reset() {
 	*x = ConnectorConfig{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[36]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5135,7 +5384,7 @@ func (x *ConnectorConfig) String() string {
 func (*ConnectorConfig) ProtoMessage() {}
 
 func (x *ConnectorConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[36]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5148,7 +5397,7 @@ func (x *ConnectorConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectorConfig.ProtoReflect.Descriptor instead.
 func (*ConnectorConfig) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{36}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{39}
 }
 
 func (m *ConnectorConfig) GetKind() isConnectorConfig_Kind {
@@ -5326,6 +5575,13 @@ func (x *ConnectorConfig) GetOracle() *OracleConnectorConfig {
 	return nil
 }
 
+func (x *ConnectorConfig) GetDatabricks() *DatabricksConnectorConfig {
+	if x, ok := x.GetKind().(*ConnectorConfig_Databricks); ok {
+		return x.Databricks
+	}
+	return nil
+}
+
 type isConnectorConfig_Kind interface {
 	isConnectorConfig_Kind()
 }
@@ -5427,6 +5683,10 @@ type ConnectorConfig_Oracle struct {
 	Oracle *OracleConnectorConfig `protobuf:"bytes,27,opt,name=oracle,proto3,oneof"`
 }
 
+type ConnectorConfig_Databricks struct {
+	Databricks *DatabricksConnectorConfig `protobuf:"bytes,26,opt,name=databricks,proto3,oneof"`
+}
+
 func (*ConnectorConfig_Stripe) isConnectorConfig_Kind() {}
 
 func (*ConnectorConfig_Workos) isConnectorConfig_Kind() {}
@@ -5475,6 +5735,8 @@ func (*ConnectorConfig_Redshift) isConnectorConfig_Kind() {}
 
 func (*ConnectorConfig_Oracle) isConnectorConfig_Kind() {}
 
+func (*ConnectorConfig_Databricks) isConnectorConfig_Kind() {}
+
 type Connector struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
@@ -5505,7 +5767,7 @@ type Connector struct {
 
 func (x *Connector) Reset() {
 	*x = Connector{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[37]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5517,7 +5779,7 @@ func (x *Connector) String() string {
 func (*Connector) ProtoMessage() {}
 
 func (x *Connector) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[37]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5530,7 +5792,7 @@ func (x *Connector) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Connector.ProtoReflect.Descriptor instead.
 func (*Connector) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{37}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *Connector) GetId() string {
@@ -5662,7 +5924,7 @@ type ConnectorSlackStatus struct {
 
 func (x *ConnectorSlackStatus) Reset() {
 	*x = ConnectorSlackStatus{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[38]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5674,7 +5936,7 @@ func (x *ConnectorSlackStatus) String() string {
 func (*ConnectorSlackStatus) ProtoMessage() {}
 
 func (x *ConnectorSlackStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[38]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5687,7 +5949,7 @@ func (x *ConnectorSlackStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectorSlackStatus.ProtoReflect.Descriptor instead.
 func (*ConnectorSlackStatus) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{38}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ConnectorSlackStatus) GetTeamId() string {
@@ -5780,7 +6042,7 @@ type SlackBackfill struct {
 
 func (x *SlackBackfill) Reset() {
 	*x = SlackBackfill{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[39]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5792,7 +6054,7 @@ func (x *SlackBackfill) String() string {
 func (*SlackBackfill) ProtoMessage() {}
 
 func (x *SlackBackfill) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[39]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5805,7 +6067,7 @@ func (x *SlackBackfill) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SlackBackfill.ProtoReflect.Descriptor instead.
 func (*SlackBackfill) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{39}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *SlackBackfill) GetChannels() int32 {
@@ -5867,7 +6129,7 @@ type ConnectorAccount struct {
 
 func (x *ConnectorAccount) Reset() {
 	*x = ConnectorAccount{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[40]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5879,7 +6141,7 @@ func (x *ConnectorAccount) String() string {
 func (*ConnectorAccount) ProtoMessage() {}
 
 func (x *ConnectorAccount) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[40]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5892,7 +6154,7 @@ func (x *ConnectorAccount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectorAccount.ProtoReflect.Descriptor instead.
 func (*ConnectorAccount) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{40}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ConnectorAccount) GetLabel() string {
@@ -5977,7 +6239,7 @@ type ConnectorSignIn struct {
 
 func (x *ConnectorSignIn) Reset() {
 	*x = ConnectorSignIn{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[41]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5989,7 +6251,7 @@ func (x *ConnectorSignIn) String() string {
 func (*ConnectorSignIn) ProtoMessage() {}
 
 func (x *ConnectorSignIn) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[41]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6002,7 +6264,7 @@ func (x *ConnectorSignIn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectorSignIn.ProtoReflect.Descriptor instead.
 func (*ConnectorSignIn) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{41}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ConnectorSignIn) GetId() string {
@@ -6106,7 +6368,7 @@ type ConnectorSchedule struct {
 
 func (x *ConnectorSchedule) Reset() {
 	*x = ConnectorSchedule{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[42]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6118,7 +6380,7 @@ func (x *ConnectorSchedule) String() string {
 func (*ConnectorSchedule) ProtoMessage() {}
 
 func (x *ConnectorSchedule) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[42]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6131,7 +6393,7 @@ func (x *ConnectorSchedule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectorSchedule.ProtoReflect.Descriptor instead.
 func (*ConnectorSchedule) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{42}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ConnectorSchedule) GetEverySeconds() int64 {
@@ -6177,7 +6439,7 @@ type ConnectorCDCStatus struct {
 
 func (x *ConnectorCDCStatus) Reset() {
 	*x = ConnectorCDCStatus{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[43]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6189,7 +6451,7 @@ func (x *ConnectorCDCStatus) String() string {
 func (*ConnectorCDCStatus) ProtoMessage() {}
 
 func (x *ConnectorCDCStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[43]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6202,7 +6464,7 @@ func (x *ConnectorCDCStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectorCDCStatus.ProtoReflect.Descriptor instead.
 func (*ConnectorCDCStatus) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{43}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ConnectorCDCStatus) GetPosition() string {
@@ -6261,7 +6523,7 @@ type ConnectorSync struct {
 
 func (x *ConnectorSync) Reset() {
 	*x = ConnectorSync{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[44]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6273,7 +6535,7 @@ func (x *ConnectorSync) String() string {
 func (*ConnectorSync) ProtoMessage() {}
 
 func (x *ConnectorSync) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[44]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6286,7 +6548,7 @@ func (x *ConnectorSync) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectorSync.ProtoReflect.Descriptor instead.
 func (*ConnectorSync) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{44}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ConnectorSync) GetId() string {
@@ -6396,7 +6658,7 @@ type ConnectorTableChange struct {
 
 func (x *ConnectorTableChange) Reset() {
 	*x = ConnectorTableChange{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[45]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6408,7 +6670,7 @@ func (x *ConnectorTableChange) String() string {
 func (*ConnectorTableChange) ProtoMessage() {}
 
 func (x *ConnectorTableChange) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[45]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6421,7 +6683,7 @@ func (x *ConnectorTableChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectorTableChange.ProtoReflect.Descriptor instead.
 func (*ConnectorTableChange) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{45}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ConnectorTableChange) GetTable() string {
@@ -6480,7 +6742,7 @@ type SyncedTable struct {
 
 func (x *SyncedTable) Reset() {
 	*x = SyncedTable{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[46]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6492,7 +6754,7 @@ func (x *SyncedTable) String() string {
 func (*SyncedTable) ProtoMessage() {}
 
 func (x *SyncedTable) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[46]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6505,7 +6767,7 @@ func (x *SyncedTable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncedTable.ProtoReflect.Descriptor instead.
 func (*SyncedTable) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{46}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *SyncedTable) GetName() string {
@@ -6583,7 +6845,7 @@ type ConnectorColumn struct {
 
 func (x *ConnectorColumn) Reset() {
 	*x = ConnectorColumn{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[47]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6595,7 +6857,7 @@ func (x *ConnectorColumn) String() string {
 func (*ConnectorColumn) ProtoMessage() {}
 
 func (x *ConnectorColumn) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[47]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6608,7 +6870,7 @@ func (x *ConnectorColumn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectorColumn.ProtoReflect.Descriptor instead.
 func (*ConnectorColumn) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{47}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ConnectorColumn) GetName() string {
@@ -6644,7 +6906,7 @@ type ConnectorForeignKey struct {
 
 func (x *ConnectorForeignKey) Reset() {
 	*x = ConnectorForeignKey{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[48]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6656,7 +6918,7 @@ func (x *ConnectorForeignKey) String() string {
 func (*ConnectorForeignKey) ProtoMessage() {}
 
 func (x *ConnectorForeignKey) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[48]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6669,7 +6931,7 @@ func (x *ConnectorForeignKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectorForeignKey.ProtoReflect.Descriptor instead.
 func (*ConnectorForeignKey) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{48}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ConnectorForeignKey) GetColumn() string {
@@ -6722,7 +6984,7 @@ type ConnectorTable struct {
 
 func (x *ConnectorTable) Reset() {
 	*x = ConnectorTable{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[49]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6734,7 +6996,7 @@ func (x *ConnectorTable) String() string {
 func (*ConnectorTable) ProtoMessage() {}
 
 func (x *ConnectorTable) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[49]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6747,7 +7009,7 @@ func (x *ConnectorTable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectorTable.ProtoReflect.Descriptor instead.
 func (*ConnectorTable) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{49}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ConnectorTable) GetName() string {
@@ -6841,7 +7103,7 @@ type ConnectorDiscovery struct {
 
 func (x *ConnectorDiscovery) Reset() {
 	*x = ConnectorDiscovery{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[50]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6853,7 +7115,7 @@ func (x *ConnectorDiscovery) String() string {
 func (*ConnectorDiscovery) ProtoMessage() {}
 
 func (x *ConnectorDiscovery) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[50]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6866,7 +7128,7 @@ func (x *ConnectorDiscovery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectorDiscovery.ProtoReflect.Descriptor instead.
 func (*ConnectorDiscovery) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{50}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ConnectorDiscovery) GetTables() []*ConnectorTable {
@@ -6921,7 +7183,7 @@ type EventSourceCapacity struct {
 
 func (x *EventSourceCapacity) Reset() {
 	*x = EventSourceCapacity{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[51]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6933,7 +7195,7 @@ func (x *EventSourceCapacity) String() string {
 func (*EventSourceCapacity) ProtoMessage() {}
 
 func (x *EventSourceCapacity) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[51]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6946,7 +7208,7 @@ func (x *EventSourceCapacity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventSourceCapacity.ProtoReflect.Descriptor instead.
 func (*EventSourceCapacity) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{51}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *EventSourceCapacity) GetRows() int64 {
@@ -6994,7 +7256,7 @@ type FoundryEventPiece struct {
 
 func (x *FoundryEventPiece) Reset() {
 	*x = FoundryEventPiece{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[52]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7006,7 +7268,7 @@ func (x *FoundryEventPiece) String() string {
 func (*FoundryEventPiece) ProtoMessage() {}
 
 func (x *FoundryEventPiece) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[52]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7019,7 +7281,7 @@ func (x *FoundryEventPiece) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryEventPiece.ProtoReflect.Descriptor instead.
 func (*FoundryEventPiece) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{52}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *FoundryEventPiece) GetId() string {
@@ -7062,7 +7324,7 @@ type FoundryEventBatch struct {
 
 func (x *FoundryEventBatch) Reset() {
 	*x = FoundryEventBatch{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[53]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7074,7 +7336,7 @@ func (x *FoundryEventBatch) String() string {
 func (*FoundryEventBatch) ProtoMessage() {}
 
 func (x *FoundryEventBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[53]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7087,7 +7349,7 @@ func (x *FoundryEventBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryEventBatch.ProtoReflect.Descriptor instead.
 func (*FoundryEventBatch) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{53}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *FoundryEventBatch) GetId() string {
@@ -7167,7 +7429,7 @@ type FoundryEventSourcePiece struct {
 
 func (x *FoundryEventSourcePiece) Reset() {
 	*x = FoundryEventSourcePiece{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[54]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7179,7 +7441,7 @@ func (x *FoundryEventSourcePiece) String() string {
 func (*FoundryEventSourcePiece) ProtoMessage() {}
 
 func (x *FoundryEventSourcePiece) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[54]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7192,7 +7454,7 @@ func (x *FoundryEventSourcePiece) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryEventSourcePiece.ProtoReflect.Descriptor instead.
 func (*FoundryEventSourcePiece) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{54}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *FoundryEventSourcePiece) GetId() string {
@@ -7248,7 +7510,7 @@ type FoundryEventSourceToken struct {
 
 func (x *FoundryEventSourceToken) Reset() {
 	*x = FoundryEventSourceToken{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[55]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7260,7 +7522,7 @@ func (x *FoundryEventSourceToken) String() string {
 func (*FoundryEventSourceToken) ProtoMessage() {}
 
 func (x *FoundryEventSourceToken) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[55]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7273,7 +7535,7 @@ func (x *FoundryEventSourceToken) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryEventSourceToken.ProtoReflect.Descriptor instead.
 func (*FoundryEventSourceToken) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{55}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *FoundryEventSourceToken) GetId() string {
@@ -7338,7 +7600,7 @@ type FoundryEventSourcePick struct {
 
 func (x *FoundryEventSourcePick) Reset() {
 	*x = FoundryEventSourcePick{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[56]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7350,7 +7612,7 @@ func (x *FoundryEventSourcePick) String() string {
 func (*FoundryEventSourcePick) ProtoMessage() {}
 
 func (x *FoundryEventSourcePick) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[56]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7363,7 +7625,7 @@ func (x *FoundryEventSourcePick) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryEventSourcePick.ProtoReflect.Descriptor instead.
 func (*FoundryEventSourcePick) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{56}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *FoundryEventSourcePick) GetConnectorId() string {
@@ -7416,7 +7678,7 @@ type OntologyVersion struct {
 
 func (x *OntologyVersion) Reset() {
 	*x = OntologyVersion{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[57]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7428,7 +7690,7 @@ func (x *OntologyVersion) String() string {
 func (*OntologyVersion) ProtoMessage() {}
 
 func (x *OntologyVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[57]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7441,7 +7703,7 @@ func (x *OntologyVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyVersion.ProtoReflect.Descriptor instead.
 func (*OntologyVersion) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{57}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *OntologyVersion) GetId() string {
@@ -7568,7 +7830,7 @@ type AgentQuestion struct {
 
 func (x *AgentQuestion) Reset() {
 	*x = AgentQuestion{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[58]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7580,7 +7842,7 @@ func (x *AgentQuestion) String() string {
 func (*AgentQuestion) ProtoMessage() {}
 
 func (x *AgentQuestion) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[58]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7593,7 +7855,7 @@ func (x *AgentQuestion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentQuestion.ProtoReflect.Descriptor instead.
 func (*AgentQuestion) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{58}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *AgentQuestion) GetId() string {
@@ -7657,7 +7919,7 @@ type AgentQuestionOption struct {
 
 func (x *AgentQuestionOption) Reset() {
 	*x = AgentQuestionOption{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[59]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7669,7 +7931,7 @@ func (x *AgentQuestionOption) String() string {
 func (*AgentQuestionOption) ProtoMessage() {}
 
 func (x *AgentQuestionOption) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[59]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7682,7 +7944,7 @@ func (x *AgentQuestionOption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentQuestionOption.ProtoReflect.Descriptor instead.
 func (*AgentQuestionOption) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{59}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *AgentQuestionOption) GetLabel() string {
@@ -7717,7 +7979,7 @@ type AgentQuestionAnswer struct {
 
 func (x *AgentQuestionAnswer) Reset() {
 	*x = AgentQuestionAnswer{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[60]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7729,7 +7991,7 @@ func (x *AgentQuestionAnswer) String() string {
 func (*AgentQuestionAnswer) ProtoMessage() {}
 
 func (x *AgentQuestionAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[60]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7742,7 +8004,7 @@ func (x *AgentQuestionAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentQuestionAnswer.ProtoReflect.Descriptor instead.
 func (*AgentQuestionAnswer) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{60}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *AgentQuestionAnswer) GetQuestionId() string {
@@ -7797,7 +8059,7 @@ type OntologyGenerationQuestion struct {
 
 func (x *OntologyGenerationQuestion) Reset() {
 	*x = OntologyGenerationQuestion{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[61]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7809,7 +8071,7 @@ func (x *OntologyGenerationQuestion) String() string {
 func (*OntologyGenerationQuestion) ProtoMessage() {}
 
 func (x *OntologyGenerationQuestion) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[61]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7822,7 +8084,7 @@ func (x *OntologyGenerationQuestion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyGenerationQuestion.ProtoReflect.Descriptor instead.
 func (*OntologyGenerationQuestion) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{61}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *OntologyGenerationQuestion) GetId() string {
@@ -7910,7 +8172,7 @@ type OntologyEdit struct {
 
 func (x *OntologyEdit) Reset() {
 	*x = OntologyEdit{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[62]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7922,7 +8184,7 @@ func (x *OntologyEdit) String() string {
 func (*OntologyEdit) ProtoMessage() {}
 
 func (x *OntologyEdit) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[62]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7935,7 +8197,7 @@ func (x *OntologyEdit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyEdit.ProtoReflect.Descriptor instead.
 func (*OntologyEdit) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{62}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{65}
 }
 
 func (m *OntologyEdit) GetEdit() isOntologyEdit_Edit {
@@ -7990,7 +8252,7 @@ type OntologyPut struct {
 
 func (x *OntologyPut) Reset() {
 	*x = OntologyPut{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[63]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8002,7 +8264,7 @@ func (x *OntologyPut) String() string {
 func (*OntologyPut) ProtoMessage() {}
 
 func (x *OntologyPut) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[63]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8015,7 +8277,7 @@ func (x *OntologyPut) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyPut.ProtoReflect.Descriptor instead.
 func (*OntologyPut) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{63}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *OntologyPut) GetItemId() string {
@@ -8043,7 +8305,7 @@ type OntologyRemove struct {
 
 func (x *OntologyRemove) Reset() {
 	*x = OntologyRemove{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[64]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8055,7 +8317,7 @@ func (x *OntologyRemove) String() string {
 func (*OntologyRemove) ProtoMessage() {}
 
 func (x *OntologyRemove) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[64]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8068,7 +8330,7 @@ func (x *OntologyRemove) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyRemove.ProtoReflect.Descriptor instead.
 func (*OntologyRemove) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{64}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *OntologyRemove) GetItemId() string {
@@ -8099,7 +8361,7 @@ type OntologyRevision struct {
 
 func (x *OntologyRevision) Reset() {
 	*x = OntologyRevision{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[65]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8111,7 +8373,7 @@ func (x *OntologyRevision) String() string {
 func (*OntologyRevision) ProtoMessage() {}
 
 func (x *OntologyRevision) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[65]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8124,7 +8386,7 @@ func (x *OntologyRevision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyRevision.ProtoReflect.Descriptor instead.
 func (*OntologyRevision) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{65}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *OntologyRevision) GetParentVersionId() string {
@@ -8250,7 +8512,7 @@ type OntologyGeneration struct {
 
 func (x *OntologyGeneration) Reset() {
 	*x = OntologyGeneration{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[66]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8262,7 +8524,7 @@ func (x *OntologyGeneration) String() string {
 func (*OntologyGeneration) ProtoMessage() {}
 
 func (x *OntologyGeneration) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[66]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8275,7 +8537,7 @@ func (x *OntologyGeneration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyGeneration.ProtoReflect.Descriptor instead.
 func (*OntologyGeneration) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{66}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *OntologyGeneration) GetId() string {
@@ -8471,7 +8733,7 @@ type OntologyGenerationTable struct {
 
 func (x *OntologyGenerationTable) Reset() {
 	*x = OntologyGenerationTable{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[67]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8483,7 +8745,7 @@ func (x *OntologyGenerationTable) String() string {
 func (*OntologyGenerationTable) ProtoMessage() {}
 
 func (x *OntologyGenerationTable) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[67]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8496,7 +8758,7 @@ func (x *OntologyGenerationTable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyGenerationTable.ProtoReflect.Descriptor instead.
 func (*OntologyGenerationTable) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{67}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *OntologyGenerationTable) GetConnectorId() string {
@@ -8526,7 +8788,7 @@ type OntologyGenerationDocument struct {
 
 func (x *OntologyGenerationDocument) Reset() {
 	*x = OntologyGenerationDocument{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[68]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8538,7 +8800,7 @@ func (x *OntologyGenerationDocument) String() string {
 func (*OntologyGenerationDocument) ProtoMessage() {}
 
 func (x *OntologyGenerationDocument) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[68]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8551,7 +8813,7 @@ func (x *OntologyGenerationDocument) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyGenerationDocument.ProtoReflect.Descriptor instead.
 func (*OntologyGenerationDocument) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{68}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *OntologyGenerationDocument) GetId() string {
@@ -8598,7 +8860,7 @@ type FoundryCompanyResearch struct {
 
 func (x *FoundryCompanyResearch) Reset() {
 	*x = FoundryCompanyResearch{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[69]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8610,7 +8872,7 @@ func (x *FoundryCompanyResearch) String() string {
 func (*FoundryCompanyResearch) ProtoMessage() {}
 
 func (x *FoundryCompanyResearch) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[69]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8623,7 +8885,7 @@ func (x *FoundryCompanyResearch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryCompanyResearch.ProtoReflect.Descriptor instead.
 func (*FoundryCompanyResearch) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{69}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *FoundryCompanyResearch) GetId() string {
@@ -8709,7 +8971,7 @@ type FoundryResearchQuestion struct {
 
 func (x *FoundryResearchQuestion) Reset() {
 	*x = FoundryResearchQuestion{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[70]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8721,7 +8983,7 @@ func (x *FoundryResearchQuestion) String() string {
 func (*FoundryResearchQuestion) ProtoMessage() {}
 
 func (x *FoundryResearchQuestion) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[70]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8734,7 +8996,7 @@ func (x *FoundryResearchQuestion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryResearchQuestion.ProtoReflect.Descriptor instead.
 func (*FoundryResearchQuestion) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{70}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *FoundryResearchQuestion) GetId() string {
@@ -8777,7 +9039,7 @@ type FoundryResearchAnswer struct {
 
 func (x *FoundryResearchAnswer) Reset() {
 	*x = FoundryResearchAnswer{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[71]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8789,7 +9051,7 @@ func (x *FoundryResearchAnswer) String() string {
 func (*FoundryResearchAnswer) ProtoMessage() {}
 
 func (x *FoundryResearchAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[71]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8802,7 +9064,7 @@ func (x *FoundryResearchAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryResearchAnswer.ProtoReflect.Descriptor instead.
 func (*FoundryResearchAnswer) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{71}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *FoundryResearchAnswer) GetQuestionId() string {
@@ -8859,7 +9121,7 @@ type FoundryOntology struct {
 
 func (x *FoundryOntology) Reset() {
 	*x = FoundryOntology{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[72]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8871,7 +9133,7 @@ func (x *FoundryOntology) String() string {
 func (*FoundryOntology) ProtoMessage() {}
 
 func (x *FoundryOntology) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[72]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8884,7 +9146,7 @@ func (x *FoundryOntology) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryOntology.ProtoReflect.Descriptor instead.
 func (*FoundryOntology) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{72}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *FoundryOntology) GetId() string {
@@ -9005,7 +9267,7 @@ type FoundryOntologyLastLoad struct {
 
 func (x *FoundryOntologyLastLoad) Reset() {
 	*x = FoundryOntologyLastLoad{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[73]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9017,7 +9279,7 @@ func (x *FoundryOntologyLastLoad) String() string {
 func (*FoundryOntologyLastLoad) ProtoMessage() {}
 
 func (x *FoundryOntologyLastLoad) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[73]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9030,7 +9292,7 @@ func (x *FoundryOntologyLastLoad) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryOntologyLastLoad.ProtoReflect.Descriptor instead.
 func (*FoundryOntologyLastLoad) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{73}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *FoundryOntologyLastLoad) GetJobId() string {
@@ -9067,7 +9329,7 @@ type FoundryOntologyCurrentLoad struct {
 
 func (x *FoundryOntologyCurrentLoad) Reset() {
 	*x = FoundryOntologyCurrentLoad{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[74]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9079,7 +9341,7 @@ func (x *FoundryOntologyCurrentLoad) String() string {
 func (*FoundryOntologyCurrentLoad) ProtoMessage() {}
 
 func (x *FoundryOntologyCurrentLoad) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[74]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9092,7 +9354,7 @@ func (x *FoundryOntologyCurrentLoad) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryOntologyCurrentLoad.ProtoReflect.Descriptor instead.
 func (*FoundryOntologyCurrentLoad) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{74}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *FoundryOntologyCurrentLoad) GetId() string {
@@ -9132,7 +9394,7 @@ type FoundryOntologyActiveJob struct {
 
 func (x *FoundryOntologyActiveJob) Reset() {
 	*x = FoundryOntologyActiveJob{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[75]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9144,7 +9406,7 @@ func (x *FoundryOntologyActiveJob) String() string {
 func (*FoundryOntologyActiveJob) ProtoMessage() {}
 
 func (x *FoundryOntologyActiveJob) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[75]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9157,7 +9419,7 @@ func (x *FoundryOntologyActiveJob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryOntologyActiveJob.ProtoReflect.Descriptor instead.
 func (*FoundryOntologyActiveJob) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{75}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *FoundryOntologyActiveJob) GetKind() string {
@@ -9200,7 +9462,7 @@ type FoundryOntologyCounts struct {
 
 func (x *FoundryOntologyCounts) Reset() {
 	*x = FoundryOntologyCounts{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[76]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9212,7 +9474,7 @@ func (x *FoundryOntologyCounts) String() string {
 func (*FoundryOntologyCounts) ProtoMessage() {}
 
 func (x *FoundryOntologyCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[76]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9225,7 +9487,7 @@ func (x *FoundryOntologyCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryOntologyCounts.ProtoReflect.Descriptor instead.
 func (*FoundryOntologyCounts) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{76}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *FoundryOntologyCounts) GetDocuments() int32 {
@@ -9286,7 +9548,7 @@ type FoundryDocument struct {
 
 func (x *FoundryDocument) Reset() {
 	*x = FoundryDocument{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[77]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9298,7 +9560,7 @@ func (x *FoundryDocument) String() string {
 func (*FoundryDocument) ProtoMessage() {}
 
 func (x *FoundryDocument) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[77]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9311,7 +9573,7 @@ func (x *FoundryDocument) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDocument.ProtoReflect.Descriptor instead.
 func (*FoundryDocument) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{77}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *FoundryDocument) GetId() string {
@@ -9422,7 +9684,7 @@ type FoundryDocumentSource struct {
 
 func (x *FoundryDocumentSource) Reset() {
 	*x = FoundryDocumentSource{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[78]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9434,7 +9696,7 @@ func (x *FoundryDocumentSource) String() string {
 func (*FoundryDocumentSource) ProtoMessage() {}
 
 func (x *FoundryDocumentSource) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[78]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9447,7 +9709,7 @@ func (x *FoundryDocumentSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDocumentSource.ProtoReflect.Descriptor instead.
 func (*FoundryDocumentSource) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{78}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *FoundryDocumentSource) GetExternalId() string {
@@ -9502,7 +9764,7 @@ type FoundryFileRead struct {
 
 func (x *FoundryFileRead) Reset() {
 	*x = FoundryFileRead{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[79]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9514,7 +9776,7 @@ func (x *FoundryFileRead) String() string {
 func (*FoundryFileRead) ProtoMessage() {}
 
 func (x *FoundryFileRead) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[79]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9527,7 +9789,7 @@ func (x *FoundryFileRead) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryFileRead.ProtoReflect.Descriptor instead.
 func (*FoundryFileRead) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{79}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *FoundryFileRead) GetKind() FoundryReadKind {
@@ -9596,7 +9858,7 @@ type FoundryFileReadError struct {
 
 func (x *FoundryFileReadError) Reset() {
 	*x = FoundryFileReadError{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[80]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9608,7 +9870,7 @@ func (x *FoundryFileReadError) String() string {
 func (*FoundryFileReadError) ProtoMessage() {}
 
 func (x *FoundryFileReadError) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[80]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9621,7 +9883,7 @@ func (x *FoundryFileReadError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryFileReadError.ProtoReflect.Descriptor instead.
 func (*FoundryFileReadError) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{80}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *FoundryFileReadError) GetCode() string {
@@ -9656,7 +9918,7 @@ type FoundryDocumentOntology struct {
 
 func (x *FoundryDocumentOntology) Reset() {
 	*x = FoundryDocumentOntology{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[81]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9668,7 +9930,7 @@ func (x *FoundryDocumentOntology) String() string {
 func (*FoundryDocumentOntology) ProtoMessage() {}
 
 func (x *FoundryDocumentOntology) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[81]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9681,7 +9943,7 @@ func (x *FoundryDocumentOntology) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDocumentOntology.ProtoReflect.Descriptor instead.
 func (*FoundryDocumentOntology) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{81}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *FoundryDocumentOntology) GetOntologyId() string {
@@ -9731,7 +9993,7 @@ type FoundryDocumentSet struct {
 
 func (x *FoundryDocumentSet) Reset() {
 	*x = FoundryDocumentSet{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[82]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9743,7 +10005,7 @@ func (x *FoundryDocumentSet) String() string {
 func (*FoundryDocumentSet) ProtoMessage() {}
 
 func (x *FoundryDocumentSet) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[82]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9756,7 +10018,7 @@ func (x *FoundryDocumentSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDocumentSet.ProtoReflect.Descriptor instead.
 func (*FoundryDocumentSet) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{82}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *FoundryDocumentSet) GetId() string {
@@ -9854,7 +10116,7 @@ type FoundryDocumentSetConnector struct {
 
 func (x *FoundryDocumentSetConnector) Reset() {
 	*x = FoundryDocumentSetConnector{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[83]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9866,7 +10128,7 @@ func (x *FoundryDocumentSetConnector) String() string {
 func (*FoundryDocumentSetConnector) ProtoMessage() {}
 
 func (x *FoundryDocumentSetConnector) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[83]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9879,7 +10141,7 @@ func (x *FoundryDocumentSetConnector) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDocumentSetConnector.ProtoReflect.Descriptor instead.
 func (*FoundryDocumentSetConnector) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{83}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *FoundryDocumentSetConnector) GetConnectorId() string {
@@ -9951,7 +10213,7 @@ type FoundryDocumentSetReader struct {
 
 func (x *FoundryDocumentSetReader) Reset() {
 	*x = FoundryDocumentSetReader{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[84]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9963,7 +10225,7 @@ func (x *FoundryDocumentSetReader) String() string {
 func (*FoundryDocumentSetReader) ProtoMessage() {}
 
 func (x *FoundryDocumentSetReader) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[84]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9976,7 +10238,7 @@ func (x *FoundryDocumentSetReader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDocumentSetReader.ProtoReflect.Descriptor instead.
 func (*FoundryDocumentSetReader) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{84}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *FoundryDocumentSetReader) GetOntologyId() string {
@@ -10005,7 +10267,7 @@ type FoundryDocumentRead struct {
 
 func (x *FoundryDocumentRead) Reset() {
 	*x = FoundryDocumentRead{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[85]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10017,7 +10279,7 @@ func (x *FoundryDocumentRead) String() string {
 func (*FoundryDocumentRead) ProtoMessage() {}
 
 func (x *FoundryDocumentRead) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[85]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10030,7 +10292,7 @@ func (x *FoundryDocumentRead) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDocumentRead.ProtoReflect.Descriptor instead.
 func (*FoundryDocumentRead) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{85}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *FoundryDocumentRead) GetOntologyId() string {
@@ -10093,7 +10355,7 @@ type FoundryDocumentExtraction struct {
 
 func (x *FoundryDocumentExtraction) Reset() {
 	*x = FoundryDocumentExtraction{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[86]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10105,7 +10367,7 @@ func (x *FoundryDocumentExtraction) String() string {
 func (*FoundryDocumentExtraction) ProtoMessage() {}
 
 func (x *FoundryDocumentExtraction) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[86]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10118,7 +10380,7 @@ func (x *FoundryDocumentExtraction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDocumentExtraction.ProtoReflect.Descriptor instead.
 func (*FoundryDocumentExtraction) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{86}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *FoundryDocumentExtraction) GetStatus() string {
@@ -10318,7 +10580,7 @@ type FoundryDocumentName struct {
 
 func (x *FoundryDocumentName) Reset() {
 	*x = FoundryDocumentName{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[87]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10330,7 +10592,7 @@ func (x *FoundryDocumentName) String() string {
 func (*FoundryDocumentName) ProtoMessage() {}
 
 func (x *FoundryDocumentName) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[87]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10343,7 +10605,7 @@ func (x *FoundryDocumentName) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDocumentName.ProtoReflect.Descriptor instead.
 func (*FoundryDocumentName) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{87}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *FoundryDocumentName) GetDecision() string {
@@ -10408,7 +10670,7 @@ type FoundryExtractionError struct {
 
 func (x *FoundryExtractionError) Reset() {
 	*x = FoundryExtractionError{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[88]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10420,7 +10682,7 @@ func (x *FoundryExtractionError) String() string {
 func (*FoundryExtractionError) ProtoMessage() {}
 
 func (x *FoundryExtractionError) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[88]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10433,7 +10695,7 @@ func (x *FoundryExtractionError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryExtractionError.ProtoReflect.Descriptor instead.
 func (*FoundryExtractionError) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{88}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *FoundryExtractionError) GetCode() string {
@@ -10473,7 +10735,7 @@ type FoundryDocumentUpload struct {
 
 func (x *FoundryDocumentUpload) Reset() {
 	*x = FoundryDocumentUpload{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[89]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10485,7 +10747,7 @@ func (x *FoundryDocumentUpload) String() string {
 func (*FoundryDocumentUpload) ProtoMessage() {}
 
 func (x *FoundryDocumentUpload) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[89]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10498,7 +10760,7 @@ func (x *FoundryDocumentUpload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDocumentUpload.ProtoReflect.Descriptor instead.
 func (*FoundryDocumentUpload) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{89}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *FoundryDocumentUpload) GetUrl() string {
@@ -10561,7 +10823,7 @@ type FoundryGraphJob struct {
 
 func (x *FoundryGraphJob) Reset() {
 	*x = FoundryGraphJob{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[90]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10573,7 +10835,7 @@ func (x *FoundryGraphJob) String() string {
 func (*FoundryGraphJob) ProtoMessage() {}
 
 func (x *FoundryGraphJob) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[90]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10586,7 +10848,7 @@ func (x *FoundryGraphJob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryGraphJob.ProtoReflect.Descriptor instead.
 func (*FoundryGraphJob) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{90}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *FoundryGraphJob) GetId() string {
@@ -10733,7 +10995,7 @@ type FoundryLoad struct {
 
 func (x *FoundryLoad) Reset() {
 	*x = FoundryLoad{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[91]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10745,7 +11007,7 @@ func (x *FoundryLoad) String() string {
 func (*FoundryLoad) ProtoMessage() {}
 
 func (x *FoundryLoad) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[91]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10758,7 +11020,7 @@ func (x *FoundryLoad) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryLoad.ProtoReflect.Descriptor instead.
 func (*FoundryLoad) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{91}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *FoundryLoad) GetId() string {
@@ -10908,7 +11170,7 @@ type FoundryLoadUnread struct {
 
 func (x *FoundryLoadUnread) Reset() {
 	*x = FoundryLoadUnread{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[92]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10920,7 +11182,7 @@ func (x *FoundryLoadUnread) String() string {
 func (*FoundryLoadUnread) ProtoMessage() {}
 
 func (x *FoundryLoadUnread) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[92]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10933,7 +11195,7 @@ func (x *FoundryLoadUnread) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryLoadUnread.ProtoReflect.Descriptor instead.
 func (*FoundryLoadUnread) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{92}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *FoundryLoadUnread) GetDocuments() int32 {
@@ -11023,7 +11285,7 @@ type FoundryLoadDocumentSet struct {
 
 func (x *FoundryLoadDocumentSet) Reset() {
 	*x = FoundryLoadDocumentSet{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[93]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11035,7 +11297,7 @@ func (x *FoundryLoadDocumentSet) String() string {
 func (*FoundryLoadDocumentSet) ProtoMessage() {}
 
 func (x *FoundryLoadDocumentSet) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[93]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11048,7 +11310,7 @@ func (x *FoundryLoadDocumentSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryLoadDocumentSet.ProtoReflect.Descriptor instead.
 func (*FoundryLoadDocumentSet) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{93}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *FoundryLoadDocumentSet) GetSetId() string {
@@ -11151,7 +11413,7 @@ type FoundryLoadSource struct {
 
 func (x *FoundryLoadSource) Reset() {
 	*x = FoundryLoadSource{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[94]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11163,7 +11425,7 @@ func (x *FoundryLoadSource) String() string {
 func (*FoundryLoadSource) ProtoMessage() {}
 
 func (x *FoundryLoadSource) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[94]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11176,7 +11438,7 @@ func (x *FoundryLoadSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryLoadSource.ProtoReflect.Descriptor instead.
 func (*FoundryLoadSource) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{94}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *FoundryLoadSource) GetConnectorId() string {
@@ -11259,7 +11521,7 @@ type FoundryLoadEnrichment struct {
 
 func (x *FoundryLoadEnrichment) Reset() {
 	*x = FoundryLoadEnrichment{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[95]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11271,7 +11533,7 @@ func (x *FoundryLoadEnrichment) String() string {
 func (*FoundryLoadEnrichment) ProtoMessage() {}
 
 func (x *FoundryLoadEnrichment) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[95]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11284,7 +11546,7 @@ func (x *FoundryLoadEnrichment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryLoadEnrichment.ProtoReflect.Descriptor instead.
 func (*FoundryLoadEnrichment) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{95}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *FoundryLoadEnrichment) GetStatus() string {
@@ -11441,7 +11703,7 @@ type FoundryEnrichment struct {
 
 func (x *FoundryEnrichment) Reset() {
 	*x = FoundryEnrichment{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[96]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11453,7 +11715,7 @@ func (x *FoundryEnrichment) String() string {
 func (*FoundryEnrichment) ProtoMessage() {}
 
 func (x *FoundryEnrichment) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[96]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11466,7 +11728,7 @@ func (x *FoundryEnrichment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryEnrichment.ProtoReflect.Descriptor instead.
 func (*FoundryEnrichment) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{96}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *FoundryEnrichment) GetAvailability() FoundryEnrichmentAvailability {
@@ -11575,7 +11837,7 @@ type FoundryQuestion struct {
 
 func (x *FoundryQuestion) Reset() {
 	*x = FoundryQuestion{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[97]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11587,7 +11849,7 @@ func (x *FoundryQuestion) String() string {
 func (*FoundryQuestion) ProtoMessage() {}
 
 func (x *FoundryQuestion) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[97]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11600,7 +11862,7 @@ func (x *FoundryQuestion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryQuestion.ProtoReflect.Descriptor instead.
 func (*FoundryQuestion) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{97}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *FoundryQuestion) GetId() string {
@@ -11754,7 +12016,7 @@ type FoundryQuestionBudget struct {
 
 func (x *FoundryQuestionBudget) Reset() {
 	*x = FoundryQuestionBudget{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[98]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11766,7 +12028,7 @@ func (x *FoundryQuestionBudget) String() string {
 func (*FoundryQuestionBudget) ProtoMessage() {}
 
 func (x *FoundryQuestionBudget) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[98]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11779,7 +12041,7 @@ func (x *FoundryQuestionBudget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryQuestionBudget.ProtoReflect.Descriptor instead.
 func (*FoundryQuestionBudget) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{98}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *FoundryQuestionBudget) GetMonthlyUsdMicros() int64 {
@@ -11858,7 +12120,7 @@ type FoundryUsageEntry struct {
 
 func (x *FoundryUsageEntry) Reset() {
 	*x = FoundryUsageEntry{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[99]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11870,7 +12132,7 @@ func (x *FoundryUsageEntry) String() string {
 func (*FoundryUsageEntry) ProtoMessage() {}
 
 func (x *FoundryUsageEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[99]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11883,7 +12145,7 @@ func (x *FoundryUsageEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryUsageEntry.ProtoReflect.Descriptor instead.
 func (*FoundryUsageEntry) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{99}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *FoundryUsageEntry) GetTask() FoundryUsageTask {
@@ -11937,7 +12199,7 @@ type FoundryUsage struct {
 
 func (x *FoundryUsage) Reset() {
 	*x = FoundryUsage{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[100]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11949,7 +12211,7 @@ func (x *FoundryUsage) String() string {
 func (*FoundryUsage) ProtoMessage() {}
 
 func (x *FoundryUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[100]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11962,7 +12224,7 @@ func (x *FoundryUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryUsage.ProtoReflect.Descriptor instead.
 func (*FoundryUsage) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{100}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *FoundryUsage) GetMonthStart() *timestamppb.Timestamp {
@@ -12009,7 +12271,7 @@ type FoundryQuestionEvent struct {
 
 func (x *FoundryQuestionEvent) Reset() {
 	*x = FoundryQuestionEvent{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[101]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12021,7 +12283,7 @@ func (x *FoundryQuestionEvent) String() string {
 func (*FoundryQuestionEvent) ProtoMessage() {}
 
 func (x *FoundryQuestionEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[101]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12034,7 +12296,7 @@ func (x *FoundryQuestionEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryQuestionEvent.ProtoReflect.Descriptor instead.
 func (*FoundryQuestionEvent) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{101}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *FoundryQuestionEvent) GetSeq() int32 {
@@ -12070,7 +12332,7 @@ type FoundryGraphJobProgress struct {
 
 func (x *FoundryGraphJobProgress) Reset() {
 	*x = FoundryGraphJobProgress{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[102]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12082,7 +12344,7 @@ func (x *FoundryGraphJobProgress) String() string {
 func (*FoundryGraphJobProgress) ProtoMessage() {}
 
 func (x *FoundryGraphJobProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[102]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12095,7 +12357,7 @@ func (x *FoundryGraphJobProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryGraphJobProgress.ProtoReflect.Descriptor instead.
 func (*FoundryGraphJobProgress) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{102}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *FoundryGraphJobProgress) GetChunksDone() int32 {
@@ -12165,7 +12427,7 @@ type FoundryReview struct {
 
 func (x *FoundryReview) Reset() {
 	*x = FoundryReview{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[103]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12177,7 +12439,7 @@ func (x *FoundryReview) String() string {
 func (*FoundryReview) ProtoMessage() {}
 
 func (x *FoundryReview) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[103]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12190,7 +12452,7 @@ func (x *FoundryReview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReview.ProtoReflect.Descriptor instead.
 func (*FoundryReview) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{103}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *FoundryReview) GetReviewKey() string {
@@ -12329,7 +12591,7 @@ type FoundryReviewEntity struct {
 
 func (x *FoundryReviewEntity) Reset() {
 	*x = FoundryReviewEntity{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[104]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12341,7 +12603,7 @@ func (x *FoundryReviewEntity) String() string {
 func (*FoundryReviewEntity) ProtoMessage() {}
 
 func (x *FoundryReviewEntity) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[104]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12354,7 +12616,7 @@ func (x *FoundryReviewEntity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewEntity.ProtoReflect.Descriptor instead.
 func (*FoundryReviewEntity) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{104}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *FoundryReviewEntity) GetType() string {
@@ -12397,7 +12659,7 @@ type FoundryReviewSpan struct {
 
 func (x *FoundryReviewSpan) Reset() {
 	*x = FoundryReviewSpan{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[105]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12409,7 +12671,7 @@ func (x *FoundryReviewSpan) String() string {
 func (*FoundryReviewSpan) ProtoMessage() {}
 
 func (x *FoundryReviewSpan) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[105]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12422,7 +12684,7 @@ func (x *FoundryReviewSpan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewSpan.ProtoReflect.Descriptor instead.
 func (*FoundryReviewSpan) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{105}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *FoundryReviewSpan) GetSection() int64 {
@@ -12460,7 +12722,7 @@ type FoundryReviewValue struct {
 
 func (x *FoundryReviewValue) Reset() {
 	*x = FoundryReviewValue{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[106]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12472,7 +12734,7 @@ func (x *FoundryReviewValue) String() string {
 func (*FoundryReviewValue) ProtoMessage() {}
 
 func (x *FoundryReviewValue) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[106]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12485,7 +12747,7 @@ func (x *FoundryReviewValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewValue.ProtoReflect.Descriptor instead.
 func (*FoundryReviewValue) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{106}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *FoundryReviewValue) GetValueJson() string {
@@ -12526,7 +12788,7 @@ type FoundryReviewChoice struct {
 
 func (x *FoundryReviewChoice) Reset() {
 	*x = FoundryReviewChoice{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[107]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12538,7 +12800,7 @@ func (x *FoundryReviewChoice) String() string {
 func (*FoundryReviewChoice) ProtoMessage() {}
 
 func (x *FoundryReviewChoice) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[107]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12551,7 +12813,7 @@ func (x *FoundryReviewChoice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewChoice.ProtoReflect.Descriptor instead.
 func (*FoundryReviewChoice) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{107}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{110}
 }
 
 func (m *FoundryReviewChoice) GetChoice() isFoundryReviewChoice_Choice {
@@ -12660,7 +12922,7 @@ type FoundryReleaseChoice struct {
 
 func (x *FoundryReleaseChoice) Reset() {
 	*x = FoundryReleaseChoice{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[108]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12672,7 +12934,7 @@ func (x *FoundryReleaseChoice) String() string {
 func (*FoundryReleaseChoice) ProtoMessage() {}
 
 func (x *FoundryReleaseChoice) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[108]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12685,7 +12947,7 @@ func (x *FoundryReleaseChoice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReleaseChoice.ProtoReflect.Descriptor instead.
 func (*FoundryReleaseChoice) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{108}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *FoundryReleaseChoice) GetStatementHash() string {
@@ -12709,7 +12971,7 @@ type FoundryRejectChoice struct {
 
 func (x *FoundryRejectChoice) Reset() {
 	*x = FoundryRejectChoice{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[109]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12721,7 +12983,7 @@ func (x *FoundryRejectChoice) String() string {
 func (*FoundryRejectChoice) ProtoMessage() {}
 
 func (x *FoundryRejectChoice) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[109]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12734,7 +12996,7 @@ func (x *FoundryRejectChoice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryRejectChoice.ProtoReflect.Descriptor instead.
 func (*FoundryRejectChoice) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{109}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *FoundryRejectChoice) GetStatementHash() string {
@@ -12765,7 +13027,7 @@ type FoundryPropValue struct {
 
 func (x *FoundryPropValue) Reset() {
 	*x = FoundryPropValue{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[110]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12777,7 +13039,7 @@ func (x *FoundryPropValue) String() string {
 func (*FoundryPropValue) ProtoMessage() {}
 
 func (x *FoundryPropValue) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[110]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12790,7 +13052,7 @@ func (x *FoundryPropValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryPropValue.ProtoReflect.Descriptor instead.
 func (*FoundryPropValue) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{110}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{113}
 }
 
 func (m *FoundryPropValue) GetValue() isFoundryPropValue_Value {
@@ -12885,7 +13147,7 @@ type FoundryResolveChoice struct {
 
 func (x *FoundryResolveChoice) Reset() {
 	*x = FoundryResolveChoice{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[111]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12897,7 +13159,7 @@ func (x *FoundryResolveChoice) String() string {
 func (*FoundryResolveChoice) ProtoMessage() {}
 
 func (x *FoundryResolveChoice) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[111]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12910,7 +13172,7 @@ func (x *FoundryResolveChoice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryResolveChoice.ProtoReflect.Descriptor instead.
 func (*FoundryResolveChoice) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{111}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{114}
 }
 
 func (m *FoundryResolveChoice) GetTarget() isFoundryResolveChoice_Target {
@@ -13058,7 +13320,7 @@ type FoundryDecisionApplied struct {
 
 func (x *FoundryDecisionApplied) Reset() {
 	*x = FoundryDecisionApplied{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[112]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13070,7 +13332,7 @@ func (x *FoundryDecisionApplied) String() string {
 func (*FoundryDecisionApplied) ProtoMessage() {}
 
 func (x *FoundryDecisionApplied) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[112]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13083,7 +13345,7 @@ func (x *FoundryDecisionApplied) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDecisionApplied.ProtoReflect.Descriptor instead.
 func (*FoundryDecisionApplied) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{112}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *FoundryDecisionApplied) GetStatus() string {
@@ -13174,7 +13436,7 @@ type FoundryReviewDecision struct {
 
 func (x *FoundryReviewDecision) Reset() {
 	*x = FoundryReviewDecision{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[113]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13186,7 +13448,7 @@ func (x *FoundryReviewDecision) String() string {
 func (*FoundryReviewDecision) ProtoMessage() {}
 
 func (x *FoundryReviewDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[113]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13199,7 +13461,7 @@ func (x *FoundryReviewDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewDecision.ProtoReflect.Descriptor instead.
 func (*FoundryReviewDecision) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{113}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *FoundryReviewDecision) GetId() string {
@@ -13361,7 +13623,7 @@ type FoundryReviewLabel struct {
 
 func (x *FoundryReviewLabel) Reset() {
 	*x = FoundryReviewLabel{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[114]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13373,7 +13635,7 @@ func (x *FoundryReviewLabel) String() string {
 func (*FoundryReviewLabel) ProtoMessage() {}
 
 func (x *FoundryReviewLabel) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[114]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13386,7 +13648,7 @@ func (x *FoundryReviewLabel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewLabel.ProtoReflect.Descriptor instead.
 func (*FoundryReviewLabel) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{114}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *FoundryReviewLabel) GetId() string {
@@ -13527,7 +13789,7 @@ type FoundryReviewSummary struct {
 
 func (x *FoundryReviewSummary) Reset() {
 	*x = FoundryReviewSummary{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[115]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13539,7 +13801,7 @@ func (x *FoundryReviewSummary) String() string {
 func (*FoundryReviewSummary) ProtoMessage() {}
 
 func (x *FoundryReviewSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[115]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13552,7 +13814,7 @@ func (x *FoundryReviewSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewSummary.ProtoReflect.Descriptor instead.
 func (*FoundryReviewSummary) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{115}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *FoundryReviewSummary) GetOntologyId() string {
@@ -13617,7 +13879,7 @@ type FoundryReviewCard struct {
 
 func (x *FoundryReviewCard) Reset() {
 	*x = FoundryReviewCard{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[116]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13629,7 +13891,7 @@ func (x *FoundryReviewCard) String() string {
 func (*FoundryReviewCard) ProtoMessage() {}
 
 func (x *FoundryReviewCard) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[116]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13642,7 +13904,7 @@ func (x *FoundryReviewCard) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewCard.ProtoReflect.Descriptor instead.
 func (*FoundryReviewCard) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{116}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *FoundryReviewCard) GetCardId() string {
@@ -13751,7 +14013,7 @@ type FoundryReviewModelAdvice struct {
 
 func (x *FoundryReviewModelAdvice) Reset() {
 	*x = FoundryReviewModelAdvice{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[117]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13763,7 +14025,7 @@ func (x *FoundryReviewModelAdvice) String() string {
 func (*FoundryReviewModelAdvice) ProtoMessage() {}
 
 func (x *FoundryReviewModelAdvice) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[117]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13776,7 +14038,7 @@ func (x *FoundryReviewModelAdvice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewModelAdvice.ProtoReflect.Descriptor instead.
 func (*FoundryReviewModelAdvice) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{117}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *FoundryReviewModelAdvice) GetChoice() *FoundryReviewChoice {
@@ -13819,7 +14081,7 @@ type FoundryReviewCite struct {
 
 func (x *FoundryReviewCite) Reset() {
 	*x = FoundryReviewCite{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[118]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13831,7 +14093,7 @@ func (x *FoundryReviewCite) String() string {
 func (*FoundryReviewCite) ProtoMessage() {}
 
 func (x *FoundryReviewCite) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[118]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13844,7 +14106,7 @@ func (x *FoundryReviewCite) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewCite.ProtoReflect.Descriptor instead.
 func (*FoundryReviewCite) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{118}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *FoundryReviewCite) GetDocId() string {
@@ -13883,7 +14145,7 @@ type FoundryReviewNameCard struct {
 
 func (x *FoundryReviewNameCard) Reset() {
 	*x = FoundryReviewNameCard{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[119]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13895,7 +14157,7 @@ func (x *FoundryReviewNameCard) String() string {
 func (*FoundryReviewNameCard) ProtoMessage() {}
 
 func (x *FoundryReviewNameCard) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[119]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13908,7 +14170,7 @@ func (x *FoundryReviewNameCard) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewNameCard.ProtoReflect.Descriptor instead.
 func (*FoundryReviewNameCard) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{119}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *FoundryReviewNameCard) GetReviewKey() string {
@@ -13976,7 +14238,7 @@ type FoundryReviewClaimCard struct {
 
 func (x *FoundryReviewClaimCard) Reset() {
 	*x = FoundryReviewClaimCard{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[120]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13988,7 +14250,7 @@ func (x *FoundryReviewClaimCard) String() string {
 func (*FoundryReviewClaimCard) ProtoMessage() {}
 
 func (x *FoundryReviewClaimCard) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[120]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14001,7 +14263,7 @@ func (x *FoundryReviewClaimCard) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewClaimCard.ProtoReflect.Descriptor instead.
 func (*FoundryReviewClaimCard) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{120}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *FoundryReviewClaimCard) GetReviewKey() string {
@@ -14036,7 +14298,7 @@ type FoundryReviewValueCard struct {
 
 func (x *FoundryReviewValueCard) Reset() {
 	*x = FoundryReviewValueCard{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[121]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14048,7 +14310,7 @@ func (x *FoundryReviewValueCard) String() string {
 func (*FoundryReviewValueCard) ProtoMessage() {}
 
 func (x *FoundryReviewValueCard) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[121]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14061,7 +14323,7 @@ func (x *FoundryReviewValueCard) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewValueCard.ProtoReflect.Descriptor instead.
 func (*FoundryReviewValueCard) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{121}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *FoundryReviewValueCard) GetReviewKey() string {
@@ -14088,7 +14350,7 @@ type FoundryReviewNameDecisions struct {
 
 func (x *FoundryReviewNameDecisions) Reset() {
 	*x = FoundryReviewNameDecisions{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[122]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14100,7 +14362,7 @@ func (x *FoundryReviewNameDecisions) String() string {
 func (*FoundryReviewNameDecisions) ProtoMessage() {}
 
 func (x *FoundryReviewNameDecisions) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[122]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14113,7 +14375,7 @@ func (x *FoundryReviewNameDecisions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewNameDecisions.ProtoReflect.Descriptor instead.
 func (*FoundryReviewNameDecisions) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{122}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *FoundryReviewNameDecisions) GetType() string {
@@ -14165,7 +14427,7 @@ type FoundryReviewPrecision struct {
 
 func (x *FoundryReviewPrecision) Reset() {
 	*x = FoundryReviewPrecision{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[123]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14177,7 +14439,7 @@ func (x *FoundryReviewPrecision) String() string {
 func (*FoundryReviewPrecision) ProtoMessage() {}
 
 func (x *FoundryReviewPrecision) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[123]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14190,7 +14452,7 @@ func (x *FoundryReviewPrecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewPrecision.ProtoReflect.Descriptor instead.
 func (*FoundryReviewPrecision) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{123}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *FoundryReviewPrecision) GetBands() []*FoundryReviewPrecision_Band {
@@ -14237,7 +14499,7 @@ type FoundryReviewDraw struct {
 
 func (x *FoundryReviewDraw) Reset() {
 	*x = FoundryReviewDraw{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[124]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14249,7 +14511,7 @@ func (x *FoundryReviewDraw) String() string {
 func (*FoundryReviewDraw) ProtoMessage() {}
 
 func (x *FoundryReviewDraw) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[124]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14262,7 +14524,7 @@ func (x *FoundryReviewDraw) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewDraw.ProtoReflect.Descriptor instead.
 func (*FoundryReviewDraw) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{124}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *FoundryReviewDraw) GetSeq() int64 {
@@ -14365,7 +14627,7 @@ type FoundryReviewHeldDraw struct {
 
 func (x *FoundryReviewHeldDraw) Reset() {
 	*x = FoundryReviewHeldDraw{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[125]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14377,7 +14639,7 @@ func (x *FoundryReviewHeldDraw) String() string {
 func (*FoundryReviewHeldDraw) ProtoMessage() {}
 
 func (x *FoundryReviewHeldDraw) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[125]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14390,7 +14652,7 @@ func (x *FoundryReviewHeldDraw) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewHeldDraw.ProtoReflect.Descriptor instead.
 func (*FoundryReviewHeldDraw) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{125}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *FoundryReviewHeldDraw) GetClaimKey() string {
@@ -14424,7 +14686,7 @@ type FoundryReviewQuoteDraw struct {
 
 func (x *FoundryReviewQuoteDraw) Reset() {
 	*x = FoundryReviewQuoteDraw{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[126]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14436,7 +14698,7 @@ func (x *FoundryReviewQuoteDraw) String() string {
 func (*FoundryReviewQuoteDraw) ProtoMessage() {}
 
 func (x *FoundryReviewQuoteDraw) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[126]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14449,7 +14711,7 @@ func (x *FoundryReviewQuoteDraw) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewQuoteDraw.ProtoReflect.Descriptor instead.
 func (*FoundryReviewQuoteDraw) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{126}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *FoundryReviewQuoteDraw) GetFactKey() string {
@@ -14474,7 +14736,7 @@ type FoundryReviewRecheck struct {
 
 func (x *FoundryReviewRecheck) Reset() {
 	*x = FoundryReviewRecheck{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[127]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14486,7 +14748,7 @@ func (x *FoundryReviewRecheck) String() string {
 func (*FoundryReviewRecheck) ProtoMessage() {}
 
 func (x *FoundryReviewRecheck) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[127]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14499,7 +14761,7 @@ func (x *FoundryReviewRecheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewRecheck.ProtoReflect.Descriptor instead.
 func (*FoundryReviewRecheck) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{127}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{130}
 }
 
 func (m *FoundryReviewRecheck) GetOf() isFoundryReviewRecheck_Of {
@@ -14560,7 +14822,7 @@ type FoundryAIProvider struct {
 
 func (x *FoundryAIProvider) Reset() {
 	*x = FoundryAIProvider{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[128]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14572,7 +14834,7 @@ func (x *FoundryAIProvider) String() string {
 func (*FoundryAIProvider) ProtoMessage() {}
 
 func (x *FoundryAIProvider) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[128]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14585,7 +14847,7 @@ func (x *FoundryAIProvider) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAIProvider.ProtoReflect.Descriptor instead.
 func (*FoundryAIProvider) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{128}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{131}
 }
 
 func (m *FoundryAIProvider) GetKind() isFoundryAIProvider_Kind {
@@ -14699,7 +14961,7 @@ type FoundryAIAnthropic struct {
 
 func (x *FoundryAIAnthropic) Reset() {
 	*x = FoundryAIAnthropic{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[129]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14711,7 +14973,7 @@ func (x *FoundryAIAnthropic) String() string {
 func (*FoundryAIAnthropic) ProtoMessage() {}
 
 func (x *FoundryAIAnthropic) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[129]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14724,7 +14986,7 @@ func (x *FoundryAIAnthropic) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAIAnthropic.ProtoReflect.Descriptor instead.
 func (*FoundryAIAnthropic) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{129}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{132}
 }
 
 // api.openai.com.
@@ -14736,7 +14998,7 @@ type FoundryAIOpenAI struct {
 
 func (x *FoundryAIOpenAI) Reset() {
 	*x = FoundryAIOpenAI{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[130]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14748,7 +15010,7 @@ func (x *FoundryAIOpenAI) String() string {
 func (*FoundryAIOpenAI) ProtoMessage() {}
 
 func (x *FoundryAIOpenAI) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[130]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14761,7 +15023,7 @@ func (x *FoundryAIOpenAI) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAIOpenAI.ProtoReflect.Descriptor instead.
 func (*FoundryAIOpenAI) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{130}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{133}
 }
 
 // An Azure OpenAI resource; each model's name is a deployment's.
@@ -14776,7 +15038,7 @@ type FoundryAIAzureOpenAI struct {
 
 func (x *FoundryAIAzureOpenAI) Reset() {
 	*x = FoundryAIAzureOpenAI{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[131]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14788,7 +15050,7 @@ func (x *FoundryAIAzureOpenAI) String() string {
 func (*FoundryAIAzureOpenAI) ProtoMessage() {}
 
 func (x *FoundryAIAzureOpenAI) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[131]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14801,7 +15063,7 @@ func (x *FoundryAIAzureOpenAI) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAIAzureOpenAI.ProtoReflect.Descriptor instead.
 func (*FoundryAIAzureOpenAI) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{131}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *FoundryAIAzureOpenAI) GetEndpoint() string {
@@ -14824,7 +15086,7 @@ type FoundryAIBedrock struct {
 
 func (x *FoundryAIBedrock) Reset() {
 	*x = FoundryAIBedrock{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[132]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14836,7 +15098,7 @@ func (x *FoundryAIBedrock) String() string {
 func (*FoundryAIBedrock) ProtoMessage() {}
 
 func (x *FoundryAIBedrock) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[132]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14849,7 +15111,7 @@ func (x *FoundryAIBedrock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAIBedrock.ProtoReflect.Descriptor instead.
 func (*FoundryAIBedrock) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{132}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *FoundryAIBedrock) GetRegion() string {
@@ -14876,7 +15138,7 @@ type FoundryAICohere struct {
 
 func (x *FoundryAICohere) Reset() {
 	*x = FoundryAICohere{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[133]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14888,7 +15150,7 @@ func (x *FoundryAICohere) String() string {
 func (*FoundryAICohere) ProtoMessage() {}
 
 func (x *FoundryAICohere) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[133]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14901,7 +15163,7 @@ func (x *FoundryAICohere) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAICohere.ProtoReflect.Descriptor instead.
 func (*FoundryAICohere) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{133}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{136}
 }
 
 // An Ollama server's native API, which takes no key.
@@ -14917,7 +15179,7 @@ type FoundryAIOllama struct {
 
 func (x *FoundryAIOllama) Reset() {
 	*x = FoundryAIOllama{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[134]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14929,7 +15191,7 @@ func (x *FoundryAIOllama) String() string {
 func (*FoundryAIOllama) ProtoMessage() {}
 
 func (x *FoundryAIOllama) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[134]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14942,7 +15204,7 @@ func (x *FoundryAIOllama) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAIOllama.ProtoReflect.Descriptor instead.
 func (*FoundryAIOllama) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{134}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *FoundryAIOllama) GetBaseUrl() string {
@@ -14974,7 +15236,7 @@ type FoundryAICompatible struct {
 
 func (x *FoundryAICompatible) Reset() {
 	*x = FoundryAICompatible{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[135]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14986,7 +15248,7 @@ func (x *FoundryAICompatible) String() string {
 func (*FoundryAICompatible) ProtoMessage() {}
 
 func (x *FoundryAICompatible) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[135]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14999,7 +15261,7 @@ func (x *FoundryAICompatible) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAICompatible.ProtoReflect.Descriptor instead.
 func (*FoundryAICompatible) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{135}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *FoundryAICompatible) GetBaseUrl() string {
@@ -15041,7 +15303,7 @@ type FoundryAIModel struct {
 
 func (x *FoundryAIModel) Reset() {
 	*x = FoundryAIModel{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[136]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15053,7 +15315,7 @@ func (x *FoundryAIModel) String() string {
 func (*FoundryAIModel) ProtoMessage() {}
 
 func (x *FoundryAIModel) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[136]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15066,7 +15328,7 @@ func (x *FoundryAIModel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAIModel.ProtoReflect.Descriptor instead.
 func (*FoundryAIModel) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{136}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *FoundryAIModel) GetName() string {
@@ -15160,7 +15422,7 @@ type FoundryAIRates struct {
 
 func (x *FoundryAIRates) Reset() {
 	*x = FoundryAIRates{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[137]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15172,7 +15434,7 @@ func (x *FoundryAIRates) String() string {
 func (*FoundryAIRates) ProtoMessage() {}
 
 func (x *FoundryAIRates) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[137]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15185,7 +15447,7 @@ func (x *FoundryAIRates) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAIRates.ProtoReflect.Descriptor instead.
 func (*FoundryAIRates) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{137}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *FoundryAIRates) GetInputUsdPerMtok() string {
@@ -15224,7 +15486,7 @@ type FoundryAIModels struct {
 
 func (x *FoundryAIModels) Reset() {
 	*x = FoundryAIModels{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[138]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15236,7 +15498,7 @@ func (x *FoundryAIModels) String() string {
 func (*FoundryAIModels) ProtoMessage() {}
 
 func (x *FoundryAIModels) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[138]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15249,7 +15511,7 @@ func (x *FoundryAIModels) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAIModels.ProtoReflect.Descriptor instead.
 func (*FoundryAIModels) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{138}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *FoundryAIModels) GetDraft() *FoundryAIModel {
@@ -15312,7 +15574,7 @@ type FoundryAIConfig struct {
 
 func (x *FoundryAIConfig) Reset() {
 	*x = FoundryAIConfig{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[139]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15324,7 +15586,7 @@ func (x *FoundryAIConfig) String() string {
 func (*FoundryAIConfig) ProtoMessage() {}
 
 func (x *FoundryAIConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[139]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15337,7 +15599,7 @@ func (x *FoundryAIConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAIConfig.ProtoReflect.Descriptor instead.
 func (*FoundryAIConfig) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{139}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *FoundryAIConfig) GetId() string {
@@ -15444,7 +15706,7 @@ type FoundryAIDefault struct {
 
 func (x *FoundryAIDefault) Reset() {
 	*x = FoundryAIDefault{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[140]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15456,7 +15718,7 @@ func (x *FoundryAIDefault) String() string {
 func (*FoundryAIDefault) ProtoMessage() {}
 
 func (x *FoundryAIDefault) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[140]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15469,7 +15731,7 @@ func (x *FoundryAIDefault) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAIDefault.ProtoReflect.Descriptor instead.
 func (*FoundryAIDefault) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{140}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{143}
 }
 
 func (x *FoundryAIDefault) GetKind() FoundryAIKind {
@@ -15508,7 +15770,7 @@ type FoundryAIOffer struct {
 
 func (x *FoundryAIOffer) Reset() {
 	*x = FoundryAIOffer{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[141]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15520,7 +15782,7 @@ func (x *FoundryAIOffer) String() string {
 func (*FoundryAIOffer) ProtoMessage() {}
 
 func (x *FoundryAIOffer) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[141]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15533,7 +15795,7 @@ func (x *FoundryAIOffer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAIOffer.ProtoReflect.Descriptor instead.
 func (*FoundryAIOffer) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{141}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *FoundryAIOffer) GetKind() FoundryAIKind {
@@ -15588,7 +15850,7 @@ type FoundryAI struct {
 
 func (x *FoundryAI) Reset() {
 	*x = FoundryAI{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[142]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15600,7 +15862,7 @@ func (x *FoundryAI) String() string {
 func (*FoundryAI) ProtoMessage() {}
 
 func (x *FoundryAI) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[142]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15613,7 +15875,7 @@ func (x *FoundryAI) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAI.ProtoReflect.Descriptor instead.
 func (*FoundryAI) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{142}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *FoundryAI) GetActive() *FoundryAIConfig {
@@ -15691,7 +15953,7 @@ type FoundryAIDetected struct {
 
 func (x *FoundryAIDetected) Reset() {
 	*x = FoundryAIDetected{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[143]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15703,7 +15965,7 @@ func (x *FoundryAIDetected) String() string {
 func (*FoundryAIDetected) ProtoMessage() {}
 
 func (x *FoundryAIDetected) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[143]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15716,7 +15978,7 @@ func (x *FoundryAIDetected) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAIDetected.ProtoReflect.Descriptor instead.
 func (*FoundryAIDetected) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{143}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{146}
 }
 
 func (x *FoundryAIDetected) GetSummary() string {
@@ -15751,7 +16013,7 @@ type FoundryOllamaServer struct {
 
 func (x *FoundryOllamaServer) Reset() {
 	*x = FoundryOllamaServer{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[144]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15763,7 +16025,7 @@ func (x *FoundryOllamaServer) String() string {
 func (*FoundryOllamaServer) ProtoMessage() {}
 
 func (x *FoundryOllamaServer) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[144]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15776,7 +16038,7 @@ func (x *FoundryOllamaServer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryOllamaServer.ProtoReflect.Descriptor instead.
 func (*FoundryOllamaServer) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{144}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{147}
 }
 
 func (x *FoundryOllamaServer) GetVersion() string {
@@ -15819,7 +16081,7 @@ type FoundryOllamaModel struct {
 
 func (x *FoundryOllamaModel) Reset() {
 	*x = FoundryOllamaModel{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[145]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[148]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15831,7 +16093,7 @@ func (x *FoundryOllamaModel) String() string {
 func (*FoundryOllamaModel) ProtoMessage() {}
 
 func (x *FoundryOllamaModel) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[145]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[148]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15844,7 +16106,7 @@ func (x *FoundryOllamaModel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryOllamaModel.ProtoReflect.Descriptor instead.
 func (*FoundryOllamaModel) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{145}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{148}
 }
 
 func (x *FoundryOllamaModel) GetName() string {
@@ -15887,7 +16149,7 @@ type FoundryPrincipal struct {
 
 func (x *FoundryPrincipal) Reset() {
 	*x = FoundryPrincipal{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[146]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[149]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15899,7 +16161,7 @@ func (x *FoundryPrincipal) String() string {
 func (*FoundryPrincipal) ProtoMessage() {}
 
 func (x *FoundryPrincipal) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[146]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[149]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15912,7 +16174,7 @@ func (x *FoundryPrincipal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryPrincipal.ProtoReflect.Descriptor instead.
 func (*FoundryPrincipal) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{146}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{149}
 }
 
 func (x *FoundryPrincipal) GetKind() FoundryPrincipal_Kind {
@@ -15944,7 +16206,7 @@ type FoundryAccessTarget struct {
 
 func (x *FoundryAccessTarget) Reset() {
 	*x = FoundryAccessTarget{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[147]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[150]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15956,7 +16218,7 @@ func (x *FoundryAccessTarget) String() string {
 func (*FoundryAccessTarget) ProtoMessage() {}
 
 func (x *FoundryAccessTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[147]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[150]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15969,7 +16231,7 @@ func (x *FoundryAccessTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAccessTarget.ProtoReflect.Descriptor instead.
 func (*FoundryAccessTarget) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{147}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{150}
 }
 
 func (x *FoundryAccessTarget) GetKind() FoundryAccessTarget_Kind {
@@ -16015,7 +16277,7 @@ type FoundryAccessGrant struct {
 
 func (x *FoundryAccessGrant) Reset() {
 	*x = FoundryAccessGrant{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[148]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[151]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16027,7 +16289,7 @@ func (x *FoundryAccessGrant) String() string {
 func (*FoundryAccessGrant) ProtoMessage() {}
 
 func (x *FoundryAccessGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[148]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[151]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16040,7 +16302,7 @@ func (x *FoundryAccessGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAccessGrant.ProtoReflect.Descriptor instead.
 func (*FoundryAccessGrant) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{148}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{151}
 }
 
 func (x *FoundryAccessGrant) GetId() string {
@@ -16097,7 +16359,7 @@ type FoundryLoadAccessInputs struct {
 
 func (x *FoundryLoadAccessInputs) Reset() {
 	*x = FoundryLoadAccessInputs{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[149]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[152]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16109,7 +16371,7 @@ func (x *FoundryLoadAccessInputs) String() string {
 func (*FoundryLoadAccessInputs) ProtoMessage() {}
 
 func (x *FoundryLoadAccessInputs) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[149]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[152]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16122,7 +16384,7 @@ func (x *FoundryLoadAccessInputs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryLoadAccessInputs.ProtoReflect.Descriptor instead.
 func (*FoundryLoadAccessInputs) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{149}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{152}
 }
 
 func (x *FoundryLoadAccessInputs) GetTables() []*FoundryLoadAccessInputs_Table {
@@ -16170,7 +16432,7 @@ type FoundryOntologyAccess struct {
 
 func (x *FoundryOntologyAccess) Reset() {
 	*x = FoundryOntologyAccess{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[150]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[153]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16182,7 +16444,7 @@ func (x *FoundryOntologyAccess) String() string {
 func (*FoundryOntologyAccess) ProtoMessage() {}
 
 func (x *FoundryOntologyAccess) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[150]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[153]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16195,7 +16457,7 @@ func (x *FoundryOntologyAccess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryOntologyAccess.ProtoReflect.Descriptor instead.
 func (*FoundryOntologyAccess) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{150}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{153}
 }
 
 func (x *FoundryOntologyAccess) GetOntologyId() string {
@@ -16248,7 +16510,7 @@ type FoundryAccessLoss struct {
 
 func (x *FoundryAccessLoss) Reset() {
 	*x = FoundryAccessLoss{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[151]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[154]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16260,7 +16522,7 @@ func (x *FoundryAccessLoss) String() string {
 func (*FoundryAccessLoss) ProtoMessage() {}
 
 func (x *FoundryAccessLoss) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[151]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[154]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16273,7 +16535,7 @@ func (x *FoundryAccessLoss) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAccessLoss.ProtoReflect.Descriptor instead.
 func (*FoundryAccessLoss) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{151}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{154}
 }
 
 func (x *FoundryAccessLoss) GetPrincipal() *FoundryPrincipal {
@@ -16317,7 +16579,7 @@ type FoundryTeam struct {
 
 func (x *FoundryTeam) Reset() {
 	*x = FoundryTeam{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[152]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[155]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16329,7 +16591,7 @@ func (x *FoundryTeam) String() string {
 func (*FoundryTeam) ProtoMessage() {}
 
 func (x *FoundryTeam) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[152]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[155]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16342,7 +16604,7 @@ func (x *FoundryTeam) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryTeam.ProtoReflect.Descriptor instead.
 func (*FoundryTeam) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{152}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{155}
 }
 
 func (x *FoundryTeam) GetId() string {
@@ -16405,7 +16667,7 @@ type FoundryTeamDirectory struct {
 
 func (x *FoundryTeamDirectory) Reset() {
 	*x = FoundryTeamDirectory{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[153]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[156]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16417,7 +16679,7 @@ func (x *FoundryTeamDirectory) String() string {
 func (*FoundryTeamDirectory) ProtoMessage() {}
 
 func (x *FoundryTeamDirectory) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[153]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[156]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16430,7 +16692,7 @@ func (x *FoundryTeamDirectory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryTeamDirectory.ProtoReflect.Descriptor instead.
 func (*FoundryTeamDirectory) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{153}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{156}
 }
 
 func (x *FoundryTeamDirectory) GetDirectoryId() string {
@@ -16498,7 +16760,7 @@ type FoundryHealFinding struct {
 
 func (x *FoundryHealFinding) Reset() {
 	*x = FoundryHealFinding{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[154]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[157]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16510,7 +16772,7 @@ func (x *FoundryHealFinding) String() string {
 func (*FoundryHealFinding) ProtoMessage() {}
 
 func (x *FoundryHealFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[154]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[157]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16523,7 +16785,7 @@ func (x *FoundryHealFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryHealFinding.ProtoReflect.Descriptor instead.
 func (*FoundryHealFinding) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{154}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{157}
 }
 
 func (x *FoundryHealFinding) GetFingerprint() string {
@@ -16626,7 +16888,7 @@ type FoundryHealFindingState struct {
 
 func (x *FoundryHealFindingState) Reset() {
 	*x = FoundryHealFindingState{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[155]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[158]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16638,7 +16900,7 @@ func (x *FoundryHealFindingState) String() string {
 func (*FoundryHealFindingState) ProtoMessage() {}
 
 func (x *FoundryHealFindingState) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[155]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[158]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16651,7 +16913,7 @@ func (x *FoundryHealFindingState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryHealFindingState.ProtoReflect.Descriptor instead.
 func (*FoundryHealFindingState) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{155}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{158}
 }
 
 func (m *FoundryHealFindingState) GetState() isFoundryHealFindingState_State {
@@ -16820,7 +17082,7 @@ type FoundryHealFill struct {
 
 func (x *FoundryHealFill) Reset() {
 	*x = FoundryHealFill{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[156]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[159]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16832,7 +17094,7 @@ func (x *FoundryHealFill) String() string {
 func (*FoundryHealFill) ProtoMessage() {}
 
 func (x *FoundryHealFill) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[156]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[159]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16845,7 +17107,7 @@ func (x *FoundryHealFill) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryHealFill.ProtoReflect.Descriptor instead.
 func (*FoundryHealFill) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{156}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{159}
 }
 
 func (x *FoundryHealFill) GetVersionId() string {
@@ -16947,7 +17209,7 @@ type FoundryHealOpen struct {
 
 func (x *FoundryHealOpen) Reset() {
 	*x = FoundryHealOpen{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[157]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[160]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16959,7 +17221,7 @@ func (x *FoundryHealOpen) String() string {
 func (*FoundryHealOpen) ProtoMessage() {}
 
 func (x *FoundryHealOpen) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[157]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[160]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16972,7 +17234,7 @@ func (x *FoundryHealOpen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryHealOpen.ProtoReflect.Descriptor instead.
 func (*FoundryHealOpen) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{157}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{160}
 }
 
 // FoundryHealVersion names a version, by id and number.
@@ -16987,7 +17249,7 @@ type FoundryHealVersion struct {
 
 func (x *FoundryHealVersion) Reset() {
 	*x = FoundryHealVersion{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[158]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[161]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16999,7 +17261,7 @@ func (x *FoundryHealVersion) String() string {
 func (*FoundryHealVersion) ProtoMessage() {}
 
 func (x *FoundryHealVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[158]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[161]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17012,7 +17274,7 @@ func (x *FoundryHealVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryHealVersion.ProtoReflect.Descriptor instead.
 func (*FoundryHealVersion) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{158}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{161}
 }
 
 func (x *FoundryHealVersion) GetVersionId() string {
@@ -17046,7 +17308,7 @@ type FoundryHealMoved struct {
 
 func (x *FoundryHealMoved) Reset() {
 	*x = FoundryHealMoved{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[159]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[162]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17058,7 +17320,7 @@ func (x *FoundryHealMoved) String() string {
 func (*FoundryHealMoved) ProtoMessage() {}
 
 func (x *FoundryHealMoved) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[159]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[162]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17071,7 +17333,7 @@ func (x *FoundryHealMoved) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryHealMoved.ProtoReflect.Descriptor instead.
 func (*FoundryHealMoved) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{159}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{162}
 }
 
 func (x *FoundryHealMoved) GetVersionId() string {
@@ -17121,7 +17383,7 @@ type FoundryHealNeedsLoad struct {
 
 func (x *FoundryHealNeedsLoad) Reset() {
 	*x = FoundryHealNeedsLoad{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[160]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[163]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17133,7 +17395,7 @@ func (x *FoundryHealNeedsLoad) String() string {
 func (*FoundryHealNeedsLoad) ProtoMessage() {}
 
 func (x *FoundryHealNeedsLoad) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[160]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[163]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17146,7 +17408,7 @@ func (x *FoundryHealNeedsLoad) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryHealNeedsLoad.ProtoReflect.Descriptor instead.
 func (*FoundryHealNeedsLoad) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{160}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{163}
 }
 
 func (x *FoundryHealNeedsLoad) GetVersionId() string {
@@ -17181,7 +17443,7 @@ type FoundryFoldWhy struct {
 
 func (x *FoundryFoldWhy) Reset() {
 	*x = FoundryFoldWhy{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[161]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[164]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17193,7 +17455,7 @@ func (x *FoundryFoldWhy) String() string {
 func (*FoundryFoldWhy) ProtoMessage() {}
 
 func (x *FoundryFoldWhy) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[161]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[164]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17206,7 +17468,7 @@ func (x *FoundryFoldWhy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryFoldWhy.ProtoReflect.Descriptor instead.
 func (*FoundryFoldWhy) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{161}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{164}
 }
 
 func (x *FoundryFoldWhy) GetKind() string {
@@ -17250,7 +17512,7 @@ type FoundryHealRun struct {
 
 func (x *FoundryHealRun) Reset() {
 	*x = FoundryHealRun{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[162]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[165]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17262,7 +17524,7 @@ func (x *FoundryHealRun) String() string {
 func (*FoundryHealRun) ProtoMessage() {}
 
 func (x *FoundryHealRun) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[162]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[165]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17275,7 +17537,7 @@ func (x *FoundryHealRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryHealRun.ProtoReflect.Descriptor instead.
 func (*FoundryHealRun) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{162}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{165}
 }
 
 func (x *FoundryHealRun) GetId() string {
@@ -17366,7 +17628,7 @@ type FoundryWorkflow struct {
 
 func (x *FoundryWorkflow) Reset() {
 	*x = FoundryWorkflow{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[163]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[166]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17378,7 +17640,7 @@ func (x *FoundryWorkflow) String() string {
 func (*FoundryWorkflow) ProtoMessage() {}
 
 func (x *FoundryWorkflow) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[163]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[166]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17391,7 +17653,7 @@ func (x *FoundryWorkflow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflow.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflow) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{163}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{166}
 }
 
 func (x *FoundryWorkflow) GetId() string {
@@ -17487,7 +17749,7 @@ type FoundryWorkflowAutomation struct {
 
 func (x *FoundryWorkflowAutomation) Reset() {
 	*x = FoundryWorkflowAutomation{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[164]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[167]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17499,7 +17761,7 @@ func (x *FoundryWorkflowAutomation) String() string {
 func (*FoundryWorkflowAutomation) ProtoMessage() {}
 
 func (x *FoundryWorkflowAutomation) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[164]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[167]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17512,7 +17774,7 @@ func (x *FoundryWorkflowAutomation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowAutomation.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowAutomation) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{164}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{167}
 }
 
 func (x *FoundryWorkflowAutomation) GetAutomationId() string {
@@ -17569,7 +17831,7 @@ type FoundryWorkflowRun struct {
 
 func (x *FoundryWorkflowRun) Reset() {
 	*x = FoundryWorkflowRun{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[165]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[168]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17581,7 +17843,7 @@ func (x *FoundryWorkflowRun) String() string {
 func (*FoundryWorkflowRun) ProtoMessage() {}
 
 func (x *FoundryWorkflowRun) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[165]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[168]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17594,7 +17856,7 @@ func (x *FoundryWorkflowRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowRun.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowRun) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{165}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{168}
 }
 
 func (x *FoundryWorkflowRun) GetId() string {
@@ -17711,7 +17973,7 @@ type FoundryWorkflowAssessment struct {
 
 func (x *FoundryWorkflowAssessment) Reset() {
 	*x = FoundryWorkflowAssessment{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[166]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[169]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17723,7 +17985,7 @@ func (x *FoundryWorkflowAssessment) String() string {
 func (*FoundryWorkflowAssessment) ProtoMessage() {}
 
 func (x *FoundryWorkflowAssessment) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[166]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[169]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17736,7 +17998,7 @@ func (x *FoundryWorkflowAssessment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowAssessment.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowAssessment) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{166}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{169}
 }
 
 func (x *FoundryWorkflowAssessment) GetStatus() string {
@@ -17808,7 +18070,7 @@ type FoundryWorkflowVerdictCount struct {
 
 func (x *FoundryWorkflowVerdictCount) Reset() {
 	*x = FoundryWorkflowVerdictCount{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[167]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[170]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17820,7 +18082,7 @@ func (x *FoundryWorkflowVerdictCount) String() string {
 func (*FoundryWorkflowVerdictCount) ProtoMessage() {}
 
 func (x *FoundryWorkflowVerdictCount) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[167]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[170]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17833,7 +18095,7 @@ func (x *FoundryWorkflowVerdictCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowVerdictCount.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowVerdictCount) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{167}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{170}
 }
 
 func (x *FoundryWorkflowVerdictCount) GetVerdict() string {
@@ -17885,7 +18147,7 @@ type FoundryWorkflowInsights struct {
 
 func (x *FoundryWorkflowInsights) Reset() {
 	*x = FoundryWorkflowInsights{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[168]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[171]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17897,7 +18159,7 @@ func (x *FoundryWorkflowInsights) String() string {
 func (*FoundryWorkflowInsights) ProtoMessage() {}
 
 func (x *FoundryWorkflowInsights) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[168]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[171]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17910,7 +18172,7 @@ func (x *FoundryWorkflowInsights) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowInsights.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowInsights) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{168}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{171}
 }
 
 func (x *FoundryWorkflowInsights) GetFrom() string {
@@ -18027,7 +18289,7 @@ type FoundryWorkflowInsightTotals struct {
 
 func (x *FoundryWorkflowInsightTotals) Reset() {
 	*x = FoundryWorkflowInsightTotals{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[169]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[172]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18039,7 +18301,7 @@ func (x *FoundryWorkflowInsightTotals) String() string {
 func (*FoundryWorkflowInsightTotals) ProtoMessage() {}
 
 func (x *FoundryWorkflowInsightTotals) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[169]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[172]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18052,7 +18314,7 @@ func (x *FoundryWorkflowInsightTotals) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowInsightTotals.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowInsightTotals) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{169}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{172}
 }
 
 func (x *FoundryWorkflowInsightTotals) GetRuns() int32 {
@@ -18186,7 +18448,7 @@ type FoundryWorkflowGapCount struct {
 
 func (x *FoundryWorkflowGapCount) Reset() {
 	*x = FoundryWorkflowGapCount{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[170]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[173]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18198,7 +18460,7 @@ func (x *FoundryWorkflowGapCount) String() string {
 func (*FoundryWorkflowGapCount) ProtoMessage() {}
 
 func (x *FoundryWorkflowGapCount) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[170]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[173]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18211,7 +18473,7 @@ func (x *FoundryWorkflowGapCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowGapCount.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowGapCount) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{170}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{173}
 }
 
 func (x *FoundryWorkflowGapCount) GetKind() string {
@@ -18240,7 +18502,7 @@ type FoundryWorkflowInsightDay struct {
 
 func (x *FoundryWorkflowInsightDay) Reset() {
 	*x = FoundryWorkflowInsightDay{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[171]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[174]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18252,7 +18514,7 @@ func (x *FoundryWorkflowInsightDay) String() string {
 func (*FoundryWorkflowInsightDay) ProtoMessage() {}
 
 func (x *FoundryWorkflowInsightDay) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[171]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[174]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18265,7 +18527,7 @@ func (x *FoundryWorkflowInsightDay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowInsightDay.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowInsightDay) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{171}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{174}
 }
 
 func (x *FoundryWorkflowInsightDay) GetDate() string {
@@ -18300,7 +18562,7 @@ type FoundryWorkflowInsightFunnel struct {
 
 func (x *FoundryWorkflowInsightFunnel) Reset() {
 	*x = FoundryWorkflowInsightFunnel{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[172]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[175]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18312,7 +18574,7 @@ func (x *FoundryWorkflowInsightFunnel) String() string {
 func (*FoundryWorkflowInsightFunnel) ProtoMessage() {}
 
 func (x *FoundryWorkflowInsightFunnel) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[172]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[175]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18325,7 +18587,7 @@ func (x *FoundryWorkflowInsightFunnel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowInsightFunnel.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowInsightFunnel) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{172}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{175}
 }
 
 func (x *FoundryWorkflowInsightFunnel) GetStarted() int32 {
@@ -18382,7 +18644,7 @@ type FoundryWorkflowInsightIssue struct {
 
 func (x *FoundryWorkflowInsightIssue) Reset() {
 	*x = FoundryWorkflowInsightIssue{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[173]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[176]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18394,7 +18656,7 @@ func (x *FoundryWorkflowInsightIssue) String() string {
 func (*FoundryWorkflowInsightIssue) ProtoMessage() {}
 
 func (x *FoundryWorkflowInsightIssue) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[173]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[176]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18407,7 +18669,7 @@ func (x *FoundryWorkflowInsightIssue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowInsightIssue.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowInsightIssue) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{173}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{176}
 }
 
 func (x *FoundryWorkflowInsightIssue) GetKind() string {
@@ -18481,7 +18743,7 @@ type FoundryWorkflowInsightSegment struct {
 
 func (x *FoundryWorkflowInsightSegment) Reset() {
 	*x = FoundryWorkflowInsightSegment{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[174]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[177]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18493,7 +18755,7 @@ func (x *FoundryWorkflowInsightSegment) String() string {
 func (*FoundryWorkflowInsightSegment) ProtoMessage() {}
 
 func (x *FoundryWorkflowInsightSegment) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[174]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[177]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18506,7 +18768,7 @@ func (x *FoundryWorkflowInsightSegment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowInsightSegment.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowInsightSegment) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{174}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{177}
 }
 
 func (x *FoundryWorkflowInsightSegment) GetPrincipal() *FoundryPrincipal {
@@ -18577,7 +18839,7 @@ type FoundryWorkflowRunCounts struct {
 
 func (x *FoundryWorkflowRunCounts) Reset() {
 	*x = FoundryWorkflowRunCounts{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[175]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[178]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18589,7 +18851,7 @@ func (x *FoundryWorkflowRunCounts) String() string {
 func (*FoundryWorkflowRunCounts) ProtoMessage() {}
 
 func (x *FoundryWorkflowRunCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[175]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[178]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18602,7 +18864,7 @@ func (x *FoundryWorkflowRunCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowRunCounts.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowRunCounts) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{175}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{178}
 }
 
 func (x *FoundryWorkflowRunCounts) GetAccesses() int32 {
@@ -18675,7 +18937,7 @@ type FoundryWorkflowAccess struct {
 
 func (x *FoundryWorkflowAccess) Reset() {
 	*x = FoundryWorkflowAccess{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[176]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[179]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18687,7 +18949,7 @@ func (x *FoundryWorkflowAccess) String() string {
 func (*FoundryWorkflowAccess) ProtoMessage() {}
 
 func (x *FoundryWorkflowAccess) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[176]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[179]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18700,7 +18962,7 @@ func (x *FoundryWorkflowAccess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowAccess.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowAccess) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{176}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{179}
 }
 
 func (x *FoundryWorkflowAccess) GetSeq() int32 {
@@ -18799,7 +19061,7 @@ type FoundryWorkflowRead struct {
 
 func (x *FoundryWorkflowRead) Reset() {
 	*x = FoundryWorkflowRead{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[177]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[180]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18811,7 +19073,7 @@ func (x *FoundryWorkflowRead) String() string {
 func (*FoundryWorkflowRead) ProtoMessage() {}
 
 func (x *FoundryWorkflowRead) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[177]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[180]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18824,7 +19086,7 @@ func (x *FoundryWorkflowRead) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowRead.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowRead) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{177}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{180}
 }
 
 func (x *FoundryWorkflowRead) GetLoadId() string {
@@ -18868,7 +19130,7 @@ type FoundryWorkflowQuestion struct {
 
 func (x *FoundryWorkflowQuestion) Reset() {
 	*x = FoundryWorkflowQuestion{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[178]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[181]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18880,7 +19142,7 @@ func (x *FoundryWorkflowQuestion) String() string {
 func (*FoundryWorkflowQuestion) ProtoMessage() {}
 
 func (x *FoundryWorkflowQuestion) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[178]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[181]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18893,7 +19155,7 @@ func (x *FoundryWorkflowQuestion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowQuestion.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowQuestion) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{178}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{181}
 }
 
 func (x *FoundryWorkflowQuestion) GetLoadId() string {
@@ -18924,7 +19186,7 @@ type FoundryWorkflowSend struct {
 
 func (x *FoundryWorkflowSend) Reset() {
 	*x = FoundryWorkflowSend{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[179]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[182]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18936,7 +19198,7 @@ func (x *FoundryWorkflowSend) String() string {
 func (*FoundryWorkflowSend) ProtoMessage() {}
 
 func (x *FoundryWorkflowSend) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[179]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[182]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18949,7 +19211,7 @@ func (x *FoundryWorkflowSend) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowSend.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowSend) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{179}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{182}
 }
 
 func (x *FoundryWorkflowSend) GetConnectorId() string {
@@ -18986,7 +19248,7 @@ type FoundryWorkflowUpload struct {
 
 func (x *FoundryWorkflowUpload) Reset() {
 	*x = FoundryWorkflowUpload{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[180]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[183]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18998,7 +19260,7 @@ func (x *FoundryWorkflowUpload) String() string {
 func (*FoundryWorkflowUpload) ProtoMessage() {}
 
 func (x *FoundryWorkflowUpload) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[180]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[183]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19011,7 +19273,7 @@ func (x *FoundryWorkflowUpload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryWorkflowUpload.ProtoReflect.Descriptor instead.
 func (*FoundryWorkflowUpload) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{180}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{183}
 }
 
 func (x *FoundryWorkflowUpload) GetDocumentId() string {
@@ -19054,7 +19316,7 @@ type FoundryAgentPageContext struct {
 
 func (x *FoundryAgentPageContext) Reset() {
 	*x = FoundryAgentPageContext{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[181]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[184]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19066,7 +19328,7 @@ func (x *FoundryAgentPageContext) String() string {
 func (*FoundryAgentPageContext) ProtoMessage() {}
 
 func (x *FoundryAgentPageContext) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[181]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[184]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19079,7 +19341,7 @@ func (x *FoundryAgentPageContext) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAgentPageContext.ProtoReflect.Descriptor instead.
 func (*FoundryAgentPageContext) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{181}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{184}
 }
 
 func (x *FoundryAgentPageContext) GetOntologyId() string {
@@ -19144,7 +19406,7 @@ type FoundryAgentThread struct {
 
 func (x *FoundryAgentThread) Reset() {
 	*x = FoundryAgentThread{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[182]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[185]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19156,7 +19418,7 @@ func (x *FoundryAgentThread) String() string {
 func (*FoundryAgentThread) ProtoMessage() {}
 
 func (x *FoundryAgentThread) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[182]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[185]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19169,7 +19431,7 @@ func (x *FoundryAgentThread) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAgentThread.ProtoReflect.Descriptor instead.
 func (*FoundryAgentThread) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{182}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{185}
 }
 
 func (x *FoundryAgentThread) GetId() string {
@@ -19240,7 +19502,7 @@ type FoundryAgentRuntime struct {
 
 func (x *FoundryAgentRuntime) Reset() {
 	*x = FoundryAgentRuntime{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[183]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[186]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19252,7 +19514,7 @@ func (x *FoundryAgentRuntime) String() string {
 func (*FoundryAgentRuntime) ProtoMessage() {}
 
 func (x *FoundryAgentRuntime) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[183]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[186]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19265,7 +19527,7 @@ func (x *FoundryAgentRuntime) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAgentRuntime.ProtoReflect.Descriptor instead.
 func (*FoundryAgentRuntime) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{183}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{186}
 }
 
 func (x *FoundryAgentRuntime) GetRuntime() string {
@@ -19336,7 +19598,7 @@ type FoundryAgentHost struct {
 
 func (x *FoundryAgentHost) Reset() {
 	*x = FoundryAgentHost{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[184]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[187]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19348,7 +19610,7 @@ func (x *FoundryAgentHost) String() string {
 func (*FoundryAgentHost) ProtoMessage() {}
 
 func (x *FoundryAgentHost) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[184]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[187]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19361,7 +19623,7 @@ func (x *FoundryAgentHost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAgentHost.ProtoReflect.Descriptor instead.
 func (*FoundryAgentHost) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{184}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{187}
 }
 
 func (x *FoundryAgentHost) GetId() string {
@@ -19460,7 +19722,7 @@ type FoundryAgentHostAccount struct {
 
 func (x *FoundryAgentHostAccount) Reset() {
 	*x = FoundryAgentHostAccount{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[185]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[188]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19472,7 +19734,7 @@ func (x *FoundryAgentHostAccount) String() string {
 func (*FoundryAgentHostAccount) ProtoMessage() {}
 
 func (x *FoundryAgentHostAccount) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[185]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[188]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19485,7 +19747,7 @@ func (x *FoundryAgentHostAccount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAgentHostAccount.ProtoReflect.Descriptor instead.
 func (*FoundryAgentHostAccount) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{185}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{188}
 }
 
 func (x *FoundryAgentHostAccount) GetRuntime() string {
@@ -19564,7 +19826,7 @@ type FoundryAgentTurn struct {
 
 func (x *FoundryAgentTurn) Reset() {
 	*x = FoundryAgentTurn{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[186]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[189]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19576,7 +19838,7 @@ func (x *FoundryAgentTurn) String() string {
 func (*FoundryAgentTurn) ProtoMessage() {}
 
 func (x *FoundryAgentTurn) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[186]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[189]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19589,7 +19851,7 @@ func (x *FoundryAgentTurn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAgentTurn.ProtoReflect.Descriptor instead.
 func (*FoundryAgentTurn) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{186}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{189}
 }
 
 func (x *FoundryAgentTurn) GetId() string {
@@ -19733,7 +19995,7 @@ type FoundryAgentAsked struct {
 
 func (x *FoundryAgentAsked) Reset() {
 	*x = FoundryAgentAsked{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[187]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[190]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19745,7 +20007,7 @@ func (x *FoundryAgentAsked) String() string {
 func (*FoundryAgentAsked) ProtoMessage() {}
 
 func (x *FoundryAgentAsked) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[187]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[190]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19758,7 +20020,7 @@ func (x *FoundryAgentAsked) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAgentAsked.ProtoReflect.Descriptor instead.
 func (*FoundryAgentAsked) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{187}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{190}
 }
 
 func (x *FoundryAgentAsked) GetQuestions() []*AgentQuestion {
@@ -19790,7 +20052,7 @@ type FoundryAgentAskedGeneration struct {
 
 func (x *FoundryAgentAskedGeneration) Reset() {
 	*x = FoundryAgentAskedGeneration{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[188]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[191]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19802,7 +20064,7 @@ func (x *FoundryAgentAskedGeneration) String() string {
 func (*FoundryAgentAskedGeneration) ProtoMessage() {}
 
 func (x *FoundryAgentAskedGeneration) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[188]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[191]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19815,7 +20077,7 @@ func (x *FoundryAgentAskedGeneration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAgentAskedGeneration.ProtoReflect.Descriptor instead.
 func (*FoundryAgentAskedGeneration) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{188}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{191}
 }
 
 func (x *FoundryAgentAskedGeneration) GetOntologyId() string {
@@ -19853,7 +20115,7 @@ type FoundryAgentAnswers struct {
 
 func (x *FoundryAgentAnswers) Reset() {
 	*x = FoundryAgentAnswers{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[189]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[192]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19865,7 +20127,7 @@ func (x *FoundryAgentAnswers) String() string {
 func (*FoundryAgentAnswers) ProtoMessage() {}
 
 func (x *FoundryAgentAnswers) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[189]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[192]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19878,7 +20140,7 @@ func (x *FoundryAgentAnswers) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAgentAnswers.ProtoReflect.Descriptor instead.
 func (*FoundryAgentAnswers) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{189}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{192}
 }
 
 func (x *FoundryAgentAnswers) GetTurnId() string {
@@ -19910,7 +20172,7 @@ type FoundryAgentEvent struct {
 
 func (x *FoundryAgentEvent) Reset() {
 	*x = FoundryAgentEvent{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[190]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[193]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19922,7 +20184,7 @@ func (x *FoundryAgentEvent) String() string {
 func (*FoundryAgentEvent) ProtoMessage() {}
 
 func (x *FoundryAgentEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[190]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[193]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19935,7 +20197,7 @@ func (x *FoundryAgentEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAgentEvent.ProtoReflect.Descriptor instead.
 func (*FoundryAgentEvent) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{190}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{193}
 }
 
 func (x *FoundryAgentEvent) GetSeq() int32 {
@@ -19994,7 +20256,7 @@ type FoundryAgentAction struct {
 
 func (x *FoundryAgentAction) Reset() {
 	*x = FoundryAgentAction{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[191]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[194]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20006,7 +20268,7 @@ func (x *FoundryAgentAction) String() string {
 func (*FoundryAgentAction) ProtoMessage() {}
 
 func (x *FoundryAgentAction) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[191]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[194]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20019,7 +20281,7 @@ func (x *FoundryAgentAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAgentAction.ProtoReflect.Descriptor instead.
 func (*FoundryAgentAction) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{191}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{194}
 }
 
 func (x *FoundryAgentAction) GetId() string {
@@ -20175,7 +20437,7 @@ type FoundryDashboard struct {
 
 func (x *FoundryDashboard) Reset() {
 	*x = FoundryDashboard{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[192]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[195]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20187,7 +20449,7 @@ func (x *FoundryDashboard) String() string {
 func (*FoundryDashboard) ProtoMessage() {}
 
 func (x *FoundryDashboard) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[192]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[195]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20200,7 +20462,7 @@ func (x *FoundryDashboard) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDashboard.ProtoReflect.Descriptor instead.
 func (*FoundryDashboard) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{192}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{195}
 }
 
 func (x *FoundryDashboard) GetId() string {
@@ -20359,7 +20621,7 @@ type FoundryDashboardSettings struct {
 
 func (x *FoundryDashboardSettings) Reset() {
 	*x = FoundryDashboardSettings{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[193]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[196]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20371,7 +20633,7 @@ func (x *FoundryDashboardSettings) String() string {
 func (*FoundryDashboardSettings) ProtoMessage() {}
 
 func (x *FoundryDashboardSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[193]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[196]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20384,7 +20646,7 @@ func (x *FoundryDashboardSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDashboardSettings.ProtoReflect.Descriptor instead.
 func (*FoundryDashboardSettings) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{193}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{196}
 }
 
 func (x *FoundryDashboardSettings) GetPublicLinks() bool {
@@ -20445,7 +20707,7 @@ type FoundryDashboardShare struct {
 
 func (x *FoundryDashboardShare) Reset() {
 	*x = FoundryDashboardShare{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[194]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[197]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20457,7 +20719,7 @@ func (x *FoundryDashboardShare) String() string {
 func (*FoundryDashboardShare) ProtoMessage() {}
 
 func (x *FoundryDashboardShare) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[194]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[197]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20470,7 +20732,7 @@ func (x *FoundryDashboardShare) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryDashboardShare.ProtoReflect.Descriptor instead.
 func (*FoundryDashboardShare) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{194}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{197}
 }
 
 func (x *FoundryDashboardShare) GetToken() string {
@@ -20550,7 +20812,7 @@ type FoundryAutomationSuggestion struct {
 
 func (x *FoundryAutomationSuggestion) Reset() {
 	*x = FoundryAutomationSuggestion{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[195]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[198]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20562,7 +20824,7 @@ func (x *FoundryAutomationSuggestion) String() string {
 func (*FoundryAutomationSuggestion) ProtoMessage() {}
 
 func (x *FoundryAutomationSuggestion) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[195]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[198]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20575,7 +20837,7 @@ func (x *FoundryAutomationSuggestion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationSuggestion.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationSuggestion) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{195}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{198}
 }
 
 func (x *FoundryAutomationSuggestion) GetTitle() string {
@@ -20691,7 +20953,7 @@ type FoundryAutomation struct {
 
 func (x *FoundryAutomation) Reset() {
 	*x = FoundryAutomation{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[196]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[199]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20703,7 +20965,7 @@ func (x *FoundryAutomation) String() string {
 func (*FoundryAutomation) ProtoMessage() {}
 
 func (x *FoundryAutomation) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[196]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[199]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20716,7 +20978,7 @@ func (x *FoundryAutomation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomation.ProtoReflect.Descriptor instead.
 func (*FoundryAutomation) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{196}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{199}
 }
 
 func (x *FoundryAutomation) GetId() string {
@@ -20965,7 +21227,7 @@ type FoundryAutomationOntology struct {
 
 func (x *FoundryAutomationOntology) Reset() {
 	*x = FoundryAutomationOntology{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[197]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[200]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20977,7 +21239,7 @@ func (x *FoundryAutomationOntology) String() string {
 func (*FoundryAutomationOntology) ProtoMessage() {}
 
 func (x *FoundryAutomationOntology) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[197]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[200]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20990,7 +21252,7 @@ func (x *FoundryAutomationOntology) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationOntology.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationOntology) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{197}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{200}
 }
 
 func (x *FoundryAutomationOntology) GetOntologyId() string {
@@ -21089,7 +21351,7 @@ type FoundryAutomationRunCounts struct {
 
 func (x *FoundryAutomationRunCounts) Reset() {
 	*x = FoundryAutomationRunCounts{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[198]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[201]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21101,7 +21363,7 @@ func (x *FoundryAutomationRunCounts) String() string {
 func (*FoundryAutomationRunCounts) ProtoMessage() {}
 
 func (x *FoundryAutomationRunCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[198]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[201]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21114,7 +21376,7 @@ func (x *FoundryAutomationRunCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationRunCounts.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationRunCounts) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{198}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{201}
 }
 
 func (x *FoundryAutomationRunCounts) GetRuns() int32 {
@@ -21167,7 +21429,7 @@ type FoundryAutomationRunDay struct {
 
 func (x *FoundryAutomationRunDay) Reset() {
 	*x = FoundryAutomationRunDay{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[199]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[202]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21179,7 +21441,7 @@ func (x *FoundryAutomationRunDay) String() string {
 func (*FoundryAutomationRunDay) ProtoMessage() {}
 
 func (x *FoundryAutomationRunDay) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[199]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[202]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21192,7 +21454,7 @@ func (x *FoundryAutomationRunDay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationRunDay.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationRunDay) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{199}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{202}
 }
 
 func (x *FoundryAutomationRunDay) GetDate() string {
@@ -21237,7 +21499,7 @@ type FoundryAutomationRunSummary struct {
 
 func (x *FoundryAutomationRunSummary) Reset() {
 	*x = FoundryAutomationRunSummary{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[200]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[203]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21249,7 +21511,7 @@ func (x *FoundryAutomationRunSummary) String() string {
 func (*FoundryAutomationRunSummary) ProtoMessage() {}
 
 func (x *FoundryAutomationRunSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[200]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[203]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21262,7 +21524,7 @@ func (x *FoundryAutomationRunSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationRunSummary.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationRunSummary) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{200}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{203}
 }
 
 func (x *FoundryAutomationRunSummary) GetDays() int32 {
@@ -21331,7 +21593,7 @@ type FoundryAutomationRun struct {
 
 func (x *FoundryAutomationRun) Reset() {
 	*x = FoundryAutomationRun{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[201]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[204]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21343,7 +21605,7 @@ func (x *FoundryAutomationRun) String() string {
 func (*FoundryAutomationRun) ProtoMessage() {}
 
 func (x *FoundryAutomationRun) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[201]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[204]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21356,7 +21618,7 @@ func (x *FoundryAutomationRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationRun.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationRun) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{201}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{204}
 }
 
 func (x *FoundryAutomationRun) GetId() string {
@@ -21497,7 +21759,7 @@ type FoundryAutomationRunOntology struct {
 
 func (x *FoundryAutomationRunOntology) Reset() {
 	*x = FoundryAutomationRunOntology{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[202]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[205]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21509,7 +21771,7 @@ func (x *FoundryAutomationRunOntology) String() string {
 func (*FoundryAutomationRunOntology) ProtoMessage() {}
 
 func (x *FoundryAutomationRunOntology) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[202]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[205]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21522,7 +21784,7 @@ func (x *FoundryAutomationRunOntology) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationRunOntology.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationRunOntology) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{202}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{205}
 }
 
 func (x *FoundryAutomationRunOntology) GetOntologyId() string {
@@ -21617,7 +21879,7 @@ type FoundryAutomationRunNode struct {
 
 func (x *FoundryAutomationRunNode) Reset() {
 	*x = FoundryAutomationRunNode{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[203]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[206]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21629,7 +21891,7 @@ func (x *FoundryAutomationRunNode) String() string {
 func (*FoundryAutomationRunNode) ProtoMessage() {}
 
 func (x *FoundryAutomationRunNode) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[203]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[206]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21642,7 +21904,7 @@ func (x *FoundryAutomationRunNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryAutomationRunNode.ProtoReflect.Descriptor instead.
 func (*FoundryAutomationRunNode) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{203}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{206}
 }
 
 func (x *FoundryAutomationRunNode) GetNodeId() string {
@@ -21753,7 +22015,7 @@ type FoundrySlack struct {
 
 func (x *FoundrySlack) Reset() {
 	*x = FoundrySlack{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[204]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[207]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21765,7 +22027,7 @@ func (x *FoundrySlack) String() string {
 func (*FoundrySlack) ProtoMessage() {}
 
 func (x *FoundrySlack) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[204]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[207]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21778,7 +22040,7 @@ func (x *FoundrySlack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundrySlack.ProtoReflect.Descriptor instead.
 func (*FoundrySlack) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{204}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{207}
 }
 
 func (x *FoundrySlack) GetWorkspaceId() string {
@@ -21852,7 +22114,7 @@ type FoundrySlackInstall struct {
 
 func (x *FoundrySlackInstall) Reset() {
 	*x = FoundrySlackInstall{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[205]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[208]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21864,7 +22126,7 @@ func (x *FoundrySlackInstall) String() string {
 func (*FoundrySlackInstall) ProtoMessage() {}
 
 func (x *FoundrySlackInstall) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[205]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[208]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21877,7 +22139,7 @@ func (x *FoundrySlackInstall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundrySlackInstall.ProtoReflect.Descriptor instead.
 func (*FoundrySlackInstall) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{205}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{208}
 }
 
 func (x *FoundrySlackInstall) GetTeamId() string {
@@ -21993,7 +22255,7 @@ type FoundrySlackBot struct {
 
 func (x *FoundrySlackBot) Reset() {
 	*x = FoundrySlackBot{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[206]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[209]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22005,7 +22267,7 @@ func (x *FoundrySlackBot) String() string {
 func (*FoundrySlackBot) ProtoMessage() {}
 
 func (x *FoundrySlackBot) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[206]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[209]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22018,7 +22280,7 @@ func (x *FoundrySlackBot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundrySlackBot.ProtoReflect.Descriptor instead.
 func (*FoundrySlackBot) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{206}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{209}
 }
 
 func (x *FoundrySlackBot) GetCredentialId() string {
@@ -22068,7 +22330,7 @@ type FoundrySlackLink struct {
 
 func (x *FoundrySlackLink) Reset() {
 	*x = FoundrySlackLink{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[207]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[210]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22080,7 +22342,7 @@ func (x *FoundrySlackLink) String() string {
 func (*FoundrySlackLink) ProtoMessage() {}
 
 func (x *FoundrySlackLink) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[207]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[210]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22093,7 +22355,7 @@ func (x *FoundrySlackLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundrySlackLink.ProtoReflect.Descriptor instead.
 func (*FoundrySlackLink) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{207}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{210}
 }
 
 func (x *FoundrySlackLink) GetSlackUserId() string {
@@ -22146,7 +22408,7 @@ type FoundrySlackAccessRequest struct {
 
 func (x *FoundrySlackAccessRequest) Reset() {
 	*x = FoundrySlackAccessRequest{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[208]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[211]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22158,7 +22420,7 @@ func (x *FoundrySlackAccessRequest) String() string {
 func (*FoundrySlackAccessRequest) ProtoMessage() {}
 
 func (x *FoundrySlackAccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[208]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[211]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22171,7 +22433,7 @@ func (x *FoundrySlackAccessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundrySlackAccessRequest.ProtoReflect.Descriptor instead.
 func (*FoundrySlackAccessRequest) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{208}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{211}
 }
 
 func (x *FoundrySlackAccessRequest) GetSlackUserId() string {
@@ -22217,7 +22479,7 @@ type FoundryRelay struct {
 
 func (x *FoundryRelay) Reset() {
 	*x = FoundryRelay{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[209]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[212]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22229,7 +22491,7 @@ func (x *FoundryRelay) String() string {
 func (*FoundryRelay) ProtoMessage() {}
 
 func (x *FoundryRelay) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[209]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[212]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22242,7 +22504,7 @@ func (x *FoundryRelay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryRelay.ProtoReflect.Descriptor instead.
 func (*FoundryRelay) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{209}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{212}
 }
 
 func (x *FoundryRelay) GetLinked() bool {
@@ -22314,7 +22576,7 @@ type FoundryRelayLink struct {
 
 func (x *FoundryRelayLink) Reset() {
 	*x = FoundryRelayLink{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[210]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[213]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22326,7 +22588,7 @@ func (x *FoundryRelayLink) String() string {
 func (*FoundryRelayLink) ProtoMessage() {}
 
 func (x *FoundryRelayLink) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[210]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[213]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22339,7 +22601,7 @@ func (x *FoundryRelayLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryRelayLink.ProtoReflect.Descriptor instead.
 func (*FoundryRelayLink) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{210}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{213}
 }
 
 func (x *FoundryRelayLink) GetId() string {
@@ -22432,7 +22694,7 @@ type FoundryRelayLinkInstall struct {
 
 func (x *FoundryRelayLinkInstall) Reset() {
 	*x = FoundryRelayLinkInstall{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[211]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[214]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22444,7 +22706,7 @@ func (x *FoundryRelayLinkInstall) String() string {
 func (*FoundryRelayLinkInstall) ProtoMessage() {}
 
 func (x *FoundryRelayLinkInstall) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[211]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[214]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22457,7 +22719,7 @@ func (x *FoundryRelayLinkInstall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryRelayLinkInstall.ProtoReflect.Descriptor instead.
 func (*FoundryRelayLinkInstall) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{211}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{214}
 }
 
 func (x *FoundryRelayLinkInstall) GetTeamId() string {
@@ -22493,7 +22755,7 @@ type FoundryReviewPrecision_Band struct {
 
 func (x *FoundryReviewPrecision_Band) Reset() {
 	*x = FoundryReviewPrecision_Band{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[217]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[221]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22505,7 +22767,7 @@ func (x *FoundryReviewPrecision_Band) String() string {
 func (*FoundryReviewPrecision_Band) ProtoMessage() {}
 
 func (x *FoundryReviewPrecision_Band) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[217]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[221]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22518,7 +22780,7 @@ func (x *FoundryReviewPrecision_Band) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryReviewPrecision_Band.ProtoReflect.Descriptor instead.
 func (*FoundryReviewPrecision_Band) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{123, 0}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{126, 0}
 }
 
 func (x *FoundryReviewPrecision_Band) GetBand() string {
@@ -22553,7 +22815,7 @@ type FoundryLoadAccessInputs_Table struct {
 
 func (x *FoundryLoadAccessInputs_Table) Reset() {
 	*x = FoundryLoadAccessInputs_Table{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[218]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[222]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22565,7 +22827,7 @@ func (x *FoundryLoadAccessInputs_Table) String() string {
 func (*FoundryLoadAccessInputs_Table) ProtoMessage() {}
 
 func (x *FoundryLoadAccessInputs_Table) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[218]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[222]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22578,7 +22840,7 @@ func (x *FoundryLoadAccessInputs_Table) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FoundryLoadAccessInputs_Table.ProtoReflect.Descriptor instead.
 func (*FoundryLoadAccessInputs_Table) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{149, 0}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{152, 0}
 }
 
 func (x *FoundryLoadAccessInputs_Table) GetConnectorId() string {
@@ -22609,7 +22871,7 @@ type FoundryLoadAccessInputs_DocumentSet struct {
 
 func (x *FoundryLoadAccessInputs_DocumentSet) Reset() {
 	*x = FoundryLoadAccessInputs_DocumentSet{}
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[219]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[223]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22621,7 +22883,7 @@ func (x *FoundryLoadAccessInputs_DocumentSet) String() string {
 func (*FoundryLoadAccessInputs_DocumentSet) ProtoMessage() {}
 
 func (x *FoundryLoadAccessInputs_DocumentSet) ProtoReflect() protoreflect.Message {
-	mi := &file_helix_foundry_v1_types_proto_msgTypes[219]
+	mi := &file_helix_foundry_v1_types_proto_msgTypes[223]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22634,7 +22896,7 @@ func (x *FoundryLoadAccessInputs_DocumentSet) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use FoundryLoadAccessInputs_DocumentSet.ProtoReflect.Descriptor instead.
 func (*FoundryLoadAccessInputs_DocumentSet) Descriptor() ([]byte, []int) {
-	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{149, 1}
+	return file_helix_foundry_v1_types_proto_rawDescGZIP(), []int{152, 1}
 }
 
 func (x *FoundryLoadAccessInputs_DocumentSet) GetDocumentSetId() string {
@@ -22996,159 +23258,202 @@ var file_helix_foundry_v1_types_proto_rawDesc = []byte{
 	0x76, 0x65, 0x72, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66,
 	0x69, 0x67, 0x12, 0x20, 0x0a, 0x0b, 0x64, 0x65, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74, 0x69, 0x6f,
 	0x6e, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0b, 0x64, 0x65, 0x73, 0x63, 0x72, 0x69, 0x70,
-	0x74, 0x69, 0x6f, 0x6e, 0x22, 0xbd, 0x01, 0x0a, 0x15, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x73, 0x43,
-	0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x12, 0x25,
-	0x0a, 0x0b, 0x64, 0x65, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74, 0x69, 0x6f, 0x6e, 0x18, 0x01, 0x20,
-	0x01, 0x28, 0x09, 0x48, 0x00, 0x52, 0x0b, 0x64, 0x65, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74, 0x69,
-	0x6f, 0x6e, 0x88, 0x01, 0x01, 0x12, 0x3a, 0x0a, 0x06, 0x66, 0x69, 0x65, 0x6c, 0x64, 0x73, 0x18,
-	0x02, 0x20, 0x03, 0x28, 0x0b, 0x32, 0x22, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f,
-	0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x53, 0x6f,
-	0x75, 0x72, 0x63, 0x65, 0x46, 0x69, 0x65, 0x6c, 0x64, 0x52, 0x06, 0x66, 0x69, 0x65, 0x6c, 0x64,
-	0x73, 0x12, 0x22, 0x0a, 0x0a, 0x74, 0x65, 0x78, 0x74, 0x5f, 0x66, 0x69, 0x65, 0x6c, 0x64, 0x18,
-	0x03, 0x20, 0x01, 0x28, 0x09, 0x48, 0x01, 0x52, 0x09, 0x74, 0x65, 0x78, 0x74, 0x46, 0x69, 0x65,
-	0x6c, 0x64, 0x88, 0x01, 0x01, 0x42, 0x0e, 0x0a, 0x0c, 0x5f, 0x64, 0x65, 0x73, 0x63, 0x72, 0x69,
-	0x70, 0x74, 0x69, 0x6f, 0x6e, 0x42, 0x0d, 0x0a, 0x0b, 0x5f, 0x74, 0x65, 0x78, 0x74, 0x5f, 0x66,
-	0x69, 0x65, 0x6c, 0x64, 0x22, 0x3a, 0x0a, 0x10, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x53, 0x6f, 0x75,
-	0x72, 0x63, 0x65, 0x46, 0x69, 0x65, 0x6c, 0x64, 0x12, 0x12, 0x0a, 0x04, 0x6e, 0x61, 0x6d, 0x65,
-	0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x12, 0x12, 0x0a, 0x04,
-	0x74, 0x79, 0x70, 0x65, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x74, 0x79, 0x70, 0x65,
-	0x22, 0xc0, 0x03, 0x0a, 0x15, 0x4f, 0x72, 0x61, 0x63, 0x6c, 0x65, 0x43, 0x6f, 0x6e, 0x6e, 0x65,
-	0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x12, 0x12, 0x0a, 0x04, 0x68, 0x6f,
-	0x73, 0x74, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x68, 0x6f, 0x73, 0x74, 0x12, 0x12,
-	0x0a, 0x04, 0x70, 0x6f, 0x72, 0x74, 0x18, 0x02, 0x20, 0x01, 0x28, 0x05, 0x52, 0x04, 0x70, 0x6f,
-	0x72, 0x74, 0x12, 0x21, 0x0a, 0x0c, 0x73, 0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x5f, 0x6e, 0x61,
-	0x6d, 0x65, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0b, 0x73, 0x65, 0x72, 0x76, 0x69, 0x63,
-	0x65, 0x4e, 0x61, 0x6d, 0x65, 0x12, 0x12, 0x0a, 0x04, 0x75, 0x73, 0x65, 0x72, 0x18, 0x04, 0x20,
-	0x01, 0x28, 0x09, 0x52, 0x04, 0x75, 0x73, 0x65, 0x72, 0x12, 0x1a, 0x0a, 0x08, 0x70, 0x61, 0x73,
-	0x73, 0x77, 0x6f, 0x72, 0x64, 0x18, 0x05, 0x20, 0x01, 0x28, 0x09, 0x52, 0x08, 0x70, 0x61, 0x73,
-	0x73, 0x77, 0x6f, 0x72, 0x64, 0x12, 0x18, 0x0a, 0x07, 0x73, 0x63, 0x68, 0x65, 0x6d, 0x61, 0x73,
-	0x18, 0x06, 0x20, 0x03, 0x28, 0x09, 0x52, 0x07, 0x73, 0x63, 0x68, 0x65, 0x6d, 0x61, 0x73, 0x12,
-	0x16, 0x0a, 0x06, 0x74, 0x61, 0x62, 0x6c, 0x65, 0x73, 0x18, 0x07, 0x20, 0x03, 0x28, 0x09, 0x52,
-	0x06, 0x74, 0x61, 0x62, 0x6c, 0x65, 0x73, 0x12, 0x1f, 0x0a, 0x0b, 0x64, 0x69, 0x73, 0x61, 0x62,
-	0x6c, 0x65, 0x5f, 0x74, 0x6c, 0x73, 0x18, 0x08, 0x20, 0x01, 0x28, 0x08, 0x52, 0x0a, 0x64, 0x69,
-	0x73, 0x61, 0x62, 0x6c, 0x65, 0x54, 0x6c, 0x73, 0x12, 0x0e, 0x0a, 0x02, 0x63, 0x61, 0x18, 0x09,
-	0x20, 0x01, 0x28, 0x09, 0x52, 0x02, 0x63, 0x61, 0x12, 0x24, 0x0a, 0x0e, 0x73, 0x65, 0x72, 0x76,
-	0x65, 0x72, 0x5f, 0x63, 0x65, 0x72, 0x74, 0x5f, 0x64, 0x6e, 0x18, 0x0a, 0x20, 0x01, 0x28, 0x09,
-	0x52, 0x0c, 0x73, 0x65, 0x72, 0x76, 0x65, 0x72, 0x43, 0x65, 0x72, 0x74, 0x44, 0x6e, 0x12, 0x61,
-	0x0a, 0x0e, 0x63, 0x75, 0x72, 0x73, 0x6f, 0x72, 0x5f, 0x63, 0x6f, 0x6c, 0x75, 0x6d, 0x6e, 0x73,
-	0x18, 0x0b, 0x20, 0x03, 0x28, 0x0b, 0x32, 0x3a, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66,
-	0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x4f, 0x72, 0x61, 0x63, 0x6c, 0x65,
-	0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x2e,
-	0x43, 0x75, 0x72, 0x73, 0x6f, 0x72, 0x43, 0x6f, 0x6c, 0x75, 0x6d, 0x6e, 0x73, 0x45, 0x6e, 0x74,
-	0x72, 0x79, 0x52, 0x0d, 0x63, 0x75, 0x72, 0x73, 0x6f, 0x72, 0x43, 0x6f, 0x6c, 0x75, 0x6d, 0x6e,
-	0x73, 0x1a, 0x40, 0x0a, 0x12, 0x43, 0x75, 0x72, 0x73, 0x6f, 0x72, 0x43, 0x6f, 0x6c, 0x75, 0x6d,
-	0x6e, 0x73, 0x45, 0x6e, 0x74, 0x72, 0x79, 0x12, 0x10, 0x0a, 0x03, 0x6b, 0x65, 0x79, 0x18, 0x01,
-	0x20, 0x01, 0x28, 0x09, 0x52, 0x03, 0x6b, 0x65, 0x79, 0x12, 0x14, 0x0a, 0x05, 0x76, 0x61, 0x6c,
-	0x75, 0x65, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x05, 0x76, 0x61, 0x6c, 0x75, 0x65, 0x3a,
-	0x02, 0x38, 0x01, 0x22, 0xca, 0x0d, 0x0a, 0x0f, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f,
-	0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x12, 0x41, 0x0a, 0x06, 0x73, 0x74, 0x72, 0x69, 0x70,
-	0x65, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e,
-	0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x53, 0x74, 0x72, 0x69, 0x70,
-	0x65, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67,
-	0x48, 0x00, 0x52, 0x06, 0x73, 0x74, 0x72, 0x69, 0x70, 0x65, 0x12, 0x41, 0x0a, 0x06, 0x77, 0x6f,
-	0x72, 0x6b, 0x6f, 0x73, 0x18, 0x02, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65, 0x6c,
-	0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x57, 0x6f,
-	0x72, 0x6b, 0x4f, 0x53, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e,
-	0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x06, 0x77, 0x6f, 0x72, 0x6b, 0x6f, 0x73, 0x12, 0x44, 0x0a,
-	0x07, 0x70, 0x6f, 0x73, 0x74, 0x68, 0x6f, 0x67, 0x18, 0x03, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x28,
-	0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76,
-	0x31, 0x2e, 0x50, 0x6f, 0x73, 0x74, 0x48, 0x6f, 0x67, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74,
-	0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x07, 0x70, 0x6f, 0x73, 0x74,
-	0x68, 0x6f, 0x67, 0x12, 0x47, 0x0a, 0x08, 0x70, 0x6f, 0x73, 0x74, 0x67, 0x72, 0x65, 0x73, 0x18,
-	0x04, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x29, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f,
-	0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x44, 0x61, 0x74, 0x61, 0x62, 0x61, 0x73,
-	0x65, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67,
-	0x48, 0x00, 0x52, 0x08, 0x70, 0x6f, 0x73, 0x74, 0x67, 0x72, 0x65, 0x73, 0x12, 0x41, 0x0a, 0x05,
-	0x6d, 0x79, 0x73, 0x71, 0x6c, 0x18, 0x05, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x29, 0x2e, 0x68, 0x65,
-	0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x44,
-	0x61, 0x74, 0x61, 0x62, 0x61, 0x73, 0x65, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72,
-	0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x05, 0x6d, 0x79, 0x73, 0x71, 0x6c, 0x12,
-	0x35, 0x0a, 0x02, 0x73, 0x33, 0x18, 0x06, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x23, 0x2e, 0x68, 0x65,
-	0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x53,
-	0x33, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67,
-	0x48, 0x00, 0x52, 0x02, 0x73, 0x33, 0x12, 0x41, 0x0a, 0x06, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62,
-	0x18, 0x07, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66,
-	0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x47, 0x69, 0x74, 0x48, 0x75, 0x62,
-	0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48,
-	0x00, 0x52, 0x06, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x12, 0x41, 0x0a, 0x06, 0x6c, 0x69, 0x6e,
-	0x65, 0x61, 0x72, 0x18, 0x08, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65, 0x6c, 0x69,
-	0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x4c, 0x69, 0x6e,
-	0x65, 0x61, 0x72, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66,
-	0x69, 0x67, 0x48, 0x00, 0x52, 0x06, 0x6c, 0x69, 0x6e, 0x65, 0x61, 0x72, 0x12, 0x41, 0x0a, 0x06,
-	0x63, 0x61, 0x6c, 0x63, 0x6f, 0x6d, 0x18, 0x09, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68,
-	0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e,
-	0x43, 0x61, 0x6c, 0x63, 0x6f, 0x6d, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43,
-	0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x06, 0x63, 0x61, 0x6c, 0x63, 0x6f, 0x6d, 0x12,
-	0x44, 0x0a, 0x07, 0x67, 0x72, 0x61, 0x6e, 0x6f, 0x6c, 0x61, 0x18, 0x0a, 0x20, 0x01, 0x28, 0x0b,
-	0x32, 0x28, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79,
-	0x2e, 0x76, 0x31, 0x2e, 0x47, 0x72, 0x61, 0x6e, 0x6f, 0x6c, 0x61, 0x43, 0x6f, 0x6e, 0x6e, 0x65,
-	0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x07, 0x67, 0x72,
-	0x61, 0x6e, 0x6f, 0x6c, 0x61, 0x12, 0x41, 0x0a, 0x06, 0x65, 0x76, 0x65, 0x6e, 0x74, 0x73, 0x18,
-	0x0d, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f,
-	0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x73, 0x43,
-	0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00,
-	0x52, 0x06, 0x65, 0x76, 0x65, 0x6e, 0x74, 0x73, 0x12, 0x3e, 0x0a, 0x05, 0x73, 0x6c, 0x61, 0x63,
-	0x6b, 0x18, 0x0e, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x26, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e,
-	0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x53, 0x6c, 0x61, 0x63, 0x6b,
-	0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48,
-	0x00, 0x52, 0x05, 0x73, 0x6c, 0x61, 0x63, 0x6b, 0x12, 0x41, 0x0a, 0x06, 0x6e, 0x6f, 0x74, 0x69,
-	0x6f, 0x6e, 0x18, 0x0f, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78,
-	0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x4e, 0x6f, 0x74, 0x69,
-	0x6f, 0x6e, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69,
-	0x67, 0x48, 0x00, 0x52, 0x06, 0x6e, 0x6f, 0x74, 0x69, 0x6f, 0x6e, 0x12, 0x4a, 0x0a, 0x06, 0x67,
-	0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x18, 0x10, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x30, 0x2e, 0x68, 0x65,
-	0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x47,
-	0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x57, 0x6f, 0x72, 0x6b, 0x73, 0x70, 0x61, 0x63, 0x65, 0x43, 0x6f,
-	0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52,
-	0x06, 0x67, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x12, 0x4a, 0x0a, 0x09, 0x64, 0x61, 0x74, 0x61, 0x62,
-	0x75, 0x64, 0x64, 0x79, 0x18, 0x11, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x2a, 0x2e, 0x68, 0x65, 0x6c,
+	0x74, 0x69, 0x6f, 0x6e, 0x22, 0xdc, 0x03, 0x0a, 0x19, 0x44, 0x61, 0x74, 0x61, 0x62, 0x72, 0x69,
+	0x63, 0x6b, 0x73, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66,
+	0x69, 0x67, 0x12, 0x23, 0x0a, 0x0d, 0x77, 0x6f, 0x72, 0x6b, 0x73, 0x70, 0x61, 0x63, 0x65, 0x5f,
+	0x75, 0x72, 0x6c, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0c, 0x77, 0x6f, 0x72, 0x6b, 0x73,
+	0x70, 0x61, 0x63, 0x65, 0x55, 0x72, 0x6c, 0x12, 0x21, 0x0a, 0x0c, 0x77, 0x61, 0x72, 0x65, 0x68,
+	0x6f, 0x75, 0x73, 0x65, 0x5f, 0x69, 0x64, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0b, 0x77,
+	0x61, 0x72, 0x65, 0x68, 0x6f, 0x75, 0x73, 0x65, 0x49, 0x64, 0x12, 0x39, 0x0a, 0x05, 0x6f, 0x61,
+	0x75, 0x74, 0x68, 0x18, 0x03, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x21, 0x2e, 0x68, 0x65, 0x6c, 0x69,
+	0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x44, 0x61, 0x74,
+	0x61, 0x62, 0x72, 0x69, 0x63, 0x6b, 0x73, 0x4f, 0x41, 0x75, 0x74, 0x68, 0x48, 0x00, 0x52, 0x05,
+	0x6f, 0x61, 0x75, 0x74, 0x68, 0x12, 0x3d, 0x0a, 0x05, 0x74, 0x6f, 0x6b, 0x65, 0x6e, 0x18, 0x04,
+	0x20, 0x01, 0x28, 0x0b, 0x32, 0x25, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75,
+	0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x44, 0x61, 0x74, 0x61, 0x62, 0x72, 0x69, 0x63,
+	0x6b, 0x73, 0x54, 0x6f, 0x6b, 0x65, 0x6e, 0x41, 0x75, 0x74, 0x68, 0x48, 0x00, 0x52, 0x05, 0x74,
+	0x6f, 0x6b, 0x65, 0x6e, 0x12, 0x1a, 0x0a, 0x08, 0x63, 0x61, 0x74, 0x61, 0x6c, 0x6f, 0x67, 0x73,
+	0x18, 0x05, 0x20, 0x03, 0x28, 0x09, 0x52, 0x08, 0x63, 0x61, 0x74, 0x61, 0x6c, 0x6f, 0x67, 0x73,
+	0x12, 0x18, 0x0a, 0x07, 0x73, 0x63, 0x68, 0x65, 0x6d, 0x61, 0x73, 0x18, 0x06, 0x20, 0x03, 0x28,
+	0x09, 0x52, 0x07, 0x73, 0x63, 0x68, 0x65, 0x6d, 0x61, 0x73, 0x12, 0x16, 0x0a, 0x06, 0x74, 0x61,
+	0x62, 0x6c, 0x65, 0x73, 0x18, 0x07, 0x20, 0x03, 0x28, 0x09, 0x52, 0x06, 0x74, 0x61, 0x62, 0x6c,
+	0x65, 0x73, 0x12, 0x65, 0x0a, 0x0e, 0x63, 0x75, 0x72, 0x73, 0x6f, 0x72, 0x5f, 0x63, 0x6f, 0x6c,
+	0x75, 0x6d, 0x6e, 0x73, 0x18, 0x08, 0x20, 0x03, 0x28, 0x0b, 0x32, 0x3e, 0x2e, 0x68, 0x65, 0x6c,
 	0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x44, 0x61,
-	0x74, 0x61, 0x62, 0x75, 0x64, 0x64, 0x79, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72,
-	0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x09, 0x64, 0x61, 0x74, 0x61, 0x62, 0x75,
-	0x64, 0x64, 0x79, 0x12, 0x3e, 0x0a, 0x05, 0x61, 0x74, 0x74, 0x69, 0x6f, 0x18, 0x12, 0x20, 0x01,
-	0x28, 0x0b, 0x32, 0x26, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64,
-	0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x41, 0x74, 0x74, 0x69, 0x6f, 0x43, 0x6f, 0x6e, 0x6e, 0x65,
-	0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x05, 0x61, 0x74,
-	0x74, 0x69, 0x6f, 0x12, 0x49, 0x0a, 0x09, 0x73, 0x71, 0x6c, 0x73, 0x65, 0x72, 0x76, 0x65, 0x72,
-	0x18, 0x14, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x29, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66,
+	0x74, 0x61, 0x62, 0x72, 0x69, 0x63, 0x6b, 0x73, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f,
+	0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x2e, 0x43, 0x75, 0x72, 0x73, 0x6f, 0x72, 0x43, 0x6f,
+	0x6c, 0x75, 0x6d, 0x6e, 0x73, 0x45, 0x6e, 0x74, 0x72, 0x79, 0x52, 0x0d, 0x63, 0x75, 0x72, 0x73,
+	0x6f, 0x72, 0x43, 0x6f, 0x6c, 0x75, 0x6d, 0x6e, 0x73, 0x1a, 0x40, 0x0a, 0x12, 0x43, 0x75, 0x72,
+	0x73, 0x6f, 0x72, 0x43, 0x6f, 0x6c, 0x75, 0x6d, 0x6e, 0x73, 0x45, 0x6e, 0x74, 0x72, 0x79, 0x12,
+	0x10, 0x0a, 0x03, 0x6b, 0x65, 0x79, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x03, 0x6b, 0x65,
+	0x79, 0x12, 0x14, 0x0a, 0x05, 0x76, 0x61, 0x6c, 0x75, 0x65, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09,
+	0x52, 0x05, 0x76, 0x61, 0x6c, 0x75, 0x65, 0x3a, 0x02, 0x38, 0x01, 0x42, 0x06, 0x0a, 0x04, 0x61,
+	0x75, 0x74, 0x68, 0x22, 0x53, 0x0a, 0x0f, 0x44, 0x61, 0x74, 0x61, 0x62, 0x72, 0x69, 0x63, 0x6b,
+	0x73, 0x4f, 0x41, 0x75, 0x74, 0x68, 0x12, 0x1b, 0x0a, 0x09, 0x63, 0x6c, 0x69, 0x65, 0x6e, 0x74,
+	0x5f, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x08, 0x63, 0x6c, 0x69, 0x65, 0x6e,
+	0x74, 0x49, 0x64, 0x12, 0x23, 0x0a, 0x0d, 0x63, 0x6c, 0x69, 0x65, 0x6e, 0x74, 0x5f, 0x73, 0x65,
+	0x63, 0x72, 0x65, 0x74, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0c, 0x63, 0x6c, 0x69, 0x65,
+	0x6e, 0x74, 0x53, 0x65, 0x63, 0x72, 0x65, 0x74, 0x22, 0x2b, 0x0a, 0x13, 0x44, 0x61, 0x74, 0x61,
+	0x62, 0x72, 0x69, 0x63, 0x6b, 0x73, 0x54, 0x6f, 0x6b, 0x65, 0x6e, 0x41, 0x75, 0x74, 0x68, 0x12,
+	0x14, 0x0a, 0x05, 0x74, 0x6f, 0x6b, 0x65, 0x6e, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x05,
+	0x74, 0x6f, 0x6b, 0x65, 0x6e, 0x22, 0xbd, 0x01, 0x0a, 0x15, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x73,
+	0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x12,
+	0x25, 0x0a, 0x0b, 0x64, 0x65, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74, 0x69, 0x6f, 0x6e, 0x18, 0x01,
+	0x20, 0x01, 0x28, 0x09, 0x48, 0x00, 0x52, 0x0b, 0x64, 0x65, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74,
+	0x69, 0x6f, 0x6e, 0x88, 0x01, 0x01, 0x12, 0x3a, 0x0a, 0x06, 0x66, 0x69, 0x65, 0x6c, 0x64, 0x73,
+	0x18, 0x02, 0x20, 0x03, 0x28, 0x0b, 0x32, 0x22, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66,
+	0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x53,
+	0x6f, 0x75, 0x72, 0x63, 0x65, 0x46, 0x69, 0x65, 0x6c, 0x64, 0x52, 0x06, 0x66, 0x69, 0x65, 0x6c,
+	0x64, 0x73, 0x12, 0x22, 0x0a, 0x0a, 0x74, 0x65, 0x78, 0x74, 0x5f, 0x66, 0x69, 0x65, 0x6c, 0x64,
+	0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x48, 0x01, 0x52, 0x09, 0x74, 0x65, 0x78, 0x74, 0x46, 0x69,
+	0x65, 0x6c, 0x64, 0x88, 0x01, 0x01, 0x42, 0x0e, 0x0a, 0x0c, 0x5f, 0x64, 0x65, 0x73, 0x63, 0x72,
+	0x69, 0x70, 0x74, 0x69, 0x6f, 0x6e, 0x42, 0x0d, 0x0a, 0x0b, 0x5f, 0x74, 0x65, 0x78, 0x74, 0x5f,
+	0x66, 0x69, 0x65, 0x6c, 0x64, 0x22, 0x3a, 0x0a, 0x10, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x53, 0x6f,
+	0x75, 0x72, 0x63, 0x65, 0x46, 0x69, 0x65, 0x6c, 0x64, 0x12, 0x12, 0x0a, 0x04, 0x6e, 0x61, 0x6d,
+	0x65, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x6e, 0x61, 0x6d, 0x65, 0x12, 0x12, 0x0a,
+	0x04, 0x74, 0x79, 0x70, 0x65, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x74, 0x79, 0x70,
+	0x65, 0x22, 0xc0, 0x03, 0x0a, 0x15, 0x4f, 0x72, 0x61, 0x63, 0x6c, 0x65, 0x43, 0x6f, 0x6e, 0x6e,
+	0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x12, 0x12, 0x0a, 0x04, 0x68,
+	0x6f, 0x73, 0x74, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x68, 0x6f, 0x73, 0x74, 0x12,
+	0x12, 0x0a, 0x04, 0x70, 0x6f, 0x72, 0x74, 0x18, 0x02, 0x20, 0x01, 0x28, 0x05, 0x52, 0x04, 0x70,
+	0x6f, 0x72, 0x74, 0x12, 0x21, 0x0a, 0x0c, 0x73, 0x65, 0x72, 0x76, 0x69, 0x63, 0x65, 0x5f, 0x6e,
+	0x61, 0x6d, 0x65, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0b, 0x73, 0x65, 0x72, 0x76, 0x69,
+	0x63, 0x65, 0x4e, 0x61, 0x6d, 0x65, 0x12, 0x12, 0x0a, 0x04, 0x75, 0x73, 0x65, 0x72, 0x18, 0x04,
+	0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x75, 0x73, 0x65, 0x72, 0x12, 0x1a, 0x0a, 0x08, 0x70, 0x61,
+	0x73, 0x73, 0x77, 0x6f, 0x72, 0x64, 0x18, 0x05, 0x20, 0x01, 0x28, 0x09, 0x52, 0x08, 0x70, 0x61,
+	0x73, 0x73, 0x77, 0x6f, 0x72, 0x64, 0x12, 0x18, 0x0a, 0x07, 0x73, 0x63, 0x68, 0x65, 0x6d, 0x61,
+	0x73, 0x18, 0x06, 0x20, 0x03, 0x28, 0x09, 0x52, 0x07, 0x73, 0x63, 0x68, 0x65, 0x6d, 0x61, 0x73,
+	0x12, 0x16, 0x0a, 0x06, 0x74, 0x61, 0x62, 0x6c, 0x65, 0x73, 0x18, 0x07, 0x20, 0x03, 0x28, 0x09,
+	0x52, 0x06, 0x74, 0x61, 0x62, 0x6c, 0x65, 0x73, 0x12, 0x1f, 0x0a, 0x0b, 0x64, 0x69, 0x73, 0x61,
+	0x62, 0x6c, 0x65, 0x5f, 0x74, 0x6c, 0x73, 0x18, 0x08, 0x20, 0x01, 0x28, 0x08, 0x52, 0x0a, 0x64,
+	0x69, 0x73, 0x61, 0x62, 0x6c, 0x65, 0x54, 0x6c, 0x73, 0x12, 0x0e, 0x0a, 0x02, 0x63, 0x61, 0x18,
+	0x09, 0x20, 0x01, 0x28, 0x09, 0x52, 0x02, 0x63, 0x61, 0x12, 0x24, 0x0a, 0x0e, 0x73, 0x65, 0x72,
+	0x76, 0x65, 0x72, 0x5f, 0x63, 0x65, 0x72, 0x74, 0x5f, 0x64, 0x6e, 0x18, 0x0a, 0x20, 0x01, 0x28,
+	0x09, 0x52, 0x0c, 0x73, 0x65, 0x72, 0x76, 0x65, 0x72, 0x43, 0x65, 0x72, 0x74, 0x44, 0x6e, 0x12,
+	0x61, 0x0a, 0x0e, 0x63, 0x75, 0x72, 0x73, 0x6f, 0x72, 0x5f, 0x63, 0x6f, 0x6c, 0x75, 0x6d, 0x6e,
+	0x73, 0x18, 0x0b, 0x20, 0x03, 0x28, 0x0b, 0x32, 0x3a, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e,
+	0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x4f, 0x72, 0x61, 0x63, 0x6c,
+	0x65, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67,
+	0x2e, 0x43, 0x75, 0x72, 0x73, 0x6f, 0x72, 0x43, 0x6f, 0x6c, 0x75, 0x6d, 0x6e, 0x73, 0x45, 0x6e,
+	0x74, 0x72, 0x79, 0x52, 0x0d, 0x63, 0x75, 0x72, 0x73, 0x6f, 0x72, 0x43, 0x6f, 0x6c, 0x75, 0x6d,
+	0x6e, 0x73, 0x1a, 0x40, 0x0a, 0x12, 0x43, 0x75, 0x72, 0x73, 0x6f, 0x72, 0x43, 0x6f, 0x6c, 0x75,
+	0x6d, 0x6e, 0x73, 0x45, 0x6e, 0x74, 0x72, 0x79, 0x12, 0x10, 0x0a, 0x03, 0x6b, 0x65, 0x79, 0x18,
+	0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x03, 0x6b, 0x65, 0x79, 0x12, 0x14, 0x0a, 0x05, 0x76, 0x61,
+	0x6c, 0x75, 0x65, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x05, 0x76, 0x61, 0x6c, 0x75, 0x65,
+	0x3a, 0x02, 0x38, 0x01, 0x22, 0x99, 0x0e, 0x0a, 0x0f, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74,
+	0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x12, 0x41, 0x0a, 0x06, 0x73, 0x74, 0x72, 0x69,
+	0x70, 0x65, 0x18, 0x01, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78,
+	0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x53, 0x74, 0x72, 0x69,
+	0x70, 0x65, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69,
+	0x67, 0x48, 0x00, 0x52, 0x06, 0x73, 0x74, 0x72, 0x69, 0x70, 0x65, 0x12, 0x41, 0x0a, 0x06, 0x77,
+	0x6f, 0x72, 0x6b, 0x6f, 0x73, 0x18, 0x02, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65,
+	0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x57,
+	0x6f, 0x72, 0x6b, 0x4f, 0x53, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f,
+	0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x06, 0x77, 0x6f, 0x72, 0x6b, 0x6f, 0x73, 0x12, 0x44,
+	0x0a, 0x07, 0x70, 0x6f, 0x73, 0x74, 0x68, 0x6f, 0x67, 0x18, 0x03, 0x20, 0x01, 0x28, 0x0b, 0x32,
+	0x28, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e,
+	0x76, 0x31, 0x2e, 0x50, 0x6f, 0x73, 0x74, 0x48, 0x6f, 0x67, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63,
+	0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x07, 0x70, 0x6f, 0x73,
+	0x74, 0x68, 0x6f, 0x67, 0x12, 0x47, 0x0a, 0x08, 0x70, 0x6f, 0x73, 0x74, 0x67, 0x72, 0x65, 0x73,
+	0x18, 0x04, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x29, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66,
 	0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x44, 0x61, 0x74, 0x61, 0x62, 0x61,
 	0x73, 0x65, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69,
-	0x67, 0x48, 0x00, 0x52, 0x09, 0x73, 0x71, 0x6c, 0x73, 0x65, 0x72, 0x76, 0x65, 0x72, 0x12, 0x4d,
-	0x0a, 0x0a, 0x73, 0x61, 0x6c, 0x65, 0x73, 0x66, 0x6f, 0x72, 0x63, 0x65, 0x18, 0x15, 0x20, 0x01,
-	0x28, 0x0b, 0x32, 0x2b, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64,
-	0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x53, 0x61, 0x6c, 0x65, 0x73, 0x66, 0x6f, 0x72, 0x63, 0x65,
-	0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48,
-	0x00, 0x52, 0x0a, 0x73, 0x61, 0x6c, 0x65, 0x73, 0x66, 0x6f, 0x72, 0x63, 0x65, 0x12, 0x4a, 0x0a,
-	0x09, 0x73, 0x6e, 0x6f, 0x77, 0x66, 0x6c, 0x61, 0x6b, 0x65, 0x18, 0x16, 0x20, 0x01, 0x28, 0x0b,
-	0x32, 0x2a, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79,
-	0x2e, 0x76, 0x31, 0x2e, 0x53, 0x6e, 0x6f, 0x77, 0x66, 0x6c, 0x61, 0x6b, 0x65, 0x43, 0x6f, 0x6e,
-	0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x09,
-	0x73, 0x6e, 0x6f, 0x77, 0x66, 0x6c, 0x61, 0x6b, 0x65, 0x12, 0x4a, 0x0a, 0x09, 0x61, 0x74, 0x6c,
-	0x61, 0x73, 0x73, 0x69, 0x61, 0x6e, 0x18, 0x17, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x2a, 0x2e, 0x68,
+	0x67, 0x48, 0x00, 0x52, 0x08, 0x70, 0x6f, 0x73, 0x74, 0x67, 0x72, 0x65, 0x73, 0x12, 0x41, 0x0a,
+	0x05, 0x6d, 0x79, 0x73, 0x71, 0x6c, 0x18, 0x05, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x29, 0x2e, 0x68,
 	0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e,
-	0x41, 0x74, 0x6c, 0x61, 0x73, 0x73, 0x69, 0x61, 0x6e, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74,
-	0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x09, 0x61, 0x74, 0x6c, 0x61,
-	0x73, 0x73, 0x69, 0x61, 0x6e, 0x12, 0x53, 0x0a, 0x0c, 0x6d, 0x69, 0x63, 0x72, 0x6f, 0x73, 0x6f,
-	0x66, 0x74, 0x33, 0x36, 0x35, 0x18, 0x13, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x2d, 0x2e, 0x68, 0x65,
-	0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x4d,
-	0x69, 0x63, 0x72, 0x6f, 0x73, 0x6f, 0x66, 0x74, 0x33, 0x36, 0x35, 0x43, 0x6f, 0x6e, 0x6e, 0x65,
-	0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x0c, 0x6d, 0x69,
-	0x63, 0x72, 0x6f, 0x73, 0x6f, 0x66, 0x74, 0x33, 0x36, 0x35, 0x12, 0x60, 0x0a, 0x11, 0x73, 0x68,
-	0x61, 0x72, 0x65, 0x70, 0x6f, 0x69, 0x6e, 0x74, 0x5f, 0x73, 0x65, 0x72, 0x76, 0x65, 0x72, 0x18,
-	0x18, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x31, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f,
-	0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x53, 0x68, 0x61, 0x72, 0x65, 0x50, 0x6f,
-	0x69, 0x6e, 0x74, 0x53, 0x65, 0x72, 0x76, 0x65, 0x72, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74,
-	0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x10, 0x73, 0x68, 0x61, 0x72,
-	0x65, 0x70, 0x6f, 0x69, 0x6e, 0x74, 0x53, 0x65, 0x72, 0x76, 0x65, 0x72, 0x12, 0x47, 0x0a, 0x08,
-	0x72, 0x65, 0x64, 0x73, 0x68, 0x69, 0x66, 0x74, 0x18, 0x19, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x29,
-	0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76,
-	0x31, 0x2e, 0x52, 0x65, 0x64, 0x73, 0x68, 0x69, 0x66, 0x74, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63,
-	0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x08, 0x72, 0x65, 0x64,
-	0x73, 0x68, 0x69, 0x66, 0x74, 0x12, 0x41, 0x0a, 0x06, 0x6f, 0x72, 0x61, 0x63, 0x6c, 0x65, 0x18,
-	0x1b, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f,
-	0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x4f, 0x72, 0x61, 0x63, 0x6c, 0x65, 0x43,
+	0x44, 0x61, 0x74, 0x61, 0x62, 0x61, 0x73, 0x65, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f,
+	0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x05, 0x6d, 0x79, 0x73, 0x71, 0x6c,
+	0x12, 0x35, 0x0a, 0x02, 0x73, 0x33, 0x18, 0x06, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x23, 0x2e, 0x68,
+	0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e,
+	0x53, 0x33, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69,
+	0x67, 0x48, 0x00, 0x52, 0x02, 0x73, 0x33, 0x12, 0x41, 0x0a, 0x06, 0x67, 0x69, 0x74, 0x68, 0x75,
+	0x62, 0x18, 0x07, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e,
+	0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x47, 0x69, 0x74, 0x48, 0x75,
+	0x62, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67,
+	0x48, 0x00, 0x52, 0x06, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x12, 0x41, 0x0a, 0x06, 0x6c, 0x69,
+	0x6e, 0x65, 0x61, 0x72, 0x18, 0x08, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65, 0x6c,
+	0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x4c, 0x69,
+	0x6e, 0x65, 0x61, 0x72, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e,
+	0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x06, 0x6c, 0x69, 0x6e, 0x65, 0x61, 0x72, 0x12, 0x41, 0x0a,
+	0x06, 0x63, 0x61, 0x6c, 0x63, 0x6f, 0x6d, 0x18, 0x09, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e,
+	0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31,
+	0x2e, 0x43, 0x61, 0x6c, 0x63, 0x6f, 0x6d, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72,
+	0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x06, 0x63, 0x61, 0x6c, 0x63, 0x6f, 0x6d,
+	0x12, 0x44, 0x0a, 0x07, 0x67, 0x72, 0x61, 0x6e, 0x6f, 0x6c, 0x61, 0x18, 0x0a, 0x20, 0x01, 0x28,
+	0x0b, 0x32, 0x28, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72,
+	0x79, 0x2e, 0x76, 0x31, 0x2e, 0x47, 0x72, 0x61, 0x6e, 0x6f, 0x6c, 0x61, 0x43, 0x6f, 0x6e, 0x6e,
+	0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x07, 0x67,
+	0x72, 0x61, 0x6e, 0x6f, 0x6c, 0x61, 0x12, 0x41, 0x0a, 0x06, 0x65, 0x76, 0x65, 0x6e, 0x74, 0x73,
+	0x18, 0x0d, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66,
+	0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x45, 0x76, 0x65, 0x6e, 0x74, 0x73,
+	0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48,
+	0x00, 0x52, 0x06, 0x65, 0x76, 0x65, 0x6e, 0x74, 0x73, 0x12, 0x3e, 0x0a, 0x05, 0x73, 0x6c, 0x61,
+	0x63, 0x6b, 0x18, 0x0e, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x26, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78,
+	0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x53, 0x6c, 0x61, 0x63,
+	0x6b, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67,
+	0x48, 0x00, 0x52, 0x05, 0x73, 0x6c, 0x61, 0x63, 0x6b, 0x12, 0x41, 0x0a, 0x06, 0x6e, 0x6f, 0x74,
+	0x69, 0x6f, 0x6e, 0x18, 0x0f, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65, 0x6c, 0x69,
+	0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x4e, 0x6f, 0x74,
+	0x69, 0x6f, 0x6e, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66,
+	0x69, 0x67, 0x48, 0x00, 0x52, 0x06, 0x6e, 0x6f, 0x74, 0x69, 0x6f, 0x6e, 0x12, 0x4a, 0x0a, 0x06,
+	0x67, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x18, 0x10, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x30, 0x2e, 0x68,
+	0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e,
+	0x47, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x57, 0x6f, 0x72, 0x6b, 0x73, 0x70, 0x61, 0x63, 0x65, 0x43,
 	0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00,
-	0x52, 0x06, 0x6f, 0x72, 0x61, 0x63, 0x6c, 0x65, 0x42, 0x06, 0x0a, 0x04, 0x6b, 0x69, 0x6e, 0x64,
+	0x52, 0x06, 0x67, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x12, 0x4a, 0x0a, 0x09, 0x64, 0x61, 0x74, 0x61,
+	0x62, 0x75, 0x64, 0x64, 0x79, 0x18, 0x11, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x2a, 0x2e, 0x68, 0x65,
+	0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x44,
+	0x61, 0x74, 0x61, 0x62, 0x75, 0x64, 0x64, 0x79, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f,
+	0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x09, 0x64, 0x61, 0x74, 0x61, 0x62,
+	0x75, 0x64, 0x64, 0x79, 0x12, 0x3e, 0x0a, 0x05, 0x61, 0x74, 0x74, 0x69, 0x6f, 0x18, 0x12, 0x20,
+	0x01, 0x28, 0x0b, 0x32, 0x26, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e,
+	0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x41, 0x74, 0x74, 0x69, 0x6f, 0x43, 0x6f, 0x6e, 0x6e,
+	0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x05, 0x61,
+	0x74, 0x74, 0x69, 0x6f, 0x12, 0x49, 0x0a, 0x09, 0x73, 0x71, 0x6c, 0x73, 0x65, 0x72, 0x76, 0x65,
+	0x72, 0x18, 0x14, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x29, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e,
+	0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x44, 0x61, 0x74, 0x61, 0x62,
+	0x61, 0x73, 0x65, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66,
+	0x69, 0x67, 0x48, 0x00, 0x52, 0x09, 0x73, 0x71, 0x6c, 0x73, 0x65, 0x72, 0x76, 0x65, 0x72, 0x12,
+	0x4d, 0x0a, 0x0a, 0x73, 0x61, 0x6c, 0x65, 0x73, 0x66, 0x6f, 0x72, 0x63, 0x65, 0x18, 0x15, 0x20,
+	0x01, 0x28, 0x0b, 0x32, 0x2b, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e,
+	0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x53, 0x61, 0x6c, 0x65, 0x73, 0x66, 0x6f, 0x72, 0x63,
+	0x65, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67,
+	0x48, 0x00, 0x52, 0x0a, 0x73, 0x61, 0x6c, 0x65, 0x73, 0x66, 0x6f, 0x72, 0x63, 0x65, 0x12, 0x4a,
+	0x0a, 0x09, 0x73, 0x6e, 0x6f, 0x77, 0x66, 0x6c, 0x61, 0x6b, 0x65, 0x18, 0x16, 0x20, 0x01, 0x28,
+	0x0b, 0x32, 0x2a, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72,
+	0x79, 0x2e, 0x76, 0x31, 0x2e, 0x53, 0x6e, 0x6f, 0x77, 0x66, 0x6c, 0x61, 0x6b, 0x65, 0x43, 0x6f,
+	0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52,
+	0x09, 0x73, 0x6e, 0x6f, 0x77, 0x66, 0x6c, 0x61, 0x6b, 0x65, 0x12, 0x4a, 0x0a, 0x09, 0x61, 0x74,
+	0x6c, 0x61, 0x73, 0x73, 0x69, 0x61, 0x6e, 0x18, 0x17, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x2a, 0x2e,
+	0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31,
+	0x2e, 0x41, 0x74, 0x6c, 0x61, 0x73, 0x73, 0x69, 0x61, 0x6e, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63,
+	0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x09, 0x61, 0x74, 0x6c,
+	0x61, 0x73, 0x73, 0x69, 0x61, 0x6e, 0x12, 0x53, 0x0a, 0x0c, 0x6d, 0x69, 0x63, 0x72, 0x6f, 0x73,
+	0x6f, 0x66, 0x74, 0x33, 0x36, 0x35, 0x18, 0x13, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x2d, 0x2e, 0x68,
+	0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e,
+	0x4d, 0x69, 0x63, 0x72, 0x6f, 0x73, 0x6f, 0x66, 0x74, 0x33, 0x36, 0x35, 0x43, 0x6f, 0x6e, 0x6e,
+	0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x0c, 0x6d,
+	0x69, 0x63, 0x72, 0x6f, 0x73, 0x6f, 0x66, 0x74, 0x33, 0x36, 0x35, 0x12, 0x60, 0x0a, 0x11, 0x73,
+	0x68, 0x61, 0x72, 0x65, 0x70, 0x6f, 0x69, 0x6e, 0x74, 0x5f, 0x73, 0x65, 0x72, 0x76, 0x65, 0x72,
+	0x18, 0x18, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x31, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66,
+	0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x53, 0x68, 0x61, 0x72, 0x65, 0x50,
+	0x6f, 0x69, 0x6e, 0x74, 0x53, 0x65, 0x72, 0x76, 0x65, 0x72, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63,
+	0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x10, 0x73, 0x68, 0x61,
+	0x72, 0x65, 0x70, 0x6f, 0x69, 0x6e, 0x74, 0x53, 0x65, 0x72, 0x76, 0x65, 0x72, 0x12, 0x47, 0x0a,
+	0x08, 0x72, 0x65, 0x64, 0x73, 0x68, 0x69, 0x66, 0x74, 0x18, 0x19, 0x20, 0x01, 0x28, 0x0b, 0x32,
+	0x29, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e,
+	0x76, 0x31, 0x2e, 0x52, 0x65, 0x64, 0x73, 0x68, 0x69, 0x66, 0x74, 0x43, 0x6f, 0x6e, 0x6e, 0x65,
+	0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x08, 0x72, 0x65,
+	0x64, 0x73, 0x68, 0x69, 0x66, 0x74, 0x12, 0x41, 0x0a, 0x06, 0x6f, 0x72, 0x61, 0x63, 0x6c, 0x65,
+	0x18, 0x1b, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x27, 0x2e, 0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66,
+	0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31, 0x2e, 0x4f, 0x72, 0x61, 0x63, 0x6c, 0x65,
+	0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48,
+	0x00, 0x52, 0x06, 0x6f, 0x72, 0x61, 0x63, 0x6c, 0x65, 0x12, 0x4d, 0x0a, 0x0a, 0x64, 0x61, 0x74,
+	0x61, 0x62, 0x72, 0x69, 0x63, 0x6b, 0x73, 0x18, 0x1a, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x2b, 0x2e,
+	0x68, 0x65, 0x6c, 0x69, 0x78, 0x2e, 0x66, 0x6f, 0x75, 0x6e, 0x64, 0x72, 0x79, 0x2e, 0x76, 0x31,
+	0x2e, 0x44, 0x61, 0x74, 0x61, 0x62, 0x72, 0x69, 0x63, 0x6b, 0x73, 0x43, 0x6f, 0x6e, 0x6e, 0x65,
+	0x63, 0x74, 0x6f, 0x72, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x48, 0x00, 0x52, 0x0a, 0x64, 0x61,
+	0x74, 0x61, 0x62, 0x72, 0x69, 0x63, 0x6b, 0x73, 0x42, 0x06, 0x0a, 0x04, 0x6b, 0x69, 0x6e, 0x64,
 	0x22, 0xbc, 0x05, 0x0a, 0x09, 0x43, 0x6f, 0x6e, 0x6e, 0x65, 0x63, 0x74, 0x6f, 0x72, 0x12, 0x0e,
 	0x0a, 0x02, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x02, 0x69, 0x64, 0x12, 0x21,
 	0x0a, 0x0c, 0x77, 0x6f, 0x72, 0x6b, 0x73, 0x70, 0x61, 0x63, 0x65, 0x5f, 0x69, 0x64, 0x18, 0x02,
@@ -26685,7 +26990,7 @@ func file_helix_foundry_v1_types_proto_rawDescGZIP() []byte {
 }
 
 var file_helix_foundry_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 38)
-var file_helix_foundry_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 220)
+var file_helix_foundry_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 224)
 var file_helix_foundry_v1_types_proto_goTypes = []any{
 	(FoundryTier)(0),                            // 0: helix.foundry.v1.FoundryTier
 	(SlackFeedState)(0),                         // 1: helix.foundry.v1.SlackFeedState
@@ -26758,571 +27063,579 @@ var file_helix_foundry_v1_types_proto_goTypes = []any{
 	(*RedshiftPasswordAuth)(nil),                // 68: helix.foundry.v1.RedshiftPasswordAuth
 	(*RedshiftRoleAuth)(nil),                    // 69: helix.foundry.v1.RedshiftRoleAuth
 	(*SharePointServerConnectorConfig)(nil),     // 70: helix.foundry.v1.SharePointServerConnectorConfig
-	(*EventsConnectorConfig)(nil),               // 71: helix.foundry.v1.EventsConnectorConfig
-	(*EventSourceField)(nil),                    // 72: helix.foundry.v1.EventSourceField
-	(*OracleConnectorConfig)(nil),               // 73: helix.foundry.v1.OracleConnectorConfig
-	(*ConnectorConfig)(nil),                     // 74: helix.foundry.v1.ConnectorConfig
-	(*Connector)(nil),                           // 75: helix.foundry.v1.Connector
-	(*ConnectorSlackStatus)(nil),                // 76: helix.foundry.v1.ConnectorSlackStatus
-	(*SlackBackfill)(nil),                       // 77: helix.foundry.v1.SlackBackfill
-	(*ConnectorAccount)(nil),                    // 78: helix.foundry.v1.ConnectorAccount
-	(*ConnectorSignIn)(nil),                     // 79: helix.foundry.v1.ConnectorSignIn
-	(*ConnectorSchedule)(nil),                   // 80: helix.foundry.v1.ConnectorSchedule
-	(*ConnectorCDCStatus)(nil),                  // 81: helix.foundry.v1.ConnectorCDCStatus
-	(*ConnectorSync)(nil),                       // 82: helix.foundry.v1.ConnectorSync
-	(*ConnectorTableChange)(nil),                // 83: helix.foundry.v1.ConnectorTableChange
-	(*SyncedTable)(nil),                         // 84: helix.foundry.v1.SyncedTable
-	(*ConnectorColumn)(nil),                     // 85: helix.foundry.v1.ConnectorColumn
-	(*ConnectorForeignKey)(nil),                 // 86: helix.foundry.v1.ConnectorForeignKey
-	(*ConnectorTable)(nil),                      // 87: helix.foundry.v1.ConnectorTable
-	(*ConnectorDiscovery)(nil),                  // 88: helix.foundry.v1.ConnectorDiscovery
-	(*EventSourceCapacity)(nil),                 // 89: helix.foundry.v1.EventSourceCapacity
-	(*FoundryEventPiece)(nil),                   // 90: helix.foundry.v1.FoundryEventPiece
-	(*FoundryEventBatch)(nil),                   // 91: helix.foundry.v1.FoundryEventBatch
-	(*FoundryEventSourcePiece)(nil),             // 92: helix.foundry.v1.FoundryEventSourcePiece
-	(*FoundryEventSourceToken)(nil),             // 93: helix.foundry.v1.FoundryEventSourceToken
-	(*FoundryEventSourcePick)(nil),              // 94: helix.foundry.v1.FoundryEventSourcePick
-	(*OntologyVersion)(nil),                     // 95: helix.foundry.v1.OntologyVersion
-	(*AgentQuestion)(nil),                       // 96: helix.foundry.v1.AgentQuestion
-	(*AgentQuestionOption)(nil),                 // 97: helix.foundry.v1.AgentQuestionOption
-	(*AgentQuestionAnswer)(nil),                 // 98: helix.foundry.v1.AgentQuestionAnswer
-	(*OntologyGenerationQuestion)(nil),          // 99: helix.foundry.v1.OntologyGenerationQuestion
-	(*OntologyEdit)(nil),                        // 100: helix.foundry.v1.OntologyEdit
-	(*OntologyPut)(nil),                         // 101: helix.foundry.v1.OntologyPut
-	(*OntologyRemove)(nil),                      // 102: helix.foundry.v1.OntologyRemove
-	(*OntologyRevision)(nil),                    // 103: helix.foundry.v1.OntologyRevision
-	(*OntologyGeneration)(nil),                  // 104: helix.foundry.v1.OntologyGeneration
-	(*OntologyGenerationTable)(nil),             // 105: helix.foundry.v1.OntologyGenerationTable
-	(*OntologyGenerationDocument)(nil),          // 106: helix.foundry.v1.OntologyGenerationDocument
-	(*FoundryCompanyResearch)(nil),              // 107: helix.foundry.v1.FoundryCompanyResearch
-	(*FoundryResearchQuestion)(nil),             // 108: helix.foundry.v1.FoundryResearchQuestion
-	(*FoundryResearchAnswer)(nil),               // 109: helix.foundry.v1.FoundryResearchAnswer
-	(*FoundryOntology)(nil),                     // 110: helix.foundry.v1.FoundryOntology
-	(*FoundryOntologyLastLoad)(nil),             // 111: helix.foundry.v1.FoundryOntologyLastLoad
-	(*FoundryOntologyCurrentLoad)(nil),          // 112: helix.foundry.v1.FoundryOntologyCurrentLoad
-	(*FoundryOntologyActiveJob)(nil),            // 113: helix.foundry.v1.FoundryOntologyActiveJob
-	(*FoundryOntologyCounts)(nil),               // 114: helix.foundry.v1.FoundryOntologyCounts
-	(*FoundryDocument)(nil),                     // 115: helix.foundry.v1.FoundryDocument
-	(*FoundryDocumentSource)(nil),               // 116: helix.foundry.v1.FoundryDocumentSource
-	(*FoundryFileRead)(nil),                     // 117: helix.foundry.v1.FoundryFileRead
-	(*FoundryFileReadError)(nil),                // 118: helix.foundry.v1.FoundryFileReadError
-	(*FoundryDocumentOntology)(nil),             // 119: helix.foundry.v1.FoundryDocumentOntology
-	(*FoundryDocumentSet)(nil),                  // 120: helix.foundry.v1.FoundryDocumentSet
-	(*FoundryDocumentSetConnector)(nil),         // 121: helix.foundry.v1.FoundryDocumentSetConnector
-	(*FoundryDocumentSetReader)(nil),            // 122: helix.foundry.v1.FoundryDocumentSetReader
-	(*FoundryDocumentRead)(nil),                 // 123: helix.foundry.v1.FoundryDocumentRead
-	(*FoundryDocumentExtraction)(nil),           // 124: helix.foundry.v1.FoundryDocumentExtraction
-	(*FoundryDocumentName)(nil),                 // 125: helix.foundry.v1.FoundryDocumentName
-	(*FoundryExtractionError)(nil),              // 126: helix.foundry.v1.FoundryExtractionError
-	(*FoundryDocumentUpload)(nil),               // 127: helix.foundry.v1.FoundryDocumentUpload
-	(*FoundryGraphJob)(nil),                     // 128: helix.foundry.v1.FoundryGraphJob
-	(*FoundryLoad)(nil),                         // 129: helix.foundry.v1.FoundryLoad
-	(*FoundryLoadUnread)(nil),                   // 130: helix.foundry.v1.FoundryLoadUnread
-	(*FoundryLoadDocumentSet)(nil),              // 131: helix.foundry.v1.FoundryLoadDocumentSet
-	(*FoundryLoadSource)(nil),                   // 132: helix.foundry.v1.FoundryLoadSource
-	(*FoundryLoadEnrichment)(nil),               // 133: helix.foundry.v1.FoundryLoadEnrichment
-	(*FoundryEnrichment)(nil),                   // 134: helix.foundry.v1.FoundryEnrichment
-	(*FoundryQuestion)(nil),                     // 135: helix.foundry.v1.FoundryQuestion
-	(*FoundryQuestionBudget)(nil),               // 136: helix.foundry.v1.FoundryQuestionBudget
-	(*FoundryUsageEntry)(nil),                   // 137: helix.foundry.v1.FoundryUsageEntry
-	(*FoundryUsage)(nil),                        // 138: helix.foundry.v1.FoundryUsage
-	(*FoundryQuestionEvent)(nil),                // 139: helix.foundry.v1.FoundryQuestionEvent
-	(*FoundryGraphJobProgress)(nil),             // 140: helix.foundry.v1.FoundryGraphJobProgress
-	(*FoundryReview)(nil),                       // 141: helix.foundry.v1.FoundryReview
-	(*FoundryReviewEntity)(nil),                 // 142: helix.foundry.v1.FoundryReviewEntity
-	(*FoundryReviewSpan)(nil),                   // 143: helix.foundry.v1.FoundryReviewSpan
-	(*FoundryReviewValue)(nil),                  // 144: helix.foundry.v1.FoundryReviewValue
-	(*FoundryReviewChoice)(nil),                 // 145: helix.foundry.v1.FoundryReviewChoice
-	(*FoundryReleaseChoice)(nil),                // 146: helix.foundry.v1.FoundryReleaseChoice
-	(*FoundryRejectChoice)(nil),                 // 147: helix.foundry.v1.FoundryRejectChoice
-	(*FoundryPropValue)(nil),                    // 148: helix.foundry.v1.FoundryPropValue
-	(*FoundryResolveChoice)(nil),                // 149: helix.foundry.v1.FoundryResolveChoice
-	(*FoundryDecisionApplied)(nil),              // 150: helix.foundry.v1.FoundryDecisionApplied
-	(*FoundryReviewDecision)(nil),               // 151: helix.foundry.v1.FoundryReviewDecision
-	(*FoundryReviewLabel)(nil),                  // 152: helix.foundry.v1.FoundryReviewLabel
-	(*FoundryReviewSummary)(nil),                // 153: helix.foundry.v1.FoundryReviewSummary
-	(*FoundryReviewCard)(nil),                   // 154: helix.foundry.v1.FoundryReviewCard
-	(*FoundryReviewModelAdvice)(nil),            // 155: helix.foundry.v1.FoundryReviewModelAdvice
-	(*FoundryReviewCite)(nil),                   // 156: helix.foundry.v1.FoundryReviewCite
-	(*FoundryReviewNameCard)(nil),               // 157: helix.foundry.v1.FoundryReviewNameCard
-	(*FoundryReviewClaimCard)(nil),              // 158: helix.foundry.v1.FoundryReviewClaimCard
-	(*FoundryReviewValueCard)(nil),              // 159: helix.foundry.v1.FoundryReviewValueCard
-	(*FoundryReviewNameDecisions)(nil),          // 160: helix.foundry.v1.FoundryReviewNameDecisions
-	(*FoundryReviewPrecision)(nil),              // 161: helix.foundry.v1.FoundryReviewPrecision
-	(*FoundryReviewDraw)(nil),                   // 162: helix.foundry.v1.FoundryReviewDraw
-	(*FoundryReviewHeldDraw)(nil),               // 163: helix.foundry.v1.FoundryReviewHeldDraw
-	(*FoundryReviewQuoteDraw)(nil),              // 164: helix.foundry.v1.FoundryReviewQuoteDraw
-	(*FoundryReviewRecheck)(nil),                // 165: helix.foundry.v1.FoundryReviewRecheck
-	(*FoundryAIProvider)(nil),                   // 166: helix.foundry.v1.FoundryAIProvider
-	(*FoundryAIAnthropic)(nil),                  // 167: helix.foundry.v1.FoundryAIAnthropic
-	(*FoundryAIOpenAI)(nil),                     // 168: helix.foundry.v1.FoundryAIOpenAI
-	(*FoundryAIAzureOpenAI)(nil),                // 169: helix.foundry.v1.FoundryAIAzureOpenAI
-	(*FoundryAIBedrock)(nil),                    // 170: helix.foundry.v1.FoundryAIBedrock
-	(*FoundryAICohere)(nil),                     // 171: helix.foundry.v1.FoundryAICohere
-	(*FoundryAIOllama)(nil),                     // 172: helix.foundry.v1.FoundryAIOllama
-	(*FoundryAICompatible)(nil),                 // 173: helix.foundry.v1.FoundryAICompatible
-	(*FoundryAIModel)(nil),                      // 174: helix.foundry.v1.FoundryAIModel
-	(*FoundryAIRates)(nil),                      // 175: helix.foundry.v1.FoundryAIRates
-	(*FoundryAIModels)(nil),                     // 176: helix.foundry.v1.FoundryAIModels
-	(*FoundryAIConfig)(nil),                     // 177: helix.foundry.v1.FoundryAIConfig
-	(*FoundryAIDefault)(nil),                    // 178: helix.foundry.v1.FoundryAIDefault
-	(*FoundryAIOffer)(nil),                      // 179: helix.foundry.v1.FoundryAIOffer
-	(*FoundryAI)(nil),                           // 180: helix.foundry.v1.FoundryAI
-	(*FoundryAIDetected)(nil),                   // 181: helix.foundry.v1.FoundryAIDetected
-	(*FoundryOllamaServer)(nil),                 // 182: helix.foundry.v1.FoundryOllamaServer
-	(*FoundryOllamaModel)(nil),                  // 183: helix.foundry.v1.FoundryOllamaModel
-	(*FoundryPrincipal)(nil),                    // 184: helix.foundry.v1.FoundryPrincipal
-	(*FoundryAccessTarget)(nil),                 // 185: helix.foundry.v1.FoundryAccessTarget
-	(*FoundryAccessGrant)(nil),                  // 186: helix.foundry.v1.FoundryAccessGrant
-	(*FoundryLoadAccessInputs)(nil),             // 187: helix.foundry.v1.FoundryLoadAccessInputs
-	(*FoundryOntologyAccess)(nil),               // 188: helix.foundry.v1.FoundryOntologyAccess
-	(*FoundryAccessLoss)(nil),                   // 189: helix.foundry.v1.FoundryAccessLoss
-	(*FoundryTeam)(nil),                         // 190: helix.foundry.v1.FoundryTeam
-	(*FoundryTeamDirectory)(nil),                // 191: helix.foundry.v1.FoundryTeamDirectory
-	(*FoundryHealFinding)(nil),                  // 192: helix.foundry.v1.FoundryHealFinding
-	(*FoundryHealFindingState)(nil),             // 193: helix.foundry.v1.FoundryHealFindingState
-	(*FoundryHealFill)(nil),                     // 194: helix.foundry.v1.FoundryHealFill
-	(*FoundryHealOpen)(nil),                     // 195: helix.foundry.v1.FoundryHealOpen
-	(*FoundryHealVersion)(nil),                  // 196: helix.foundry.v1.FoundryHealVersion
-	(*FoundryHealMoved)(nil),                    // 197: helix.foundry.v1.FoundryHealMoved
-	(*FoundryHealNeedsLoad)(nil),                // 198: helix.foundry.v1.FoundryHealNeedsLoad
-	(*FoundryFoldWhy)(nil),                      // 199: helix.foundry.v1.FoundryFoldWhy
-	(*FoundryHealRun)(nil),                      // 200: helix.foundry.v1.FoundryHealRun
-	(*FoundryWorkflow)(nil),                     // 201: helix.foundry.v1.FoundryWorkflow
-	(*FoundryWorkflowAutomation)(nil),           // 202: helix.foundry.v1.FoundryWorkflowAutomation
-	(*FoundryWorkflowRun)(nil),                  // 203: helix.foundry.v1.FoundryWorkflowRun
-	(*FoundryWorkflowAssessment)(nil),           // 204: helix.foundry.v1.FoundryWorkflowAssessment
-	(*FoundryWorkflowVerdictCount)(nil),         // 205: helix.foundry.v1.FoundryWorkflowVerdictCount
-	(*FoundryWorkflowInsights)(nil),             // 206: helix.foundry.v1.FoundryWorkflowInsights
-	(*FoundryWorkflowInsightTotals)(nil),        // 207: helix.foundry.v1.FoundryWorkflowInsightTotals
-	(*FoundryWorkflowGapCount)(nil),             // 208: helix.foundry.v1.FoundryWorkflowGapCount
-	(*FoundryWorkflowInsightDay)(nil),           // 209: helix.foundry.v1.FoundryWorkflowInsightDay
-	(*FoundryWorkflowInsightFunnel)(nil),        // 210: helix.foundry.v1.FoundryWorkflowInsightFunnel
-	(*FoundryWorkflowInsightIssue)(nil),         // 211: helix.foundry.v1.FoundryWorkflowInsightIssue
-	(*FoundryWorkflowInsightSegment)(nil),       // 212: helix.foundry.v1.FoundryWorkflowInsightSegment
-	(*FoundryWorkflowRunCounts)(nil),            // 213: helix.foundry.v1.FoundryWorkflowRunCounts
-	(*FoundryWorkflowAccess)(nil),               // 214: helix.foundry.v1.FoundryWorkflowAccess
-	(*FoundryWorkflowRead)(nil),                 // 215: helix.foundry.v1.FoundryWorkflowRead
-	(*FoundryWorkflowQuestion)(nil),             // 216: helix.foundry.v1.FoundryWorkflowQuestion
-	(*FoundryWorkflowSend)(nil),                 // 217: helix.foundry.v1.FoundryWorkflowSend
-	(*FoundryWorkflowUpload)(nil),               // 218: helix.foundry.v1.FoundryWorkflowUpload
-	(*FoundryAgentPageContext)(nil),             // 219: helix.foundry.v1.FoundryAgentPageContext
-	(*FoundryAgentThread)(nil),                  // 220: helix.foundry.v1.FoundryAgentThread
-	(*FoundryAgentRuntime)(nil),                 // 221: helix.foundry.v1.FoundryAgentRuntime
-	(*FoundryAgentHost)(nil),                    // 222: helix.foundry.v1.FoundryAgentHost
-	(*FoundryAgentHostAccount)(nil),             // 223: helix.foundry.v1.FoundryAgentHostAccount
-	(*FoundryAgentTurn)(nil),                    // 224: helix.foundry.v1.FoundryAgentTurn
-	(*FoundryAgentAsked)(nil),                   // 225: helix.foundry.v1.FoundryAgentAsked
-	(*FoundryAgentAskedGeneration)(nil),         // 226: helix.foundry.v1.FoundryAgentAskedGeneration
-	(*FoundryAgentAnswers)(nil),                 // 227: helix.foundry.v1.FoundryAgentAnswers
-	(*FoundryAgentEvent)(nil),                   // 228: helix.foundry.v1.FoundryAgentEvent
-	(*FoundryAgentAction)(nil),                  // 229: helix.foundry.v1.FoundryAgentAction
-	(*FoundryDashboard)(nil),                    // 230: helix.foundry.v1.FoundryDashboard
-	(*FoundryDashboardSettings)(nil),            // 231: helix.foundry.v1.FoundryDashboardSettings
-	(*FoundryDashboardShare)(nil),               // 232: helix.foundry.v1.FoundryDashboardShare
-	(*FoundryAutomationSuggestion)(nil),         // 233: helix.foundry.v1.FoundryAutomationSuggestion
-	(*FoundryAutomation)(nil),                   // 234: helix.foundry.v1.FoundryAutomation
-	(*FoundryAutomationOntology)(nil),           // 235: helix.foundry.v1.FoundryAutomationOntology
-	(*FoundryAutomationRunCounts)(nil),          // 236: helix.foundry.v1.FoundryAutomationRunCounts
-	(*FoundryAutomationRunDay)(nil),             // 237: helix.foundry.v1.FoundryAutomationRunDay
-	(*FoundryAutomationRunSummary)(nil),         // 238: helix.foundry.v1.FoundryAutomationRunSummary
-	(*FoundryAutomationRun)(nil),                // 239: helix.foundry.v1.FoundryAutomationRun
-	(*FoundryAutomationRunOntology)(nil),        // 240: helix.foundry.v1.FoundryAutomationRunOntology
-	(*FoundryAutomationRunNode)(nil),            // 241: helix.foundry.v1.FoundryAutomationRunNode
-	(*FoundrySlack)(nil),                        // 242: helix.foundry.v1.FoundrySlack
-	(*FoundrySlackInstall)(nil),                 // 243: helix.foundry.v1.FoundrySlackInstall
-	(*FoundrySlackBot)(nil),                     // 244: helix.foundry.v1.FoundrySlackBot
-	(*FoundrySlackLink)(nil),                    // 245: helix.foundry.v1.FoundrySlackLink
-	(*FoundrySlackAccessRequest)(nil),           // 246: helix.foundry.v1.FoundrySlackAccessRequest
-	(*FoundryRelay)(nil),                        // 247: helix.foundry.v1.FoundryRelay
-	(*FoundryRelayLink)(nil),                    // 248: helix.foundry.v1.FoundryRelayLink
-	(*FoundryRelayLinkInstall)(nil),             // 249: helix.foundry.v1.FoundryRelayLinkInstall
-	nil,                                         // 250: helix.foundry.v1.DatabaseConnectorConfig.CursorColumnsEntry
-	nil,                                         // 251: helix.foundry.v1.SnowflakeConnectorConfig.CursorColumnsEntry
-	nil,                                         // 252: helix.foundry.v1.RedshiftConnectorConfig.CursorColumnsEntry
-	nil,                                         // 253: helix.foundry.v1.OracleConnectorConfig.CursorColumnsEntry
-	nil,                                         // 254: helix.foundry.v1.FoundryDocumentUpload.HeadersEntry
-	(*FoundryReviewPrecision_Band)(nil),         // 255: helix.foundry.v1.FoundryReviewPrecision.Band
-	(*FoundryLoadAccessInputs_Table)(nil),       // 256: helix.foundry.v1.FoundryLoadAccessInputs.Table
-	(*FoundryLoadAccessInputs_DocumentSet)(nil), // 257: helix.foundry.v1.FoundryLoadAccessInputs.DocumentSet
-	(*timestamppb.Timestamp)(nil),               // 258: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),                     // 259: google.protobuf.Struct
-	(structpb.NullValue)(0),                     // 260: google.protobuf.NullValue
-	(*emptypb.Empty)(nil),                       // 261: google.protobuf.Empty
+	(*DatabricksConnectorConfig)(nil),           // 71: helix.foundry.v1.DatabricksConnectorConfig
+	(*DatabricksOAuth)(nil),                     // 72: helix.foundry.v1.DatabricksOAuth
+	(*DatabricksTokenAuth)(nil),                 // 73: helix.foundry.v1.DatabricksTokenAuth
+	(*EventsConnectorConfig)(nil),               // 74: helix.foundry.v1.EventsConnectorConfig
+	(*EventSourceField)(nil),                    // 75: helix.foundry.v1.EventSourceField
+	(*OracleConnectorConfig)(nil),               // 76: helix.foundry.v1.OracleConnectorConfig
+	(*ConnectorConfig)(nil),                     // 77: helix.foundry.v1.ConnectorConfig
+	(*Connector)(nil),                           // 78: helix.foundry.v1.Connector
+	(*ConnectorSlackStatus)(nil),                // 79: helix.foundry.v1.ConnectorSlackStatus
+	(*SlackBackfill)(nil),                       // 80: helix.foundry.v1.SlackBackfill
+	(*ConnectorAccount)(nil),                    // 81: helix.foundry.v1.ConnectorAccount
+	(*ConnectorSignIn)(nil),                     // 82: helix.foundry.v1.ConnectorSignIn
+	(*ConnectorSchedule)(nil),                   // 83: helix.foundry.v1.ConnectorSchedule
+	(*ConnectorCDCStatus)(nil),                  // 84: helix.foundry.v1.ConnectorCDCStatus
+	(*ConnectorSync)(nil),                       // 85: helix.foundry.v1.ConnectorSync
+	(*ConnectorTableChange)(nil),                // 86: helix.foundry.v1.ConnectorTableChange
+	(*SyncedTable)(nil),                         // 87: helix.foundry.v1.SyncedTable
+	(*ConnectorColumn)(nil),                     // 88: helix.foundry.v1.ConnectorColumn
+	(*ConnectorForeignKey)(nil),                 // 89: helix.foundry.v1.ConnectorForeignKey
+	(*ConnectorTable)(nil),                      // 90: helix.foundry.v1.ConnectorTable
+	(*ConnectorDiscovery)(nil),                  // 91: helix.foundry.v1.ConnectorDiscovery
+	(*EventSourceCapacity)(nil),                 // 92: helix.foundry.v1.EventSourceCapacity
+	(*FoundryEventPiece)(nil),                   // 93: helix.foundry.v1.FoundryEventPiece
+	(*FoundryEventBatch)(nil),                   // 94: helix.foundry.v1.FoundryEventBatch
+	(*FoundryEventSourcePiece)(nil),             // 95: helix.foundry.v1.FoundryEventSourcePiece
+	(*FoundryEventSourceToken)(nil),             // 96: helix.foundry.v1.FoundryEventSourceToken
+	(*FoundryEventSourcePick)(nil),              // 97: helix.foundry.v1.FoundryEventSourcePick
+	(*OntologyVersion)(nil),                     // 98: helix.foundry.v1.OntologyVersion
+	(*AgentQuestion)(nil),                       // 99: helix.foundry.v1.AgentQuestion
+	(*AgentQuestionOption)(nil),                 // 100: helix.foundry.v1.AgentQuestionOption
+	(*AgentQuestionAnswer)(nil),                 // 101: helix.foundry.v1.AgentQuestionAnswer
+	(*OntologyGenerationQuestion)(nil),          // 102: helix.foundry.v1.OntologyGenerationQuestion
+	(*OntologyEdit)(nil),                        // 103: helix.foundry.v1.OntologyEdit
+	(*OntologyPut)(nil),                         // 104: helix.foundry.v1.OntologyPut
+	(*OntologyRemove)(nil),                      // 105: helix.foundry.v1.OntologyRemove
+	(*OntologyRevision)(nil),                    // 106: helix.foundry.v1.OntologyRevision
+	(*OntologyGeneration)(nil),                  // 107: helix.foundry.v1.OntologyGeneration
+	(*OntologyGenerationTable)(nil),             // 108: helix.foundry.v1.OntologyGenerationTable
+	(*OntologyGenerationDocument)(nil),          // 109: helix.foundry.v1.OntologyGenerationDocument
+	(*FoundryCompanyResearch)(nil),              // 110: helix.foundry.v1.FoundryCompanyResearch
+	(*FoundryResearchQuestion)(nil),             // 111: helix.foundry.v1.FoundryResearchQuestion
+	(*FoundryResearchAnswer)(nil),               // 112: helix.foundry.v1.FoundryResearchAnswer
+	(*FoundryOntology)(nil),                     // 113: helix.foundry.v1.FoundryOntology
+	(*FoundryOntologyLastLoad)(nil),             // 114: helix.foundry.v1.FoundryOntologyLastLoad
+	(*FoundryOntologyCurrentLoad)(nil),          // 115: helix.foundry.v1.FoundryOntologyCurrentLoad
+	(*FoundryOntologyActiveJob)(nil),            // 116: helix.foundry.v1.FoundryOntologyActiveJob
+	(*FoundryOntologyCounts)(nil),               // 117: helix.foundry.v1.FoundryOntologyCounts
+	(*FoundryDocument)(nil),                     // 118: helix.foundry.v1.FoundryDocument
+	(*FoundryDocumentSource)(nil),               // 119: helix.foundry.v1.FoundryDocumentSource
+	(*FoundryFileRead)(nil),                     // 120: helix.foundry.v1.FoundryFileRead
+	(*FoundryFileReadError)(nil),                // 121: helix.foundry.v1.FoundryFileReadError
+	(*FoundryDocumentOntology)(nil),             // 122: helix.foundry.v1.FoundryDocumentOntology
+	(*FoundryDocumentSet)(nil),                  // 123: helix.foundry.v1.FoundryDocumentSet
+	(*FoundryDocumentSetConnector)(nil),         // 124: helix.foundry.v1.FoundryDocumentSetConnector
+	(*FoundryDocumentSetReader)(nil),            // 125: helix.foundry.v1.FoundryDocumentSetReader
+	(*FoundryDocumentRead)(nil),                 // 126: helix.foundry.v1.FoundryDocumentRead
+	(*FoundryDocumentExtraction)(nil),           // 127: helix.foundry.v1.FoundryDocumentExtraction
+	(*FoundryDocumentName)(nil),                 // 128: helix.foundry.v1.FoundryDocumentName
+	(*FoundryExtractionError)(nil),              // 129: helix.foundry.v1.FoundryExtractionError
+	(*FoundryDocumentUpload)(nil),               // 130: helix.foundry.v1.FoundryDocumentUpload
+	(*FoundryGraphJob)(nil),                     // 131: helix.foundry.v1.FoundryGraphJob
+	(*FoundryLoad)(nil),                         // 132: helix.foundry.v1.FoundryLoad
+	(*FoundryLoadUnread)(nil),                   // 133: helix.foundry.v1.FoundryLoadUnread
+	(*FoundryLoadDocumentSet)(nil),              // 134: helix.foundry.v1.FoundryLoadDocumentSet
+	(*FoundryLoadSource)(nil),                   // 135: helix.foundry.v1.FoundryLoadSource
+	(*FoundryLoadEnrichment)(nil),               // 136: helix.foundry.v1.FoundryLoadEnrichment
+	(*FoundryEnrichment)(nil),                   // 137: helix.foundry.v1.FoundryEnrichment
+	(*FoundryQuestion)(nil),                     // 138: helix.foundry.v1.FoundryQuestion
+	(*FoundryQuestionBudget)(nil),               // 139: helix.foundry.v1.FoundryQuestionBudget
+	(*FoundryUsageEntry)(nil),                   // 140: helix.foundry.v1.FoundryUsageEntry
+	(*FoundryUsage)(nil),                        // 141: helix.foundry.v1.FoundryUsage
+	(*FoundryQuestionEvent)(nil),                // 142: helix.foundry.v1.FoundryQuestionEvent
+	(*FoundryGraphJobProgress)(nil),             // 143: helix.foundry.v1.FoundryGraphJobProgress
+	(*FoundryReview)(nil),                       // 144: helix.foundry.v1.FoundryReview
+	(*FoundryReviewEntity)(nil),                 // 145: helix.foundry.v1.FoundryReviewEntity
+	(*FoundryReviewSpan)(nil),                   // 146: helix.foundry.v1.FoundryReviewSpan
+	(*FoundryReviewValue)(nil),                  // 147: helix.foundry.v1.FoundryReviewValue
+	(*FoundryReviewChoice)(nil),                 // 148: helix.foundry.v1.FoundryReviewChoice
+	(*FoundryReleaseChoice)(nil),                // 149: helix.foundry.v1.FoundryReleaseChoice
+	(*FoundryRejectChoice)(nil),                 // 150: helix.foundry.v1.FoundryRejectChoice
+	(*FoundryPropValue)(nil),                    // 151: helix.foundry.v1.FoundryPropValue
+	(*FoundryResolveChoice)(nil),                // 152: helix.foundry.v1.FoundryResolveChoice
+	(*FoundryDecisionApplied)(nil),              // 153: helix.foundry.v1.FoundryDecisionApplied
+	(*FoundryReviewDecision)(nil),               // 154: helix.foundry.v1.FoundryReviewDecision
+	(*FoundryReviewLabel)(nil),                  // 155: helix.foundry.v1.FoundryReviewLabel
+	(*FoundryReviewSummary)(nil),                // 156: helix.foundry.v1.FoundryReviewSummary
+	(*FoundryReviewCard)(nil),                   // 157: helix.foundry.v1.FoundryReviewCard
+	(*FoundryReviewModelAdvice)(nil),            // 158: helix.foundry.v1.FoundryReviewModelAdvice
+	(*FoundryReviewCite)(nil),                   // 159: helix.foundry.v1.FoundryReviewCite
+	(*FoundryReviewNameCard)(nil),               // 160: helix.foundry.v1.FoundryReviewNameCard
+	(*FoundryReviewClaimCard)(nil),              // 161: helix.foundry.v1.FoundryReviewClaimCard
+	(*FoundryReviewValueCard)(nil),              // 162: helix.foundry.v1.FoundryReviewValueCard
+	(*FoundryReviewNameDecisions)(nil),          // 163: helix.foundry.v1.FoundryReviewNameDecisions
+	(*FoundryReviewPrecision)(nil),              // 164: helix.foundry.v1.FoundryReviewPrecision
+	(*FoundryReviewDraw)(nil),                   // 165: helix.foundry.v1.FoundryReviewDraw
+	(*FoundryReviewHeldDraw)(nil),               // 166: helix.foundry.v1.FoundryReviewHeldDraw
+	(*FoundryReviewQuoteDraw)(nil),              // 167: helix.foundry.v1.FoundryReviewQuoteDraw
+	(*FoundryReviewRecheck)(nil),                // 168: helix.foundry.v1.FoundryReviewRecheck
+	(*FoundryAIProvider)(nil),                   // 169: helix.foundry.v1.FoundryAIProvider
+	(*FoundryAIAnthropic)(nil),                  // 170: helix.foundry.v1.FoundryAIAnthropic
+	(*FoundryAIOpenAI)(nil),                     // 171: helix.foundry.v1.FoundryAIOpenAI
+	(*FoundryAIAzureOpenAI)(nil),                // 172: helix.foundry.v1.FoundryAIAzureOpenAI
+	(*FoundryAIBedrock)(nil),                    // 173: helix.foundry.v1.FoundryAIBedrock
+	(*FoundryAICohere)(nil),                     // 174: helix.foundry.v1.FoundryAICohere
+	(*FoundryAIOllama)(nil),                     // 175: helix.foundry.v1.FoundryAIOllama
+	(*FoundryAICompatible)(nil),                 // 176: helix.foundry.v1.FoundryAICompatible
+	(*FoundryAIModel)(nil),                      // 177: helix.foundry.v1.FoundryAIModel
+	(*FoundryAIRates)(nil),                      // 178: helix.foundry.v1.FoundryAIRates
+	(*FoundryAIModels)(nil),                     // 179: helix.foundry.v1.FoundryAIModels
+	(*FoundryAIConfig)(nil),                     // 180: helix.foundry.v1.FoundryAIConfig
+	(*FoundryAIDefault)(nil),                    // 181: helix.foundry.v1.FoundryAIDefault
+	(*FoundryAIOffer)(nil),                      // 182: helix.foundry.v1.FoundryAIOffer
+	(*FoundryAI)(nil),                           // 183: helix.foundry.v1.FoundryAI
+	(*FoundryAIDetected)(nil),                   // 184: helix.foundry.v1.FoundryAIDetected
+	(*FoundryOllamaServer)(nil),                 // 185: helix.foundry.v1.FoundryOllamaServer
+	(*FoundryOllamaModel)(nil),                  // 186: helix.foundry.v1.FoundryOllamaModel
+	(*FoundryPrincipal)(nil),                    // 187: helix.foundry.v1.FoundryPrincipal
+	(*FoundryAccessTarget)(nil),                 // 188: helix.foundry.v1.FoundryAccessTarget
+	(*FoundryAccessGrant)(nil),                  // 189: helix.foundry.v1.FoundryAccessGrant
+	(*FoundryLoadAccessInputs)(nil),             // 190: helix.foundry.v1.FoundryLoadAccessInputs
+	(*FoundryOntologyAccess)(nil),               // 191: helix.foundry.v1.FoundryOntologyAccess
+	(*FoundryAccessLoss)(nil),                   // 192: helix.foundry.v1.FoundryAccessLoss
+	(*FoundryTeam)(nil),                         // 193: helix.foundry.v1.FoundryTeam
+	(*FoundryTeamDirectory)(nil),                // 194: helix.foundry.v1.FoundryTeamDirectory
+	(*FoundryHealFinding)(nil),                  // 195: helix.foundry.v1.FoundryHealFinding
+	(*FoundryHealFindingState)(nil),             // 196: helix.foundry.v1.FoundryHealFindingState
+	(*FoundryHealFill)(nil),                     // 197: helix.foundry.v1.FoundryHealFill
+	(*FoundryHealOpen)(nil),                     // 198: helix.foundry.v1.FoundryHealOpen
+	(*FoundryHealVersion)(nil),                  // 199: helix.foundry.v1.FoundryHealVersion
+	(*FoundryHealMoved)(nil),                    // 200: helix.foundry.v1.FoundryHealMoved
+	(*FoundryHealNeedsLoad)(nil),                // 201: helix.foundry.v1.FoundryHealNeedsLoad
+	(*FoundryFoldWhy)(nil),                      // 202: helix.foundry.v1.FoundryFoldWhy
+	(*FoundryHealRun)(nil),                      // 203: helix.foundry.v1.FoundryHealRun
+	(*FoundryWorkflow)(nil),                     // 204: helix.foundry.v1.FoundryWorkflow
+	(*FoundryWorkflowAutomation)(nil),           // 205: helix.foundry.v1.FoundryWorkflowAutomation
+	(*FoundryWorkflowRun)(nil),                  // 206: helix.foundry.v1.FoundryWorkflowRun
+	(*FoundryWorkflowAssessment)(nil),           // 207: helix.foundry.v1.FoundryWorkflowAssessment
+	(*FoundryWorkflowVerdictCount)(nil),         // 208: helix.foundry.v1.FoundryWorkflowVerdictCount
+	(*FoundryWorkflowInsights)(nil),             // 209: helix.foundry.v1.FoundryWorkflowInsights
+	(*FoundryWorkflowInsightTotals)(nil),        // 210: helix.foundry.v1.FoundryWorkflowInsightTotals
+	(*FoundryWorkflowGapCount)(nil),             // 211: helix.foundry.v1.FoundryWorkflowGapCount
+	(*FoundryWorkflowInsightDay)(nil),           // 212: helix.foundry.v1.FoundryWorkflowInsightDay
+	(*FoundryWorkflowInsightFunnel)(nil),        // 213: helix.foundry.v1.FoundryWorkflowInsightFunnel
+	(*FoundryWorkflowInsightIssue)(nil),         // 214: helix.foundry.v1.FoundryWorkflowInsightIssue
+	(*FoundryWorkflowInsightSegment)(nil),       // 215: helix.foundry.v1.FoundryWorkflowInsightSegment
+	(*FoundryWorkflowRunCounts)(nil),            // 216: helix.foundry.v1.FoundryWorkflowRunCounts
+	(*FoundryWorkflowAccess)(nil),               // 217: helix.foundry.v1.FoundryWorkflowAccess
+	(*FoundryWorkflowRead)(nil),                 // 218: helix.foundry.v1.FoundryWorkflowRead
+	(*FoundryWorkflowQuestion)(nil),             // 219: helix.foundry.v1.FoundryWorkflowQuestion
+	(*FoundryWorkflowSend)(nil),                 // 220: helix.foundry.v1.FoundryWorkflowSend
+	(*FoundryWorkflowUpload)(nil),               // 221: helix.foundry.v1.FoundryWorkflowUpload
+	(*FoundryAgentPageContext)(nil),             // 222: helix.foundry.v1.FoundryAgentPageContext
+	(*FoundryAgentThread)(nil),                  // 223: helix.foundry.v1.FoundryAgentThread
+	(*FoundryAgentRuntime)(nil),                 // 224: helix.foundry.v1.FoundryAgentRuntime
+	(*FoundryAgentHost)(nil),                    // 225: helix.foundry.v1.FoundryAgentHost
+	(*FoundryAgentHostAccount)(nil),             // 226: helix.foundry.v1.FoundryAgentHostAccount
+	(*FoundryAgentTurn)(nil),                    // 227: helix.foundry.v1.FoundryAgentTurn
+	(*FoundryAgentAsked)(nil),                   // 228: helix.foundry.v1.FoundryAgentAsked
+	(*FoundryAgentAskedGeneration)(nil),         // 229: helix.foundry.v1.FoundryAgentAskedGeneration
+	(*FoundryAgentAnswers)(nil),                 // 230: helix.foundry.v1.FoundryAgentAnswers
+	(*FoundryAgentEvent)(nil),                   // 231: helix.foundry.v1.FoundryAgentEvent
+	(*FoundryAgentAction)(nil),                  // 232: helix.foundry.v1.FoundryAgentAction
+	(*FoundryDashboard)(nil),                    // 233: helix.foundry.v1.FoundryDashboard
+	(*FoundryDashboardSettings)(nil),            // 234: helix.foundry.v1.FoundryDashboardSettings
+	(*FoundryDashboardShare)(nil),               // 235: helix.foundry.v1.FoundryDashboardShare
+	(*FoundryAutomationSuggestion)(nil),         // 236: helix.foundry.v1.FoundryAutomationSuggestion
+	(*FoundryAutomation)(nil),                   // 237: helix.foundry.v1.FoundryAutomation
+	(*FoundryAutomationOntology)(nil),           // 238: helix.foundry.v1.FoundryAutomationOntology
+	(*FoundryAutomationRunCounts)(nil),          // 239: helix.foundry.v1.FoundryAutomationRunCounts
+	(*FoundryAutomationRunDay)(nil),             // 240: helix.foundry.v1.FoundryAutomationRunDay
+	(*FoundryAutomationRunSummary)(nil),         // 241: helix.foundry.v1.FoundryAutomationRunSummary
+	(*FoundryAutomationRun)(nil),                // 242: helix.foundry.v1.FoundryAutomationRun
+	(*FoundryAutomationRunOntology)(nil),        // 243: helix.foundry.v1.FoundryAutomationRunOntology
+	(*FoundryAutomationRunNode)(nil),            // 244: helix.foundry.v1.FoundryAutomationRunNode
+	(*FoundrySlack)(nil),                        // 245: helix.foundry.v1.FoundrySlack
+	(*FoundrySlackInstall)(nil),                 // 246: helix.foundry.v1.FoundrySlackInstall
+	(*FoundrySlackBot)(nil),                     // 247: helix.foundry.v1.FoundrySlackBot
+	(*FoundrySlackLink)(nil),                    // 248: helix.foundry.v1.FoundrySlackLink
+	(*FoundrySlackAccessRequest)(nil),           // 249: helix.foundry.v1.FoundrySlackAccessRequest
+	(*FoundryRelay)(nil),                        // 250: helix.foundry.v1.FoundryRelay
+	(*FoundryRelayLink)(nil),                    // 251: helix.foundry.v1.FoundryRelayLink
+	(*FoundryRelayLinkInstall)(nil),             // 252: helix.foundry.v1.FoundryRelayLinkInstall
+	nil,                                         // 253: helix.foundry.v1.DatabaseConnectorConfig.CursorColumnsEntry
+	nil,                                         // 254: helix.foundry.v1.SnowflakeConnectorConfig.CursorColumnsEntry
+	nil,                                         // 255: helix.foundry.v1.RedshiftConnectorConfig.CursorColumnsEntry
+	nil,                                         // 256: helix.foundry.v1.DatabricksConnectorConfig.CursorColumnsEntry
+	nil,                                         // 257: helix.foundry.v1.OracleConnectorConfig.CursorColumnsEntry
+	nil,                                         // 258: helix.foundry.v1.FoundryDocumentUpload.HeadersEntry
+	(*FoundryReviewPrecision_Band)(nil),         // 259: helix.foundry.v1.FoundryReviewPrecision.Band
+	(*FoundryLoadAccessInputs_Table)(nil),       // 260: helix.foundry.v1.FoundryLoadAccessInputs.Table
+	(*FoundryLoadAccessInputs_DocumentSet)(nil), // 261: helix.foundry.v1.FoundryLoadAccessInputs.DocumentSet
+	(*timestamppb.Timestamp)(nil),               // 262: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),                     // 263: google.protobuf.Struct
+	(structpb.NullValue)(0),                     // 264: google.protobuf.NullValue
+	(*emptypb.Empty)(nil),                       // 265: google.protobuf.Empty
 }
 var file_helix_foundry_v1_types_proto_depIdxs = []int32{
 	0,   // 0: helix.foundry.v1.FoundryPlan.tier:type_name -> helix.foundry.v1.FoundryTier
-	258, // 1: helix.foundry.v1.FoundryPlan.current_period_end:type_name -> google.protobuf.Timestamp
+	262, // 1: helix.foundry.v1.FoundryPlan.current_period_end:type_name -> google.protobuf.Timestamp
 	39,  // 2: helix.foundry.v1.FoundryPlan.sync:type_name -> helix.foundry.v1.FoundrySyncRules
 	39,  // 3: helix.foundry.v1.FoundryCatalogPlan.sync:type_name -> helix.foundry.v1.FoundrySyncRules
 	42,  // 4: helix.foundry.v1.ConnectorKind.s3:type_name -> helix.foundry.v1.S3ConnectorSetup
 	44,  // 5: helix.foundry.v1.ConnectorKind.github:type_name -> helix.foundry.v1.GitHubConnectorSetup
 	43,  // 6: helix.foundry.v1.ConnectorKind.slack:type_name -> helix.foundry.v1.SlackConnectorSetup
-	243, // 7: helix.foundry.v1.SlackConnectorSetup.install:type_name -> helix.foundry.v1.FoundrySlackInstall
+	246, // 7: helix.foundry.v1.SlackConnectorSetup.install:type_name -> helix.foundry.v1.FoundrySlackInstall
 	46,  // 8: helix.foundry.v1.S3ConnectorConfig.role:type_name -> helix.foundry.v1.S3RoleAuth
 	47,  // 9: helix.foundry.v1.S3ConnectorConfig.keys:type_name -> helix.foundry.v1.S3KeyAuth
 	45,  // 10: helix.foundry.v1.PostHogConnectorConfig.export_bucket:type_name -> helix.foundry.v1.S3ConnectorConfig
-	250, // 11: helix.foundry.v1.DatabaseConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.DatabaseConnectorConfig.CursorColumnsEntry
+	253, // 11: helix.foundry.v1.DatabaseConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.DatabaseConnectorConfig.CursorColumnsEntry
 	52,  // 12: helix.foundry.v1.DatabaseConnectorConfig.cdc:type_name -> helix.foundry.v1.DatabaseCDCConfig
 	58,  // 13: helix.foundry.v1.SlackConnectorConfig.helix_app:type_name -> helix.foundry.v1.SlackAppCredential
-	251, // 14: helix.foundry.v1.SnowflakeConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.SnowflakeConnectorConfig.CursorColumnsEntry
+	254, // 14: helix.foundry.v1.SnowflakeConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.SnowflakeConnectorConfig.CursorColumnsEntry
 	68,  // 15: helix.foundry.v1.RedshiftConnectorConfig.password:type_name -> helix.foundry.v1.RedshiftPasswordAuth
 	69,  // 16: helix.foundry.v1.RedshiftConnectorConfig.role:type_name -> helix.foundry.v1.RedshiftRoleAuth
-	252, // 17: helix.foundry.v1.RedshiftConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.RedshiftConnectorConfig.CursorColumnsEntry
-	72,  // 18: helix.foundry.v1.EventsConnectorConfig.fields:type_name -> helix.foundry.v1.EventSourceField
-	253, // 19: helix.foundry.v1.OracleConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.OracleConnectorConfig.CursorColumnsEntry
-	48,  // 20: helix.foundry.v1.ConnectorConfig.stripe:type_name -> helix.foundry.v1.StripeConnectorConfig
-	49,  // 21: helix.foundry.v1.ConnectorConfig.workos:type_name -> helix.foundry.v1.WorkOSConnectorConfig
-	50,  // 22: helix.foundry.v1.ConnectorConfig.posthog:type_name -> helix.foundry.v1.PostHogConnectorConfig
-	51,  // 23: helix.foundry.v1.ConnectorConfig.postgres:type_name -> helix.foundry.v1.DatabaseConnectorConfig
-	51,  // 24: helix.foundry.v1.ConnectorConfig.mysql:type_name -> helix.foundry.v1.DatabaseConnectorConfig
-	45,  // 25: helix.foundry.v1.ConnectorConfig.s3:type_name -> helix.foundry.v1.S3ConnectorConfig
-	53,  // 26: helix.foundry.v1.ConnectorConfig.github:type_name -> helix.foundry.v1.GitHubConnectorConfig
-	54,  // 27: helix.foundry.v1.ConnectorConfig.linear:type_name -> helix.foundry.v1.LinearConnectorConfig
-	55,  // 28: helix.foundry.v1.ConnectorConfig.calcom:type_name -> helix.foundry.v1.CalcomConnectorConfig
-	56,  // 29: helix.foundry.v1.ConnectorConfig.granola:type_name -> helix.foundry.v1.GranolaConnectorConfig
-	71,  // 30: helix.foundry.v1.ConnectorConfig.events:type_name -> helix.foundry.v1.EventsConnectorConfig
-	57,  // 31: helix.foundry.v1.ConnectorConfig.slack:type_name -> helix.foundry.v1.SlackConnectorConfig
-	59,  // 32: helix.foundry.v1.ConnectorConfig.notion:type_name -> helix.foundry.v1.NotionConnectorConfig
-	60,  // 33: helix.foundry.v1.ConnectorConfig.google:type_name -> helix.foundry.v1.GoogleWorkspaceConnectorConfig
-	61,  // 34: helix.foundry.v1.ConnectorConfig.databuddy:type_name -> helix.foundry.v1.DatabuddyConnectorConfig
-	62,  // 35: helix.foundry.v1.ConnectorConfig.attio:type_name -> helix.foundry.v1.AttioConnectorConfig
-	51,  // 36: helix.foundry.v1.ConnectorConfig.sqlserver:type_name -> helix.foundry.v1.DatabaseConnectorConfig
-	64,  // 37: helix.foundry.v1.ConnectorConfig.salesforce:type_name -> helix.foundry.v1.SalesforceConnectorConfig
-	63,  // 38: helix.foundry.v1.ConnectorConfig.snowflake:type_name -> helix.foundry.v1.SnowflakeConnectorConfig
-	65,  // 39: helix.foundry.v1.ConnectorConfig.atlassian:type_name -> helix.foundry.v1.AtlassianConnectorConfig
-	66,  // 40: helix.foundry.v1.ConnectorConfig.microsoft365:type_name -> helix.foundry.v1.Microsoft365ConnectorConfig
-	70,  // 41: helix.foundry.v1.ConnectorConfig.sharepoint_server:type_name -> helix.foundry.v1.SharePointServerConnectorConfig
-	67,  // 42: helix.foundry.v1.ConnectorConfig.redshift:type_name -> helix.foundry.v1.RedshiftConnectorConfig
-	73,  // 43: helix.foundry.v1.ConnectorConfig.oracle:type_name -> helix.foundry.v1.OracleConnectorConfig
-	74,  // 44: helix.foundry.v1.Connector.config:type_name -> helix.foundry.v1.ConnectorConfig
-	258, // 45: helix.foundry.v1.Connector.created_at:type_name -> google.protobuf.Timestamp
-	258, // 46: helix.foundry.v1.Connector.updated_at:type_name -> google.protobuf.Timestamp
-	84,  // 47: helix.foundry.v1.Connector.tables:type_name -> helix.foundry.v1.SyncedTable
-	82,  // 48: helix.foundry.v1.Connector.last_sync:type_name -> helix.foundry.v1.ConnectorSync
-	80,  // 49: helix.foundry.v1.Connector.schedule:type_name -> helix.foundry.v1.ConnectorSchedule
-	81,  // 50: helix.foundry.v1.Connector.cdc_status:type_name -> helix.foundry.v1.ConnectorCDCStatus
-	78,  // 51: helix.foundry.v1.Connector.account:type_name -> helix.foundry.v1.ConnectorAccount
-	76,  // 52: helix.foundry.v1.Connector.slack_status:type_name -> helix.foundry.v1.ConnectorSlackStatus
-	1,   // 53: helix.foundry.v1.ConnectorSlackStatus.state:type_name -> helix.foundry.v1.SlackFeedState
-	77,  // 54: helix.foundry.v1.ConnectorSlackStatus.backfill:type_name -> helix.foundry.v1.SlackBackfill
-	258, // 55: helix.foundry.v1.ConnectorSlackStatus.last_event_at:type_name -> google.protobuf.Timestamp
-	258, // 56: helix.foundry.v1.ConnectorSlackStatus.events_limited_at:type_name -> google.protobuf.Timestamp
-	258, // 57: helix.foundry.v1.ConnectorSlackStatus.deleted_at:type_name -> google.protobuf.Timestamp
-	258, // 58: helix.foundry.v1.SlackBackfill.waiting_until:type_name -> google.protobuf.Timestamp
-	2,   // 59: helix.foundry.v1.ConnectorAccount.state:type_name -> helix.foundry.v1.ConnectorAccountState
-	3,   // 60: helix.foundry.v1.ConnectorAccount.broken:type_name -> helix.foundry.v1.ConnectorAccountBroken
-	258, // 61: helix.foundry.v1.ConnectorAccount.broken_at:type_name -> google.protobuf.Timestamp
-	258, // 62: helix.foundry.v1.ConnectorAccount.connected_at:type_name -> google.protobuf.Timestamp
-	4,   // 63: helix.foundry.v1.ConnectorSignIn.status:type_name -> helix.foundry.v1.ConnectorSignInStatus
-	5,   // 64: helix.foundry.v1.ConnectorSignIn.failure:type_name -> helix.foundry.v1.ConnectorSignInFailure
-	258, // 65: helix.foundry.v1.ConnectorSignIn.created_at:type_name -> google.protobuf.Timestamp
-	258, // 66: helix.foundry.v1.ConnectorSignIn.expires_at:type_name -> google.protobuf.Timestamp
-	74,  // 67: helix.foundry.v1.ConnectorSignIn.config:type_name -> helix.foundry.v1.ConnectorConfig
-	258, // 68: helix.foundry.v1.ConnectorSchedule.next_sync_at:type_name -> google.protobuf.Timestamp
-	258, // 69: helix.foundry.v1.ConnectorCDCStatus.last_reset_at:type_name -> google.protobuf.Timestamp
-	6,   // 70: helix.foundry.v1.ConnectorSync.status:type_name -> helix.foundry.v1.ConnectorSyncStatus
-	258, // 71: helix.foundry.v1.ConnectorSync.created_at:type_name -> google.protobuf.Timestamp
-	258, // 72: helix.foundry.v1.ConnectorSync.started_at:type_name -> google.protobuf.Timestamp
-	258, // 73: helix.foundry.v1.ConnectorSync.finished_at:type_name -> google.protobuf.Timestamp
-	258, // 74: helix.foundry.v1.ConnectorSync.next_attempt_at:type_name -> google.protobuf.Timestamp
-	83,  // 75: helix.foundry.v1.ConnectorSync.tables:type_name -> helix.foundry.v1.ConnectorTableChange
-	258, // 76: helix.foundry.v1.SyncedTable.synced_at:type_name -> google.protobuf.Timestamp
-	85,  // 77: helix.foundry.v1.SyncedTable.columns:type_name -> helix.foundry.v1.ConnectorColumn
-	86,  // 78: helix.foundry.v1.SyncedTable.foreign_keys:type_name -> helix.foundry.v1.ConnectorForeignKey
-	258, // 79: helix.foundry.v1.SyncedTable.reconciled_at:type_name -> google.protobuf.Timestamp
-	85,  // 80: helix.foundry.v1.ConnectorTable.columns:type_name -> helix.foundry.v1.ConnectorColumn
-	86,  // 81: helix.foundry.v1.ConnectorTable.foreign_keys:type_name -> helix.foundry.v1.ConnectorForeignKey
-	87,  // 82: helix.foundry.v1.ConnectorDiscovery.tables:type_name -> helix.foundry.v1.ConnectorTable
-	258, // 83: helix.foundry.v1.FoundryEventPiece.occurred_at:type_name -> google.protobuf.Timestamp
-	258, // 84: helix.foundry.v1.FoundryEventBatch.first_at:type_name -> google.protobuf.Timestamp
-	258, // 85: helix.foundry.v1.FoundryEventBatch.last_at:type_name -> google.protobuf.Timestamp
-	258, // 86: helix.foundry.v1.FoundryEventBatch.created_at:type_name -> google.protobuf.Timestamp
-	258, // 87: helix.foundry.v1.FoundryEventSourcePiece.received_at:type_name -> google.protobuf.Timestamp
-	258, // 88: helix.foundry.v1.FoundryEventSourceToken.created_at:type_name -> google.protobuf.Timestamp
-	258, // 89: helix.foundry.v1.FoundryEventSourceToken.revoked_at:type_name -> google.protobuf.Timestamp
-	258, // 90: helix.foundry.v1.FoundryEventSourceToken.last_used_at:type_name -> google.protobuf.Timestamp
-	7,   // 91: helix.foundry.v1.FoundryEventSourcePick.mode:type_name -> helix.foundry.v1.FoundryEventSourceMode
-	259, // 92: helix.foundry.v1.OntologyVersion.definition:type_name -> google.protobuf.Struct
-	8,   // 93: helix.foundry.v1.OntologyVersion.source:type_name -> helix.foundry.v1.OntologySource
-	258, // 94: helix.foundry.v1.OntologyVersion.created_at:type_name -> google.protobuf.Timestamp
-	9,   // 95: helix.foundry.v1.OntologyVersion.format:type_name -> helix.foundry.v1.OntologyFormat
-	97,  // 96: helix.foundry.v1.AgentQuestion.options:type_name -> helix.foundry.v1.AgentQuestionOption
-	97,  // 97: helix.foundry.v1.OntologyGenerationQuestion.options:type_name -> helix.foundry.v1.AgentQuestionOption
-	98,  // 98: helix.foundry.v1.OntologyGenerationQuestion.answer:type_name -> helix.foundry.v1.AgentQuestionAnswer
-	101, // 99: helix.foundry.v1.OntologyEdit.put:type_name -> helix.foundry.v1.OntologyPut
-	102, // 100: helix.foundry.v1.OntologyEdit.remove:type_name -> helix.foundry.v1.OntologyRemove
-	10,  // 101: helix.foundry.v1.OntologyGeneration.status:type_name -> helix.foundry.v1.OntologyGenerationStatus
-	105, // 102: helix.foundry.v1.OntologyGeneration.tables:type_name -> helix.foundry.v1.OntologyGenerationTable
-	258, // 103: helix.foundry.v1.OntologyGeneration.created_at:type_name -> google.protobuf.Timestamp
-	258, // 104: helix.foundry.v1.OntologyGeneration.started_at:type_name -> google.protobuf.Timestamp
-	258, // 105: helix.foundry.v1.OntologyGeneration.finished_at:type_name -> google.protobuf.Timestamp
-	258, // 106: helix.foundry.v1.OntologyGeneration.next_attempt_at:type_name -> google.protobuf.Timestamp
-	103, // 107: helix.foundry.v1.OntologyGeneration.revision:type_name -> helix.foundry.v1.OntologyRevision
-	106, // 108: helix.foundry.v1.OntologyGeneration.documents:type_name -> helix.foundry.v1.OntologyGenerationDocument
-	99,  // 109: helix.foundry.v1.OntologyGeneration.questions:type_name -> helix.foundry.v1.OntologyGenerationQuestion
-	258, // 110: helix.foundry.v1.OntologyGeneration.asked_at:type_name -> google.protobuf.Timestamp
-	258, // 111: helix.foundry.v1.OntologyGeneration.answers_due_at:type_name -> google.protobuf.Timestamp
-	108, // 112: helix.foundry.v1.FoundryCompanyResearch.questions:type_name -> helix.foundry.v1.FoundryResearchQuestion
-	258, // 113: helix.foundry.v1.FoundryCompanyResearch.created_at:type_name -> google.protobuf.Timestamp
-	258, // 114: helix.foundry.v1.FoundryOntology.created_at:type_name -> google.protobuf.Timestamp
-	111, // 115: helix.foundry.v1.FoundryOntology.last_load:type_name -> helix.foundry.v1.FoundryOntologyLastLoad
-	114, // 116: helix.foundry.v1.FoundryOntology.counts:type_name -> helix.foundry.v1.FoundryOntologyCounts
-	112, // 117: helix.foundry.v1.FoundryOntology.current_load:type_name -> helix.foundry.v1.FoundryOntologyCurrentLoad
-	113, // 118: helix.foundry.v1.FoundryOntology.active_job:type_name -> helix.foundry.v1.FoundryOntologyActiveJob
-	258, // 119: helix.foundry.v1.FoundryOntology.refresh_due_at:type_name -> google.protobuf.Timestamp
-	258, // 120: helix.foundry.v1.FoundryOntologyLastLoad.finished_at:type_name -> google.protobuf.Timestamp
-	258, // 121: helix.foundry.v1.FoundryOntologyCurrentLoad.finished_at:type_name -> google.protobuf.Timestamp
-	140, // 122: helix.foundry.v1.FoundryOntologyActiveJob.progress:type_name -> helix.foundry.v1.FoundryGraphJobProgress
-	258, // 123: helix.foundry.v1.FoundryDocument.created_at:type_name -> google.protobuf.Timestamp
-	124, // 124: helix.foundry.v1.FoundryDocument.extraction:type_name -> helix.foundry.v1.FoundryDocumentExtraction
-	119, // 125: helix.foundry.v1.FoundryDocument.ontologies:type_name -> helix.foundry.v1.FoundryDocumentOntology
-	117, // 126: helix.foundry.v1.FoundryDocument.read:type_name -> helix.foundry.v1.FoundryFileRead
-	116, // 127: helix.foundry.v1.FoundryDocument.source:type_name -> helix.foundry.v1.FoundryDocumentSource
-	258, // 128: helix.foundry.v1.FoundryDocumentSource.at:type_name -> google.protobuf.Timestamp
-	11,  // 129: helix.foundry.v1.FoundryFileRead.kind:type_name -> helix.foundry.v1.FoundryReadKind
-	12,  // 130: helix.foundry.v1.FoundryFileRead.state:type_name -> helix.foundry.v1.FoundryFileReadState
-	13,  // 131: helix.foundry.v1.FoundryFileRead.mode:type_name -> helix.foundry.v1.FoundryFileReadMode
-	118, // 132: helix.foundry.v1.FoundryFileRead.error:type_name -> helix.foundry.v1.FoundryFileReadError
-	124, // 133: helix.foundry.v1.FoundryDocumentOntology.extraction:type_name -> helix.foundry.v1.FoundryDocumentExtraction
-	258, // 134: helix.foundry.v1.FoundryDocumentSet.created_at:type_name -> google.protobuf.Timestamp
-	122, // 135: helix.foundry.v1.FoundryDocumentSet.read_by:type_name -> helix.foundry.v1.FoundryDocumentSetReader
-	121, // 136: helix.foundry.v1.FoundryDocumentSet.connector:type_name -> helix.foundry.v1.FoundryDocumentSetConnector
-	14,  // 137: helix.foundry.v1.FoundryDocumentRead.outcome:type_name -> helix.foundry.v1.FoundryDocumentReadOutcome
-	126, // 138: helix.foundry.v1.FoundryDocumentExtraction.error:type_name -> helix.foundry.v1.FoundryExtractionError
-	258, // 139: helix.foundry.v1.FoundryDocumentExtraction.finished_at:type_name -> google.protobuf.Timestamp
-	125, // 140: helix.foundry.v1.FoundryDocumentExtraction.names:type_name -> helix.foundry.v1.FoundryDocumentName
-	254, // 141: helix.foundry.v1.FoundryDocumentUpload.headers:type_name -> helix.foundry.v1.FoundryDocumentUpload.HeadersEntry
-	258, // 142: helix.foundry.v1.FoundryDocumentUpload.expires_at:type_name -> google.protobuf.Timestamp
-	140, // 143: helix.foundry.v1.FoundryGraphJob.progress:type_name -> helix.foundry.v1.FoundryGraphJobProgress
-	258, // 144: helix.foundry.v1.FoundryGraphJob.created_at:type_name -> google.protobuf.Timestamp
-	258, // 145: helix.foundry.v1.FoundryGraphJob.started_at:type_name -> google.protobuf.Timestamp
-	258, // 146: helix.foundry.v1.FoundryGraphJob.finished_at:type_name -> google.protobuf.Timestamp
-	258, // 147: helix.foundry.v1.FoundryLoad.created_at:type_name -> google.protobuf.Timestamp
-	258, // 148: helix.foundry.v1.FoundryLoad.finished_at:type_name -> google.protobuf.Timestamp
-	128, // 149: helix.foundry.v1.FoundryLoad.jobs:type_name -> helix.foundry.v1.FoundryGraphJob
-	133, // 150: helix.foundry.v1.FoundryLoad.enrichment:type_name -> helix.foundry.v1.FoundryLoadEnrichment
-	258, // 151: helix.foundry.v1.FoundryLoad.applied_at:type_name -> google.protobuf.Timestamp
-	132, // 152: helix.foundry.v1.FoundryLoad.sources:type_name -> helix.foundry.v1.FoundryLoadSource
-	131, // 153: helix.foundry.v1.FoundryLoad.document_sets:type_name -> helix.foundry.v1.FoundryLoadDocumentSet
-	130, // 154: helix.foundry.v1.FoundryLoad.unread:type_name -> helix.foundry.v1.FoundryLoadUnread
-	258, // 155: helix.foundry.v1.FoundryLoadUnread.reread_at:type_name -> google.protobuf.Timestamp
-	258, // 156: helix.foundry.v1.FoundryLoadSource.synced_at:type_name -> google.protobuf.Timestamp
-	258, // 157: helix.foundry.v1.FoundryLoadEnrichment.published_at:type_name -> google.protobuf.Timestamp
-	15,  // 158: helix.foundry.v1.FoundryEnrichment.availability:type_name -> helix.foundry.v1.FoundryEnrichmentAvailability
-	258, // 159: helix.foundry.v1.FoundryEnrichment.cap_resets_at:type_name -> google.protobuf.Timestamp
-	258, // 160: helix.foundry.v1.FoundryEnrichment.enabled_at:type_name -> google.protobuf.Timestamp
-	258, // 161: helix.foundry.v1.FoundryQuestion.created_at:type_name -> google.protobuf.Timestamp
-	258, // 162: helix.foundry.v1.FoundryQuestion.started_at:type_name -> google.protobuf.Timestamp
-	258, // 163: helix.foundry.v1.FoundryQuestion.finished_at:type_name -> google.protobuf.Timestamp
-	16,  // 164: helix.foundry.v1.FoundryUsageEntry.task:type_name -> helix.foundry.v1.FoundryUsageTask
-	258, // 165: helix.foundry.v1.FoundryUsage.month_start:type_name -> google.protobuf.Timestamp
-	258, // 166: helix.foundry.v1.FoundryUsage.resets_at:type_name -> google.protobuf.Timestamp
-	137, // 167: helix.foundry.v1.FoundryUsage.tasks:type_name -> helix.foundry.v1.FoundryUsageEntry
-	258, // 168: helix.foundry.v1.FoundryQuestionEvent.created_at:type_name -> google.protobuf.Timestamp
-	17,  // 169: helix.foundry.v1.FoundryReview.settle:type_name -> helix.foundry.v1.FoundryReviewSettle
-	143, // 170: helix.foundry.v1.FoundryReview.span:type_name -> helix.foundry.v1.FoundryReviewSpan
-	144, // 171: helix.foundry.v1.FoundryReview.values:type_name -> helix.foundry.v1.FoundryReviewValue
-	142, // 172: helix.foundry.v1.FoundryReview.entities:type_name -> helix.foundry.v1.FoundryReviewEntity
-	149, // 173: helix.foundry.v1.FoundryReviewChoice.resolve:type_name -> helix.foundry.v1.FoundryResolveChoice
-	148, // 174: helix.foundry.v1.FoundryReviewChoice.prop:type_name -> helix.foundry.v1.FoundryPropValue
-	146, // 175: helix.foundry.v1.FoundryReviewChoice.release:type_name -> helix.foundry.v1.FoundryReleaseChoice
-	147, // 176: helix.foundry.v1.FoundryReviewChoice.reject:type_name -> helix.foundry.v1.FoundryRejectChoice
-	260, // 177: helix.foundry.v1.FoundryPropValue.null:type_name -> google.protobuf.NullValue
-	258, // 178: helix.foundry.v1.FoundryDecisionApplied.at:type_name -> google.protobuf.Timestamp
-	148, // 179: helix.foundry.v1.FoundryReviewDecision.value:type_name -> helix.foundry.v1.FoundryPropValue
-	258, // 180: helix.foundry.v1.FoundryReviewDecision.decided_at:type_name -> google.protobuf.Timestamp
-	150, // 181: helix.foundry.v1.FoundryReviewDecision.applied:type_name -> helix.foundry.v1.FoundryDecisionApplied
-	258, // 182: helix.foundry.v1.FoundryReviewLabel.decided_at:type_name -> google.protobuf.Timestamp
-	18,  // 183: helix.foundry.v1.FoundryReviewCard.lane:type_name -> helix.foundry.v1.FoundryReviewLane
-	157, // 184: helix.foundry.v1.FoundryReviewCard.name:type_name -> helix.foundry.v1.FoundryReviewNameCard
-	158, // 185: helix.foundry.v1.FoundryReviewCard.claim:type_name -> helix.foundry.v1.FoundryReviewClaimCard
-	159, // 186: helix.foundry.v1.FoundryReviewCard.value:type_name -> helix.foundry.v1.FoundryReviewValueCard
-	155, // 187: helix.foundry.v1.FoundryReviewCard.model_advice:type_name -> helix.foundry.v1.FoundryReviewModelAdvice
-	145, // 188: helix.foundry.v1.FoundryReviewModelAdvice.choice:type_name -> helix.foundry.v1.FoundryReviewChoice
-	156, // 189: helix.foundry.v1.FoundryReviewModelAdvice.cites:type_name -> helix.foundry.v1.FoundryReviewCite
-	145, // 190: helix.foundry.v1.FoundryReviewModelAdvice.offered:type_name -> helix.foundry.v1.FoundryReviewChoice
-	143, // 191: helix.foundry.v1.FoundryReviewCite.span:type_name -> helix.foundry.v1.FoundryReviewSpan
-	158, // 192: helix.foundry.v1.FoundryReviewNameCard.held:type_name -> helix.foundry.v1.FoundryReviewClaimCard
-	151, // 193: helix.foundry.v1.FoundryReviewClaimCard.decisions:type_name -> helix.foundry.v1.FoundryReviewDecision
-	151, // 194: helix.foundry.v1.FoundryReviewNameDecisions.newest:type_name -> helix.foundry.v1.FoundryReviewDecision
-	255, // 195: helix.foundry.v1.FoundryReviewPrecision.bands:type_name -> helix.foundry.v1.FoundryReviewPrecision.Band
-	143, // 196: helix.foundry.v1.FoundryReviewDraw.span:type_name -> helix.foundry.v1.FoundryReviewSpan
-	163, // 197: helix.foundry.v1.FoundryReviewDraw.held:type_name -> helix.foundry.v1.FoundryReviewHeldDraw
-	164, // 198: helix.foundry.v1.FoundryReviewDraw.quote:type_name -> helix.foundry.v1.FoundryReviewQuoteDraw
-	151, // 199: helix.foundry.v1.FoundryReviewRecheck.decision:type_name -> helix.foundry.v1.FoundryReviewDecision
-	152, // 200: helix.foundry.v1.FoundryReviewRecheck.label:type_name -> helix.foundry.v1.FoundryReviewLabel
-	167, // 201: helix.foundry.v1.FoundryAIProvider.anthropic:type_name -> helix.foundry.v1.FoundryAIAnthropic
-	168, // 202: helix.foundry.v1.FoundryAIProvider.openai:type_name -> helix.foundry.v1.FoundryAIOpenAI
-	169, // 203: helix.foundry.v1.FoundryAIProvider.azure_openai:type_name -> helix.foundry.v1.FoundryAIAzureOpenAI
-	170, // 204: helix.foundry.v1.FoundryAIProvider.bedrock:type_name -> helix.foundry.v1.FoundryAIBedrock
-	172, // 205: helix.foundry.v1.FoundryAIProvider.ollama:type_name -> helix.foundry.v1.FoundryAIOllama
-	173, // 206: helix.foundry.v1.FoundryAIProvider.openai_compatible:type_name -> helix.foundry.v1.FoundryAICompatible
-	171, // 207: helix.foundry.v1.FoundryAIProvider.cohere:type_name -> helix.foundry.v1.FoundryAICohere
-	21,  // 208: helix.foundry.v1.FoundryAICompatible.api:type_name -> helix.foundry.v1.FoundryAICompatAPI
-	261, // 209: helix.foundry.v1.FoundryAIModel.table:type_name -> google.protobuf.Empty
-	175, // 210: helix.foundry.v1.FoundryAIModel.rates:type_name -> helix.foundry.v1.FoundryAIRates
-	261, // 211: helix.foundry.v1.FoundryAIModel.free:type_name -> google.protobuf.Empty
-	174, // 212: helix.foundry.v1.FoundryAIModels.draft:type_name -> helix.foundry.v1.FoundryAIModel
-	174, // 213: helix.foundry.v1.FoundryAIModels.ask:type_name -> helix.foundry.v1.FoundryAIModel
-	174, // 214: helix.foundry.v1.FoundryAIModels.extract:type_name -> helix.foundry.v1.FoundryAIModel
-	174, // 215: helix.foundry.v1.FoundryAIModels.verify:type_name -> helix.foundry.v1.FoundryAIModel
-	20,  // 216: helix.foundry.v1.FoundryAIConfig.kind:type_name -> helix.foundry.v1.FoundryAIKind
-	166, // 217: helix.foundry.v1.FoundryAIConfig.provider:type_name -> helix.foundry.v1.FoundryAIProvider
-	176, // 218: helix.foundry.v1.FoundryAIConfig.models:type_name -> helix.foundry.v1.FoundryAIModels
-	22,  // 219: helix.foundry.v1.FoundryAIConfig.probe_state:type_name -> helix.foundry.v1.FoundryAIProbeState
-	258, // 220: helix.foundry.v1.FoundryAIConfig.created_at:type_name -> google.protobuf.Timestamp
-	23,  // 221: helix.foundry.v1.FoundryAIConfig.assistant_check:type_name -> helix.foundry.v1.FoundryAIAssistantCheck
-	20,  // 222: helix.foundry.v1.FoundryAIDefault.kind:type_name -> helix.foundry.v1.FoundryAIKind
-	176, // 223: helix.foundry.v1.FoundryAIDefault.models:type_name -> helix.foundry.v1.FoundryAIModels
-	20,  // 224: helix.foundry.v1.FoundryAIOffer.kind:type_name -> helix.foundry.v1.FoundryAIKind
-	176, // 225: helix.foundry.v1.FoundryAIOffer.suggested:type_name -> helix.foundry.v1.FoundryAIModels
-	24,  // 226: helix.foundry.v1.FoundryAIOffer.key:type_name -> helix.foundry.v1.FoundryAIKey
-	177, // 227: helix.foundry.v1.FoundryAI.active:type_name -> helix.foundry.v1.FoundryAIConfig
-	178, // 228: helix.foundry.v1.FoundryAI.default:type_name -> helix.foundry.v1.FoundryAIDefault
-	177, // 229: helix.foundry.v1.FoundryAI.pending:type_name -> helix.foundry.v1.FoundryAIConfig
-	177, // 230: helix.foundry.v1.FoundryAI.last_failed:type_name -> helix.foundry.v1.FoundryAIConfig
-	179, // 231: helix.foundry.v1.FoundryAI.offered:type_name -> helix.foundry.v1.FoundryAIOffer
-	181, // 232: helix.foundry.v1.FoundryAI.detected:type_name -> helix.foundry.v1.FoundryAIDetected
-	258, // 233: helix.foundry.v1.FoundryAIDetected.detected_at:type_name -> google.protobuf.Timestamp
-	183, // 234: helix.foundry.v1.FoundryOllamaServer.models:type_name -> helix.foundry.v1.FoundryOllamaModel
-	36,  // 235: helix.foundry.v1.FoundryPrincipal.kind:type_name -> helix.foundry.v1.FoundryPrincipal.Kind
-	37,  // 236: helix.foundry.v1.FoundryAccessTarget.kind:type_name -> helix.foundry.v1.FoundryAccessTarget.Kind
-	184, // 237: helix.foundry.v1.FoundryAccessGrant.principal:type_name -> helix.foundry.v1.FoundryPrincipal
-	185, // 238: helix.foundry.v1.FoundryAccessGrant.target:type_name -> helix.foundry.v1.FoundryAccessTarget
-	258, // 239: helix.foundry.v1.FoundryAccessGrant.created_at:type_name -> google.protobuf.Timestamp
-	256, // 240: helix.foundry.v1.FoundryLoadAccessInputs.tables:type_name -> helix.foundry.v1.FoundryLoadAccessInputs.Table
-	257, // 241: helix.foundry.v1.FoundryLoadAccessInputs.document_sets:type_name -> helix.foundry.v1.FoundryLoadAccessInputs.DocumentSet
-	187, // 242: helix.foundry.v1.FoundryOntologyAccess.inputs:type_name -> helix.foundry.v1.FoundryLoadAccessInputs
-	184, // 243: helix.foundry.v1.FoundryOntologyAccess.readers:type_name -> helix.foundry.v1.FoundryPrincipal
-	184, // 244: helix.foundry.v1.FoundryOntologyAccess.partial_readers:type_name -> helix.foundry.v1.FoundryPrincipal
-	184, // 245: helix.foundry.v1.FoundryAccessLoss.principal:type_name -> helix.foundry.v1.FoundryPrincipal
-	258, // 246: helix.foundry.v1.FoundryTeam.created_at:type_name -> google.protobuf.Timestamp
-	191, // 247: helix.foundry.v1.FoundryTeam.directory:type_name -> helix.foundry.v1.FoundryTeamDirectory
-	193, // 248: helix.foundry.v1.FoundryHealFinding.state:type_name -> helix.foundry.v1.FoundryHealFindingState
-	195, // 249: helix.foundry.v1.FoundryHealFindingState.open:type_name -> helix.foundry.v1.FoundryHealOpen
-	196, // 250: helix.foundry.v1.FoundryHealFindingState.covered:type_name -> helix.foundry.v1.FoundryHealVersion
-	196, // 251: helix.foundry.v1.FoundryHealFindingState.moving:type_name -> helix.foundry.v1.FoundryHealVersion
-	197, // 252: helix.foundry.v1.FoundryHealFindingState.moved:type_name -> helix.foundry.v1.FoundryHealMoved
-	198, // 253: helix.foundry.v1.FoundryHealFindingState.needs_load:type_name -> helix.foundry.v1.FoundryHealNeedsLoad
-	194, // 254: helix.foundry.v1.FoundryHealFindingState.applying:type_name -> helix.foundry.v1.FoundryHealFill
-	194, // 255: helix.foundry.v1.FoundryHealFindingState.fixed:type_name -> helix.foundry.v1.FoundryHealFill
-	194, // 256: helix.foundry.v1.FoundryHealFindingState.stopped:type_name -> helix.foundry.v1.FoundryHealFill
-	258, // 257: helix.foundry.v1.FoundryHealFill.paused_until:type_name -> google.protobuf.Timestamp
-	199, // 258: helix.foundry.v1.FoundryHealNeedsLoad.why:type_name -> helix.foundry.v1.FoundryFoldWhy
-	258, // 259: helix.foundry.v1.FoundryHealRun.started_at:type_name -> google.protobuf.Timestamp
-	258, // 260: helix.foundry.v1.FoundryHealRun.finished_at:type_name -> google.protobuf.Timestamp
-	258, // 261: helix.foundry.v1.FoundryWorkflow.created_at:type_name -> google.protobuf.Timestamp
-	258, // 262: helix.foundry.v1.FoundryWorkflow.last_run_at:type_name -> google.protobuf.Timestamp
-	205, // 263: helix.foundry.v1.FoundryWorkflow.verdicts:type_name -> helix.foundry.v1.FoundryWorkflowVerdictCount
-	202, // 264: helix.foundry.v1.FoundryWorkflow.automation:type_name -> helix.foundry.v1.FoundryWorkflowAutomation
-	258, // 265: helix.foundry.v1.FoundryWorkflowRun.started_at:type_name -> google.protobuf.Timestamp
-	258, // 266: helix.foundry.v1.FoundryWorkflowRun.finished_at:type_name -> google.protobuf.Timestamp
-	213, // 267: helix.foundry.v1.FoundryWorkflowRun.counts:type_name -> helix.foundry.v1.FoundryWorkflowRunCounts
-	204, // 268: helix.foundry.v1.FoundryWorkflowRun.assessment:type_name -> helix.foundry.v1.FoundryWorkflowAssessment
-	258, // 269: helix.foundry.v1.FoundryWorkflowAssessment.queued_at:type_name -> google.protobuf.Timestamp
-	258, // 270: helix.foundry.v1.FoundryWorkflowAssessment.finished_at:type_name -> google.protobuf.Timestamp
-	207, // 271: helix.foundry.v1.FoundryWorkflowInsights.totals:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
-	207, // 272: helix.foundry.v1.FoundryWorkflowInsights.previous:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
-	209, // 273: helix.foundry.v1.FoundryWorkflowInsights.series:type_name -> helix.foundry.v1.FoundryWorkflowInsightDay
-	210, // 274: helix.foundry.v1.FoundryWorkflowInsights.funnel:type_name -> helix.foundry.v1.FoundryWorkflowInsightFunnel
-	211, // 275: helix.foundry.v1.FoundryWorkflowInsights.gaps:type_name -> helix.foundry.v1.FoundryWorkflowInsightIssue
-	211, // 276: helix.foundry.v1.FoundryWorkflowInsights.suggestions:type_name -> helix.foundry.v1.FoundryWorkflowInsightIssue
-	212, // 277: helix.foundry.v1.FoundryWorkflowInsights.agents:type_name -> helix.foundry.v1.FoundryWorkflowInsightSegment
-	212, // 278: helix.foundry.v1.FoundryWorkflowInsights.workflows:type_name -> helix.foundry.v1.FoundryWorkflowInsightSegment
-	205, // 279: helix.foundry.v1.FoundryWorkflowInsightTotals.verdicts:type_name -> helix.foundry.v1.FoundryWorkflowVerdictCount
-	208, // 280: helix.foundry.v1.FoundryWorkflowInsightTotals.gap_kinds:type_name -> helix.foundry.v1.FoundryWorkflowGapCount
-	207, // 281: helix.foundry.v1.FoundryWorkflowInsightDay.totals:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
-	258, // 282: helix.foundry.v1.FoundryWorkflowInsightIssue.last_at:type_name -> google.protobuf.Timestamp
-	184, // 283: helix.foundry.v1.FoundryWorkflowInsightSegment.principal:type_name -> helix.foundry.v1.FoundryPrincipal
-	207, // 284: helix.foundry.v1.FoundryWorkflowInsightSegment.totals:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
-	258, // 285: helix.foundry.v1.FoundryWorkflowInsightSegment.last_run_at:type_name -> google.protobuf.Timestamp
-	202, // 286: helix.foundry.v1.FoundryWorkflowInsightSegment.automation:type_name -> helix.foundry.v1.FoundryWorkflowAutomation
-	258, // 287: helix.foundry.v1.FoundryWorkflowAccess.at:type_name -> google.protobuf.Timestamp
-	215, // 288: helix.foundry.v1.FoundryWorkflowAccess.read:type_name -> helix.foundry.v1.FoundryWorkflowRead
-	216, // 289: helix.foundry.v1.FoundryWorkflowAccess.question:type_name -> helix.foundry.v1.FoundryWorkflowQuestion
-	217, // 290: helix.foundry.v1.FoundryWorkflowAccess.send:type_name -> helix.foundry.v1.FoundryWorkflowSend
-	218, // 291: helix.foundry.v1.FoundryWorkflowAccess.upload:type_name -> helix.foundry.v1.FoundryWorkflowUpload
-	258, // 292: helix.foundry.v1.FoundryAgentThread.created_at:type_name -> google.protobuf.Timestamp
-	258, // 293: helix.foundry.v1.FoundryAgentThread.updated_at:type_name -> google.protobuf.Timestamp
-	25,  // 294: helix.foundry.v1.FoundryAgentThread.surface:type_name -> helix.foundry.v1.FoundryAgentSurface
-	222, // 295: helix.foundry.v1.FoundryAgentRuntime.hosts:type_name -> helix.foundry.v1.FoundryAgentHost
-	258, // 296: helix.foundry.v1.FoundryAgentRuntime.codex_confirmed_at:type_name -> google.protobuf.Timestamp
-	258, // 297: helix.foundry.v1.FoundryAgentHost.created_at:type_name -> google.protobuf.Timestamp
-	258, // 298: helix.foundry.v1.FoundryAgentHost.last_seen_at:type_name -> google.protobuf.Timestamp
-	258, // 299: helix.foundry.v1.FoundryAgentHost.revoked_at:type_name -> google.protobuf.Timestamp
-	223, // 300: helix.foundry.v1.FoundryAgentHost.accounts:type_name -> helix.foundry.v1.FoundryAgentHostAccount
-	219, // 301: helix.foundry.v1.FoundryAgentTurn.page_context:type_name -> helix.foundry.v1.FoundryAgentPageContext
-	258, // 302: helix.foundry.v1.FoundryAgentTurn.created_at:type_name -> google.protobuf.Timestamp
-	258, // 303: helix.foundry.v1.FoundryAgentTurn.started_at:type_name -> google.protobuf.Timestamp
-	258, // 304: helix.foundry.v1.FoundryAgentTurn.finished_at:type_name -> google.protobuf.Timestamp
-	225, // 305: helix.foundry.v1.FoundryAgentTurn.asked:type_name -> helix.foundry.v1.FoundryAgentAsked
-	227, // 306: helix.foundry.v1.FoundryAgentTurn.answers:type_name -> helix.foundry.v1.FoundryAgentAnswers
-	25,  // 307: helix.foundry.v1.FoundryAgentTurn.surface:type_name -> helix.foundry.v1.FoundryAgentSurface
-	96,  // 308: helix.foundry.v1.FoundryAgentAsked.questions:type_name -> helix.foundry.v1.AgentQuestion
-	226, // 309: helix.foundry.v1.FoundryAgentAsked.generation:type_name -> helix.foundry.v1.FoundryAgentAskedGeneration
-	98,  // 310: helix.foundry.v1.FoundryAgentAnswers.answers:type_name -> helix.foundry.v1.AgentQuestionAnswer
-	258, // 311: helix.foundry.v1.FoundryAgentEvent.created_at:type_name -> google.protobuf.Timestamp
-	258, // 312: helix.foundry.v1.FoundryAgentAction.expires_at:type_name -> google.protobuf.Timestamp
-	258, // 313: helix.foundry.v1.FoundryAgentAction.decided_at:type_name -> google.protobuf.Timestamp
-	258, // 314: helix.foundry.v1.FoundryAgentAction.created_at:type_name -> google.protobuf.Timestamp
-	258, // 315: helix.foundry.v1.FoundryDashboard.pinned_at:type_name -> google.protobuf.Timestamp
-	258, // 316: helix.foundry.v1.FoundryDashboard.created_at:type_name -> google.protobuf.Timestamp
-	258, // 317: helix.foundry.v1.FoundryDashboard.updated_at:type_name -> google.protobuf.Timestamp
-	232, // 318: helix.foundry.v1.FoundryDashboard.share:type_name -> helix.foundry.v1.FoundryDashboardShare
-	26,  // 319: helix.foundry.v1.FoundryDashboard.publish_block:type_name -> helix.foundry.v1.FoundryDashboardPublishBlock
-	258, // 320: helix.foundry.v1.FoundryDashboardSettings.updated_at:type_name -> google.protobuf.Timestamp
-	258, // 321: helix.foundry.v1.FoundryDashboardShare.published_at:type_name -> google.protobuf.Timestamp
-	258, // 322: helix.foundry.v1.FoundryDashboardShare.first_published_at:type_name -> google.protobuf.Timestamp
-	258, // 323: helix.foundry.v1.FoundryDashboardShare.expires_at:type_name -> google.protobuf.Timestamp
-	27,  // 324: helix.foundry.v1.FoundryDashboardShare.status:type_name -> helix.foundry.v1.FoundryDashboardShareStatus
-	30,  // 325: helix.foundry.v1.FoundryAutomationSuggestion.icon:type_name -> helix.foundry.v1.FoundryAutomationSuggestionIcon
-	29,  // 326: helix.foundry.v1.FoundryAutomationSuggestion.kind:type_name -> helix.foundry.v1.FoundryAutomationSuggestionKind
-	31,  // 327: helix.foundry.v1.FoundryAutomationSuggestion.source:type_name -> helix.foundry.v1.FoundryAutomationSuggestionSource
-	258, // 328: helix.foundry.v1.FoundryAutomation.paused_at:type_name -> google.protobuf.Timestamp
-	258, // 329: helix.foundry.v1.FoundryAutomation.approved_at:type_name -> google.protobuf.Timestamp
-	258, // 330: helix.foundry.v1.FoundryAutomation.next_run_at:type_name -> google.protobuf.Timestamp
-	258, // 331: helix.foundry.v1.FoundryAutomation.backoff_until:type_name -> google.protobuf.Timestamp
-	239, // 332: helix.foundry.v1.FoundryAutomation.last_run:type_name -> helix.foundry.v1.FoundryAutomationRun
-	258, // 333: helix.foundry.v1.FoundryAutomation.created_at:type_name -> google.protobuf.Timestamp
-	258, // 334: helix.foundry.v1.FoundryAutomation.updated_at:type_name -> google.protobuf.Timestamp
-	258, // 335: helix.foundry.v1.FoundryAutomation.last_failed_at:type_name -> google.protobuf.Timestamp
-	236, // 336: helix.foundry.v1.FoundryAutomation.stats:type_name -> helix.foundry.v1.FoundryAutomationRunCounts
-	235, // 337: helix.foundry.v1.FoundryAutomation.ontologies:type_name -> helix.foundry.v1.FoundryAutomationOntology
-	258, // 338: helix.foundry.v1.FoundryAutomationOntology.last_run_at:type_name -> google.protobuf.Timestamp
-	205, // 339: helix.foundry.v1.FoundryAutomationOntology.verdicts:type_name -> helix.foundry.v1.FoundryWorkflowVerdictCount
-	258, // 340: helix.foundry.v1.FoundryAutomationOntology.untracked_at:type_name -> google.protobuf.Timestamp
-	236, // 341: helix.foundry.v1.FoundryAutomationRunSummary.totals:type_name -> helix.foundry.v1.FoundryAutomationRunCounts
-	237, // 342: helix.foundry.v1.FoundryAutomationRunSummary.by_day:type_name -> helix.foundry.v1.FoundryAutomationRunDay
-	258, // 343: helix.foundry.v1.FoundryAutomationRun.created_at:type_name -> google.protobuf.Timestamp
-	258, // 344: helix.foundry.v1.FoundryAutomationRun.started_at:type_name -> google.protobuf.Timestamp
-	258, // 345: helix.foundry.v1.FoundryAutomationRun.finished_at:type_name -> google.protobuf.Timestamp
-	241, // 346: helix.foundry.v1.FoundryAutomationRun.nodes:type_name -> helix.foundry.v1.FoundryAutomationRunNode
-	240, // 347: helix.foundry.v1.FoundryAutomationRun.ontologies:type_name -> helix.foundry.v1.FoundryAutomationRunOntology
-	258, // 348: helix.foundry.v1.FoundryAutomationRunNode.started_at:type_name -> google.protobuf.Timestamp
-	258, // 349: helix.foundry.v1.FoundryAutomationRunNode.finished_at:type_name -> google.protobuf.Timestamp
-	243, // 350: helix.foundry.v1.FoundrySlack.install:type_name -> helix.foundry.v1.FoundrySlackInstall
-	245, // 351: helix.foundry.v1.FoundrySlack.my_link:type_name -> helix.foundry.v1.FoundrySlackLink
-	258, // 352: helix.foundry.v1.FoundrySlackInstall.created_at:type_name -> google.protobuf.Timestamp
-	258, // 353: helix.foundry.v1.FoundrySlackInstall.updated_at:type_name -> google.protobuf.Timestamp
-	258, // 354: helix.foundry.v1.FoundrySlackInstall.events_limited_at:type_name -> google.protobuf.Timestamp
-	32,  // 355: helix.foundry.v1.FoundrySlackInstall.identity_mode:type_name -> helix.foundry.v1.FoundrySlackIdentityMode
-	244, // 356: helix.foundry.v1.FoundrySlackInstall.bot:type_name -> helix.foundry.v1.FoundrySlackBot
-	33,  // 357: helix.foundry.v1.FoundrySlackBot.scope:type_name -> helix.foundry.v1.FoundrySlackBotScope
-	258, // 358: helix.foundry.v1.FoundrySlackLink.created_at:type_name -> google.protobuf.Timestamp
-	34,  // 359: helix.foundry.v1.FoundrySlackLink.access:type_name -> helix.foundry.v1.FoundrySlackLinkAccess
-	258, // 360: helix.foundry.v1.FoundrySlackAccessRequest.created_at:type_name -> google.protobuf.Timestamp
-	258, // 361: helix.foundry.v1.FoundryRelay.linked_at:type_name -> google.protobuf.Timestamp
-	258, // 362: helix.foundry.v1.FoundryRelay.last_ok_at:type_name -> google.protobuf.Timestamp
-	258, // 363: helix.foundry.v1.FoundryRelayLink.created_at:type_name -> google.protobuf.Timestamp
-	258, // 364: helix.foundry.v1.FoundryRelayLink.last_seen_at:type_name -> google.protobuf.Timestamp
-	249, // 365: helix.foundry.v1.FoundryRelayLink.installs:type_name -> helix.foundry.v1.FoundryRelayLinkInstall
-	258, // 366: helix.foundry.v1.FoundryRelayLinkInstall.created_at:type_name -> google.protobuf.Timestamp
-	367, // [367:367] is the sub-list for method output_type
-	367, // [367:367] is the sub-list for method input_type
-	367, // [367:367] is the sub-list for extension type_name
-	367, // [367:367] is the sub-list for extension extendee
-	0,   // [0:367] is the sub-list for field type_name
+	255, // 17: helix.foundry.v1.RedshiftConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.RedshiftConnectorConfig.CursorColumnsEntry
+	72,  // 18: helix.foundry.v1.DatabricksConnectorConfig.oauth:type_name -> helix.foundry.v1.DatabricksOAuth
+	73,  // 19: helix.foundry.v1.DatabricksConnectorConfig.token:type_name -> helix.foundry.v1.DatabricksTokenAuth
+	256, // 20: helix.foundry.v1.DatabricksConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.DatabricksConnectorConfig.CursorColumnsEntry
+	75,  // 21: helix.foundry.v1.EventsConnectorConfig.fields:type_name -> helix.foundry.v1.EventSourceField
+	257, // 22: helix.foundry.v1.OracleConnectorConfig.cursor_columns:type_name -> helix.foundry.v1.OracleConnectorConfig.CursorColumnsEntry
+	48,  // 23: helix.foundry.v1.ConnectorConfig.stripe:type_name -> helix.foundry.v1.StripeConnectorConfig
+	49,  // 24: helix.foundry.v1.ConnectorConfig.workos:type_name -> helix.foundry.v1.WorkOSConnectorConfig
+	50,  // 25: helix.foundry.v1.ConnectorConfig.posthog:type_name -> helix.foundry.v1.PostHogConnectorConfig
+	51,  // 26: helix.foundry.v1.ConnectorConfig.postgres:type_name -> helix.foundry.v1.DatabaseConnectorConfig
+	51,  // 27: helix.foundry.v1.ConnectorConfig.mysql:type_name -> helix.foundry.v1.DatabaseConnectorConfig
+	45,  // 28: helix.foundry.v1.ConnectorConfig.s3:type_name -> helix.foundry.v1.S3ConnectorConfig
+	53,  // 29: helix.foundry.v1.ConnectorConfig.github:type_name -> helix.foundry.v1.GitHubConnectorConfig
+	54,  // 30: helix.foundry.v1.ConnectorConfig.linear:type_name -> helix.foundry.v1.LinearConnectorConfig
+	55,  // 31: helix.foundry.v1.ConnectorConfig.calcom:type_name -> helix.foundry.v1.CalcomConnectorConfig
+	56,  // 32: helix.foundry.v1.ConnectorConfig.granola:type_name -> helix.foundry.v1.GranolaConnectorConfig
+	74,  // 33: helix.foundry.v1.ConnectorConfig.events:type_name -> helix.foundry.v1.EventsConnectorConfig
+	57,  // 34: helix.foundry.v1.ConnectorConfig.slack:type_name -> helix.foundry.v1.SlackConnectorConfig
+	59,  // 35: helix.foundry.v1.ConnectorConfig.notion:type_name -> helix.foundry.v1.NotionConnectorConfig
+	60,  // 36: helix.foundry.v1.ConnectorConfig.google:type_name -> helix.foundry.v1.GoogleWorkspaceConnectorConfig
+	61,  // 37: helix.foundry.v1.ConnectorConfig.databuddy:type_name -> helix.foundry.v1.DatabuddyConnectorConfig
+	62,  // 38: helix.foundry.v1.ConnectorConfig.attio:type_name -> helix.foundry.v1.AttioConnectorConfig
+	51,  // 39: helix.foundry.v1.ConnectorConfig.sqlserver:type_name -> helix.foundry.v1.DatabaseConnectorConfig
+	64,  // 40: helix.foundry.v1.ConnectorConfig.salesforce:type_name -> helix.foundry.v1.SalesforceConnectorConfig
+	63,  // 41: helix.foundry.v1.ConnectorConfig.snowflake:type_name -> helix.foundry.v1.SnowflakeConnectorConfig
+	65,  // 42: helix.foundry.v1.ConnectorConfig.atlassian:type_name -> helix.foundry.v1.AtlassianConnectorConfig
+	66,  // 43: helix.foundry.v1.ConnectorConfig.microsoft365:type_name -> helix.foundry.v1.Microsoft365ConnectorConfig
+	70,  // 44: helix.foundry.v1.ConnectorConfig.sharepoint_server:type_name -> helix.foundry.v1.SharePointServerConnectorConfig
+	67,  // 45: helix.foundry.v1.ConnectorConfig.redshift:type_name -> helix.foundry.v1.RedshiftConnectorConfig
+	76,  // 46: helix.foundry.v1.ConnectorConfig.oracle:type_name -> helix.foundry.v1.OracleConnectorConfig
+	71,  // 47: helix.foundry.v1.ConnectorConfig.databricks:type_name -> helix.foundry.v1.DatabricksConnectorConfig
+	77,  // 48: helix.foundry.v1.Connector.config:type_name -> helix.foundry.v1.ConnectorConfig
+	262, // 49: helix.foundry.v1.Connector.created_at:type_name -> google.protobuf.Timestamp
+	262, // 50: helix.foundry.v1.Connector.updated_at:type_name -> google.protobuf.Timestamp
+	87,  // 51: helix.foundry.v1.Connector.tables:type_name -> helix.foundry.v1.SyncedTable
+	85,  // 52: helix.foundry.v1.Connector.last_sync:type_name -> helix.foundry.v1.ConnectorSync
+	83,  // 53: helix.foundry.v1.Connector.schedule:type_name -> helix.foundry.v1.ConnectorSchedule
+	84,  // 54: helix.foundry.v1.Connector.cdc_status:type_name -> helix.foundry.v1.ConnectorCDCStatus
+	81,  // 55: helix.foundry.v1.Connector.account:type_name -> helix.foundry.v1.ConnectorAccount
+	79,  // 56: helix.foundry.v1.Connector.slack_status:type_name -> helix.foundry.v1.ConnectorSlackStatus
+	1,   // 57: helix.foundry.v1.ConnectorSlackStatus.state:type_name -> helix.foundry.v1.SlackFeedState
+	80,  // 58: helix.foundry.v1.ConnectorSlackStatus.backfill:type_name -> helix.foundry.v1.SlackBackfill
+	262, // 59: helix.foundry.v1.ConnectorSlackStatus.last_event_at:type_name -> google.protobuf.Timestamp
+	262, // 60: helix.foundry.v1.ConnectorSlackStatus.events_limited_at:type_name -> google.protobuf.Timestamp
+	262, // 61: helix.foundry.v1.ConnectorSlackStatus.deleted_at:type_name -> google.protobuf.Timestamp
+	262, // 62: helix.foundry.v1.SlackBackfill.waiting_until:type_name -> google.protobuf.Timestamp
+	2,   // 63: helix.foundry.v1.ConnectorAccount.state:type_name -> helix.foundry.v1.ConnectorAccountState
+	3,   // 64: helix.foundry.v1.ConnectorAccount.broken:type_name -> helix.foundry.v1.ConnectorAccountBroken
+	262, // 65: helix.foundry.v1.ConnectorAccount.broken_at:type_name -> google.protobuf.Timestamp
+	262, // 66: helix.foundry.v1.ConnectorAccount.connected_at:type_name -> google.protobuf.Timestamp
+	4,   // 67: helix.foundry.v1.ConnectorSignIn.status:type_name -> helix.foundry.v1.ConnectorSignInStatus
+	5,   // 68: helix.foundry.v1.ConnectorSignIn.failure:type_name -> helix.foundry.v1.ConnectorSignInFailure
+	262, // 69: helix.foundry.v1.ConnectorSignIn.created_at:type_name -> google.protobuf.Timestamp
+	262, // 70: helix.foundry.v1.ConnectorSignIn.expires_at:type_name -> google.protobuf.Timestamp
+	77,  // 71: helix.foundry.v1.ConnectorSignIn.config:type_name -> helix.foundry.v1.ConnectorConfig
+	262, // 72: helix.foundry.v1.ConnectorSchedule.next_sync_at:type_name -> google.protobuf.Timestamp
+	262, // 73: helix.foundry.v1.ConnectorCDCStatus.last_reset_at:type_name -> google.protobuf.Timestamp
+	6,   // 74: helix.foundry.v1.ConnectorSync.status:type_name -> helix.foundry.v1.ConnectorSyncStatus
+	262, // 75: helix.foundry.v1.ConnectorSync.created_at:type_name -> google.protobuf.Timestamp
+	262, // 76: helix.foundry.v1.ConnectorSync.started_at:type_name -> google.protobuf.Timestamp
+	262, // 77: helix.foundry.v1.ConnectorSync.finished_at:type_name -> google.protobuf.Timestamp
+	262, // 78: helix.foundry.v1.ConnectorSync.next_attempt_at:type_name -> google.protobuf.Timestamp
+	86,  // 79: helix.foundry.v1.ConnectorSync.tables:type_name -> helix.foundry.v1.ConnectorTableChange
+	262, // 80: helix.foundry.v1.SyncedTable.synced_at:type_name -> google.protobuf.Timestamp
+	88,  // 81: helix.foundry.v1.SyncedTable.columns:type_name -> helix.foundry.v1.ConnectorColumn
+	89,  // 82: helix.foundry.v1.SyncedTable.foreign_keys:type_name -> helix.foundry.v1.ConnectorForeignKey
+	262, // 83: helix.foundry.v1.SyncedTable.reconciled_at:type_name -> google.protobuf.Timestamp
+	88,  // 84: helix.foundry.v1.ConnectorTable.columns:type_name -> helix.foundry.v1.ConnectorColumn
+	89,  // 85: helix.foundry.v1.ConnectorTable.foreign_keys:type_name -> helix.foundry.v1.ConnectorForeignKey
+	90,  // 86: helix.foundry.v1.ConnectorDiscovery.tables:type_name -> helix.foundry.v1.ConnectorTable
+	262, // 87: helix.foundry.v1.FoundryEventPiece.occurred_at:type_name -> google.protobuf.Timestamp
+	262, // 88: helix.foundry.v1.FoundryEventBatch.first_at:type_name -> google.protobuf.Timestamp
+	262, // 89: helix.foundry.v1.FoundryEventBatch.last_at:type_name -> google.protobuf.Timestamp
+	262, // 90: helix.foundry.v1.FoundryEventBatch.created_at:type_name -> google.protobuf.Timestamp
+	262, // 91: helix.foundry.v1.FoundryEventSourcePiece.received_at:type_name -> google.protobuf.Timestamp
+	262, // 92: helix.foundry.v1.FoundryEventSourceToken.created_at:type_name -> google.protobuf.Timestamp
+	262, // 93: helix.foundry.v1.FoundryEventSourceToken.revoked_at:type_name -> google.protobuf.Timestamp
+	262, // 94: helix.foundry.v1.FoundryEventSourceToken.last_used_at:type_name -> google.protobuf.Timestamp
+	7,   // 95: helix.foundry.v1.FoundryEventSourcePick.mode:type_name -> helix.foundry.v1.FoundryEventSourceMode
+	263, // 96: helix.foundry.v1.OntologyVersion.definition:type_name -> google.protobuf.Struct
+	8,   // 97: helix.foundry.v1.OntologyVersion.source:type_name -> helix.foundry.v1.OntologySource
+	262, // 98: helix.foundry.v1.OntologyVersion.created_at:type_name -> google.protobuf.Timestamp
+	9,   // 99: helix.foundry.v1.OntologyVersion.format:type_name -> helix.foundry.v1.OntologyFormat
+	100, // 100: helix.foundry.v1.AgentQuestion.options:type_name -> helix.foundry.v1.AgentQuestionOption
+	100, // 101: helix.foundry.v1.OntologyGenerationQuestion.options:type_name -> helix.foundry.v1.AgentQuestionOption
+	101, // 102: helix.foundry.v1.OntologyGenerationQuestion.answer:type_name -> helix.foundry.v1.AgentQuestionAnswer
+	104, // 103: helix.foundry.v1.OntologyEdit.put:type_name -> helix.foundry.v1.OntologyPut
+	105, // 104: helix.foundry.v1.OntologyEdit.remove:type_name -> helix.foundry.v1.OntologyRemove
+	10,  // 105: helix.foundry.v1.OntologyGeneration.status:type_name -> helix.foundry.v1.OntologyGenerationStatus
+	108, // 106: helix.foundry.v1.OntologyGeneration.tables:type_name -> helix.foundry.v1.OntologyGenerationTable
+	262, // 107: helix.foundry.v1.OntologyGeneration.created_at:type_name -> google.protobuf.Timestamp
+	262, // 108: helix.foundry.v1.OntologyGeneration.started_at:type_name -> google.protobuf.Timestamp
+	262, // 109: helix.foundry.v1.OntologyGeneration.finished_at:type_name -> google.protobuf.Timestamp
+	262, // 110: helix.foundry.v1.OntologyGeneration.next_attempt_at:type_name -> google.protobuf.Timestamp
+	106, // 111: helix.foundry.v1.OntologyGeneration.revision:type_name -> helix.foundry.v1.OntologyRevision
+	109, // 112: helix.foundry.v1.OntologyGeneration.documents:type_name -> helix.foundry.v1.OntologyGenerationDocument
+	102, // 113: helix.foundry.v1.OntologyGeneration.questions:type_name -> helix.foundry.v1.OntologyGenerationQuestion
+	262, // 114: helix.foundry.v1.OntologyGeneration.asked_at:type_name -> google.protobuf.Timestamp
+	262, // 115: helix.foundry.v1.OntologyGeneration.answers_due_at:type_name -> google.protobuf.Timestamp
+	111, // 116: helix.foundry.v1.FoundryCompanyResearch.questions:type_name -> helix.foundry.v1.FoundryResearchQuestion
+	262, // 117: helix.foundry.v1.FoundryCompanyResearch.created_at:type_name -> google.protobuf.Timestamp
+	262, // 118: helix.foundry.v1.FoundryOntology.created_at:type_name -> google.protobuf.Timestamp
+	114, // 119: helix.foundry.v1.FoundryOntology.last_load:type_name -> helix.foundry.v1.FoundryOntologyLastLoad
+	117, // 120: helix.foundry.v1.FoundryOntology.counts:type_name -> helix.foundry.v1.FoundryOntologyCounts
+	115, // 121: helix.foundry.v1.FoundryOntology.current_load:type_name -> helix.foundry.v1.FoundryOntologyCurrentLoad
+	116, // 122: helix.foundry.v1.FoundryOntology.active_job:type_name -> helix.foundry.v1.FoundryOntologyActiveJob
+	262, // 123: helix.foundry.v1.FoundryOntology.refresh_due_at:type_name -> google.protobuf.Timestamp
+	262, // 124: helix.foundry.v1.FoundryOntologyLastLoad.finished_at:type_name -> google.protobuf.Timestamp
+	262, // 125: helix.foundry.v1.FoundryOntologyCurrentLoad.finished_at:type_name -> google.protobuf.Timestamp
+	143, // 126: helix.foundry.v1.FoundryOntologyActiveJob.progress:type_name -> helix.foundry.v1.FoundryGraphJobProgress
+	262, // 127: helix.foundry.v1.FoundryDocument.created_at:type_name -> google.protobuf.Timestamp
+	127, // 128: helix.foundry.v1.FoundryDocument.extraction:type_name -> helix.foundry.v1.FoundryDocumentExtraction
+	122, // 129: helix.foundry.v1.FoundryDocument.ontologies:type_name -> helix.foundry.v1.FoundryDocumentOntology
+	120, // 130: helix.foundry.v1.FoundryDocument.read:type_name -> helix.foundry.v1.FoundryFileRead
+	119, // 131: helix.foundry.v1.FoundryDocument.source:type_name -> helix.foundry.v1.FoundryDocumentSource
+	262, // 132: helix.foundry.v1.FoundryDocumentSource.at:type_name -> google.protobuf.Timestamp
+	11,  // 133: helix.foundry.v1.FoundryFileRead.kind:type_name -> helix.foundry.v1.FoundryReadKind
+	12,  // 134: helix.foundry.v1.FoundryFileRead.state:type_name -> helix.foundry.v1.FoundryFileReadState
+	13,  // 135: helix.foundry.v1.FoundryFileRead.mode:type_name -> helix.foundry.v1.FoundryFileReadMode
+	121, // 136: helix.foundry.v1.FoundryFileRead.error:type_name -> helix.foundry.v1.FoundryFileReadError
+	127, // 137: helix.foundry.v1.FoundryDocumentOntology.extraction:type_name -> helix.foundry.v1.FoundryDocumentExtraction
+	262, // 138: helix.foundry.v1.FoundryDocumentSet.created_at:type_name -> google.protobuf.Timestamp
+	125, // 139: helix.foundry.v1.FoundryDocumentSet.read_by:type_name -> helix.foundry.v1.FoundryDocumentSetReader
+	124, // 140: helix.foundry.v1.FoundryDocumentSet.connector:type_name -> helix.foundry.v1.FoundryDocumentSetConnector
+	14,  // 141: helix.foundry.v1.FoundryDocumentRead.outcome:type_name -> helix.foundry.v1.FoundryDocumentReadOutcome
+	129, // 142: helix.foundry.v1.FoundryDocumentExtraction.error:type_name -> helix.foundry.v1.FoundryExtractionError
+	262, // 143: helix.foundry.v1.FoundryDocumentExtraction.finished_at:type_name -> google.protobuf.Timestamp
+	128, // 144: helix.foundry.v1.FoundryDocumentExtraction.names:type_name -> helix.foundry.v1.FoundryDocumentName
+	258, // 145: helix.foundry.v1.FoundryDocumentUpload.headers:type_name -> helix.foundry.v1.FoundryDocumentUpload.HeadersEntry
+	262, // 146: helix.foundry.v1.FoundryDocumentUpload.expires_at:type_name -> google.protobuf.Timestamp
+	143, // 147: helix.foundry.v1.FoundryGraphJob.progress:type_name -> helix.foundry.v1.FoundryGraphJobProgress
+	262, // 148: helix.foundry.v1.FoundryGraphJob.created_at:type_name -> google.protobuf.Timestamp
+	262, // 149: helix.foundry.v1.FoundryGraphJob.started_at:type_name -> google.protobuf.Timestamp
+	262, // 150: helix.foundry.v1.FoundryGraphJob.finished_at:type_name -> google.protobuf.Timestamp
+	262, // 151: helix.foundry.v1.FoundryLoad.created_at:type_name -> google.protobuf.Timestamp
+	262, // 152: helix.foundry.v1.FoundryLoad.finished_at:type_name -> google.protobuf.Timestamp
+	131, // 153: helix.foundry.v1.FoundryLoad.jobs:type_name -> helix.foundry.v1.FoundryGraphJob
+	136, // 154: helix.foundry.v1.FoundryLoad.enrichment:type_name -> helix.foundry.v1.FoundryLoadEnrichment
+	262, // 155: helix.foundry.v1.FoundryLoad.applied_at:type_name -> google.protobuf.Timestamp
+	135, // 156: helix.foundry.v1.FoundryLoad.sources:type_name -> helix.foundry.v1.FoundryLoadSource
+	134, // 157: helix.foundry.v1.FoundryLoad.document_sets:type_name -> helix.foundry.v1.FoundryLoadDocumentSet
+	133, // 158: helix.foundry.v1.FoundryLoad.unread:type_name -> helix.foundry.v1.FoundryLoadUnread
+	262, // 159: helix.foundry.v1.FoundryLoadUnread.reread_at:type_name -> google.protobuf.Timestamp
+	262, // 160: helix.foundry.v1.FoundryLoadSource.synced_at:type_name -> google.protobuf.Timestamp
+	262, // 161: helix.foundry.v1.FoundryLoadEnrichment.published_at:type_name -> google.protobuf.Timestamp
+	15,  // 162: helix.foundry.v1.FoundryEnrichment.availability:type_name -> helix.foundry.v1.FoundryEnrichmentAvailability
+	262, // 163: helix.foundry.v1.FoundryEnrichment.cap_resets_at:type_name -> google.protobuf.Timestamp
+	262, // 164: helix.foundry.v1.FoundryEnrichment.enabled_at:type_name -> google.protobuf.Timestamp
+	262, // 165: helix.foundry.v1.FoundryQuestion.created_at:type_name -> google.protobuf.Timestamp
+	262, // 166: helix.foundry.v1.FoundryQuestion.started_at:type_name -> google.protobuf.Timestamp
+	262, // 167: helix.foundry.v1.FoundryQuestion.finished_at:type_name -> google.protobuf.Timestamp
+	16,  // 168: helix.foundry.v1.FoundryUsageEntry.task:type_name -> helix.foundry.v1.FoundryUsageTask
+	262, // 169: helix.foundry.v1.FoundryUsage.month_start:type_name -> google.protobuf.Timestamp
+	262, // 170: helix.foundry.v1.FoundryUsage.resets_at:type_name -> google.protobuf.Timestamp
+	140, // 171: helix.foundry.v1.FoundryUsage.tasks:type_name -> helix.foundry.v1.FoundryUsageEntry
+	262, // 172: helix.foundry.v1.FoundryQuestionEvent.created_at:type_name -> google.protobuf.Timestamp
+	17,  // 173: helix.foundry.v1.FoundryReview.settle:type_name -> helix.foundry.v1.FoundryReviewSettle
+	146, // 174: helix.foundry.v1.FoundryReview.span:type_name -> helix.foundry.v1.FoundryReviewSpan
+	147, // 175: helix.foundry.v1.FoundryReview.values:type_name -> helix.foundry.v1.FoundryReviewValue
+	145, // 176: helix.foundry.v1.FoundryReview.entities:type_name -> helix.foundry.v1.FoundryReviewEntity
+	152, // 177: helix.foundry.v1.FoundryReviewChoice.resolve:type_name -> helix.foundry.v1.FoundryResolveChoice
+	151, // 178: helix.foundry.v1.FoundryReviewChoice.prop:type_name -> helix.foundry.v1.FoundryPropValue
+	149, // 179: helix.foundry.v1.FoundryReviewChoice.release:type_name -> helix.foundry.v1.FoundryReleaseChoice
+	150, // 180: helix.foundry.v1.FoundryReviewChoice.reject:type_name -> helix.foundry.v1.FoundryRejectChoice
+	264, // 181: helix.foundry.v1.FoundryPropValue.null:type_name -> google.protobuf.NullValue
+	262, // 182: helix.foundry.v1.FoundryDecisionApplied.at:type_name -> google.protobuf.Timestamp
+	151, // 183: helix.foundry.v1.FoundryReviewDecision.value:type_name -> helix.foundry.v1.FoundryPropValue
+	262, // 184: helix.foundry.v1.FoundryReviewDecision.decided_at:type_name -> google.protobuf.Timestamp
+	153, // 185: helix.foundry.v1.FoundryReviewDecision.applied:type_name -> helix.foundry.v1.FoundryDecisionApplied
+	262, // 186: helix.foundry.v1.FoundryReviewLabel.decided_at:type_name -> google.protobuf.Timestamp
+	18,  // 187: helix.foundry.v1.FoundryReviewCard.lane:type_name -> helix.foundry.v1.FoundryReviewLane
+	160, // 188: helix.foundry.v1.FoundryReviewCard.name:type_name -> helix.foundry.v1.FoundryReviewNameCard
+	161, // 189: helix.foundry.v1.FoundryReviewCard.claim:type_name -> helix.foundry.v1.FoundryReviewClaimCard
+	162, // 190: helix.foundry.v1.FoundryReviewCard.value:type_name -> helix.foundry.v1.FoundryReviewValueCard
+	158, // 191: helix.foundry.v1.FoundryReviewCard.model_advice:type_name -> helix.foundry.v1.FoundryReviewModelAdvice
+	148, // 192: helix.foundry.v1.FoundryReviewModelAdvice.choice:type_name -> helix.foundry.v1.FoundryReviewChoice
+	159, // 193: helix.foundry.v1.FoundryReviewModelAdvice.cites:type_name -> helix.foundry.v1.FoundryReviewCite
+	148, // 194: helix.foundry.v1.FoundryReviewModelAdvice.offered:type_name -> helix.foundry.v1.FoundryReviewChoice
+	146, // 195: helix.foundry.v1.FoundryReviewCite.span:type_name -> helix.foundry.v1.FoundryReviewSpan
+	161, // 196: helix.foundry.v1.FoundryReviewNameCard.held:type_name -> helix.foundry.v1.FoundryReviewClaimCard
+	154, // 197: helix.foundry.v1.FoundryReviewClaimCard.decisions:type_name -> helix.foundry.v1.FoundryReviewDecision
+	154, // 198: helix.foundry.v1.FoundryReviewNameDecisions.newest:type_name -> helix.foundry.v1.FoundryReviewDecision
+	259, // 199: helix.foundry.v1.FoundryReviewPrecision.bands:type_name -> helix.foundry.v1.FoundryReviewPrecision.Band
+	146, // 200: helix.foundry.v1.FoundryReviewDraw.span:type_name -> helix.foundry.v1.FoundryReviewSpan
+	166, // 201: helix.foundry.v1.FoundryReviewDraw.held:type_name -> helix.foundry.v1.FoundryReviewHeldDraw
+	167, // 202: helix.foundry.v1.FoundryReviewDraw.quote:type_name -> helix.foundry.v1.FoundryReviewQuoteDraw
+	154, // 203: helix.foundry.v1.FoundryReviewRecheck.decision:type_name -> helix.foundry.v1.FoundryReviewDecision
+	155, // 204: helix.foundry.v1.FoundryReviewRecheck.label:type_name -> helix.foundry.v1.FoundryReviewLabel
+	170, // 205: helix.foundry.v1.FoundryAIProvider.anthropic:type_name -> helix.foundry.v1.FoundryAIAnthropic
+	171, // 206: helix.foundry.v1.FoundryAIProvider.openai:type_name -> helix.foundry.v1.FoundryAIOpenAI
+	172, // 207: helix.foundry.v1.FoundryAIProvider.azure_openai:type_name -> helix.foundry.v1.FoundryAIAzureOpenAI
+	173, // 208: helix.foundry.v1.FoundryAIProvider.bedrock:type_name -> helix.foundry.v1.FoundryAIBedrock
+	175, // 209: helix.foundry.v1.FoundryAIProvider.ollama:type_name -> helix.foundry.v1.FoundryAIOllama
+	176, // 210: helix.foundry.v1.FoundryAIProvider.openai_compatible:type_name -> helix.foundry.v1.FoundryAICompatible
+	174, // 211: helix.foundry.v1.FoundryAIProvider.cohere:type_name -> helix.foundry.v1.FoundryAICohere
+	21,  // 212: helix.foundry.v1.FoundryAICompatible.api:type_name -> helix.foundry.v1.FoundryAICompatAPI
+	265, // 213: helix.foundry.v1.FoundryAIModel.table:type_name -> google.protobuf.Empty
+	178, // 214: helix.foundry.v1.FoundryAIModel.rates:type_name -> helix.foundry.v1.FoundryAIRates
+	265, // 215: helix.foundry.v1.FoundryAIModel.free:type_name -> google.protobuf.Empty
+	177, // 216: helix.foundry.v1.FoundryAIModels.draft:type_name -> helix.foundry.v1.FoundryAIModel
+	177, // 217: helix.foundry.v1.FoundryAIModels.ask:type_name -> helix.foundry.v1.FoundryAIModel
+	177, // 218: helix.foundry.v1.FoundryAIModels.extract:type_name -> helix.foundry.v1.FoundryAIModel
+	177, // 219: helix.foundry.v1.FoundryAIModels.verify:type_name -> helix.foundry.v1.FoundryAIModel
+	20,  // 220: helix.foundry.v1.FoundryAIConfig.kind:type_name -> helix.foundry.v1.FoundryAIKind
+	169, // 221: helix.foundry.v1.FoundryAIConfig.provider:type_name -> helix.foundry.v1.FoundryAIProvider
+	179, // 222: helix.foundry.v1.FoundryAIConfig.models:type_name -> helix.foundry.v1.FoundryAIModels
+	22,  // 223: helix.foundry.v1.FoundryAIConfig.probe_state:type_name -> helix.foundry.v1.FoundryAIProbeState
+	262, // 224: helix.foundry.v1.FoundryAIConfig.created_at:type_name -> google.protobuf.Timestamp
+	23,  // 225: helix.foundry.v1.FoundryAIConfig.assistant_check:type_name -> helix.foundry.v1.FoundryAIAssistantCheck
+	20,  // 226: helix.foundry.v1.FoundryAIDefault.kind:type_name -> helix.foundry.v1.FoundryAIKind
+	179, // 227: helix.foundry.v1.FoundryAIDefault.models:type_name -> helix.foundry.v1.FoundryAIModels
+	20,  // 228: helix.foundry.v1.FoundryAIOffer.kind:type_name -> helix.foundry.v1.FoundryAIKind
+	179, // 229: helix.foundry.v1.FoundryAIOffer.suggested:type_name -> helix.foundry.v1.FoundryAIModels
+	24,  // 230: helix.foundry.v1.FoundryAIOffer.key:type_name -> helix.foundry.v1.FoundryAIKey
+	180, // 231: helix.foundry.v1.FoundryAI.active:type_name -> helix.foundry.v1.FoundryAIConfig
+	181, // 232: helix.foundry.v1.FoundryAI.default:type_name -> helix.foundry.v1.FoundryAIDefault
+	180, // 233: helix.foundry.v1.FoundryAI.pending:type_name -> helix.foundry.v1.FoundryAIConfig
+	180, // 234: helix.foundry.v1.FoundryAI.last_failed:type_name -> helix.foundry.v1.FoundryAIConfig
+	182, // 235: helix.foundry.v1.FoundryAI.offered:type_name -> helix.foundry.v1.FoundryAIOffer
+	184, // 236: helix.foundry.v1.FoundryAI.detected:type_name -> helix.foundry.v1.FoundryAIDetected
+	262, // 237: helix.foundry.v1.FoundryAIDetected.detected_at:type_name -> google.protobuf.Timestamp
+	186, // 238: helix.foundry.v1.FoundryOllamaServer.models:type_name -> helix.foundry.v1.FoundryOllamaModel
+	36,  // 239: helix.foundry.v1.FoundryPrincipal.kind:type_name -> helix.foundry.v1.FoundryPrincipal.Kind
+	37,  // 240: helix.foundry.v1.FoundryAccessTarget.kind:type_name -> helix.foundry.v1.FoundryAccessTarget.Kind
+	187, // 241: helix.foundry.v1.FoundryAccessGrant.principal:type_name -> helix.foundry.v1.FoundryPrincipal
+	188, // 242: helix.foundry.v1.FoundryAccessGrant.target:type_name -> helix.foundry.v1.FoundryAccessTarget
+	262, // 243: helix.foundry.v1.FoundryAccessGrant.created_at:type_name -> google.protobuf.Timestamp
+	260, // 244: helix.foundry.v1.FoundryLoadAccessInputs.tables:type_name -> helix.foundry.v1.FoundryLoadAccessInputs.Table
+	261, // 245: helix.foundry.v1.FoundryLoadAccessInputs.document_sets:type_name -> helix.foundry.v1.FoundryLoadAccessInputs.DocumentSet
+	190, // 246: helix.foundry.v1.FoundryOntologyAccess.inputs:type_name -> helix.foundry.v1.FoundryLoadAccessInputs
+	187, // 247: helix.foundry.v1.FoundryOntologyAccess.readers:type_name -> helix.foundry.v1.FoundryPrincipal
+	187, // 248: helix.foundry.v1.FoundryOntologyAccess.partial_readers:type_name -> helix.foundry.v1.FoundryPrincipal
+	187, // 249: helix.foundry.v1.FoundryAccessLoss.principal:type_name -> helix.foundry.v1.FoundryPrincipal
+	262, // 250: helix.foundry.v1.FoundryTeam.created_at:type_name -> google.protobuf.Timestamp
+	194, // 251: helix.foundry.v1.FoundryTeam.directory:type_name -> helix.foundry.v1.FoundryTeamDirectory
+	196, // 252: helix.foundry.v1.FoundryHealFinding.state:type_name -> helix.foundry.v1.FoundryHealFindingState
+	198, // 253: helix.foundry.v1.FoundryHealFindingState.open:type_name -> helix.foundry.v1.FoundryHealOpen
+	199, // 254: helix.foundry.v1.FoundryHealFindingState.covered:type_name -> helix.foundry.v1.FoundryHealVersion
+	199, // 255: helix.foundry.v1.FoundryHealFindingState.moving:type_name -> helix.foundry.v1.FoundryHealVersion
+	200, // 256: helix.foundry.v1.FoundryHealFindingState.moved:type_name -> helix.foundry.v1.FoundryHealMoved
+	201, // 257: helix.foundry.v1.FoundryHealFindingState.needs_load:type_name -> helix.foundry.v1.FoundryHealNeedsLoad
+	197, // 258: helix.foundry.v1.FoundryHealFindingState.applying:type_name -> helix.foundry.v1.FoundryHealFill
+	197, // 259: helix.foundry.v1.FoundryHealFindingState.fixed:type_name -> helix.foundry.v1.FoundryHealFill
+	197, // 260: helix.foundry.v1.FoundryHealFindingState.stopped:type_name -> helix.foundry.v1.FoundryHealFill
+	262, // 261: helix.foundry.v1.FoundryHealFill.paused_until:type_name -> google.protobuf.Timestamp
+	202, // 262: helix.foundry.v1.FoundryHealNeedsLoad.why:type_name -> helix.foundry.v1.FoundryFoldWhy
+	262, // 263: helix.foundry.v1.FoundryHealRun.started_at:type_name -> google.protobuf.Timestamp
+	262, // 264: helix.foundry.v1.FoundryHealRun.finished_at:type_name -> google.protobuf.Timestamp
+	262, // 265: helix.foundry.v1.FoundryWorkflow.created_at:type_name -> google.protobuf.Timestamp
+	262, // 266: helix.foundry.v1.FoundryWorkflow.last_run_at:type_name -> google.protobuf.Timestamp
+	208, // 267: helix.foundry.v1.FoundryWorkflow.verdicts:type_name -> helix.foundry.v1.FoundryWorkflowVerdictCount
+	205, // 268: helix.foundry.v1.FoundryWorkflow.automation:type_name -> helix.foundry.v1.FoundryWorkflowAutomation
+	262, // 269: helix.foundry.v1.FoundryWorkflowRun.started_at:type_name -> google.protobuf.Timestamp
+	262, // 270: helix.foundry.v1.FoundryWorkflowRun.finished_at:type_name -> google.protobuf.Timestamp
+	216, // 271: helix.foundry.v1.FoundryWorkflowRun.counts:type_name -> helix.foundry.v1.FoundryWorkflowRunCounts
+	207, // 272: helix.foundry.v1.FoundryWorkflowRun.assessment:type_name -> helix.foundry.v1.FoundryWorkflowAssessment
+	262, // 273: helix.foundry.v1.FoundryWorkflowAssessment.queued_at:type_name -> google.protobuf.Timestamp
+	262, // 274: helix.foundry.v1.FoundryWorkflowAssessment.finished_at:type_name -> google.protobuf.Timestamp
+	210, // 275: helix.foundry.v1.FoundryWorkflowInsights.totals:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
+	210, // 276: helix.foundry.v1.FoundryWorkflowInsights.previous:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
+	212, // 277: helix.foundry.v1.FoundryWorkflowInsights.series:type_name -> helix.foundry.v1.FoundryWorkflowInsightDay
+	213, // 278: helix.foundry.v1.FoundryWorkflowInsights.funnel:type_name -> helix.foundry.v1.FoundryWorkflowInsightFunnel
+	214, // 279: helix.foundry.v1.FoundryWorkflowInsights.gaps:type_name -> helix.foundry.v1.FoundryWorkflowInsightIssue
+	214, // 280: helix.foundry.v1.FoundryWorkflowInsights.suggestions:type_name -> helix.foundry.v1.FoundryWorkflowInsightIssue
+	215, // 281: helix.foundry.v1.FoundryWorkflowInsights.agents:type_name -> helix.foundry.v1.FoundryWorkflowInsightSegment
+	215, // 282: helix.foundry.v1.FoundryWorkflowInsights.workflows:type_name -> helix.foundry.v1.FoundryWorkflowInsightSegment
+	208, // 283: helix.foundry.v1.FoundryWorkflowInsightTotals.verdicts:type_name -> helix.foundry.v1.FoundryWorkflowVerdictCount
+	211, // 284: helix.foundry.v1.FoundryWorkflowInsightTotals.gap_kinds:type_name -> helix.foundry.v1.FoundryWorkflowGapCount
+	210, // 285: helix.foundry.v1.FoundryWorkflowInsightDay.totals:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
+	262, // 286: helix.foundry.v1.FoundryWorkflowInsightIssue.last_at:type_name -> google.protobuf.Timestamp
+	187, // 287: helix.foundry.v1.FoundryWorkflowInsightSegment.principal:type_name -> helix.foundry.v1.FoundryPrincipal
+	210, // 288: helix.foundry.v1.FoundryWorkflowInsightSegment.totals:type_name -> helix.foundry.v1.FoundryWorkflowInsightTotals
+	262, // 289: helix.foundry.v1.FoundryWorkflowInsightSegment.last_run_at:type_name -> google.protobuf.Timestamp
+	205, // 290: helix.foundry.v1.FoundryWorkflowInsightSegment.automation:type_name -> helix.foundry.v1.FoundryWorkflowAutomation
+	262, // 291: helix.foundry.v1.FoundryWorkflowAccess.at:type_name -> google.protobuf.Timestamp
+	218, // 292: helix.foundry.v1.FoundryWorkflowAccess.read:type_name -> helix.foundry.v1.FoundryWorkflowRead
+	219, // 293: helix.foundry.v1.FoundryWorkflowAccess.question:type_name -> helix.foundry.v1.FoundryWorkflowQuestion
+	220, // 294: helix.foundry.v1.FoundryWorkflowAccess.send:type_name -> helix.foundry.v1.FoundryWorkflowSend
+	221, // 295: helix.foundry.v1.FoundryWorkflowAccess.upload:type_name -> helix.foundry.v1.FoundryWorkflowUpload
+	262, // 296: helix.foundry.v1.FoundryAgentThread.created_at:type_name -> google.protobuf.Timestamp
+	262, // 297: helix.foundry.v1.FoundryAgentThread.updated_at:type_name -> google.protobuf.Timestamp
+	25,  // 298: helix.foundry.v1.FoundryAgentThread.surface:type_name -> helix.foundry.v1.FoundryAgentSurface
+	225, // 299: helix.foundry.v1.FoundryAgentRuntime.hosts:type_name -> helix.foundry.v1.FoundryAgentHost
+	262, // 300: helix.foundry.v1.FoundryAgentRuntime.codex_confirmed_at:type_name -> google.protobuf.Timestamp
+	262, // 301: helix.foundry.v1.FoundryAgentHost.created_at:type_name -> google.protobuf.Timestamp
+	262, // 302: helix.foundry.v1.FoundryAgentHost.last_seen_at:type_name -> google.protobuf.Timestamp
+	262, // 303: helix.foundry.v1.FoundryAgentHost.revoked_at:type_name -> google.protobuf.Timestamp
+	226, // 304: helix.foundry.v1.FoundryAgentHost.accounts:type_name -> helix.foundry.v1.FoundryAgentHostAccount
+	222, // 305: helix.foundry.v1.FoundryAgentTurn.page_context:type_name -> helix.foundry.v1.FoundryAgentPageContext
+	262, // 306: helix.foundry.v1.FoundryAgentTurn.created_at:type_name -> google.protobuf.Timestamp
+	262, // 307: helix.foundry.v1.FoundryAgentTurn.started_at:type_name -> google.protobuf.Timestamp
+	262, // 308: helix.foundry.v1.FoundryAgentTurn.finished_at:type_name -> google.protobuf.Timestamp
+	228, // 309: helix.foundry.v1.FoundryAgentTurn.asked:type_name -> helix.foundry.v1.FoundryAgentAsked
+	230, // 310: helix.foundry.v1.FoundryAgentTurn.answers:type_name -> helix.foundry.v1.FoundryAgentAnswers
+	25,  // 311: helix.foundry.v1.FoundryAgentTurn.surface:type_name -> helix.foundry.v1.FoundryAgentSurface
+	99,  // 312: helix.foundry.v1.FoundryAgentAsked.questions:type_name -> helix.foundry.v1.AgentQuestion
+	229, // 313: helix.foundry.v1.FoundryAgentAsked.generation:type_name -> helix.foundry.v1.FoundryAgentAskedGeneration
+	101, // 314: helix.foundry.v1.FoundryAgentAnswers.answers:type_name -> helix.foundry.v1.AgentQuestionAnswer
+	262, // 315: helix.foundry.v1.FoundryAgentEvent.created_at:type_name -> google.protobuf.Timestamp
+	262, // 316: helix.foundry.v1.FoundryAgentAction.expires_at:type_name -> google.protobuf.Timestamp
+	262, // 317: helix.foundry.v1.FoundryAgentAction.decided_at:type_name -> google.protobuf.Timestamp
+	262, // 318: helix.foundry.v1.FoundryAgentAction.created_at:type_name -> google.protobuf.Timestamp
+	262, // 319: helix.foundry.v1.FoundryDashboard.pinned_at:type_name -> google.protobuf.Timestamp
+	262, // 320: helix.foundry.v1.FoundryDashboard.created_at:type_name -> google.protobuf.Timestamp
+	262, // 321: helix.foundry.v1.FoundryDashboard.updated_at:type_name -> google.protobuf.Timestamp
+	235, // 322: helix.foundry.v1.FoundryDashboard.share:type_name -> helix.foundry.v1.FoundryDashboardShare
+	26,  // 323: helix.foundry.v1.FoundryDashboard.publish_block:type_name -> helix.foundry.v1.FoundryDashboardPublishBlock
+	262, // 324: helix.foundry.v1.FoundryDashboardSettings.updated_at:type_name -> google.protobuf.Timestamp
+	262, // 325: helix.foundry.v1.FoundryDashboardShare.published_at:type_name -> google.protobuf.Timestamp
+	262, // 326: helix.foundry.v1.FoundryDashboardShare.first_published_at:type_name -> google.protobuf.Timestamp
+	262, // 327: helix.foundry.v1.FoundryDashboardShare.expires_at:type_name -> google.protobuf.Timestamp
+	27,  // 328: helix.foundry.v1.FoundryDashboardShare.status:type_name -> helix.foundry.v1.FoundryDashboardShareStatus
+	30,  // 329: helix.foundry.v1.FoundryAutomationSuggestion.icon:type_name -> helix.foundry.v1.FoundryAutomationSuggestionIcon
+	29,  // 330: helix.foundry.v1.FoundryAutomationSuggestion.kind:type_name -> helix.foundry.v1.FoundryAutomationSuggestionKind
+	31,  // 331: helix.foundry.v1.FoundryAutomationSuggestion.source:type_name -> helix.foundry.v1.FoundryAutomationSuggestionSource
+	262, // 332: helix.foundry.v1.FoundryAutomation.paused_at:type_name -> google.protobuf.Timestamp
+	262, // 333: helix.foundry.v1.FoundryAutomation.approved_at:type_name -> google.protobuf.Timestamp
+	262, // 334: helix.foundry.v1.FoundryAutomation.next_run_at:type_name -> google.protobuf.Timestamp
+	262, // 335: helix.foundry.v1.FoundryAutomation.backoff_until:type_name -> google.protobuf.Timestamp
+	242, // 336: helix.foundry.v1.FoundryAutomation.last_run:type_name -> helix.foundry.v1.FoundryAutomationRun
+	262, // 337: helix.foundry.v1.FoundryAutomation.created_at:type_name -> google.protobuf.Timestamp
+	262, // 338: helix.foundry.v1.FoundryAutomation.updated_at:type_name -> google.protobuf.Timestamp
+	262, // 339: helix.foundry.v1.FoundryAutomation.last_failed_at:type_name -> google.protobuf.Timestamp
+	239, // 340: helix.foundry.v1.FoundryAutomation.stats:type_name -> helix.foundry.v1.FoundryAutomationRunCounts
+	238, // 341: helix.foundry.v1.FoundryAutomation.ontologies:type_name -> helix.foundry.v1.FoundryAutomationOntology
+	262, // 342: helix.foundry.v1.FoundryAutomationOntology.last_run_at:type_name -> google.protobuf.Timestamp
+	208, // 343: helix.foundry.v1.FoundryAutomationOntology.verdicts:type_name -> helix.foundry.v1.FoundryWorkflowVerdictCount
+	262, // 344: helix.foundry.v1.FoundryAutomationOntology.untracked_at:type_name -> google.protobuf.Timestamp
+	239, // 345: helix.foundry.v1.FoundryAutomationRunSummary.totals:type_name -> helix.foundry.v1.FoundryAutomationRunCounts
+	240, // 346: helix.foundry.v1.FoundryAutomationRunSummary.by_day:type_name -> helix.foundry.v1.FoundryAutomationRunDay
+	262, // 347: helix.foundry.v1.FoundryAutomationRun.created_at:type_name -> google.protobuf.Timestamp
+	262, // 348: helix.foundry.v1.FoundryAutomationRun.started_at:type_name -> google.protobuf.Timestamp
+	262, // 349: helix.foundry.v1.FoundryAutomationRun.finished_at:type_name -> google.protobuf.Timestamp
+	244, // 350: helix.foundry.v1.FoundryAutomationRun.nodes:type_name -> helix.foundry.v1.FoundryAutomationRunNode
+	243, // 351: helix.foundry.v1.FoundryAutomationRun.ontologies:type_name -> helix.foundry.v1.FoundryAutomationRunOntology
+	262, // 352: helix.foundry.v1.FoundryAutomationRunNode.started_at:type_name -> google.protobuf.Timestamp
+	262, // 353: helix.foundry.v1.FoundryAutomationRunNode.finished_at:type_name -> google.protobuf.Timestamp
+	246, // 354: helix.foundry.v1.FoundrySlack.install:type_name -> helix.foundry.v1.FoundrySlackInstall
+	248, // 355: helix.foundry.v1.FoundrySlack.my_link:type_name -> helix.foundry.v1.FoundrySlackLink
+	262, // 356: helix.foundry.v1.FoundrySlackInstall.created_at:type_name -> google.protobuf.Timestamp
+	262, // 357: helix.foundry.v1.FoundrySlackInstall.updated_at:type_name -> google.protobuf.Timestamp
+	262, // 358: helix.foundry.v1.FoundrySlackInstall.events_limited_at:type_name -> google.protobuf.Timestamp
+	32,  // 359: helix.foundry.v1.FoundrySlackInstall.identity_mode:type_name -> helix.foundry.v1.FoundrySlackIdentityMode
+	247, // 360: helix.foundry.v1.FoundrySlackInstall.bot:type_name -> helix.foundry.v1.FoundrySlackBot
+	33,  // 361: helix.foundry.v1.FoundrySlackBot.scope:type_name -> helix.foundry.v1.FoundrySlackBotScope
+	262, // 362: helix.foundry.v1.FoundrySlackLink.created_at:type_name -> google.protobuf.Timestamp
+	34,  // 363: helix.foundry.v1.FoundrySlackLink.access:type_name -> helix.foundry.v1.FoundrySlackLinkAccess
+	262, // 364: helix.foundry.v1.FoundrySlackAccessRequest.created_at:type_name -> google.protobuf.Timestamp
+	262, // 365: helix.foundry.v1.FoundryRelay.linked_at:type_name -> google.protobuf.Timestamp
+	262, // 366: helix.foundry.v1.FoundryRelay.last_ok_at:type_name -> google.protobuf.Timestamp
+	262, // 367: helix.foundry.v1.FoundryRelayLink.created_at:type_name -> google.protobuf.Timestamp
+	262, // 368: helix.foundry.v1.FoundryRelayLink.last_seen_at:type_name -> google.protobuf.Timestamp
+	252, // 369: helix.foundry.v1.FoundryRelayLink.installs:type_name -> helix.foundry.v1.FoundryRelayLinkInstall
+	262, // 370: helix.foundry.v1.FoundryRelayLinkInstall.created_at:type_name -> google.protobuf.Timestamp
+	371, // [371:371] is the sub-list for method output_type
+	371, // [371:371] is the sub-list for method input_type
+	371, // [371:371] is the sub-list for extension type_name
+	371, // [371:371] is the sub-list for extension extendee
+	0,   // [0:371] is the sub-list for field type_name
 }
 
 func init() { file_helix_foundry_v1_types_proto_init() }
@@ -27347,8 +27660,12 @@ func file_helix_foundry_v1_types_proto_init() {
 		(*RedshiftConnectorConfig_Password)(nil),
 		(*RedshiftConnectorConfig_Role)(nil),
 	}
-	file_helix_foundry_v1_types_proto_msgTypes[33].OneofWrappers = []any{}
-	file_helix_foundry_v1_types_proto_msgTypes[36].OneofWrappers = []any{
+	file_helix_foundry_v1_types_proto_msgTypes[33].OneofWrappers = []any{
+		(*DatabricksConnectorConfig_Oauth)(nil),
+		(*DatabricksConnectorConfig_Token)(nil),
+	}
+	file_helix_foundry_v1_types_proto_msgTypes[36].OneofWrappers = []any{}
+	file_helix_foundry_v1_types_proto_msgTypes[39].OneofWrappers = []any{
 		(*ConnectorConfig_Stripe)(nil),
 		(*ConnectorConfig_Workos)(nil),
 		(*ConnectorConfig_Posthog)(nil),
@@ -27373,59 +27690,60 @@ func file_helix_foundry_v1_types_proto_init() {
 		(*ConnectorConfig_SharepointServer)(nil),
 		(*ConnectorConfig_Redshift)(nil),
 		(*ConnectorConfig_Oracle)(nil),
+		(*ConnectorConfig_Databricks)(nil),
 	}
-	file_helix_foundry_v1_types_proto_msgTypes[49].OneofWrappers = []any{}
-	file_helix_foundry_v1_types_proto_msgTypes[62].OneofWrappers = []any{
+	file_helix_foundry_v1_types_proto_msgTypes[52].OneofWrappers = []any{}
+	file_helix_foundry_v1_types_proto_msgTypes[65].OneofWrappers = []any{
 		(*OntologyEdit_Put)(nil),
 		(*OntologyEdit_Remove)(nil),
 	}
-	file_helix_foundry_v1_types_proto_msgTypes[65].OneofWrappers = []any{
+	file_helix_foundry_v1_types_proto_msgTypes[68].OneofWrappers = []any{
 		(*OntologyRevision_ResultJson)(nil),
 		(*OntologyRevision_ResultWithheld)(nil),
 	}
-	file_helix_foundry_v1_types_proto_msgTypes[72].OneofWrappers = []any{}
-	file_helix_foundry_v1_types_proto_msgTypes[79].OneofWrappers = []any{}
-	file_helix_foundry_v1_types_proto_msgTypes[83].OneofWrappers = []any{}
+	file_helix_foundry_v1_types_proto_msgTypes[75].OneofWrappers = []any{}
+	file_helix_foundry_v1_types_proto_msgTypes[82].OneofWrappers = []any{}
 	file_helix_foundry_v1_types_proto_msgTypes[86].OneofWrappers = []any{}
-	file_helix_foundry_v1_types_proto_msgTypes[87].OneofWrappers = []any{}
+	file_helix_foundry_v1_types_proto_msgTypes[89].OneofWrappers = []any{}
 	file_helix_foundry_v1_types_proto_msgTypes[90].OneofWrappers = []any{}
-	file_helix_foundry_v1_types_proto_msgTypes[91].OneofWrappers = []any{}
-	file_helix_foundry_v1_types_proto_msgTypes[95].OneofWrappers = []any{}
-	file_helix_foundry_v1_types_proto_msgTypes[99].OneofWrappers = []any{}
-	file_helix_foundry_v1_types_proto_msgTypes[103].OneofWrappers = []any{}
-	file_helix_foundry_v1_types_proto_msgTypes[107].OneofWrappers = []any{
+	file_helix_foundry_v1_types_proto_msgTypes[93].OneofWrappers = []any{}
+	file_helix_foundry_v1_types_proto_msgTypes[94].OneofWrappers = []any{}
+	file_helix_foundry_v1_types_proto_msgTypes[98].OneofWrappers = []any{}
+	file_helix_foundry_v1_types_proto_msgTypes[102].OneofWrappers = []any{}
+	file_helix_foundry_v1_types_proto_msgTypes[106].OneofWrappers = []any{}
+	file_helix_foundry_v1_types_proto_msgTypes[110].OneofWrappers = []any{
 		(*FoundryReviewChoice_Resolve)(nil),
 		(*FoundryReviewChoice_Prop)(nil),
 		(*FoundryReviewChoice_Release)(nil),
 		(*FoundryReviewChoice_Reject)(nil),
 	}
-	file_helix_foundry_v1_types_proto_msgTypes[110].OneofWrappers = []any{
+	file_helix_foundry_v1_types_proto_msgTypes[113].OneofWrappers = []any{
 		(*FoundryPropValue_Null)(nil),
 		(*FoundryPropValue_Text)(nil),
 		(*FoundryPropValue_Integer)(nil),
 		(*FoundryPropValue_Number)(nil),
 		(*FoundryPropValue_Boolean)(nil),
 	}
-	file_helix_foundry_v1_types_proto_msgTypes[111].OneofWrappers = []any{
+	file_helix_foundry_v1_types_proto_msgTypes[114].OneofWrappers = []any{
 		(*FoundryResolveChoice_EntityKey)(nil),
 		(*FoundryResolveChoice_NotInData)(nil),
 	}
-	file_helix_foundry_v1_types_proto_msgTypes[113].OneofWrappers = []any{}
-	file_helix_foundry_v1_types_proto_msgTypes[114].OneofWrappers = []any{}
-	file_helix_foundry_v1_types_proto_msgTypes[116].OneofWrappers = []any{
+	file_helix_foundry_v1_types_proto_msgTypes[116].OneofWrappers = []any{}
+	file_helix_foundry_v1_types_proto_msgTypes[117].OneofWrappers = []any{}
+	file_helix_foundry_v1_types_proto_msgTypes[119].OneofWrappers = []any{
 		(*FoundryReviewCard_Name)(nil),
 		(*FoundryReviewCard_Claim)(nil),
 		(*FoundryReviewCard_Value)(nil),
 	}
-	file_helix_foundry_v1_types_proto_msgTypes[124].OneofWrappers = []any{
+	file_helix_foundry_v1_types_proto_msgTypes[127].OneofWrappers = []any{
 		(*FoundryReviewDraw_Held)(nil),
 		(*FoundryReviewDraw_Quote)(nil),
 	}
-	file_helix_foundry_v1_types_proto_msgTypes[127].OneofWrappers = []any{
+	file_helix_foundry_v1_types_proto_msgTypes[130].OneofWrappers = []any{
 		(*FoundryReviewRecheck_Decision)(nil),
 		(*FoundryReviewRecheck_Label)(nil),
 	}
-	file_helix_foundry_v1_types_proto_msgTypes[128].OneofWrappers = []any{
+	file_helix_foundry_v1_types_proto_msgTypes[131].OneofWrappers = []any{
 		(*FoundryAIProvider_Anthropic)(nil),
 		(*FoundryAIProvider_Openai)(nil),
 		(*FoundryAIProvider_AzureOpenai)(nil),
@@ -27434,14 +27752,14 @@ func file_helix_foundry_v1_types_proto_init() {
 		(*FoundryAIProvider_OpenaiCompatible)(nil),
 		(*FoundryAIProvider_Cohere)(nil),
 	}
-	file_helix_foundry_v1_types_proto_msgTypes[136].OneofWrappers = []any{
+	file_helix_foundry_v1_types_proto_msgTypes[139].OneofWrappers = []any{
 		(*FoundryAIModel_Table)(nil),
 		(*FoundryAIModel_TableAs)(nil),
 		(*FoundryAIModel_Rates)(nil),
 		(*FoundryAIModel_Free)(nil),
 	}
-	file_helix_foundry_v1_types_proto_msgTypes[154].OneofWrappers = []any{}
-	file_helix_foundry_v1_types_proto_msgTypes[155].OneofWrappers = []any{
+	file_helix_foundry_v1_types_proto_msgTypes[157].OneofWrappers = []any{}
+	file_helix_foundry_v1_types_proto_msgTypes[158].OneofWrappers = []any{
 		(*FoundryHealFindingState_Open)(nil),
 		(*FoundryHealFindingState_Covered)(nil),
 		(*FoundryHealFindingState_Moving)(nil),
@@ -27451,7 +27769,7 @@ func file_helix_foundry_v1_types_proto_init() {
 		(*FoundryHealFindingState_Fixed)(nil),
 		(*FoundryHealFindingState_Stopped)(nil),
 	}
-	file_helix_foundry_v1_types_proto_msgTypes[176].OneofWrappers = []any{
+	file_helix_foundry_v1_types_proto_msgTypes[179].OneofWrappers = []any{
 		(*FoundryWorkflowAccess_Read)(nil),
 		(*FoundryWorkflowAccess_Question)(nil),
 		(*FoundryWorkflowAccess_Send)(nil),
@@ -27463,7 +27781,7 @@ func file_helix_foundry_v1_types_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: file_helix_foundry_v1_types_proto_rawDesc,
 			NumEnums:      38,
-			NumMessages:   220,
+			NumMessages:   224,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

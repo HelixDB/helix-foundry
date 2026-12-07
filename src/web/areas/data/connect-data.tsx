@@ -96,6 +96,11 @@ const databaseChoices: [ConnectorKindName, string, string][] = [
     "Amazon Redshift",
     "Import tables from a Redshift cluster or Serverless workgroup.",
   ],
+  [
+    "databricks",
+    "Databricks",
+    "Import Unity Catalog tables through a SQL warehouse.",
+  ],
 ];
 const fileChoices: [ConnectorKindName, string, string][] = [
   ["s3", "Amazon S3", "Parquet, JSON and CSV files in a bucket."],

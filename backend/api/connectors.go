@@ -720,6 +720,19 @@ func sourceFromProto(catalog *connector.Catalog, cfg *foundryv1.ConnectorConfig)
 			rs.Role, secretless = &connector.RedshiftRole{ARN: auth.Role.GetRoleArn()}, true
 		}
 		name, settings = "redshift", rs
+	case *foundryv1.ConnectorConfig_Databricks:
+		d := k.Databricks
+		db := connector.DatabricksSettings{Host: d.GetWorkspaceUrl(), WarehouseID: d.GetWarehouseId(), Catalogs: d.GetCatalogs(),
+			Schemas: d.GetSchemas(), Tables: d.GetTables(), CursorColumns: d.GetCursorColumns()}
+		switch auth := d.GetAuth().(type) {
+		case *foundryv1.DatabricksConnectorConfig_Oauth:
+			db.ClientID, secret = auth.Oauth.GetClientId(), strings.TrimSpace(auth.Oauth.GetClientSecret())
+		case *foundryv1.DatabricksConnectorConfig_Token:
+			secret = strings.TrimSpace(auth.Token.GetToken())
+		default:
+			return nil, connector.Source{}, false, status.Error(codes.InvalidArgument, "choose how Helix signs in to Databricks: oauth or token")
+		}
+		name, settings = "databricks", db
 	case *foundryv1.ConnectorConfig_SharepointServer:
 		name, settings, secretless = foundrymodel.ConnectorKindSharePointServer,
 			connector.SharePointServerSettings{Description: k.SharepointServer.GetDescription()}, true
@@ -857,6 +870,19 @@ func configToProto(kind string, settings json.RawMessage) (*foundryv1.ConnectorC
 			Host: o.Host, Port: int32(o.Port), ServiceName: o.ServiceName, User: o.User, Schemas: o.Schemas, Tables: o.Tables,
 			DisableTls: o.DisableTLS, Ca: o.CA, ServerCertDn: o.ServerCertDN, CursorColumns: o.CursorColumns,
 		}}}, nil
+	case "databricks":
+		var d connector.DatabricksSettings
+		if err := json.Unmarshal(settings, &d); err != nil {
+			return nil, err
+		}
+		c := &foundryv1.DatabricksConnectorConfig{WorkspaceUrl: "https://" + d.Host, WarehouseId: d.WarehouseID, Catalogs: d.Catalogs,
+			Schemas: d.Schemas, Tables: d.Tables, CursorColumns: d.CursorColumns}
+		if d.ClientID != "" {
+			c.Auth = &foundryv1.DatabricksConnectorConfig_Oauth{Oauth: &foundryv1.DatabricksOAuth{ClientId: d.ClientID}}
+		} else {
+			c.Auth = &foundryv1.DatabricksConnectorConfig_Token{Token: &foundryv1.DatabricksTokenAuth{}}
+		}
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Databricks{Databricks: c}}, nil
 	case "s3":
 		var s connector.S3Settings
 		if err := json.Unmarshal(settings, &s); err != nil {

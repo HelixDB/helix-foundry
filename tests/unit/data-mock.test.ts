@@ -150,6 +150,7 @@ describe("connector kinds", () => {
       "sharepoint_server:true",
       "oracle:true",
       "redshift:true",
+      "databricks:true",
     ]);
     expect(kinds(GLOBEX)).toEqual([
       "stripe:true",
@@ -176,6 +177,7 @@ describe("connector kinds", () => {
       "sharepoint_server:true",
       "oracle:false",
       "redshift:false",
+      "databricks:false",
     ]);
     setFoundryPlan(GLOBEX, "FOUNDRY_TIER_PRO");
     expect(kinds(GLOBEX)).toEqual(
@@ -207,6 +209,7 @@ describe("connector kinds", () => {
       mysql: undefined,
       sqlserver: undefined,
       snowflake: undefined,
+      databricks: undefined,
       s3: {
         principalArn:
           "arn:aws:iam::000000000000:role/helix-mock-foundry-connector",
@@ -2301,6 +2304,166 @@ describe("testing and creating", () => {
     ).toBe(
       "these settings connect to a different server; enter the credential again",
     );
+  });
+
+  // Databricks reads CATALOG.SCHEMA.TABLE names of its first catalog's
+  // sales schema, signed in as a service principal or with a token: its own
+  // checks, its words for a rejected secret, a warehouse it can't use and a
+  // catalog it can't read, other catalogs and schemas it can't read, a
+  // warning of full reads, and a kept secret only for its workspace and
+  // principal.
+  it("tests a Databricks workspace with its checks and triggers", () => {
+    const db = (extra: object = {}) => ({
+      databricks: {
+        workspaceUrl: "https://DBC-A1B2C3D4-E5F6.cloud.databricks.com/?o=1",
+        warehouseId: "/sql/1.0/warehouses/abcdef0123456789",
+        catalogs: ["Main"],
+        oauth: {
+          clientId: "6F1C2B0E-8D3A-4C5E-9F00-0123456789AB",
+          clientSecret: "dose0123456789abcdef",
+        },
+        ...extra,
+      },
+    });
+    const test = (config: unknown) =>
+      refusal(call("POST", `${base()}/connectors:test`, { config }));
+    expect(test(db({ workspaceUrl: "https://example.com" })).message).toContain(
+      "is no Databricks workspace URL",
+    );
+    expect(
+      test(db({ workspaceUrl: "accounts.cloud.databricks.com" })).message,
+    ).toContain("account console");
+    expect(test(db({ warehouseId: "no id" })).message).toContain(
+      "SQL warehouse's ID",
+    );
+    expect(
+      test(
+        db({ oauth: { clientId: "x", clientSecret: "dose0123456789abcdef" } }),
+      ).message,
+    ).toContain("client ID, a UUID");
+    expect(test(db({ oauth: undefined, token: { token: "" } })).message).toBe(
+      "paste the personal access token",
+    );
+    expect(test(db({ oauth: undefined })).message).toBe(
+      "choose how Helix signs in to Databricks: oauth or token",
+    );
+    expect(test(db({ catalogs: [] })).message).toBe(
+      "enter at least one catalog to read",
+    );
+    expect(test(db({ catalogs: ["hive_metastore"] })).message).toContain(
+      "no information_schema",
+    );
+    expect(test(db({ tables: ["orders"] })).message).toBe(
+      "name orders as CATALOG.SCHEMA.TABLE",
+    );
+    expect(
+      test(db({ schemas: ["sales"], tables: ["hr.people"] })).message,
+    ).toBe("table main.hr.people is in schema main.hr, which is not chosen");
+    const rejected = refusal(
+      call("POST", `${base()}/connectors:test`, {
+        config: db({
+          oauth: {
+            clientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab",
+            clientSecret: "dose-bad-0123456789",
+          },
+        }),
+      }),
+    );
+    expect(rejected.message).toBe(
+      "Databricks rejected the client ID or OAuth secret; check both, and that the service principal is added to this workspace",
+    );
+    expect(
+      test(db({ oauth: undefined, token: { token: "dapibad0123456789" } }))
+        .message,
+    ).toContain("rejected the personal access token");
+    expect(test(db({ warehouseId: "0000nouse0000" })).message).toContain(
+      "give the principal Can use on it",
+    );
+    expect(test(db({ catalogs: ["noaccess"] })).message).toContain(
+      "does not have USE CATALOG on Catalog 'noaccess'",
+    );
+    const tested = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: db({
+          catalogs: ["main", "finance"],
+          schemas: ["main.sales", "main.hr"],
+        }),
+      }),
+    ).discovery;
+    expect(
+      tested.tables.find((t: any) => t.name === "main.sales.orders"),
+    ).toMatchObject({
+      primaryKey: ["id"],
+      foreignKeys: expect.arrayContaining([
+        {
+          column: "account_id",
+          referencedTable: "main.sales.accounts",
+          referencedColumn: "id",
+        },
+      ]),
+    });
+    expect(
+      tested.tables.find((t: any) => t.name === "main.sales.orders").columns,
+    ).toContainEqual({ name: "total", type: "DECIMAL(12,2)", nullable: false });
+    expect(tested.tables[0].estimatedRows).toBeUndefined();
+    expect(tested.unavailable).toEqual([
+      "main.hr: no table the principal can read; grant it USE SCHEMA on the schema and SELECT on its tables",
+      "finance: no table the principal can read; grant it USE CATALOG, USE SCHEMA and SELECT",
+    ]);
+    expect(tested.warnings[0]).toMatch(/^6 tables have no cursor column/);
+    const followed = ok<any>(
+      call("POST", `${base()}/connectors:test`, {
+        config: db({
+          tables: ["sales.orders"],
+          cursorColumns: { "sales.orders": "placed_at" },
+        }),
+      }),
+    ).discovery;
+    expect(followed.warnings).toEqual([]);
+    const created = ok<any>(
+      call("POST", `${base()}/connectors`, { name: "Lakehouse", config: db() }),
+    ).connector;
+    expect(created.config).toEqual({
+      databricks: {
+        workspaceUrl: "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com",
+        warehouseId: "abcdef0123456789",
+        catalogs: ["main"],
+        schemas: [],
+        tables: [],
+        cursorColumns: {},
+        oauth: {
+          clientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab",
+          clientSecret: "",
+        },
+      },
+    });
+    expect(created.secretHint).toBe("dose…cdef");
+    // A blank secret keeps the stored one for the same workspace and
+    // principal; signing in another way needs its own.
+    const update = (config: unknown) =>
+      call("PATCH", `${base()}/connectors/${created.id}`, {
+        config,
+      });
+    ok(
+      update(
+        db({
+          catalogs: ["main"],
+          oauth: {
+            clientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab",
+            clientSecret: "",
+          },
+        }),
+      ),
+    );
+    expect(
+      refusal(update(db({ oauth: undefined, token: { token: "" } }))).message,
+    ).toBe(
+      "these settings connect to a different server; enter the credential again",
+    );
+    expect(
+      refusal(call("POST", `${base(GLOBEX)}/connectors:test`, { config: db() }))
+        .message,
+    ).toBe("Databricks connectors need Foundry Pro");
   });
 
   it("tests a SQL Server database with its defaults and triggers", () => {
