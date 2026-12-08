@@ -105,12 +105,12 @@ What an install spends and how much it runs at once are set in `local/.env` (`lo
 
 **At once:**
 
-| Variable                         | Default | What it is                                                                                                  |
-| -------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------- |
-| `FOUNDRY_LOADS_AT_ONCE`          | 3       | Loads at once, each of another ontology: a second load of one ontology waits for the first.                 |
-| `FOUNDRY_LOAD_DOCUMENTS_AT_ONCE` | 12      | Documents one load reads at once. On a model server taking one call at a time (Ollama), lower it and loads. |
-| `FOUNDRY_AGENT_TURNS`            | 8       | The ontology agent's drafting turns and load calls at once: at least loads at once plus 2.                  |
-| `FOUNDRY_SYNCS_AT_ONCE`          | 3       | Syncs at once, all of them of the one workspace if need be.                                                 |
+| Variable                         | Default | What it is                                                                                                                                               |
+| -------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FOUNDRY_LOADS_AT_ONCE`          | 3       | Loads at once, each of another ontology: a second load of one ontology waits for the first.                                                              |
+| `FOUNDRY_LOAD_DOCUMENTS_AT_ONCE` | 12      | Documents one load reads at once. On a model server taking one call at a time (Ollama), lower it and loads.                                              |
+| `FOUNDRY_AGENT_TURNS`            | 8       | The ontology agent's drafting turns and load calls at once: at least loads at once plus 4, for two drafts at once, a revision and an enrichment measure. |
+| `FOUNDRY_SYNCS_AT_ONCE`          | 3       | Syncs at once, all of them of the one workspace if need be.                                                                                              |
 
 A call the agent is too busy for is tried again about 10 s later, without counting against the load's attempts.
 
