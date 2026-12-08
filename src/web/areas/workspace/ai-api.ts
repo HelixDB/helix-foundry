@@ -426,7 +426,28 @@ export const PROBE_DETAIL_COPY: Record<AgentProbeDetail, string> = {
   text_missing: "It answered with no text.",
   context_too_small: "Its context window is too small for Foundry’s tasks.",
   unpriced: "Helix has no price for it, so nothing was sent.",
+  key_auth_disabled:
+    "This Azure resource accepts only Microsoft Entra ID sign-in. Turn on key access in the resource (disableLocalAuth set to false), or use one that takes keys.",
+  network_restricted:
+    "Its network rules refuse Foundry’s calls. Allow them in the resource’s Networking settings, or use a resource open to them.",
+  api_unsupported:
+    "It doesn’t serve the API Foundry calls (the v1 API, at /openai/v1). Use an Azure OpenAI or Foundry resource’s own endpoint and a chat model’s deployment.",
+  output_too_large:
+    "It refused the answer length Foundry’s tasks need, even lowered. Choose a model that writes longer answers.",
+  tpm_too_low:
+    "Its tokens-per-minute limit is below one of Foundry’s calls. Raise the deployment’s rate limit in the Azure or Foundry portal.",
   none: "",
+};
+
+/**
+ * A failed test on Azure OpenAI, whose fix is in its resource: these lines
+ * replace FAILURE_COPY's. `host` is the resource's.
+ */
+export const AZURE_FAILURE_COPY: Partial<
+  Record<AgentModelFailure, (p: { host: string }) => string>
+> = {
+  auth: ({ host }) =>
+    `Azure refused the key for ${host}: use key 1 or 2 of this resource.`,
 };
 
 // ---------------------------------------------------------------- Cohere
@@ -668,34 +689,99 @@ export const roleModels = (m?: FoundryAiModels) =>
     string
   >;
 
+// Failures of the key, the account or the provider, not of one task's
+// model, so a failed test names no task for them.
+const ACCOUNT_FAILURES = new Set<AgentModelFailure | undefined>([
+  "auth",
+  "quota",
+  "unavailable",
+  "timeout",
+  "private_host",
+  undefined,
+]);
+
+/** The tasks a test checks, as a failed test names them: ROLES, and titles. */
+export const TEST_TASKS: Record<FoundryAiRole | "title", string> = {
+  ...ROLES,
+  title: "Titles",
+};
+
 /**
- * Why a save's test failed, in a line: the failure, then what its check
- * saw. A failure this site doesn't know is still a failed test.
+ * Why a save's test failed, in a line: the task whose check failed (when
+ * the tasks don't all use one model, and the failure is that model's, not
+ * the key's or the provider's), the failure, then what its check saw. A failure this site doesn't know is
+ * still a failed test. What the provider said is the config's
+ * probeMessage, which the page shows under this.
  *
  * @example
  * testFailureText({ id: "c", label: "Claude", probeFailure: "unsupported", probeDetail: "tools_rejected", models: { draft: { name: "claude-x" }, ask: { name: "claude-x" }, extract: { name: "claude-x" }, verify: { name: "claude-x" } } });
  * // "claude-x can’t do what Foundry needs (tool calls or structured answers). It refused a request with Foundry’s tools."
+ * testFailureText({ id: "c", label: "OpenAI", probeRole: "ask", probeFailure: "not_found", models: { draft: { name: "gpt-a" }, ask: { name: "gpt-b" } } });
+ * // "Questions: OpenAI has no model gpt-b."
  */
 export function testFailureText(c: FoundryAiConfig): string {
-  const names = [...new Set(Object.values(roleModels(c.models)))];
-  const model = names.length === 1 && names[0] ? names[0] : undefined,
+  const models = roleModels(c.models),
+    role = known(TEST_TASKS, c.probeRole);
+  const names = [...new Set(Object.values(models))];
+  // The failed task's model, else the one every task uses.
+  const model =
+      (role && role !== "title" && models[role]) ||
+      (names.length === 1 && names[0]) ||
+      undefined,
     label = c.label || "The provider";
   const failure = known(FAILURE_COPY, c.probeFailure),
     detail = known(PROBE_DETAIL_COPY, c.probeDetail);
+  // A failure of the key or the provider is every task's.
+  const task =
+    role && names.length > 1 && !ACCOUNT_FAILURES.has(failure)
+      ? `${TEST_TASKS[role]}: `
+      : "";
   // An Ollama server's own lines, where it has them.
   const ollama =
     providerKind(c.provider) === "FOUNDRY_AI_KIND_OLLAMA"
       ? { model, url: c.provider?.ollama?.baseUrl || "" }
       : undefined;
-  const whole = ollama && detail && OLLAMA_DETAIL_COPY[detail]?.(ollama);
-  if (whole) return whole;
+  const azure =
+    providerKind(c.provider) === "FOUNDRY_AI_KIND_AZURE_OPENAI"
+      ? { host: hostOf(c.provider?.azureOpenai?.endpoint) || "the resource" }
+      : undefined;
+  // A resource that takes no keys at all: why it refused the key, whole.
+  const whole =
+    (ollama && detail && OLLAMA_DETAIL_COPY[detail]?.(ollama)) ||
+    (detail === "key_auth_disabled" && PROBE_DETAIL_COPY[detail]);
+  if (whole) return task + whole;
   const why = failure
     ? ((ollama && OLLAMA_FAILURE_COPY[failure]?.(ollama)) ??
+      (azure && AZURE_FAILURE_COPY[failure]?.(azure)) ??
       FAILURE_COPY[failure]({ label, model }))
     : "The test failed.";
   const saw = detail ? PROBE_DETAIL_COPY[detail] : "";
   // A model's name starts a line as it is written.
-  return saw ? `${why} ${saw}` : why;
+  return task + (saw ? `${why} ${saw}` : why);
+}
+
+/** How long a test runs before the page says why it may be waiting. */
+export const TEST_WAIT_MS = 60_000;
+
+/**
+ * Why a test still running may be taking long, once it has run
+ * TEST_WAIT_MS since its save: a provider limiting its calls (429s) makes
+ * the test wait and try again. Undefined before then, or when it isn't
+ * running.
+ *
+ * @example
+ * testWait({ id: "c", probeState: "FOUNDRY_AI_PROBE_STATE_RUNNING", createdAt: "2026-01-01T00:00:00Z" }, Date.parse("2026-01-01T00:03:10Z"));
+ * // "Still testing after 3 minutes. The provider may be limiting its calls (429), so the test waits and tries again before it gives up."
+ */
+export function testWait(c: FoundryAiConfig, now: number): string | undefined {
+  const ran = now - Date.parse(c.createdAt || "");
+  if (
+    c.probeState !== "FOUNDRY_AI_PROBE_STATE_RUNNING" ||
+    !(ran >= TEST_WAIT_MS)
+  )
+    return undefined;
+  const min = Math.floor(ran / 60_000);
+  return `Still testing after ${min} minute${min === 1 ? "" : "s"}. The provider may be limiting its calls (429), so the test waits and tries again before it gives up.`;
 }
 
 /**
@@ -1076,9 +1162,7 @@ export type AzureTarget =
  */
 export function azureTarget(raw: string): AzureTarget {
   const typed = raw.trim();
-  const u = parse(
-    typed && !typed.includes("://") ? `https://${typed}` : typed,
-  );
+  const u = parse(typed && !typed.includes("://") ? `https://${typed}` : typed);
   if (
     !u ||
     u.protocol !== "https:" ||
@@ -1128,7 +1212,8 @@ export function azureEndpoint(raw: string): string | undefined {
 
 /** Why each refused Azure endpoint can't be one, for its field. */
 export const AZURE_REFUSAL_COPY: Record<AzureRefusal, string> = {
-  shape: "Use the resource’s endpoint, like https://<resource>.openai.azure.com.",
+  shape:
+    "Use the resource’s endpoint, like https://<resource>.openai.azure.com.",
   gateway:
     "This is an API Management gateway (azure-api.net): Foundry can’t send its subscription key. Use the Azure OpenAI resource’s own endpoint, like https://<resource>.openai.azure.com.",
   serverless:

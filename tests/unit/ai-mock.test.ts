@@ -852,6 +852,139 @@ describe("OpenAI and Azure OpenAI", () => {
     expect((await read()).active).toBeUndefined();
   });
 
+  it("says which task failed and what Azure said, never the key", async () => {
+    const { call, read } = await load();
+    const RESOURCE = "https://acme.openai.azure.com";
+    const save = async (
+      endpoint: string,
+      models: Record<string, string>,
+      apiKey = AZURE_KEY,
+    ) => {
+      await call(
+        "PUT",
+        AI_PATH,
+        azure(
+          endpoint,
+          Object.fromEntries(
+            Object.entries(models).map(([r, name]) => [
+              r,
+              { name, tableAs: "gpt-6.1-sol" },
+            ]),
+          ),
+          apiKey,
+        ),
+      );
+      tested();
+      return (await read()).lastFailed!;
+    };
+    const one = (name: string) => ({
+      draft: name,
+      ask: name,
+      extract: name,
+      verify: name,
+    });
+    for (const [endpoint, models, key, want] of [
+      [
+        RESOURCE,
+        one("prod-gpt"),
+        `entra-${AZURE_KEY}`,
+        {
+          probeFailure: "auth",
+          probeDetail: "key_auth_disabled",
+          probeRole: "draft",
+          probeMessage:
+            "Key based authentication is disabled for this resource.",
+        },
+      ],
+      [
+        "https://acme-private.openai.azure.com",
+        one("prod-gpt"),
+        AZURE_KEY,
+        {
+          probeFailure: "auth",
+          probeDetail: "network_restricted",
+          probeRole: "draft",
+          probeMessage:
+            "Public access is disabled. Please configure private endpoint.",
+        },
+      ],
+      [
+        RESOURCE,
+        one("prod-gpt"),
+        `bad-${AZURE_KEY}`,
+        {
+          probeFailure: "auth",
+          probeDetail: "none",
+          probeRole: "draft",
+          probeMessage: expect.stringMatching(/^Access denied due to invalid/),
+        },
+      ],
+      [
+        RESOURCE,
+        { ...one("prod-gpt"), ask: "missing-gpt" },
+        AZURE_KEY,
+        {
+          probeFailure: "not_found",
+          probeDetail: "none",
+          probeRole: "ask",
+          probeMessage:
+            "The API deployment missing-gpt for this resource does not exist.",
+        },
+      ],
+      [
+        RESOURCE,
+        { ...one("prod-gpt"), extract: "gpt-noresponses" },
+        AZURE_KEY,
+        {
+          probeFailure: "unsupported",
+          probeDetail: "api_unsupported",
+          probeRole: "extract",
+          probeMessage: expect.stringContaining("does not work"),
+        },
+      ],
+      [
+        RESOURCE,
+        { ...one("prod-gpt"), draft: "gpt-smallout" },
+        AZURE_KEY,
+        {
+          probeFailure: "context_too_long",
+          probeDetail: "output_too_large",
+          probeRole: "draft",
+          probeMessage: expect.stringMatching(/^max_tokens is too large/),
+        },
+      ],
+      [
+        RESOURCE,
+        { ...one("prod-gpt"), verify: "gpt-lowtpm" },
+        AZURE_KEY,
+        {
+          probeFailure: "rate_limited",
+          probeDetail: "tpm_too_low",
+          probeRole: "verify",
+          probeMessage: expect.stringContaining("token rate limit"),
+        },
+      ],
+    ] as const) {
+      const failed = await save(endpoint, models, key);
+      expect(failed, `${endpoint} ${JSON.stringify(models)}`).toMatchObject(
+        want,
+      );
+      expect(JSON.stringify(failed)).not.toContain(AZURE_KEY);
+    }
+    // Another kind's markers aren't Azure's: OpenAI says nothing of its own.
+    await call("PUT", AI_PATH, {
+      provider: { openai: {} },
+      models: all("gpt-6.1-sol"),
+      apiKey: `bad-${OPENAI_KEY}`,
+    });
+    tested();
+    expect((await read()).lastFailed).toMatchObject({
+      probeFailure: "auth",
+      probeRole: "draft",
+      probeMessage: "",
+    });
+  });
+
   it("needs Foundry Pro for either, hosted", async () => {
     const { call, billing } = await load();
     billing.setFoundryPlan("ws_acme", "FOUNDRY_TIER_FREE");
@@ -1524,6 +1657,26 @@ describe("a local API's own default", () => {
     expect(refused.status).toBe(400);
     expect(refused.body.code).toBe(9);
     expect((await hosted.read()).detected).toBeUndefined();
+  });
+
+  it("says why a named default it can't use is none, locally only", async () => {
+    const WHY =
+      "foundry.ai.default.endpoint must be an Azure OpenAI endpoint, like https://<resource>.openai.azure.com";
+    const { call, read, config, ai } = await load(true);
+    config({ aiDefaultProblem: WHY });
+    const none = await read();
+    expect(none.default).toBeUndefined();
+    expect(none.detected).toBeUndefined();
+    expect(none.defaultProblem).toBe(WHY);
+    expect(ai.aiSource("ws_acme")).toBe("none");
+    expect((await call("POST", DETECT, {})).body.code).toBe(9);
+
+    const hosted = await load();
+    hosted.config({ aiDefaultProblem: WHY });
+    expect(await hosted.read()).not.toHaveProperty("defaultProblem");
+    expect((await hosted.read()).default?.kind).toBe(
+      "FOUNDRY_AI_KIND_ANTHROPIC",
+    );
   });
 });
 

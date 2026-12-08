@@ -18,7 +18,14 @@ import type {
   FoundryAiRole,
   FoundryOllamaServer,
 } from "../../../shared/wfe";
-import { Button, ConfirmDialog, Panel, Select, SkeletonText } from "../../kit";
+import {
+  Button,
+  ConfirmDialog,
+  Panel,
+  Select,
+  SkeletonText,
+  useNow,
+} from "../../kit";
 import { trackEvent } from "../../analytics";
 import { sentence } from "../../api";
 import { paths } from "../../paths";
@@ -207,17 +214,28 @@ function Status({ ai }: { ai: FoundryAi }) {
 }
 
 /**
- * For owners, above their choice: no provider yet, a pause, a save under
- * test, the last save's failed test, and Founder's failed tool check
- * of the setting in force.
+ * For owners, above their choice: no provider yet (and why the .env's
+ * can't be used), a pause, a save under test (and why it may be waiting),
+ * the last save's failed test with what its provider said, and Founder's
+ * failed tool check of the setting in force.
  */
 function Notices({ ai }: { ai: FoundryAi }) {
+  const now = useNow(5_000),
+    wait = ai.pending && AI.testWait(ai.pending, now),
+    failed = ai.lastFailed;
   return (
     <>
-      {AI.inForce(ai).source === "none" && (
-        // A local install that looked for one says what it looked for.
-        <p className="wk-note">{ai.detected?.summary || AI.NO_PROVIDER}</p>
-      )}
+      {AI.inForce(ai).source === "none" &&
+        (ai.defaultProblem ? (
+          <p role="alert" className="hf-form-error">
+            The AI provider .env names (FOUNDRY_AI_PROVIDER) can’t be used:{" "}
+            {ai.defaultProblem}. Choose one below, or fix .env and restart
+            Foundry.
+          </p>
+        ) : (
+          // A local install that looked for one says what it looked for.
+          <p className="wk-note">{ai.detected?.summary || AI.NO_PROVIDER}</p>
+        ))}
       {AI.paused(ai) && (
         <p role="alert" className="hf-form-error">
           {AI.PAUSED}
@@ -230,10 +248,17 @@ function Notices({ ai }: { ai: FoundryAi }) {
           model and one structured answer…
         </p>
       )}
-      {ai.lastFailed && (
-        <p role="alert" className="hf-form-error">
-          {AI.testFailureText(ai.lastFailed)} Your current settings stay active.
-        </p>
+      {AI.testing(ai) && wait && <p className="wk-note">{wait}</p>}
+      {failed && (
+        <div role="alert" className="hf-form-error wk-failed">
+          <p>{AI.testFailureText(failed)} Your current settings stay active.</p>
+          {/* The provider's own words, as text: never markup. */}
+          {failed.probeMessage && (
+            <p className="wk-note">
+              {failed.label || "The provider"} said: “{failed.probeMessage}”
+            </p>
+          )}
+        </div>
       )}
       {ai.active && AI.assistantCheckText(ai.active) && (
         <p role="note" className="hf-form-error">

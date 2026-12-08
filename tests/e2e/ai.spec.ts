@@ -27,7 +27,9 @@ import {
 // regions and models. Cohere runs on Command A at the owner's prices, which
 // Helix's table has none of. A new workspace on Free needs Foundry Pro to bring a
 // key; Ollama is never offered. The mock's test passes unless the key holds
-// "bad" or a model "missing" or "notools"; its DNS makes ".internal" names
+// "bad" (or, for Azure, "entra") or a model "missing" or "notools" (or an
+// Azure deployment "lowtpm"); a failure names its task when the tasks
+// differ, and shows what Azure said. Its DNS makes ".internal" names
 // private (mock/routes/ai.ts).
 
 const O = "/ontology/ont_acme_contracts";
@@ -642,12 +644,19 @@ test("runs on an Azure OpenAI resource's deployment from its Target URI, keeping
     "placeholder",
     "The resource’s key 1 or key 2",
   );
+  // The key this tab saved is still in the field, so it is sent; emptied,
+  // another deployment can't save without one.
+  await expect(key).toHaveValue(AZURE_KEY);
+  await expect(save).toBeEnabled();
+  await key.fill("");
   await expect(save).toBeDisabled();
   await page.getByLabel("Deployment", { exact: true }).fill("prod-gpt");
   await key.fill("typed-for-globex");
   // A key typed in the form stays as the endpoint and deployment change:
   // the URL is fixed without pasting the key again.
-  await endpoint.fill("https://globex.openai.azure.com/openai/v1?api-version=x");
+  await endpoint.fill(
+    "https://globex.openai.azure.com/openai/v1?api-version=x",
+  );
   await page.getByLabel("Deployment", { exact: true }).fill("globex-gpt");
   await page.getByLabel("Deployment", { exact: true }).fill("prod-gpt");
   await expect(key).toHaveValue("typed-for-globex");
@@ -670,13 +679,65 @@ test("runs on an Azure OpenAI resource's deployment from its Target URI, keeping
     .fill("missing-gpt");
   // Same kind, same reading deployments: nothing to confirm.
   await save.click();
-  await expect(
-    page.getByRole("alert").filter({ hasText: "stay active" }),
-  ).toHaveText(
-    "Azure OpenAI doesn’t have one of the models chosen. Your current settings stay active.",
+  // It names the task whose deployment failed, and what Azure said.
+  const failed = page.getByRole("alert").filter({ hasText: "stay active" });
+  await expect(failed.locator("p").first()).toHaveText(
+    "Questions: Azure OpenAI has no model missing-gpt. Your current settings stay active.",
+  );
+  await expect(failed).toContainText(
+    "Azure OpenAI said: “The API deployment missing-gpt for this resource does not exist.”",
   );
   await holds(page, "prod-gpt");
   await expect(radio(page, "Azure OpenAI")).toBeChecked();
+});
+
+test("says what to fix when Azure refuses a test, in its words", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/settings/ai");
+  await radio(page, "Azure OpenAI").check();
+  await page
+    .getByLabel("Endpoint")
+    .fill("https://acme.openai.azure.com/openai/deployments/prod-gpt");
+  await expect(page.getByLabel("Deployment", { exact: true })).toHaveValue(
+    "prod-gpt",
+  );
+  await choose(
+    page.getByRole("combobox", { name: "Priced as" }),
+    /^gpt-6\.1-sol/,
+  );
+  const failed = page.getByRole("alert").filter({ hasText: "stay active" });
+  // A resource that takes only Entra ID sign-in: that, not a bad key.
+  await page.getByLabel("API key").fill(`entra-${AZURE_KEY}`);
+  await confirmSwitch(page, "Azure OpenAI");
+  await expect(failed.locator("p").first()).toHaveText(
+    "This Azure resource accepts only Microsoft Entra ID sign-in. Turn on key access in the resource (disableLocalAuth set to false), or use one that takes keys. Your current settings stay active.",
+  );
+  await expect(failed).toContainText(
+    "Azure OpenAI said: “Key based authentication is disabled for this resource.”",
+  );
+  // A key of another resource: Azure's 401, naming the resource.
+  await page.getByLabel("API key").fill(`bad-${AZURE_KEY}`);
+  await confirmSwitch(page, "Azure OpenAI");
+  await expect(failed.locator("p").first()).toHaveText(
+    "Azure refused the key for acme.openai.azure.com: use key 1 or 2 of this resource. Your current settings stay active.",
+  );
+  await expect(failed).toContainText(
+    "Azure OpenAI said: “Access denied due to invalid subscription key",
+  );
+  // A deployment under its tokens-per-minute limit for a call.
+  await page.getByLabel("Deployment", { exact: true }).fill("gpt-lowtpm");
+  await page.getByLabel("API key").fill(AZURE_KEY);
+  await confirmSwitch(page, "Azure OpenAI");
+  await expect(failed.locator("p").first()).toHaveText(
+    "Azure OpenAI kept limiting the test’s calls. Try again in a while. Its tokens-per-minute limit is below one of Foundry’s calls. Raise the deployment’s rate limit in the Azure or Foundry portal. Your current settings stay active.",
+  );
+  await expect(failed).toContainText("exceeded token rate limit");
+  // The setting stays the default throughout.
+  await expect(failed).not.toContainText(AZURE_KEY);
+  await page.reload();
+  await expect(radio(page, "Default")).toBeChecked();
 });
 
 const SERVER_KEY = "sk-or-v1-e2e-0123456789abcdefwxyz";
