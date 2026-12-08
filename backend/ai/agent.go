@@ -190,17 +190,20 @@ func (p ProbeReport) Usable() error {
 // ReportOf is what a probe of key found, as probe_report keeps it: per
 // check its role, outcome, reasoning, output bound and time, what the
 // provider said of a failure, and Ollama's digest and context window; never
-// a model's text. A provider's message that holds the key is dropped.
+// a model's text. A provider's message that holds the key is dropped, and
+// one past ontologyagent.MaxProviderMessage characters is cut there, after
+// that check: cut first, a key across the cut would be kept in part.
 func ReportOf(r ontologyagent.ProbeResult, key ontologyagent.ModelKey) ProbeReport {
 	out := ProbeReport{Checks: make([]ProbeCheck, 0, len(r.Checks))}
 	for _, c := range r.Checks {
-		said := c.ProviderMessage
-		if !key.IsZero() && strings.Contains(said, key.Reveal()) {
-			said = ""
+		said := []rune(c.ProviderMessage)
+		if !key.IsZero() && strings.Contains(c.ProviderMessage, key.Reveal()) {
+			said = nil
 		}
+		said = said[:min(len(said), ontologyagent.MaxProviderMessage)]
 		out.Checks = append(out.Checks, ProbeCheck{
 			Role: string(c.Role), Passed: c.Passed, Reasoning: c.Reasoning, Seconds: c.Seconds,
-			MaxOutputTokens: c.MaxOutputTokens, ProviderMessage: said,
+			MaxOutputTokens: c.MaxOutputTokens, ProviderMessage: strings.TrimSpace(string(said)),
 		})
 	}
 	if o := r.Ollama; o != nil {

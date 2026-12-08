@@ -240,8 +240,8 @@ func TestTitleAndProbeResults(t *testing.T) {
 	})
 
 	// A lowered output bound on a pass, and the provider's words on a
-	// failure, cut to MaxProviderMessage characters; every detail the
-	// contract names is read.
+	// failure, trimmed but whole (ai.ReportOf cuts them once it checked them
+	// for the key); every detail the contract names is read.
 	t.Run("reads a lowered bound, the provider's words and each detail", func(t *testing.T) {
 		long := strings.Repeat("é", MaxProviderMessage+20)
 		raw := `{"checks":[` +
@@ -259,7 +259,7 @@ func TestTitleAndProbeResults(t *testing.T) {
 		}
 		c := got.Checks
 		if c[0].MaxOutputTokens != 16384 || c[4].MaxOutputTokens != 0 || c[1].ProviderMessage != "Key based authentication is disabled." ||
-			c[1].Detail != ProbeKeyAuthDisabled || len([]rune(c[2].ProviderMessage)) != MaxProviderMessage || c[3].ProviderMessage != "" {
+			c[1].Detail != ProbeKeyAuthDisabled || c[2].ProviderMessage != long || c[3].ProviderMessage != "" {
 			t.Fatalf("DecodeProbeResult = %+v", got)
 		}
 		for _, d := range []ProbeDetail{ProbeNetworkRestricted, ProbeOutputTooLarge, ProbeTPMTooLow, ProbeAPIUnsupported, ProbeKeyAuthDisabled} {

@@ -256,6 +256,20 @@ func TestAgentModels(t *testing.T) {
 		if turn.Draft.MaxOutputTokens != 16384 || turn.Draft.Reasoning || turn.Extract.MaxOutputTokens != 0 {
 			t.Fatalf("turn = %+v", turn)
 		}
+		// A message is cut to its bound only after the whole was checked
+		// for the key: one the key straddles the cut of is dropped whole,
+		// and a long one without it is cut.
+		pad := strings.Repeat("é", ontologyagent.MaxProviderMessage-10)
+		long := ReportOf(ontologyagent.ProbeResult{Checks: []ontologyagent.ProbeCheckResult{
+			{Role: ontologyagent.ProbeAsk, Failure: ontologyagent.ModelAuth, ProviderMessage: pad + "azure-0123456789abcdef was refused."},
+			{Role: ontologyagent.ProbeDraft, Failure: ontologyagent.ModelAuth, ProviderMessage: pad + strings.Repeat("x", 30)},
+		}}, key)
+		if said := long.Checks[0].ProviderMessage; said != "" {
+			t.Fatalf("a message the key straddles the cut of = %q", said)
+		}
+		if said := long.Checks[1].ProviderMessage; said != pad+"xxxxxxxxxx" {
+			t.Fatalf("a long message = %q (%d characters)", said, len([]rune(said)))
+		}
 		cohere := Settings{Provider: Cohere{}, Models: every(Model{Name: "command-a-03-2025", Price: PriceRates{Input: 1, Output: 2}})}
 		lower := ProbeReport{Checks: []ProbeCheck{{Role: "draft", Passed: true, MaxOutputTokens: 1000}, {Role: "ask", Passed: true, MaxOutputTokens: 1 << 20}}}
 		if got := (Resolved{Settings: cohere, Report: lower}); got.Turn().Draft.MaxOutputTokens != 1000 || got.Ask().Ask.MaxOutputTokens == 1<<20 {

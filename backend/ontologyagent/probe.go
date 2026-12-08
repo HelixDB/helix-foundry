@@ -128,7 +128,8 @@ var probeDetails = []ProbeDetail{
 }
 
 // MaxProviderMessage is the most of a provider's error text a failed check
-// carries, in characters.
+// carries, in characters, as the contract bounds it and a probe report
+// keeps it (ai.ReportOf).
 const MaxProviderMessage = 400
 
 // ProbeCheckResult is one check's outcome: Passed, or Failure and Detail.
@@ -144,8 +145,11 @@ type ProbeCheckResult struct {
 	MaxOutputTokens uint32
 	Failure         ModelFailure
 	Detail          ProbeDetail
-	// ProviderMessage is what the provider said of a failed check, at most
-	// MaxProviderMessage characters; "" when it said nothing.
+	// ProviderMessage is what the provider said of a failed check, trimmed
+	// but whole: the contract bounds it to MaxProviderMessage characters,
+	// and ai.ReportOf cuts it there only after it checked the whole for the
+	// key, so a key across the cut is never kept in part. "" when it said
+	// nothing.
 	ProviderMessage string
 }
 
@@ -218,9 +222,7 @@ func DecodeProbeResult(data []byte, asked []ProbeRole) (ProbeResult, error) {
 		case failed != nil && passed == nil && failed.Failure != "" && slices.Contains(probeDetails, failed.Detail):
 			check := ProbeCheckResult{Role: c.Role, Failure: failed.Failure, Detail: failed.Detail}
 			if m := failed.ProviderMessage; m != nil {
-				// The contract bounds it; a longer one is cut, never refused.
-				runes := []rune(strings.TrimSpace(*m))
-				check.ProviderMessage = strings.TrimSpace(string(runes[:min(len(runes), MaxProviderMessage)]))
+				check.ProviderMessage = strings.TrimSpace(*m)
 			}
 			out.Checks = append(out.Checks, check)
 		default:
