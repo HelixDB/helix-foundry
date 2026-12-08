@@ -743,6 +743,12 @@ type AskConfig struct {
 	MaxUSD      float64 `koanf:"max_usd"`
 	MaxSteps    int     `koanf:"max_steps"`
 	MaxWallSecs int     `koanf:"max_wall_secs"`
+	// MaxReads caps the reads one question makes (the agent's
+	// limits.max_reads, contract 4.39.0): each read tool call counts one
+	// (find_entities, get_entity, query, helix_query, search_sections,
+	// read_section and the others), so a question answers in a few reads
+	// rather than reading around it.
+	MaxReads int `koanf:"max_reads"`
 	// ReadWallMS and ReadScanEntities cap each read of the graph a question
 	// makes (the agent's limits.read: wall_ms and scan_entities): its wall
 	// time, in milliseconds, at most MaxWallSecs; and the matches a query may
@@ -809,8 +815,8 @@ func (a AskConfig) GranteeMonthlyMicros() int64 { return int64(math.Round(a.Gran
 
 func (a AskConfig) validate() error {
 	switch {
-	case a.MaxUSD <= 0 || a.MaxSteps < 1 || a.MaxWallSecs < 1:
-		return fmt.Errorf("foundry.ask max_usd, max_steps and max_wall_secs must be positive")
+	case a.MaxUSD <= 0 || a.MaxSteps < 1 || a.MaxWallSecs < 1 || a.MaxReads < 1:
+		return fmt.Errorf("foundry.ask max_usd, max_steps, max_wall_secs and max_reads must be positive")
 	case a.MaxWallSecs >= AskWallSecsLimit:
 		return fmt.Errorf("foundry.ask.max_wall_secs must be under %d, which the agent refuses", AskWallSecsLimit)
 	case a.ReadWallMS < 1 || a.ReadScanEntities < 1:
@@ -2712,6 +2718,7 @@ func Defaults() Config {
 		MaxUSD:           0.5,
 		MaxSteps:         20,
 		MaxWallSecs:      240,
+		MaxReads:         12,
 		ReadWallMS:       5000,
 		ReadScanEntities: 20000,
 		MonthlyUSD:       30,

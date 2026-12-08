@@ -148,6 +148,13 @@ services:
       HELIX_FOUNDRY__AI__DEFAULT__MODELS__ASK: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_ASK_MODEL:-${FOUNDRY_AI_MODEL:-}}}
       HELIX_FOUNDRY__AI__DEFAULT__MODELS__EXTRACT: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_EXTRACT_MODEL:-${FOUNDRY_AI_MODEL:-}}}
       HELIX_FOUNDRY__AI__DEFAULT__MODELS__VERIFY: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_VERIFY_MODEL:-${FOUNDRY_AI_MODEL:-}}}
+      # A question's caps (local/README.md, Questions on large data), each
+      # foundry.yaml's while FOUNDRY_ASK_* is unset: the reads it makes
+      # before it answers with what it has (12), the agent's steps (20) and
+      # the matches one read may hold in memory (100000).
+      HELIX_FOUNDRY__ASK__MAX_READS: ${FOUNDRY_ASK_MAX_READS:-}
+      HELIX_FOUNDRY__ASK__MAX_STEPS: ${FOUNDRY_ASK_MAX_STEPS:-}
+      HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES: ${FOUNDRY_ASK_READ_SCAN_ENTITIES:-}
       # Review advice: the install's verify model suggests a choice for the
       # review cards the rules leave undecided, on its own monthly budget in
       # US dollars, spent on the install's model and key (never on Ollama,
