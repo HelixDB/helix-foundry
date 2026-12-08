@@ -78,23 +78,46 @@ foundry:
     current_key_id: "local"
     # Connectors reach databases on this machine and its network.
     allow_private_hosts: true
+  # Three syncs at once, as many of one workspace: an install is one
+  # workspace, and its connections need not wait for each other. A table
+  # holds as much as a snapshot can (4 GiB unpacked, the ceiling), and rows
+  # up to that size. local/compose.yaml passes each of these, and the caps
+  # below, from local/.env (local/.env.example), with the same defaults.
   sync:
     http: { listen: "127.0.0.1:8097" }
     data_bucket: "foundry-data"
+    concurrency: 3
+    max_running_per_workspace: 3
+    max_rows_per_table: 100000000
+    max_table_bytes: 4294967296
   # Drafts come from the ontology agent. A first draft runs 10-20 minutes on
   # a hosted model and may take 40 on a model server on this machine; the
-  # attempt timeout leaves five minutes above its wall-time cap.
+  # attempt timeout leaves five minutes above its wall-time cap. A draft may
+  # unpack up to 100 GiB of its tables into the work volume; what no draft
+  # uses stays, for the next, up to 4 GiB.
   ontology:
     http: { listen: "127.0.0.1:8098" }
     timeout: "45m"
     agent:
+      max_work_bytes: 107374182400
+      cache_keep_bytes: 4294967296
       limits:
         max_usd: 10
         max_steps: 200
         max_wall_secs: 2400
-  # Spend caps on the owner's own model keys.
+  # Three loads at once, each of another ontology, each reading 12 documents
+  # at once and unpacking up to 100 GiB of tables into the work volume, in
+  # files the loads share. What no load uses stays, for the next, up to
+  # 4 GiB: every sync replaces its tables' snapshots, so the old ones go,
+  # and the volume, on the disk MySQL, SeaweedFS and HelixDB use too, never
+  # fills with them. The spend caps are on the owner's own model keys.
   graph:
     http: { listen: "127.0.0.1:8099" }
+    concurrency: 3
+    documents_in_flight: 12
+    agent:
+      max_work_bytes: 107374182400
+      cache_keep_bytes: 4294967296
     max_job_usd: 20
     monthly_usd: 100
   read:
@@ -109,13 +132,15 @@ foundry:
     max_usd: 0.5
     max_steps: 20
     max_wall_secs: 299
-    # Each read of a question: 30 s and 100,000 matches, so a month of one
-    # type's rows (50,000 orders of a 300,000-order load: 6 to 8 s) answers,
-    # where the agent's own 5 s and 20,000 stop it. Each Helix request of a
-    # read ends at helix_timeout_secs, kept as long as a read may run.
-    read_wall_ms: 30000
-    read_scan_entities: 100000
-    helix_timeout_secs: 30
+    # Each read of a question: 150 s and 1,000,000 matches, so a read over
+    # one type of a 500,000-entity load answers (50,000 orders of a
+    # 300,000-order load took 6 to 8 s), where the agent's own 5 s and 20,000
+    # stop it. Each Helix request of a read ends at helix_timeout_secs, kept
+    # as long as a read may run, and the lease is twice that.
+    read_wall_ms: 150000
+    read_scan_entities: 1000000
+    helix_timeout_secs: 150
+    lease: "5m"
     monthly_usd: 30
     max_running: 2
     per_hour: 30

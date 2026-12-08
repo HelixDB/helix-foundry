@@ -360,7 +360,7 @@ func newHarness(t *testing.T, scripts ...script) *harness {
 	return &harness{
 		generator: &Generator{
 			DB: store, Snapshots: snapshots, Documents: documents, Agent: client, AI: drafter, WorkDir: t.TempDir(),
-			Limits: Limits{MaxUSD: 10, MaxSteps: 200, MaxWallSecs: 1200}, MaxWorkBytes: 1 << 20, Now: func() time.Time { return testNow },
+			Limits: Limits{MaxUSD: 10, MaxSteps: 200, MaxWallSecs: 1200}, MaxWorkBytes: 1 << 20, CacheKeepBytes: 1 << 20, Now: func() time.Time { return testNow },
 		},
 		agent: agent, ai: drafter, store: store, snapshots: snapshots, documents: documents,
 	}
@@ -953,7 +953,7 @@ func TestGenerator(t *testing.T) {
 
 	// The agent couldn't read a file: the next attempt downloads it again.
 	t.Run("downloads the files again after a source was unavailable", func(t *testing.T) {
-		h := newHarness(t, respond(`{"source_unavailable":{"source":"src_1"}}`), respond(`"done"`))
+		h := newHarness(t, respond(`{"source_unavailable":{"source":"`+TableSourceID("conn-1", "customers")+`"}}`), respond(`"done"`))
 		if _, err := h.generator.Run(ctx, generation()); err == nil {
 			t.Fatal("the first attempt succeeded")
 		}
@@ -1156,9 +1156,9 @@ func TestGenerator(t *testing.T) {
 		}
 	})
 
-	// A pod runs one attempt at a time, so what this attempt does not read is
-	// only taking the volume's room: leftovers of crashed downloads included.
-	t.Run("removes cache files the attempt does not use", func(t *testing.T) {
+	// Files of earlier attempts stay for later ones, within the budget; a
+	// crashed download and anything that is not a file are removed.
+	t.Run("keeps earlier attempts' files and removes leftovers", func(t *testing.T) {
 		h := newHarness(t, respond(`"done"`))
 		cache := filepath.Join(h.generator.WorkDir, "cache")
 		if err := os.MkdirAll(filepath.Join(cache, "stale-dir"), 0o755); err != nil {
@@ -1172,10 +1172,14 @@ func TestGenerator(t *testing.T) {
 		if _, err := h.generator.Run(ctx, generation()); err != nil {
 			t.Fatal(err)
 		}
+		var names []string
 		entries, _ := os.ReadDir(cache)
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
 		keySum := sha256.Sum256([]byte(snapshotKey))
-		if len(entries) != 1 || entries[0].Name() != hex.EncodeToString(keySum[:])+".jsonl" {
-			t.Fatalf("cache holds %v", entries)
+		if want := []string{hex.EncodeToString(keySum[:]) + ".jsonl", "old.jsonl", "recent.jsonl"}; !slices.Equal(names, want) {
+			t.Fatalf("cache holds %v, want %v", names, want)
 		}
 	})
 }
@@ -1238,7 +1242,8 @@ func TestSnapshotCacheBudget(t *testing.T) {
 			{ConnectorID: "conn-1", TableName: "a", S3Key: "key-a.jsonl.gz"}, {ConnectorID: "conn-1", TableName: "b", S3Key: "key-b.jsonl.gz"},
 		}}
 		snapshots := &memSnapshots{objects: map[string][]byte{"key-a.jsonl.gz": gzipped(rows), "key-b.jsonl.gz": gzipped(rows)}}
-		return &SnapshotCache{DB: store, Snapshots: snapshots, WorkDir: t.TempDir(), Dir: GenerationCache, MaxBytes: maxBytes, Now: func() time.Time { return testNow }},
+		return &SnapshotCache{DB: store, Snapshots: snapshots, WorkDir: t.TempDir(), Dir: GenerationCache, MaxBytes: maxBytes, KeepBytes: maxBytes,
+				Now: func() time.Time { return testNow }},
 			[]model.OntologyGenerationTable{{ConnectorID: "conn-1", Table: "a"}, {ConnectorID: "conn-1", Table: "b"}}
 	}
 	t.Run("reads tables that fit exactly", func(t *testing.T) {
@@ -1385,7 +1390,7 @@ func TestPinnedObserved(t *testing.T) {
 			objects[key] = gz.Bytes()
 		}
 		return &SnapshotCache{DB: store, Snapshots: &memSnapshots{objects: objects}, WorkDir: t.TempDir(), Dir: GraphCache, MaxBytes: 1 << 20,
-			Now: func() time.Time { return testNow }}
+			KeepBytes: 1 << 20, Now: func() time.Time { return testNow }}
 	}
 	observed := func(t *testing.T, sources []Source) []string {
 		t.Helper()

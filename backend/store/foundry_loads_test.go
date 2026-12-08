@@ -522,6 +522,28 @@ func TestFoundryLoadDeletes(t *testing.T) {
 		}
 	})
 
+	// The claim doesn't wait for the attempt of the delete a load preempted:
+	// with slots in one process, the load may run while the delete's worker
+	// has yet to find its lease gone, and the agent turns the load's calls
+	// away (ABORTED, one writer a database) until it does, which the worker
+	// retries in seconds without counting the attempt.
+	t.Run("claims a load at once while the delete it preempted still runs", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFoundryFixture(t, "DL7")
+		stale := f.load(t, "L1")
+		f.loaded(t, "w1")
+		f.load(t, "L2")
+		f.loaded(t, "w1")
+		require.NoError(t, f.db.DeleteFoundryLoad(ctx, f.ontology.WorkspaceID, f.ontology.ID, stale, id26("FN-D-user")))
+		deleting := f.claimed(t, "w1", id26("FN-D-user"))
+		fresh := f.load(t, "L3")
+		job := f.claimed(t, "w2", fresh)
+		assert.Equal(t, model.FoundryGraphJobLoad, job.Kind)
+		assert.Equal(t, f.ontology.ID, job.OntologyID, "the same ontology's, beside the delete still running")
+		assert.ErrorIs(t, f.db.RenewFoundryGraphJobLease(ctx, deleting.ID, "w1", time.Minute), store.ErrNotFound,
+			"the delete's worker finds its lease gone at its next renewal")
+	})
+
 	// The user waits for an upload; a delete does not. An upload during a
 	// delete is extracted right after it, once, and the deletes go on after.
 	t.Run("extracts an upload during a delete exactly once", func(t *testing.T) {

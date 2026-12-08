@@ -238,7 +238,7 @@ func (o *objects) DeletePrefix(_ context.Context, prefix string) error {
 	return nil
 }
 
-func (q *queue) ClaimConnectorSync(context.Context, string, time.Duration) (*model.ConnectorSync, error) {
+func (q *queue) ClaimConnectorSync(context.Context, string, time.Duration, int) (*model.ConnectorSync, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if len(q.pending) == 0 {
@@ -300,7 +300,14 @@ func newTask(q *queue, r runner) *Task {
 		queue: q, runner: r, workerID: "worker-1", now: func() time.Time { return now }, jitter: func() float64 { return 0 },
 		snapshots: &objects{}, documents: &prefixes{}, lag: &observed{},
 		spacing: model.EventSyncSpacing{After: time.Minute, PerMillionRows: 10 * time.Minute},
+		slots:   make(chan struct{}, 1),
 	}
+}
+
+// drainWait drains, then waits for the syncs it claimed to record their ends.
+func (t *Task) drainWait(ctx context.Context) {
+	t.drain(ctx)
+	t.running.Wait()
 }
 
 // observed records a histogram's observations.
@@ -335,7 +342,7 @@ func newQueue(syncs ...*model.ConnectorSync) *queue {
 func TestFoundrySyncWorker(t *testing.T) {
 	t.Run("records rows of a successful sync", func(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1})
-		newTask(q, done(42)).drain(context.Background())
+		newTask(q, done(42)).drainWait(context.Background())
 		got := q.outcomes["s1"]
 		if got.Status != model.ConnectorSyncSucceeded || *got.RowsSynced != 42 {
 			t.Fatalf("outcome = %+v", got)
@@ -346,7 +353,7 @@ func TestFoundrySyncWorker(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1, Mode: model.ConnectorSyncChanges})
 		newTask(q, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
 			return syncer.Result{Mode: model.ConnectorSyncFull}, nil
-		}).drain(context.Background())
+		}).drainWait(context.Background())
 		if got := q.outcomes["s1"]; got.Mode != model.ConnectorSyncFull {
 			t.Fatalf("outcome mode = %q, want full", got.Mode)
 		}
@@ -354,7 +361,7 @@ func TestFoundrySyncWorker(t *testing.T) {
 	// A blip is retried after a backoff that doubles with each attempt.
 	t.Run("retries a transient failure with backoff", func(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 2})
-		newTask(q, failing(&syncer.Failure{Message: "could not reach Stripe; the sync will retry"})).drain(context.Background())
+		newTask(q, failing(&syncer.Failure{Message: "could not reach Stripe; the sync will retry"})).drainWait(context.Background())
 		got := q.outcomes["s1"]
 		if got.RetryAt == nil || !got.RetryAt.Equal(now.Add(2*time.Minute)) || got.Error != "could not reach Stripe; the sync will retry" {
 			t.Fatalf("outcome = %+v", got)
@@ -362,7 +369,7 @@ func TestFoundrySyncWorker(t *testing.T) {
 	})
 	t.Run("fails a permanent failure at once", func(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1})
-		newTask(q, failing(&syncer.Failure{Message: "this connector needs Foundry Pro", Permanent: true})).drain(context.Background())
+		newTask(q, failing(&syncer.Failure{Message: "this connector needs Foundry Pro", Permanent: true})).drainWait(context.Background())
 		got := q.outcomes["s1"]
 		if got.Status != model.ConnectorSyncFailed || got.RetryAt != nil || got.Error != "this connector needs Foundry Pro" {
 			t.Fatalf("outcome = %+v", got)
@@ -370,7 +377,7 @@ func TestFoundrySyncWorker(t *testing.T) {
 	})
 	t.Run("gives up after the last attempt", func(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 3})
-		newTask(q, failing(errors.New("boom"))).drain(context.Background())
+		newTask(q, failing(errors.New("boom"))).drainWait(context.Background())
 		got := q.outcomes["s1"]
 		if got.Status != model.ConnectorSyncFailed || !strings.Contains(got.Error, "gave up after 3 attempts") {
 			t.Fatalf("outcome = %+v", got)
@@ -378,7 +385,7 @@ func TestFoundrySyncWorker(t *testing.T) {
 	})
 	t.Run("drains every due sync", func(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1}, &model.ConnectorSync{ID: "s2", Attempts: 1})
-		newTask(q, done(1)).drain(context.Background())
+		newTask(q, done(1)).drainWait(context.Background())
 		if len(q.outcomes) != 2 {
 			t.Fatalf("outcomes = %v", q.outcomes)
 		}
@@ -390,11 +397,55 @@ func TestFoundrySyncWorker(t *testing.T) {
 		newTask(q, func(ctx context.Context, _ *model.ConnectorSync) (syncer.Result, error) {
 			<-ctx.Done()
 			return syncer.Result{}, ctx.Err()
-		}).drain(context.Background())
+		}).drainWait(context.Background())
 		if q.renewals == 0 {
 			t.Fatal("lease was never renewed")
 		}
 	})
+}
+
+// A worker runs as many syncs at once as it has slots, and claims the next
+// only once one is free.
+func TestDrainSlots(t *testing.T) {
+	q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1}, &model.ConnectorSync{ID: "s2", Attempts: 1},
+		&model.ConnectorSync{ID: "s3", Attempts: 1})
+	var mu sync.Mutex
+	var live, most int
+	started, release := make(chan string, 3), make(chan struct{})
+	task := newTask(q, func(_ context.Context, s *model.ConnectorSync) (syncer.Result, error) {
+		mu.Lock()
+		live++
+		most = max(most, live)
+		mu.Unlock()
+		started <- s.ID
+		<-release
+		mu.Lock()
+		live--
+		mu.Unlock()
+		return syncer.Result{Rows: 1}, nil
+	})
+	task.slots = make(chan struct{}, 2)
+	drained := make(chan struct{})
+	go func() {
+		task.drainWait(context.Background())
+		close(drained)
+	}()
+	first := []string{<-started, <-started}
+	slices.Sort(first)
+	if !slices.Equal(first, []string{"s1", "s2"}) {
+		t.Fatalf("started %v", first)
+	}
+	q.mu.Lock()
+	waiting := len(q.pending)
+	q.mu.Unlock()
+	if waiting != 1 {
+		t.Fatalf("%d syncs left unclaimed, want 1 while both slots are taken", waiting)
+	}
+	close(release)
+	<-drained
+	if most != 2 || len(q.outcomes) != 3 {
+		t.Fatalf("ran %d at once, finished %v", most, q.outcomes)
+	}
 }
 
 // A container killed mid-sync leaves its downloads on the pod's volume.
@@ -449,7 +500,7 @@ func TestFoundrySyncSchedule(t *testing.T) {
 	syncOnce := func(t *testing.T, r runner) model.ConnectorSyncOutcome {
 		t.Helper()
 		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 3})
-		newTask(q, r).drain(context.Background())
+		newTask(q, r).drainWait(context.Background())
 		return q.outcomes["s1"]
 	}
 	result := func(plan *foundryplan.Plan, every *int) runner {
@@ -504,7 +555,7 @@ func TestFoundrySyncSchedule(t *testing.T) {
 			&model.ConnectorSync{ID: "s3", Origin: model.ConnectorSyncManual, Attempts: 1, CreatedAt: now.Add(-time.Hour)},
 		)
 		task := newTask(q, result(planNamed(t, "pro"), nil))
-		task.drain(context.Background())
+		task.drainWait(context.Background())
 		if got := task.lag.(*observed).values; !slices.Equal(got, []float64{90}) {
 			t.Fatalf("lag observations = %v, want [90]", got)
 		}
@@ -529,7 +580,7 @@ func TestFoundrySyncSchedule(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", Attempts: 1})
 		task := newTask(q, result(planNamed(t, "pro"), nil))
 		task.jitter = func() float64 { return 0.5 }
-		task.drain(context.Background())
+		task.drainWait(context.Background())
 		if got := q.outcomes["s1"].Schedule.NextSyncAt; !got.Equal(now.Add(time.Hour + 90*time.Second)) {
 			t.Fatalf("next = %v", got)
 		}
@@ -573,7 +624,7 @@ func TestEventSourceSchedule(t *testing.T) {
 	syncOnce := func(t *testing.T, sync *model.ConnectorSync, r runner) model.ConnectorSyncOutcome {
 		t.Helper()
 		q := newQueue(sync)
-		newTask(q, r).drain(context.Background())
+		newTask(q, r).drainWait(context.Background())
 		return q.outcomes[sync.ID]
 	}
 	events := func(attempts int) *model.ConnectorSync {
@@ -683,7 +734,7 @@ func TestStoppedSync(t *testing.T) {
 		t.Run("runs the last attempt, origin "+string(origin), func(t *testing.T) {
 			q := newQueue(&model.ConnectorSync{ID: "s1", ConnectorID: "c1", Origin: origin, Attempts: 3})
 			var didRun bool
-			newTask(q, ran(&didRun)).drain(context.Background())
+			newTask(q, ran(&didRun)).drainWait(context.Background())
 			if !didRun || q.outcomes["s1"].Status != model.ConnectorSyncSucceeded {
 				t.Fatalf("ran = %v, outcome = %+v", didRun, q.outcomes["s1"])
 			}
@@ -700,7 +751,7 @@ func TestStoppedSync(t *testing.T) {
 			q := newQueue(&model.ConnectorSync{ID: "s1", ConnectorID: "c1", Origin: c.origin, Attempts: c.attempts})
 			q.connectors = map[string]*model.Connector{"c1": {ID: "c1", Kind: "stripe", SyncEverySeconds: &hourly}}
 			var didRun bool
-			newTask(q, ran(&didRun)).drain(context.Background())
+			newTask(q, ran(&didRun)).drainWait(context.Background())
 			got := q.outcomes["s1"]
 			want := fmt.Sprintf("the sync stopped its worker after %d attempts; Helix paused it", c.attempts-1)
 			if s := got.Schedule; didRun || got.Status != model.ConnectorSyncFailed || got.RetryAt != nil || got.Error != want ||
@@ -713,7 +764,7 @@ func TestStoppedSync(t *testing.T) {
 	t.Run("ends a deleted connector's sync", func(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", ConnectorID: "gone", Attempts: 4})
 		var didRun bool
-		newTask(q, ran(&didRun)).drain(context.Background())
+		newTask(q, ran(&didRun)).drainWait(context.Background())
 		if got := q.outcomes["s1"]; didRun || got.Status != model.ConnectorSyncFailed || got.Schedule == nil || got.Schedule.Every != nil {
 			t.Fatalf("ran = %v, outcome = %+v", didRun, got)
 		}
@@ -724,7 +775,7 @@ func TestStoppedSync(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", ConnectorID: "c1", Attempts: 4})
 		q.connectorErr = errors.New("database unavailable")
 		var didRun bool
-		newTask(q, ran(&didRun)).drain(context.Background())
+		newTask(q, ran(&didRun)).drainWait(context.Background())
 		if _, finished := q.outcomes["s1"]; didRun || finished {
 			t.Fatalf("ran = %v, finished = %v", didRun, finished)
 		}
@@ -739,7 +790,7 @@ func TestStoppedSync(t *testing.T) {
 			stop()
 			<-runCtx.Done()
 			return syncer.Result{}, &syncer.Failure{Message: "the sync was stopped", Err: runCtx.Err()}
-		}).drain(ctx)
+		}).drainWait(ctx)
 		if _, finished := q.outcomes["s1"]; finished || !slices.Equal(q.requeued, []string{"s1"}) {
 			t.Fatalf("outcome %+v, requeued %v", q.outcomes["s1"], q.requeued)
 		}
@@ -755,7 +806,7 @@ func TestStoppedSync(t *testing.T) {
 		newTask(q, func(context.Context, *model.ConnectorSync) (syncer.Result, error) {
 			stop()
 			return syncer.Result{Rows: 7}, nil
-		}).drain(ctx)
+		}).drainWait(ctx)
 		if got := q.outcomes["s1"]; got.Status != model.ConnectorSyncSucceeded || *got.RowsSynced != 7 || len(q.requeued) != 0 {
 			t.Fatalf("outcome %+v, requeued %v", got, q.requeued)
 		}
@@ -765,7 +816,7 @@ func TestStoppedSync(t *testing.T) {
 	t.Run("stops trying to finish once the lease is lost", func(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", ConnectorID: "c1", Attempts: 1})
 		q.finishErrs = []error{store.ErrNotFound, nil}
-		newTask(q, done(1)).drain(context.Background())
+		newTask(q, done(1)).drainWait(context.Background())
 		if _, finished := q.outcomes["s1"]; finished || len(q.finishErrs) != 1 {
 			t.Fatalf("finished %v, %d finish errors left", finished, len(q.finishErrs))
 		}
@@ -775,7 +826,7 @@ func TestStoppedSync(t *testing.T) {
 		q := newQueue(&model.ConnectorSync{ID: "s1", ConnectorID: "c1", Attempts: 1})
 		down := errors.New("connection refused")
 		q.finishErrs = []error{down, down, down, nil}
-		newTask(q, done(1)).drain(context.Background())
+		newTask(q, done(1)).drainWait(context.Background())
 		if _, finished := q.outcomes["s1"]; finished || len(q.finishErrs) != 1 {
 			t.Fatalf("finished %v, %d finish errors left", finished, len(q.finishErrs))
 		}
@@ -801,7 +852,7 @@ func TestStoppedSync(t *testing.T) {
 		task := newTask(q, nil)
 		r := &releases{refuse: map[string]bool{"refused": true}}
 		task.releaser, task.releaseKinds = r, []string{"postgres"}
-		task.drain(context.Background())
+		task.drainWait(context.Background())
 		if !slices.Equal(r.released, []string{"first"}) || len(q.outcomes) != 4 || q.outcomes["s4"].Status != model.ConnectorSyncFailed {
 			t.Fatalf("released = %v, outcomes = %v", r.released, q.outcomes)
 		}

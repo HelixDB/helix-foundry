@@ -106,11 +106,28 @@ func TestBakedFoundryConfig(t *testing.T) {
 	if got := f.Foundry.Ask.MaxWallSecs; got != foundryconfig.AskWallSecsLimit-1 {
 		t.Fatalf("foundry.ask.max_wall_secs = %d", got)
 	}
-	// Its reads may each take 30 s and 100,000 matches, past the agent's own
-	// caps, and no Helix request of one ends first.
-	if a := f.Foundry.Ask; a.ReadWallMS != 30_000 || a.ReadScanEntities != 100_000 || a.HelixTimeoutSecs*1000 < a.ReadWallMS ||
-		a.ReadWallMS <= defaults.Foundry.Ask.ReadWallMS || a.ReadScanEntities <= defaults.Foundry.Ask.ReadScanEntities {
-		t.Fatalf("foundry.ask read_wall_ms %d, read_scan_entities %d, helix_timeout_secs %d", a.ReadWallMS, a.ReadScanEntities, a.HelixTimeoutSecs)
+	// Its reads may each take 150 s and 1,000,000 matches, past the agent's
+	// own caps, and no Helix request of one ends first.
+	if a := f.Foundry.Ask; a.ReadWallMS != 150_000 || a.ReadScanEntities != 1_000_000 || a.HelixTimeoutSecs*1000 < a.ReadWallMS ||
+		a.ReadWallMS <= defaults.Foundry.Ask.ReadWallMS || a.ReadScanEntities <= defaults.Foundry.Ask.ReadScanEntities ||
+		a.Lease != 5*time.Minute {
+		t.Fatalf("foundry.ask read_wall_ms %d, read_scan_entities %d, helix_timeout_secs %d, lease %s", a.ReadWallMS, a.ReadScanEntities, a.HelixTimeoutSecs, a.Lease)
+	}
+	// Three loads and three syncs at once, all of them of the one workspace
+	// if need be; loads read 12 documents at once, and loads and drafts
+	// unpack up to 100 GiB, keeping 4 GiB of what none uses.
+	const workBytes, keepBytes = 100 << 30, 4 << 30
+	if g := f.Foundry.Graph; g.Concurrency != 3 || g.DocumentsInFlight != 12 || g.Agent.MaxWorkBytes != workBytes ||
+		g.Agent.CacheKeepBytes != keepBytes || g.MaxJobUSD != 20 || g.MonthlyUSD != 100 {
+		t.Fatalf("foundry.graph = %+v", g)
+	}
+	if o := f.Foundry.Ontology; o.Agent.MaxWorkBytes != workBytes || o.Agent.CacheKeepBytes != keepBytes {
+		t.Fatalf("foundry.ontology.agent max_work_bytes %d, cache_keep_bytes %d", o.Agent.MaxWorkBytes, o.Agent.CacheKeepBytes)
+	}
+	if s := f.Foundry.Sync; s.Concurrency != 3 || s.MaxRunningPerWorkspace != 3 || s.MaxRowsPerTable != 100_000_000 ||
+		s.MaxTableBytes != foundryconfig.MaxSnapshotBytes {
+		t.Fatalf("foundry.sync concurrency %d, max_running_per_workspace %d, max_rows_per_table %d, max_table_bytes %d",
+			s.Concurrency, s.MaxRunningPerWorkspace, s.MaxRowsPerTable, s.MaxTableBytes)
 	}
 	if o := f.Foundry.Ontology; o.Agent.Limits.MaxWallSecs != 2400 || o.Timeout != 40*time.Minute+foundryconfig.AgentAttemptMargin {
 		t.Fatalf("foundry.ontology timeout %s, agent.limits %+v", o.Timeout, o.Agent.Limits)
@@ -135,6 +152,40 @@ func TestAskReadCapsFromEnvironment(t *testing.T) {
 	t.Setenv("HELIX_FOUNDRY__ASK__READ_WALL_MS", "300000")
 	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), "foundry.ask.read_wall_ms (300000) must be at most max_wall_secs (299s)") {
 		t.Fatalf("load = %v", err)
+	}
+}
+
+// An install sets its spend caps and how much runs at once in local/.env,
+// which local/compose.yaml passes to foundry as these variables.
+func TestLimitsFromEnvironment(t *testing.T) {
+	secrets(t)
+	for key, value := range map[string]string{
+		"GRAPH__MAX_JOB_USD": "5", "GRAPH__MONTHLY_USD": "50", "ONTOLOGY__AGENT__LIMITS__MAX_USD": "3",
+		"ASK__MAX_USD": "0.25", "ASK__MONTHLY_USD": "15", "AGENT__MONTHLY_USD": "12", "AUTOMATIONS__MONTHLY_USD": "9",
+		"GRAPH__CONCURRENCY": "2", "GRAPH__DOCUMENTS_IN_FLIGHT": "6", "GRAPH__AGENT__MAX_WORK_BYTES": "1073741824",
+		"ONTOLOGY__AGENT__MAX_WORK_BYTES": "2147483648", "GRAPH__AGENT__CACHE_KEEP_BYTES": "536870912",
+		"ONTOLOGY__AGENT__CACHE_KEEP_BYTES": "268435456", "SYNC__CONCURRENCY": "4", "SYNC__MAX_RUNNING_PER_WORKSPACE": "2",
+		"SYNC__MAX_ROWS_PER_TABLE": "5000000", "SYNC__MAX_TABLE_BYTES": "1073741824",
+	} {
+		t.Setenv("HELIX_FOUNDRY__"+key, value)
+	}
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := cfg.Foundry
+	if g := f.Graph; g.MaxJobUSD != 5 || g.MonthlyUSD != 50 || g.Concurrency != 2 || g.DocumentsInFlight != 6 || g.Agent.MaxWorkBytes != 1<<30 ||
+		g.Agent.CacheKeepBytes != 512<<20 {
+		t.Fatalf("foundry.graph = %+v", g)
+	}
+	if o := f.Ontology.Agent; o.Limits.MaxUSD != 3 || o.MaxWorkBytes != 2<<30 || o.CacheKeepBytes != 256<<20 {
+		t.Fatalf("foundry.ontology.agent = %+v", o)
+	}
+	if a := f.Ask; a.MaxUSD != 0.25 || a.MonthlyUSD != 15 || f.Agent.MonthlyUSD != 12 || f.Automations.MonthlyUSD != 9 {
+		t.Fatalf("foundry.ask max_usd %v, monthly_usd %v; agent %v; automations %v", a.MaxUSD, a.MonthlyUSD, f.Agent.MonthlyUSD, f.Automations.MonthlyUSD)
+	}
+	if s := f.Sync; s.Concurrency != 4 || s.MaxRunningPerWorkspace != 2 || s.MaxRowsPerTable != 5_000_000 || s.MaxTableBytes != 1<<30 {
+		t.Fatalf("foundry.sync = %+v", s)
 	}
 }
 
