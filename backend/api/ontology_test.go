@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"reflect"
@@ -108,6 +109,15 @@ func (s *ontologyStore) GetOntologyVersionScope(ctx context.Context, ontologyID,
 	return *v.DocumentSetIDs, nil
 }
 
+// GetOntologyVersionSubgraphs is the list a version was stored with.
+func (s *ontologyStore) GetOntologyVersionSubgraphs(ctx context.Context, ontologyID, id string) ([]foundrymodel.OntologyVersionSubgraph, error) {
+	v, err := s.GetOntologyVersion(ctx, ontologyID, id)
+	if err != nil {
+		return nil, err
+	}
+	return v.Subgraphs, nil
+}
+
 func (s *ontologyStore) GetOntologyVersionMappings(ctx context.Context, ontologyID, id string) (string, error) {
 	v, err := s.GetOntologyVersion(ctx, ontologyID, id)
 	if err != nil || v.Format != foundrymodel.OntologyFormatAgentBundle {
@@ -206,6 +216,59 @@ func TestFoundryOntologyRPCs(t *testing.T) {
 		if err != nil || len(list.GetVersions()) != 3 ||
 			strings.Join(list.GetVersions()[1].GetDocumentSetIds(), ",") != "set-a,set-b" || len(list.GetVersions()[0].GetDocumentSetIds()) != 0 {
 			t.Fatalf("ListOntologyVersions = (%+v, %v): a legacy version reads its ontology's sets, none here", list, err)
+		}
+	})
+	// A version's subgraphs come from what was stored with it, never from
+	// its definition: a read, a list (which has no definition) and the
+	// current version each say them, and a version that declares none says
+	// an empty list.
+	t.Run("says each version's subgraphs", func(t *testing.T) {
+		s, store := ontologyService(t)
+		split := "split"
+		store.ontologies["ont-1"].CurrentVersionID = &split
+		store.versions = append(store.versions,
+			&foundrymodel.OntologyVersion{ID: "whole", WorkspaceID: "ws-1", OntologyID: "ont-1", Version: 1, Format: foundrymodel.OntologyFormatAgentBundle,
+				Definition: []byte(`{"ontology_toml":"[subgraphs.unstored]"}`), DocumentSetIDs: &[]string{}},
+			&foundrymodel.OntologyVersion{ID: split, WorkspaceID: "ws-1", OntologyID: "ont-1", Version: 2, Format: foundrymodel.OntologyFormatAgentBundle,
+				Definition: []byte(`{}`), DocumentSetIDs: &[]string{}, Subgraphs: []foundrymodel.OntologyVersionSubgraph{
+					{Name: "billing", Description: "Plans, subscriptions and invoices.", Types: 3}, {Name: "core", Description: "Accounts.", Types: 5}}})
+		const want = `[{"name":"billing","description":"Plans, subscriptions and invoices.","types":3},{"name":"core","description":"Accounts.","types":5}]`
+		said := func(v *foundryv1.OntologyVersion) string {
+			raw, err := protojson.Marshal(&foundryv1.OntologyVersion{Subgraphs: v.GetSubgraphs()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out struct {
+				Subgraphs json.RawMessage `json:"subgraphs"`
+			}
+			if err := json.Unmarshal(raw, &out); err != nil {
+				t.Fatal(err)
+			}
+			var compact bytes.Buffer
+			if out.Subgraphs == nil {
+				return "[]"
+			}
+			if err := json.Compact(&compact, out.Subgraphs); err != nil {
+				t.Fatal(err)
+			}
+			return compact.String()
+		}
+		got, err := s.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: split})
+		if err != nil || said(got.GetVersion()) != want {
+			t.Fatalf("GetOntologyVersion = (%s, %v), want %s", said(got.GetVersion()), err, want)
+		}
+		current, err := s.GetCurrentOntologyVersion(ctx, &foundryv1.GetCurrentOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil || said(current.GetVersion()) != want {
+			t.Fatalf("GetCurrentOntologyVersion = (%s, %v), want %s", said(current.GetVersion()), err, want)
+		}
+		whole, err := s.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "whole"})
+		if err != nil || len(whole.GetVersion().GetSubgraphs()) != 0 {
+			t.Fatalf("a version stored with none says %v, %v: its definition is never read for them", whole.GetVersion().GetSubgraphs(), err)
+		}
+		list, err := s.ListOntologyVersions(ctx, &foundryv1.ListOntologyVersionsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+		if err != nil || len(list.GetVersions()) != 2 || said(list.GetVersions()[0]) != want || list.GetVersions()[0].GetDefinition() != nil ||
+			len(list.GetVersions()[1].GetSubgraphs()) != 0 {
+			t.Fatalf("ListOntologyVersions = (%+v, %v)", list, err)
 		}
 	})
 	// An entity on a table the workspace never synced cannot be saved.

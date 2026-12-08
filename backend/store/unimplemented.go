@@ -686,6 +686,10 @@ func (u Unimplemented) GetOntologyVersionMappings(context.Context, string, strin
 	u.unimplemented("GetOntologyVersionMappings")
 	return "", nil
 }
+func (u Unimplemented) GetOntologyVersionSubgraphs(context.Context, string, string) ([]model.OntologyVersionSubgraph, error) {
+	u.unimplemented("GetOntologyVersionSubgraphs")
+	return nil, nil
+}
 func (u Unimplemented) ListFoundryOntologyDocuments(context.Context, string, string, []string, *[]string, model.FoundryDocumentFilter, string, int) ([]*model.FoundryDocument, string, error) {
 	u.unimplemented("ListFoundryOntologyDocuments")
 	return nil, "", nil

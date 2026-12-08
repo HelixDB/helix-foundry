@@ -1050,6 +1050,52 @@ func TestFoundryOntologyLifecycle(t *testing.T) {
 		}
 	})
 
+	// An ontology says its current version's subgraphs, whatever version
+	// its load is read at, and none while it has no current version or that
+	// version declares none.
+	t.Run("says its current version's subgraphs", func(t *testing.T) {
+		s, store, _ := foundryService(t)
+		said := func(o *foundryv1.FoundryOntology) []string {
+			out := []string{}
+			for _, sg := range o.GetSubgraphs() {
+				out = append(out, fmt.Sprintf("%s (%s) %d", sg.GetName(), sg.GetDescription(), sg.GetTypes()))
+			}
+			return out
+		}
+		named := func() []string {
+			t.Helper()
+			got, err := s.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			list, err := s.ListFoundryOntologies(ctx, &foundryv1.ListFoundryOntologiesRequest{WorkspaceId: "ws-1"})
+			if err != nil || len(list.GetOntologies()) != 1 || !slices.Equal(said(list.GetOntologies()[0]), said(got.GetOntology())) {
+				t.Fatalf("the list says %+v, %v", list, err)
+			}
+			return said(got.GetOntology())
+		}
+		if got := named(); len(got) != 0 {
+			t.Fatalf("with no current version: %v", got)
+		}
+		store.versions = append(store.versions,
+			&foundrymodel.OntologyVersion{ID: "whole", WorkspaceID: "ws-1", OntologyID: "ont-1", Format: foundrymodel.OntologyFormatAgentBundle,
+				Definition: json.RawMessage(`{}`), DocumentSetIDs: &[]string{}},
+			&foundrymodel.OntologyVersion{ID: "split", WorkspaceID: "ws-1", OntologyID: "ont-1", Format: foundrymodel.OntologyFormatAgentBundle,
+				Definition: json.RawMessage(`{}`), DocumentSetIDs: &[]string{}, Subgraphs: []foundrymodel.OntologyVersionSubgraph{
+					{Name: "billing", Description: "Invoices.", Types: 3}, {Name: "core", Description: "Accounts.", Types: 5}}})
+		whole, split, loadID := "whole", "split", "load-1"
+		store.ontologies["ont-1"].CurrentVersionID = &whole
+		if got := named(); len(got) != 0 {
+			t.Fatalf("a current version that declares none: %v", got)
+		}
+		// Its load is still read at the unsplit version: the list is the current version's.
+		store.loads = append(store.loads, &foundrymodel.FoundryLoad{ID: loadID, OntologyID: "ont-1", VersionID: whole, Version: 1, Status: foundrymodel.FoundryLoadReady})
+		store.ontologies["ont-1"].CurrentVersionID, store.ontologies["ont-1"].CurrentLoadID = &split, &loadID
+		if got, want := named(), []string{"billing (Invoices.) 3", "core (Accounts.) 5"}; !slices.Equal(got, want) {
+			t.Fatalf("subgraphs = %v, want %v", got, want)
+		}
+	})
+
 	// Deleting cancels the live job and deletes the ontology's loads from
 	// the database, which keeps everything else; until they are gone, no
 	// other ontology may be bound to it.
