@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -334,7 +335,7 @@ func TestAnOverlongTaskIDIsWaitedOn(t *testing.T) {
 }
 
 // JobWait bounds a client's wait for a generation, load or sync, never a question's or a
-// sign-in's: a local install's MCP waits on jobs for minutes while ask keeps its 25 s.
+// sign-in's: a local install's MCP waits on jobs longer while ask keeps its 25 s.
 func TestJobWaitBoundsOnlyTheJobsWaits(t *testing.T) {
 	cases := []struct {
 		tool string
@@ -370,4 +371,43 @@ func TestJobWaitBoundsOnlyTheJobsWaits(t *testing.T) {
 		w.tool(toolFoundryGetLoad, map[string]any{"workspace_id": "workspace-1", "ontology_id": "ontology-1", "load_id": "load-1", "wait": true}, nil)
 		assert.Less(t, time.Since(started), 300*time.Millisecond)
 	})
+}
+
+// The get tools of a generation, load or sync say how long they wait, in their descriptions and
+// wait arguments: 25 s, hosted Helix's text, unless JobWait (or Wait) sets another bound.
+func TestJobToolsSayTheirWait(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		wait, jobWait time.Duration
+		says          string
+	}{
+		{"hosted", 0, 0, "25 s"},
+		{"a local MCP", 0, 50 * time.Second, "50 s"},
+		{"Wait alone", 40 * time.Second, 0, "40 s"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := &Service{FoundryURL: "https://foundry.example", Wait: c.wait, JobWait: c.jobWait}
+			listed, err := connect(t, s, everyTool()).ListTools(context.Background(), nil)
+			require.NoError(t, err)
+			said := map[string]bool{}
+			for _, tool := range listed.Tools {
+				if tool.Name != toolFoundryGetGeneration && tool.Name != toolFoundryGetLoad && tool.Name != toolFoundryGetSync {
+					continue
+				}
+				said[tool.Name] = true
+				assert.Contains(t, tool.Description, "With wait, waits up to "+c.says+" while it runs")
+				raw, err := json.Marshal(tool.InputSchema)
+				require.NoError(t, err)
+				var schema struct {
+					Properties map[string]struct {
+						Description string `json:"description"`
+					} `json:"properties"`
+				}
+				require.NoError(t, json.Unmarshal(raw, &schema))
+				assert.True(t, strings.HasPrefix(schema.Properties["wait"].Description, "Wait up to "+c.says+" while it is "), schema.Properties["wait"].Description)
+				assert.NotContains(t, tool.Description+string(raw), "local install")
+			}
+			assert.Len(t, said, 3, "the three job tools are listed")
+		})
+	}
 }

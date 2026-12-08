@@ -247,13 +247,13 @@ type GetFoundryQuestionInput struct {
 type GetFoundryGenerationInput struct {
 	OntologyInput
 	GenerationID string `json:"generation_id" jsonschema:"The generation's id, as helix_foundry_get_ontology or a generate_ontology or revise_version action returned it."`
-	Wait         bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s (5 minutes on a local install's MCP) while it is queued or running, then return it either way; call again until it ends."`
+	Wait         bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is queued or running, then return it either way; call again until it ends."`
 }
 
 type GetFoundryLoadInput struct {
 	OntologyInput
 	LoadID string `json:"load_id" jsonschema:"The load's id, as helix_foundry_get_ontology or a create_load action returned it."`
-	Wait   bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s (5 minutes on a local install's MCP) while it is writing or one of its jobs is queued or running, then return it either way; call again until it ends."`
+	Wait   bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is writing or one of its jobs is queued or running, then return it either way; call again until it ends."`
 }
 
 type ListFoundryDocumentsInput struct {
@@ -289,7 +289,7 @@ type GetFoundrySyncInput struct {
 	WorkspaceID string `json:"workspace_id,omitempty" jsonschema:"Helix workspace identifier. May be empty when the caller has only one workspace (a service key always does)."`
 	ConnectorID string `json:"connector_id" jsonschema:"Foundry connector identifier."`
 	SyncID      string `json:"sync_id" jsonschema:"The sync's id, as helix_foundry_list_connectors (last_sync) or a sync_connector action returned it."`
-	Wait        bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s (5 minutes on a local install's MCP) while it is queued or running, then return it either way; call again until it ends."`
+	Wait        bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is queued or running, then return it either way; call again until it ends."`
 }
 
 type FoundryLoadRefOutput struct {
@@ -945,6 +945,15 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 	}
 	user := !identity.ServiceKey
 	reads := identity.HasPermission(PermissionDatabaseQueryRead) || identity.FoundryGrants
+	// How long the get tools wait on a generation, load or sync, as their descriptions and wait
+	// arguments say it: "25 s", the text hosted Helix lists, unless Service.JobWait says otherwise.
+	jobWait := fmt.Sprintf("%d s", int(s.jobWait().Seconds()))
+	waitsFor := func(t *mcp.Tool, schema *jsonschema.Schema) *mcp.Tool {
+		wait := schema.Properties["wait"]
+		wait.Description = strings.Replace(wait.Description, "25 s", jobWait, 1)
+		t.InputSchema = schema
+		return t
+	}
 	browse := reads
 	if user {
 		browse = identity.HasPermission(PermissionWorkspaceRead)
@@ -982,15 +991,15 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 				"An agent bundle's schema is its ontology.toml; a Definition v1 version's is its definition. With source grants that cover part of the load, it describes that part."), s.GetFoundryContext)
 		addFoundryTool(s, server, identity, tool(toolFoundryReadGuide,
 			"Describe the reads helix_foundry_read_graph takes: without kind, each kind and what it reads; with kind, the JSON Schema of a read of it. Read the kind of each read you send."), s.FoundryReadGuide)
-		addFoundryTool(s, server, identity, tool(toolFoundryGetGeneration,
-			"Get one generation of a Foundry ontology, or a revision of one of its versions with the engine's result once it ended. With wait, waits up to 25 s (5 minutes on a local install's MCP) while it runs; call again until it ends. "+
-				"A generation that needs_input waits on the questions it lists: ask the user, then answer with the answer_generation_questions action (Founder, Foundry's own agent, relays them with helix_foundry_ask_person instead)."), s.GetFoundryGeneration)
-		addFoundryTool(s, server, identity, tool(toolFoundryGetLoad,
+		addFoundryTool(s, server, identity, waitsFor(tool(toolFoundryGetGeneration,
+			"Get one generation of a Foundry ontology, or a revision of one of its versions with the engine's result once it ended. With wait, waits up to "+jobWait+" while it runs; call again until it ends. "+
+				"A generation that needs_input waits on the questions it lists: ask the user, then answer with the answer_generation_questions action (Founder, Foundry's own agent, relays them with helix_foundry_ask_person instead)."), schemaFor[GetFoundryGenerationInput]()), s.GetFoundryGeneration)
+		addFoundryTool(s, server, identity, waitsFor(tool(toolFoundryGetLoad,
 			"Get one load of a Foundry ontology with its newest jobs (the load that writes it, and extracts that add documents to it): their status, phase, progress, error and spend. "+
 				"documents counts what it made of its documents, in all and by document set: how many a model read, how many its version does not read (not_read_by_version: stored and searchable, nothing in the graph), their fact writes, "+
 				"the reviews they left (left_for_review: counted as each document was written, so not the number still open) and names matched to no one record (names_unresolved, which overlaps the reviews). "+
 				"A job's progress counts a document as done whether or not it was read, so report documents' counts, not progress, when you say what a load read. "+
-				"documents can be absent though the load holds documents: its description says when. With wait, waits up to 25 s (5 minutes on a local install's MCP) while it runs; call again until it ends."), s.GetFoundryLoad)
+				"documents can be absent though the load holds documents: its description says when. With wait, waits up to "+jobWait+" while it runs; call again until it ends."), schemaFor[GetFoundryLoadInput]()), s.GetFoundryLoad)
 		addFoundryTool(s, server, identity, tool(toolFoundryListDocuments,
 			"List the documents a Foundry ontology reads, with what extracting each into the current load made of it; or every document of one of the workspace's document sets. "+
 				"A document with source is a connector's, the text of one row of its table: it can't be renamed, moved or deleted, and new text at the source replaces it with a new document."), s.ListFoundryDocuments)
@@ -1020,8 +1029,8 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 			"List the kinds of connector Foundry offers a workspace, and whether its plan includes each: a Foundry Pro kind is unavailable without Pro. "+toolFoundryConnect+" connects one"+
 				signingIn(", a kind with sign_in by signing in at its provider and any other through its form")+
 				apiSources(eventsKind)+"."), s.ListFoundryConnectorKinds)
-		addFoundryTool(s, server, identity, tool(toolFoundryGetSync,
-			"Get one sync of a Foundry connector, with its status, rows and error. With wait, waits up to 25 s (5 minutes on a local install's MCP) while it runs; call again until it ends."), s.GetFoundrySync)
+		addFoundryTool(s, server, identity, waitsFor(tool(toolFoundryGetSync,
+			"Get one sync of a Foundry connector, with its status, rows and error. With wait, waits up to "+jobWait+" while it runs; call again until it ends."), schemaFor[GetFoundrySyncInput]()), s.GetFoundrySync)
 		addFoundryTool(s, server, identity, tool(toolFoundryGetAISettings,
 			"Get where a workspace's model calls go: the provider and models its generations, loads, questions and Founder, Foundry's own agent, run on (in_force), "+
 				"a saved provider waiting for its test (pending) or whose test failed (last_failed, with why), and whether Founder can run on each (assistant). "+
@@ -1718,6 +1727,12 @@ func (s *Service) WaitForQuestion(ctx context.Context, started time.Time, req *f
 		func(q *foundryv1.FoundryQuestion) string { return "Question " + q.GetStatus() })
 }
 
+// jobWait is how long the get tools asked to wait on a generation, load or sync wait: JobWait,
+// else Wait, else defaultFoundryWait.
+func (s *Service) jobWait() time.Duration {
+	return cmp.Or(s.JobWait, s.Wait, defaultFoundryWait)
+}
+
 // waitWhile gets what it waits on again while live holds of it, after each of s.Polls in
 // turn (the last repeating), and returns it as it last stood once live no longer holds or
 // duration (0 is defaultFoundryWait) has passed since started, the call's start. That bound is hard: the looks run
@@ -1788,7 +1803,7 @@ func (s *Service) GetFoundryGeneration(
 	}
 	generation, err := get(ctx)
 	if err == nil && input.Wait {
-		generation, err = waitOrTask(ctx, s, cmp.Or(s.JobWait, s.Wait), started, generation, func(g *foundryv1.OntologyGeneration) bool {
+		generation, err = waitOrTask(ctx, s, s.jobWait(), started, generation, func(g *foundryv1.OntologyGeneration) bool {
 			return g.GetStatus() == foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_QUEUED ||
 				g.GetStatus() == foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_RUNNING
 		}, get, generationTask{input.WorkspaceID, input.OntologyID, input.GenerationID},
@@ -1829,7 +1844,7 @@ func (s *Service) GetFoundryLoad(
 	load, err := get(ctx)
 	if err == nil && input.Wait {
 		// A ready load still changes while an extract adds documents to it.
-		load, err = waitOrTask(ctx, s, cmp.Or(s.JobWait, s.Wait), started, load, func(l *foundryv1.FoundryLoad) bool {
+		load, err = waitOrTask(ctx, s, s.jobWait(), started, load, func(l *foundryv1.FoundryLoad) bool {
 			return l.GetStatus() == "writing" || slices.ContainsFunc(l.GetJobs(), func(job *foundryv1.FoundryGraphJob) bool {
 				return job.GetStatus() == "queued" || job.GetStatus() == "running"
 			})
@@ -2125,7 +2140,7 @@ func (s *Service) GetFoundrySync(
 		return GetFoundrySyncOutput{}, 0, errCodeNotFound
 	}
 	if err == nil && input.Wait {
-		sync, err = waitOrTask(ctx, s, cmp.Or(s.JobWait, s.Wait), started, sync, func(sync *foundryv1.ConnectorSync) bool {
+		sync, err = waitOrTask(ctx, s, s.jobWait(), started, sync, func(sync *foundryv1.ConnectorSync) bool {
 			return sync.GetStatus() == foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_QUEUED ||
 				sync.GetStatus() == foundryv1.ConnectorSyncStatus_CONNECTOR_SYNC_STATUS_RUNNING
 		}, get, syncTask{input.WorkspaceID, input.ConnectorID, input.SyncID},

@@ -1153,7 +1153,7 @@ describe("local onboarding through MCP", () => {
       'claude mcp add --scope user --transport http foundry http://localhost:8081/mcp --header "Authorization: Bearer $(docker compose exec -T foundry cat /secrets/site-token)"',
     );
     expect(text).toContain("[mcp_servers.foundry]");
-    expect(text).toContain("tool_timeout_sec = 330");
+    expect(text).not.toContain("tool_timeout_sec");
     expect(text).toContain("Claude Desktop needs a bridge");
     expect(text).toContain(
       "Tell me the token is now stored in that client's settings.",
@@ -1182,7 +1182,7 @@ describe("local onboarding through MCP", () => {
     expect(text).toContain(
       "give me the generation's url from the result, and stop there. When I ask you to check, call helix_foundry_get_generation once",
     );
-    expect(text).toContain("(it waits up to 5 minutes here)");
+    expect(text).toContain("(it waits up to 50 seconds here)");
     expect(text).toContain(
       "give me the load's url, and stop. When I ask you to check, call helix_foundry_get_load once",
     );

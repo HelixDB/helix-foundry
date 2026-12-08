@@ -211,7 +211,7 @@ claude mcp add --scope user --transport http foundry http://localhost:8081/mcp \
   --header "Authorization: Bearer $(docker compose exec -T foundry cat /secrets/site-token)"
 ```
 
-**Codex** (`~/.codex/config.toml`; a wait for a draft or a load can run five minutes, past Codex's 60-second default):
+**Codex** (`~/.codex/config.toml`):
 
 ```sh
 cat >> ~/.codex/config.toml <<EOF
@@ -219,7 +219,6 @@ cat >> ~/.codex/config.toml <<EOF
 [mcp_servers.foundry]
 url = "http://localhost:8081/mcp"
 http_headers = { Authorization = "Bearer $(docker compose exec -T foundry cat /secrets/site-token)" }
-tool_timeout_sec = 330
 EOF
 ```
 

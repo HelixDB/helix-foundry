@@ -47,10 +47,11 @@ func onlyWorkspace(dir *directory.Store) func(context.Context) string {
 	}
 }
 
-// localMCPJobWait bounds the local MCP's wait for a generation, load or sync: long enough that an
-// agent checking on a draft sees it move, inside the 330 s tool timeout local/README.md has
-// Codex set (Claude Code waits longer by default).
-const localMCPJobWait = 5 * time.Minute
+// localMCPJobWait bounds the local MCP's wait for a generation, load or sync: longer than HTTP's
+// 25 s, so an agent checking on a draft sees it move, but under the 60 s after which Codex and
+// the TypeScript SDK's clients (Claude Desktop through mcp-remote) give up on a call. The MCP is
+// stateless with JSON answers, so it sends no progress that would reset their timers.
+const localMCPJobWait = 50 * time.Second
 
 // IntegrationHandler serves local MCP and the HTTP API on the existing REST listener. siteOrigin is
 // where the browser reaches the Foundry site, which links into it start from.
