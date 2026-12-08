@@ -51,10 +51,24 @@ To name the install's default instead, set `FOUNDRY_AI_PROVIDER` (in the shell o
 - **Claude or OpenAI:** `anthropic` or `openai`, `FOUNDRY_AI_API_KEY`, and each task's model (Claude's are `claude-opus-5-5` to draft, `claude-sonnet-5-5` to ask and verify, `claude-haiku-5-5` to extract).
 - **Ollama:** `ollama`, `FOUNDRY_AI_BASE_URL` (`http://127.0.0.1:11434` for the bundled one, `http://host.docker.internal:11434` for this computer's) and `FOUNDRY_AI_MODEL`; `FOUNDRY_AI_CONTEXT_TOKENS` is the window it loads models with, 65,536 when empty, up to 1,048,576.
 - **An OpenAI-compatible server** (LM Studio, vLLM, Ollama's `/v1` or a gateway such as LiteLLM): `openai_compatible`, `FOUNDRY_AI_BASE_URL` including `/v1`, `FOUNDRY_AI_API` (`chat_completions`, which most servers speak and the default, or `responses`), `FOUNDRY_AI_MODEL` as the server names it, and `FOUNDRY_AI_API_KEY` if it takes one. Every task runs on that model, with no cost counted. The model must call tools and answer in structured JSON (vLLM needs `--enable-auto-tool-choice` and its model's `--tool-call-parser`); small local models may stop drafts early.
-- **Azure OpenAI:** `azure_openai`, `FOUNDRY_AI_ENDPOINT` (`https://<resource>.openai.azure.com`), `FOUNDRY_AI_API_KEY` and each task's deployment as its model.
+- **Azure OpenAI:** `azure_openai`, `FOUNDRY_AI_ENDPOINT`, `FOUNDRY_AI_API_KEY` (the resource's key 1 or 2) and each task's deployment as its model. Settings › AI models' Azure OpenAI card is the easier way: it reads the deployment from a pasted URL, prices each deployment as the model it runs, and says why a test failed in Azure's words. See [Azure OpenAI](#azure-openai) below.
 - **Amazon Bedrock:** `bedrock`, `FOUNDRY_AI_REGION`, a long-term Bedrock API key as `FOUNDRY_AI_API_KEY`, and a model or inference-profile ID that supports tool use per task. Claude through Bedrock's global inference profiles (`global.anthropic.claude-sonnet-5-5`) may run requests in any AWS commercial region; a geography's (`eu.anthropic.claude-sonnet-5-5`) stays within it, and GovCloud has none.
 
 **Review suggestions.** Where the review walk's rules can't suggest a choice (a name between candidates, a value documents disagree on), the verify model suggests one from the quotes, shown as "Founder's model · Not measured" for a person to take or not. It spends up to `FOUNDRY_REVIEW_ADVICE_MONTHLY_USD` (10) US dollars a month on the install's model and key; a local build doesn't show that spend, so your provider's console is where to see it. It never runs on Ollama or on a server taking one call at a time. `FOUNDRY_REVIEW_ADVICE=false` turns it off.
+
+### Azure OpenAI
+
+Use the Azure OpenAI card in Settings › AI models. Paste any of these from the Azure or Foundry portal into Endpoint, and Foundry calls the resource's v1 API, `https://<resource>.openai.azure.com/openai/v1`:
+
+- the resource's endpoint: `https://<resource>.openai.azure.com`, `https://<resource>.cognitiveservices.azure.com` or `https://<resource>.services.ai.azure.com`, with or without `/openai` or `/openai/v1`;
+- a deployment's Target URI, such as `https://<resource>.openai.azure.com/openai/deployments/<deployment>/chat/completions?api-version=...`, which also fills in the deployment;
+- a Foundry project's endpoint (`.../api/projects/<project>`) or `.../models`.
+
+It can't call an API Management gateway (`*.azure-api.net`), a serverless model endpoint (`*.models.ai.azure.com`, `*.inference.ml.azure.com`), or Azure Government or China (`*.azure.us`, `*.azure.cn`); the card says which. The resource must take keys (not Entra ID sign-in only) and accept calls from this computer's network.
+
+With `FOUNDRY_AI_PROVIDER=azure_openai`, a deployment named as a model in Helix's price table is priced as that model; any other deployment name is priced as the cheapest OpenAI model in the table, so spending caps count low: choose it in the card to price it as the model it runs. A default `.env` names that Foundry can't use (a wrong endpoint, a field its kind doesn't take) doesn't stop Foundry: it starts without a provider and Settings › AI models says why. Foundry tests the `.env`'s default once as it starts, and logs what failed (`docker compose logs foundry`); drafts still run on it.
+
+An Azure resource can also be used as a custom OpenAI-compatible server: base URL `https://<resource>.openai.azure.com/openai/v1`, its key, and each deployment as the model. Price its models at the deployment's rates on the card; through `.env` (`openai_compatible`) its use counts no cost, so the spending caps never stop it.
 
 Cohere is chosen in Settings › AI models only, never as the install's default: Helix has no prices for its models, so each one's are entered there.
 
