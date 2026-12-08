@@ -320,6 +320,9 @@ const (
 var testNow = time.Date(2026, time.October, 18, 12, 0, 0, 0, time.UTC)
 
 type harness struct {
+	// mu guards reports, each progress the generator reported.
+	mu        sync.Mutex
+	reports   []model.OntologyGenerationProgress
 	generator *Generator
 	agent     *fakeAgent
 	ai        *fakeDrafter
@@ -360,10 +363,24 @@ func newHarness(t *testing.T, scripts ...script) *harness {
 	return &harness{
 		generator: &Generator{
 			DB: store, Snapshots: snapshots, Documents: documents, Agent: client, AI: drafter, WorkDir: t.TempDir(),
-			Limits: Limits{MaxUSD: 10, MaxSteps: 200, MaxWallSecs: 1200}, MaxWorkBytes: 1 << 20, CacheKeepBytes: 1 << 20, Now: func() time.Time { return testNow },
+			Limits: Limits{MaxUSD: 10, MaxSteps: 200, MaxWallSecs: 1200}, MaxWorkBytes: 1 << 20, CacheKeepBytes: 1 << 20, Now: func() time.Time { return testNow }, ReportEvery: ProgressEvery,
 		},
 		agent: agent, ai: drafter, store: store, snapshots: snapshots, documents: documents,
 	}
+}
+
+// report records a progress the generator reported.
+func (h *harness) report(_ context.Context, p model.OntologyGenerationProgress) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reports = append(h.reports, p)
+}
+
+// reported is every progress the generator reported, in order.
+func (h *harness) reported() []model.OntologyGenerationProgress {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.reports)
 }
 
 func generation() *model.OntologyGeneration {
@@ -374,6 +391,14 @@ func generation() *model.OntologyGeneration {
 			{ConnectorID: "conn-1", Table: "customers"}, {ConnectorID: "conn-1", Table: "refunds"},
 		}},
 	}
+}
+
+// lastContinue is a generation past its continues: a turn that stops short
+// ends it, as one did before continues.
+func lastContinue() *model.OntologyGeneration {
+	gen := generation()
+	gen.Progress = &model.OntologyGenerationProgress{Continues: MaxContinues, MaxContinues: MaxContinues}
+	return gen
 }
 
 func asFailure(t *testing.T, err error) *ontologygen.Failure {
@@ -391,7 +416,7 @@ func TestGenerator(t *testing.T) {
 	// A first build reads the synced table from a local file and stores the agent's draft as it came.
 	t.Run("stores a finished draft", func(t *testing.T) {
 		h := newHarness(t, respond(`"done"`))
-		result, err := h.generator.Run(ctx, generation())
+		result, err := h.generator.Run(ctx, generation(), h.report)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -461,7 +486,7 @@ func TestGenerator(t *testing.T) {
 	t.Run("copies the turn's rule counts into the version", func(t *testing.T) {
 		withRules := strings.Replace(testResult(`"done"`, 1), `"summary"`, `"rules":{"count":4,"evaluated":3},"summary"`, 1)
 		h := newHarness(t, func(stream agentv1.Agent_TurnServer) error { return send(stream, testEvents, withRules) })
-		result, err := h.generator.Run(ctx, generation())
+		result, err := h.generator.Run(ctx, generation(), h.report)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -474,7 +499,7 @@ func TestGenerator(t *testing.T) {
 		}
 		// A turn that reports no counts stores none, which no load accepts.
 		h = newHarness(t, respond(`"done"`))
-		if result, err = h.generator.Run(ctx, generation()); err != nil || !strings.Contains(string(result.Definition), `"rules":null`) {
+		if result, err = h.generator.Run(ctx, generation(), h.report); err != nil || !strings.Contains(string(result.Definition), `"rules":null`) {
 			t.Fatalf("without counts = (%s, %v)", result.Definition, err)
 		}
 	})
@@ -528,7 +553,7 @@ func TestGenerator(t *testing.T) {
 		}
 		gen := generation()
 		gen.Input.DocumentSetIDs = []string{"set-contracts", "set-empty", "set-deleted", "set-gone", "set-other"}
-		if _, err := h.generator.Run(ctx, gen); err != nil {
+		if _, err := h.generator.Run(ctx, gen, h.report); err != nil {
 			t.Fatal(err)
 		}
 		request := h.agent.calls()[0]
@@ -598,18 +623,18 @@ func TestGenerator(t *testing.T) {
 			fail(h)
 			gen := generation()
 			gen.Input.DocumentSetIDs = []string{"set-1"}
-			_, err := h.generator.Run(ctx, gen)
+			_, err := h.generator.Run(ctx, gen, h.report)
 			if f := asFailure(t, err); f.Permanent || !strings.Contains(f.Message, "documents") || len(h.agent.calls()) != 0 {
 				t.Fatalf("%s: failure %+v after %d calls", name, f, len(h.agent.calls()))
 			}
 		}
 	})
 
-	// A draft out of budget is still a draft, with its open questions; the
-	// website shows them.
+	// A draft out of budget past its continues is still a draft, with its
+	// open questions; the website shows them.
 	t.Run("stores a draft out of budget, with its questions", func(t *testing.T) {
 		h := newHarness(t, respond(`"budget_exhausted"`))
-		result, err := h.generator.Run(ctx, generation())
+		result, err := h.generator.Run(ctx, lastContinue(), h.report)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -628,7 +653,7 @@ func TestGenerator(t *testing.T) {
 	// generation waits for the answers with the state to carry on from.
 	t.Run("waits for answers to what it asked", func(t *testing.T) {
 		h := newHarness(t, respondAsking(4))
-		result, err := h.generator.Run(ctx, generation())
+		result, err := h.generator.Run(ctx, generation(), h.report)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -657,7 +682,7 @@ func TestGenerator(t *testing.T) {
 				"keeps sessions of up to 4 MiB"},
 		} {
 			h := newHarness(t, func(stream agentv1.Agent_TurnServer) error { return send(stream, testEvents, c.result) })
-			result, err := h.generator.Run(ctx, generation())
+			result, err := h.generator.Run(ctx, generation(), h.report)
 			if f := asFailure(t, err); !f.Permanent || !strings.Contains(f.Message, c.want) || result.Asked != nil {
 				t.Fatalf("%s: failure %+v, asked %+v", name, f, result.Asked)
 			}
@@ -672,7 +697,7 @@ func TestGenerator(t *testing.T) {
 		gen.TurnState = json.RawMessage(`{"draft_rev":4,"opaque":[1,2,3]}`)
 		gen.Questions = &model.OntologyQuestions{DraftRev: 4, Asked: []model.OntologyQuestion{{Question: agentquestion.Question{ID: "q1", Text: "?", Blocking: true}}},
 			Answers: []agentquestion.Answer{{QuestionID: "q1", Options: []string{"An account"}, Text: "one per customer"}}}
-		result, err := h.generator.Run(ctx, gen)
+		result, err := h.generator.Run(ctx, gen, h.report)
 		if err != nil || result.Definition == nil || result.Asked != nil {
 			t.Fatalf("result = (%+v, %v)", result, err)
 		}
@@ -698,7 +723,7 @@ func TestGenerator(t *testing.T) {
 		// Without the state there is nothing to carry on from.
 		h = newHarness(t, respond(`"done"`))
 		gen.TurnState = nil
-		if _, err := h.generator.Run(ctx, gen); !asFailure(t, err).Permanent || len(h.agent.calls()) != 0 {
+		if _, err := h.generator.Run(ctx, gen, h.report); !asFailure(t, err).Permanent || len(h.agent.calls()) != 0 {
 			t.Fatalf("without state: %v after %d calls", err, len(h.agent.calls()))
 		}
 	})
@@ -709,7 +734,7 @@ func TestGenerator(t *testing.T) {
 		gen := generation()
 		gen.TurnState = json.RawMessage(`{}`)
 		gen.Questions = &model.OntologyQuestions{DraftRev: 2, Answers: []agentquestion.Answer{}}
-		if f := asFailure(t, func() error { _, err := h.generator.Run(ctx, gen); return err }()); !f.Permanent || !strings.Contains(f.Message, "earlier draft") {
+		if f := asFailure(t, func() error { _, err := h.generator.Run(ctx, gen, h.report); return err }()); !f.Permanent || !strings.Contains(f.Message, "earlier draft") {
 			t.Fatalf("failure %+v", f)
 		}
 	})
@@ -730,7 +755,7 @@ func TestGenerator(t *testing.T) {
 		gen := generation()
 		gen.Input.DocumentSetIDs = []string{"set-old", "set-new"}
 		gen.Input.BaseVersionID = "v-1"
-		if _, err := h.generator.Run(ctx, gen); err != nil {
+		if _, err := h.generator.Run(ctx, gen, h.report); err != nil {
 			t.Fatal(err)
 		}
 		workflow := "customer billing health" + NewSourcesBrief([]Source{{ID: TableSourceID("conn-1", "customers")}, {ID: "set-new"}})
@@ -746,7 +771,7 @@ func TestGenerator(t *testing.T) {
 			h.store.versions = map[string]*model.OntologyVersion{"v-hand": {ID: "v-hand", OntologyID: "ont-1"}}
 			gen := generation()
 			gen.Input.BaseVersionID = base
-			if _, err := h.generator.Run(ctx, gen); err != nil {
+			if _, err := h.generator.Run(ctx, gen, h.report); err != nil {
 				t.Fatal(err)
 			}
 			if !strings.Contains(h.agent.calls()[0], `"input":{"start":{"workflow":"customer billing health","goals"`) {
@@ -775,7 +800,7 @@ func TestGenerator(t *testing.T) {
 		h.store.versions = map[string]*model.OntologyVersion{"v-1": finished}
 		gen := generation()
 		gen.Input.BaseVersionID = "v-1"
-		if _, err := h.generator.Run(ctx, gen); err != nil {
+		if _, err := h.generator.Run(ctx, gen, h.report); err != nil {
 			t.Fatal(err)
 		}
 		if calls := h.agent.calls(); len(calls) != 1 || !strings.Contains(calls[0], `"base":`+string(sent)) {
@@ -790,7 +815,7 @@ func TestGenerator(t *testing.T) {
 		} {
 			h := newHarness(t, respond(`"done"`))
 			h.store.versions = map[string]*model.OntologyVersion{"v-1": v}
-			if _, err := h.generator.Run(ctx, gen); err != nil {
+			if _, err := h.generator.Run(ctx, gen, h.report); err != nil {
 				t.Fatal(err)
 			}
 			if call := h.agent.calls()[0]; strings.Contains(call, `"base"`) {
@@ -802,7 +827,7 @@ func TestGenerator(t *testing.T) {
 		// generation drafts from the sources alone instead.
 		h = newHarness(t, respond(`{"invalid_input":{"errors":[{"item":"type.Account","message":"m","hint":"h"}]}}`), respond(`"done"`))
 		h.store.versions = map[string]*model.OntologyVersion{"v-1": finished}
-		if _, err := h.generator.Run(ctx, gen); err != nil {
+		if _, err := h.generator.Run(ctx, gen, h.report); err != nil {
 			t.Fatal(err)
 		}
 		if calls := h.agent.calls(); len(calls) != 2 || !strings.Contains(calls[0], `"base":`) || strings.Contains(calls[1], `"base"`) {
@@ -816,7 +841,7 @@ func TestGenerator(t *testing.T) {
 			h.store.versions = map[string]*model.OntologyVersion{"v-1": finished}
 			gen := generation()
 			gen.Input.BaseVersionID = base
-			if f := asFailure(t, func() error { _, err := h.generator.Run(ctx, gen); return err }()); !f.Permanent || !strings.Contains(f.Err.Error(), "bad limits") || len(h.agent.calls()) != 1 {
+			if f := asFailure(t, func() error { _, err := h.generator.Run(ctx, gen, h.report); return err }()); !f.Permanent || !strings.Contains(f.Err.Error(), "bad limits") || len(h.agent.calls()) != 1 {
 				t.Fatalf("base %q: failure %+v after %d calls", base, f, len(h.agent.calls()))
 			}
 		}
@@ -825,7 +850,7 @@ func TestGenerator(t *testing.T) {
 		h = newHarness(t, respond(`{"invalid_input":{"errors":[{"message":"the base's review doesn't render its files (version draft)","hint":"Start from a bundle exactly as an approval emitted it."}]}}`),
 			respond(`{"invalid_input":{"errors":[{"message":"bad limits","hint":"h"}]}}`))
 		h.store.versions = map[string]*model.OntologyVersion{"v-1": finished}
-		if f := asFailure(t, func() error { _, err := h.generator.Run(ctx, gen); return err }()); !f.Permanent || len(h.agent.calls()) != 2 {
+		if f := asFailure(t, func() error { _, err := h.generator.Run(ctx, gen, h.report); return err }()); !f.Permanent || len(h.agent.calls()) != 2 {
 			t.Fatalf("failure %+v after %d calls", f, len(h.agent.calls()))
 		}
 
@@ -837,7 +862,7 @@ func TestGenerator(t *testing.T) {
 		answering.Input.BaseVersionID = "v-1"
 		answering.TurnState = json.RawMessage(`{}`)
 		answering.Questions = &model.OntologyQuestions{DraftRev: 2, Answers: []agentquestion.Answer{}}
-		if _, err := h.generator.Run(ctx, answering); err != nil {
+		if _, err := h.generator.Run(ctx, answering, h.report); err != nil {
 			t.Fatal(err)
 		}
 		if call := h.agent.calls()[0]; strings.Contains(call, `"base"`) || !strings.Contains(call, `"feedback"`) {
@@ -864,7 +889,7 @@ func TestGenerator(t *testing.T) {
 		h := newHarness(t, respond(`"done"`))
 		gen := generation()
 		gen.Goal = nil
-		if _, err := h.generator.Run(ctx, gen); err != nil {
+		if _, err := h.generator.Run(ctx, gen, h.report); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.Contains(h.agent.calls()[0], `"input":{"start":{"workflow":"`+defaultWorkflow+`","goals":[]}}`) {
@@ -877,7 +902,7 @@ func TestGenerator(t *testing.T) {
 	t.Run("words a model's failure as the setting's copy does", func(t *testing.T) {
 		for reason, permanent := range map[string]bool{"unavailable": false, "refused": true, "auth": false} {
 			h := newHarness(t, respond(`{"model_failed":{"reason":"`+reason+`"}}`))
-			result, err := h.generator.Run(ctx, generation())
+			result, err := h.generator.Run(ctx, lastContinue(), h.report)
 			if f := asFailure(t, err); f.Message != "the model failed: "+reason || f.Permanent != permanent {
 				t.Fatalf("%s: failure %+v", reason, f)
 			}
@@ -892,7 +917,7 @@ func TestGenerator(t *testing.T) {
 	t.Run("stops at a setting that can't run", func(t *testing.T) {
 		h := newHarness(t, respond(`"done"`))
 		h.ai.err = &ontologygen.Failure{Message: "No AI provider is set up.", Permanent: true}
-		_, err := h.generator.Run(ctx, generation())
+		_, err := h.generator.Run(ctx, generation(), h.report)
 		if f := asFailure(t, err); f.Message != "No AI provider is set up." || !f.Permanent || len(h.agent.calls()) != 0 || h.snapshots.opens != 0 {
 			t.Fatalf("failure %+v, %d calls", f, len(h.agent.calls()))
 		}
@@ -904,7 +929,7 @@ func TestGenerator(t *testing.T) {
 		h := newHarness(t, func(stream agentv1.Agent_TurnServer) error {
 			return send(stream, append([]string{started}, testEvents[1:]...), testResult(`"done"`, 1))
 		})
-		result, err := h.generator.Run(ctx, generation())
+		result, err := h.generator.Run(ctx, generation(), h.report)
 		if err != nil || result.Model != "us.anthropic.claude-opus-5-5" || result.ModelProvider != "bedrock" {
 			t.Fatalf("result = %+v, %v", result, err)
 		}
@@ -921,7 +946,8 @@ func TestGenerator(t *testing.T) {
 			"stream ends early":  func(stream agentv1.Agent_TurnServer) error { return send(stream, testEvents[:1], "") },
 		} {
 			h := newHarness(t, s)
-			result, err := h.generator.Run(ctx, generation())
+			// Past its continues, so a model's failure isn't continued.
+			result, err := h.generator.Run(ctx, lastContinue(), h.report)
 			if f := asFailure(t, err); f.Permanent || f.Message == "" {
 				t.Fatalf("%s: failure %+v", name, f)
 			}
@@ -945,7 +971,7 @@ func TestGenerator(t *testing.T) {
 			},
 		} {
 			h := newHarness(t, s)
-			if f := asFailure(t, func() error { _, err := h.generator.Run(ctx, generation()); return err }()); !f.Permanent {
+			if f := asFailure(t, func() error { _, err := h.generator.Run(ctx, generation(), h.report); return err }()); !f.Permanent {
 				t.Fatalf("%s: failure %+v", name, f)
 			}
 		}
@@ -954,10 +980,10 @@ func TestGenerator(t *testing.T) {
 	// The agent couldn't read a file: the next attempt downloads it again.
 	t.Run("downloads the files again after a source was unavailable", func(t *testing.T) {
 		h := newHarness(t, respond(`{"source_unavailable":{"source":"`+TableSourceID("conn-1", "customers")+`"}}`), respond(`"done"`))
-		if _, err := h.generator.Run(ctx, generation()); err == nil {
+		if _, err := h.generator.Run(ctx, generation(), h.report); err == nil {
 			t.Fatal("the first attempt succeeded")
 		}
-		if _, err := h.generator.Run(ctx, generation()); err != nil {
+		if _, err := h.generator.Run(ctx, generation(), h.report); err != nil {
 			t.Fatal(err)
 		}
 		requests := h.agent.calls()
@@ -968,8 +994,8 @@ func TestGenerator(t *testing.T) {
 
 	t.Run("reuses cached files across attempts", func(t *testing.T) {
 		h := newHarness(t, refuse(codes.Unavailable), respond(`"done"`))
-		_, _ = h.generator.Run(ctx, generation())
-		if _, err := h.generator.Run(ctx, generation()); err != nil {
+		_, _ = h.generator.Run(ctx, generation(), h.report)
+		if _, err := h.generator.Run(ctx, generation(), h.report); err != nil {
 			t.Fatal(err)
 		}
 		if requests := h.agent.calls(); h.snapshots.opens != 1 || requests[0] != requests[1] {
@@ -987,7 +1013,7 @@ func TestGenerator(t *testing.T) {
 				}
 				return status.Error(code, "Error, encoded message length too large")
 			})
-			_, err := h.generator.Run(ctx, generation())
+			_, err := h.generator.Run(ctx, generation(), h.report)
 			if f := asFailure(t, err); !f.Permanent || !strings.Contains(f.Message, "larger than 32 MiB") {
 				t.Fatalf("%s: failure %+v", name, f)
 			}
@@ -1006,7 +1032,7 @@ func TestGenerator(t *testing.T) {
 				}
 				return status.Error(codes.Internal, description)
 			})
-			_, err := h.generator.Run(ctx, generation())
+			_, err := h.generator.Run(ctx, generation(), h.report)
 			f := asFailure(t, err)
 			if f.Permanent || !f.Internal || f.Message != "the ontology agent failed to draft this ontology on this input; Helix will retry once" ||
 				strings.Contains(f.Message, description) || strings.Contains(f.Message, "panic") {
@@ -1022,7 +1048,7 @@ func TestGenerator(t *testing.T) {
 	t.Run("fails a draft too large to store", func(t *testing.T) {
 		big := strings.Replace(testResult(`"done"`, 1), `"summary":"built a draft"`, `"summary":"`+strings.Repeat("x", maxDefinitionBytes)+`"`, 1)
 		h := newHarness(t, func(stream agentv1.Agent_TurnServer) error { return send(stream, testEvents, big) })
-		result, err := h.generator.Run(ctx, generation())
+		result, err := h.generator.Run(ctx, generation(), h.report)
 		if f := asFailure(t, err); !f.Permanent || !strings.Contains(f.Message, "up to 3 MiB") || result.Definition != nil {
 			t.Fatalf("failure %+v", f)
 		}
@@ -1042,7 +1068,7 @@ func TestGenerator(t *testing.T) {
 			if name == "cancel" {
 				time.AfterFunc(300*time.Millisecond, cancel)
 			}
-			result, err := h.generator.Run(runCtx, generation())
+			result, err := h.generator.Run(runCtx, generation(), h.report)
 			cancel()
 			select {
 			case <-cancelled:
@@ -1059,7 +1085,7 @@ func TestGenerator(t *testing.T) {
 	t.Run("bounds the agent's call by its wall-time cap", func(t *testing.T) {
 		h := newHarness(t, respond(`"done"`))
 		before := time.Now()
-		if _, err := h.generator.Run(ctx, generation()); err != nil {
+		if _, err := h.generator.Run(ctx, generation(), h.report); err != nil {
 			t.Fatal(err)
 		}
 		want := before.Add(time.Duration(h.generator.Limits.MaxWallSecs)*time.Second + TurnTail)
@@ -1091,7 +1117,7 @@ func TestGenerator(t *testing.T) {
 				_ = srv.Serve(lis)
 			}
 		})
-		if _, err := h.generator.Run(ctx, generation()); err != nil {
+		if _, err := h.generator.Run(ctx, generation(), h.report); err != nil {
 			t.Fatalf("a starting agent failed the attempt: %v", err)
 		}
 	})
@@ -1104,7 +1130,7 @@ func TestGenerator(t *testing.T) {
 			}
 			return status.Error(codes.Unavailable, "shutting down")
 		})
-		result, err := h.generator.Run(ctx, generation())
+		result, err := h.generator.Run(ctx, generation(), h.report)
 		if err == nil || result.InputTokens != 10 || result.OutputTokens != 5 {
 			t.Fatalf("result %+v, err %v", result, err)
 		}
@@ -1113,12 +1139,12 @@ func TestGenerator(t *testing.T) {
 	t.Run("checks the agent's contract first", func(t *testing.T) {
 		h := newHarness(t, respond(`"done"`))
 		h.agent.setInfo(&agentv1.GetInfoResponse{ContractVersion: "0.9.0"}, nil)
-		_, err := h.generator.Run(ctx, generation())
+		_, err := h.generator.Run(ctx, generation(), h.report)
 		if f := asFailure(t, err); !f.Permanent || len(h.agent.calls()) != 0 {
 			t.Fatalf("failure %+v after %d calls", f, len(h.agent.calls()))
 		}
 		h.agent.setInfo(nil, status.Error(codes.Unavailable, "starting"))
-		_, err = h.generator.Run(ctx, generation())
+		_, err = h.generator.Run(ctx, generation(), h.report)
 		if f := asFailure(t, err); f.Permanent {
 			t.Fatalf("an agent still starting failed the generation for good: %+v", f)
 		}
@@ -1127,12 +1153,12 @@ func TestGenerator(t *testing.T) {
 	t.Run("fails for good without synced tables or a workspace", func(t *testing.T) {
 		h := newHarness(t, respond(`"done"`))
 		h.store.tables = nil
-		_, err := h.generator.Run(ctx, generation())
+		_, err := h.generator.Run(ctx, generation(), h.report)
 		if f := asFailure(t, err); !f.Permanent || !strings.Contains(f.Message, "synced") {
 			t.Fatalf("failure %+v", f)
 		}
 		h.store.workspace = nil
-		_, err = h.generator.Run(ctx, generation())
+		_, err = h.generator.Run(ctx, generation(), h.report)
 		if f := asFailure(t, err); !f.Permanent || f.Message != "the workspace was deleted" || len(h.agent.calls()) != 0 {
 			t.Fatalf("failure %+v", f)
 		}
@@ -1145,7 +1171,7 @@ func TestGenerator(t *testing.T) {
 			if data == nil {
 				delete(h.snapshots.objects, snapshotKey)
 			}
-			_, err := h.generator.Run(ctx, generation())
+			_, err := h.generator.Run(ctx, generation(), h.report)
 			if f := asFailure(t, err); f.Permanent || len(h.agent.calls()) != 0 {
 				t.Fatalf("%s: failure %+v", name, f)
 			}
@@ -1169,7 +1195,7 @@ func TestGenerator(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := h.generator.Run(ctx, generation()); err != nil {
+		if _, err := h.generator.Run(ctx, generation(), h.report); err != nil {
 			t.Fatal(err)
 		}
 		var names []string
@@ -1199,7 +1225,7 @@ func TestTurnFailure(t *testing.T) {
 		"internal before events":    {panicked, false, internal},
 		"internal after events":     {panicked, true, internal},
 		"unavailable":               {status.Error(codes.Unavailable, "shutting down"), false, ontologygen.Failure{Message: unavailable}},
-		"busy":                      {status.Error(codes.ResourceExhausted, "busy"), false, ontologygen.Failure{Message: unavailable}},
+		"busy":                      {status.Error(codes.ResourceExhausted, "busy"), false, ontologygen.Failure{Message: "the ontology agent is busy; Helix will retry", Uncounted: true}},
 		"a deadline":                {status.Error(codes.DeadlineExceeded, "deadline"), true, ontologygen.Failure{Message: unavailable}},
 		"unknown":                   {status.Error(codes.Unknown, "?"), true, ontologygen.Failure{Message: unavailable}},
 		"a stream without a result": {ErrNoResult, true, ontologygen.Failure{Message: unavailable}},
@@ -1213,7 +1239,7 @@ func TestTurnFailure(t *testing.T) {
 		"unimplemented": {status.Error(codes.Unimplemented, "no"), false, ontologygen.Failure{Message: "the ontology agent does not serve turns", Permanent: true}},
 	} {
 		f := asFailure(t, turnFailure(tc.err, tc.afterEvents))
-		if f.Message != tc.want.Message || f.Permanent != tc.want.Permanent || f.Internal != tc.want.Internal || f.Err != tc.err {
+		if f.Message != tc.want.Message || f.Permanent != tc.want.Permanent || f.Internal != tc.want.Internal || f.Uncounted != tc.want.Uncounted || f.Err != tc.err {
 			t.Fatalf("%s: failure %+v, want %+v", name, f, tc.want)
 		}
 	}
@@ -1517,7 +1543,7 @@ func TestGeneratorCopiesRuleCounts(t *testing.T) {
 		raw := strings.Replace(testResult(`"done"`, 1), `"summary":`, `"rules":{"count":3,"evaluated":2},"summary":`, 1)
 		return send(stream, testEvents, raw)
 	})
-	result, err := h.generator.Run(context.Background(), generation())
+	result, err := h.generator.Run(context.Background(), generation(), h.report)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1644,7 +1670,7 @@ func TestGeneratorDocumentSources(t *testing.T) {
 		files(h)
 		gen := generation()
 		gen.Input.DocumentSetIDs, gen.Input.Documents = []string{"set-1"}, recorded
-		if _, err := h.generator.Run(ctx, gen); err != nil {
+		if _, err := h.generator.Run(ctx, gen, h.report); err != nil {
 			t.Fatal(err)
 		}
 		got := sources(t, h)
@@ -1679,7 +1705,7 @@ func TestGeneratorDocumentSources(t *testing.T) {
 		files(h)
 		gen := generation()
 		gen.Input = model.OntologyGenerationInput{DocumentSetIDs: []string{"set-1"}, Documents: recorded}
-		if _, err := h.generator.Run(ctx, gen); err != nil {
+		if _, err := h.generator.Run(ctx, gen, h.report); err != nil {
 			t.Fatal(err)
 		}
 		got := sources(t, h)
@@ -1696,7 +1722,7 @@ func TestGeneratorDocumentSources(t *testing.T) {
 		gen := generation()
 		gen.Input = model.OntologyGenerationInput{Tables: []model.OntologyGenerationTable{{ConnectorID: "conn-1", Table: "refunds"}},
 			DocumentSetIDs: []string{"set-1"}, Documents: recorded}
-		if _, err := h.generator.Run(ctx, gen); err != nil {
+		if _, err := h.generator.Run(ctx, gen, h.report); err != nil {
 			t.Fatal(err)
 		}
 		if got := sources(t, h); len(got) != 3 || got[0]["id"] != "doc-csv" {
@@ -1715,7 +1741,7 @@ func TestGeneratorDocumentSources(t *testing.T) {
 		h.documents.objects["ws/ws-1/documents/doc-md/original"] = "# MSA\nAcme Corp buys from us."
 		gen := generation()
 		gen.Input = model.OntologyGenerationInput{DocumentSetIDs: []string{"set-1"}}
-		if _, err := h.generator.Run(ctx, gen); err != nil {
+		if _, err := h.generator.Run(ctx, gen, h.report); err != nil {
 			t.Fatal(err)
 		}
 		got := sources(t, h)
@@ -1733,7 +1759,7 @@ func TestGeneratorDocumentSources(t *testing.T) {
 		h.store.files["doc-json"].SetID = "set-2"
 		gen := generation()
 		gen.Input = model.OntologyGenerationInput{DocumentSetIDs: []string{"set-1"}, Documents: recorded}
-		_, err := h.generator.Run(ctx, gen)
+		_, err := h.generator.Run(ctx, gen, h.report)
 		if f := asFailure(t, err); !f.Permanent || !strings.Contains(f.Message, "nothing to generate from is left") || len(h.agent.calls()) != 0 {
 			t.Fatalf("failure %+v after %d calls", f, len(h.agent.calls()))
 		}
@@ -1770,7 +1796,7 @@ func TestGeneratorEnrichmentSource(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, respond(`"done"`))
 			h.generator.Enrichment, h.store.consent = tc.flag, tc.consent
-			if _, err := h.generator.Run(ctx, generation()); err != nil {
+			if _, err := h.generator.Run(ctx, generation(), h.report); err != nil {
 				t.Fatal(err)
 			}
 			got := sources(t, h)
@@ -1803,7 +1829,7 @@ func TestGeneratorEnrichmentSource(t *testing.T) {
 	t.Run("retries when the setting can't be read", func(t *testing.T) {
 		h := newHarness(t, respond(`"done"`))
 		h.generator.Enrichment, h.store.consentErr = true, errors.New("mysql is down")
-		_, err := h.generator.Run(ctx, generation())
+		_, err := h.generator.Run(ctx, generation(), h.report)
 		if f := asFailure(t, err); f.Permanent || len(h.agent.calls()) != 0 {
 			t.Fatalf("failure = %+v after %d turns", f, len(h.agent.calls()))
 		}
@@ -1817,7 +1843,7 @@ func TestGeneratorEnrichmentSource(t *testing.T) {
 		h.store.sets = map[string]*model.FoundryDocumentSet{"set-1": {ID: "set-1", WorkspaceID: "ws-1", Name: "Empty"}}
 		gen := generation()
 		gen.Input = model.OntologyGenerationInput{DocumentSetIDs: []string{"set-1"}}
-		_, err := h.generator.Run(ctx, gen)
+		_, err := h.generator.Run(ctx, gen, h.report)
 		if f := asFailure(t, err); !f.Permanent || !strings.Contains(f.Message, "nothing to generate from is left") || len(h.agent.calls()) != 0 {
 			t.Fatalf("failure %+v after %d calls", f, len(h.agent.calls()))
 		}

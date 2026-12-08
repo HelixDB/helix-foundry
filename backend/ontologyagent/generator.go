@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -111,8 +112,8 @@ type DocumentStore interface {
 }
 
 // Generator drafts a generation's ontology with the agent, a turn per
-// attempt, for the foundry-ontology-worker, which runs one generation at a
-// time.
+// attempt, for the foundry-ontology-worker, which runs up to
+// foundry.ontology.concurrency drafts at once.
 type Generator struct {
 	DB        store
 	Snapshots snapshot.Store
@@ -135,6 +136,9 @@ type Generator struct {
 	// [enrichments] item.
 	Enrichment bool
 	Now        func() time.Time
+	// ReportEvery is how often a running turn's progress is reported
+	// (ProgressEvery for the worker); it must be positive.
+	ReportEvery time.Duration
 }
 
 // Definition is what an agent generation stores as its version, in format
@@ -233,12 +237,42 @@ func LoadRefusal(v *model.OntologyVersion) (string, error) {
 //
 // Every failure is an ontologygen.Failure; tokens are set even then, from the
 // agent's last usage event.
-func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration) (ontologygen.Result, error) {
-	return g.run(ctx, gen, true)
+//
+// Progress. Once the agent answers GetInfo, report gets the attempt's
+// progress (Progress), then, while the turn runs, every g.ReportEvery,
+// events or not (one model call may run for minutes): the phase from the
+// tool the agent last called, the steps and spend against the generation's
+// caps, the turn's time against its own, the tables read. The result
+// carries the attempt's last progress.
+//
+// Continues. A generation whose last turn stopped short holds that turn's
+// state with where to resume it (gen.Progress.Resume): its turn sends a
+// continue from that draft revision with the state, as request id
+// "<generation>.continue.<n>", capped at the generation's spend and steps
+// less what the turns before spent. A turn that ends budget_exhausted short
+// of the spending cap (its time, its steps, a conversation too long for the
+// model, rule evidence still pending) or with a model failure that passes
+// with time (unavailable, rate limited, timed out, malformed) returns its
+// state with where to resume it, and no version, to be continued
+// (Progress.Continues: at most MaxContinues times, with a tenth of the
+// caps left; after a model failure, in modelContinueWait). Past that, a
+// budget_exhausted draft is stored as it stopped, its state kept for a
+// later generation to continue, and a model failure fails the attempt as
+// before.
+func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration, report Report) (ontologygen.Result, error) {
+	return g.run(ctx, gen, true, report)
 }
 
+// Report records an attempt's progress; a failure to is the reporter's to
+// log, and never stops the attempt.
+type Report func(context.Context, model.OntologyGenerationProgress)
+
+// passing are the model failures that pass with time, which a continue may
+// get past.
+var passing = []ModelFailure{ModelUnavailable, ModelRateLimited, ModelTimeout, ModelMalformed}
+
 // run is Run, building on gen's base version only when extend is set.
-func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, extend bool) (ontologygen.Result, error) {
+func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, extend bool, report Report) (ontologygen.Result, error) {
 	result := ontologygen.Result{Format: model.OntologyFormatAgentBundle}
 	infoCtx, cancelInfo := context.WithTimeout(ctx, agentReadyWait)
 	info, err := g.Agent.Info(infoCtx)
@@ -262,6 +296,37 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		return result, err
 	}
 	result.Model, result.ModelProvider = draft.Models.Draft.Name, string(draft.Models.Endpoint.Provider.Kind())
+	// A held turn to continue: one that stopped short, with where to resume.
+	// before is what the generation's turns so far spent, which this one's
+	// caps leave out: the held turn's, or, for answers to a generation that
+	// has continued, what its turns spent before asking (a generation's
+	// continues share its caps, asking or not). A first turn's answers get
+	// caps of their own, as before continues.
+	var resume, before *model.OntologyGenerationResume
+	continues := 0
+	if p := gen.Progress; p != nil {
+		continues = p.Continues
+		if len(gen.TurnState) > 0 {
+			resume = p.Resume
+		}
+		before = resume
+		if before == nil && p.Continues > 0 {
+			before = &model.OntologyGenerationResume{Steps: p.Steps, USD: p.USD}
+		}
+	}
+	tables := make([]string, 0, len(gen.Input.Tables)+len(gen.Input.Documents))
+	for _, t := range gen.Input.Tables {
+		tables = append(tables, TableSourceID(t.ConnectorID, t.Table))
+	}
+	for _, d := range gen.Input.Documents {
+		tables = append(tables, d.ID)
+	}
+	progress := NewProgress(g.Limits, tables, before, continues)
+	current := func() *model.OntologyGenerationProgress {
+		v := progress.View(g.Now())
+		return &v
+	}
+	report(ctx, *current())
 	files, _, err := ResolveDocumentTables(ctx, g.DB, gen.WorkspaceID, gen.Input.Documents, gen.Input.DocumentSetIDs)
 	if err != nil {
 		return result, &ontologygen.Failure{Message: "could not read the documents; Helix will retry", Err: err}
@@ -287,8 +352,18 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		return result, err
 	}
 	sources = append(sources, profiles...)
-	request := TurnRequest{SessionID: gen.ID, RequestID: gen.ID, Sources: sources, Limits: g.Limits, Models: draft.Models}
-	if asked := gen.Questions; asked != nil && asked.Answers != nil {
+	tables = tables[:0]
+	for _, s := range sources {
+		if s.Kind == SourceTable {
+			tables = append(tables, s.ID)
+		}
+	}
+	progress.SetTables(tables)
+	request := TurnRequest{SessionID: gen.ID, RequestID: gen.ID, Sources: sources, Limits: progress.TurnLimits(), Models: draft.Models}
+	if resume != nil {
+		request.RequestID = fmt.Sprintf("%s.continue.%d", gen.ID, continues)
+		request.State, request.Input = gen.TurnState, Continue{DraftRev: resume.DraftRev}
+	} else if asked := gen.Questions; asked != nil && asked.Answers != nil {
 		if len(gen.TurnState) == 0 {
 			return result, &ontologygen.Failure{Permanent: true, Message: "the ontology agent's session for these answers was lost; generate again"}
 		}
@@ -318,8 +393,32 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	var spent Usage
 	turnCtx, cancelTurn := context.WithTimeout(ctx, time.Duration(g.Limits.MaxWallSecs)*time.Second+TurnTail)
 	defer cancelTurn()
+	// The stream's events move the progress and a ticker reports it, so a
+	// long model call, which sends none, still moves its time on; mu
+	// serializes the two until the ticker has stopped.
+	var mu sync.Mutex
+	progress.Start(g.Now())
+	stopTicker := make(chan struct{})
+	var ticker sync.WaitGroup
+	ticker.Go(func() {
+		tick := time.NewTicker(g.ReportEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stopTicker:
+				return
+			case <-tick.C:
+				mu.Lock()
+				report(ctx, progress.View(g.Now()))
+				mu.Unlock()
+			}
+		}
+	})
 	raw, err := g.Agent.Turn(turnCtx, body, draft.Key, func(e json.RawMessage) {
 		events++
+		mu.Lock()
+		progress.Event(e)
+		mu.Unlock()
 		var line struct {
 			Event string    `json:"event"`
 			Usage *Usage    `json:"usage"`
@@ -335,6 +434,9 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 			result.Model, result.ModelProvider = line.Model.Name, string(line.Model.Provider)
 		}
 	})
+	close(stopTicker)
+	ticker.Wait()
+	result.Progress = current()
 	if err != nil {
 		tokens(&result, spent)
 		return result, turnFailure(err, events > 0)
@@ -345,8 +447,36 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		return result, &ontologygen.Failure{Message: "the ontology agent returned a result Helix can't read", Permanent: true, Err: err}
 	}
 	tokens(&result, turn.Usage)
+	progress.Ended(turn.Usage)
+	result.Progress = current()
+	// stopped is a turn that stopped short with stop: continued, its state
+	// held with where to resume, while Continues allows and the state fits;
+	// otherwise not.
+	stopped := func(stop model.OntologyGenerationStop) bool {
+		if len(turn.State) == 0 || len(turn.State) > maxStateBytes || !progress.Continues(stop) {
+			return false
+		}
+		p := progress.Stopped(g.Now(), stop, turn.DraftRev, true)
+		result.State, result.Progress = turn.State, &p
+		log.From(ctx).Info("ontology generation turn stopped short; continuing it", "generation", gen.ID, "stop", stop, "continue", p.Continues)
+		return true
+	}
 	switch turn.Status.Kind {
-	case StatusDone, StatusBudgetExhausted:
+	case StatusDone:
+	case StatusBudgetExhausted:
+		stop := progress.Stop(turn.Usage)
+		if stopped(stop) {
+			return result, nil
+		}
+		// Stored as it stopped, its state kept for a later generation to
+		// continue when it fits.
+		p := progress.Stopped(g.Now(), stop, turn.DraftRev, false)
+		result.Progress = &p
+		if n := len(turn.State); n > 0 && n <= maxStateBytes {
+			result.State = turn.State
+		} else {
+			result.Progress.Resume = nil
+		}
 	case StatusNeedsInput:
 		// Each question is read as agentquestion takes it, its ids unique.
 		var questions []model.OntologyQuestion
@@ -368,11 +498,19 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		result.Asked = &model.OntologyGenerationAsked{State: turn.State, DraftRev: turn.DraftRev, Questions: questions}
 		return result, nil
 	case StatusStaleDraft:
+		if resume != nil {
+			return result, &ontologygen.Failure{Message: "the draft to continue changed in the ontology agent's session; generate again", Permanent: true}
+		}
 		return result, &ontologygen.Failure{Message: "the answers were for an earlier draft of the ontology agent's; generate again", Permanent: true}
 	case StatusModelFailed:
+		if slices.Contains(passing, turn.Status.Failure) && stopped(model.GenerationStopModel) {
+			result.ContinueAfter = modelContinueWait
+			return result, nil
+		}
 		return result, draft.Failure(ctx, turn.Status.Failure)
 	case StatusSourceUnavailable:
-		// The next attempt downloads the file again.
+		// The next attempt downloads the file again. Drafts running beside
+		// this one (foundry.ontology.concurrency) share the cache.
 		cache.Forget(sources, turn.Status.Source)
 		return result, &ontologygen.Failure{Message: "the ontology agent could not read a synced table; Helix will retry",
 			Err: fmt.Errorf("source %s unavailable", turn.Status.Source)}
@@ -382,7 +520,7 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 			// from the sources, as before bases, and say why in the logs.
 			log.From(ctx).Error("the ontology agent refused the base version; drafting from the sources alone",
 				"generation", gen.ID, "base", gen.Input.BaseVersionID, "invalid", turn.Status.Invalid)
-			return g.run(ctx, gen, false)
+			return g.run(ctx, gen, false, report)
 		}
 		return result, &ontologygen.Failure{Message: "the ontology agent refused the request", Permanent: true,
 			Err: fmt.Errorf("invalid_input: %s", turn.Status.Invalid)}
@@ -655,11 +793,13 @@ func InternalMessage(what string) string {
 // turnFailure classifies a failed call. A result past the agent's 32 MiB
 // limit is OUT_OF_RANGE: the agent (tonic) refuses to encode it and ends the
 // stream with that status. The client's own limit gives RESOURCE_EXHAUSTED
-// after events; the agent's busy refusal comes before any event. INTERNAL,
-// before or after events, is the agent's own bug: retried within
-// InternalAttempts.
+// after events; the agent's busy refusal (at its turns at once) comes before
+// any event, did nothing, and is retried uncounted. INTERNAL, before or
+// after events, is the agent's own bug: retried within InternalAttempts.
 func turnFailure(err error, afterEvents bool) error {
 	switch code := status.Code(err); {
+	case code == codes.ResourceExhausted && !afterEvents:
+		return &ontologygen.Failure{Message: "the ontology agent is busy; Helix will retry", Uncounted: true, Err: err}
 	case code == codes.OutOfRange, code == codes.ResourceExhausted && afterEvents:
 		return &ontologygen.Failure{Message: fmt.Sprintf("the ontology agent's draft is larger than %d MiB", MaxMessageBytes>>20), Permanent: true, Err: err}
 	case code == codes.InvalidArgument:
@@ -672,8 +812,8 @@ func turnFailure(err error, afterEvents bool) error {
 	case code == codes.Internal:
 		return &ontologygen.Failure{Message: InternalMessage("draft this ontology"), Internal: true, Err: err}
 	}
-	// UNAVAILABLE, RESOURCE_EXHAUSTED before any event, a dropped stream, a
-	// deadline: another attempt may get through.
+	// UNAVAILABLE, a dropped stream, a deadline: another attempt may get
+	// through.
 	return &ontologygen.Failure{Message: "the ontology agent is unavailable; Helix will retry", Err: err}
 }
 

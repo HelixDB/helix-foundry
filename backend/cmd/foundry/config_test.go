@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,31 @@ func secrets(t *testing.T) {
 	t.Setenv("HELIX_LOCAL__SITE_TOKEN", siteToken)
 	t.Setenv("HELIX_LOCAL__S3__SECRET_ACCESS_KEY", "s3-secret")
 	t.Setenv("HELIX_FOUNDRY__CONNECTORS__CURRENT_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+}
+
+// agentTurns is the local ontology agent's --max-concurrent-turns, as
+// local/compose.yaml runs it when local/.env leaves FOUNDRY_AGENT_TURNS
+// unset.
+func agentTurns(t *testing.T) int {
+	t.Helper()
+	raw, err := os.ReadFile("../../../local/compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(raw), "\n")
+	i := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) == "- --max-concurrent-turns" })
+	if i < 0 || i+1 == len(lines) {
+		t.Fatal("local/compose.yaml runs the agent without --max-concurrent-turns")
+	}
+	value := strings.Trim(strings.TrimPrefix(strings.TrimSpace(lines[i+1]), "- "), `"`)
+	if _, fallback, ok := strings.Cut(value, ":-"); ok {
+		value = strings.TrimSuffix(fallback, "}")
+	}
+	turns, err := strconv.Atoi(value)
+	if err != nil {
+		t.Fatalf("--max-concurrent-turns %q: %v", lines[i+1], err)
+	}
+	return turns
 }
 
 // The image's file, with the compose file's secrets, is an install's
@@ -52,6 +78,12 @@ func TestBakedConfig(t *testing.T) {
 	// links open on this machine's site.
 	if l.Relay != (RelayConfig{URL: helixDoor, SiteURL: helixSite}) {
 		t.Fatalf("relay = %+v", l.Relay)
+	}
+	// The drafts at once leave the agent two turns more, for the graph
+	// worker's job and an enrichment measure: the agent refuses a call past
+	// its turns.
+	if o, turns := cfg.foundry().Foundry.Ontology, agentTurns(t); o.Concurrency != 1 || turns < o.Concurrency+2 {
+		t.Fatalf("foundry.ontology.concurrency = %d with the agent's %d turns", o.Concurrency, turns)
 	}
 	if s := cfg.foundry().Foundry.Slack; !s.Enabled || s.SiteURL != l.SiteOrigin || s.HTTP.Listen != "127.0.0.1:8104" || s.ReadsHistory() {
 		t.Fatalf("foundry.slack = %+v", s)

@@ -565,9 +565,13 @@ func (u Unimplemented) SetOntologyGenerationTitle(context.Context, string, strin
 	u.unimplemented("SetOntologyGenerationTitle")
 	return nil
 }
-func (u Unimplemented) ClaimOntologyGeneration(context.Context, string, time.Duration) (*model.OntologyGeneration, error) {
+func (u Unimplemented) ClaimOntologyGeneration(context.Context, string, time.Duration, model.OntologyGenerationLane) (*model.OntologyGeneration, error) {
 	u.unimplemented("ClaimOntologyGeneration")
 	return nil, nil
+}
+func (u Unimplemented) SetOntologyGenerationProgress(context.Context, string, string, model.OntologyGenerationProgress) error {
+	u.unimplemented("SetOntologyGenerationProgress")
+	return nil
 }
 func (u Unimplemented) RenewOntologyGenerationLease(context.Context, string, string, time.Duration) error {
 	u.unimplemented("RenewOntologyGenerationLease")

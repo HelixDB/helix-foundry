@@ -440,7 +440,8 @@ type Store interface {
 	SetCurrentOntologyVersion(ctx context.Context, ontologyID, versionID string, expected *string) error
 	EnqueueOntologyGeneration(ctx context.Context, gen *model.OntologyGeneration, perHour int) error
 	SetOntologyGenerationTitle(ctx context.Context, id, title string) error
-	ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration) (*model.OntologyGeneration, error)
+	ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration, lane model.OntologyGenerationLane) (*model.OntologyGeneration, error)
+	SetOntologyGenerationProgress(ctx context.Context, id, workerID string, progress model.OntologyGenerationProgress) error
 	RenewOntologyGenerationLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	FinishOntologyGeneration(ctx context.Context, id, workerID string, outcome model.OntologyGenerationOutcome) error
 	AnswerOntologyGeneration(ctx context.Context, ontologyID, id string, draftRev uint64, answers []agentquestion.Answer) error

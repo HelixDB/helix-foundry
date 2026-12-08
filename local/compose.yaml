@@ -213,8 +213,11 @@ services:
       - --files-root
       - /work
       # Drafting turns and load calls (Ingest, Extract, DeleteLoad, Clues)
-      # at once: room for FOUNDRY_LOADS_AT_ONCE loads beside the drafts. The
-      # agent refuses a call past it, and foundry tries the call again soon.
+      # at once: one for each of foundry's drafts at once
+      # (foundry.ontology.concurrency) and FOUNDRY_LOADS_AT_ONCE loads, and
+      # two more for an enrichment measure and a revision (cmd/foundry's
+      # TestBakedConfig checks the sum). The agent refuses a call past it,
+      # and foundry tries the call again soon.
       - --max-concurrent-turns
       - "${FOUNDRY_AGENT_TURNS:-8}"
       - --max-concurrent-reads

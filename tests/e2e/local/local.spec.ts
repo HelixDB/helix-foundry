@@ -50,6 +50,8 @@ const configure = (config: {
   freshInstall?: boolean;
   aiProbeMs?: number;
   ontologyStepMs?: number;
+  // A new draft stops early at its time cap, continuable.
+  ontologyStopsEarly?: boolean;
   // A new generation's agent asks before it drafts.
   ontologyQuestions?: boolean;
   loadStepMs?: number;
@@ -1129,6 +1131,31 @@ test("asks again once a provider is chosen after a refusal, and the gate goes", 
     page.getByRole("article", { name: "Question: And what do they pay?" }),
   ).toBeVisible();
   await expect(gate).toHaveCount(0);
+});
+
+// The install's owner continues a draft that stopped early from its page,
+// as hosted owners do (tests/e2e/generation-progress.spec.ts).
+test("continues a draft that stopped early", async ({ page }) => {
+  await configure({ ontologyStepMs: 1500, ontologyStopsEarly: true });
+  await page.goto("/ontology/ont_acme_contracts/generate");
+  await page.getByLabel("Goal").fill("Billing health");
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  await expect(page).toHaveURL(/\/generations\/gen_/);
+  const first = page.url();
+  await expect(page.getByText("Stopped early", { exact: true })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(
+    page.getByText(/It ran out of time, after continuing 2 times\./),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await expect(page).not.toHaveURL(first);
+  await expect(
+    page.getByRole("link", { name: "Continues an earlier draft" }),
+  ).toHaveAttribute("href", new URL(first).pathname);
+  await expect(page.getByText("Succeeded", { exact: true })).toBeVisible({
+    timeout: 20_000,
+  });
 });
 
 test("says so when the API refuses the site's token", async ({ page }) => {

@@ -1,13 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GraphJob, OntologyGeneration } from "@/shared/wfe";
+import type {
+  GraphJob,
+  OntologyGeneration,
+  OntologyGenerationPhase,
+} from "@/shared/wfe";
 import {
   PHASE_SHARE,
+  PHASE_TEXT,
+  STOP_TEXT,
   USUAL_DRAFT_MS,
   USUAL_REVISION_MS,
+  agentStats,
+  draftStage,
   expectedDuration,
   generationProgress,
   loadProgress,
   progressLine,
+  stoppedOf,
+  stoppedText,
   timeLeft,
   timeSoFar,
 } from "@/web/areas/ontology/progress";
@@ -263,6 +273,169 @@ describe("a generation's bar", () => {
         T0,
       ),
     ).toMatchObject({ fraction: null, step: "Stopped" });
+  });
+});
+
+describe("a draft's agent", () => {
+  const running = (
+    progress: OntologyGeneration["progress"],
+  ): OntologyGeneration => ({
+    id: "gen_1",
+    status: "ONTOLOGY_GENERATION_STATUS_RUNNING",
+    startedAt: iso(T0),
+    progress,
+  });
+
+  it("names what the agent is doing as its step, and when it is wrapping up", () => {
+    expect(
+      generationProgress(
+        running({ phase: "ONTOLOGY_GENERATION_PHASE_READING" }),
+        15 * MIN,
+        T0 + 5 * MIN,
+      ),
+    ).toEqual({
+      // The bar still runs against the usual time: the caps say nothing of
+      // when a draft is done.
+      fraction: 1 / 3,
+      remainingMs: 10 * MIN,
+      overdue: false,
+      elapsedMs: 5 * MIN,
+      step: "Reading tables and documents",
+    });
+    expect(
+      generationProgress(
+        running({
+          phase: "ONTOLOGY_GENERATION_PHASE_WRITING",
+          wrappingUp: true,
+        }),
+        MIN,
+        T0,
+      ).step,
+    ).toBe("Writing types, links and mappings · wrapping up");
+    // A phase this build doesn't know, or none yet, drafts.
+    for (const phase of [
+      undefined,
+      "ONTOLOGY_GENERATION_PHASE_UNSPECIFIED",
+      "ONTOLOGY_GENERATION_PHASE_NEW",
+    ] as const)
+      expect(
+        generationProgress(
+          running({
+            phase: phase as OntologyGenerationPhase | undefined,
+          }),
+          MIN,
+          T0,
+        ).step,
+      ).toBe("Drafting types, links and mappings");
+    // Every phase has words.
+    expect(Object.values(PHASE_TEXT).every(Boolean)).toBe(true);
+  });
+
+  it("says a queued draft continues, and why it stopped", () => {
+    expect(
+      generationProgress(
+        {
+          id: "gen_1",
+          status: "ONTOLOGY_GENERATION_STATUS_QUEUED",
+          progress: {
+            stopped: "ONTOLOGY_GENERATION_STOP_CONTEXT",
+            continues: 1,
+          },
+        },
+        MIN,
+        T0,
+      ).step,
+    ).toBe("Continuing: its conversation grew too long for the model");
+  });
+
+  it("puts each phase in its stage", () => {
+    expect(draftStage(undefined)).toBe(0);
+    expect(draftStage("ONTOLOGY_GENERATION_PHASE_PREPARING")).toBe(0);
+    expect(draftStage("ONTOLOGY_GENERATION_PHASE_READING")).toBe(0);
+    expect(draftStage("ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS")).toBe(1);
+    expect(draftStage("ONTOLOGY_GENERATION_PHASE_WRITING")).toBe(1);
+    for (const phase of [
+      "ONTOLOGY_GENERATION_PHASE_DRY_RUN",
+      "ONTOLOGY_GENERATION_PHASE_PREVIEWING",
+      "ONTOLOGY_GENERATION_PHASE_EVALUATING",
+      "ONTOLOGY_GENERATION_PHASE_CHECKING",
+      "ONTOLOGY_GENERATION_PHASE_FINISHING",
+    ] as const)
+      expect(draftStage(phase)).toBe(2);
+  });
+
+  it("says why a draft stopped early, and nothing when it didn't", () => {
+    expect(
+      stoppedText({ stopped: "ONTOLOGY_GENERATION_STOP_WALL", continues: 2 }),
+    ).toBe("It ran out of time, after continuing 2 times.");
+    expect(
+      stoppedText({ stopped: "ONTOLOGY_GENERATION_STOP_USD", continues: 1 }),
+    ).toBe("It spent its budget, after continuing once.");
+    expect(stoppedText({ stopped: "ONTOLOGY_GENERATION_STOP_STEPS" })).toBe(
+      "It used all its steps.",
+    );
+    expect(
+      stoppedText({ stopped: "ONTOLOGY_GENERATION_STOP_UNSPECIFIED" }),
+    ).toBe("");
+    expect(stoppedText(null)).toBe("");
+    expect(stoppedOf({ stopped: "ONTOLOGY_GENERATION_STOP_MODEL" })).toBe(
+      "ONTOLOGY_GENERATION_STOP_MODEL",
+    );
+    expect(
+      stoppedText({ stopped: "ONTOLOGY_GENERATION_STOP_UNFINISHED" }),
+    ).toBe("It stopped before accounting for every source.");
+    expect(Object.keys(STOP_TEXT)).toHaveLength(7);
+  });
+
+  it("counts what it used against its caps", () => {
+    expect(
+      agentStats({
+        steps: 42,
+        maxSteps: 200,
+        usd: 1.2,
+        maxUsd: 10,
+        elapsedSecs: 700,
+        maxWallSecs: 2400,
+        tablesRead: 3,
+        tables: 5,
+      }),
+    ).toEqual([
+      { label: "Steps", value: "42 of 200" },
+      { label: "Tables read", value: "3 of 5" },
+      { label: "Spend", value: "$1.20 of $10.00" },
+      { label: "This turn", value: "12 of 40 min" },
+    ]);
+    // Documents alone have no tables; a draft that continued says so.
+    expect(
+      agentStats({
+        continues: 1,
+        maxContinues: 2,
+        maxSteps: 200,
+        maxUsd: 10,
+        maxWallSecs: 2400,
+      }),
+    ).toEqual([
+      { label: "Steps", value: "0 of 200" },
+      { label: "Spend", value: "$0.00 of $10.00" },
+      { label: "This turn", value: "0 of 40 min" },
+      { label: "Continued", value: "1 of 2 times" },
+    ]);
+    // A continue still queued carries no caps (the store knows none): its
+    // counts show alone, never "of 0".
+    expect(
+      agentStats({
+        steps: 0,
+        usd: 0,
+        elapsedSecs: 0,
+        tablesRead: 2,
+        tables: 3,
+      }),
+    ).toEqual([
+      { label: "Steps", value: "0" },
+      { label: "Tables read", value: "2 of 3" },
+      { label: "Spend", value: "$0.00" },
+      { label: "This turn", value: "0 min" },
+    ]);
   });
 });
 

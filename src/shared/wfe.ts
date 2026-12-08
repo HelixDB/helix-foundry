@@ -1797,6 +1797,77 @@ export type OntologyGeneration = {
   // and carries on (foundry.ontology.answer_days after askedAt, 7 days by
   // default).
   answersDueAt?: string | null;
+  // What an AI draft's agent has done so far, written every few seconds
+  // while it runs and kept once it ends; unset for a sample, a revision
+  // and a generation from before progress.
+  progress?: OntologyGenerationProgress | null;
+  // Its draft stopped early (progress.stopped) and the agent's turn is kept:
+  // GenerateOntologyRequest.continueGenerationId may name it, once, until
+  // the ontology's next generation.
+  continuable?: boolean;
+  // The stopped-early generation this one goes on from; "" otherwise.
+  continuedFromGenerationId?: string;
+};
+
+/** v1OntologyGenerationPhase: what the agent is doing, from its last tool. */
+export type OntologyGenerationPhase =
+  | "ONTOLOGY_GENERATION_PHASE_UNSPECIFIED"
+  | "ONTOLOGY_GENERATION_PHASE_PREPARING"
+  | "ONTOLOGY_GENERATION_PHASE_READING"
+  | "ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS"
+  | "ONTOLOGY_GENERATION_PHASE_WRITING"
+  | "ONTOLOGY_GENERATION_PHASE_DRY_RUN"
+  | "ONTOLOGY_GENERATION_PHASE_PREVIEWING"
+  | "ONTOLOGY_GENERATION_PHASE_EVALUATING"
+  | "ONTOLOGY_GENERATION_PHASE_CHECKING"
+  | "ONTOLOGY_GENERATION_PHASE_FINISHING";
+
+/** v1OntologyGenerationStop: why a draft stopped early. */
+export type OntologyGenerationStop =
+  | "ONTOLOGY_GENERATION_STOP_UNSPECIFIED"
+  // Its turns ran out of time.
+  | "ONTOLOGY_GENERATION_STOP_WALL"
+  // It made maxSteps model calls.
+  | "ONTOLOGY_GENERATION_STOP_STEPS"
+  // It spent maxUsd.
+  | "ONTOLOGY_GENERATION_STOP_USD"
+  // The conversation grew past the model's context.
+  | "ONTOLOGY_GENERATION_STOP_CONTEXT"
+  // Evidence for its rules was still being gathered.
+  | "ONTOLOGY_GENERATION_STOP_PENDING"
+  // The model failed in a way another try may clear.
+  | "ONTOLOGY_GENERATION_STOP_MODEL"
+  // The model stopped before its draft accounted for every source.
+  | "ONTOLOGY_GENERATION_STOP_UNFINISHED";
+
+/**
+ * v1OntologyGenerationProgress: what a draft's agent turn has done against
+ * its caps. A turn that stops short of them by its time, its steps, the
+ * model's context or a model failure goes on by itself, up to maxContinues
+ * times, within the same caps on spend and steps.
+ */
+export type OntologyGenerationProgress = {
+  phase?: OntologyGenerationPhase;
+  // Model calls made, of at most maxSteps.
+  steps?: number;
+  maxSteps?: number;
+  // What the model calls cost, in US dollars, of at most maxUsd.
+  usd?: number;
+  maxUsd?: number;
+  // Seconds the current turn has run, of at most maxWallSecs a turn.
+  elapsedSecs?: number;
+  maxWallSecs?: number;
+  // The tables (synced and table files) the agent has looked at.
+  tablesRead?: number;
+  tables?: number;
+  continues?: number;
+  maxContinues?: number;
+  // Near a cap and finishing what it has.
+  wrappingUp?: boolean;
+  // Why the draft stopped early; unspecified while it runs or when it
+  // finished. A stopped draft lists what it left out in its definition.
+  stopped?: OntologyGenerationStop;
+  updatedAt?: string | null;
 };
 
 /**
@@ -1885,6 +1956,11 @@ export type GenerateOntologyRequest = {
   // would, and email the requester when that load ends. The new-ontology
   // wizard's first ontology sets it. Not with `sample`.
   loadWhenReady?: boolean;
+  // A stopped-early generation of this ontology (`continuable`) to go on
+  // from, with a fresh budget, reading what it read toward its goal. Every
+  // other field but loadWhenReady must be unset (INVALID_ARGUMENT); one
+  // that isn't continuable is FAILED_PRECONDITION.
+  continueGenerationId?: string;
 };
 
 /**

@@ -1427,8 +1427,16 @@ type OntologyConfig struct {
 	// ask: each answer pays for another turn, which counts toward no hourly
 	// cap, so a turn that asks once the generation has had this many fails
 	// it.
-	MaxQuestionRounds int         `koanf:"max_question_rounds"`
-	Agent             AgentConfig `koanf:"agent"`
+	MaxQuestionRounds int `koanf:"max_question_rounds"`
+	// Concurrency is the drafts one worker runs at once, each holding one
+	// of the agent's turns (its --max-concurrent-turns, which must be at
+	// least this plus two, for a graph job and an enrichment measure).
+	// Above 1 it needs a snapshot cache that keeps what another attempt
+	// reads: GenerationCache prunes every file the running attempt doesn't.
+	// Revisions run in a lane of their own beside them, one at a time, so
+	// an edit's preview or save never waits behind a draft.
+	Concurrency int         `koanf:"concurrency"`
+	Agent       AgentConfig `koanf:"agent"`
 }
 
 // AnswerWait is AnswerDays as a duration.
@@ -2538,6 +2546,9 @@ func (c *Config) validateRoles(roles Roles) error {
 	if roles.OntologyWorker && f.Ontology.MaxQuestionRounds < 1 {
 		return fmt.Errorf("foundry.ontology.max_question_rounds must be positive")
 	}
+	if roles.OntologyWorker && f.Ontology.Concurrency < 1 {
+		return fmt.Errorf("foundry.ontology.concurrency must be positive")
+	}
 	if roles.EnrichmentWorker {
 		if f.Sync.DataBucket == "" {
 			return fmt.Errorf("foundry.sync.data_bucket must be set when 'foundry-enrichment-worker' is in tasks")
@@ -2670,6 +2681,9 @@ func Defaults() Config {
 		// MaxQuestionRounds is 3: a draft rarely needs more, and a fourth
 		// ask means the goal is too thin to draft from.
 		MaxQuestionRounds: 3,
+		// Concurrency is 1: hosted, each replica's agent sidecar is sized for
+		// one draft at a time.
+		Concurrency: 1,
 		// Limits fit the 15m timeout with AgentAttemptMargin to spare; a
 		// deployment that lets turns run longer raises both.
 		Agent: AgentConfig{
