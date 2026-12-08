@@ -2,7 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { FolderOpen, Shapes } from "lucide-react";
-import type { OntologyEdit, OntologyVersion } from "../../../shared/wfe";
+import type {
+  OntologyEdit,
+  OntologyGeneration,
+  OntologyVersion,
+} from "../../../shared/wfe";
 import { ApiError } from "../../api";
 import {
   ButtonLink,
@@ -328,6 +332,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
         subgraph={subgraph}
         setSubgraph={setSubgraph}
         against={against}
+        generation={generation.data?.generation}
       />
     </Page>
   );
@@ -341,9 +346,12 @@ function VersionTabs({
   shown,
   subgraph,
   setSubgraph,
+  generation,
 }: {
   r: Read;
   v: OntologyVersion;
+  // The generation that made the version, once read.
+  generation?: OntologyGeneration | null;
   sources: Sources;
   against?: ComparedWith;
   // An agent draft as the chosen subgraph shows it; the draft itself for all.
@@ -465,6 +473,7 @@ function VersionTabs({
           bundle={bundle}
           canSplit={canManage(role)}
           version={v}
+          generation={generation}
           split={
             stageable
               ? {

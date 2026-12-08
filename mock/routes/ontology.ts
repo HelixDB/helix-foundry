@@ -144,9 +144,24 @@ import {
 // since it measures no load. `reviseLint: true` has every revised result,
 // of edits or of a split, carry one Lint finding, as the engine's does for
 // a draft with open lint.
+//
+// set-current also says what it did with the current load (`loadMove`, the
+// L2 contract's 4.4): nothing (null) for an ontology nobody split, for no
+// load, or for a load already read at the version; else moved to the version
+// in place, when the two differ in their subgraphs only (one is a split of
+// the other, however many splits apart: rootOf) and read the same tables,
+// table files and live document sets, or kept, with why (./loads.ts
+// moveCurrentLoad). Making the current version current again brings along a
+// load that fell behind. A call with `fillFinding` is heal's, and answers
+// none.
 
 import { aiModel, aiRefusal, draftCallFailure, draftFailure, foundryPrecondition } from "./ai";
-import { currentLoadVersionId, liveJob, queueLoad } from "./loads";
+import {
+  currentLoadVersionId,
+  liveJob,
+  moveCurrentLoad,
+  queueLoad,
+} from "./loads";
 import {
   comparableSchema,
   reviseDefinition,
@@ -609,6 +624,33 @@ const liveScope = (workspaceId: string, ids: readonly string[]) =>
 /** The document sets a version of the ontology reads; none for no version. */
 export const versionScope = (ontologyId: string, versionId: string) =>
   ontologyVersion(ontologyId, versionId)?.documentSetIds || [];
+/**
+ * The version a version is a split of, followed up to the first that is no
+ * split: one whose generation is not a revision by partition that created
+ * it. At most 64 steps; a missing generation ends the walk there.
+ */
+function rootOf(ontologyId: string, versionId: string): string {
+  let at = versionId;
+  for (let step = 0; step < 64; step++) {
+    const v = ontologyVersion(ontologyId, at),
+      g = state.generations.find((x) => x.id === v?.generationId);
+    if (!g?.revision?.split || g.revision.dryRun || !g.revision.parentVersionId)
+      break;
+    at = g.revision.parentVersionId;
+  }
+  return at;
+}
+/**
+ * What making a version current does with the ontology's current load: the
+ * `loadMove` of set-current's answer (./loads.ts moveCurrentLoad). Two
+ * versions differ in their subgraphs only when their roots are one version.
+ */
+export const moveLoadTo = (ontologyId: string, versionId: string) =>
+  moveCurrentLoad(
+    ontologyId,
+    versionId,
+    (a, b) => rootOf(ontologyId, a) === rootOf(ontologyId, b),
+  );
 /** An ontology's versions, newest first, for other mocks. */
 export const ontologyVersions = (ontologyId: string) =>
   state.versions
@@ -1516,10 +1558,21 @@ export const ontologyRoutes: MockRoute[] = [
         );
       state.current.set(scope.o.id, v.id);
       pruneDecisions(scope.o.id, v);
-      // A finding's Add this link: the current load moves to the version.
-      if (body.fillFinding)
+      // A finding's Add this link: the current load moves to the version,
+      // by heal's own path, which says nothing of it here.
+      if (body.fillFinding) {
         fillFinding(scope.o.id, body.fillFinding, v.id, v.version || 0);
-      return ok({ version: full(v) } satisfies OntologyVersionResponse);
+        return ok({
+          version: full(v),
+          loadMove: null,
+        } satisfies OntologyVersionResponse);
+      }
+      // Else the current load moves in place when the version differs from
+      // the load's in its subgraphs only, also when it was current already.
+      return ok({
+        version: full(v),
+        loadMove: moveLoadTo(scope.o.id, v.id),
+      } satisfies OntologyVersionResponse);
     },
   },
   {

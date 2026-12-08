@@ -1,17 +1,37 @@
+import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ArrowRight, Boxes, Split, TriangleAlert } from "lucide-react";
-import type { OntologyVersion } from "../../../shared/wfe";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowRight,
+  Boxes,
+  DatabaseZap,
+  Split,
+  TriangleAlert,
+} from "lucide-react";
+import type { OntologyGeneration, OntologyVersion } from "../../../shared/wfe";
+import { capitalised, sentence } from "../../api";
 import { Button, DataGrid, EmptyState, Section, Tag } from "../../kit";
-import type { AgentBundle } from "./model";
+import { useWorkspace } from "../../ui";
+import { loadVersion, type AgentBundle } from "./model";
+import { Callout } from "./parts";
+import { setCurrentVersion } from "./queries";
+import { useOntology } from "./scope";
 import type { Sources } from "./sources";
 import { SplitEditor } from "./split-editor";
-import type { PlanDraft, SplitRun } from "./split-model";
+import {
+  applyOffer,
+  readLoadMove,
+  type PlanDraft,
+  type SplitRun,
+} from "./split-model";
 
 // A version's Subgraphs tab: the subgraphs it declares, with what each
 // holds, uses and exports, and its bridges (the links whose ends sit in two
 // subgraphs). A row opens the version's types read through that subgraph.
 // A whole version that can be split says so. Where the version can be split
-// now, by this viewer, it opens the split editor (`?split=edit`).
+// now, by this viewer, it opens the split editor (`?split=edit`). A current
+// split version whose load is still read at another version says so, and
+// offers to apply it to that load when it is that version's own split.
 
 /**
  * What the split editor works on, kept by the version page so it outlives
@@ -34,11 +54,14 @@ const homed = (homes: ReadonlyMap<string, string | null>, subgraph: string) =>
 export function VersionSubgraphs({
   bundle,
   version,
+  generation,
   canSplit,
   split,
 }: {
   bundle: AgentBundle;
   version: OntologyVersion;
+  // The generation that made the version, once read.
+  generation?: OntologyGeneration | null;
   // Whether the viewer may split versions: an owner or admin.
   canSplit: boolean;
   // The editor's state, where this version can be split now by this viewer.
@@ -114,6 +137,11 @@ export function VersionSubgraphs({
     : [];
   return (
     <div className="on-stack">
+      <LoadBehind
+        version={version}
+        generation={generation}
+        canApply={canSplit}
+      />
       {split && (
         <div className="hf-form-actions on-split-open">
           <Button icon={Split} onClick={() => edit(true)}>
@@ -267,5 +295,78 @@ export function VersionSubgraphs({
         </Section>
       )}
     </div>
+  );
+}
+
+/**
+ * On a current split version whose load is read at another version: which
+ * one, and the way to read the load by subgraph. A split of that very
+ * version is applied to the load in place (making it current again moves the
+ * load, with nothing loaded); anything else is loaded, with the header's
+ * Load. An apply the WFE keeps the load for says why, and asks for a load.
+ */
+function LoadBehind({
+  version,
+  generation,
+  canApply,
+}: {
+  version: OntologyVersion;
+  generation?: OntologyGeneration | null;
+  // Whether the viewer may make versions current: an owner or admin.
+  canApply: boolean;
+}) {
+  const { id: ws, notify } = useWorkspace(),
+    { id: o, ontology } = useOntology(),
+    qc = useQueryClient();
+  const [pending, setPending] = useState(false),
+    [kept, setKept] = useState("");
+  const offer = applyOffer(
+    { id: version.id, isCurrent: ontology.currentVersionId === version.id },
+    generation,
+    ontology.currentLoad,
+  );
+  if (offer === "none") return null;
+  const apply = async () => {
+    setPending(true);
+    try {
+      const made = await setCurrentVersion(ws, o, {
+        versionId: version.id,
+        expectedCurrentVersionId: version.id,
+      });
+      const move = readLoadMove(made.loadMove);
+      if (move.kind === "kept")
+        setKept(
+          move.message || `the load was kept: load version ${version.version}`,
+        );
+      else notify("Applied to the current load.");
+    } catch (e) {
+      notify(capitalised((e as Error).message), true);
+    } finally {
+      setPending(false);
+      await qc.invalidateQueries({ queryKey: [ws, "ontology", o] });
+    }
+  };
+  const applies = offer === "apply" && !kept;
+  return (
+    <Callout
+      icon={DatabaseZap}
+      tone="muted"
+      title={`The current load reads version ${loadVersion(ontology.currentLoad || {}).replace(/^v/, "")}`}
+      text={
+        kept
+          ? sentence(kept)
+          : applies
+            ? `Version ${version.version} differs from it in its subgraphs only: apply it to read the load by subgraph. Nothing is loaded again.`
+            : `Load version ${version.version} to read it by subgraph.`
+      }
+      action={
+        applies &&
+        canApply && (
+          <Button size="sm" pending={pending} onClick={() => void apply()}>
+            Apply to the current load
+          </Button>
+        )
+      }
+    />
   );
 }

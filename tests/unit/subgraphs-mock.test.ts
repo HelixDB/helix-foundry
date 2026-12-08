@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import acme from "../../backend/sample/acme.json";
 import contracts from "../../mock/fixtures/agent-bundle-contracts.json";
@@ -7,24 +10,30 @@ import {
   CONTRACTS_SPLIT,
 } from "../../mock/fixtures/subgraphs";
 import { routes } from "../../mock/routes";
+import { tenantGraph } from "../../mock/routes/databases";
+import { handleDocumentUpload } from "../../mock/routes/documents";
+import { ontologyLoad } from "../../mock/routes/loads";
+import { ontologyVersion } from "../../mock/routes/ontology";
 import {
   reviseDefinition,
   splitDefinition,
 } from "../../mock/routes/ontology-revise";
-import { config, db, resetState } from "../../mock/state";
+import { applyConfig, config, db, resetState } from "../../mock/state";
 import {
   compileTemplate,
   matchTemplate,
   type HttpMethod,
 } from "@/shared/route-template";
+import { FOUNDRY_NODES } from "@/shared/foundry-labels";
 import type * as wfe from "@/shared/wfe";
 import { readAgentBundle } from "@/web/areas/ontology/model";
 import * as subgraphs from "@/web/areas/ontology/subgraphs";
 
 // The mock's :revise with a partition, as the backend's handler and worker
 // and the engine's Revise answer one (the L2 contract's acceptance steps 2,
-// 3, 4, 9, 11 and 13, on Customer contracts' version 3), and the mock's
-// engine itself on the sample's draft.
+// 3, 4, 9, 11 and 13, on Customer contracts' version 3), the mock's engine
+// itself on the sample's draft, and what a set-current then does with the
+// current load (steps 5, 6, 10 and 12).
 
 const O = "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_contracts",
   PARENT = "ver_seed_3";
@@ -744,5 +753,414 @@ describe("edits on a split version", () => {
     expect(subgraphs.subgraphsOf(readAgentBundle(r.definition).layout)).toEqual(
       LISTED,
     );
+  });
+});
+
+describe("set-current and the current load", () => {
+  const ID = "ont_acme_contracts",
+    WS = "/v1/workspaces/ws_acme/foundry";
+  const current = async (
+    versionId: string,
+    expectedCurrentVersionId: string,
+    more: object = {},
+    ontology = O,
+  ) =>
+    call("POST", `${ontology}:set-current`, {
+      versionId,
+      expectedCurrentVersionId,
+      ...more,
+    });
+  /** A load of a version, read once it has ended. */
+  const loaded = async (versionId: string, ontology = O) => {
+    const queued = await call("POST", `${ontology}/loads`, {
+      versionId,
+      clientToken: `tok-${versionId}-${Date.now()}`,
+    });
+    expect(queued.status, JSON.stringify(queued.body)).toBe(200);
+    vi.setSystemTime(Date.now() + 10_000);
+    return (await call("GET", `${ontology}/loads/${queued.body.load.id}`)).body
+      .load as wfe.FoundryLoad;
+  };
+  const load = async (id: string) =>
+    (await call("GET", `${O}/loads/${id}`)).body.load as wfe.FoundryLoad;
+  const ontology = async () =>
+    (await call("GET", O)).body.ontology as wfe.FoundryOntology;
+  /** A version created by a revision of `parent`: a split, or an edit. */
+  const made = async (body: object, parent = PARENT) => {
+    const g = await revise(body, parent);
+    expect(g.resultVersionId, g.error).toBeTruthy();
+    return g.resultVersionId!;
+  };
+  /** Version 3 current and loaded, and its split, version 4. */
+  const splitOfLoaded = async () => {
+    expect((await current(PARENT, "ver_seed_1")).body.loadMove).toBeNull();
+    const l = await loaded(PARENT);
+    expect(l).toMatchObject({ status: "ready", current: true });
+    return { l, split: await made({ partition: CONTRACTS_SPLIT }) };
+  };
+  const kept = (
+    reason: "NEEDS_LOAD" | "BUSY",
+    message: string,
+    l: wfe.FoundryLoad,
+    from = PARENT,
+  ) => ({
+    loadId: l.id,
+    fromVersionId: from,
+    kept: { reason: `FOUNDRY_LOAD_KEPT_REASON_${reason}`, message },
+  });
+  /** What the load's graph holds: its size, and the version labels in it. */
+  const graph = (l: wfe.FoundryLoad) => {
+    const g = tenantGraph("ten_acme_contracts"),
+      view = g.view(l.id);
+    return {
+      nodes: g.nodes.size,
+      edges: g.edges.size,
+      marker: view.find(FOUNDRY_NODES.Load, "foundry_load", l.id)?.props
+        .ontology_version,
+      labels: [
+        ...new Set(
+          [...view.nodes()].flatMap((n) =>
+            typeof n.props.ontology_version === "string"
+              ? [n.props.ontology_version]
+              : [],
+          ),
+        ),
+      ],
+    };
+  };
+  beforeEach(() => Object.assign(config, { loadStepMs: 10 }));
+
+  it("moves the load to a split in place: no job, nothing written", async () => {
+    const { l, split } = await splitOfLoaded();
+    const before = graph(l);
+    expect(before).toMatchObject({
+      marker: "foundry-v3",
+      labels: ["foundry-v3"],
+    });
+    const done = await current(split, PARENT);
+    expect(done.status).toBe(200);
+    expect(done.body.version).toMatchObject({ id: split, isCurrent: true });
+    expect(done.body.loadMove).toEqual({
+      loadId: l.id,
+      fromVersionId: PARENT,
+      moved: {},
+    });
+    expect(await ontology()).toMatchObject({
+      currentVersionId: split,
+      currentLoad: { id: l.id, version: "foundry-v4", versionId: split },
+      subgraphs: LISTED,
+      activeJob: null,
+    });
+    // The load is read at version 4, with the counts and jobs it had.
+    expect(await load(l.id)).toEqual({
+      ...l,
+      versionId: split,
+      version: "foundry-v4",
+    });
+    expect(graph(l)).toEqual(before);
+    // A retry whose first answer was lost: the load is already there.
+    expect((await current(split, split)).body.loadMove).toBeNull();
+  });
+
+  it("keeps the load reading and writing under its marker's version", async () => {
+    const { l, split } = await splitOfLoaded();
+    await current(split, PARENT);
+    const read = await call("POST", `${O}/loads/${l.id}:read`, {
+      readsJson: JSON.stringify([
+        { entity: { type: "Customer", id: "cus_GLOBEX01" } },
+      ]),
+    });
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    // An upload into the set it reads: its extract runs at version 4, and
+    // writes under the label the marker holds.
+    const bytes = Buffer.from("# Order form\n\nGlobex Corporation signs.\n");
+    const created = await call("POST", `${WS}/documents`, {
+      name: "order-form.md",
+      mediaType: "text/markdown",
+      sizeBytes: String(bytes.length),
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      clientToken: "tok-order-form",
+      setId: "set_acme_general",
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const { document, upload } = created.body;
+    const url = new URL(upload.url);
+    expect(
+      await handleDocumentUpload(
+        Object.assign(Readable.from([bytes]), {
+          method: "PUT",
+          headers: Object.fromEntries(
+            Object.entries(upload.headers as Record<string, string>).map(
+              ([k, v]) => [k.toLowerCase(), v],
+            ),
+          ),
+        }) as unknown as IncomingMessage,
+        {
+          setHeader: () => {},
+          writeHead: () => {},
+          end: () => {},
+        } as unknown as ServerResponse,
+        url,
+      ),
+    ).toBe(true);
+    const done = await call(
+      "POST",
+      `${WS}/documents/${document.id}:complete`,
+      {},
+    );
+    expect(done.body.reads).toEqual([
+      { ontologyId: ID, outcome: "FOUNDRY_DOCUMENT_READ_OUTCOME_QUEUED" },
+    ]);
+    vi.setSystemTime(Date.now() + 10_000);
+    const after = await load(l.id);
+    expect(after.jobs?.[0]).toMatchObject({
+      kind: "extract",
+      status: "succeeded",
+      versionId: split,
+    });
+    expect(after).toMatchObject({ versionId: split, version: "foundry-v4" });
+    const now = graph(l);
+    expect(now.marker).toBe("foundry-v3");
+    expect(now.labels).toEqual(["foundry-v3"]);
+    expect(
+      tenantGraph("ten_acme_contracts")
+        .view(l.id)
+        .find(FOUNDRY_NODES.Document, "doc_id", document.id),
+    ).toBeDefined();
+  });
+
+  it("moves back to the unsplit version, and across again", async () => {
+    const { l, split } = await splitOfLoaded();
+    await current(split, PARENT);
+    const back = await current(PARENT, split);
+    expect(back.body.loadMove).toEqual({
+      loadId: l.id,
+      fromVersionId: split,
+      moved: {},
+    });
+    expect(await ontology()).toMatchObject({
+      currentVersionId: PARENT,
+      currentLoad: { id: l.id, version: "foundry-v3", versionId: PARENT },
+      subgraphs: [],
+    });
+    // The marker's version again: nothing is left of the move.
+    expect(ontologyLoad(ID, l.id)).not.toHaveProperty("markerVersionId");
+    expect(await load(l.id)).toEqual(l);
+    expect((await current(split, PARENT)).body.loadMove).toMatchObject({
+      moved: {},
+    });
+    // A re-cut of the split is the unsplit version's too: one more step.
+    const recut = await made(
+      {
+        partition: {
+          subgraphs: { whole: { description: "All of it." } },
+          homes: {
+            types: { Contract: "whole", Customer: "whole", Invoice: "whole" },
+          },
+        },
+      },
+      split,
+    );
+    expect((await current(recut, split)).body.loadMove).toMatchObject({
+      fromVersionId: split,
+      moved: {},
+    });
+    expect(ontologyLoad(ID, l.id)).toMatchObject({
+      versionId: recut,
+      markerVersionId: PARENT,
+    });
+  });
+
+  it("brings along a load that fell behind when the current version is made current again", async () => {
+    // The split is current before anything is loaded; then the unsplit
+    // version is loaded.
+    await current(PARENT, "ver_seed_1");
+    const split = await made({ partition: CONTRACTS_SPLIT });
+    expect((await current(split, PARENT)).body.loadMove).toBeNull();
+    const l = await loaded(PARENT);
+    expect(await ontology()).toMatchObject({
+      currentVersionId: split,
+      currentLoad: { id: l.id, versionId: PARENT },
+    });
+    const again = await current(split, split);
+    expect(again.body.loadMove).toEqual({
+      loadId: l.id,
+      fromVersionId: PARENT,
+      moved: {},
+    });
+    expect((await ontology()).currentLoad?.versionId).toBe(split);
+  });
+
+  it("keeps the load for a version that differs in more than its subgraphs", async () => {
+    const { l, split } = await splitOfLoaded();
+    await current(split, PARENT);
+    // An edit of the split: one more version, no split of anything.
+    const edited = await made({ edits: [ROUTE] }, split);
+    const done = await current(edited, split);
+    expect(done.body.version).toMatchObject({ id: edited, isCurrent: true });
+    expect(done.body.loadMove).toEqual(
+      kept(
+        "NEEDS_LOAD",
+        "the current load is version 4, which differs from version 5 in more than its subgraphs: load version 5",
+        l,
+        split,
+      ),
+    );
+    expect(await ontology()).toMatchObject({
+      currentVersionId: edited,
+      currentLoad: { id: l.id, version: "foundry-v4", versionId: split },
+    });
+    // The unsplit version it started from is its root no more than the
+    // split's: the load at version 4 stays for version 2 too.
+    expect((await current("ver_seed_2", edited)).body.loadMove).toMatchObject({
+      kept: { reason: "FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD" },
+    });
+  });
+
+  it("says nothing of the load on an ontology nobody split", async () => {
+    const SALES = `${WS}/ontologies/ont_acme_sales`;
+    const l = await loaded("ver_sales_2", SALES);
+    expect(l.status).toBe("ready");
+    const done = await current("ver_sales_1", "ver_sales_2", {}, SALES);
+    expect(done.status).toBe(200);
+    expect(done.body.loadMove).toBeNull();
+    expect((await call("GET", SALES)).body.ontology).toMatchObject({
+      currentVersionId: "ver_sales_1",
+      currentLoad: { id: l.id, versionId: "ver_sales_2" },
+    });
+    // Nor with no load at all.
+    expect((await current(PARENT, "ver_seed_1")).body.loadMove).toBeNull();
+  });
+
+  it("keeps a load that isn't ready, one a fill is moving, and one whose last move failed", async () => {
+    const { l, split } = await splitOfLoaded();
+    // A state no route leaves a current load in: its status is asked first.
+    ontologyLoad(ID, l.id)!.status = "writing";
+    expect((await current(split, PARENT)).body.loadMove).toEqual(
+      kept("NEEDS_LOAD", "the current load is writing: load version 4", l),
+    );
+    ontologyLoad(ID, l.id)!.status = "ready";
+    // A finding's Add this link moves the load by heal's own path, which
+    // answers nothing here; while it moves, nothing else moves the load.
+    const fill = await current(PARENT, split, { fillFinding: "fp_1" });
+    expect(fill.body.loadMove).toBeNull();
+    expect((await current(split, PARENT)).body.loadMove).toEqual(
+      kept(
+        "BUSY",
+        "the current load is moving to another version: make version 4 current again once it has",
+        l,
+      ),
+    );
+    // A move that was sent and given up.
+    Object.assign(config, { healMove: "move_failed" });
+    expect((await current(split, split)).body.loadMove).toEqual(
+      kept(
+        "NEEDS_LOAD",
+        "the current load's last move in place failed: load version 4",
+        l,
+      ),
+    );
+    expect((await ontology()).currentLoad?.versionId).toBe(PARENT);
+  });
+
+  it("compares what the versions read as the workspace holds it now", async () => {
+    await current(PARENT, "ver_seed_1");
+    const l = await loaded(PARENT);
+    // The parent's one set is deleted before the split: the split stores
+    // no set, the parent still names the one that is gone.
+    expect(
+      (await call("DELETE", `${WS}/document-sets/set_acme_general`)).status,
+    ).toBe(200);
+    const split = await made({ partition: CONTRACTS_SPLIT });
+    expect(ontologyVersion(ID, PARENT)!.documentSetIds).toEqual([
+      "set_acme_general",
+    ]);
+    expect(ontologyVersion(ID, split)!.documentSetIds).toEqual([]);
+    expect((await current(split, PARENT)).body.loadMove).toMatchObject({
+      moved: {},
+    });
+    expect((await current(PARENT, split)).body.loadMove).toMatchObject({
+      moved: {},
+    });
+    // A set the split reads and the load's version doesn't.
+    const set = (
+      await call("POST", `${WS}/document-sets`, { name: "Order forms" })
+    ).body.set as wfe.FoundryDocumentSet;
+    ontologyVersion(ID, split)!.documentSetIds.push(set.id);
+    expect((await current(split, PARENT)).body.loadMove).toEqual(
+      kept(
+        "NEEDS_LOAD",
+        "version 4 reads other document sets or tables than the current load: load version 4",
+        l,
+      ),
+    );
+  });
+
+  it("moves nothing for a stale expectation", async () => {
+    const { l, split } = await splitOfLoaded();
+    const stale = await current(split, "ver_seed_1");
+    expect([stale.status, stale.body.message]).toEqual([
+      400,
+      "the current ontology changed since you loaded it; reload and try again",
+    ]);
+    expect(await ontology()).toMatchObject({
+      currentVersionId: PARENT,
+      currentLoad: { id: l.id, versionId: PARENT },
+    });
+  });
+
+  it("moves with the flag off: turning it off strands no load", async () => {
+    const { split } = await splitOfLoaded();
+    Object.assign(config, { subgraphSplit: false });
+    expect((await current(split, PARENT)).body.loadMove).toMatchObject({
+      moved: {},
+    });
+    expect((await current(PARENT, split)).body.loadMove).toMatchObject({
+      moved: {},
+    });
+  });
+});
+
+describe("Contracts by area", () => {
+  const AREAS = "/v1/workspaces/ws_acme/foundry/ontologies/ont_acme_areas";
+
+  it("starts with a ready load written at version 1 and read at its split", async () => {
+    Object.assign(config, { subgraphFixture: true });
+    applyConfig();
+    const o = (await call("GET", AREAS)).body.ontology as wfe.FoundryOntology;
+    expect(o).toMatchObject({
+      currentVersionId: "ver_areas_2",
+      currentLoad: { version: "foundry-v2", versionId: "ver_areas_2" },
+      subgraphs: LISTED,
+      activeJob: null,
+    });
+    const l = (await call("GET", `${AREAS}/loads/${o.currentLoad!.id}`)).body
+      .load as wfe.FoundryLoad;
+    expect(l).toMatchObject({
+      status: "ready",
+      current: true,
+      versionId: "ver_areas_2",
+      version: "foundry-v2",
+    });
+    expect(ontologyLoad("ont_acme_areas", l.id)).toMatchObject({
+      markerVersionId: "ver_areas_1",
+    });
+    // It holds the tables' rows, written under version 1's label.
+    const view = tenantGraph("ten_acme_areas").view(l.id);
+    expect(
+      view.find(FOUNDRY_NODES.Load, "foundry_load", l.id)?.props
+        .ontology_version,
+    ).toBe("foundry-v1");
+    expect([...view.nodes()].some((n) => n.label === "Customer")).toBe(true);
+    // Going back is one set-current.
+    const back = await call("POST", `${AREAS}:set-current`, {
+      versionId: "ver_areas_1",
+      expectedCurrentVersionId: "ver_areas_2",
+    });
+    expect(back.body.loadMove).toEqual({
+      loadId: l.id,
+      fromVersionId: "ver_areas_2",
+      moved: {},
+    });
   });
 });

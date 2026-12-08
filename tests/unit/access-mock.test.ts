@@ -398,6 +398,8 @@ describe("mock source grants", () => {
           id: load,
           version: "foundry-v3",
           finishedAt: expect.any(String),
+          // The version the load is read at, which its loads name too.
+          versionId: "ver_seed_3",
         },
       },
     ]);

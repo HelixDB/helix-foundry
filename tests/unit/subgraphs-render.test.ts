@@ -21,7 +21,12 @@ import { AgentLinks, AgentTypes } from "@/web/areas/ontology/version-agent";
 import { AgentEdit } from "@/web/areas/ontology/version-edit";
 import { VersionSubgraphs } from "@/web/areas/ontology/version-subgraphs";
 import { WorkspaceContext, type WorkspaceRole } from "@/web/ui";
-import type { OntologyEdit, OntologyVersion } from "@/shared/wfe";
+import type {
+  FoundryOntology,
+  OntologyEdit,
+  OntologyGeneration,
+  OntologyVersion,
+} from "@/shared/wfe";
 
 // A version's page with and without subgraphs, as it first renders: a whole
 // version has the tabs, the links table and the type cards it always had,
@@ -69,7 +74,11 @@ const SOURCES = {
     label: "Stripe",
   }),
 } as never;
-const render = (element: ReactElement, role: WorkspaceRole = "owner") =>
+const render = (
+  element: ReactElement,
+  role: WorkspaceRole = "owner",
+  ontology: FoundryOntology = { id: "ont_1", name: "Contracts" },
+) =>
   renderToStaticMarkup(
     createElement(
       QueryClientProvider,
@@ -94,10 +103,7 @@ const render = (element: ReactElement, role: WorkspaceRole = "owner") =>
         createElement(
           MemoryRouter,
           null,
-          createElement(InOntology, {
-            ontology: { id: "ont_1", name: "Contracts" },
-            children: element,
-          }),
+          createElement(InOntology, { ontology, children: element }),
         ),
       ),
     ),
@@ -283,6 +289,68 @@ describe("the way into the split editor", () => {
         "member",
       ),
     ).not.toContain("Edit split");
+  });
+});
+
+describe("a current split version whose load reads another version", () => {
+  // Version 1 is current and split; the current load is read at version 3.
+  const behind: FoundryOntology = {
+    id: "ont_1",
+    name: "Contracts",
+    currentVersionId: SPLIT.id,
+    currentLoad: { id: "load_1", version: "foundry-v3", versionId: "ver_3" },
+  };
+  const tab = (
+    generation: OntologyGeneration | undefined,
+    role: WorkspaceRole = "owner",
+    ontology = behind,
+  ) =>
+    render(
+      createElement(VersionSubgraphs, {
+        bundle: split,
+        version: SPLIT,
+        generation,
+        canSplit: role !== "member",
+      }),
+      role,
+      ontology,
+    );
+  const splitOf = (parentVersionId: string): OntologyGeneration => ({
+    id: "gen_1",
+    revision: { parentVersionId, dryRun: false, split: true },
+  });
+
+  it("offers to apply a split of that very version to the load", () => {
+    const html = tab(splitOf("ver_3"));
+    expect(html).toContain("The current load reads version 3");
+    expect(html).toContain(
+      "Version 1 differs from it in its subgraphs only: apply it to read the load by subgraph.",
+    );
+    expect(html).toMatch(/<button[^>]*>Apply to the current load<\/button>/);
+    // A member reads the same words, with nothing to press.
+    const member = tab(splitOf("ver_3"), "member");
+    expect(member).toContain("The current load reads version 3");
+    expect(member).not.toContain("Apply to the current load");
+  });
+
+  it("asks for a load of anything else, with no Apply", () => {
+    for (const generation of [splitOf("ver_2"), { id: "gen_1" }, undefined]) {
+      const html = tab(generation);
+      expect(html).toContain("The current load reads version 3");
+      expect(html).toContain("Load version 1 to read it by subgraph.");
+      expect(html).not.toContain("Apply to the current load");
+    }
+  });
+
+  it("says nothing once the load reads the version, or while it isn't current", () => {
+    for (const ontology of [
+      { ...behind, currentLoad: { id: "load_1", versionId: SPLIT.id } },
+      { ...behind, currentVersionId: "ver_3" },
+      { ...behind, currentLoad: null },
+    ])
+      expect(tab(splitOf("ver_3"), "owner", ontology)).not.toContain(
+        "The current load reads",
+      );
   });
 });
 

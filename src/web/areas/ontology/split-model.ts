@@ -1,6 +1,6 @@
 import { isRecord } from "../../../shared/json";
 import type * as wfe from "../../../shared/wfe";
-import { ApiError } from "../../api";
+import { ApiError, sentence } from "../../api";
 import { readRevisionResult } from "./edit-model";
 import { agentGraph, type AgentBundle, type SourceRef } from "./model";
 import * as subgraphs from "./subgraphs";
@@ -826,6 +826,47 @@ export function readLoadMove(raw: unknown): LoadMoveRead {
   return isRecord(raw.moved)
     ? { kind: "moved", loadId: raw.loadId }
     : { kind: "none" };
+}
+
+/**
+ * The toast after a set-current: that the version is current, as it always
+ * said, then what became of the current load, when the WFE said something:
+ * applied in place, or the WFE's own sentence for why not.
+ *
+ * @example
+ * madeCurrentText(4, { kind: "none" }); // "Version 4 is now current."
+ * madeCurrentText(4, { kind: "moved", loadId: "L" }); // "Version 4 is now current. Applied to the current load."
+ */
+export const madeCurrentText = (
+  version: number | undefined,
+  move: LoadMoveRead,
+): string =>
+  `Version ${version} is now current.` +
+  (move.kind === "moved"
+    ? " Applied to the current load."
+    : move.kind === "kept" && move.message
+      ? ` ${sentence(move.message)}`
+      : "");
+
+/**
+ * What a split version's Subgraphs tab offers when the current load is read
+ * at another version. Nothing unless the version is current and the load is
+ * elsewhere. `apply`: the version is a split (not a dry run) of the very
+ * version the load is read at, so making it current again moves the load in
+ * place. `load`: anything else (an edit, a new draft, a split further off):
+ * the WFE would keep the load where it is, so the version is loaded.
+ */
+export function applyOffer(
+  version: Pick<wfe.OntologyVersion, "id" | "isCurrent">,
+  generation: wfe.OntologyGeneration | null | undefined,
+  currentLoad: { versionId?: string } | null | undefined,
+): "none" | "apply" | "load" {
+  const at = currentLoad?.versionId;
+  if (!version.isCurrent || !at || at === version.id) return "none";
+  const r = generation?.revision;
+  return r?.split === true && !r.dryRun && r.parentVersionId === at
+    ? "apply"
+    : "load";
 }
 
 // ---------------------------------------------------------------- Sources

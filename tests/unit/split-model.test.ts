@@ -6,6 +6,7 @@ import { ApiError } from "@/web/api";
 import { readAgentBundle } from "@/web/areas/ontology/model";
 import {
   CANNOT_DIVIDE,
+  applyOffer,
   canCreateSplit,
   canStage,
   cannotDivide,
@@ -14,6 +15,7 @@ import {
   isSplitOff,
   isStaged,
   landings,
+  madeCurrentText,
   mergeFindings,
   named,
   planProblems,
@@ -1138,6 +1140,75 @@ describe("what a set-current did with the current load", () => {
     ],
     ["a string", "moved", { kind: "none" }],
   ])("reads %s", (_, raw, read) => expect(readLoadMove(raw)).toEqual(read));
+});
+
+describe("the toast after a set-current", () => {
+  it("is the words it always had when the WFE says nothing of the load", () =>
+    expect(madeCurrentText(4, readLoadMove(null))).toBe(
+      "Version 4 is now current.",
+    ));
+
+  it("says the version was applied to the load, or the WFE's reason it was kept", () => {
+    expect(madeCurrentText(4, { kind: "moved", loadId: "L" })).toBe(
+      "Version 4 is now current. Applied to the current load.",
+    );
+    expect(
+      madeCurrentText(5, {
+        kind: "kept",
+        reason: "needs_load",
+        message:
+          "the current load is version 4, which differs from version 5 in more than its subgraphs: load version 5",
+      }),
+    ).toBe(
+      "Version 5 is now current. The current load is version 4, which differs from version 5 in more than its subgraphs: load version 5.",
+    );
+    expect(
+      madeCurrentText(5, { kind: "kept", reason: "busy", message: "" }),
+    ).toBe("Version 5 is now current.");
+  });
+});
+
+describe("a current split version whose load is read elsewhere", () => {
+  const V = { id: "ver_2", isCurrent: true };
+  const by = (revision?: wfe.OntologyRevision): wfe.OntologyGeneration => ({
+    id: "gen_2",
+    revision,
+  });
+  const split = by({ parentVersionId: "ver_1", dryRun: false, split: true });
+
+  it("is applied to the load when it is a split of the very version the load reads", () =>
+    expect(applyOffer(V, split, { versionId: "ver_1" })).toBe("apply"));
+
+  it.each([
+    ["a re-cut two steps from the load's version", split, "ver_0"],
+    [
+      "an edit of a split",
+      by({ parentVersionId: "ver_1", dryRun: false, split: false }),
+      "ver_1",
+    ],
+    ["a generated version", by(), "ver_1"],
+    [
+      "a dry run",
+      by({ parentVersionId: "ver_1", dryRun: true, split: true }),
+      "ver_1",
+    ],
+    ["a version whose generation isn't read yet", undefined, "ver_1"],
+  ])("is loaded when it is %s", (_, generation, at) =>
+    expect(applyOffer(V, generation, { versionId: at })).toBe("load"),
+  );
+
+  it.each([
+    [
+      "the version isn't current",
+      { ...V, isCurrent: false },
+      { versionId: "ver_1" },
+    ],
+    ["the load is read at it", V, { versionId: "ver_2" }],
+    ["there is no load", V, null],
+    ["the load doesn't say its version", V, {}],
+  ])("has nothing to offer when %s", (_, version, currentLoad) =>
+    expect(applyOffer(version, split, currentLoad)).toBe("none"),
+  );
 });
 
 describe("what creates a type", () => {

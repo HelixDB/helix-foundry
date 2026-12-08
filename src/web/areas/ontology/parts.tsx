@@ -53,6 +53,7 @@ import {
   ruleEvaluationRefusal,
 } from "./model";
 import { ontologyName, useOntology } from "./scope";
+import { madeCurrentText, readLoadMove } from "./split-model";
 import { useAccessCheck } from "../workspace/access-guard";
 import { RemovedDialog, useComparison } from "./version-changes";
 
@@ -413,11 +414,13 @@ export function MakeCurrent({
       return;
     }
     try {
-      await setCurrentVersion(id, o, {
+      const made = await setCurrentVersion(id, o, {
         versionId: version.id,
         expectedCurrentVersionId: currentId,
       });
-      notify(`Version ${version.version} is now current.`);
+      // With what became of the current load, when the two versions'
+      // subgraphs made that a question; else the words it always had.
+      notify(madeCurrentText(version.version, readLoadMove(made.loadMove)));
       setConfirming(false);
     } catch (e) {
       // A stale pointer (someone moved it) says so; the reload shows why.

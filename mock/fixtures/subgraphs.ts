@@ -2,14 +2,16 @@ import type { OntologyPartition } from "../../src/shared/wfe";
 import { seedTenant } from "../routes/databases";
 import { ACME_GENERAL } from "../routes/documents";
 import { ontologyById, seedOntology } from "../routes/ontologies";
-import { seedVersions } from "../routes/ontology";
+import { loadNow } from "../routes/loads";
+import { moveLoadTo, seedVersions } from "../routes/ontology";
 import { splitDefinition } from "../routes/ontology-revise";
 import { db } from "../state";
 import contractsBundle from "./agent-bundle-contracts.json";
 
 // Partitions (a version's subgraphs and the home of every type) for the
 // mock and its tests, and "Contracts by area": an Acme ontology whose
-// current version is the contracts draft split in two. The default reset
+// current version is the contracts draft split in two, with a ready load
+// written at the unsplit draft and moved to the split. The default reset
 // seeds none of it, so every other ontology reads as it did before
 // subgraphs; `{"subgraphFixture": true}` or MOCK_SUBGRAPH_FIXTURES
 // (pnpm dev:mock) asks for it.
@@ -118,7 +120,9 @@ export const AREAS_ONTOLOGY = "ont_acme_areas",
  * Seeds Acme's "Contracts by area", once: on its own database (`areas`),
  * older than every other ontology, so it is never the one `/ontology`
  * opens. Version 1 is the contracts draft; version 2, current, is its
- * split by CONTRACTS_SPLIT, differing in its subgraphs only.
+ * split by CONTRACTS_SPLIT, differing in its subgraphs only. Its load was
+ * written at version 1 and moved to version 2 when that was made current,
+ * as a set-current moves one: read at version 2, its marker at version 1.
  */
 export function seedSubgraphFixture() {
   if (ontologyById(AREAS_ONTOLOGY) || !db.workspaces.has("ws_acme")) return;
@@ -222,4 +226,7 @@ export function seedSubgraphFixture() {
     ],
     { ontologyId: AREAS_ONTOLOGY, versionId: AREAS_SPLIT },
   );
+  loadNow(ontologyById(AREAS_ONTOLOGY)!, AREAS_WHOLE);
+  if (!moveLoadTo(AREAS_ONTOLOGY, AREAS_SPLIT)?.moved)
+    throw new Error("the fixture's load did not move to its split");
 }
