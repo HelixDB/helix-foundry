@@ -3,7 +3,9 @@ import * as toml from "smol-toml";
 import fixture from "../../mock/fixtures/agent-bundle-contracts.json";
 import { readAgentBundle } from "@/web/areas/ontology/model";
 import * as edit from "@/web/areas/ontology/edit-model";
+import * as subgraphs from "@/web/areas/ontology/subgraphs";
 import type * as wfe from "@/shared/wfe";
+import { CONTRACTS_SPLIT } from "../../mock/fixtures/subgraphs";
 const bundle = readAgentBundle(fixture);
 const items = edit.editItems(bundle);
 const put = (itemId: string, toml: string): wfe.OntologyEdit => ({
@@ -409,6 +411,251 @@ describe("preview contract", () => {
   it("invalidates preview on any batch change or empty batch", () => {
     expect(edit.canCreateRevision(g, "stale", batch)).toBe(false);
     expect(edit.canCreateRevision(g, "[]", [])).toBe(false);
+  });
+});
+
+describe("a rule or constraint edit on a version split into subgraphs", () => {
+  const cut = subgraphs.checkPlan(bundle, CONTRACTS_SPLIT);
+  if ("problems" in cut) throw new Error("the fixture split is refused");
+  const split = readAgentBundle({
+    ...fixture,
+    ontology_toml: cut.ontologyToml,
+  });
+  const BODY =
+    'description = "Large invoices."\ndatalog = "large(i) :- Invoice(i), i.amount_due > 1000000."\n';
+  const large = (subgraph?: string) =>
+    put(
+      "rule.large",
+      `[rules.large]\n${subgraph === undefined ? "" : `subgraph = ${JSON.stringify(subgraph)}\n`}${BODY}`,
+    );
+  const NO_SUBGRAPH =
+    'rule `large` has no `subgraph`: every type, relation, rule and constraint names one once the ontology declares subgraphs; add `subgraph = "<name>"`';
+
+  it("must name its subgraph", () => {
+    expect(edit.editBoundaryProblem(split, large())).toEqual({
+      code: "Validation",
+      boundary: "no_subgraph",
+      itemId: "rule.large",
+      message: NO_SUBGRAPH,
+    });
+    expect(edit.validateEdit(split, large())).toBe(NO_SUBGRAPH);
+    // A value that is no name is none.
+    expect(
+      edit.editBoundaryProblem(
+        split,
+        put("rule.large", `[rules.large]\nsubgraph = 3\n${BODY}`),
+      )?.boundary,
+    ).toBe("no_subgraph");
+  });
+
+  it("must name one the version declares", () => {
+    const message =
+      "rule `large` names subgraph `biling`, which is not declared: declare `[subgraphs.biling]`, or name one of billing, core";
+    expect(edit.editBoundaryProblem(split, large("biling"))).toEqual({
+      code: "Validation",
+      boundary: "unknown_subgraph",
+      itemId: "rule.large",
+      message,
+    });
+    expect(edit.validateEdit(split, large("biling"))).toBe(message);
+  });
+
+  it("is taken with a declared subgraph, new or changed", () => {
+    expect(edit.editBoundaryProblem(split, large("billing"))).toBeUndefined();
+    expect(edit.validateEdit(split, large("billing"))).toBeUndefined();
+    // An existing rule as the file has it, and moved to the other subgraph.
+    const own = edit.editItems(split)["rule.co_signers"]!;
+    expect(own).toContain('subgraph = "core"');
+    expect(
+      edit.validateEdit(split, put("rule.co_signers", own)),
+    ).toBeUndefined();
+    const moved = put(
+      "rule.co_signers",
+      own.replace('subgraph = "core"', 'subgraph = "billing"'),
+    );
+    expect(edit.validateEdit(split, moved)).toBeUndefined();
+    // The move is checked as the batch leaves the files: billing reads
+    // signed_with through core, which exports both its ends.
+    expect(edit.batchBoundaryProblems(split, [moved])).toEqual([
+      {
+        code: "Validation",
+        boundary: "rule_foreign_head",
+        itemId: "rule.co_signers",
+        message:
+          "rule `co_signers` of subgraph `billing` derives relation `co_signed` of subgraph `core`: a rule derives only its own subgraph's relations; move the rule to `core`",
+      },
+    ]);
+    expect(edit.batchBoundaryProblems(split, [large("billing")])).toEqual([]);
+  });
+
+  it("holds for a constraint, with its severity", () => {
+    const dated = (subgraph?: string) =>
+      put(
+        "constraint.dated",
+        `[constraints.dated]\n${subgraph ? `subgraph = "${subgraph}"\n` : ""}description = "Signed contracts are dated."\nseverity = "warn"\ndatalog = "violation(c) :- Contract(c), c.signed_on = null."\n`,
+      );
+    expect(edit.validateEdit(split, dated("core"))).toBeUndefined();
+    expect(edit.editBoundaryProblem(split, dated())).toMatchObject({
+      boundary: "no_subgraph",
+      itemId: "constraint.dated",
+      message: expect.stringContaining("constraint `dated` has no `subgraph`"),
+    });
+    // Its other fields are still checked.
+    expect(
+      edit.validateEdit(
+        split,
+        put(
+          "constraint.dated",
+          '[constraints.dated]\nsubgraph = "core"\ndescription = "d"\ndatalog = "x"\nextra = 1',
+        ),
+      ),
+    ).toBe("Unknown rule field.");
+  });
+
+  it("names none on a whole version, which reads as it always did", () => {
+    const message =
+      "rule `large` names subgraph `billing`, but the ontology declares no subgraphs: remove the `subgraph` key";
+    expect(edit.editBoundaryProblem(bundle, large("billing"))).toEqual({
+      code: "Validation",
+      boundary: "subgraph_without_subgraphs",
+      itemId: "rule.large",
+      message,
+    });
+    expect(edit.validateEdit(bundle, large("billing"))).toBe(message);
+    expect(edit.editBoundaryProblem(bundle, large())).toBeUndefined();
+    expect(edit.validateEdit(bundle, large())).toBeUndefined();
+    // Nothing of a whole version crosses a boundary: no file is read.
+    expect(edit.batchBoundaryProblems(bundle, [large("billing")])).toEqual([]);
+  });
+
+  it("says nothing of other edits, or of a snippet that isn't the item's", () => {
+    for (const other of [
+      { remove: { itemId: "rule.co_signers" } },
+      put("extraction.contracts", "[extractions.contracts]"),
+      put("rule.large", "["),
+      put("rule.large", "[rules.other]\ndescription = 1"),
+      put("rule.large", 'rules = "x"'),
+      put("rule.bad name", "[rules.large]"),
+    ] satisfies wfe.OntologyEdit[])
+      expect(edit.editBoundaryProblem(split, other)).toBeUndefined();
+  });
+
+  it("starts a new rule or constraint with its subgraph line", () => {
+    expect(edit.newItemSnippet(split, "rule", "overdue", null)).toBe(
+      '[rules.overdue]\nsubgraph = "billing"\n',
+    );
+    expect(edit.newItemSnippet(split, "constraint", "", "core")).toBe(
+      '[constraints.]\nsubgraph = "core"\n',
+    );
+    // What it starts as is taken once the rest is written.
+    expect(
+      edit.validateEdit(
+        split,
+        put(
+          "rule.large",
+          edit.newItemSnippet(split, "rule", "large", "billing") + BODY,
+        ),
+      ),
+    ).toBeUndefined();
+    // A route has no subgraph line, and a whole version's items start
+    // empty, as they always did.
+    expect(edit.newItemSnippet(split, "extraction", "forms", "core")).toBe("");
+    for (const kind of ["rule", "constraint", "extraction"] as const)
+      expect(edit.newItemSnippet(bundle, kind, "x", "core")).toBe("");
+  });
+
+  it("lists one subgraph's items while the page is read through it", () => {
+    const listed = (of: typeof split, subgraph: string | null) =>
+      Object.keys(edit.editItems(of)).filter((id) =>
+        edit.itemInSubgraph(of, id, subgraph),
+      );
+    expect(listed(split, "billing")).toEqual([
+      "type.Invoice",
+      "rule.contract_invoices",
+      "rule.invoiced",
+      "rule.under_contract",
+      "constraint.invoice_under_contract",
+    ]);
+    expect(listed(split, "core")).toEqual([
+      "extraction.contracts",
+      "type.Contract",
+      "type.Customer",
+      "rule.co_signers",
+    ]);
+    // Everything for no subgraph, and on a whole version whatever is asked.
+    const all = Object.keys(edit.editItems(split));
+    expect(listed(split, null)).toEqual(all);
+    expect(listed(bundle, "billing")).toEqual(Object.keys(items));
+    // A link is no item edited by hand: it has no row to show.
+    expect(edit.itemInSubgraph(split, "link.billed_to", "billing")).toBe(false);
+  });
+
+  it("refuses a new link neither of whose ends' subgraphs uses the other", () => {
+    // Contract alone in agreements, which like billing uses core only.
+    const reduced = toml.parse(fixture.ontology_toml) as Record<string, any>;
+    delete reduced.rules.contract_invoices;
+    delete reduced.rules.under_contract;
+    delete reduced.constraints;
+    const files = {
+      ...fixture,
+      ontology_toml: toml.stringify(reduced),
+      mappings_toml: fixture.mappings_toml.replace(
+        '[extractions.contracts.types.Customer]\nprops = ["currency"]\n',
+        "[extractions.contracts.types.Customer]\n",
+      ),
+    };
+    const three = subgraphs.checkPlan(readAgentBundle(files), {
+      subgraphs: {
+        core: { description: "Customers.", exports: ["Customer"] },
+        agreements: { description: "Contracts.", uses: ["core"] },
+        billing: { description: "Invoices.", uses: ["core"] },
+      },
+      homes: {
+        types: { Contract: "agreements", Customer: "core", Invoice: "billing" },
+      },
+    });
+    if ("problems" in three) throw new Error(three.problems[0]!.message);
+    const version = readAgentBundle({
+      ...files,
+      ontology_toml: three.ontologyToml,
+    });
+    const batch = [
+      put(
+        "link.agreed_invoice",
+        '[links.agreed_invoice]\nfrom = "Contract"\nto = "Invoice"\ndescription = "The contract names the invoice."\n',
+      ),
+      put(
+        "extraction.contracts",
+        '[extractions.contracts]\ndocuments = ["set_acme_general"]\nlinks = ["signed_with", "agreed_invoice"]\n\n[extractions.contracts.types.Contract]\ncreate = true\nprops = ["signed_on", "term_months"]\n\n[extractions.contracts.types.Customer]\n\n[extractions.contracts.types.Invoice]\n',
+      ),
+    ];
+    // Each edit is allowed on its own terms; together they cross.
+    expect(batch.map((e) => edit.validateEdit(version, e, batch))).toEqual([
+      undefined,
+      undefined,
+    ]);
+    expect(
+      edit
+        .batchBoundaryProblems(version, batch)
+        .map((p) => [p.boundary, p.itemId, p.message]),
+    ).toEqual([
+      [
+        "link_unbridged",
+        "link.agreed_invoice",
+        "link `agreed_invoice` joins `Contract` (`agreements`) and `Invoice` (`billing`), and neither subgraph uses the other: add `billing` to `uses` of `agreements`, or move one of the types",
+      ],
+      [
+        "route_resolves_hidden",
+        "extraction.contracts",
+        "route `contracts` of subgraph `agreements` resolves `Invoice`: `agreements` does not use `billing`: add `billing` to `uses` of `agreements`, or take `Invoice` out of the route",
+      ],
+    ]);
+    // A removal leaves the files as valid as they were.
+    expect(
+      edit.batchBoundaryProblems(version, [
+        { remove: { itemId: "rule.invoiced" } },
+      ]),
+    ).toEqual([]);
   });
 });
 

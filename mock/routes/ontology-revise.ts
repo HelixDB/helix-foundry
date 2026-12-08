@@ -2,6 +2,7 @@ import * as toml from "smol-toml";
 import type * as wfe from "../../src/shared/wfe";
 import {
   batchEnrichmentRefusal,
+  editBoundaryProblem,
   editItem,
   editTables,
   validateEdit,
@@ -167,7 +168,10 @@ export function splitDefinition(
  * counts claim measured data.
  *
  * Subgraphs change with a partition only: an edit of a `subgraph.*` item is
- * EditNotAllowed. The files the edits leave are checked as any definition's
+ * EditNotAllowed. A rule or constraint put carries its `subgraph` on a split
+ * version, and may change it; one without it, naming an undeclared one, or
+ * naming any on a whole version is a Validation finding with its `boundary`
+ * (editBoundaryProblem). The files the edits leave are checked as any definition's
  * (the structure of their subgraphs, then the crossings), each problem a
  * finding with its `boundary`, so an edit on a split version that breaks a
  * boundary is refused with the sentence that carries the fix. `lint` adds
@@ -199,6 +203,13 @@ export function reviseDefinition(
         message: SUBGRAPH_NOT_ALLOWED,
         item_id: itemId,
       });
+      continue;
+    }
+    // What a rule or constraint put gets wrong about its subgraph is the
+    // engine's validation, with its boundary: never an invalid edit.
+    const boundary = editBoundaryProblem(bundle, edit);
+    if (boundary) {
+      findings.push(finding(boundary));
       continue;
     }
     const error = validateEdit(bundle, edit, edits);

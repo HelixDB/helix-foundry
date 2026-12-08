@@ -499,6 +499,7 @@ function VersionTabs({
           tryBase={tryBase}
           setTryBase={setTryBase}
           splitStaged={splitStaged}
+          subgraph={subgraph}
         />
       </TabPanel>
       <TabPanel id="toml" value={tab}>

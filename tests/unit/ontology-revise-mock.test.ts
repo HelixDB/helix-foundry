@@ -895,6 +895,164 @@ describe("Revise on a version split into subgraphs", () => {
     });
   });
 
+  // The L2 contract's acceptance step 8: a rule or constraint edit carries
+  // its subgraph once the version declares subgraphs.
+  const RULE =
+      'description = "A customer is invoiced once an invoice bills it, whatever its status."\ndatalog = "invoiced(c) :- billed_to(i, c)."\n',
+    CHECK =
+      'description = "Invoices have an amount."\nseverity = "warn"\ndatalog = "violation(i) :- Invoice(i), i.amount_due = null."\n';
+  const putOf = (itemId: string, toml: string): wfe.OntologyEdit => ({
+    put: { itemId, toml },
+  });
+
+  it("refuses a rule or constraint put without its subgraph as Validation, with the boundary", () => {
+    for (const [itemId, toml, what] of [
+      ["rule.invoiced", `[rules.invoiced]\n${RULE}`, "rule"],
+      ["constraint.amounts", `[constraints.amounts]\n${CHECK}`, "constraint"],
+    ] as const)
+      expect(
+        reviseDefinition(definition, [putOf(itemId, toml)], "none"),
+      ).toEqual({
+        status: "refused",
+        cards: [],
+        findings: [
+          {
+            code: "Validation",
+            boundary: "no_subgraph",
+            item_id: itemId,
+            message: `${what} \`${itemId.split(".")[1]}\` has no \`subgraph\`: every type, relation, rule and constraint names one once the ontology declares subgraphs; add \`subgraph = "<name>"\``,
+          },
+        ],
+      });
+  });
+
+  it("refuses one that names a subgraph the version doesn't declare", () => {
+    const r = reviseDefinition(
+      definition,
+      [
+        putOf(
+          "rule.invoiced",
+          `[rules.invoiced]\nsubgraph = "biling"\n${RULE}`,
+        ),
+      ],
+      "none",
+    );
+    expect(r).toEqual({
+      status: "refused",
+      cards: [],
+      findings: [
+        {
+          code: "Validation",
+          boundary: "unknown_subgraph",
+          item_id: "rule.invoiced",
+          message:
+            "rule `invoiced` names subgraph `biling`, which is not declared: declare `[subgraphs.biling]`, or name one of agreements, billing, core",
+        },
+      ],
+    });
+  });
+
+  it("takes a put that carries its subgraph: a constraint is revised into it", () => {
+    const r = reviseDefinition(
+      definition,
+      [
+        putOf(
+          "constraint.amounts",
+          `[constraints.amounts]\nsubgraph = "billing"\n${CHECK}`,
+        ),
+      ],
+      "none",
+    );
+    expect(r.status).toBe("revised");
+    const { layout } = readAgentBundle(r.definition);
+    expect(layout).toMatchObject({ kind: "split", problems: [] });
+    expect(
+      layout.kind === "split" && layout.homes.constraints.get("amounts"),
+    ).toBe("billing");
+    // A rule that carries it gets past the boundary too: what stops it is
+    // only the mock, which measures no derived rule.
+    expect(
+      reviseDefinition(
+        definition,
+        [
+          putOf(
+            "rule.invoiced",
+            `[rules.invoiced]\nsubgraph = "billing"\n${RULE}`,
+          ),
+        ],
+        "none",
+      ).findings.filter((f) => f.code !== "no_comparable_load"),
+    ).toEqual([
+      {
+        code: "Evaluation",
+        item_id: "rule.invoiced",
+        message:
+          "Mock has no load evaluator; derived rules require measurements.",
+      },
+    ]);
+  });
+
+  it("moves a constraint to another subgraph, and refuses where it can't read", () => {
+    const at = (subgraph: string) =>
+      reviseDefinition(
+        definition,
+        [
+          putOf(
+            "constraint.amounts",
+            `[constraints.amounts]\nsubgraph = "${subgraph}"\n${CHECK}`,
+          ),
+        ],
+        "none",
+      );
+    // Agreements doesn't use billing, whose Invoice the constraint reads.
+    expect(at("agreements")).toMatchObject({
+      status: "refused",
+      findings: [
+        {
+          code: "Validation",
+          boundary: "rule_reads_hidden",
+          item_id: "constraint.amounts",
+          message:
+            "constraint `amounts` of subgraph `agreements` reads `Invoice`: `agreements` does not use `billing`: add `billing` to `uses` of `agreements`, or move the constraint",
+        },
+      ],
+    });
+  });
+
+  it("refuses a put that names a subgraph on a version that declares none", () => {
+    const r = reviseDefinition(
+      parent,
+      [
+        putOf(
+          "constraint.amounts",
+          `[constraints.amounts]\nsubgraph = "billing"\n${CHECK}`,
+        ),
+      ],
+      "none",
+    );
+    expect(r).toEqual({
+      status: "refused",
+      cards: [],
+      findings: [
+        {
+          code: "Validation",
+          boundary: "subgraph_without_subgraphs",
+          item_id: "constraint.amounts",
+          message:
+            "constraint `amounts` names subgraph `billing`, but the ontology declares no subgraphs: remove the `subgraph` key",
+        },
+      ],
+    });
+    // Without the key it is revised, as it always was.
+    expect(
+      reviseDefinition(
+        parent,
+        [putOf("constraint.amounts", `[constraints.amounts]\n${CHECK}`)],
+        "none",
+      ).status,
+    ).toBe("revised");
+  });
+
   it("revises an edit that stays inside its boundaries, and keeps the split", () => {
     // Its route, reading every set.
     const everySet: wfe.OntologyEdit = {

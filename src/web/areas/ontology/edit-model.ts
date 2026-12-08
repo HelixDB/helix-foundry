@@ -407,10 +407,183 @@ export function batchEnrichmentRefusal(
 }
 
 /**
+ * What a put of a rule or constraint gets wrong about its subgraph, as the
+ * engine's finding: on a split version it must name one (`no_subgraph`) that
+ * the version declares (`unknown_subgraph`), and may change it; on a whole
+ * version it names none (`subgraph_without_subgraphs`). Undefined for any
+ * other edit, for one whose snippet isn't this item's (validateEdit says
+ * why), and for a put that is right. The words are the engine's.
+ *
+ * @example
+ * // On a version split into core and billing:
+ * editBoundaryProblem(bundle, { put: { itemId: "rule.due", toml: '[rules.due]\ndescription = "Due."\ndatalog = "due(i) :- Invoice(i)."' } });
+ * // { code: "Validation", boundary: "no_subgraph", itemId: "rule.due", message: "rule `due` has no `subgraph`: …" }
+ */
+export function editBoundaryProblem(
+  bundle: AgentBundle,
+  edit: wfe.OntologyEdit,
+): subgraphs.BoundaryProblem | undefined {
+  const match = /^(rule|constraint)\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(
+    editItem(edit),
+  );
+  if (!match || !edit.put) return undefined;
+  const what = match[1] as "rule" | "constraint",
+    name = match[2]!;
+  let value: unknown;
+  try {
+    const table = (toml.parse(edit.put.toml) as Record<string, any>)[
+      editTables[what]
+    ];
+    value = object(table) ? table[name] : undefined;
+  } catch {
+    return undefined;
+  }
+  if (!object(value)) return undefined;
+  const { layout } = bundle,
+    subgraph: unknown = value.subgraph;
+  const found = (
+    boundary: wfe.BoundaryCode,
+    message: string,
+  ): subgraphs.BoundaryProblem => ({
+    code: subgraphs.CODES[boundary],
+    boundary,
+    itemId: `${what}.${name}`,
+    message,
+  });
+  const { MESSAGES } = subgraphs;
+  if (layout.kind === "whole")
+    return typeof subgraph === "string"
+      ? found(
+          "subgraph_without_subgraphs",
+          MESSAGES.subgraph_without_subgraphs({ what, name, subgraph }),
+        )
+      : undefined;
+  const declared = layout.subgraphs.map((s) => s.name);
+  return typeof subgraph !== "string"
+    ? found("no_subgraph", MESSAGES.no_subgraph({ what, name }))
+    : declared.includes(subgraph)
+      ? undefined
+      : found(
+          "unknown_subgraph",
+          MESSAGES.unknown_subgraph({ what, name, subgraph, declared }),
+        );
+}
+
+/**
+ * Whether an item edited by hand shows while the page reads a split version
+ * through one subgraph: its home is that subgraph. Everything shows for no
+ * subgraph (null) and on a whole version; a route that writes into no one
+ * subgraph has no home, and shows only then.
+ *
+ * @example
+ * itemInSubgraph(bundle, "rule.co_signers", null); // true
+ */
+export function itemInSubgraph(
+  bundle: AgentBundle,
+  itemId: string,
+  subgraph: string | null,
+): boolean {
+  const { layout } = bundle;
+  if (subgraph === null || layout.kind === "whole") return true;
+  const [kind, name = ""] = itemId.split(".");
+  const homes =
+    kind === "type"
+      ? layout.homes.types
+      : kind === "rule"
+        ? layout.homes.rules
+        : kind === "constraint"
+          ? layout.homes.constraints
+          : kind === "extraction"
+            ? layout.homes.routes
+            : undefined;
+  return homes?.get(name) === subgraph;
+}
+
+/**
+ * What a new item's snippet starts as. Nothing, as it always did, but for a
+ * rule or constraint of a split version, which names its subgraph: its
+ * header and that line, in the subgraph the page is read through, else the
+ * version's first.
+ *
+ * @example
+ * newItemSnippet(split, "rule", "overdue", null); // '[rules.overdue]\nsubgraph = "billing"\n'
+ * newItemSnippet(whole, "rule", "overdue", null); // ""
+ */
+export function newItemSnippet(
+  bundle: AgentBundle,
+  kind: EditKind,
+  name: string,
+  subgraph: string | null,
+): string {
+  const { layout } = bundle;
+  return layout.kind === "split" && (kind === "rule" || kind === "constraint")
+    ? `[${editTables[kind]}.${name}]\nsubgraph = ${subgraphs.tomlString(subgraph ?? layout.subgraphs[0].name)}\n`
+    : "";
+}
+
+/**
+ * The two files as a batch of edits leaves them. An edit whose snippet
+ * doesn't parse, or isn't its item's, changes nothing here: its own check
+ * says why.
+ */
+function resultingFiles(
+  bundle: AgentBundle,
+  batch: readonly wfe.OntologyEdit[],
+): { ontologyToml: string; mappingsToml: string } {
+  const ontology = toml.parse(bundle.ontologyToml) as Record<string, any>,
+    mappings = toml.parse(bundle.mappingsToml) as Record<string, any>;
+  for (const e of batch) {
+    const [kind, name = ""] = editItem(e).split(".") as [EditKind, string?];
+    if (!Object.hasOwn(editTables, kind)) continue;
+    const doc = inMappings(kind) ? mappings : ontology,
+      table = editTables[kind];
+    if (!e.put) {
+      if (object(doc[table])) delete doc[table][name];
+      continue;
+    }
+    let value: unknown;
+    try {
+      const put = (toml.parse(e.put.toml) as Record<string, any>)[table];
+      value = object(put) ? put[name] : undefined;
+    } catch {
+      continue;
+    }
+    if (object(value))
+      doc[table] = { ...(object(doc[table]) ? doc[table] : {}), [name]: value };
+  }
+  return {
+    ontologyToml: toml.stringify(ontology),
+    mappingsToml: toml.stringify(mappings),
+  };
+}
+
+/**
+ * What a batch of edits breaks of a split version's subgraphs, as Revise
+ * finds it when it checks the whole revised draft: a new link whose ends
+ * neither subgraph may join, a route or an enrichment that would write into
+ * two, a rule moved where it can't read. Each problem's sentence carries its
+ * fix. None for a whole version: nothing of it can cross a boundary.
+ */
+export function batchBoundaryProblems(
+  bundle: AgentBundle,
+  batch: readonly wfe.OntologyEdit[],
+): subgraphs.BoundaryProblem[] {
+  if (bundle.layout.kind === "whole") return [];
+  try {
+    const files = resultingFiles(bundle, batch);
+    return subgraphs.checkFile(files.ontologyToml, files.mappingsToml);
+  } catch {
+    // Files that don't parse are no draft the Edit tab edits.
+    return [];
+  }
+}
+
+/**
  * Validate a single item's boundary, within the batch it is saved with
  * (`batch`, this edit included or not): a type's new props and a new link
- * are allowed only when the batch's People enrichment item fills them. The
- * engine remains the rule compiler.
+ * are allowed only when the batch's People enrichment item fills them, and a
+ * rule or constraint names its subgraph exactly when the version is split
+ * (editBoundaryProblem). The engine remains the rule compiler.
  */
 export function validateEdit(
   bundle: AgentBundle,
@@ -593,6 +766,8 @@ export function validateEdit(
       )
         return "Unknown route field.";
     } else {
+      const boundary = editBoundaryProblem(bundle, edit);
+      if (boundary) return boundary.message;
       // The engine's RuleShape and ConstraintShape require both.
       if (typeof value.description !== "string" || !value.description.trim())
         return "Enter a description.";
@@ -605,6 +780,8 @@ export function validateEdit(
               "description",
               "datalog",
               ...(kind === "constraint" ? ["severity"] : []),
+              // Its subgraph, which a split version's every rule names.
+              ...(bundle.layout.kind === "split" ? ["subgraph"] : []),
             ].includes(k),
         )
       )
