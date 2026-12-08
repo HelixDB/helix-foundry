@@ -492,6 +492,8 @@ describe.skipIf(!compose)("local/compose.yaml's secrets", () => {
     });
     expect(services.helix.environment).toEqual({
       HELIX_DATA_DIR: "/var/lib/helix",
+      // Writes wait 10 ms for the WAL's flush, each flush still fsynced.
+      HELIX_WAL_FLUSH_INTERVAL_MS: "10",
       HELIX_TELEMETRY_LEVEL: "basic",
       DO_NOT_TRACK: "",
     });

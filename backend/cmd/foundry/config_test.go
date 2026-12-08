@@ -82,11 +82,13 @@ func TestBakedConfig(t *testing.T) {
 	if l.Relay != (RelayConfig{URL: helixDoor, SiteURL: helixSite}) {
 		t.Fatalf("relay = %+v", l.Relay)
 	}
-	// The drafts at once leave the agent two turns more, for the graph
-	// worker's job and an enrichment measure: the agent refuses a call past
-	// its turns.
-	if o, turns := cfg.foundry().Foundry.Ontology, agentTurns(t); o.Concurrency != 1 || turns < o.Concurrency+2 {
-		t.Fatalf("foundry.ontology.concurrency = %d with the agent's %d turns", o.Concurrency, turns)
+	// Two drafts and three loads at once leave the agent two turns more,
+	// for a revision and an enrichment measure: the agent refuses a call
+	// past its turns.
+	f := cfg.foundry().Foundry
+	if o, g, turns := f.Ontology, f.Graph, agentTurns(t); o.Concurrency != 2 || g.Concurrency != 3 || turns != 8 ||
+		turns < o.Concurrency+g.Concurrency+2 {
+		t.Fatalf("foundry.ontology.concurrency %d and foundry.graph.concurrency %d with the agent's %d turns", o.Concurrency, g.Concurrency, turns)
 	}
 	if s := cfg.foundry().Foundry.Slack; !s.Enabled || s.SiteURL != l.SiteOrigin || s.HTTP.Listen != "127.0.0.1:8104" || s.ReadsHistory() {
 		t.Fatalf("foundry.slack = %+v", s)
