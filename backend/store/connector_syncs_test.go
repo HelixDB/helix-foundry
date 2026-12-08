@@ -224,6 +224,49 @@ func TestConnectorSyncQueue(t *testing.T) {
 		}
 	})
 
+	// Claims at once all read the oldest due sync's workspace first: each
+	// that finds it filled by the time it holds its turn goes on to the next
+	// workspace, so every worker gets a sync while any workspace has one due,
+	// as when claims skipped each other's rows, never waiting for its next
+	// poll.
+	t.Run("claims at once spread over the workspaces due", func(t *testing.T) {
+		const workspaces = 4
+		for round := range 5 {
+			t.Run(fmt.Sprint(round), func(t *testing.T) {
+				ctx := context.Background()
+				db := newTestStore(t)
+				for w := range workspaces {
+					ws := id26(fmt.Sprintf("SPREAD-WS%d", w))
+					createWorkspace(t, ws)
+					for i := range 2 {
+						require.NoError(t, db.EnqueueConnectorSync(ctx, &model.ConnectorSync{ID: id26(fmt.Sprintf("SPREAD-%d-%d", w, i)),
+							ConnectorID: id26(fmt.Sprintf("SPREAD-C%d-%d", w, i)), WorkspaceID: ws}))
+					}
+				}
+				var wg sync.WaitGroup
+				got := make(chan *model.ConnectorSync, workspaces)
+				for i := range workspaces {
+					wg.Go(func() {
+						sync, err := db.ClaimConnectorSync(ctx, fmt.Sprintf("worker-%d", i), time.Minute, 1)
+						assert.NoError(t, err)
+						got <- sync
+					})
+				}
+				wg.Wait()
+				close(got)
+				per := map[string]int{}
+				for sync := range got {
+					require.NotNil(t, sync, "a worker got nothing while a workspace had a sync due")
+					per[sync.WorkspaceID]++
+				}
+				assert.Len(t, per, workspaces, "one sync of each workspace")
+				none, err := db.ClaimConnectorSync(ctx, "worker-late", time.Minute, 1)
+				require.NoError(t, err)
+				assert.Nil(t, none, "every workspace is at its cap")
+			})
+		}
+	})
+
 	// A workspace that is gone has no row to take turns on: its syncs are
 	// still claimed, to end at once.
 	t.Run("claims a deleted workspace's sync", func(t *testing.T) {
