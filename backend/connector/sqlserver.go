@@ -230,23 +230,49 @@ ORDER BY t.name, ic.key_ordinal`, []any{schema}, func(r *sql.Rows) error {
 	}); err != nil {
 		return Discovery{}, connectFailure(err)
 	}
-	// Foreign keys within the schema; a reference into another is dropped.
-	if err := sqlRows(ctx, conn, `SELECT pt.name, pc.name, rt.name, rc.name FROM sys.foreign_key_columns f
+	// Foreign keys in key order under their names; a reference into another
+	// schema names it. A disabled key checks nothing, and one not trusted
+	// was added or re-enabled without checking the rows already there.
+	if err := sqlRows(ctx, conn, `SELECT pt.name, fk.name, pc.name, rs.name, rt.name, rc.name FROM sys.foreign_key_columns f
+JOIN sys.foreign_keys fk ON fk.object_id = f.constraint_object_id
 JOIN sys.tables pt ON pt.object_id = f.parent_object_id
 JOIN sys.schemas ps ON ps.schema_id = pt.schema_id
 JOIN sys.columns pc ON pc.object_id = f.parent_object_id AND pc.column_id = f.parent_column_id
 JOIN sys.tables rt ON rt.object_id = f.referenced_object_id
 JOIN sys.schemas rs ON rs.schema_id = rt.schema_id
 JOIN sys.columns rc ON rc.object_id = f.referenced_object_id AND rc.column_id = f.referenced_column_id
-WHERE ps.name = @schema AND rs.name = @schema
-ORDER BY pt.name, f.constraint_object_id, f.constraint_column_id`, []any{schema}, func(r *sql.Rows) error {
-		var table, column, refTable, refColumn string
-		if err := r.Scan(&table, &column, &refTable, &refColumn); err != nil {
+WHERE ps.name = @schema AND fk.is_disabled = 0 AND fk.is_not_trusted = 0
+ORDER BY pt.name, fk.name, f.constraint_column_id`, []any{schema}, func(r *sql.Rows) error {
+		var table, constraint, column, refSchema, refTable, refColumn string
+		if err := r.Scan(&table, &constraint, &column, &refSchema, &refTable, &refColumn); err != nil {
 			return err
 		}
 		if t, ok := tables.byName[table]; ok {
-			t.ForeignKeys = append(t.ForeignKeys, ForeignKey{Column: column, ReferencedTable: refTable, ReferencedColumn: refColumn})
+			fk := ForeignKey{Constraint: constraint, Column: column, ReferencedTable: refTable, ReferencedColumn: refColumn}
+			if !strings.EqualFold(refSchema, s.Schema) { // schema names follow the server's usually case-blind collation
+				fk.ReferencedSchema = refSchema
+			}
+			t.ForeignKeys = append(t.ForeignKeys, fk)
 		}
+		return nil
+	}); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	// Unique keys: a UNIQUE constraint's index or a unique index of its own,
+	// enabled and over every row (no filter), without its included columns.
+	if err := sqlRows(ctx, conn, `SELECT t.name, i.name, c.name FROM sys.indexes i
+JOIN sys.tables t ON t.object_id = i.object_id
+JOIN sys.schemas s ON s.schema_id = t.schema_id
+JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+WHERE i.is_unique = 1 AND i.is_primary_key = 0 AND i.is_disabled = 0 AND i.has_filter = 0 AND ic.key_ordinal > 0
+  AND s.name = @schema
+ORDER BY t.name, i.name, ic.key_ordinal`, []any{schema}, func(r *sql.Rows) error {
+		var table, key, column string
+		if err := r.Scan(&table, &key, &column); err != nil {
+			return err
+		}
+		tables.unique(table, key, column)
 		return nil
 	}); err != nil {
 		return Discovery{}, connectFailure(err)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -165,9 +166,25 @@ func connectFailure(err error) error {
 // tableSet accumulates catalog rows into tables in name order.
 type tableSet struct {
 	byName map[string]*Table
+	// uniques are each table's unique keys, by key name, their columns in
+	// key order as read; discovery places them on the columns.
+	uniques map[string]map[string][]string
 }
 
-func newTableSet() *tableSet { return &tableSet{byName: map[string]*Table{}} }
+func newTableSet() *tableSet {
+	return &tableSet{byName: map[string]*Table{}, uniques: map[string]map[string][]string{}}
+}
+
+// unique adds column to the unique key named key of table, after the columns
+// already read for it: a discovery reads a key's columns in key order. An
+// empty column is a part that is no column (an expression, a prefix): the
+// key then names a column the table doesn't list, and is left out.
+func (t *tableSet) unique(table, key, column string) {
+	if t.uniques[table] == nil {
+		t.uniques[table] = map[string][]string{}
+	}
+	t.uniques[table][key] = append(t.uniques[table][key], column)
+}
 
 func (t *tableSet) table(name string) *Table {
 	if tbl, ok := t.byName[name]; ok {
@@ -191,7 +208,23 @@ func (t *tableSet) discovery(selected []string) (Discovery, error) {
 	slices.Sort(names)
 	var d Discovery
 	for _, name := range names {
-		d.Tables = append(d.Tables, *t.byName[name])
+		table := *t.byName[name]
+		// A key over a column the table doesn't list (one the user may not
+		// read) is left out whole: its other columns alone are no key.
+		keys := t.uniques[name]
+		for _, key := range slices.Sorted(maps.Keys(keys)) {
+			at := make([]int, len(keys[key]))
+			for i, column := range keys[key] {
+				at[i] = slices.IndexFunc(table.Columns, func(c Column) bool { return c.Name == column })
+			}
+			if slices.Contains(at, -1) {
+				continue
+			}
+			for i, c := range at {
+				table.Columns[c].Unique = append(table.Columns[c].Unique, KeyPart{Key: key, Position: i + 1})
+			}
+		}
+		d.Tables = append(d.Tables, table)
 	}
 	return d, nil
 }

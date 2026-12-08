@@ -243,7 +243,7 @@ func TestNotionConnector(t *testing.T) {
 		}
 		users := findTable(t, d, "users")
 		if !slices.Equal(users.PrimaryKey, []string{"user_id"}) || !users.Dense || len(users.ForeignKeys) != 0 ||
-			fmt.Sprint(users.Columns) != "[{user_id string false} {type string false} {name string true} {email string true}]" {
+			fmt.Sprint(users.Columns) != "[{user_id string false []} {type string false []} {name string true []} {email string true []}]" {
 			t.Fatalf("users = %+v", users)
 		}
 		pagesTable := findTable(t, d, "pages")
@@ -254,8 +254,8 @@ func TestNotionConnector(t *testing.T) {
 			t.Fatalf("pages = %+v", pagesTable)
 		}
 		table := findTable(t, d, "customer_accounts")
-		columns := "[{page_id string false} {url string true} {created_at string false} {last_edited_at string false} " +
-			"{name string true} {plan string true} {renewal string true} {renewal_end string true}]"
+		columns := "[{page_id string false []} {url string true []} {created_at string false []} {last_edited_at string false []} " +
+			"{name string true []} {plan string true []} {renewal string true []} {renewal_end string true []}]"
 		if fmt.Sprint(table.Columns) != columns || !slices.Equal(table.PrimaryKey, []string{"page_id"}) || !table.Dense || len(table.ForeignKeys) != 0 {
 			t.Fatalf("customer_accounts = %+v", table)
 		}
@@ -495,9 +495,9 @@ func TestNotionNaming(t *testing.T) {
 			"✨":{"id":"g","type":"number"},"Button":{"id":"h","type":"button"},"Verify":{"id":"i","type":"verification"},
 			"Place":{"id":"j","type":"place"},"Weird":{"id":"k","type":"something_new"},"Odd":"not a property"}`
 		d := discover(t, notionTestSource("ds_1", "Projects", "2026-01-01T00:00:00.000Z", schema))
-		want := "[{page_id string false} {url string true} {created_at string false} {last_edited_at string false} " +
-			"{due string true} {due_end__2e7d2c03 string true} {due_end__18ac3e73 string true} {page_id__ca978112 string true} " +
-			"{url__3e23e816 string true} {unicode_name array true} {property__cd0aa985 number true} {property__252f10c8 boolean true}]"
+		want := "[{page_id string false []} {url string true []} {created_at string false []} {last_edited_at string false []} " +
+			"{due string true []} {due_end__2e7d2c03 string true []} {due_end__18ac3e73 string true []} {page_id__ca978112 string true []} " +
+			"{url__3e23e816 string true []} {unicode_name array true []} {property__cd0aa985 number true []} {property__252f10c8 boolean true []}]"
 		if got := fmt.Sprint(findTable(t, d, "projects").Columns); got != want {
 			t.Fatalf("columns = %s\nwant %s", got, want)
 		}
@@ -619,12 +619,12 @@ func TestNotionValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	columns := "[{page_id string false} {url string true} {created_at string false} {last_edited_at string false} " +
-		"{active boolean true} {amount number true} {broken  true} {created string true} {creator string true} {docs array true} " +
-		"{edited string true} {editor string true} {email string true} {first  true} {flag  true} {label  true} {name string true} " +
-		"{names  true} {notes string true} {owners array true} {pending  true} {phone string true} {projects array true} " +
-		"{renewal string true} {renewal_end string true} {score  true} {seq  true} {site string true} {stage string true} " +
-		"{tags array true} {ticket  true} {tier string true} {total  true} {when  true}]"
+	columns := "[{page_id string false []} {url string true []} {created_at string false []} {last_edited_at string false []} " +
+		"{active boolean true []} {amount number true []} {broken  true []} {created string true []} {creator string true []} {docs array true []} " +
+		"{edited string true []} {editor string true []} {email string true []} {first  true []} {flag  true []} {label  true []} {name string true []} " +
+		"{names  true []} {notes string true []} {owners array true []} {pending  true []} {phone string true []} {projects array true []} " +
+		"{renewal string true []} {renewal_end string true []} {score  true []} {seq  true []} {site string true []} {stage string true []} " +
+		"{tags array true []} {ticket  true []} {tier string true []} {total  true []} {when  true []}]"
 	if fmt.Sprint(written.Columns) != columns || !written.Dense || !slices.Equal(written.PrimaryKey, []string{"page_id"}) {
 		t.Fatalf("table = %+v\nwant columns %s", written, columns)
 	}

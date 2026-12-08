@@ -162,7 +162,11 @@ ORDER BY c.relname, k.ord`, []any{s.Schema}, func(r pgx.Rows) error {
 	}); err != nil {
 		return Discovery{}, connectFailure(err)
 	}
-	if err := pgRows(ctx, conn, `SELECT c.relname, a.attname, rc.relname, ra.attname
+	// A foreign key's pairs in key order under its name. A key cloned onto a
+	// partition, or into each partition of a partitioned table it references,
+	// has a parent (conparentid) and is the parent's; a NOT VALID one holds
+	// nothing of the rows already there. A key into another schema names it.
+	if err := pgRows(ctx, conn, `SELECT c.relname, con.conname, a.attname, rn.nspname, rc.relname, ra.attname
 FROM pg_constraint con
 JOIN pg_class c ON c.oid=con.conrelid
 JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -171,15 +175,41 @@ JOIN pg_namespace rn ON rn.oid=rc.relnamespace
 CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(attnum, refattnum, ord)
 JOIN pg_attribute a ON a.attrelid=con.conrelid AND a.attnum=k.attnum
 JOIN pg_attribute ra ON ra.attrelid=con.confrelid AND ra.attnum=k.refattnum
-WHERE con.contype='f' AND n.nspname=$1 AND rn.nspname=$1
+WHERE con.contype='f' AND con.conparentid=0 AND con.convalidated AND NOT c.relispartition AND n.nspname=$1
 ORDER BY c.relname, con.conname, k.ord`, []any{s.Schema}, func(r pgx.Rows) error {
-		var table, column, refTable, refColumn string
-		if err := r.Scan(&table, &column, &refTable, &refColumn); err != nil {
+		var table, constraint, column, refSchema, refTable, refColumn string
+		if err := r.Scan(&table, &constraint, &column, &refSchema, &refTable, &refColumn); err != nil {
 			return err
 		}
 		if t, ok := tables.byName[table]; ok {
-			t.ForeignKeys = append(t.ForeignKeys, ForeignKey{Column: column, ReferencedTable: refTable, ReferencedColumn: refColumn})
+			fk := ForeignKey{Constraint: constraint, Column: column, ReferencedTable: refTable, ReferencedColumn: refColumn}
+			if refSchema != s.Schema {
+				fk.ReferencedSchema = refSchema
+			}
+			t.ForeignKeys = append(t.ForeignKeys, fk)
 		}
+		return nil
+	}); err != nil {
+		return Discovery{}, connectFailure(err)
+	}
+	// Unique keys: a UNIQUE constraint's index or a unique index of its own,
+	// valid, over whole columns (no expression) and every row (no predicate),
+	// without its INCLUDE columns, which are no part of the key.
+	if err := pgRows(ctx, conn, `SELECT c.relname, ic.relname, a.attname
+FROM pg_index i
+JOIN pg_class c ON c.oid=i.indrelid
+JOIN pg_namespace n ON n.oid=c.relnamespace
+JOIN pg_class ic ON ic.oid=i.indexrelid
+CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
+JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.attnum
+WHERE i.indisunique AND NOT i.indisprimary AND i.indisvalid AND i.indpred IS NULL AND i.indexprs IS NULL
+  AND k.ord <= i.indnkeyatts AND n.nspname=$1
+ORDER BY c.relname, ic.relname, k.ord`, []any{s.Schema}, func(r pgx.Rows) error {
+		var table, key, column string
+		if err := r.Scan(&table, &key, &column); err != nil {
+			return err
+		}
+		tables.unique(table, key, column)
 		return nil
 	}); err != nil {
 		return Discovery{}, connectFailure(err)

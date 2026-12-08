@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -379,7 +380,7 @@ func TestSalesforceDiscover(t *testing.T) {
 			{Name: "NumberOfEmployees", Type: "number", Nullable: true}, {Name: "BillingAddress", Type: "object", Nullable: true},
 			{Name: "Extra", Nullable: true}, {Name: "OwnerId", Type: "string", Nullable: true},
 			{Name: "SystemModstamp", Type: "string", Nullable: true}}
-		if !slices.Equal(account.Columns, want) || !slices.Equal(account.PrimaryKey, []string{"Id"}) || !account.Dense {
+		if !reflect.DeepEqual(account.Columns, want) || !slices.Equal(account.PrimaryKey, []string{"Id"}) || !account.Dense {
 			t.Fatalf("Account = %+v", account)
 		}
 		// A lookup to one readable object is a foreign key; WhoId may be a contact or a lead, so it is none.
@@ -387,7 +388,7 @@ func TestSalesforceDiscover(t *testing.T) {
 		for _, tbl := range d.Tables {
 			fks[tbl.Name] = tbl.ForeignKeys
 		}
-		if fmt.Sprint(fks) != "map[Account:[{OwnerId User Id}] Contact:[{AccountId Account Id}] Invoice__c:[{Account__c Account Id}] Lead:[] Task:[] User:[]]" {
+		if fmt.Sprint(fks) != "map[Account:[{ OwnerId User Id }] Contact:[{ AccountId Account Id }] Invoice__c:[{ Account__c Account Id }] Lead:[] Task:[] User:[]]" {
 			t.Fatalf("foreign keys = %v", fks)
 		}
 		if *account.EstimatedRows != 1 || *findTable(t, d, "Lead").EstimatedRows != 0 {

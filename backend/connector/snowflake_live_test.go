@@ -172,7 +172,8 @@ func TestSnowflakeLive(t *testing.T) {
 	if pk := byName["PUBLIC.EVENTS"].PrimaryKey; len(pk) != 0 {
 		t.Errorf("EVENTS key %v, want none", pk)
 	}
-	if fks := byName["PUBLIC."+ltz].ForeignKeys; !slices.Equal(fks, []ForeignKey{{Column: "PARENT_ID", ReferencedTable: "PUBLIC." + ntz, ReferencedColumn: "ID"}}) {
+	if fks := byName["PUBLIC."+ltz].ForeignKeys; len(fks) != 1 || fks[0].Constraint == "" ||
+		fks[0] != (ForeignKey{Constraint: fks[0].Constraint, Column: "PARENT_ID", ReferencedTable: "PUBLIC." + ntz, ReferencedColumn: "ID"}) {
 		t.Errorf("%s foreign keys %+v", ltz, fks)
 	}
 	columnTypes := func(table string) map[string]string {
