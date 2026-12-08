@@ -1,6 +1,7 @@
 package ontologyagent
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -912,6 +913,20 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			descriptions[conn.ID] = *settings.Description
 		}
 	}
+	// database is a database connector's database, as a key into another of
+	// its schemas reaches it: a Postgres database's schemas, or a MySQL
+	// server's databases. where is each declaring connector's database and
+	// schema (a MySQL database).
+	type database struct {
+		kind, host string
+		port       int
+		name       string
+	}
+	type place struct {
+		db     database
+		schema string
+	}
+	where := map[string]place{}
 	synced := map[[2]string]table{}
 	for _, pin := range pins {
 		synced[[2]string{pin.ConnectorID, pin.Table}] = table{names[pin.ConnectorID], pin, nil}
@@ -925,6 +940,15 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			return nil, nil, retry(fmt.Errorf("list connector %s tables: %w", conn.ID, err))
 		}
 		declares := record == nil && (conn.Kind == "postgres" || conn.Kind == "mysql")
+		if declares {
+			var settings connector.DatabaseSettings
+			_ = json.Unmarshal(conn.Config, &settings) // prepared settings: a Postgres schema is set, and MySQL has its database only
+			db := database{conn.Kind, strings.ToLower(settings.Host), settings.Port, settings.Database}
+			if conn.Kind == "mysql" {
+				db.name = "" // a MySQL database is a schema of its server
+			}
+			where[conn.ID] = place{db, cmp.Or(settings.Schema, settings.Database)}
+		}
 		for _, row := range rows {
 			t := table{conn.Name, model.FoundryLoadSource{
 				ConnectorID: conn.ID, Table: row.TableName, S3Key: row.S3Key,
@@ -938,8 +962,8 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 	}
 	out := []Source{} // never nil: the contract takes an array, empty for a version drafted from documents alone
 	var read []model.FoundryLoadSource
-	discovered := map[string][]*model.ConnectorTable{} // the sent tables' rows, by connector
-	keys := map[string]string{}                        // cache file name to the key of the object it copies
+	discovered := map[database][]DeclaringTable{} // the sent tables' rows, by database
+	keys := map[string]string{}                   // cache file name to the key of the object it copies
 	for _, t := range tables {
 		found, ok := synced[[2]string{t.ConnectorID, t.Table}]
 		if !ok {
@@ -947,7 +971,8 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 		}
 		read = append(read, found.pin)
 		if found.row != nil {
-			discovered[t.ConnectorID] = append(discovered[t.ConnectorID], found.row)
+			at := where[t.ConnectorID]
+			discovered[at.db] = append(discovered[at.db], DeclaringTable{ConnectorID: t.ConnectorID, Schema: at.schema, Row: found.row})
 		}
 		keySum := sha256.Sum256([]byte(found.pin.S3Key))
 		keyHash := hex.EncodeToString(keySum[:])
@@ -964,8 +989,8 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 		})
 	}
 	declared := map[string]*Declared{}
-	for connectorID, rows := range discovered {
-		maps.Copy(declared, DeclaredSchemas(connectorID, rows))
+	for _, sending := range discovered {
+		maps.Copy(declared, DeclaredSchemas(sending))
 	}
 	for i := range out {
 		out[i].Declared = declared[out[i].ID]

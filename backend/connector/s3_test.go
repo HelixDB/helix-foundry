@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -641,7 +642,7 @@ func TestS3Sync(t *testing.T) {
 		}
 		want := []Column{{Name: "id", Type: "integer"}, {Name: "total", Type: "integer", Nullable: true},
 			{Name: "note", Type: "string", Nullable: true}, {Name: "dt", Type: "string"}}
-		if !slices.Equal(written.Columns, want) || !slices.Equal(written.PrimaryKey, []string{"id"}) || written.Name != "orders" {
+		if !reflect.DeepEqual(written.Columns, want) || !slices.Equal(written.PrimaryKey, []string{"id"}) || written.Name != "orders" {
 			t.Fatalf("written = %+v", written)
 		}
 		if len(sink.rows) != 2 || len(sink.rows[1]) != 4 || sink.rows[1]["total"] != nil || sink.rows[1]["dt"] != "2026-10-02" {

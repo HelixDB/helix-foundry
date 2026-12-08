@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -232,12 +233,74 @@ type Column struct {
 	Name     string `json:"name"`
 	Type     string `json:"type,omitempty"`
 	Nullable bool   `json:"nullable,omitempty"`
+	// Unique places the column in each unique key its database declares
+	// (a UNIQUE constraint or a unique index other than the primary key):
+	// connector_tables has no column of its own for them, so a table's
+	// unique keys are kept on their columns and read back by UniqueKeys.
+	Unique []KeyPart `json:"unique,omitempty"`
 }
 
+// KeyPart is a column's place in one unique key: the key's name and the
+// column's 1-based position in it.
+type KeyPart struct {
+	Key      string `json:"key"`
+	Position int    `json:"position"`
+}
+
+// ForeignKey is one column pair of a foreign key. A key over several columns
+// is several pairs under one Constraint, in key order.
 type ForeignKey struct {
+	// Constraint names the key the pair belongs to. A connector's own keys
+	// (the SaaS kinds') are one column each and have none, as have database
+	// rows stored before discovery named constraints.
+	Constraint       string `json:"constraint,omitempty"`
 	Column           string `json:"column"`
 	ReferencedTable  string `json:"referenced_table"`
 	ReferencedColumn string `json:"referenced_column"`
+	// ReferencedSchema is the referenced table's schema (MySQL's database)
+	// when it is not the connection's own; empty for the connection's own.
+	ReferencedSchema string `json:"referenced_schema,omitempty"`
+}
+
+// UniqueKeys reads the unique keys columns are placed in (Column.Unique) back
+// into each key's column names in key order, ordered by key name. A key
+// whose positions are not exactly 1 to its column count is left out, as is
+// one over the same columns as a key before it, in any order: it holds the
+// same rows unique.
+func UniqueKeys(columns []Column) [][]string {
+	type part struct {
+		position int
+		column   string
+	}
+	byKey := map[string][]part{}
+	for _, c := range columns {
+		for _, p := range c.Unique {
+			byKey[p.Key] = append(byKey[p.Key], part{p.Position, c.Name})
+		}
+	}
+	var out [][]string
+	for _, key := range slices.Sorted(maps.Keys(byKey)) {
+		parts := byKey[key]
+		slices.SortFunc(parts, func(a, b part) int { return a.position - b.position })
+		names := make([]string, len(parts))
+		for i, p := range parts {
+			if p.position != i+1 {
+				names = nil
+				break
+			}
+			names[i] = p.column
+		}
+		if names != nil && !slices.ContainsFunc(out, func(k []string) bool { return SameColumns(k, names) }) {
+			out = append(out, names)
+		}
+	}
+	return out
+}
+
+// SameColumns reports whether two keys are over the same columns, in any
+// order.
+func SameColumns(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
 // InvalidError is a setting the customer must fix; nothing was dialed.

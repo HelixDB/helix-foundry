@@ -126,6 +126,24 @@ func TestSQLServerConnector(t *testing.T) {
 		}
 	})
 
+	// A composite key, two keys into one table and a key into another schema
+	// each come whole under their names. A key added WITH NOCHECK holds
+	// nothing of the rows already there, a filtered unique index covers some
+	// rows only, and an index's included columns are no part of its key.
+	t.Run("reports each key whole, keys into other schemas and unique keys", func(t *testing.T) {
+		addr, database := sqlserverFixture(t)
+		seedSQLServer(t, addr, database, "CREATE SCHEMA billing", "CREATE TABLE billing.accounts (id INT PRIMARY KEY)",
+			sqlserverCustomersAndOrders, fmt.Sprintf(declaredKeysTables, "billing"),
+			`ALTER TABLE shipments WITH NOCHECK ADD CONSTRAINT shipments_unchecked_fk FOREIGN KEY (billed_to) REFERENCES customers (id);
+CREATE UNIQUE INDEX regions_code_named ON regions (code) WHERE name IS NOT NULL;
+CREATE UNIQUE INDEX regions_name_covering ON regions (name) INCLUDE (code);`)
+		d, err := kind.Discover(ctx, sqlserverSource(t, kind, addr, map[string]any{"database": database}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertDeclaredKeys(t, d, "billing")
+	})
+
 	t.Run("reads another schema", func(t *testing.T) {
 		addr, database := sqlserverFixture(t)
 		seedSQLServer(t, addr, database, "CREATE SCHEMA sales", "CREATE TABLE sales.deals (id INT PRIMARY KEY, name NVARCHAR(20)); INSERT INTO sales.deals VALUES (7, N'big')",

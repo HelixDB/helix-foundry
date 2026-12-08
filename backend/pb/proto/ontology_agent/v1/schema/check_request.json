@@ -447,17 +447,28 @@
             "$ref": "#/$defs/DeclaredForeignKey"
           }
         },
-        "foreign_keys_outside": {
-          "description": "How many more foreign keys it declares, to tables the request doesn't send.",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0
+        "outside_foreign_keys": {
+          "description": "Its foreign keys to tables the request doesn't send, each naming its table.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OutsideForeignKey"
+          }
         },
         "primary_key": {
           "description": "The primary key's columns, in key order; empty when it declares none.",
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "unique": {
+          "description": "Its unique keys other than the primary key (UNIQUE constraints and unique indexes), each its\ncolumns in key order.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -924,6 +935,28 @@
           "type": "string",
           "const": "asked"
         }
+      ]
+    },
+    "OutsideForeignKey": {
+      "description": "A declared foreign key to a table the request doesn't send.",
+      "type": "object",
+      "properties": {
+        "columns": {
+          "description": "The local columns, in the key's order. Never empty.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "table": {
+          "description": "The referenced table as the database names it: `<schema>.<table>`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "columns",
+        "table"
       ]
     },
     "Price": {

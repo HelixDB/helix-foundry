@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -68,7 +69,8 @@ type snowflakeFake struct {
 	key      *rsa.PublicKey
 	subject  string
 	tables   map[string]*sfTable // by SCHEMA.TABLE
-	imported [][]string          // pk schema, table, column, fk schema, table, column
+	imported [][]string          // pk schema, table, column, fk schema, table, column, fk name, key sequence
+	unique   [][]string          // schema, table, column, key sequence, constraint name
 	// partition is the rows of each partition; 0 is all in one.
 	partition int
 	// async answers each POST with 202 and that many polls of 202 more.
@@ -313,10 +315,16 @@ func (f *snowflakeFake) run(statement string, rawBindings any) (*snowflakeAnswer
 	case strings.HasPrefix(statement, "SHOW IMPORTED KEYS"):
 		var rows [][]*string
 		for _, k := range f.imported {
-			rows = append(rows, []*string{sv("DB"), sv(k[0]), sv(k[1]), sv(k[2]), sv("DB"), sv(k[3]), sv(k[4]), sv(k[5])})
+			rows = append(rows, []*string{sv("DB"), sv(k[0]), sv(k[1]), sv(k[2]), sv("DB"), sv(k[3]), sv(k[4]), sv(k[5]), sv(k[7]), sv(k[6])})
 		}
 		return f.answer(text("pk_database_name", "pk_schema_name", "pk_table_name", "pk_column_name",
-			"fk_database_name", "fk_schema_name", "fk_table_name", "fk_column_name"), rows), 0, nil
+			"fk_database_name", "fk_schema_name", "fk_table_name", "fk_column_name", "key_sequence", "fk_name"), rows), 0, nil
+	case strings.HasPrefix(statement, "SHOW UNIQUE KEYS"):
+		var rows [][]*string
+		for _, k := range f.unique {
+			rows = append(rows, []*string{sv("2026-01-01"), sv("DB"), sv(k[0]), sv(k[1]), sv(k[2]), sv(k[3]), sv(k[4])})
+		}
+		return f.answer(text("created_on", "database_name", "schema_name", "table_name", "column_name", "key_sequence", "constraint_name"), rows), 0, nil
 	case strings.Contains(statement, "CURRENT_TIMESTAMP()"):
 		return f.answer(text("A", "B"), [][]*string{{sv("2026-12-04T10:00:00.000000000+00:00"), sv("2026-12-04T02:00:00.000000000")}}), 0, nil
 	}
@@ -427,7 +435,7 @@ func snowflakeShop(f *snowflakeFake) {
 		rows:    [][]*string{{sv("1577836800"), sv("started")}},
 		cursor:  func(row []*string) int64 { s, _ := snowflakeSeconds(*row[0]); return s.UnixNano() },
 	}
-	f.imported = [][]string{{"SALES", "CUSTOMERS", "ID", "SALES", "ORDERS", "CUSTOMER_ID"}, {"OTHER", "X", "ID", "SALES", "ORDERS", "X_ID"}}
+	f.imported = [][]string{{"SALES", "CUSTOMERS", "ID", "SALES", "ORDERS", "CUSTOMER_ID", "ORDERS_CUSTOMER_FK", "1"}, {"OTHER", "X", "ID", "SALES", "ORDERS", "X_ID", "ORDERS_X_FK", "1"}}
 }
 
 func snowflakeKindFor(t *testing.T, base string, guard Guard) Kind {
@@ -475,7 +483,7 @@ func TestSnowflakeDiscover(t *testing.T) {
 		}
 		orders := findTable(t, d, "SALES.ORDERS")
 		if !slices.Equal(orders.PrimaryKey, []string{"ID"}) || orders.EstimatedRows == nil || *orders.EstimatedRows != 3 ||
-			!slices.Equal(orders.ForeignKeys, []ForeignKey{{Column: "CUSTOMER_ID", ReferencedTable: "SALES.CUSTOMERS", ReferencedColumn: "ID"}}) {
+			!slices.Equal(orders.ForeignKeys, []ForeignKey{{Constraint: "ORDERS_CUSTOMER_FK", Column: "CUSTOMER_ID", ReferencedTable: "SALES.CUSTOMERS", ReferencedColumn: "ID"}}) {
 			t.Fatalf("orders = %+v", orders)
 		}
 		if c := orders.Columns; len(c) != 3 || c[0].Type != "NUMBER(38,0)" || c[2].Type != "NUMBER(38,2)" || !c[0].Nullable {
@@ -493,6 +501,42 @@ func TestSnowflakeDiscover(t *testing.T) {
 		}
 		if len(d.Warnings) != 1 || !strings.Contains(d.Warnings[0], "3 tables have no cursor column, so every sync reads them in full on the warehouse, at most every 6 hours:") {
 			t.Fatalf("warnings = %v", d.Warnings)
+		}
+	})
+
+	// SHOW lists a key's columns in no promised order: each key comes in key
+	// order under its name, beside another into the same table, and unique
+	// keys over the tables read.
+	t.Run("puts composite and unique keys in key order", func(t *testing.T) {
+		f := newSnowflakeFake(t)
+		snowflakeShop(f)
+		f.tables["SALES.CUSTOMERS"].columns = append(f.tables["SALES.CUSTOMERS"].columns, sfColumn{"REGION", "TEXT", "text", 0})
+		f.tables["SALES.ORDERS"].columns = append(f.tables["SALES.ORDERS"].columns, sfColumn{"REGION", "TEXT", "text", 0}, sfColumn{"NAME", "TEXT", "text", 0})
+		f.imported = [][]string{
+			{"SALES", "CUSTOMERS", "NAME", "SALES", "ORDERS", "NAME", "ORDERS_CUSTOMER_FK", "2"},
+			{"SALES", "CUSTOMERS", "ID", "SALES", "ORDERS", "CUSTOMER_ID", "ORDERS_BY_ID_FK", "1"},
+			{"SALES", "CUSTOMERS", "REGION", "SALES", "ORDERS", "REGION", "ORDERS_CUSTOMER_FK", "1"},
+		}
+		f.unique = [][]string{
+			{"SALES", "CUSTOMERS", "NAME", "2", "CUSTOMERS_NAME_UQ"},
+			{"SALES", "CUSTOMERS", "REGION", "1", "CUSTOMERS_NAME_UQ"},
+			{"OTHER", "X", "ID", "1", "X_UQ"},
+		}
+		kind := snowflakeKindFor(t, f.serve(), Guard{AllowPrivate: true})
+		d, err := kind.Discover(ctx, snowflakeSource(t, kind, snowflakeSettings+`,"schemas":["SALES"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []ForeignKey{
+			{Constraint: "ORDERS_BY_ID_FK", Column: "CUSTOMER_ID", ReferencedTable: "SALES.CUSTOMERS", ReferencedColumn: "ID"},
+			{Constraint: "ORDERS_CUSTOMER_FK", Column: "REGION", ReferencedTable: "SALES.CUSTOMERS", ReferencedColumn: "REGION"},
+			{Constraint: "ORDERS_CUSTOMER_FK", Column: "NAME", ReferencedTable: "SALES.CUSTOMERS", ReferencedColumn: "NAME"},
+		}
+		if fks := findTable(t, d, "SALES.ORDERS").ForeignKeys; !slices.Equal(fks, want) {
+			t.Fatalf("orders foreign keys = %+v", fks)
+		}
+		if got := UniqueKeys(findTable(t, d, "SALES.CUSTOMERS").Columns); !reflect.DeepEqual(got, [][]string{{"REGION", "NAME"}}) {
+			t.Fatalf("customers unique keys = %v", got)
 		}
 	})
 

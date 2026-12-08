@@ -301,7 +301,7 @@ func TestEventsKind(t *testing.T) {
 		table := d.Tables[0]
 		want := []Column{{Name: "id", Type: "string"}, {Name: "received_at", Type: "string"}, {Name: "occurred_at", Type: "string", Nullable: true},
 			{Name: "amount", Type: "number", Nullable: true}, {Name: "note", Type: "null", Nullable: true}, {Name: "tags", Type: "array", Nullable: true}}
-		if table.Name != "events" || !table.Dense || !slices.Equal(table.PrimaryKey, []string{"id"}) || !slices.Equal(table.Columns, want) {
+		if table.Name != "events" || !table.Dense || !slices.Equal(table.PrimaryKey, []string{"id"}) || !reflect.DeepEqual(table.Columns, want) {
 			t.Fatalf("table = %+v", table)
 		}
 	})
@@ -385,7 +385,7 @@ func TestEventsChanges(t *testing.T) {
 		if got := changes.upserts["events"]; !slices.Equal(got, want) {
 			t.Fatalf("upserts = %q", got)
 		}
-		if got := changes.columns["events"]; !slices.Equal(got, eventColumns(src.schema)) || got[4] != (Column{Name: "y", Type: "string", Nullable: true}) {
+		if got := changes.columns["events"]; !reflect.DeepEqual(got, eventColumns(src.schema)) || !reflect.DeepEqual(got[4], Column{Name: "y", Type: "string", Nullable: true}) {
 			t.Fatalf("columns = %+v", got)
 		}
 	})
@@ -610,7 +610,7 @@ func TestEventsFullRead(t *testing.T) {
 		if string(cursor) != `{"seq":4}` || !slices.Equal(rows, want) {
 			t.Fatalf("cursor %s, rows %q", cursor, rows)
 		}
-		if !slices.Equal(table.Columns, eventColumns(src.schema)) || !table.Dense || !slices.Equal(table.PrimaryKey, []string{"id"}) {
+		if !reflect.DeepEqual(table.Columns, eventColumns(src.schema)) || !table.Dense || !slices.Equal(table.PrimaryKey, []string{"id"}) {
 			t.Fatalf("table = %+v", table)
 		}
 	})
