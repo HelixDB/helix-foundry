@@ -124,9 +124,9 @@ type documentStore interface {
 // Permanent ends the job; Budget ends it as budget_exhausted; anything else
 // is retried with backoff, and an Uncounted one (the database still building
 // an index, its only cause) gives its attempt back until indexWait after the
-// job began. A Busy one (the agent turned the call away before it started,
-// every one of its calls taken) did nothing: it gives its attempt back and
-// is retried after busyRetry. An Internal one (the agent's own error, gRPC
+// job began. A Busy one (the agent turned the call away before it started:
+// every one of its calls taken, or another job writing the database) did
+// nothing: it gives its attempt back and is retried after busyRetry. An Internal one (the agent's own error, gRPC
 // INTERNAL) is retried within ontologyagent.InternalAttempts attempts.
 type failure struct {
 	Message   string
@@ -261,7 +261,8 @@ const (
 	// of the Helix timeout; this only lets another gateway sync land.
 	startingRetry = 10 * time.Second
 	// busyRetry is how soon an attempt the agent turned away for being busy
-	// is tried again: a call of another job, or a draft, ends any moment.
+	// is tried again: a call of another job, or a draft, ends any moment, and
+	// a job this one preempted stops at its next lease renewal.
 	busyRetry = 10 * time.Second
 )
 
@@ -2691,8 +2692,11 @@ func (r *runner) recordDocument(ctx context.Context, job *model.FoundryGraphJob,
 // callFailure classifies a failed Ingest, Extract, DeleteLoad or Clues call,
 // whose stream sent an event before it failed when streamed. The agent's own
 // refusals come before any event: RESOURCE_EXHAUSTED then is the agent busy,
-// every one of its calls taken, which did nothing (Busy); after an event it
-// is a message past the client's limit, retried as any dropped stream. A
+// every one of its calls taken, and ABORTED another job writing the
+// ontology's database (one this job preempted, still running until it
+// finds its lease gone); either did nothing (Busy). After an event,
+// RESOURCE_EXHAUSTED is a message past the client's limit, retried as any
+// dropped stream, and ABORTED a counted retry. A
 // dropped stream or a deadline may get through on another attempt, and the
 // agent skips what is already stored or deleted. FAILED_PRECONDITION is
 // Extract on models the agent can't run (a provider it doesn't call, a model
@@ -2711,6 +2715,9 @@ func callFailure(what string, err error, streamed bool) error {
 	case codes.FailedPrecondition:
 		return permanent("the ontology agent can't run these models, so it can't "+what, err)
 	case codes.Aborted:
+		if !streamed {
+			return &failure{Message: "another job is writing this database; Helix will retry", Busy: true, Err: err}
+		}
 		return retry("another job is writing this database; Helix will retry", err)
 	case codes.ResourceExhausted:
 		if !streamed {

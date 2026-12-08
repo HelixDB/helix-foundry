@@ -24,8 +24,8 @@ var startingRetries = promauto.NewCounter(prometheus.CounterOpts{
 
 var busyRetries = promauto.NewCounter(prometheus.CounterOpts{
 	Name: "helix_foundry_graph_busy_retries_total",
-	Help: "Graph job attempts tried again soon, uncounted, because the ontology agent turned their call away " +
-		"(RESOURCE_EXHAUSTED before any event): every one of its calls was taken.",
+	Help: "Graph job attempts tried again soon, uncounted, because the ontology agent turned their call away before any event: " +
+		"every one of its calls was taken (RESOURCE_EXHAUSTED), or another job was writing the database (ABORTED).",
 })
 
 var loadDeletes = promauto.NewCounterVec(prometheus.CounterOpts{

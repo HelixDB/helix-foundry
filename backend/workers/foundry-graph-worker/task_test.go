@@ -2124,58 +2124,68 @@ func TestLoadOutcomes(t *testing.T) {
 		}
 	})
 
-	// An agent with every call taken turns a call away before it starts: the
-	// call did nothing, so whichever call it was, the attempt is given back
-	// and tried again in seconds, at any attempt, and a streak of indexes
-	// still building goes on. The same code after an event is a message past
-	// the client's limit, a counted retry like any dropped stream.
+	// An agent with every call taken turns a call away before it starts, as
+	// it does one of a job whose ontology's database another job writes (one
+	// it preempted, still running in another slot until it finds its lease
+	// gone): the call did nothing, so whichever call it was, the attempt is
+	// given back and tried again in seconds, at any attempt, and a streak of
+	// indexes still building goes on. The same codes after an event are a
+	// counted retry: a message past the client's limit, like any dropped
+	// stream, or a write that may have begun.
 	t.Run("retries a busy agent soon, uncounted", func(t *testing.T) {
-		busy := status.Error(codes.ResourceExhausted, "the agent is running as many calls as it allows")
 		since := time.Date(2026, 10, 18, 11, 0, 0, 0, time.UTC)
-		for name, tc := range map[string]struct {
-			job   func() *model.FoundryGraphJob
-			setup func(*harness)
-		}{
-			"ingest": {loadJob, func(h *harness) {
-				h.agent.ingest = func(string, agentv1.Agent_IngestServer) error { return busy }
-			}},
-			"extract": {extractJob, func(h *harness) {
-				h.agent.extract = func(string, agentv1.Agent_ExtractServer) error { return busy }
-			}},
-			"delete load": {deleteJob, func(h *harness) {
-				h.agent.deleteLoad = func(string, agentv1.Agent_DeleteLoadServer) error { return busy }
-			}},
+		for code, says := range map[codes.Code][2]string{
+			codes.ResourceExhausted: {"the ontology agent is busy; Helix will retry", "the ontology agent is unavailable; Helix will retry"},
+			codes.Aborted:           {"another job is writing this database; Helix will retry", "another job is writing this database; Helix will retry"},
 		} {
-			t.Run(name, func(t *testing.T) {
+			busy := status.Error(code, "turned away")
+			for name, tc := range map[string]struct {
+				job   func() *model.FoundryGraphJob
+				setup func(*harness)
+			}{
+				"ingest": {loadJob, func(h *harness) {
+					h.agent.ingest = func(string, agentv1.Agent_IngestServer) error { return busy }
+				}},
+				"extract": {extractJob, func(h *harness) {
+					h.agent.extract = func(string, agentv1.Agent_ExtractServer) error { return busy }
+				}},
+				"delete load": {deleteJob, func(h *harness) {
+					h.agent.deleteLoad = func(string, agentv1.Agent_DeleteLoadServer) error { return busy }
+				}},
+			} {
+				t.Run(code.String()+"/"+name, func(t *testing.T) {
+					h := newHarness(t)
+					tc.setup(h)
+					job := tc.job()
+					job.Attempts, job.IndexesPendingSince = h.task.cfg.MaxAttempts, &since
+					before := testutil.ToFloat64(busyRetries)
+					outcome := h.run(t, job)
+					if want := h.task.now().Add(busyRetry); outcome.RetryAt == nil || !outcome.RetryAt.Equal(want) || !outcome.Uncounted ||
+						outcome.Status != "" || outcome.Error != says[0] ||
+						outcome.IndexesPendingSince == nil || !outcome.IndexesPendingSince.Equal(since) {
+						t.Fatalf("outcome = %+v", outcome)
+					}
+					if got := testutil.ToFloat64(busyRetries) - before; got != 1 {
+						t.Fatalf("busy retries counted %v", got)
+					}
+				})
+			}
+			t.Run(code.String()+"/after an event", func(t *testing.T) {
 				h := newHarness(t)
-				tc.setup(h)
-				job := tc.job()
-				job.Attempts, job.IndexesPendingSince = h.task.cfg.MaxAttempts, &since
-				before := testutil.ToFloat64(busyRetries)
-				outcome := h.run(t, job)
-				if want := h.task.now().Add(busyRetry); outcome.RetryAt == nil || !outcome.RetryAt.Equal(want) || !outcome.Uncounted ||
-					outcome.Status != "" || outcome.Error != "the ontology agent is busy; Helix will retry" ||
-					outcome.IndexesPendingSince == nil || !outcome.IndexesPendingSince.Equal(since) {
-					t.Fatalf("outcome = %+v", outcome)
+				h.agent.ingest = func(_ string, stream agentv1.Agent_IngestServer) error {
+					if err := ingestEvents(stream, []string{`{"event":"ingest_started","contract_version":"4.27.0"}`}, ""); err != nil {
+						return err
+					}
+					return busy
 				}
-				if got := testutil.ToFloat64(busyRetries) - before; got != 1 {
-					t.Fatalf("busy retries counted %v", got)
+				job := loadJob()
+				job.Attempts = 2
+				outcome := h.run(t, job)
+				if want := h.task.now().Add(2 * h.task.cfg.RetryBackoff); outcome.RetryAt == nil || !outcome.RetryAt.Equal(want) || outcome.Uncounted ||
+					outcome.Error != says[1] {
+					t.Fatalf("outcome = %+v, want a counted retry", outcome)
 				}
 			})
-		}
-		h := newHarness(t)
-		h.agent.ingest = func(_ string, stream agentv1.Agent_IngestServer) error {
-			if err := ingestEvents(stream, []string{`{"event":"ingest_started","contract_version":"4.27.0"}`}, ""); err != nil {
-				return err
-			}
-			return busy
-		}
-		job := loadJob()
-		job.Attempts = 2
-		outcome := h.run(t, job)
-		if want := h.task.now().Add(2 * h.task.cfg.RetryBackoff); outcome.RetryAt == nil || !outcome.RetryAt.Equal(want) || outcome.Uncounted ||
-			outcome.Error != "the ontology agent is unavailable; Helix will retry" {
-			t.Fatalf("outcome = %+v, want a counted retry", outcome)
 		}
 	})
 
