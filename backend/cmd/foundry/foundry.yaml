@@ -87,6 +87,10 @@ foundry:
   ontology:
     http: { listen: "127.0.0.1:8098" }
     timeout: "45m"
+    # Two drafts at once, each one of the agent's two turns
+    # (--max-concurrent-turns in local/compose.yaml): an install with
+    # several ontologies doesn't wait out one long draft for the next.
+    concurrency: 2
     agent:
       limits:
         max_usd: 10

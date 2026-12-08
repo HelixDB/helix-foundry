@@ -1,0 +1,204 @@
+package ontologyagent
+
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/helixdb/helix-foundry/backend/store/model"
+)
+
+const (
+	// MaxContinues is how many times a generation continues turns that
+	// stopped short of a finished draft before it stores what it has.
+	MaxContinues = 2
+	// ProgressEvery is how often a running turn's progress is written.
+	ProgressEvery = 5 * time.Second
+	// modelContinueWait is how long a continue after a model failure that
+	// passes with time waits, for a rate limit to lift.
+	modelContinueWait = time.Minute
+	// softCap is the share of a cap at which the agent tells the model to
+	// wrap up (the engine's driver::SOFT_CAP), and wrapUpSteps the model
+	// calls left at which it does whatever else (harness WRAP_UP_STEPS).
+	softCap     = 0.8
+	wrapUpSteps = 4
+)
+
+// The agent's warnings that say why a turn ended budget_exhausted short of
+// its caps, by their start (the engine's harness writes them).
+const (
+	contextWarning = "the conversation is too long for the model"
+	pendingWarning = "Rule or constraint evidence is still pending"
+)
+
+// toolPhases are the phases the agent's tools stand for. A tool this table
+// doesn't know leaves the phase as it was.
+var toolPhases = map[string]model.OntologyGenerationPhase{
+	"list_sources": model.GenerationReading, "describe": model.GenerationReading, "sample_rows": model.GenerationReading,
+	"profile_columns": model.GenerationReading, "read_text": model.GenerationReading, "search_text": model.GenerationReading,
+	"check_key": model.GenerationCheckingKeys, "check_join": model.GenerationCheckingKeys,
+	"get_draft": model.GenerationWriting, "put_items": model.GenerationWriting, "remove_items": model.GenerationWriting,
+	"dry_run": model.GenerationDryRun, "preview_extraction": model.GenerationPreviewing, "evaluate": model.GenerationEvaluating,
+	"check_draft": model.GenerationChecking, "finish": model.GenerationFinishing, "ask_user": model.GenerationFinishing,
+}
+
+// tableTools read a table, naming it by its source id in their arguments'
+// summary (check_join names two).
+var tableTools = []string{"describe", "sample_rows", "profile_columns", "check_key", "check_join"}
+
+// Progress summarizes one turn's events as the generation's progress: its
+// steps and spend added to what the turns before spent (Resume), against
+// the generation's caps; its time against the turn's own cap; the tables it
+// read. Not safe for concurrent use: the turn's events arrive in order.
+type Progress struct {
+	// limits are the generation's caps, and turn the turn's: the
+	// generation's less what the turns before spent.
+	limits, turn Limits
+	before       model.OntologyGenerationResume
+	continues    int
+	tables, read map[string]bool
+	phase        model.OntologyGenerationPhase
+	started      time.Time
+	steps        uint32
+	usd          float64
+	// warnings are the agent's warnings that say why a turn stopped short.
+	contextTooLong, pending bool
+}
+
+// NewProgress is the progress of a generation's next turn under limits over
+// tables, the table sources' ids, carrying on from before (nil for a turn
+// from the brief or from answers) after continues continues.
+func NewProgress(limits Limits, tables []string, before *model.OntologyGenerationResume, continues int) *Progress {
+	p := &Progress{limits: limits, turn: limits, continues: continues, read: map[string]bool{}, phase: model.GenerationPreparing}
+	if before != nil {
+		p.before = *before
+		p.turn.MaxUSD = max(limits.MaxUSD-before.USD, 0)
+		p.turn.MaxSteps = limits.MaxSteps - min(before.Steps, limits.MaxSteps)
+	}
+	for _, id := range p.before.Read {
+		p.read[id] = true
+	}
+	p.SetTables(tables)
+	return p
+}
+
+// SetTables replaces the tables the generation drafts from with those its
+// turn reads, the table sources' ids: those still synced or uploaded.
+func (p *Progress) SetTables(tables []string) {
+	p.tables = map[string]bool{}
+	for _, id := range tables {
+		p.tables[id] = true
+	}
+	maps.DeleteFunc(p.read, func(id string, _ bool) bool { return !p.tables[id] })
+}
+
+// Ended takes the spend the turn's result reports, which is final.
+func (p *Progress) Ended(usage Usage) { p.usd = usage.USD }
+
+// TurnLimits are the turn's caps: the generation's less what the turns
+// before spent; the time cap is each turn's own.
+func (p *Progress) TurnLimits() Limits { return p.turn }
+
+// Start marks the turn's call as started at now.
+func (p *Progress) Start(now time.Time) { p.started = now }
+
+// Event takes one line of the turn's stream: a tool call sets the phase and
+// the tables read, a usage the turn's steps (one usage a model call) and
+// spend, a warning why it may stop short. Lines it doesn't read are skipped.
+func (p *Progress) Event(e json.RawMessage) {
+	var line struct {
+		Event string `json:"event"`
+		Name  string `json:"name"`
+		Args  string `json:"args_summary"`
+		Text  string `json:"text"`
+		Usage *Usage `json:"usage"`
+	}
+	if json.Unmarshal(e, &line) != nil {
+		return
+	}
+	switch line.Event {
+	case "tool_call":
+		if phase, ok := toolPhases[line.Name]; ok {
+			p.phase = phase
+		}
+		if slices.Contains(tableTools, line.Name) {
+			for _, word := range strings.Fields(line.Args) {
+				if p.tables[word] {
+					p.read[word] = true
+				}
+			}
+		}
+	case "usage":
+		if line.Usage != nil {
+			p.steps++
+			p.usd = line.Usage.USD
+		}
+	case "warning":
+		p.contextTooLong = p.contextTooLong || strings.HasPrefix(line.Text, contextWarning)
+		p.pending = p.pending || strings.HasPrefix(line.Text, pendingWarning)
+	}
+}
+
+// View is the progress at now, without where to resume (Resume is the
+// attempt's end's to say). The turn is wrapping up once it is near a cap,
+// as the agent judges it: within softCap of its spend or time, within two
+// model calls of its steps, or wrapUpSteps calls left.
+func (p *Progress) View(now time.Time) model.OntologyGenerationProgress {
+	var elapsed time.Duration
+	if !p.started.IsZero() {
+		elapsed = max(now.Sub(p.started), 0)
+	}
+	running := !p.started.IsZero()
+	return model.OntologyGenerationProgress{
+		Phase: p.phase, Steps: p.before.Steps + p.steps, MaxSteps: p.limits.MaxSteps, USD: p.before.USD + p.usd, MaxUSD: p.limits.MaxUSD,
+		ElapsedSecs: uint64(elapsed / time.Second), MaxWallSecs: p.limits.MaxWallSecs, TablesRead: len(p.read), Tables: len(p.tables),
+		Continues: p.continues, MaxContinues: MaxContinues, UpdatedAt: now.UTC(),
+		WrappingUp: running && (p.steps+2 >= p.turn.MaxSteps || p.turn.MaxSteps-min(p.steps, p.turn.MaxSteps) <= wrapUpSteps ||
+			p.usd >= p.turn.MaxUSD*softCap || elapsed.Seconds() >= float64(p.turn.MaxWallSecs)*softCap),
+	}
+}
+
+// Stop is why a turn that ended budget_exhausted, having spent usage,
+// stopped: a conversation too long for the model, then its spending cap,
+// its steps, rule evidence still pending, else its time.
+func (p *Progress) Stop(usage Usage) model.OntologyGenerationStop {
+	switch {
+	case p.contextTooLong:
+		return model.GenerationStopContext
+	case usage.USD >= p.turn.MaxUSD:
+		return model.GenerationStopUSD
+	case p.steps >= p.turn.MaxSteps:
+		return model.GenerationStopSteps
+	case p.pending:
+		return model.GenerationStopPending
+	}
+	return model.GenerationStopWall
+}
+
+// Continues reports whether a turn that stopped with stop is continued: not
+// at the spending cap, within MaxContinues, and with a tenth of the
+// generation's spend and steps left for the next turn.
+func (p *Progress) Continues(stop model.OntologyGenerationStop) bool {
+	view := p.View(p.started)
+	return stop != model.GenerationStopUSD && p.continues < MaxContinues &&
+		p.limits.MaxUSD-view.USD >= p.limits.MaxUSD/10 && view.Steps+p.limits.MaxSteps/10 <= p.limits.MaxSteps
+}
+
+// Stopped is the progress at now of a turn that stopped with stop at draft
+// revision rev: where it resumes from (what every turn so far spent and
+// read), counted as one more continue when continued.
+func (p *Progress) Stopped(now time.Time, stop model.OntologyGenerationStop, rev uint64, continued bool) model.OntologyGenerationProgress {
+	view := p.View(now)
+	view.Stopped, view.WrappingUp = stop, false
+	if continued {
+		view.Continues++
+	}
+	read := slices.Sorted(maps.Keys(p.read))
+	if read == nil {
+		read = []string{}
+	}
+	view.Resume = &model.OntologyGenerationResume{DraftRev: rev, Steps: view.Steps, USD: view.USD, Read: read}
+	return view
+}

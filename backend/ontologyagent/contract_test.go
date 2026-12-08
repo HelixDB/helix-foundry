@@ -81,6 +81,7 @@ func TestContract(t *testing.T) {
 			"answers": {Feedback{DraftRev: 3, Answers: []agentquestion.Answer{{QuestionID: "q1", Text: "Yes"}, {QuestionID: "q2", Options: []string{"Monthly", "Yearly"}, Text: "and weekly"},
 				{QuestionID: "q3", Left: true}}}, state},
 			"no answers": {Feedback{DraftRev: 3}, state},
+			"a continue": {Continue{DraftRev: 3}, state},
 		} {
 			body, err := json.Marshal(TurnRequest{
 				SessionID: "01GEN", RequestID: "01GEN", State: turn.state, Sources: sources, Input: turn.input,

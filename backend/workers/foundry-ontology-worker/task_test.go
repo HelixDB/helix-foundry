@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -45,6 +46,8 @@ type queue struct {
 	answerErr error
 	// askedBefore is the time the last listing of overdue ones was cut at.
 	askedBefore time.Time
+	// progress is what each generation's attempts reported, in order.
+	progress map[string][]model.OntologyGenerationProgress
 }
 
 func (q *queue) ListOntologyGenerationsAskedBefore(_ context.Context, asked time.Time, limit int) ([]*model.OntologyGeneration, error) {
@@ -85,15 +88,30 @@ func (q *queue) SumFoundryGraphJobSpend(_ context.Context, _ string, since time.
 	return q.spent, q.spendErr
 }
 
-func (q *queue) ClaimOntologyGeneration(context.Context, string, time.Duration) (*model.OntologyGeneration, error) {
+// ClaimOntologyGeneration hands out the lane's first pending generation:
+// revisions in theirs, drafts in the other.
+func (q *queue) ClaimOntologyGeneration(_ context.Context, _ string, _ time.Duration, lane model.OntologyGenerationLane) (*model.OntologyGeneration, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if len(q.pending) == 0 {
+	i := slices.IndexFunc(q.pending, func(gen *model.OntologyGeneration) bool {
+		return (gen.Input.Revise != nil) == (lane == model.OntologyRevisionLane)
+	})
+	if i < 0 {
 		return nil, nil
 	}
-	next := q.pending[0]
-	q.pending = q.pending[1:]
+	next := q.pending[i]
+	q.pending = slices.Delete(q.pending, i, i+1)
 	return next, nil
+}
+
+func (q *queue) SetOntologyGenerationProgress(_ context.Context, id, _ string, p model.OntologyGenerationProgress) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.progress == nil {
+		q.progress = map[string][]model.OntologyGenerationProgress{}
+	}
+	q.progress[id] = append(q.progress[id], p)
+	return nil
 }
 
 func (q *queue) RenewOntologyGenerationLease(context.Context, string, string, time.Duration) error {
@@ -115,15 +133,24 @@ func (q *queue) FinishOntologyGeneration(_ context.Context, id, _ string, outcom
 
 type generatorFunc func(ctx context.Context, gen *model.OntologyGeneration) (ontologygen.Result, error)
 
-func (f generatorFunc) Run(ctx context.Context, gen *model.OntologyGeneration) (ontologygen.Result, error) {
+func (f generatorFunc) Run(ctx context.Context, gen *model.OntologyGeneration, report ontologyagent.Report) (ontologygen.Result, error) {
+	report(ctx, model.OntologyGenerationProgress{Phase: model.GenerationPreparing})
 	return f(ctx, gen)
+}
+
+// settle drains until nothing is left to claim, waiting out every attempt
+// it started.
+func (t *Task) settle(ctx context.Context) {
+	for t.running.Wait(); t.drain(ctx); t.running.Wait() {
+	}
 }
 
 var now = time.Date(2026, time.October, 17, 12, 0, 0, 0, time.UTC)
 
 func newTask(q *queue, g generatorFunc) *Task {
+	cfg := config.OntologyConfig{Lease: 30 * time.Millisecond, Timeout: time.Minute, MaxAttempts: 3, AnswerDays: 7, MaxQuestionRounds: 3, Concurrency: 1}
 	return &Task{
-		cfg:   config.OntologyConfig{Lease: 30 * time.Millisecond, Timeout: time.Minute, MaxAttempts: 3, AnswerDays: 7, MaxQuestionRounds: 3},
+		cfg: cfg, lanes: lanes(cfg),
 		graph: config.GraphConfig{MonthlyUSD: 100, MaxJobUSD: 20},
 		queue: q, generator: g, workerID: "worker-1", now: func() time.Time { return now },
 	}
@@ -150,7 +177,7 @@ func TestFoundryOntologyWorker(t *testing.T) {
 			Input: model.OntologyGenerationInput{LoadWhenReady: true}})
 		newTask(q, func(context.Context, *model.OntologyGeneration) (ontologygen.Result, error) {
 			return ontologygen.Result{Format: model.OntologyFormatAgentBundle, Asked: asked, Model: "claude-opus-5-5", InputTokens: 900}, nil
-		}).drain(context.Background())
+		}).settle(context.Background())
 		got := q.outcomes["g1"]
 		if got.Status != model.OntologyGenerationNeedsInput || got.Asked != asked || got.Result != nil || got.Load != nil || got.RetryAt != nil ||
 			got.InputTokens != 900 {
@@ -168,7 +195,7 @@ func TestFoundryOntologyWorker(t *testing.T) {
 				Questions: &model.OntologyQuestions{Round: round, DraftRev: 8, Answers: []agentquestion.Answer{{QuestionID: "q8", Text: "Yes"}}}})
 			newTask(q, func(context.Context, *model.OntologyGeneration) (ontologygen.Result, error) {
 				return ontologygen.Result{Asked: asked, InputTokens: 50}, nil
-			}).drain(context.Background())
+			}).settle(context.Background())
 			got := q.outcomes["g1"]
 			if got.Status != want || got.InputTokens != 50 || (want == model.OntologyGenerationFailed) != (got.Asked == nil) {
 				t.Fatalf("round %d: outcome = %+v", round, got)
@@ -189,7 +216,7 @@ func TestFoundryOntologyWorker(t *testing.T) {
 		}
 		q := newQueue()
 		q.waiting = []*model.OntologyGeneration{overdue("g-old", now.Add(-8*24*time.Hour)), overdue("g-new", now.Add(-time.Hour))}
-		newTask(q, spent(nil)).drain(context.Background())
+		newTask(q, spent(nil)).settle(context.Background())
 		if !q.askedBefore.Equal(now.Add(-7 * 24 * time.Hour)) {
 			t.Fatalf("listed those asked before %s", q.askedBefore)
 		}
@@ -204,7 +231,7 @@ func TestFoundryOntologyWorker(t *testing.T) {
 		for _, err := range []error{store.ErrNotFound, errors.New("db down")} {
 			q := newQueue(&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: 1})
 			q.waiting, q.answerErr = []*model.OntologyGeneration{overdue("g-old", now.Add(-8*24*time.Hour))}, err
-			newTask(q, spent(nil)).drain(context.Background())
+			newTask(q, spent(nil)).settle(context.Background())
 			if q.outcomes["g1"].Status != model.OntologyGenerationSucceeded {
 				t.Fatalf("%v: due generations still run, got %+v", err, q.outcomes)
 			}
@@ -215,7 +242,7 @@ func TestFoundryOntologyWorker(t *testing.T) {
 	t.Run("stores the draft of a successful generation", func(t *testing.T) {
 		user := "user-1"
 		q := newQueue(&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: 1, RequestedByUserID: &user})
-		newTask(q, spent(nil)).drain(context.Background())
+		newTask(q, spent(nil)).settle(context.Background())
 		got := q.outcomes["g1"]
 		v := got.Result
 		if got.Status != model.OntologyGenerationSucceeded || v == nil || v.Source != model.OntologySourceGenerated ||
@@ -234,7 +261,7 @@ func TestFoundryOntologyWorker(t *testing.T) {
 			&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: 1,
 				Input: model.OntologyGenerationInput{DocumentSetIDs: []string{"set-a", "set-b"}}},
 			&model.OntologyGeneration{ID: "g2", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: 1})
-		newTask(q, spent(nil)).drain(context.Background())
+		newTask(q, spent(nil)).settle(context.Background())
 		if v := q.outcomes["g1"].Result; v == nil || v.DocumentSetIDs == nil || strings.Join(*v.DocumentSetIDs, ",") != "set-a,set-b" {
 			t.Fatalf("version = %+v", v)
 		}
@@ -247,14 +274,14 @@ func TestFoundryOntologyWorker(t *testing.T) {
 		q := newQueue(&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", Attempts: 1})
 		newTask(q, func(context.Context, *model.OntologyGeneration) (ontologygen.Result, error) {
 			return ontologygen.Result{Format: model.OntologyFormatAgentBundle, Definition: []byte(`{"format":"agent_bundle"}`)}, nil
-		}).drain(context.Background())
+		}).settle(context.Background())
 		if v := q.outcomes["g1"].Result; v == nil || v.Format != model.OntologyFormatAgentBundle || string(v.Definition) != `{"format":"agent_bundle"}` {
 			t.Fatalf("version = %+v", v)
 		}
 	})
 	t.Run("retries a transient failure with backoff and keeps its tokens", func(t *testing.T) {
 		q := newQueue(&model.OntologyGeneration{ID: "g1", Attempts: 2})
-		newTask(q, spent(&ontologygen.Failure{Message: "Claude is unavailable; Helix will retry"})).drain(context.Background())
+		newTask(q, spent(&ontologygen.Failure{Message: "Claude is unavailable; Helix will retry"})).settle(context.Background())
 		got := q.outcomes["g1"]
 		if got.RetryAt == nil || !got.RetryAt.Equal(now.Add(2*time.Minute)) || got.Result != nil || got.InputTokens != 900 {
 			t.Fatalf("outcome = %+v", got)
@@ -262,7 +289,7 @@ func TestFoundryOntologyWorker(t *testing.T) {
 	})
 	t.Run("fails a permanent failure at once", func(t *testing.T) {
 		q := newQueue(&model.OntologyGeneration{ID: "g1", Attempts: 1})
-		newTask(q, spent(&ontologygen.Failure{Message: "the generated ontology is not valid", Permanent: true})).drain(context.Background())
+		newTask(q, spent(&ontologygen.Failure{Message: "the generated ontology is not valid", Permanent: true})).settle(context.Background())
 		got := q.outcomes["g1"]
 		if got.Status != model.OntologyGenerationFailed || got.RetryAt != nil || got.Error != "the generated ontology is not valid" {
 			t.Fatalf("outcome = %+v", got)
@@ -270,7 +297,7 @@ func TestFoundryOntologyWorker(t *testing.T) {
 	})
 	t.Run("gives up after the last attempt", func(t *testing.T) {
 		q := newQueue(&model.OntologyGeneration{ID: "g1", Attempts: 3})
-		newTask(q, spent(errors.New("boom"))).drain(context.Background())
+		newTask(q, spent(errors.New("boom"))).settle(context.Background())
 		got := q.outcomes["g1"]
 		if got.Status != model.OntologyGenerationFailed || !strings.Contains(got.Error, "gave up after 3 attempts") {
 			t.Fatalf("outcome = %+v", got)
@@ -304,7 +331,7 @@ func TestFoundryOntologyWorker(t *testing.T) {
 			task := newTask(q, spent(tc.err))
 			task.cfg.MaxAttempts = tc.maxAttempts
 			var logs bytes.Buffer
-			task.drain(log.Into(context.Background(), slog.New(slog.NewJSONHandler(&logs, nil))))
+			task.settle(log.Into(context.Background(), slog.New(slog.NewJSONHandler(&logs, nil))))
 			got := q.outcomes["g1"]
 			if got.Error != tc.says || (got.RetryAt != nil) != tc.retried || (got.Status == model.OntologyGenerationFailed) == tc.retried ||
 				strings.Contains(got.Error, description) || strings.Contains(got.Error, "panic") {
@@ -329,7 +356,7 @@ func TestFoundryOntologyWorker(t *testing.T) {
 			newTask(q, func(context.Context, *model.OntologyGeneration) (ontologygen.Result, error) {
 				ran = true
 				return ontologygen.Result{Format: model.OntologyFormatFoundryV1, Definition: []byte(`{"entities":[]}`)}, nil
-			}).drain(context.Background())
+			}).settle(context.Background())
 			got := q.outcomes["g1"]
 			if ran != tc.runs {
 				t.Fatalf("attempt %d of 3: ran = %v", tc.attempt, ran)
@@ -347,7 +374,7 @@ func TestFoundryOntologyWorker(t *testing.T) {
 		newTask(q, func(ctx context.Context, _ *model.OntologyGeneration) (ontologygen.Result, error) {
 			<-ctx.Done()
 			return ontologygen.Result{}, ctx.Err()
-		}).drain(context.Background())
+		}).settle(context.Background())
 		if q.renewals == 0 {
 			t.Fatal("lease was never renewed")
 		}
@@ -375,7 +402,7 @@ func TestFoundryOntologyWorkerFirstDraft(t *testing.T) {
 	t.Run("loads a finished draft the month has room for", func(t *testing.T) {
 		q := newQueue(first())
 		q.spent = 99_999_999
-		newTask(q, drafted("done", 3)).drain(context.Background())
+		newTask(q, drafted("done", 3)).settle(context.Background())
 		got := q.outcomes["g1"]
 		v, load := got.Result, got.Load
 		if got.Status != model.OntologyGenerationSucceeded || v == nil || load == nil {
@@ -409,7 +436,7 @@ func TestFoundryOntologyWorkerFirstDraft(t *testing.T) {
 		t.Run("leaves for review "+name, func(t *testing.T) {
 			q := newQueue(first())
 			q.spent, q.spendErr = c.spent, c.spendErr
-			newTask(q, c.gen).drain(context.Background())
+			newTask(q, c.gen).settle(context.Background())
 			got := q.outcomes["g1"]
 			if got.Status != model.OntologyGenerationSucceeded || got.Result == nil || got.Load != nil {
 				t.Fatalf("outcome = %+v", got)
@@ -420,12 +447,12 @@ func TestFoundryOntologyWorkerFirstDraft(t *testing.T) {
 		plain := first()
 		plain.Input.LoadWhenReady = false
 		q := newQueue(plain)
-		newTask(q, drafted("done", 3)).drain(context.Background())
+		newTask(q, drafted("done", 3)).settle(context.Background())
 		if got := q.outcomes["g1"]; got.Result == nil || got.Load != nil {
 			t.Fatalf("outcome = %+v", got)
 		}
 		q = newQueue(first())
-		newTask(q, spent(&ontologygen.Failure{Message: "the generated ontology is not valid", Permanent: true})).drain(context.Background())
+		newTask(q, spent(&ontologygen.Failure{Message: "the generated ontology is not valid", Permanent: true})).settle(context.Background())
 		if got := q.outcomes["g1"]; got.Status != model.OntologyGenerationFailed || got.Load != nil {
 			t.Fatalf("outcome = %+v", got)
 		}
@@ -456,7 +483,7 @@ func TestFoundryOntologyWorkerSample(t *testing.T) {
 	// The sample's draft is stored at once, naming the connector's tables.
 	t.Run("stores the sample's draft for its tables, with no model", func(t *testing.T) {
 		q := newQueue(sampleGeneration(sample.Tables...))
-		newTask(q, never).drain(context.Background())
+		newTask(q, never).settle(context.Background())
 		got := q.outcomes["g1"]
 		v := got.Result
 		if got.Status != model.OntologyGenerationSucceeded || v == nil || v.Format != model.OntologyFormatAgentBundle ||
@@ -474,7 +501,7 @@ func TestFoundryOntologyWorkerSample(t *testing.T) {
 	// A table the generation didn't record fails the sample for good.
 	t.Run("fails a sample missing a table, for good", func(t *testing.T) {
 		q := newQueue(sampleGeneration("accounts", "contacts"))
-		newTask(q, never).drain(context.Background())
+		newTask(q, never).settle(context.Background())
 		got := q.outcomes["g1"]
 		if got.Status != model.OntologyGenerationFailed || got.RetryAt != nil || got.Error != "the sample's database is missing a table: add the sample again" {
 			t.Fatalf("outcome = %+v", got)
@@ -503,5 +530,116 @@ func TestFoundryOntologyWorkerGenerator(t *testing.T) {
 	cfg.Foundry.AI.Default = config.AIDefault{}
 	if _, err := New(Deps{Cfg: &cfg, DB: store.Unimplemented{}, Databases: noDatabases{}}); err == nil {
 		t.Fatal("a worker started without Helix's Claude")
+	}
+}
+
+// A turn that stopped short and may go on is queued again with its state,
+// after the generator's wait, its attempts starting again; a stopped-early
+// draft is stored and keeps its state for a later continue; a busy agent's
+// attempt is given back and retried in seconds, even on the last one.
+func TestFoundryOntologyWorkerContinues(t *testing.T) {
+	state := []byte(`{"draft":{"rev":4}}`)
+	stopped := &model.OntologyGenerationProgress{Phase: model.GenerationWriting, Steps: 199, MaxSteps: 200, Continues: 1, MaxContinues: 2,
+		Stopped: model.GenerationStopWall, Resume: &model.OntologyGenerationResume{DraftRev: 4, Steps: 199}}
+	for name, tc := range map[string]struct {
+		result ontologygen.Result
+		err    error
+		check  func(model.OntologyGenerationOutcome) bool
+	}{
+		"a turn that stopped short continues": {
+			result: ontologygen.Result{State: state, Progress: stopped, ContinueAfter: time.Minute, InputTokens: 900},
+			check: func(got model.OntologyGenerationOutcome) bool {
+				return got.RetryAt != nil && got.RetryAt.Equal(now.Add(time.Minute)) && string(got.State) == string(state) &&
+					got.Progress == stopped && got.Status == "" && got.Result == nil && got.Error == "" && got.InputTokens == 900
+			},
+		},
+		"a stopped-early draft keeps its state": {
+			result: ontologygen.Result{Format: model.OntologyFormatAgentBundle, Definition: []byte(`{}`), State: state, Progress: stopped},
+			check: func(got model.OntologyGenerationOutcome) bool {
+				return got.Status == model.OntologyGenerationSucceeded && got.Result != nil && string(got.State) == string(state) &&
+					got.Progress == stopped && got.RetryAt == nil
+			},
+		},
+		"a busy agent is retried uncounted": {
+			err: &ontologygen.Failure{Message: "the ontology agent is busy; Helix will retry", Uncounted: true},
+			check: func(got model.OntologyGenerationOutcome) bool {
+				return got.RetryAt != nil && got.RetryAt.Equal(now.Add(busyRetry)) && got.Uncounted && got.Status == "" &&
+					got.Error == "the ontology agent is busy; Helix will retry" && got.State == nil
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := newQueue(&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: 3})
+			newTask(q, func(context.Context, *model.OntologyGeneration) (ontologygen.Result, error) { return tc.result, tc.err }).
+				settle(context.Background())
+			if got := q.outcomes["g1"]; !tc.check(got) {
+				t.Fatalf("outcome = %+v", got)
+			}
+			// What the generator reported while it ran is the generation's.
+			if p := q.progress["g1"]; len(p) != 1 || p[0].Phase != model.GenerationPreparing {
+				t.Fatalf("progress = %+v", p)
+			}
+		})
+	}
+}
+
+// Drafts take foundry.ontology.concurrency slots; revisions run in a lane
+// of their own, so an edit's preview never waits behind a long draft.
+func TestFoundryOntologyWorkerLanes(t *testing.T) {
+	draft := func(id string) *model.OntologyGeneration {
+		return &model.OntologyGeneration{ID: id, WorkspaceID: "ws-1", OntologyID: "ont-" + id, Attempts: 1}
+	}
+	revision := &model.OntologyGeneration{ID: "rev", WorkspaceID: "ws-1", OntologyID: "ont-r", Attempts: 1,
+		Input: model.OntologyGenerationInput{Revise: &model.OntologyRevision{DryRun: true}}}
+
+	for _, concurrency := range []int{1, 2} {
+		t.Run(fmt.Sprintf("%d at once", concurrency), func(t *testing.T) {
+			q := newQueue(draft("d1"), draft("d2"), draft("d3"), revision)
+			release := make(chan struct{})
+			started := make(chan string, 3)
+			task := newTask(q, func(_ context.Context, gen *model.OntologyGeneration) (ontologygen.Result, error) {
+				started <- gen.ID
+				<-release
+				return ontologygen.Result{Format: model.OntologyFormatFoundryV1, Definition: []byte(`{"entities":[]}`)}, nil
+			})
+			task.cfg.Concurrency = concurrency
+			task.lanes = lanes(task.cfg)
+			// One tick fills every free slot, and the revision's lane with
+			// the drafts' full.
+			if !task.drain(context.Background()) {
+				t.Fatal("claimed nothing")
+			}
+			for range concurrency {
+				<-started
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				q.mu.Lock()
+				_, revised := q.outcomes["rev"]
+				q.mu.Unlock()
+				if revised {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the revision waited behind the drafts")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			// No free draft slot: a second tick claims nothing.
+			if task.drain(context.Background()) {
+				t.Fatal("claimed past the slots")
+			}
+			q.mu.Lock()
+			left := len(q.pending)
+			q.mu.Unlock()
+			if left != 3-concurrency {
+				t.Fatalf("%d drafts left, want %d", left, 3-concurrency)
+			}
+			close(release)
+			task.settle(context.Background())
+			if len(q.outcomes) != 4 {
+				t.Fatalf("outcomes = %+v", q.outcomes)
+			}
+		})
 	}
 }
