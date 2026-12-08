@@ -1068,9 +1068,9 @@ describe("testing and creating", () => {
       owners: "id",
       pipelines: "object_type+pipeline_id",
       pipeline_stages: "object_type+pipeline_id+stage_id",
-      contact_companies: "contact_id+company_id+type_id",
-      company_companies: "company_id+associated_company_id+type_id",
-      note_deals: "note_id+deal_id+type_id",
+      contact_companies: "contact_id+company_id+category+type_id",
+      company_companies: "company_id+associated_company_id+category+type_id",
+      note_deals: "note_id+deal_id+category+type_id",
     });
     expect(links(all, "contacts")).toEqual(["hubspot_owner_id>owners.id"]);
     expect(links(all, "line_items")).toEqual(["hs_product_id>products.id"]);

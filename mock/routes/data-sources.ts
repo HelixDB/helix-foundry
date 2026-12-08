@@ -2626,7 +2626,7 @@ const hubspotPairTables = hubspotPairs.map(([from, to]) => {
     to: t,
     object: object(
       `${f.singular}_${to}`,
-      [fromCol, toCol, "type_id"],
+      [fromCol, toCol, "category", "type_id"],
       [fromCol, toCol, "type_id", "category", "label"],
       from === to ? 4 : Math.min(f.rows, t.rows) * 2,
     ),

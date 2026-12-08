@@ -141,7 +141,8 @@ func TestHubSpotChanges(t *testing.T) {
 		}
 		want := []string{"delete deals 399", "upsert deals 301",
 			"delete deal_contacts where deal_id = 399", "delete deal_contacts where contact_id = 199",
-			"delete deal_contacts where deal_id = 301", "upsert deal_contacts 101/301/3", "upsert deal_contacts 102/301/3", "upsert deal_contacts 103/301/3"}
+			"delete deal_contacts where deal_id = 301", "upsert deal_contacts 101/301/3", "upsert deal_contacts 102/301/3", "upsert deal_contacts 103/301/3",
+			"upsert deal_contacts 103/301/3"}
 		if !slices.Equal(changes.ops, want) {
 			t.Fatalf("ops = %v", changes.ops)
 		}

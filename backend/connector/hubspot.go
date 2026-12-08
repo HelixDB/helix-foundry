@@ -162,10 +162,18 @@ func newHubSpotPair(from, to hubspotObject) hubspotPair {
 	return p
 }
 
+// columns are an association's: its records, its type's id and category,
+// and its label. A type id is unique only within its category: HubSpot
+// numbers an account's own labels (USER_DEFINED) from 1, so one may share
+// its id with one of HubSpot's types (HUBSPOT_DEFINED) on the same pair,
+// and the key holds both.
 func (p hubspotPair) columns() []Column {
 	return []Column{{Name: p.fromCol, Type: "string"}, {Name: p.toCol, Type: "string"}, {Name: "type_id", Type: "number"},
-		{Name: "category", Type: "string", Nullable: true}, {Name: "label", Type: "string", Nullable: true}}
+		{Name: "category", Type: "string"}, {Name: "label", Type: "string", Nullable: true}}
 }
+
+// key is an association table's primary key.
+func (p hubspotPair) key() []string { return []string{p.fromCol, p.toCol, "category", "type_id"} }
 
 // The fixed tables' columns, and those every object's table starts with
 // before a column per property. Times are as HubSpot gives them, ISO 8601
@@ -460,7 +468,7 @@ func (k *hubspotKind) Discover(ctx context.Context, src Source) (Discovery, erro
 				reason = "the " + end + " table can't be read: " + why[end]
 			}
 		}
-		add(Table{Name: p.table, Columns: p.columns(), PrimaryKey: []string{p.fromCol, p.toCol, "type_id"}, Dense: true,
+		add(Table{Name: p.table, Columns: p.columns(), PrimaryKey: p.key(), Dense: true,
 			ForeignKeys: []ForeignKey{foreignKey(p.fromCol, p.from.table, "id"), foreignKey(p.toCol, p.to.table, "id")}}, reason)
 	}
 	if len(d.Tables) == 0 {
@@ -1244,12 +1252,15 @@ func (c *hubspotClient) associations(ctx context.Context, p hubspotPair, ids []s
 		for _, r := range out.Results {
 			for _, to := range r.To {
 				for _, t := range to.AssociationTypes {
+					if t.Category == "" {
+						return fmt.Errorf("hubspot %s: an association of %s has a type without a category", path, r.From.ID)
+					}
 					var label any
 					if t.Label != nil && *t.Label != "" {
 						label = *t.Label
 					}
 					row := map[string]any{p.fromCol: r.From.ID.String(), p.toCol: to.ToObjectID.String(), "type_id": t.TypeID,
-						"category": orNull(t.Category), "label": label}
+						"category": t.Category, "label": label}
 					if err := each(row); err != nil {
 						return err
 					}

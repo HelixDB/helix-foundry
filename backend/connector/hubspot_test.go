@@ -85,6 +85,9 @@ type hsLink struct {
 	to     string
 	typeID int
 	label  string
+	// category is the type's, HUBSPOT_DEFINED when empty; "omit" leaves
+	// it out of the answer.
+	category string
 }
 
 func newHSAccount(t *testing.T) *hsAccount {
@@ -373,8 +376,11 @@ func (a *hsAccount) associations(pair [2]string, body map[string]any) (int, stri
 				label = l.label
 			}
 			n, _ := strconv.ParseInt(l.to, 10, 64)
-			to = append(to, map[string]any{"toObjectId": n, "associationTypes": []any{
-				map[string]any{"category": "HUBSPOT_DEFINED", "typeId": l.typeID, "label": label}}})
+			typ := map[string]any{"category": cmp.Or(l.category, "HUBSPOT_DEFINED"), "typeId": l.typeID, "label": label}
+			if l.category == "omit" {
+				delete(typ, "category")
+			}
+			to = append(to, map[string]any{"toObjectId": n, "associationTypes": []any{typ}})
 		}
 		fromID, _ := strconv.ParseInt(id, 10, 64)
 		result := map[string]any{"from": map[string]any{"id": strconv.FormatInt(fromID, 10)}, "to": to}
@@ -433,12 +439,13 @@ func hsCRM(t *testing.T) *hsAccount {
 	for _, api := range []string{"tasks", "emails", "calls", "meetings", "products", "line_items", "quotes"} {
 		a.object(api, map[string]string{"hs_timestamp": "datetime"})
 	}
-	a.link("contacts", "companies", "101", hsLink{"201", 279, ""}, hsLink{"201", 1, "Primary"})
-	a.link("contacts", "companies", "102", hsLink{"201", 279, ""})
-	a.link("deals", "contacts", "301", hsLink{"101", 3, ""}, hsLink{"102", 3, ""}, hsLink{"103", 3, "Decision maker"})
-	a.link("notes", "contacts", "401", hsLink{"101", 202, ""})
-	a.link("notes", "companies", "401", hsLink{"201", 190, ""})
-	a.link("notes", "deals", "403", hsLink{"301", 214, ""})
+	a.link("contacts", "companies", "101", hsLink{"201", 279, "", ""}, hsLink{"201", 1, "Primary", ""})
+	a.link("contacts", "companies", "102", hsLink{"201", 279, "", ""})
+	a.link("deals", "contacts", "301", hsLink{"101", 3, "", ""}, hsLink{"102", 3, "", ""}, hsLink{"103", 3, "", ""},
+		hsLink{"103", 3, "Decision maker", "USER_DEFINED"})
+	a.link("notes", "contacts", "401", hsLink{"101", 202, "", ""})
+	a.link("notes", "companies", "401", hsLink{"201", 190, "", ""})
+	a.link("notes", "deals", "403", hsLink{"301", 214, "", ""})
 	a.owners = []string{`{"id":"7","email":"oat@acme.test","firstName":"Oat","lastName":"Benson","userId":11,"archived":false,` +
 		`"teams":[{"id":"1","name":"Sales","primary":true}],"createdAt":"2025-01-01T00:00:00Z","updatedAt":"2025-02-01T00:00:00Z"}`,
 		`{"id":"8","email":"raisin@acme.test","archived":false}`}
@@ -509,11 +516,11 @@ func TestHubSpotDiscover(t *testing.T) {
 			t.Fatalf("preview = %s", contacts.Preview)
 		}
 		pair := findTable(t, d, "deal_contacts")
-		if !slices.Equal(pair.PrimaryKey, []string{"deal_id", "contact_id", "type_id"}) ||
+		if !slices.Equal(pair.PrimaryKey, []string{"deal_id", "contact_id", "category", "type_id"}) ||
 			!slices.Equal(pair.ForeignKeys, []ForeignKey{foreignKey("deal_id", "deals", "id"), foreignKey("contact_id", "contacts", "id")}) {
 			t.Fatalf("deal_contacts = %+v", pair)
 		}
-		if self := findTable(t, d, "company_companies"); !slices.Equal(self.PrimaryKey, []string{"company_id", "associated_company_id", "type_id"}) {
+		if self := findTable(t, d, "company_companies"); !slices.Equal(self.PrimaryKey, []string{"company_id", "associated_company_id", "category", "type_id"}) {
 			t.Fatalf("company_companies = %+v", self)
 		}
 		for _, name := range []string{"note_contacts", "email_tickets", "call_deals", "meeting_companies", "task_tickets", "quote_line_items"} {
@@ -589,12 +596,12 @@ func TestHubSpotDiscover(t *testing.T) {
 		// A custom object never takes a fixed table's name.
 		findTable(t, d, "deals_2_8")
 		pair := findTable(t, d, "pet_contacts")
-		if !slices.Equal(pair.PrimaryKey, []string{"pet_id", "contact_id", "type_id"}) {
+		if !slices.Equal(pair.PrimaryKey, []string{"pet_id", "contact_id", "category", "type_id"}) {
 			t.Fatalf("pet_contacts = %+v", pair)
 		}
 		findTable(t, d, "pet_deals_2_8")
 		// A custom pair whose name a fixed one has is named by its types.
-		if p := findTable(t, d, "deal_contacts_2_8_0_1"); !slices.Equal(p.PrimaryKey, []string{"deal_id", "contact_id", "type_id"}) ||
+		if p := findTable(t, d, "deal_contacts_2_8_0_1"); !slices.Equal(p.PrimaryKey, []string{"deal_id", "contact_id", "category", "type_id"}) ||
 			p.ForeignKeys[0] != foreignKey("deal_id", "deals_2_8", "id") {
 			t.Fatalf("deal_contacts_2_8_0_1 = %+v", p)
 		}
@@ -602,7 +609,7 @@ func TestHubSpotDiscover(t *testing.T) {
 			t.Fatalf("deal_contacts = %+v", p)
 		}
 		// Two objects with one singular keep both ends of their pairs apart.
-		if p := findTable(t, d, "pet_pets"); !slices.Equal(p.PrimaryKey, []string{"pet_id", "associated_pet_id", "type_id"}) {
+		if p := findTable(t, d, "pet_pets"); !slices.Equal(p.PrimaryKey, []string{"pet_id", "associated_pet_id", "category", "type_id"}) {
 			t.Fatalf("pet_pets = %+v", p)
 		}
 		if n := strings.Count(strings.Join(a.paths, "\n"), "GET "+hsAPI("schemas")); n != 1 {
@@ -750,7 +757,8 @@ func TestHubSpotSync(t *testing.T) {
 		got := encodeHS(rows)
 		want := `[{"category":"HUBSPOT_DEFINED","contact_id":"101","deal_id":"301","label":null,"type_id":3},` +
 			`{"category":"HUBSPOT_DEFINED","contact_id":"102","deal_id":"301","label":null,"type_id":3},` +
-			`{"category":"HUBSPOT_DEFINED","contact_id":"103","deal_id":"301","label":"Decision maker","type_id":3}]`
+			`{"category":"HUBSPOT_DEFINED","contact_id":"103","deal_id":"301","label":null,"type_id":3},` +
+			`{"category":"USER_DEFINED","contact_id":"103","deal_id":"301","label":"Decision maker","type_id":3}]`
 		if got != want {
 			t.Fatalf("rows = %s", got)
 		}
@@ -758,12 +766,45 @@ func TestHubSpotSync(t *testing.T) {
 			t.Fatalf("contact_companies = %v", rows)
 		}
 	})
+	t.Run("keys an association by its type's category and id, which a label may share with HubSpot's", func(t *testing.T) {
+		a := hsCRM(t)
+		k := hsKind(t, a.serve())
+		d := hsDiscover(t, k)
+		table := findTable(t, d, "deal_contacts")
+		keys := map[string]bool{}
+		for _, row := range hsSync(t, k, d, "deal_contacts", noDocuments{}) {
+			var key []string
+			for _, col := range table.PrimaryKey {
+				key = append(key, fmt.Sprint(row[col]))
+			}
+			if keys[strings.Join(key, "|")] {
+				t.Fatalf("two rows share the key %v", key)
+			}
+			keys[strings.Join(key, "|")] = true
+		}
+		if len(keys) != 4 {
+			t.Fatalf("keys = %v", keys)
+		}
+		if i := slices.IndexFunc(table.Columns, func(c Column) bool { return c.Name == "category" }); i < 0 || table.Columns[i].Nullable {
+			t.Fatalf("columns = %+v", table.Columns)
+		}
+	})
+	t.Run("refuses an association type without a category", func(t *testing.T) {
+		a := hsCRM(t)
+		a.link("deals", "contacts", "301", hsLink{"104", 3, "", "omit"})
+		k := hsKind(t, a.serve())
+		d := hsDiscover(t, k)
+		if _, err := k.Sync(ctx, hsSource(), findTable(t, d, "deal_contacts"), &rowSink{}); err == nil ||
+			!strings.Contains(err.Error(), "without a category") {
+			t.Fatalf("Sync = %v", err)
+		}
+	})
 	t.Run("lists an object once for its table and every association table it is the from end of", func(t *testing.T) {
 		a := hsCRM(t)
 		a.schemas = `{"results":[{"objectTypeId":"2-7","name":"pets","labels":{"singular":"Pet"},` +
 			`"associations":[{"fromObjectTypeId":"2-7","toObjectTypeId":"0-1"}]}]}`
 		a.object("2-7", map[string]string{"pet_name": "string"}, hsRec{id: "901", props: map[string]string{"pet_name": "Rex"}})
-		a.link("2-7", "contacts", "901", hsLink{"101", 5, ""})
+		a.link("2-7", "contacts", "901", hsLink{"101", 5, "", ""})
 		k := hsKind(t, a.serve())
 		d := hsDiscover(t, k)
 		names := []string{"notes", "note_contacts", "note_companies", "note_deals", "pets", "pet_contacts", "owners"}
@@ -818,7 +859,7 @@ func TestHubSpotSync(t *testing.T) {
 		a.schemas = `{"results":[{"objectTypeId":"2-7","name":"pets","labels":{"singular":"Pet"},` +
 			`"associations":[{"fromObjectTypeId":"2-7","toObjectTypeId":"0-1"}]}]}`
 		a.object("2-7", map[string]string{"pet_name": "string"}, hsRec{id: "901", props: map[string]string{"pet_name": "Rex"}})
-		a.link("2-7", "contacts", "901", hsLink{"101", 5, ""})
+		a.link("2-7", "contacts", "901", hsLink{"101", 5, "", ""})
 		k := hsKind(t, a.serve())
 		d := hsDiscover(t, k)
 		if rows := hsSync(t, k, d, "pets", noDocuments{}); len(rows) != 1 || rows[0]["pet_name"] != "Rex" {
