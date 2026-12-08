@@ -52,6 +52,8 @@ type hsObject struct {
 	props    []map[string]any
 	records  []hsRec
 	archived []hsRec
+	// noBin refuses to list archived records, as HubSpot does meetings.
+	noBin bool
 }
 
 // hsAccount is a fake HubSpot account: it answers what the kind asks with
@@ -231,6 +233,9 @@ func (a *hsAccount) answer(r *http.Request) (int, string) {
 func (a *hsAccount) list(o *hsObject, q map[string][]string) (int, string) {
 	records := o.records
 	if first(q["archived"]) == "true" {
+		if o.noBin {
+			return http.StatusBadRequest, `{"status":"error","message":"Paging through deleted objects is not yet supported for object type 0-47 (MEETING_EVENT)","category":"VALIDATION_ERROR"}`
+		}
 		records = o.archived
 	}
 	limit, _ := strconv.Atoi(first(q["limit"]))

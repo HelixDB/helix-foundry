@@ -318,6 +318,31 @@ func TestHubSpotChanges(t *testing.T) {
 			t.Fatalf("Start = %s, %v", start.Cursor, err)
 		}
 	})
+	t.Run("leaves deletes of an object whose archived records HubSpot can't list to the full reads", func(t *testing.T) {
+		a := hsCRM(t)
+		a.objects["meetings"].noBin = true
+		a.objects["meetings"].records = []hsRec{{id: "701", created: "2026-04-04T00:00:00Z",
+			props: map[string]string{"hs_lastmodifieddate": hsStamp(since.Add(time.Minute))}}}
+		k := hsKind(t, a.serve())
+		d := hsDiscover(t, k)
+		tables := []Table{findTable(t, d, "meetings"), findTable(t, d, "meeting_contacts")}
+		cursor := hsCursor(t, hsPortal, map[string]time.Time{"meetings": since, "meeting_contacts": since})
+		changes := newHSChanges()
+		raw, err := k.Changes(ctx, hsSource(), tables, cursor, changes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var next hubspotCursor
+		if err := json.Unmarshal(raw, &next); err != nil || !slices.Equal(next.ArchivedOver, []string{"meetings"}) ||
+			!slices.Equal(changes.ops, []string{"upsert meetings 701", "delete meeting_contacts where meeting_id = 701"}) {
+			t.Fatalf("ops = %v, cursor = %s", changes.ops, raw)
+		}
+		a.paths = nil
+		if _, err := k.Changes(ctx, hsSource(), tables, raw, newHSChanges()); err != nil ||
+			slices.Contains(a.paths, "GET "+hsAPI("objects", "meetings")) {
+			t.Fatalf("listed the recycle bin again: %v, %v", a.paths, err)
+		}
+	})
 	for name, cursor := range map[string]json.RawMessage{
 		"another account's": hsCursor(t, "999", map[string]time.Time{"contacts": since}),
 		"an unreadable":     json.RawMessage(`[]`),

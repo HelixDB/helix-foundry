@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -43,7 +44,8 @@ const hubspotTooMany = "too many records changed since the last sync"
 
 // hubspotCursor is where each table's next change read begins, the
 // account it was taken in, and the objects (by api name) whose recycle
-// bins outgrew hubspotArchivedCap since the full read that started it.
+// bins outgrew hubspotArchivedCap since the full read that started it, or
+// can't be listed.
 type hubspotCursor struct {
 	Portal       string               `json:"portal"`
 	Tables       map[string]time.Time `json:"tables"`
@@ -172,7 +174,9 @@ func hubspotSince(o hubspotObject, since time.Time) string {
 }
 
 // deleted are the ids of o's records archived since, of the first
-// hubspotArchivedCap its recycle bin lists; none once it outgrew them.
+// hubspotArchivedCap its recycle bin lists; none once it outgrew them, or
+// when HubSpot lists none of its archived records (meetings), whose
+// deletes are then left to the full reads as past the cap.
 func (ch *hubspotChanges) deleted(ctx context.Context, o hubspotObject, since time.Time) ([]string, error) {
 	if ch.over[o.api] {
 		return nil, nil
@@ -186,6 +190,10 @@ func (ch *hubspotChanges) deleted(ctx context.Context, o hubspotObject, since ti
 			}
 			return nil
 		})
+		if errors.Is(err, errHubSpotNoRecycleBin) {
+			ch.over[o.api] = true
+			return nil, nil
+		}
 		if err != nil {
 			return nil, err
 		}

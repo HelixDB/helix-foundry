@@ -885,6 +885,10 @@ func (e *hubspotDenied) reason(expected string) string {
 	return "the token lacks the " + scope + " scope"
 }
 
+// errHubSpotNoRecycleBin is HubSpot refusing to list an object's archived
+// records (400): it can't page through the deleted meetings, for one.
+var errHubSpotNoRecycleBin = errors.New("hubspot lists none of the object's archived records")
+
 // hubspotRefusal words a refused request with HubSpot's own message; its
 // error body is {status, category, message, errors[{context}]}.
 func hubspotRefusal(status int, body []byte, path string) error {
@@ -905,6 +909,8 @@ func hubspotRefusal(status int, body []byte, path string) error {
 			denied.scopes = append(denied.scopes, item.Context["requiredScopes"]...)
 		}
 		return refused(denied, "HubSpot refused the token %s: %s", path, denied.message)
+	case status == http.StatusBadRequest && strings.HasPrefix(why, "Paging through deleted objects is not yet supported"):
+		return refused(errHubSpotNoRecycleBin, "HubSpot returned HTTP %d for %s: %s", status, path, why)
 	case status == http.StatusTooManyRequests:
 		return refused(nil, "this HubSpot token has used up its rate limit; Helix will retry")
 	case why == "":
