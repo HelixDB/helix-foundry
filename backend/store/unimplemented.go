@@ -1479,11 +1479,6 @@ func (u Unimplemented) SetFoundryAgentThreadSession(context.Context, string, str
 	return nil
 }
 
-func (u Unimplemented) MoveFoundryAgentThreadToAPI(context.Context, string, string) error {
-	u.unimplemented("MoveFoundryAgentThreadToAPI")
-	return nil
-}
-
 func (u Unimplemented) EndUnclaimedFoundryAgentTurns(context.Context, model.FoundryAgentRuntime, time.Time, string) (int64, error) {
 	u.unimplemented("EndUnclaimedFoundryAgentTurns")
 	return 0, nil

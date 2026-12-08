@@ -87,6 +87,8 @@ func (s *mysqlDB) CreateFoundryAgentTurn(ctx context.Context, t *model.FoundryAg
 		return fmt.Errorf("foundry agent turn %s: answers come exactly with an answers turn, of a thread that asked", t.ID)
 	case thread != nil && (thread.ID != t.ThreadID || thread.WorkspaceID != t.WorkspaceID || thread.Principal != t.Principal):
 		return fmt.Errorf("foundry agent turn %s isn't of its new thread", t.ID)
+	case t.LeavesHelper && thread != nil:
+		return fmt.Errorf("foundry agent turn %s: only an existing thread leaves its helper", t.ID)
 	case limits.PerHour < 1 || limits.CapMicros <= 0:
 		return fmt.Errorf("foundry agent limits must be positive")
 	}
@@ -120,6 +122,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 			}
 			if err := tx.db.QueryRowContext(ctx, `SELECT runtime FROM foundry_agent_threads WHERE id=?`, t.ThreadID).Scan(&runtime); err != nil {
 				return err
+			}
+			if t.LeavesHelper {
+				// Capped and counted as Foundry's worker's from this turn on.
+				runtime = model.FoundryAgentRuntimeAPI
 			}
 		}
 		maxMicros := t.MaxUSDMicros
@@ -158,6 +164,13 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`, thread.ID, thread.WorkspaceID, principal.Kind.Str
 		case maxMicros > 0 && settled+maxMicros > limits.CapMicros:
 			return model.FoundryAgentRefusal{Reason: model.FoundryAgentBudget,
 				Detail: fmt.Sprintf("the workspace has spent this month's $%.2f of Founder", float64(limits.CapMicros)/1e6)}
+		}
+		if t.LeavesHelper {
+			// The thread is locked and idle (busyFoundryAgentThread): no helper
+			// turn of it is left to claim it and keep a session on it.
+			if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_threads SET runtime='api', runtime_session_id=NULL WHERE id=?`, t.ThreadID); err != nil {
+				return err
+			}
 		}
 		var answers json.RawMessage
 		if answering {
@@ -850,25 +863,6 @@ SET h.runtime_session_id=? WHERE t.id=?`, nullString(sessionID), turnID)
 	})
 }
 
-// MoveFoundryAgentThreadToAPI runs a helper's thread on Foundry's worker from
-// its next turn: its runtime becomes 'api' and the helper's CLI session is
-// forgotten (Foundry's worker reads the thread's turns as it reads any
-// thread's). A thread already on 'api' stays as it is; ErrNotFound when the
-// workspace has no such thread.
-func (s *mysqlDB) MoveFoundryAgentThreadToAPI(ctx context.Context, workspaceID, threadID string) error {
-	var runtime string
-	err := s.db.QueryRowContext(ctx, `SELECT runtime FROM foundry_agent_threads WHERE workspace_id=? AND id=?`, workspaceID, threadID).Scan(&runtime)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return ErrNotFound
-	case err != nil:
-		return err
-	}
-	_, err = s.db.ExecContext(ctx, `UPDATE foundry_agent_threads SET runtime='api', runtime_session_id=NULL WHERE workspace_id=? AND id=?`,
-		workspaceID, threadID)
-	return err
-}
-
 // EndUnclaimedFoundryAgentTurns fails runtime's turns that waited for a
 // claim since before, with why: queued and due since then, or running under
 // a lease that ran out then. Only a helper's runtime: Foundry's worker
@@ -1147,15 +1141,16 @@ WHERE id=? AND status='executing'`,
 			return nil
 		}
 		t := continuation
-		// A helper's thread runs on its owner's subscription: its turns' cap is 0.
+		// A helper's thread runs on its owner's subscription: its turns' cap is
+		// 0, unless the thread leaves its helper with this turn.
 		_, err := tx.db.ExecContext(ctx, `INSERT INTO foundry_agent_turns
   (id, workspace_id, thread_id, principal_kind, user_id, runtime, kind, surface, read_only, input, status, max_usd_micros)
-SELECT ?, ?, ?, src.principal_kind, src.user_id, th.runtime, ?, src.surface, src.read_only, ?, 'queued', IF(th.runtime='api', ?, 0)
+SELECT ?, ?, ?, src.principal_kind, src.user_id, IF(?, 'api', th.runtime), ?, src.surface, src.read_only, ?, 'queued', IF(? OR th.runtime='api', ?, 0)
 FROM foundry_agent_threads th
 JOIN foundry_agent_actions a ON a.id=? AND a.thread_id=th.id
 JOIN foundry_agent_turns src ON src.id=a.turn_id
 WHERE th.id=?`,
-			t.ID, t.WorkspaceID, t.ThreadID, string(t.Kind), t.Input, t.MaxUSDMicros, id, t.ThreadID)
+			t.ID, t.WorkspaceID, t.ThreadID, t.LeavesHelper, string(t.Kind), t.Input, t.LeavesHelper, t.MaxUSDMicros, id, t.ThreadID)
 		if isDuplicateKey(err) {
 			// A turn went live after all: the click's end stands, and the
 			// agent reads the action's result with the thread's actions.
@@ -1164,7 +1159,11 @@ WHERE th.id=?`,
 		if err != nil {
 			return err
 		}
-		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_threads SET updated_at=NOW(6) WHERE id=?`, t.ThreadID); err != nil {
+		// Queued, the turn moves its thread when it leaves its helper: a click
+		// whose turn another one beat to the thread (above) moves nothing.
+		if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_agent_threads
+SET updated_at=NOW(6), runtime=IF(?, 'api', runtime), runtime_session_id=IF(?, NULL, runtime_session_id) WHERE id=?`,
+			t.LeavesHelper, t.LeavesHelper, t.ThreadID); err != nil {
 			return err
 		}
 		var surface, kind, owner string

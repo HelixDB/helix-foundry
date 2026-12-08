@@ -212,7 +212,14 @@ type FoundryAgentTurn struct {
 	Principal FoundryAgentPrincipal
 	// Runtime is its thread's, which the store copies when it queues the turn.
 	Runtime FoundryAgentRuntime
-	Kind    FoundryAgentTurnKind
+	// LeavesHelper asks the store to move the turn's existing thread, a
+	// helper's whose helper isn't running, onto Foundry's worker as it queues
+	// the turn, in the same transaction: the thread's runtime becomes 'api'
+	// and its CLI session is forgotten (Foundry's worker reads the thread's
+	// turns). A turn the store refuses moves nothing. It is a request, never
+	// stored: a turn read back has it false.
+	LeavesHelper bool
+	Kind         FoundryAgentTurnKind
 	// Surface is where its person reads it. A continuation (an action's
 	// result) takes its action's turn's, whatever its caller says.
 	Surface FoundryAgentSurface

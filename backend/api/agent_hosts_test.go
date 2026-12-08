@@ -24,6 +24,8 @@ type agentHosts struct {
 	runtimes map[string]foundryagent.RuntimeSetting
 	hosts    []foundryagent.Host
 	revoked  []string
+	// runtimeRefusal is what reading a workspace's runtime fails with.
+	runtimeRefusal error
 }
 
 const macID = "01JAAAAAAAAAAAAAAAAAAAAAAA"
@@ -45,6 +47,9 @@ func ago(d time.Duration) *time.Time {
 }
 
 func (h *agentHosts) AgentRuntime(_ context.Context, ws string) (foundryagent.RuntimeSetting, error) {
+	if h.runtimeRefusal != nil {
+		return foundryagent.RuntimeSetting{}, h.runtimeRefusal
+	}
 	if r, ok := h.runtimes[ws]; ok {
 		return r, nil
 	}
@@ -285,17 +290,30 @@ func TestASendRunsOnItsThreadsRuntime(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, foundrymodel.FoundryAgentRuntimeClaudeCode, f.store.threads["th-claude"].Runtime)
 
-		// On Foundry's worker, it needs the workspace's model, as any thread does.
-		f.store.threads["th-codex"].Runtime = foundrymodel.FoundryAgentRuntimeCodex
+		// On Foundry's worker, it needs the workspace's model, as any thread
+		// does; refused, it stays on its helper with its session.
+		f.store.threads["th-codex"].Runtime, f.store.threads["th-codex"].RuntimeSessionID = foundrymodel.FoundryAgentRuntimeCodex, "s-1"
+		configured := f.s.deps.AI
 		f.s.deps.AI = deployment(t, aiConfig(modeLocal, true))
 		_, err = send(f, "c6", "th-codex")
 		assert.Equal(t, "FOUNDRY_AI_NOT_CONFIGURED", reasonOf(err))
+		assert.Equal(t, foundrymodel.FoundryAgentRuntimeCodex, f.store.threads["th-codex"].Runtime)
+		assert.Equal(t, "s-1", f.store.threads["th-codex"].RuntimeSessionID)
 
-		// A thread that can't be moved says so.
-		f.store.threads["th-codex"].Runtime = foundrymodel.FoundryAgentRuntimeCodex
-		f.store.moveRefusal = errors.New("store down")
+		// A message the store refuses (the thread busy, a cap) moves nothing.
+		f.s.deps.AI = configured
+		f.store.refusal = foundrymodel.FoundryAgentRefusal{Reason: foundrymodel.FoundryAgentThreadBusy, Detail: "busy"}
 		_, err = send(f, "c7", "th-codex")
+		require.Error(t, err)
+		assert.Equal(t, foundrymodel.FoundryAgentRuntimeCodex, f.store.threads["th-codex"].Runtime)
+		assert.Equal(t, "s-1", f.store.threads["th-codex"].RuntimeSessionID)
+		f.store.refusal = nil
+
+		// A runtime that can't be read says so.
+		hosts.runtimeRefusal = errors.New("directory down")
+		_, err = send(f, "c8", "th-codex")
 		assert.Equal(t, codes.Internal, status.Code(err))
+		assert.Equal(t, foundrymodel.FoundryAgentRuntimeCodex, f.store.threads["th-codex"].Runtime)
 	})
 	t.Run("a host without helpers runs every new thread on its worker", func(t *testing.T) {
 		f := newAgentFixture(t)
