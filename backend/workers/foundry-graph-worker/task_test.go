@@ -1204,6 +1204,7 @@ func newHarness(t *testing.T) *harness {
 	task := &Task{
 		cfg: cfg.Foundry.Graph, queue: store, boosts: store, workerID: "w1", closeFn: func() error { return nil },
 		now: func() time.Time { return time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC) }, refreshLag: &observed{},
+		slots: make(chan struct{}, 1),
 	}
 	task.runner = &runner{
 		db: store, dbs: store, boosts: store, agent: startAgent(t, agent), ai: resolver, documents: b, cfg: &cfg, bucket: "foundry-data", workerID: "w1",
@@ -3241,7 +3242,6 @@ func TestReclaimedPastAttempts(t *testing.T) {
 // The task claims jobs until none is due, and refuses to start without a database.
 func TestDrain(t *testing.T) {
 	h := newHarness(t)
-	h.task.slots = make(chan struct{}, 1)
 	h.store.claims = []*model.FoundryGraphJob{loadJob()}
 	h.task.drain(context.Background())
 	h.task.running.Wait()
@@ -3377,7 +3377,7 @@ func TestDeleteLoad(t *testing.T) {
 			"a store refusal":    {result(`{"status":"store_failed","error":"no"}`), true, "refused a delete"},
 			"a busy database":    {refuse(codes.Aborted), true, "another job"},
 			"a shutting agent":   {refuse(codes.Unavailable), true, "unavailable"},
-			"a full agent":       {refuse(codes.ResourceExhausted), true, "unavailable"},
+			"a busy agent":       {refuse(codes.ResourceExhausted), true, "busy"},
 			"a refused request":  {refuse(codes.InvalidArgument), false, "refused the request to delete a load"},
 			"an older agent":     {refuse(codes.Unimplemented), false, ontologyagent.ContractVersion},
 			"an unreadable done": {result(`{"status":"done"}`), false, "can't read"},

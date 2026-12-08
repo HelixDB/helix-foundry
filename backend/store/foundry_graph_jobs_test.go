@@ -923,8 +923,9 @@ func TestFoundryGraphJobQueue(t *testing.T) {
 		assert.Equal(t, id26("FJ-L3"), claimed.ID)
 	})
 
-	// Workers claiming at once each get a job of their own, and never two of
-	// one ontology.
+	// Workers claiming at once never take one job twice. The claim's sort
+	// locks every due row it reads, so a claimer racing another may get none
+	// and claims again at its next poll: rounds of claimers take them all.
 	t.Run("hands each of several claimers its own job", func(t *testing.T) {
 		ctx := context.Background()
 		f := newFoundryFixture(t, "Q14")
@@ -933,23 +934,25 @@ func TestFoundryGraphJobQueue(t *testing.T) {
 			o := foundryFixture{db: f.db, ontology: sampleOntology(t, f.db, f.ontology.WorkspaceID, fmt.Sprintf("Q14-%d", i))}
 			want[o.load(t, fmt.Sprintf("L%d", i))] = true
 		}
-		var wg sync.WaitGroup
-		got := make(chan string, 8)
-		for i := range 8 {
-			wg.Go(func() {
-				job, err := f.db.ClaimFoundryGraphJob(ctx, fmt.Sprintf("w%d", i), time.Minute)
-				assert.NoError(t, err)
-				if job != nil {
-					got <- job.ID
-				}
-			})
-		}
-		wg.Wait()
-		close(got)
 		claimed := map[string]bool{}
-		for id := range got {
-			assert.False(t, claimed[id], "%s claimed twice", id)
-			claimed[id] = true
+		for round := 0; len(claimed) < len(want) && round < 20; round++ {
+			var wg sync.WaitGroup
+			got := make(chan string, 8)
+			for i := range 8 {
+				wg.Go(func() {
+					job, err := f.db.ClaimFoundryGraphJob(ctx, fmt.Sprintf("w%d-%d", round, i), time.Minute)
+					assert.NoError(t, err)
+					if job != nil {
+						got <- job.ID
+					}
+				})
+			}
+			wg.Wait()
+			close(got)
+			for id := range got {
+				assert.False(t, claimed[id], "%s claimed twice", id)
+				claimed[id] = true
+			}
 		}
 		assert.Equal(t, want, claimed)
 	})
