@@ -417,8 +417,38 @@ describe("onboardingPrompt's connectors that sign in", () => {
     ]);
     expect(text).toContain("again until its `sign_in.done` is true");
     expect(text).toContain(
-      '`helix_foundry_get_sign_in`, `helix_foundry_get_sync`, `helix_foundry_get_generation` and `helix_foundry_get_load` take `"wait": true`',
+      '`helix_foundry_get_sign_in` and `helix_foundry_get_sync` take `"wait": true`',
     );
+  });
+
+  it("starts a draft or a load, hands me its link and stops, checking back only when I ask", () => {
+    expect(text).toContain(
+      "`helix_foundry_get_generation` and `helix_foundry_get_load` take it too, for when I ask you to check on a draft or a load: never follow one until it ends",
+    );
+    expect(text).toContain(
+      "3. Give me the generation’s `url`, from its result, and stop, as below.",
+    );
+    expect(text).toContain(
+      "give me its `url` to watch it in Foundry, and stop there. When I ask you to check, call `helix_foundry_get_generation` with",
+    );
+    expect(text).toContain(
+      "give me the load’s `url` and stop there. When I ask you to check, call `helix_foundry_get_load` with",
+    );
+    expect(payloads(text, "helix_foundry_get_generation")).toContainEqual({
+      workspace_id: "ws1",
+      ontology_id: "<ontology id>",
+      generation_id: "<generation id>",
+      wait: true,
+    });
+    expect(payloads(text, "helix_foundry_get_load")).toContainEqual({
+      workspace_id: "ws1",
+      ontology_id: "<ontology id>",
+      load_id: "<load id>",
+      wait: true,
+    });
+    expect(text).toContain('"wait": true}` once and tell me where it stands');
+    expect(text).not.toContain("again until it ends.");
+    expect(text).not.toContain("after 30, stop waiting");
   });
 
   it("follows each outcome: the first sync, another try, GitHub's install link", () => {
@@ -979,7 +1009,10 @@ describe("onboardingPrompt for an ontology under way", () => {
       "drafting its first version now, as generation `g1`.",
     );
     expect(steps(text)[0]).toBe("Generate a draft");
-    expect(text).toContain('"generation_id": "g1", "wait": true');
+    expect(text).toContain(
+      '`helix_foundry_get_generation` (`{"workspace_id": "ws1", "ontology_id": "o1", "generation_id": "g1"}`), give me its `url` and stop, as below.',
+    );
+    expect(text).not.toContain('"generation_id": "g1", "wait": true');
     expect(text).not.toContain("`generate_ontology`, target");
   });
 
@@ -1114,7 +1147,17 @@ describe("local onboarding through MCP", () => {
   });
   it("uses the local owner and the full connector/document workflow", () => {
     expect(text).toContain("http://localhost:8081/mcp");
-    expect(text).toContain("FOUNDRY_LOCAL_TOKEN");
+    expect(text).not.toContain("FOUNDRY_LOCAL_TOKEN");
+    expect(text).not.toContain("export ");
+    expect(text).toContain(
+      'claude mcp add --scope user --transport http foundry http://localhost:8081/mcp --header "Authorization: Bearer $(docker compose exec -T foundry cat /secrets/site-token)"',
+    );
+    expect(text).toContain("[mcp_servers.foundry]");
+    expect(text).toContain("tool_timeout_sec = 330");
+    expect(text).toContain("Claude Desktop needs a bridge");
+    expect(text).toContain(
+      "Tell me the token is now stored in that client's settings.",
+    );
     expect(text).toContain("helix_list_workspaces");
     expect(text).toContain("helix_foundry_prepare_operation");
     expect(text).toContain("helix_foundry_execute_operation");
@@ -1134,6 +1177,16 @@ describe("local onboarding through MCP", () => {
   it("says what the local tools answer and where a moved MCP is", () => {
     expect(text).toContain("FOUNDRY_MCP_PORT");
     expect(text).toContain("git pull and then docker compose up -d --wait");
+  });
+  it("starts a draft or a load, hands me its link and stops", () => {
+    expect(text).toContain(
+      "give me the generation's url from the result, and stop there. When I ask you to check, call helix_foundry_get_generation once",
+    );
+    expect(text).toContain("(it waits up to 5 minutes here)");
+    expect(text).toContain(
+      "give me the load's url, and stop. When I ask you to check, call helix_foundry_get_load once",
+    );
+    expect(text).not.toContain("until it finishes");
     expect(text).not.toContain("compose.mcp.yaml");
     expect(text).toContain("helix_foundry_list_connectors");
     expect(text).toContain(
