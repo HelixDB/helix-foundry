@@ -80,6 +80,8 @@ func TestValidateRoles(t *testing.T) {
 		"the graph worker's slots":    {func(c *Config) { c.Foundry.Graph.Concurrency = 0 }, Roles{GraphWorker: true}, "concurrency"},
 		"the sync worker's slots":     {func(c *Config) { c.Foundry.Sync.Concurrency = 0 }, Roles{SyncWorker: true}, "concurrency"},
 		"a workspace's syncs at once": {func(c *Config) { c.Foundry.Sync.MaxRunningPerWorkspace = 0 }, Roles{SyncWorker: true}, "max_running_per_workspace"},
+		"the graph cache's keep":      {func(c *Config) { c.Foundry.Graph.Agent.CacheKeepBytes = -1 }, Roles{GraphWorker: true}, "cache_keep_bytes"},
+		"the draft cache's keep":      {func(c *Config) { c.Foundry.Ontology.Agent.CacheKeepBytes = -1 }, Roles{OntologyWorker: true}, "cache_keep_bytes"},
 		"the ask worker's read caps":  {func(c *Config) { c.Foundry.Ask.ReadScanEntities = 0 }, Roles{AskWorker: true}, "read_scan_entities"},
 		"the enrichment worker's key": {func(c *Config) { c.Foundry.Enrichment.Provider = EnrichmentContextDev }, Roles{EnrichmentWorker: true}, "api_key"},
 		"the shared plan catalog":     {func(c *Config) { c.Billing.Plans = nil }, Roles{}, "at least the Free plan"},

@@ -64,7 +64,8 @@ func (b *gatedSnapshots) Open(ctx context.Context, key string) (io.ReadCloser, e
 }
 
 // newCacheFixture is a cache over n tables of conn-1, t0 to t<n-1>, each 150
-// bytes unpacked, whose clock moves a second each reading.
+// bytes unpacked, keeping maxBytes of unused files too, whose clock moves a
+// second each reading.
 func newCacheFixture(t *testing.T, n int, maxBytes int64) (*SnapshotCache, *gatedSnapshots, []model.OntologyGenerationTable) {
 	t.Helper()
 	var gz bytes.Buffer
@@ -82,7 +83,7 @@ func newCacheFixture(t *testing.T, n int, maxBytes int64) (*SnapshotCache, *gate
 	}
 	var clock atomic.Int64
 	return &SnapshotCache{DB: store, Snapshots: snapshots, WorkDir: t.TempDir(), Dir: GraphCache, MaxBytes: maxBytes,
-		Now: func() time.Time { return testNow.Add(time.Duration(clock.Add(1)) * time.Second) }}, snapshots, tables
+		KeepBytes: maxBytes, Now: func() time.Time { return testNow.Add(time.Duration(clock.Add(1)) * time.Second) }}, snapshots, tables
 }
 
 // cached is the cache files on disk.
@@ -285,18 +286,138 @@ func TestSnapshotCacheSharing(t *testing.T) {
 		}
 	})
 
-	t.Run("forgets a file to download it afresh", func(t *testing.T) {
-		c, b, tables := newCacheFixture(t, 1, 300)
+	t.Run("forgets the file of the source named to download it afresh", func(t *testing.T) {
+		c, b, tables := newCacheFixture(t, 2, 300)
 		sources, end := use(t, c, tables)
-		c.Forget(sources)
+		c.Forget(sources, sources[1].ID)
 		end()
-		if len(cached(t, c)) != 0 {
-			t.Fatalf("cache %v", cached(t, c))
+		unpinned(t, c)
+		if files := cached(t, c); len(files) != 1 || !files[filepath.Base(sources[0].Path)] {
+			t.Fatalf("cache %v; only the named source's file goes", files)
 		}
 		_, end = use(t, c, tables)
 		end()
-		if b.opens.Load() != 2 || len(cached(t, c)) != 1 {
+		if b.opens.Load() != 3 || len(cached(t, c)) != 2 {
 			t.Fatalf("%d opens, cache %v", b.opens.Load(), cached(t, c))
+		}
+		c.Forget(sources, "src_unknown") // a source the call didn't send: nothing to forget
+		if len(cached(t, c)) != 2 {
+			t.Fatalf("cache %v", cached(t, c))
+		}
+	})
+
+	// One slot's agent failing on a file never fails another slot that
+	// shares it: the other reads on, opened or not, and the next attempt
+	// downloads a fresh copy, which replaces it whole.
+	t.Run("a forgotten file stays for the attempts that hold it", func(t *testing.T) {
+		c, b, tables := newCacheFixture(t, 1, 300)
+		held, endHeld := use(t, c, tables)
+		failed, endFailed := use(t, c, tables)
+		c.Forget(failed, failed[0].ID)
+		endFailed()
+		if body, err := os.ReadFile(filepath.Join(c.WorkDir, held[0].Path)); err != nil || string(body) != cacheRows {
+			t.Fatalf("the holder's file: %q, %v", body, err)
+		}
+		_, endNext := use(t, c, tables)
+		if b.opens.Load() != 2 {
+			t.Fatalf("%d opens; the next attempt downloads afresh", b.opens.Load())
+		}
+		endHeld()
+		endNext()
+		d := cacheDir0(c)
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			d.mu.Lock()
+			known, bytes := len(d.files), d.bytes
+			d.mu.Unlock()
+			files := cached(t, c)
+			if len(files) == 1 && known == 1 && bytes == int64(len(cacheRows)) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("cache %v, %d known, %d bytes; the fresh copy stays, counted once", files, known, bytes)
+			}
+		}
+	})
+
+	// Every sync writes its tables' snapshots under new keys: the ones they
+	// replace go once the unused files pass KeepBytes, however much more one
+	// attempt may use.
+	t.Run("keeps only KeepBytes of files no attempt uses", func(t *testing.T) {
+		c, _, tables := newCacheFixture(t, 8, 1500)
+		c.KeepBytes = 300
+		for i := range tables {
+			_, end := use(t, c, tables[i:i+1])
+			end()
+			unpinned(t, c)
+			if files := cached(t, c); len(files) > 2 {
+				t.Fatalf("after t%d the cache holds %v; 300 bytes keep two", i, files)
+			}
+		}
+		_, end := use(t, c, tables[:4]) // 600 bytes: within MaxBytes, past KeepBytes while held
+		if files := cached(t, c); len(files) != 4 {
+			t.Fatalf("cache %v; a live attempt's files stay whatever KeepBytes", files)
+		}
+		end()
+		unpinned(t, c)
+		if files := cached(t, c); len(files) != 2 {
+			t.Fatalf("cache %v once let go of", files)
+		}
+		c.KeepBytes = 0
+		_, end = use(t, c, tables[:1])
+		end()
+		unpinned(t, c)
+		if files := cached(t, c); len(files) != 0 {
+			t.Fatalf("cache %v; 0 keeps nothing unused", files)
+		}
+	})
+
+	// A call whose context ends while it pins (the worker stopping, a lost
+	// lease) leaves no pin behind, nor a name it took to download: either
+	// would keep a file, or a wait, for good.
+	t.Run("a call whose context ends leaves no pin or download behind", func(t *testing.T) {
+		c, _, tables := newCacheFixture(t, 2, 300)
+		_, end := use(t, c, tables[:1])
+		end()
+		unpinned(t, c)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := c.Sources(ctx, "ws-1", tables, nil); err == nil {
+			t.Fatal("a call on an ended context succeeded")
+		}
+		unpinned(t, c)
+		// Waiting on a download that fails as the waiter's context ends: it
+		// may find either first, and must take no pin after its release.
+		for range 50 {
+			c, b, tables := newCacheFixture(t, 1, 300)
+			b.open = make(chan struct{})
+			b.fail.Store(1)
+			fetchCtx, endFetch := context.WithCancel(context.Background())
+			fetching := make(chan error, 1)
+			go func() {
+				_, err := c.Sources(fetchCtx, "ws-1", tables, nil)
+				fetching <- err
+			}()
+			ctx, cancel := context.WithCancel(context.Background())
+			waiting := make(chan error, 1)
+			go func() {
+				_, err := c.Sources(ctx, "ws-1", tables, nil)
+				waiting <- err
+			}()
+			waitPins(t, c, 2)
+			cancel()
+			close(b.open)
+			<-fetching
+			<-waiting
+			endFetch()
+			unpinned(t, c)
+			d := cacheDir0(c)
+			d.mu.Lock()
+			for name, f := range d.files {
+				if !f.ready() {
+					t.Errorf("%s is left downloading", name)
+				}
+			}
+			d.mu.Unlock()
 		}
 	})
 
@@ -360,6 +481,13 @@ func TestSnapshotCacheSharing(t *testing.T) {
 			t.Fatalf("directory counts %d bytes, its files %d, budget %d; %d files on disk, %d known", d.bytes, sum, c.MaxBytes, len(files), len(d.files))
 		}
 	})
+}
+
+// cacheDir0 is c's directory's state.
+func cacheDir0(c *SnapshotCache) *cacheDir {
+	cacheDirs.Lock()
+	defer cacheDirs.Unlock()
+	return cacheDirs.dirs[filepath.Join(c.WorkDir, c.Dir)]
 }
 
 // waitPins waits for c's directory to hold n pins.

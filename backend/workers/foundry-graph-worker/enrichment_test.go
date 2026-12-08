@@ -563,20 +563,28 @@ func TestPeopleEnrichment(t *testing.T) {
 		}
 	})
 
-	// A table Clues couldn't read is downloaded again by the retry.
+	// A table Clues couldn't read is downloaded again by the retry: it goes
+	// once the attempt lets go of it, which ending does on a goroutine of its
+	// own.
 	t.Run("retries an unreadable table and forgets it", func(t *testing.T) {
 		h := newHarness(t)
 		enrichingVersion(t, h)
+		source := ontologyagent.TableSourceID(firstPin.ConnectorID, firstPin.Table)
 		h.agent.clues = func(_ string, stream agentv1.Agent_CluesServer) error {
-			return cluesEvents(stream, `{"event":"clues_started","contract_version":"4.27.0"}`, `{"event":"source_unavailable","source":"src_1"}`)
+			return cluesEvents(stream, `{"event":"clues_started","contract_version":"4.27.0"}`, `{"event":"source_unavailable","source":"`+source+`"}`)
 		}
 		outcome := h.run(t, loadJob())
 		if outcome.RetryAt == nil || outcome.Status != "" {
 			t.Fatalf("outcome = %+v", outcome)
 		}
-		cached, _ := filepath.Glob(filepath.Join(h.workDir, ontologyagent.GraphCache, "*.jsonl"))
-		if len(cached) != 0 {
-			t.Fatalf("cache kept %v", cached)
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			cached, _ := filepath.Glob(filepath.Join(h.workDir, ontologyagent.GraphCache, "*.jsonl"))
+			if len(cached) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("cache kept %v", cached)
+			}
 		}
 	})
 

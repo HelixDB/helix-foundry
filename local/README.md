@@ -100,7 +100,7 @@ What an install spends and how much it runs at once are set in `local/.env` (`lo
 
 A call the agent is too busy for is tried again about 10 s later, without counting against the load's attempts.
 
-**Sizes:** `FOUNDRY_WORK_MAX_BYTES` (100 GiB) is the tables one load or draft unpacks into the `work` volume. Loads share their files, as drafts share theirs, and ones nothing uses stay until those files pass that size, so a table several ontologies read is unpacked once; give the volume room for loads at once plus one times it at the most. `FOUNDRY_SYNC_MAX_ROWS` (100,000,000) and `FOUNDRY_SYNC_MAX_TABLE_BYTES` (4 GiB, the most a table may be) cap one synced table.
+**Sizes:** `FOUNDRY_WORK_MAX_BYTES` (100 GiB) is the tables one load or draft unpacks into the `work` volume. Loads share their files, as drafts share theirs, so a table several ontologies read is unpacked once. Files nothing uses stay for the next load or draft up to `FOUNDRY_WORK_KEEP_BYTES` (4 GiB each for loads and drafts), the least recently used going first: every sync replaces its tables' files, so the old ones never fill the disk. The volume holds what the loads and drafts running use, at most `FOUNDRY_WORK_MAX_BYTES` each, or those 4 GiB if more. `FOUNDRY_SYNC_MAX_ROWS` (100,000,000) and `FOUNDRY_SYNC_MAX_TABLE_BYTES` (4 GiB, the most a table may be) cap one synced table.
 
 ## Images
 

@@ -127,6 +127,9 @@ type Generator struct {
 	Limits  Limits
 	// MaxWorkBytes caps the snapshots unpacked into WorkDir for one attempt.
 	MaxWorkBytes int64
+	// CacheKeepBytes is what the cache keeps of snapshots no attempt uses
+	// (SnapshotCache.KeepBytes).
+	CacheKeepBytes int64
 	// Enrichment is Helix's People enrichment flag (foundry.enrichment.enabled):
 	// with it on and the workspace's consent, the turn may draft an
 	// [enrichments] item.
@@ -263,7 +266,8 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	if err != nil {
 		return result, &ontologygen.Failure{Message: "could not read the documents; Helix will retry", Err: err}
 	}
-	cache := &SnapshotCache{DB: g.DB, Snapshots: g.Snapshots, WorkDir: g.WorkDir, Dir: GenerationCache, MaxBytes: g.MaxWorkBytes, Now: g.Now}
+	cache := &SnapshotCache{DB: g.DB, Snapshots: g.Snapshots, WorkDir: g.WorkDir, Dir: GenerationCache, MaxBytes: g.MaxWorkBytes,
+		KeepBytes: g.CacheKeepBytes, Now: g.Now}
 	sources, err := cache.Sources(ctx, gen.WorkspaceID, gen.Input.Tables, files)
 	if err != nil {
 		return result, err
@@ -368,9 +372,8 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	case StatusModelFailed:
 		return result, draft.Failure(ctx, turn.Status.Failure)
 	case StatusSourceUnavailable:
-		// The next attempt downloads every file again. Only this generation
-		// reads them: the worker runs one at a time.
-		cache.Forget(sources)
+		// The next attempt downloads the file again.
+		cache.Forget(sources, turn.Status.Source)
 		return result, &ontologygen.Failure{Message: "the ontology agent could not read a synced table; Helix will retry",
 			Err: fmt.Errorf("source %s unavailable", turn.Status.Source)}
 	case StatusInvalidInput:
@@ -689,7 +692,7 @@ const (
 // WorkDir/Dir once per key, and shared by every attempt that reads it: the
 // graph worker's slots, and the generation worker's attempts. A file a live
 // attempt uses stays; the others are evicted, the least recently used first,
-// once the directory holds more than MaxBytes.
+// once the directory holds more than KeepBytes.
 type SnapshotCache struct {
 	DB        TableStore
 	Snapshots snapshot.Store
@@ -698,12 +701,17 @@ type SnapshotCache struct {
 	// Dir is this worker's cache directory under WorkDir, GenerationCache or
 	// GraphCache: the only one its calls evict from.
 	Dir string
-	// MaxBytes caps the cache files one attempt uses, decompressed, and what
-	// the directory keeps of files no attempt uses: the volume holding
-	// WorkDir is only so big. Attempts at once may each use MaxBytes, so the
-	// volume holds a worker's slots times MaxBytes.
+	// MaxBytes caps the cache files one attempt uses, decompressed: the
+	// volume holding WorkDir is only so big. Attempts at once may each use
+	// MaxBytes.
 	MaxBytes int64
-	Now      func() time.Time
+	// KeepBytes is what the directory keeps of files no attempt uses, for
+	// the next ones: past it they are evicted, the least recently used
+	// first. Every sync writes new snapshots, so without it the replaced
+	// ones would pile up. The directory holds at most the larger of
+	// KeepBytes and what live attempts use; 0 keeps nothing unused.
+	KeepBytes int64
+	Now       func() time.Time
 }
 
 // Sources resolves each table to its newest snapshot, and makes sure the

@@ -360,7 +360,7 @@ func newHarness(t *testing.T, scripts ...script) *harness {
 	return &harness{
 		generator: &Generator{
 			DB: store, Snapshots: snapshots, Documents: documents, Agent: client, AI: drafter, WorkDir: t.TempDir(),
-			Limits: Limits{MaxUSD: 10, MaxSteps: 200, MaxWallSecs: 1200}, MaxWorkBytes: 1 << 20, Now: func() time.Time { return testNow },
+			Limits: Limits{MaxUSD: 10, MaxSteps: 200, MaxWallSecs: 1200}, MaxWorkBytes: 1 << 20, CacheKeepBytes: 1 << 20, Now: func() time.Time { return testNow },
 		},
 		agent: agent, ai: drafter, store: store, snapshots: snapshots, documents: documents,
 	}
@@ -953,7 +953,7 @@ func TestGenerator(t *testing.T) {
 
 	// The agent couldn't read a file: the next attempt downloads it again.
 	t.Run("downloads the files again after a source was unavailable", func(t *testing.T) {
-		h := newHarness(t, respond(`{"source_unavailable":{"source":"src_1"}}`), respond(`"done"`))
+		h := newHarness(t, respond(`{"source_unavailable":{"source":"`+TableSourceID("conn-1", "customers")+`"}}`), respond(`"done"`))
 		if _, err := h.generator.Run(ctx, generation()); err == nil {
 			t.Fatal("the first attempt succeeded")
 		}
@@ -1242,7 +1242,8 @@ func TestSnapshotCacheBudget(t *testing.T) {
 			{ConnectorID: "conn-1", TableName: "a", S3Key: "key-a.jsonl.gz"}, {ConnectorID: "conn-1", TableName: "b", S3Key: "key-b.jsonl.gz"},
 		}}
 		snapshots := &memSnapshots{objects: map[string][]byte{"key-a.jsonl.gz": gzipped(rows), "key-b.jsonl.gz": gzipped(rows)}}
-		return &SnapshotCache{DB: store, Snapshots: snapshots, WorkDir: t.TempDir(), Dir: GenerationCache, MaxBytes: maxBytes, Now: func() time.Time { return testNow }},
+		return &SnapshotCache{DB: store, Snapshots: snapshots, WorkDir: t.TempDir(), Dir: GenerationCache, MaxBytes: maxBytes, KeepBytes: maxBytes,
+				Now: func() time.Time { return testNow }},
 			[]model.OntologyGenerationTable{{ConnectorID: "conn-1", Table: "a"}, {ConnectorID: "conn-1", Table: "b"}}
 	}
 	t.Run("reads tables that fit exactly", func(t *testing.T) {
@@ -1389,7 +1390,7 @@ func TestPinnedObserved(t *testing.T) {
 			objects[key] = gz.Bytes()
 		}
 		return &SnapshotCache{DB: store, Snapshots: &memSnapshots{objects: objects}, WorkDir: t.TempDir(), Dir: GraphCache, MaxBytes: 1 << 20,
-			Now: func() time.Time { return testNow }}
+			KeepBytes: 1 << 20, Now: func() time.Time { return testNow }}
 	}
 	observed := func(t *testing.T, sources []Source) []string {
 		t.Helper()

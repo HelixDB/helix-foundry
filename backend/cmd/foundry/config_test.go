@@ -115,14 +115,14 @@ func TestBakedFoundryConfig(t *testing.T) {
 	}
 	// Three loads and three syncs at once, all of them of the one workspace
 	// if need be; loads read 12 documents at once, and loads and drafts
-	// unpack up to 100 GiB.
-	const workBytes = 100 << 30
+	// unpack up to 100 GiB, keeping 4 GiB of what none uses.
+	const workBytes, keepBytes = 100 << 30, 4 << 30
 	if g := f.Foundry.Graph; g.Concurrency != 3 || g.DocumentsInFlight != 12 || g.Agent.MaxWorkBytes != workBytes ||
-		g.MaxJobUSD != 20 || g.MonthlyUSD != 100 {
+		g.Agent.CacheKeepBytes != keepBytes || g.MaxJobUSD != 20 || g.MonthlyUSD != 100 {
 		t.Fatalf("foundry.graph = %+v", g)
 	}
-	if o := f.Foundry.Ontology; o.Agent.MaxWorkBytes != workBytes {
-		t.Fatalf("foundry.ontology.agent.max_work_bytes = %d", o.Agent.MaxWorkBytes)
+	if o := f.Foundry.Ontology; o.Agent.MaxWorkBytes != workBytes || o.Agent.CacheKeepBytes != keepBytes {
+		t.Fatalf("foundry.ontology.agent max_work_bytes %d, cache_keep_bytes %d", o.Agent.MaxWorkBytes, o.Agent.CacheKeepBytes)
 	}
 	if s := f.Foundry.Sync; s.Concurrency != 3 || s.MaxRunningPerWorkspace != 3 || s.MaxRowsPerTable != 100_000_000 ||
 		s.MaxTableBytes != foundryconfig.MaxSnapshotBytes {
@@ -163,7 +163,8 @@ func TestLimitsFromEnvironment(t *testing.T) {
 		"GRAPH__MAX_JOB_USD": "5", "GRAPH__MONTHLY_USD": "50", "ONTOLOGY__AGENT__LIMITS__MAX_USD": "3",
 		"ASK__MAX_USD": "0.25", "ASK__MONTHLY_USD": "15", "AGENT__MONTHLY_USD": "12", "AUTOMATIONS__MONTHLY_USD": "9",
 		"GRAPH__CONCURRENCY": "2", "GRAPH__DOCUMENTS_IN_FLIGHT": "6", "GRAPH__AGENT__MAX_WORK_BYTES": "1073741824",
-		"ONTOLOGY__AGENT__MAX_WORK_BYTES": "2147483648", "SYNC__CONCURRENCY": "4", "SYNC__MAX_RUNNING_PER_WORKSPACE": "2",
+		"ONTOLOGY__AGENT__MAX_WORK_BYTES": "2147483648", "GRAPH__AGENT__CACHE_KEEP_BYTES": "536870912",
+		"ONTOLOGY__AGENT__CACHE_KEEP_BYTES": "268435456", "SYNC__CONCURRENCY": "4", "SYNC__MAX_RUNNING_PER_WORKSPACE": "2",
 		"SYNC__MAX_ROWS_PER_TABLE": "5000000", "SYNC__MAX_TABLE_BYTES": "1073741824",
 	} {
 		t.Setenv("HELIX_FOUNDRY__"+key, value)
@@ -173,10 +174,11 @@ func TestLimitsFromEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := cfg.Foundry
-	if g := f.Graph; g.MaxJobUSD != 5 || g.MonthlyUSD != 50 || g.Concurrency != 2 || g.DocumentsInFlight != 6 || g.Agent.MaxWorkBytes != 1<<30 {
+	if g := f.Graph; g.MaxJobUSD != 5 || g.MonthlyUSD != 50 || g.Concurrency != 2 || g.DocumentsInFlight != 6 || g.Agent.MaxWorkBytes != 1<<30 ||
+		g.Agent.CacheKeepBytes != 512<<20 {
 		t.Fatalf("foundry.graph = %+v", g)
 	}
-	if o := f.Ontology.Agent; o.Limits.MaxUSD != 3 || o.MaxWorkBytes != 2<<30 {
+	if o := f.Ontology.Agent; o.Limits.MaxUSD != 3 || o.MaxWorkBytes != 2<<30 || o.CacheKeepBytes != 256<<20 {
 		t.Fatalf("foundry.ontology.agent = %+v", o)
 	}
 	if a := f.Ask; a.MaxUSD != 0.25 || a.MonthlyUSD != 15 || f.Agent.MonthlyUSD != 12 || f.Automations.MonthlyUSD != 9 {

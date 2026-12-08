@@ -93,26 +93,31 @@ foundry:
   # Drafts come from the ontology agent. A first draft runs 10-20 minutes on
   # a hosted model and may take 40 on a model server on this machine; the
   # attempt timeout leaves five minutes above its wall-time cap. A draft may
-  # unpack up to 100 GiB of its tables into the work volume.
+  # unpack up to 100 GiB of its tables into the work volume; what no draft
+  # uses stays, for the next, up to 4 GiB.
   ontology:
     http: { listen: "127.0.0.1:8098" }
     timeout: "45m"
     agent:
       max_work_bytes: 107374182400
+      cache_keep_bytes: 4294967296
       limits:
         max_usd: 10
         max_steps: 200
         max_wall_secs: 2400
   # Three loads at once, each of another ontology, each reading 12 documents
   # at once and unpacking up to 100 GiB of tables into the work volume, in
-  # files the loads share (unused ones stay until they pass that). The spend
-  # caps are on the owner's own model keys.
+  # files the loads share. What no load uses stays, for the next, up to
+  # 4 GiB: every sync replaces its tables' snapshots, so the old ones go,
+  # and the volume, on the disk MySQL, SeaweedFS and HelixDB use too, never
+  # fills with them. The spend caps are on the owner's own model keys.
   graph:
     http: { listen: "127.0.0.1:8099" }
     concurrency: 3
     documents_in_flight: 12
     agent:
       max_work_bytes: 107374182400
+      cache_keep_bytes: 4294967296
     max_job_usd: 20
     monthly_usd: 100
   read:

@@ -1329,10 +1329,13 @@ type GraphAgentConfig struct {
 	// WorkDir is the volume the worker shares with the sidecar, which serves
 	// it read-only as --files-root.
 	WorkDir string `koanf:"work_dir"`
-	// MaxWorkBytes caps the snapshots one load unpacks into WorkDir, and
-	// what the worker's snapshot cache keeps of files no load uses; the
+	// MaxWorkBytes caps the snapshots one load unpacks into WorkDir; the
 	// volume holds Concurrency times it.
 	MaxWorkBytes int64 `koanf:"max_work_bytes"`
+	// CacheKeepBytes is what the worker's snapshot cache keeps of files no
+	// load uses, for the next loads (ontologyagent.SnapshotCache.KeepBytes):
+	// every sync replaces its snapshots, so the old ones go past it.
+	CacheKeepBytes int64 `koanf:"cache_keep_bytes"`
 }
 
 // MonthBudget is the graph budget of the UTC calendar month now is in: what
@@ -1446,6 +1449,9 @@ type AgentConfig struct {
 	// MaxWorkBytes caps the snapshots one generation unpacks into WorkDir;
 	// it stays below the volume's size.
 	MaxWorkBytes int64 `koanf:"max_work_bytes"`
+	// CacheKeepBytes is what the worker's snapshot cache keeps of files no
+	// generation uses (ontologyagent.SnapshotCache.KeepBytes).
+	CacheKeepBytes int64 `koanf:"cache_keep_bytes"`
 }
 
 // AgentLimits are the caps the agent enforces on one turn.
@@ -2389,8 +2395,8 @@ func (c *Config) validateRoles(roles Roles) error {
 			return fmt.Errorf("foundry.ontology.agent.addr must be a loopback address, not %q: model keys reach the agent in plaintext", o.Agent.Addr)
 		case limits.MaxUSD <= 0 || limits.MaxSteps < 1 || limits.MaxWallSecs < 1:
 			return fmt.Errorf("foundry.ontology.agent.limits must be positive")
-		case o.Agent.MaxWorkBytes <= 0:
-			return fmt.Errorf("foundry.ontology.agent.max_work_bytes must be positive")
+		case o.Agent.MaxWorkBytes <= 0 || o.Agent.CacheKeepBytes < 0:
+			return fmt.Errorf("foundry.ontology.agent.max_work_bytes must be positive, and cache_keep_bytes not negative")
 		case o.Timeout < time.Duration(limits.MaxWallSecs)*time.Second+AgentAttemptMargin:
 			return fmt.Errorf("foundry.ontology.timeout %s must be at least agent.limits.max_wall_secs %ds plus %s for downloads and the call's tail",
 				o.Timeout, limits.MaxWallSecs, AgentAttemptMargin)
@@ -2407,8 +2413,8 @@ func (c *Config) validateRoles(roles Roles) error {
 			return fmt.Errorf("foundry.graph.agent addr and work_dir must be set when 'foundry-graph-worker' is in tasks")
 		case !loopback(g.Agent.Addr):
 			return fmt.Errorf("foundry.graph.agent.addr must be a loopback address, not %q: model keys reach the agent in plaintext", g.Agent.Addr)
-		case g.Agent.MaxWorkBytes <= 0:
-			return fmt.Errorf("foundry.graph.agent.max_work_bytes must be positive")
+		case g.Agent.MaxWorkBytes <= 0 || g.Agent.CacheKeepBytes < 0:
+			return fmt.Errorf("foundry.graph.agent.max_work_bytes must be positive, and cache_keep_bytes not negative")
 		case g.PollInterval <= 0 || g.Lease <= 0 || g.Concurrency < 1 || g.Timeout <= 0 || g.MaxAttempts < 1 || g.ShutdownDrain <= 0:
 			return fmt.Errorf("foundry.graph poll_interval, lease, concurrency, timeout, max_attempts and shutdown_drain must be positive")
 		case g.HelixTimeoutSecs < 1 || g.ChunkRows < 1 || g.DocumentsInFlight < 1:
@@ -2671,6 +2677,9 @@ func Defaults() Config {
 			WorkDir:      "/work",
 			Limits:       AgentLimits{MaxUSD: 10, MaxSteps: 200, MaxWallSecs: 600},
 			MaxWorkBytes: 6 << 30,
+			// What one attempt may use: a retry finds its files, and the
+			// volume holds no more than an attempt's.
+			CacheKeepBytes: 6 << 30,
 		},
 	}, AI: AIConfig{
 		// Claude alone, unless a deployment offers more kinds once its
@@ -2704,7 +2713,7 @@ func Defaults() Config {
 		MaxAttempts:       5,
 		RetryBackoff:      2 * time.Minute,
 		ShutdownDrain:     90 * time.Second,
-		Agent:             GraphAgentConfig{Addr: "127.0.0.1:50051", WorkDir: "/work", MaxWorkBytes: 6 << 30},
+		Agent:             GraphAgentConfig{Addr: "127.0.0.1:50051", WorkDir: "/work", MaxWorkBytes: 6 << 30, CacheKeepBytes: 6 << 30},
 		HelixTimeoutSecs:  60,
 		ChunkRows:         1000,
 		DocumentsInFlight: 4,

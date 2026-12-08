@@ -154,7 +154,7 @@ func New(d Deps) (*Task, error) {
 		syncWait: boostSyncWait, syncPoll: boostSyncPoll, enrichment: enrich, maxRequestBytes: ontologyagent.MaxRequestBytes,
 		snapshots: &ontologyagent.SnapshotCache{
 			DB: d.DB, Snapshots: snapshots, WorkDir: cfg.Agent.WorkDir, Dir: ontologyagent.GraphCache,
-			MaxBytes: cfg.Agent.MaxWorkBytes, Now: time.Now,
+			MaxBytes: cfg.Agent.MaxWorkBytes, KeepBytes: cfg.Agent.CacheKeepBytes, Now: time.Now,
 		},
 		// One request waits up to the agent's Helix timeout; the margin covers the gateway's own.
 		gateway: &helixgateway.Client{

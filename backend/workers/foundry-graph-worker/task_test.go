@@ -1210,7 +1210,7 @@ func newHarness(t *testing.T) *harness {
 		db: store, dbs: store, boosts: store, agent: startAgent(t, agent), ai: resolver, documents: b, cfg: &cfg, bucket: "foundry-data", workerID: "w1",
 		now: time.Now, gateway: g, syncWait: time.Minute, syncPoll: time.Millisecond, maxRequestBytes: ontologyagent.MaxRequestBytes,
 		snapshots: &ontologyagent.SnapshotCache{
-			DB: store, Snapshots: b, WorkDir: cfg.Foundry.Graph.Agent.WorkDir, Dir: ontologyagent.GraphCache, MaxBytes: 1 << 20, Now: time.Now,
+			DB: store, Snapshots: b, WorkDir: cfg.Foundry.Graph.Agent.WorkDir, Dir: ontologyagent.GraphCache, MaxBytes: 1 << 20, KeepBytes: 1 << 20, Now: time.Now,
 		},
 		enrichment: &enrichment.Load{DB: store, Files: &enrichment.Files{Store: b}, Cfg: cfg.Foundry.Enrichment, Pro: proPlans(true), Now: time.Now},
 	}
@@ -2089,13 +2089,21 @@ func TestLoadOutcomes(t *testing.T) {
 	})
 
 	// A source the agent could not read is downloaded afresh next time.
+	// It goes once the attempt lets go of it, which ending does on a
+	// goroutine of its own.
 	t.Run("forgets the cached snapshot a source failed on", func(t *testing.T) {
 		h := newHarness(t)
-		h.agent.ingest = ingestResult(`{"status":"source_unavailable","source":"src_1"}`)
+		source := ontologyagent.TableSourceID(firstPin.ConnectorID, firstPin.Table)
+		h.agent.ingest = ingestResult(`{"status":"source_unavailable","source":"` + source + `"}`)
 		h.run(t, loadJob())
-		entries, err := os.ReadDir(filepath.Join(h.workDir, ontologyagent.GraphCache))
-		if err != nil || len(entries) != 0 {
-			t.Fatalf("cache holds %d files, err %v; want it there and empty", len(entries), err)
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			entries, err := os.ReadDir(filepath.Join(h.workDir, ontologyagent.GraphCache))
+			if err == nil && len(entries) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("cache holds %d files, err %v; want it there and empty", len(entries), err)
+			}
 		}
 	})
 

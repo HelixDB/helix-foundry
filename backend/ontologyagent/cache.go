@@ -46,10 +46,11 @@ var cacheDirs = struct {
 // the immutable object each copies, so a name never goes stale), and the
 // bytes they and the downloads in flight hold.
 //
-// Invariants, under mu: bytes is the sum of every ready file's size and of
-// what each download in flight has written; a file with pins is never
-// removed by eviction; a name maps to at most one file, and a file that left
-// the map (a failed download, Forget) is never put back.
+// Invariants, under mu: bytes is the sum of every ready file's size, of
+// every stale file's still pinned, and of what each download in flight has
+// written; a file with pins is never removed; a name maps to at most one
+// file, and a file that left the map (a failed download, Forget) is never
+// put back.
 type cacheDir struct {
 	path  string
 	mu    sync.Mutex
@@ -58,8 +59,11 @@ type cacheDir struct {
 }
 
 // cacheFile is a file of a cache directory: being downloaded until fetched
-// is closed, then ready with its size unless failed.
+// is closed, then ready with its size unless failed. A stale one was
+// forgotten while calls pinned it: out of the map, it stays on disk for
+// them until the last lets go.
 type cacheFile struct {
+	name string
 	size int64
 	// pins counts the calls whose context still lives that use the file.
 	pins int
@@ -68,6 +72,7 @@ type cacheFile struct {
 	used    time.Time
 	fetched chan struct{}
 	failed  bool
+	stale   bool
 }
 
 func (f *cacheFile) ready() bool {
@@ -108,7 +113,7 @@ func openCacheDir(ctx context.Context, path string) (*cacheDir, error) {
 		}
 		fetched := make(chan struct{})
 		close(fetched)
-		d.files[e.Name()] = &cacheFile{size: info.Size(), used: info.ModTime(), fetched: fetched}
+		d.files[e.Name()] = &cacheFile{name: e.Name(), size: info.Size(), used: info.ModTime(), fetched: fetched}
 		d.bytes += info.Size()
 	}
 	cacheDirs.dirs[path] = d
@@ -137,18 +142,25 @@ func (d *cacheDir) evict(ctx context.Context, budget int64) {
 	}
 }
 
-// cacheLease is one call's pins, let go of together.
+// cacheLease is one call's pins, let go of together once, after which
+// (closed) it pins nothing more: a pin taken after the release would never
+// be let go of.
 type cacheLease struct {
-	dir   *cacheDir
-	files map[*cacheFile]bool
+	dir    *cacheDir
+	files  map[*cacheFile]bool
+	closed bool
 }
 
 // pin takes name's file for the lease, adding it, to be downloaded by the
-// caller, when there is none (fetch). The caller holds the directory's mu.
-func (l *cacheLease) pin(name string, now time.Time) (f *cacheFile, fetch bool) {
+// caller, when there is none (fetch). It takes nothing once the lease is
+// released (ok false). The caller holds the directory's mu.
+func (l *cacheLease) pin(name string, now time.Time) (f *cacheFile, fetch, ok bool) {
+	if l.closed {
+		return nil, false, false
+	}
 	f = l.dir.files[name]
 	if f == nil {
-		f, fetch = &cacheFile{fetched: make(chan struct{})}, true
+		f, fetch = &cacheFile{name: name, fetched: make(chan struct{})}, true
 		l.dir.files[name] = f
 	}
 	if !l.files[f] {
@@ -156,19 +168,32 @@ func (l *cacheLease) pin(name string, now time.Time) (f *cacheFile, fetch bool) 
 		f.pins++
 	}
 	f.used = now
-	return f, fetch
+	return f, fetch, true
 }
 
-// release lets go of the lease's files, then evicts down to budget.
+// release lets go of the lease's files, removing each stale one no call
+// pins any more (unless a fresh copy took its name), then evicts down to
+// budget.
 func (l *cacheLease) release(ctx context.Context, now time.Time, budget int64) {
-	l.dir.mu.Lock()
-	defer l.dir.mu.Unlock()
+	d := l.dir
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	l.closed = true
 	for f := range l.files {
 		f.pins--
 		f.used = now
+		if !f.stale || f.pins > 0 {
+			continue
+		}
+		d.bytes -= f.size
+		if d.files[f.name] == nil {
+			if err := os.Remove(filepath.Join(d.path, f.name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				log.From(ctx).Warn("remove forgotten ontology agent cache file failed", "file", f.name, "err", err)
+			}
+		}
 	}
 	clear(l.files)
-	l.dir.evict(ctx, budget)
+	d.evict(ctx, budget)
 }
 
 // use makes each of files (cache file name to the key of the object it
@@ -179,7 +204,7 @@ func (l *cacheLease) release(ctx context.Context, now time.Time, budget int64) {
 // and decompressed fetchesInFlight at a time, and one another call is
 // downloading is waited for. The call's files hold at most MaxBytes, past
 // which it fails for good; the directory keeps files no call pins, least
-// recently used evicted first, within MaxBytes in all. A pinned snapshot
+// recently used evicted first, within KeepBytes in all. A pinned snapshot
 // that is gone fails for good: the tables changed and were swept. Every
 // failure is an ontologygen.Failure.
 func (c *SnapshotCache) use(ctx context.Context, dir string, files map[string]string, pinned bool) (err error) {
@@ -191,7 +216,7 @@ func (c *SnapshotCache) use(ctx context.Context, dir string, files map[string]st
 		return retry(err)
 	}
 	lease := &cacheLease{dir: d, files: map[*cacheFile]bool{}}
-	release := sync.OnceFunc(func() { lease.release(context.WithoutCancel(ctx), c.Now(), c.MaxBytes) })
+	release := sync.OnceFunc(func() { lease.release(context.WithoutCancel(ctx), c.Now(), c.KeepBytes) })
 	context.AfterFunc(ctx, release)
 	defer func() {
 		if err != nil {
@@ -204,10 +229,28 @@ func (c *SnapshotCache) use(ctx context.Context, dir string, files map[string]st
 		file  *cacheFile
 		fetch bool
 	}
+	tooBig := &ontologygen.Failure{Permanent: true,
+		Message: fmt.Sprintf("the tables chosen hold more than %s once unpacked; choose fewer tables", connector.FormatBytes(c.MaxBytes))}
 	var waits []pending
 	d.mu.Lock()
+	// The checks come before any pin: a name pinned to be downloaded must be
+	// downloaded (or fail), or every call waiting on it would wait for good.
+	ready := int64(0)
+	for name := range files {
+		if f := d.files[name]; f != nil && f.ready() {
+			ready += f.size
+		}
+	}
+	switch {
+	case lease.closed || ctx.Err() != nil:
+		d.mu.Unlock()
+		return retry(context.Cause(ctx))
+	case ready > c.MaxBytes:
+		d.mu.Unlock()
+		return tooBig
+	}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
-		f, fetch := lease.pin(name, c.Now())
+		f, fetch, _ := lease.pin(name, c.Now()) // open: checked above, under the same lock
 		if f.ready() {
 			used.Add(f.size)
 			continue
@@ -215,11 +258,6 @@ func (c *SnapshotCache) use(ctx context.Context, dir string, files map[string]st
 		waits = append(waits, pending{name, f, fetch})
 	}
 	d.mu.Unlock()
-	tooBig := &ontologygen.Failure{Permanent: true,
-		Message: fmt.Sprintf("the tables chosen hold more than %s once unpacked; choose fewer tables", connector.FormatBytes(c.MaxBytes))}
-	if used.Load() > c.MaxBytes {
-		return tooBig
-	}
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(fetchesInFlight)
 	for _, w := range waits {
@@ -240,10 +278,15 @@ func (c *SnapshotCache) use(ctx context.Context, dir string, files map[string]st
 					}
 					return nil
 				}
-				// The call downloading it failed and dropped it: take the name again.
+				// The call downloading it failed and dropped it: take the name
+				// again, unless this call's context ended and let go of its pins.
 				d.mu.Lock()
-				f, fetch = lease.pin(w.name, c.Now())
+				var open bool
+				f, fetch, open = lease.pin(w.name, c.Now())
 				d.mu.Unlock()
+				if !open {
+					return context.Cause(ctx)
+				}
 			}
 		})
 	}
@@ -262,15 +305,15 @@ func (c *SnapshotCache) use(ctx context.Context, dir string, files map[string]st
 
 // fetch downloads f, name in d, the copy of key. Its bytes count toward the
 // call's used, which may hold MaxBytes, and the directory's, which evicts
-// files no call pins as they come; it ends ready, or failed and out of the
-// directory, its bytes given back.
+// files no call pins down to KeepBytes as they come; it ends ready, or
+// failed and out of the directory, its bytes given back.
 func (c *SnapshotCache) fetch(ctx context.Context, d *cacheDir, name, key string, f *cacheFile, used *atomic.Int64) error {
 	var written int64
 	count := func(n int64) error {
 		d.mu.Lock()
 		written += n
 		d.bytes += n
-		d.evict(ctx, c.MaxBytes)
+		d.evict(ctx, c.KeepBytes)
 		d.mu.Unlock()
 		if used.Add(n) > c.MaxBytes {
 			return errOverBudget
@@ -352,32 +395,37 @@ func (c *SnapshotCache) cache(ctx context.Context, key, path string, count func(
 	return n, os.Rename(tmp.Name(), path)
 }
 
-// Forget removes the tables' files, so the next call downloads them again.
-// A call that holds one open reads on; one that has yet to open it finds it
-// gone and fails as this one did. One a call is downloading afresh stays. A
-// document set's files are the attempt's own, staged afresh each time.
-func (c *SnapshotCache) Forget(sources []Source) {
+// Forget drops the file of the table the agent named (source, a source's
+// ID) and could not read, so the next call downloads it afresh. A call
+// that holds it reads on, whether it opened it yet or not: it stays on
+// disk, counted, until no call pins it, and a fresh copy only ever
+// replaces it whole (cache renames it into place), so a slot's failure
+// never fails another slot that shares the file. One a call is downloading
+// afresh stays. A document set's files are the attempt's own, staged
+// afresh each time.
+func (c *SnapshotCache) Forget(sources []Source, source string) {
+	i := slices.IndexFunc(sources, func(s Source) bool { return s.ID == source && s.Kind == SourceTable })
+	if i < 0 {
+		return
+	}
 	cacheDirs.Lock()
 	d := cacheDirs.dirs[filepath.Join(c.WorkDir, c.Dir)]
 	cacheDirs.Unlock()
-	for _, s := range sources {
-		if s.Kind != SourceTable {
-			continue
-		}
-		path := filepath.Join(c.WorkDir, s.Path)
-		if d == nil {
-			_ = os.Remove(path) // best-effort: a missing file is downloaded anyway
-			continue
-		}
-		d.mu.Lock()
-		name := filepath.Base(s.Path)
-		if f := d.files[name]; f == nil || f.ready() {
-			if f != nil {
-				d.bytes -= f.size
-				delete(d.files, name)
-			}
-			_ = os.Remove(path) // best-effort: a missing file is downloaded anyway
-		}
-		d.mu.Unlock()
+	if d == nil {
+		return // this process never cached it: nothing to forget
 	}
+	name := filepath.Base(sources[i].Path)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f := d.files[name]
+	if f == nil || !f.ready() {
+		return
+	}
+	delete(d.files, name)
+	if f.pins > 0 {
+		f.stale = true
+		return
+	}
+	d.bytes -= f.size
+	_ = os.Remove(filepath.Join(d.path, name)) // best-effort: a process starting counts what is left
 }
