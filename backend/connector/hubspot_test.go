@@ -946,6 +946,21 @@ func TestHubSpotDocuments(t *testing.T) {
 			t.Fatalf("offers = %v, puts = %v", again.offers, again.puts)
 		}
 	})
+	t.Run("titles a note by its first line, without its block's marks and with its emphasis whole", func(t *testing.T) {
+		for body, want := range map[string]string{
+			"<p><strong>Discovery call recap.</strong> They run three clusters.</p>": "**Discovery call recap.** They run three clusters.",
+			"<h2>Pricing</h2><p>Asked for 10%.</p>":                                  "Pricing",
+			"<blockquote><p>Quoted <em>here</em></p></blockquote>":                   "Quoted *here*",
+			"<ol><li>First step</li><li>Second</li></ol>":                            "First step",
+			"<ul><li><strong>Pain:</strong> billing</li></ul>":                       "**Pain:** billing",
+			"<hr><p>After the rule</p>":                                              "After the rule",
+			"<p> </p>":                                                               "Note",
+		} {
+			if got := hubspotStreams[0].title(hubspotProps{"hs_note_body": body}); got != want {
+				t.Errorf("title(%q) = %q, want %q", body, got, want)
+			}
+		}
+	})
 	t.Run("takes back the document of a note whose body was emptied, and makes none while paused", func(t *testing.T) {
 		a := hsCRM(t)
 		k := hsKind(t, a.serve())

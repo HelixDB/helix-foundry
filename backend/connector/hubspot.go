@@ -220,6 +220,11 @@ func (p hubspotProps) md(name string) string {
 	return m365TeamsMarkdown(m365Body{ContentType: "html", Content: p[name]})
 }
 
+// hubspotBlockMark is what starts a Markdown line as a block: headings'
+// hashes, quotes' marks, and list items' bullets and numbers. A note's title
+// is its first line without them, keeping its emphasis whole.
+var hubspotBlockMark = regexp.MustCompile(`^(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)*`)
+
 // hubspotWords is a value of HubSpot's (INBOUND, NO_ANSWER) in words.
 func hubspotWords(v string) string {
 	v = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(v), "_", " "))
@@ -242,7 +247,8 @@ var hubspotStreams = []hubspotStream{
 		props: []string{"hs_note_body"},
 		title: func(p hubspotProps) string {
 			for _, line := range strings.Split(p.md("hs_note_body"), "\n") {
-				if line = strings.TrimSpace(strings.TrimLeft(line, "#>*-_ ")); line != "" {
+				line = strings.TrimSpace(hubspotBlockMark.ReplaceAllString(strings.TrimSpace(line), ""))
+				if strings.Trim(line, "#-*_ ") != "" {
 					return line
 				}
 			}
