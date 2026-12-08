@@ -1214,6 +1214,11 @@
           ],
           "default": null
         },
+        "text_match": {
+          "description": "Which of `text`'s matches the query starts from.",
+          "$ref": "#/$defs/TextMatch",
+          "default": "any"
+        },
         "type": {
           "description": "The type.",
           "type": "string"
@@ -1264,6 +1269,21 @@
         "via",
         "dir",
         "to"
+      ]
+    },
+    "TextMatch": {
+      "description": "Which of a `text` search's matches a query starts from.",
+      "oneOf": [
+        {
+          "description": "Only the best tier of matches there is: the exact ones, else the names the text\nbegins, else those sharing a word with it.",
+          "type": "string",
+          "const": "best"
+        },
+        {
+          "description": "Every match, of every tier, up to the best 100.",
+          "type": "string",
+          "const": "any"
+        }
       ]
     },
     "ViewRead": {

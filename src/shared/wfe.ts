@@ -2939,6 +2939,10 @@ export type OntologyQuery = {
     // property, or an object of each key property's value.
     keys?: (string | number | Record<string, string | number>)[] | null;
     text?: string | null;
+    // Which of `text`'s matches it starts from (contract 4.39.0): only the
+    // best tier there is (exact, else prefix, else shared words), or every
+    // one, as when left out.
+    text_match?: "best" | "any";
   };
   steps?: {
     via: string;

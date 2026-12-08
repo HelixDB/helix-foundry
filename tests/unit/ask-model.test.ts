@@ -53,6 +53,7 @@ import {
 import { parseEntityId } from "@/web/areas/explore/model";
 import { formatDate } from "@/web/kit/util";
 import { refKey } from "@/web/areas/explore/rule-breaks";
+import { NO_NAMING, type Naming } from "@/web/areas/explore/naming";
 import { contractErrors } from "../../mock/agent-contract";
 
 // The Ask panel's logic: events folded into steps, typed queries read
@@ -614,6 +615,32 @@ describe("step inputs and entity names", () => {
     for (const s of [by("identifier"), by("text"), by("name", false)])
       expect(knownOf([s], []).name(order)).toBe("ord 0000002");
     expect(NOTHING_KNOWN.name(order)).toBe("ord 0000002");
+  });
+
+  it("reads a keyed entity's key in words until its name is read", () => {
+    const flight = { type: "Flight", id: "sAA 100|d2026-03-14" };
+    expect(known.name(flight)).toBe("AA 100 · 2026-03-14");
+    // A name read for it wins.
+    expect(
+      knownOf(steps, citations, new Map([[refKey(flight), "AA100 to JFK"]]))
+        .name(flight),
+    ).toBe("AA100 to JFK");
+    // A named type's normalized name stays, even one that reads as a key.
+    const naming: Naming = {
+      ...NO_NAMING,
+      version: "v",
+      types: new Map([
+        ["Lead", { name: "Lead", props: [], key: [], names: [] }],
+        ["Code", { name: "Code", props: [], key: ["code"], names: [] }],
+      ]),
+    };
+    const typed = knownOf(steps, citations, new Map(), naming);
+    expect(typed.name({ type: "Lead", id: "sales lead" })).toBe("sales lead");
+    expect(typed.name({ type: "Code", id: "sacme" })).toBe("acme");
+    // Without the version, an id that is a normalized name stays.
+    expect(known.name({ type: "Code", id: "sacme" })).toBe("sacme");
+    // An id that isn't a key's encoding stays as it is.
+    expect(typed.name({ type: "Code", id: "x|y" })).toBe("x|y");
   });
 
   it("describes a document search and a section read in words, never by JSON", () => {
@@ -1269,6 +1296,36 @@ describe("the query renderer", () => {
         "Count of distinct Customer@2",
       );
     expect(contractErrors("read_request#/$defs/Query", q)).toEqual([]);
+  });
+
+  it("keeps and says a text search's match tier (contract 4.39.0)", () => {
+    const best = {
+      start: { type: "Customer", text: "Acme", text_match: "best" },
+      return: { count: {} },
+    };
+    expect(contractErrors("read_request#/$defs/Query", best)).toEqual([]);
+    expect(
+      contractErrors("read_request#/$defs/Query", {
+        ...best,
+        start: { ...best.start, text_match: "exact" },
+      }),
+    ).not.toEqual([]);
+    const parsed = parseQuery(best)!;
+    expect(parsed.start.text_match).toBe("best");
+    expect(queryText(parsed).path).toBe(
+      'Customer matching "Acme" (best matches only)',
+    );
+    const any = parseQuery({ ...best, start: { ...best.start, text_match: "any" } })!;
+    expect(any.start.text_match).toBe("any");
+    expect(queryText(any).path).toBe('Customer matching "Acme"');
+    // Left out, or one the contract lacks, it is every match, as before.
+    expect(
+      parseQuery({ ...best, start: { ...best.start, text_match: "exact" } })!
+        .start,
+    ).not.toHaveProperty("text_match");
+    expect(
+      parseQuery({ start: { type: "Customer" }, return: { count: {} } })!.start,
+    ).not.toHaveProperty("text_match");
   });
 
   it("reads groups and aggregates", () => {

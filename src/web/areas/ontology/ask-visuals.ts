@@ -3,12 +3,13 @@ import type {
   AskResult,
   AskVisual,
   OntologyQuery,
+  QueryBucket,
   QueryExpr,
   QueryOutput,
   VisualKind,
 } from "../../../shared/wfe";
 import { formatNumber, plural } from "../../kit/util";
-import { AGGREGATE_FN, exprText, queryNames, queryText } from "./ask-model";
+import { AGGREGATE_FN, exprText, queryNames } from "./ask-model";
 import { isRecord } from "../../../shared/json";
 import { NO_NAMING, type Naming } from "../explore/naming";
 
@@ -74,7 +75,9 @@ export type VisualPlan = { title: string; note: string } & (
 /**
  * A value as the page shows it. With `entity` (a column without a prop) an
  * object with a string type, id and name is that entity; `{"untrusted": …}`
- * is text a document gave; a JSON object or list is its JSON, as text.
+ * is text a document gave; a list is its items in words with commas and an
+ * object its "key: value" entries between dots, never JSON; an empty one is
+ * none.
  *
  * @example
  * cellOf({ type: "Customer", id: "cus_1", name: "Globex" }, true); // { kind: "entity", ref: { type: "Customer", id: "cus_1" }, name: "Globex" }
@@ -82,6 +85,8 @@ export type VisualPlan = { title: string; note: string } & (
  * cellOf({ untrusted: "<b>Net 30</b>" }); // { kind: "text", text: "<b>Net 30</b>", untrusted: true }
  * cellOf(1200); // { kind: "number", value: 1200 }
  * cellOf(null); // { kind: "none" }
+ * cellOf(["net 30", 2]); // { kind: "text", text: "net 30, 2", untrusted: false }
+ * cellOf({ due_days: 30, terms: { untrusted: "Net" } }); // { kind: "text", text: "due days: 30 · terms: Net", untrusted: true }
  */
 export function cellOf(v: unknown, entity = false): VisualCell {
   if (v === null || v === undefined) return { kind: "none" };
@@ -110,16 +115,33 @@ export function cellOf(v: unknown, entity = false): VisualCell {
     typeof v.name === "string"
   )
     return { kind: "text", text: v.name, untrusted: false };
-  if (isRecord(v) && Object.keys(v).length === 1 && "untrusted" in v)
+  // A list or an object in words, never as JSON: a list's items with
+  // commas, an object's entries as "key: value" between dots, nested ones
+  // the same way; text a document gave anywhere inside marks the whole.
+  const words = (x: unknown): { text: string; untrusted: boolean } => {
+    if (isRecord(x) && Object.keys(x).length === 1 && "untrusted" in x)
+      return { text: words(x.untrusted).text, untrusted: true };
+    const parts = Array.isArray(x)
+      ? x.map((i) => ({ key: "", ...words(i) }))
+      : isRecord(x)
+        ? Object.entries(x).map(([k, i]) => ({
+            key: `${k.replace(/_/g, " ")}: `,
+            ...words(i),
+          }))
+        : undefined;
+    if (!parts) {
+      const c = cellOf(x);
+      return { text: cellText(c), untrusted: false };
+    }
     return {
-      kind: "text",
-      text:
-        typeof v.untrusted === "string"
-          ? v.untrusted
-          : JSON.stringify(v.untrusted),
-      untrusted: true,
+      text: parts
+        .map((p) => p.key + p.text)
+        .join(Array.isArray(x) ? ", " : " · "),
+      untrusted: parts.some((p) => p.untrusted),
     };
-  return { kind: "text", text: JSON.stringify(v), untrusted: false };
+  };
+  const w = words(v);
+  return w.text ? { kind: "text", ...w } : { kind: "none" };
 }
 
 /**
@@ -299,11 +321,109 @@ export function columnHeadings(q: OntologyQuery, naming: Naming = NO_NAMING) {
   };
 }
 
+// A type's name in words, lowercase but for its acronyms: "SalesOrder" is
+// "sales order", "SKU" stays "SKU".
+const typeWords = (t: string) =>
+  t
+    .replace(/(\p{Ll}|\p{N})(\p{Lu})/gu, "$1 $2")
+    .split(/[\s_]+/)
+    .filter(Boolean)
+    .map((w) => (/^\p{Lu}[\p{Lu}\p{N}]+$/u.test(w) ? w : w.toLowerCase()))
+    .join(" ");
+
+// Words in the plural, by their last word: "invoices", "companies", "boxes".
+const plurals = (w: string) =>
+  /[^aeiou]y$/i.test(w)
+    ? `${w.slice(0, -1)}ies`
+    : /(s|x|z|ch|sh)$/i.test(w)
+      ? `${w}es`
+      : `${w}s`;
+
+const ORDINALS = ["first", "second", "third", "fourth", "fifth"];
+// What an aggregate's function measures, in a title.
+const MEASURE_WORD = {
+  sum: "total",
+  avg: "average",
+  min: "lowest",
+  max: "highest",
+} as const;
+
+/**
+ * A query's result titled in words, for a visual the model gave no title:
+ * what it counts or measures, by what it groups by, never its identifiers
+ * (no `Type.prop`, `Type@2` or `→ via →`; those stay in the step, Show the
+ * query). A type at more than one position is told apart by an ordinal
+ * ("second customer", "customers (second)"); a names prop (`name`, or one the version's `names`
+ * lists) is its type, or "name" on the entity measured.
+ *
+ * @example
+ * visualTitle({ start: { type: "Invoice" }, return: { group_count: { at: 0, prop: "status" } } }); // "Invoices by status"
+ * visualTitle({
+ *   start: { type: "Invoice" },
+ *   steps: [{ via: "billed_to", dir: "out", to: "Customer" }],
+ *   return: { aggregate: { fn: "sum", at: 0, prop: "amount", group_by: { at: 1, prop: "name" } } },
+ * }); // "Total amount by customer"
+ * visualTitle({ start: { type: "SalesOrder" }, return: { count: {} } }); // "Number of sales orders"
+ */
+export function visualTitle(
+  q: OntologyQuery,
+  naming: Naming = NO_NAMING,
+): string {
+  const types = [q.start.type, ...(q.steps || []).map((s) => s.to)];
+  // The entity at `i`, one ("second customer") or many ("customers
+  // (second)").
+  const noun = (i: number, many = false) => {
+    const t = types[i];
+    if (t === undefined) return `position ${i}`;
+    const word = many ? plurals(typeWords(t)) : typeWords(t);
+    if (types.filter((x) => x === t).length < 2) return word;
+    const nth = types.slice(0, i + 1).filter((x) => x === t).length;
+    const ordinal = ORDINALS[nth - 1] ?? `${nth}th`;
+    return many ? `${word} (${ordinal})` : `${ordinal} ${word}`;
+  };
+  const prop = (p: string) => p.replace(/_/g, " ");
+  // A prop of the entity at `at`, said from the entity at `of`.
+  const propAt = (
+    g: { at: number; prop: string; bucket?: QueryBucket },
+    of: number,
+  ) => {
+    const t = types[g.at];
+    const names =
+      g.prop === "name" ||
+      (t !== undefined && !!naming.types.get(t)?.names.includes(g.prop));
+    const what =
+      g.at === of
+        ? names
+          ? "name"
+          : prop(g.prop)
+        : names
+          ? noun(g.at)
+          : `${noun(g.at)} ${prop(g.prop)}`;
+    return g.bucket ? `${g.bucket} of ${what}` : what;
+  };
+  const r = q.return;
+  const last = types.length - 1;
+  const title =
+    "count" in r
+      ? `number of ${noun(r.count.distinct_at ?? last, true)}`
+      : "group_count" in r
+        ? `${noun(r.group_count.at, true)} by ${propAt(r.group_count, r.group_count.at)}`
+        : "aggregate" in r
+          ? `${MEASURE_WORD[r.aggregate.fn]} ${prop(r.aggregate.expr ? exprText(r.aggregate.expr) : r.aggregate.prop)}` +
+            (r.aggregate.group_by
+              ? ` by ${propAt(r.aggregate.group_by, r.aggregate.at)}`
+              : "")
+          : [...new Set(r.rows.columns.map((c) => c.at))]
+              .map((at) => noun(at, true))
+              .join(" and ") || noun(last, true);
+  return title.charAt(0).toUpperCase() + title.slice(1);
+}
+
 /**
  * How to show a query's output, by its shape and the visual's `kind` hint
  * (left out, the shape decides; one the shape doesn't suit is a table),
- * titled by the visual or, without a title, by what the query returns, its
- * columns headed by columnHeadings with `naming`, the version's.
+ * titled by the visual or, without a title, by visualTitle, its columns
+ * headed by columnHeadings, both with `naming`, the version's.
  *
  * - count, aggregate: a figure, a least or greatest time (contract
  *   4.38.0) as its text;
@@ -331,7 +451,7 @@ export function columnHeadings(q: OntologyQuery, naming: Naming = NO_NAMING) {
  * plan.kind; // "chart"
  * plan.kind === "chart" && plan.chart.points; // [{ label: "paid", value: 40 }, { label: "No status", value: 3 }]
  * plan.kind === "chart" && plan.chart.label; // "Invoice status"
- * plan.title; // "Count by Invoice.status"
+ * plan.title; // "Invoices by status"
  * visualPlan({ kind: "count", count: 12 }, { start: { type: "Invoice" }, return: { count: {} } }, { kind: "bar" }).kind; // "table"
  */
 export function visualPlan(
@@ -341,7 +461,7 @@ export function visualPlan(
   naming: Naming = NO_NAMING,
 ): VisualPlan {
   const col = columnHeadings(query, naming);
-  const text = queryText(query);
+  const title = hint.title || visualTitle(query, naming);
   const r = query.return;
   const cut = output.cut || undefined;
   const want = hint.kind ?? undefined;
@@ -349,7 +469,6 @@ export function visualPlan(
   switch (output.kind) {
     case "count":
     case "aggregate": {
-      const title = hint.title || text.returns;
       const value =
         output.kind === "count" ? output.count : (output.value ?? null);
       const detail =
@@ -373,7 +492,7 @@ export function visualPlan(
                   ? `${AGGREGATE_FN[r.aggregate.fn]} of ${col(r.aggregate)}`
                   : "count" in r
                     ? `Count of distinct ${col({ at: r.count.distinct_at ?? query.steps?.length ?? 0 })}`
-                    : text.returns,
+                    : title,
               numeric: cell.kind !== "text",
             },
             ...(output.kind === "aggregate"
@@ -485,7 +604,6 @@ export function visualPlan(
         ((want === "bar" || (!want && !line)) &&
           chartOf("bar", pointsOf(false), label, measure)) ||
         undefined;
-      const title = hint.title || text.returns;
       const note = [
         noteOf(output.groups.length, output.total_groups, "group", cut),
         partial && fits("line") ? PARTIAL_LINE : "",
@@ -524,7 +642,6 @@ export function visualPlan(
         })),
         rows,
       };
-      const title = hint.title || text.path;
       const note = noteOf(output.rows.length, output.total, "row", cut);
       const measure = table.columns.findIndex((c) => c.numeric);
       const labelAt = (want: (c: VisualCell[]) => boolean) =>

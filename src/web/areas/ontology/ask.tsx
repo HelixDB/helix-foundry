@@ -930,7 +930,7 @@ export function QuestionCard({
     ]),
   );
   const ran = new Map([...records].map(([e, r]) => [e, r.query]));
-  const known = knownOf(steps, citations, named);
+  const known = knownOf(steps, citations, named, naming);
   // Closed, the trace says how long the question worked once it ended, and
   // the step it is on while it runs. Under a Founder turn (`asked` false),
   // whose own steps say how long it worked, it says what it did and in how
@@ -1514,7 +1514,7 @@ function Answer({
                     ontologyId={ctx.ontologyId}
                     questionId={q.id}
                     evidenceId={visual.evidence_id}
-                    title={visualPlan(d.output, d.query, visual).title}
+                    title={visualPlan(d.output, d.query, visual, naming).title}
                   />
                 }
               />

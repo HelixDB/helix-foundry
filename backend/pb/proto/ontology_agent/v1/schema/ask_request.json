@@ -139,6 +139,15 @@
           "type": "number",
           "format": "double"
         },
+        "max_reads": {
+          "description": "Reads of the graph and the documents, counted per tool call (`find_entities`,\n`get_entity`, `query`, `helix_query`, `search_sections`, `read_section` and the other read\ntools). Left out, the engine's default.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
         "max_wall_secs": {
           "description": "Wall time, in seconds.",
           "type": "integer",
