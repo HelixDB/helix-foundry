@@ -123,6 +123,7 @@ describe("kinds and roles", () => {
       "atlassian",
       "microsoft365",
       "powerbi",
+      "hubspot",
       "events",
       "sharepoint_server",
     ]);
@@ -155,7 +156,9 @@ describe("kinds and roles", () => {
     expect(isKnownKind("calcom")).toBe(true);
     expect(isKnownKind("cal_com")).toBe(false);
     expect(isDatabase("granola")).toBe(false);
-    expect(isKnownKind("hubspot")).toBe(false);
+    expect(isKnownKind("hubspot")).toBe(true);
+    expect(isDatabase("hubspot")).toBe(false);
+    expect(isKnownKind("pipedrive")).toBe(false);
     expect(isDatabase("mysql")).toBe(true);
     expect(isDatabase("postgres")).toBe(true);
     expect(isDatabase("stripe")).toBe(false);
@@ -1099,18 +1102,18 @@ describe("the Data tree", () => {
   it("puts folders in the kinds' order, then kinds it doesn't list", () => {
     const folders = kindFolders(
       [
-        connector({ id: "x", kind: "hubspot" }),
+        connector({ id: "x", kind: "pipedrive" }),
         connector({ id: "a", kind: "s3" }),
         connector({ id: "b", kind: "stripe" }),
         connector({ id: "y", kind: "zendesk" }),
-        connector({ id: "z", kind: "hubspot" }),
+        connector({ id: "z", kind: "pipedrive" }),
       ],
       KINDS,
     );
     expect(ids(folders)).toEqual([
       ["stripe", ["b"]],
       ["s3", ["a"]],
-      ["hubspot", ["x", "z"]],
+      ["pipedrive", ["x", "z"]],
       ["zendesk", ["y"]],
     ]);
     // Kinds without a connector have no folder, and nothing gives none.
@@ -2631,6 +2634,42 @@ describe("credential forms", () => {
     ).toBe("…WXYZ");
   });
 
+  it("sends a HubSpot access token, trimmed, and nothing else", () => {
+    const token = ["pat", "na1", "test0000-0000-0000-0000-00000000wxyz"].join(
+      "-",
+    );
+    expect(emptyForm("hubspot")).toEqual({ kind: "hubspot", apiKey: "" });
+    expect(toConfig({ kind: "hubspot", apiKey: ` ${token}\n` })).toEqual({
+      hubspot: { apiKey: token },
+    });
+    // A blank token on an edit keeps the stored one.
+    expect(toConfig(emptyForm("hubspot"))).toEqual({
+      hubspot: { apiKey: "" },
+    });
+    // The token never comes back, and HubSpot has no other setting.
+    expect(formFromConfig("hubspot", { hubspot: { apiKey: "" } })).toEqual(
+      emptyForm("hubspot"),
+    );
+    expect(formFromConfig("hubspot", { attio: {} })).toEqual(
+      emptyForm("hubspot"),
+    );
+    expect(hasCredential(emptyForm("hubspot"))).toBe(false);
+    expect(hasCredential({ kind: "hubspot", apiKey: token })).toBe(true);
+    expect(suggestedName({ kind: "hubspot", apiKey: token })).toBe("HubSpot");
+    expect(signInConfig({ kind: "hubspot", apiKey: token })).toEqual({
+      hubspot: {},
+    });
+    expect(
+      sourceSummary(
+        connector({
+          kind: "hubspot",
+          config: { hubspot: {} },
+          secretHint: "…wxyz",
+        }),
+      ),
+    ).toBe("…wxyz");
+  });
+
   it("sends an Atlassian site, account and token with the products on and their keys", () => {
     const empty = emptyForm("atlassian");
     // Both products start on.
@@ -3961,7 +4000,13 @@ describe("signInConfig", () => {
         eventDays: "30",
       }),
     ).toEqual({ google: { eventDays: 30 } });
-    for (const kind of ["linear", "calcom", "stripe", "attio"] as const)
+    for (const kind of [
+      "linear",
+      "calcom",
+      "stripe",
+      "attio",
+      "hubspot",
+    ] as const)
       expect(signInConfig({ kind, apiKey: "secret" })).toEqual({ [kind]: {} });
     expect(signInConfig({ kind: "notion", token: "ntn_1" })).toEqual({
       notion: {},

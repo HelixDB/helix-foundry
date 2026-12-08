@@ -126,3 +126,8 @@ SAP HANA has no logo file: SAP's trademark guidelines (https://www.sap.com/about
 Power BI has no logo file: Microsoft's Power BI mark is not under a licence that lets Foundry draw it (Simple Icons dropped Microsoft's marks in 13.0.0), so `src/web/kit/SourceLogo.tsx` draws Lucide's ChartColumnBig icon for it.
 
 The hosted database cards (`DATABASE_PROVIDERS` in `src/web/areas/data/model.ts`) reuse the Supabase and Neon logomarks above. Amazon RDS and Aurora, Google Cloud SQL and Azure Database have no logo file: their marks are licensed by AWS's, Google's and Microsoft's trademark guidelines case by case, so `src/web/kit/SourceLogo.tsx` draws Lucide's DatabaseZap, CloudCog and Cloud icons for them.
+
+HubSpot sprocket from Simple Icons v16.35.0 (CC0), using HubSpot's brand color #FF7A59.
+Brand guidelines: https://www.hubspot.com/style-guide
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/

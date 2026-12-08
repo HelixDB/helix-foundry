@@ -337,6 +337,41 @@ const guides: Record<CredentialKind, (form: ConnectionForm) => ReactNode> = {
       </li>
     </ol>
   ),
+  hubspot: () => (
+    <ol>
+      <li>
+        In HubSpot, open <strong>Development → Keys → Service keys</strong> and
+        click <strong>Create service key</strong> (or create a{" "}
+        <External href="https://developers.hubspot.com/docs/apps/legacy-apps/private-apps/overview">
+          private app
+        </External>
+        ). Only a super admin can.
+      </li>
+      <li>
+        Name it “Helix Foundry” and give it these read scopes:{" "}
+        <code>crm.objects.contacts.read</code>,{" "}
+        <code>crm.objects.companies.read</code>,{" "}
+        <code>crm.objects.deals.read</code>,{" "}
+        <code>crm.objects.tickets.read</code>,{" "}
+        <code>crm.objects.owners.read</code>, <code>sales-email-read</code>,{" "}
+        <code>crm.objects.products.read</code>,{" "}
+        <code>crm.objects.line_items.read</code>,{" "}
+        <code>crm.objects.quotes.read</code>,{" "}
+        <code>crm.schemas.custom.read</code> and{" "}
+        <code>crm.objects.custom.read</code>. Notes, calls, meetings and tasks
+        are read with <code>crm.objects.contacts.read</code>, and emails also
+        need <code>sales-email-read</code>. Tables whose scope the token lacks
+        aren’t read.
+      </li>
+      <li>
+        Copy the token (<code>pat-…</code>) and paste it below. Foundry only
+        reads: contacts, companies, deals, tickets, tasks, products, line items,
+        quotes, custom objects, owners, pipelines and their stages, and how
+        records are associated, and keeps each note, email, call and meeting as
+        a document. Delete the key in HubSpot to revoke Foundry’s access.
+      </li>
+    </ol>
+  ),
   granola: () => (
     <ol>
       <li>
@@ -1285,6 +1320,17 @@ const signInGuides: Record<SignInKind, (installUrl?: string) => ReactNode> = {
       </li>
       <li>Only an admin of the Attio workspace can authorize it.</li>
       <KeptBy provider="Attio" instead="An access token" />
+    </ol>
+  ),
+  hubspot: () => (
+    <ol>
+      <li>
+        Click <strong>Connect with HubSpot</strong>, choose your HubSpot account
+        and authorize Helix Foundry to read it: contacts, companies, deals,
+        tickets, activities, products, quotes and custom objects. It changes
+        nothing.
+      </li>
+      <KeptBy provider="HubSpot" instead="A service key" />
     </ol>
   ),
 };

@@ -8890,6 +8890,9 @@
         },
         "powerbi": {
           "$ref": "#/definitions/v1PowerBIConnectorConfig"
+        },
+        "hubspot": {
+          "$ref": "#/definitions/v1HubSpotConnectorConfig"
         }
       },
       "description": "ConnectorConfig is a connector's settings. Write-only fields come back empty."
@@ -8950,7 +8953,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\npostgres, mysql, s3, sqlserver, snowflake or events."
+          "description": "stripe, workos, posthog, github, linear, calcom, granola, slack, notion,\ngoogle, databuddy, attio, salesforce, atlassian, microsoft365, powerbi,\nhubspot, postgres, mysql, s3, sqlserver, snowflake or events."
         },
         "displayName": {
           "type": "string"
@@ -15269,6 +15272,16 @@
           "description": "Also keep each note's transcript as a document, in the connection's\nTranscripts set beside its Notes. Off by default."
         }
       }
+    },
+    "v1HubSpotConnectorConfig": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string",
+          "description": "HubSpot service key or private app access token (pat-\u003cregion\u003e-…), made\nwith read scopes; write-only."
+        }
+      },
+      "description": "HubSpotConnectorConfig reads a HubSpot account's CRM: contacts,\ncompanies, deals, tickets, tasks, products, line items, quotes and custom\nobjects, the associations between them, owners and pipelines, and notes,\nemails, calls and meetings (each also a Markdown document), as far as the\ntoken's scopes allow."
     },
     "v1LinearConnectorConfig": {
       "type": "object",

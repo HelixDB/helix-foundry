@@ -312,6 +312,7 @@ type Endpoints struct {
 	GoogleToken string
 	Databuddy   string
 	Attio       string
+	HubSpot     string
 	// S3 and STS replace AWS's own endpoints in tests; empty uses AWS's.
 	S3  string
 	STS string
@@ -365,6 +366,7 @@ func DefaultEndpoints() Endpoints {
 		GoogleToken: "https://oauth2.googleapis.com/token",
 		Databuddy:   "https://api.databuddy.cc",
 		Attio:       "https://api.attio.com",
+		HubSpot:     "https://api.hubapi.com",
 		Atlassian:   "https://{site}.atlassian.net",
 		BigQuery:    "https://bigquery.googleapis.com",
 
@@ -428,6 +430,7 @@ func NewCatalog(endpoints Endpoints, guard Guard, s3 S3Options, pushed EventsOpt
 		// A page of a model's rows may take a while to answer.
 		&powerbiKind{api: endpoints.PowerBI, fabric: endpoints.Fabric, login: endpoints.MicrosoftLogin,
 			http: &http.Client{Transport: guard.Transport(), Timeout: 2 * time.Minute, CheckRedirect: noRedirects}},
+		&hubspotKind{base: endpoints.HubSpot, http: saas},
 		&eventsKind{pushed},
 		&sharepointServerKind{},
 	}}

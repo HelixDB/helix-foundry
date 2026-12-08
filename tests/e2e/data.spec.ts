@@ -492,6 +492,80 @@ test("connects Attio with an access token and says which scopes a token lacks", 
   for (const body of bodies) expect(body).not.toContain(key);
 });
 
+test("connects HubSpot with a service key and says which scopes a token lacks", async ({
+  page,
+}) => {
+  // pat-, a region, then 36 characters (built here, never written whole).
+  const token = (word: string) =>
+    ["pat", "na1", word + "x".repeat(32 - word.length) + "WXYZ"].join("-");
+  const key = token("e2eHubSpot");
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=hubspot");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "HubSpot");
+  // HubSpot signs in where the stamp offers it; its key is the way back.
+  await expect(
+    dialog(page).getByRole("button", { name: "Connect with HubSpot" }),
+  ).toBeVisible();
+  await chooseKeyForm(dialog(page));
+  const guide = dialog(page).locator(".connection-guide");
+  await expect(guide).toContainText("crm.objects.contacts.read");
+  await expect(guide).toContainText("sales-email-read");
+  const keyField = dialog(page).getByLabel("Service key or access token");
+  await expect(keyField).toHaveAttribute("placeholder", "pat-na1-…");
+  const test = () =>
+    dialog(page).getByRole("button", { name: "Test connection" }).click();
+  await keyField.fill("too-short");
+  await test();
+  await expect(dialog(page).getByRole("alert")).toHaveText(
+    "enter a HubSpot service key or private app access token (pat-…)",
+  );
+  await keyField.fill(token("bad"));
+  await test();
+  await expect(dialog(page).getByRole("alert")).toHaveText(
+    "HubSpot rejected this token; check it and enter it again",
+  );
+  // A token without the tickets, emails and custom schemas scopes reads the
+  // rest, and says which scope each table it can't read needs.
+  await keyField.fill(token("noscope"));
+  await test();
+  const objects = dialog(page).getByRole("group", {
+    name: "HubSpot objects this key can read",
+  });
+  const listed = objects.locator(".table-selection > [role=listitem]");
+  await expect(listed).toHaveCount(34);
+  const unavailable = dialog(page).locator(".dc-unavailable li");
+  await expect(unavailable).toHaveCount(14);
+  await expect(unavailable.first()).toHaveText(
+    "tickets: the token lacks the crm.objects.tickets.read scope",
+  );
+  await keyField.fill(key);
+  await test();
+  await expect(listed).toHaveCount(49);
+  await expect(unavailable).toHaveCount(0);
+  await dialog(page).getByRole("button", { name: "Connect and sync" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "HubSpot" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("…WXYZ");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  // Each activity with a body is a document in its stream's set.
+  const documents = page.getByRole("region", { name: "Documents" });
+  await expect(
+    documents.getByRole("listitem", { name: "Notes" }),
+  ).toContainText("2 documents", SYNCED);
+  await expect(
+    documents.getByRole("listitem", { name: "Meetings" }),
+  ).toContainText("1 document");
+  for (const body of bodies) expect(body).not.toContain(key);
+});
+
 test("connects Atlassian's Jira and Confluence with an API token, and says what the account can't read", async ({
   page,
 }) => {

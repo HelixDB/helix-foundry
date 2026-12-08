@@ -577,6 +577,7 @@ export type ConnectorKindName =
   | "atlassian"
   | "microsoft365"
   | "powerbi"
+  | "hubspot"
   | "sharepoint_server"
   | "oracle"
   | "redshift"
@@ -633,7 +634,7 @@ export type ConnectorKind = {
   // True when the caller can connect the kind by signing in at its
   // provider (StartConnectorSignIn) instead of entering a key: hosted, the
   // kinds Pipes signs in to that the stamp lists (GitHub, Linear, Slack,
-  // Notion, PostHog, Cal.com, Stripe, Google Workspace, Attio), for a member
+  // Notion, PostHog, Cal.com, Stripe, Google Workspace, Attio, HubSpot), for a member
   // of the workspace's WorkOS organization.
   signIn?: boolean;
 };
@@ -741,6 +742,14 @@ export type DatabuddyConnectorConfig = {
  * connector reads everything its scopes allow.
  */
 export type AttioConnectorConfig = {
+  // Write-only.
+  apiKey?: string;
+};
+/**
+ * v1HubSpotConnectorConfig: a HubSpot service key or private app access
+ * token (pat-<region>-…); the connector reads everything its scopes allow.
+ */
+export type HubSpotConnectorConfig = {
   // Write-only.
   apiKey?: string;
 };
@@ -1148,6 +1157,7 @@ export type ConnectorConfig =
   | { atlassian: AtlassianConnectorConfig }
   | { microsoft365: Microsoft365ConnectorConfig }
   | { powerbi: PowerBIConnectorConfig }
+  | { hubspot: HubSpotConnectorConfig }
   | { sharepointServer: SharePointServerConnectorConfig }
   | { oracle: OracleConnectorConfig }
   | { redshift: RedshiftConnectorConfig }

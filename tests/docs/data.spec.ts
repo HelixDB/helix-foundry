@@ -283,6 +283,7 @@ test("data: each connector's form", async ({ page }) => {
     ["Slack", { "Bot token": "xoxb-DocsExample" }],
     ["Notion", { "Integration secret": "ntn_DocsExample" }],
     ["Attio", { "Access token": "DocsExampleAttioAccessToken" }],
+    ["HubSpot", { "Service key or access token": "pat-na1-DocsExample" }],
     [
       "Atlassian",
       {
