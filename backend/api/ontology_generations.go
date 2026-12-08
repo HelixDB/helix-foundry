@@ -509,12 +509,13 @@ var generationPhaseToProto = map[foundrymodel.OntologyGenerationPhase]foundryv1.
 }
 
 var generationStopToProto = map[foundrymodel.OntologyGenerationStop]foundryv1.OntologyGenerationStop{
-	foundrymodel.GenerationStopWall:    foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_WALL,
-	foundrymodel.GenerationStopSteps:   foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_STEPS,
-	foundrymodel.GenerationStopUSD:     foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_USD,
-	foundrymodel.GenerationStopContext: foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_CONTEXT,
-	foundrymodel.GenerationStopPending: foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_PENDING,
-	foundrymodel.GenerationStopModel:   foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_MODEL,
+	foundrymodel.GenerationStopWall:       foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_WALL,
+	foundrymodel.GenerationStopSteps:      foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_STEPS,
+	foundrymodel.GenerationStopUSD:        foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_USD,
+	foundrymodel.GenerationStopContext:    foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_CONTEXT,
+	foundrymodel.GenerationStopPending:    foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_PENDING,
+	foundrymodel.GenerationStopModel:      foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_MODEL,
+	foundrymodel.GenerationStopUnfinished: foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_UNFINISHED,
 }
 
 // ontologyGenerationToProto answers gen; without evidence (see loadEvidence),

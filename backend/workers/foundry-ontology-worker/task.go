@@ -135,8 +135,8 @@ func New(d Deps) (*Task, error) {
 	limits := cfg.Agent.Limits
 	t.generator = &ontologyagent.Generator{
 		DB: d.DB, Snapshots: snapshots, Documents: document.New(client, d.Cfg.Foundry.Sync.DataBucket), Agent: agent, AI: resolver,
-		WorkDir: cfg.Agent.WorkDir, MaxWorkBytes: cfg.Agent.MaxWorkBytes, Now: time.Now, Enrichment: d.Cfg.Foundry.Enrichment.Enabled,
-		Limits: ontologyagent.Limits{MaxUSD: limits.MaxUSD, MaxSteps: uint32(limits.MaxSteps), MaxWallSecs: uint64(limits.MaxWallSecs)},
+		WorkDir: cfg.Agent.WorkDir, MaxWorkBytes: cfg.Agent.MaxWorkBytes, Now: time.Now, ReportEvery: ontologyagent.ProgressEvery,
+		Enrichment: d.Cfg.Foundry.Enrichment.Enabled, Limits: ontologyagent.Limits{MaxUSD: limits.MaxUSD, MaxSteps: uint32(limits.MaxSteps), MaxWallSecs: uint64(limits.MaxWallSecs)},
 	}
 	// A revision's evaluation reads the load through the pod's read-only
 	// proxy. One read waits up to the agent's Helix timeout; the margin

@@ -121,6 +121,9 @@ const (
 	// GenerationStopModel is a model failure that passes with time: the
 	// provider unavailable, rate limited, timed out or answering malformed.
 	GenerationStopModel OntologyGenerationStop = "model"
+	// GenerationStopUnfinished is a draft the model left without finishing
+	// that doesn't yet account for every source.
+	GenerationStopUnfinished OntologyGenerationStop = "unfinished"
 )
 
 // OntologyGenerationProgress is what a generation's turns have done, as the

@@ -16043,10 +16043,11 @@
         "ONTOLOGY_GENERATION_STOP_USD",
         "ONTOLOGY_GENERATION_STOP_CONTEXT",
         "ONTOLOGY_GENERATION_STOP_PENDING",
-        "ONTOLOGY_GENERATION_STOP_MODEL"
+        "ONTOLOGY_GENERATION_STOP_MODEL",
+        "ONTOLOGY_GENERATION_STOP_UNFINISHED"
       ],
       "default": "ONTOLOGY_GENERATION_STOP_UNSPECIFIED",
-      "description": "OntologyGenerationStop is why a draft stopped early.\n\n - ONTOLOGY_GENERATION_STOP_WALL: Its turns ran out of time.\n - ONTOLOGY_GENERATION_STOP_STEPS: It made max_steps model calls.\n - ONTOLOGY_GENERATION_STOP_USD: It spent max_usd.\n - ONTOLOGY_GENERATION_STOP_CONTEXT: The conversation grew past the model's context.\n - ONTOLOGY_GENERATION_STOP_PENDING: Evidence for its rules was still being gathered.\n - ONTOLOGY_GENERATION_STOP_MODEL: The model failed in a way another try may clear."
+      "description": "OntologyGenerationStop is why a draft stopped early.\n\n - ONTOLOGY_GENERATION_STOP_WALL: Its turns ran out of time.\n - ONTOLOGY_GENERATION_STOP_STEPS: It made max_steps model calls.\n - ONTOLOGY_GENERATION_STOP_USD: It spent max_usd.\n - ONTOLOGY_GENERATION_STOP_CONTEXT: The conversation grew past the model's context.\n - ONTOLOGY_GENERATION_STOP_PENDING: Evidence for its rules was still being gathered.\n - ONTOLOGY_GENERATION_STOP_MODEL: The model failed in a way another try may clear.\n - ONTOLOGY_GENERATION_STOP_UNFINISHED: The model stopped before its draft accounted for every source."
     },
     "v1OntologyGenerationTable": {
       "type": "object",

@@ -363,7 +363,7 @@ func newHarness(t *testing.T, scripts ...script) *harness {
 	return &harness{
 		generator: &Generator{
 			DB: store, Snapshots: snapshots, Documents: documents, Agent: client, AI: drafter, WorkDir: t.TempDir(),
-			Limits: Limits{MaxUSD: 10, MaxSteps: 200, MaxWallSecs: 1200}, MaxWorkBytes: 1 << 20, Now: func() time.Time { return testNow },
+			Limits: Limits{MaxUSD: 10, MaxSteps: 200, MaxWallSecs: 1200}, MaxWorkBytes: 1 << 20, Now: func() time.Time { return testNow }, ReportEvery: ProgressEvery,
 		},
 		agent: agent, ai: drafter, store: store, snapshots: snapshots, documents: documents,
 	}

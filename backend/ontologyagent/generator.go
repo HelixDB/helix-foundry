@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -133,6 +134,9 @@ type Generator struct {
 	// [enrichments] item.
 	Enrichment bool
 	Now        func() time.Time
+	// ReportEvery is how often a running turn's progress is reported
+	// (ProgressEvery for the worker); it must be positive.
+	ReportEvery time.Duration
 }
 
 // Definition is what an agent generation stores as its version, in format
@@ -233,10 +237,11 @@ func LoadRefusal(v *model.OntologyVersion) (string, error) {
 // agent's last usage event.
 //
 // Progress. Once the agent answers GetInfo, report gets the attempt's
-// progress (Progress), then, while the turn runs, every ProgressEvery at
-// most: the phase from the tool the agent last called, the steps and spend
-// against the generation's caps, the turn's time against its own, the
-// tables read. The result carries the attempt's last progress.
+// progress (Progress), then, while the turn runs, every g.ReportEvery,
+// events or not (one model call may run for minutes): the phase from the
+// tool the agent last called, the steps and spend against the generation's
+// caps, the turn's time against its own, the tables read. The result
+// carries the attempt's last progress.
 //
 // Continues. A generation whose last turn stopped short holds that turn's
 // state with where to resume it (gen.Progress.Resume): its turn sends a
@@ -290,12 +295,21 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	}
 	result.Model, result.ModelProvider = draft.Models.Draft.Name, string(draft.Models.Endpoint.Provider.Kind())
 	// A held turn to continue: one that stopped short, with where to resume.
-	var resume *model.OntologyGenerationResume
+	// before is what the generation's turns so far spent, which this one's
+	// caps leave out: the held turn's, or, for answers to a generation that
+	// has continued, what its turns spent before asking (a generation's
+	// continues share its caps, asking or not). A first turn's answers get
+	// caps of their own, as before continues.
+	var resume, before *model.OntologyGenerationResume
 	continues := 0
 	if p := gen.Progress; p != nil {
 		continues = p.Continues
 		if len(gen.TurnState) > 0 {
 			resume = p.Resume
+		}
+		before = resume
+		if before == nil && p.Continues > 0 {
+			before = &model.OntologyGenerationResume{Steps: p.Steps, USD: p.USD}
 		}
 	}
 	tables := make([]string, 0, len(gen.Input.Tables)+len(gen.Input.Documents))
@@ -305,7 +319,7 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	for _, d := range gen.Input.Documents {
 		tables = append(tables, d.ID)
 	}
-	progress := NewProgress(g.Limits, tables, resume, continues)
+	progress := NewProgress(g.Limits, tables, before, continues)
 	current := func() *model.OntologyGenerationProgress {
 		v := progress.View(g.Now())
 		return &v
@@ -376,15 +390,32 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	var spent Usage
 	turnCtx, cancelTurn := context.WithTimeout(ctx, time.Duration(g.Limits.MaxWallSecs)*time.Second+TurnTail)
 	defer cancelTurn()
-	reported := g.Now()
-	progress.Start(reported)
+	// The stream's events move the progress and a ticker reports it, so a
+	// long model call, which sends none, still moves its time on; mu
+	// serializes the two until the ticker has stopped.
+	var mu sync.Mutex
+	progress.Start(g.Now())
+	stopTicker := make(chan struct{})
+	var ticker sync.WaitGroup
+	ticker.Go(func() {
+		tick := time.NewTicker(g.ReportEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stopTicker:
+				return
+			case <-tick.C:
+				mu.Lock()
+				report(ctx, progress.View(g.Now()))
+				mu.Unlock()
+			}
+		}
+	})
 	raw, err := g.Agent.Turn(turnCtx, body, draft.Key, func(e json.RawMessage) {
 		events++
+		mu.Lock()
 		progress.Event(e)
-		if now := g.Now(); now.Sub(reported) >= ProgressEvery {
-			reported = now
-			report(ctx, progress.View(now))
-		}
+		mu.Unlock()
 		var line struct {
 			Event string    `json:"event"`
 			Usage *Usage    `json:"usage"`
@@ -400,6 +431,8 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 			result.Model, result.ModelProvider = line.Model.Name, string(line.Model.Provider)
 		}
 	})
+	close(stopTicker)
+	ticker.Wait()
 	result.Progress = current()
 	if err != nil {
 		tokens(&result, spent)

@@ -27,10 +27,25 @@ const (
 )
 
 // The agent's warnings that say why a turn ended budget_exhausted short of
-// its caps, by their start (the engine's harness writes them).
+// its caps (the engine's harness writes them): a conversation past the
+// model's context, whether the provider refused the prompt or the model
+// filled its window, both ending with contextWarning; a draft the model left
+// without finish that doesn't account for every source, ending with
+// unfinishedWarning; rule evidence still pending, starting with
+// pendingWarning.
 const (
-	contextWarning = "the conversation is too long for the model"
-	pendingWarning = "Rule or constraint evidence is still pending"
+	contextWarning    = "`continue` resumes in a fresh one"
+	unfinishedWarning = "the turn is not done, `continue` resumes it"
+	pendingWarning    = "Rule or constraint evidence is still pending"
+)
+
+// The agent's warnings for a model call its budget counts as a step though
+// no usage event follows it, by their start (the engine's driver writes
+// them): a failed attempt, which it counts when the provider billed it, and
+// the call the wall-time cap cut.
+const (
+	failedCallWarning = "the model call failed"
+	wallCutWarning    = "the wall-time cap passed during a model call"
 )
 
 // toolPhases are the phases the agent's tools stand for. A tool this table
@@ -51,7 +66,15 @@ var tableTools = []string{"describe", "sample_rows", "profile_columns", "check_k
 // Progress summarizes one turn's events as the generation's progress: its
 // steps and spend added to what the turns before spent (Resume), against
 // the generation's caps; its time against the turn's own cap; the tables it
-// read. Not safe for concurrent use: the turn's events arrive in order.
+// read. Not safe for concurrent use: its caller serializes the turn's
+// events and the views it reports.
+//
+// Steps bound the engine's count from above, since the contract's events
+// carry no count of their own: one per usage event (the engine sends one
+// after each model call, and another after tools whose previews spent), and
+// one per failed or cut call it warns of (counted by the engine only when
+// billed). So a continue's step cap, the generation's less these, never
+// lets the generation's turns past it.
 type Progress struct {
 	// limits are the generation's caps, and turn the turn's: the
 	// generation's less what the turns before spent.
@@ -64,7 +87,7 @@ type Progress struct {
 	steps        uint32
 	usd          float64
 	// warnings are the agent's warnings that say why a turn stopped short.
-	contextTooLong, pending bool
+	contextTooLong, unfinished, pending bool
 }
 
 // NewProgress is the progress of a generation's next turn under limits over
@@ -105,8 +128,9 @@ func (p *Progress) TurnLimits() Limits { return p.turn }
 func (p *Progress) Start(now time.Time) { p.started = now }
 
 // Event takes one line of the turn's stream: a tool call sets the phase and
-// the tables read, a usage the turn's steps (one usage a model call) and
-// spend, a warning why it may stop short. Lines it doesn't read are skipped.
+// the tables read, a usage a step and the spend so far, a warning a step it
+// counts with no usage or why the turn may stop short. Lines it doesn't read
+// are skipped.
 func (p *Progress) Event(e json.RawMessage) {
 	var line struct {
 		Event string `json:"event"`
@@ -136,7 +160,11 @@ func (p *Progress) Event(e json.RawMessage) {
 			p.usd = line.Usage.USD
 		}
 	case "warning":
-		p.contextTooLong = p.contextTooLong || strings.HasPrefix(line.Text, contextWarning)
+		if strings.HasPrefix(line.Text, failedCallWarning) || strings.HasPrefix(line.Text, wallCutWarning) {
+			p.steps++
+		}
+		p.contextTooLong = p.contextTooLong || strings.HasSuffix(line.Text, contextWarning)
+		p.unfinished = p.unfinished || strings.HasSuffix(line.Text, unfinishedWarning)
 		p.pending = p.pending || strings.HasPrefix(line.Text, pendingWarning)
 	}
 }
@@ -161,12 +189,15 @@ func (p *Progress) View(now time.Time) model.OntologyGenerationProgress {
 }
 
 // Stop is why a turn that ended budget_exhausted, having spent usage,
-// stopped: a conversation too long for the model, then its spending cap,
-// its steps, rule evidence still pending, else its time.
+// stopped: a conversation too long for the model, a draft the model left
+// unfinished, then its spending cap, its steps, rule evidence still
+// pending, else its time.
 func (p *Progress) Stop(usage Usage) model.OntologyGenerationStop {
 	switch {
 	case p.contextTooLong:
 		return model.GenerationStopContext
+	case p.unfinished:
+		return model.GenerationStopUnfinished
 	case usage.USD >= p.turn.MaxUSD:
 		return model.GenerationStopUSD
 	case p.steps >= p.turn.MaxSteps:

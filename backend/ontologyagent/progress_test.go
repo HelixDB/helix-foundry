@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 
+	"github.com/helixdb/helix-foundry/backend/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/ontologyagent/contracttest"
 	agentv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -120,6 +121,34 @@ func TestProgress(t *testing.T) {
 		}
 	})
 
+	// The engine counts a step for a billed failed attempt and for the call
+	// the wall-time cap cut, with no usage event: each such warning counts
+	// one, so the steps bound the engine's from above, and a turn whose
+	// failed calls took its last steps stopped at its steps.
+	t.Run("steps the engine counts without a usage", func(t *testing.T) {
+		p := NewProgress(limits, nil, nil, 0)
+		p.Start(start)
+		for _, e := range []json.RawMessage{
+			usage(1),
+			json.RawMessage(`{"event":"warning","text":"the model call failed: unavailable (transport error: connect)"}`),
+			json.RawMessage(`{"event":"warning","text":"the model call failed: rate_limited (HTTP 429, rate_limit_error)"}`),
+			usage(2),
+			json.RawMessage(`{"event":"warning","text":"the wall-time cap passed during a model call"}`),
+			json.RawMessage(`{"event":"warning","text":"the output limit cut the response off; re-issuing the step with max_tokens 32000"}`),
+		} {
+			p.Event(e)
+		}
+		if v := p.View(start); v.Steps != 5 {
+			t.Fatalf("steps = %d, want 5", v.Steps)
+		}
+		for range 15 {
+			p.Event(json.RawMessage(`{"event":"warning","text":"the model call failed: unavailable (transport error: connect)"}`))
+		}
+		if stop := p.Stop(Usage{USD: 2}); stop != model.GenerationStopSteps || p.Continues(stop) {
+			t.Fatalf("stop %s, continues %v", stop, p.Continues(stop))
+		}
+	})
+
 	// A turn wraps up near any of its own caps, as the agent judges it.
 	t.Run("wrapping up", func(t *testing.T) {
 		for name, c := range map[string]struct {
@@ -167,10 +196,12 @@ func TestProgress(t *testing.T) {
 			"steps":                      {fresh(20, 1), model.GenerationStopSteps, false},
 			"spend":                      {fresh(3, 10), model.GenerationStopUSD, false},
 			"context":                    {fresh(3, 1, "the conversation is too long for the model; `continue` resumes in a fresh one"), model.GenerationStopContext, true},
+			"context window":             {fresh(3, 1, "the conversation filled the context window; `continue` resumes in a fresh one"), model.GenerationStopContext, true},
+			"unfinished":                 {fresh(3, 1, "2 sources are not yet accounted for; the turn is not done, `continue` resumes it"), model.GenerationStopUnfinished, true},
 			"pending":                    {fresh(3, 1, "Rule or constraint evidence is still pending; evaluate and finish before completion."), model.GenerationStopPending, true},
 			"other warnings say nothing": {fresh(3, 1, "slow"), model.GenerationStopWall, true},
-			"little spend left":          {fresh(3, 9.1, "the conversation is too long for the model"), model.GenerationStopContext, false},
-			"few steps left":             {fresh(19, 1, "the conversation is too long for the model"), model.GenerationStopContext, false},
+			"little spend left":          {fresh(3, 9.1, "the conversation filled the context window; `continue` resumes in a fresh one"), model.GenerationStopContext, false},
+			"few steps left":             {fresh(19, 1, "the conversation filled the context window; `continue` resumes in a fresh one"), model.GenerationStopContext, false},
 		} {
 			stop := c.p.Stop(Usage{USD: c.p.usd})
 			if stop != c.stop || c.p.Continues(stop) != c.cont {
@@ -216,42 +247,74 @@ func readRequest(t *testing.T, raw string) turnRequest {
 func TestGeneratorProgress(t *testing.T) {
 	ctx := context.Background()
 
-	// The attempt reports as it prepares, then as the turn's events come,
-	// at most every ProgressEvery; the result carries its last progress.
-	t.Run("reports as the turn goes", func(t *testing.T) {
-		events := []string{
-			`{"event":"turn_started","contract_version":"4.38.0","model":{"provider":"anthropic","name":"claude-opus-5-5"}}`,
-			`{"event":"tool_call","name":"describe","args_summary":"` + TableSourceID("conn-1", "customers") + ` public.customers"}`,
-			`{"event":"usage","usage":{"input":10,"cache_read":0,"cache_write":0,"output":5,"usd":0.5}}`,
-			`{"event":"tool_call","name":"put_items","args_summary":"type.Customer"}`,
-			`{"event":"usage","usage":{"input":10,"cache_read":0,"cache_write":0,"output":5,"usd":1}}`,
-			`{"event":"tool_call","name":"check_draft","args_summary":"the findings"}`,
-			`{"event":"usage","usage":{"input":10,"cache_read":0,"cache_write":0,"output":5,"usd":1.25}}`,
+	// The attempt reports as it prepares, then every ReportEvery while the
+	// turn runs, events or not: a long model call, which sends none, still
+	// moves the turn's time on. The result carries its last progress.
+	t.Run("reports as the turn goes, through a long model call", func(t *testing.T) {
+		pause := func(stream agentv1.Agent_TurnServer, events []string) error {
+			if err := send(stream, events, ""); err != nil {
+				return err
+			}
+			time.Sleep(150 * time.Millisecond)
+			return nil
 		}
-		h := newHarness(t, func(stream agentv1.Agent_TurnServer) error { return send(stream, events, testResult(`"done"`, 4)) })
-		// Each read of the clock is three seconds on.
+		h := newHarness(t, func(stream agentv1.Agent_TurnServer) error {
+			if err := pause(stream, []string{
+				`{"event":"turn_started","contract_version":"4.38.0","model":{"provider":"anthropic","name":"claude-opus-5-5"}}`,
+				`{"event":"tool_call","name":"describe","args_summary":"` + TableSourceID("conn-1", "customers") + ` public.customers"}`,
+			}); err != nil {
+				return err
+			}
+			// The model call that follows takes a while, as a high-effort step does.
+			if err := pause(stream, []string{`{"event":"usage","usage":{"input":10,"cache_read":0,"cache_write":0,"output":5,"usd":0.5}}`}); err != nil {
+				return err
+			}
+			return send(stream, []string{
+				`{"event":"tool_call","name":"put_items","args_summary":"type.Customer"}`,
+				`{"event":"usage","usage":{"input":10,"cache_read":0,"cache_write":0,"output":5,"usd":1}}`,
+				`{"event":"tool_call","name":"check_draft","args_summary":"the findings"}`,
+				`{"event":"usage","usage":{"input":10,"cache_read":0,"cache_write":0,"output":5,"usd":1.25}}`,
+			}, testResult(`"done"`, 4))
+		})
+		// Each read of the clock is three seconds on; the ticker reads it
+		// under the generator's lock.
 		clock := testNow
 		h.generator.Now = func() time.Time { clock = clock.Add(3 * time.Second); return clock }
+		h.generator.ReportEvery = 10 * time.Millisecond
 		result, err := h.generator.Run(ctx, generation(), h.report)
 		if err != nil {
 			t.Fatal(err)
 		}
 		reports := h.reported()
-		if len(reports) < 3 || reports[0].Phase != model.GenerationPreparing || reports[0].Tables != 2 || reports[0].Steps != 0 {
+		if len(reports) < 5 || reports[0].Phase != model.GenerationPreparing || reports[0].Tables != 2 || reports[0].Steps != 0 || reports[0].ElapsedSecs != 0 {
 			t.Fatalf("reports = %+v", reports)
 		}
+		// Reports keep coming while no event does: each later than the one
+		// before, the turn's time growing.
+		var waiting []model.OntologyGenerationProgress
 		for i, r := range reports[1:] {
-			if r.UpdatedAt.Sub(reports[i].UpdatedAt) < ProgressEvery {
-				t.Fatalf("reports %d and %d are %v apart", i, i+1, r.UpdatedAt.Sub(reports[i].UpdatedAt))
+			if !r.UpdatedAt.After(reports[i].UpdatedAt) || (i > 0 && r.ElapsedSecs <= reports[i].ElapsedSecs) {
+				t.Fatalf("report %d = %+v after %+v", i+1, r, reports[i])
+			}
+			if r.Phase == model.GenerationReading && r.Steps == 0 {
+				waiting = append(waiting, r)
 			}
 		}
-		last := reports[len(reports)-1]
-		if last.TablesRead != 1 || last.MaxSteps != 200 || last.MaxUSD != 10 || last.Resume != nil {
+		if len(waiting) < 2 || waiting[0].TablesRead != 1 {
+			t.Fatalf("reports before the first usage = %+v", waiting)
+		}
+		if last := reports[len(reports)-1]; last.MaxSteps != 200 || last.MaxUSD != 10 || last.Resume != nil {
 			t.Fatalf("last report = %+v", last)
 		}
 		if p := result.Progress; p == nil || p.Phase != model.GenerationChecking || p.Steps != 3 || p.USD != 1.25 || p.Stopped != "" || p.Tables != 1 ||
 			p.Resume != nil || result.State != nil {
 			t.Fatalf("result progress = %+v", result.Progress)
+		}
+		// Nothing reports once the attempt has returned.
+		n := len(h.reported())
+		time.Sleep(50 * time.Millisecond)
+		if len(h.reported()) != n {
+			t.Fatal("reported after the turn ended")
 		}
 	})
 
@@ -312,6 +375,62 @@ func TestGeneratorContinues(t *testing.T) {
 		}
 		if second.State != nil || second.Progress.Resume != nil || second.Progress.Steps != 2 || second.Progress.USD != 2.5 || second.Progress.Continues != 1 {
 			t.Fatalf("second progress = %+v", second.Progress)
+		}
+	})
+
+	// A continued turn that asks keeps what the generation spent: the turn
+	// that answers is capped at the generation's caps less it, and its
+	// progress counts on from it, never back from 0.
+	t.Run("answers to a continued turn share its caps", func(t *testing.T) {
+		h := newHarness(t, stoppedAt(budgetExhausted(4)), respondAsking(5), stoppedAt(testResult(`"done"`, 6)))
+		gen := generation()
+		first, err := h.generator.Run(ctx, gen, h.report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		asked, err := h.generator.Run(ctx, continued(gen, first.State, first.Progress), h.report)
+		if err != nil || asked.Asked == nil {
+			t.Fatalf("asked = %+v, %v", asked, err)
+		}
+		// As the store keeps it at needs_input: the asking turn's state, the
+		// progress without where to resume.
+		p := asked.Progress
+		if p.Steps != 2 || p.USD != 2.5 || p.Continues != 1 || p.Resume != nil {
+			t.Fatalf("asked progress = %+v", p)
+		}
+		answering := continued(gen, asked.Asked.State, p)
+		answering.Questions = &model.OntologyQuestions{DraftRev: 5, Asked: asked.Asked.Questions,
+			Answers: []agentquestion.Answer{{QuestionID: asked.Asked.Questions[0].ID, Text: "one per customer"}}}
+		answered, err := h.generator.Run(ctx, answering, h.report)
+		if err != nil || answered.Definition == nil {
+			t.Fatalf("answered = %+v, %v", answered, err)
+		}
+		feedback := readRequest(t, h.agent.calls()[2])
+		if !strings.HasPrefix(string(feedback.Input), `{"feedback"`) || feedback.Limits != (Limits{MaxUSD: 7.5, MaxSteps: 198, MaxWallSecs: 1200}) {
+			t.Fatalf("feedback = %+v", feedback)
+		}
+		if r := answered.Progress; r.Steps != 3 || r.USD != 3.75 || r.Continues != 1 {
+			t.Fatalf("answered progress = %+v", r)
+		}
+		for _, r := range h.reported() {
+			if r.Continues == 1 && r.Steps < 1 {
+				t.Fatalf("a report went back: %+v", r)
+			}
+		}
+		// A first turn's answers keep caps of their own, as before continues.
+		h = newHarness(t, respondAsking(2), stoppedAt(testResult(`"done"`, 3)))
+		asked, err = h.generator.Run(ctx, gen, h.report)
+		if err != nil || asked.Asked == nil {
+			t.Fatalf("asked = %+v, %v", asked, err)
+		}
+		answering = continued(gen, asked.Asked.State, asked.Progress)
+		answering.Questions = &model.OntologyQuestions{DraftRev: 2, Asked: asked.Asked.Questions,
+			Answers: []agentquestion.Answer{{QuestionID: asked.Asked.Questions[0].ID, Text: "one per customer"}}}
+		if _, err := h.generator.Run(ctx, answering, h.report); err != nil {
+			t.Fatal(err)
+		}
+		if r := readRequest(t, h.agent.calls()[1]); r.Limits != (Limits{MaxUSD: 10, MaxSteps: 200, MaxWallSecs: 1200}) {
+			t.Fatalf("a first turn's answers = %+v", r)
 		}
 	})
 

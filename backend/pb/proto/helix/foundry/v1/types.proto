@@ -1151,6 +1151,8 @@ enum OntologyGenerationStop {
   ONTOLOGY_GENERATION_STOP_PENDING = 5;
   // The model failed in a way another try may clear.
   ONTOLOGY_GENERATION_STOP_MODEL = 6;
+  // The model stopped before its draft accounted for every source.
+  ONTOLOGY_GENERATION_STOP_UNFINISHED = 7;
 }
 
 message OntologyGenerationTable {
