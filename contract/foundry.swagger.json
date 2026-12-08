@@ -15356,6 +15356,14 @@
         "partialAccess": {
           "type": "boolean",
           "description": "The caller holds only some of what its current load holds, and reads that\npart: set only for a caller who reads through source grants."
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OntologyVersionSubgraph"
+          },
+          "description": "Its current version's subgraphs, in name order; empty when that version\ndeclares none or there is none. For a caller who reads through source\ngrants: those of the version its load is read at, and empty with\npartial_access."
         }
       },
       "description": "FoundryOntology is a workspace's ontology, bound to one Helix database: a\ntenant of one of the workspace's projects. Statuses are the lowercase names\nthe Foundry contract fixes."
@@ -19433,6 +19441,14 @@
             "type": "string"
           },
           "description": "Its scope: the document sets its loads read. A load's documents are the\nuploaded documents of these sets; empty reads none. A generated\nversion's are the sets its generation picked, a revised one's its\nparent's plus the sets its revised routes name; a hand-written\nDefinition v1 reads none."
+        },
+        "subgraphs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1OntologyVersionSubgraph"
+          },
+          "description": "The subgraphs its ontology.toml declares, in name order; empty for a\nversion that declares none. Filled in lists too."
         }
       },
       "description": "OntologyVersion is one immutable ontology of a workspace."
@@ -19445,6 +19461,23 @@
         }
       },
       "description": "OntologyVersionResponse leaves version unset when the ontology has no current version."
+    },
+    "v1OntologyVersionSubgraph": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "types": {
+          "type": "integer",
+          "format": "int32",
+          "description": "How many of the version's types belong to it."
+        }
+      },
+      "description": "One subgraph an ontology version declares: a named part of the ontology\nthat its types, relations, rules and constraints each belong to."
     },
     "v1OracleConnectorConfig": {
       "type": "object",

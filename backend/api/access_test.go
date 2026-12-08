@@ -596,6 +596,43 @@ func TestGranteeAnswers(t *testing.T) {
 			t.Fatalf("no grants: %+v, %v", none, err)
 		}
 	})
+	// A grantee's ontology has no current version to read: one who holds the
+	// whole load gets the subgraphs of the version the load is read at, and
+	// that version's own answer says them too.
+	t.Run("the subgraphs of the load's version", func(t *testing.T) {
+		version, err := store.GetOntologyVersion(ctx, "ont-1", "ver-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		version.Subgraphs = []foundrymodel.OntologyVersionSubgraph{{Name: "core", Description: "Customers.", Types: 2}}
+		defer func() { version.Subgraphs = nil }()
+		for name, read := range map[string]func() (*foundryv1.FoundryOntology, error){
+			"get": func() (*foundryv1.FoundryOntology, error) {
+				got, err := client.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"})
+				return got.GetOntology(), err
+			},
+			"list": func() (*foundryv1.FoundryOntology, error) {
+				got, err := client.ListFoundryOntologies(ctx, &foundryv1.ListFoundryOntologiesRequest{WorkspaceId: "ws-1"})
+				if err != nil || len(got.GetOntologies()) != 1 {
+					return nil, fmt.Errorf("%+v, %v", got, err)
+				}
+				return got.GetOntologies()[0], nil
+			},
+		} {
+			o, err := read()
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if sg := o.GetSubgraphs(); len(sg) != 1 || sg[0].GetName() != "core" || sg[0].GetDescription() != "Customers." || sg[0].GetTypes() != 2 ||
+				o.GetCurrentVersionId() != "" || o.GetPartialAccess() {
+				t.Fatalf("%s: %+v", name, o)
+			}
+		}
+		got, err := client.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "ver-1"})
+		if err != nil || len(got.GetVersion().GetSubgraphs()) != 1 || got.GetVersion().GetSubgraphs()[0].GetName() != "core" {
+			t.Fatalf("%+v, %v", got.GetVersion().GetSubgraphs(), err)
+		}
+	})
 	t.Run("the load's version, without its cards", func(t *testing.T) {
 		got, err := client.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", Id: "ver-1"})
 		if err != nil {
@@ -887,6 +924,48 @@ func TestGranteePartial(t *testing.T) {
 			t.Fatal(err)
 		}
 		reader.result = view
+	})
+	// The stored list names every subgraph of the version, the withheld
+	// ones included. One who holds part of the load gets the list its
+	// projected ontology.toml declares, and no list on the ontology, which
+	// is read without a projection.
+	t.Run("only the subgraphs of what it holds", func(t *testing.T) {
+		version, err := store.GetOntologyVersion(ctx, "ont-4", "ver-4")
+		if err != nil {
+			t.Fatal(err)
+		}
+		version.Subgraphs = []foundrymodel.OntologyVersionSubgraph{
+			{Name: "core", Description: "Customers.", Types: 2}, {Name: "payroll", Description: "What each person is paid.", Types: 4}}
+		projected, err := json.Marshal("[subgraphs.core]\ndescription = \"Customers.\"\n[types.Customer]\nsubgraph = \"core\"\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader.result = `{"asked_at":"2026-10-30","results":[{"ok":{"kind":"view","ontology_toml":` + string(projected) + `,"mappings_toml":"","partial":["Customer"]}}]}`
+		defer func() { version.Subgraphs, reader.result = nil, view }()
+		got, err := client.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-4", Id: "ver-4"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sg := got.GetVersion().GetSubgraphs(); len(sg) != 1 || sg[0].GetName() != "core" || sg[0].GetDescription() != "Customers." || sg[0].GetTypes() != 1 {
+			t.Fatalf("the version says %+v, want only core with the one type it holds", sg)
+		}
+		if strings.Contains(fmt.Sprint(got), "payroll") {
+			t.Fatalf("a withheld subgraph is named: %+v", got)
+		}
+		// A projected file that does not read declares none.
+		reader.result = view
+		got, err = client.GetOntologyVersion(ctx, &foundryv1.GetOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-4", Id: "ver-4"})
+		if err != nil || len(got.GetVersion().GetSubgraphs()) != 0 {
+			t.Fatalf("%+v, %v", got.GetVersion().GetSubgraphs(), err)
+		}
+		one, err := client.GetFoundryOntology(ctx, &foundryv1.GetFoundryOntologyRequest{WorkspaceId: "ws-1", OntologyId: "ont-4"})
+		if err != nil || !one.GetOntology().GetPartialAccess() || len(one.GetOntology().GetSubgraphs()) != 0 {
+			t.Fatalf("the ontology says %+v, %v", one.GetOntology(), err)
+		}
+		list, err := client.ListFoundryOntologies(ctx, &foundryv1.ListFoundryOntologiesRequest{WorkspaceId: "ws-1"})
+		if err != nil || strings.Contains(fmt.Sprint(list), "payroll") {
+			t.Fatalf("a list names a withheld subgraph: %+v, %v", list, err)
+		}
 	})
 	t.Run("reads told what it holds", func(t *testing.T) {
 		before := len(reader.requests)

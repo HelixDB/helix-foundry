@@ -1498,6 +1498,18 @@ message OntologyVersion {
   // parent's plus the sets its revised routes name; a hand-written
   // Definition v1 reads none.
   repeated string document_set_ids = 13;
+  // The subgraphs its ontology.toml declares, in name order; empty for a
+  // version that declares none. Filled in lists too.
+  repeated OntologyVersionSubgraph subgraphs = 14;
+}
+
+// One subgraph an ontology version declares: a named part of the ontology
+// that its types, relations, rules and constraints each belong to.
+message OntologyVersionSubgraph {
+  string name = 1;
+  string description = 2;
+  // How many of the version's types belong to it.
+  int32 types = 3;
 }
 
 enum OntologyGenerationStatus {
@@ -1875,6 +1887,11 @@ message FoundryOntology {
   // The caller holds only some of what its current load holds, and reads that
   // part: set only for a caller who reads through source grants.
   bool partial_access = 15;
+  // Its current version's subgraphs, in name order; empty when that version
+  // declares none or there is none. For a caller who reads through source
+  // grants: those of the version its load is read at, and empty with
+  // partial_access.
+  repeated OntologyVersionSubgraph subgraphs = 16;
 }
 
 message FoundryOntologyLastLoad {

@@ -203,6 +203,7 @@ type ReadStore interface {
 	GetOntologyVersionScope(ctx context.Context, ontologyID, versionID string) ([]string, error)
 	GetOntologyVersionSources(ctx context.Context, ontologyID, versionID string) (*model.OntologyVersionSources, error)
 	GetOntologyVersionMappings(ctx context.Context, ontologyID, versionID string) (string, error)
+	GetOntologyVersionSubgraphs(ctx context.Context, ontologyID, versionID string) ([]model.OntologyVersionSubgraph, error)
 	ListFoundryOntologyDocuments(ctx context.Context, workspaceID, currentLoadID string, scope []string, held *[]string, filter model.FoundryDocumentFilter,
 		pageToken string, limit int) ([]*model.FoundryDocument, string, error)
 	FoundryLoadHoldsDocument(ctx context.Context, loadID, documentID string) (bool, error)
