@@ -169,7 +169,9 @@ func (r *hubspotLiveRequests) RoundTrip(req *http.Request) (*http.Response, erro
 }
 
 // hubspotLiveByID orders record ids as numbers: shorter first.
-func hubspotLiveByID(a, b string) int { return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b)) }
+func hubspotLiveByID(a, b string) int {
+	return cmp.Or(cmp.Compare(len(a), len(b)), strings.Compare(a, b))
+}
 
 func TestHubSpotLive(t *testing.T) {
 	raw := os.Getenv("FOUNDRY_LIVE_HUBSPOT")

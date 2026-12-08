@@ -959,10 +959,10 @@ func TestHubSpotDocuments(t *testing.T) {
 			"<ol><li>First step</li><li>Second</li></ol>":                            "First step",
 			"<ul><li><strong>Pain:</strong> billing</li></ul>":                       "Pain: billing",
 			"<hr><p>After the rule</p>":                                              "After the rule",
-			`<p>See <a href="https://example.com/x">the [draft]</a> \o/ *now*</p>`:  `See the [draft] \o/ *now*`,
+			`<p>See <a href="https://example.com/x">the [draft]</a> \o/ *now*</p>`:   `See the [draft] \o/ *now*`,
 			"<div>First<br>Second</div>":                                             "First",
 			"<style>p{}</style><p>Styled &amp; <code>kept</code></p>":                "Styled & kept",
-			"Plain   text\nnext line":                                               "Plain text",
+			"Plain   text\nnext line":                                                "Plain text",
 			"<p>&nbsp;</p><p> </p>":                                                  "Note",
 			"":                                                                       "Note",
 		} {
