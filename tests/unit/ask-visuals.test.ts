@@ -1645,6 +1645,28 @@ describe("visual titles", () => {
     expect(visualTitle({ start: { type: "Box" }, return: { count: {} } })).toBe(
       "Number of boxes",
     );
+    // Irregular plurals, and an acronym run before a word.
+    for (const [type, title] of [
+      ["Person", "Number of people"],
+      ["SalesPerson", "Number of sales people"],
+      ["Salesperson", "Number of salespeople"],
+      ["Child", "Number of children"],
+      ["Woman", "Number of women"],
+      ["Man", "Number of men"],
+      ["Human", "Number of humans"],
+      ["HTTPRequest", "Number of HTTP requests"],
+      ["APIKey", "Number of API keys"],
+    ] as const) {
+      expect(visualTitle({ start: { type }, return: { count: {} } })).toBe(
+        title,
+      );
+    }
+    expect(
+      visualTitle({
+        start: { type: "Person" },
+        return: { group_count: { at: 0, prop: "company" } },
+      }),
+    ).toBe("People by company");
     expect(
       visualTitle({
         start: { type: "Ticket" },

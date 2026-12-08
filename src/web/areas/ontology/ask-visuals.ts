@@ -323,22 +323,31 @@ export function columnHeadings(q: OntologyQuery, naming: Naming = NO_NAMING) {
 }
 
 // A type's name in words, lowercase but for its acronyms: "SalesOrder" is
-// "sales order", "SKU" stays "SKU".
+// "sales order", "SKU" stays "SKU", "HTTPRequest" is "HTTP request".
 const typeWords = (t: string) =>
   t
     .replace(/(\p{Ll}|\p{N})(\p{Lu})/gu, "$1 $2")
+    .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2")
     .split(/[\s_]+/)
     .filter(Boolean)
     .map((w) => (/^\p{Lu}[\p{Lu}\p{N}]+$/u.test(w) ? w : w.toLowerCase()))
     .join(" ");
 
-// Words in the plural, by their last word: "invoices", "companies", "boxes".
+// Words in the plural, by their last word: "invoices", "companies", "boxes",
+// and the irregular ones types use: "people" ("salespeople"), "children",
+// "women".
 const plurals = (w: string) =>
-  /[^aeiou]y$/i.test(w)
-    ? `${w.slice(0, -1)}ies`
-    : /(s|x|z|ch|sh)$/i.test(w)
-      ? `${w}es`
-      : `${w}s`;
+  /person$/i.test(w)
+    ? `${w.slice(0, -"person".length)}people`
+    : /(^|\s)child$/i.test(w)
+      ? `${w}ren`
+      : /(^|\s)(wo)?man$/i.test(w)
+        ? `${w.slice(0, -2)}en`
+        : /[^aeiou]y$/i.test(w)
+          ? `${w.slice(0, -1)}ies`
+          : /(s|x|z|ch|sh)$/i.test(w)
+            ? `${w}es`
+            : `${w}s`;
 
 const ORDINALS = ["first", "second", "third", "fourth", "fifth"];
 // What an aggregate's function measures, in a title.
