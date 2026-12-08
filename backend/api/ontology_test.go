@@ -14,6 +14,7 @@ import (
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -26,6 +27,13 @@ type ontologyStore struct {
 	*connectorStore
 	ontologies map[string]*foundrymodel.FoundryOntology
 	versions   []*foundrymodel.OntologyVersion
+	// move is what SetCurrentOntologyVersion says it did with the current
+	// load (nil: nothing), and movedBy the user each call was made for.
+	move    *foundrymodel.FoundryLoadMove
+	movedBy []*string
+	// splitOf names the version each split is a split of
+	// (SameFoundrySplitRoot).
+	splitOf map[string]string
 }
 
 // GetActiveFoundryAIConfig: no workspace here chose a provider, so model work
@@ -130,17 +138,30 @@ func (s *ontologyStore) GetOntologyVersionMappings(ctx context.Context, ontology
 	return def.MappingsTOML, nil
 }
 
-func (s *ontologyStore) SetCurrentOntologyVersion(_ context.Context, ontologyID, versionID string, expected *string) error {
+func (s *ontologyStore) SetCurrentOntologyVersion(_ context.Context, workspaceID, ontologyID, versionID string, expected, by *string) (
+	*foundrymodel.FoundryLoadMove, error) {
 	o, ok := s.ontologies[ontologyID]
-	if !ok || o.DeletedAt != nil {
-		return foundrystore.ErrConflict
+	if !ok || o.WorkspaceID != workspaceID || o.DeletedAt != nil {
+		return nil, foundrystore.ErrConflict
 	}
 	current := o.CurrentVersionID
 	if (expected == nil) != (current == nil) || expected != nil && *expected != *current {
-		return foundrystore.ErrConflict
+		return nil, foundrystore.ErrConflict
 	}
 	o.CurrentVersionID = &versionID
-	return nil
+	s.movedBy = append(s.movedBy, by)
+	return s.move, nil
+}
+
+// SameFoundrySplitRoot follows splitOf from each version to its root.
+func (s *ontologyStore) SameFoundrySplitRoot(_ context.Context, _, a, b string) (bool, error) {
+	root := func(v string) string {
+		for s.splitOf[v] != "" {
+			v = s.splitOf[v]
+		}
+		return v
+	}
+	return root(a) == root(b), nil
 }
 
 // ontologyService has one Stripe connector with a synced customers table, and
@@ -337,6 +358,141 @@ func TestFoundryOntologyRPCs(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+		}
+	})
+	// Making a version current says what the store did with the current
+	// load, in the contract's words: moved in place, or kept, with why and
+	// what to do; each is counted. With nothing to say (no load, a load at
+	// the version already, an ontology nobody split) the answer is as it
+	// always was, and nothing is counted.
+	t.Run("says what making a version current did with the current load", func(t *testing.T) {
+		s, store := ontologyService(t)
+		store.versions = append(store.versions,
+			&foundrymodel.OntologyVersion{ID: "v-4", WorkspaceID: "ws-1", OntologyID: "ont-1", Version: 4, Format: foundrymodel.OntologyFormatAgentBundle,
+				Definition: []byte(`{}`), DocumentSetIDs: &[]string{}},
+			&foundrymodel.OntologyVersion{ID: "v-5", WorkspaceID: "ws-1", OntologyID: "ont-1", Version: 5, Format: foundrymodel.OntologyFormatAgentBundle,
+				Definition: []byte(`{}`), DocumentSetIDs: &[]string{}})
+		outcomes := []string{"moved", "moved_back", "kept_needs_load", "kept_busy"}
+		counts := func() map[string]float64 {
+			out := map[string]float64{}
+			for _, o := range outcomes {
+				out[o] = testutil.ToFloat64(loadMoves.WithLabelValues(o))
+			}
+			return out
+		}
+		// set makes v-5 current, from v-4, with the store answering move.
+		set := func(move *foundrymodel.FoundryLoadMove) (*foundryv1.OntologyVersionResponse, string) {
+			t.Helper()
+			current := "v-4"
+			store.ontologies["ont-1"].CurrentVersionID, store.move = &current, move
+			before := counts()
+			resp, err := s.SetCurrentOntologyVersion(ports.WithActor(ctx, person), &foundryv1.SetCurrentOntologyVersionRequest{
+				WorkspaceId: "ws-1", OntologyId: "ont-1", VersionId: "v-5", ExpectedCurrentVersionId: "v-4"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !resp.GetVersion().GetIsCurrent() || resp.GetVersion().GetId() != "v-5" {
+				t.Fatalf("the version made current: %+v", resp.GetVersion())
+			}
+			if by := store.movedBy[len(store.movedBy)-1]; by == nil || *by != "user-1" {
+				t.Fatalf("the store was told %v made it current", by)
+			}
+			counted := ""
+			for o, was := range before {
+				switch got := testutil.ToFloat64(loadMoves.WithLabelValues(o)) - was; {
+				case got == 1 && counted == "":
+					counted = o
+				case got != 0:
+					t.Fatalf("%s counted %v more", o, got)
+				}
+			}
+			return resp, counted
+		}
+		at := func(outcome foundrymodel.FoundryLoadMoveOutcome) *foundrymodel.FoundryLoadMove {
+			return &foundrymodel.FoundryLoadMove{LoadID: "load-1", FromVersionID: "v-4", FromVersion: 4, Outcome: outcome}
+		}
+
+		resp, counted := set(nil)
+		if resp.GetLoadMove() != nil || counted != "" {
+			t.Fatalf("nothing to say: %+v, counted %q", resp.GetLoadMove(), counted)
+		}
+		raw, err := protojson.MarshalOptions{EmitUnpopulated: true}.Marshal(resp)
+		if err != nil || !bytes.Contains(bytes.ReplaceAll(raw, []byte(" "), nil), []byte(`"loadMove":null`)) {
+			t.Fatalf("the gateway's answer with nothing to say: %s, %v", raw, err)
+		}
+
+		for name, tc := range map[string]struct {
+			moved   foundrymodel.FoundryLoadMoved
+			counted string
+		}{
+			"moved":      {foundrymodel.FoundryLoadMoved{MarkerVersion: 4}, "moved"},
+			"moved back": {foundrymodel.FoundryLoadMoved{MarkerVersion: 5, Back: true}, "moved_back"},
+		} {
+			resp, counted := set(at(tc.moved))
+			m := resp.GetLoadMove()
+			if m.GetLoadId() != "load-1" || m.GetFromVersionId() != "v-4" || m.GetMoved() == nil || m.GetKept() != nil || counted != tc.counted {
+				t.Fatalf("%s: %+v, counted %q", name, m, counted)
+			}
+			raw, err := protojson.Marshal(&foundryv1.OntologyVersionResponse{LoadMove: m})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, raw); err != nil || compact.String() != `{"loadMove":{"loadId":"load-1","fromVersionId":"v-4","moved":{}}}` {
+				t.Fatalf("%s answers %s, %v", name, compact.String(), err)
+			}
+		}
+
+		needsLoad, busy := foundryv1.FoundryLoadKeptReason_FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD, foundryv1.FoundryLoadKeptReason_FOUNDRY_LOAD_KEPT_REASON_BUSY
+		for _, tc := range []struct {
+			kept    foundrymodel.FoundryLoadKept
+			reason  foundryv1.FoundryLoadKeptReason
+			message string
+		}{
+			{foundrymodel.FoundryLoadKept{Why: foundrymodel.FoundryLoadKeptDiffers, LoadStatus: foundrymodel.FoundryLoadReady}, needsLoad,
+				"the current load is version 4, which differs from version 5 in more than its subgraphs: load version 5"},
+			{foundrymodel.FoundryLoadKept{Why: foundrymodel.FoundryLoadKeptSources, LoadStatus: foundrymodel.FoundryLoadReady}, needsLoad,
+				"version 5 reads other document sets or tables than the current load: load version 5"},
+			{foundrymodel.FoundryLoadKept{Why: foundrymodel.FoundryLoadKeptNotServable, LoadStatus: foundrymodel.FoundryLoadWriting}, needsLoad,
+				"the current load is writing: load version 5"},
+			{foundrymodel.FoundryLoadKept{Why: foundrymodel.FoundryLoadKeptNotServable, LoadStatus: foundrymodel.FoundryLoadFailed}, needsLoad,
+				"the current load is failed: load version 5"},
+			{foundrymodel.FoundryLoadKept{Why: foundrymodel.FoundryLoadKeptMoveFailed, LoadStatus: foundrymodel.FoundryLoadReady}, needsLoad,
+				"the current load's last move in place failed: load version 5"},
+			{foundrymodel.FoundryLoadKept{Why: foundrymodel.FoundryLoadKeptMoving, LoadStatus: foundrymodel.FoundryLoadPartial}, busy,
+				"the current load is moving to another version: make version 5 current again once it has"},
+		} {
+			resp, counted := set(at(tc.kept))
+			m := resp.GetLoadMove()
+			wantCounted := "kept_needs_load"
+			if tc.reason == busy {
+				wantCounted = "kept_busy"
+			}
+			if m.GetLoadId() != "load-1" || m.GetFromVersionId() != "v-4" || m.GetMoved() != nil || m.GetKept().GetReason() != tc.reason ||
+				m.GetKept().GetMessage() != tc.message || counted != wantCounted {
+				t.Fatalf("%s: %+v, counted %q, want %q", tc.kept.Why, m, counted, tc.message)
+			}
+		}
+
+		// The version already current is handed to the store too: it is how
+		// a load that fell behind is brought along.
+		current := "v-5"
+		store.ontologies["ont-1"].CurrentVersionID, store.move = &current, at(foundrymodel.FoundryLoadMoved{MarkerVersion: 4})
+		calls := len(store.movedBy)
+		again, err := s.SetCurrentOntologyVersion(ctx, &foundryv1.SetCurrentOntologyVersionRequest{
+			WorkspaceId: "ws-1", OntologyId: "ont-1", VersionId: "v-5", ExpectedCurrentVersionId: "v-5"})
+		if err != nil || again.GetLoadMove().GetMoved() == nil || len(store.movedBy) != calls+1 || store.movedBy[calls] != nil {
+			t.Fatalf("the current version made current again: %+v, %v, %d calls", again.GetLoadMove(), err, len(store.movedBy)-calls)
+		}
+		// A stale tab is refused in today's words, and nothing is said or counted.
+		before := counts()
+		_, err = s.SetCurrentOntologyVersion(ctx, &foundryv1.SetCurrentOntologyVersionRequest{
+			WorkspaceId: "ws-1", OntologyId: "ont-1", VersionId: "v-5", ExpectedCurrentVersionId: "v-4"})
+		if status.Code(err) != codes.FailedPrecondition || status.Convert(err).Message() != "the current ontology changed since you loaded it; reload and try again" {
+			t.Fatalf("a stale expected version: %v", err)
+		}
+		if !reflect.DeepEqual(counts(), before) {
+			t.Fatalf("a refused call counted %v, was %v", counts(), before)
 		}
 	})
 	// An agent draft is returned as the generator stored it, and says so, so the website renders either shape.

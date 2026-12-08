@@ -1503,6 +1503,42 @@ message OntologyVersion {
   repeated OntologyVersionSubgraph subgraphs = 14;
 }
 
+// FoundryLoadMove is what making a version current did with the ontology's
+// current load. A version that differs from the load's only in what
+// subgraph each of its items belongs to reads the load as it is: the load
+// moves to it in place, with no job, no model call and nothing written to
+// its database. Any other version leaves the load where it was.
+message FoundryLoadMove {
+  string load_id = 1;
+  // The version the load was read at before the call.
+  string from_version_id = 2;
+  oneof outcome {
+    // The load is now read at the version made current.
+    FoundryLoadMoved moved = 3;
+    // The load is still read at from_version_id.
+    FoundryLoadKept kept = 4;
+  }
+}
+
+message FoundryLoadMoved {}
+
+message FoundryLoadKept {
+  FoundryLoadKeptReason reason = 1;
+  // Why, and what to do, in words for the person.
+  string message = 2;
+}
+
+enum FoundryLoadKeptReason {
+  FOUNDRY_LOAD_KEPT_REASON_UNSPECIFIED = 0;
+  // Load the version to read it: it differs from the load's in more than
+  // its subgraphs, reads other document sets or tables, or the load can't
+  // be read at another version as it is.
+  FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD = 1;
+  // The load is moving to another version in place: make the version
+  // current again shortly.
+  FOUNDRY_LOAD_KEPT_REASON_BUSY = 2;
+}
+
 // One subgraph an ontology version declares: a named part of the ontology
 // that its types, relations, rules and constraints each belong to.
 message OntologyVersionSubgraph {

@@ -279,7 +279,7 @@ func (s *mysqlDB) SetCurrentOntologyVersionFilling(ctx context.Context, workspac
 			fill, err = tx.joinFoundryLoadMove(ctx, ontologyID, load.ID, fingerprint)
 			return err
 		}
-		why, err := tx.foundryMoveRefusals(ctx, ontologyID, load.VersionID, versionID)
+		why, err := tx.foundryMoveRefusals(ctx, ontologyID, load.VersionID, versionID, scopeStored)
 		if err != nil {
 			return err
 		}
@@ -356,11 +356,29 @@ func sameVersion(current, expected *string) bool {
 	return *current == *expected
 }
 
+// scopeCompare is how foundryMoveRefusals compares the document sets two
+// versions read.
+type scopeCompare int
+
+const (
+	// scopeStored compares the scopes as the versions store them: a heal
+	// move adds a link, and the engine extracts for it, so the version moved
+	// to must read exactly what the load's does.
+	scopeStored scopeCompare = iota
+	// scopeLive compares the sets each version reads now
+	// (GetOntologyVersionScope) that are still live: for a move between a
+	// version and a split of it, which reads what its parent does. A version
+	// stores only the sets live when it was stored, so a split made after a
+	// set of its parent's scope was deleted stores a smaller scope, and a
+	// legacy parent's is NULL; neither reads anything the other doesn't.
+	scopeLive
+)
+
 // foundryMoveRefusals is what keeps a load of version from from moving to
 // version to that Foundry can tell without the engine: the document sets
-// the versions read, and the tables and table files their generations read.
-// None when it may be sent.
-func (s *mysqlDB) foundryMoveRefusals(ctx context.Context, ontologyID, from, to string) ([]model.FoundryFoldWhy, error) {
+// the versions read, compared as compare says, and the tables and table
+// files their generations read. None when it may move.
+func (s *mysqlDB) foundryMoveRefusals(ctx context.Context, ontologyID, from, to string, compare scopeCompare) ([]model.FoundryFoldWhy, error) {
 	var why []model.FoundryFoldWhy
 	read := func(id string) (*model.OntologyVersion, *model.OntologyGeneration, error) {
 		v, err := s.GetOntologyVersion(ctx, ontologyID, id)
@@ -384,19 +402,48 @@ func (s *mysqlDB) foundryMoveRefusals(ctx context.Context, ontologyID, from, to 
 	if err != nil {
 		return nil, err
 	}
-	sets := func(v *model.OntologyVersion) []string {
-		if v.DocumentSetIDs == nil {
-			return nil
+	sets := func(v *model.OntologyVersion) ([]string, error) {
+		var out []string
+		switch compare {
+		case scopeStored:
+			if v.DocumentSetIDs == nil {
+				return nil, nil
+			}
+			out = slices.Clone(*v.DocumentSetIDs)
+		case scopeLive:
+			scope, err := s.GetOntologyVersionScope(ctx, ontologyID, v.ID)
+			if err != nil || len(scope) == 0 {
+				return nil, err
+			}
+			rows, err := s.db.QueryContext(ctx, `SELECT s.id FROM foundry_document_sets s
+WHERE s.workspace_id=? AND s.live_key=1 AND s.id IN (`+idPlaceholders(len(scope))+`) AND`+foundrySetOwnerLive,
+				append([]any{v.WorkspaceID}, toAnySlice(scope)...)...)
+			if err != nil {
+				return nil, err
+			}
+			if out, err = scanAll(rows, func(r rowScanner) (string, error) {
+				var id string
+				return id, r.Scan(&id)
+			}); err != nil {
+				return nil, err
+			}
 		}
-		out := slices.Clone(*v.DocumentSetIDs)
 		slices.Sort(out)
-		return out
+		return out, nil
 	}
 	if tv.Format != model.OntologyFormatAgentBundle || tg == nil || fg == nil {
 		why = append(why, model.FoundryFoldWhy{Kind: "not_a_draft", Item: "version"})
 		return why, nil
 	}
-	if !slices.Equal(sets(fv), sets(tv)) {
+	fromSets, err := sets(fv)
+	if err != nil {
+		return nil, err
+	}
+	toSets, err := sets(tv)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Equal(fromSets, toSets) {
 		why = append(why, model.FoundryFoldWhy{Kind: "document_sets", Item: "document_set_ids"})
 	}
 	same := func(a, b any) (bool, error) {

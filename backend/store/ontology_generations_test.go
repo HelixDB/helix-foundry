@@ -666,7 +666,7 @@ func TestFirstDraftLoad(t *testing.T) {
 		f := newFoundryFixture(t, "FDL2")
 		gen := started(t, f, "2")
 		chosen := f.version(t, "CHOSEN")
-		require.NoError(t, f.db.SetCurrentOntologyVersion(ctx, f.ontology.ID, chosen, nil))
+		require.NoError(t, setCurrent(f.db, f.ontology.WorkspaceID, f.ontology.ID, chosen, nil))
 		outcome := drafted(f, gen, "2")
 		require.NoError(t, f.db.FinishOntologyGeneration(ctx, gen.ID, "worker-1", outcome))
 		succeeded(t, f, gen, outcome.Result.ID)
