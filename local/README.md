@@ -93,7 +93,7 @@ Upgrading from HelixDB v0.0.18 is one way. On its first start, HelixDB v0.0.21 m
 
 1. In the checkout you run now, run the **Back up** block in [Back up and restore](#back-up-and-restore). It stops the stack, archives all five volumes, `helix` with them, and starts the old images again.
 2. Update the checkout (`git pull`), then run `docker compose up -d --wait`. Compose pulls v0.0.21 and starts it on the volume.
-3. Check `docker compose logs helix` for the two lines above and no `ERROR`.
+3. Check `docker compose logs helix` for `index storage admits dropped-generation entries` (and `deleted drained index operation queues` when it found any) and no `ERROR`.
 
 To go back, restore that backup with the checkout it came from (its `images.txt` lists v0.0.18). Never set `FOUNDRY_HELIX_IMAGE` to v0.0.18 or older on an upgraded volume.
 
