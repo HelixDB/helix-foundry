@@ -346,9 +346,10 @@ test("keeps only settings and the theme in the account menu", async ({
 
   await menu.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Appearance" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "AI models" })).toBeVisible();
   // Slack is Connectors' (tests/e2e/local/slack.spec.ts).
-  await expect(page.getByRole("tab")).toHaveCount(2);
+  await expect(page.getByRole("tab")).toHaveCount(3);
   await expect(page.getByText("Helix dashboard")).toHaveCount(0);
   // No connected apps: a local install has no Helix to register them with.
   await expect(page.getByRole("tab", { name: "Connected apps" })).toHaveCount(
