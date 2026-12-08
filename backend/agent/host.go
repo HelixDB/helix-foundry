@@ -259,7 +259,7 @@ type HostRegistry interface {
 
 // HelperPackage is the helper's npm package, at the version this Foundry
 // pairs with.
-const HelperPackage = "@helixdb/foundry-agent-host@0.1.0"
+const HelperPackage = "@helixdb/foundry-agent-host@0.1.1"
 
 // DefaultHelperFoundry is where a helper reaches the install unless its pair
 // command names another: the integration listener as local/compose.yaml
@@ -270,7 +270,7 @@ const DefaultHelperFoundry = "http://127.0.0.1:8081"
 // machine, reaching the install at foundry (empty, or
 // DefaultHelperFoundry, for the helper's default).
 //
-//	PairCommand("hxp_x", "")                      // npx -y @helixdb/foundry-agent-host@0.1.0 pair hxp_x
+//	PairCommand("hxp_x", "")                      // npx -y @helixdb/foundry-agent-host@0.1.1 pair hxp_x
 //	PairCommand("hxp_x", "http://127.0.0.1:8090") // ... pair hxp_x --foundry http://127.0.0.1:8090
 func PairCommand(code, foundry string) string {
 	command := "npx -y " + HelperPackage + " pair " + code

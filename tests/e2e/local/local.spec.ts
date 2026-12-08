@@ -1383,26 +1383,33 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
   await expect(
     panel.getByRole("radio", { name: "My ChatGPT subscription (Codex)" }),
   ).toBeEnabled();
-  // Chosen from the keyboard: the choice saves, and the focus stays on it.
+  // Chosen from the keyboard before any helper runs Claude Code: nothing is
+  // saved yet (new threads keep running where they do, so a helper that
+  // never starts leaves none unsendable), and the focus stays on it.
   await panel.getByRole("radio", { name: "Foundry’s AI model" }).focus();
   await page.keyboard.press("ArrowDown");
-  await expect(
-    page.getByText("New Founder threads run on your Claude subscription."),
-  ).toBeVisible();
   const claude = panel.getByRole("radio", { name: "My Claude subscription" });
   await expect(claude).toBeChecked();
   await expect(claude).toBeFocused();
+  await expect(
+    panel.getByText(
+      "New threads switch to your Claude subscription once this page sees a helper running Claude Code on your computer. Until then they run on the workspace’s AI model. Pair one, then start it.",
+    ),
+  ).toBeVisible();
+  await expect(
+    panel.getByText("Waiting for Claude Code’s helper…"),
+  ).toBeVisible();
   await expect(panel.getByText("No helper is paired yet.")).toBeVisible();
 
   // A one-time code, shown as the command that spends it.
   await panel.getByRole("button", { name: "Pair a helper" }).click();
   const command = panel.getByRole("figure", { name: "pair command" });
   await expect(command).toContainText(
-    "npx -y @helixdb/foundry-agent-host@0.1.0 pair hxp_",
+    "npx -y @helixdb/foundry-agent-host@0.1.1 pair hxp_",
   );
   await expect(
     panel.getByRole("figure", { name: "install command" }),
-  ).toHaveText(/npx -y @helixdb\/foundry-agent-host@0\.1\.0 install/);
+  ).toHaveText(/npx -y @helixdb\/foundry-agent-host@0\.1\.1 install/);
   await expect(panel.getByText(/in the next 10 minutes/)).toBeVisible();
   await expect(
     panel.getByText("Waiting for the helper to pair…"),
@@ -1426,16 +1433,31 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
   ).toBeVisible();
   await expect(
     panel.getByRole("figure", { name: "install command" }),
-  ).toHaveText(/npx -y @helixdb\/foundry-agent-host@0\.1\.0 install/);
+  ).toHaveText(/npx -y @helixdb\/foundry-agent-host@0\.1\.1 install/);
   await expect(panel.getByRole("figure", { name: "run command" })).toHaveText(
-    /npx -y @helixdb\/foundry-agent-host@0\.1\.0 run/,
+    /npx -y @helixdb\/foundry-agent-host@0\.1\.1 run/,
   );
+  // Left and come back to, the choice still waits for its helper: this
+  // browser keeps it.
+  await page.goto("/data");
+  await page.goto("/settings/ai");
+  await expect(claude).toBeChecked();
+  await expect(
+    panel.getByText("Waiting for Claude Code’s helper…"),
+  ).toBeVisible();
+  await expect(row).toContainText("Not started");
   const started = await fetch(`${MOCK}/__mock/agent-host/hello`, {
     method: "POST",
     body: JSON.stringify({ host_id: (await paired.json()).host_id }),
   });
   expect(started.status).toBe(200);
-  await expect(page.getByText("Ada's Mac is running.")).toBeVisible();
+  // Its first hello switches new threads to it (that notice takes the place
+  // of "Ada's Mac is running.").
+  await expect(
+    page.getByText("New Founder threads run on your Claude subscription."),
+  ).toBeVisible();
+  await expect(panel.getByText(/^New threads switch to/)).toHaveCount(0);
+  await expect(claude).toBeChecked();
   await expect(
     panel.getByText("Paired Ada's Mac. Now start it on that computer."),
   ).toHaveCount(0);
@@ -1484,6 +1506,27 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
   await expect(dock.getByRole("alert")).toHaveText(
     "No helper is paired to run it: pair one in Settings › AI models, start it, then send again.",
   );
+
+  // One click runs new threads on the workspace's AI model again, and this
+  // thread goes on there too.
+  await dock
+    .getByRole("button", { name: "Continue on the workspace’s AI model" })
+    .click();
+  await expect(
+    page.getByText("New Founder threads run on the workspace’s AI model."),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("radio", { name: "Foundry’s AI model" }),
+  ).toBeChecked();
+  await expect(dock).not.toContainText("can’t be sent");
+  await dock
+    .getByRole("textbox", { name: "Message" })
+    .fill("What ontologies do I have?");
+  await dock.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(dock.getByText(/^This workspace has \d+ ontolog/)).toHaveCount(
+    2,
+  );
+  await expect(dock).not.toContainText("This thread runs on your Claude");
 });
 
 test("runs new Founder threads on the owner's Codex once they confirm what it runs with", async ({
@@ -1525,12 +1568,25 @@ test("runs new Founder threads on the owner's Codex once they confirm what it ru
   ).toBeChecked();
   await codex.click();
   await confirm.getByRole("button", { name: "Use Codex" }).click();
-  await expect(
-    page.getByText("New Founder threads run on your ChatGPT subscription."),
-  ).toBeVisible();
+  // No helper runs Codex yet: chosen, it waits for one and saves nothing,
+  // and Keep puts the choice back.
   await expect(codex).toBeChecked();
   const terms = panel.getByRole("region", { name: "What Codex runs with" });
-  await expect(terms).toContainText("You confirmed this");
+  await expect(terms).toBeVisible();
+  await expect(
+    panel.getByText(
+      /^New threads switch to your ChatGPT subscription once this page sees a helper running Codex on your computer\./,
+    ),
+  ).toBeVisible();
+  await panel.getByRole("button", { name: "Keep Foundry’s AI model" }).click();
+  await expect(
+    panel.getByRole("radio", { name: "Foundry’s AI model" }),
+  ).toBeChecked();
+  await expect(terms).toHaveCount(0);
+  // Nothing was saved, so it asks again.
+  await codex.click();
+  await confirm.getByRole("button", { name: "Use Codex" }).click();
+  await expect(codex).toBeChecked();
 
   // A helper of Codex pairs and runs: the owner sees its plan and version.
   await panel.getByRole("button", { name: "Pair a helper" }).click();
@@ -1552,6 +1608,11 @@ test("runs new Founder threads on the owner's Codex once they confirm what it ru
   await expect(row).toContainText(
     "Codex 0.169.0 is signed in on a ChatGPT Plus plan",
   );
+  // Its first hello switches new threads to it, confirmed.
+  await expect(
+    page.getByText("New Founder threads run on your ChatGPT subscription."),
+  ).toBeVisible();
+  await expect(terms).toContainText("You confirmed this");
   await expect(page.getByText(/hxh_|hxr_/)).toHaveCount(0);
 
   // The dock runs a new thread on it.
@@ -1597,6 +1658,26 @@ test("says when a helper's Codex is too old to run Founder", async ({
     .getByRole("dialog", { name: "Run Founder on your Codex?" })
     .getByRole("button", { name: "Use Codex" })
     .click();
+  // Chosen while its Codex is too old: it waits for an update, and new
+  // threads keep running on the workspace's model meanwhile.
+  await expect(
+    panel.getByText(
+      /^The Codex on Old laptop is 0\.150\.0, older than 0\.169\.0, the oldest Foundry runs\. Update it there/,
+    ),
+  ).toBeVisible();
+  // Chosen while it was current, then downgraded: new threads can't be sent.
+  await configure({
+    agentHosts: [{ name: "Old laptop", runtimes: ["codex"] }],
+  });
+  await expect(
+    page.getByText("New Founder threads run on your ChatGPT subscription."),
+  ).toBeVisible();
+  await configure({
+    agentHosts: [
+      { name: "Old laptop", runtimes: ["codex"], codexVersion: "0.150.0" },
+    ],
+  });
+  await page.reload();
   const row = panel.getByRole("listitem", { name: "Old laptop" });
   await expect(row).toContainText(
     "Codex 0.150.0 is older than 0.169.0, the oldest Foundry runs: on that computer, update it (npm i -g @openai/codex@latest).",
@@ -1638,15 +1719,14 @@ test("says when a helper's Codex is too old to run Founder", async ({
 test("says when a helper's Codex didn't start, not that it is too old", async ({
   page,
 }) => {
+  const unstarted = {
+    name: "Old laptop",
+    runtimes: ["codex" as const],
+    account: { state: "unknown" },
+    codexVersion: "",
+  };
   await configure({
-    agentHosts: [
-      {
-        name: "Old laptop",
-        runtimes: ["codex"],
-        account: { state: "unknown" },
-        codexVersion: "",
-      },
-    ],
+    agentHosts: [{ name: "Old laptop", runtimes: ["codex"] }],
   });
   await page.goto("/settings/ai");
   const panel = assistantPanel(page);
@@ -1657,6 +1737,12 @@ test("says when a helper's Codex didn't start, not that it is too old", async ({
     .getByRole("dialog", { name: "Run Founder on your Codex?" })
     .getByRole("button", { name: "Use Codex" })
     .click();
+  await expect(
+    page.getByText("New Founder threads run on your ChatGPT subscription."),
+  ).toBeVisible();
+  // Its Codex stops starting since.
+  await configure({ agentHosts: [unstarted] });
+  await page.reload();
   const row = panel.getByRole("listitem", { name: "Old laptop" });
   await expect(row).toContainText(
     "Codex didn’t start, so its sign-in is unknown",
@@ -1760,7 +1846,35 @@ test("says how to start a helper that isn't running, and when its Claude Code is
   await expect(
     panel.getByRole("listitem", { name: "Ada's Mac" }),
   ).toContainText("Not running");
+  // Chosen while none runs, it waits for one to start.
   await panel.getByRole("radio", { name: "My Claude subscription" }).check();
+  await expect(
+    panel.getByText(
+      "No helper running Claude Code is online. Start it on its computer:",
+    ),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("figure", { name: "run command" }),
+  ).toBeVisible();
+  // Started, new threads switch to it; stopped since, they can't be sent.
+  await configure({
+    agentHosts: [{ name: "Ada's Mac", runtimes: ["claude_code"] }],
+  });
+  await expect(
+    page.getByText("New Founder threads run on your Claude subscription."),
+  ).toBeVisible();
+  await configure({
+    agentHosts: [
+      { name: "Ada's Mac", runtimes: ["claude_code"], online: false },
+      {
+        name: "Build box",
+        runtimes: ["claude_code"],
+        online: false,
+        account: { state: "signed_out" },
+      },
+    ],
+  });
+  await page.reload();
   await expect(
     panel.getByText(
       "No helper running Claude Code is online, so new threads can’t be sent. Start it on its computer:",
@@ -1786,7 +1900,7 @@ test("says how to start a helper that isn't running, and when its Claude Code is
   await dock.getByRole("textbox", { name: "Message" }).fill("Hello");
   await dock.getByRole("button", { name: "Send", exact: true }).click();
   await expect(dock.getByRole("alert")).toHaveText(
-    "Its helper isn’t running on your computer: start it with npx -y @helixdb/foundry-agent-host@0.1.0 run, then send again.",
+    "Its helper isn’t running on your computer: start it with npx -y @helixdb/foundry-agent-host@0.1.1 run, then send again.",
   );
   await expect(dock.getByRole("textbox", { name: "Message" })).toHaveValue(
     "Hello",
@@ -1810,6 +1924,52 @@ test("says how to start a helper that isn't running, and when its Claude Code is
   await expect(dock).toContainText(
     "Claude Code isn't signed in on the computer running the helper. Run claude, then /login there, then send your message again.",
   );
+});
+
+test("runs new Founder threads on the workspace's AI model again in one click while no helper runs", async ({
+  page,
+}) => {
+  await configure({
+    agentStepMs: 100,
+    agentHosts: [{ name: "Ada's Mac", runtimes: ["claude_code"] }],
+  });
+  await page.goto("/settings/ai");
+  const panel = assistantPanel(page);
+  // Ada's Mac runs Claude Code: chosen, it saves at once.
+  await panel.getByRole("radio", { name: "My Claude subscription" }).check();
+  await expect(
+    page.getByText("New Founder threads run on your Claude subscription."),
+  ).toBeVisible();
+  // Then it stops.
+  await configure({
+    agentHosts: [
+      { name: "Ada's Mac", runtimes: ["claude_code"], online: false },
+    ],
+  });
+  await page.reload();
+  await openDock(page);
+  const dock = dockOf(page);
+  await expect(dock).toContainText(
+    "Claude Code’s helper isn’t running, so new threads can’t be sent.",
+  );
+  await dock
+    .getByRole("button", {
+      name: "Run new threads on the workspace’s AI model",
+    })
+    .click();
+  await expect(
+    page.getByText("New Founder threads run on the workspace’s AI model."),
+  ).toBeVisible();
+  await expect(
+    panel.getByRole("radio", { name: "Foundry’s AI model" }),
+  ).toBeChecked();
+  await expect(dock).not.toContainText("can’t be sent");
+  await dock
+    .getByRole("textbox", { name: "Message" })
+    .fill("What ontologies do I have?");
+  await dock.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(dock.getByText(/^This workspace has \d+ ontolog/)).toBeVisible();
+  await expect(dock).not.toContainText("your Claude subscription");
 });
 
 test("makes dashboards, with no public link", async ({ page }) => {

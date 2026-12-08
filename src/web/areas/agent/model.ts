@@ -2588,10 +2588,44 @@ const helperRuntimeOf = (x: unknown): AgentHelperRuntime | undefined =>
   x === "claude_code" || x === "codex" ? x : undefined;
 
 /**
+ * A subscription chosen in Settings › AI models before any helper running it
+ * was online: saved on that helper's first hello, with whether the owner
+ * confirmed what Codex runs with. Kept per workspace in this browser's
+ * localStorage under `pendingSwitchKey`, so leaving or reloading the page
+ * keeps it until it is saved or cancelled.
+ */
+export type PendingSwitch = { to: AgentHelperRuntime; confirmCodex: boolean };
+
+export const pendingSwitchKey = (workspace: string) =>
+  `foundry.agent.switch.v1:${workspace}`;
+
+/**
+ * A kept switch, read without trust: anything but a helper's runtime is none.
+ *
+ * @example
+ * parsePendingSwitch('{"to":"codex","confirmCodex":true}'); // { to: "codex", confirmCodex: true }
+ * parsePendingSwitch('{"to":"api"}'); // undefined
+ * parsePendingSwitch("not json"); // undefined
+ */
+export function parsePendingSwitch(
+  raw: string | null,
+): PendingSwitch | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw ?? "");
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(value)) return undefined;
+  const to = helperRuntimeOf(value.to);
+  return to && { to, confirmCodex: value.confirmCodex === true };
+}
+
+/**
  * The helper's package, as the backend's agent.PairCommand pins it: the
  * command that runs it, and the one that keeps it running at every login.
  */
-export const HELPER_PACKAGE = "@helixdb/foundry-agent-host@0.1.0";
+export const HELPER_PACKAGE = "@helixdb/foundry-agent-host@0.1.1";
 export const HELPER_COMMANDS = {
   run: `npx -y ${HELPER_PACKAGE} run`,
   install: `npx -y ${HELPER_PACKAGE} install`,
@@ -2745,14 +2779,19 @@ export type ThreadRuntime = {
 /**
  * Where a thread runs, and whether it can be sent to now: api always; a
  * helper's while a helper that runs it is online (the WFE refuses it
- * otherwise, FOUNDRY_AGENT_HOST_OFFLINE). `setting` is the workspace's,
- * read on a local install only; unknown (undefined) when it can't be read.
+ * otherwise, FOUNDRY_AGENT_HOST_OFFLINE). A thread started on a helper
+ * that isn't online goes on on the workspace's AI model once the
+ * workspace's own runtime is that again: the WFE moves it there as it
+ * sends. `setting` is the workspace's, read on a local install only;
+ * unknown (undefined) when it can't be read.
  *
  * @example
- * threadRuntime("claude_code", { runtime: "api", online: [] });
+ * threadRuntime("claude_code", { runtime: "claude_code", online: [] });
  * // { runtime: "claude_code", state: "unpaired" }
- * threadRuntime("claude_code", { runtime: "api", online: [], hosts: [{ id: "h", runtimes: ["claude_code"] }] });
+ * threadRuntime("claude_code", { runtime: "codex", online: [], hosts: [{ id: "h", runtimes: ["claude_code"] }] });
  * // { runtime: "claude_code", state: "stopped" }
+ * threadRuntime("claude_code", { runtime: "api", online: [] });
+ * // { runtime: "api", state: "ready" }: the workspace runs on its AI model again
  * threadRuntime(undefined, { runtime: "claude_code", online: ["claude_code"] });
  * // { runtime: "claude_code", state: "ready" }
  * threadRuntime(undefined, undefined); // { runtime: "api", state: "ready" }
@@ -2765,6 +2804,8 @@ export function threadRuntime(
   // Unread: not known to be offline, so the dock doesn't say it is.
   if (runtime === "api" || !setting || (setting.online || []).includes(runtime))
     return { runtime, state: "ready" };
+  if ((setting.runtime ?? "api") === "api")
+    return { runtime: "api", state: "ready" };
   const hosts = setting.hosts || [];
   // A helper running whose Codex is too old (updating it is what's
   // wanted), or didn't start and said no version (Foundry runs neither).

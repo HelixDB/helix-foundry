@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/integration"
@@ -257,4 +258,55 @@ func TestIntegrationHandlerRefusesMultipleBearers(t *testing.T) {
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, r)
 	assertRefusal(t, w, http.StatusUnauthorized, "unauthenticated")
+}
+
+// The local MCP waits on a question, generation, load or sync for localMCPWait, under the 60 s
+// after which Codex and the TypeScript SDK's clients give up on a call, and its tools say so;
+// HTTP keeps the service's own waits: 25 s for a job, as its contract says, and a question's end.
+func TestLocalMCPSaysItsWaits(t *testing.T) {
+	require.Less(t, localMCPWait, 60*time.Second)
+	token := strings.Repeat("t", MinSiteToken)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	auth, err := NewAuthenticator(token, &fakeDirectory{owner: &directory.User{ID: "owner"}}, fakeOntologies{}, logger)
+	require.NoError(t, err)
+	handler := IntegrationHandler(auth, nil, nil, config.DocumentsConfig{}, true, "http://localhost:3000", nil, logger)
+	params := map[string]any{"_meta": map[string]any{
+		mcp.MetaKeyProtocolVersion:    "2026-07-28",
+		mcp.MetaKeyClientInfo:         map[string]any{"name": "test", "version": "1"},
+		mcp.MetaKeyClientCapabilities: map[string]any{},
+	}}
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": params})
+	require.NoError(t, err)
+	r := httptest.NewRequest("POST", "/mcp", strings.NewReader(string(body)))
+	r.Host = "localhost:8081"
+	r.Header.Set("Authorization", "Bearer "+token)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header.Set("MCP-Protocol-Version", "2026-07-28")
+	r.Header.Set("Mcp-Method", "tools/list")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	var response struct {
+		Result struct {
+			Tools []struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response), w.Body.String())
+	jobs := 0
+	for _, tool := range response.Result.Tools {
+		switch tool.Name {
+		case "helix_foundry_get_generation", "helix_foundry_get_load", "helix_foundry_get_sync":
+			jobs++
+			assert.Contains(t, tool.Description, "With wait, waits up to 50 s while it runs")
+		case "helix_foundry_ask":
+			assert.Contains(t, tool.Description, "Waits up to 50 seconds for it to end")
+		}
+	}
+	assert.Equal(t, 3, jobs, w.Body.String())
+	httpService := LocalService(nil, nil, config.DocumentsConfig{}, true, "http://localhost:3000", logger)
+	assert.Zero(t, httpService.JobWait, "HTTP's service keeps the 25 s its contract says for a job")
+	assert.Equal(t, integration.MaxQuestionWait, httpService.QuestionWait, "HTTP Ask waits for the question to end")
 }

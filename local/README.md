@@ -237,13 +237,47 @@ Foundry's MCP and HTTP Ask are published on this computer's loopback, `127.0.0.1
 
 The local MCP is `http://localhost:8081/mcp`. It and HTTP Ask answer only for `localhost`, `127.0.0.1`, `::1`, `host.docker.internal` and the host of `HELIX_LOCAL__SITE_ORIGIN`. It supports Foundry end to end: discovery, connectors, documents, ontology generation and revision, loading, graph reads and Ask. API sources and cloud administration are unavailable locally. The site’s **Set up with your agent** prompt carries your workspace and current setup into the agent.
 
-Use the install’s existing owner token as a bearer. From the repository root, load it into the environment without printing it:
+Use the install’s owner token as a bearer, kept in the client’s own MCP settings, so a new terminal, a restart of the client or a reboot keeps the connection. Run these once, from the repository root; each reads the token from Foundry’s secrets volume without printing it. Then restart the client.
+
+**Claude Code** (every project, in `~/.claude.json`):
 
 ```sh
-export FOUNDRY_LOCAL_TOKEN="$(docker compose exec -T foundry cat /secrets/site-token)"
+claude mcp add --scope user --transport http foundry http://localhost:8081/mcp \
+  --header "Authorization: Bearer $(docker compose exec -T foundry cat /secrets/site-token)"
 ```
 
-Configure the MCP client to read `FOUNDRY_LOCAL_TOKEN` and send `Authorization: Bearer <token>`. The token acts as the owner of every local workspace. Keep it in the client’s environment, out of prompts and browser code. No OAuth sign-in is required. The API port is published only on loopback; tools run on this computer.
+**Codex** (`~/.codex/config.toml`):
+
+```sh
+cat >> ~/.codex/config.toml <<EOF
+
+[mcp_servers.foundry]
+url = "http://localhost:8081/mcp"
+http_headers = { Authorization = "Bearer $(docker compose exec -T foundry cat /secrets/site-token)" }
+EOF
+```
+
+**Claude Desktop** reaches a local MCP through a bridge (its Connectors can't reach this computer’s loopback). Copy the token (`docker compose exec -T foundry cat /secrets/site-token | pbcopy` on a Mac), then add this to `claude_desktop_config.json` (Settings › Developer › Edit Config), pasting the token after `Bearer `:
+
+```json
+{
+  "mcpServers": {
+    "foundry": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "http://localhost:8081/mcp",
+        "--header",
+        "Authorization:${FOUNDRY_AUTH}"
+      ],
+      "env": { "FOUNDRY_AUTH": "Bearer <token>" }
+    }
+  }
+}
+```
+
+The token is then stored in that client’s config file, in plain text, and acts as the owner of every local workspace: keep it out of prompts, shared dotfiles and browser code, and give an agent that needs less a [scoped credential](#scoped-credentials-for-agents) instead. It lasts as long as the install’s `secrets` volume. No OAuth sign-in is required. The API port is published only on loopback; tools run on this computer.
 
 Changes use `helix_foundry_prepare_operation` followed by `helix_foundry_execute_operation` after confirmation. The confirmation lasts five minutes, binds the exact operation and payload, and can be consumed once: one that has expired or doesn't match fails with `failed_precondition`, so prepare it again. After a lost response or an already-consumed confirmation, read the current state before retrying: token consumption does not prove the operation finished.
 
@@ -251,9 +285,10 @@ Changes use `helix_foundry_prepare_operation` followed by `helix_foundry_execute
 
 Use a service credential instead of the owner token when an agent should read only selected document sets. Each credential belongs to one workspace, starts with no source grants, and never gets raw database access or permission to change the install. Both MCP and HTTP Ask accept it as a bearer. The owner token remains unrestricted.
 
-With the owner token loaded as above, create a credential through the local REST API:
+Load the owner token into this shell, without printing it, then create a credential through the local REST API:
 
 ```sh
+export FOUNDRY_LOCAL_TOKEN="$(docker compose exec -T foundry cat /secrets/site-token)"
 curl --fail-with-body http://localhost:8081/v1/workspaces/WORKSPACE_ID/service-credentials \
   -H "Authorization: Bearer $FOUNDRY_LOCAL_TOKEN" \
   -H 'Content-Type: application/json' \
@@ -279,16 +314,16 @@ List credentials with `GET /v1/workspaces/WORKSPACE_ID/service-credentials`. Rev
 
 Foundry's Assistant runs on the install's AI provider. It can instead run on the Claude Code or Codex you're signed in to on this computer, counting against your own Claude or ChatGPT plan's limits instead of the install's provider: a small helper, outside Docker (your CLIs' logins are this computer's), takes each turn and drives your own `claude` or `codex app-server`, with a token for that turn alone.
 
-1. In Foundry, Settings › AI models, choose your Claude subscription or your ChatGPT subscription (Codex). Codex runs with your own Codex setup (its MCP servers and plugins), so choosing it the first time says what it runs with, and you confirm that once. Then Pair a helper shows a one-time code, good for ten minutes, and the command that pairs a helper with it:
+1. In Foundry, Settings › AI models, choose your Claude subscription or your ChatGPT subscription (Codex). Codex runs with your own Codex setup (its MCP servers and plugins), so choosing it the first time says what it runs with, and you confirm that once. The choice applies once the page sees a helper running that CLI, on its first hello (this browser keeps the choice if you leave the page; come back to it to apply it); until then new threads run on the install's provider. Pair a helper shows a one-time code, good for ten minutes, and the command that pairs a helper with it:
 
    ```sh
-   npx -y @helixdb/foundry-agent-host@0.1.0 pair hxp_…
+   npx -y @helixdb/foundry-agent-host@0.1.1 pair hxp_…
    ```
 
    Run it here, with Node 24 and Claude Code (`claude`, then `/login`) or Codex 0.169.0 or later (`codex login`, with ChatGPT) installed and signed in. The helper keeps its token in `~/.config/helix-foundry/agent-host.json`, readable by you alone; Foundry keeps only its hash.
 
-2. `npx -y @helixdb/foundry-agent-host@0.1.0 install` keeps it running, now and at every login (a launchd agent on macOS, a systemd user unit on Linux), or `… run` runs it in a terminal. `… doctor` says what stands in the way.
-3. New threads of that workspace run on that CLI from then on; a thread keeps where it started. While no helper has called Foundry for 30 seconds, or its Codex is older than 0.169.0, the Assistant says so instead of sending.
+2. `npx -y @helixdb/foundry-agent-host@0.1.1 install` keeps it running, now and at every login (a launchd agent on macOS, a systemd user unit on Linux), or `… run` runs it in a terminal. `… doctor` says what stands in the way.
+3. New threads of that workspace run on that CLI from then on; a thread keeps where it started while its helper runs. While no helper has called Foundry for 30 seconds, or its Codex is older than 0.169.0, the Assistant says so instead of sending, and offers to run new threads on the install's provider in one click: once they do, a thread whose helper isn't running goes on there too, from its next message, and leaves its CLI session behind.
 
 Claude Code can call nothing but Foundry's tools. Codex runs with your own setup, its shell, sub-agents, web search and image viewer off, read-only, and the helper declines every command or file change it asks for, and any tool call of your servers that asks for approval; one that doesn't ask can run. A managed Codex configuration that turns any of that back on stops its turns. [The helper's README](../agent-host/README.md#codex) says exactly what holds, and how it was tested.
 

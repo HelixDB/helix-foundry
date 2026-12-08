@@ -231,6 +231,21 @@ export function hostOffline(
 }
 
 /**
+ * Moves a thread whose helper isn't online onto the workspace's AI model
+ * once the workspace's own runtime is that again, as the backend's
+ * agentLeavesHelper: whether it did, or it already ran there.
+ */
+export function leaveHelper(ws: string, thread: { runtime: AgentRuntime }) {
+  if (
+    thread.runtime !== "api" &&
+    workspaceRuntime(ws) === "api" &&
+    hostOffline(ws, thread.runtime)
+  )
+    thread.runtime = "api";
+  return thread.runtime === "api";
+}
+
+/**
  * Why a helper's turn fails as it starts, in the backend's words
  * (hostFailureText): its CLI is signed out on every helper online that
  * runs it. Undefined for a turn that runs.
@@ -396,7 +411,7 @@ export const agentHostRoutes: MockRoute[] = [
       return ok({
         code,
         expiresAt: new Date(expires).toISOString(),
-        command: `npx -y @helixdb/foundry-agent-host@0.1.0 pair ${code}`,
+        command: `npx -y @helixdb/foundry-agent-host@0.1.1 pair ${code}`,
       } satisfies FoundryAgentHostPairingResponse);
     },
   },

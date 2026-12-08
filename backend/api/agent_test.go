@@ -140,9 +140,11 @@ func (s *agentStore) CreateFoundryAgentTurn(_ context.Context, t *foundrymodel.F
 		s.threads[thread.ID] = thread
 	} else if th, ok := s.threads[t.ThreadID]; !ok || th.Principal != t.Principal {
 		return foundrystore.ErrNotFound
+	} else if t.LeavesHelper {
+		th.Runtime, th.RuntimeSessionID = foundrymodel.FoundryAgentRuntimeAPI, ""
 	}
 	stored := *t
-	stored.Status = foundrymodel.FoundryAgentTurnQueued
+	stored.Status, stored.LeavesHelper = foundrymodel.FoundryAgentTurnQueued, false
 	s.turns[t.ID] = &stored
 	return nil
 }
@@ -259,8 +261,11 @@ func (s *agentStore) FinishFoundryAgentAction(_ context.Context, id string, end 
 	if next == nil {
 		return nil
 	}
+	if th := s.threads[next.ThreadID]; next.LeavesHelper {
+		th.Runtime, th.RuntimeSessionID = foundrymodel.FoundryAgentRuntimeAPI, ""
+	}
 	queued := *next
-	queued.Status, queued.LastSeq = foundrymodel.FoundryAgentTurnQueued, 1
+	queued.Status, queued.LastSeq, queued.LeavesHelper = foundrymodel.FoundryAgentTurnQueued, 1, false
 	s.turns[next.ID] = &queued
 	s.events[next.ID] = []json.RawMessage{first}
 	return nil
@@ -952,6 +957,7 @@ func TestExecuteFoundryAgentAction(t *testing.T) {
 	})
 	t.Run("a helper's thread goes on only while a helper runs it", func(t *testing.T) {
 		f, hosts := withHosts(t)
+		hosts.set("ws-1", foundrymodel.FoundryAgentRuntimeCodex)
 		a := f.prepared(t, "act-1")
 		f.store.threads["th-1"].Runtime = foundrymodel.FoundryAgentRuntimeCodex
 		resp, err := execute(f, personCtx, "act-1", a.PayloadHash)
@@ -971,6 +977,29 @@ func TestExecuteFoundryAgentAction(t *testing.T) {
 		resp, err = execute(f, personCtx, "act-3", c.PayloadHash)
 		require.NoError(t, err)
 		assert.Nil(t, resp.GetContinuation(), "a helper just revoked runs nothing more")
+	})
+	t.Run("a helper's thread goes on on the install's provider once the workspace runs there again", func(t *testing.T) {
+		f, hosts := withHosts(t)
+		hosts.hosts = nil
+		a := f.prepared(t, "act-1")
+		f.store.threads["th-1"].Runtime, f.store.threads["th-1"].RuntimeSessionID = foundrymodel.FoundryAgentRuntimeCodex, "s-1"
+		resp, err := execute(f, personCtx, "act-1", a.PayloadHash)
+		require.NoError(t, err)
+		require.NotNil(t, resp.GetContinuation(), "the workspace runs on Foundry's worker: the thread goes on there")
+		assert.Equal(t, foundrymodel.FoundryAgentRuntimeAPI, f.store.threads["th-1"].Runtime)
+		assert.Empty(t, f.store.threads["th-1"].RuntimeSessionID, "the helper's session is forgotten")
+
+		// A runtime that can't be read leaves the thread on its helper, and
+		// ends with its click.
+		b := f.prepared(t, "act-2")
+		f.store.threads["th-1"].Runtime, f.store.threads["th-1"].RuntimeSessionID = foundrymodel.FoundryAgentRuntimeCodex, "s-2"
+		hosts.runtimeRefusal = errors.New("directory down")
+		resp, err = execute(f, personCtx, "act-2", b.PayloadHash)
+		require.NoError(t, err)
+		assert.Equal(t, "succeeded", resp.GetAction().GetStatus())
+		assert.Nil(t, resp.GetContinuation())
+		assert.Equal(t, foundrymodel.FoundryAgentRuntimeCodex, f.store.threads["th-1"].Runtime)
+		assert.Equal(t, "s-2", f.store.threads["th-1"].RuntimeSessionID)
 	})
 	t.Run("a helper's thread on a host without helpers ends with its click", func(t *testing.T) {
 		f := newAgentFixture(t)

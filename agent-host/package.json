@@ -1,6 +1,6 @@
 {
   "name": "@helixdb/foundry-agent-host",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Runs a local Helix Foundry install's Assistant on the Claude Code or Codex subscription you are signed in to on this computer.",
   "license": "Apache-2.0",
   "type": "module",

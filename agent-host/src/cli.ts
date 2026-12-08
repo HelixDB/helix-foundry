@@ -12,7 +12,7 @@
 import { hostname } from "node:os";
 import { parseArgs } from "node:util";
 
-import { claudeCli } from "./claude.ts";
+import { claudeCli, keyWarning } from "./claude.ts";
 import { codexCli } from "./codex.ts";
 import { configPath, loadPaired, savePaired } from "./config.ts";
 import { doctor } from "./doctor.ts";
@@ -125,7 +125,11 @@ async function main(argv: string[]): Promise<number> {
       for (const signal of ["SIGINT", "SIGTERM"] as const)
         process.once(signal, () => stop.abort());
       const env = process.env;
-      await serve({
+      const log = (line: string) =>
+        console.log(`${new Date().toISOString()} ${line}`);
+      const key = clis.claude ? keyWarning(env) : undefined;
+      if (key) log(key);
+      const served = await serve({
         foundry: new Foundry(paired.foundry, paired.token),
         clis: [
           ...(clis.claude ? [claudeCli(clis.claude, env)] : []),
@@ -134,8 +138,14 @@ async function main(argv: string[]): Promise<number> {
         version: VERSION,
         concurrency,
         signal: stop.signal,
-        log: (line) => console.log(`${new Date().toISOString()} ${line}`),
+        log,
       });
+      // Revoked, it ends cleanly: its service isn't started again (only
+      // pairing again would get it anywhere).
+      if (served === "revoked")
+        log(
+          `Stopped: make a code in Foundry, Settings › AI models, run the pair command it shows, then ${invoke("run")} or ${invoke("install")} again.`,
+        );
       return 0;
     }
     case "install": {

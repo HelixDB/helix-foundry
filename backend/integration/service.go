@@ -114,8 +114,11 @@ type Service struct {
 	FoundryURL, ResourceURI string
 	EventsURL               *url.URL
 	Events                  bool
-	Wait                    time.Duration
-	Polls                   []time.Duration
+	// Wait bounds a call's wait for a question or a sign-in (0 is defaultFoundryWait), and JobWait
+	// one for a generation, load or sync (0 is Wait): a local install's MCP waits on jobs longer,
+	// since an agent there has nothing else to do while a draft runs.
+	Wait, JobWait time.Duration
+	Polls         []time.Duration
 	// QuestionWait is how long ask and get_question wait for a question to end; zero is Wait.
 	// A host whose clients wait as long as a question runs sets MaxQuestionWait: the install's
 	// MCP and HTTP Ask, and Founder's tools (ForAgent), so an agent asks once rather than
