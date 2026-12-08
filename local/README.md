@@ -39,8 +39,8 @@ Data lives in the Compose volumes `mysql`, `storage`, `helix` and `work`, its se
 
 Drafting ontologies, reading documents and answering questions run on an AI provider. With none named, Foundry picks one as it starts, and looks again whenever **Settings › AI models** opens, so a model pulled or a server started later is used without a restart. It takes the first of:
 
-1. **Claude**, with the `ANTHROPIC_API_KEY` of the shell that ran `docker compose up` (Compose passes it to Foundry; it is never stored or logged).
-2. **OpenAI**, with that shell's `OPENAI_API_KEY`.
+1. **Claude**, with the `ANTHROPIC_API_KEY` in `local/.env` or the shell that ran `docker compose up` (Compose passes it to Foundry; it is never stored or logged). Put it in `local/.env` (`ANTHROPIC_API_KEY=sk-ant-…`) so every start finds it, whichever shell runs it; one the shell exports wins.
+2. **OpenAI**, with the `OPENAI_API_KEY` of `local/.env` or that shell.
 3. **Ollama**: the bundled one (below), else Ollama on this computer, with a model that calls tools and loads drafting's 65,536-token window; the most capable such model runs every task. Pull one first (`ollama pull qwen3.5:4b`).
 4. **LM Studio** on this computer serving a model, at `http://host.docker.internal:1234/v1`: the model it has loaded, on every task.
 
@@ -71,17 +71,36 @@ Foundry runs in Docker, so a server on this computer is `host.docker.internal`, 
 
 ## Questions
 
-Each read of the graph a question makes may run 30 s and read 100,000 matches into memory, and each of its Helix requests ends at 30 s; the whole question has 299 s, the most the ontology agent allows. That answers reads over a month of one type's rows (50,000 orders of a 300,000-order load took 6 to 8 s a read), where the hosted caps, the agent's own 5 s and 20,000, stop them. Higher caps don't answer everything: a read's time grows with every row of its type, not only the month's, so a larger load reaches them again, and no read counts the entities linked more than once (how many customers ordered twice, say), whatever the caps. A `helix_query` read, which the agent writes in Helix's own query language, runs inside Helix and only the Helix timeout and the question's time bound it.
+Each read of the graph a question makes may run 150 s and read 1,000,000 matches into memory, and each of its Helix requests ends at 150 s; the whole question has 299 s, the most the ontology agent allows. That answers reads over one type of a 500,000-entity load (50,000 orders of a 300,000-order load took 6 to 8 s a read), where the hosted caps, the agent's own 5 s and 20,000, stop them. Higher caps don't answer everything: a read's time grows with every row of its type, not only the month's, so a larger load reaches them again, and no read counts the entities linked more than once (how many customers ordered twice, say), whatever the caps. A `helix_query` read, which the agent writes in Helix's own query language, runs inside Helix and only the Helix timeout and the question's time bound it.
 
 A read stopped at a cap fails its step, which says which cap and its value, and the agent then reads narrower or answers that it can't:
 
-| The step says                                                                                                | Its setting                                                          |
-| ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| `too slow: the read ran past limits.read.wall_ms, 30000 ms`                                                  | `foundry.ask.read_wall_ms`, in milliseconds, at most `max_wall_secs` |
-| `too broad: the query would read … matches into memory, more than limits.read.scan_entities, 100000, allows` | `foundry.ask.read_scan_entities`                                     |
-| `the store did not answer within 30s: each graph request ends at helix.timeout_secs`                         | `foundry.ask.helix_timeout_secs`                                     |
+| The step says                                                                                                 | Its setting                                                  |
+| ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `too slow: the read ran past limits.read.wall_ms, 150000 ms`                                                  | `FOUNDRY_ASK_READ_WALL_MS`, in milliseconds, at most 299,000 |
+| `too broad: the query would read … matches into memory, more than limits.read.scan_entities, 1000000, allows` | `FOUNDRY_ASK_READ_SCAN_ENTITIES`                             |
+| `the store did not answer within 150s: each graph request ends at helix.timeout_secs`                         | `FOUNDRY_ASK_HELIX_TIMEOUT_SECS`                             |
 
-To change one, add its variable to foundry's `environment` in `local/compose.yaml` (`HELIX_FOUNDRY__ASK__READ_WALL_MS`, `HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES`, `HELIX_FOUNDRY__ASK__HELIX_TIMEOUT_SECS`) and run `docker compose up -d` again. A read's wall time past the Helix timeout helps only a read of several requests, so raise both together. The question's lease, `foundry.ask.lease` (3 minutes), must stay at least twice the Helix timeout, or foundry won't start: past 90 s, raise it too (`HELIX_FOUNDRY__ASK__LEASE`, such as `5m`). More matches take more memory, and the answer to one Helix request is at most 32 MiB. These caps need `foundry` 0.1.2 and `ontology-agent` 0.1.1 or newer: older images read every question with the agent's own caps.
+To change one, set its variable in `local/.env` (`local/.env.example` lists them) and run `docker compose up -d` again. A read's wall time past the Helix timeout helps only a read of several requests, so change both together. The question's lease, `FOUNDRY_ASK_LEASE` (5 minutes), must stay at least twice the Helix timeout, or foundry won't start: past 150 s, raise it too. More matches take more memory, and the answer to one Helix request is at most 32 MiB. These caps need `foundry` 0.1.2 and `ontology-agent` 0.1.1 or newer: older images read every question with the agent's own caps.
+
+## Limits
+
+What an install spends and how much it runs at once are set in `local/.env` (`local/.env.example` lists each with its default); run `docker compose up -d` again after a change.
+
+**Spend**, in US dollars on the install's model key: `FOUNDRY_LOAD_MAX_USD` (20) one load; `FOUNDRY_MONTHLY_USD` (100) a month of loads and drafts; `FOUNDRY_DRAFT_MAX_USD` (10) one draft; `FOUNDRY_ASK_MAX_USD` (0.5) one question and `FOUNDRY_ASK_MONTHLY_USD` (30) a month of them; `FOUNDRY_ASSISTANT_MONTHLY_USD` (30) a month of the Assistant's turns; `FOUNDRY_WORKFLOWS_MONTHLY_USD` (20) a month of workflows' Assistant steps. A local build doesn't show spend: your provider's console does.
+
+**At once:**
+
+| Variable                         | Default | What it is                                                                                                  |
+| -------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------- |
+| `FOUNDRY_LOADS_AT_ONCE`          | 3       | Loads at once, each of another ontology: a second load of one ontology waits for the first.                 |
+| `FOUNDRY_LOAD_DOCUMENTS_AT_ONCE` | 12      | Documents one load reads at once. On a model server taking one call at a time (Ollama), lower it and loads. |
+| `FOUNDRY_AGENT_TURNS`            | 8       | The ontology agent's drafting turns and load calls at once: at least loads at once plus 2.                  |
+| `FOUNDRY_SYNCS_AT_ONCE`          | 3       | Syncs at once, all of them of the one workspace if need be.                                                 |
+
+A call the agent is too busy for is tried again about 10 s later, without counting against the load's attempts.
+
+**Sizes:** `FOUNDRY_WORK_MAX_BYTES` (100 GiB) is the tables one load or draft unpacks into the `work` volume. Loads share their files, as drafts share theirs, and ones nothing uses stay until those files pass that size, so a table several ontologies read is unpacked once; give the volume room for loads at once plus one times it at the most. `FOUNDRY_SYNC_MAX_ROWS` (100,000,000) and `FOUNDRY_SYNC_MAX_TABLE_BYTES` (4 GiB, the most a table may be) cap one synced table.
 
 ## Images
 
