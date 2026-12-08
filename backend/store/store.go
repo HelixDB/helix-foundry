@@ -853,7 +853,22 @@ func (s *mysqlDB) WithTx(ctx context.Context, fn func(Store) error) (err error) 
 // workerID until now+lease; claimed sets the same on the returned value, and
 // may read more in the transaction, before it commits. what names the row in
 // errors.
+//
+// Claims at once (a worker's slots, replicas) lock the due rows they scan,
+// so InnoDB may roll one back as a deadlock's victim: nothing of it was
+// written, so it is tried again, three times in all, as a claim that only
+// waited would have gone on.
 func claimLease[T any](ctx context.Context, root *sql.DB, what, table, workerID string, lease time.Duration,
+	pick func(*sql.Tx) (T, string, error), claimed func(tx *sql.Tx, row T, now, leaseUntil time.Time) error) (T, error) {
+	row, err := claimLeaseOnce(ctx, root, what, table, workerID, lease, pick, claimed)
+	for tries := 1; isDeadlock(err) && tries < 3; tries++ {
+		row, err = claimLeaseOnce(ctx, root, what, table, workerID, lease, pick, claimed)
+	}
+	return row, err
+}
+
+// claimLeaseOnce is one transaction of claimLease.
+func claimLeaseOnce[T any](ctx context.Context, root *sql.DB, what, table, workerID string, lease time.Duration,
 	pick func(*sql.Tx) (T, string, error), claimed func(tx *sql.Tx, row T, now, leaseUntil time.Time) error) (_ T, err error) {
 	var none T
 	if root == nil {

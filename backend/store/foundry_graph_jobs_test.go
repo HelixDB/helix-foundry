@@ -891,7 +891,9 @@ func TestFoundryGraphJobQueue(t *testing.T) {
 	// Workers claiming at once never take one job twice, and each job is of
 	// an ontology of its own (one live job an ontology). The claim's sort
 	// locks every due row it reads, so a claimer racing another may get none
-	// and claims again at its next poll: rounds of claimers take them all.
+	// and claims again at its next poll: rounds of claimers take them all. A
+	// claim InnoDB rolls back as a deadlock's victim is tried again, never
+	// an error.
 	t.Run("hands each of several claimers its own job", func(t *testing.T) {
 		ctx := context.Background()
 		f := newFoundryFixture(t, "Q14")
