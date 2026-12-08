@@ -1,10 +1,9 @@
 import type { OntologyPartition } from "../../src/shared/wfe";
-import { readAgentBundle } from "../../src/web/areas/ontology/model";
-import * as subgraphs from "../../src/web/areas/ontology/subgraphs";
 import { seedTenant } from "../routes/databases";
 import { ACME_GENERAL } from "../routes/documents";
 import { ontologyById, seedOntology } from "../routes/ontologies";
 import { seedVersions } from "../routes/ontology";
+import { splitDefinition } from "../routes/ontology-revise";
 import { db } from "../state";
 import contractsBundle from "./agent-bundle-contracts.json";
 
@@ -126,7 +125,7 @@ export function seedSubgraphFixture() {
   const ws = "ws_acme",
     user = "usr_ada",
     drafted = "2026-09-22T10:00:00.000Z",
-    split = "2026-09-23T10:00:00.000Z";
+    cut = "2026-09-23T10:00:00.000Z";
   seedTenant("ten_acme_areas", "areas", "2026-09-20T09:00:00.000Z");
   seedOntology({
     id: AREAS_ONTOLOGY,
@@ -144,13 +143,10 @@ export function seedSubgraphFixture() {
     // Its four rules and constraint, all evaluated.
     rules: { count: 5, evaluated: 5 },
   };
-  const plan = subgraphs.resolvePlan(readAgentBundle(whole), CONTRACTS_SPLIT);
-  if (plan.kind !== "placed")
+  // As the mock's Revise stores a split of it.
+  const revised = splitDefinition(whole, CONTRACTS_SPLIT);
+  if (revised.status !== "revised" || !revised.definition)
     throw new Error("the contracts draft no longer takes CONTRACTS_SPLIT");
-  const ontology_toml = subgraphs.renderSplit(
-    whole.ontology_toml,
-    plan.resolved,
-  );
   const tables = ["customers", "invoices"].map((table) => ({
     connectorId: "conn_acme_stripe",
     table,
@@ -172,10 +168,10 @@ export function seedSubgraphFixture() {
         attempts: 1,
         resultVersionId: AREAS_SPLIT,
         requestedByUserId: user,
-        createdAt: split,
-        startedAt: split,
-        finishedAt: split,
-        nextAttemptAt: split,
+        createdAt: cut,
+        startedAt: cut,
+        finishedAt: cut,
+        nextAttemptAt: cut,
       },
       {
         id: "gen_areas_1",
@@ -216,16 +212,11 @@ export function seedSubgraphFixture() {
         ontologyId: AREAS_ONTOLOGY,
         version: 2,
         format: "ONTOLOGY_FORMAT_AGENT_BUNDLE",
-        definition: {
-          ...structuredClone(whole),
-          ontology_toml,
-          draft: { ...structuredClone(whole.draft), ontology_toml },
-          parent_version_id: AREAS_WHOLE,
-        },
+        definition: { ...revised.definition, parent_version_id: AREAS_WHOLE },
         source: "ONTOLOGY_SOURCE_MANUAL",
         generationId: "gen_areas_2",
         createdByUserId: user,
-        createdAt: split,
+        createdAt: cut,
         documentSetIds: [ACME_GENERAL],
       },
     ],

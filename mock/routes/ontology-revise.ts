@@ -7,7 +7,11 @@ import {
   validateEdit,
   type EditKind,
 } from "../../src/web/areas/ontology/edit-model";
-import { readAgentBundle } from "../../src/web/areas/ontology/model";
+import {
+  readAgentBundle,
+  readRuleCounts,
+} from "../../src/web/areas/ontology/model";
+import * as subgraphs from "../../src/web/areas/ontology/subgraphs";
 
 /**
  * What the mock's Revise measures edited rules on: no comparable load; a
@@ -16,17 +20,165 @@ import { readAgentBundle } from "../../src/web/areas/ontology/model";
  */
 export type MockLoad = "none" | "comparable" | "over_budget";
 
+/**
+ * Why an edit is outside Revise's allowlist, as the engine says it of a
+ * `subgraph.*` item (contract 2.3).
+ */
+const SUBGRAPH_NOT_ALLOWED =
+  "Edit only extraction routes, rules, constraints and the People enrichment item; an existing type's identifiers, and new props that the enrichment item, a route or a mapping of the revision fills; an existing mapping's new props, bound from its table's columns; or a new link the enrichment item's work history states or a route reads; subgraphs change with a partition.";
+
+/** A boundary problem as the engine's finding. */
+const finding = (p: subgraphs.BoundaryProblem): wfe.OntologyReviseFinding => ({
+  code: p.code,
+  boundary: p.boundary,
+  item_id: p.itemId,
+  message: p.message,
+});
+
+/**
+ * The open lint finding every `revised` result carries under the mock's
+ * `reviseLint` knob, as the engine's does for a draft with open lint: on the
+ * draft's first type, and no problem of the revision.
+ */
+const lintFinding = (
+  bundle: ReturnType<typeof readAgentBundle>,
+): wfe.OntologyReviseFinding[] => {
+  const type = bundle.ontology.ok ? bundle.ontology.value.types[0] : undefined;
+  return type
+    ? [
+        {
+          code: "Lint",
+          item_id: `type.${type.name}`,
+          message: `Sentences: the description of \`${type.name}\` should be one or two sentences.`,
+        },
+      ]
+    : [];
+};
+
+/** ontology.toml as data, without its subgraphs and every `subgraph` key. */
+function bare(ontologyToml: string): unknown {
+  const doc = toml.parse(ontologyToml) as Record<string, any>;
+  delete doc.subgraphs;
+  for (const kind of ["types", "relations", "rules", "constraints"])
+    for (const item of Object.values<any>(doc[kind] || {}))
+      if (item && typeof item === "object") delete item.subgraph;
+  return doc;
+}
+
+/**
+ * The mock's Revise for a partition (contract 3.3): the version split into
+ * the plan's subgraphs, or the plan refused with every boundary finding.
+ * `checkPlan` alone decides, so the mock, the split editor's instant list
+ * and the engine say the same words. Nothing is measured: a revised result
+ * has no cards, the parent's rule counts as they are (also when some rule
+ * is unevaluated), and no finding but the draft's own lint (`lint`). Its
+ * definition differs from the parent's in membership only: ontology.toml
+ * with the cut written in, the draft's `subgraph.<name>` items (those of
+ * dropped subgraphs removed), each homed item's snippet with its `subgraph`
+ * line and nothing else of it changed, and `rev` one up.
+ */
+export function splitDefinition(
+  definition: Record<string, unknown>,
+  partition: wfe.OntologyPartition,
+  lint = false,
+): wfe.OntologyReviseResult & { definition?: Record<string, unknown> } {
+  const bundle = readAgentBundle(definition);
+  // The API refuses a partition of no subgraph before the engine sees it.
+  if (!Object.keys(partition.subgraphs).length)
+    return {
+      status: "refused",
+      findings: [
+        {
+          code: "InvalidEdit",
+          item_id: null,
+          message: "a partition declares 1 to 16 subgraphs",
+        },
+      ],
+      cards: [],
+    };
+  const checked = subgraphs.checkPlan(bundle, partition);
+  if ("problems" in checked)
+    return {
+      status: "refused",
+      findings: checked.problems.map(finding),
+      cards: [],
+    };
+  const { ontologyToml: ontology_toml, layout } = checked;
+  if (layout.kind !== "split")
+    throw new Error("a partition left the version whole");
+  // Asserted before answering, as the engine does: the split changed
+  // nothing but membership.
+  if (
+    JSON.stringify(bare(ontology_toml)) !==
+    JSON.stringify(bare(bundle.ontologyToml))
+  )
+    throw new Error("the split changed more than subgraphs");
+  const draft = structuredClone(
+    (definition as wfe.AgentBundleDefinition).draft || {},
+  );
+  draft.draft ||= {};
+  const items = (draft.draft.items ||= {});
+  for (const id of Object.keys(items))
+    if (id.startsWith("subgraph.")) delete items[id];
+  for (const s of layout.subgraphs)
+    items[`subgraph.${s.name}`] = {
+      toml: subgraphs.renderSubgraph(s) + "\n",
+      status: "user_edited",
+      rationale: "User-authored revision.",
+      serves: [],
+      evidence_ids: [],
+      basis: "process",
+      pending: null,
+    };
+  const homes = {
+    type: layout.homes.types,
+    relation: layout.homes.relations,
+    rule: layout.homes.rules,
+    constraint: layout.homes.constraints,
+  };
+  for (const [id, item] of Object.entries(items)) {
+    const [kind, name, part] = id.split(".");
+    if (kind! in homes && name && part === undefined)
+      item.toml = subgraphs.renderItem(
+        item.toml,
+        homes[kind as keyof typeof homes].get(name),
+      );
+  }
+  draft.draft.rev = (draft.draft.rev || 0) + 1;
+  const rules = readRuleCounts(definition.rules) || { count: 0, evaluated: 0 };
+  return {
+    status: "revised",
+    findings: lint ? lintFinding(bundle) : [],
+    cards: [],
+    rules,
+    definition: {
+      ...structuredClone(definition),
+      ontology_toml,
+      draft: { ...draft, ontology_toml },
+    },
+  };
+}
+
 /** Deterministic mock of the engine's edit boundary, not a Datalog evaluator.
  * Constraints receive the engine's warn cap (no comparable load, or entities it
  * didn't read) and count as evaluated. Derived rules require measurements
  * and are refused. Past the budget, a revision with rules to measure is
  * refused with one `budget` finding and no cards, as the engine refuses it. No
  * counts claim measured data.
+ *
+ * Subgraphs change with a partition only: an edit of a `subgraph.*` item is
+ * EditNotAllowed. The files the edits leave are checked as any definition's
+ * (the structure of their subgraphs, then the crossings), each problem a
+ * finding with its `boundary`, so an edit on a split version that breaks a
+ * boundary is refused with the sentence that carries the fix. `lint` adds
+ * the draft's one open lint finding to a revised result (the `reviseLint`
+ * knob).
  */
 export function reviseDefinition(
   definition: Record<string, unknown>,
   edits: wfe.OntologyEdit[],
   load: MockLoad,
+  lint = false,
 ): wfe.OntologyReviseResult & { definition?: Record<string, unknown> } {
   const bundle = readAgentBundle(definition);
   const findings: wfe.OntologyReviseFinding[] = [];
@@ -41,6 +193,14 @@ export function reviseDefinition(
   const items = draft.draft.items;
   for (const edit of edits) {
     const itemId = editItem(edit);
+    if (itemId.startsWith("subgraph.")) {
+      findings.push({
+        code: "EditNotAllowed",
+        message: SUBGRAPH_NOT_ALLOWED,
+        item_id: itemId,
+      });
+      continue;
+    }
     const error = validateEdit(bundle, edit, edits);
     if (error) {
       findings.push({
@@ -100,6 +260,14 @@ export function reviseDefinition(
       item_id: left.itemId,
     });
   if (findings.length) return { status: "refused", findings, cards };
+  // Then the subgraphs of the files the edits leave: every boundary error,
+  // together.
+  const crossed = subgraphs.checkFile(
+    toml.stringify(ontology),
+    toml.stringify(mappings),
+  );
+  if (crossed.length)
+    return { status: "refused", findings: crossed.map(finding), cards };
   // Propagate today through named predicates, so an indirect time-dependent
   // constraint is also refused. This mock handles named rule dependencies;
   // The engine owns parsing, type inference and complete semantic validation.
@@ -250,7 +418,7 @@ export function reviseDefinition(
     };
   return {
     status: "revised",
-    findings,
+    findings: [...findings, ...(lint ? lintFinding(bundle) : [])],
     cards,
     rules: { count, evaluated },
     definition: {

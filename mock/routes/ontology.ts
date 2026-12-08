@@ -9,6 +9,7 @@ import type {
   ListOntologyVersionsResponse,
   OntologyGeneration,
   OntologyGenerationResponse,
+  OntologyPartition,
   OntologyVersion,
   OntologyVersionResponse,
   OntologyVersionSubgraph,
@@ -132,10 +133,25 @@ import {
 // Acme's "Contracts by area", whose current version is a split of the
 // contracts draft (../fixtures/subgraphs.ts): no version of the default
 // reset declares a subgraph.
+//
+// :revise takes `partition` in place of `edits`: the version's subgraphs
+// and the home of every type. It is checked as the WFE's handler checks it
+// (both or neither, the flag, 1 to 16 subgraphs, 256 KiB), queued as any
+// revision, and judged by the mock's engine (./ontology-revise.ts), whose
+// refusal ends it failed with the findings. A split stores a version with
+// its parent's scope that differs from it in its subgraphs only; its
+// revision says `split`, in lists too, and its result is never withheld,
+// since it measures no load. `reviseLint: true` has every revised result,
+// of edits or of a split, carry one Lint finding, as the engine's does for
+// a draft with open lint.
 
-import { aiModel, aiRefusal, draftCallFailure, draftFailure } from "./ai";
+import { aiModel, aiRefusal, draftCallFailure, draftFailure, foundryPrecondition } from "./ai";
 import { currentLoadVersionId, liveJob, queueLoad } from "./loads";
-import { comparableSchema, reviseDefinition } from "./ontology-revise";
+import {
+  comparableSchema,
+  reviseDefinition,
+  splitDefinition,
+} from "./ontology-revise";
 import { fillFinding } from "./heal-fills";
 import { checkAnswers, type CheckedAnswer } from "../agent-questions";
 import {
@@ -165,6 +181,8 @@ type Knobs = {
   subgraphSplit?: boolean;
   // Seeds "Contracts by area" (../fixtures/subgraphs.ts).
   subgraphFixture?: boolean;
+  // Every revised result carries one Lint finding.
+  reviseLint?: boolean;
 };
 const knobs = config as typeof config & Knobs;
 // The local install's caps on one draft (foundry.yaml), and the backend's
@@ -180,6 +198,7 @@ const STEP_MS = 1500,
   MAX_SETS = 20,
   MAX_GOAL = 2000,
   ANSWER_DAYS = 7,
+  MAX_PARTITION_BYTES = 256 << 10,
   LIVE_GENERATION =
     "an ontology generation is already queued, running or waiting for answers: answer or cancel it first",
   MODEL = "claude-opus-5-5";
@@ -209,7 +228,13 @@ type Plan = {
   asks?: false | AgentDraftQuestion[];
   // When its run is timed from: its creation, else when it was answered.
   from?: number;
-  revision?: { edits: OntologyEdit[]; dryRun: boolean; overBudget: boolean };
+  // A revision changes its parent by edits or by a partition, never both.
+  revision?: {
+    dryRun: boolean;
+    change:
+      | { kind: "edits"; edits: OntologyEdit[]; overBudget: boolean }
+      | { kind: "partition"; partition: OntologyPartition };
+  };
   // It stops early at its time cap, after its continues.
   stopsEarly?: boolean;
 };
@@ -529,6 +554,7 @@ function seed() {
   delete knobs.oneValuedLinks;
   delete knobs.subgraphSplit;
   delete knobs.subgraphFixture;
+  delete knobs.reviseLint;
 }
 onReset(seed);
 
@@ -827,15 +853,25 @@ function advance(g: StoredGeneration) {
       g.ontologyId,
       currentLoadVersionId(g.ontologyId) || "",
     );
-    const result = reviseDefinition(
-      parent!.definition,
-      plan.revision.edits,
-      !loaded || !comparableSchema(parent!.definition, loaded.definition)
-        ? "none"
-        : plan.revision.overBudget
-          ? "over_budget"
-          : "comparable",
-    );
+    const { change } = plan.revision;
+    // A partition measures nothing, so no load matters to it.
+    const result =
+      change.kind === "partition"
+        ? splitDefinition(
+            parent!.definition,
+            change.partition,
+            !!knobs.reviseLint,
+          )
+        : reviseDefinition(
+            parent!.definition,
+            change.edits,
+            !loaded || !comparableSchema(parent!.definition, loaded.definition)
+              ? "none"
+              : change.overBudget
+                ? "over_budget"
+                : "comparable",
+            !!knobs.reviseLint,
+          );
     // The backend stores refusal evidence, then fails permanently without retry.
     const definition = result.definition;
     delete result.definition;
@@ -846,9 +882,11 @@ function advance(g: StoredGeneration) {
           ? "ONTOLOGY_GENERATION_STATUS_FAILED"
           : "ONTOLOGY_GENERATION_STATUS_SUCCEEDED",
       error:
-        result.status === "refused"
-          ? "the ontology agent refused these edits; see findings"
-          : "",
+        result.status !== "refused"
+          ? ""
+          : change.kind === "partition"
+            ? "the ontology agent refused this split; see findings"
+            : "the ontology agent refused these edits; see findings",
       finishedAt,
     });
     if (result.status === "revised" && !plan.revision.dryRun) {
@@ -870,10 +908,12 @@ function advance(g: StoredGeneration) {
         createdByUserId: g.requestedByUserId,
         createdAt: finishedAt,
         // Its parent's scope (the revision's sets) and the sets its revised
-        // routes name, the live ones.
+        // routes name, the live ones. A split revises no route.
         documentSetIds: liveScope(g.workspaceId!, [
           ...(g.documentSetIds || []),
-          ...routedSets(String(definition!.mappings_toml || "")),
+          ...(change.kind === "partition"
+            ? []
+            : routedSets(String(definition!.mappings_toml || ""))),
         ]),
       });
       state.versions.push(version);
@@ -1104,9 +1144,11 @@ const generationOut = (
     ? {
         parentVersionId: g.revision.parentVersionId || "",
         dryRun: !!g.revision.dryRun,
+        split: !!g.revision.split,
+        // A split's result measures no load: it is never withheld.
         ...(listed || !g.revision.resultJson
           ? {}
-          : knobs.ontologyDatabaseHidden
+          : knobs.ontologyDatabaseHidden && !g.revision.split
             ? { resultWithheld: true }
             : { resultJson: g.revision.resultJson }),
       }
@@ -1199,6 +1241,49 @@ function continueDraft(
   } satisfies OntologyGenerationResponse);
 }
 
+/**
+ * A request's `partition` as the gateway hands it to the backend: the keys
+ * of v1OntologyPartition, strings and lists of strings only, anything else
+ * dropped.
+ */
+function readPartition(value: unknown): OntologyPartition {
+  const record = (v: unknown): Record<string, unknown> =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? (v as Record<string, unknown>)
+      : {};
+  const strings = (v: unknown) =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  const homes = (v: unknown) =>
+    Object.fromEntries(
+      Object.entries(record(v)).filter(
+        (e): e is [string, string] => typeof e[1] === "string",
+      ),
+    );
+  const given = record(value),
+    placed = record(given.homes);
+  return {
+    subgraphs: Object.fromEntries(
+      Object.entries(record(given.subgraphs)).map(([name, s]) => [
+        name,
+        {
+          description:
+            typeof record(s).description === "string"
+              ? (record(s).description as string)
+              : "",
+          uses: strings(record(s).uses),
+          exports: strings(record(s).exports),
+        },
+      ]),
+    ),
+    homes: {
+      types: homes(placed.types),
+      relations: homes(placed.relations),
+      rules: homes(placed.rules),
+      constraints: homes(placed.constraints),
+    },
+  };
+}
+
 const limitOf = (query: URLSearchParams) => {
   const n = Number(query.get("limit") || 0);
   return Math.min(n > 0 ? n : 20, 100);
@@ -1227,15 +1312,79 @@ export const ontologyRoutes: MockRoute[] = [
           "FAILED_PRECONDITION",
           "only a finished agent draft can be revised",
         );
-      const body = req.body as ReviseOntologyVersionRequest;
+      const body = (req.body || {}) as Partial<
+        Record<keyof ReviseOntologyVersionRequest, unknown>
+      >;
+      const hasEdits = Array.isArray(body.edits) && body.edits.length > 0,
+        hasPartition = body.partition != null;
+      if (hasEdits && hasPartition)
+        return fail("INVALID_ARGUMENT", "send edits or a partition, not both");
       if (
-        !body ||
-        !Array.isArray(body.edits) ||
-        !body.edits.length ||
-        body.edits.length > 100 ||
+        (!hasEdits && !hasPartition) ||
+        (hasEdits && (body.edits as unknown[]).length > 100) ||
         (body.dryRun !== undefined && typeof body.dryRun !== "boolean")
       )
         return fail("INVALID_ARGUMENT", "provide 1 to 100 edits");
+      const dryRun = body.dryRun ?? false;
+      // A generation that revises `parent`, queued as the backend queues it.
+      const queue = (change: NonNullable<Plan["revision"]>["change"]) => {
+        const mine = state.generations.filter(
+          (g) => g.ontologyId === scope.o.id,
+        );
+        mine.forEach(advance);
+        if (mine.some(holds)) return fail("ALREADY_EXISTS", LIVE_GENERATION);
+        const createdAt = now();
+        const g: StoredGeneration = {
+          id: id("gen"),
+          workspaceId: scope.m.workspaceId,
+          ontologyId: scope.o.id,
+          status: "ONTOLOGY_GENERATION_STATUS_QUEUED",
+          // The backend copies the parent's goal and writes no title; a revision has
+          // no base version, its parent is the revision's.
+          revision: {
+            parentVersionId: parent.id,
+            dryRun,
+            ...(change.kind === "partition" ? { split: true } : {}),
+          },
+          goal: inputs.goal,
+          tables: structuredClone(inputs.tables || []),
+          // A revision reads its parent version's scope, and its table files.
+          documentSetIds: [...parent.documentSetIds],
+          documents: structuredClone(inputs.documents || []),
+          requestedByUserId: req.principal.user.id,
+          createdAt,
+          nextAttemptAt: createdAt,
+        };
+        state.generations.unshift(g);
+        state.plans.set(g.id, {
+          stepMs: knobs.ontologyStepMs ?? STEP_MS,
+          outcome: knobs.ontologyOutcome ?? "succeed",
+          revision: { dryRun, change },
+        });
+        return ok({
+          generation: generationOut(g),
+        } satisfies OntologyGenerationResponse);
+      };
+      if (hasPartition) {
+        if (knobs.subgraphSplit === false)
+          return foundryPrecondition(
+            scope.m.workspaceId,
+            subgraphs.SPLIT_OFF,
+            "splitting an ontology into subgraphs is off in this deployment",
+          );
+        const partition = readPartition(body.partition);
+        const count = Object.keys(partition.subgraphs).length;
+        if (!count || count > subgraphs.MAX_SUBGRAPHS)
+          return fail(
+            "INVALID_ARGUMENT",
+            `a partition declares 1 to ${subgraphs.MAX_SUBGRAPHS} subgraphs`,
+          );
+        if (Buffer.byteLength(JSON.stringify(partition)) > MAX_PARTITION_BYTES)
+          return fail("INVALID_ARGUMENT", "the partition exceeds 256 KiB");
+        // Everything else is the engine's to judge, in findings.
+        return queue({ kind: "partition", partition });
+      }
+      const given = body.edits as OntologyEdit[];
       // As the backend reads each edit, after protobuf's JSON: a put or a remove (a
       // oneof, with no unknown fields; unset strings are ""), with distinct
       // item ids of at most 256 bytes and at most 1 MiB of TOML.
@@ -1247,7 +1396,7 @@ export const ontologyRoutes: MockRoute[] = [
           ([k, x]) => allowed.includes(k) && typeof x === "string",
         );
       if (
-        !body.edits.every((e: unknown) => {
+        !given.every((e: unknown) => {
           if (!e || typeof e !== "object") return false;
           const set = Object.keys(e);
           const [kind] = set,
@@ -1261,7 +1410,7 @@ export const ontologyRoutes: MockRoute[] = [
         })
       )
         return fail("INVALID_ARGUMENT", "each edit is a put or a remove");
-      const edits = body.edits.map(
+      const edits = given.map(
         (e): OntologyEdit =>
           e.put
             ? { put: { itemId: e.put.itemId || "", toml: e.put.toml || "" } }
@@ -1287,40 +1436,11 @@ export const ontologyRoutes: MockRoute[] = [
       // The backend's gate: enrichment edits need the operators' flag.
       if (!enrichmentFlagOn() && ids.some((i) => i.startsWith("enrichment.")))
         return enrichmentUnavailable();
-      const mine = state.generations.filter((g) => g.ontologyId === scope.o.id);
-      mine.forEach(advance);
-      if (mine.some(holds)) return fail("ALREADY_EXISTS", LIVE_GENERATION);
-      const createdAt = now();
-      const g: StoredGeneration = {
-        id: id("gen"),
-        workspaceId: scope.m.workspaceId,
-        ontologyId: scope.o.id,
-        status: "ONTOLOGY_GENERATION_STATUS_QUEUED",
-        // The backend copies the parent's goal and writes no title; a revision has
-        // no base version, its parent is the revision's.
-        revision: { parentVersionId: parent.id, dryRun: body.dryRun ?? false },
-        goal: inputs.goal,
-        tables: structuredClone(inputs.tables || []),
-        // A revision reads its parent version's scope, and its table files.
-        documentSetIds: [...parent.documentSetIds],
-        documents: structuredClone(inputs.documents || []),
-        requestedByUserId: req.principal.user.id,
-        createdAt,
-        nextAttemptAt: createdAt,
-      };
-      state.generations.unshift(g);
-      state.plans.set(g.id, {
-        stepMs: knobs.ontologyStepMs ?? STEP_MS,
-        outcome: knobs.ontologyOutcome ?? "succeed",
-        revision: {
-          edits,
-          dryRun: body.dryRun ?? false,
-          overBudget: knobs.reviseOutcome === "budget",
-        },
+      return queue({
+        kind: "edits",
+        edits,
+        overBudget: knobs.reviseOutcome === "budget",
       });
-      return ok({
-        generation: generationOut(g),
-      } satisfies OntologyGenerationResponse);
     },
   },
   {

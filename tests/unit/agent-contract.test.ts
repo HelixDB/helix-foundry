@@ -8,7 +8,19 @@ import {
   ENGINE_QUESTIONS,
   ZONE_QUESTIONS,
 } from "../../mock/fixtures/generation-questions";
+import acme from "../../backend/sample/acme.json";
+import contracts from "../../mock/fixtures/agent-bundle-contracts.json";
+import {
+  ACME_REFUSED,
+  ACME_SPLIT,
+  CONTRACTS_SPLIT,
+} from "../../mock/fixtures/subgraphs";
 import { draftFromTables } from "../../mock/routes/ontology-agent";
+import {
+  reviseDefinition,
+  splitDefinition,
+} from "../../mock/routes/ontology-revise";
+import type * as wfe from "@/shared/wfe";
 
 // The ontology agent's Read and Ask JSON, held to the schemas vendored in
 // contract/ontology_agent, and its Probe result, whose
@@ -158,5 +170,134 @@ describe("the questions the mock's ontology agent asks", () => {
     expect(questions.length).toBeGreaterThan(ENGINE_QUESTIONS.length + 3);
     for (const q of questions)
       expect(contractErrors("turn_result#/$defs/Question", q)).toEqual([]);
+  });
+});
+
+describe("the mock's Revise results", () => {
+  // What a revision's `resultJson` holds is the engine's result without its
+  // definition, which revise_result.json requires of a revised one: so a
+  // refused result is held to the schema whole, and a revised one by part.
+  const fits = (
+    r: wfe.OntologyReviseResult & { definition?: Record<string, unknown> },
+  ) => {
+    const { definition: _, ...stored } = r;
+    if (stored.status === "refused")
+      expect(contractErrors("revise_result", stored)).toEqual([]);
+    else
+      expect(
+        contractErrors("revise_result#/$defs/RuleCounts", stored.rules),
+      ).toEqual([]);
+    for (const finding of stored.findings)
+      expect(contractErrors("revise_result#/$defs/Finding", finding)).toEqual(
+        [],
+      );
+    for (const card of stored.cards)
+      expect(contractErrors("revise_result#/$defs/Card", card)).toEqual([]);
+    return stored;
+  };
+  const draft = { ...contracts, rules: { count: 5, evaluated: 5 } };
+  const constraint: wfe.OntologyEdit = {
+    put: {
+      itemId: "constraint.large",
+      toml: '[constraints.large]\ndescription = "Large invoices need approval."\nseverity = "warn"\ndatalog = \'violation(i) :- Invoice(i), i.amount_due > 1000000.\'',
+    },
+  };
+  const split = () => {
+    const r = splitDefinition(draft, CONTRACTS_SPLIT);
+    if (r.status !== "revised") throw new Error("refused");
+    return r.definition!;
+  };
+
+  it("fit revise_result.json for a partition, refused and revised", () => {
+    expect(fits(splitDefinition(acme, ACME_SPLIT)).status).toBe("revised");
+    expect(fits(splitDefinition(draft, CONTRACTS_SPLIT)).status).toBe(
+      "revised",
+    );
+    // With the draft's open lint.
+    expect(
+      fits(splitDefinition(draft, CONTRACTS_SPLIT, true)).findings.map(
+        (f) => f.code,
+      ),
+    ).toEqual(["Lint"]);
+    // A draft with an unevaluated rule.
+    expect(
+      fits(
+        splitDefinition(
+          { ...contracts, rules: { count: 6, evaluated: 5 } },
+          CONTRACTS_SPLIT,
+        ),
+      ).status,
+    ).toBe("revised");
+    // Every boundary finding of the refused cut carries its `boundary`.
+    const refused = fits(splitDefinition(acme, ACME_REFUSED));
+    expect(refused.findings).toHaveLength(6);
+    expect(refused.findings.every((f) => !!f.boundary)).toBe(true);
+    // Pass 1, a plan-only code, and no subgraph at all.
+    const refusals: wfe.OntologyPartition[] = [
+      { ...CONTRACTS_SPLIT, homes: { types: { Contract: "core" } } },
+      {
+        ...CONTRACTS_SPLIT,
+        homes: { types: { ...CONTRACTS_SPLIT.homes.types, Acount: "core" } },
+      },
+      { subgraphs: {}, homes: { types: {} } },
+    ];
+    for (const partition of refusals)
+      expect(fits(splitDefinition(draft, partition)).status).toBe("refused");
+  });
+
+  it("fit revise_result.json for edits, on a whole and on a split version", () => {
+    for (const definition of [draft, split()]) {
+      // Measured with a card, on no load and on a comparable one.
+      expect(
+        fits(reviseDefinition(definition, [constraint], "none", true)).cards,
+      ).toHaveLength(definition === draft ? 1 : 0);
+      fits(reviseDefinition(definition, [constraint], "comparable"));
+      // Refused for its budget, for an edit outside the allowlist, and for
+      // a subgraph, which only a partition changes.
+      expect(
+        fits(reviseDefinition(definition, [constraint], "over_budget")).status,
+      ).toBe("refused");
+      expect(
+        fits(
+          reviseDefinition(
+            definition,
+            [
+              { remove: { itemId: "link.billed_to" } },
+              { remove: { itemId: "subgraph.core" } },
+            ],
+            "none",
+          ),
+        ).findings.map((f) => f.code),
+      ).toEqual(["EditNotAllowed", "EditNotAllowed"]);
+    }
+    // A boundary refusal of an edit: a rule put that drops its `subgraph`.
+    const dropped = fits(
+      reviseDefinition(
+        split(),
+        [
+          {
+            put: {
+              itemId: "rule.invoiced",
+              toml: '[rules.invoiced]\ndescription = "A customer is invoiced once an invoice bills it."\ndatalog = "invoiced(c) :- billed_to(i, c)."\n',
+            },
+          },
+        ],
+        "none",
+      ),
+    );
+    expect(dropped.findings).toMatchObject([
+      { code: "Validation", boundary: "no_subgraph" },
+    ]);
+  });
+
+  it("are held to the vendored Revise schemas, the request's too", () => {
+    expect(
+      contractErrors("revise_result#/$defs/Finding", { code: "Nope" }),
+    ).not.toEqual([]);
+    expect(
+      contractErrors("revise_request#/$defs/Edit", {
+        put: { item_id: "rule.r", toml: "" },
+      }),
+    ).toEqual([]);
   });
 });

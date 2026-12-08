@@ -34,6 +34,8 @@ export type SubgraphName = string & { readonly [subgraphBrand]: true };
 export const MAX_SUBGRAPHS = 16;
 /** The most bytes of a subgraph's description, trimmed. */
 export const MAX_DESCRIPTION_BYTES = 240;
+/** The ErrorInfo reason of a partition the WFE refuses while splitting is off. */
+export const SPLIT_OFF = "FOUNDRY_SUBGRAPH_SPLIT_OFF";
 
 const NAME = /^[a-z][a-z0-9_]{0,63}$/,
   RESERVED = ["all", "auto", "bridges", "default", "foundry", "none"];
@@ -1809,6 +1811,43 @@ export function withoutMembership(ontologyToml: string): string {
 }
 
 /**
+ * A subgraph's own table as the engine renders it, which is also its draft
+ * item's snippet (`subgraph.<name>`): `description`, then `uses`, then
+ * `exports`, an empty list not written.
+ *
+ * @example
+ * renderSubgraph({ name: "billing", description: "Invoices.", uses: ["core"], exports: [] }); // '[subgraphs.billing]\ndescription = "Invoices."\nuses = ["core"]'
+ */
+export const renderSubgraph = (s: Subgraph): string =>
+  [
+    `[subgraphs.${s.name}]`,
+    `description = ${tomlString(s.description)}`,
+    ...(s.uses.length ? [`uses = [${s.uses.map(tomlString).join(", ")}]`] : []),
+    ...(s.exports.length
+      ? [`exports = [${s.exports.map(tomlString).join(", ")}]`]
+      : []),
+  ].join("\n");
+
+/**
+ * A draft item's snippet with its home: `subgraph` as the first key of its
+ * own table, or no `subgraph` for none. Every other line stays.
+ *
+ * @example
+ * renderItem('[rules.due]\ndescription = "Due."\n', "billing"); // '[rules.due]\nsubgraph = "billing"\ndescription = "Due."\n'
+ * renderItem('[rules.due]\nsubgraph = "billing"\ndescription = "Due."\n', undefined); // '[rules.due]\ndescription = "Due."\n'
+ */
+export function renderItem(toml: string, home: string | undefined): string {
+  const lines = withoutMembership(toml).split("\n");
+  const at = lines.findIndex((line) => {
+    const [, kind, name] = HEADER.exec(line) || [];
+    return !!name && HOMED.includes(kind!);
+  });
+  if (home !== undefined && at >= 0)
+    lines.splice(at + 1, 0, `subgraph = ${tomlString(home)}`);
+  return lines.join("\n");
+}
+
+/**
  * ontology.toml with a cut written into it, as the engine renders it
  * (contract 1.2): the `[subgraphs.*]` tables after the file's header, in
  * name order (`description`, then `uses`, then `exports`, an empty list not
@@ -1819,18 +1858,7 @@ export function withoutMembership(ontologyToml: string): string {
  * canonical.
  */
 export function renderSplit(ontologyToml: string, cut: Resolved): string {
-  const tables = cut.subgraphs.map((s) =>
-    [
-      `[subgraphs.${s.name}]`,
-      `description = ${tomlString(s.description)}`,
-      ...(s.uses.length
-        ? [`uses = [${s.uses.map(tomlString).join(", ")}]`]
-        : []),
-      ...(s.exports.length
-        ? [`exports = [${s.exports.map(tomlString).join(", ")}]`]
-        : []),
-    ].join("\n"),
-  );
+  const tables = cut.subgraphs.map(renderSubgraph);
   const homes: Record<string, ReadonlyMap<string, string>> = cut.homes;
   const bare = withoutMembership(ontologyToml);
   const lines = bare.split("\n");
