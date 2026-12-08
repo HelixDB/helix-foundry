@@ -1041,33 +1041,103 @@ const AZURE_HOSTS = [
 ];
 
 /**
+ * Why a URL is no Azure OpenAI resource's endpoint, as the WFE classes it
+ * (ai.parseAzure; backend/ai/testdata/azure_endpoints.json is both sides'
+ * table): no https URL with a host (a user, a port but 443), an API
+ * Management gateway, a serverless model endpoint, Azure Government or
+ * China, or another host.
+ */
+export type AzureRefusal =
+  | "shape"
+  | "gateway"
+  | "serverless"
+  | "sovereign"
+  | "other";
+
+/** What an Azure endpoint field makes of a URL. */
+export type AzureTarget =
+  | { endpoint: string; deployment?: string }
+  | { refusal: AzureRefusal };
+
+/**
+ * A URL Azure's portals show for a resource as the WFE reads it: its
+ * endpoint (with or without /openai/v1 or /openai), a Target URI
+ * (/openai/deployments/<d>/..., /openai/responses) with its api-version, a
+ * Foundry project's (/api/projects/<p>) or its /models endpoint. On an
+ * Azure OpenAI host, over https (assumed when no scheme is typed), maybe at
+ * port 443 and with no user, it is the resource's endpoint,
+ * https://<host>/openai/v1, whatever its path, query or fragment, with the
+ * deployment its path names when that is a valid name.
+ *
+ * @example
+ * azureTarget("https://acme.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2025-01-01-preview");
+ * // { endpoint: "https://acme.openai.azure.com/openai/v1", deployment: "gpt-4o" }
+ * azureTarget("https://acme.azure-api.net"); // { refusal: "gateway" }
+ */
+export function azureTarget(raw: string): AzureTarget {
+  const typed = raw.trim();
+  const u = parse(
+    typed && !typed.includes("://") ? `https://${typed}` : typed,
+  );
+  if (
+    !u ||
+    u.protocol !== "https:" ||
+    !u.hostname ||
+    u.username ||
+    u.password ||
+    u.port
+  )
+    return { refusal: "shape" };
+  const host = u.hostname;
+  const suffixed = (...xs: string[]) =>
+    xs.some((s) => host.endsWith(s) && host.length > s.length);
+  if (suffixed(".azure-api.net")) return { refusal: "gateway" };
+  if (suffixed(".models.ai.azure.com", ".inference.ml.azure.com"))
+    return { refusal: "serverless" };
+  if (suffixed(".azure.us", ".azure.cn")) return { refusal: "sovereign" };
+  if (!suffixed(...AZURE_HOSTS)) return { refusal: "other" };
+  const named = u.pathname.match(/\/openai\/deployments\/([^/]+)/)?.[1];
+  const deployment = named && decode(named);
+  return {
+    endpoint: `https://${host}/openai/v1`,
+    ...(deployment &&
+      /^[A-Za-z0-9._-]{1,64}$/.test(deployment) && { deployment }),
+  };
+}
+
+const decode = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
  * An Azure OpenAI endpoint as the WFE stores it (https://<host>/openai/v1),
- * or undefined when it isn't one.
+ * or undefined when it isn't one ({@link azureTarget}).
  *
  * @example
  * azureEndpoint("https://Acme.openai.azure.com/"); // "https://acme.openai.azure.com/openai/v1"
  * azureEndpoint("https://acme.example.com"); // undefined
  */
 export function azureEndpoint(raw: string): string | undefined {
-  const u = parse(raw);
-  if (
-    !u ||
-    u.protocol !== "https:" ||
-    u.port ||
-    u.username ||
-    u.password ||
-    u.search ||
-    u.hash ||
-    !AZURE_HOSTS.some(
-      (s) => u.hostname.endsWith(s) && u.hostname.length > s.length,
-    )
-  )
-    return undefined;
-  const p = u.pathname.replace(/\/+$/, "");
-  return p === "" || p === "/openai/v1"
-    ? `https://${u.hostname}/openai/v1`
-    : undefined;
+  const t = azureTarget(raw);
+  return "endpoint" in t ? t.endpoint : undefined;
 }
+
+/** Why each refused Azure endpoint can't be one, for its field. */
+export const AZURE_REFUSAL_COPY: Record<AzureRefusal, string> = {
+  shape: "Use the resource’s endpoint, like https://<resource>.openai.azure.com.",
+  gateway:
+    "This is an API Management gateway (azure-api.net): Foundry can’t send its subscription key. Use the Azure OpenAI resource’s own endpoint, like https://<resource>.openai.azure.com.",
+  serverless:
+    "This is a serverless model endpoint, not an Azure OpenAI resource. Deploy the model in an Azure OpenAI or Foundry resource and use its endpoint, like https://<resource>.openai.azure.com.",
+  sovereign:
+    "This is Azure Government or Azure China, which Foundry doesn’t call yet. Use a resource in Azure’s commercial cloud, like https://<resource>.openai.azure.com.",
+  other:
+    "Use an Azure OpenAI resource’s endpoint, like https://<resource>.openai.azure.com.",
+};
 
 /**
  * A model server's base URL as the WFE stores it (lowercase host, no
@@ -1174,10 +1244,10 @@ export function endpointProblem(
     case "FOUNDRY_AI_KIND_OPENAI":
     case "FOUNDRY_AI_KIND_COHERE":
       return undefined;
-    case "FOUNDRY_AI_KIND_AZURE_OPENAI":
-      return azureEndpoint(value)
-        ? undefined
-        : "Use the resource’s endpoint, like https://<resource>.openai.azure.com.";
+    case "FOUNDRY_AI_KIND_AZURE_OPENAI": {
+      const t = azureTarget(value);
+      return "refusal" in t ? AZURE_REFUSAL_COPY[t.refusal] : undefined;
+    }
     case "FOUNDRY_AI_KIND_BEDROCK":
       return REGION.test(value.trim())
         ? undefined

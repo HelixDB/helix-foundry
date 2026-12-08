@@ -725,19 +725,25 @@ describe("OpenAI and Azure OpenAI", () => {
         })
       ).body.message,
     ).toBe("models.draft is required");
-    for (const endpoint of [
-      "http://acme.openai.azure.com",
-      "https://acme.example.com",
-      "https://acme.openai.azure.com/openai/deployments",
-      "https://openai.azure.com",
+    for (const [endpoint, why] of [
+      [
+        "http://acme.openai.azure.com",
+        "Use the resource’s endpoint, like https://<resource>.openai.azure.com.",
+      ],
+      [
+        "https://acme.example.com",
+        "Use an Azure OpenAI resource’s endpoint, like https://<resource>.openai.azure.com.",
+      ],
+      [
+        "https://acme.azure-api.net/openai/deployments/gpt-4o/chat/completions",
+        "This is an API Management gateway (azure-api.net): Foundry can’t send its subscription key. Use the Azure OpenAI resource’s own endpoint, like https://<resource>.openai.azure.com.",
+      ],
     ])
       expect(
-        (await call("PUT", AI_PATH, azure(endpoint, models, AZURE_KEY))).body
+        (await call("PUT", AI_PATH, azure(endpoint!, models, AZURE_KEY))).body
           .message,
         endpoint,
-      ).toBe(
-        "Use the resource’s endpoint, like https://<resource>.openai.azure.com.",
-      );
+      ).toBe(why);
     const unpriced = await call(
       "PUT",
       AI_PATH,

@@ -458,13 +458,25 @@ function OwnerForm({
     !!ai.active?.hasKey &&
     !reuse &&
     ai.active?.label;
-  // An Azure key belongs to its resource and draft deployment: another one
-  // clears the key typed, and needs one.
+  // A key typed here stays as the endpoint or deployments change: the WFE
+  // keeps a saved key only for its own resource and draft deployment
+  // (canReuseKey), so none crosses to another.
   const editModels = (m: Picks) => {
-    if (kind === AZURE && m.draft.name.trim() !== models.draft.name.trim())
-      setApiKey("");
     if (kind === OLLAMA) setAuto(false);
     setModels(m);
+  };
+  // A pasted Target URI names its deployment: every task's, or the draft's
+  // when each task has its own, unless one is already named there.
+  const editEndpoint = (raw: string) => {
+    const t = AI.azureTarget(raw);
+    const named = "deployment" in t ? t.deployment : undefined;
+    if (named && !models.draft.name.trim())
+      setModels(
+        perTask
+          ? { ...models, draft: { ...models.draft, name: named } }
+          : all({ ...models.draft, name: named }),
+      );
+    setEndpoint(raw);
   };
   const gated = !!kind && !!ai.proRequired;
 
@@ -680,18 +692,13 @@ function OwnerForm({
                     placeholder="https://<resource>.openai.azure.com"
                     value={endpoint}
                     aria-invalid={!!endpointError}
-                    onChange={(e) => {
-                      if (
-                        AI.azureEndpoint(e.target.value) !==
-                        AI.azureEndpoint(endpoint)
-                      )
-                        setApiKey("");
-                      setEndpoint(e.target.value);
-                    }}
+                    onChange={(e) => editEndpoint(e.target.value)}
                   />
                   <small>
                     {endpointError ??
-                      "The resource’s endpoint, from Keys and Endpoint in the Azure portal."}
+                      (AI.azureEndpoint(endpoint)
+                        ? `Foundry calls ${AI.azureEndpoint(endpoint)}.`
+                        : "The resource’s endpoint or a deployment’s Target URI, from the Azure or Foundry portal.")}
                   </small>
                 </label>
               )}

@@ -528,7 +528,7 @@ test("runs on OpenAI, a task on a model priced by hand", async ({ page }) => {
   await expect(page.getByText("gpt-7-preview", { exact: true })).toBeVisible();
 });
 
-test("runs on an Azure OpenAI resource's deployment, and asks for the key again for another", async ({
+test("runs on an Azure OpenAI resource's deployment from its Target URI, keeping a typed key", async ({
   page,
 }) => {
   await signIn(page);
@@ -538,24 +538,47 @@ test("runs on an Azure OpenAI resource's deployment, and asks for the key again 
   await expect(card).toContainText("Sent to your Azure OpenAI resource.");
   const endpoint = page.getByLabel("Endpoint");
   const save = page.getByRole("button", { name: "Test and save" });
-  for (const bad of [
-    "http://acme.openai.azure.com",
-    "https://acme.example.com",
-    "https://acme.openai.azure.com/openai/deployments/x",
+  for (const [bad, why] of [
+    [
+      "http://acme.openai.azure.com",
+      "Use the resource’s endpoint, like https://<resource>.openai.azure.com.",
+    ],
+    [
+      "https://acme.example.com",
+      "Use an Azure OpenAI resource’s endpoint, like https://<resource>.openai.azure.com.",
+    ],
+    [
+      "https://acme.azure-api.net",
+      "This is an API Management gateway (azure-api.net): Foundry can’t send its subscription key. Use the Azure OpenAI resource’s own endpoint, like https://<resource>.openai.azure.com.",
+    ],
+    [
+      "https://phi-4.eastus2.models.ai.azure.com",
+      "This is a serverless model endpoint, not an Azure OpenAI resource. Deploy the model in an Azure OpenAI or Foundry resource and use its endpoint, like https://<resource>.openai.azure.com.",
+    ],
+    [
+      "https://acme.openai.azure.us",
+      "This is Azure Government or Azure China, which Foundry doesn’t call yet. Use a resource in Azure’s commercial cloud, like https://<resource>.openai.azure.com.",
+    ],
   ]) {
-    await endpoint.fill(bad);
-    await expect(
-      page.getByText(
-        "Use the resource’s endpoint, like https://<resource>.openai.azure.com.",
-      ),
-    ).toBeVisible();
+    await endpoint.fill(bad!);
+    await expect(page.getByText(why!)).toBeVisible();
+    await expect(save).toBeDisabled();
   }
-  await endpoint.fill("https://acme.openai.azure.com");
+  // The portal's Target URI is the resource's endpoint, and names the
+  // deployment.
+  await endpoint.fill(
+    "https://acme.openai.azure.com/openai/deployments/prod-gpt/chat/completions?api-version=2025-01-01-preview",
+  );
+  await expect(
+    page.getByText("Foundry calls https://acme.openai.azure.com/openai/v1."),
+  ).toBeVisible();
   await expect(card).toContainText(
     "Sent to your Azure OpenAI resource at acme.openai.azure.com.",
   );
+  await expect(page.getByLabel("Deployment", { exact: true })).toHaveValue(
+    "prod-gpt",
+  );
   await expect(save).toBeDisabled();
-  await page.getByLabel("Deployment", { exact: true }).fill("prod-gpt");
   // Priced as the OpenAI model it runs, from Helix's table: its first row
   // until another is chosen.
   const pricedAs = page.getByRole("combobox", { name: "Priced as" });
@@ -602,8 +625,8 @@ test("runs on an Azure OpenAI resource's deployment, and asks for the key again 
     "Leave blank to keep …cdef",
   );
 
-  // The key belongs to the resource and draft deployment: kept for its
-  // own prices, asked for again for another deployment or resource.
+  // The saved key belongs to the resource and draft deployment: kept for
+  // its own prices, asked for again for another deployment or resource.
   const key = page.getByLabel("API key");
   await expect(endpoint).toHaveValue("https://acme.openai.azure.com/openai/v1");
   await expect(key).toHaveAttribute("placeholder", "Leave blank to keep …cdef");
@@ -621,14 +644,15 @@ test("runs on an Azure OpenAI resource's deployment, and asks for the key again 
   );
   await expect(save).toBeDisabled();
   await page.getByLabel("Deployment", { exact: true }).fill("prod-gpt");
-  await key.fill("typed-for-acme");
-  await endpoint.fill("https://globex.openai.azure.com");
-  // A key typed for one resource isn't sent to another.
-  await expect(key).toHaveValue("");
-  await expect(save).toBeDisabled();
+  await key.fill("typed-for-globex");
+  // A key typed in the form stays as the endpoint and deployment change:
+  // the URL is fixed without pasting the key again.
+  await endpoint.fill("https://globex.openai.azure.com/openai/v1?api-version=x");
+  await page.getByLabel("Deployment", { exact: true }).fill("globex-gpt");
+  await page.getByLabel("Deployment", { exact: true }).fill("prod-gpt");
+  await expect(key).toHaveValue("typed-for-globex");
   // Another resource is a switch, and its ids name its origin: documents
   // are read again.
-  await key.fill("typed-for-globex");
   await save.click();
   const confirm = page.getByRole("dialog", { name: "Change where AI runs?" });
   await expect(confirm).toContainText(

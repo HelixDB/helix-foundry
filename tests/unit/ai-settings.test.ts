@@ -1083,30 +1083,37 @@ describe("endpointProblem", () => {
     expect(hosted("FOUNDRY_AI_KIND_OPENAI", "anything")).toBeUndefined();
   });
 
-  it("takes an Azure OpenAI resource's https endpoint, its path empty or /openai/v1", () => {
-    for (const ok of [
-      "https://acme.openai.azure.com",
-      "https://acme.openai.azure.com/openai/v1/",
-      "https://acme.cognitiveservices.azure.com",
-      "https://acme.services.ai.azure.com",
-    ])
-      expect(hosted("FOUNDRY_AI_KIND_AZURE_OPENAI", ok), ok).toBeUndefined();
-    for (const bad of [
-      "http://acme.openai.azure.com",
-      "https://openai.azure.com",
-      "https://acme.example.com",
-      "https://acme.openai.azure.com:8443",
-      "https://user@acme.openai.azure.com",
-      "https://acme.openai.azure.com/other",
-      "https://acme.openai.azure.com?x=1",
-      "not a url",
-    ])
-      expect(hosted("FOUNDRY_AI_KIND_AZURE_OPENAI", bad), bad).toBe(
-        "Use the resource’s endpoint, like https://<resource>.openai.azure.com.",
+  // One table for the WFE's ai.parseAzure and this side's azureTarget.
+  it("reads every Azure URL of the shared table as the WFE does", () => {
+    const { vectors } = read("../../backend/ai/testdata/azure_endpoints.json") as {
+      vectors: {
+        input: string;
+        endpoint?: string;
+        deployment?: string;
+        refusal?: AI.AzureRefusal;
+      }[];
+    };
+    const refusals = new Set<string>();
+    for (const v of vectors) {
+      const want: AI.AzureTarget = v.refusal
+        ? { refusal: v.refusal }
+        : {
+            endpoint: v.endpoint!,
+            ...(v.deployment && { deployment: v.deployment }),
+          };
+      expect(AI.azureTarget(v.input), v.input).toEqual(want);
+      expect(AI.azureEndpoint(v.input), v.input).toBe(v.endpoint);
+      expect(hosted("FOUNDRY_AI_KIND_AZURE_OPENAI", v.input), v.input).toBe(
+        v.refusal && AI.AZURE_REFUSAL_COPY[v.refusal],
       );
-    expect(AI.azureEndpoint("https://Acme.openai.azure.com/")).toBe(
-      "https://acme.openai.azure.com/openai/v1",
+      if (v.refusal) refusals.add(v.refusal);
+    }
+    // Every refusal is in the table, and worded as a sentence.
+    expect([...refusals].sort()).toEqual(
+      Object.keys(AI.AZURE_REFUSAL_COPY).sort(),
     );
+    for (const copy of Object.values(AI.AZURE_REFUSAL_COPY))
+      expect(copy).toMatch(/^[A-Z].*\.$/);
   });
 
   it("takes an AWS region for Bedrock", () => {
