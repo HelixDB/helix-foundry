@@ -417,6 +417,28 @@ func TestHubSpotLive(t *testing.T) {
 		return true
 	}
 
+	t.Run("reads changes of every table", func(t *testing.T) {
+		begin, err := k.Start(ctx, sync, d.Tables)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch := newHSChanges()
+		raw, err := k.Changes(ctx, sync, d.Tables, begin.Cursor, ch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(ch.resets, []string{"owners", "pipelines", "pipeline_stages"}) {
+			t.Errorf("resets = %v, want the tables read in full only", ch.resets)
+		}
+		var next hubspotCursor
+		if err := json.Unmarshal(raw, &next); err != nil || len(next.Tables) != len(d.Tables) {
+			t.Fatalf("cursor = %s", raw)
+		}
+		// HubSpot can't list archived meetings: their deletes wait for
+		// the full reads.
+		t.Logf("%d ops; recycle bins left to full reads: %v", len(ch.ops), next.ArchivedOver)
+	})
+
 	t.Run("follows a changed contact, a new note and an archived company", func(t *testing.T) {
 		tables := []Table{findTable(t, d, "contacts"), findTable(t, d, "companies"), findTable(t, d, "notes"),
 			findTable(t, d, "contact_companies"), findTable(t, d, "note_contacts")}
