@@ -88,8 +88,8 @@ import { isFoundryPro, proRequired } from "./billing";
 //   one): unavailable, as a server that isn't running;
 // - Azure, a key containing "entra": auth, its check key_auth_disabled (a
 //   resource that takes only Entra ID sign-in);
-// - Azure, an endpoint whose host contains "private": auth, its check
-//   network_restricted (public access off);
+// - Azure, an endpoint whose host contains "private": permission (Azure's
+//   403), its check network_restricted (public access off);
 // - a key containing "bad": auth (Azure's 401);
 // - a model (an Azure deployment) containing "notools": unsupported, its
 //   check tools_rejected;
@@ -492,7 +492,7 @@ function outcome(c: Config): Failed | undefined {
     );
   if (azure && host.includes("private"))
     return fail(
-      "auth",
+      "permission",
       "network_restricted",
       "Public access is disabled. Please configure private endpoint.",
     );

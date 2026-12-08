@@ -417,8 +417,23 @@ export const FAILURE_COPY: Record<
   private_host: () => "The endpoint resolves to a private address.",
 };
 
+/**
+ * The checks whose detail says the whole of why a test failed, whatever
+ * failure it came with (the contract pairs none with one): WHOLE_DETAIL_COPY
+ * words them, and the others PROBE_DETAIL_COPY.
+ */
+type WholeDetail =
+  | "key_auth_disabled"
+  | "network_restricted"
+  | "api_unsupported"
+  | "output_too_large"
+  | "tpm_too_low";
+
 /** What a failed test's check saw, after its failure; nothing for `none`. */
-export const PROBE_DETAIL_COPY: Record<AgentProbeDetail, string> = {
+export const PROBE_DETAIL_COPY: Record<
+  Exclude<AgentProbeDetail, WholeDetail>,
+  string
+> = {
   tools_rejected: "It refused a request with Foundry’s tools.",
   tool_call_missing: "It answered without calling the tool it was asked to.",
   schema_rejected: "It refused the answer’s JSON schema.",
@@ -426,17 +441,29 @@ export const PROBE_DETAIL_COPY: Record<AgentProbeDetail, string> = {
   text_missing: "It answered with no text.",
   context_too_small: "Its context window is too small for Foundry’s tasks.",
   unpriced: "Helix has no price for it, so nothing was sent.",
-  key_auth_disabled:
-    "This Azure resource accepts only Microsoft Entra ID sign-in. Turn on key access in the resource (disableLocalAuth set to false), or use one that takes keys.",
-  network_restricted:
-    "Its network rules refuse Foundry’s calls. Allow them in the resource’s Networking settings, or use a resource open to them.",
-  api_unsupported:
-    "It doesn’t serve the API Foundry calls (the v1 API, at /openai/v1). Use an Azure OpenAI or Foundry resource’s own endpoint and a chat model’s deployment.",
-  output_too_large:
-    "It refused the answer length Foundry’s tasks need, even lowered. Choose a model that writes longer answers.",
-  tpm_too_low:
-    "Its tokens-per-minute limit is below one of Foundry’s calls. Raise the deployment’s rate limit in the Azure or Foundry portal.",
   none: "",
+};
+
+/**
+ * A failed test whose check says the whole of why, in place of its
+ * failure's line, which would misread it (a key, a retry, a prompt's
+ * length). `model` is the failed task's. The resource's own refusals
+ * (key_auth_disabled, network_restricted) are every task's.
+ */
+export const WHOLE_DETAIL_COPY: Record<
+  WholeDetail,
+  (p: { model?: string }) => string
+> = {
+  key_auth_disabled: () =>
+    "This Azure resource accepts only Microsoft Entra ID sign-in. Turn on key access in the resource (disableLocalAuth set to false), or use one that takes keys.",
+  network_restricted: () =>
+    "The resource’s network rules refuse Foundry’s calls: public network access is off, or only a private endpoint reaches it. Allow Foundry’s calls in its Networking settings, or use a resource open to them.",
+  api_unsupported: ({ model }) =>
+    `${model ?? "One of the models chosen"} doesn’t serve the API Foundry calls (on Azure, the v1 API at /openai/v1). Use the resource’s own endpoint and a chat model’s deployment.`,
+  output_too_large: ({ model }) =>
+    `${model ?? "One of the models chosen"} won’t write answers as long as Foundry’s tasks need, even with the length lowered. Choose a model that writes longer answers.`,
+  tpm_too_low: ({ model }) =>
+    `${model ?? "One of the models chosen"} has a tokens-per-minute limit below one of Foundry’s calls, so trying again won’t help. Raise its rate limit (on Azure, the deployment’s in the Azure or Foundry portal).`,
 };
 
 /**
@@ -709,15 +736,19 @@ export const TEST_TASKS: Record<FoundryAiRole | "title", string> = {
 /**
  * Why a save's test failed, in a line: the task whose check failed (when
  * the tasks don't all use one model, and the failure is that model's, not
- * the key's or the provider's), the failure, then what its check saw. A failure this site doesn't know is
- * still a failed test. What the provider said is the config's
- * probeMessage, which the page shows under this.
+ * the key's, the provider's or the resource's), the failure, then what its
+ * check saw; or, for a check that says the whole of why
+ * (WHOLE_DETAIL_COPY, OLLAMA_DETAIL_COPY), that alone. A failure this
+ * site doesn't know is still a failed test. What the provider said is the
+ * config's probeMessage, which the page shows under this.
  *
  * @example
  * testFailureText({ id: "c", label: "Claude", probeFailure: "unsupported", probeDetail: "tools_rejected", models: { draft: { name: "claude-x" }, ask: { name: "claude-x" }, extract: { name: "claude-x" }, verify: { name: "claude-x" } } });
  * // "claude-x can’t do what Foundry needs (tool calls or structured answers). It refused a request with Foundry’s tools."
  * testFailureText({ id: "c", label: "OpenAI", probeRole: "ask", probeFailure: "not_found", models: { draft: { name: "gpt-a" }, ask: { name: "gpt-b" } } });
  * // "Questions: OpenAI has no model gpt-b."
+ * testFailureText({ id: "c", label: "Azure OpenAI", probeRole: "extract", probeFailure: "rate_limited", probeDetail: "tpm_too_low", models: { draft: { name: "gpt-a" }, extract: { name: "gpt-b" } } });
+ * // "Reading documents: gpt-b has a tokens-per-minute limit below one of Foundry’s calls, so trying again won’t help. Raise its rate limit (on Azure, the deployment’s in the Azure or Foundry portal)."
  */
 export function testFailureText(c: FoundryAiConfig): string {
   const models = roleModels(c.models),
@@ -730,10 +761,15 @@ export function testFailureText(c: FoundryAiConfig): string {
       undefined,
     label = c.label || "The provider";
   const failure = known(FAILURE_COPY, c.probeFailure),
-    detail = known(PROBE_DETAIL_COPY, c.probeDetail);
-  // A failure of the key or the provider is every task's.
+    detail = known(PROBE_DETAIL_COPY, c.probeDetail),
+    whole = known(WHOLE_DETAIL_COPY, c.probeDetail);
+  // A failure of the key, the provider or the resource is every task's.
   const task =
-    role && names.length > 1 && !ACCOUNT_FAILURES.has(failure)
+    role &&
+    names.length > 1 &&
+    !ACCOUNT_FAILURES.has(failure) &&
+    whole !== "key_auth_disabled" &&
+    whole !== "network_restricted"
       ? `${TEST_TASKS[role]}: `
       : "";
   // An Ollama server's own lines, where it has them.
@@ -745,11 +781,11 @@ export function testFailureText(c: FoundryAiConfig): string {
     providerKind(c.provider) === "FOUNDRY_AI_KIND_AZURE_OPENAI"
       ? { host: hostOf(c.provider?.azureOpenai?.endpoint) || "the resource" }
       : undefined;
-  // A resource that takes no keys at all: why it refused the key, whole.
-  const whole =
+  // A check that says the whole of why: that, not its failure's line.
+  const own =
     (ollama && detail && OLLAMA_DETAIL_COPY[detail]?.(ollama)) ||
-    (detail === "key_auth_disabled" && PROBE_DETAIL_COPY[detail]);
-  if (whole) return task + whole;
+    (whole && WHOLE_DETAIL_COPY[whole]({ model }));
+  if (own) return task + own;
   const why = failure
     ? ((ollama && OLLAMA_FAILURE_COPY[failure]?.(ollama)) ??
       (azure && AZURE_FAILURE_COPY[failure]?.(azure)) ??
@@ -764,14 +800,17 @@ export function testFailureText(c: FoundryAiConfig): string {
 export const TEST_WAIT_MS = 60_000;
 
 /**
- * Why a test still running may be taking long, once it has run
- * TEST_WAIT_MS since its save: a provider limiting its calls (429s) makes
- * the test wait and try again. Undefined before then, or when it isn't
- * running.
+ * Why a test still running may be taking long, once TEST_WAIT_MS have
+ * passed since its save (the WFE says when a setting was saved, not when
+ * its test started, so time queued behind another test counts too, and
+ * the line says so). A provider's API may be limiting its calls (429s),
+ * which the test waits out and retries; an Ollama model on this computer
+ * may simply be slow, and a compatible server either. Undefined before
+ * then, or when it isn't running.
  *
  * @example
- * testWait({ id: "c", probeState: "FOUNDRY_AI_PROBE_STATE_RUNNING", createdAt: "2026-01-01T00:00:00Z" }, Date.parse("2026-01-01T00:03:10Z"));
- * // "Still testing after 3 minutes. The provider may be limiting its calls (429), so the test waits and tries again before it gives up."
+ * testWait({ id: "c", label: "Azure OpenAI", provider: { azureOpenai: {} }, probeState: "FOUNDRY_AI_PROBE_STATE_RUNNING", createdAt: "2026-01-01T00:00:00Z" }, Date.parse("2026-01-01T00:03:10Z"));
+ * // "Still testing 3 minutes after the save. Azure OpenAI may be limiting its calls (429), so the test waits and tries again before it gives up."
  */
 export function testWait(c: FoundryAiConfig, now: number): string | undefined {
   const ran = now - Date.parse(c.createdAt || "");
@@ -781,7 +820,15 @@ export function testWait(c: FoundryAiConfig, now: number): string | undefined {
   )
     return undefined;
   const min = Math.floor(ran / 60_000);
-  return `Still testing after ${min} minute${min === 1 ? "" : "s"}. The provider may be limiting its calls (429), so the test waits and tries again before it gives up.`;
+  const since = `Still testing ${min} minute${min === 1 ? "" : "s"} after the save.`;
+  switch (providerKind(c.provider)) {
+    case "FOUNDRY_AI_KIND_OLLAMA":
+      return `${since} A model on this computer can take minutes to load and answer each of the test’s calls; the test waits for it.`;
+    case "FOUNDRY_AI_KIND_OPENAI_COMPATIBLE":
+      return `${since} The server may be slow to answer, or limiting its calls (429); the test waits for it and tries again before it gives up.`;
+    default:
+      return `${since} ${c.label || "The provider"} may be limiting its calls (429), so the test waits and tries again before it gives up.`;
+  }
 }
 
 /**

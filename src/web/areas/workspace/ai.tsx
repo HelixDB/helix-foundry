@@ -368,6 +368,8 @@ function OwnerForm({
         ? now.config.provider?.azureOpenai?.endpoint || ""
         : "",
     ),
+    // The deployment the endpoint last named into the form (editEndpoint).
+    endpointNamed = useRef<string>(undefined),
     [server, setServer] = useState(
       activeKind === COMPAT && now.source === "workspace"
         ? AI.compatFields(now.config.provider)
@@ -491,16 +493,21 @@ function OwnerForm({
     setModels(m);
   };
   // A pasted Target URI names its deployment: every task's, or the draft's
-  // when each task has its own, unless one is already named there.
+  // when each task has its own, while that is empty or still the one the
+  // endpoint last named, so a URI typed or edited keeps it in step, and
+  // one named by hand stays.
   const editEndpoint = (raw: string) => {
     const t = AI.azureTarget(raw);
-    const named = "deployment" in t ? t.deployment : undefined;
-    if (named && !models.draft.name.trim())
+    const named = "deployment" in t ? t.deployment : undefined,
+      draft = models.draft.name.trim();
+    if (named && (!draft || draft === endpointNamed.current)) {
+      endpointNamed.current = named;
       setModels(
         perTask
           ? { ...models, draft: { ...models.draft, name: named } }
           : all({ ...models.draft, name: named }),
       );
+    }
     setEndpoint(raw);
   };
   const gated = !!kind && !!ai.proRequired;

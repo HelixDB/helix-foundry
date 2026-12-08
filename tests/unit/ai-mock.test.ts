@@ -901,7 +901,7 @@ describe("OpenAI and Azure OpenAI", () => {
         one("prod-gpt"),
         AZURE_KEY,
         {
-          probeFailure: "auth",
+          probeFailure: "permission",
           probeDetail: "network_restricted",
           probeRole: "draft",
           probeMessage:

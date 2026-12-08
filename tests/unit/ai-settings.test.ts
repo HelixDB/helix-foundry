@@ -55,9 +55,13 @@ describe("every kind and failure the contracts declare", () => {
     const failures = constants("probe_result", "ModelFailure"),
       details = constants("probe_result", "ProbeDetail");
     expect(Object.keys(AI.FAILURE_COPY).sort()).toEqual([...failures].sort());
-    expect(Object.keys(AI.PROBE_DETAIL_COPY).sort()).toEqual(
-      [...details].sort(),
-    );
+    // Each detail is worded once: after its failure, or whole.
+    expect(
+      [
+        ...Object.keys(AI.PROBE_DETAIL_COPY),
+        ...Object.keys(AI.WHOLE_DETAIL_COPY),
+      ].sort(),
+    ).toEqual([...details].sort());
     for (const f of failures)
       for (const model of ["claude-x", undefined])
         expect(
@@ -66,10 +70,11 @@ describe("every kind and failure the contracts declare", () => {
             model,
           }),
         ).toMatch(/^[A-Za-z].*\.$/);
-    for (const d of details.filter((d) => d !== "none"))
-      expect(AI.PROBE_DETAIL_COPY[d as wfe.AgentProbeDetail]).toMatch(
-        /^[A-Z].*\.$/,
-      );
+    for (const copy of Object.values(AI.PROBE_DETAIL_COPY).filter(Boolean))
+      expect(copy).toMatch(/^[A-Z].*\.$/);
+    for (const whole of Object.values(AI.WHOLE_DETAIL_COPY))
+      for (const model of ["claude-x", undefined])
+        expect(whole({ model })).toMatch(/^[A-Za-z].*\.$/);
   });
 
   it("has copy for each way a question fails", () => {
@@ -1372,26 +1377,51 @@ describe("a failed test", () => {
     expect(AI.testFailureText(azure("auth", "none", "not a url"))).toBe(
       "Azure refused the key for the resource: use key 1 or 2 of this resource.",
     );
-    // A resource that takes no keys: that, whole, not the key's line.
-    expect(AI.testFailureText(azure("auth", "key_auth_disabled"))).toBe(
-      AI.PROBE_DETAIL_COPY.key_auth_disabled,
-    );
-    expect(AI.PROBE_DETAIL_COPY.key_auth_disabled).toMatch(
+    // A check that says the whole of why: that alone, never the line of
+    // the failure it came with, whichever the engine pairs it with.
+    const whole = (d: keyof typeof AI.WHOLE_DETAIL_COPY, model?: string) =>
+      AI.WHOLE_DETAIL_COPY[d]({ model });
+    for (const f of ["auth", "permission", "unavailable"])
+      expect(AI.testFailureText(azure(f, "key_auth_disabled"))).toBe(
+        whole("key_auth_disabled"),
+      );
+    expect(whole("key_auth_disabled")).toMatch(
       /^This Azure resource accepts only Microsoft Entra ID sign-in\. Turn on key access/,
     );
-    expect(AI.testFailureText(azure("auth", "network_restricted"))).toBe(
-      `Azure refused the key for acme.openai.azure.com: use key 1 or 2 of this resource. ${AI.PROBE_DETAIL_COPY.network_restricted}`,
-    );
-    expect(AI.testFailureText(azure("unsupported", "api_unsupported"))).toBe(
-      `prod-gpt can’t do what Foundry needs (tool calls or structured answers). ${AI.PROBE_DETAIL_COPY.api_unsupported}`,
-    );
+    // A private-endpoint-only resource: its network rules, not the key.
+    for (const f of ["auth", "permission"])
+      expect(AI.testFailureText(azure(f, "network_restricted"))).toBe(
+        "The resource’s network rules refuse Foundry’s calls: public network access is off, or only a private endpoint reaches it. Allow Foundry’s calls in its Networking settings, or use a resource open to them.",
+      );
+    for (const f of ["unsupported", "not_found"])
+      expect(AI.testFailureText(azure(f, "api_unsupported"))).toBe(
+        "prod-gpt doesn’t serve the API Foundry calls (on Azure, the v1 API at /openai/v1). Use the resource’s own endpoint and a chat model’s deployment.",
+      );
+    // A per-call TPM limit no retry clears: no "try again".
     expect(AI.testFailureText(azure("rate_limited", "tpm_too_low"))).toBe(
-      `Azure OpenAI kept limiting the test’s calls. Try again in a while. ${AI.PROBE_DETAIL_COPY.tpm_too_low}`,
+      "prod-gpt has a tokens-per-minute limit below one of Foundry’s calls, so trying again won’t help. Raise its rate limit (on Azure, the deployment’s in the Azure or Foundry portal).",
     );
-    expect(
-      AI.testFailureText(azure("context_too_long", "output_too_large")),
-    ).toBe(
-      `The test was too long for prod-gpt. ${AI.PROBE_DETAIL_COPY.output_too_large}`,
+    for (const f of ["context_too_long", "unsupported", "truncated"])
+      expect(AI.testFailureText(azure(f, "output_too_large"))).toBe(
+        "prod-gpt won’t write answers as long as Foundry’s tasks need, even with the length lowered. Choose a model that writes longer answers.",
+      );
+    // A deployment's own limit names its task; the resource's names none.
+    const mixed = (probeFailure: string, probeDetail: string) => ({
+      ...azure(probeFailure, probeDetail),
+      models: { draft: { name: "gpt-a" }, extract: { name: "gpt-b" } },
+      probeRole: "extract",
+    });
+    expect(AI.testFailureText(mixed("rate_limited", "tpm_too_low"))).toBe(
+      `Reading documents: ${whole("tpm_too_low", "gpt-b")}`,
+    );
+    expect(AI.testFailureText(mixed("unsupported", "api_unsupported"))).toBe(
+      `Reading documents: ${whole("api_unsupported", "gpt-b")}`,
+    );
+    expect(AI.testFailureText(mixed("permission", "network_restricted"))).toBe(
+      whole("network_restricted"),
+    );
+    expect(AI.testFailureText(mixed("permission", "key_auth_disabled"))).toBe(
+      whole("key_auth_disabled"),
     );
     // Another kind's refused key reads as before.
     expect(AI.AZURE_FAILURE_COPY.not_found).toBeUndefined();
@@ -1404,20 +1434,54 @@ describe("a failed test", () => {
 describe("a test that takes long", () => {
   const at = "2026-01-01T00:00:00Z",
     t0 = Date.parse(at);
-  const running = (probeState: wfe.FoundryAiProbeState) => ({
-    id: "c",
-    probeState,
-    createdAt: at,
-  });
+  const running = (
+    probeState: wfe.FoundryAiProbeState,
+    more: Partial<wfe.FoundryAiConfig> = {},
+  ): wfe.FoundryAiConfig => ({ id: "c", probeState, createdAt: at, ...more });
 
-  it("says the provider may be limiting its calls, once it has run a minute", () => {
-    const run = running("FOUNDRY_AI_PROBE_STATE_RUNNING");
+  it("says a provider's API may be limiting its calls, a minute after the save", () => {
+    const run = running("FOUNDRY_AI_PROBE_STATE_RUNNING", {
+      label: "Azure OpenAI",
+      provider: { azureOpenai: { endpoint: "https://acme.openai.azure.com" } },
+    });
     expect(AI.testWait(run, t0 + AI.TEST_WAIT_MS - 1)).toBeUndefined();
     expect(AI.testWait(run, t0 + AI.TEST_WAIT_MS)).toBe(
-      "Still testing after 1 minute. The provider may be limiting its calls (429), so the test waits and tries again before it gives up.",
+      "Still testing 1 minute after the save. Azure OpenAI may be limiting its calls (429), so the test waits and tries again before it gives up.",
     );
     expect(AI.testWait(run, t0 + 190_000)).toMatch(
-      /^Still testing after 3 minutes\./,
+      /^Still testing 3 minutes after the save\. Azure OpenAI may/,
+    );
+    // A kind it can't tell names no provider.
+    expect(
+      AI.testWait(running("FOUNDRY_AI_PROBE_STATE_RUNNING"), t0 + 60_000),
+    ).toMatch(
+      /^Still testing 1 minute after the save\. The provider may be limiting its calls \(429\)/,
+    );
+  });
+
+  it("says a model on this computer may just be slow, and a server either", () => {
+    expect(
+      AI.testWait(
+        running("FOUNDRY_AI_PROBE_STATE_RUNNING", {
+          label: "Ollama",
+          provider: { ollama: { baseUrl: "http://127.0.0.1:11434" } },
+        }),
+        t0 + 125_000,
+      ),
+    ).toBe(
+      "Still testing 2 minutes after the save. A model on this computer can take minutes to load and answer each of the test’s calls; the test waits for it.",
+    );
+    const compat = AI.testWait(
+      running("FOUNDRY_AI_PROBE_STATE_RUNNING", {
+        label: "llm.example.com",
+        provider: {
+          openaiCompatible: { baseUrl: "https://llm.example.com/v1" },
+        },
+      }),
+      t0 + 60_000,
+    );
+    expect(compat).toBe(
+      "Still testing 1 minute after the save. The server may be slow to answer, or limiting its calls (429); the test waits for it and tries again before it gives up.",
     );
   });
 

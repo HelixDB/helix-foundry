@@ -697,12 +697,26 @@ test("says what to fix when Azure refuses a test, in its words", async ({
   await signIn(page);
   await page.goto("/settings/ai");
   await radio(page, "Azure OpenAI").check();
-  await page
-    .getByLabel("Endpoint")
-    .fill("https://acme.openai.azure.com/openai/deployments/prod-gpt");
-  await expect(page.getByLabel("Deployment", { exact: true })).toHaveValue(
-    "prod-gpt",
+  const endpoint = page.getByLabel("Endpoint"),
+    deployment = page.getByLabel("Deployment", { exact: true });
+  // A Target URI typed by hand keeps its deployment in step as it grows,
+  // and as it is edited to name another.
+  await endpoint.pressSequentially(
+    "https://acme.openai.azure.com/openai/deployments/prod-gpt",
   );
+  await expect(deployment).toHaveValue("prod-gpt");
+  await endpoint.fill(
+    "https://acme.openai.azure.com/openai/deployments/next-gpt/chat/completions",
+  );
+  await expect(deployment).toHaveValue("next-gpt");
+  // One named by hand stays.
+  await deployment.fill("mine");
+  await endpoint.fill("https://acme.openai.azure.com/openai/deployments/other");
+  await expect(deployment).toHaveValue("mine");
+  await endpoint.fill(
+    "https://acme.openai.azure.com/openai/deployments/prod-gpt",
+  );
+  await deployment.fill("prod-gpt");
   await choose(
     page.getByRole("combobox", { name: "Priced as" }),
     /^gpt-6\.1-sol/,
@@ -731,9 +745,20 @@ test("says what to fix when Azure refuses a test, in its words", async ({
   await page.getByLabel("API key").fill(AZURE_KEY);
   await confirmSwitch(page, "Azure OpenAI");
   await expect(failed.locator("p").first()).toHaveText(
-    "Azure OpenAI kept limiting the test’s calls. Try again in a while. Its tokens-per-minute limit is below one of Foundry’s calls. Raise the deployment’s rate limit in the Azure or Foundry portal. Your current settings stay active.",
+    "gpt-lowtpm has a tokens-per-minute limit below one of Foundry’s calls, so trying again won’t help. Raise its rate limit (on Azure, the deployment’s in the Azure or Foundry portal). Your current settings stay active.",
   );
   await expect(failed).toContainText("exceeded token rate limit");
+  // A resource only a private endpoint reaches: its network, not the key.
+  await page.getByLabel("Deployment", { exact: true }).fill("prod-gpt");
+  await endpoint.fill("https://acme-private.openai.azure.com/openai/v1");
+  await page.getByLabel("API key").fill(AZURE_KEY);
+  await confirmSwitch(page, "Azure OpenAI");
+  await expect(failed.locator("p").first()).toHaveText(
+    "The resource’s network rules refuse Foundry’s calls: public network access is off, or only a private endpoint reaches it. Allow Foundry’s calls in its Networking settings, or use a resource open to them. Your current settings stay active.",
+  );
+  await expect(failed).toContainText(
+    "Azure OpenAI said: “Public access is disabled. Please configure private endpoint.”",
+  );
   // The setting stays the default throughout.
   await expect(failed).not.toContainText(AZURE_KEY);
   await page.reload();
