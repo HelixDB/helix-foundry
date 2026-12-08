@@ -47,7 +47,7 @@ func (b *runtimeBackend) UpdateFoundryAgentRuntime(_ context.Context, r *foundry
 
 func (b *runtimeBackend) CreateFoundryAgentHostPairing(context.Context, *foundryv1.CreateFoundryAgentHostPairingRequest, ...grpc.CallOption) (*foundryv1.FoundryAgentHostPairingResponse, error) {
 	b.methods = append(b.methods, "CreateFoundryAgentHostPairing")
-	return &foundryv1.FoundryAgentHostPairingResponse{Code: "hxp_code", ExpiresAt: timestamppb.New(seen), Command: "npx -y @helixdb/foundry-agent-host@0.1.0 pair hxp_code"}, nil
+	return &foundryv1.FoundryAgentHostPairingResponse{Code: "hxp_code", ExpiresAt: timestamppb.New(seen), Command: "npx -y @helixdb/foundry-agent-host@0.1.1 pair hxp_code"}, nil
 }
 
 func (b *runtimeBackend) RevokeFoundryAgentHost(_ context.Context, r *foundryv1.RevokeFoundryAgentHostRequest, _ ...grpc.CallOption) (*foundryv1.FoundryAgentHostResponse, error) {

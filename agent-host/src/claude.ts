@@ -77,6 +77,27 @@ export function cliEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   };
 }
 
+/**
+ * What run and doctor say when env holds a key Claude Code signs in with
+ * ahead of the person's Claude subscription login (ANTHROPIC_API_KEY,
+ * ANTHROPIC_AUTH_TOKEN), so its turns bill that API account; undefined
+ * when it holds none. The helper still passes them on as they are
+ * (cliEnv): which sign-in Claude Code uses stays the person's choice.
+ *
+ * @example
+ * keyWarning({ ANTHROPIC_API_KEY: "sk-ant-…", HOME: "/home/ada" });
+ * // "ANTHROPIC_API_KEY is set here, so Claude Code signs in with it ahead of your Claude subscription: …"
+ * keyWarning({ ANTHROPIC_AUTH_TOKEN: "" }); // undefined: an empty one signs in with nothing
+ */
+export function keyWarning(env: NodeJS.ProcessEnv): string | undefined {
+  const keys = (["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const).filter(
+    (k) => !!env[k],
+  );
+  if (keys.length === 0) return undefined;
+  const [is, it] = keys.length === 1 ? ["is", "it"] : ["are", "them"];
+  return `${keys.join(" and ")} ${is} set here, so Claude Code signs in with ${it} ahead of your Claude subscription: Founder's turns bill that API account, not your plan. To run on your subscription, unset ${it} where the helper runs (${keys.map((k) => `env -u ${k}`).join(" ")} …), or use install, whose service doesn't have ${it}.`;
+}
+
 /** The query's options for a turn: everything but its MCP server, which goes over the control channel. */
 export function claudeOptions(
   turn: Turn,

@@ -396,7 +396,7 @@ export const agentHostRoutes: MockRoute[] = [
       return ok({
         code,
         expiresAt: new Date(expires).toISOString(),
-        command: `npx -y @helixdb/foundry-agent-host@0.1.0 pair ${code}`,
+        command: `npx -y @helixdb/foundry-agent-host@0.1.1 pair ${code}`,
       } satisfies FoundryAgentHostPairingResponse);
     },
   },

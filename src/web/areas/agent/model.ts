@@ -2397,7 +2397,7 @@ const helperRuntimeOf = (x: unknown): AgentHelperRuntime | undefined =>
  * The helper's package, as the backend's agent.PairCommand pins it: the
  * command that runs it, and the one that keeps it running at every login.
  */
-export const HELPER_PACKAGE = "@helixdb/foundry-agent-host@0.1.0";
+export const HELPER_PACKAGE = "@helixdb/foundry-agent-host@0.1.1";
 export const HELPER_COMMANDS = {
   run: `npx -y ${HELPER_PACKAGE} run`,
   install: `npx -y ${HELPER_PACKAGE} install`,

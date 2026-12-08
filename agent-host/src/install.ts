@@ -2,7 +2,11 @@
 // on Linux, each running the pinned package through npx (so a cleared npx
 // cache costs a download, not the helper), with the PATH, `claude` and
 // `codex` the person ran install with, and their CODEX_HOME when they set
-// one.
+// one. Each restarts the helper after a failure, never after it ended
+// cleanly: a helper Foundry no longer knows exits 0 (pair it again), and
+// isn't started again every 10 s. install runs the unit's command once
+// first, so a package npx can't fetch is said then, not left to a unit
+// that never starts.
 
 import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -10,7 +14,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
-import { PACKAGE, invoke } from "./version.ts";
+import { PACKAGE, VERSION, invoke } from "./version.ts";
 
 export const LABEL = "com.helix-db.foundry-agent-host";
 export const UNIT = "foundry-agent-host.service";
@@ -76,7 +80,10 @@ ${environment(s)
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
-  <true/>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
   <key>ThrottleInterval</key>
   <integer>10</integer>
   <key>StandardOutPath</key>
@@ -103,7 +110,7 @@ ExecStart=${command(s).map(quote).join(" ")}
 ${environment(s)
   .map(([k, v]) => `Environment=${quote(`${k}=${v}`)}`)
   .join("\n")}
-Restart=always
+Restart=on-failure
 RestartSec=10
 
 [Install]
@@ -147,16 +154,21 @@ export function plan(
 
 const run = promisify(execFile);
 
+/** How long the unit's command has to say its version: npx may download it first. */
+const RESOLVE_MS = 180_000;
+
 /**
- * Writes the unit and starts it. A bootout of an agent that isn't loaded
- * fails, and is no error.
+ * Checks that the unit's command runs (npx fetches the pinned package and
+ * it says its version), then writes the unit and starts it. A bootout of
+ * an agent that isn't loaded fails, and is no error. A dry run checks and
+ * writes nothing.
  */
 export async function install(
   s: Service,
   opts: {
     platform?: NodeJS.Platform;
     uid?: number;
-    exec?: (cmd: string, args: string[]) => Promise<unknown>;
+    exec?: (cmd: string, args: string[]) => Promise<{ stdout: string }>;
     dryRun?: boolean;
   } = {},
 ): Promise<{ file: string; body: string; commands: string[][] }> {
@@ -166,9 +178,19 @@ export async function install(
     opts.uid ?? process.getuid?.() ?? 0,
   );
   if (opts.dryRun) return p;
+  const exec =
+    opts.exec ?? ((cmd, args) => run(cmd, args, { timeout: RESOLVE_MS }));
+  const [npx, ...pinned] = command(s).slice(0, 3);
+  const said = await exec(npx!, [...pinned, "--version"]).then(
+    ({ stdout }) => stdout.trim(),
+    (e: Error) => e.message,
+  );
+  if (said !== VERSION)
+    throw new Error(
+      `npx couldn't run ${PACKAGE} here (${said.slice(0, 300) || "it said nothing"}), so the service would never start. Check that npm reaches its registry (npm view ${PACKAGE} version), then install again.`,
+    );
   await mkdir(dirname(p.file), { recursive: true });
   await writeFile(p.file, p.body, { mode: 0o644 });
-  const exec = opts.exec ?? ((cmd, args) => run(cmd, args));
   for (const [cmd, ...args] of p.commands) {
     try {
       await exec(cmd!, args);

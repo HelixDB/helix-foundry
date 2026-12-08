@@ -729,7 +729,7 @@ describe("where Founder runs", () => {
     const pairing = await at("POST", `${A}/host-pairings`, {});
     expect(pairing.body.code).toMatch(/^hxp_/);
     expect(pairing.body.command).toBe(
-      `npx -y @helixdb/foundry-agent-host@0.1.0 pair ${pairing.body.code}`,
+      `npx -y @helixdb/foundry-agent-host@0.1.1 pair ${pairing.body.code}`,
     );
     Object.assign(local.config, {
       agentHosts: [{ name: "Ada's Mac", runtimes: ["claude_code"] }],
