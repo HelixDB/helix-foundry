@@ -368,14 +368,13 @@ test("shows query results after the paragraphs that introduce them, as charts an
   await expect(ranked).toHaveClass(/is-lit/);
 
   // Each query step's Output shows its result the same way: the contract's
-  // rows, the date a document gave shown as text.
+  // rows, the date a document gave shown as text, titled in words (the
+  // query's path is the step's).
   const signed = steps
     .getByRole("listitem")
     .filter({ hasText: "Contract → signed_with → Customer" });
   await signed.getByRole("button").click();
-  const result = signed.getByRole("grid", {
-    name: "Contract → signed_with → Customer",
-  });
+  const result = signed.getByRole("grid", { name: "Contracts and customers" });
   await expect(result.getByRole("columnheader")).toHaveText([
     "Contract",
     "Customer",
