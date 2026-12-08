@@ -542,7 +542,7 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
     expect(services.helix.image).toBe("helix-foundry/helix:local");
   });
 
-  it("passes the secrets directory, the API keys, the AI default, review advice and the question caps, nothing else", () => {
+  it("passes the secrets directory, the API keys, the AI default, review advice, the question caps and the limits, nothing else", () => {
     const { services } = composed(SECRETS);
     const foundry = services.foundry;
     const environment = foundry.environment as Record<string, string>;
@@ -557,9 +557,29 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
     ).toEqual([
       "ANTHROPIC_API_KEY",
       "HELIX_DB_DSN",
+      "HELIX_FOUNDRY__AGENT__MONTHLY_USD",
+      "HELIX_FOUNDRY__ASK__HELIX_TIMEOUT_SECS",
+      "HELIX_FOUNDRY__ASK__LEASE",
       "HELIX_FOUNDRY__ASK__MAX_READS",
       "HELIX_FOUNDRY__ASK__MAX_STEPS",
+      "HELIX_FOUNDRY__ASK__MAX_USD",
+      "HELIX_FOUNDRY__ASK__MONTHLY_USD",
       "HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES",
+      "HELIX_FOUNDRY__ASK__READ_WALL_MS",
+      "HELIX_FOUNDRY__AUTOMATIONS__MONTHLY_USD",
+      "HELIX_FOUNDRY__GRAPH__AGENT__CACHE_KEEP_BYTES",
+      "HELIX_FOUNDRY__GRAPH__AGENT__MAX_WORK_BYTES",
+      "HELIX_FOUNDRY__GRAPH__CONCURRENCY",
+      "HELIX_FOUNDRY__GRAPH__DOCUMENTS_IN_FLIGHT",
+      "HELIX_FOUNDRY__GRAPH__MAX_JOB_USD",
+      "HELIX_FOUNDRY__GRAPH__MONTHLY_USD",
+      "HELIX_FOUNDRY__ONTOLOGY__AGENT__CACHE_KEEP_BYTES",
+      "HELIX_FOUNDRY__ONTOLOGY__AGENT__LIMITS__MAX_USD",
+      "HELIX_FOUNDRY__ONTOLOGY__AGENT__MAX_WORK_BYTES",
+      "HELIX_FOUNDRY__SYNC__CONCURRENCY",
+      "HELIX_FOUNDRY__SYNC__MAX_ROWS_PER_TABLE",
+      "HELIX_FOUNDRY__SYNC__MAX_RUNNING_PER_WORKSPACE",
+      "HELIX_FOUNDRY__SYNC__MAX_TABLE_BYTES",
       "HELIX_LOCAL__MCP_PORT",
       "HELIX_LOCAL__SECRETS_DIR",
       "HELIX_LOCAL__SITE_ORIGIN",
