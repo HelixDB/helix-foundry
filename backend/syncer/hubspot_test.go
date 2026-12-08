@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -231,4 +232,107 @@ func TestHubSpotSyncs(t *testing.T) {
 			t.Fatal("lost the note's association")
 		}
 	})
+}
+
+// TestHubSpotLiveSyncs runs the real account of FOUNDRY_LIVE_HUBSPOT
+// (connector's TestHubSpotLive says its JSON) through the syncer on Pro: a
+// full read stores every table and the activities' documents, then a
+// contact whose job title the test changes (and restores) is followed by a
+// change read.
+func TestHubSpotLiveSyncs(t *testing.T) {
+	raw := os.Getenv("FOUNDRY_LIVE_HUBSPOT")
+	if raw == "" {
+		t.Skip("FOUNDRY_LIVE_HUBSPOT is not set")
+	}
+	var account struct {
+		Token  string         `json:"token"`
+		Seeded map[string]int `json:"seeded"`
+	}
+	if err := json.Unmarshal([]byte(raw), &account); err != nil || account.Token == "" {
+		t.Fatalf("FOUNDRY_LIVE_HUBSPOT: %v", err)
+	}
+	f := newFixture(t, "http://unused", "hubspot", "{}", plan{code: "pro"})
+	f.syncer.Catalog = connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	f.syncer.MaxRows, f.syncer.MaxBytes, f.syncer.MaxDocumentBytes = 100_000, 256<<20, 1<<20
+	conn := f.store.connectors["conn-1"]
+	var err error
+	if conn.SecretCiphertext, conn.SecretKeyID, err = f.syncer.Keys.Seal([]byte(account.Token), connector.SecretContext("conn-1")); err != nil {
+		t.Fatal(err)
+	}
+	api := func(method, path string, body any, out any) {
+		t.Helper()
+		encoded, _ := json.Marshal(body)
+		req, _ := http.NewRequest(method, connector.DefaultEndpoints().HubSpot+path, strings.NewReader(string(encoded)))
+		req.Header.Set("Authorization", "Bearer "+account.Token)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		got, _ := io.ReadAll(res.Body)
+		if res.StatusCode >= 300 {
+			t.Fatalf("%s %s: HTTP %d: %s", method, path, res.StatusCode, got)
+		}
+		if out != nil {
+			if err := json.Unmarshal(got, out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	jobTitles := func(t *testing.T) map[string]string {
+		out := map[string]string{}
+		for _, row := range f.snapshotRows(t, "contacts") {
+			var c struct {
+				ID       string `json:"id"`
+				JobTitle string `json:"jobtitle"`
+			}
+			if err := json.Unmarshal([]byte(row), &c); err != nil {
+				t.Fatal(err)
+			}
+			out[c.ID] = c.JobTitle
+		}
+		return out
+	}
+
+	res := f.run(t, "sync-1")
+	if res.Mode != model.ConnectorSyncFull || f.store.connectors["conn-1"].ChangeCursor == nil {
+		t.Fatalf("mode = %s, cursor = %v", res.Mode, f.store.connectors["conn-1"].ChangeCursor)
+	}
+	for table, least := range account.Seeded {
+		if rows := f.snapshotRows(t, table); len(rows) < least {
+			t.Errorf("%s: %d rows stored, want at least %d", table, len(rows), least)
+		}
+	}
+	for _, stream := range []string{"notes", "emails", "calls", "meetings"} {
+		t.Logf("%s: %d documents held", stream, len(f.held(t, stream)))
+		if len(f.held(t, stream)) == 0 {
+			t.Errorf("no %s documents", stream)
+		}
+	}
+	t.Logf("full read: %d rows in %d tables", res.Rows, len(f.store.tables))
+
+	titles := jobTitles(t)
+	contact := slices.Sorted(maps.Keys(titles))[0]
+	tag := fmt.Sprintf("Foundry syncer %d", time.Now().UnixNano())
+	path := "/crm/objects/" + hubspotAPIVersion + "/contacts/" + contact
+	api(http.MethodPatch, path, map[string]any{"properties": map[string]string{"jobtitle": tag}}, nil)
+	t.Cleanup(func() {
+		api(http.MethodPatch, path, map[string]any{"properties": map[string]string{"jobtitle": titles[contact]}}, nil)
+	})
+	deadline := time.Now().Add(4 * time.Minute)
+	for n := 2; ; n++ {
+		res := f.run(t, fmt.Sprintf("sync-%d", n))
+		if res.Mode != model.ConnectorSyncChanges {
+			t.Fatalf("sync-%d: mode = %s", n, res.Mode)
+		}
+		if jobTitles(t)[contact] == tag {
+			t.Logf("sync-%d followed the change: changed %v", n, res.Changed)
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the change never showed; contact %s = %q", contact, jobTitles(t)[contact])
+		}
+		time.Sleep(10 * time.Second)
+	}
 }
