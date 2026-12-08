@@ -71,9 +71,9 @@ func FoundryAutomationWorkflowName(name string) string {
 	return name
 }
 
-// FoundryAutomationWorkflowDescription is the description of every workflow
+// FoundryAutomationWorkflowDescription is the description of every use case
 // Foundry makes for an automation.
-const FoundryAutomationWorkflowDescription = "Foundry records here each run of its workflow that uses this ontology: " +
+const FoundryAutomationWorkflowDescription = "Foundry records here each run of its agent that uses this ontology: " +
 	"what the run read of it and what the run found, so each run's assessment says how much the ontology helped."
 
 // FoundryWorkflowNeverCalled is why a finished run that made no call to the

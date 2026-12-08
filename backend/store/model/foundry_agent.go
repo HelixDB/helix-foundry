@@ -114,10 +114,13 @@ type FoundryAgentThread struct {
 	// hold to read it, so narrowing their grants takes away what Founder read
 	// under them, as it takes away an Analyst's answer.
 	Granted *FoundryAgentThreadGrants
-	// Surface is where it was started: its first turn's surface, read by
-	// GetFoundryAgentThread and ListFoundryAgentThreads only.
+	// Surface is where it was started: its first turn's surface; Live, that
+	// a turn of it is queued or running (held ones don't count). Both are
+	// read by GetFoundryAgentThread and ListFoundryAgentThreads only.
 	Surface   FoundryAgentSurface
+	Live      bool
 	CreatedAt time.Time
+	// UpdatedAt is its last activity: a turn sent, or a turn ending.
 	UpdatedAt time.Time
 }
 
@@ -191,6 +194,11 @@ func ParseFoundryAgentSurface(s string) (FoundryAgentSurface, error) {
 type FoundryAgentTurnStatus string
 
 const (
+	// FoundryAgentTurnHeld is a person's message sent on Foundry's site while
+	// its thread had a live turn or an action running: it waits, editable and
+	// cancellable, until the thread is free, when the oldest becomes queued.
+	// It isn't live: the thread's one live turn is another.
+	FoundryAgentTurnHeld      FoundryAgentTurnStatus = "held"
 	FoundryAgentTurnQueued    FoundryAgentTurnStatus = "queued"
 	FoundryAgentTurnRunning   FoundryAgentTurnStatus = "running"
 	FoundryAgentTurnDone      FoundryAgentTurnStatus = "done"
@@ -198,10 +206,19 @@ const (
 	FoundryAgentTurnCancelled FoundryAgentTurnStatus = "cancelled"
 )
 
-// Live reports a turn not yet ended.
+// Live reports a turn queued or running: the thread's one live turn. A held
+// turn hasn't started, and isn't live.
 func (s FoundryAgentTurnStatus) Live() bool {
 	return s == FoundryAgentTurnQueued || s == FoundryAgentTurnRunning
 }
+
+// Ended reports a turn that ended for good: done, failed or cancelled.
+func (s FoundryAgentTurnStatus) Ended() bool {
+	return s == FoundryAgentTurnDone || s == FoundryAgentTurnFailed || s == FoundryAgentTurnCancelled
+}
+
+// FoundryAgentMaxHeld is how many held turns a thread keeps waiting at most.
+const FoundryAgentMaxHeld = 5
 
 // FoundryAgentTurn is one turn of a thread.
 type FoundryAgentTurn struct {
@@ -488,6 +505,12 @@ const (
 	// FoundryAgentQuestionsClosed: the answers are to questions no longer
 	// open: answered already, or the thread went on since they were asked.
 	FoundryAgentQuestionsClosed FoundryAgentRefusalReason = "questions_closed"
+	// FoundryAgentQueueFull: FoundryAgentMaxHeld messages already wait held
+	// in the thread.
+	FoundryAgentQueueFull FoundryAgentRefusalReason = "queue_full"
+	// FoundryAgentTurnNotHeld: the turn edited is no longer held: it was
+	// queued, or cancelled.
+	FoundryAgentTurnNotHeld FoundryAgentRefusalReason = "turn_not_held"
 )
 
 // FoundryAgentRefusal is a write the Assistant's rules refuse now.

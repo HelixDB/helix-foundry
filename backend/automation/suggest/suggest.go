@@ -94,7 +94,7 @@ func (k Kind) Count() int {
 // topic is the kind's own name, the topic of a suggestion made without a
 // model.
 func (k Kind) topic() string {
-	return map[Kind]string{Question: "Question", Dashboard: "Dashboard", Ontology: "Ontology", Workflow: "Workflow"}[k]
+	return map[Kind]string{Question: "Question", Dashboard: "Dashboard", Ontology: "Ontology", Workflow: "Agent"}[k]
 }
 
 // Source is where a suggestion came from.
@@ -264,7 +264,7 @@ func named(ontologyName string) string {
 }
 
 // Fallback is the workflows made from a version's competency questions,
-// without a model (source SourceQuestions, topic "Workflow"): for each of
+// without a model (source SourceQuestions, topic "Agent"): for each of
 // the first Workflow.Count() questions, a report that answers it every
 // Monday by email. A title another question's already took is skipped; no
 // questions, no workflows.

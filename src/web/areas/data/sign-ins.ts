@@ -330,13 +330,13 @@ export function connectedPath(
 /**
  * Where Start again goes when a sign-in can't be retried, in its
  * workspace: the connector it signed in again, else the page it was
- * started from, else its kind's form in Data.
+ * started from, else its kind's form (/data/new/<kind>).
  */
 export function startAgainPath(
   entry: ConnectEntry,
   paths: {
     connection: (id: string) => string;
-    connections: (kind: string) => string;
+    newConnector: (kind: string) => string;
   },
 ) {
   const back = parseReturnPath(entry.returnPath);
@@ -345,7 +345,7 @@ export function startAgainPath(
       ? paths.connection(entry.connectorId)
       : back && !back.startsWith("/connect/")
         ? back
-        : paths.connections(entry.kind),
+        : paths.newConnector(entry.kind),
     "https://foundry.invalid",
   );
   url.searchParams.set("workspace", entry.workspaceId);

@@ -2,7 +2,7 @@ import "./workspace.css";
 import { useEffect } from "react";
 import { Sparkles } from "lucide-react";
 import { trackEvent } from "../../analytics";
-import { ButtonLink, cx } from "../../kit";
+import { ButtonLink, cx, usePreview } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { PLAN_PRICE, TIER_NAME } from "./plan";
@@ -41,8 +41,11 @@ export function ProGate({
   // The plan that grants it; Max grants everything Pro does.
   tier?: "pro" | "max";
 }) {
-  const { role, name } = useWorkspace();
-  useEffect(() => trackEvent("pro_gate_shown", { feature }), [feature]);
+  const { role, name } = useWorkspace(),
+    preview = usePreview();
+  useEffect(() => {
+    if (!preview) trackEvent("pro_gate_shown", { feature });
+  }, [feature, preview]);
   return (
     <div
       role="note"

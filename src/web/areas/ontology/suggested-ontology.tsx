@@ -609,8 +609,19 @@ function layoutSchema(
 
 const words = (s: string) => s.replace(/_/g, " ");
 
-// How tall the frame may grow: the window less the page's head, within bounds.
-const frameMax = () => Math.max(320, Math.min(900, window.innerHeight - 200));
+// How tall the frame may grow: the viewport less the page's head, within
+// bounds. The viewport is `--hf-viewport-height` where it is a length (a page
+// preview's virtual page), else the window (its `100dvh`), as ontology.css's
+// tour frame has it.
+const frameMax = (el: Element) => {
+  const token = getComputedStyle(el)
+    .getPropertyValue("--hf-viewport-height")
+    .trim();
+  const viewport = token.endsWith("px")
+    ? parseFloat(token)
+    : window.innerHeight;
+  return Math.max(320, Math.min(900, viewport - 200));
+};
 // A button's or key's zoom step, about the frame's centre.
 const STEP = 1.25;
 
@@ -651,7 +662,7 @@ function SchemaFrame({ size, children }: { size: Size; children: ReactNode }) {
         k = Math.min(ZOOM.max, (w - 2 * PAD) / size.w),
         next = {
           w,
-          h: Math.min(frameMax(), Math.ceil(size.h * k + 2 * PAD)),
+          h: Math.min(frameMax(el), Math.ceil(size.h * k + 2 * PAD)),
         },
         last = lastPort.current;
       // A frame of another size fits the schema again, moved or not.

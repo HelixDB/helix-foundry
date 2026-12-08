@@ -1040,7 +1040,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  height: calc(100dvh - var(--hf-shell-top));
+  height: calc(var(--hf-viewport-height) - var(--hf-shell-top));
   min-height: 480px;
 }
 .au-top {
@@ -1764,7 +1764,7 @@
 @media (max-width: 800px) {
   .au-page {
     /* Under the mobile bar. */
-    height: calc(100dvh - var(--hf-shell-top) - 52px);
+    height: calc(var(--hf-viewport-height) - var(--hf-shell-top) - 52px);
   }
   .au-top {
     padding: 6px var(--hf-space-2);

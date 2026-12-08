@@ -17,27 +17,24 @@ import { Button, Dialog, Segmented, formatNumber } from "../kit";
 import { useWorkspace } from "../ui";
 
 // The sidebar's Feedback button, at its foot on every page (onboarding
-// too): a dialog that takes what kind it is and what happened, with the
-// page it was sent from (../feedback.ts says where it goes).
+// too), a row as the sections' links are (its name hidden in the rail, its
+// title the tooltip there): a dialog that takes what kind it is and what
+// happened, with the page it was sent from (../feedback.ts says where it
+// goes).
 
-export function FeedbackButton({ compact = false }: { compact?: boolean }) {
+export function FeedbackButton({ rail }: { rail: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button
         type="button"
-        className={
-          compact
-            ? "hf-btn hf-btn--ghost hf-btn--md hf-btn--icon hf-feedback-button"
-            : "hf-btn hf-btn--ghost hf-btn--sm hf-feedback-button"
-        }
-        aria-label={compact ? "Send feedback" : undefined}
-        title="Send feedback"
+        className="hf-nav-link hf-feedback-button"
+        title={rail ? "Send feedback" : undefined}
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       >
-        <MessageSquareText size={compact ? 17 : 15} aria-hidden />
-        {!compact && "Feedback"}
+        <MessageSquareText size={17} aria-hidden />
+        <span className="hf-nav-text">Feedback</span>
       </button>
       {open && <FeedbackDialog onClose={() => setOpen(false)} />}
     </>

@@ -1050,7 +1050,7 @@ function slackStatusOf(c: StoredConnector): ConnectorSlackStatus {
 function slackAppFailure(c: StoredConnector): string {
   const s = slackStatusOf(c);
   return s.state === "SLACK_FEED_STATE_INSTALL_GONE"
-    ? `Helix Foundry was removed from ${s.teamName}: add it again in Settings › Slack, or switch this connection to a bot token. Its data is frozen as of its last sync and is deleted on ${(s.deletedAt || "").slice(0, 10)}.`
+    ? `Helix Foundry was removed from ${s.teamName}: add it again in Connectors › Slack, or switch this connection to a bot token. Its data is frozen as of its last sync and is deleted on ${(s.deletedAt || "").slice(0, 10)}.`
     : "";
 }
 
@@ -1091,13 +1091,13 @@ function slackAppInstall(workspaceId: string) {
     return foundryPrecondition(
       workspaceId,
       "FOUNDRY_SLACK_APP_NOT_INSTALLED",
-      "Add Helix Foundry to Slack from Settings › Slack first",
+      "Add Helix Foundry to Slack from Connectors › Slack first",
     );
   if (install.missingScopes?.length)
     return foundryPrecondition(
       workspaceId,
       "FOUNDRY_SLACK_APP_SCOPES",
-      "Helix Foundry needs new Slack permissions to sync channels: add it to Slack again from Settings › Slack",
+      "Helix Foundry needs new Slack permissions to sync channels: add it to Slack again from Connectors › Slack",
     );
   if (!install.installerAdmin)
     return foundryPrecondition(

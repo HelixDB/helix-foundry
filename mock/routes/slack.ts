@@ -85,7 +85,7 @@ import { relayLinked } from "./relay";
 // does, through Helix's relay (./relay.ts): Start needs the install linked
 // to Helix (FOUNDRY_RELAY_NOT_LINKED), and the mock Slack page's Allow
 // stands for Helix finishing the install, going back to the install's
-// Settings › Slack (FOUNDRY_ORIGIN) with no /slack/installed of its own.
+// Connectors › Slack (FOUNDRY_ORIGIN) with no /slack/installed of its own.
 // The Slack account that added it (U0ADA) is the owner: only it gets a
 // link, which links it as the owner with no email to compare (another Slack
 // user's link token is FOUNDRY_SLACK_LINK_EXPIRED, as the bot never sends
@@ -268,7 +268,7 @@ export const canInstallSlack = (m: Membership) => !installRefusal(m);
 
 /**
  * Where an install may return once finished (backend slackReturnPath):
- * Settings › Slack (""), the Data area's Slack form or a connection's
+ * Connectors › Slack (""), the Data area's Slack form or a connection's
  * page; null for any other. The mock's connector ids have an underscore.
  */
 function returnPathOf(p: unknown): string | null {
@@ -393,7 +393,7 @@ export function relayUnlinked() {
 }
 
 /**
- * `reply` with `returnTo` (a linked local install's Settings › Slack) as
+ * `reply` with `returnTo` (a linked local install's Connectors › Slack) as
  * its ErrorInfo's metadata return_to, as the backend's slackReturnTo adds
  * it: to the ErrorInfo it has, else one of FOUNDRY_SLACK_INSTALL_FAILED.
  */
@@ -603,7 +603,7 @@ export const slackRoutes: MockRoute[] = [
         return foundryPrecondition(
           "",
           "FOUNDRY_SLACK_INSTALL_EXPIRED",
-          "this install expired or was finished already: add Helix Foundry to Slack again from Settings › Slack",
+          "this install expired or was finished already: add Helix Foundry to Slack again from Connectors › Slack",
         );
       s.used = true;
       // Past the state, a local install's refusal says where it goes back.
@@ -896,7 +896,7 @@ export const slackRoutes: MockRoute[] = [
         return foundryPrecondition(
           ws,
           "FOUNDRY_SLACK_OWNER_LINK",
-          "that is the owner's own Slack account, which unlinks from Settings › Slack",
+          "that is the owner's own Slack account, which unlinks from Connectors › Slack",
         );
       if (!link && !requests.some((r) => r.slackUserId === slackUser))
         return fail(
@@ -1045,7 +1045,7 @@ export function handleSlackPage(
     s = form.get("state") || "",
     relayed = state.states.get(s);
   // A local install's: Helix finishes it and goes back to the install's
-  // Settings › Slack.
+  // Connectors › Slack.
   if (relayed?.relayed && !relayed.used) {
     relayed.used = true;
     if (form.get("choice") === "allow")

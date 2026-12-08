@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import {
+  addData,
   expect,
   file,
   signIn,
@@ -18,22 +19,18 @@ import {
 const WS = "/papi/v1/workspaces/ws_acme/foundry";
 
 /**
- * Connects Granola from the Data page's form, with its transcripts or not,
- * and waits on the connection's page, where the form lands, for its first
- * sync to write its notes.
+ * Connects Granola from its form's page, with its transcripts or not, and
+ * waits on the connection's page, where the form lands, for its first sync
+ * to write its notes.
  */
 async function connectGranola(page: Page, transcripts = false) {
   await page.goto("/data?add=granola");
-  const form = page.getByRole("dialog", { name: "Granola" });
+  const form = addData(page);
   await form.getByLabel("API key").fill("grn_e2eTeamGranolaKey");
   if (transcripts)
     await form.getByRole("checkbox", { name: /^Transcripts/ }).check();
   await form.getByRole("button", { name: "Test connection" }).click();
   await form.getByRole("button", { name: "Connect and sync" }).click();
-  await page
-    .getByRole("dialog", { name: "Connected" })
-    .getByRole("button", { name: /^Open / })
-    .click();
   await expect(page).toHaveURL(/\/data\/connections\/[^/?]+$/);
   await expect(set(page, "Notes")).toContainText("418 documents", {
     timeout: 15_000,
@@ -153,14 +150,13 @@ test("turns a Granola connection's transcripts on and off", async ({
   await signIn(page);
   await page.goto("/data?add=granola");
   // Off to start with, and the form says what they cost.
-  const form = page.getByRole("dialog", { name: "Granola" });
+  const form = addData(page);
   await expect(
     form.getByRole("checkbox", { name: /^Transcripts/ }),
   ).not.toBeChecked();
   await expect(form).toContainText(
     "Transcripts are long: reading one into an ontology costs several times what a note does.",
   );
-  await form.getByRole("button", { name: "Close" }).click();
   await connectGranola(page);
   await expect(set(page, "Transcripts")).toHaveCount(0);
 

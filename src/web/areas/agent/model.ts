@@ -24,6 +24,7 @@ import type {
   AgentRuntime,
   FoundryAgentHost,
   FoundryAgentRuntime,
+  FoundryAgentTurn,
   FoundryAgentTurnStatus,
   FoundryAgentAction,
   ListAgentTurnEventsResponse,
@@ -101,26 +102,161 @@ const parse = (text: string): unknown => {
   }
 };
 
+/** A turn queued or running: its thread's one live turn. A held turn waits, and isn't live. */
 export const isLiveTurn = (t?: { status?: FoundryAgentTurnStatus } | null) =>
   t?.status === "queued" || t?.status === "running";
+
+// ---------------------------------------------------------------- queue
+
+/** How many messages wait held in a thread at most (FOUNDRY_AGENT_QUEUE_FULL). */
+export const MAX_QUEUED = 5;
+
+/**
+ * The turns the conversation shows, in the thread's order: a held one waits
+ * in the composer's queue instead, and one removed from it never ran. The
+ * WFE reads a removed message as any turn cancelled before it started, so
+ * it is told from a turn stopped before Founder took it (which shows,
+ * saying so) as the WFE holds a message: sent while an earlier turn of the
+ * thread was still going (created before that one finished, or while it
+ * hasn't). A message held while only an action ran reads as stopped.
+ *
+ * @example
+ * conversationTurns([
+ *   { id: "t1", status: "done", createdAt: "2026-12-07T10:00:00Z", finishedAt: "2026-12-07T10:01:00Z" },
+ *   { id: "t2", status: "cancelled", createdAt: "2026-12-07T10:00:30Z" },
+ *   { id: "t3", status: "cancelled", createdAt: "2026-12-07T10:02:00Z" },
+ *   { id: "t4", status: "held", createdAt: "2026-12-07T10:02:30Z" },
+ * ]); // t1 and t3: t2 was removed from the queue, t3 stopped before it started
+ */
+export function conversationTurns(
+  turns: readonly FoundryAgentTurn[],
+): FoundryAgentTurn[] {
+  const time = (at?: string | null) => (at ? Date.parse(at) : NaN);
+  return turns.filter(
+    (t, i) =>
+      t.status !== "held" &&
+      !(
+        t.status === "cancelled" &&
+        !t.startedAt &&
+        turns.slice(0, i).some(
+          // NaN compares false: a turn that hasn't finished is still going.
+          (b) =>
+            time(b.createdAt) <= time(t.createdAt) &&
+            !(time(b.finishedAt) <= time(t.createdAt)),
+        )
+      ),
+  );
+}
+
+/**
+ * A message this tab sent to a thread that holds messages (a turn of it was
+ * live, an action of it running, or messages already waited), shown in the
+ * queue at once: its client token, and its turn once the WFE answered.
+ */
+export type SentMessage = {
+  threadId: string;
+  token: string;
+  text: string;
+  turnId?: string;
+};
+
+/**
+ * One row of a thread's queue: a held turn, which can be edited or
+ * removed, or a message still on its way (sent, but not yet read back in
+ * the thread's turns).
+ */
+export type QueuedMessage =
+  | { kind: "held"; key: string; turnId: string; text: string }
+  | { kind: "sending"; key: string; text: string };
+
+/**
+ * What this tab sent to `threadId` that its turns don't show yet: a sent
+ * message is reconciled once a turn of the thread has the id its send
+ * returned (one client token is one turn), whatever that turn's status.
+ * Until its send comes back it has no id, so a held turn with its text
+ * that no other send's id names stands for it (a read that landed between
+ * the WFE storing it and the answer), one turn for one send, oldest first.
+ *
+ * @example
+ * unseenSent(
+ *   [{ threadId: "th", token: "a", text: "Hi", turnId: "t1" }, { threadId: "th", token: "b", text: "And?" }],
+ *   "th",
+ *   [{ id: "t1", status: "held" }],
+ * ); // [{ threadId: "th", token: "b", text: "And?" }]
+ * unseenSent(
+ *   [{ threadId: "th", token: "b", text: "And?" }],
+ *   "th",
+ *   [{ id: "t2", status: "held", text: "And?" }],
+ * ); // []
+ */
+export function unseenSent(
+  sent: readonly SentMessage[],
+  threadId: string,
+  turns: readonly FoundryAgentTurn[] | undefined,
+): SentMessage[] {
+  const seen = new Set((turns || []).map((t) => t.id));
+  const named = new Set(sent.flatMap((s) => (s.turnId ? [s.turnId] : [])));
+  // Held turns no send names yet, each standing for one send at most:
+  // paired off in order, so a mutable list.
+  const unnamed = (turns || []).filter(
+    (t) => t.status === "held" && !named.has(t.id),
+  );
+  return sent.filter((s) => {
+    if (s.threadId !== threadId) return false;
+    if (s.turnId) return !seen.has(s.turnId);
+    const i = unnamed.findIndex((t) => (t.text || "") === s.text);
+    if (i < 0) return true;
+    unnamed.splice(i, 1);
+    return false;
+  });
+}
+
+/**
+ * A thread's queue, oldest first: its held turns in the thread's order
+ * (oldest first, as the WFE lists them), then the messages still on their
+ * way, in the order they were sent.
+ *
+ * @example
+ * messageQueue(
+ *   [{ id: "t1", status: "running", text: "Hi" }, { id: "t2", status: "held", text: "And?" }],
+ *   [{ threadId: "th", token: "a", text: "Also" }],
+ * );
+ * // [{ kind: "held", key: "t2", turnId: "t2", text: "And?" },
+ * //  { kind: "sending", key: "a", text: "Also" }]
+ */
+export function messageQueue(
+  turns: readonly FoundryAgentTurn[] | undefined,
+  unseen: readonly SentMessage[],
+): QueuedMessage[] {
+  return [
+    ...(turns || []).flatMap((t): QueuedMessage[] =>
+      t.status === "held"
+        ? [{ kind: "held", key: t.id, turnId: t.id, text: t.text || "" }]
+        : [],
+    ),
+    ...unseen.map(
+      (s): QueuedMessage => ({ kind: "sending", key: s.token, text: s.text }),
+    ),
+  ];
+}
 
 // ---------------------------------------------------------------- page
 
 /**
  * What the person is looking at, from the URL: an ontology's pages, its
  * Explorer or Analyst, and the load they read (a load's page, or `?load=`),
- * a dashboard, or the page that starts a new workflow. Ids only, never
+ * a dashboard, or the page that starts a new agent. Ids only, never
  * names; null anywhere else. `about`, the ontology a suggestion picked there
  * was written for, names the ontology where the page names neither an
- * ontology nor a dashboard (the new workflow's page; anywhere else
+ * ontology nor a dashboard (the new agent's page; anywhere else
  * Founder's suggestions show, the page's ontology is theirs).
  *
  * @example
  * pageContext("/ontology/ont_1/loads/load_2", ""); // { ontologyId: "ont_1", loadId: "load_2" }
  * pageContext("/explore/ont_1/records", "?load=load_3"); // { ontologyId: "ont_1", loadId: "load_3" }
  * pageContext("/dashboards/dash_1", ""); // { dashboardId: "dash_1" }
- * pageContext("/workflows/new", "?thread=thr_1"); // { newAutomation: true }
- * pageContext("/workflows/new", "", "ont_1"); // { newAutomation: true, ontologyId: "ont_1" }
+ * pageContext("/agents/new", "?thread=thr_1"); // { newAutomation: true }
+ * pageContext("/agents/new", "", "ont_1"); // { newAutomation: true, ontologyId: "ont_1" }
  * pageContext("/ask/ont_1", "", "ont_2"); // { ontologyId: "ont_1" }
  * pageContext("/ontology/ont_1/review", "?card=9f…"); // { ontologyId: "ont_1", reviewCardId: "9f…" }
  * pageContext("/ontology/new", ""); // null
@@ -142,7 +278,7 @@ const CARD_ID = /^[0-9a-f]{64}$/;
 
 function urlContext(pathname: string, search: string): AgentPageContext | null {
   const [, section, ontologyId = "", sub, loadId = ""] = pathname.split("/");
-  if (section === "workflows")
+  if (section === "agents")
     return ontologyId === "new" && sub === undefined
       ? { newAutomation: true }
       : null;
@@ -190,37 +326,44 @@ const LINKABLE = new RegExp(
       `/explore(?:/${SEG}(?:/records|/entities/${SEG})?)?`,
       `/ask(?:/${SEG})?`,
       `/dashboards(?:/${SEG})?`,
-      `/workflows(?:/${SEG}(?:/runs/${SEG})?)?`,
-      `/data(?:/documents/${SEG}|/connections/${SEG})?`,
+      // Agents were workflows and automations before: older threads, and
+      // a backend before the rename, still name them so (inAppPath renames).
+      `/(?:agents|workflows|automations)(?:/${SEG}(?:/runs/${SEG})?)?`,
+      `/data(?:/documents(?:/${SEG})?|/connections/${SEG}|/databases|/applications|/slack|/new(?:/[a-z][a-z0-9_]{0,31})?)?`,
       "/settings(?:/(?:ai|members|access|billing|enrichment))?",
     ].join("|") +
     ")$",
 );
-// A connector kind, in the link helix_foundry_connect gives (/data?add=<kind>).
+// A connector kind, in the link helix_foundry_connect gives (/data?add=<kind>,
+// whose page is /data/new/<kind>).
 const KIND = /^[a-z][a-z0-9_]{0,31}$/;
 const CANDIDATE =
-  /https?:\/\/[^\s<>"'`]+|(?<![\w/])\/(?:ontology|explore|ask|dashboards|workflows|data|settings)(?:[/?#][^\s<>"'`]*)?/g;
+  /https?:\/\/[^\s<>"'`]+|(?<![\w/])\/(?:ontology|explore|ask|dashboards|agents|workflows|automations|data|settings)(?:[/?#][^\s<>"'`]*)?/g;
 const TRAILING = /[.,;:!?)\]'"]+$/;
 
 /**
  * Where a link of the model's text goes in this app: a page LINKABLE
- * names, with only the query it may carry (a view's `load=<id>`, the
- * connect link's `add=<kind>` on /data) and no hash; undefined for any
- * other. So text can't switch the person's workspace (`?workspace=`), open
- * a dialog (`?new-load=1`) or pack words into a path.
+ * names, with only the query it may carry (a view's `load=<id>`) and no
+ * hash; the connect link's /data?add=<kind> is its form's page,
+ * /data/new/<kind>. Undefined for any other. So text can't switch the
+ * person's workspace (`?workspace=`), open a dialog (`?new-load=1`) or
+ * pack words into a path.
  *
  * @example
  * inAppPath(new URL("https://f.example/explore/o_1?load=l_2&workspace=w")); // "/explore/o_1?load=l_2"
+ * inAppPath(new URL("https://f.example/data?add=slack&workspace=w")); // "/data/new/slack"
+ * inAppPath(new URL("https://f.example/workflows/aut_1")); // "/agents/aut_1"
  * inAppPath(new URL("https://f.example/ontology/sample")); // undefined
  */
 export function inAppPath(url: URL): string | undefined {
-  const path = url.pathname.replace(/(.)\/$/, "$1");
-  if (!LINKABLE.test(path)) return undefined;
+  const named = url.pathname.replace(/(.)\/$/, "$1");
+  if (!LINKABLE.test(named)) return undefined;
+  const path = named.replace(/^\/(?:workflows|automations)(?=\/|$)/, "/agents");
   const q = new URLSearchParams(),
     load = url.searchParams.get("load") ?? "",
     add = url.searchParams.get("add") ?? "";
+  if (path === "/data" && KIND.test(add)) return `/data/new/${add}`;
   if (/^\/(explore|ask)\//.test(path) && ID.test(load)) q.set("load", load);
-  if (path === "/data" && KIND.test(add)) q.set("add", add);
   return path + (q.size ? "?" + q : "");
 }
 
@@ -713,8 +856,12 @@ export function reduceTurnEvents(
           };
       }
     }, stream);
+  // A held turn hasn't started: nothing of it has ended.
   const complete =
-    !!page.status && !isLiveTurn(page) && next.lastSeq >= (page.lastSeq || 0);
+    !!page.status &&
+    !isLiveTurn(page) &&
+    page.status !== "held" &&
+    next.lastSeq >= (page.lastSeq || 0);
   // Deltas stream only while an attempt runs: a turn back in the queue to
   // retry, or ended, broke off what was live.
   const live = page.status === "running" ? next.live : undefined;
@@ -725,7 +872,7 @@ export function reduceTurnEvents(
 
 /**
  * The operations whose run starts work that goes on after it (a draft, a
- * load, a sync, a workflow's run): a ran one says it started, any other
+ * load, a sync, an agent's run): a ran one says it started, any other
  * that it succeeded.
  */
 export const STARTS_WORK: ReadonlySet<string> = new Set([
@@ -803,22 +950,19 @@ export const TOOL_LABELS: Record<
     "Trying a dashboard tile",
     "Tried a dashboard tile",
   ],
-  helix_foundry_list_workflows: [
-    "Listing the workflows",
-    "Listed the workflows",
-  ],
-  helix_foundry_get_workflow: ["Reading a workflow", "Read a workflow"],
+  helix_foundry_list_workflows: ["Listing the agents", "Listed the agents"],
+  helix_foundry_get_workflow: ["Reading an agent", "Read an agent"],
   helix_foundry_list_workflow_runs: [
-    "Listing a workflow’s runs",
-    "Listed a workflow’s runs",
+    "Listing an agent’s runs",
+    "Listed an agent’s runs",
   ],
   helix_foundry_get_workflow_run: [
-    "Reading a workflow’s run",
-    "Read a workflow’s run",
+    "Reading an agent’s run",
+    "Read an agent’s run",
   ],
   helix_foundry_workflow_report: [
-    "Reporting to its workflow",
-    "Reported to its workflow",
+    "Reporting to its agent",
+    "Reported to its agent",
   ],
   helix_foundry_list_use_cases: [
     "Listing the use cases",
@@ -912,7 +1056,7 @@ function stepDetail(step: AgentStep): string | undefined {
 /**
  * What a step's line says, from its tool and its input: while it runs
  * ("Asking the data: “…”") and once it ran ("Asked the data: “…”"); a
- * prepare that ran at once (a workflow's approved action, or a dashboard
+ * prepare that ran at once (an agent's approved action, or a dashboard
  * the person asked for) "Ran an action". The raw input stays behind the
  * step's disclosure.
  *
@@ -1010,6 +1154,55 @@ export function answerBlocks(
   });
   return new Set(last.values());
 }
+
+/** A line of a turn's rail: a step, or an Analyst question in its place. */
+export type RailItem =
+  | { kind: "step"; step: AgentStep }
+  | { kind: "question"; step: AgentStep; question: AgentQuestionRef };
+
+/**
+ * A turn's rail: its steps, each Analyst question in place of the first
+ * step naming it (its ask), whose own steps the rail shows there; a later
+ * step naming it (a get_question waiting on it) is left out.
+ *
+ * @example
+ * const ask = { id: "a", name: "helix_foundry_ask", input: { ontology_id: "o" }, result: { kind: "returned" as const, output: { id: "q_1" }, truncated: false } };
+ * railItems([{ id: "l", name: "helix_foundry_list_ontologies", input: {} }, ask, { ...ask, id: "b" }]).map((i) => i.kind); // ["step", "question"]
+ */
+export function railItems(steps: readonly AgentStep[]): RailItem[] {
+  const seen = new Set<string>();
+  return steps.flatMap((step): RailItem[] => {
+    const question = questionOf(step);
+    if (!question) return [{ kind: "step", step }];
+    const key = `${question.ontologyId}/${question.questionId}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ kind: "question", step, question }];
+  });
+}
+
+/**
+ * How many steps a turn's work line counts: its rail's, each question's
+ * own steps (`counts`, by question id) in place of its ask, which counts
+ * as one until they are read, or while there are none.
+ *
+ * @example
+ * const items = [{ kind: "step" as const, step: { id: "l", name: "x", input: {} } }, { kind: "question" as const, step: { id: "a", name: "helix_foundry_ask", input: {} }, question: { ontologyId: "o", questionId: "q_1" } }];
+ * railCount(items, new Map([["q_1", 6]])); // 7
+ * railCount(items, new Map()); // 2
+ */
+export const railCount = (
+  items: readonly RailItem[],
+  counts: ReadonlyMap<string, number>,
+) =>
+  items.reduce(
+    (n, i) =>
+      n +
+      (i.kind === "question"
+        ? Math.max(1, counts.get(i.question.questionId) ?? 0)
+        : 1),
+    0,
+  );
 
 /** JSON as the dock shows it: indented, or as it came when it isn't JSON. */
 export const pretty = (x: unknown) =>
@@ -2034,58 +2227,58 @@ const VIEWS: {
     target: nameOf(d.dashboard),
   }),
   create_workflow: (d) => ({
-    title: `Set up the workflow “${d.name}”`,
+    title: `Set up the agent “${d.name}”`,
     facts: [{ label: "Name", value: `“${d.name}” (as Founder wrote it)` }],
-    does: "Saves this workflow and turns it on. You can pause or change it on its page.",
-    cost: "Its Founder steps spend the workspace’s workflows budget.",
+    does: "Saves this agent and turns it on. You can pause or change it on its page.",
+    cost: "Its Founder steps spend the workspace’s agents budget.",
     run: "Create and turn on",
     target: d.name,
   }),
   update_workflow: (d) => ({
-    title: `Change the workflow ${quoted(d.automation)}`,
+    title: `Change the agent ${quoted(d.automation)}`,
     facts: [
-      { label: "Workflow", value: automationText(d.automation) },
+      { label: "Agent", value: automationText(d.automation) },
       ...(d.name !== undefined
         ? [{ label: "New name", value: `“${d.name}”` }]
         : []),
     ],
     does: d.steps
-      ? "Saves these changes to the workflow, and your click approves its steps."
-      : "Saves these changes to the workflow. Its steps don’t change, so this approves nothing.",
+      ? "Saves these changes to the agent, and your click approves its steps."
+      : "Saves these changes to the agent. Its steps don’t change, so this approves nothing.",
     run: "Save",
     target: nameOf(d.automation),
   }),
   pause_workflow: (d) => ({
-    title: `Pause the workflow ${quoted(d.automation)}`,
-    facts: [{ label: "Workflow", value: automationText(d.automation) }],
+    title: `Pause the agent ${quoted(d.automation)}`,
+    facts: [{ label: "Agent", value: automationText(d.automation) }],
     does: "It stops running when it would start. A run already going finishes.",
     run: "Pause",
     target: nameOf(d.automation),
   }),
   resume_workflow: (d) => ({
-    title: `Turn the workflow ${quoted(d.automation)} back on`,
-    facts: [{ label: "Workflow", value: automationText(d.automation) }],
+    title: `Turn the agent ${quoted(d.automation)} back on`,
+    facts: [{ label: "Agent", value: automationText(d.automation) }],
     does: "It runs again each time it starts, from now on.",
     run: "Turn on",
     target: nameOf(d.automation),
   }),
   delete_workflow: (d) => ({
-    title: `Delete the workflow ${quoted(d.automation)}`,
-    facts: [{ label: "Workflow", value: automationText(d.automation) }],
-    does: "Deletes the workflow and its runs. Nothing it already did is undone.",
+    title: `Delete the agent ${quoted(d.automation)}`,
+    facts: [{ label: "Agent", value: automationText(d.automation) }],
+    does: "Deletes the agent and its runs. Nothing it already did is undone.",
     run: "Delete",
     target: nameOf(d.automation),
   }),
   run_workflow: (d) => ({
-    title: `Run the workflow ${quoted(d.automation)} now`,
-    facts: [{ label: "Workflow", value: automationText(d.automation) }],
+    title: `Run the agent ${quoted(d.automation)} now`,
+    facts: [{ label: "Agent", value: automationText(d.automation) }],
     does: "Runs its approved steps once, now, as you.",
     run: "Run now",
     target: nameOf(d.automation),
   }),
 };
 
-/** A workflow as a card names it, with whether it runs. */
+/** An agent as a card names it, with whether it runs. */
 const automationText = (a: AgentAutomationRef) =>
   [
     nameOf(a),
@@ -2278,7 +2471,7 @@ export function resultLink(
       );
     case "create_document_set":
     case "update_document_set":
-      return on(dataPaths.connections(), "Open Data");
+      return on(dataPaths.dataDocuments(), "Open Documents");
     case "move_document": {
       const doc = isRecord(result.document)
         ? ids(result.document.id)
@@ -2309,13 +2502,13 @@ export function resultLink(
     case "delete_workflow":
       return undefined;
     case "create_workflow":
-      return on(made && automationPaths.automation(made), "Open the workflow");
+      return on(made && automationPaths.automation(made), "Open the agent");
     case "update_workflow":
     case "pause_workflow":
     case "resume_workflow":
       return on(
         automationPaths.automation(card.display.automation.id),
-        "Open the workflow",
+        "Open the agent",
       );
     case "run_workflow":
       return on(
@@ -2334,11 +2527,12 @@ export const payloadText = (a: FoundryAgentAction) => {
 /**
  * The form a connect step links: helix_foundry_connect's `/data?add=<kind>`
  * (its address is the site's, its workspace the thread's), as this app's
- * path; undefined for any other step, or an address that isn't that form.
+ * path, the kind's form's page; undefined for any other step, or an address
+ * that isn't that form.
  *
  * @example
  * connectLink({ id: "t", name: "helix_foundry_connect", input: {}, result: { kind: "returned", output: { url: "https://f.example/data?add=slack&workspace=ws_1", display_name: "Slack" }, truncated: false } });
- * // { to: "/data?add=slack", name: "Slack" }
+ * // { to: "/data/new/slack", name: "Slack" }
  */
 export function connectLink(
   step: AgentStep,
@@ -2350,7 +2544,7 @@ export function connectLink(
   if (!url || !/^https?:$/.test(url.protocol) || url.pathname !== "/data")
     return undefined;
   const to = inAppPath(url);
-  if (!to?.startsWith("/data?add=")) return undefined;
+  if (!to?.startsWith("/data/new/")) return undefined;
   const kind = url.searchParams.get("add")!;
   return {
     to,

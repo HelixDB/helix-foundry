@@ -157,19 +157,20 @@ function MadeBy({
       <Zap size={14} aria-hidden />
       {a.deleted ? (
         <span>
-          Made by a deleted workflow, {a.name ? <q>{a.name}</q> : "unnamed"}:{" "}
+          Made by a deleted Foundry agent,{" "}
+          {a.name ? <q>{a.name}</q> : "unnamed"}:{" "}
           {runId
             ? "this run records one of its runs."
             : "it keeps the runs it recorded as history."}
         </span>
       ) : (
         <span>
-          Made by the workflow{" "}
+          Made by the Foundry agent{" "}
           <Link to={paths.automation(a.automationId)}>
             {a.name || "unnamed"}
           </Link>
           {runId && pruned ? (
-            ": this run records one of its runs, which the workflow no longer keeps."
+            ": this run records one of its runs, which the agent no longer keeps."
           ) : runId ? (
             <>
               : this run records{" "}
@@ -179,7 +180,7 @@ function MadeBy({
               .
             </>
           ) : (
-            ": Foundry records here each of its runs that uses this ontology, and how much it helped. It goes only once the workflow is deleted."
+            ": Foundry records here each of its runs that uses this ontology, and how much it helped. It goes only once the agent is deleted."
           )}
         </span>
       )}
@@ -358,8 +359,8 @@ export function WorkflowsPage() {
                         {w.automation ? (
                           <span className="on-cell-text on-muted">
                             {w.automation.deleted
-                              ? "From a deleted workflow"
-                              : "A workflow’s runs"}
+                              ? "From a deleted Foundry agent"
+                              : "A Foundry agent’s runs"}
                           </span>
                         ) : (
                           w.description && (
@@ -894,7 +895,7 @@ function WorkflowRuns({
           text={
             runs.error?.message ||
             (automation
-              ? "Once a run of the workflow uses this ontology, it shows here."
+              ? "Once a run of the agent uses this ontology, it shows here."
               : "Once the agent starts a run with this use case’s ID, it shows here.")
           }
         />
@@ -1206,7 +1207,7 @@ export function WorkflowRunPage() {
 // automation's runs pass it themselves.
 const noCallsText = (automation: boolean) =>
   automation
-    ? "The workflow’s run made no read or question of this ontology, so it isn’t assessed and doesn’t count toward how much the ontology helped. It may have used the ontology otherwise, such as by loading it."
+    ? "The agent’s run made no read or question of this ontology, so it isn’t assessed and doesn’t count toward how much the ontology helped. It may have used the ontology otherwise, such as by loading it."
     : "The agent made no call to the ontology with this run’s ID, so it isn’t assessed and doesn’t count toward how much the ontology helped. If it did call the ontology, check that it passes the run’s ID as use_case_run_id on each call.";
 
 function AccessItem({ view: v }: { view: AccessView }) {

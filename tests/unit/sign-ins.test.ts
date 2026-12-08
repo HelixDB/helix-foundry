@@ -341,7 +341,7 @@ describe("once connected", () => {
     );
     expect(
       startAgainPath({ ...ENTRY, returnPath: "/connect/callback" }, paths),
-    ).toBe("/data?add=github&workspace=ws_acme");
+    ).toBe("/data/new/github?workspace=ws_acme");
   });
 });
 

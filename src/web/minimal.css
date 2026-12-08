@@ -1409,11 +1409,6 @@ td {
   font: inherit;
   box-shadow: none;
 }
-/* Kinds already connected say so as a status under the description. */
-.connection-card-status {
-  grid-column: 1;
-  grid-row: 3;
-}
 .connection-notice {
   font-size: 13px;
   color: var(--hf-muted);

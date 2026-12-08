@@ -77,7 +77,7 @@ func (botReads) GetFoundryDashboard(_ context.Context, r *foundryv1.GetFoundryDa
 
 func (b botReads) GetFoundryAutomation(_ context.Context, r *foundryv1.GetFoundryAutomationRequest, _ ...grpc.CallOption) (*foundryv1.FoundryAutomationResponse, error) {
 	if !b.workflows {
-		return nil, status.Error(codes.PermissionDenied, "workflows are people's: sign in to Foundry")
+		return nil, status.Error(codes.PermissionDenied, "agents are people's: sign in to Foundry")
 	}
 	return &foundryv1.FoundryAutomationResponse{Automation: &foundryv1.FoundryAutomation{Id: r.GetId()}}, nil
 }

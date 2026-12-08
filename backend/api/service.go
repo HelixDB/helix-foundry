@@ -98,7 +98,7 @@ type runtimeDeps struct {
 	// AgentHostURL is the pair command's --foundry; empty for the helper's
 	// default.
 	AgentHostURL string
-	// Slack calls Slack's Web API for Settings › Slack (never for
+	// Slack calls Slack's Web API for Connectors › Slack (never for
 	// ReceiveSlackRequest), and SlackURL is Slack's web origin, whose OAuth
 	// page an install starts at.
 	Slack    *slack.Client

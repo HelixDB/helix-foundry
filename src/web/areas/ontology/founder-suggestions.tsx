@@ -5,7 +5,7 @@ import {
   type LucideIcon,
   MessageCircleQuestion,
   Network,
-  Workflow,
+  Zap,
 } from "lucide-react";
 import { trackEvent } from "../../analytics";
 import { readStorage, Skeleton, TabPanel, Tabs, writeStorage } from "../../kit";
@@ -22,7 +22,7 @@ import {
 } from "./founder-model";
 
 // Founder's new chat's suggestions (founder-page.tsx, under its composer):
-// a tab per kind (Questions, Dashboards, Ontologies, Workflows: the kinds
+// a tab per kind (Questions, Dashboards, Ontologies, Agents: the kinds
 // GET .../automation-suggestions holds for the page's ontology), then the
 // chosen kind's 2 cards, written for the ontology. A card's prompt is
 // clamped; a mouse's hover or the keyboard's focus previews it whole as the
@@ -37,13 +37,13 @@ const LABEL: Record<SuggestionKind, string> = {
   question: "Questions",
   dashboard: "Dashboards",
   ontology: "Ontologies",
-  workflow: "Workflows",
+  workflow: "Agents",
 };
 const ICON: Record<SuggestionKind, LucideIcon> = {
   question: MessageCircleQuestion,
   dashboard: LayoutDashboard,
   ontology: Network,
-  workflow: Workflow,
+  workflow: Zap,
 };
 
 export function FounderSuggestions({

@@ -5,13 +5,12 @@ import {
   CloudCog,
   Database,
   DatabaseZap,
-  FileStack,
   FileUp,
   Globe2,
+  MessagesSquare,
   Workflow,
   type LucideIcon,
   Waypoints,
-  Server,
   ServerCog,
   Warehouse,
 } from "lucide-react";
@@ -48,6 +47,8 @@ const logoFiles: Record<string, string> = {
   mongodb: "mongodb",
   salesforce: "salesforce",
   atlassian: "atlassian",
+  microsoft365: "microsoft365",
+  sharepoint_server: "sharepoint",
 };
 const labels: Record<string, string> = {
   planetscale: "PlanetScale",
@@ -92,9 +93,11 @@ const labels: Record<string, string> = {
   rds: "Amazon RDS and Aurora",
   cloudsql: "Google Cloud SQL",
   azure: "Azure Database",
+  // No kind: a Microsoft 365 connection with Teams on (the Data area's
+  // catalog has an entry of its own for it).
+  teams: "Microsoft Teams",
 };
-// Kinds without a logo file draw these; Microsoft's marks aren't vendored
-// (its brand guidelines license them case by case).
+// Kinds without a logo file draw these.
 const generic: Record<string, LucideIcon> = {
   events: Braces,
   neo4j: Waypoints,
@@ -102,13 +105,10 @@ const generic: Record<string, LucideIcon> = {
   rest: Globe2,
   api: Braces,
   pipeline: Workflow,
-  microsoft365: FileStack,
-  // Nor is its Power BI mark (public/connectors/README.md): a column chart
-  // stands for the reports' models.
+  teams: MessagesSquare,
+  // Microsoft's Power BI mark isn't vendored (public/connectors/README.md):
+  // a column chart stands for the reports' models.
   powerbi: ChartColumnBig,
-  // Microsoft's SharePoint mark has no licence that lets Foundry draw it
-  // (public/connectors/README.md), so a server stands for the farm.
-  sharepoint_server: Server,
   // Oracle licenses its logos to its partners only (public/connectors/README.md),
   // so a database stands for it.
   oracle: Database,

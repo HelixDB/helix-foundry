@@ -1,18 +1,17 @@
 import type { Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { expect, mock, postToWfe, signIn, test } from "./support/mock";
+import { addData, expect, mock, postToWfe, signIn, test } from "./support/mock";
 
 // The Slack data connector on Helix's Slack app, against the mock
-// (mock/routes/data.ts, slack.ts): a connection made from Add data, adding
-// the app to Slack on the way and back; its history's backfill on its
-// page, until it is live, with no Sync; a token connection's staged switch;
-// what an install lacks (permissions, a Slack admin's install) on the
-// form, the page and Settings › Slack, with Reinstall coming back to the
+// (mock/routes/data.ts, slack.ts): a connection made from its form's page,
+// adding the app to Slack on the way and back; its history's backfill on
+// its page, until it is live, with no Sync; a token connection's staged
+// switch; what an install lacks (permissions, a Slack admin's install) on
+// the form, the page and Connectors › Slack, with Reinstall coming back to the
 // page; Slack holding back events and days that may miss messages; the
 // app removed; what members see; and a Founder thread started in Slack
 // tagged in the threads.
 
-const dialog = (page: Page) => page.locator("dialog[open]");
 const header = (page: Page) => page.locator(".hf-page-header");
 const settingsPanel = (page: Page, title: string) =>
   page
@@ -28,13 +27,13 @@ async function allowOnSlack(page: Page) {
   await page.getByRole("button", { name: "Allow" }).click();
 }
 
-/** Ada adds Helix Foundry to Acme's Slack from Settings › Slack. */
+/** Ada adds Helix Foundry to Acme's Slack from Connectors › Slack. */
 async function addToSlack(page: Page) {
-  await page.goto("/settings/slack");
+  await page.goto("/data/slack");
   await page.getByRole("button", { name: "Add to Slack" }).click();
   await allowOnSlack(page);
-  await expect(page).toHaveURL(/\/settings\/slack$/);
-  await expect(settingsPanel(page, "Slack")).toContainText("Acme Slack");
+  await expect(page).toHaveURL(/\/data\/slack$/);
+  await expect(settingsPanel(page, "Slack app")).toContainText("Acme Slack");
 }
 
 /** A Slack connection through the app, made as its form makes it: its id. */
@@ -47,13 +46,15 @@ async function connectThroughApp(page: Page): Promise<string> {
   ).connector.id;
 }
 
-test("connects Slack through Helix's app from Add data, adding the app to Slack on the way", async ({
+test("connects Slack through Helix's app from its form, adding the app to Slack on the way", async ({
   page,
 }) => {
   await signIn(page);
   await page.goto("/data?add=slack");
-  const form = dialog(page);
-  await expect(form).toHaveAttribute("aria-label", "Slack");
+  const form = addData(page);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Slack" }),
+  ).toBeVisible();
   // The app is the default; signing in isn't offered beside it.
   await expect(
     form.getByRole("radio", { name: "Use the Helix Slack app" }),
@@ -70,36 +71,31 @@ test("connects Slack through Helix's app from Add data, adding the app to Slack 
     .click();
   await allowOnSlack(page);
   // Back on the form it was added from.
-  await expect(page).toHaveURL(/\/data\?add=slack/);
-  await expect(dialog(page)).toContainText(
+  await expect(page).toHaveURL(/\/data\/new\/slack/);
+  await expect(addData(page)).toContainText(
     "Reads Acme Slack through Helix Foundry",
   );
-  const days = dialog(page).getByLabel("Days of history", { exact: true });
+  const days = addData(page).getByLabel("Days of history", { exact: true });
   await expect(days).toHaveValue("90");
   await expect(days).toHaveAttribute("max", "90");
-  const connect = dialog(page).getByRole("button", {
+  const connect = addData(page).getByRole("button", {
     name: "Connect",
     exact: true,
   });
   // The storage notice comes first.
   await expect(connect).toBeDisabled();
-  const notice = dialog(page).getByRole("checkbox", {
+  const notice = addData(page).getByRole("checkbox", {
     name: /I’m allowed to have Helix keep this copy of Acme Slack’s channels/,
   });
-  await expect(dialog(page)).toContainText("deleted 7 days later");
+  await expect(addData(page)).toContainText("deleted 7 days later");
   await notice.check();
   await days.fill("30");
   await connect.click();
-  await expect(dialog(page)).toContainText(
+  // The connection's page takes the form's place, and says so.
+  await expect(page.locator(".hf-toast")).toContainText(
     "Connected. Helix Foundry is reading the channels’ history",
   );
-  await dialog(page)
-    .getByRole("button", { name: /^Open / })
-    .click();
-
-  await expect(
-    page.getByRole("heading", { level: 1, name: "Slack" }),
-  ).toBeVisible();
+  await expect(page).toHaveURL(/\/data\/connections\/conn_/);
   // Pushed: Slack sends its messages, so there is no Sync.
   await expect(header(page)).toContainText(
     /Reading history: \d of 4 channels, about \d+ (days|hours) left/,
@@ -109,12 +105,6 @@ test("connects Slack through Helix's app from Add data, adding the app to Slack 
     "Helix Foundry’s Slack app in Acme Slack",
   );
   await expect(page.locator(".hf-kv")).toContainText("30 days");
-  // The Data explorer says so too.
-  await expect(
-    page
-      .getByRole("tree")
-      .getByRole("treeitem", { name: "Slack, Reading history" }),
-  ).toBeVisible();
 
   // Its history read, it is live.
   await mock.configure({ slackBackfillMs: 1 });
@@ -136,9 +126,15 @@ test("connects Slack through Helix's app from Add data, adding the app to Slack 
     });
   }).toPass(SYNCED);
 
-  // Settings › Slack says which connection reads it.
-  await page.goto("/settings/slack");
-  await settingsPanel(page, "Slack")
+  // Connectors › Slack lists it, and Founder in Slack says it reads it.
+  await page.goto("/data/slack");
+  await expect(
+    page
+      .getByRole("grid", { name: "Connections" })
+      .getByRole("row")
+      .filter({ hasText: "Live" }),
+  ).toBeVisible();
+  await settingsPanel(page, "Slack app")
     .getByRole("link", { name: "a Slack connection" })
     .click();
   await expect(
@@ -166,7 +162,7 @@ test("switches a token's connection to the app in stages", async ({ page }) => {
   );
   await page.getByRole("button", { name: "Connection actions" }).click();
   await page.getByRole("menuitem", { name: "Edit connection" }).click();
-  const form = dialog(page);
+  const form = addData(page);
   await expect(
     form.getByRole("radio", { name: "Use your own app’s token" }),
   ).toHaveAttribute("aria-checked", "true");
@@ -209,15 +205,14 @@ test("says what the install lacks, and adds it again back to the connection", as
   // Made before the feed asked for history: it lacks its scopes.
   await mock.configure({ slackScopesOld: true });
   await page.goto("/data?add=slack");
-  await expect(dialog(page)).toContainText(
+  await expect(addData(page)).toContainText(
     "Helix Foundry needs new Slack permissions to sync channels.",
   );
   await expect(
-    dialog(page).getByRole("button", { name: "Reinstall" }),
+    addData(page).getByRole("button", { name: "Reinstall" }),
   ).toBeVisible();
-  await dialog(page).getByRole("button", { name: "Close" }).click();
-  await page.goto("/settings/slack");
-  const slack = settingsPanel(page, "Slack");
+  await page.goto("/data/slack");
+  const slack = settingsPanel(page, "Slack app");
   await expect(slack).toContainText("Needs new permissions");
   await expect(slack).toContainText("channels:history, groups:history");
   await expect(slack.getByRole("button", { name: "Reinstall" })).toBeVisible();
@@ -229,7 +224,7 @@ test("says what the install lacks, and adds it again back to the connection", as
     "Installed by a non-admin: syncing its channels needs a Slack workspace admin or owner to add it.",
   );
   await page.goto("/data?add=slack");
-  await expect(dialog(page)).toContainText(
+  await expect(addData(page)).toContainText(
     "A Slack workspace admin or owner must add Helix Foundry to Slack before it can sync channels.",
   );
 
@@ -266,13 +261,13 @@ test("says when Slack held back events, days may miss messages, and the app was 
     ),
   ).toBeVisible();
   await expect(page.getByText("2 days may be missing messages")).toBeVisible();
-  await page.goto("/settings/slack");
-  await expect(settingsPanel(page, "Slack")).toContainText(
+  await page.goto("/data/slack");
+  await expect(settingsPanel(page, "Slack app")).toContainText(
     "Slack held back some of Acme Slack’s events",
   );
 
   // Disconnected: its data is frozen, then deleted.
-  await settingsPanel(page, "Slack")
+  await settingsPanel(page, "Slack app")
     .getByRole("button", { name: "Disconnect" })
     .click();
   await page
@@ -290,7 +285,7 @@ test("says when Slack held back events, days may miss messages, and the app was 
 
   await expect(gone).toContainText(/is deleted on /);
   await expect(
-    gone.getByRole("link", { name: "Settings › Slack" }),
+    gone.getByRole("link", { name: "Connectors › Slack" }),
   ).toBeVisible();
   await expect(header(page)).toContainText("Removed from Slack");
 
@@ -343,7 +338,7 @@ test("members see a connection through the app without its actions", async ({
     hasText: "Helix Foundry needs new Slack permissions",
   });
   await expect(callout).toContainText(
-    "An owner or admin adds it to Slack again from Settings › Slack.",
+    "An owner or admin adds it to Slack again from Connectors › Slack.",
   );
   await expect(callout.getByRole("button")).toHaveCount(0);
   await expect(
@@ -366,9 +361,13 @@ test("tags a Founder thread started in Slack", async ({ page }) => {
   await page.goto("/ask");
   const threads = page.getByRole("navigation", { name: "Threads" });
   await expect(
-    threads.getByRole("link", { name: /^What ontologies do I have\?/ }),
-  ).toContainText("Slack");
+    threads
+      .getByRole("link", { name: /^What ontologies do I have\?/ })
+      .getByRole("img", { name: "Slack" }),
+  ).toBeVisible();
   await expect(
-    threads.getByRole("link", { name: /^Which loads are current\?/ }),
-  ).not.toContainText("Slack");
+    threads
+      .getByRole("link", { name: /^Which loads are current\?/ })
+      .getByRole("img", { name: "Slack" }),
+  ).toHaveCount(0);
 });

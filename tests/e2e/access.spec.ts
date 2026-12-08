@@ -113,7 +113,7 @@ test("an agent's key reads the ontologies its sources cover", async ({
   await signIn(page);
   await uploadAndLoadContract(page);
   await page.goto("/settings/access");
-  await expect(page.getByRole("tab", { name: "Agents" })).toHaveAttribute(
+  await expect(page.getByRole("tab", { name: "Agent keys" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
@@ -512,12 +512,15 @@ test("a grantee asks Founder about what's shared, and gets no cards", async ({
   ).toBeVisible({ timeout: 20_000 });
   await expect(log.getByRole("region", { name: /^Action: / })).toHaveCount(0);
 
-  // Elsewhere, the dock holds the same thread.
+  // Elsewhere, the dock holds the same thread, by its written title (the
+  // mock's: the first message's first 6 words).
   await as.goto("/dashboards");
-  await as.getByRole("button", { name: "Founder", exact: true }).click();
+  await as
+    .getByRole("button", { name: "Founder side chat", exact: true })
+    .click();
   const dock = as.getByRole("complementary", { name: "Founder" });
-  await expect(dock.getByRole("button", { name: /^Threads:/ })).toContainText(
-    asked,
+  await expect(dock.getByRole("button", { name: /^Threads:/ })).toHaveText(
+    "Make a dashboard of how the",
   );
   await expect(
     dock
@@ -1226,7 +1229,7 @@ test("giving a member sources restricts them, and taking them away widens nothin
   await as.goto("/data");
   await expect(
     as.getByRole("list", { name: "Workspace" }).getByRole("link"),
-  ).toHaveText(["Founder", "Dashboards", "Workflows", "Ontologies"]);
+  ).toHaveText(["Founder", "Dashboards", "Agents", "Ontologies"]);
   await expect(
     as
       .getByRole("navigation", { name: "Data" })

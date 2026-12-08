@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { ArrowUp, CornerDownRight, Hourglass } from "lucide-react";
 import { Button, Panel, cx } from "../../kit";
 import { trackEvent } from "../../analytics";
-import { PromptInput } from "../agent/dock";
+import { PromptInput } from "../agent/prompt-input";
 import { MAX_QUESTION } from "./ask-model";
 import { SAMPLE_LOAD_MINUTES, type SampleLoadWait } from "./sample";
 

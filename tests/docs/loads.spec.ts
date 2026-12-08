@@ -88,7 +88,7 @@ test("loads: upload a document, load a version and explore it", async ({
 
   // The same document in Data: its text, set, and the ontologies that
   // read it, with what each made of it.
-  await page.goto("/data");
+  await page.goto("/data/documents");
   await dataTree(page).getByRole("link", { name: "contract.md" }).click();
   await expect(
     page.getByRole("list", { name: "Ontologies" }).getByRole("listitem"),
@@ -179,7 +179,7 @@ test("loads: video", async ({ browser, page: setup }) => {
   await signIn(setup);
   await makeVersion3Current(setup);
   const page = await videoPage(browser, "Load and explore your data");
-  await page.goto("/data");
+  await page.goto("/data/documents");
   await caption(
     page,
     "Upload contracts, notes, table files or PDFs in Connectors",

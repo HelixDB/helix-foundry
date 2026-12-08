@@ -324,7 +324,7 @@ func TestBotModeKeyRefused(t *testing.T) {
 	w.sessions.refuse(botCred, status.Error(codes.PermissionDenied, "bot key has database permissions"))
 	w.botMessage(alan, general, ts(1), ts(1), "<@U0BOT> hi")
 	w.settle()
-	assert.True(t, w.told(alan, "Bot mode is off: an owner or admin can turn it on again in Settings › Slack."))
+	assert.True(t, w.told(alan, "Bot mode is off: an owner or admin can turn it on again in Connectors › Slack."))
 	assert.Empty(t, w.turns())
 
 	w.sessions.refuse(botCred, nil)

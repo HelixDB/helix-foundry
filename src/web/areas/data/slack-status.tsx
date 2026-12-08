@@ -10,7 +10,7 @@ import type {
 } from "../../../shared/wfe";
 import { trackEvent } from "../../analytics";
 import { sentence } from "../../api";
-import { Button, formatDate, plural } from "../../kit";
+import { Button, formatDate, plural, usePreview } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
@@ -31,11 +31,12 @@ import { slackStatusLine } from "./model";
 
 /** The connection's Slack line, for its header: how it reads now. */
 export function SlackStatusLine({ connector: c }: { connector: Connector }) {
-  const backfill = !!c.slackStatus?.backfill;
+  const backfill = !!c.slackStatus?.backfill,
+    preview = usePreview();
   // Once a page shows a backfill, it says so.
   useEffect(() => {
-    if (backfill) trackEvent("slack_backfill_shown");
-  }, [backfill]);
+    if (backfill && !preview) trackEvent("slack_backfill_shown");
+  }, [backfill, preview]);
   return c.slackStatus ? <span>{slackStatusLine(c.slackStatus)}</span> : null;
 }
 
@@ -111,7 +112,7 @@ export function SlackNotices({
           icon={TriangleAlert}
           tone="danger"
           title="Helix Foundry needs new Slack permissions to sync channels"
-          text={`${team} hasn’t granted what syncing its channels needs${s.missingScopes?.length ? ` (${s.missingScopes.join(", ")})` : ""}. ${manage && setup?.canInstall ? "Add Helix Foundry to Slack again to grant it; it keeps answering in Slack meanwhile." : "An owner or admin adds it to Slack again from Settings › Slack."}`}
+          text={`${team} hasn’t granted what syncing its channels needs${s.missingScopes?.length ? ` (${s.missingScopes.join(", ")})` : ""}. ${manage && setup?.canInstall ? "Add Helix Foundry to Slack again to grant it; it keeps answering in Slack meanwhile." : "An owner or admin adds it to Slack again from Connectors › Slack."}`}
           action={
             manage &&
             setup?.canInstall && (
@@ -144,8 +145,8 @@ export function SlackNotices({
               {manage
                 ? "Add it again in "
                 : "An owner or admin adds it again in "}
-              <Link to={paths.settings("slack")}>Settings › Slack</Link>, or
-              switch this connection to a bot token.
+              <Link to={paths.dataCategory("slack")}>Connectors › Slack</Link>,
+              or switch this connection to a bot token.
             </>
           }
         />

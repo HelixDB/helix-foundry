@@ -66,12 +66,25 @@ func (r fakeRunner) Run(context.Context, *model.FoundryAgentTurn) (*agent.Attemp
 	return &agent.Attempt{Steps: 2, Spend: model.FoundryGraphJobSpend{USDMicros: 700}, Stop: agent.StopAnswered}, r.err
 }
 
+// titles records the turns it was asked to title.
+type titles struct {
+	mu    sync.Mutex
+	turns []string
+}
+
+func (w *titles) Write(_ context.Context, turn *model.FoundryAgentTurn) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.turns = append(w.turns, turn.ID)
+	return true
+}
+
 func newTask(err error) (*Task, *queue) {
 	q := &queue{settled: map[string]model.FoundryAgentTurnOutcome{}, events: map[string][]json.RawMessage{}}
 	cfg := config.Defaults().Foundry.Agent
 	cfg.Enabled = true
 	return &Task{cfg: cfg, automations: config.Defaults().Foundry.Automations, queue: q, runner: fakeRunner{err: err}, workerID: "w1", now: time.Now,
-		slots: make(chan struct{}, 2)}, q
+		slots: make(chan struct{}, 2), titles: &titles{}}, q
 }
 
 func turn(attempts int) *model.FoundryAgentTurn {
@@ -127,6 +140,36 @@ func TestProcessSettlesHowTheAttemptEnded(t *testing.T) {
 	})
 }
 
+// A message's turn that ends done is titled, beside the turns; one that
+// failed, or another kind's, isn't.
+func TestProcessTitlesAMessageThatEndedDone(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name   string
+		kind   model.FoundryAgentTurnKind
+		err    error
+		titled bool
+	}{
+		{"a message done", model.FoundryAgentTurnMessage, nil, true},
+		{"a message failed", model.FoundryAgentTurnMessage, &agent.Failure{Message: "no", Permanent: true}, false},
+		{"an action's result done", model.FoundryAgentTurnActionResult, nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			task, _ := newTask(c.err)
+			tt := turn(1)
+			tt.Kind = c.kind
+			task.process(ctx, tt)
+			task.running.Wait()
+			written := task.titles.(*titles).turns
+			if c.titled {
+				assert.Equal(t, []string{"t1"}, written)
+			} else {
+				assert.Empty(t, written)
+			}
+		})
+	}
+}
+
 // slowRunner runs until its context ends.
 type slowRunner struct{}
 
@@ -166,4 +209,23 @@ func TestClaimKeepsAutomationsApart(t *testing.T) {
 	require.Equal(t, int64(7_000_000), claim.Automations.CapMicros, "automations' turns spend a budget of their own")
 	require.Equal(t, 1, claim.Automations.Running)
 	require.Equal(t, claim.Limits.Since, claim.Automations.Since)
+}
+
+// fakeWaker records the sweeps it was asked for.
+type fakeWaker struct{ before []time.Time }
+
+func (w *fakeWaker) WakeHeldFoundryAgentThreads(_ context.Context, before time.Time) (int64, error) {
+	w.before = append(w.before, before)
+	return 0, nil
+}
+
+// The sweep wakes threads whose held messages waited past a click's run.
+func TestWakeHeldSweepsPastAClicksRun(t *testing.T) {
+	task, _ := newTask(nil)
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	w := &fakeWaker{}
+	task.held, task.now = w, func() time.Time { return now }
+	task.wakeHeld(context.Background())
+	require.Len(t, w.before, 1)
+	assert.Equal(t, now.Add(-model.FoundryAgentExecutingFor), w.before[0])
 }

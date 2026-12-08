@@ -14,13 +14,13 @@ import { useWorkspace } from "../../ui";
 
 // Request a connector: the tool or database someone wants Foundry to read,
 // and what they'd want from it, sent as feedback of its own kind
-// (src/web/feedback.ts). In the picker (./connect-data.tsx) it takes the
-// picker's place; on the Connectors page (./overview.tsx) it is a dialog.
-// Anyone in the workspace may ask.
+// (src/web/feedback.ts), in a dialog from the Connectors pages
+// (./overview.tsx) and under the new-connector picker's kinds
+// (./connect-data.tsx). Anyone in the workspace may ask.
 
 const MAX_NAME = 100;
 
-export function RequestConnectorForm({
+function RequestConnectorForm({
   onDone,
   onCancel,
 }: {

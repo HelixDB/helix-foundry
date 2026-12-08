@@ -300,7 +300,7 @@ const TRIGGER_ICONS: Partial<
 };
 
 /**
- * What starts a workflow, as a mark from its list entry: its connection's
+ * What starts an agent, as a mark from its list entry: its connection's
  * logo after a sync, else the trigger's icon.
  */
 export function TriggerMark({

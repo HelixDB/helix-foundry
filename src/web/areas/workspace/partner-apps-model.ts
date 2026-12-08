@@ -193,7 +193,7 @@ export const existingInstall = (
   clientId: string,
 ) => installs.find((i) => i.app?.clientId === clientId);
 
-/** The installs' credentials, which Access › Agents leaves to Connected apps. */
+/** The installs' credentials, which Access › Agent keys leaves to Connected apps. */
 export const appCredentialIds = (installs: readonly PartnerAppInstall[]) =>
   new Set(installs.map((i) => i.credentialId));
 

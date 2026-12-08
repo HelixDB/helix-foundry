@@ -113,9 +113,7 @@ Brand guidelines: https://clickhouse.com/legal/trademark-policy
 Source: https://github.com/simple-icons/simple-icons
 License: https://creativecommons.org/publicdomain/zero/1.0/
 
-Dark variants (`<name>-dark.svg`,Dark variants (`<name>-dark.svg`, shown in the dark theme by `logoUrl` in `src/web/kit/SourceLogo.tsx`): the same artwork with its near-black or dark-blue parts made white, as the brands show on dark backgrounds. `planetscale-dark.svg` fills the mark with white, `mysql-wordmark-dark.svg` makes the blue wordmark white and keeps the orange dolphin, `posthog-dark.svg` makes the black hedgehog white, and `github-dark.svg`, `calcom-dark.svg`, `granola-dark.svg`, `slack-dark.svg` (its aubergine) `notion-dark.svg` and `attio-dark.svg` make the mark white, and `databuddy-dark.svg` is Databuddy's own white logomark.
-
-SharePoint Server has no logo file: Microsoft's SharePoint mark is not under a licence that lets Foundry draw it (Simple Icons carried it only under Microsoft's Fluent UI assets licence, and dropped Microsoft's marks in 13.0.0), so `src/web/kit/SourceLogo.tsx` draws Lucide's Server icon for it.
+Dark variants (`<name>-dark.svg`, shown in the dark theme by `logoUrl` in `src/web/kit/SourceLogo.tsx`): the same artwork with its near-black or dark-blue parts made white, as the brands show on dark backgrounds. `planetscale-dark.svg` fills the mark with white, `mysql-wordmark-dark.svg` makes the blue wordmark white and keeps the orange dolphin, `posthog-dark.svg` makes the black hedgehog white, and `github-dark.svg`, `calcom-dark.svg`, `granola-dark.svg`, `slack-dark.svg` (its aubergine) `notion-dark.svg` and `attio-dark.svg` make the mark white, and `databuddy-dark.svg` is Databuddy's own white logomark.
 
 Oracle has no logo file: Oracle's Third Party Usage Guidelines for Oracle Logos (https://www.oracle.com/legal/logos/) allow its logos only to those it licenses (Oracle PartnerNetwork members, or by written permission), and Simple Icons no longer carries the mark, so `src/web/kit/SourceLogo.tsx` draws Lucide's Database icon for it.
 
@@ -123,9 +121,13 @@ Amazon Redshift has no logo file: Simple Icons carried an `amazonredshift` mark 
 
 SAP HANA has no logo file: SAP's trademark guidelines (https://www.sap.com/about/legal/trademark.html) let third parties name SAP products in text but give the SAP logo only under licence, as official partner logos, so Simple Icons' SAP mark is not vendored and `src/web/kit/SourceLogo.tsx` draws Lucide's DatabaseZap icon for it.
 
+Microsoft 365 and SharePoint app icons from Microsoft's Fluent UI product icons, served by Microsoft's own CDN, unmodified: `microsoft365.svg` is `m365_48x1.svg` and `sharepoint.svg` is `sharepoint_48x1.svg`. Both read on either theme, so neither has a dark variant. They name the Microsoft service a connection reads.
+Source: https://res-1.cdn.office.net/files/fabric-cdn-prod_20230815.002/assets/brand-icons/product/svg/m365_48x1.svg and .../sharepoint_48x1.svg
+Brand guidelines: https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks
+
 Power BI has no logo file: Microsoft's Power BI mark is not under a licence that lets Foundry draw it (Simple Icons dropped Microsoft's marks in 13.0.0), so `src/web/kit/SourceLogo.tsx` draws Lucide's ChartColumnBig icon for it.
 
-The hosted database cards (`DATABASE_PROVIDERS` in `src/web/areas/data/model.ts`) reuse the Supabase and Neon logomarks above. Amazon RDS and Aurora, Google Cloud SQL and Azure Database have no logo file: their marks are licensed by AWS's, Google's and Microsoft's trademark guidelines case by case, so `src/web/kit/SourceLogo.tsx` draws Lucide's DatabaseZap, CloudCog and Cloud icons for them.
+The hosted database cards (`DATABASE_PROVIDERS` in `src/web/areas/data/model.ts`) reuse the Supabase and Neon logomarks above. Amazon RDS and Aurora, Google Cloud SQL and Azure Database have no logo file: their marks are licensed by AWS's, Google's and Microsoft's trademark guidelines case by case, so `src/web/kit/SourceLogo.tsx` draws Lucide's ServerCog, CloudCog and Cloud icons for them.
 
 HubSpot sprocket from Simple Icons v16.35.0 (CC0), using HubSpot's brand color #FF7A59.
 Brand guidelines: https://www.hubspot.com/style-guide

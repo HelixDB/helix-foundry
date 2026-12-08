@@ -247,7 +247,7 @@ func TestAutomationSuggestionsFirstReadQueuesAWrite(t *testing.T) {
 	first := ofKind(out, kindWorkflow)[0]
 	assert.Equal(t, `Every Monday, answer: "Which customers are under contract?" from Customer contracts, and email me the answer.`, first.GetPrompt())
 	assert.Equal(t, foundryv1.FoundryAutomationSuggestionIcon_FOUNDRY_AUTOMATION_SUGGESTION_ICON_REPORT, first.GetIcon())
-	assert.Equal(t, "Workflow", first.GetTopic())
+	assert.Equal(t, "Agent", first.GetTopic())
 	question := out.GetSuggestions()[0]
 	assert.Equal(t, "Which customers are under contract?", question.GetPrompt())
 	assert.Equal(t, "Question", question.GetTopic())

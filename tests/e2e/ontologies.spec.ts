@@ -149,24 +149,32 @@ test("creates an ontology on an existing database and explores what it holds", a
   await expect(page.getByRole("application")).toHaveCount(0);
 });
 
-test("lists the ontologies beside the sidebar, with the open one's pages", async ({
+test("lists the ontologies in the section's own sidebar, with the open one's pages", async ({
   page,
 }) => {
   await signIn(page);
   const nav = page.getByRole("navigation", { name: "Main navigation" }),
     panel = panelOf(page),
     list = panel.getByRole("list", { name: "Ontologies" });
-  // The section has a panel, beside the sidebar and its sections' names,
-  // Ontologies current.
+  // The section has a panel: its own sidebar, beside the rail of the
+  // sections' icons, Ontologies current, under its title, Back and New
+  // ontology.
   await nav.getByRole("link", { name: "Ontologies" }).click();
   await expect(page).toHaveURL(/\/ontology\/ont_acme_contracts$/);
-  await expect(nav.locator(".hf-nav-link")).toHaveText([
+  await expect(nav.getByRole("link")).toHaveText([
     "Founder",
     "Dashboards",
-    "Workflows",
+    "Agents",
     "Ontologies",
   ]);
   await expect(panel).toBeVisible();
+  await expect(panel.getByRole("heading", { level: 2 })).toHaveText(
+    "Ontologies",
+  );
+  await expect(
+    panel.getByRole("link", { name: "Back to Founder" }),
+  ).toHaveAttribute("href", /^\/ask/);
+  await expect(panel.getByRole("link", { name: "New ontology" })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Ontologies" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -387,6 +395,13 @@ test("on a phone, shows the rail and the ontologies in the drawer", async ({
     "page",
   );
   const panel = drawer.getByRole("complementary", { name: "Ontologies" });
+  // Under the same head as beside the page: Back, the title and New
+  // ontology.
+  await expect(panel.getByRole("link", { name: /^Back/ })).toBeVisible();
+  await expect(panel.getByRole("heading", { level: 2 })).toHaveText(
+    "Ontologies",
+  );
+  await expect(panel.getByRole("link", { name: "New ontology" })).toBeVisible();
   await expect(panel.getByRole("link", { name: "Explorer" })).toBeVisible();
   await expect(panel.getByRole("link", { name: "Connections" })).toBeVisible();
   // Another ontology closes the drawer.

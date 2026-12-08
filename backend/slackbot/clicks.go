@@ -169,7 +169,7 @@ func (b *Bot) cardClick(ctx context.Context, c claim, k slack.Clicked, actionID 
 			return nil, fmt.Errorf("read whether changes are approved from Slack: %w", err)
 		case !approvals:
 			return b.clickTell(ctx, c, k, "Approving changes from Slack is off for this Foundry: act on this in Foundry, "+
-				"or turn Approve changes from Slack on in Settings › Slack.")
+				"or turn Approve changes from Slack on in Connectors › Slack.")
 		}
 	}
 	action, err := b.db.GetFoundryAgentAction(ctx, c.install.WorkspaceID, actionID)
@@ -281,7 +281,7 @@ func (b *Bot) sharedChannel(ctx context.Context, c claim, k slack.Clicked) (stri
 	switch {
 	case slack.IsCode(err, "missing_scope"):
 		return "Helix Foundry needs to be added to Slack again to act in channels: an owner or admin of your Foundry " +
-			"workspace can do it in Settings › Slack.", nil
+			"workspace can do it in Connectors › Slack.", nil
 	case err != nil:
 		return "", fmt.Errorf("conversations.info: %w", err)
 	case info.ExtShared:
@@ -298,7 +298,8 @@ func (b *Bot) heldContinuation(ctx context.Context, a *model.FoundryAgentAction)
 	default:
 		return "", nil
 	}
-	turns, err := b.db.ListFoundryAgentTurns(ctx, a.ThreadID, 5)
+	// Held site messages may follow the continuation.
+	turns, err := b.db.ListFoundryAgentTurns(ctx, a.ThreadID, 5+model.FoundryAgentMaxHeld)
 	if err != nil {
 		return "", fmt.Errorf("read the thread's turns: %w", err)
 	}

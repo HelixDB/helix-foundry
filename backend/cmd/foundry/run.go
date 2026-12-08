@@ -25,6 +25,7 @@ import (
 	"google.golang.org/grpc"
 
 	foundryagent "github.com/helixdb/helix-foundry/backend/agent"
+	"github.com/helixdb/helix-foundry/backend/agent/llm"
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/ai/detect"
 	"github.com/helixdb/helix-foundry/backend/api"
@@ -360,7 +361,20 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 			_ = f.Stop(ctx)
 			return nil, err
 		}
-		turns = &foundryagent.Hosts{DB: st, Sessions: sessions, Keys: keys, Databases: dbs, Cfg: fcfg.Foundry.Agent, Now: time.Now}
+		// A helper's chat is titled on the workspace's own model provider,
+		// when it has one, as Foundry's worker titles its own.
+		resolver, err := ai.NewResolver(fcfg, st, nil)
+		if err != nil {
+			_ = f.Stop(ctx)
+			return nil, err
+		}
+		catalog, err := ai.VendoredCatalog()
+		if err != nil {
+			_ = f.Stop(ctx)
+			return nil, err
+		}
+		titles := &foundryagent.Titler{DB: st, AI: resolver, Models: llm.NewFor, Catalog: catalog, Monthly: fcfg.Foundry.Agent.MonthlyMicros(), Now: time.Now}
+		turns = &foundryagent.Hosts{DB: st, Sessions: sessions, Keys: keys, Databases: dbs, Cfg: fcfg.Foundry.Agent, Now: time.Now, Titles: titles}
 		f.turns = turns
 	}
 	integrations := local.IntegrationHandler(auth, dir, ep.GatewayConn, fcfg.Foundry.Documents, fcfg.Foundry.Automations.Enabled, cfg.Local.SiteOrigin, turns, logger.With("component", "integration"))

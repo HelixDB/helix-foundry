@@ -337,7 +337,7 @@ func TestFoundrySlackInstallStates(t *testing.T) {
 	require.NoError(t, err, "another member's try left it unspent")
 	assert.Equal(t, f.workspaceID, st.WorkspaceID)
 	assert.Equal(t, agentUser, st.UserID)
-	assert.Empty(t, st.ReturnPath, "none: Settings › Slack")
+	assert.Empty(t, st.ReturnPath, "none: Connectors › Slack")
 	_, err = f.db.SpendFoundrySlackInstallState(ctx, sha("s1"), agentUser)
 	assert.ErrorIs(t, err, store.ErrNotFound, "once")
 

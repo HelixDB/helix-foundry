@@ -8,7 +8,9 @@ import { e2eLocalPorts } from "../../../mock/env";
 import {
   choose,
   createdOntology,
+  addData,
   explorer,
+  pickKind,
   file,
   postToWfe,
   reviewOntology,
@@ -344,9 +346,9 @@ test("keeps only settings and the theme in the account menu", async ({
 
   await menu.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page.getByRole("tab", { name: "General" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Appearance" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "AI models" })).toBeVisible();
-  // Slack, through Helix's relay (tests/e2e/local/slack.spec.ts).
-  await expect(page.getByRole("tab", { name: "Slack" })).toBeVisible();
+  // Slack is Connectors' (tests/e2e/local/slack.spec.ts).
   await expect(page.getByRole("tab")).toHaveCount(3);
   await expect(page.getByText("Helix dashboard")).toHaveCount(0);
   // No connected apps: a local install has no Helix to register them with.
@@ -375,13 +377,13 @@ test("offers every connector to a new workspace", async ({ page }) => {
   await page.getByRole("button", { name: "Skip" }).click();
   await page.getByRole("button", { name: "Add data" }).first().click();
   const picker = page.locator("dialog[open]");
-  await expect(picker).toHaveAccessibleName("Where is your data?");
+  await expect(picker).toHaveAccessibleName("Add data");
   for (const name of ["PostgreSQL", "MySQL", "Amazon S3"])
     await expect(
       picker.getByRole("button", { name, exact: true }),
     ).not.toHaveAccessibleDescription(/Foundry Pro/);
   // Local MCP supports connectors and documents; API sources remain hosted-only.
-  await expect(picker.getByText("From your agent")).toHaveCount(0);
+  await expect(picker.getByText(/From your/)).toHaveCount(0);
   await expect(
     picker.getByRole("button", { name: "API source", exact: true }),
   ).toHaveCount(0);
@@ -399,14 +401,16 @@ test("connects GitHub and Linear with a key, never by signing in", async ({
 }) => {
   // No accounts to sign in with: a local install has no WorkOS.
   await page.goto("/data?add=github");
-  const form = page.locator("dialog[open]");
-  await expect(form).toHaveAccessibleName("GitHub");
+  const form = addData(page);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "GitHub" }),
+  ).toBeVisible();
   await expect(form.getByLabel("Personal access token")).toBeVisible();
   await expect(
     form.getByRole("button", { name: /Connect with GitHub/ }),
   ).toHaveCount(0);
-  await form.getByRole("button", { name: "← All sources" }).click();
-  await form.getByRole("button", { name: "Linear", exact: true }).click();
+  await page.getByRole("link", { name: "New connector" }).click();
+  await pickKind(page, "Linear");
   await expect(form.getByLabel("Personal API key")).toBeVisible();
   await expect(form.getByText(/Connect with Linear/)).toHaveCount(0);
   // The local API offers neither kind by signing in.
@@ -997,7 +1001,7 @@ test("gates drafts and uploads until an AI provider is chosen", async ({
   ).toBeDisabled();
 
   // Uploads are refused too: any document may be read by a model.
-  await page.goto("/data");
+  await page.goto("/data/documents");
   const chooser = page.waitForEvent("filechooser");
   await explorer(page)
     .getByRole("button", { name: "Upload documents" })
@@ -1294,7 +1298,7 @@ const assistantPanel = (page: Page) =>
 
 async function openDock(page: Page) {
   await page
-    .getByRole("button", { name: "Founder", exact: true })
+    .getByRole("button", { name: "Founder side chat", exact: true })
     .filter({ visible: true })
     .first()
     .click();
@@ -1779,7 +1783,7 @@ test("makes dashboards, with no public link", async ({ page }) => {
   expect(shared.status()).toBe(404);
 });
 
-test("runs a workflow, which notes what it found where it can't email", async ({
+test("runs an agent, which notes what it found where it can't email", async ({
   page,
 }) => {
   await configure({ agentStepMs: 60, automationStepMs: 100 });
@@ -1794,7 +1798,7 @@ test("runs a workflow, which notes what it found where it can't email", async ({
       await route.continue();
     },
   );
-  await page.goto("/workflows");
+  await page.goto("/agents");
   const templates = page.getByRole("list", { name: "Templates" });
   const digest = templates.getByRole("link", {
     name: /^Email me when reviews wait/,
@@ -1810,7 +1814,7 @@ test("runs a workflow, which notes what it found where it can't email", async ({
   await listed;
   await expect(digest).toHaveCount(0);
   // A new one starts with Founder here too, or from scratch.
-  await page.getByRole("link", { name: "New workflow" }).first().click();
+  await page.getByRole("link", { name: "New agent" }).first().click();
   await expect(
     page.getByRole("heading", { name: "What should happen?" }),
   ).toBeVisible();
@@ -1848,12 +1852,12 @@ test("runs a workflow, which notes what it found where it can't email", async ({
   );
 });
 
-test("records how much an ontology helped a workflow, as a hosted Foundry does", async ({
+test("records how much an ontology helped an agent, as a hosted Foundry does", async ({
   page,
 }) => {
   await configure({ agentStepMs: 40, automationStepMs: 100, loadStepMs: 100 });
   await uploadAndLoadContract(page);
-  await page.goto("/workflows/new?template=blank");
+  await page.goto("/agents/new?template=blank");
   await page.getByRole("textbox", { name: "Name" }).fill("Invoice check");
   await page.getByRole("button", { name: "Add step" }).click();
   await page.getByRole("menuitem", { name: "Ask Founder" }).click();
@@ -1879,6 +1883,6 @@ test("records how much an ontology helped a workflow, as a hosted Foundry does",
     .getByRole("link", { name: "Customer contracts: its run" })
     .click();
   await expect(
-    page.getByRole("note").filter({ hasText: "Made by the workflow" }),
+    page.getByRole("note").filter({ hasText: "Made by the Foundry agent" }),
   ).toContainText("Invoice check");
 });

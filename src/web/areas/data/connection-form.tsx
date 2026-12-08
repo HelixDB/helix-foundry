@@ -80,7 +80,7 @@ import {
 //
 // Slack, where the kind carries its setup (`slack`, hosted with
 // foundry.slack.feed on), opens on a choice: Helix's Slack app, through the
-// workspace's install of it (Settings › Slack), or the customer's own app's
+// workspace's install of it (Connectors › Slack), or the customer's own app's
 // token, which reads its full history at once. The app side has no test:
 // it adds the app (or adds it again for what it lacks), or names the
 // connection that reads the Slack workspace already, else binds once an
@@ -183,7 +183,7 @@ export function ConnectionForm({
   // Editing this connector rather than creating one.
   connector?: Connector;
   // Opened to enter another key: the credential field takes the focus as
-  // the dialog opens (the Data area's Modal focuses data-autofocus).
+  // the dialog opens (the kit's Dialog focuses data-autofocus).
   focusCredential?: boolean;
   // A new Microsoft 365 connection starts with Teams on (the picker's
   // Microsoft Teams card, /data?add=teams).
@@ -272,7 +272,7 @@ export function ConnectionForm({
   const [installing, setInstalling] = useState(false),
     [installError, setInstallError] = useState("");
   // Adding the app (again) leaves for Slack, which comes back here: the
-  // form (Add data's Slack) or the connection's page.
+  // form (Slack's form page) or the connection's page.
   const addToSlack = async () => {
     setInstalling(true);
     setInstallError("");
@@ -694,7 +694,7 @@ export function ConnectionForm({
                     ) : (
                       <p className="muted small">
                         An owner or admin of this workspace adds it from
-                        Settings › Slack.
+                        Connectors › Slack.
                       </p>
                     )}
                     {installError && (
@@ -709,7 +709,7 @@ export function ConnectionForm({
             {slackApp && step?.kind === "ready" && (
               <p className="span2 small">
                 Reads <strong>{step.team}</strong> through Helix Foundry, the
-                app added in Settings › Slack.
+                app added in Connectors › Slack.
                 {editing &&
                   !storedApp &&
                   " Your token keeps syncing until Helix Foundry has read the history."}

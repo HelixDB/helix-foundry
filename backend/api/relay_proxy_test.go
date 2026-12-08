@@ -557,7 +557,7 @@ func TestStartAndFinishRelayedInstall(t *testing.T) {
 	r.slackStore.refusal = foundrystore.ErrNotFound
 	_, err = f.s.FinishFoundrySlackInstall(as("user-1"), &foundryv1.FinishFoundrySlackInstallRequest{Answer: finishCode("c"), State: authorize.Query().Get("state")})
 	assert.Equal(t, "FOUNDRY_RELAY_LINK_REVOKED", reasonOf(err))
-	assert.Equal(t, link.ReturnTo(), returnToOf(t, err), "back to the install's own Settings › Slack")
+	assert.Equal(t, link.ReturnTo(), returnToOf(t, err), "back to the install's own Connectors › Slack")
 	r.slackStore.refusal = nil
 
 	// Cancelled on Slack's page: the state is spent, Slack isn't asked, and

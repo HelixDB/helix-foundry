@@ -38,7 +38,7 @@ import (
 // its hx_rl_ token. Its installs are hosted installs of Helix's app serving
 // the link's local workspaces (model.SlackServesRelay): ReceiveSlackRequest
 // queues their requests as deliveries, never as intake, and Helix runs no
-// bot for them. The site's Settings › Slack lists and revokes the links.
+// bot for them. The site's Connectors › Slack lists and revokes the links.
 
 const (
 	// relayCodeTTL is how long a link's code waits to be redeemed: the
@@ -128,7 +128,7 @@ func (s *Service) ValidateFoundryRelayToken(ctx context.Context, req *foundryv1.
 
 // AuthorizeFoundryRelayLink authorizes an owner or admin's link of a
 // standalone install to their workspace: a one-time code for relayCodeTTL,
-// bound to the install's PKCE challenge, its loopback Settings › Slack and
+// bound to the install's PKCE challenge, its loopback Connectors › Slack and
 // its name, handed back there with the install's own state.
 func (s *Service) AuthorizeFoundryRelayLink(ctx context.Context, req *foundryv1.AuthorizeFoundryRelayLinkRequest) (
 	*foundryv1.AuthorizeFoundryRelayLinkResponse, error) {
@@ -369,7 +369,7 @@ func (s *Service) leaseRelay(ctx context.Context, linkID string, wait, poll time
 // StartFoundryRelaySlackInstall starts an install of Helix's app for one of
 // a linked install's workspaces, as the member who linked it, still an
 // owner or admin: its OAuth state, bound to the link and the local
-// workspace, returns to the link's own Settings › Slack once the site
+// workspace, returns to the link's own Connectors › Slack once the site
 // finishes it.
 func (s *Service) StartFoundryRelaySlackInstall(ctx context.Context, req *foundryv1.StartFoundryRelaySlackInstallRequest) (
 	*foundryv1.StartFoundryRelaySlackInstallResponse, error) {
@@ -382,7 +382,7 @@ func (s *Service) StartFoundryRelaySlackInstall(ctx context.Context, req *foundr
 	case !localWorkspacePattern.MatchString(lws):
 		return nil, status.Error(codes.InvalidArgument, "local_workspace_id is the install's workspace id")
 	case req.GetReturnTo() != link.ReturnTo():
-		return nil, status.Errorf(codes.InvalidArgument, "return_to is the linked install's Settings › Slack, %s", link.ReturnTo())
+		return nil, status.Errorf(codes.InvalidArgument, "return_to is the linked install's Connectors › Slack, %s", link.ReturnTo())
 	}
 	ws := link.WorkspaceID
 	if err := s.requireSlackManager(ctx, ws, link.CreatedByUserID); err != nil {

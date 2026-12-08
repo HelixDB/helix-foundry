@@ -67,7 +67,7 @@ type RelayLink struct {
 }
 
 // ReturnTo is where Slack's answer to an install the link started goes
-// back to: its origin's Settings › Slack, and nowhere else.
+// back to: its origin's Connectors › Slack, and nowhere else.
 func (l RelayLink) ReturnTo() string { return l.RedirectOrigin + RelaySettingsPath }
 
 // RelayCode is a one-time code the site gave the owner's browser for one
@@ -79,7 +79,7 @@ type RelayCode struct {
 	UserID      string
 	// CodeChallenge is the verifier's S256 challenge (RelayCodeChallenge).
 	CodeChallenge string
-	// RedirectURI is a loopback Settings › Slack (ParseRelayRedirect).
+	// RedirectURI is a loopback Connectors › Slack (ParseRelayRedirect).
 	RedirectURI string
 	// Name is the install's, which the link takes.
 	Name      string
@@ -106,7 +106,7 @@ func (c *RelayCode) Validate() error {
 }
 
 // ParseRelayRedirect reads a link's redirect URI, which must be a local
-// install's Settings › Slack on this computer:
+// install's Connectors › Slack on this computer:
 // http://localhost[:port]/settings/slack or http://127.0.0.1[:port]/settings/slack,
 // nothing else in it. It returns its origin.
 func ParseRelayRedirect(uri string) (origin string, err error) {

@@ -3,8 +3,8 @@ import type { Page } from "@playwright/test";
 import {
   choose,
   csrfToken,
-  dataTree,
   expect,
+  explorer,
   file,
   finishCompany,
   mock,
@@ -65,18 +65,19 @@ async function addReplica(page: Page) {
     data: {},
   });
   expect(sync.status()).toBe(200);
+  await page.goto("/data/databases");
   await expect(
-    dataTree(page).getByRole("treeitem", { name: "Billing replica, Synced" }),
-  ).toBeVisible({ timeout: 20_000 });
+    page
+      .getByRole("grid", { name: "Connections" })
+      .getByRole("row")
+      .filter({ hasText: "Billing replica" }),
+  ).toContainText("Synced", { timeout: 20_000 });
 }
 
 /** A second document set, with a document, for Generate's documents. */
 async function boardMinutes(page: Page) {
-  await dataTree(page)
-    .getByRole("treeitem", { name: "Documents", exact: true })
-    .getByRole("button", { name: "New set" })
-    .first()
-    .click();
+  await page.goto("/data/documents");
+  await explorer(page).getByRole("button", { name: "New set" }).click();
   const create = page.getByRole("dialog", { name: "New document set" });
   await create.getByLabel("Name").fill("Board minutes");
   await create.getByRole("button", { name: "Create set" }).click();

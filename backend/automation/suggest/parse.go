@@ -11,7 +11,7 @@ import (
 const ToolName = "suggest_for_founder"
 
 // ToolDescription says what ToolName records.
-const ToolDescription = "Records the suggestions for this ontology: 2 questions, 2 dashboards, 2 changes to the ontology and 4 workflows. Call it once."
+const ToolDescription = "Records the suggestions for this ontology: 2 questions, 2 dashboards, 2 changes to the ontology and 4 agents (the workflows field). Call it once."
 
 // fields are the tool input's field of each kind, in Kinds' order.
 var fields = map[Kind]string{Question: "questions", Dashboard: "dashboards", Ontology: "ontologies", Workflow: "workflows"}
@@ -21,7 +21,7 @@ var fieldDescriptions = map[Kind]string{
 	Question:  "Questions for the ontology's data, which Founder answers with citations.",
 	Dashboard: `Dashboards Founder makes, each prompt starting like "Build me a dashboard of".`,
 	Ontology:  `Changes that make the ontology more useful, each prompt starting "Draft a new version".`,
-	Workflow:  "Workflows that run by themselves, each prompt saying when it starts and what it does.",
+	Workflow:  "Agents that run by themselves, each prompt saying when it starts and what it does.",
 }
 
 // ToolSchema is ToolName's input: each kind's field (questions, dashboards,

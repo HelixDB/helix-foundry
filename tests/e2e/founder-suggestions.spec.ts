@@ -2,13 +2,13 @@ import type { Page } from "@playwright/test";
 import { expect, mock, signIn, test } from "./support/mock";
 
 // Founder's new chat's suggestions (founder-suggestions.tsx): under the
-// composer, a tab per kind (Questions, Dashboards, Ontologies, Workflows)
+// composer, a tab per kind (Questions, Dashboards, Ontologies, Agents)
 // and the chosen kind's 2 cards, written for the page's ontology. A card
 // previews its prompt as the composer's placeholder while hovered, fills
 // the composer when clicked (caret at the end, nothing sent), and the kind
 // chosen is kept per browser.
 
-const KINDS = ["Questions", "Dashboards", "Ontologies", "Workflows"];
+const KINDS = ["Questions", "Dashboards", "Ontologies", "Agents"];
 const PLACEHOLDER = "Ask about Renewals, or ask Founder to do something…";
 const kindsOf = (page: Page) =>
   page.getByRole("tablist", { name: "Suggestions" });
@@ -64,12 +64,12 @@ test("a new chat suggests 2 cards of each kind, which preview and fill the compo
   await expect(tab("Dashboards")).toBeFocused();
   await expect(tab("Dashboards")).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("End");
-  await expect(tab("Workflows")).toHaveAttribute("aria-selected", "true");
+  await expect(tab("Agents")).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Home");
   await expect(tab("Questions")).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("ArrowLeft");
-  await expect(tab("Workflows")).toHaveAttribute("aria-selected", "true");
-  await expect(tab("Workflows")).toBeFocused();
+  await expect(tab("Agents")).toHaveAttribute("aria-selected", "true");
+  await expect(tab("Agents")).toBeFocused();
 
   // Hovered, a card's prompt is the empty composer's placeholder.
   await tab("Dashboards").click();
@@ -108,7 +108,7 @@ test("a new chat suggests 2 cards of each kind, which preview and fill the compo
   ).toHaveCount(2);
 });
 
-test("without workflows, a new chat offers no Workflows, and a stored Workflows falls back to Questions", async ({
+test("without agents, a new chat offers no Agents, and a stored Agents falls back to Questions", async ({
   page,
 }) => {
   await mock.configure({

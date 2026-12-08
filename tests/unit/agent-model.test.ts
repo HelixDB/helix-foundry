@@ -13,9 +13,11 @@ import {
   answerBlocks,
   autoState,
   cardState,
+  conversationTurns,
   helperAccount,
   isAgentOperation,
   madeDashboard,
+  messageQueue,
   pageContext,
   parseAgentEvent,
   planName,
@@ -23,6 +25,8 @@ import {
   payloadText,
   pretty,
   questionOf,
+  railCount,
+  railItems,
   stepLabel,
   stepTime,
   turnCopy,
@@ -32,6 +36,7 @@ import {
   textParts,
   threadKey,
   threadRuntime,
+  unseenSent,
   type AgentBlock,
   type AgentQuestionRef,
   type AgentStep,
@@ -75,9 +80,9 @@ describe("pageContext", () => {
     ["/ask/ont_1", "?load=a%20b", { ontologyId: "ont_1" }],
     // A dashboard, which takes no load.
     ["/dashboards/dash_1", "?load=load_1", { dashboardId: "dash_1" }],
-    // The page that starts a new workflow, its conversation or a draft.
-    ["/workflows/new", "", { newAutomation: true }],
-    ["/workflows/new", "?template=blank", { newAutomation: true }],
+    // The page that starts a new agent, its conversation or a draft.
+    ["/agents/new", "", { newAutomation: true }],
+    ["/agents/new", "?template=blank", { newAutomation: true }],
   ])("%s%s names %j", (path, search, context) => {
     expect(pageContext(path, search)).toEqual(context);
   });
@@ -96,10 +101,11 @@ describe("pageContext", () => {
     ["/dashboards"],
     ["/dashboards/dash_1/edit"],
     ["/dashboards/has space"],
-    ["/workflows"],
-    ["/workflows/aut_1"],
-    ["/workflows/new/x"],
-    // Before automations became workflows.
+    ["/agents"],
+    ["/agents/aut_1"],
+    ["/agents/new/x"],
+    // Before the section was Agents.
+    ["/workflows/new"],
     ["/automations/new"],
   ])("%s names nothing", (path) => {
     expect(pageContext(path, "?load=load_1")).toBeNull();
@@ -108,7 +114,7 @@ describe("pageContext", () => {
   // A suggestion's ontology: Founder is told which ontology it was written
   // for where the page names none.
   it.each([
-    ["/workflows/new", "", { newAutomation: true, ontologyId: "ont_2" }],
+    ["/agents/new", "", { newAutomation: true, ontologyId: "ont_2" }],
     ["/data", "", { ontologyId: "ont_2" }],
     // The page's own ontology, and its load, stay.
     ["/ask/ont_1", "?load=load_4", { ontologyId: "ont_1", loadId: "load_4" }],
@@ -120,10 +126,10 @@ describe("pageContext", () => {
   });
 
   it("leaves out a suggestion's malformed or empty ontology", () => {
-    expect(pageContext("/workflows/new", "", "has space")).toEqual({
+    expect(pageContext("/agents/new", "", "has space")).toEqual({
       newAutomation: true,
     });
-    expect(pageContext("/workflows/new", "", "")).toEqual({
+    expect(pageContext("/agents/new", "", "")).toEqual({
       newAutomation: true,
     });
     expect(pageContext("/data", "", "x".repeat(129))).toBeNull();
@@ -154,16 +160,23 @@ describe("inAppPath", () => {
     ["/explore/ont_1/entities/e_1", "/explore/ont_1/entities/e_1"],
     ["/ask/ont_1?load=bad%20id", "/ask/ont_1"],
     ["/ask", "/ask"],
-    ["/data?add=postgres&workspace=ws_9", "/data?add=postgres"],
+    ["/data?add=postgres&workspace=ws_9", "/data/new/postgres"],
     ["/data?add=1", "/data"],
+    ["/data/new/stripe?sign_in=s", "/data/new/stripe"],
+    ["/data/databases", "/data/databases"],
+    ["/data/documents", "/data/documents"],
     ["/data/documents/d_1", "/data/documents/d_1"],
     ["/data/connections/c_1?add=postgres", "/data/connections/c_1"],
     ["/settings/ai", "/settings/ai"],
     ["/dashboards", "/dashboards"],
     ["/dashboards/dash_1?load=l_1", "/dashboards/dash_1"],
-    ["/workflows", "/workflows"],
-    ["/workflows/aut_1", "/workflows/aut_1"],
-    ["/workflows/aut_1/runs/run_2?x=1", "/workflows/aut_1/runs/run_2"],
+    ["/agents", "/agents"],
+    ["/agents/aut_1", "/agents/aut_1"],
+    ["/agents/aut_1/runs/run_2?x=1", "/agents/aut_1/runs/run_2"],
+    // Agents' names before the rename, which older threads hold.
+    ["/workflows/aut_1?workspace=ws_9", "/agents/aut_1"],
+    ["/automations/aut_1/runs/run_2", "/agents/aut_1/runs/run_2"],
+    ["/workflows", "/agents"],
     ["/ontology/ont_1/usage", "/ontology/ont_1/usage"],
     ["/ontology/ont_1/usage/wf_1?tab=runs", "/ontology/ont_1/usage/wf_1"],
     [
@@ -181,9 +194,10 @@ describe("inAppPath", () => {
     "/papi/v1/whoami",
     "/settings/secrets",
     "/dashboards/dash_1/x",
+    "/agents/new",
+    "/agents/aut_1/edit",
     "/workflows/new",
-    "/workflows/aut_1/edit",
-    "/automations/aut_1",
+    "/automations/aut_1/edit",
     "/ontology/ont_1/workflows",
     "/ontology/ont_1/usage/wf_1/x",
     "/share/hxd_token",
@@ -1283,6 +1297,92 @@ describe("tools", () => {
     expect(answerBlocks([]).size).toBe(0);
   });
 
+  it("puts each question on the rail in place of the first step naming it", () => {
+    const step = (id: string, name: string, q: string): AgentStep => ({
+      ...returned(name, { ontology_id: "ont_1" }, { id: q }),
+      id,
+    });
+    const list: AgentStep = {
+      id: "l",
+      name: "helix_foundry_list_ontologies",
+      input: {},
+    };
+    const items = railItems([
+      list,
+      step("a", "helix_foundry_ask", "q_1"),
+      step("b", "helix_foundry_get_question", "q_1"),
+      step("c", "helix_foundry_ask", "q_2"),
+      step("d", "helix_foundry_get_load", "load_1"),
+    ]);
+    expect(
+      items.map((i) =>
+        i.kind === "question"
+          ? `${i.step.id}:${i.question.questionId}`
+          : i.step.id,
+      ),
+    ).toEqual(["l", "a:q_1", "c:q_2", "d"]);
+    // The same question id of another ontology is another question.
+    const other = {
+      ...returned("helix_foundry_ask", { ontology_id: "ont_2" }, { id: "q_1" }),
+      id: "e",
+    };
+    expect(
+      railItems([step("a", "helix_foundry_ask", "q_1"), other]),
+    ).toHaveLength(2);
+    // A failed or running ask is a step like any other.
+    expect(
+      railItems([
+        { id: "f", name: "helix_foundry_ask", input: { ontology_id: "ont_1" } },
+      ]),
+    ).toEqual([
+      {
+        kind: "step",
+        step: {
+          id: "f",
+          name: "helix_foundry_ask",
+          input: { ontology_id: "ont_1" },
+        },
+      },
+    ]);
+    expect(railItems([])).toEqual([]);
+  });
+
+  it("counts a question's own steps in place of its ask, one until they are read", () => {
+    const items = railItems([
+      { id: "l", name: "helix_foundry_list_ontologies", input: {} },
+      {
+        ...returned(
+          "helix_foundry_ask",
+          { ontology_id: "ont_1" },
+          { id: "q_1" },
+        ),
+        id: "a",
+      },
+      {
+        ...returned(
+          "helix_foundry_ask",
+          { ontology_id: "ont_1" },
+          { id: "q_2" },
+        ),
+        id: "b",
+      },
+    ]);
+    expect(railCount(items, new Map())).toBe(3);
+    expect(railCount(items, new Map([["q_1", 6]]))).toBe(8);
+    expect(
+      railCount(
+        items,
+        new Map([
+          ["q_1", 6],
+          ["q_2", 4],
+        ]),
+      ),
+    ).toBe(11);
+    // A question with no steps yet still counts its ask.
+    expect(railCount(items, new Map([["q_1", 0]]))).toBe(3);
+    expect(railCount([], new Map([["q_1", 6]]))).toBe(0);
+  });
+
   it("shows JSON indented and text as it is", () => {
     expect(pretty({ a: 1 })).toBe('{\n  "a": 1\n}');
     expect(pretty("plain")).toBe("plain");
@@ -1916,5 +2016,121 @@ describe("promptHeight", () => {
   });
   it("takes one row as both bounds", () => {
     expect(at(500, 1, 1)).toEqual({ height: 36, scrolls: true });
+  });
+});
+
+describe("the composer's queue", () => {
+  const turns = [
+    { id: "t1", status: "done" as const, text: "Hi" },
+    { id: "t2", status: "running" as const, text: "Next" },
+    { id: "t3", status: "held" as const, text: "Then this" },
+    { id: "t4", status: "cancelled" as const, text: "Removed" },
+    { id: "t5", status: "held" as const },
+  ];
+
+  it("keeps held turns and messages removed from the queue out of the conversation", () => {
+    const at = (s: number) => `2026-12-07T10:00:${String(s).padStart(2, "0")}Z`;
+    const thread = [
+      {
+        id: "a",
+        status: "done" as const,
+        createdAt: at(0),
+        finishedAt: at(10),
+      },
+      // Sent while a was going, removed: no turn of the conversation.
+      {
+        id: "b",
+        status: "cancelled" as const,
+        createdAt: at(5),
+        finishedAt: at(6),
+      },
+      // Sent once the thread was free, stopped before it started: it shows.
+      {
+        id: "c",
+        status: "cancelled" as const,
+        createdAt: at(10),
+        finishedAt: at(11),
+      },
+      {
+        id: "d",
+        status: "running" as const,
+        createdAt: at(20),
+        startedAt: at(21),
+      },
+      // Sent while d runs (it hasn't finished), then removed.
+      {
+        id: "e",
+        status: "cancelled" as const,
+        createdAt: at(25),
+        finishedAt: at(26),
+      },
+      { id: "f", status: "held" as const, createdAt: at(27) },
+      // Stopped once it had started: it shows, saying so.
+      {
+        id: "g",
+        status: "cancelled" as const,
+        createdAt: at(30),
+        startedAt: at(31),
+      },
+      // No times to read: shown.
+      { id: "h", status: "cancelled" as const },
+    ];
+    expect(conversationTurns(thread).map((t) => t.id)).toEqual([
+      "a",
+      "c",
+      "d",
+      "g",
+      "h",
+    ]);
+    expect(conversationTurns([])).toEqual([]);
+  });
+
+  it("drops what the thread's turns show, whatever their status, and other threads' messages", () => {
+    const sent = [
+      { threadId: "th", token: "a", text: "Then this", turnId: "t3" },
+      { threadId: "th", token: "b", text: "Next", turnId: "t2" },
+      { threadId: "th", token: "c", text: "On its way", turnId: "t9" },
+      { threadId: "th", token: "d", text: "Not answered yet" },
+      { threadId: "other", token: "e", text: "Elsewhere" },
+    ];
+    expect(unseenSent(sent, "th", turns).map((s) => s.token)).toEqual([
+      "c",
+      "d",
+    ]);
+    // Before the thread is read, nothing of it is seen.
+    expect(unseenSent(sent, "th", undefined)).toHaveLength(4);
+    expect(unseenSent([], "th", turns)).toEqual([]);
+  });
+
+  it("takes a held turn with a send's text for it until the send comes back, one turn a send", () => {
+    const held = [
+      { id: "t1", status: "held" as const, text: "Again" },
+      { id: "t2", status: "held" as const, text: "Again" },
+      { id: "t3", status: "held" as const, text: "Mine" },
+    ];
+    const sent = [
+      // Its send came back: it names its turn, which no other stands for.
+      { threadId: "th", token: "a", text: "Mine", turnId: "t3" },
+      { threadId: "th", token: "b", text: "Again" },
+      { threadId: "th", token: "c", text: "Again" },
+      { threadId: "th", token: "d", text: "Again" },
+      { threadId: "th", token: "e", text: "Mine" },
+    ];
+    expect(unseenSent(sent, "th", held).map((s) => s.token)).toEqual([
+      "d",
+      "e",
+    ]);
+  });
+
+  it("lists held turns oldest first, then the messages on their way", () => {
+    expect(
+      messageQueue(turns, [{ threadId: "th", token: "c", text: "On its way" }]),
+    ).toEqual([
+      { kind: "held", key: "t3", turnId: "t3", text: "Then this" },
+      { kind: "held", key: "t5", turnId: "t5", text: "" },
+      { kind: "sending", key: "c", text: "On its way" },
+    ]);
+    expect(messageQueue(undefined, [])).toEqual([]);
+    expect(messageQueue(turns.slice(0, 2), [])).toEqual([]);
   });
 });

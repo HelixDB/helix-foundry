@@ -13,6 +13,7 @@ export function ChoiceCard({
   icon,
   checked,
   disabled,
+  className,
   onChange,
 }: {
   name: string;
@@ -21,11 +22,12 @@ export function ChoiceCard({
   icon: ReactNode;
   checked: boolean;
   disabled?: boolean;
+  className?: string;
   onChange: () => void;
 }) {
   const descriptionId = useId();
   return (
-    <label className={cx("choice-card", checked && "selected")}>
+    <label className={cx("choice-card", checked && "selected", className)}>
       <span className="choice-card-icon" aria-hidden="true">
         {icon}
       </span>

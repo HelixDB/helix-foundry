@@ -58,7 +58,7 @@ describe("Founder's dock from a compose", () => {
   });
 });
 
-// A suggestion picked on the new workflow's page: its chip says the
+// A suggestion picked on the new agent's page: its chip says the
 // ontology it was written for, which the message's page context names
 // (pageContext's `about`, agent-model.test.ts).
 function composer(about?: string) {
@@ -75,7 +75,7 @@ function composer(about?: string) {
         { value: WORKSPACE },
         createElement(
           MemoryRouter,
-          { initialEntries: ["/workflows/new"] },
+          { initialEntries: ["/agents/new"] },
           createElement(Composer, {
             threadId: "",
             runtime: "api",
@@ -91,15 +91,13 @@ function composer(about?: string) {
 }
 
 describe("Founder's composer with a suggestion's ontology", () => {
-  it("names the ontology on the new workflow's chip", () => {
-    expect(composer("ont_1")).toContain(
-      "Making a new workflow for Sales graph",
-    );
+  it("names the ontology on the new agent's chip", () => {
+    expect(composer("ont_1")).toContain("Making a new agent for Sales graph");
   });
 
   it("names none without one", () => {
     const html = composer();
-    expect(html).toContain("Making a new workflow");
-    expect(html).not.toContain("Making a new workflow for");
+    expect(html).toContain("Making a new agent");
+    expect(html).not.toContain("Making a new agent for");
   });
 });

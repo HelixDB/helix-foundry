@@ -16,16 +16,17 @@ import {
   Search,
   Sparkles,
   Sun,
+  Type,
   type LucideIcon,
 } from "lucide-react";
 import { useWorkspace, type ShellWorkspace } from "../ui";
 import { cx, useMedia } from "../kit";
-import { PICKER_OPENED } from "../areas/data/paths";
 import { paths } from "../paths";
 import { useShell } from "./context";
 import { linkedSections, paletteSources } from "./nav";
 import { readRecents, recordRecent, sectionIcon } from "./recents";
 import { shortcutKeys } from "./shortcut";
+import { fontOptions, useFont } from "./font";
 import { themeOptions, useTheme } from "./theme";
 
 const themeIcons = { system: Monitor, light: Sun, dark: Moon };
@@ -67,6 +68,7 @@ export function CommandPalette({
     navigate = useNavigate(),
     { pathname } = useLocation(),
     [theme, setTheme] = useTheme(),
+    [font, setFont] = useFont(),
     small = useMedia("(max-width: 800px)"),
     { assistant } = useShell();
   const [query, setQuery] = useState(initialQuery),
@@ -150,11 +152,11 @@ export function CommandPalette({
             {
               key: "action:add-data",
               group: "Actions",
-              title: "Add data",
+              title: "New connector",
               subtitle: "Connect a database or an app",
               terms: "add data connect source connection",
               icon: Plus,
-              run: go(paths.connections(true), PICKER_OPENED),
+              run: go(paths.newConnector()),
             },
             ...(LOCAL
               ? []
@@ -168,7 +170,7 @@ export function CommandPalette({
                       : "Send pieces of data from your agent",
                     terms: "new api source event agent pieces send mcp json",
                     icon: Braces,
-                    run: go(paths.connections("events"), PICKER_OPENED),
+                    run: go(paths.newConnector("events")),
                   },
                 ]),
             {
@@ -198,6 +200,21 @@ export function CommandPalette({
           icon: themeIcons[t.value],
           run: () => {
             setTheme(t.value);
+            onClose();
+          },
+        })),
+      // The font not in use (Settings › Appearance).
+      ...fontOptions
+        .filter((f) => f.value !== font)
+        .map((f) => ({
+          key: "action:font:" + f.value,
+          group: "Actions",
+          title: `Use the ${f.label} font`,
+          subtitle: "Font",
+          terms: `font typeface appearance text ${f.label.toLowerCase()}`,
+          icon: Type,
+          run: () => {
+            setFont(f.value);
             onClose();
           },
         })),
@@ -263,6 +280,7 @@ export function CommandPalette({
     query,
     results.map((r) => r.dataUpdatedAt).join(),
     theme,
+    font,
     role,
     assistant,
   ]);
