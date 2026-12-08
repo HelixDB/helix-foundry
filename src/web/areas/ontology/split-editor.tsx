@@ -289,7 +289,14 @@ export function SplitEditor({
                   ? `An ontology has at most ${subgraphs.MAX_SUBGRAPHS} subgraphs.`
                   : undefined
               }
-              onClick={() => dispatch({ kind: "add" })}
+              onClick={() => {
+                const next = reduce(current, { kind: "add" });
+                if (next === current) return;
+                setDraft(next);
+                // Its name is the first thing asked of it.
+                const { id } = next.subgraphs.at(-1)!;
+                requestAnimationFrame(() => focus(`on-split-name-${id}`));
+              }}
             >
               New subgraph
             </Button>
