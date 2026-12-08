@@ -652,6 +652,12 @@ type GraphConfig struct {
 	// attempt with no renewal for Lease less HelixTimeoutSecs stops writing,
 	// so it must be at least twice HelixTimeoutSecs.
 	Lease time.Duration `koanf:"lease"`
+	// Concurrency is how many jobs one worker runs at once, of different
+	// ontologies; its sidecar's --max-concurrent-turns leaves room for them
+	// beside the drafts, and its work volume holds Concurrency times
+	// Agent.MaxWorkBytes. A deployment that runs a worker per pod keeps 1 and
+	// runs more jobs with more replicas.
+	Concurrency int `koanf:"concurrency"`
 	// Timeout bounds one attempt: downloads, Ingest and Extract.
 	Timeout time.Duration `koanf:"timeout"`
 	// MaxAttempts caps a job's attempts at a failure a retry may fix; the
@@ -1323,8 +1329,9 @@ type GraphAgentConfig struct {
 	// WorkDir is the volume the worker shares with the sidecar, which serves
 	// it read-only as --files-root.
 	WorkDir string `koanf:"work_dir"`
-	// MaxWorkBytes caps the snapshots one load unpacks into WorkDir; it stays
-	// below the volume's size.
+	// MaxWorkBytes caps the snapshots one load unpacks into WorkDir, and
+	// what the worker's snapshot cache keeps of files no load uses; the
+	// volume holds Concurrency times it.
 	MaxWorkBytes int64 `koanf:"max_work_bytes"`
 }
 
@@ -1586,9 +1593,16 @@ type SyncConfig struct {
 	// Lease is how long a claimed sync stays owned without a renewal.
 	Lease time.Duration `koanf:"lease"`
 	// Timeout bounds one attempt.
-	Timeout         time.Duration `koanf:"timeout"`
-	MaxAttempts     int           `koanf:"max_attempts"`
-	MaxRowsPerTable int64         `koanf:"max_rows_per_table"`
+	Timeout time.Duration `koanf:"timeout"`
+	// Concurrency is how many syncs one worker runs at once; its scratch
+	// volume holds that many syncs' downloads and snapshot files.
+	Concurrency int `koanf:"concurrency"`
+	// MaxRunningPerWorkspace is how many syncs of one workspace run at once
+	// across the workers, in each of two classes (event sources' syncs, and
+	// the rest), so a workspace with many connectors can't hold every worker.
+	MaxRunningPerWorkspace int   `koanf:"max_running_per_workspace"`
+	MaxAttempts            int   `koanf:"max_attempts"`
+	MaxRowsPerTable        int64 `koanf:"max_rows_per_table"`
 	// MaxTableBytes caps one table's snapshot, uncompressed, for every kind.
 	// At most MaxSnapshotBytes, so its gzip stays under S3's 5 GiB single PUT.
 	MaxTableBytes int64 `koanf:"max_table_bytes"`
@@ -2341,6 +2355,8 @@ func (c *Config) validateRoles(roles Roles) error {
 			return fmt.Errorf("foundry.connectors keys must be set when 'foundry-sync-worker' is in tasks")
 		case s.PollInterval <= 0 || s.Lease <= 0 || s.Timeout <= 0 || s.MaxAttempts < 1 || s.MaxRowsPerTable < 1:
 			return fmt.Errorf("foundry.sync poll_interval, lease, timeout, max_attempts and max_rows_per_table must be positive")
+		case s.Concurrency < 1 || s.MaxRunningPerWorkspace < 1:
+			return fmt.Errorf("foundry.sync concurrency and max_running_per_workspace must be positive")
 		case s.SchedulePoll <= 0 || s.ScheduleBatch < 1 || s.RefreshPoll <= 0 || s.ReplacedSnapshotGrace <= 0 || s.ChangeRetention <= 0:
 			return fmt.Errorf("foundry.sync schedule_poll, schedule_batch, refresh_poll, replaced_snapshot_grace and change_retention must be positive")
 		}
@@ -2393,8 +2409,8 @@ func (c *Config) validateRoles(roles Roles) error {
 			return fmt.Errorf("foundry.graph.agent.addr must be a loopback address, not %q: model keys reach the agent in plaintext", g.Agent.Addr)
 		case g.Agent.MaxWorkBytes <= 0:
 			return fmt.Errorf("foundry.graph.agent.max_work_bytes must be positive")
-		case g.PollInterval <= 0 || g.Lease <= 0 || g.Timeout <= 0 || g.MaxAttempts < 1 || g.ShutdownDrain <= 0:
-			return fmt.Errorf("foundry.graph poll_interval, lease, timeout, max_attempts and shutdown_drain must be positive")
+		case g.PollInterval <= 0 || g.Lease <= 0 || g.Concurrency < 1 || g.Timeout <= 0 || g.MaxAttempts < 1 || g.ShutdownDrain <= 0:
+			return fmt.Errorf("foundry.graph poll_interval, lease, concurrency, timeout, max_attempts and shutdown_drain must be positive")
 		case g.HelixTimeoutSecs < 1 || g.ChunkRows < 1 || g.DocumentsInFlight < 1:
 			return fmt.Errorf("foundry.graph helix_timeout_secs, chunk_rows and documents_in_flight must be positive")
 		case g.Lease < 2*time.Duration(g.HelixTimeoutSecs)*time.Second:
@@ -2535,20 +2551,22 @@ func (c *Config) validateRoles(roles Roles) error {
 // environment over them.
 func Defaults() Config {
 	return Config{Foundry: Foundry{Sync: SyncConfig{
-		HTTP:                  ServiceHTTPConfig{Listen: ":8097"},
-		PollInterval:          5 * time.Second,
-		Lease:                 2 * time.Minute,
-		Timeout:               2 * time.Hour,
-		MaxAttempts:           3,
-		MaxRowsPerTable:       2_000_000,
-		MaxTableBytes:         2 << 30,
-		MaxSourceBytes:        2 << 30,
-		MaxConnectorBytes:     20 << 30,
-		SchedulePoll:          30 * time.Second,
-		ScheduleBatch:         100,
-		ReplacedSnapshotGrace: time.Hour,
-		ChangeRetention:       30 * 24 * time.Hour,
-		RefreshPoll:           30 * time.Second,
+		HTTP:                   ServiceHTTPConfig{Listen: ":8097"},
+		PollInterval:           5 * time.Second,
+		Lease:                  2 * time.Minute,
+		Timeout:                2 * time.Hour,
+		Concurrency:            1,
+		MaxRunningPerWorkspace: 1,
+		MaxAttempts:            3,
+		MaxRowsPerTable:        2_000_000,
+		MaxTableBytes:          2 << 30,
+		MaxSourceBytes:         2 << 30,
+		MaxConnectorBytes:      20 << 30,
+		SchedulePoll:           30 * time.Second,
+		ScheduleBatch:          100,
+		ReplacedSnapshotGrace:  time.Hour,
+		ChangeRetention:        30 * 24 * time.Hour,
+		RefreshPoll:            30 * time.Second,
 	}, Events: EventsConfig{
 		Endpoint: EventsEndpointConfig{
 			GRPC:         ServiceGRPCConfig{Listen: ":50069"},
@@ -2681,6 +2699,7 @@ func Defaults() Config {
 		HTTP:              ServiceHTTPConfig{Listen: ":8099"},
 		PollInterval:      5 * time.Second,
 		Lease:             2 * time.Minute,
+		Concurrency:       1,
 		Timeout:           2 * time.Hour,
 		MaxAttempts:       5,
 		RetryBackoff:      2 * time.Minute,

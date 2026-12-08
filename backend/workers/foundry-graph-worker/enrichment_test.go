@@ -590,6 +590,12 @@ func TestPeopleEnrichment(t *testing.T) {
 		if outcome := h.run(t, loadJob()); outcome.RetryAt == nil || h.store.step("job-1").Status != model.FoundryEnrichmentPreparing {
 			t.Fatalf("outcome = %+v, step %s", outcome, h.store.step("job-1").Status)
 		}
+		// Every one of its calls taken, it turned Clues away: tried again soon, the attempt given back.
+		h.agent.clues = func(string, agentv1.Agent_CluesServer) error { return status.Error(codes.ResourceExhausted, "busy") }
+		if outcome := h.run(t, loadJob()); outcome.RetryAt == nil || !outcome.Uncounted || !outcome.RetryAt.Equal(h.task.now().Add(busyRetry)) ||
+			h.store.step("job-1").Status != model.FoundryEnrichmentPreparing {
+			t.Fatalf("outcome = %+v, step %s", outcome, h.store.step("job-1").Status)
+		}
 		h.agent.clues = func(string, agentv1.Agent_CluesServer) error { return status.Error(codes.InvalidArgument, "refused") }
 		outcome := h.run(t, loadJob())
 		step := h.store.step("job-1")

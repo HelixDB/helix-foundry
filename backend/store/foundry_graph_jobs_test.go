@@ -888,6 +888,72 @@ func TestFoundryGraphJobQueue(t *testing.T) {
 		assert.Nil(t, cleared.IndexesPendingSince)
 	})
 
+	// A worker running jobs at once never starts one while another job of its
+	// ontology may still write the database: a delete a user's load cancelled
+	// writes until its attempt's lease ends. Another ontology's job goes meanwhile.
+	t.Run("waits for a cancelled job that may still write its ontology", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFoundryFixture(t, "Q13")
+		old := f.load(t, "L1")
+		f.loaded(t, "w1")
+		f.load(t, "L2")
+		f.loaded(t, "w1")
+		require.NoError(t, f.db.DeleteFoundryLoad(ctx, f.ontology.WorkspaceID, f.ontology.ID, old, id26("FN-D-Q13")))
+		del, err := f.db.ClaimFoundryGraphJob(ctx, "w1", time.Minute)
+		require.NoError(t, err)
+		require.Equal(t, id26("FN-D-Q13"), del.ID)
+		f.version(t, "L3")
+		require.NoError(t, f.db.CreateFoundryLoad(ctx, loadJob(f.ontology, "L3")), "a user's load cancels the running delete")
+		other := foundryFixture{db: f.db, ontology: sampleOntology(t, f.db, f.ontology.WorkspaceID, "Q13-other")}
+		otherLoad := other.load(t, "L4")
+
+		claimed, err := f.db.ClaimFoundryGraphJob(ctx, "w2", time.Minute)
+		require.NoError(t, err)
+		require.NotNil(t, claimed)
+		assert.Equal(t, otherLoad, claimed.ID, "another ontology's job is no conflict")
+		none, err := f.db.ClaimFoundryGraphJob(ctx, "w3", time.Minute)
+		require.NoError(t, err)
+		assert.Nil(t, none, "the load waits while the cancelled delete may still write")
+
+		_, err = testDB.Exec(`UPDATE foundry_load_jobs SET lease_until=NOW(6) - INTERVAL 1 SECOND WHERE id=?`, del.ID)
+		require.NoError(t, err)
+		claimed, err = f.db.ClaimFoundryGraphJob(ctx, "w3", time.Minute)
+		require.NoError(t, err)
+		require.NotNil(t, claimed, "the cancelled delete's lease ended")
+		assert.Equal(t, id26("FJ-L3"), claimed.ID)
+	})
+
+	// Workers claiming at once each get a job of their own, and never two of
+	// one ontology.
+	t.Run("hands each of several claimers its own job", func(t *testing.T) {
+		ctx := context.Background()
+		f := newFoundryFixture(t, "Q14")
+		want := map[string]bool{}
+		for i := range 4 {
+			o := foundryFixture{db: f.db, ontology: sampleOntology(t, f.db, f.ontology.WorkspaceID, fmt.Sprintf("Q14-%d", i))}
+			want[o.load(t, fmt.Sprintf("L%d", i))] = true
+		}
+		var wg sync.WaitGroup
+		got := make(chan string, 8)
+		for i := range 8 {
+			wg.Go(func() {
+				job, err := f.db.ClaimFoundryGraphJob(ctx, fmt.Sprintf("w%d", i), time.Minute)
+				assert.NoError(t, err)
+				if job != nil {
+					got <- job.ID
+				}
+			})
+		}
+		wg.Wait()
+		close(got)
+		claimed := map[string]bool{}
+		for id := range got {
+			assert.False(t, claimed[id], "%s claimed twice", id)
+			claimed[id] = true
+		}
+		assert.Equal(t, want, claimed)
+	})
+
 	// An outcome the provider can't act on is refused before anything is written.
 	t.Run("refuses an outcome it can't act on", func(t *testing.T) {
 		ctx := context.Background()

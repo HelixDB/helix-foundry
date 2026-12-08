@@ -124,13 +124,16 @@ type documentStore interface {
 // Permanent ends the job; Budget ends it as budget_exhausted; anything else
 // is retried with backoff, and an Uncounted one (the database still building
 // an index, its only cause) gives its attempt back until indexWait after the
-// job began. An Internal one (the agent's own error, gRPC INTERNAL) is
-// retried within ontologyagent.InternalAttempts attempts.
+// job began. A Busy one (the agent turned the call away before it started,
+// every one of its calls taken) did nothing: it gives its attempt back and
+// is retried after busyRetry. An Internal one (the agent's own error, gRPC
+// INTERNAL) is retried within ontologyagent.InternalAttempts attempts.
 type failure struct {
 	Message   string
 	Permanent bool
 	Budget    bool
 	Uncounted bool
+	Busy      bool
 	Internal  bool
 	// Model is a budget stop for the model: the workspace's own provider
 	// refused its key, account or models (ai.DocumentFailure), so every
@@ -257,6 +260,9 @@ const (
 	// away is tried again. Its proxy already sent each query again for a third
 	// of the Helix timeout; this only lets another gateway sync land.
 	startingRetry = 10 * time.Second
+	// busyRetry is how soon an attempt the agent turned away for being busy
+	// is tried again: a call of another job, or a draft, ends any moment.
+	busyRetry = 10 * time.Second
 )
 
 // starting reports whether, at now, the attempt met a database its gateway
@@ -640,14 +646,18 @@ func (r *runner) people(ctx context.Context, job *model.FoundryGraphJob, version
 	if err != nil {
 		return 0, &enrichment.LoadFailure{Err: err}
 	}
-	end, err := ontologyagent.ReadClues(ctx, r.agent.Clues, ontologyagent.CluesRequest{
+	streamed := false
+	clues := func(ctx context.Context, request []byte, onEvent func(json.RawMessage) error) (json.RawMessage, error) {
+		return r.agent.Clues(ctx, request, func(e json.RawMessage) error { streamed = true; return onEvent(e) })
+	}
+	end, err := ontologyagent.ReadClues(ctx, clues, ontologyagent.CluesRequest{
 		RequestID: job.ID + ":clues", Load: job.LoadID, OntologyTOML: def.OntologyTOML, MappingsTOML: def.MappingsTOML,
 		Sources: sources, MaxRequestBytes: graphproxy.MaxRequestBytes,
 	}, add)
 	if err != nil {
 		var f *failure
 		_, isCall := status.FromError(err)
-		if (isCall || errors.Is(err, ontologyagent.ErrNoResult)) && errors.As(callFailure("read the people to look up", err), &f) && !f.Permanent {
+		if (isCall || errors.Is(err, ontologyagent.ErrNoResult)) && errors.As(callFailure("read the people to look up", err, streamed), &f) && !f.Permanent {
 			return 0, &enrichment.LoadFailure{Err: f}
 		}
 		return 0, fmt.Errorf("clues: %w", err)
@@ -939,7 +949,9 @@ func (r *runner) callIngest(ctx context.Context, job *model.FoundryGraphJob, req
 		return ontologyagent.IngestResult{}, fmt.Errorf("encode ingest request: %w", err)
 	}
 	ingestStart := r.now()
+	streamed := false
 	raw, err := r.agent.Ingest(ctx, body, func(e json.RawMessage) error {
+		streamed = true
 		if name, _ := ontologyagent.EventName(e); name != "chunk" {
 			return nil
 		}
@@ -952,7 +964,7 @@ func (r *runner) callIngest(ctx context.Context, job *model.FoundryGraphJob, req
 	})
 	r.timeStep("ingest", ingestStart)
 	if err != nil {
-		return ontologyagent.IngestResult{}, callFailure("load the tables", err)
+		return ontologyagent.IngestResult{}, callFailure("load the tables", err, streamed)
 	}
 	a.results["ingest"] = raw
 	result, err := ontologyagent.DecodeIngestResult(raw)
@@ -1740,7 +1752,9 @@ func (r *runner) move(ctx context.Context, job *model.FoundryGraphJob, binding g
 	}
 	var folded *ontologyagent.FoldEvent
 	a.sentExtract, a.moveSent = true, true
+	streamed := false
 	raw, err := r.agent.Extract(ctx, body, resolved.Key, func(e json.RawMessage) error {
+		streamed = true
 		if name, _ := ontologyagent.EventName(e); name == "fold" {
 			folded = &ontologyagent.FoldEvent{}
 			if err := json.Unmarshal(e, folded); err != nil {
@@ -1750,7 +1764,7 @@ func (r *runner) move(ctx context.Context, job *model.FoundryGraphJob, binding g
 		return nil
 	})
 	if err != nil {
-		return false, callFailure("move the load to its new version", err)
+		return false, callFailure("move the load to its new version", err, streamed)
 	}
 	a.results["move"] = raw
 	if folded == nil {
@@ -2065,7 +2079,9 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def ontol
 	// From here the engine may change the load's reviews: its sweep at the
 	// run's end, the value decisions sent.
 	a.sentExtract = true
+	streamed := false
 	raw, err := r.agent.Extract(ctx, body, resolved.Key, func(e json.RawMessage) error {
+		streamed = true
 		switch name, _ := ontologyagent.EventName(e); name {
 		case "artifact":
 			r.saveArtifact(ctx, job, e, sent, artifacts)
@@ -2093,7 +2109,7 @@ func (r *runner) send(ctx context.Context, job *model.FoundryGraphJob, def ontol
 		return nil
 	})
 	if err != nil {
-		return false, callFailure("extract the documents", err)
+		return false, callFailure("extract the documents", err, streamed)
 	}
 	a.results[call] = raw
 	result, err := ontologyagent.DecodeExtractResult(raw)
@@ -2177,9 +2193,10 @@ func (r *runner) deleteLoad(ctx context.Context, job *model.FoundryGraphJob, a *
 	if err != nil {
 		return fmt.Errorf("encode delete load request: %w", err)
 	}
-	raw, err := r.agent.DeleteLoad(ctx, body, func(json.RawMessage) error { return nil })
+	streamed := false
+	raw, err := r.agent.DeleteLoad(ctx, body, func(json.RawMessage) error { streamed = true; return nil })
 	if err != nil {
-		return callFailure("delete a load", err)
+		return callFailure("delete a load", err, streamed)
 	}
 	a.results["delete"] = raw
 	result, err := ontologyagent.DecodeDeleteLoadResult(raw)
@@ -2671,14 +2688,17 @@ func (r *runner) recordDocument(ctx context.Context, job *model.FoundryGraphJob,
 	return nil
 }
 
-// callFailure classifies a failed Ingest, Extract or DeleteLoad call. The
-// agent's own refusals come before any event; a dropped stream or a deadline
-// may get through on another attempt, and the agent skips what is already
-// stored or deleted. FAILED_PRECONDITION is Extract on models the agent
-// can't run (a provider it doesn't call, a model it can't price): no retry
-// fixes that. INTERNAL is the agent's own bug on this input: retried within
-// ontologyagent.InternalAttempts.
-func callFailure(what string, err error) error {
+// callFailure classifies a failed Ingest, Extract, DeleteLoad or Clues call,
+// whose stream sent an event before it failed when streamed. The agent's own
+// refusals come before any event: RESOURCE_EXHAUSTED then is the agent busy,
+// every one of its calls taken, which did nothing (Busy); after an event it
+// is a message past the client's limit, retried as any dropped stream. A
+// dropped stream or a deadline may get through on another attempt, and the
+// agent skips what is already stored or deleted. FAILED_PRECONDITION is
+// Extract on models the agent can't run (a provider it doesn't call, a model
+// it can't price): no retry fixes that. INTERNAL is the agent's own bug on
+// this input: retried within ontologyagent.InternalAttempts.
+func callFailure(what string, err error, streamed bool) error {
 	var f *failure
 	if errors.As(err, &f) {
 		return f
@@ -2692,6 +2712,10 @@ func callFailure(what string, err error) error {
 		return permanent("the ontology agent can't run these models, so it can't "+what, err)
 	case codes.Aborted:
 		return retry("another job is writing this database; Helix will retry", err)
+	case codes.ResourceExhausted:
+		if !streamed {
+			return &failure{Message: "the ontology agent is busy; Helix will retry", Busy: true, Err: err}
+		}
 	case codes.Internal:
 		return &failure{Message: ontologyagent.InternalMessage(what), Internal: true, Err: err}
 	}
