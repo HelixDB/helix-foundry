@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -511,7 +512,7 @@ func TestHubSpotDiscover(t *testing.T) {
 			{Name: "firstname", Type: "string", Nullable: true}, {Name: "hs_is_unworked", Type: "boolean", Nullable: true},
 			{Name: "hubspot_owner_id", Type: "string", Nullable: true}, {Name: "lastmodifieddate", Type: "string", Nullable: true},
 			{Name: "lastname", Type: "string", Nullable: true}, {Name: "num_notes", Type: "number", Nullable: true}}
-		if !slices.Equal(contacts.Columns, want) || !slices.Equal(contacts.PrimaryKey, []string{"id"}) || !contacts.Dense ||
+		if !reflect.DeepEqual(contacts.Columns, want) || !slices.Equal(contacts.PrimaryKey, []string{"id"}) || !contacts.Dense ||
 			!slices.Equal(contacts.ForeignKeys, []ForeignKey{foreignKey("hubspot_owner_id", "owners", "id")}) {
 			t.Fatalf("contacts = %+v", contacts)
 		}

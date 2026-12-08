@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -336,7 +337,7 @@ func TestClickHouseDiscover(t *testing.T) {
 		}
 		want := []Column{{Name: "id", Type: "UInt64"}, {Name: "at", Type: "DateTime64(3, 'UTC')"},
 			{Name: "kind", Type: "LowCardinality(Nullable(String))", Nullable: true}, {Name: "seq", Type: "Nullable(Int64)", Nullable: true}}
-		if !slices.Equal(events.Columns, want) {
+		if !reflect.DeepEqual(events.Columns, want) {
 			t.Fatalf("events columns = %+v", events.Columns)
 		}
 		wantUnavailable := []Unavailable{
