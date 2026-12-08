@@ -626,6 +626,22 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
   });
 });
 
+// HelixDB: the release local/README.md tells an upgrading install about is
+// the one Compose runs, since its first start changes the volume for good.
+describe.skipIf(!compose)("local/compose.yaml's HelixDB", () => {
+  it("runs the release local/README.md names", () => {
+    const image = composed({}).services.helix.image as string;
+    const release =
+      /^ghcr\.io\/helixdb\/helixdb:(v\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}$/.exec(
+        image,
+      )?.[1];
+    expect(release, image).toBeDefined();
+    const readme = readFileSync("local/README.md", "utf8");
+    expect(readme).toContain(`with HelixDB ${release}.`);
+    expect(readme).toContain(`HelixDB ${release} moves the \`helix\` volume`);
+  });
+});
+
 // The repository's root compose.yaml includes local/compose.yaml: the same
 // project, services and volumes, so `docker compose up` from the root and
 // from local/ run one install.

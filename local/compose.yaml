@@ -32,7 +32,7 @@ x-images:
   site: &site-image ${FOUNDRY_SITE_IMAGE:-ghcr.io/helixdb/foundry-site:0.1.8@sha256:d8c2c20a20ac2bcac078664d1aa0db0d1c47b8406b1a5bebc0028dddd8f74661}
   foundry: &foundry-image ${FOUNDRY_IMAGE:-ghcr.io/helixdb/foundry:0.1.7@sha256:36866ef4056a9475daef4aa5da00f7d6d49fcd73ed77bb2c947acce61c07d047}
   agent: &agent-image ${FOUNDRY_AGENT_IMAGE:-ghcr.io/helixdb/ontology-agent:0.1.6@sha256:0265de731813903324ef805bb0c3d12c09d90b640af08cbef6025e094577191b}
-  helix: &helix-image ${FOUNDRY_HELIX_IMAGE:-ghcr.io/helixdb/helixdb:v0.0.18@sha256:cf22560c123d7090c19aea9e710f7b05733a80edbab324e2e75abc07fb0a7137}
+  helix: &helix-image ${FOUNDRY_HELIX_IMAGE:-ghcr.io/helixdb/helixdb:v0.0.21@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3}
   ollama: &ollama-image ollama/ollama:0.40.10@sha256:4c5b27871a3239a717048f9b93057680a51b60c8119a7016aebb57f938e25e35
 
 # Every service starts once init-secrets has.
@@ -327,7 +327,9 @@ services:
   # HelixDB: the public helix-db image, one database on a local volume. It
   # keeps no tenants apart, so every ontology's loads share it; the engine
   # scopes each read and write to its load. It checks no key, and has no
-  # shell for a health check.
+  # shell for a health check. v0.0.19 and newer move its volume to storage
+  # version 8 as they first open it, which v0.0.18 and older refuse: back
+  # it up before an upgrade (local/README.md, Images).
   helix:
     image: *helix-image
     environment:
