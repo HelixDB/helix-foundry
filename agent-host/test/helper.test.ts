@@ -946,7 +946,7 @@ describe("starting and stopping", () => {
     );
     assert.match(
       keyWarning({ ANTHROPIC_API_KEY: "a", ANTHROPIC_AUTH_TOKEN: "b" })!,
-      /^ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are set here, .* \(env -u ANTHROPIC_API_KEY env -u ANTHROPIC_AUTH_TOKEN …\), or use install, whose service doesn't have them\.$/,
+      /^ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are set here, .* \(env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN …\), or use install, whose service doesn't have them\.$/,
     );
     // Which sign-in Claude Code uses stays the person's: the key goes on.
     assert.equal(

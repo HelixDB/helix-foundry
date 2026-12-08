@@ -95,7 +95,7 @@ export function keyWarning(env: NodeJS.ProcessEnv): string | undefined {
   );
   if (keys.length === 0) return undefined;
   const [is, it] = keys.length === 1 ? ["is", "it"] : ["are", "them"];
-  return `${keys.join(" and ")} ${is} set here, so Claude Code signs in with ${it} ahead of your Claude subscription: Founder's turns bill that API account, not your plan. To run on your subscription, unset ${it} where the helper runs (${keys.map((k) => `env -u ${k}`).join(" ")} …), or use install, whose service doesn't have ${it}.`;
+  return `${keys.join(" and ")} ${is} set here, so Claude Code signs in with ${it} ahead of your Claude subscription: Founder's turns bill that API account, not your plan. To run on your subscription, unset ${it} where the helper runs (env ${keys.map((k) => `-u ${k}`).join(" ")} …), or use install, whose service doesn't have ${it}.`;
 }
 
 /** The query's options for a turn: everything but its MCP server, which goes over the control channel. */

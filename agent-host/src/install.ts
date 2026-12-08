@@ -160,8 +160,8 @@ const RESOLVE_MS = 180_000;
 /**
  * Checks that the unit's command runs (npx fetches the pinned package and
  * it says its version), then writes the unit and starts it. A bootout of
- * an agent that isn't loaded fails, and is no error. A dry run checks and
- * writes nothing.
+ * an agent that isn't loaded fails, and is no error. A dry run only plans:
+ * it checks and writes nothing.
  */
 export async function install(
   s: Service,
