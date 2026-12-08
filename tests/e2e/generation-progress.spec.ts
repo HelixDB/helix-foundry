@@ -55,6 +55,11 @@ test("follows the agent's progress, then continues a draft that stopped early", 
   await expect(
     page.getByRole("link", { name: "Continues an earlier draft" }),
   ).toHaveAttribute("href", new URL(first).pathname);
+  // Queued, it has no caps yet (the store knows none): its counts show
+  // alone, never "of 0", until a worker reports them.
+  await expect(agent).toContainText("Steps");
+  await expect(agent).not.toContainText(/of (0|\$0\.00)\b/);
+  await expect(agent).toContainText("of 200", { timeout: 15_000 });
   await expect(page.getByText("Succeeded", { exact: true })).toBeVisible({
     timeout: 20_000,
   });

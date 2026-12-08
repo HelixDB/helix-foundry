@@ -1614,7 +1614,9 @@ export type OntologyGenerationStop =
   // Evidence for its rules was still being gathered.
   | "ONTOLOGY_GENERATION_STOP_PENDING"
   // The model failed in a way another try may clear.
-  | "ONTOLOGY_GENERATION_STOP_MODEL";
+  | "ONTOLOGY_GENERATION_STOP_MODEL"
+  // The model stopped before its draft accounted for every source.
+  | "ONTOLOGY_GENERATION_STOP_UNFINISHED";
 
 /**
  * v1OntologyGenerationProgress: what a draft's agent turn has done against

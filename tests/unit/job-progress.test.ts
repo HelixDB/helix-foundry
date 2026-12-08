@@ -381,7 +381,10 @@ describe("a draft's agent", () => {
     expect(stoppedOf({ stopped: "ONTOLOGY_GENERATION_STOP_MODEL" })).toBe(
       "ONTOLOGY_GENERATION_STOP_MODEL",
     );
-    expect(Object.keys(STOP_TEXT)).toHaveLength(6);
+    expect(
+      stoppedText({ stopped: "ONTOLOGY_GENERATION_STOP_UNFINISHED" }),
+    ).toBe("It stopped before accounting for every source.");
+    expect(Object.keys(STOP_TEXT)).toHaveLength(7);
   });
 
   it("counts what it used against its caps", () => {
@@ -403,11 +406,35 @@ describe("a draft's agent", () => {
       { label: "This turn", value: "12 of 40 min" },
     ]);
     // Documents alone have no tables; a draft that continued says so.
-    expect(agentStats({ continues: 1, maxContinues: 2 })).toEqual([
-      { label: "Steps", value: "0 of 0" },
-      { label: "Spend", value: "$0.00 of $0.00" },
-      { label: "This turn", value: "0 of 0 min" },
+    expect(
+      agentStats({
+        continues: 1,
+        maxContinues: 2,
+        maxSteps: 200,
+        maxUsd: 10,
+        maxWallSecs: 2400,
+      }),
+    ).toEqual([
+      { label: "Steps", value: "0 of 200" },
+      { label: "Spend", value: "$0.00 of $10.00" },
+      { label: "This turn", value: "0 of 40 min" },
       { label: "Continued", value: "1 of 2 times" },
+    ]);
+    // A continue still queued carries no caps (the store knows none): its
+    // counts show alone, never "of 0".
+    expect(
+      agentStats({
+        steps: 0,
+        usd: 0,
+        elapsedSecs: 0,
+        tablesRead: 2,
+        tables: 3,
+      }),
+    ).toEqual([
+      { label: "Steps", value: "0" },
+      { label: "Tables read", value: "2 of 3" },
+      { label: "Spend", value: "$0.00" },
+      { label: "This turn", value: "0 min" },
     ]);
   });
 });

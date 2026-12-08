@@ -317,6 +317,8 @@ export const STOP_TEXT: Record<Stop, string> = {
   ONTOLOGY_GENERATION_STOP_PENDING:
     "It was still checking evidence for its rules",
   ONTOLOGY_GENERATION_STOP_MODEL: "The model kept failing",
+  ONTOLOGY_GENERATION_STOP_UNFINISHED:
+    "It stopped before accounting for every source",
 };
 
 // The WFE's names are trusted only once they are ones this build knows.
@@ -377,7 +379,8 @@ const minutes = (secs: number) => Math.ceil(secs / 60);
 /**
  * What the agent has used against its caps, as a page's key-values: its
  * steps, the tables it has looked at, its spend, the current turn's time
- * and, once it has, how often it continued.
+ * and, once it has, how often it continued. A cap no worker has reported
+ * yet (a continue still queued carries none) leaves the count alone.
  *
  * @example
  * agentStats({ steps: 42, maxSteps: 200, usd: 1.2, maxUsd: 10,
@@ -388,18 +391,23 @@ const minutes = (secs: number) => Math.ceil(secs / 60);
 export function agentStats(
   p: OntologyGenerationProgress,
 ): { label: string; value: string }[] {
+  const of = (used: string, cap: number | undefined, show: string) =>
+    cap ? `${used} of ${show}` : used;
   return [
-    { label: "Steps", value: `${p.steps || 0} of ${p.maxSteps || 0}` },
+    {
+      label: "Steps",
+      value: of(`${p.steps || 0}`, p.maxSteps, `${p.maxSteps}`),
+    },
     ...(p.tables
       ? [{ label: "Tables read", value: `${p.tablesRead || 0} of ${p.tables}` }]
       : []),
     {
       label: "Spend",
-      value: `${dollars(p.usd || 0)} of ${dollars(p.maxUsd || 0)}`,
+      value: of(dollars(p.usd || 0), p.maxUsd, dollars(p.maxUsd || 0)),
     },
     {
       label: "This turn",
-      value: `${minutes(p.elapsedSecs || 0)} of ${minutes(p.maxWallSecs || 0)} min`,
+      value: `${of(`${minutes(p.elapsedSecs || 0)}`, p.maxWallSecs, `${minutes(p.maxWallSecs || 0)}`)} min`,
     },
     ...(p.continues
       ? [

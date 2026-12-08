@@ -1059,9 +1059,13 @@ function continueDraft(
     createdAt,
     nextAttemptAt: createdAt,
     continuedFromGenerationId: from.id,
-    // As the store queues it: the tables its draft had read, nothing spent.
+    // As the store queues it: the tables its draft had read, nothing spent,
+    // and no caps until a worker reports (the store knows none).
     progress: {
-      ...AGENT_CAPS,
+      maxSteps: 0,
+      maxUsd: 0,
+      maxWallSecs: 0,
+      maxContinues: 0,
       phase: "ONTOLOGY_GENERATION_PHASE_PREPARING",
       steps: 0,
       usd: 0,
