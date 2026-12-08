@@ -284,26 +284,51 @@ FROM foundry_ontology_versions WHERE ontology_id=? ORDER BY version DESC LIMIT ?
 	return scanAll(rows, scanOntologyVersion)
 }
 
-// SetCurrentOntologyVersion points a live ontology at versionID if it still
-// points at expected (nil: no version), and in the same transaction drops the
-// review decisions that version doesn't take (pruneFoundryReviewDecisions).
-// ErrConflict means another change won or the ontology is deleted.
-func (s *mysqlDB) SetCurrentOntologyVersion(ctx context.Context, ontologyID, versionID string, expected *string) error {
-	return s.WithTx(ctx, func(txDB Store) error {
+// SetCurrentOntologyVersion points the workspace's live ontology at
+// versionID if it still points at expected (nil: no version), and in the
+// same transaction, under the ontology's lock, drops the review decisions
+// that version doesn't take (pruneFoundryReviewDecisions). ErrConflict means
+// another change won or the ontology is deleted.
+//
+// It then reads the ontology's current load at the version, in place, when
+// the two differ only in subgraph membership, for by (the user who asked,
+// nil for none): the returned move says so, or why the load was kept at its
+// version, and is nil when there was nothing to move or to say
+// (moveCurrentFoundryLoad). A version already current is made current again,
+// which changes nothing but brings along a load that fell behind: one that
+// was being written at another version when the version was made current.
+// A call for an ontology no version of which declares subgraphs returns no
+// move, and writes what it always wrote.
+func (s *mysqlDB) SetCurrentOntologyVersion(ctx context.Context, workspaceID, ontologyID, versionID string, expected, by *string) (
+	move *model.FoundryLoadMove, err error) {
+	err = s.WithTx(ctx, func(txDB Store) error {
 		tx := txDB.(*mysqlDB)
-		err := execOrNotFound(ctx, tx.db, `UPDATE foundry_ontologies SET current_version_id=?
-WHERE id=? AND deleted_at IS NULL AND current_version_id <=> ?`, versionID, ontologyID, expected)
+		o, err := tx.lockLiveFoundryOntology(ctx, workspaceID, ontologyID)
 		if err == ErrNotFound {
 			return ErrConflict
 		}
 		if err != nil {
 			return err
 		}
-		if err := tx.pruneFoundryReviewDecisions(ctx, ontologyID, versionID); err != nil {
-			return fmt.Errorf("prune review decisions: %w", err)
+		if !sameVersion(o.CurrentVersionID, expected) {
+			return ErrConflict
 		}
-		return nil
+		if o.CurrentVersionID == nil || *o.CurrentVersionID != versionID {
+			if _, err := tx.db.ExecContext(ctx, `UPDATE foundry_ontologies SET current_version_id=? WHERE id=?`, versionID, ontologyID); err != nil {
+				return err
+			}
+			if err := tx.pruneFoundryReviewDecisions(ctx, ontologyID, versionID); err != nil {
+				return fmt.Errorf("prune review decisions: %w", err)
+			}
+		}
+		move, err = tx.moveCurrentFoundryLoad(ctx, o, versionID, by)
+		return err
 	})
+	if err != nil {
+		// Nothing was committed: no move happened.
+		return nil, err
+	}
+	return move, nil
 }
 
 func scanOntologyVersion(scanner rowScanner) (*model.OntologyVersion, error) {

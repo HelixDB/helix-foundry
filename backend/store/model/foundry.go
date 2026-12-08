@@ -201,6 +201,67 @@ func (l *FoundryLoad) VersionLabel() string {
 	return fmt.Sprintf("foundry-v%d", l.Version)
 }
 
+// FoundryLoadMove is what making a version current did with the ontology's
+// current load, when the version or the load's version declares subgraphs
+// (store.SetCurrentOntologyVersion): a version that differs from the load's
+// only in subgraph membership reads the load as it is, so the load moves to
+// it in place, with nothing written to its graph; any other leaves the load
+// at its version, to be loaded again.
+type FoundryLoadMove struct {
+	LoadID string
+	// FromVersionID and FromVersion are the version the load was read at
+	// before the call, and its number.
+	FromVersionID string
+	FromVersion   int
+	Outcome       FoundryLoadMoveOutcome
+}
+
+// FoundryLoadMoveOutcome is FoundryLoadMoved or FoundryLoadKept.
+type FoundryLoadMoveOutcome interface{ foundryLoadMoveOutcome() }
+
+// FoundryLoadMoved is a load now read at the version made current.
+type FoundryLoadMoved struct {
+	// MarkerVersion is the number of the version the load's graph still
+	// records, which the move left as it was.
+	MarkerVersion int
+	// Back says the load moved back to that version, so nothing records the
+	// move any more: for the log and the metric only.
+	Back bool
+}
+
+// FoundryLoadKept is a load left at its version: the version made current
+// is read once it is loaded, or (FoundryLoadKeptMoving) once it is made
+// current again.
+type FoundryLoadKept struct {
+	Why FoundryLoadKeptWhy
+	// LoadStatus is the load's status, which FoundryLoadKeptNotServable is about.
+	LoadStatus FoundryLoadStatus
+}
+
+func (FoundryLoadMoved) foundryLoadMoveOutcome() {}
+func (FoundryLoadKept) foundryLoadMoveOutcome()  {}
+
+// FoundryLoadKeptWhy is why set-current left the current load at its version.
+type FoundryLoadKeptWhy string
+
+const (
+	// FoundryLoadKeptNotServable is a load that is not ready or partial.
+	FoundryLoadKeptNotServable FoundryLoadKeptWhy = "not_servable"
+	// FoundryLoadKeptMoving is a load a suggestion's "Add this link" is
+	// moving in place: the engine is moving its marker.
+	FoundryLoadKeptMoving FoundryLoadKeptWhy = "moving"
+	// FoundryLoadKeptMoveFailed is a load whose last such move was given up
+	// after it was sent: its marker may be ahead of its row, which is put
+	// right only while the load stays at the version that move started from.
+	FoundryLoadKeptMoveFailed FoundryLoadKeptWhy = "move_failed"
+	// FoundryLoadKeptDiffers is a load whose version differs from the one
+	// made current in more than subgraph membership.
+	FoundryLoadKeptDiffers FoundryLoadKeptWhy = "differs"
+	// FoundryLoadKeptSources is a version that reads other document sets,
+	// tables or table files than the load's.
+	FoundryLoadKeptSources FoundryLoadKeptWhy = "sources"
+)
+
 // FoundryLoadJobs is what a load's jobs show: the newest few, and the count
 // and spend of them all. A current load gains an extract per upload for as
 // long as it is current, so its jobs are not bounded and only the newest are

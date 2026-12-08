@@ -12,6 +12,14 @@ import (
 	"time"
 )
 
+// setCurrent makes versionID the ontology's current version for no one, as
+// SetCurrentOntologyVersion does, and returns its error alone: for a test
+// whose ontology has no load to move.
+func setCurrent(db store.Store, workspaceID, ontologyID, versionID string, expected *string) error {
+	_, err := db.SetCurrentOntologyVersion(context.Background(), workspaceID, ontologyID, versionID, expected, nil)
+	return err
+}
+
 func TestOntologyVersions(t *testing.T) {
 	workspaceID := id26("ONT-WS")
 	newVersion := func(ontologyID, suffix string) *model.OntologyVersion {
@@ -55,7 +63,7 @@ func TestOntologyVersions(t *testing.T) {
 		agent.Format, agent.Source, agent.Definition = model.OntologyFormatAgentBundle, model.OntologySourceGenerated, json.RawMessage(`{"format":"agent_bundle"}`)
 		require.NoError(t, db.CreateOntologyVersion(ctx, manual))
 		require.NoError(t, db.CreateOntologyVersion(ctx, agent))
-		require.NoError(t, db.SetCurrentOntologyVersion(ctx, ontologyID, agent.ID, nil), "an agent draft can be made current")
+		require.NoError(t, setCurrent(db, workspaceID, ontologyID, agent.ID, nil), "an agent draft can be made current")
 
 		listed, err := db.ListOntologyVersions(ctx, ontologyID, 10)
 		require.NoError(t, err)
@@ -86,17 +94,17 @@ func TestOntologyVersions(t *testing.T) {
 
 		_, err := db.GetCurrentOntologyVersion(ctx, ontologyID)
 		assert.ErrorIs(t, err, store.ErrNotFound, "a new ontology has no current version")
-		require.NoError(t, db.SetCurrentOntologyVersion(ctx, ontologyID, first.ID, nil))
-		assert.ErrorIs(t, db.SetCurrentOntologyVersion(ctx, ontologyID, second.ID, nil), store.ErrConflict,
+		require.NoError(t, setCurrent(db, workspaceID, ontologyID, first.ID, nil))
+		assert.ErrorIs(t, setCurrent(db, workspaceID, ontologyID, second.ID, nil), store.ErrConflict,
 			"the pointer moved since the caller read it")
-		require.NoError(t, db.SetCurrentOntologyVersion(ctx, ontologyID, second.ID, &first.ID))
+		require.NoError(t, setCurrent(db, workspaceID, ontologyID, second.ID, &first.ID))
 
 		current, err := db.GetCurrentOntologyVersion(ctx, ontologyID)
 		require.NoError(t, err)
 		assert.Equal(t, second.ID, current.ID)
 
 		require.NoError(t, db.DeleteFoundryOntology(ctx, workspaceID, ontologyID, id26("FN-D-ONT")))
-		assert.ErrorIs(t, db.SetCurrentOntologyVersion(ctx, ontologyID, first.ID, &second.ID), store.ErrConflict,
+		assert.ErrorIs(t, setCurrent(db, workspaceID, ontologyID, first.ID, &second.ID), store.ErrConflict,
 			"a deleted ontology's pointer does not move")
 	})
 
@@ -180,7 +188,7 @@ func TestOntologyVersions(t *testing.T) {
 		assert.Nil(t, listed[1].Subgraphs)
 		assert.Equal(t, want, listed[4].Subgraphs)
 
-		require.NoError(t, db.SetCurrentOntologyVersion(ctx, ontologyID, created.ID, nil))
+		require.NoError(t, setCurrent(db, workspaceID, ontologyID, created.ID, nil))
 		current, err := db.GetCurrentOntologyVersion(ctx, ontologyID)
 		require.NoError(t, err)
 		assert.Equal(t, want, current.Subgraphs)

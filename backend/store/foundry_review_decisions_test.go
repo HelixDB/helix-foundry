@@ -230,7 +230,7 @@ func TestFoundryReviewDecisionPrune(t *testing.T) {
 	ctx := context.Background()
 	f := newFoundryFixture(t, "DPRUNE")
 	current := f.currentLoad(t, "DPRUNE-1", customerTOML)
-	require.NoError(t, f.db.SetCurrentOntologyVersion(ctx, f.ontology.ID, current.ID, nil))
+	require.NoError(t, setCurrent(f.db, f.ontology.WorkspaceID, f.ontology.ID, current.ID, nil))
 	settle := func(d *model.FoundryReviewDecision) *model.FoundryReviewDecision {
 		t.Helper()
 		d.OntologyID, d.Type, d.EntityKey, d.DecidedByUserID = f.ontology.ID, "Customer", ptr("helio"), id26("user")
@@ -253,21 +253,21 @@ func TestFoundryReviewDecisionPrune(t *testing.T) {
 	require.NoError(t, f.db.CreateOntologyVersion(ctx, v1))
 	require.Equal(t, all, f.decisionIDs(t))
 	require.NoError(t, f.db.SettleFoundryReviewDecision(ctx, f.ontology.WorkspaceID, tier))
-	require.NoError(t, f.db.SetCurrentOntologyVersion(ctx, f.ontology.ID, v1.ID, &current.ID))
+	require.NoError(t, setCurrent(f.db, f.ontology.WorkspaceID, f.ontology.ID, v1.ID, &current.ID))
 	require.Equal(t, all, f.decisionIDs(t), "a Definition v1 names no types to check against")
 	empty := f.draftVersion(t, "DPRUNE-empty", "")
-	require.NoError(t, f.db.SetCurrentOntologyVersion(ctx, f.ontology.ID, empty.ID, &v1.ID))
+	require.NoError(t, setCurrent(f.db, f.ontology.WorkspaceID, f.ontology.ID, empty.ID, &v1.ID))
 	require.Equal(t, all, f.decisionIDs(t), "a draft with no types is no ontology to drop decisions for")
 
 	// Making current a version where tier is an integer drops the tier's
 	// string, then one where Customer is keyed drops the name's named key.
 	retyped := f.draftVersion(t, "DPRUNE-retyped", "[types.Customer]\nprops = { name = \"string\", tier = \"integer\" }")
-	require.NoError(t, f.db.SetCurrentOntologyVersion(ctx, f.ontology.ID, retyped.ID, &empty.ID))
+	require.NoError(t, setCurrent(f.db, f.ontology.WorkspaceID, f.ontology.ID, retyped.ID, &empty.ID))
 	kept := []string{name.ID, link.ID}
 	slices.Sort(kept)
 	assert.Equal(t, kept, f.decisionIDs(t))
 	keyed := f.draftVersion(t, "DPRUNE-keyed", "[types.Customer]\nprops = { account = \"string\", name = \"string\" }\nkey = [\"account\"]")
-	require.NoError(t, f.db.SetCurrentOntologyVersion(ctx, f.ontology.ID, keyed.ID, &retyped.ID))
+	require.NoError(t, setCurrent(f.db, f.ontology.WorkspaceID, f.ontology.ID, keyed.ID, &retyped.ID))
 
 	// The resolve stays, though the key no longer reads the entity it chose:
 	// the next load copies it, and the engine reviews its name again
@@ -290,9 +290,9 @@ func TestFoundryReviewDecisionPrune(t *testing.T) {
 	assert.Equal(t, []string{link.ID}, f.decisionIDs(t))
 
 	// A version without Customer drops it.
-	require.NoError(t, f.db.SetCurrentOntologyVersion(ctx, f.ontology.ID, client.ID, &keyed.ID))
+	require.NoError(t, setCurrent(f.db, f.ontology.WorkspaceID, f.ontology.ID, client.ID, &keyed.ID))
 	assert.Empty(t, f.decisionIDs(t))
-	assert.ErrorIs(t, f.db.SetCurrentOntologyVersion(ctx, f.ontology.ID, current.ID, &retyped.ID), store.ErrConflict, "the pointer moved on")
+	assert.ErrorIs(t, setCurrent(f.db, f.ontology.WorkspaceID, f.ontology.ID, current.ID, &retyped.ID), store.ErrConflict, "the pointer moved on")
 }
 
 func TestFoundryReviewResolutionCounts(t *testing.T) {
@@ -341,7 +341,7 @@ func TestFoundryLoadDecisionSnapshot(t *testing.T) {
 	require.NoError(t, f.db.SettleFoundryReviewDecision(ctx, f.ontology.WorkspaceID, &replacement))
 	require.NoError(t, f.db.DeleteFoundryReviewDecision(ctx, f.ontology.WorkspaceID, f.ontology.ID, choices[1].ID, nil))
 	pruning := f.draftVersion(t, "DSNAP2", "[types.Customer]")
-	require.NoError(t, f.db.SetCurrentOntologyVersion(ctx, f.ontology.ID, pruning.ID, nil))
+	require.NoError(t, setCurrent(f.db, f.ontology.WorkspaceID, f.ontology.ID, pruning.ID, nil))
 	version = pruning
 	for range 2 { // retry / catch-up reads are identical
 		got, err := f.db.ListFoundryLoadDecisions(ctx, job.LoadID, "", nil, 100)

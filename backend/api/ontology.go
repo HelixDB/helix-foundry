@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	foundrymodel "github.com/helixdb/helix-foundry/backend/store/model"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -21,6 +24,7 @@ import (
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	foundryreadv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundryread/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/id"
+	"github.com/helixdb/helix-foundry/backend/pkg/log"
 	foundrystore "github.com/helixdb/helix-foundry/backend/store"
 )
 
@@ -28,6 +32,11 @@ const (
 	defaultOntologyListLimit = 20
 	maxOntologyListLimit     = 100
 )
+
+var loadMoves = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "helix_foundry_ontology_load_moves_total",
+	Help: "What making a version current did with the ontology's current load, where the version or the load's declares subgraphs: moved (read at the version in place), moved_back (back at the version its graph records), kept_needs_load (the version needs a load) or kept_busy (the load is moving in place).",
+}, []string{"outcome"})
 
 // GetCurrentOntologyVersion returns the version the ontology shows; an empty
 // response when it has none.
@@ -219,6 +228,11 @@ func (s *Service) CreateOntologyVersion(ctx context.Context, req *foundryv1.Crea
 
 // SetCurrentOntologyVersion points the ontology at a version, provided it
 // still points where the caller saw it; moving back is how a rollback works.
+// A version that differs from the current load's only in its subgraphs
+// reads the load as it is, so the store moves the load to it in the same
+// transaction, and the answer's load_move says so, or why the load was kept
+// (foundryLoadMoveToProto). The version already current is made current
+// again: nothing changes but a load that fell behind is brought along.
 func (s *Service) SetCurrentOntologyVersion(ctx context.Context, req *foundryv1.SetCurrentOntologyVersionRequest) (*foundryv1.OntologyVersionResponse, error) {
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
@@ -239,17 +253,73 @@ func (s *Service) SetCurrentOntologyVersion(ctx context.Context, req *foundryv1.
 	if fp := req.GetFillFinding(); fp != "" {
 		return s.setCurrentFilling(ctx, o, v, expected, fp, scope)
 	}
-	if expected != nil && *expected == v.ID && o.CurrentVersionID != nil && *o.CurrentVersionID == v.ID {
-		return ontologyResponse(v, true, loadEvidence(ctx, o), scope)
+	var by *string
+	if userID := actor(ctx).UserID; userID != "" {
+		by = &userID
 	}
-	err = s.deps.DB.SetCurrentOntologyVersion(ctx, o.ID, v.ID, expected)
+	move, err := s.deps.DB.SetCurrentOntologyVersion(ctx, o.WorkspaceID, o.ID, v.ID, expected, by)
 	if errors.Is(err, foundrystore.ErrConflict) {
 		return nil, status.Error(codes.FailedPrecondition, "the current ontology changed since you loaded it; reload and try again")
 	}
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "set current ontology: %v", err)
 	}
-	return ontologyResponse(v, true, loadEvidence(ctx, o), scope)
+	resp, err := ontologyResponse(v, true, loadEvidence(ctx, o), scope)
+	if err != nil || move == nil {
+		return resp, err
+	}
+	resp.LoadMove = foundryLoadMoveToProto(ctx, v, move, actor(ctx).UserID)
+	return resp, nil
+}
+
+// foundryLoadMoveToProto answers what making v current did with the
+// ontology's current load, counting and logging it: moved in place, or kept
+// at its version with a sentence that says why and what to do. A load that
+// is moving in place is busy, and v is to be made current again once it
+// has; every other kept load needs a load of v.
+func foundryLoadMoveToProto(ctx context.Context, v *foundrymodel.OntologyVersion, move *foundrymodel.FoundryLoadMove, userID string) *foundryv1.FoundryLoadMove {
+	out := &foundryv1.FoundryLoadMove{LoadId: move.LoadID, FromVersionId: move.FromVersionID}
+	switch outcome := move.Outcome.(type) {
+	case foundrymodel.FoundryLoadMoved:
+		out.Outcome = &foundryv1.FoundryLoadMove_Moved{Moved: &foundryv1.FoundryLoadMoved{}}
+		counted := "moved"
+		if outcome.Back {
+			counted = "moved_back"
+		}
+		loadMoves.WithLabelValues(counted).Inc()
+		log.From(ctx).Info("ontology: the current load moved between versions in place", "ontology", v.OntologyID, "load", move.LoadID,
+			"from", move.FromVersion, "to", v.Version, "marker", outcome.MarkerVersion, "back", outcome.Back, "user", userID)
+	case foundrymodel.FoundryLoadKept:
+		reason, counted := foundryv1.FoundryLoadKeptReason_FOUNDRY_LOAD_KEPT_REASON_NEEDS_LOAD, "kept_needs_load"
+		if outcome.Why == foundrymodel.FoundryLoadKeptMoving {
+			reason, counted = foundryv1.FoundryLoadKeptReason_FOUNDRY_LOAD_KEPT_REASON_BUSY, "kept_busy"
+		}
+		out.Outcome = &foundryv1.FoundryLoadMove_Kept{Kept: &foundryv1.FoundryLoadKept{
+			Reason: reason, Message: loadKeptMessage(outcome, move.FromVersion, v.Version),
+		}}
+		loadMoves.WithLabelValues(counted).Inc()
+		log.From(ctx).Info("ontology: the current load was kept at its version", "ontology", v.OntologyID, "load", move.LoadID,
+			"version", move.FromVersion, "why", string(outcome.Why))
+	}
+	return out
+}
+
+// loadKeptMessage says, for the person, why the current load stayed at
+// version loaded when version made was made current, and what to do.
+func loadKeptMessage(kept foundrymodel.FoundryLoadKept, loaded, made int) string {
+	switch kept.Why {
+	case foundrymodel.FoundryLoadKeptDiffers:
+		return fmt.Sprintf("the current load is version %d, which differs from version %d in more than its subgraphs: load version %d", loaded, made, made)
+	case foundrymodel.FoundryLoadKeptSources:
+		return fmt.Sprintf("version %d reads other document sets or tables than the current load: load version %d", made, made)
+	case foundrymodel.FoundryLoadKeptNotServable:
+		return fmt.Sprintf("the current load is %s: load version %d", kept.LoadStatus, made)
+	case foundrymodel.FoundryLoadKeptMoveFailed:
+		return fmt.Sprintf("the current load's last move in place failed: load version %d", made)
+	case foundrymodel.FoundryLoadKeptMoving:
+		return fmt.Sprintf("the current load is moving to another version: make version %d current again once it has", made)
+	}
+	return ""
 }
 
 // setCurrentFilling is SetCurrentOntologyVersion for a finding's "Add this

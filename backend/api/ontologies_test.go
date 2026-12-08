@@ -686,7 +686,7 @@ func (s *foundryStore) CreateFoundryLoad(ctx context.Context, job *foundrymodel.
 		origin = foundrymodel.FoundryLoadByUser
 	}
 	s.loads = append(s.loads, &foundrymodel.FoundryLoad{
-		ID: job.LoadID, WorkspaceID: job.WorkspaceID, OntologyID: job.OntologyID, VersionID: job.VersionID, Version: version,
+		ID: job.LoadID, WorkspaceID: job.WorkspaceID, OntologyID: job.OntologyID, VersionID: job.VersionID, Version: version, MarkerVersion: version,
 		Status: foundrymodel.FoundryLoadWriting, CreatedAt: time.Now(), Origin: origin,
 	})
 	copied := *job
@@ -771,6 +771,21 @@ func (s *foundryStore) GetFoundryGraphJobByClientToken(_ context.Context, ontolo
 		}
 	}
 	return nil, foundrystore.ErrNotFound
+}
+
+// lateLoadTokenStore misses a load's client token on its first lookup, as a
+// create does that races the click it repeats.
+type lateLoadTokenStore struct {
+	*foundryStore
+	misses int
+}
+
+func (s *lateLoadTokenStore) GetFoundryGraphJobByClientToken(ctx context.Context, ontologyID, token string) (*foundrymodel.FoundryGraphJob, error) {
+	if s.misses > 0 {
+		s.misses--
+		return nil, foundrystore.ErrNotFound
+	}
+	return s.foundryStore.GetFoundryGraphJobByClientToken(ctx, ontologyID, token)
 }
 
 func (s *foundryStore) GetFoundryGraphJob(_ context.Context, ontologyID, id string) (*foundrymodel.FoundryGraphJob, error) {
@@ -2093,6 +2108,53 @@ func TestFoundryLoadRPCs(t *testing.T) {
 		store.listErr = errors.New("connection refused")
 		if _, err := s.ListFoundryLoads(ctx, &foundryv1.ListFoundryLoadsRequest{WorkspaceId: "ws-1", OntologyId: "ont-1"}); status.Code(err) != codes.Internal {
 			t.Fatalf("a database failure: %v", err)
+		}
+	})
+
+	// A load job requeued for uploads that arrived while it ran is live
+	// while its load is current, so making a split of its version current
+	// moves the job with the load. The same click sent again still names the
+	// version it was sent for, and gets its load: a job at a version that
+	// differs from it only in its subgraphs is the same create. Any other
+	// version is another's, as before.
+	t.Run("returns the load of a create replayed after its job moved to a split", func(t *testing.T) {
+		for _, raced := range []bool{false, true} {
+			s, store, _ := foundryService(t)
+			split, edit := draft("done"), draft("done")
+			split.ID, split.Version, edit.ID, edit.Version = "v-split", 4, "v-edit", 5
+			store.versions = append(store.versions, draft("done"), split, edit)
+			store.splitOf = map[string]string{"v-split": "v-done"}
+			first, err := load(s, "v-done", "load-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := first.GetLoad().GetId()
+			ended(store, id, foundrymodel.FoundryLoadReady, true)
+			// Requeued, merged, then moved with its load to the split.
+			store.jobs[0].Status, store.jobs[0].VersionID = foundrymodel.FoundryGraphJobQueued, "v-split"
+			store.load(id).VersionID, store.load(id).Version = "v-split", 4
+			if raced {
+				// The token is not seen until the create conflicts with it.
+				s.deps.DB = &lateLoadTokenStore{foundryStore: store, misses: 1}
+			}
+			again, err := load(s, "v-done", "load-1")
+			if err != nil || again.GetLoad().GetId() != id || again.GetLoad().GetVersionId() != "v-split" || len(store.loads) != 1 {
+				t.Fatalf("raced %v: a replay for the version it was created at = (%+v, %v), %d loads", raced, again.GetLoad(), err, len(store.loads))
+			}
+			if raced {
+				s.deps.DB = &lateLoadTokenStore{foundryStore: store, misses: 1}
+			}
+			_, err = load(s, "v-edit", "load-1")
+			if raced {
+				// The create conflicted with a live job that is not this click's.
+				if status.Code(err) != codes.FailedPrecondition {
+					t.Fatalf("raced: the token for an edit: %v", err)
+				}
+				continue
+			}
+			if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != "client_token was already used for another version" {
+				t.Fatalf("the token for an edit: %v", err)
+			}
 		}
 	})
 
