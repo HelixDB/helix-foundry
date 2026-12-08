@@ -72,24 +72,19 @@ export function SubgraphFilter({
   // A value is "" or one of the layout's names, so subgraphParam reads it.
   const choose = (v: string) =>
     onChange(subgraphs.subgraphParam(layout, v || null));
-  return (
-    // The bar above a version's graph, here above every tab the filter reads.
-    <div className="on-graph-bar">
-      {layout.subgraphs.length <= SEGMENTED_MAX ? (
-        <Segmented
-          label="Subgraph"
-          value={value ?? ""}
-          onChange={choose}
-          options={options}
-        />
-      ) : (
-        <FilterSelect
-          label="Subgraph"
-          value={value ?? ""}
-          onChange={choose}
-          options={options.map(({ value, label }) => ({ value, label }))}
-        />
-      )}
-    </div>
+  return layout.subgraphs.length <= SEGMENTED_MAX ? (
+    <Segmented
+      label="Subgraph"
+      value={value ?? ""}
+      onChange={choose}
+      options={options}
+    />
+  ) : (
+    <FilterSelect
+      label="Subgraph"
+      value={value ?? ""}
+      onChange={choose}
+      options={options.map(({ value, label }) => ({ value, label }))}
+    />
   );
 }

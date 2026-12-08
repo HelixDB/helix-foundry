@@ -327,7 +327,7 @@ export function AgentLinks({ bundle }: { bundle: AgentBundle }) {
               {
                 key: "subgraph",
                 label: "Subgraph",
-                width: 190,
+                width: 150,
                 render: (r: { subgraph: string; bridge: boolean }) => (
                   <span className="on-endpoints">
                     <span className="hf-mono">{r.subgraph || "—"}</span>

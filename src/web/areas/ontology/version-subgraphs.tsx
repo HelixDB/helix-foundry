@@ -106,33 +106,45 @@ export function VersionSubgraphs({
           {
             key: "name",
             label: "Name",
-            width: 150,
+            width: 130,
             render: (r) => <span className="hf-mono">{r.name}</span>,
           },
           {
             key: "description",
             label: "Description",
-            width: 320,
+            width: 280,
             render: (r) => (
               <span className="on-cell-text" title={r.description}>
                 {r.description}
               </span>
             ),
           },
-          { key: "types", label: "Types", width: 80, type: "number" },
-          { key: "links", label: "Links", width: 80, type: "number" },
-          { key: "bridges", label: "Bridges", width: 90, type: "number" },
+          { key: "types", label: "Types", width: 80, type: "integer" },
+          { key: "links", label: "Links", width: 80, type: "integer" },
+          { key: "bridges", label: "Bridges", width: 90, type: "integer" },
           {
             key: "uses",
             label: "Uses",
-            width: 160,
-            render: (r) => r.uses.join(", ") || "—",
+            type: "string",
+            width: 130,
+            sortValue: (r) => r.uses.join(", "),
+            render: (r) => (
+              <span className="on-cell-text" title={r.uses.join(", ")}>
+                {r.uses.join(", ") || "—"}
+              </span>
+            ),
           },
           {
             key: "exports",
             label: "Exports",
-            width: 200,
-            render: (r) => r.exports.join(", ") || "—",
+            type: "string",
+            width: 180,
+            sortValue: (r) => r.exports.join(", "),
+            render: (r) => (
+              <span className="on-cell-text" title={r.exports.join(", ")}>
+                {r.exports.join(", ") || "—"}
+              </span>
+            ),
           },
         ]}
       />

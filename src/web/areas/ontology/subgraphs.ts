@@ -1454,8 +1454,15 @@ function place(cut: Cut, doc: Doc, pending: ItemRef[]): [ItemRef, Placement][] {
   const scope = scopeOf(cut, doc);
   const key = (i: ItemRef) => `${i.kind}.${i.name}`;
   const isPending = new Set(pending.map(key));
-  const datalog = (kind: "rules" | "constraints", name: string) =>
-    datalogNames(text(doc[kind].get(name)!.datalog));
+  // Each rule's and constraint's names, read once: the editor places a
+  // draft on every change.
+  const parsed = new Map<string, ReturnType<typeof datalogNames>>();
+  const datalog = (kind: "rules" | "constraints", name: string) => {
+    const id = `${kind}.${name}`;
+    if (!parsed.has(id))
+      parsed.set(id, datalogNames(text(doc[kind].get(name)!.datalog)));
+    return parsed.get(id)!;
+  };
   // A rule's heads; a constraint derives only `violation`, which is no
   // predicate of the ontology.
   const heads = (i: ItemRef) =>
