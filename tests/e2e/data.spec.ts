@@ -2597,9 +2597,22 @@ test("lists connections by category, with the kinds to add under them", async ({
   await expect(tiles).toHaveText([
     "Snowflake",
     "SQL Server",
+    "Oracle",
+    "SAP HANA",
+    "Databricks",
+    "Power BI",
     "SharePoint Server",
     "PostgreSQL2 connected",
     "MySQL",
+    "MongoDB",
+    "BigQuery",
+    "Amazon Redshift",
+    "ClickHouse",
+    "Supabase",
+    "Neon",
+    "Amazon RDS and Aurora",
+    "Google Cloud SQL",
+    "Azure Database",
     "Amazon S3",
   ]);
   // A connection's page marks its category.
@@ -2642,12 +2655,10 @@ test("finds a connector to add, and requests one Foundry lacks", async ({
   ]);
   await search.fill("crm");
   const found = page.locator(".dc-picker").getByRole("link");
-  await expect(found).toHaveCount(2);
-  await expect(found.first()).toHaveAccessibleName("Salesforce");
-  await expect(found.last()).toHaveAccessibleName("Attio");
-  await search.fill("oracle");
+  await expect(found).toHaveText([/^Salesforce/, /^Attio/, /^HubSpot/]);
+  await search.fill("zendesk");
   await expect(
-    page.getByRole("heading", { name: "No connector matches “oracle”" }),
+    page.getByRole("heading", { name: "No connector matches “zendesk”" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Request a connector" }).click();
   await expect(
