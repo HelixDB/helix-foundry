@@ -602,7 +602,9 @@ test("settles a review from a card", async ({ page }) => {
     card.getByText("Names something that isn’t in your data"),
   ).toBeVisible();
   await expect(
-    card.getByText("The name is this entity in every load from the next one."),
+    card.getByText(
+      "Links this name to it here and in other documents where nothing else links that name: in this load at once, and in later loads.",
+    ),
   ).toBeVisible();
   // The entity it links to by name, opening its page.
   await expect(
@@ -614,7 +616,7 @@ test("settles a review from a card", async ({ page }) => {
   await run(page, "Link “globexx corporation” to Globex Corporation", "Link");
   await expect(
     dockOf(page).getByText(
-      /The decision is saved\. It applies from the next load/,
+      /The decision is saved\. The current load applies it now/,
     ),
   ).toBeVisible();
   await card.getByRole("link", { name: "Open the document" }).click();

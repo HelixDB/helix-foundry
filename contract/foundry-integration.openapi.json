@@ -557,6 +557,7 @@
     "/v1/ontologies/{ontologyId}/ask": {
       "post": {
         "operationId": "askFoundry",
+        "description": "\"today\" in a question is the day it is asked, whatever date the question states: write each date in full (2026-03-14). A question about a day after it is asked may be declined. To ask about a document added just now, quote its heading or a phrase from it, and name its document set.",
         "parameters": [
           {
             "name": "ontologyId",
@@ -749,7 +750,8 @@
                   "question": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 4000
+                    "maxLength": 4000,
+                    "description": "The question, in plain language, each date written in full (2026-03-14)."
                   },
                   "valid_at": {
                     "type": "string",
@@ -1113,7 +1115,8 @@
             "type": "string"
           },
           "error": {
-            "type": "string"
+            "type": "string",
+            "description": "Why it failed, or, while it is queued again, why its last attempt stopped (attempts can still be 0: an attempt stopped before the agent began is given back). Absent while an attempt claimed from the queue runs."
           },
           "content_trust": {
             "type": "string"
@@ -1134,11 +1137,18 @@
           },
           "attempts": {
             "type": "integer",
-            "format": "int32"
+            "format": "int32",
+            "description": "Attempts so far, the running one included. An attempt is given back, uncounted and charged nothing, only when its worker stopped, or the agent was too busy, before the agent began; every other attempt is counted. A queued question with attempts above 0 is waiting to be tried again."
           },
           "usd_micros": {
             "type": "integer",
-            "format": "int64"
+            "format": "int64",
+            "description": "What its attempts were charged so far, in millionths of a US dollar, against the workspace's question budget. An attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd."
+          },
+          "earlier_attempts_usd_micros": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What attempts before the one that gave result were charged, in millionths of a US dollar: usd_micros less result.usage.usd. An attempt that began and stopped before a result was charged the question's cap. Left out when none was charged, and when it has no result."
           },
           "result": {
             "type": "object",
@@ -1556,10 +1566,12 @@
             "type": "string"
           },
           "phase": {
-            "type": "string"
+            "type": "string",
+            "description": "The step the job is on. provisioning: a load or apply job not started yet, parked while People enrichment looks people up, or, running, preparing its attempt (usually under a second). ingest: writing the tables' rows. documents: reading documents and writing what they state; an extract or resend starts here. finishing: documents done, recording the result. deleting: a delete job removing the load. A queued job keeps the phase its last attempt reached; the next attempt carries on from there, at documents once the tables are in."
           },
           "error": {
-            "type": "string"
+            "type": "string",
+            "description": "Why the job's last attempt failed, in words for the user. On a queued job it is why Helix waits to try again. Absent while an attempt claimed from the queue runs and on a job that succeeded. On a failed, budget_exhausted or cancelled job it is why it ended."
           },
           "usd_micros": {
             "type": "integer",

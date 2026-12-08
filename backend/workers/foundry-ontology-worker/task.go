@@ -16,6 +16,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/agentquestion"
 	"github.com/helixdb/helix-foundry/backend/ai"
+	"github.com/helixdb/helix-foundry/backend/boost"
 	"github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/document"
 	"github.com/helixdb/helix-foundry/backend/graphproxy"
@@ -34,6 +35,28 @@ import (
 )
 
 const Name = "foundry-ontology-worker"
+
+const (
+	// finishTimeout bounds recording an attempt's outcome once the worker is
+	// stopping; while it runs, a record waits as long as the store does (a
+	// draft's waits for its ontology's lock).
+	finishTimeout = 15 * time.Second
+	// finishTries is how many times a draft, or the questions a turn asked,
+	// is sent to a store that refuses it before the attempt is recorded as
+	// failed: the turn is paid for, and another attempt pays for it again.
+	finishTries = 3
+	// finishPause is the wait between those tries.
+	finishPause = 2 * time.Second
+	// stopMargin is what Stop allows past recording the outcome, for the
+	// lease renewal in flight and the loop's return.
+	stopMargin = 5 * time.Second
+	// retryBackoff is the first retry's wait, which doubles with each failed
+	// attempt. An attempt the worker stopped itself is retried after it, as
+	// the graph worker retries one after its own.
+	retryBackoff = time.Minute
+	// stoppedMessage is the error of an attempt the worker stopped itself.
+	stoppedMessage = "Helix restarted during the attempt; Helix will retry"
+)
 
 type Deps struct {
 	dig.In
@@ -84,7 +107,10 @@ type Task struct {
 	closeGenerator func() error
 	workerID       string
 	now            func() time.Time
-	worker         tasks.Worker
+	// finishPause is the wait between tries of a record the store refused
+	// (finishPause, the constant).
+	finishPause time.Duration
+	worker      tasks.Worker
 }
 
 func New(d Deps) (*Task, error) {
@@ -97,7 +123,7 @@ func New(d Deps) (*Task, error) {
 	cfg := d.Cfg.Foundry.Ontology
 	client := s3.NewFromConfig(d.AWS)
 	snapshots := snapshot.NewS3(client, d.Cfg.Foundry.Sync.DataBucket)
-	t := &Task{deps: d, cfg: cfg, graph: d.Cfg.Foundry.Graph, queue: d.DB, workerID: id.NewWorkerID(), now: time.Now}
+	t := &Task{deps: d, cfg: cfg, graph: d.Cfg.Foundry.Graph, queue: d.DB, workerID: id.NewWorkerID(), now: time.Now, finishPause: finishPause}
 	resolver, err := ai.NewResolver(d.Cfg, d.DB, d.Plans)
 	if err != nil {
 		return nil, fmt.Errorf("foundry-ontology-worker: %w", err)
@@ -141,8 +167,22 @@ func (t *Task) Start(ctx context.Context) error {
 	})
 }
 
+// Stop stops claiming and waits for the attempt in flight to end and record
+// its outcome. The stop cancels the attempt at once (a turn runs for many
+// minutes, so nothing waits for it), then the attempt gives a revision's
+// boost back (boost.ReleaseTimeout), decides its outcome and records it:
+// one finishTimeout for each, and for each further try and the failure a
+// refused draft ends as (record), plus stopMargin (89s). The wait is the
+// task's own, not bounded by ctx: the process's shared shutdown grace is
+// shorter, so the pod's grace period must be longer than both. An attempt
+// that doesn't record in time is taken back when its lease runs out, and
+// that claim says so (model.OntologyGenerationLapsed). The agent's
+// connection closes last.
 func (t *Task) Stop(ctx context.Context) error {
-	err := t.worker.Stop(ctx)
+	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx),
+		boost.ReleaseTimeout+(finishTries+2)*finishTimeout+(finishTries-1)*finishPause+stopMargin)
+	defer cancel()
+	err := t.worker.Stop(waitCtx)
 	if t.closeGenerator != nil {
 		err = errors.Join(err, t.closeGenerator())
 	}
@@ -196,18 +236,23 @@ func (t *Task) answerOverdue(ctx context.Context) {
 	}
 }
 
-// process runs one attempt while renewing its lease, then records the outcome.
-// Losing the lease cancels the attempt: another worker owns the generation now.
+// process runs one attempt while renewing its lease, then records the outcome
+// (record). Losing the lease cancels the attempt: another worker owns the
+// generation now. So does the worker stopping: a turn runs for many minutes,
+// so the attempt is given back and queued (outcome) rather than waited for.
 func (t *Task) process(ctx context.Context, gen *model.OntologyGeneration) {
-	// Past max_attempts, its attempts ended without recording an outcome (a
-	// worker stopped, or the store refused it), and a claim took it back when
-	// the lease ran out: another turn would spend the model again for the
-	// same end, so it fails now.
+	// Past max_attempts, its last attempt ended without recording an outcome
+	// (its worker was killed, or the store refused it), and a claim took it
+	// back when the lease ran out: another turn would spend the model again
+	// for the same end, so it fails now. This claim ran no attempt, so it is
+	// given back (Unrun) and the generation's attempts read those that ran.
 	if gen.Attempts > t.cfg.MaxAttempts {
-		log.From(ctx).Error("ontology generation gave up: its attempts ended without an outcome", "generation", gen.ID, "attempts", gen.Attempts-1)
-		failed := model.OntologyGenerationOutcome{Status: model.OntologyGenerationFailed,
-			Error: fmt.Sprintf("the generation failed; Helix gave up after %d attempts", gen.Attempts-1)}
-		if err := t.queue.FinishOntologyGeneration(ctx, gen.ID, t.workerID, failed); err != nil {
+		log.From(ctx).Error("ontology generation gave up: its last attempt ended without an outcome", "generation", gen.ID, "attempts", gen.Attempts-1)
+		failed := model.OntologyGenerationOutcome{Status: model.OntologyGenerationFailed, Unrun: true,
+			Error: fmt.Sprintf("the last attempt stopped without finishing; Helix gave up after %d attempts", gen.Attempts-1)}
+		settleCtx, done := settling(ctx)
+		defer done()
+		if err := t.queue.FinishOntologyGeneration(settleCtx, gen.ID, t.workerID, failed); err != nil {
 			log.From(ctx).Warn("finish ontology generation failed", "generation", gen.ID, "err", err)
 			return
 		}
@@ -234,10 +279,15 @@ func (t *Task) process(ctx context.Context, gen *model.OntologyGeneration) {
 	}
 	stopRenewing()
 
-	outcome := t.outcome(ctx, gen, result, err)
+	// The worker's stop has cancelled ctx by now when it is why the attempt
+	// ended; what is left runs under contexts of its own (settling).
+	stopping := ctx.Err() != nil
+	settleCtx, done := settling(ctx)
+	outcome := t.outcome(settleCtx, gen, result, err, stopping)
+	done()
 	outcome.ReviseResult = revision.report
-	if err := t.queue.FinishOntologyGeneration(ctx, gen.ID, t.workerID, outcome); err != nil {
-		log.From(ctx).Warn("finish ontology generation failed", "generation", gen.ID, "err", err)
+	outcome, recorded := t.record(ctx, gen, outcome, result)
+	if !recorded {
 		return
 	}
 	tokens.WithLabelValues("input").Add(float64(result.InputTokens))
@@ -252,6 +302,127 @@ func (t *Task) process(ctx context.Context, gen *model.OntologyGeneration) {
 	default:
 		generations.WithLabelValues("failed").Inc()
 	}
+}
+
+// settling is a context for deciding and recording an attempt's outcome,
+// which runs after the attempt's own context may have ended, the worker's
+// included. The worker stopping doesn't cancel it: it bounds it, at
+// finishTimeout from the stop or, for one made after the stop, from when it
+// was made. While the worker runs it has no bound of its own, as a draft's
+// record waits for its ontology's lock, which a settle or a load may hold.
+func settling(ctx context.Context) (context.Context, context.CancelFunc) {
+	settleCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		timer := time.NewTimer(finishTimeout)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			cancel()
+		case <-settleCtx.Done():
+		}
+	})
+	return settleCtx, func() {
+		stop()
+		cancel()
+	}
+}
+
+// record stores an attempt's outcome and returns the outcome that landed,
+// or false when none did. ctx is the worker's: each write runs under a
+// context of its own (settling). ErrNotFound is a lost lease: another worker owns
+// the generation, or it ended meanwhile (cancelled, its ontology deleted),
+// and nothing is recorded.
+//
+// A draft, or the questions a turn asked, is a turn already paid for, so a
+// store that refuses it is sent the same outcome again, finishTries times
+// in all, each try under a renewed lease and a bound of its own (settling):
+// a repeat after a commit whose answer was lost finds the generation no
+// longer running and is ErrNotFound. Then the attempt is recorded as failed,
+// counted as any failure: retried after its backoff, or given up on. An
+// outcome the store refuses whenever it is sent (store.ErrInvalidOutcome)
+// fails the generation at once, since another turn would be refused the
+// same. A retry or a failure the store refuses is only logged. Whatever
+// isn't recorded leaves the lease to run out, and the claim that takes the
+// generation back says so (model.OntologyGenerationLapsed).
+func (t *Task) record(ctx context.Context, gen *model.OntologyGeneration, outcome model.OntologyGenerationOutcome, result ontologygen.Result) (model.OntologyGenerationOutcome, bool) {
+	logger := log.From(ctx).With("generation", gen.ID)
+	paid := outcome.RetryAt == nil && (outcome.Status == model.OntologyGenerationSucceeded || outcome.Status == model.OntologyGenerationNeedsInput)
+	tries := 1
+	if paid {
+		tries = finishTries
+	}
+	var err error
+	for try := 1; try <= tries; try++ {
+		tryCtx, done := settling(ctx)
+		if try > 1 {
+			err = t.again(tryCtx, gen)
+		}
+		if try == 1 || err == nil {
+			err = t.queue.FinishOntologyGeneration(tryCtx, gen.ID, t.workerID, outcome)
+		}
+		done()
+		switch {
+		case err == nil:
+			return outcome, true
+		case errors.Is(err, store.ErrNotFound):
+			logger.Info("ontology generation lease lost; nothing recorded")
+			return outcome, false
+		case !paid:
+			logger.Warn("finish ontology generation failed", "err", err)
+			return outcome, false
+		}
+		logger.Error("store the ontology generation's result failed", "status", outcome.Status, "try", try, "err", err)
+		if errors.Is(err, store.ErrInvalidOutcome) {
+			break
+		}
+	}
+	// The usage of the turn stays; its draft or questions are lost.
+	spent := ontologygen.Result{Model: result.Model, ModelProvider: result.ModelProvider, InputTokens: result.InputTokens, OutputTokens: result.OutputTokens}
+	what := "the draft"
+	if outcome.Status == model.OntologyGenerationNeedsInput {
+		what = "the ontology agent's questions"
+	}
+	failure := &ontologygen.Failure{Message: fmt.Sprintf("Helix could not store %s; Helix will retry", what), Err: err}
+	if errors.Is(err, store.ErrInvalidOutcome) {
+		failure = &ontologygen.Failure{Message: fmt.Sprintf("Helix could not store %s", what), Permanent: true, Err: err}
+	}
+	failed := t.outcome(ctx, gen, spent, failure, false)
+	// A revision's report (its findings, and its refused edits') stays too.
+	failed.ReviseResult = outcome.ReviseResult
+	failedCtx, done := settling(ctx)
+	defer done()
+	if err := t.queue.FinishOntologyGeneration(failedCtx, gen.ID, t.workerID, failed); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			logger.Info("ontology generation lease lost; nothing recorded")
+		} else {
+			logger.Warn("finish ontology generation failed", "err", err)
+		}
+		return failed, false
+	}
+	return failed, true
+}
+
+// again waits out the pause before another try of a record the store
+// refused, then renews the lease, which nothing has renewed since the
+// attempt ended, so the tries stay inside it. ErrNotFound is a lost lease.
+// A renewal that fails otherwise is logged, and the try goes on: the store
+// checks the lease itself.
+func (t *Task) again(ctx context.Context, gen *model.OntologyGeneration) error {
+	timer := time.NewTimer(t.finishPause)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	err := t.queue.RenewOntologyGenerationLease(ctx, gen.ID, t.workerID, t.cfg.Lease)
+	if errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if err != nil {
+		log.From(ctx).Warn("renew ontology generation lease failed", "generation", gen.ID, "err", err)
+	}
+	return nil
 }
 
 func (t *Task) renewLease(ctx context.Context, cancel context.CancelFunc, genID string) (stop func()) {
@@ -310,16 +481,20 @@ func sampleDraft(gen *model.OntologyGeneration) (ontologygen.Result, error) {
 
 // outcome decides what an attempt leaves behind: a draft version, the
 // questions the agent asked (needs_input), a retry after a backoff that
-// doubles from a minute, or a failure for good. Each answer pays for
+// doubles from retryBackoff, or a failure for good. Each answer pays for
 // another turn, so a turn that asks once the generation has had
-// foundry.ontology.max_question_rounds rounds fails it. The
+// foundry.ontology.max_question_rounds rounds fails it. An attempt that
+// would be retried while the worker is stopping was stopped, not failed: it
+// is retried after retryBackoff and given back (Uncounted), whatever attempt
+// it was, with what it spent; a draft or questions that came in as the
+// worker stopped are stored as any are. The
 // agent's internal error is Helix's bug: it is logged as an error, for
 // on-call, and gets ontologyagent.InternalAttempts attempts at most. The
 // version's scope is the sets the generation read: for a revision, its
 // parent version's scope and the sets its revised routes name (storing the
 // version keeps the live ones of the workspace). A first draft
 // (LoadWhenReady) comes with its load (firstDraftLoad).
-func (t *Task) outcome(ctx context.Context, gen *model.OntologyGeneration, result ontologygen.Result, err error) model.OntologyGenerationOutcome {
+func (t *Task) outcome(ctx context.Context, gen *model.OntologyGeneration, result ontologygen.Result, err error, stopping bool) model.OntologyGenerationOutcome {
 	usage := model.OntologyGenerationOutcome{
 		Model: result.Model, ModelProvider: result.ModelProvider, InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
 	}
@@ -367,7 +542,7 @@ func (t *Task) outcome(ctx context.Context, gen *model.OntologyGeneration, resul
 		failure = &ontologygen.Failure{Message: "the generation failed; Helix will retry", Err: err}
 	}
 	logger := log.From(ctx).With("generation", gen.ID, "workspace", gen.WorkspaceID,
-		"attempt", gen.Attempts, "permanent", failure.Permanent, "err", err)
+		"attempt", gen.Attempts, "permanent", failure.Permanent, "stopping", stopping, "err", err)
 	maxAttempts := t.cfg.MaxAttempts
 	if failure.Internal {
 		s := status.Convert(failure.Err)
@@ -376,8 +551,13 @@ func (t *Task) outcome(ctx context.Context, gen *model.OntologyGeneration, resul
 	} else {
 		logger.Warn("ontology generation attempt failed")
 	}
+	if !failure.Permanent && stopping {
+		retryAt := t.now().Add(retryBackoff)
+		usage.RetryAt, usage.Uncounted, usage.Error = &retryAt, true, stoppedMessage
+		return usage
+	}
 	if !failure.Permanent && gen.Attempts < maxAttempts {
-		retryAt := t.now().Add(time.Minute << (gen.Attempts - 1))
+		retryAt := t.now().Add(retryBackoff << (gen.Attempts - 1))
 		usage.RetryAt, usage.Error = &retryAt, failure.Message
 		return usage
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -132,6 +133,26 @@ const (
 // rather than every second.
 var defaultFoundryPolls = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 5 * time.Second}
 
+// What a caller is told wherever it writes a question or follows a generation: the tools'
+// descriptions, and for a question HTTP Ask's contract too (TestAskSaysWhatTodayMeans keeps
+// the two the same). They only describe: Founder reads the same tools.
+const (
+	// askTodayText: the Analyst's "today" is the day the question was asked (the ask worker
+	// sends its created_at as asked_at), whatever its text states, and the engine declines a
+	// question about a day after it, as a load records nothing of the future.
+	askTodayText = `"today" in a question is the day it is asked, whatever date the question states: write each date in full (2026-03-14). A question about a day after it is asked may be declined.`
+	// askDocumentText: the Analyst finds a document by its sections' text (at most 10
+	// sections a search, in document order, oldest first) or by its set's name, never by the
+	// document's own name.
+	askDocumentText = "To ask about a document added just now, quote its heading or a phrase from it, and name its document set."
+	// generationStatesText is what status, attempts and error say together. Answering a
+	// generation's questions queues it with attempts 0 again, and an attempt Helix stopped
+	// itself is given back, so an error, not attempts, is what says a queued one runs again.
+	generationStatesText = "Queued with attempts 0 and no error, it waits its turn, or to carry on after its questions were answered. " +
+		"Queued or running with an error, its last attempt ended that way and Helix is running it again, a queued one at next_attempt_at. " +
+		"Running with attempts above 1, an earlier attempt failed or stopped and it is running again."
+)
+
 // foundryUserOnly is the grant of a call no service key may make.
 const foundryUserOnly = UserOnly
 
@@ -230,7 +251,7 @@ type FoundryEntityInput struct {
 
 type AskFoundryInput struct {
 	OntologyInput
-	Question      string              `json:"question" jsonschema:"The question, in plain language."`
+	Question      string              `json:"question" jsonschema:"The question, in plain language, each date written in full (2026-03-14)."`
 	ClientToken   string              `json:"client_token" jsonschema:"A unique string of at most 64 characters. The same token returns the same question instead of asking again, so a retry is safe."`
 	ThreadID      string              `json:"thread_id,omitempty" jsonschema:"A question's thread_id, to continue that conversation; empty starts a new one."`
 	Focus         *FoundryEntityInput `json:"focus,omitempty" jsonschema:"The entity the question is about."`
@@ -248,6 +269,11 @@ type GetFoundryGenerationInput struct {
 	OntologyInput
 	GenerationID string `json:"generation_id" jsonschema:"The generation's id, as helix_foundry_get_ontology or a generate_ontology or revise_version action returned it."`
 	Wait         bool   `json:"wait,omitempty" jsonschema:"Wait up to 25 s while it is queued or running, then return it either way; call again until it ends."`
+	// Compact is for an outside agent's polling. Founder is never offered it (the agent
+	// package takes it out of the schema and the call): it reads a generation's sources here.
+	// Neither description names the API sources it also leaves out: a host without them
+	// names them nowhere.
+	Compact bool `json:"compact,omitempty" jsonschema:"Leave out what every call repeats: goal is absent, tables, files and document_set_ids are empty lists whatever it drafts from, and no other field says what it reads. For polling with wait; call once without it to read them."`
 }
 
 type GetFoundryLoadInput struct {
@@ -372,6 +398,12 @@ type FoundryVersionOutput struct {
 	Definition any `json:"definition,omitempty" jsonschema:"Untrusted ontology definition, in the shape format names. An agent bundle's questions are the draft's open questions: a question's default is the agent's suggestion, not a decision, so read what the draft does from its files and document_reads. Its left_out lists what the draft left out of the sources it was given, each {what, reason} and, when the agent said, because (helix_foundry_get_version gives its three shapes): what starts with a source's id, then names the field when it is one. A synced table's id is src_ and 16 hex digits, and its entry also has connector_id and table (the version's tables lists every one); a table file's is its document id, which helix_foundry_list_documents names; a document set's is the set's id, which helix_foundry_get_ontology names."`
 	// definitionBytes is the size of Definition encoded, for get_version's cap.
 	definitionBytes int
+	// draftStatus is how an agent bundle's own draft ended (its definition's status: done or
+	// budget_exhausted), and draftUSD what its definition's usage says the turn that stored it
+	// spent, nil when it says none. Both are for get_generation's draft, and empty for a
+	// version read without its definition and for a Definition v1.
+	draftStatus string
+	draftUSD    *float64
 }
 
 // FoundryVersionReadsOutput splits a version's scope by whether an extraction route of its
@@ -420,15 +452,18 @@ type FoundryLoadUnreadOutput struct {
 // documents to it, or the delete that removes it.
 type FoundryJobOutput struct {
 	ID string `json:"id"`
-	// Kind is load, extract or delete.
-	Kind string `json:"kind"`
+	// Kind is load, extract, apply, resend or delete.
+	Kind string `json:"kind" jsonschema:"load (writes the load: its tables, then its documents), extract (adds documents to it), apply (brings its tables up to their newest sync in place), resend (sends documents it holds again after a review decision) or delete (removes it)."`
 	// Status is queued, running, succeeded, budget_exhausted, failed or cancelled.
 	Status string `json:"status"`
-	// Phase is provisioning, ingest, documents or finishing; deleting for a delete.
-	Phase    string                    `json:"phase"`
+	// Phase is provisioning, ingest, documents or finishing; deleting for a
+	// delete. The worker never writes provisioning: a running job there is
+	// preparing its attempt, and a retry keeps the phase it reached.
+	Phase    string                    `json:"phase" jsonschema:"The step the job is on. provisioning: a load or apply job not started yet, parked while People enrichment looks people up, or, running, preparing its attempt (usually under a second). ingest: writing the tables' rows. documents: reading documents and writing what they state; an extract or resend starts here. finishing: documents done, recording the result. deleting: a delete job removing the load. A queued job keeps the phase its last attempt reached; the next attempt carries on from there, at documents once the tables are in."`
 	Progress *FoundryJobProgressOutput `json:"progress,omitempty"`
-	// Error is why its last attempt failed, written for the customer.
-	Error      string `json:"error,omitempty"`
+	// Error is why its last attempt failed, written for the customer. The
+	// claim that takes a job from the queue clears it (claimLease).
+	Error      string `json:"error,omitempty" jsonschema:"Why the job's last attempt failed, in words for the user. On a queued job it is why Helix waits to try again. Absent while an attempt claimed from the queue runs and on a job that succeeded. On a failed, budget_exhausted or cancelled job it is why it ended."`
 	USDMicros  int64  `json:"usd_micros"`
 	CreatedAt  string `json:"created_at"`
 	StartedAt  string `json:"started_at,omitempty"`
@@ -467,11 +502,13 @@ type FoundryLoadDocumentsOutput struct {
 	Waiting          int32 `json:"waiting" jsonschema:"Documents the load has not extracted yet."`
 	// FactsWritten adds up each document's created and updated facts: not distinct facts.
 	FactsWritten int64 `json:"facts_written" jsonschema:"Fact writes by the documents: each document counts the facts it created and the stored facts it added its evidence to, so a fact two documents state counts twice. It is not the number of distinct facts in the graph."`
-	// ValuesWritten adds up each document's property values written as evidence: not distinct values.
-	ValuesWritten int64 `json:"values_written" jsonschema:"Values written by the documents: property values each document stated that were written as evidence, counted by document as facts_written is, so a value two documents state counts twice. A value held back or in conflict is a review, not a value written."`
+	// ValuesWritten adds up each document's property values written as evidence: not distinct
+	// values, and not the properties that hold one (the engine counts evidence before, and
+	// whatever comes of, a conflict).
+	ValuesWritten int64 `json:"values_written" jsonschema:"Values written by the documents: property values each document stated that were written as evidence, counted by document as facts_written is, so a value two documents state counts twice. It counts evidence, not the properties that hold a value. Documents that state different values for one entity's property are each counted here; where the load can't tell which stands, one prop_conflict review is left and, until a person chooses, the property holds no value (or keeps its table row's). A value held back for a person is not counted: it is an attribute_low_confidence review, of a value scored under the bar or one whose passage doesn't name whose value it is (confidence says which). To find where a value went, for the ontology's current load: helix_foundry_list_documents without set_id gives each document's value_conflicts and values_held_back, helix_foundry_list_reviews lists each prop_conflict with each disputing value and its document (where a table row holds the property, only the values that differ from the row's), and helix_foundry_read_graph's evidence read ({evidence: {entity, prop}}) returns the rows and quotes stating one property."`
 	// LeftForReview is every review the documents left: Foundry counts a document's reviews in
 	// one number, whatever their kind, as of when the load last wrote the document.
-	LeftForReview int64 `json:"left_for_review" jsonschema:"Reviews the documents left when the load last wrote each one, of every kind: statements held back instead of written as facts (scored under the bar, unverified, conflicting or breaking a rule), names matched to no one record, property values held back or in conflict, statements that fit no link, and links the load did write that a person can undo. A held statement or value is not in the graph. This is not the number of open reviews: a review a person settles stays counted until the load writes the decision, which a later load does (and the current load, where Foundry applies an approval, a chosen value or a resolve to it at once); a held statement written then leaves this count for facts_written. A property value in conflict stays counted after a person chooses its value: every load lists the conflict, and the choice settles it. helix_foundry_list_review_decisions lists what was settled."`
+	LeftForReview int64 `json:"left_for_review" jsonschema:"Reviews the documents left when the load last wrote each one, of every kind: statements held back instead of written as facts (scored under the bar, unverified, conflicting or breaking a rule), names matched to no one record, property values held back or in conflict, statements that fit no link, and links the load did write that a person can undo. A statement or value held back is not in the graph; a value in conflict is, as evidence. This is not the number of open reviews: a review a person settles stays counted until the load writes the decision, which a later load does (and the current load, where Foundry applies an approval, a chosen value or a resolve to it at once); a held statement written then leaves this count for facts_written. A property value in conflict stays counted after a person chooses its value: every load lists the conflict, and the choice settles it. helix_foundry_list_review_decisions lists what was settled."`
 	// NamesUnresolved is the engine's unresolved count: names that resolved to no entity or to
 	// more than one.
 	NamesUnresolved int64 `json:"names_unresolved" jsonschema:"Names in the documents the load matched to no one record: none matched, several did, or its identifiers disagree. A statement about one is held, not written. Nearly every such name also left a review, so this overlaps left_for_review: don't add the two."`
@@ -493,7 +530,7 @@ type FoundryLoadDocumentSetOutput struct {
 	Failed           int32 `json:"failed"`
 	Waiting          int32 `json:"waiting"`
 	FactsWritten     int64 `json:"facts_written"`
-	ValuesWritten    int64 `json:"values_written"`
+	ValuesWritten    int64 `json:"values_written" jsonschema:"The set's part of values_written: evidence counted by document, also for values its documents disagree on."`
 	LeftForReview    int64 `json:"left_for_review"`
 	NamesUnresolved  int64 `json:"names_unresolved"`
 }
@@ -513,7 +550,7 @@ type FoundryFileRefOutput struct {
 type FoundryGenerationOutput struct {
 	ID             string                  `json:"id"`
 	URL            string                  `json:"url,omitempty"`
-	Status         string                  `json:"status"`
+	Status         string                  `json:"status" jsonschema:"queued, running, needs_input, succeeded, failed or cancelled. succeeded means a draft was stored or a preview ended, not that the draft is finished: read draft on helix_foundry_get_generation."`
 	Title          string                  `json:"title,omitempty"`
 	Goal           string                  `json:"goal,omitempty"`
 	Tables         []FoundryTableRefOutput `json:"tables"`
@@ -521,11 +558,17 @@ type FoundryGenerationOutput struct {
 	// Files are the sets' table files it drafts from beside the tables.
 	Files           []FoundryFileRefOutput `json:"files"`
 	ResultVersionID string                 `json:"result_version_id,omitempty"`
-	Error           string                 `json:"error,omitempty"`
-	Attempts        int32                  `json:"attempts"`
+	Error           string                 `json:"error,omitempty" jsonschema:"Why it failed. While it is queued, why its last attempt ended: Helix runs it again at next_attempt_at. While it is running, set only when the attempt before it stopped without finishing."`
+	Attempts        int32                  `json:"attempts" jsonschema:"How many attempts have started since it was created or last answered. One Helix stopped itself, for a restart, is given back. 0 while it waits its turn."`
 	CreatedAt       string                 `json:"created_at"`
+	StartedAt       string                 `json:"started_at,omitempty" jsonschema:"When its first attempt began; absent while it has never started."`
 	FinishedAt      string                 `json:"finished_at,omitempty"`
-	NextAttemptAt   string                 `json:"next_attempt_at,omitempty"`
+	NextAttemptAt   string                 `json:"next_attempt_at,omitempty" jsonschema:"While it is queued, when it is due to run: now or earlier while it waits its turn, later while it waits to run again after an attempt."`
+	Model           string                 `json:"model,omitempty" jsonschema:"The model its attempts ran on, recorded when an attempt ends: absent while its first attempt is still running, and for a revision and a sample's draft, which call none."`
+	// QueueAhead is the backend's count for a queued generation read alone; a list has none.
+	QueueAhead *int32 `json:"queue_ahead,omitempty" jsonschema:"While it is queued: how many other generations and revisions Foundry takes before this one, those running now and those queued to start earlier, across every workspace it serves. Foundry takes them oldest first and a draft can take many minutes, so a number above 0 is a queue, not a stuck job; it falls as they end. 0 with next_attempt_at in the past: it is next. With an error and next_attempt_at ahead of now, it waits to run again. Only helix_foundry_get_generation returns it."`
+	// Draft is read from the result version, by get_generation alone.
+	Draft *FoundryGenerationDraftOutput `json:"draft,omitempty" jsonschema:"The version a succeeded generation stored, as helix_foundry_get_version would say of it. Only helix_foundry_get_generation returns it; absent without a result version, and when the version or how its draft ended can't be read."`
 	// Revision is set exactly for a revision of a version (revise_version).
 	Revision *FoundryRevisionOutput `json:"revision,omitempty"`
 	// Questions are what the agent's last turn asked.
@@ -536,6 +579,15 @@ type FoundryGenerationOutput struct {
 	// EventSources are the tables' and sets' API sources, read as the stored input says: an
 	// events connector's table through mappings, and its own set by extraction.
 	EventSources []FoundryEventSourceReadOutput `json:"event_sources,omitempty" jsonschema:"The API sources it drafts from, each with how its ontology reads it; absent when it reads none, and for a service key, which sees no connectors."`
+}
+
+// FoundryGenerationDraftOutput is what a succeeded generation's result version says of the
+// draft: a generation succeeds when its draft is stored, whatever the draft's own status.
+type FoundryGenerationDraftOutput struct {
+	VersionID   string   `json:"version_id"`
+	Status      string   `json:"status" jsonschema:"How the draft itself ended: done, or budget_exhausted (the agent ran out of its budget before finishing: what it had is stored for review and can't be loaded; generate again with a narrower goal or fewer sources)."`
+	LoadRefusal string   `json:"load_refusal,omitempty" jsonschema:"Why create_load would refuse the draft itself, in the backend's words; absent when nothing about the draft stops a load."`
+	USD         *float64 `json:"usd,omitempty" jsonschema:"What the draft's last turn spent on the model, in US dollars: less than the generation spent when it ran again or asked questions first. 0 for a sample's draft, a revision's and a model counted at no cost. Absent when the stored draft records none."`
 }
 
 // FoundryGenerationQuestionOutput is a question the agent asked about its draft.
@@ -578,6 +630,7 @@ type FoundryRevisionOutput struct {
 type GetFoundryGenerationOutput struct {
 	ContentTrust string                  `json:"content_trust"`
 	Generation   FoundryGenerationOutput `json:"generation"`
+	Compact      bool                    `json:"compact,omitempty" jsonschema:"True when the call asked for compact: the generation's goal is left out, its tables, files and document_set_ids are empty whatever it drafts from, and no other field says what it reads."`
 }
 
 type FoundryExtractionOutput struct {
@@ -586,17 +639,24 @@ type FoundryExtractionOutput struct {
 	Status      string `json:"status"`
 	DuplicateOf string `json:"duplicate_of,omitempty"`
 	// ErrorCode is too_large, unsupported, model or store, for failed.
-	ErrorCode  string                        `json:"error_code,omitempty"`
-	Retryable  bool                          `json:"retryable,omitempty"`
-	Sections   int32                         `json:"sections"`
-	Entities   int32                         `json:"entities"`
-	Facts      int32                         `json:"facts"`
-	Values     int32                         `json:"values" jsonschema:"Values written: property values it stated that were written as evidence."`
-	Reviews    int32                         `json:"reviews"`
-	USDMicros  int64                         `json:"usd_micros"`
-	FinishedAt string                        `json:"finished_at,omitempty"`
-	Carried    int32                         `json:"carried,omitempty" jsonschema:"Entities linked by a name a person linked to that entity in another document, which the load carries to every document."`
-	Names      []FoundryExtractionNameOutput `json:"names,omitempty" jsonschema:"What the load did with each decision on a name that met the document: its own resolve decisions, and the names carried from other documents where the load would otherwise have asked a person."`
+	ErrorCode string `json:"error_code,omitempty"`
+	Retryable bool   `json:"retryable,omitempty"`
+	Sections  int32  `json:"sections"`
+	Entities  int32  `json:"entities"`
+	Facts     int32  `json:"facts"`
+	Values    int32  `json:"values" jsonschema:"Values written: property values it stated that were written as evidence. A value another document or a table row disputes is still counted here: see value_conflicts."`
+	// ValuesHeldBack, ValueConflicts, ValuesLeftOut and EntitiesCreated are the engine's
+	// attribute_reviews, prop_conflicts, attributes_over_entries and created, as of the commit
+	// that first wrote the document into the load: a resend recounts none of them.
+	ValuesHeldBack  int32                         `json:"values_held_back,omitempty" jsonschema:"Property values it stated that were held back for a person: scored under the bar, or its passage doesn't name whose value it is. Each is an attribute_low_confidence review, not evidence, so values does not count it and the property does not get it. helix_foundry_list_reviews lists each with the value read. One stated of an entity the document did not resolve (its name matched no one record) leaves no review and is not counted. Counted when the load first wrote the document. Absent for none."`
+	ValueConflicts  int32                         `json:"value_conflicts,omitempty" jsonschema:"Property conflicts its write opened: a value it stated disagrees with another document's or with a table row's, leaving one prop_conflict review. Until a person chooses, the property holds no value, or keeps its table row's. A conflict counts once, on the document committed second, so the document it disagrees with shows none; the review's values give each disputing value with its document (where a table row holds the property, only the values that differ from the row's). Counted when the load first wrote the document and not again when it is sent again, so it stays counted after a person chooses the value: it is not the number of conflicts still open. Absent for none."`
+	ValuesLeftOut   int32                         `json:"values_left_out,omitempty" jsonschema:"Values the model accepted that were not written because the document's write had no room left: neither evidence nor a review. Absent for none."`
+	EntitiesCreated int32                         `json:"entities_created,omitempty" jsonschema:"Entities it created rather than matched to a stored record, of the types its extraction routes may create. An entity an earlier document created is not counted. Absent for none."`
+	Reviews         int32                         `json:"reviews"`
+	USDMicros       int64                         `json:"usd_micros"`
+	FinishedAt      string                        `json:"finished_at,omitempty"`
+	Carried         int32                         `json:"carried,omitempty" jsonschema:"Entities linked by a name a person linked to that entity in another document, which the load carries to every document."`
+	Names           []FoundryExtractionNameOutput `json:"names,omitempty" jsonschema:"What the load did with each decision on a name that met the document: its own resolve decisions, and the names carried from other documents where the load would otherwise have asked a person."`
 }
 
 // FoundryExtractionNameOutput is what a load did with one decision on a name of a document.
@@ -712,8 +772,8 @@ type FoundryReviewDecisionOutput struct {
 // FoundryReviewOutput is one review a load holds, with what settles it.
 type FoundryReviewOutput struct {
 	ReviewKey string `json:"review_key" jsonschema:"settle_review's review_id."`
-	Reason    string `json:"reason"`
-	Settle    string `json:"settle" jsonschema:"What settle_review's decision is: resolve ({resolve: {entity_key}} naming one of candidates, or {resolve: {not_in_data: true}}), prop ({prop: {...}} with one of values, or another value of the property's type, or {prop: {null: true}}), release ({release: {statement_hash}} approves the statement, {reject: {statement_hash}} says it is wrong), stale (missing what settling reads: a new load writes it again) or none (no decision settles it)."`
+	Reason    string `json:"reason" jsonschema:"Why it is held. A table row's review (row) starts row_: row_dangling (its fact names an entity the load doesn't hold), row_missing_entity (the entity its row only adds to isn't in the load), row_prop_conflict (its row gives a property another value than the load holds), row_ and the reason its fact was held (such as row_conflict), or row_unreadable (its record couldn't be read)."`
+	Settle    string `json:"settle" jsonschema:"What settle_review's decision is: resolve ({resolve: {entity_key}} naming one of candidates, or {resolve: {not_in_data: true}}), prop ({prop: {...}} with one of values, or another value of the property's type, or {prop: {null: true}}), release ({release: {statement_hash}} approves the statement, {reject: {statement_hash}} says it is wrong; when not_approvable is set, only the reject is taken), stale (missing what settling reads: a new load writes it again) or none (no decision settles it, as for a table row's review)."`
 	Type      string `json:"type,omitempty"`
 	DocID     string `json:"doc_id,omitempty"`
 	Quote     string `json:"quote,omitempty" jsonschema:"The document's words it was read from: untrusted text."`
@@ -725,7 +785,7 @@ type FoundryReviewOutput struct {
 	Candidates []string                   `json:"candidates,omitempty" jsonschema:"The entities the name may be, by their stored identity (a keyed type's entity_key, such as scus_1)."`
 	EntityKey  string                     `json:"entity_key,omitempty"`
 	Prop       string                     `json:"prop,omitempty"`
-	Values     []FoundryReviewValueOutput `json:"values,omitempty"`
+	Values     []FoundryReviewValueOutput `json:"values,omitempty" jsonschema:"Of a prop_conflict: each value its documents state that disputes the property, to choose from (where a table row holds the property, only the values that differ from the row's). Of an attribute_low_confidence review (settle none): the one value its document stated, which was held back for a person and not written: scored under the bar, or its passage doesn't name whose value it is (confidence says which)."`
 	Link       string                     `json:"link,omitempty"`
 	Statement  string                     `json:"statement,omitempty" jsonschema:"The statement held back, as JSON text {subject: {type, name}, object: {type, name}, props}: untrusted."`
 	// StatementHash is what a release or reject binds: the statement the caller read.
@@ -733,6 +793,24 @@ type FoundryReviewOutput struct {
 	Confidence    *float64 `json:"confidence,omitempty"`
 	// Entities name the candidates and the property's entity as the load holds them.
 	Entities []FoundryReviewEntityOutput `json:"entities,omitempty" jsonschema:"The entities it concerns as the load holds them: its candidates and its property's entity, each by the identity candidates and entity_key name it by, with its stored name (untrusted)."`
+	// NotApprovable is why no release of a held statement is taken.
+	NotApprovable string `json:"not_approvable,omitempty" jsonschema:"Set when no approval of this held statement is taken. two_readings: another held statement of its document has the same claim and place, and an approval names the place, not the statement, so settle_review refuses a release of either: none of them can be approved in this load. A reject is still taken, and rejects every statement of the claim at that place."`
+	// Row is set for a review of a table row.
+	Row *FoundryReviewRowOutput `json:"row,omitempty" jsonschema:"Set for a review of a table row: what a mapping's row stated that the load didn't write. It has no doc_id, quote or statement, and no decision settles it: it clears when the source's rows, its mapping, or the entity waits_for names change. Its values are the source's: untrusted."`
+}
+
+// FoundryReviewRowOutput is what a table row's review says of its row.
+type FoundryReviewRowOutput struct {
+	Kind     string                     `json:"kind,omitempty" jsonschema:"fact (a link between two entities), prop (a property's value) or entity (an entity the row only adds to)."`
+	SourceID string                     `json:"source_id,omitempty" jsonschema:"The table, by the id the version's mappings read it by: helix_foundry_get_version's tables name its connector and table; a table file's is its document id."`
+	Mapping  string                     `json:"mapping,omitempty" jsonschema:"The mapping that read the row."`
+	RowKey   string                     `json:"row_key,omitempty" jsonschema:"The row's key in its table. Absent for a People enrichment profile."`
+	WaitsFor *FoundryReviewEntityOutput `json:"waits_for,omitempty" jsonschema:"The entity whose arrival or change lets a later load write it: the entity a dangling fact names, the entity a row only adds to, the entity whose property is in conflict, else the fact's subject."`
+	Link     string                     `json:"link,omitempty" jsonschema:"A fact's link."`
+	Subject  *FoundryReviewEntityOutput `json:"subject,omitempty"`
+	Object   *FoundryReviewEntityOutput `json:"object,omitempty"`
+	Prop     string                     `json:"prop,omitempty" jsonschema:"The property a prop row gave a value."`
+	Value    any                        `json:"value,omitempty" jsonschema:"The value the row gave the property, which the load didn't set, as JSON. Absent when it is long, and for a People enrichment profile."`
 }
 
 // FoundryReviewEntityOutput is an entity a review concerns: exactly one of EntityKey and NormName.
@@ -744,7 +822,7 @@ type FoundryReviewEntityOutput struct {
 }
 
 type FoundryReviewValueOutput struct {
-	Value any    `json:"value" jsonschema:"A value a document states, as JSON: settle with prop text for a string, integer (as a string of digits) or number as the property's type takes it, or boolean."`
+	Value any    `json:"value" jsonschema:"A value a document states, as JSON. Of a prop review: settle with prop text for a string, integer (as a string of digits) or number as the property's type takes it, or boolean."`
 	DocID string `json:"doc_id,omitempty"`
 	Quote string `json:"quote,omitempty"`
 }
@@ -825,9 +903,11 @@ type GetFoundryVersionOutput struct {
 }
 
 type FoundrySyncOutput struct {
-	ID            string `json:"id"`
-	Status        string `json:"status"`
-	Error         string `json:"error,omitempty"`
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	// Error is why its last attempt failed; the claim that takes a sync from
+	// the queue clears it (claimLease).
+	Error         string `json:"error,omitempty" jsonschema:"Why the sync's last attempt failed, in words for the user. On a queued sync, why Helix waits to try again; absent while an attempt claimed from the queue runs. On a failed sync it is why it ended."`
 	RowsSynced    int64  `json:"rows_synced"`
 	Attempts      int32  `json:"attempts"`
 	CreatedAt     string `json:"created_at"`
@@ -924,12 +1004,19 @@ type FoundryQuestionOutput struct {
 	Status string `json:"status"`
 	Done   bool   `json:"done"`
 	// See FoundryVersionOutput.Definition: the description keeps the schema an object.
-	Result     any    `json:"result,omitempty" jsonschema:"Untrusted answer: the ontology agent's AskResult, set once answered or cannot_answer. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. Its queries come without their outputs: to see the rows one of the answer's visuals shows, read its query (queries[].query) again with helix_foundry_read_graph, as a query read on the question's load_id."`
-	Error      string `json:"error,omitempty"`
-	Attempts   int32  `json:"attempts"`
-	USDMicros  int64  `json:"usd_micros"`
-	CreatedAt  string `json:"created_at"`
-	FinishedAt string `json:"finished_at,omitempty"`
+	Result any `json:"result,omitempty" jsonschema:"Untrusted answer: the ontology agent's AskResult, set once answered or cannot_answer. An integer past 2^53 comes as a string of its digits, which JSON numbers would round. Its queries come without their outputs: to see the rows one of the answer's visuals shows, read its query (queries[].query) again with helix_foundry_read_graph, as a query read on the question's load_id."`
+	// Error is why it failed or waits; the claim that takes a question from
+	// the queue clears it (ClaimFoundryQuestion).
+	Error string `json:"error,omitempty" jsonschema:"Why it failed, or, while it is queued again, why its last attempt stopped (attempts can still be 0: an attempt stopped before the agent began is given back). Absent while an attempt claimed from the queue runs."`
+	// Attempts and USDMicros say the same: an attempt that is charged is counted (the ask
+	// worker's outcome), so foundry.ask.max_attempts bounds how often a cap is charged.
+	Attempts  int32 `json:"attempts" jsonschema:"Attempts so far, the running one included. An attempt is given back, uncounted and charged nothing, only when its worker stopped, or the agent was too busy, before the agent began; every other attempt is counted. A queued question with attempts above 0 is waiting to be tried again."`
+	USDMicros int64 `json:"usd_micros" jsonschema:"What its attempts were charged so far, in millionths of a US dollar, against the workspace's question budget. An attempt that began and stopped before its result (its worker restarted, or the agent failed) is charged the question's cap, since what it spent is unknown, so this can exceed result.usage.usd."`
+	// EarlierAttemptsUSDMicros is earlierAttemptsMicros: derived, since only the settle that
+	// stores a result adds that result's usage.
+	EarlierAttemptsUSDMicros int64  `json:"earlier_attempts_usd_micros,omitempty" jsonschema:"What attempts before the one that gave result were charged, in millionths of a US dollar: usd_micros less result.usage.usd. An attempt that began and stopped before a result was charged the question's cap. Left out when none was charged, and when it has no result."`
+	CreatedAt                string `json:"created_at"`
+	FinishedAt               string `json:"finished_at,omitempty"`
 	// view is what ask's and get_question's view reads besides (appView), never the agent.
 	view questionView
 }
@@ -983,14 +1070,19 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		addFoundryTool(s, server, identity, tool(toolFoundryReadGuide,
 			"Describe the reads helix_foundry_read_graph takes: without kind, each kind and what it reads; with kind, the JSON Schema of a read of it. Read the kind of each read you send."), s.FoundryReadGuide)
 		addFoundryTool(s, server, identity, tool(toolFoundryGetGeneration,
-			"Get one generation of a Foundry ontology, or a revision of one of its versions with the engine's result once it ended. With wait, waits up to 25 s while it runs; call again until it ends. "+
+			"Get one generation of a Foundry ontology, or a revision of one of its versions with the engine's result once it ended. With wait, waits up to 25 s while it is queued or running; call again until it ends. "+
+				"While it is queued, queue_ahead says how many generations Foundry takes before it: one with no started_at has not started yet, and a number above 0 is a queue, not a stuck job. "+
+				generationStatesText+" "+
+				"succeeded means a draft was stored, or a preview ended: draft says how a stored draft itself ended and why a load would refuse it, and a draft that ended budget_exhausted can't be loaded. "+
 				"A generation that needs_input waits on the questions it lists: ask the user, then answer with the answer_generation_questions action (Founder, Foundry's own agent, relays them with helix_foundry_ask_person instead)."), s.GetFoundryGeneration)
 		addFoundryTool(s, server, identity, tool(toolFoundryGetLoad,
 			"Get one load of a Foundry ontology with its newest jobs (the load that writes it, and extracts that add documents to it): their status, phase, progress, error and spend. "+
 				"documents counts what it made of its documents, in all and by document set: how many a model read, how many its version does not read (not_read_by_version: stored and searchable, nothing in the graph), their fact writes, "+
+				"their values written (values_written: evidence, counted even where documents disagree and the property holds no value; for the current load, helix_foundry_list_documents without set_id says which documents), "+
 				"the reviews they left (left_for_review: counted as each document was written, so not the number still open) and names matched to no one record (names_unresolved, which overlaps the reviews). "+
 				"A job's progress counts a document as done whether or not it was read, so report documents' counts, not progress, when you say what a load read. "+
-				"documents can be absent though the load holds documents: its description says when. With wait, waits up to 25 s while it runs; call again until it ends."), s.GetFoundryLoad)
+				"documents can be absent though the load holds documents: its description says when. With wait, waits up to 25 s while it runs; call again until it ends. "+
+				"A queued job with an error is waiting to try again and the error says why; a job claimed from the queue has none while its attempt runs. A job's phase is the step it is on, described on the field."), s.GetFoundryLoad)
 		addFoundryTool(s, server, identity, tool(toolFoundryListDocuments,
 			"List the documents a Foundry ontology reads, with what extracting each into the current load made of it; or every document of one of the workspace's document sets. "+
 				"A document with source is a connector's, the text of one row of its table: it can't be renamed, moved or deleted, and new text at the source replaces it with a new document."), s.ListFoundryDocuments)
@@ -1068,23 +1160,29 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 		addFoundryTool(s, server, identity, &mcp.Tool{Name: toolFoundryAsk,
 			Description: "Answer a question about a business from its Foundry ontology, with every claim citing the entities, facts, rows or document quotes it read: " +
 				"use it, in plain language, for questions about the user's customers, accounts, people, deals, documents or anything else their connected data holds. " +
-				"Waits up to 25 seconds; until the question is done, call " + toolFoundryGetQuestion + ". Each question counts against the workspace's hourly limit and monthly budget.",
+				askTodayText + " A follow-up is read the same way, whatever its thread said. " + askDocumentText + " " +
+				"Waits up to 25 seconds; until the question is done, call " + toolFoundryGetQuestion + ". Each question counts against the workspace's hourly limit and monthly budget. " +
+				"A question may be tried again after an attempt stops; an attempt that began and stopped before its result is charged the question's cap.",
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 			Meta:        answerApp,
 		}, s.AskFoundryQuestion)
-		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to 25 seconds for it to finish.")
+		getQuestion := tool(toolFoundryGetQuestion, "Get a question asked of a Foundry ontology, waiting up to 25 seconds for it to finish. "+
+			"A queued question with an error is waiting to be retried, and error says why.")
 		getQuestion.Meta = answerApp
 		addFoundryTool(s, server, identity, getQuestion, s.GetFoundryQuestion)
 		addFoundryTool(s, server, identity, tool(toolFoundryListQuestions,
 			"List the questions asked of a Foundry ontology, or of one thread, newest first and without their answers, with the workspace's question budget."), s.ListFoundryQuestions)
 		addFoundryTool(s, server, identity, &mcp.Tool{Name: toolFoundryCancelQuestion,
-			Description: "Stop a queued or running Foundry question, so it spends no more of the workspace's question budget. A question that ended is returned as it is.",
+			Description: "Stop a queued or running Foundry question, so it spends no more of the workspace's question budget than it has been charged: " +
+				"a running question that is cancelled is charged its cap, since what its attempt spent is unknown. A question that ended is returned as it is.",
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no},
 		}, s.CancelFoundryQuestion)
 		addFoundryTool(s, server, identity, tool(toolFoundryListReviews,
 			"List the reviews a Foundry ontology's current load holds: what its documents state that it didn't write as it stands. "+
 				"A name it matched to no one record (settle resolve, with its candidates), a property its documents state differently (prop, with each value and its quote), "+
+				"a property value held back for a person (attribute_low_confidence: scored under the bar, or its passage doesn't name whose value it is; no decision settles it, and values holds the value read), "+
 				"or a statement it held back (release: approve or reject it by its statement_hash), each with the entities it concerns by name. "+
+				"A review of a table row (row) is listed too: no decision settles it, and left_for_review doesn't count it. "+
 				"50 a page of one load, or the ones review_keys names. "+
 				"Settle one with the settle_review action. A review someone settled stays listed until a load writes the decision: "+toolFoundryListReviewDecisions+" lists those."), s.ListFoundryReviews)
 		addFoundryTool(s, server, identity, tool(toolFoundryListReviewDecisions,
@@ -1784,6 +1882,7 @@ func (s *Service) GetFoundryGeneration(
 		"GetOntologyGeneration", "ListConnectors", "ListFoundryDocumentSets"); err != nil {
 		return GetFoundryGenerationOutput{}, 0, err
 	}
+	unscoped := ctx
 	ctx = identity.WithScope(ctx, input.WorkspaceID, false)
 	get := func(ctx context.Context) (*foundryv1.OntologyGeneration, error) {
 		response, err := s.Foundry.GetOntologyGeneration(ctx, req)
@@ -1795,20 +1894,63 @@ func (s *Service) GetFoundryGeneration(
 			return g.GetStatus() == foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_QUEUED ||
 				g.GetStatus() == foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_RUNNING
 		}, get, generationTask{input.WorkspaceID, input.OntologyID, input.GenerationID},
-			func(g *foundryv1.OntologyGeneration) string {
-				return "Generation " + EnumName(g.GetStatus().String(), "ONTOLOGY_GENERATION_STATUS_")
-			})
+			generationTaskMessage)
 	}
 	if err != nil {
 		return GetFoundryGenerationOutput{}, 0, FoundryError(err)
+	}
+	out := GetFoundryGenerationOutput{ContentTrust: contentTrustUntrusted, Generation: s.FoundryGeneration(input.WorkspaceID, input.OntologyID, generation)}
+	if generation.GetStatus() == foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_SUCCEEDED && generation.GetResultVersionId() != "" {
+		out.Generation.Draft = s.generationDraft(unscoped, identity, input, generation.GetResultVersionId())
+	}
+	if input.Compact {
+		// What every call of a poll repeats is left out, and its API sources aren't read. The
+		// lists stay lists: the output's schema requires them.
+		out.Compact = true
+		out.Generation.Goal, out.Generation.Tables, out.Generation.DocumentSetIDs, out.Generation.Files = "", []FoundryTableRefOutput{}, []string{}, []FoundryFileRefOutput{}
+		return out, 1, nil
 	}
 	sources, err := s.EventSourceIDs(ctx, identity, input.WorkspaceID, nil, generation)
 	if err != nil {
 		return GetFoundryGenerationOutput{}, 0, FoundryError(err)
 	}
-	out := GetFoundryGenerationOutput{ContentTrust: contentTrustUntrusted, Generation: s.FoundryGeneration(input.WorkspaceID, input.OntologyID, generation)}
 	out.Generation.EventSources = EventSourceReads(generation, sources)
 	return out, 1, nil
+}
+
+// generationTaskMessage is what a client that took the wait as a task reads while the
+// generation is live: tasks/get answers with it alone, so it says how many are ahead of a
+// queued one, as queue_ahead would.
+func generationTaskMessage(g *foundryv1.OntologyGeneration) string {
+	message := "Generation " + EnumName(g.GetStatus().String(), "ONTOLOGY_GENERATION_STATUS_")
+	if g.GetStatus() == foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_QUEUED && g.QueueAhead != nil {
+		message += fmt.Sprintf(", %d ahead", g.GetQueueAhead())
+	}
+	return message
+}
+
+// generationDraft is what a succeeded generation's result version says of its draft: how the
+// draft itself ended, why a load would refuse it, and what its last turn spent. It is read as
+// get_version reads it, for a caller who may read versions; a version that can't be read, or
+// whose definition doesn't say how the draft ended (a Definition v1, a definition withheld),
+// has none, since without the definition nothing says whether a load would take it.
+func (s *Service) generationDraft(ctx context.Context, identity *Identity, input GetFoundryGenerationInput, versionID string) *FoundryGenerationDraftOutput {
+	if !ValidIDs([]string{versionID}) {
+		return nil
+	}
+	req := &foundryv1.GetOntologyVersionRequest{WorkspaceId: input.WorkspaceID, OntologyId: input.OntologyID, Id: versionID}
+	if s.AuthorizeFoundry(ctx, identity, req, QueryRead, "GetOntologyVersion") != nil {
+		return nil
+	}
+	response, err := s.Foundry.GetOntologyVersion(ctx, req)
+	if err != nil {
+		return nil
+	}
+	version := s.FoundryVersion(input.WorkspaceID, input.OntologyID, response.GetVersion(), false)
+	if version.draftStatus == "" {
+		return nil
+	}
+	return &FoundryGenerationDraftOutput{VersionID: version.ID, Status: version.draftStatus, LoadRefusal: version.LoadRefusal, USD: version.draftUSD}
 }
 
 // GetFoundryLoad is a load and its newest jobs, as the website's load page shows them.
@@ -2085,21 +2227,41 @@ func FoundryReview(r *foundryv1.FoundryReview) FoundryReviewOutput {
 	out := FoundryReviewOutput{
 		ReviewKey: r.GetReviewKey(), Reason: r.GetReason(), Settle: settle, Type: r.GetType(), DocID: r.GetDocId(), Quote: r.GetQuote(),
 		NormName: r.GetNormName(), Candidates: r.GetCandidates(), EntityKey: r.GetEntityKey(), Prop: r.GetProp(), Link: r.GetLink(),
-		Statement: r.GetStatementJson(), StatementHash: r.GetStatementHash(), Confidence: r.Confidence,
+		Statement: r.GetStatementJson(), StatementHash: r.GetStatementHash(), Confidence: r.Confidence, NotApprovable: r.GetNotApprovable(),
 	}
 	if span := r.GetSpan(); span != nil {
 		out.Section, out.Start, out.End = &span.Section, &span.Start, &span.End
 	}
-	for _, e := range r.GetEntities() {
-		out.Entities = append(out.Entities, FoundryReviewEntityOutput{Type: e.GetType(), EntityKey: e.GetEntityKey(), NormName: e.GetNormName(), Name: e.GetName()})
+	entity := func(e *foundryv1.FoundryReviewEntity) FoundryReviewEntityOutput {
+		return FoundryReviewEntityOutput{Type: e.GetType(), EntityKey: e.GetEntityKey(), NormName: e.GetNormName(), Name: e.GetName()}
 	}
-	for _, v := range r.GetValues() {
-		decoder := json.NewDecoder(strings.NewReader(v.GetValueJson()))
-		// Numbers as written, so every digit of an integer is kept.
+	for _, e := range r.GetEntities() {
+		out.Entities = append(out.Entities, entity(e))
+	}
+	// Numbers as written, so every digit of an integer is kept.
+	decode := func(valueJSON string) (any, bool) {
+		decoder := json.NewDecoder(strings.NewReader(valueJSON))
 		decoder.UseNumber()
 		var value any
-		if decoder.Decode(&value) == nil {
+		return value, decoder.Decode(&value) == nil
+	}
+	for _, v := range r.GetValues() {
+		if value, ok := decode(v.GetValueJson()); ok {
 			out.Values = append(out.Values, FoundryReviewValueOutput{Value: value, DocID: v.GetDocId(), Quote: v.GetQuote()})
+		}
+	}
+	if row := r.GetRow(); row != nil {
+		named := func(e *foundryv1.FoundryReviewEntity) *FoundryReviewEntityOutput {
+			if e == nil {
+				return nil
+			}
+			out := entity(e)
+			return &out
+		}
+		out.Row = &FoundryReviewRowOutput{Kind: row.GetKind(), SourceID: row.GetSourceId(), Mapping: row.GetMapping(), RowKey: row.GetRowKey(),
+			WaitsFor: named(row.GetWaitsFor()), Link: row.GetLink(), Subject: named(row.GetSubject()), Object: named(row.GetObject()), Prop: row.GetProp()}
+		if value, ok := decode(row.GetValueJson()); ok {
+			out.Row.Value = value
 		}
 	}
 	return out
@@ -2243,6 +2405,12 @@ func (s *Service) FoundryVersion(workspaceID, ontologyID string, v *foundryv1.On
 	// out of its sources is kept, beside the questions: with the sets no route reads, it is
 	// how a caller learns what the version does not read.
 	if out.Format == "agent_bundle" {
+		out.draftStatus, _ = definition["status"].(string)
+		if usage, ok := definition["usage"].(map[string]any); ok {
+			if usd, ok := usage["usd"].(float64); ok {
+				out.draftUSD = &usd
+			}
+		}
 		view, _ := definition["draft"].(map[string]any)
 		draft, _ := view["draft"].(map[string]any)
 		delete(definition, "draft")
@@ -2307,10 +2475,14 @@ func (s *Service) FoundryGeneration(workspaceID, ontologyID string, gen *foundry
 		Tables: make([]FoundryTableRefOutput, 0, len(gen.GetTables())), DocumentSetIDs: append([]string{}, gen.GetDocumentSetIds()...),
 		Files:           make([]FoundryFileRefOutput, 0, len(gen.GetDocuments())),
 		ResultVersionID: gen.GetResultVersionId(), Error: gen.GetError(), Attempts: gen.GetAttempts(),
-		CreatedAt: protoTimestamp(gen.GetCreatedAt()), FinishedAt: protoTimestamp(gen.GetFinishedAt()),
+		CreatedAt: protoTimestamp(gen.GetCreatedAt()), StartedAt: protoTimestamp(gen.GetStartedAt()), FinishedAt: protoTimestamp(gen.GetFinishedAt()),
+		Model: gen.GetModel(),
 	}
 	if gen.GetStatus() == foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_QUEUED {
 		out.NextAttemptAt = protoTimestamp(gen.GetNextAttemptAt())
+		if gen.QueueAhead != nil {
+			out.QueueAhead = new(gen.GetQueueAhead())
+		}
 	}
 	for _, table := range gen.GetTables() {
 		out.Tables = append(out.Tables, FoundryTableRefOutput{ConnectorID: table.GetConnectorId(), Table: table.GetTable()})
@@ -2374,6 +2546,7 @@ func FoundryDocument(doc *foundryv1.FoundryDocument) FoundryDocumentOutput {
 			Status: x.GetStatus(), DuplicateOf: x.GetDuplicateOf(), ErrorCode: x.GetError().GetCode(), Retryable: x.GetError().GetRetryable(),
 			Sections: x.GetSections(), Entities: x.GetEntities(), Facts: x.GetFacts(), Values: x.GetAttributes(), Reviews: x.GetReviews(),
 			USDMicros: x.GetUsdMicros(), FinishedAt: protoTimestamp(x.GetFinishedAt()), Carried: x.GetResolvedCarried(),
+			ValuesHeldBack: x.GetAttributeReviews(), ValueConflicts: x.GetPropConflicts(), ValuesLeftOut: x.GetAttributesOverEntries(), EntitiesCreated: x.GetCreated(),
 		}
 		for _, n := range x.GetNames() {
 			out.Extraction.Names = append(out.Extraction.Names, FoundryExtractionNameOutput{
@@ -2434,7 +2607,8 @@ func FoundryQuestion(q *foundryv1.FoundryQuestion) FoundryQuestionOutput {
 	out := FoundryQuestionOutput{
 		ContentTrust: contentTrustUntrusted, ID: q.GetId(), ThreadID: q.GetThreadId(), LoadID: q.GetLoadId(), Question: q.GetQuestion(),
 		ValidAt: q.GetValidAt(), Status: q.GetStatus(), Done: QuestionDone(q.GetStatus()), Error: q.GetError(), Attempts: q.GetAttempts(), USDMicros: q.GetUsdMicros(),
-		CreatedAt: protoTimestamp(q.GetCreatedAt()), FinishedAt: protoTimestamp(q.GetFinishedAt()),
+		EarlierAttemptsUSDMicros: earlierAttemptsMicros(q),
+		CreatedAt:                protoTimestamp(q.GetCreatedAt()), FinishedAt: protoTimestamp(q.GetFinishedAt()),
 	}
 	if q.GetResultJson() != "" {
 		// A result's outputs are up to 512 KiB of rows for the website's visuals: an agent
@@ -2442,6 +2616,28 @@ func FoundryQuestion(q *foundryv1.FoundryQuestion) FoundryQuestionOutput {
 		out.Result = UntrustedJSON(string(ontologyagent.WithoutOutputs(json.RawMessage(q.GetResultJson()))))
 	}
 	return out
+}
+
+// earlierAttemptsMicros is what q's attempts before the one that gave its result were charged:
+// its usd_micros less what the result says it spent. Only the settle that stores a result adds
+// the result's usage (the ask worker's round of usage.usd), so the rest is earlier attempts':
+// a cap for one that began and stopped before a result, or what a result that wasn't kept
+// said. 0 without a result or its usage, and for a difference under 2 micros: a rounding of
+// the stored number, not a charge.
+func earlierAttemptsMicros(q *foundryv1.FoundryQuestion) int64 {
+	var result struct {
+		Usage *struct {
+			USD *float64 `json:"usd"`
+		} `json:"usage"`
+	}
+	if q.GetResultJson() == "" || json.Unmarshal([]byte(q.GetResultJson()), &result) != nil || result.Usage == nil || result.Usage.USD == nil {
+		return 0
+	}
+	earlier := q.GetUsdMicros() - int64(math.Round(*result.Usage.USD*1e6))
+	if earlier < 2 {
+		return 0
+	}
+	return earlier
 }
 
 // UntrustedJSON decodes a JSON document the backend relayed, keeping one that doesn't decode as

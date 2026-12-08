@@ -654,6 +654,15 @@ type backend struct {
 	approved   []*foundryv1.ApproveFoundryAutomationRequest
 	approveErr error
 	unrevised  bool
+	// generation is what helix_foundry_get_generation reads; none is not found.
+	generation *foundryv1.OntologyGeneration
+}
+
+func (b *backend) GetOntologyGeneration(context.Context, *foundryv1.GetOntologyGenerationRequest, ...grpc.CallOption) (*foundryv1.OntologyGenerationResponse, error) {
+	if b.generation == nil {
+		return nil, status.Error(codes.NotFound, "ontology generation not found")
+	}
+	return &foundryv1.OntologyGenerationResponse{Generation: b.generation}, nil
 }
 
 func (b *backend) GetMyFoundryAccess(context.Context, *foundryv1.GetMyFoundryAccessRequest, ...grpc.CallOption) (*foundryv1.GetMyFoundryAccessResponse, error) {

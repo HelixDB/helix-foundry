@@ -2078,9 +2078,11 @@ function advance(j: StoredJob) {
             `${gated} (gave up after ${MAX_ATTEMPTS} attempts)`,
           );
         }
-        // A job picked up again keeps when it first started.
+        // A job picked up again keeps when it first started, and loses the
+        // error its last attempt left, as the backend's claim clears it.
         Object.assign(j, {
           status: "running",
+          error: "",
           startedAt: j.startedAt || iso(due),
         });
         if (j.kind === "extract") {

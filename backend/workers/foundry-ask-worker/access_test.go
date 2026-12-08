@@ -195,6 +195,37 @@ func TestGranteeQuestions(t *testing.T) {
 			t.Fatalf("seen %+v", got)
 		}
 	})
+	// An attempt its worker stopped after the agent's events is counted, so
+	// the next one knows of it: a key that held all of the load then, and part
+	// of it by the retry, reads the answer only while it holds all of the load.
+	t.Run("what an attempt its worker stopped read stays with the question", func(t *testing.T) {
+		h, q := granteeHarness(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		h.agent.ask = stoppedAfter(h, cancel, 2)
+		h.task.process(ctx, q)
+		if len(h.store.settled) != 1 || h.store.settled[0].RetryAt == nil || len(h.store.events) != 2 {
+			t.Fatalf("settled %+v with %d events", h.store.settled, len(h.store.events))
+		}
+		if _, recorded := h.store.seen[q.ID]; recorded {
+			t.Fatalf("the first attempt ran whole, and recorded %+v", h.store.seen[q.ID])
+		}
+		// As the store counts: a retry given back takes its attempt off, and the next claim adds one.
+		if h.store.settled[0].Uncounted {
+			q.Attempts--
+		}
+		q.Attempts++
+		// Its grant of conn-gone's tables is taken away before the retry.
+		h.store.grants = slices.DeleteFunc(h.store.grants, func(g model.FoundryAccessGrant) bool { return g.Target == access.ConnectorTarget("conn-gone") })
+		h.agent.ask = answer(answeredResult)
+		if settled := h.run(t, q); len(settled) != 2 || settled[1].Status != model.FoundryQuestionAnswered {
+			t.Fatalf("settled %+v", settled)
+		}
+		got := h.store.seen[q.ID]
+		if got == nil || !slices.Contains(got.Tables, access.TableRef{ConnectorID: "conn-gone", Table: "deals"}) ||
+			!slices.Contains(got.Tables, access.TableRef{ConnectorID: "conn-1", Table: "customers"}) {
+			t.Fatalf("seen %+v", got)
+		}
+	})
 	// Holding less of it by the time it's answered, its answer isn't kept.
 	for name, shrink := range map[string]func(*harness){
 		"a document moved out of what it holds": func(h *harness) {

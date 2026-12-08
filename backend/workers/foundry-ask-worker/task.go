@@ -192,10 +192,11 @@ func (t *Task) Start(ctx context.Context) error {
 	})
 }
 
-// Stop stops claiming and cancels the questions in flight, which are given
-// back to the queue (their attempt uncounted), then closes the read-only
-// proxy and the agent's connection. The wait is the task's own, not bounded
-// by ctx.
+// Stop stops claiming and cancels the questions in flight, which go back to
+// the queue: an attempt the agent hadn't begun is given back, uncounted and
+// charged nothing; one that began is charged its cap and counted, so a
+// question on its last attempt fails. Then it closes the read-only proxy and
+// the agent's connection. The wait is the task's own, not bounded by ctx.
 func (t *Task) Stop(ctx context.Context) error {
 	waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), boost.ReleaseTimeout+2*finishTimeout+stopMargin)
 	defer cancel()
@@ -347,9 +348,13 @@ func (t *Task) renewLease(ctx context.Context, lost func(), id string) (stop fun
 }
 
 // outcome decides what an attempt leaves behind: its result, a failure for
-// good, or a retry after RetryBackoff. An attempt that would be retried
-// while the worker is stopping was stopped, not failed, and one the agent
-// turned away for being busy did nothing: either gives its attempt back.
+// good, or a retry after RetryBackoff. An attempt is given back only when
+// its worker was stopping, or the agent was too busy, before the agent began
+// (attempt.began): it did nothing and is charged nothing. Every other attempt
+// is counted, one that began and stopped before its result at its cap, so
+// max_attempts bounds how often a question is charged a cap, and what an
+// earlier attempt's events showed a grantee stays with the question
+// (runner.request reads q.Attempts).
 // The agent's internal error is Helix's bug: it is logged as an error, for
 // on-call, and gets ontologyagent.InternalAttempts attempts at most, so a
 // raised max_attempts can't charge a deterministic failure's cap more often.
@@ -375,7 +380,7 @@ func (t *Task) outcome(ctx context.Context, q *model.FoundryQuestion, a *attempt
 	switch {
 	case f.Permanent:
 		outcome.Status, outcome.Error = model.FoundryQuestionFailed, f.Message
-	case stopping || f.Uncounted:
+	case (stopping || f.Uncounted) && !a.began:
 		outcome.Status, outcome.RetryAt, outcome.Uncounted, outcome.Error = model.FoundryQuestionQueued, &retryAt, true, f.Message
 	case q.Attempts < maxAttempts:
 		outcome.Status, outcome.RetryAt, outcome.Error = model.FoundryQuestionQueued, &retryAt, f.Message

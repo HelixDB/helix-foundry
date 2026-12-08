@@ -216,7 +216,12 @@ export function generationProgress(
         remainingMs: null,
         overdue: false,
         elapsedMs: 0,
-        step: (g.attempts || 0) > 0 ? "Waiting to retry" : "Waiting to start",
+        // An attempt Helix's own restart stopped isn't counted: its error
+        // alone says it ran (`isRetrying` in queries.ts).
+        step:
+          (g.attempts || 0) > 0 || g.error
+            ? "Waiting to retry"
+            : "Waiting to start",
       };
     default:
       return {

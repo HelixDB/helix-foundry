@@ -674,8 +674,10 @@ func (c Cards) specDisplay(ctx context.Context, raw json.RawMessage) (SpecDispla
 
 // describeSettle reads the review settle_review decides as the person, and
 // refuses a decision it doesn't take: the review must be in the current
-// load, settled by that kind of decision, and, for an approval or a reject,
-// read as the statement the decision names.
+// load, settled by that kind of decision (none settles a table row's), and,
+// for an approval or a reject, read as the statement the decision names. An
+// approval of a statement that can't be approved (not_approvable) is refused
+// as the backend's settle refuses it; a reject of one is drawn.
 func (c Cards) describeSettle(ctx context.Context, ontology Ref, p integration.SettleReviewPayload) (any, error) {
 	refuse := func(why string) error { return status.Error(codes.FailedPrecondition, why) }
 	if c.Reviews == nil {
@@ -728,10 +730,15 @@ func (c Cards) describeSettle(ctx context.Context, ontology Ref, p integration.S
 	switch {
 	case review.Settle == "stale":
 		return nil, refuse("this review lacks what settling it reads, as a load from before decisions wrote it: a new load writes it again")
+	case review.Settle == "none" && review.Row != nil:
+		return nil, refuse("no decision settles a table row's review: it clears when the source's rows, its mapping, or the entity it waits for change")
 	case review.Settle == "none":
 		return nil, refuse("no decision settles this review")
 	case review.Settle != takes:
 		return nil, refuse("this review takes a " + review.Settle + " decision, as helix_foundry_list_reviews says")
+	case d.Release != nil && review.NotApprovable != "":
+		return nil, refuse("this statement can't be approved: another held statement shares its claim and place in the document, " +
+			"so none of them can be approved in this load. A reject rejects every statement of the claim at that place")
 	case hash != "" && hash != review.StatementHash:
 		return nil, refuse("the statement reads differently now: list the review again and decide on what it says")
 	}

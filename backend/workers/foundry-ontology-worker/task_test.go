@@ -27,15 +27,20 @@ import (
 
 // queue hands out its generations in order and records what each attempt
 // ended with. spent is what the workspace's loads spent this month, and
-// spendErr what summing it fails with.
+// spendErr what summing it fails with. Like the store, it does nothing under
+// a context that has ended.
 type queue struct {
-	mu        sync.Mutex
-	pending   []*model.OntologyGeneration
-	outcomes  map[string]model.OntologyGenerationOutcome
-	renewals  int
-	loseLease bool
-	spent     int64
-	spendErr  error
+	mu       sync.Mutex
+	pending  []*model.OntologyGeneration
+	outcomes map[string]model.OntologyGenerationOutcome
+	// finishes are every outcome a finish was sent, stored or refused, and
+	// finishErrs what the next finishes refuse with, in order.
+	finishes   []model.OntologyGenerationOutcome
+	finishErrs []error
+	renewals   int
+	loseLease  bool
+	spent      int64
+	spendErr   error
 	// since is the month the last sum began at.
 	since time.Time
 	// waiting are the generations waiting for answers, answered what each
@@ -78,9 +83,12 @@ func (q *queue) AnswerOntologyGeneration(_ context.Context, _, id string, draftR
 	return store.ErrNotFound
 }
 
-func (q *queue) SumFoundryGraphJobSpend(_ context.Context, _ string, since time.Time) (int64, error) {
+func (q *queue) SumFoundryGraphJobSpend(ctx context.Context, _ string, since time.Time) (int64, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	q.since = since
 	return q.spent, q.spendErr
 }
@@ -106,9 +114,20 @@ func (q *queue) RenewOntologyGenerationLease(context.Context, string, string, ti
 	return nil
 }
 
-func (q *queue) FinishOntologyGeneration(_ context.Context, id, _ string, outcome model.OntologyGenerationOutcome) error {
+func (q *queue) FinishOntologyGeneration(ctx context.Context, id, _ string, outcome model.OntologyGenerationOutcome) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	q.finishes = append(q.finishes, outcome)
+	if len(q.finishErrs) > 0 {
+		err := q.finishErrs[0]
+		q.finishErrs = q.finishErrs[1:]
+		if err != nil {
+			return err
+		}
+	}
 	q.outcomes[id] = outcome
 	return nil
 }
@@ -334,9 +353,14 @@ func TestFoundryOntologyWorker(t *testing.T) {
 			if ran != tc.runs {
 				t.Fatalf("attempt %d of 3: ran = %v", tc.attempt, ran)
 			}
-			if !tc.runs && (got.Status != model.OntologyGenerationFailed ||
-				got.Error != fmt.Sprintf("the generation failed; Helix gave up after %d attempts", tc.attempt-1)) {
+			// The claim that gave up ran nothing, so it is given back: the
+			// generation's attempts then agree with the text.
+			if !tc.runs && (got.Status != model.OntologyGenerationFailed || !got.Unrun || got.Uncounted ||
+				got.Error != fmt.Sprintf("the last attempt stopped without finishing; Helix gave up after %d attempts", tc.attempt-1)) {
 				t.Fatalf("attempt %d of 3: outcome = %+v", tc.attempt, got)
+			}
+			if tc.runs && got.Unrun {
+				t.Fatalf("attempt %d of 3 ran and was given back: %+v", tc.attempt, got)
 			}
 		}
 	})
@@ -350,6 +374,225 @@ func TestFoundryOntologyWorker(t *testing.T) {
 		}).drain(context.Background())
 		if q.renewals == 0 {
 			t.Fatal("lease was never renewed")
+		}
+	})
+}
+
+// A worker that stops cancels its attempt, and the attempt still leaves a
+// word: it is given back and queued, or, when its turn had already ended,
+// recorded as what it was.
+func TestFoundryOntologyWorkerStops(t *testing.T) {
+	// stopped runs gen through a worker whose stop arrives mid-turn: the
+	// generator sees its context end, as the agent's call does, and returns
+	// what ends.
+	stopped := func(q *queue, ends func() (ontologygen.Result, error)) {
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		newTask(q, func(runCtx context.Context, _ *model.OntologyGeneration) (ontologygen.Result, error) {
+			stop()
+			<-runCtx.Done()
+			return ends()
+		}).drain(ctx)
+	}
+	cancelled := func() (ontologygen.Result, error) {
+		return ontologygen.Result{Model: "claude-opus-5-5", InputTokens: 900, OutputTokens: 90}, context.Canceled
+	}
+
+	// Whatever attempt it was: a deploy during the last attempt is no reason
+	// to give the generation up.
+	t.Run("gives a stopped attempt back and queues it after the backoff", func(t *testing.T) {
+		for _, attempt := range []int{1, 3} {
+			q := newQueue(&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: attempt})
+			stopped(q, cancelled)
+			got, recorded := q.outcomes["g1"]
+			if !recorded {
+				t.Fatalf("attempt %d: the stopped attempt recorded nothing: finishes = %+v", attempt, q.finishes)
+			}
+			if got.RetryAt == nil || !got.RetryAt.Equal(now.Add(time.Minute)) || !got.Uncounted || got.Unrun || got.Status != "" ||
+				got.Error != "Helix restarted during the attempt; Helix will retry" || got.InputTokens != 900 || got.OutputTokens != 90 {
+				t.Fatalf("attempt %d: outcome = %+v", attempt, got)
+			}
+			if len(q.finishes) != 1 {
+				t.Fatalf("attempt %d: finishes = %+v", attempt, q.finishes)
+			}
+		}
+	})
+
+	// The turn is paid for: a draft that came in as the worker stopped is
+	// stored, and a first draft still gets its load, whose budget check runs
+	// after the worker's context ended.
+	t.Run("stores a draft that lands while the worker stops, with its load", func(t *testing.T) {
+		q := newQueue(&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: 1,
+			Input: model.OntologyGenerationInput{LoadWhenReady: true}})
+		stopped(q, func() (ontologygen.Result, error) {
+			return ontologygen.Result{Format: model.OntologyFormatAgentBundle,
+				Definition: []byte(`{"format":"agent_bundle","status":"done","rules":{"count":3,"evaluated":3}}`), InputTokens: 900}, nil
+		})
+		got := q.outcomes["g1"]
+		if got.Status != model.OntologyGenerationSucceeded || got.Result == nil || got.RetryAt != nil || got.Uncounted || got.InputTokens != 900 {
+			t.Fatalf("outcome = %+v", got)
+		}
+		if got.Load == nil || got.Load.VersionID != got.Result.ID {
+			t.Fatalf("the first draft lost its load: %+v", got)
+		}
+	})
+	t.Run("leaves a generation that asked while the worker stops waiting for answers", func(t *testing.T) {
+		asked := &model.OntologyGenerationAsked{State: []byte(`{"draft":{"rev":2}}`), DraftRev: 2,
+			Questions: []model.OntologyQuestion{{Question: agentquestion.Question{ID: "q1", Text: "Is a customer an account?", Blocking: true}}}}
+		q := newQueue(&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: 1})
+		stopped(q, func() (ontologygen.Result, error) { return ontologygen.Result{Asked: asked, InputTokens: 50}, nil })
+		if got := q.outcomes["g1"]; got.Status != model.OntologyGenerationNeedsInput || got.Asked != asked || got.Uncounted {
+			t.Fatalf("outcome = %+v", got)
+		}
+	})
+
+	// A failure no retry fixes is no stop: it fails as it would have.
+	t.Run("a permanent failure while stopping still fails", func(t *testing.T) {
+		q := newQueue(&model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: 1})
+		stopped(q, func() (ontologygen.Result, error) {
+			return ontologygen.Result{InputTokens: 900}, &ontologygen.Failure{Message: "the generated ontology is not valid", Permanent: true}
+		})
+		got := q.outcomes["g1"]
+		if got.Status != model.OntologyGenerationFailed || got.RetryAt != nil || got.Uncounted || got.Error != "the generated ontology is not valid" {
+			t.Fatalf("outcome = %+v", got)
+		}
+	})
+
+	// A claim past max_attempts made as the worker stops still says so.
+	t.Run("gives up on a generation claimed past its attempts while stopping", func(t *testing.T) {
+		q := newQueue(&model.OntologyGeneration{ID: "g1", Attempts: 4})
+		ctx, stop := context.WithCancel(context.Background())
+		stop()
+		newTask(q, spent(nil)).process(ctx, q.pending[0])
+		if got := q.outcomes["g1"]; got.Status != model.OntologyGenerationFailed || !got.Unrun {
+			t.Fatalf("outcome = %+v", got)
+		}
+	})
+
+	// An attempt that timed out, or lost its lease, was not stopped by the
+	// worker: it counts as before.
+	t.Run("counts an attempt that ran out of time", func(t *testing.T) {
+		q := newQueue(&model.OntologyGeneration{ID: "g1", Attempts: 1})
+		task := newTask(q, func(ctx context.Context, _ *model.OntologyGeneration) (ontologygen.Result, error) {
+			<-ctx.Done()
+			return ontologygen.Result{}, ctx.Err()
+		})
+		task.cfg.Timeout = 20 * time.Millisecond
+		task.drain(context.Background())
+		got := q.outcomes["g1"]
+		if got.RetryAt == nil || !got.RetryAt.Equal(now.Add(time.Minute)) || got.Uncounted || got.Error != "the generation failed; Helix will retry" {
+			t.Fatalf("outcome = %+v", got)
+		}
+	})
+}
+
+// A draft, or the questions a turn asked, that the store refuses is a paid
+// turn about to be lost: it is sent again, and only then recorded as a
+// failed attempt, so the next attempt never starts with nothing said.
+func TestFoundryOntologyWorkerRefusedRecord(t *testing.T) {
+	boom := errors.New("Error 1205: Lock wait timeout exceeded")
+	gen := func(attempt int) *model.OntologyGeneration {
+		return &model.OntologyGeneration{ID: "g1", WorkspaceID: "ws-1", OntologyID: "ont-1", Attempts: attempt}
+	}
+
+	// A refusal that passes costs nothing: the same draft is stored, under
+	// a lease renewed first.
+	t.Run("sends a refused draft again", func(t *testing.T) {
+		q := newQueue(gen(1))
+		q.finishErrs = []error{boom, boom}
+		newTask(q, spent(nil)).process(context.Background(), q.pending[0])
+		got := q.outcomes["g1"]
+		if got.Status != model.OntologyGenerationSucceeded || got.Result == nil || got.InputTokens != 900 {
+			t.Fatalf("outcome = %+v", got)
+		}
+		if len(q.finishes) != 3 || q.finishes[0].Result != got.Result || q.finishes[1].Result != got.Result {
+			t.Fatalf("finishes = %+v, want the same draft three times", q.finishes)
+		}
+		if q.renewals < 2 {
+			t.Fatalf("renewed the lease %d times before the further tries", q.renewals)
+		}
+	})
+
+	t.Run("records a draft the store keeps refusing as a failed attempt", func(t *testing.T) {
+		for attempt, gaveUp := range map[int]bool{1: false, 3: true} {
+			q := newQueue(gen(attempt))
+			q.finishErrs = []error{boom, boom, boom}
+			newTask(q, spent(nil)).process(context.Background(), q.pending[0])
+			got, recorded := q.outcomes["g1"]
+			if !recorded || len(q.finishes) != 4 {
+				t.Fatalf("attempt %d: recorded = %v, finishes = %+v", attempt, recorded, q.finishes)
+			}
+			if got.Result != nil || got.Load != nil || got.Uncounted || got.Unrun || got.Model != "claude-opus-5-5" ||
+				got.InputTokens != 900 || got.OutputTokens != 90 {
+				t.Fatalf("attempt %d: outcome = %+v", attempt, got)
+			}
+			if gaveUp {
+				if got.Status != model.OntologyGenerationFailed || got.RetryAt != nil ||
+					got.Error != "Helix could not store the draft; Helix will retry (gave up after 3 attempts)" {
+					t.Fatalf("attempt %d: outcome = %+v", attempt, got)
+				}
+			} else if got.RetryAt == nil || !got.RetryAt.Equal(now.Add(time.Minute)) || got.Error != "Helix could not store the draft; Helix will retry" {
+				t.Fatalf("attempt %d: outcome = %+v", attempt, got)
+			}
+		}
+	})
+
+	t.Run("records questions the store keeps refusing as a failed attempt", func(t *testing.T) {
+		asked := &model.OntologyGenerationAsked{State: []byte(`{}`), DraftRev: 2,
+			Questions: []model.OntologyQuestion{{Question: agentquestion.Question{ID: "q1", Text: "Is a customer an account?", Blocking: true}}}}
+		q := newQueue(gen(1))
+		q.finishErrs = []error{boom, boom, boom}
+		newTask(q, func(context.Context, *model.OntologyGeneration) (ontologygen.Result, error) {
+			return ontologygen.Result{Asked: asked, InputTokens: 50}, nil
+		}).process(context.Background(), q.pending[0])
+		got := q.outcomes["g1"]
+		if got.RetryAt == nil || got.Asked != nil || got.InputTokens != 50 ||
+			got.Error != "Helix could not store the ontology agent's questions; Helix will retry" {
+			t.Fatalf("outcome = %+v", got)
+		}
+	})
+
+	// What the store refuses whenever it is sent, another turn would only
+	// pay for again: the generation fails at once.
+	t.Run("fails a draft the store refuses for good", func(t *testing.T) {
+		q := newQueue(gen(1))
+		q.finishErrs = []error{fmt.Errorf("ontology version v1 has no document scope: %w", store.ErrInvalidOutcome)}
+		newTask(q, spent(nil)).process(context.Background(), q.pending[0])
+		got := q.outcomes["g1"]
+		if len(q.finishes) != 2 || got.Status != model.OntologyGenerationFailed || got.RetryAt != nil || got.Result != nil ||
+			got.Error != "Helix could not store the draft" || got.InputTokens != 900 {
+			t.Fatalf("outcome = %+v after %d finishes", got, len(q.finishes))
+		}
+	})
+
+	// Another worker owns it, or it ended meanwhile: nothing is recorded
+	// over what that left.
+	t.Run("records nothing more when the lease was lost", func(t *testing.T) {
+		q := newQueue(gen(1))
+		q.finishErrs = []error{store.ErrNotFound}
+		newTask(q, spent(nil)).process(context.Background(), q.pending[0])
+		if _, recorded := q.outcomes["g1"]; recorded || len(q.finishes) != 1 {
+			t.Fatalf("finishes = %+v", q.finishes)
+		}
+		// Lost between two tries: the renewal says so, and no try follows.
+		q = newQueue(gen(1))
+		q.finishErrs, q.loseLease = []error{boom}, true
+		task := newTask(q, spent(nil))
+		task.cfg.Lease = time.Hour
+		task.process(context.Background(), q.pending[0])
+		if _, recorded := q.outcomes["g1"]; recorded || len(q.finishes) != 1 {
+			t.Fatalf("finishes = %+v", q.finishes)
+		}
+	})
+
+	// A retry or a failure the store refuses is left to the lease, as
+	// before: the claim that takes the generation back says so.
+	t.Run("sends a refused retry once", func(t *testing.T) {
+		q := newQueue(gen(1))
+		q.finishErrs = []error{boom}
+		newTask(q, spent(errors.New("agent down"))).process(context.Background(), q.pending[0])
+		if _, recorded := q.outcomes["g1"]; recorded || len(q.finishes) != 1 || q.finishes[0].RetryAt == nil {
+			t.Fatalf("finishes = %+v", q.finishes)
 		}
 	})
 }

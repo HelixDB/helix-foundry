@@ -1361,6 +1361,34 @@ describe("cardView", () => {
     expect(of("the sample's draft").does).toMatch(/ready-made/);
   });
 
+  it("says how far a link reaches, by whether the load still asks about the name", () => {
+    const link = (reason: string) =>
+      view("settle_review", {
+        ontology: ONT,
+        load_id: "load1",
+        review: { ...REVIEW, reason },
+        decision: { kind: "link", entity_key: "scus_1", candidate: true },
+      }).does;
+    // A name the load links to no one: every document asking about it, at once.
+    for (const reason of [
+      "unresolved",
+      "ambiguous",
+      "collision",
+      "identifier_conflict",
+    ])
+      expect(link(reason)).toBe(
+        "Links this name to it here and in other documents where nothing else links that name: in this load at once, and in later loads.",
+      );
+    expect(of("a link").does).toBe(link("unresolved"));
+    // One the load already links another way: the next load's.
+    for (const reason of ["adjudicated", "legal_form", "part_name", "own_name"])
+      expect(link(reason)).toBe(
+        "This load keeps its link; the choice applies from the next load, in other documents too where nothing else links the name.",
+      );
+    // Not in the data stays its own document's.
+    expect(of("no one").does).not.toMatch(/other documents/);
+  });
+
   it("says values and statements in words", () => {
     expect(valueText({ text: "GBP" })).toBe("“GBP”");
     expect(valueText({ integer: "12" })).toBe("12");

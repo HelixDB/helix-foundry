@@ -664,7 +664,9 @@ message ConnectorSync {
   string connector_id = 2;
   ConnectorSyncStatus status = 3;
   int32 attempts = 4;
-  // Why the last attempt failed, written for the customer.
+  // Why the last attempt failed, written for the customer: on a queued sync,
+  // why it waits to be tried again. Unset while an attempt claimed from the
+  // queue runs.
   string error = 5;
   int64 rows_synced = 6;
   google.protobuf.Timestamp created_at = 7;
@@ -1017,7 +1019,9 @@ message OntologyGeneration {
   // Unset for a revision, whose parent is revision.parent_version_id.
   string base_version_id = 6;
   int32 attempts = 7;
-  // Why the last attempt failed, written for the customer.
+  // Why the last attempt failed, written for the customer: on a queued
+  // generation, why it waits to be tried again. Unset while an attempt
+  // claimed from the queue runs.
   string error = 8;
   // The draft it stored, once succeeded. It is not made current, unless
   // load_when_ready made it the ontology's first.
@@ -1064,6 +1068,10 @@ message OntologyGeneration {
   // Which round of questions questions are, from 1 (0 without questions):
   // each answer lets the agent ask again. AnswerOntologyGeneration names it.
   int32 question_round = 26;
+  // How many other generations and revisions, of any workspace, the worker
+  // takes before this one: those running and those queued to start earlier.
+  // A number only. Set only by GetOntologyGeneration, while status is queued.
+  optional int32 queue_ahead = 27;
 }
 
 message OntologyGenerationTable {
@@ -1524,11 +1532,16 @@ message FoundryGraphJob {
   // queued, running, succeeded, budget_exhausted, failed or cancelled (a
   // delete a new load went before, or any job of a deleted ontology).
   string status = 3;
-  // provisioning, ingest, documents or finishing; deleting for a delete.
+  // provisioning, ingest, documents or finishing; deleting for a delete. A
+  // load or apply job starts at provisioning (a running job there is
+  // preparing its attempt), an extract or resend at documents. A queued job
+  // keeps the phase its last attempt reached.
   string phase = 4;
   FoundryGraphJobProgress progress = 5;
   int64 usd_micros = 6;
-  // Why the last attempt failed, written for the customer.
+  // Why the last attempt failed, written for the customer: on a queued job,
+  // why it waits to be tried again. Unset while an attempt claimed from the
+  // queue runs.
   optional string error = 7;
   google.protobuf.Timestamp created_at = 8;
   google.protobuf.Timestamp started_at = 9;
@@ -1780,9 +1793,14 @@ message FoundryQuestion {
   // The agent's AskResult as JSON (ask_result.json): set once answered or
   // cannot_answer, and for a failed question whose agent sent one.
   string result_json = 8;
-  // Why it failed or was retried, for the user.
+  // Why it failed, for the user, or on a queued question why it waits to be
+  // retried (attempts can still be 0: an attempt stopped before the agent
+  // began is given back). Unset while an attempt claimed from the queue runs.
   string error = 9;
-  // What its attempts spent, in millionths of a US dollar.
+  // What its attempts were charged, in millionths of a US dollar: an attempt
+  // that began and stopped before its result is charged the question's cap,
+  // since what it spent is unknown, so this can be more than its result's
+  // usage.
   int64 usd_micros = 10;
   // The seq of its newest event; 0 before any.
   int32 last_seq = 11;
@@ -1790,8 +1808,10 @@ message FoundryQuestion {
   google.protobuf.Timestamp created_at = 13;
   google.protobuf.Timestamp started_at = 14;
   google.protobuf.Timestamp finished_at = 15;
-  // Attempts claimed so far; a queued question with attempts above 0 is
-  // waiting to be retried, and error says why.
+  // Attempts claimed so far. An attempt is given back only when its worker
+  // stopped, or the agent was too busy, before the agent began; every other
+  // attempt is counted, so each attempt that is charged is. A queued question
+  // with attempts above 0 is waiting to be retried, and error says why.
   int32 attempts = 16;
   // What a running question holds back of the month's budget: its cap.
   int64 reserved_micros = 17;
@@ -1899,8 +1919,9 @@ message FoundryGraphJobProgress {
 
 // What settles a review (SettleFoundryReview's decision).
 enum FoundryReviewSettle {
-  // No decision settles it: a conflict on a link that holds many values, or
-  // a reason the backend doesn't settle.
+  // No decision settles it: a conflict on a link that holds many values, a
+  // review of a table row (FoundryReview.row), or a reason the backend
+  // doesn't settle.
   FOUNDRY_REVIEW_SETTLE_UNSPECIFIED = 0;
   // resolve: link its name to one of its candidates, or say it is not in
   // the data.
@@ -1923,7 +1944,11 @@ message FoundryReview {
   // adjudicated, legal_form, part_name or own_name (a name to resolve);
   // prop_conflict (documents state a property differently); low_confidence,
   // unverified or conflict (a statement held back); or another of the
-  // engine's.
+  // engine's. A table row's review (row) starts row_: row_dangling (its fact
+  // names an entity the load doesn't hold), row_missing_entity (the entity
+  // its row only adds to is not in the load), row_prop_conflict (its row
+  // gives a property another value than the load holds), row_ and the reason
+  // its fact was held (row_conflict), or row_unreadable.
   string reason = 2;
   FoundryReviewSettle settle = 3;
   // The type its name or property is of; empty for a held statement.
@@ -1936,8 +1961,11 @@ message FoundryReview {
   // it may be.
   string norm_name = 8;
   repeated string candidates = 9;
-  // The entity and property of a prop_conflict, and the values its
-  // documents state.
+  // The entity and property of a prop_conflict or an
+  // attribute_low_confidence review, and the values its documents state:
+  // each that disputes the property, or the one value held back for a person
+  // (scored under the bar, or its passage doesn't name whose it is), which
+  // no decision settles.
   string entity_key = 10;
   string prop = 11;
   repeated FoundryReviewValue values = 12;
@@ -1952,6 +1980,41 @@ message FoundryReview {
   // The entities it concerns as the load holds them (FOUNDRY_CONCERNS): a
   // name's candidates, a property's entity. Their names are untrusted.
   repeated FoundryReviewEntity entities = 17;
+  // Set for a review of a table row, which has no document, quote or
+  // statement of its own and which no decision settles.
+  optional FoundryReviewRow row = 18;
+  // Why no release of this held statement is taken; empty when one is.
+  // two_readings: another held review of its document has its claim key and
+  // place and states something else, and a release names the place, not the
+  // statement, so SettleFoundryReview refuses it. A reject is taken, and
+  // rejects every statement of the claim at the place.
+  string not_approvable = 19;
+}
+
+// A review of a table row: what a mapping's row stated that its load didn't
+// write (the engine's ReviewRecord). No decision settles it: it clears when
+// the source's rows, its mapping, or the entity it waits for change. Its
+// values are the source's: untrusted.
+message FoundryReviewRow {
+  // fact (a link between two entities), prop (a property's value) or entity
+  // (an entity the row only adds to); empty when the record doesn't say.
+  string kind = 1;
+  // The table, by the id mappings read it by, and the mapping that read it.
+  string source_id = 2;
+  string mapping = 3;
+  // The row's key in its table; empty for People enrichment's rows, whose
+  // key is the provider's profile id.
+  string row_key = 4;
+  // The entity whose arrival or change lets a later load write it.
+  FoundryReviewEntity waits_for = 5;
+  // A fact's link and ends.
+  string link = 6;
+  FoundryReviewEntity subject = 7;
+  FoundryReviewEntity object = 8;
+  // A prop's property and the value the row gave, as JSON; the value is
+  // left out when it is long, and for People enrichment's rows.
+  string prop = 9;
+  string value_json = 10;
 }
 
 // An entity a review concerns, by the stored identity its candidates and
@@ -1971,7 +2034,7 @@ message FoundryReviewSpan {
   int64 end = 3;
 }
 
-// One value documents state for a prop_conflict's property.
+// One value a document states for a review's property.
 message FoundryReviewValue {
   // The value as JSON, as a prop decision takes it.
   string value_json = 1;
@@ -3731,8 +3794,10 @@ message FoundryAutomationRun {
   // started: error says why).
   string status = 3;
   // Why it failed, was cancelled or skipped, or why its last attempt failed
-  // while it is queued to try again. Only its automation's owner, and owners
-  // and admins, see it; another member, how far it went and what it cost.
+  // while it is queued to try again (unset while an attempt claimed from the
+  // queue runs, and while it then waits on a step). Only its automation's
+  // owner, and owners and admins, see it; another member, how far it went
+  // and what it cost.
   string error = 4;
   // What fired it: {"kind": the trigger's kind or "manual", "at", and the
   // ids of the work it found (sync_id, load_id, generation_id,

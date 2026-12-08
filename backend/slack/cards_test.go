@@ -104,6 +104,8 @@ var cardsOf = map[string][]any{
 				Statement: `{"subject":{"type":"Contract","name":"MSA"},"object":{"type":"Customer"}}`}},
 		agent.SettleDisplay{Ontology: sales, Decision: agent.DecisionDisplay{Kind: agent.DecisionReject},
 			Review: integration.FoundryReviewOutput{Settle: "release", Statement: `{"props":{}}`, Quote: "We promise support."}},
+		// A name the load already links another way: the choice is the next load's.
+		linked(settle(agent.DecisionDisplay{Kind: agent.DecisionLink, EntityKey: "scus_1", Candidate: true}), "legal_form"),
 	},
 	"create_dashboard": {
 		agent.CreateDashboardDisplay{Name: "Invoices", Spec: agent.SpecDisplay{Tiles: []agent.TileDisplay{{Title: "Open invoices", Ontology: sales}, {Ontology: unnamed}}}},
@@ -146,6 +148,12 @@ func settle(d agent.DecisionDisplay) agent.SettleDisplay {
 			Quote: "Globex Ltd signs for <acme.com>.", Candidates: []string{"scus_1", "scus_2"},
 			Entities: []integration.FoundryReviewEntityOutput{{Type: "Customer", EntityKey: "scus_1", Name: "Globex"}, {Type: "Customer", EntityKey: "scus_2"},
 				{Type: "Other", EntityKey: "scus_9", Name: "Not this"}}}}
+}
+
+// linked is d on a review of a name the load linked by reason.
+func linked(d agent.SettleDisplay, reason string) agent.SettleDisplay {
+	d.Review.Reason = reason
+	return d
 }
 
 // actionCard is an action of operation with display.

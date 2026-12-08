@@ -67,9 +67,14 @@ export const isWaiting = (g?: OntologyGeneration | null) =>
 export const isUnderWay = (g?: OntologyGeneration | null) =>
   isLive(g) || isWaiting(g);
 
-/** A queued generation that has run before: an attempt failed and Helix retries it. */
+/**
+ * A queued generation that has run before: an attempt ended and Helix
+ * retries it. One that failed is counted (`attempts`); one Helix's own
+ * restart stopped is given back uncounted, so only its `error` says so.
+ */
 export const isRetrying = (g?: OntologyGeneration | null) =>
-  g?.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" && (g.attempts || 0) > 0;
+  g?.status === "ONTOLOGY_GENERATION_STATUS_QUEUED" &&
+  ((g.attempts || 0) > 0 || !!g.error);
 
 /** A job that is queued or running. */
 export const isLiveJob = (j?: GraphJob | null) =>

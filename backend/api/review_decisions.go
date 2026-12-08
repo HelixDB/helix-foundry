@@ -31,7 +31,7 @@ const (
 
 // settleReviewProperties are what a settle reads of each review.
 var settleReviewProperties = []string{"review_key", "reason", "type", "doc_id", "norm_name", "entity_key", "prop", "values", "claim_key",
-	"section", "start", "end", "suggested_link", "statement", "confidence"}
+	"section", "start", "end", "suggested_link", "statement", "confidence", "chunk_key"}
 
 // SettleFoundryReview reads trusted identity from the current load's review
 // and stores an override: a batch of one on the current load
@@ -209,10 +209,12 @@ type settleSchema struct {
 // call (SettleFoundryReviews), so nothing is read under the ontology's lock.
 // The reviews are read 50 a read by review_key, and mapped back by it; each
 // item's decision is made from its review and choice (decisionOf); no two
-// items may decide one thing (settleKey), as the last would silently win;
-// each chosen entity is checked with one read per type and identity
-// property; and each name's asking documents are read once. A refusal is
-// per item, with its reason; any other failure refuses the batch.
+// items may decide one thing (settleKey), as the last would silently win; a
+// release of a claim whose place holds two statements is refused, as the
+// engine would refuse it once saved (twoReadings, one read per 50 of the
+// batch's claim keys); each chosen entity is checked with one read per type
+// and identity property; and each name's asking documents are read once. A
+// refusal is per item, with its reason; any other failure refuses the batch.
 func (s *Service) settleReviews(ctx context.Context, o *foundrymodel.FoundryOntology, load *foundrymodel.FoundryLoad,
 	items []*foundryv1.FoundryReviewSettleItem, drawn *foundrymodel.FoundryReviewDrawn, expectOpen bool) ([]settled, error) {
 	userID := actor(ctx).UserID
@@ -267,6 +269,30 @@ func (s *Service) settleReviews(ctx context.Context, o *foundrymodel.FoundryOnto
 		}
 		byKey[key] = i
 		out[i].d = d
+	}
+
+	// A release names its claim's place, not its statement: where another
+	// held statement shares the place, the engine can't tell which one is
+	// approved and refuses it (differs), so it is refused here, unsaved. A
+	// reject names the place too, and is taken: it rejects them all.
+	releases := map[int]claimPlace{}
+	var places []claimPlace
+	for i, it := range out {
+		if d := it.d; d != nil && d.Kind == foundrymodel.FoundryReviewRelease {
+			releases[i] = claimPlace{doc: *d.DocID, key: *d.ClaimKey, section: int64(d.ClaimSpan.Section), start: int64(d.ClaimSpan.Start), end: int64(d.ClaimSpan.End)}
+			places = append(places, releases[i])
+		}
+	}
+	double, err := s.twoReadings(ctx, o, load.ID, places)
+	if err != nil {
+		return nil, err
+	}
+	for i, place := range releases {
+		if double[place] {
+			out[i].d, out[i].refused = nil, refuse(foundrymodel.FoundrySettleInvalid, codes.FailedPrecondition,
+				"another held statement shares this one's claim and place in its document, and an approval names the place, not the statement: "+
+					"none of them can be approved in this load, and a reject rejects every statement of the claim at this place")
+		}
 	}
 
 	// The entities chosen, one read per type and the property that
@@ -401,6 +427,12 @@ func decisionOf(review map[string]json.RawMessage, choice *foundryv1.FoundryRevi
 	base foundrymodel.FoundryReviewDecision) (*foundrymodel.FoundryReviewDecision, *foundrymodel.FoundrySettleRefusal, error) {
 	d := &base
 	d.Type = text(review, "type")
+	// A table row's review (ListFoundryReviews' row) is no document's: the
+	// engine reads no decision of one.
+	if text(review, "chunk_key") != "" {
+		return nil, refuse(foundrymodel.FoundrySettleInvalid, codes.FailedPrecondition,
+			"no decision settles a table row's review: it clears when the source's rows, its mapping, or the entity it waits for change"), nil
+	}
 	switch reason := text(review, "reason"); reason {
 	case "low_confidence", "unverified", "conflict":
 		if reason == "conflict" {
@@ -670,14 +702,20 @@ func settleFoundryReviewError(err error) error {
 	return status.Errorf(codes.Internal, "settle review: %v", err)
 }
 
-// foundryDecisionRead builds a bounded read from server-owned predicates:
-// where's properties equal, and property in one of values (1 to 50), at most
-// one row a value and one more, so a value that names two shows. All values
-// are JSON encoded, and foundry_load is mandatory. The host's graph reader
-// (ports.GraphReader) enforces tenant state, endpoint ownership and response
-// limits.
+// foundryDecisionRead is foundryLimitedRead of at most one row a value and one
+// more, so a value that names two shows.
 func (s *Service) foundryDecisionRead(ctx context.Context, o *foundrymodel.FoundryOntology, load string, where map[string]string, in string,
 	values []string, properties []string) ([]map[string]json.RawMessage, error) {
+	return s.foundryLimitedRead(ctx, o, load, where, in, values, properties, len(values)+1)
+}
+
+// foundryLimitedRead builds a bounded read from server-owned predicates: where's
+// properties equal, and property in one of values (1 to 50), at most limit
+// rows. All values are JSON encoded, and foundry_load is mandatory. The
+// host's graph reader (ports.GraphReader) enforces tenant state, endpoint
+// ownership and response limits.
+func (s *Service) foundryLimitedRead(ctx context.Context, o *foundrymodel.FoundryOntology, load string, where map[string]string, in string,
+	values []string, properties []string, limit int) ([]map[string]json.RawMessage, error) {
 	eq := func(key, value string) any {
 		return map[string]any{"eq": map[string]any{"left": map[string]string{"property": key}, "right": map[string]any{"constant": map[string]string{"string": value}}}}
 	}
@@ -690,7 +728,7 @@ func (s *Service) foundryDecisionRead(ctx context.Context, o *foundrymodel.Found
 		either[i] = eq(in, v)
 	}
 	predicates = append(predicates, map[string]any{"or": map[string]any{"predicates": either}})
-	root := map[string]any{"value_map": map[string]any{"input": map[string]any{"limit": map[string]any{"input": map[string]any{"nodes_where": map[string]any{"predicate": map[string]any{"and": map[string]any{"predicates": predicates}}}}, "count": map[string]int{"literal": len(values) + 1}}}, "properties": properties}}
+	root := map[string]any{"value_map": map[string]any{"input": map[string]any{"limit": map[string]any{"input": map[string]any{"nodes_where": map[string]any{"predicate": map[string]any{"and": map[string]any{"predicates": predicates}}}}, "count": map[string]int{"literal": limit}}}, "properties": properties}}
 	body, err := json.Marshal(map[string]any{"request_type": "read", "query": map[string]any{"read": map[string]any{"entries": []any{map[string]any{"query": map[string]any{"name": "items", "root": root}}}, "returns": []string{"items"}}}})
 	if err != nil {
 		return nil, err

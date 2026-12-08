@@ -303,10 +303,12 @@ describe("mock ontology generations", () => {
       nextAttemptAt: new Date(t0 + 300).toISOString(),
       finishedAt: null,
     });
+    // The attempt that runs shows none of the error the one before left.
     vi.setSystemTime(t0 + 350);
     expect(await get()).toMatchObject({
       status: "ONTOLOGY_GENERATION_STATUS_RUNNING",
       attempts: 2,
+      error: "",
       startedAt: new Date(t0 + 100).toISOString(),
     });
     vi.setSystemTime(t0 + 450);
@@ -318,6 +320,20 @@ describe("mock ontology generations", () => {
       finishedAt: new Date(t0 + 400).toISOString(),
     });
     expect(done.resultVersionId).toBeTruthy();
+  });
+
+  it("clears a retry's error when the generation is cancelled", async () => {
+    Object.assign(config, { ontologyStepMs: 100, ontologyOutcome: "retry" });
+    const g = (await call("POST", `${ws}:generate`, {})).body.generation;
+    vi.setSystemTime(Date.parse(g.createdAt) + 250);
+    const cancelled = (
+      await call("POST", `${ws}/generations/${g.id}:cancel`, {})
+    ).body.generation;
+    expect(cancelled).toMatchObject({
+      status: "ONTOLOGY_GENERATION_STATUS_CANCELLED",
+      attempts: 1,
+      error: "",
+    });
   });
 
   it("goes straight from a retry to done when polled late", async () => {

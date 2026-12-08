@@ -39,6 +39,7 @@ import { dashboardPaths } from "../dashboards/paths";
 import { dataPaths } from "../data/paths";
 import { reviewCopy } from "../documents/model";
 import { aType, notInDataText } from "../reviews/choices";
+import { BLOCKING } from "../reviews/queue";
 import { entityId } from "../explore/model";
 import { LOAD_LIMITS } from "../ontology/model";
 import { ontologyPaths } from "../ontology/paths";
@@ -1597,6 +1598,21 @@ export function statementText(
 const reviewName = (r: AgentReview) => r.norm_name || r.quote || "this name";
 
 /**
+ * What linking a review's name to an entity does, by whether the load still
+ * asks about the name (`BLOCKING`): a link reaches every document that asks
+ * about it, never its own alone. The Slack card says the same
+ * (`backend/slack/cards.go` `linkDoes`).
+ *
+ * @example
+ * linkDoes("unresolved"); // "Links this name to it here and in other documents…"
+ * linkDoes("legal_form"); // "This load keeps its link; the choice applies from the next load…"
+ */
+export const linkDoes = (reason: string) =>
+  BLOCKING.has(reason)
+    ? "Links this name to it here and in other documents where nothing else links that name: in this load at once, and in later loads."
+    : "This load keeps its link; the choice applies from the next load, in other documents too where nothing else links the name.";
+
+/**
  * An entity a review names by its stored identity, as the card shows it: by
  * the name the load stored, opening its page, when the review says which
  * entity it is; by the identity alone otherwise.
@@ -1851,7 +1867,7 @@ const VIEWS: {
     > = {
       link: {
         title: `Link “${name}” to ${linked?.text}`,
-        does: "The name is this entity in every load from the next one.",
+        does: linkDoes(r.reason),
         run: "Link",
       },
       not_in_data: {
