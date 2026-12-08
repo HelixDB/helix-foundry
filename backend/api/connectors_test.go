@@ -1398,6 +1398,19 @@ func TestMicrosoft365ConnectorConfig(t *testing.T) {
 	if err != nil || !proto.Equal(got, wantConfig) || got.GetMicrosoft365().GetClientSecret() != "" {
 		t.Fatalf("config = (%v, %v)", got, err)
 	}
+	// Teams is stored only when on, and comes back as it was sent.
+	kind, src, _, err = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Microsoft365{
+		Microsoft365: &foundryv1.Microsoft365ConnectorConfig{TenantId: "contoso.onmicrosoft.com", ClientId: "00000000-0000-0000-0000-000000000001",
+			ClientSecret: secret, Teams: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings, err = kind.Prepare(src); err != nil || !strings.HasSuffix(string(settings), `"one_drive":false,"teams":true}`) {
+		t.Fatalf("prepare = (%s, %v)", settings, err)
+	}
+	if got, err = configToProto("microsoft365", settings); err != nil || !got.GetMicrosoft365().GetTeams() {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
 	if target, err := kind.(connector.Targeted).Target(settings); err != nil || target != "contoso.onmicrosoft.com/00000000-0000-0000-0000-000000000001" {
 		t.Fatalf("target = %q, %v", target, err)
 	}

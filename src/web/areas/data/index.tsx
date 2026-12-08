@@ -19,15 +19,15 @@ import { ConnectionDetail } from "./connection";
 import { DataDocumentPage } from "./document";
 import { DocumentsPage } from "./documents-page";
 import { NewConnectionPage, NewConnectorPage } from "./new-connector";
-import { isKnownKind } from "./model";
+import { catalogEntry } from "./model";
 import { ConnectorsPage } from "./overview";
 import { SlackPage } from "./slack-page";
 import { SyncedTablePage } from "./table";
 
 // /data: every connection. The Helix MCP's connector links (?add=<kind>,
-// with the sign-in an agent started: &sign_in=<id>; ?add=1, or a kind
-// this build doesn't know, for any kind) open the new-connector pages in
-// its place.
+// with the sign-in an agent started: &sign_in=<id>; add=teams, Microsoft
+// 365's form with Teams on; ?add=1, or a kind this build doesn't know, for
+// any kind) open the new-connector pages in its place.
 export function DataHome() {
   const [params] = useSearchParams(),
     add = params.get("add");
@@ -35,7 +35,7 @@ export function DataHome() {
     return (
       <Navigate
         to={
-          isKnownKind(add)
+          catalogEntry(add)
             ? paths.newConnector(add, params.get("sign_in"))
             : paths.newConnector()
         }

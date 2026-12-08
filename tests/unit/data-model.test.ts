@@ -15,6 +15,8 @@ import {
   connectorBadge,
   atlassianSite,
   databuddyWebsites,
+  cdcLine,
+  cdcMethod,
   emptyForm,
   eventCapacity,
   eventSourceLine,
@@ -61,6 +63,7 @@ import {
   textFieldChoices,
   textFieldConfirm,
   textFieldProblem,
+  noTlsLabel,
   tlsHint,
   toConfig,
   type ConnectionForm,
@@ -160,7 +163,14 @@ describe("kinds and roles", () => {
       config:
         '{\n  "foundry": {\n    "url": "https://ingest.helix-db.com",\n    "connection": "conn_1"\n  }\n}',
       secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+      host: "ingest.helix-db.com",
     });
+    // The host (and port) the gateway's network must reach, without the
+    // scheme or path; none without a door.
+    expect(
+      gatewaySettings("https://ingest.dev.helix-db.com:8443/v1", "c").host,
+    ).toBe("ingest.dev.helix-db.com:8443");
+    expect(gatewaySettings("", "c").host).toBe("");
   });
 
   it("knows an API source by its kind alone", () => {
@@ -1344,7 +1354,7 @@ describe("credential forms", () => {
     });
   });
 
-  it("sends a Microsoft 365 app with its sites and OneDrive", () => {
+  it("sends a Microsoft 365 app with its sites, OneDrive and Teams", () => {
     expect(emptyForm("microsoft365")).toEqual({
       kind: "microsoft365",
       tenantId: "",
@@ -1352,6 +1362,7 @@ describe("credential forms", () => {
       clientSecret: "",
       sites: "",
       oneDrive: false,
+      teams: false,
     });
     // A site id holds commas, so sites are one per line.
     const site =
@@ -1364,6 +1375,7 @@ describe("credential forms", () => {
         clientSecret: " abC8Q~secret \n",
         sites: `https://contoso.sharepoint.com/sites/sales\n\n ${site} `,
         oneDrive: true,
+        teams: true,
       }),
     ).toEqual({
       microsoft365: {
@@ -1372,6 +1384,7 @@ describe("credential forms", () => {
         clientSecret: "abC8Q~secret",
         sites: ["https://contoso.sharepoint.com/sites/sales", site],
         oneDrive: true,
+        teams: true,
       },
     });
     expect(toConfig(emptyForm("microsoft365"))).toEqual({
@@ -1381,6 +1394,7 @@ describe("credential forms", () => {
         clientSecret: "",
         sites: [],
         oneDrive: false,
+        teams: false,
       },
     });
     // An edit's blank secret is sent blank, so the WFE keeps the stored one.
@@ -1391,6 +1405,7 @@ describe("credential forms", () => {
         clientSecret: "",
         sites: ["https://contoso.sharepoint.com/sites/sales", site],
         oneDrive: true,
+        teams: true,
       },
     });
     expect(edit).toEqual({
@@ -1400,6 +1415,7 @@ describe("credential forms", () => {
       clientSecret: "",
       sites: `https://contoso.sharepoint.com/sites/sales\n${site}`,
       oneDrive: true,
+      teams: true,
     });
     expect(toConfig(edit)).toEqual({
       microsoft365: {
@@ -1408,6 +1424,7 @@ describe("credential forms", () => {
         clientSecret: "",
         sites: ["https://contoso.sharepoint.com/sites/sales", site],
         oneDrive: true,
+        teams: true,
       },
     });
     expect(formFromConfig("microsoft365", { microsoft365: {} })).toEqual(
@@ -1420,11 +1437,11 @@ describe("credential forms", () => {
     expect(suggestedName(edit)).toBe("Microsoft 365");
     // It connects with the customer's own app only.
     expect(signInConfig(edit)).toBeUndefined();
-    const summary = (sites?: string[], oneDrive?: boolean) =>
+    const summary = (sites?: string[], oneDrive?: boolean, teams?: boolean) =>
       sourceSummary(
         connector({
           kind: "microsoft365",
-          config: { microsoft365: { sites, oneDrive } },
+          config: { microsoft365: { sites, oneDrive, teams } },
         }),
       );
     expect(summary()).toBe("Every site");
@@ -1433,6 +1450,7 @@ describe("credential forms", () => {
       "https://contoso.sharepoint.com/sites/a",
     );
     expect(summary(["a", "b", "c"], true)).toBe("3 sites · OneDrive");
+    expect(summary([], false, true)).toBe("Every site · Teams");
   });
 
   it("sends a Databuddy key with its websites and days of history", () => {
@@ -2136,6 +2154,9 @@ describe("editing a stored connector", () => {
       tls: "disable",
       ca: "PEM",
       cursorColumns: "",
+      cdc: false,
+      publication: "",
+      serverId: 0,
     });
     expect(
       formFromConfig("mysql", {
@@ -3002,22 +3023,190 @@ describe("signInConfig", () => {
   });
 });
 
+describe("noTlsLabel", () => {
+  it("names the form's option for each database", () => {
+    expect(noTlsLabel("postgres")).toBe("No TLS");
+    expect(noTlsLabel("mysql")).toBe("No TLS");
+    expect(noTlsLabel("sqlserver")).toBe("No TLS but the login’s, unverified");
+  });
+});
+
 describe("tlsHint", () => {
+  const failed =
+    "TLS verification failed; check the CA certificate and server name, then test again";
   it("says where No TLS and the CA are when verification fails", () => {
-    expect(
-      tlsHint(
-        "TLS verification failed; check the CA certificate and server name, then test again",
-      ),
-    ).toBe(
+    expect(tlsHint(failed, "postgres")).toBe(
       "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS, both under Connection options › Encryption.",
+    );
+  });
+  it("names SQL Server's option as its form does", () => {
+    expect(tlsHint(failed, "sqlserver")).toBe(
+      "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS but the login’s, unverified, both under Connection options › Encryption.",
     );
   });
   it("adds nothing to any other failure", () => {
     expect(
       tlsHint(
         "authentication failed; check the username, password and read permissions, then test again",
+        "postgres",
       ),
     ).toBeUndefined();
-    expect(tlsHint("")).toBeUndefined();
+    expect(tlsHint("", "sqlserver")).toBeUndefined();
+  });
+});
+
+describe("change data capture", () => {
+  const db = (kind: "postgres" | "mysql" | "sqlserver", host = "h") =>
+    ({
+      ...emptyForm(kind),
+      host,
+      database: "app",
+      user: "ro",
+      password: "pw",
+    }) as ConnectionForm;
+
+  it("reads PostgreSQL's log, MySQL's binlog, or a PlanetScale database's VStream", () => {
+    expect(cdcMethod(db("postgres"))).toBe("wal");
+    expect(cdcMethod(db("mysql", "db.example.com"))).toBe("binlog");
+    expect(cdcMethod(db("mysql", " aws.connect.psdb.cloud "))).toBe("vstream");
+    expect(cdcMethod(db("mysql", "US-EAST.CONNECT.PSDB.CLOUD."))).toBe(
+      "vstream",
+    );
+    // A look-alike is another server.
+    expect(cdcMethod(db("mysql", "psdb.cloud.example.com"))).toBe("binlog");
+    expect(cdcMethod(db("sqlserver"))).toBeNull();
+    expect(cdcMethod(emptyForm("stripe"))).toBeNull();
+  });
+
+  it("starts off, and sends the setting only when on", () => {
+    expect(emptyForm("mysql")).toMatchObject({ cdc: false, publication: "" });
+    expect(toConfig(db("mysql"))).toEqual({
+      mysql: {
+        host: "h",
+        port: 3306,
+        database: "app",
+        user: "ro",
+        password: "pw",
+      },
+    });
+    expect(
+      toConfig({ ...db("mysql"), cdc: true } as ConnectionForm),
+    ).toMatchObject({
+      mysql: { cdc: { enabled: true } },
+    });
+    // MySQL has no publication, whatever the form holds.
+    expect(
+      toConfig({
+        ...db("mysql"),
+        cdc: true,
+        publication: "p",
+      } as ConnectionForm),
+    ).toMatchObject({ mysql: { cdc: { enabled: true } } });
+    expect(
+      (
+        toConfig({
+          ...db("mysql"),
+          cdc: true,
+          publication: "p",
+        } as ConnectionForm) as {
+          mysql: { cdc: object };
+        }
+      ).mysql.cdc,
+    ).toEqual({ enabled: true });
+  });
+
+  it("sends PostgreSQL's publication when named, trimmed", () => {
+    expect(
+      toConfig({
+        ...db("postgres"),
+        cdc: true,
+        publication: " sales_pub ",
+      } as ConnectionForm),
+    ).toMatchObject({
+      postgres: { cdc: { enabled: true, publication: "sales_pub" } },
+    });
+    expect(
+      (
+        toConfig({
+          ...db("postgres"),
+          cdc: true,
+          publication: "  ",
+        } as ConnectionForm) as {
+          postgres: { cdc: object };
+        }
+      ).postgres.cdc,
+    ).toEqual({ enabled: true });
+  });
+
+  it("never sends it for SQL Server, which has no log capture", () => {
+    const config = toConfig({
+      ...db("sqlserver"),
+      cdc: true,
+    } as ConnectionForm) as {
+      sqlserver: { cdc?: object };
+    };
+    expect(config.sqlserver.cdc).toBeUndefined();
+  });
+
+  it("keeps a MySQL replica id the API set through an edit", () => {
+    const form = formFromConfig("mysql", {
+      mysql: { host: "h", cdc: { enabled: true, serverId: 4242 } },
+    });
+    expect(form).toMatchObject({ cdc: true, serverId: 4242 });
+    expect(
+      toConfig({
+        ...form,
+        database: "app",
+        user: "ro",
+        password: "pw",
+      } as ConnectionForm),
+    ).toMatchObject({ mysql: { cdc: { enabled: true, serverId: 4242 } } });
+  });
+
+  it("keeps the stored setting on an edit", () => {
+    expect(
+      formFromConfig("postgres", {
+        postgres: { host: "h", cdc: { enabled: true, publication: "pub" } },
+      }),
+    ).toMatchObject({ cdc: true, publication: "pub" });
+    expect(formFromConfig("mysql", { mysql: { host: "h" } })).toMatchObject({
+      cdc: false,
+      publication: "",
+    });
+  });
+
+  it("says a CDC connection follows the log, with where it reads in its tooltip", () => {
+    const mysql = (
+      cdc: boolean,
+      status?: Connector["cdcStatus"],
+    ): Connector => ({
+      id: "c",
+      kind: "mysql",
+      config: {
+        mysql: { host: "h", ...(cdc ? { cdc: { enabled: true } } : {}) },
+      },
+      cdcStatus: status,
+    });
+    expect(cdcLine(mysql(false))).toBeNull();
+    expect(
+      cdcLine({ id: "s", kind: "stripe", config: { stripe: {} } }),
+    ).toBeNull();
+    expect(cdcLine({ id: "n", kind: "mysql" })).toBeNull();
+    expect(cdcLine(mysql(true))).toEqual({
+      label: "Change data capture",
+      detail: "",
+    });
+    expect(
+      cdcLine(
+        mysql(true, {
+          position: "shop/-@MySQL56/x:1-9",
+          lastReset: "table orders was read in full: a statement changed it",
+        }),
+      ),
+    ).toEqual({
+      label: "Change data capture",
+      detail:
+        "Reading from shop/-@MySQL56/x:1-9\nLast read in full: table orders was read in full: a statement changed it",
+    });
   });
 });

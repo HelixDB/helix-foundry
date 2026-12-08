@@ -29,6 +29,7 @@ import {
 import { KindTile, useAddableKinds, useKindCounts } from "./connect-data";
 import { connectorsQuery } from "./data-api";
 import {
+  catalogSlug,
   catalogTitle,
   connectionsIn,
   connectorBadge,
@@ -136,7 +137,10 @@ export function ConnectorsPage({ category }: { category?: ListedCategory }) {
                 )}
               </span>
               <span>
-                {number(all.reduce((n, c) => n + rowTotal(c), 0))} records
+                {plural(
+                  all.reduce((n, c) => n + rowTotal(c), 0),
+                  "record",
+                )}
               </span>
               {documents.data && sets.data && (
                 <span>{plural(documentCount, "document")}</span>
@@ -243,12 +247,12 @@ export function ConnectorsPage({ category }: { category?: ListedCategory }) {
         >
           <div className="dc-tiles dc-tiles--compact" role="list">
             {kinds.map((k) => (
-              <div role="listitem" key={k.kind}>
+              <div role="listitem" key={catalogSlug(k)}>
                 <KindTile
                   entry={k}
-                  count={count(k.kind)}
+                  count={count(k)}
                   compact
-                  to={paths.newConnector(k.kind)}
+                  to={paths.newConnector(catalogSlug(k))}
                 />
               </div>
             ))}

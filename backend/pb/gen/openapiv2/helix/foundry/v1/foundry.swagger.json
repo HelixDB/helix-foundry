@@ -15750,9 +15750,13 @@
         "oneDrive": {
           "type": "boolean",
           "description": "Read every user's OneDrive too."
+        },
+        "teams": {
+          "type": "boolean",
+          "description": "Read Microsoft Teams too: the standard, private and shared channels of\neach team the customer added the app's Teams package to, under its\nresource-specific consent, and their messages and replies, one\nMarkdown document per channel and UTC day in the \"Teams conversations\"\nset. Turning it on or off syncs in full; off empties that set but keeps it."
         }
       },
-      "description": "Microsoft365ConnectorConfig reads a Microsoft 365 tenant through Microsoft\nGraph as the customer's own Entra app registration, under its application\npermissions: its SharePoint sites' document libraries and lists, each\nuser's OneDrive when on, and its users and groups. PDFs, Office files (as\nPDFs) and text files are also documents."
+      "description": "Microsoft365ConnectorConfig reads a Microsoft 365 tenant through Microsoft\nGraph as the customer's own Entra app registration, under its application\npermissions: its SharePoint sites' document libraries and lists, each\nuser's OneDrive when on, its users and groups, and, with Teams on, the\nteams its Teams app was added to. PDFs, Office files (as PDFs) and text\nfiles are also documents, and so is each channel's day of Teams messages."
     },
     "v1NotionConnectorConfig": {
       "type": "object",

@@ -14,8 +14,8 @@ import { isLiveSync, syncBadge, syncDuration } from "./model";
 
 // One sync of a connection, opened from its Recent syncs row: its status,
 // when it was queued, started and finished, how long it ran, its attempts,
-// when a queued one runs next, the rows it read and, for one that failed,
-// why, in full, to select or copy.
+// when a queued one runs next, the rows its tables held after it and, for
+// one that failed, why, in full, to select or copy.
 
 export function SyncDetailDialog({
   sync: s,
@@ -56,8 +56,10 @@ export function SyncDetailDialog({
           { label: "Duration", value: syncDuration(s) },
           { label: "Attempts", value: formatNumber(s.attempts || 0) },
           ...(next ? [{ label: "Next attempt", value: at(next) }] : []),
+          // The rows its tables held once it ended, not the rows it
+          // changed (as the connection's Recent syncs says).
           {
-            label: "Rows",
+            label: "Total rows",
             value:
               s.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED"
                 ? formatNumber(s.rowsSynced)

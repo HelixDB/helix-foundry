@@ -369,8 +369,9 @@ message AtlassianConnectorConfig {
 // Microsoft365ConnectorConfig reads a Microsoft 365 tenant through Microsoft
 // Graph as the customer's own Entra app registration, under its application
 // permissions: its SharePoint sites' document libraries and lists, each
-// user's OneDrive when on, and its users and groups. PDFs, Office files (as
-// PDFs) and text files are also documents.
+// user's OneDrive when on, its users and groups, and, with Teams on, the
+// teams its Teams app was added to. PDFs, Office files (as PDFs) and text
+// files are also documents, and so is each channel's day of Teams messages.
 message Microsoft365ConnectorConfig {
   // The app registration's directory (tenant) ID, or one of the tenant's domains.
   string tenant_id = 1;
@@ -385,6 +386,12 @@ message Microsoft365ConnectorConfig {
   repeated string sites = 4;
   // Read every user's OneDrive too.
   bool one_drive = 5;
+  // Read Microsoft Teams too: the standard, private and shared channels of
+  // each team the customer added the app's Teams package to, under its
+  // resource-specific consent, and their messages and replies, one
+  // Markdown document per channel and UTC day in the "Teams conversations"
+  // set. Turning it on or off syncs in full; off empties that set but keeps it.
+  bool teams = 6;
 }
 
 // SharePointServerConnectorConfig is on-premises SharePoint (2016, 2019,

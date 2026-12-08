@@ -9,6 +9,7 @@ import {
   EmptyState,
   SearchInput,
   SourceLogo,
+  StatusBadge,
   Tag,
   cx,
 } from "../../kit";
@@ -22,12 +23,15 @@ import { GATEWAY_URL, GatewaySourceForm } from "./gateway-source";
 import {
   addableKinds,
   catalogDescription,
+  catalogEntry,
   catalogGroups,
+  catalogSlug,
   catalogTitle,
   isEventSource,
   isGatewaySource,
   isKnownKind,
   type Addable,
+  type CatalogEntry,
 } from "./model";
 import { RequestConnectorDialog } from "./request-connector";
 import { AgentSignIn, SignInReturn } from "./sign-in";
@@ -40,6 +44,11 @@ import { AgentSignIn, SignInReturn } from "./sign-in";
 // the workspace's plan leaves out). The Connectors pages show them as pages
 // (./new-connector.tsx); the ontology's wizard and Generate, which stay
 // where they are, in a dialog (ConnectData).
+//
+// Microsoft Teams is read by a Microsoft 365 connection with Teams on, not
+// a kind of its own: its tile, beside Microsoft 365's, /data/new/teams and
+// add=teams open the Microsoft 365 form with Teams on (the catalog's
+// `teams` entry).
 
 // Set per stamp in next.config.ts: empty where API sources take pieces only
 // over the Helix MCP (prod, local mode). The same door SharePoint Server's
@@ -64,8 +73,9 @@ export function useAddableKinds(
 
 /**
  * One kind to add: its logo, name and, unless `compact`, what it reads, a
- * Pro tag where the plan leaves it out and how many connections of it the
- * workspace has. A link (`to`) or a button (`onPick`).
+ * Pro tag where the plan leaves it out and, as a status, whether the
+ * workspace has connections of it (never a mark that reads as chosen: the
+ * tile adds another). A link (`to`) or a button (`onPick`).
  */
 export function KindTile({
   entry,
@@ -81,10 +91,11 @@ export function KindTile({
   onPick?: () => void;
 }) {
   const id = useId(),
-    description = catalogDescription(entry, OVER_HTTP);
+    description = catalogDescription(entry, OVER_HTTP),
+    connected = count > 1 ? `${count} connected` : "Connected";
   const body = (
     <>
-      <SourceLogo source={entry.kind} size={compact ? 36 : 44} />
+      <SourceLogo source={catalogSlug(entry)} size={compact ? 36 : 44} />
       <span className="dc-tile-text">
         <strong>{entry.title}</strong>
         {!compact && (
@@ -94,7 +105,7 @@ export function KindTile({
         )}
         {count > 0 && (
           <span id={`${id}-c`} className="dc-tile-count">
-            {count} connected
+            <StatusBadge status="healthy" size="sm" label={connected} />
           </span>
         )}
       </span>
@@ -149,11 +160,22 @@ export function KindTile({
   );
 }
 
-/** How many connections of each kind the workspace has. */
+/**
+ * How many connections of each catalog entry the workspace has: of its
+ * kind, and for Microsoft Teams those of Microsoft 365 with Teams on.
+ */
 export function useKindCounts() {
   const { id } = useWorkspace(),
     connectors = useQuery(connectorsQuery(id)).data?.connectors || [];
-  return (kind: string) => connectors.filter((c) => c.kind === kind).length;
+  return (entry: CatalogEntry) =>
+    connectors.filter(
+      (c) =>
+        c.kind === entry.kind &&
+        (!entry.teams ||
+          (!!c.config &&
+            "microsoft365" in c.config &&
+            !!c.config.microsoft365.teams)),
+    ).length;
 }
 
 /**
@@ -165,7 +187,7 @@ export function useKindCounts() {
 export function ConnectorPicker({
   onPick,
 }: {
-  onPick?: (kind: ConnectorKindName) => void;
+  onPick?: (entry: CatalogEntry) => void;
 }) {
   const [term, setTerm] = useState(""),
     [requesting, setRequesting] = useState(false);
@@ -209,12 +231,12 @@ export function ConnectorPicker({
             </h2>
             <div className="dc-tiles" role="list">
               {g.kinds.map((k) => (
-                <div role="listitem" key={k.kind}>
+                <div role="listitem" key={catalogSlug(k)}>
                   <KindTile
                     entry={k}
-                    count={count(k.kind)}
-                    to={onPick ? undefined : paths.newConnector(k.kind)}
-                    onPick={onPick && (() => onPick(k.kind))}
+                    count={count(k)}
+                    to={onPick ? undefined : paths.newConnector(catalogSlug(k))}
+                    onPick={onPick && (() => onPick(k))}
                   />
                 </div>
               ))}
@@ -246,13 +268,14 @@ export function ConnectorPicker({
  * credential form (with its guide; by signing in where the kind does). A
  * link's sign-in (`signIn`, an agent's &sign_in=) binds it to the sign-in
  * its agent started, for that sign-in's own kind (`onKind` moves to it),
- * until `onUnbind`. `onCreated` hears of a source as soon as it is made;
+ * until `onUnbind`. `teams` opens Microsoft 365's form with Teams on. `onCreated` hears of a source as soon as it is made;
  * `onDone` of the connection made, with what to say. A sign-in's callback
  * returns to `returnPath` (else the page's SignInReturn, else the new
  * connection's page).
  */
 export function KindForm({
   kind,
+  teams = false,
   signIn,
   onKind,
   onUnbind,
@@ -261,6 +284,7 @@ export function KindForm({
   onDone,
 }: {
   kind: ConnectorKindName;
+  teams?: boolean;
   signIn?: string | null;
   onKind: (kind: ConnectorKindName) => void;
   onUnbind: () => void;
@@ -317,7 +341,7 @@ export function KindForm({
         feature={
           isEventSource(kind)
             ? "API sources"
-            : `${catalogTitle(kind) || kind} connections`
+            : `${(teams ? "Microsoft Teams" : catalogTitle(kind)) || kind} connections`
         }
       />
     );
@@ -327,8 +351,9 @@ export function KindForm({
     return <GatewaySourceForm onCreated={onCreated} onDone={onDone} />;
   return (
     <ConnectionForm
-      key={kind}
+      key={kind + (teams ? ":teams" : "")}
       kind={kind}
+      teams={teams}
       setup={chosen.s3}
       slack={chosen.slack}
       // Where Helix's Slack app reads Slack, it is how Slack connects:
@@ -344,7 +369,8 @@ export function KindForm({
 /**
  * Adding data without leaving the page (the ontology's wizard and
  * Generate): the picker, then the kind's form, in a dialog; `initialKind`
- * opens that kind's form (a kind the catalog doesn't offer, the picker),
+ * (a slug: a kind, or `teams`) opens that kind's form (one the catalog
+ * doesn't offer, the picker),
  * bound to an agent's sign-in (`signIn`). Once connected it closes, says
  * so and hands the connection to `onConnected`; a sign-in's callback comes
  * back to `returnPath`, else the page's SignInReturn, else this page.
@@ -368,10 +394,11 @@ export function ConnectData({
     location = useLocation(),
     page = useContext(SignInReturn),
     qc = useQueryClient();
-  const [kind, setKind] = useState<ConnectorKindName | null>(
-      initialKind && isKnownKind(initialKind) ? initialKind : null,
+  const [entry, setEntry] = useState<CatalogEntry | null>(
+      (initialKind && catalogEntry(initialKind)) || null,
     ),
-    [bound, setBound] = useState(signIn || null);
+    [bound, setBound] = useState(signIn || null),
+    kind = entry?.kind;
   const done = (connector: Connector, message: string) => {
     void qc.invalidateQueries({ queryKey: [id, "connectors"] });
     onClose();
@@ -380,7 +407,7 @@ export function ConnectData({
   };
   return (
     <Dialog
-      title={kind ? catalogTitle(kind) || "Connect" : "Add data"}
+      title={entry ? entry.title : "Add data"}
       size="lg"
       className="dc-connect-dialog"
       onClose={onClose}
@@ -396,15 +423,16 @@ export function ConnectData({
             className="dc-connect-back"
             onClick={() => {
               setBound(null);
-              setKind(null);
+              setEntry(null);
             }}
           >
             All connectors
           </Button>
           <KindForm
             kind={kind}
+            teams={!!entry?.teams}
             signIn={bound}
-            onKind={setKind}
+            onKind={(k) => setEntry(catalogEntry(k) || null)}
             onUnbind={() => setBound(null)}
             returnPath={
               returnPath ?? page?.path ?? location.pathname + location.search
@@ -414,7 +442,7 @@ export function ConnectData({
           />
         </div>
       ) : (
-        <ConnectorPicker onPick={setKind} />
+        <ConnectorPicker onPick={setEntry} />
       )}
     </Dialog>
   );

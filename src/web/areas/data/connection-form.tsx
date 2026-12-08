@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { LOCAL } from "../../../shared/deployment";
@@ -12,13 +13,14 @@ import { sentence } from "../../api";
 import { Button, Segmented, Select, Tag, connectorLabel } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
+import { planQuery } from "../workspace/plan";
 import { ProGate, isProRequired } from "../workspace/pro-gate";
 import {
   installFailed,
   installFailure,
   startSlackInstall,
 } from "../workspace/slack-api";
-import { ConnectionGuide, SignInGuide } from "./connection-guides";
+import { ConnectionGuide, SignInGuide, TeamsGuide } from "./connection-guides";
 import { FileTableDetails, S3Fields, fileSummary } from "./connection-s3";
 import {
   createConnector,
@@ -29,12 +31,14 @@ import {
 import {
   DATABASE_DEFAULTS,
   SLACK_APP_HISTORY_DAYS,
+  cdcMethod,
   emptyForm,
   formFromConfig,
   formatBytes,
   hasCredential,
   hasTableChoice,
   isDatabase,
+  noTlsLabel,
   tlsHint,
   keySummary,
   relatedTables,
@@ -135,6 +139,15 @@ const databaseFields = (kind: DatabaseKind): Field[] => [
     : []),
 ];
 
+// What change data capture follows, and what the server needs for it.
+const CDC_HINT = {
+  vstream:
+    "Syncs follow PlanetScale’s change stream and read only the rows that changed. Nothing to set up.",
+  binlog:
+    "Syncs follow the binary log and read only the rows that changed. It needs binlog_format ROW, binlog_row_image FULL, a day of retention, and REPLICATION SLAVE and REPLICATION CLIENT for this user; the test checks them.",
+  wal: "Syncs follow the write-ahead log and read only the rows that changed. It needs wal_level logical, a publication of the chosen tables and a user with REPLICATION; the test checks them.",
+} as const;
+
 export function ConnectionForm({
   kind,
   connector,
@@ -144,6 +157,7 @@ export function ConnectionForm({
   installUrl,
   returnPath,
   focusCredential = false,
+  teams = false,
   onDone,
 }: {
   kind: CredentialKind;
@@ -152,6 +166,9 @@ export function ConnectionForm({
   // Opened to enter another key: the credential field takes the focus as
   // the dialog opens (the kit's Dialog focuses data-autofocus).
   focusCredential?: boolean;
+  // A new Microsoft 365 connection starts with Teams on (the picker's
+  // Microsoft Teams card, /data?add=teams).
+  teams?: boolean;
   // The kind's S3 role setup, where role access is configured.
   setup?: S3ConnectorSetup | null;
   // Slack's setup, where a connection may read through Helix's Slack app.
@@ -190,6 +207,7 @@ export function ConnectionForm({
       const f = emptyForm(kind);
       if (f.kind === "slack" && slack && !LOCAL)
         return { ...f, credential: "app", historyDays: "90" };
+      if (f.kind === "microsoft365" && teams) return { ...f, teams: true };
       return f.kind === "s3" && roleOff ? { ...f, access: "keys" } : f;
     }),
     [name, setName] = useState(connector?.name || ""),
@@ -271,6 +289,13 @@ export function ConnectionForm({
     choice = hasTableChoice(kind),
     secretHint = connector?.secretHint;
   const value = (key: string) => String((form as Record<string, unknown>)[key]);
+  // Change data capture is Max's (the WFE refuses it on other plans); a
+  // local build has no plans. A stored CDC setting can always be turned off.
+  // A plan that can't be read leaves it to the WFE, whose refusal shows the gate.
+  const method = cdcMethod(form),
+    plan = useQuery({ ...planQuery(id), enabled: !LOCAL && !!method }),
+    cdcAllowed =
+      LOCAL || plan.isError || plan.data?.tier === "FOUNDRY_TIER_MAX";
   // Counts changes to the settings, so a test can tell they changed while
   // it ran (an S3 test can take most of a minute).
   const edits = useRef(0);
@@ -474,6 +499,14 @@ export function ConnectionForm({
         ) : (
           !editing && <ConnectionGuide form={form} />
         )}
+        {editing &&
+          form.kind === "microsoft365" &&
+          form.teams &&
+          !(
+            stored &&
+            "microsoft365" in stored &&
+            stored.microsoft365.teams
+          ) && <TeamsGuide clientId={form.clientId} />}
         {account && (
           <p className="span2 muted small">
             {accountLine(connector!)}. Sign it in again from its page to change
@@ -906,6 +939,28 @@ export function ConnectionForm({
                 </span>
               </label>
             </div>
+            <div className="span2 selection-row">
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.teams}
+                  onChange={(e) => {
+                    const teams = e.target.checked;
+                    setForm((f) => ({ ...f, teams }) as Form);
+                    setDirty(true);
+                  }}
+                />
+                <span>
+                  Microsoft Teams
+                  <small>
+                    The channels of each team the app’s Teams package is added
+                    to: their messages and replies, and each channel’s day as a
+                    document in Teams conversations. Changing it syncs again in
+                    full.
+                  </small>
+                </span>
+              </label>
+            </div>
           </>
         )}
         {form.kind === "github" && (
@@ -1305,10 +1360,7 @@ export function ConnectionForm({
                         },
                         {
                           value: "disable",
-                          label:
-                            form.kind === "sqlserver"
-                              ? "No TLS but the login’s, unverified"
-                              : "No TLS",
+                          label: noTlsLabel(form.kind),
                         },
                       ]}
                     />
@@ -1340,6 +1392,43 @@ export function ConnectionForm({
                         line: syncs read only the rows changed since the last.
                       </small>
                     </label>
+                  )}
+                  {method && (
+                    <div className="span2 selection-row">
+                      <label className="checkbox">
+                        <input
+                          type="checkbox"
+                          checked={form.cdc}
+                          disabled={!cdcAllowed && !form.cdc}
+                          onChange={(e) => change({ cdc: e.target.checked })}
+                        />
+                        <span>
+                          Change data capture
+                          <small>{CDC_HINT[method]}</small>
+                        </span>
+                      </label>
+                    </div>
+                  )}
+                  {form.kind === "postgres" && form.cdc && (
+                    <label className="span2">
+                      Publication (optional)
+                      <input
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="helix_foundry"
+                        value={form.publication}
+                        onChange={(e) => update("publication", e.target.value)}
+                      />
+                    </label>
+                  )}
+                  {method && !cdcAllowed && plan.isSuccess && (
+                    <ProGate
+                      compact
+                      tier="max"
+                      className="span2"
+                      feature="Change data capture"
+                      title="Change data capture needs Foundry Max"
+                    />
                   )}
                 </>
               )}
@@ -1595,14 +1684,24 @@ export function ConnectionForm({
           becomes the gate, with its way to upgrade. */}
       {error &&
         (isProRequired(error) ? (
-          <ProGate feature={`${label} connections`} />
+          // Change data capture is refused below Max, the kind below Pro.
+          /change data capture/i.test(error.message) ? (
+            <ProGate
+              tier="max"
+              feature="Change data capture"
+              title="Change data capture needs Foundry Max"
+              pitch="Max follows PostgreSQL’s and MySQL’s logs, so syncs read only the rows that changed. Or turn change data capture off under Connection options."
+            />
+          ) : (
+            <ProGate feature={`${label} connections`} />
+          )
         ) : (
           <p role="alert" className="error-box">
             {error.message}
-            {database && tlsHint(error.message) && (
+            {isDatabase(kind) && tlsHint(error.message, kind) && (
               <>
                 <br />
-                {tlsHint(error.message)}
+                {tlsHint(error.message, kind)}
               </>
             )}
           </p>

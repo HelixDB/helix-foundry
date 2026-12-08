@@ -97,6 +97,13 @@ function view(p: Plan | undefined, read = false): FoundryPlan {
 export const isFoundryPro = (workspaceId: string) =>
   LOCAL_TOKEN !== null || held(workspaceId) !== undefined;
 
+/**
+ * True when the workspace holds Foundry Max, the plan with log capture (CDC),
+ * as the WFE's requireLogCapture reads the plan. A local install has every capture.
+ */
+export const isFoundryMax = (workspaceId: string) =>
+  LOCAL_TOKEN !== null || held(workspaceId)?.tier === "FOUNDRY_TIER_MAX";
+
 /** FailedPrecondition with the ErrorInfo the WFE's billingPrecondition adds. */
 export function proRequired(workspaceId: string, message: string): MockReply {
   const reply = fail("FAILED_PRECONDITION", message);

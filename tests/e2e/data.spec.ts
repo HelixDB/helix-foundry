@@ -70,6 +70,19 @@ test("connects Stripe, syncs it and opens its tables and keys", async ({
   const bodies = recordResponses(page);
   await signIn(page);
   await openPicker(page);
+  // A kind already connected says so as a status, never a mark that reads
+  // as chosen; one not connected says nothing.
+  const stripeTile = addData(page).getByRole("link", {
+    name: "Stripe",
+    exact: true,
+  });
+  await expect(stripeTile.locator(".hf-status")).toHaveText("Connected");
+  await expect(stripeTile).toHaveAccessibleDescription(/Connected$/);
+  await expect(
+    addData(page)
+      .getByRole("link", { name: "MySQL", exact: true })
+      .locator(".hf-status"),
+  ).toHaveCount(0);
   await pickKind(page, "Stripe");
   await chooseKeyForm(addData(page));
   // The numbered steps end "paste it below": they sit above the key field.
@@ -627,6 +640,116 @@ test("connects Microsoft 365 with an app registration and says which permission 
   for (const body of bodies) expect(body).not.toContain(secret());
 });
 
+test("connects Microsoft Teams through a Microsoft 365 app's Teams package", async ({
+  page,
+}) => {
+  const secret = (word = "") =>
+    "abC8Q~" + word + "x".repeat(28 - word.length) + "WXYZ";
+  await signIn(page);
+  const heading = (name: string) =>
+    page.getByRole("heading", { level: 1, name });
+  // Its own tile, beside Microsoft 365's, opens Microsoft 365's form with Teams on.
+  await openPicker(page);
+  await pickKind(page, "Microsoft Teams");
+  await expect(page).toHaveURL(/\/data\/new\/teams$/);
+  await expect(heading("Microsoft Teams")).toBeVisible();
+  const teamsSwitch = page.getByRole("checkbox", { name: /Microsoft Teams/ }),
+    teams = addData(page).locator(teamsSwitch);
+  // The switch's row, the last above Connection options.
+  const teamsRow = () =>
+    addData(page).locator(".selection-row").filter({ has: teamsSwitch });
+  await expect(teams).toBeChecked();
+  await page.goBack();
+  await pickKind(page, "Microsoft 365");
+  await expect(heading("Microsoft 365")).toBeVisible();
+  await expect(teams).not.toBeChecked();
+  await expect(teamsRow()).toHaveCSS("border-bottom-width", "0px");
+  // add=teams is the same form.
+  await page.goto("/data?add=teams");
+  await expect(heading("Microsoft Teams")).toBeVisible();
+  await expect(teams).toBeChecked();
+  const guide = addData(page).locator(".connection-guide");
+  await expect(guide.locator("code")).toContainText([
+    "Team.ReadBasic.All",
+    "ChannelMessage.Read.Group",
+    "ChannelSettings.Read.Group",
+    "TeamSettings.Read.Group",
+    "TeamMember.Read.Group",
+    "ChannelMember.Read.Group",
+  ]);
+  await expect(guide).toContainText("Upload new app");
+  const download = guide.getByRole("button", {
+    name: "Download Teams package",
+  });
+  await expect(download).toBeDisabled();
+  await addData(page)
+    .getByLabel("Directory (tenant) ID")
+    .fill("contoso.onmicrosoft.com");
+  await addData(page)
+    .getByLabel("Application (client) ID")
+    .fill("00000000-0000-0000-0000-000000000001");
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    download.click(),
+  ]);
+  expect(file.suggestedFilename()).toBe("helix-foundry-teams.zip");
+
+  const secretField = addData(page).getByLabel("Client secret value");
+  const test = () =>
+    addData(page).getByRole("button", { name: "Test connection" }).click();
+  await secretField.fill(secret("noteams"));
+  await test();
+  await expect(addData(page).getByRole("alert")).toHaveText(
+    "reading Teams needs the Team.ReadBasic.All application permission, to list the teams; grant it with admin consent, or turn Teams off",
+  );
+  // A package missing from a team and a private channel is a warning.
+  await secretField.fill(secret("noinstall"));
+  await test();
+  await expect(
+    addData(page).getByRole("list", { name: "Warnings" }).getByRole("listitem"),
+  ).toHaveText([
+    /isn't in team Support/,
+    /isn't in private or shared channel Sales › #Deals/,
+  ]);
+  // Its tables are the Microsoft 365 ones, then Teams': the list scrolls
+  // to them.
+  const objects = addData(page).getByRole("group", {
+    name: "Microsoft 365 objects this key can read",
+  });
+  const names = objects.locator(
+    ".table-selection > [role=listitem] .checkbox > span",
+  );
+  await expect(names).toHaveCount(13);
+  for (const table of [
+    "teams",
+    "team_members",
+    "channels",
+    "channel_members",
+    "messages",
+    "channel_days",
+  ]) {
+    const row = names.filter({ hasText: new RegExp(`^${table}Key`) });
+    await expect(row).toHaveCount(1);
+    await row.scrollIntoViewIfNeeded();
+    await expect(row).toBeInViewport();
+  }
+  // No empty band between the last switch and Connection options: one rule.
+  await expect(teamsRow()).toHaveCSS("border-bottom-width", "0px");
+  await secretField.fill(secret());
+  await test();
+  await expect(objects).toContainText("channel_days");
+  await expect(objects).toContainText("team_members");
+  await addData(page).getByRole("button", { name: "Connect and sync" }).click();
+  await expect(header(page)).toContainText("Every site · Teams");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const documents = page.getByRole("region", { name: "Documents" });
+  await expect(
+    documents.getByRole("listitem", { name: "Teams conversations" }),
+  ).toContainText(/\d+ documents/, SYNCED);
+});
+
 test("connects SharePoint Server, whose Helix Gateway pushes its documents", async ({
   page,
 }) => {
@@ -650,6 +773,22 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
   const setup = addData(page).getByRole("region", {
     name: "Set up your Helix Gateway",
   });
+  // The steps are on the page, with what the sync needs beyond the
+  // gateway's own setup: no link to a guide customers can't open.
+  const steps = setup.getByRole("list", { name: "Gateway setup steps" });
+  await expect(steps.getByRole("listitem")).toHaveCount(6);
+  await expect(steps).toContainText(
+    "application permissions User.Read.All and GroupMember.Read.All, and grant admin consent",
+  );
+  await expect(steps).toContainText("a Full Read user policy");
+  await expect(steps).toContainText(
+    "Allow outbound HTTPS from the gateway to ingest.dev.helix-db.com and graph.microsoft.com",
+  );
+  await expect(steps).toContainText("choose Turn on sync");
+  await expect(setup).toContainText(
+    "Sync now on this page syncs what the gateway has already sent; it doesn’t make the gateway push.",
+  );
+  await expect(setup.getByRole("link")).toHaveCount(0);
   await expect(
     setup.getByRole("figure", { name: "Gateway config.json" }),
   ).toContainText('"url": "https://ingest.dev.helix-db.com"');
@@ -696,6 +835,13 @@ test("connects SharePoint Server, whose Helix Gateway pushes its documents", asy
   ).toBeVisible();
   await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
     SYNCED,
+  );
+  // Sync now syncs what the gateway sent; it never asks it to push.
+  await expect(
+    header(page).getByRole("button", { name: "Sync now" }),
+  ).toHaveAttribute(
+    "title",
+    "Syncs what the gateway has already sent; it doesn’t make the gateway push",
   );
   await expect(
     page
@@ -1101,6 +1247,105 @@ test("offers databases on Foundry Max, as on Pro", async ({ page }) => {
   await pickKind(page, "PostgreSQL");
   await expect(addData(page).getByRole("note")).toHaveCount(0);
   await expect(addData(page).getByLabel("Host", { exact: true })).toBeVisible();
+});
+
+test("turns on change data capture on Foundry Max, PlanetScale's through its change stream", async ({
+  page,
+}) => {
+  await signIn(page);
+  const fill = async () => {
+    await openPicker(page);
+    await pickKind(page, "MySQL");
+    const form = addData(page);
+    await form
+      .getByLabel("Host", { exact: true })
+      .fill("aws.connect.psdb.cloud");
+    await form.getByLabel("Database", { exact: true }).fill("shop");
+    await form.getByLabel("Username", { exact: true }).fill("foundry_ro");
+    await form.getByLabel("Password", { exact: true }).fill("pscale_pw_e2e");
+    await form.locator("summary", { hasText: "Connection options" }).click();
+    return form;
+  };
+
+  // Acme is on Pro: CDC is Max's, so the choice is off with the way to Max.
+  let form = await fill();
+  const cdc = form.getByRole("checkbox", { name: /Change data capture/ });
+  await expect(cdc).toBeDisabled();
+  await expect(form.getByRole("note")).toContainText(
+    "Change data capture needs Foundry Max",
+  );
+  await expect(
+    form.getByRole("link", { name: "Upgrade to Max" }),
+  ).toHaveAttribute("href", "/settings/billing");
+
+  await page.goto("/settings/billing");
+  await page.getByRole("button", { name: "Switch to Max" }).click();
+  await page
+    .getByRole("dialog", { name: "Switch to Foundry Max?" })
+    .getByRole("button", { name: "Switch to Max" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: /Foundry Max/ }),
+  ).toContainText("Active", { timeout: 15_000 });
+
+  // On Max, a PlanetScale host follows its change stream with nothing to set up.
+  form = await fill();
+  await expect(cdc).toBeEnabled();
+  await expect(form.getByRole("note")).toHaveCount(0);
+  await expect(cdc).toHaveAccessibleName(/PlanetScale’s change stream/);
+  await cdc.check();
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await form
+    .getByRole("button", { name: /^Connect and sync every table/ })
+    .click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "shop" }),
+  ).toBeVisible();
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  const line = header(page).getByText("Change data capture", { exact: true });
+  await expect(line).toHaveAttribute(
+    "title",
+    /^Reading from shop\/-@MySQL56\//,
+  );
+
+  // The setting comes back on an edit.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  await addData(page)
+    .locator("summary", { hasText: "Connection options" })
+    .click();
+  await expect(
+    addData(page).getByRole("checkbox", { name: /Change data capture/ }),
+  ).toBeChecked();
+  await page.keyboard.press("Escape");
+
+  // Back on Pro, the stored setting can still be turned off, and a save that
+  // keeps it meets the Max gate, not Pro's.
+  const connection = page.url();
+  await page.goto("/settings/billing");
+  await page.getByRole("button", { name: "Switch to Pro" }).click();
+  await page
+    .getByRole("dialog", { name: "Switch to Foundry Pro?" })
+    .getByRole("button", { name: "Switch to Pro" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: /Foundry Pro/ }),
+  ).toContainText("Active", { timeout: 15_000 });
+  await page.goto(connection);
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  form = addData(page);
+  await form.locator("summary", { hasText: "Connection options" }).click();
+  await expect(cdc).toBeChecked();
+  await expect(cdc).toBeEnabled();
+  await form.getByLabel("Password", { exact: true }).fill("pscale_pw_e2e");
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(form.getByRole("note").last()).toContainText(
+    "Change data capture needs Foundry Max",
+  );
+  await expect(form).not.toContainText("MySQL connections need Foundry Pro");
 });
 
 test("gates a database connection's syncs once the workspace leaves Pro", async ({

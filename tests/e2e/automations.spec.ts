@@ -202,8 +202,11 @@ test("a new agent starts as a conversation with Founder, whose card opens it on 
     "Describe what should happen…",
   );
   // Focused from the keyboard too: the first suggestion follows the
-  // composer.
-  await message.focus();
+  // composer, after the page and model under its box.
+  await page
+    .getByRole("form", { name: "Message Founder" })
+    .getByRole("link")
+    .focus();
   await page.keyboard.press("Tab");
   await expect(
     suggestions.getByRole("button", { name: "Renewal radar" }),
@@ -397,8 +400,12 @@ test("suggestions are written for the ontology last opened, and the picker chang
   await expect(suggestions.getByRole("button").first()).toHaveText(
     "Renewal radar",
   );
-  // The picker follows the chips: Tab goes from the composer to them.
-  await message.focus();
+  // The picker follows the chips: Tab goes from the composer's last control
+  // to them.
+  await page
+    .getByRole("form", { name: "Message Founder" })
+    .getByRole("link")
+    .focus();
   await page.keyboard.press("Tab");
   await expect(suggestions.getByRole("button").first()).toBeFocused();
 });

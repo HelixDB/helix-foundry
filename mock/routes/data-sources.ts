@@ -2660,13 +2660,266 @@ const m365Files: {
   },
 ];
 
+// Microsoft Teams, which a Microsoft 365 connection reads with Teams on, as
+// microsoft365_teams.go reads it: the Sales team (General, and Deals, a
+// private channel the app was added to) and the Support team (General),
+// each channel's threads on some of the 90 days before the sync's, and the
+// directory's people writing them. A client secret containing "noteams"
+// lacks Team.ReadBasic.All, so a test with Teams on fails; one containing
+// "noinstall" is the app of a Teams package that was never added to
+// Support nor to Deals: the test warns of both, and syncs read neither.
+const M365_TEAMS = [
+  { id: "7a1c2b3d-0000-4000-8000-00000000a001", name: "Sales" },
+  { id: "7a1c2b3d-0000-4000-8000-00000000a002", name: "Support" },
+];
+const m365Channels = [
+  {
+    id: "19:mock-sales-general@thread.tacv2",
+    team: M365_TEAMS[0]!,
+    name: "General",
+    type: "standard",
+    lines: [
+      "Globex wants the renewal draft by Friday.",
+      "Initech signed the expansion this morning.",
+      "Pipeline review moved to Thursday.",
+      "Umbrella Holdings asked for a security questionnaire.",
+    ],
+  },
+  {
+    id: "19:mock-sales-deals@thread.tacv2",
+    team: M365_TEAMS[0]!,
+    name: "Deals",
+    type: "private",
+    lines: [
+      "Globex discount approved at 12%.",
+      "Initech's order form is out for signature.",
+      "Umbrella Holdings needs legal review first.",
+    ],
+  },
+  {
+    id: "19:mock-support-general@thread.tacv2",
+    team: M365_TEAMS[1]!,
+    name: "General",
+    type: "standard",
+    lines: [
+      "Globex reported slow exports; fix is rolling out.",
+      "Initech can't reach the API from their VPN.",
+      "Ticket backlog is under 20 for the first time.",
+    ],
+  },
+];
+const M365_TEAMS_REPLIES = ["Thanks, on it.", "Agreed.", "Done."];
+const m365TeamsObjects = [
+  object(
+    "teams",
+    "team_id",
+    [
+      "team_id",
+      "display_name",
+      "description",
+      "visibility",
+      "web_url",
+      "created_at",
+      "is_archived",
+    ],
+    2,
+  ),
+  object(
+    "team_members",
+    ["team_id", "user_id"],
+    ["team_id", "user_id", "display_name", "email", "roles", "tenant_id"],
+    7,
+  ),
+  object(
+    "channels",
+    "channel_id",
+    [
+      "channel_id",
+      "team_id",
+      "display_name",
+      "description",
+      "membership_type",
+      "web_url",
+      "email",
+      "created_at",
+    ],
+    3,
+  ),
+  object(
+    "channel_members",
+    ["channel_id", "user_id"],
+    ["channel_id", "user_id", "display_name", "email", "roles", "tenant_id"],
+    2,
+  ),
+  object(
+    "messages",
+    "message_id",
+    [
+      "message_id",
+      "channel_id",
+      "team_id",
+      "channel_day_id",
+      "parent_id",
+      "from_user_id",
+      "from_name",
+      "created_at",
+      "modified_at",
+      "subject",
+      "text",
+      "importance",
+      "web_url",
+    ],
+    0,
+  ),
+  object(
+    "channel_days",
+    "channel_day_id",
+    [
+      "channel_day_id",
+      "channel_id",
+      "team_id",
+      "day",
+      "thread_count",
+      "message_count",
+      "first_message_at",
+      "last_message_at",
+    ],
+    0,
+  ),
+];
+const m365TeamsForeignKeys: Record<string, ConnectorForeignKey[]> = {
+  team_members: [fk("team_id", "teams"), fk("user_id", "users")],
+  channels: [fk("team_id", "teams")],
+  channel_members: [fk("channel_id", "channels"), fk("user_id", "users")],
+  messages: [
+    fk("channel_id", "channels"),
+    fk("team_id", "teams"),
+    fk("channel_day_id", "channel_days"),
+    fk("from_user_id", "users", "user_id"),
+  ],
+  channel_days: [fk("channel_id", "channels"), fk("team_id", "teams")],
+};
+const m365TeamsStream: MockStream = {
+  name: "teams",
+  table: "channel_days",
+  title: "Teams conversations",
+  description:
+    "Each finished UTC day of one Microsoft Teams channel the app reads, as Markdown: a heading with the team, the " +
+    'channel and the day, then each thread started that day in time order as "**Name** HH:MM: text", in UTC, with ' +
+    "its subject in brackets when it has one and its replies listed beneath it, dated when sent on a later day. A day " +
+    "is as of its last message or reply. Mentions read @Name; images, files and cards are left out (a channel's files " +
+    "are in its team's SharePoint site). Threads started before the kept days are left out, replies to them included. " +
+    "A day too long for one document keeps its earliest threads.",
+  mediaType: "text/markdown",
+};
+
+/**
+ * The channel days a Teams read at `syncedAt` finds, most recently active
+ * first: each of the 90 days before the sync's that a channel the app reads
+ * has a thread on (one of every three, offset per channel), a thread at
+ * 09:xx with a reply 12 minutes later, and on every other one of those days
+ * a second at 14:xx.
+ */
+function m365TeamsDays(src: Source, syncedAt: string) {
+  if (!("microsoft365" in src.settings) || !src.settings.microsoft365.teams)
+    return [];
+  const noinstall = src.secret.includes("noinstall"),
+    today = Date.parse(syncedAt.slice(0, 10));
+  return Array.from({ length: 90 }, (_, i) => today - (i + 1) * 86_400_000)
+    .flatMap((midnight) => {
+      const n = midnight / 86_400_000;
+      return m365Channels.flatMap((c, j) => {
+        if ((n + j) % 3 !== 0) return [];
+        if (noinstall && (c.type !== "standard" || c.team.name === "Support"))
+          return [];
+        const minute = ((n * 7 + j * 11) % 40) + 5,
+          at = (h: number, m: number) => midnight + (h * 60 + m) * 60_000,
+          who = (k: number) =>
+            PEOPLE_AT_WORK[(n + j + k) % PEOPLE_AT_WORK.length]!;
+        const threads = [
+          {
+            at: at(9, minute),
+            who: who(0),
+            text: c.lines[n % c.lines.length]!,
+            replies: [
+              {
+                at: at(9, minute + 12),
+                who: who(1),
+                text: M365_TEAMS_REPLIES[(n + j) % M365_TEAMS_REPLIES.length]!,
+              },
+            ],
+          },
+          ...(n % 2
+            ? [
+                {
+                  at: at(14, ((n * 5 + j * 13) % 50) + 5),
+                  who: who(2),
+                  text: c.lines[(n + 1) % c.lines.length]!,
+                  replies: [],
+                },
+              ]
+            : []),
+        ];
+        return [
+          {
+            channel: c,
+            day: new Date(midnight).toISOString().slice(0, 10),
+            threads,
+            active: Math.max(
+              ...threads.flatMap((t) => [t.at, ...t.replies.map((r) => r.at)]),
+            ),
+          },
+        ];
+      });
+    })
+    .sort(
+      (a, b) =>
+        b.active - a.active ||
+        `${a.channel.id}|${a.day}`.localeCompare(`${b.channel.id}|${b.day}`),
+    );
+}
+
+/** The Teams conversations of a sync at `syncedAt`, as microsoft365_teams.go writes them. */
+function m365TeamsDocuments(
+  src: Source,
+  syncedAt: string,
+): MockSourceDocument[] {
+  return m365TeamsDays(src, syncedAt).map(
+    ({ channel, day, threads, active }) => {
+      const line = (m: { at: number; who: string; text: string }) =>
+        `**${m.who}** ${clock(m.at)}: ${m.text}\n`;
+      const text =
+        `# ${channel.team.name} › #${channel.name}, ${day}\n\nTeam: ${channel.team.name}\n` +
+        `Channel: #${channel.name} (${channel.type})\n` +
+        threads
+          .map(
+            (t) =>
+              "\n" + line(t) + t.replies.map((r) => "  - " + line(r)).join(""),
+          )
+          .join("");
+      return {
+        externalId: `${channel.id}|${day}`,
+        // microsoft365_teams.go's "1|" and 40 hex digits of its text's SHA-256.
+        version: `1|${sha(text, 40)}`,
+        at: new Date(active).toISOString(),
+        title: `${channel.team.name} › #${channel.name}, ${day}`,
+        url: `https://teams.microsoft.com/l/channel/${encodeURIComponent(channel.id)}/${channel.name}`,
+        text,
+      };
+    },
+  );
+}
+
 /** The Microsoft 365 documents of a sync's streams, by stream name. */
 function m365Documents(
   src: Source,
+  syncedAt: string,
 ): { stream: MockStream; documents: MockSourceDocument[] | null }[] {
   const oneDrive =
     "microsoft365" in src.settings && !!src.settings.microsoft365.oneDrive;
-  return m365Streams
+  const teams =
+    "microsoft365" in src.settings && !!src.settings.microsoft365.teams;
+  const files = m365Streams
     .filter((stream) => oneDrive || !stream.name.startsWith("onedrive"))
     .map((stream) => ({
       stream,
@@ -2700,6 +2953,15 @@ function m365Documents(
           };
         }),
     }));
+  return teams
+    ? [
+        ...files,
+        {
+          stream: m365TeamsStream,
+          documents: m365TeamsDocuments(src, syncedAt),
+        },
+      ]
+    : files;
 }
 
 /**
@@ -3005,7 +3267,7 @@ export function documentStreams(
         ]
       : [];
   }
-  if ("microsoft365" in s) return m365Documents(src);
+  if ("microsoft365" in s) return m365Documents(src, syncedAt);
   if (!("granola" in s)) return [];
   const transcripts = !!s.granola.transcripts;
   return granolaStreams.map((stream) => ({
@@ -3930,6 +4192,20 @@ function prepareDatabase(
     ...(c.disableTls ? { disableTls: true } : {}),
     ...(c.ca ? { ca: c.ca } : {}),
     ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+    // As the WFE stores it: off is no setting, and PostgreSQL's publication
+    // defaults to helix_foundry. SQL Server has no log capture.
+    ...(c.cdc?.enabled && kind !== "sqlserver"
+      ? {
+          cdc: {
+            enabled: true,
+            ...(kind === "postgres"
+              ? { publication: c.cdc.publication?.trim() || "helix_foundry" }
+              : c.cdc.serverId
+                ? { serverId: c.cdc.serverId }
+                : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -4951,7 +5227,13 @@ export function prepare(
       return {
         kind,
         settings: {
-          microsoft365: { tenantId, clientId, sites, oneDrive: !!raw.oneDrive },
+          microsoft365: {
+            tenantId,
+            clientId,
+            sites,
+            oneDrive: !!raw.oneDrive,
+            ...(raw.teams ? { teams: true } : {}),
+          },
         },
         secret,
         workspaceId,
@@ -5311,9 +5593,19 @@ export function discover(
         : m365Needs[name] && src.secret.includes(m365Needs[name][0])
           ? `needs ${m365Needs[name][1]}`
           : "";
+    // microsoft365_teams.go's discoverTeams: with Teams on, the app must
+    // list the teams, and a test warns of the teams and private channels
+    // its Teams package isn't in.
+    if (m.teams && src.secret.includes("noteams"))
+      return refused(
+        "reading Teams needs the Team.ReadBasic.All application permission, to list the teams; grant it with admin consent, or turn Teams off",
+      );
     const discovery = apiDiscovery(
-      m365Objects.filter((o) => o.name !== M365_LIST || !selected),
-      m365ForeignKeys,
+      [
+        ...m365Objects.filter((o) => o.name !== M365_LIST || !selected),
+        ...(m.teams ? m365TeamsObjects : []),
+      ],
+      { ...m365ForeignKeys, ...(m.teams ? m365TeamsForeignKeys : {}) },
       (name) => !unreadable(name),
       unreadable,
     );
@@ -5321,6 +5613,11 @@ export function discover(
       return refused(
         "the app may read none of the tenant's sites, users or groups; grant it Sites.Read.All, User.Read.All and GroupMember.Read.All with admin consent, then test again",
       );
+    if (m.teams && src.secret.includes("noinstall"))
+      discovery.warnings = [
+        "The Helix Foundry app isn't in team Support: add it to each team to read (the team's ••• › Manage team › Apps), then test again",
+        "The Helix Foundry app isn't in private or shared channel Sales › #Deals: add it to each private or shared channel to read (the channel's ••• › Manage channel › Apps), then test again",
+      ];
     return { discovery, settings: s };
   }
   if ("databuddy" in s) {
@@ -5466,7 +5763,7 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
                 ),
               ).flat(),
             }),
-            microsoft365: m365Objects,
+            microsoft365: [...m365Objects, ...m365TeamsObjects],
           } as Partial<Record<ConnectorKindName, ApiObject[]>>
         )[src.kind]!;
   // Slack's history is what its days hold: two messages each (a fed day
@@ -5474,6 +5771,7 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
   // (nor members) where
   // the app is in no channel.
   const days = "slack" in s ? slackDays(src, new Date().toISOString()) : [],
+    teamsDays = m365TeamsDays(src, new Date().toISOString()),
     counted: Record<string, number> =
       "slack" in s
         ? {
@@ -5481,7 +5779,20 @@ export function syncTables(src: Source): SyncedSnapshot[] | SyncFailure {
             channel_days: days.length,
             ...(src.secret.includes("lonely") ? { channel_members: 0 } : {}),
           }
-        : {};
+        : "microsoft365" in s
+          ? {
+              // A thread's replies are rows too.
+              messages: teamsDays.reduce(
+                (n, d) =>
+                  n + d.threads.reduce((m, t) => m + 1 + t.replies.length, 0),
+                0,
+              ),
+              channel_days: teamsDays.length,
+              ...(src.secret.includes("noinstall")
+                ? { teams: 1, team_members: 4, channels: 2, channel_members: 0 }
+                : {}),
+            }
+          : {};
   const written = (found.discovery.tables || [])
     .filter((t) => !chosen || chosen.has(t.name))
     .map((t) => {

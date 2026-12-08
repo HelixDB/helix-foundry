@@ -12,19 +12,15 @@ import {
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { ConnectorPicker, KindForm } from "./connect-data";
-import {
-  CATALOG,
-  catalogDescription,
-  catalogTitle,
-  isKnownKind,
-} from "./model";
+import { catalogDescription, catalogEntry, catalogSlug } from "./model";
 
 const OVER_HTTP = !!process.env.NEXT_PUBLIC_HELIX_EVENTS_URL;
 
 // Adding a connection, as pages of the Connectors section: /data/new, the
 // kinds to choose from (./connect-data.tsx ConnectorPicker), and
 // /data/new/:kind, that kind's form under its logo and name (KindForm),
-// bound to an agent's sign-in by ?sign_in=<id>. Once connected the
+// bound to an agent's sign-in by ?sign_in=<id>; /data/new/teams is
+// Microsoft 365's with Teams on. Once connected the
 // connection's page takes the form's place in the history, so Back goes to
 // the kinds. Members are told an owner or admin adds data; they may still
 // request a connector from the picker.
@@ -53,8 +49,7 @@ export function NewConnectionPage() {
     qc = useQueryClient(),
     [params, setParams] = useSearchParams(),
     signIn = params.get("sign_in");
-  const title = catalogTitle(kind) || "Connector",
-    entry = CATALOG.find((e) => e.kind === kind);
+  const entry = catalogEntry(kind);
   const done = async (connector: Connector, message: string) => {
     void qc.invalidateQueries({ queryKey: [id, "connectors"] });
     notify(message);
@@ -66,13 +61,13 @@ export function NewConnectionPage() {
         breadcrumbs={[
           ...crumbs,
           { label: "New connector", to: paths.newConnector() },
-          { label: title },
+          { label: entry?.title || "Connector" },
         ]}
-        icon={isKnownKind(kind) && <SourceLogo source={kind} size={42} />}
-        title={isKnownKind(kind) ? title : "Unknown connector"}
+        icon={entry && <SourceLogo source={catalogSlug(entry)} size={42} />}
+        title={entry?.title || "Unknown connector"}
         subtitle={entry && catalogDescription(entry, OVER_HTTP)}
       />
-      {!isKnownKind(kind) ? (
+      {!entry ? (
         <EmptyState
           icon={Cable}
           title="Foundry has no connector of that name"
@@ -91,7 +86,8 @@ export function NewConnectionPage() {
           <KindForm
             // A link to another kind, or another sign-in, starts afresh.
             key={`${kind} ${signIn}`}
-            kind={kind}
+            kind={entry.kind}
+            teams={!!entry.teams}
             signIn={signIn}
             onKind={(k) =>
               navigate(paths.newConnector(k, signIn), { replace: true })

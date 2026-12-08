@@ -79,20 +79,38 @@ export type CredentialKind = ConnectionForm["kind"];
 export const isKnownKind = (kind: string): kind is ConnectorKindName =>
   (KINDS as readonly string[]).includes(kind);
 /**
- * What to try when a database's test fails TLS verification: the backend's
- * words name the CA and server name, but not that a database with no
- * certificate (a self-hosted or sample one) connects with No TLS, which
- * sits under Connection options. Undefined for any other failure.
+ * The label of the database form's Encryption option that turns TLS off:
+ * SQL Server still encrypts its login, so its option says so. The form, the
+ * connection page and `tlsHint` all name it from here.
  *
  * ```ts
- * tlsHint("TLS verification failed; check the CA certificate and server name, then test again");
- * // "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS, both under Connection options › Encryption."
- * tlsHint("authentication failed; …"); // undefined
+ * noTlsLabel("postgres"); // "No TLS"
+ * noTlsLabel("sqlserver"); // "No TLS but the login’s, unverified"
  * ```
  */
-export const tlsHint = (message: string): string | undefined =>
+export const noTlsLabel = (kind: DatabaseKind): string =>
+  kind === "sqlserver" ? "No TLS but the login’s, unverified" : "No TLS";
+/**
+ * What to try when a database's test fails TLS verification: the backend's
+ * words name the CA and server name, but not that a database with no
+ * certificate (a self-hosted or sample one) connects with TLS off
+ * (`noTlsLabel`), which sits under Connection options. Undefined for any
+ * other failure.
+ *
+ * ```ts
+ * tlsHint("TLS verification failed; check the CA certificate and server name, then test again", "postgres");
+ * // "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS, both under Connection options › Encryption."
+ * tlsHint("TLS verification failed; …", "sqlserver");
+ * // "… or choose No TLS but the login’s, unverified, both under Connection options › Encryption."
+ * tlsHint("authentication failed; …", "postgres"); // undefined
+ * ```
+ */
+export const tlsHint = (
+  message: string,
+  kind: DatabaseKind,
+): string | undefined =>
   /^TLS verification failed/i.test(message)
-    ? "If the database has no certificate Helix can verify, paste its CA certificate, or choose No TLS, both under Connection options › Encryption."
+    ? `If the database has no certificate Helix can verify, paste its CA certificate, or choose ${noTlsLabel(kind)}, both under Connection options › Encryption.`
     : undefined;
 
 /**
@@ -124,14 +142,16 @@ export const sharepointConfig = (c: Connector) =>
 /**
  * What a Helix Gateway is told to push to a connection, as the gateway reads
  * it: `config` is the `foundry` key of its config.json (the door's origin
- * and the connection), and `secrets` the line of its secrets.env its send
- * token goes in.
+ * and the connection), `secrets` the line of its secrets.env its send
+ * token goes in, and `host` the door's host, which the gateway's network
+ * must let it reach (empty without a door).
  *
  * ```ts
  * gatewaySettings("https://ingest.helix-db.com/", "conn_1");
  * // {
  * //   config: '{\n  "foundry": {\n    "url": "https://ingest.helix-db.com",\n    "connection": "conn_1"\n  }\n}',
  * //   secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+ * //   host: "ingest.helix-db.com",
  * // }
  * ```
  */
@@ -142,6 +162,7 @@ export const gatewaySettings = (url: string, connectorId: string) => ({
     2,
   ),
   secrets: "SP_MCP_FOUNDRY_TOKEN=<send token>",
+  host: url.replace(/^[a-z]+:\/\//i, "").replace(/[/?#].*$/, ""),
 });
 /** The kinds that share the database form and config (host, port, password). */
 export type DatabaseKind = "postgres" | "mysql" | "sqlserver";
@@ -801,12 +822,17 @@ export type ConnectorGroup =
   | "databases"
   | "applications"
   | "agent";
-/** A kind the new-connector page offers: what it is called and reads. */
+/**
+ * A kind the new-connector page offers: what it is called and reads.
+ * `teams` is Microsoft Teams, no kind of its own but a Microsoft 365
+ * connection with Teams on, which has an entry of its own (`catalogSlug`).
+ */
 export type CatalogEntry = {
   kind: ConnectorKindName;
   title: string;
   description: string;
   group: ConnectorGroup;
+  teams?: true;
 };
 
 const DATABASE_KINDS: ReadonlySet<string> = new Set([
@@ -837,9 +863,11 @@ export const connectorCategory = (kind: string): ConnectorCategory =>
 /**
  * Every kind a connection can be made of, enterprise systems first, then
  * databases, applications and, last, API sources: the order of the
- * new-connector page and of the tiles of kinds to add. The API source's
- * description is the one for a stamp that takes pieces over the Helix MCP
- * only; `catalogDescription` words it for one that takes HTTP too.
+ * new-connector page and of the tiles of kinds to add. Microsoft Teams
+ * follows Microsoft 365, whose form it opens with Teams on. The API
+ * source's description is the one for a stamp that takes pieces over the
+ * Helix MCP only; `catalogDescription` words it for one that takes HTTP
+ * too.
  */
 export const CATALOG: readonly CatalogEntry[] = [
   [
@@ -904,12 +932,47 @@ export const CATALOG: readonly CatalogEntry[] = [
     "Send pieces of data from your agent, over the Helix MCP. Foundry keeps every piece.",
     "agent",
   ],
-].map(([kind, title, description, group]) => ({
-  kind: kind as ConnectorKindName,
-  title: title!,
-  description: description!,
-  group: group as ConnectorGroup,
-}));
+].flatMap(([kind, title, description, group]): CatalogEntry[] => {
+  const entry = {
+    kind: kind as ConnectorKindName,
+    title: title!,
+    description: description!,
+    group: group as ConnectorGroup,
+  };
+  return kind === "microsoft365"
+    ? [
+        entry,
+        {
+          ...entry,
+          title: "Microsoft Teams",
+          description:
+            "Channels, messages and replies of the teams you add the app to",
+          teams: true,
+        },
+      ]
+    : [entry];
+});
+
+/**
+ * An entry's path segment on the new-connector pages (/data/new/<slug>,
+ * /data?add=<slug>) and its key: its kind, or `teams` for Microsoft Teams.
+ *
+ * @example
+ * CATALOG.filter((e) => e.kind === "microsoft365").map(catalogSlug);
+ * // ["microsoft365", "teams"]
+ */
+export const catalogSlug = (entry: CatalogEntry) =>
+  entry.teams ? "teams" : entry.kind;
+
+/**
+ * The catalog's entry for a slug (`catalogSlug`), if any.
+ *
+ * @example
+ * catalogEntry("teams")?.kind; // "microsoft365"
+ * catalogEntry("nope"); // undefined
+ */
+export const catalogEntry = (slug: string) =>
+  CATALOG.find((e) => catalogSlug(e) === slug);
 
 /** The new-connector page's groups, in order, with their headings. */
 export const CATALOG_GROUPS: readonly {
@@ -923,13 +986,13 @@ export const CATALOG_GROUPS: readonly {
 ];
 
 /**
- * A kind's title on the Connectors pages, else the kit's label for it.
+ * A kind's title on the Connectors pages, by its slug (`catalogSlug`).
  *
  * @example
  * catalogTitle("events"); // "API source"
+ * catalogTitle("teams"); // "Microsoft Teams"
  */
-export const catalogTitle = (kind: string) =>
-  CATALOG.find((e) => e.kind === kind)?.title;
+export const catalogTitle = (slug: string) => catalogEntry(slug)?.title;
 
 /**
  * What a kind reads, as its tile says it. An API source takes pieces over
@@ -1431,6 +1494,13 @@ export type ConnectionForm =
       ca: string;
       // "TABLE COLUMN", one per line; SQL Server only.
       cursorColumns: string;
+      // Change data capture; PostgreSQL and MySQL only (cdcMethod).
+      cdc: boolean;
+      // PostgreSQL's publication; blank means helix_foundry.
+      publication: string;
+      // MySQL's replica server id, set only through the API; 0 derives one.
+      // Kept so an edit doesn't change it.
+      serverId: number;
     }
   | {
       kind: "atlassian";
@@ -1492,6 +1562,8 @@ export type ConnectionForm =
       sites: string;
       // Every user's OneDrive too.
       oneDrive: boolean;
+      // Microsoft Teams too, through the app's Teams package.
+      teams: boolean;
     };
 
 export function emptyForm(kind: CredentialKind): ConnectionForm {
@@ -1543,6 +1615,9 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         tls: "verify",
         ca: "",
         cursorColumns: "",
+        cdc: false,
+        publication: "",
+        serverId: 0,
       };
     case "snowflake":
       return {
@@ -1589,6 +1664,7 @@ export function emptyForm(kind: CredentialKind): ConnectionForm {
         clientSecret: "",
         sites: "",
         oneDrive: false,
+        teams: false,
       };
   }
 }
@@ -1599,6 +1675,53 @@ export function configKind(
 ): ConnectorKindName | undefined {
   return config ? KINDS.find((k) => k in config) : undefined;
 }
+/**
+ * How change data capture reads a database form's server: PostgreSQL's
+ * write-ahead log, MySQL's binary log, or a PlanetScale MySQL database's
+ * VStream (its hosts end in .psdb.cloud). Null for a kind without it.
+ *
+ * @example
+ * cdcMethod({ ...emptyForm("mysql"), host: "aws.connect.psdb.cloud" }); // "vstream"
+ * cdcMethod(emptyForm("sqlserver")); // null
+ */
+export function cdcMethod(
+  form: ConnectionForm,
+): "wal" | "binlog" | "vstream" | null {
+  switch (form.kind) {
+    case "postgres":
+      return "wal";
+    case "mysql":
+      return /\.psdb\.cloud\.?$/i.test(form.host.trim()) ? "vstream" : "binlog";
+    default:
+      return null;
+  }
+}
+
+/**
+ * A CDC connection's line on its page: that it follows the log, and where it
+ * reads from and why it last read in full, for its tooltip. Null without CDC.
+ *
+ * @example
+ * cdcLine({ id: "c", kind: "mysql", config: { mysql: { cdc: { enabled: true } } } });
+ * // { label: "Change data capture", detail: "" }
+ */
+export function cdcLine(
+  c: Connector,
+): { label: string; detail: string } | null {
+  const d = c.config ? databaseOf(c.config) : undefined;
+  if (!d?.cdc?.enabled) return null;
+  const s = c.cdcStatus;
+  return {
+    label: "Change data capture",
+    detail: [
+      s?.position && `Reading from ${s.position}`,
+      s?.lastReset && `Last read in full: ${s.lastReset}`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  };
+}
+
 function databaseOf(
   config: ConnectorConfig,
 ): DatabaseConnectorConfig | undefined {
@@ -1687,6 +1810,9 @@ export function formFromConfig(
         cursorColumns: Object.entries(d.cursorColumns || {})
           .map(([table, column]) => `${table} ${column}`)
           .join("\n"),
+        cdc: !!d.cdc?.enabled,
+        publication: d.cdc?.publication || "",
+        serverId: Number(d.cdc?.serverId) || 0,
       };
     }
     case "snowflake": {
@@ -1748,6 +1874,7 @@ export function formFromConfig(
         clientId: m.clientId || "",
         sites: (m.sites || []).join("\n"),
         oneDrive: !!m.oneDrive,
+        teams: !!m.teams,
       };
     }
     default:
@@ -1939,6 +2066,19 @@ export function toConfig(
         ...(form.tls === "disable" ? { disableTls: true } : {}),
         ...(form.ca.trim() ? { ca: form.ca } : {}),
         ...(Object.keys(cursorColumns).length ? { cursorColumns } : {}),
+        ...(form.cdc && cdcMethod(form)
+          ? {
+              cdc: {
+                enabled: true,
+                ...(form.kind === "postgres" && form.publication.trim()
+                  ? { publication: form.publication.trim() }
+                  : {}),
+                ...(form.kind === "mysql" && form.serverId
+                  ? { serverId: form.serverId }
+                  : {}),
+              },
+            }
+          : {}),
       };
       return form.kind === "postgres"
         ? { postgres: db }
@@ -2001,6 +2141,7 @@ export function toConfig(
           clientSecret: form.clientSecret.trim(),
           sites: form.sites.split(/\s+/).filter(Boolean),
           oneDrive: form.oneDrive,
+          teams: form.teams,
         },
       };
   }
@@ -2255,6 +2396,7 @@ export function sourceSummary(c: Connector): string {
         ? `${sites.length} sites`
         : sites.join(", ") || "Every site",
       m.oneDrive && "OneDrive",
+      m.teams && "Teams",
     ]
       .filter(Boolean)
       .join(" · ");

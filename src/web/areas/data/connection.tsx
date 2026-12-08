@@ -74,6 +74,7 @@ import {
 } from "./data-api";
 import {
   DATABASE_DEFAULTS,
+  cdcLine,
   connectorBadge,
   isDatabase,
   isEventSource,
@@ -82,6 +83,7 @@ import {
   isLiveSync,
   keyLabel,
   lastSyncedAt,
+  noTlsLabel,
   pausedReason,
   readsThroughApp,
   sourceSummary,
@@ -251,14 +253,23 @@ function details(
         label: "OneDrive",
         value: config.microsoft365.oneDrive ? "Every user’s" : "Not read",
       },
-      // Hosted, a grant of it gives someone restricted only the files
-      // shared with them (Settings › Access › Source permissions).
+      {
+        label: "Teams",
+        value: config.microsoft365.teams
+          ? "The teams the app was added to"
+          : "Not read",
+      },
+      // Hosted, a grant of it gives someone restricted only the files,
+      // teams and channels shared with them (Settings › Access › Source
+      // permissions).
       ...(LOCAL
         ? []
         : [
             {
               label: "Permissions",
-              value: "Follows file sharing in Microsoft 365",
+              value: config.microsoft365.teams
+                ? "Follows file sharing and team and channel membership in Microsoft 365"
+                : "Follows file sharing in Microsoft 365",
             },
           ]),
     );
@@ -341,13 +352,12 @@ function details(
       },
       {
         label: "Encryption",
-        value: d.disableTls
-          ? c.kind === "sqlserver"
-            ? "No TLS but the login’s, unverified"
-            : "No TLS"
-          : d.ca
-            ? "TLS, verified with your CA"
-            : "TLS, verified",
+        value:
+          d.disableTls && isDatabase(c.kind)
+            ? noTlsLabel(c.kind)
+            : d.ca
+              ? "TLS, verified with your CA"
+              : "TLS, verified",
       },
       ...(c.kind === "sqlserver"
         ? [
@@ -555,6 +565,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
       !gated &&
       !installAfterSync &&
       isKnownKind(c.kind);
+  const cdc = cdcLine(c);
   return (
     <Page>
       <PageHeader
@@ -568,6 +579,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
           <>
             <StatusBadge status={badge.status} label={badge.label} />
             <SlackStatusLine connector={c} />
+            {cdc && <span title={cdc.detail || undefined}>{cdc.label}</span>}
             {refreshed && <span>Synced {formatRelative(refreshed)}</span>}
             {current?.status === "CONNECTOR_SYNC_STATUS_FAILED" &&
               current.finishedAt && (
@@ -597,6 +609,13 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                     icon={RefreshCw}
                     pending={action.pending}
                     disabled={live || gated}
+                    // A gateway pushes on its own schedule: this syncs
+                    // what it has sent, and never asks it for more.
+                    title={
+                      isGatewaySource(c.kind)
+                        ? "Syncs what the gateway has already sent; it doesn’t make the gateway push"
+                        : undefined
+                    }
                     onClick={() =>
                       action.run(
                         () => syncConnector(id, c.id, "connection"),
@@ -775,15 +794,22 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   </span>
                 ),
               },
+              // rowsSynced is the rows the tables held once the sync
+              // ended, the snapshot's size, not the rows it changed: a
+              // sync of one new row reads as the whole table.
               {
                 key: "rowsSynced",
-                label: "Rows",
+                label: "Total rows",
                 type: "integer",
                 width: COL,
                 render: (r) =>
-                  r.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED"
-                    ? formatNumber(r.rowsSynced)
-                    : "—",
+                  r.status === "CONNECTOR_SYNC_STATUS_SUCCEEDED" ? (
+                    <span title="Rows its tables held after this sync, not only those it changed">
+                      {formatNumber(r.rowsSynced)}
+                    </span>
+                  ) : (
+                    "—"
+                  ),
               },
               {
                 key: "error",
@@ -839,7 +865,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                       {t.name}
                     </strong>
                     <span className="dc-dataset-meta">
-                      {formatNumber(t.rowCount)} rows ·{" "}
+                      {plural(Number(t.rowCount || 0), "row")} ·{" "}
                       {plural((t.columns || []).length, "column")}
                     </span>
                     <span className="dc-dataset-meta dc-dataset-keys">

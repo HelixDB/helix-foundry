@@ -385,7 +385,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
                   {table.name}
                 </strong>
                 <span className="dc-dataset-meta">
-                  {formatNumber(table.rowCount)} rows ·{" "}
+                  {plural(Number(table.rowCount || 0), "row")} ·{" "}
                   {plural((table.columns || []).length, "column")}
                 </span>
                 <span className="dc-dataset-meta">Key id</span>

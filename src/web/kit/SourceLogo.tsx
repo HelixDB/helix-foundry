@@ -3,6 +3,7 @@ import {
   Database,
   FileUp,
   Globe2,
+  MessagesSquare,
   Workflow,
   type LucideIcon,
   Waypoints,
@@ -69,6 +70,9 @@ const labels: Record<string, string> = {
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
   sharepoint_server: "SharePoint Server",
+  // No kind: a Microsoft 365 connection with Teams on (the Data area's
+  // catalog has an entry of its own for it).
+  teams: "Microsoft Teams",
 };
 // Kinds without a logo file draw these.
 const generic: Record<string, LucideIcon> = {
@@ -78,6 +82,7 @@ const generic: Record<string, LucideIcon> = {
   rest: Globe2,
   api: Braces,
   pipeline: Workflow,
+  teams: MessagesSquare,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",

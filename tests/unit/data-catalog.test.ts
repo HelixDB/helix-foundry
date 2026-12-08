@@ -10,7 +10,9 @@ import {
   KINDS,
   addableKinds,
   catalogDescription,
+  catalogEntry,
   catalogGroups,
+  catalogSlug,
   catalogTitle,
   categoryCounts,
   connectionsIn,
@@ -70,10 +72,12 @@ describe("categories", () => {
 
 describe("the catalog", () => {
   it("holds every kind once, enterprise first and API sources last", () => {
-    expect(CATALOG.map((e) => e.kind).sort()).toEqual([...KINDS].sort());
-    expect(CATALOG.map((e) => e.kind)).toEqual([
+    const kinds = CATALOG.filter((e) => !e.teams).map((e) => e.kind);
+    expect([...kinds].sort()).toEqual([...KINDS].sort());
+    expect(CATALOG.map(catalogSlug)).toEqual([
       "salesforce",
       "microsoft365",
+      "teams",
       "snowflake",
       "sqlserver",
       "atlassian",
@@ -107,7 +111,24 @@ describe("the catalog", () => {
   it("names a kind by its title", () => {
     expect(catalogTitle("events")).toBe("API source");
     expect(catalogTitle("google")).toBe("Google Workspace");
+    expect(catalogTitle("microsoft365")).toBe("Microsoft 365");
     expect(catalogTitle("nope")).toBeUndefined();
+  });
+
+  it("offers Microsoft Teams as Microsoft 365 with Teams on, under a slug of its own", () => {
+    const teams = catalogEntry("teams")!;
+    expect(teams).toMatchObject({
+      kind: "microsoft365",
+      title: "Microsoft Teams",
+      group: "enterprise",
+      teams: true,
+    });
+    expect(catalogTitle("teams")).toBe("Microsoft Teams");
+    expect(catalogEntry("microsoft365")?.teams).toBeUndefined();
+    expect(catalogEntry("nope")).toBeUndefined();
+    // Each slug is one entry's.
+    const slugs = CATALOG.map(catalogSlug);
+    expect(new Set(slugs).size).toBe(slugs.length);
   });
 
   it("says an API source takes HTTP only where the stamp does", () => {
@@ -185,6 +206,13 @@ describe("the kinds a workspace may add", () => {
     expect(found("  STRIPE ")).toEqual(["stripe"]);
     expect(found("jira")).toEqual(["atlassian"]);
     expect(found("crm")).toEqual(["salesforce", "attio"]);
+    // Teams' tile is Microsoft 365's kind.
+    expect(
+      addableKinds(every, { gateway: true, term: "teams" }).map((k) => [
+        k.kind,
+        k.title,
+      ]),
+    ).toEqual([["microsoft365", "Microsoft Teams"]]);
     expect(found("http")).toEqual([]);
     expect(found("http", true)).toEqual(["events"]);
     expect(found("nothing like it")).toEqual([]);
