@@ -161,11 +161,15 @@ describe("readable", () => {
     };
     const read = (props: Record<string, unknown>) =>
       readable(placeholders, "Company", props, 9);
-    expect(read({ code: "AC-1", short_name: ".", legal_name: "Acme Ltd" })).toMatchObject({
+    expect(
+      read({ code: "AC-1", short_name: ".", legal_name: "Acme Ltd" }),
+    ).toMatchObject({
       name: "Acme Ltd",
       by: "names",
     });
-    expect(read({ code: "AC-1", short_name: "..", legal_name: " - " })).toMatchObject({
+    expect(
+      read({ code: "AC-1", short_name: "..", legal_name: " - " }),
+    ).toMatchObject({
       name: "AC-1",
       by: "key",
     });

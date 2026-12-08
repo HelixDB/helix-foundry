@@ -1627,19 +1627,24 @@ describe("visual titles", () => {
       visualTitle({
         ...q,
         return: {
-          aggregate: { fn: "sum", at: 0, prop: "total", group_by: { at: 1, prop: "region" } },
+          aggregate: {
+            fn: "sum",
+            at: 0,
+            prop: "total",
+            group_by: { at: 1, prop: "region" },
+          },
         },
       }),
     ).toBe("Total total by first company region");
-    expect(
-      visualTitle({ ...q, return: { count: { distinct_at: 0 } } }),
-    ).toBe("Number of sales orders");
-    expect(
-      visualTitle({ start: { type: "SKU" }, return: { count: {} } }),
-    ).toBe("Number of SKUs");
-    expect(
-      visualTitle({ start: { type: "Box" }, return: { count: {} } }),
-    ).toBe("Number of boxes");
+    expect(visualTitle({ ...q, return: { count: { distinct_at: 0 } } })).toBe(
+      "Number of sales orders",
+    );
+    expect(visualTitle({ start: { type: "SKU" }, return: { count: {} } })).toBe(
+      "Number of SKUs",
+    );
+    expect(visualTitle({ start: { type: "Box" }, return: { count: {} } })).toBe(
+      "Number of boxes",
+    );
     expect(
       visualTitle({
         start: { type: "Ticket" },

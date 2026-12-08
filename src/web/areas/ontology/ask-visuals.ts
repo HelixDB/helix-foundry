@@ -141,7 +141,8 @@ export function cellOf(v: unknown, entity = false): VisualCell {
     };
   };
   const w = words(v);
-  return w.text ? { kind: "text", ...w } : { kind: "none" };
+  // A document's empty text is still text: it keeps a group's column text.
+  return w.text || w.untrusted ? { kind: "text", ...w } : { kind: "none" };
 }
 
 /**

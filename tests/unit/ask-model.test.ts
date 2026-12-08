@@ -622,8 +622,11 @@ describe("step inputs and entity names", () => {
     expect(known.name(flight)).toBe("AA 100 · 2026-03-14");
     // A name read for it wins.
     expect(
-      knownOf(steps, citations, new Map([[refKey(flight), "AA100 to JFK"]]))
-        .name(flight),
+      knownOf(
+        steps,
+        citations,
+        new Map([[refKey(flight), "AA100 to JFK"]]),
+      ).name(flight),
     ).toBe("AA100 to JFK");
     // A named type's normalized name stays, even one that reads as a key.
     const naming: Naming = {
@@ -1315,7 +1318,10 @@ describe("the query renderer", () => {
     expect(queryText(parsed).path).toBe(
       'Customer matching "Acme" (best matches only)',
     );
-    const any = parseQuery({ ...best, start: { ...best.start, text_match: "any" } })!;
+    const any = parseQuery({
+      ...best,
+      start: { ...best.start, text_match: "any" },
+    })!;
     expect(any.start.text_match).toBe("any");
     expect(queryText(any).path).toBe('Customer matching "Acme"');
     // Left out, or one the contract lacks, it is every match, as before.

@@ -158,7 +158,7 @@ export function keyText(id: string): string | undefined {
         ? raw!
         : undefined,
   );
-  return values.every((v) => v !== undefined) ? values.join(" · ") : undefined;
+  return values.every((v) => v) ? values.join(" · ") : undefined;
 }
 
 /**
