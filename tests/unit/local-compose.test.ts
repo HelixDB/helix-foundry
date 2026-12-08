@@ -279,6 +279,36 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
     expect(aiDefault(example())).toEqual(NONE);
   });
 
+  // Each empty while local/.env leaves it out, which foundry reads as unset
+  // (foundry.yaml's cap holds); set, as it is.
+  it("passes the question caps from FOUNDRY_ASK_*, empty when unset", () => {
+    const caps = (env: Record<string, string>) =>
+      Object.fromEntries(
+        Object.entries(
+          composed(env).services.foundry.environment as Record<string, string>,
+        ).filter(([k]) => k.startsWith("HELIX_FOUNDRY__ASK__")),
+      );
+    expect(caps({})).toEqual({
+      HELIX_FOUNDRY__ASK__MAX_READS: "",
+      HELIX_FOUNDRY__ASK__MAX_STEPS: "",
+      HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES: "",
+    });
+    expect(
+      caps({
+        FOUNDRY_ASK_MAX_READS: "8",
+        FOUNDRY_ASK_MAX_STEPS: "16",
+        FOUNDRY_ASK_READ_SCAN_ENTITIES: "500000",
+      }),
+    ).toEqual({
+      HELIX_FOUNDRY__ASK__MAX_READS: "8",
+      HELIX_FOUNDRY__ASK__MAX_STEPS: "16",
+      HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES: "500000",
+    });
+    expect(readFileSync("local/.env.example", "utf8")).toMatch(
+      /^# FOUNDRY_ASK_MAX_READS=12$/m,
+    );
+  });
+
   it("passes the shell's API keys to foundry, which finds its default", () => {
     const environment = composed({}, undefined, {
       ANTHROPIC_API_KEY: "sk-ant-shell",
@@ -503,7 +533,7 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
     expect(services.helix.image).toBe("helix-foundry/helix:local");
   });
 
-  it("passes the secrets directory, the API keys, the AI default and review advice, nothing else", () => {
+  it("passes the secrets directory, the API keys, the AI default, review advice and the question caps, nothing else", () => {
     const { services } = composed(SECRETS);
     const foundry = services.foundry;
     const environment = foundry.environment as Record<string, string>;
@@ -518,6 +548,9 @@ describe.skipIf(!compose)("local/compose.yaml's foundry", () => {
     ).toEqual([
       "ANTHROPIC_API_KEY",
       "HELIX_DB_DSN",
+      "HELIX_FOUNDRY__ASK__MAX_READS",
+      "HELIX_FOUNDRY__ASK__MAX_STEPS",
+      "HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES",
       "HELIX_LOCAL__MCP_PORT",
       "HELIX_LOCAL__SECRETS_DIR",
       "HELIX_LOCAL__SITE_ORIGIN",
