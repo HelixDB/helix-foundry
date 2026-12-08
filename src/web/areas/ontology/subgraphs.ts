@@ -562,6 +562,13 @@ const resolved = (cut: Cut, unplaced: ItemRef[]) =>
     },
     unplaced,
   }) as unknown as Resolved;
+const cutOf = (r: Resolved): Cut => ({
+  subgraphs: [...r.subgraphs],
+  types: new Map(r.homes.types),
+  relations: new Map(r.homes.relations),
+  rules: new Map(r.homes.rules),
+  constraints: new Map(r.homes.constraints),
+});
 
 const subgraphsOfTables = (declared: ReadonlyMap<string, Table>): Subgraph[] =>
   names(declared).map((name) => {
@@ -769,6 +776,35 @@ function scopeOf(cut: Cut, doc: Doc) {
     cut.subgraphs.map((s) => [s.name, new Set(s.exports)]),
   );
   const using = (s: string, other: string) => !!uses.get(s)?.has(other);
+  // Whether `from` gets to `to` along `uses`: `to` using `from` would then
+  // close a loop.
+  const reaches = (from: string, to: string) => {
+    const seen = new Set([from]);
+    for (const at of seen)
+      for (const next of uses.get(at) || []) {
+        if (next === to) return true;
+        seen.add(next);
+      }
+    return false;
+  };
+  const unused = (subgraph: string, other: string): Hidden => ({
+    kind: "unused",
+    subgraph,
+    other,
+    loop: reaches(other, subgraph),
+  });
+  // D1: why `subgraph` doesn't see a type, or null when it does. A type
+  // with no home has its own error.
+  const typeHidden = (subgraph: string, type: string): Hidden | null => {
+    const home = cut.types.get(type);
+    return home === undefined || home === subgraph
+      ? null
+      : !using(subgraph, home)
+        ? unused(subgraph, home)
+        : !exported.get(home)!.has(type)
+          ? { kind: "unexported", other: home, type }
+          : null;
+  };
   // D2: a link lives where both its ends do, else at the end whose subgraph
   // uses the other's.
   const linkHome = (link: string): string | undefined => {
@@ -781,6 +817,34 @@ function scopeOf(cut: Cut, doc: Doc) {
       : using(to, from)
         ? to
         : undefined;
+  };
+  // D6: why a rule or chain of `subgraph` can't read a link, or null: its
+  // own, or one of a subgraph it uses when it sees both its ends.
+  const linkHidden = (subgraph: string, link: string): Hidden | null => {
+    const home = linkHome(link),
+      t = doc.links.get(link);
+    return home === undefined || home === subgraph
+      ? null
+      : !using(subgraph, home)
+        ? unused(subgraph, home)
+        : (typeHidden(subgraph, text(t?.from)) ??
+          typeHidden(subgraph, text(t?.to)));
+  };
+  // D6: likewise a relation: its own, or one of a subgraph it uses when it
+  // can read every link that implies it.
+  const relationHidden = (
+    subgraph: string,
+    relation: string,
+  ): Hidden | null => {
+    const home = cut.relations.get(relation);
+    if (home === undefined || home === subgraph) return null;
+    if (!using(subgraph, home)) return unused(subgraph, home);
+    for (const link of names(doc.links))
+      if (texts(doc.links.get(link)!.implies).includes(relation)) {
+        const hidden = linkHidden(subgraph, link);
+        if (hidden) return hidden;
+      }
+    return null;
   };
   // D5: a mapping's writes, each in the words its error names it by:
   // bindings with props fill, those that only create create, and it states
@@ -861,9 +925,12 @@ function scopeOf(cut: Cut, doc: Doc) {
     return homes.length === 1 ? homes[0]! : null;
   };
   return {
-    uses,
     exported,
     using,
+    reaches,
+    typeHidden,
+    linkHidden,
+    relationHidden,
     linkHome,
     mappingWrites,
     mappingHome,
@@ -916,11 +983,321 @@ function homesOf(cut: Cut, doc: Doc): { homes: Homes; bridges: string[] } {
 }
 
 /**
+ * The crossings of a cut (contract 2.2's X rows): what its links, chains,
+ * rules, mappings, routes and enrichments do that the subgraphs' `uses`
+ * and `exports` don't allow, each once. An item with no home is skipped:
+ * its own error says why it has none.
+ */
+function crossingsOf(cut: Cut, doc: Doc): BoundaryProblem[] {
+  const scope = scopeOf(cut, doc);
+  const found: BoundaryProblem[] = [];
+  // D3: every step of a chain is readable from its owner's home.
+  const chain = (owner: string, item: string, home: string, t: Table) => {
+    const steps = (Array.isArray(t.chain) ? t.chain : []).flatMap(texts);
+    for (const step of [...new Set(steps)]) {
+      const hidden = doc.links.has(step)
+        ? scope.linkHidden(home, step)
+        : scope.relationHidden(home, step);
+      if (hidden)
+        found.push(
+          problem("chain_step_hidden", item, { owner, home, step, hidden }),
+        );
+    }
+  };
+  for (const link of names(doc.links)) {
+    const t = doc.links.get(link)!,
+      item = `link.${link}`,
+      from = text(t.from),
+      to = text(t.to);
+    const fromHome = cut.types.get(from),
+      toHome = cut.types.get(to);
+    if (fromHome === undefined || toHome === undefined) continue;
+    const home = scope.linkHome(link);
+    if (home === undefined) {
+      // The end that can use the other: the from end, unless that would
+      // close a loop.
+      const user = scope.reaches(toHome, fromHome) ? toHome : fromHome;
+      found.push(
+        problem("link_unbridged", item, {
+          link,
+          from,
+          fromHome,
+          to,
+          toHome,
+          user,
+          use: user === fromHome ? toHome : fromHome,
+        }),
+      );
+      continue;
+    }
+    // D2: a bridge's far end is exported by its home.
+    const [type, other] = home === fromHome ? [to, toHome] : [from, fromHome];
+    if (other !== home && !scope.exported.get(other)!.has(type))
+      found.push(
+        problem("end_not_exported", item, { link, home, type, other }),
+      );
+    for (const relation of sortedSet(texts(t.implies))) {
+      const other = cut.relations.get(relation);
+      if (other !== undefined && other !== home)
+        found.push(
+          problem("implies_across", item, { link, home, relation, other }),
+        );
+    }
+    chain(link, item, home, t);
+  }
+  for (const relation of names(doc.relations)) {
+    const t = doc.relations.get(relation)!,
+      item = `relation.${relation}`,
+      home = cut.relations.get(relation);
+    if (home === undefined) continue;
+    const declared = [
+      ...sortedSet(texts(t.implies)).map((target) => ["implies", target]),
+      ...(text(t.inverse_of)
+        ? [["is the inverse of", text(t.inverse_of)]]
+        : []),
+    ] as ["implies" | "is the inverse of", string][];
+    for (const [how, target] of declared) {
+      const other = cut.relations.get(target);
+      if (other !== undefined && other !== home)
+        found.push(
+          problem("relation_across", item, {
+            relation,
+            home,
+            how,
+            target,
+            other,
+          }),
+        );
+    }
+    chain(relation, item, home, t);
+  }
+  // The rules that define each predicate only rules define, in name order.
+  const rules = names(doc.rules).map((name) => ({
+    name,
+    ...datalogNames(text(doc.rules.get(name)!.datalog)),
+  }));
+  const isPrivate = (p: string) =>
+    !doc.types.has(p) && !doc.links.has(p) && !doc.relations.has(p);
+  const definers = (predicate: string) =>
+    rules.filter((r) => r.heads.includes(predicate)).map((r) => r.name);
+  for (const kind of ["rules", "constraints"] as const)
+    for (const name of names(doc[kind])) {
+      const home = cut[kind].get(name);
+      if (home === undefined) continue;
+      const what = WHAT[kind] as "rule" | "constraint",
+        item = `${what}.${name}`;
+      const { heads, reads } = datalogNames(text(doc[kind].get(name)!.datalog));
+      // D6: what it reads.
+      for (const predicate of sortedSet(reads)) {
+        if (isPrivate(predicate)) {
+          // A predicate it defines itself is D7's to judge.
+          if (kind === "rules" && heads.includes(predicate)) continue;
+          const other = definers(predicate)
+            .map((r) => cut.rules.get(r))
+            .find((h) => h !== undefined && h !== home);
+          if (other !== undefined)
+            found.push(
+              problem("rule_reads_private", item, {
+                what,
+                name,
+                home,
+                reads: predicate,
+                other,
+              }),
+            );
+          continue;
+        }
+        const hidden = doc.types.has(predicate)
+          ? scope.typeHidden(home, predicate)
+          : doc.links.has(predicate)
+            ? scope.linkHidden(home, predicate)
+            : scope.relationHidden(home, predicate);
+        if (hidden)
+          found.push(
+            problem("rule_reads_hidden", item, {
+              what,
+              name,
+              home,
+              reads: predicate,
+              hidden,
+            }),
+          );
+      }
+      if (kind !== "rules") continue;
+      // D7: what it derives: a link or relation of its own subgraph, or a
+      // predicate whose rules all share one.
+      for (const head of sortedSet(heads)) {
+        if (isPrivate(head)) {
+          const first = definers(head)[0]!,
+            other = cut.rules.get(first);
+          if (first !== name && other !== undefined && other !== home)
+            found.push(
+              problem("rule_shares_predicate", item, {
+                rule: name,
+                home,
+                predicate: head,
+                first,
+                other,
+              }),
+            );
+          continue;
+        }
+        const other = doc.links.has(head)
+          ? scope.linkHome(head)
+          : cut.relations.get(head);
+        if (!doc.types.has(head) && other !== undefined && other !== home)
+          found.push(
+            problem("rule_foreign_head", item, {
+              rule: name,
+              home,
+              head: doc.links.has(head) ? "link" : "relation",
+              name: head,
+              other,
+            }),
+          );
+      }
+    }
+  // The two smallest subgraphs something writes into, each with its first
+  // write (fills, then creates, then links; each by name).
+  const span = (writes: Write[]): { a: Write; b: Write } => {
+    const [a, b] = sortedSet(writes.map((w) => w.subgraph));
+    return {
+      a: writes.find((w) => w.subgraph === a)!,
+      b: writes.find((w) => w.subgraph === b)!,
+    };
+  };
+  for (const mapping of names(doc.mappings)) {
+    const t = doc.mappings.get(mapping)!,
+      item = `mapping.${mapping}`,
+      w = scope.mappingWrites(t);
+    const fills = sortedSet([...w.fills, ...w.links].map((x) => x.subgraph)),
+      creates = sortedSet(w.creates.map((x) => x.subgraph));
+    if (fills.length > 1 || (!fills.length && creates.length > 1)) {
+      found.push(
+        problem("mapping_spans_subgraphs", item, {
+          mapping,
+          ...span([...w.fills, ...w.creates, ...w.links]),
+        }),
+      );
+      continue;
+    }
+    const home = fills[0] ?? creates[0];
+    if (home === undefined) continue;
+    for (const c of w.creates)
+      if (c.subgraph !== home)
+        found.push(
+          problem("mapping_creates_foreign", item, {
+            mapping,
+            home,
+            type: c.type,
+            other: c.subgraph,
+            binding: c.binding,
+          }),
+        );
+    // Its lookups, and the bindings of its parent that its links end at.
+    const parent = tablesOf(doc.mappings.get(text(t.parent))?.bind);
+    const ends = sortedSet(
+      (Array.isArray(t.links) ? t.links : [])
+        .filter(isRecord)
+        .flatMap((l) => [text(l.from), text(l.to)])
+        .filter((end) => end.startsWith("parent.")),
+    ).map((binding) => ({
+      binding,
+      type: text(parent.get(binding.slice("parent.".length))?.type),
+    }));
+    for (const { binding, type } of [...w.lookups, ...ends]) {
+      const hidden = scope.typeHidden(home, type);
+      if (hidden)
+        found.push(
+          problem("mapping_resolves_hidden", item, {
+            mapping,
+            home,
+            type,
+            binding,
+            hidden,
+          }),
+        );
+    }
+  }
+  for (const route of names(doc.extractions)) {
+    const item = `extraction.${route}`,
+      w = scope.routeWrites(doc.extractions.get(route)!),
+      writes = [...w.fills, ...w.creates, ...w.links];
+    const [home, second] = sortedSet(writes.map((x) => x.subgraph));
+    if (second !== undefined) {
+      found.push(
+        problem("route_spans_subgraphs", item, { route, ...span(writes) }),
+      );
+      continue;
+    }
+    if (home === undefined) continue;
+    for (const type of w.resolves) {
+      const hidden = scope.typeHidden(home, type);
+      if (hidden)
+        found.push(
+          problem("route_resolves_hidden", item, { route, home, type, hidden }),
+        );
+    }
+  }
+  // D5e: an enrichment's work history link lives with its type.
+  for (const enrichment of names(doc.enrichments)) {
+    const t = doc.enrichments.get(enrichment)!,
+      type = text(t.type),
+      home = cut.types.get(type),
+      link = isRecord(t.work_history) ? text(t.work_history.link) : "",
+      other = scope.linkHome(link);
+    if (home !== undefined && other !== undefined && other !== home)
+      found.push(
+        problem("enrichment_spans_subgraphs", `enrichment.${enrichment}`, {
+          enrichment,
+          type,
+          home,
+          link,
+          other,
+        }),
+      );
+  }
+  return found;
+}
+
+/**
+ * The crossings of a resolved cut over its two files (pass 2 of the
+ * engine's check), as the engine lists them. It takes only a Resolved, so
+ * it never runs on a file or plan with a structural error.
+ */
+export const crossings = (
+  cut: Resolved,
+  ontologyToml: string,
+  mappingsToml: string,
+): BoundaryProblem[] =>
+  listed(crossingsOf(cutOf(cut), readDoc(ontologyToml, mappingsToml)));
+
+/** A file's cut and its problems: its structural errors, else its crossings. */
+function checkDoc(doc: Doc): BoundaryProblem[] {
+  const file = resolveDoc(doc);
+  return file.kind === "refused"
+    ? file.problems
+    : file.kind === "split"
+      ? listed(crossingsOf(cutOf(file.resolved), doc))
+      : [];
+}
+
+/**
+ * Everything wrong with the subgraphs of two files, as the engine checks
+ * any definition: the structural errors, and only when there is none, the
+ * crossings. None for a whole version, but a `subgraph` key it must not have.
+ */
+export const checkFile = (
+  ontologyToml: string,
+  mappingsToml: string,
+): BoundaryProblem[] => checkDoc(readDoc(ontologyToml, mappingsToml));
+
+/**
  * A version's subgraphs, read from its two files. Whole when ontology.toml
  * has no `[subgraphs]` table, or it isn't a table, or it is empty: nothing
  * else is read then. Never throws: a file that doesn't parse is whole, and
- * a split that breaks the grammar is a split with `problems`, holding the
- * homes that could still be read.
+ * a split that breaks the grammar or crosses its own boundaries is a split
+ * with `problems`, holding the homes that could still be read.
  *
  * @example
  * layoutOf('version = "draft"\n[types.Order]\ndescription = "A purchase."', "").kind; // "whole"
@@ -932,12 +1309,11 @@ export function layoutOf(ontologyToml: string, mappingsToml: string): Layout {
   const doc = readDoc(ontologyToml, mappingsToml);
   const [first, ...rest] = subgraphsOfTables(doc.declared);
   if (!first) return { kind: "whole" };
-  const file = resolveDoc(doc);
   return {
     kind: "split",
     subgraphs: [first, ...rest],
     ...homesOf(written(doc, doc.declared), doc),
-    problems: file.kind === "refused" ? file.problems : [],
+    problems: checkDoc(doc),
   };
 }
 
@@ -986,11 +1362,13 @@ const planHomes = (v: unknown) =>
  * is unplaced. A plan with no subgraph is the API's to refuse, and reads
  * here as every type unhomed.
  */
-export function resolvePlan(
+export const resolvePlan = (
   bundle: Pick<AgentBundle, "ontologyToml" | "mappingsToml">,
   plan: OntologyPartition,
-): PlanResolution {
-  const doc = readDoc(bundle.ontologyToml, bundle.mappingsToml);
+): PlanResolution =>
+  resolvePlanDoc(readDoc(bundle.ontologyToml, bundle.mappingsToml), plan);
+
+function resolvePlanDoc(doc: Doc, plan: OntologyPartition): PlanResolution {
   const declared = new Map(
     (isRecord(plan.subgraphs) ? Object.entries(plan.subgraphs) : []).map(
       ([name, s]): [string, Table] => [name, isRecord(s) ? s : {}],
@@ -1242,6 +1620,94 @@ function place(cut: Cut, doc: Doc, pending: ItemRef[]): [ItemRef, Placement][] {
       );
   }
   return pending.map((i) => [i, settled.get(key(i))!]);
+}
+
+/**
+ * What a partition makes of a version, as the engine's Revise judges it
+ * (contract 3.3): its ontology.toml with the cut written in, and that
+ * file's layout, only when nothing is wrong; else the problems. Pass 1
+ * (the plan's structure, resolvePlan) ends it alone; pass 2 lists the
+ * crossings and one `plan_unplaced` an item nothing could place, together.
+ * mappings.toml never changes.
+ */
+export function checkPlan(
+  bundle: Pick<AgentBundle, "ontologyToml" | "mappingsToml">,
+  plan: OntologyPartition,
+): { ontologyToml: string; layout: Layout } | { problems: BoundaryProblem[] } {
+  const doc = readDoc(bundle.ontologyToml, bundle.mappingsToml);
+  const plan1 = resolvePlanDoc(doc, plan);
+  if (plan1.kind === "refused") return { problems: plan1.problems };
+  const { resolved: cut } = plan1;
+  const problems = listed([
+    ...crossingsOf(cutOf(cut), doc),
+    ...cut.unplaced.map((i) =>
+      problem("plan_unplaced", `${WHAT[i.kind]}.${i.name}`, {
+        what: WHAT[i.kind],
+        name: i.name,
+      }),
+    ),
+  ]);
+  if (problems.length) return { problems };
+  const ontologyToml = renderSplit(bundle.ontologyToml, cut);
+  return { ontologyToml, layout: layoutOf(ontologyToml, bundle.mappingsToml) };
+}
+
+/**
+ * A split version's own partition: its subgraphs and the home of every
+ * type. Relations, rules and constraints are left out, so a re-cut keeps
+ * the homes they have.
+ */
+export const planOf = (
+  layout: Extract<Layout, { kind: "split" }>,
+): OntologyPartition => ({
+  subgraphs: Object.fromEntries(
+    layout.subgraphs.map((s) => [
+      s.name,
+      {
+        description: s.description,
+        ...(s.uses.length ? { uses: [...s.uses] } : {}),
+        ...(s.exports.length ? { exports: [...s.exports] } : {}),
+      },
+    ]),
+  ),
+  homes: { types: Object.fromEntries(layout.homes.types) },
+});
+
+/**
+ * A partition as one string that is the same for the same cut, however it
+ * was written: keys sorted, `uses` and `exports` sorted and without
+ * repeats, empty lists and empty optional maps left out.
+ *
+ * @example
+ * canonicalPartition({ subgraphs: { core: { description: "All.", uses: [] } }, homes: { types: { B: "core", A: "core" }, rules: {} } }); // '{"subgraphs":{"core":{"description":"All."}},"homes":{"types":{"A":"core","B":"core"}}}'
+ */
+export function canonicalPartition(plan: OntologyPartition): string {
+  const sorted = <T>(m: Record<string, T> | undefined) =>
+    Object.entries(m || {}).sort(([a], [b]) => byText(a, b));
+  const list = (key: string, values: string[] | undefined) =>
+    values?.length ? { [key]: sortedSet(values) } : {};
+  const placed = (kind: PlacedKind) => {
+    const homes = sorted(plan.homes[kind]);
+    return homes.length ? { [kind]: Object.fromEntries(homes) } : {};
+  };
+  return JSON.stringify({
+    subgraphs: Object.fromEntries(
+      sorted(plan.subgraphs).map(([name, s]) => [
+        name,
+        {
+          description: s.description,
+          ...list("uses", s.uses),
+          ...list("exports", s.exports),
+        },
+      ]),
+    ),
+    homes: {
+      types: Object.fromEntries(sorted(plan.homes.types)),
+      ...placed("relations"),
+      ...placed("rules"),
+      ...placed("constraints"),
+    },
+  });
 }
 
 // ---------------------------------------------------------------- Rendering
