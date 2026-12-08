@@ -90,11 +90,10 @@ type jobQueue interface {
 // many loads' snapshots, which share the worker's snapshot cache. A
 // deployment that keeps one at a time runs more jobs with more replicas of
 // the worker, each with its own sidecar. The claim (ClaimFoundryGraphJob,
-// FOR UPDATE SKIP LOCKED) hands each job to one worker, never while another
-// job of its ontology may still write (an ontology has at most one live job,
-// and a cancelled one writes until its lease ends), and renewLease stops an
-// attempt before its lease could lapse, so no two attempts ever write one
-// ontology's database at once. Each job boosts only its own database
+// FOR UPDATE SKIP LOCKED) hands each job to one worker, an ontology has at
+// most one live job, so slots never run two jobs of one ontology, and
+// renewLease stops an attempt before its lease could lapse, so no two
+// workers ever write one load. Each job boosts only its own database
 // (boost), and the proxy sends a query the gateway rate limited (429) again
 // with backoff.
 type Task struct {

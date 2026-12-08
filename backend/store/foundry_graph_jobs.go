@@ -120,21 +120,19 @@ WHERE workspace_id=? AND created_at >= ?`, workspaceID, since.UTC()).Scan(&micro
 
 // ClaimFoundryGraphJob leases the oldest due job to workerID: a queued one
 // whose retry time has come, or a running one whose lease expired. Nil means
-// none is due. A job whose ontology has another job that may still write its
-// database waits for it: an ontology has one live job, but one cancelled
-// while an attempt ran (a delete gave way) writes until that attempt's lease
-// ends, as the in-flight rule of a load's decisions reads it, and two
-// attempts never write one database at once.
+// none is due. An ontology has one live job (foundry_graph_jobs_active_uq), so
+// workers running several jobs at once never run two of one ontology; a job
+// cancelled while its attempt ran may still write its load until that lease
+// ends (foundryInFlight), beside the job that preempted it, as across
+// replicas.
 func (s *mysqlDB) ClaimFoundryGraphJob(ctx context.Context, workerID string, lease time.Duration) (*model.FoundryGraphJob, error) {
 	return claimLease(ctx, s.root, "foundry graph job", "foundry_load_jobs", workerID, lease, func(tx *sql.Tx) (*model.FoundryGraphJob, string, error) {
 		// A user's job goes before a refresh's, an apply being one, so a refresh
 		// never delays a load someone waits for by more than the job running. The
-		// subqueries take no lock: a locking clause locks only the outer query's rows.
+		// subquery takes no lock: a locking clause locks only the outer query's rows.
 		job, err := scanFoundryGraphJob(tx.QueryRowContext(ctx, "SELECT "+foundryGraphJobColumns+`
 FROM foundry_load_jobs j
-WHERE ((j.status='queued' AND j.next_attempt_at <= NOW(6)) OR (j.status='running' AND j.lease_until < NOW(6)))
-  AND NOT EXISTS (SELECT 1 FROM foundry_load_jobs w WHERE w.ontology_id = j.ontology_id AND w.id <> j.id
-    AND w.status IN ('running', 'cancelled') AND w.lease_until >= NOW(6))
+WHERE (status='queued' AND next_attempt_at <= NOW(6)) OR (status='running' AND lease_until < NOW(6))
 ORDER BY j.kind = 'apply' OR (SELECT l.origin = 'refresh' FROM foundry_loads l WHERE l.id = j.load_id), next_attempt_at, id
 LIMIT 1 FOR UPDATE SKIP LOCKED`))
 		if err != nil {
