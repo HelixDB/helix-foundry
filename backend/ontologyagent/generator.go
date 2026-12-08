@@ -417,7 +417,7 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 	// held with where to resume, while Continues allows and the state fits;
 	// otherwise not.
 	stopped := func(stop model.OntologyGenerationStop) bool {
-		if len(turn.State) > maxStateBytes || !progress.Continues(stop) {
+		if len(turn.State) == 0 || len(turn.State) > maxStateBytes || !progress.Continues(stop) {
 			return false
 		}
 		p := progress.Stopped(g.Now(), stop, turn.DraftRev, true)
@@ -436,7 +436,7 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		// continue when it fits.
 		p := progress.Stopped(g.Now(), stop, turn.DraftRev, false)
 		result.Progress = &p
-		if len(turn.State) <= maxStateBytes {
+		if n := len(turn.State); n > 0 && n <= maxStateBytes {
 			result.State = turn.State
 		} else {
 			result.Progress.Resume = nil
@@ -473,8 +473,8 @@ func (g *Generator) run(ctx context.Context, gen *model.OntologyGeneration, exte
 		}
 		return result, draft.Failure(ctx, turn.Status.Failure)
 	case StatusSourceUnavailable:
-		// The next attempt downloads every file again. Only this generation
-		// reads them: the worker runs one at a time.
+		// The next attempt downloads every file again. Drafts running beside
+		// this one (foundry.ontology.concurrency) share the cache.
 		cache.Forget(sources)
 		return result, &ontologygen.Failure{Message: "the ontology agent could not read a synced table; Helix will retry",
 			Err: fmt.Errorf("source %s unavailable", turn.Status.Source)}
