@@ -495,6 +495,67 @@ test("reads an answer from before visuals as text, its queries' results not kept
   await expect(signed).toContainText("Its result wasn’t kept with the answer.");
 });
 
+test("rates an answer 1 to 5 with a note, one rating per person", async ({
+  page,
+  context,
+}) => {
+  await mock.configure({ loadStepMs: 200, askStepMs: 100 });
+  await signIn(page);
+  await uploadAndLoadContract(page);
+  const asked = "Who signed the services agreement?";
+  const question = await ask(page, asked);
+  const answer = question.getByRole("region", { name: "Answer" });
+  await expect(answer).toContainText("of the 65 invoices are", {
+    timeout: 15_000,
+  });
+  const stars = answer.getByRole("group", { name: "Rate this answer" });
+  await expect(answer).toContainText("Rate this answer");
+  await stars.getByRole("button", { name: "4 of 5: Good" }).click();
+  await expect(answer).toContainText("You rated it good");
+  await expect(
+    stars.getByRole("button", { name: "4 of 5: Good" }),
+  ).toHaveAttribute("aria-pressed", "true");
+
+  // A note saves with the grade; a new grade keeps it.
+  await answer.getByRole("button", { name: "Add a note" }).click();
+  await answer
+    .getByLabel("What was right or wrong with it?")
+    .fill("  Named the right signer, missed the date.  ");
+  await answer.getByRole("button", { name: "Save note" }).click();
+  await expect(answer).toContainText(
+    "Named the right signer, missed the date.",
+  );
+  await stars.getByRole("button", { name: "2 of 5: Weak" }).click();
+  await expect(answer).toContainText("You rated it weak");
+  await expect(answer).toContainText(
+    "Named the right signer, missed the date.",
+  );
+
+  // It is read back with the thread.
+  await page.reload();
+  const again = page
+    .getByRole("article", { name: `Question: ${asked}` })
+    .getByRole("region", { name: "Answer" });
+  await expect(again).toContainText("You rated it weak", { timeout: 15_000 });
+  await expect(again.getByRole("button", { name: "Edit note" })).toBeVisible();
+
+  // Another person has a rating of their own.
+  const url = page.url();
+  await context.clearCookies();
+  await signIn(page, "alan@example.com");
+  await page.goto(url);
+  const theirs = page
+    .getByRole("article", { name: `Question: ${asked}` })
+    .getByRole("region", { name: "Answer" });
+  await expect(theirs).toContainText("Rate this answer", { timeout: 15_000 });
+  await expect(theirs).not.toContainText("missed the date");
+  await theirs
+    .getByRole("group", { name: "Rate this answer" })
+    .getByRole("button", { name: "5 of 5: Excellent" })
+    .click();
+  await expect(theirs).toContainText("You rated it excellent");
+});
+
 test("asks a ready load's suggested questions in one click, on its page and in the setup", async ({
   page,
 }) => {

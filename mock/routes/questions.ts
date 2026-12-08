@@ -13,8 +13,10 @@ import type {
   QueryOutput,
   QuestionBudget,
   QuestionEvent,
+  QuestionRating,
   QuestionResponse,
   QuestionStatus,
+  RateQuestionRequest,
   QueryWhere,
   VersionOf,
 } from "../../src/shared/wfe";
@@ -185,9 +187,17 @@ type StoredQuestion = {
   finishedAt: string | null;
 };
 
-const state = { questions: [] as StoredQuestion[] };
+const state = {
+  questions: [] as StoredQuestion[],
+  // Each person's grade of an answer, by question and user, as the backend's
+  // foundry_question_ratings: one each, a new one replacing it.
+  ratings: new Map<string, Required<QuestionRating>>(),
+};
+const ratingKey = (questionId: string, userId: string) =>
+  `${questionId} ${userId}`;
 onReset(() => {
   state.questions = [];
+  state.ratings.clear();
   delete knobs.askStepMs;
   delete knobs.askOutcome;
   delete knobs.askGap;
@@ -1569,8 +1579,15 @@ export function listed(resultJson: string): string {
   });
 }
 
-/** A question as GET of one gives it, or (`list`) as a list does. */
-const toQuestion = (q: StoredQuestion, list = false): FoundryQuestion => ({
+/**
+ * A question as GET of one gives it, or (`list`) as a list does, with the
+ * rating of `userId` (the caller) when it rated it.
+ */
+const toQuestion = (
+  q: StoredQuestion,
+  list = false,
+  userId = "",
+): FoundryQuestion => ({
   id: q.id,
   loadId: q.loadId,
   versionId: q.versionId,
@@ -1589,6 +1606,7 @@ const toQuestion = (q: StoredQuestion, list = false): FoundryQuestion => ({
   finishedAt: q.finishedAt,
   attempts: q.attempts,
   reservedMicros: String(q.reservedMicros),
+  myRating: state.ratings.get(ratingKey(q.id, userId)) ?? null,
 });
 
 /** The ontology, read by someone who may query its database. */
@@ -1825,6 +1843,8 @@ export function askQuestion(req: MockRequest): MockReply {
 
 const BASE =
   "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/questions" as const;
+/** The longest note a rating takes, in characters (the backend's). */
+const MAX_RATING_NOTE = 2000;
 
 export const questionRoutes: MockRoute[] = [
   {
@@ -1857,7 +1877,9 @@ export const questionRoutes: MockRoute[] = [
       );
       const from = Number(req.query.get("pageToken") || 0) || 0;
       return ok({
-        questions: all.slice(from, from + PAGE).map((q) => toQuestion(q, true)),
+        questions: all
+          .slice(from, from + PAGE)
+          .map((q) => toQuestion(q, true, req.principal.user.id)),
         nextPageToken: from + PAGE < all.length ? String(from + PAGE) : "",
         budget: budget(s.m.workspaceId, req.grantee?.principal),
       } satisfies ListQuestionsResponse);
@@ -1869,7 +1891,9 @@ export const questionRoutes: MockRoute[] = [
     handle: (req) => {
       const q = question(req);
       return isQuestion(q)
-        ? ok({ question: toQuestion(q) } satisfies QuestionResponse)
+        ? ok({
+            question: toQuestion(q, false, req.principal.user.id),
+          } satisfies QuestionResponse)
         : q;
     },
   },
@@ -1907,6 +1931,40 @@ export const questionRoutes: MockRoute[] = [
           finishedAt: now(),
         });
       return ok({ question: toQuestion(q) } satisfies QuestionResponse);
+    },
+  },
+  {
+    // The caller's grade of an answer, checked as the backend checks it
+    // (api.RateFoundryQuestion), replacing the one they gave before.
+    method: "POST",
+    path: `${BASE}/{id}:rate`,
+    handle: (req) => {
+      const body = (req.body || {}) as Partial<RateQuestionRequest>;
+      const rating = body.rating ?? 0;
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5)
+        return fail("INVALID_ARGUMENT", `a rating is 1 to 5, not ${rating}`);
+      const note = (body.note || "").trim();
+      if ([...note].length > MAX_RATING_NOTE)
+        return fail(
+          "INVALID_ARGUMENT",
+          `note is at most ${MAX_RATING_NOTE} characters`,
+        );
+      const q = question(req);
+      if (!isQuestion(q)) return q;
+      if (q.status !== "answered" && q.status !== "cannot_answer")
+        return fail(
+          "FAILED_PRECONDITION",
+          "only an answer can be rated: the question hasn't been answered",
+        );
+      const userId = req.principal.user.id;
+      state.ratings.set(ratingKey(q.id, userId), {
+        rating,
+        note,
+        ratedAt: now(),
+      });
+      return ok({
+        question: toQuestion(q, false, userId),
+      } satisfies QuestionResponse);
     },
   },
 ];

@@ -51,6 +51,7 @@ import {
 import { sentence } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
+import { AnswerRating } from "./answer-rating";
 import { trackEvent } from "../../analytics";
 import { connectorsQuery } from "../data/data-api";
 import {
@@ -1528,6 +1529,7 @@ function Answer({
           took={answeredIn(q.startedAt, q.finishedAt)}
         />
       )}
+      {!embedded && <AnswerRating ontologyId={ctx.ontologyId} q={q} />}
     </section>
   );
 }

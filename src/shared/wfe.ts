@@ -2793,7 +2793,25 @@ export type FoundryQuestion = {
   createdAt?: string | null;
   startedAt?: string | null;
   finishedAt?: string | null;
+  // The signed-in person's own rating of its answer; missing until they rate
+  // it.
+  myRating?: QuestionRating | null;
 };
+
+/**
+ * v1FoundryQuestionRating: one person's grade of an answer, 1 (poor) to 5
+ * (excellent), with an optional note. RateFoundryQuestion (`:rate`, with
+ * `{rating, note}`) sets the caller's, replacing the one before, on an
+ * answered or cannot_answer question.
+ */
+export type QuestionRating = {
+  rating?: number;
+  note?: string;
+  ratedAt?: string | null;
+};
+
+/** RateFoundryQuestion's body: 1 to 5, and a note of at most 2,000 characters. */
+export type RateQuestionRequest = { rating: number; note?: string };
 
 /**
  * v1FoundryQuestionBudget: the workspace's own questions budget (separate

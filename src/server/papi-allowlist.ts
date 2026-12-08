@@ -454,7 +454,7 @@ export const papiRoutes = [
     path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads/{id}",
   },
   // Questions: asking about a load, the threads asked, a question's events
-  // and result, and cancelling one. The agent only reads.
+  // and result, cancelling one, and rating an answer. The agent only reads.
   {
     area: "ontology",
     method: "POST",
@@ -479,6 +479,11 @@ export const papiRoutes = [
     area: "ontology",
     method: "POST",
     path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/questions/{id}:cancel",
+  },
+  {
+    area: "ontology",
+    method: "POST",
+    path: "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/questions/{id}:rate",
   },
 
   // Agent: the Assistant. A person's threads with it, their messages (turns)
