@@ -184,7 +184,12 @@ test("opens a new install in its workspace's onboarding, never the workspace pic
   await page.getByRole("button", { name: "Copy prompt", exact: true }).click();
   const prompt = await page.evaluate(() => navigator.clipboard.readText());
   expect(prompt).toContain("http://localhost:8081/mcp");
-  expect(prompt).toContain("FOUNDRY_LOCAL_TOKEN");
+  // The owner token goes into the client's MCP settings, read from the
+  // secrets volume, never a shell variable.
+  expect(prompt).toContain(
+    "docker compose exec -T foundry cat /secrets/site-token",
+  );
+  expect(prompt).not.toContain("FOUNDRY_LOCAL_TOKEN");
   expect(prompt).toContain("My workspace");
   expect(prompt).not.toContain("mcp.helix-db.com");
   expect(prompt).not.toContain("helix_signup");
