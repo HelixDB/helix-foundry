@@ -40,6 +40,10 @@ func TestUniqueKeys(t *testing.T) {
 		"the same columns under two names are one key": {[]Column{
 			{Name: "a", Unique: []KeyPart{{Key: "k_constraint", Position: 1}, {Key: "k_index", Position: 1}}},
 		}, [][]string{{"a"}}},
+		"the same columns in another order are one key, the first by name": {[]Column{
+			{Name: "a", Unique: []KeyPart{{Key: "k_ab", Position: 1}, {Key: "k_ba", Position: 2}}},
+			{Name: "b", Unique: []KeyPart{{Key: "k_ab", Position: 2}, {Key: "k_ba", Position: 1}}},
+		}, [][]string{{"a", "b"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := UniqueKeys(tc.columns); !reflect.DeepEqual(got, tc.want) {

@@ -143,7 +143,7 @@ func TestDeclaredSchemasNamedKeys(t *testing.T) {
 				fk("orders_billed_fk", "billed_to", "customers", "id", "billing"),
 			)),
 		discovered("lines",
-			`[{"name":"order_id"},{"name":"region"},{"name":"code"},{"name":"note"}]`,
+			`[{"name":"order_id","unique":[{"key":"lines_code_order","position":2}]},{"name":"region"},{"name":"code","unique":[{"key":"lines_code_order","position":1}]},{"name":"note"}]`,
 			`["order_id","code"]`,
 			keys(
 				fk("lines_order_fk", "order_id", "orders", "id", ""),
@@ -181,7 +181,8 @@ func TestDeclaredSchemasNamedKeys(t *testing.T) {
 			},
 		},
 		lines: {
-			Columns:     []DeclaredColumn{{Name: "order_id", NotNull: true}, {Name: "region", NotNull: true}, {Name: "code", NotNull: true}, {Name: "note", NotNull: true}},
+			Columns: []DeclaredColumn{{Name: "order_id", NotNull: true}, {Name: "region", NotNull: true}, {Name: "code", NotNull: true}, {Name: "note", NotNull: true}},
+			// A unique key over the primary key's columns, in another order, is the primary key.
 			PrimaryKey:  []string{"order_id", "code"},
 			ForeignKeys: []DeclaredForeignKey{{Columns: [][2]string{{"order_id", "id"}}, References: orders}},
 		},

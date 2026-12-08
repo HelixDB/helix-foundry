@@ -61,8 +61,8 @@ type OutsideForeignKey struct {
 // A table whose columns don't read, or that has none with a name, declares
 // nothing. A column named twice keeps its first place, and a type past
 // MaxDBTypeBytes is cut. A primary key naming a column the table doesn't
-// declare is left out whole, and so is a unique key, or one with the primary
-// key's columns.
+// declare is left out whole, and so is a unique key, or one over the primary
+// key's columns in any order.
 //
 // A foreign key is its rows under one constraint name, into one table. One
 // from a column the table doesn't declare is left out. One into a table in
@@ -103,7 +103,7 @@ func DeclaredSchemas(connectorID, schema string, rows []*model.ConnectorTable) m
 			d.PrimaryKey = key
 		}
 		for _, unique := range connector.UniqueKeys(columns) {
-			if holds(unique) && !slices.Equal(unique, d.PrimaryKey) {
+			if holds(unique) && !connector.SameColumns(unique, d.PrimaryKey) {
 				d.Unique = append(d.Unique, unique)
 			}
 		}

@@ -265,7 +265,8 @@ type ForeignKey struct {
 // UniqueKeys reads the unique keys columns are placed in (Column.Unique) back
 // into each key's column names in key order, ordered by key name. A key
 // whose positions are not exactly 1 to its column count is left out, as is
-// one with the same columns as a key before it.
+// one over the same columns as a key before it, in any order: it holds the
+// same rows unique.
 func UniqueKeys(columns []Column) [][]string {
 	type part struct {
 		position int
@@ -289,11 +290,17 @@ func UniqueKeys(columns []Column) [][]string {
 			}
 			names[i] = p.column
 		}
-		if names != nil && !slices.ContainsFunc(out, func(k []string) bool { return slices.Equal(k, names) }) {
+		if names != nil && !slices.ContainsFunc(out, func(k []string) bool { return SameColumns(k, names) }) {
 			out = append(out, names)
 		}
 	}
 	return out
+}
+
+// SameColumns reports whether two keys are over the same columns, in any
+// order.
+func SameColumns(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
 // InvalidError is a setting the customer must fix; nothing was dialed.
