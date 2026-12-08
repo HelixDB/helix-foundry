@@ -654,6 +654,99 @@ test("connects Microsoft 365 with an app registration and says which permission 
   for (const body of bodies) expect(body).not.toContain(secret());
 });
 
+test("connects Power BI with a service principal, the tables chosen and why it can't read a model", async ({
+  page,
+}) => {
+  const secret = (word = "") =>
+    "pBi8Q~" + word + "x".repeat(28 - word.length) + "WXYZ";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await dialog(page)
+    .getByRole("button", { name: /^Power BI/ })
+    .click();
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Power BI");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("New registration");
+  await expect(guide).toContainText(
+    "Service principals can call Fabric public APIs",
+  );
+  await expect(guide).toContainText("Semantic Model Execute Queries REST API");
+  await expect(guide).toContainText("Add people or groups");
+  await form
+    .getByLabel("Directory (tenant) ID")
+    .fill("contoso.onmicrosoft.com");
+  await form
+    .getByLabel("Application (client) ID")
+    .fill("00000000-0000-0000-0000-0000000000b1");
+  const secretField = form.getByLabel("Client secret value");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await secretField.fill("short");
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "paste the client secret's value (not its ID) from the app registration's Certificates & secrets",
+  );
+  await secretField.fill(secret("bad"));
+  await test();
+  await expect(form.getByRole("alert")).toHaveText(
+    "Microsoft rejected this client secret; check it and paste it again",
+  );
+  await secretField.fill(secret("nosp"));
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Service principals can call Fabric public APIs",
+  );
+  await secretField.fill(secret("viewer"));
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "add it to the workspace as a Contributor",
+  );
+  await secretField.fill(secret());
+  await form
+    .getByLabel("Workspaces (optional)")
+    .fill("cccccccc-0000-0000-0000-000000000000");
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "the app isn't in workspace cccccccc-0000-0000-0000-000000000000",
+  );
+  await form.getByLabel("Workspaces (optional)").fill("");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "Finance / Payroll: it has row-level security, under which Power BI lets no app query a model",
+  ]);
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form
+    .getByRole("checkbox", { name: /^revenue__3f2a1b9c\.Customers/ })
+    .check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Power BI" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("Every workspace");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByText("revenue__3f2a1b9c.Customers").first(),
+  ).toBeVisible();
+  // An edit keeps the table chosen, until a test with the secret lists them.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Edit Power BI" }),
+  ).toContainText(
+    "Syncs revenue__3f2a1b9c.Customers. To change which tables sync, enter the client secret's value and test the connection.",
+  );
+  for (const body of bodies) expect(body).not.toContain(secret());
+});
+
 test("connects Microsoft Teams through a Microsoft 365 app's Teams package", async ({
   page,
 }) => {
@@ -1069,6 +1162,588 @@ test("connects Snowflake with a key pair and a cursor column, warning of full re
   for (const body of bodies) expect(body).not.toContain("e2eSnowflakeSecret");
 });
 
+test("connects Oracle over TCPS checked by its certificate's DN, with a cursor column", async ({
+  page,
+}) => {
+  const password = "e2eOracleSecret";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=oracle");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Oracle");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText(
+    "GRANT SELECT ANY TABLE ON SCHEMA app TO foundry;",
+  );
+  await expect(guide).toContainText("Require mutual TLS (mTLS) authentication");
+  await expect(form.getByLabel("Port", { exact: true })).toHaveAttribute(
+    "placeholder",
+    "1521",
+  );
+  await form.getByLabel("Host", { exact: true }).fill("selfsigned.example.com");
+  await form.getByLabel("Service name", { exact: true }).fill("ORCLPDB1");
+  await form.getByLabel("Username", { exact: true }).fill("foundry");
+  await form.getByLabel("Password", { exact: true }).fill("bad-" + password);
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  // A certificate that names no host: checked by its DN instead.
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "TLS verification failed: the server's certificate isn't for host selfsigned.example.com",
+  );
+  await form.locator("summary", { hasText: "Connection options" }).click();
+  await form
+    .getByRole("textbox", { name: /^Server certificate DN \(optional\)/ })
+    .fill("CN=db,O=Acme");
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Oracle refused the user name or password (ORA-01017)",
+  );
+  await form.getByLabel("Password", { exact: true }).fill(password);
+  await form
+    .getByLabel("Schemas (optional)", { exact: true })
+    .fill("sales, finance");
+  await form
+    .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
+    .fill("sales.orders placed_at");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "FINANCE: no table the user can read; check the schema's name, and grant the user SELECT on its tables",
+  ]);
+  await expect(form).toContainText(
+    "index starts with cursor column SALES.ORDERS.PLACED_AT",
+  );
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^SALES\.ORDERS/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "ORCLPDB1" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "foundry@selfsigned.example.com:1521/ORCLPDB1",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("SALES.ORDERS.PLACED_AT")).toBeVisible();
+  await expect(page.getByText("TCPS, verified as CN=db,O=Acme")).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain(password);
+});
+
+const REDSHIFT_HOST =
+  "analytics.123456789012.us-west-1.redshift-serverless.amazonaws.com";
+
+test("connects Amazon Redshift as a database user from the picker, a pasted endpoint filling its port and database", async ({
+  page,
+}) => {
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await dialog(page)
+    .getByRole("button", { name: "Amazon Redshift", exact: true })
+    .click();
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Amazon Redshift");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("CREATE USER foundry_reader PASSWORD");
+  await expect(guide).toContainText("Publicly accessible");
+  await expect(
+    form.getByRole("radio", { name: "Database user" }),
+  ).toBeChecked();
+  // The console's JDBC URL, pasted whole, is split when the field is left.
+  await form
+    .getByLabel("Endpoint", { exact: true })
+    .fill(`jdbc:redshift://${REDSHIFT_HOST}:5439/dev`);
+  await form.getByLabel("Endpoint", { exact: true }).blur();
+  await expect(form.getByLabel("Endpoint", { exact: true })).toHaveValue(
+    REDSHIFT_HOST,
+  );
+  await expect(form.getByLabel("Database", { exact: true })).toHaveValue("dev");
+  await form.getByText("Advanced", { exact: true }).click();
+  await expect(form.getByLabel("Port", { exact: true })).toHaveValue("5439");
+  await form.getByLabel("Username", { exact: true }).fill("foundry_reader");
+  await form.getByLabel("Password", { exact: true }).fill("e2e-bad-Redshift1");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Redshift refused the sign-in; check the user and password",
+  );
+  await form.getByLabel("Password", { exact: true }).fill("e2e-Redshift1");
+  await form.getByLabel("Schema", { exact: true }).fill("Finance");
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    'GRANT USAGE ON SCHEMA "finance" TO "foundry_reader"',
+  );
+  await form.getByLabel("Schema", { exact: true }).fill("");
+  // Its help names what a cursor column must be.
+  await form
+    .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
+    .fill("orders placed_at");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^orders/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "dev" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    `foundry_reader@${REDSHIFT_HOST}:5439/dev`,
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("orders.placed_at")).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain("e2e-Redshift1");
+});
+
+test("connects Amazon Redshift through an IAM role, with its trust, permissions and grants to paste", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.goto("/data?add=redshift");
+  const form = dialog(page);
+  await expect(form).toHaveAttribute("aria-label", "Amazon Redshift");
+  await form.getByLabel("Endpoint", { exact: true }).fill(REDSHIFT_HOST);
+  await form.getByLabel("Database", { exact: true }).fill("dev");
+  await form.getByRole("radio", { name: "IAM role" }).check();
+  await expect(form.getByLabel("External ID", { exact: true })).toHaveValue(
+    "helix-foundry-ws_acme",
+  );
+  const trust = form
+    .getByRole("figure", { name: "trust policy" })
+    .locator("pre");
+  expect(JSON.parse((await trust.textContent())!).Statement[0]).toMatchObject({
+    Principal: {
+      AWS: "arn:aws:iam::000000000000:role/helix-mock-foundry-connector",
+    },
+    Condition: { StringEquals: { "sts:ExternalId": "helix-foundry-ws_acme" } },
+  });
+  const permissions = form
+    .getByRole("figure", { name: "permissions policy" })
+    .locator("pre");
+  expect(JSON.parse((await permissions.textContent())!).Statement).toEqual([
+    {
+      Effect: "Allow",
+      Action: "redshift-serverless:GetCredentials",
+      Resource:
+        "arn:aws:redshift-serverless:us-west-1:123456789012:workgroup/*",
+    },
+  ]);
+  const grants = form.getByRole("figure", { name: "grants" });
+  await expect(grants).toContainText('CREATE USER "IAMR:<role name>"');
+  await form
+    .getByLabel("Role ARN")
+    .fill("arn:aws:iam::222222222222:role/nocreds");
+  await expect(grants).toContainText(
+    'GRANT USAGE ON SCHEMA public TO "IAMR:nocreds"',
+  );
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "the role may not get database credentials; allow redshift-serverless:GetCredentials",
+  );
+  // A custom domain can't take a role, and says so before any test.
+  await form.getByLabel("Endpoint", { exact: true }).fill("warehouse.acme.com");
+  await expect(
+    form.getByText(
+      "An IAM role needs the cluster’s or workgroup’s own endpoint",
+    ),
+  ).toBeVisible();
+  await form.getByLabel("Endpoint", { exact: true }).fill(REDSHIFT_HOST);
+  await form
+    .getByLabel("Role ARN")
+    .fill("arn:aws:iam::222222222222:role/helix-foundry");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await form.getByRole("button", { name: /^Connect and sync/ }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+  await expect(header(page)).toContainText(
+    `${REDSHIFT_HOST}:5439/dev · IAM role`,
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+});
+
+test("connects Databricks as a service principal on a warehouse, warning of full reads", async ({
+  page,
+}) => {
+  const secret = "dose0123e2eDatabricksSecret";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=databricks");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Databricks");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  // The guide follows the way in chosen: a service principal's secret, or
+  // a personal access token.
+  await expect(guide).toContainText("Generate secret");
+  await expect(guide).toContainText("GRANT USE CATALOG ON CATALOG main");
+  await form.getByRole("radio", { name: "Personal access token" }).click();
+  await expect(guide).toContainText("Generate new token");
+  await expect(form.getByLabel("Client ID", { exact: true })).toHaveCount(0);
+  await form.getByRole("radio", { name: "Service principal (OAuth)" }).click();
+  await form
+    .getByLabel("Workspace URL", { exact: true })
+    .fill("https://dbc-a1b2c3d4-e5f6.cloud.databricks.com/?o=1");
+  await form
+    .getByLabel("SQL warehouse ID", { exact: true })
+    .fill("/sql/1.0/warehouses/0000nouse0000");
+  await form
+    .getByLabel("Client ID", { exact: true })
+    .fill("6f1c2b0e-8d3a-4c5e-9f00-0123456789ab");
+  await form
+    .getByLabel("OAuth secret", { exact: true })
+    .fill(secret.replace("e2e", "bad"));
+  await form.getByLabel("Catalogs", { exact: true }).fill("main");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Databricks rejected the client ID or OAuth secret",
+  );
+  await form.getByLabel("OAuth secret", { exact: true }).fill(secret);
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "give the principal Can use on it",
+  );
+  await form
+    .getByLabel("SQL warehouse ID", { exact: true })
+    .fill("/sql/1.0/warehouses/abcdef0123456789");
+  await form
+    .getByLabel("Schemas (optional)", { exact: true })
+    .fill("sales, hr");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "main.hr: no table the principal can read; grant it USE SCHEMA on the schema and SELECT on its tables",
+  ]);
+  await expect(form).toContainText("6 tables have no cursor column");
+  await form
+    .getByLabel("Cursor columns (optional)", { exact: true })
+    .fill("main.sales.orders placed_at");
+  await test();
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^main\.sales\.orders/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "main (Databricks)" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "dbc-a1b2c3d4-e5f6.cloud.databricks.com · main",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("main.sales.orders.placed_at")).toBeVisible();
+  await expect(
+    page.getByText("Service principal 6f1c2b0e-8d3a-4c5e-9f00-0123456789ab"),
+  ).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain("e2eDatabricksSecret");
+});
+
+test("connects SAP HANA Cloud from its card with a cursor column, refusing No TLS", async ({
+  page,
+}) => {
+  const password = "e2eHanaSecret-1";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await dialog(page)
+    .getByRole("button", { name: /^SAP HANA/ })
+    .click();
+  await expect(dialog(page)).toHaveAttribute("aria-label", "SAP HANA");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Copy SQL Endpoint");
+  await expect(guide).toContainText("NO FORCE_FIRST_PASSWORD_CHANGE");
+  await expect(guide).toContainText("Manage Configuration");
+  await expect(form.getByLabel("Port", { exact: true })).toHaveValue("443");
+  await form
+    .getByLabel("Host", { exact: true })
+    .fill("abc.hana.prod-eu10.hanacloud.ondemand.com:443");
+  await form.getByLabel("Username", { exact: true }).fill("FOUNDRY");
+  await form.getByLabel("Password", { exact: true }).fill("bad-password");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "SAP HANA refused the login; check the user and password",
+  );
+  await form.getByLabel("Password", { exact: true }).fill(password);
+  await form
+    .getByLabel("Schemas (optional)", { exact: true })
+    .fill("sales, finance");
+  // SAP HANA Cloud takes TLS only: No TLS can't be chosen for it.
+  await form.locator("summary", { hasText: "Connection options" }).click();
+  await form.getByRole("combobox", { name: "Encryption" }).click();
+  await expect(
+    page.getByRole("listbox").getByRole("option", { name: /^No TLS/ }),
+  ).toHaveAttribute("aria-disabled", "true");
+  await page
+    .getByRole("listbox")
+    .getByRole("option", { name: "Require TLS with certificate verification" })
+    .click();
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    `FINANCE: no table the user can read; GRANT SELECT ON SCHEMA "FINANCE" TO the user, or check the name's case`,
+  ]);
+  await form
+    .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
+    .fill("sales.orders status");
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "cursor column STATUS of table SALES.ORDERS is NVARCHAR",
+  );
+  await form
+    .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
+    .fill("SALES.ORDERS PLACED_AT");
+  await test();
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^SALES\.ORDERS/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "SAP HANA" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "FOUNDRY@abc.hana.prod-eu10.hanacloud.ondemand.com:443 · SALES, FINANCE",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("SALES.ORDERS.PLACED_AT")).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain(password);
+});
+
+test("connects BigQuery with a service account key and a cursor column, warning of what full reads scan", async ({
+  page,
+}) => {
+  const key = (marker: string) =>
+    JSON.stringify({
+      type: "service_account",
+      project_id: "acme-analytics",
+      private_key_id: "5c1e0d9f1a2b",
+      private_key: `-----BEGIN PRIVATE KEY-----\n${marker}\n-----END PRIVATE KEY-----\n`,
+      client_email: "foundry@acme-analytics.iam.gserviceaccount.com",
+    });
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=bigquery");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "BigQuery");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("BigQuery Job User");
+  await expect(guide).toContainText("BigQuery Data Viewer");
+  await expect(guide).toContainText("iam.disableServiceAccountKeyCreation");
+  const keyField = form.getByRole("textbox", {
+    name: "Service account JSON key",
+    exact: true,
+  });
+  await keyField.fill(key("bad"));
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "Google rejected this service account key",
+  );
+  await keyField.fill(key("e2eBigQuerySecret"));
+  await form
+    .getByLabel("Datasets (optional)", { exact: true })
+    .fill("sales, private_hr");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toContainText([
+    "private_hr: BigQuery: Access Denied",
+  ]);
+  await expect(form).toContainText("6 tables have no cursor column");
+  await expect(form).toContainText("in project acme-analytics");
+  await form
+    .getByLabel("Cursor columns (optional)", { exact: true })
+    .fill("sales.orders placed_at");
+  await test();
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^sales\.orders/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "acme-analytics" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText("acme-analytics");
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("sales.orders.placed_at")).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain("e2eBigQuerySecret");
+});
+
+test("connects ClickHouse Cloud by its URL, with key and cursor columns", async ({
+  page,
+}) => {
+  const password = "e2eClickHouseSecret-1";
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await page.goto("/data?add=1");
+  await dialog(page)
+    .getByRole("button", { name: /^ClickHouse/ })
+    .click();
+  await expect(dialog(page)).toHaveAttribute("aria-label", "ClickHouse");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("SETTINGS readonly = 2");
+  await expect(guide).toContainText("GRANT SELECT ON analytics.* TO");
+  // Fields with a hint below them are named by it too.
+  await form
+    .getByRole("textbox", { name: /^Host/ })
+    .fill("https://abc.eu-west-1.aws.clickhouse.cloud:8443");
+  await form.getByLabel("Username", { exact: true }).fill("foundry_reader");
+  await form.getByLabel("Password", { exact: true }).fill("bad-password-1");
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "ClickHouse rejected the user and password",
+  );
+  await form.getByLabel("Password", { exact: true }).fill(password);
+  await form
+    .getByLabel("Databases (optional)", { exact: true })
+    .fill("shop, hr");
+  await form.locator("summary", { hasText: "Connection options" }).click();
+  await form
+    .getByRole("textbox", { name: /^Key columns \(optional\)/ })
+    .fill("shop.orders id, placed_at");
+  await form
+    .getByRole("textbox", { name: /^Cursor columns \(optional\)/ })
+    .fill("shop.orders placed_at");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "shop.daily_orders: a materialized view; Helix reads the table it writes to (its TO table)",
+    "hr: no table the user can see; check its name and grant the user SELECT on it (GRANT SELECT ON `hr`.* TO …)",
+  ]);
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^shop\.orders/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "ClickHouse" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "foundry_reader@abc.eu-west-1.aws.clickhouse.cloud:8443/shop, hr",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(page.getByText("shop.orders (id, placed_at)")).toBeVisible();
+  await expect(page.getByText("shop.orders.placed_at")).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain(password);
+});
+
+test("connects MongoDB from a connection string, keeping its password apart", async ({
+  page,
+}) => {
+  const uri = (password: string) =>
+    `mongodb+srv://foundry:${password}@cluster0.abcde.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`;
+  const bodies = recordResponses(page);
+  await signIn(page);
+  await openPicker(page);
+  await dialog(page)
+    .getByRole("button", { name: "MongoDB", exact: true })
+    .click();
+  await expect(dialog(page)).toHaveAttribute("aria-label", "MongoDB");
+  const form = dialog(page);
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Database & Network Access");
+  await expect(guide).toContainText("Add New Database User");
+  await expect(guide).toContainText('roles: [{ role: "read", db: "app" }]');
+  const connection = form.getByLabel("Connection string", { exact: true });
+  await connection.fill(uri("badMongoSecret"));
+  const test = () =>
+    form.getByRole("button", { name: "Test connection" }).click();
+  await test();
+  await expect(form.getByRole("alert")).toContainText(
+    "MongoDB refused the sign-in",
+  );
+  await connection.fill(uri("e2eMongoSecret"));
+  await form
+    .getByLabel("Databases (optional)", { exact: true })
+    .fill("shop, crm");
+  await form.getByText("Connection options", { exact: true }).click();
+  await form
+    .getByRole("textbox", { name: /^Cursor fields \(optional\)/ })
+    .fill("shop.orders updatedAt");
+  await test();
+  await expect(form.getByText("Choose tables to sync")).toBeVisible();
+  await expect(form.locator(".dc-unavailable li")).toHaveText([
+    "crm: no collection the user can read; check the database's name and that the user has the read role on it",
+    "shop.big_customers: a view; Helix reads collections, so choose the ones it is built on",
+  ]);
+  await expect(form).toContainText(
+    "shop.orders.status holds string, int; such a field is read as text",
+  );
+  // A collection's sampled columns and first documents.
+  const orders = form.locator(".selection-row", { hasText: "shop.orders" });
+  await orders.getByText("Columns and preview").click();
+  await expect(
+    orders.getByRole("list", { name: "shop.orders columns" }),
+  ).toContainText("decimal");
+  await expect(
+    orders.getByRole("table", { name: "shop.orders preview" }),
+  ).toContainText("1200.50");
+  await form.getByRole("button", { name: "Clear" }).click();
+  await form.getByRole("checkbox", { name: /^shop\.orders/ }).check();
+  await form.getByRole("button", { name: "Connect and sync 1 table" }).click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+
+  await expect(
+    page.getByRole("heading", { level: 1, name: "cluster0.abcde.mongodb.net" }),
+  ).toBeVisible();
+  await expect(header(page)).toContainText(
+    "foundry@cluster0.abcde.mongodb.net · shop, crm",
+  );
+  await expect(header(page).getByText("Synced", { exact: true })).toBeVisible(
+    SYNCED,
+  );
+  await expect(
+    page.getByText("Change streams, where the plan reads"),
+  ).toBeVisible();
+  await expect(
+    page.getByText("mongodb+srv://foundry@cluster0.abcde.mongodb.net/"),
+  ).toBeVisible();
+  for (const body of bodies) expect(body).not.toContain("e2eMongoSecret");
+});
+
 test("shows the WFE's reasons for bad credentials and unreachable hosts", async ({
   page,
 }) => {
@@ -1162,6 +1837,166 @@ test("says no data is connected when the first ontology read only documents", as
   );
 });
 
+// Hosted databases are PostgreSQL and MySQL connections with their
+// service's guide: a card opens the engine's form for it, the host typed
+// switches the guide, the hints under the fields say what the service would
+// refuse, and an edit keeps the guide in a disclosure.
+test("connects a hosted database from its card, with its service's guide", async ({
+  page,
+}) => {
+  const ca =
+    "-----BEGIN CERTIFICATE-----\nMIIDsupabaseRoot2021\n-----END CERTIFICATE-----";
+  await signIn(page);
+  await openPicker(page);
+  await dialog(page)
+    .getByRole("button", { name: "Supabase", exact: true })
+    .click();
+  const form = dialog(page);
+  await expect(form).toHaveAttribute("aria-label", "Supabase");
+  const guide = form.locator(".connection-guide");
+  await expect(guide).toContainText("Session pooler");
+  await expect(guide).toContainText("allow 192.0.2.10/32, 192.0.2.11/32.");
+  // A Supabase project's database is postgres, and its pooler's username
+  // carries the project ref.
+  await expect(form.getByLabel("Database", { exact: true })).toHaveValue(
+    "postgres",
+  );
+  await expect(form.getByLabel("Username", { exact: true })).toHaveAttribute(
+    "placeholder",
+    "foundry_readonly.abcdefghijklmnopqrst",
+  );
+  // No engine to choose: Supabase runs PostgreSQL only.
+  await expect(form.getByRole("radiogroup", { name: "Engine" })).toHaveCount(0);
+  const hints = form.getByRole("list", { name: "About this host" });
+  await form
+    .getByLabel("Host", { exact: true })
+    .fill("aws-0-us-east-1.pooler.supabase.com");
+  await form.getByLabel("Port", { exact: true }).fill("6543");
+  await form.getByLabel("Username", { exact: true }).fill("foundry_readonly");
+  await form.getByLabel("Password", { exact: true }).fill("secret");
+  await expect(hints).toContainText(
+    "Port 6543 is Supabase’s transaction pooler",
+  );
+  await expect(hints).toContainText(
+    "On Supabase’s pooler the username is the role, a dot and the project ref: foundry_readonly.<project-ref>.",
+  );
+  await expect(hints).toContainText("Supabase signs its certificates");
+  // The test can only say it couldn't connect; the hint says why.
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(form.getByRole("alert")).toHaveText(
+    "could not connect; check the host, port and connection settings, then test again",
+  );
+  await form.getByLabel("Port", { exact: true }).fill("5432");
+  await form
+    .getByLabel("Username", { exact: true })
+    .fill("foundry_readonly.abcdefghijklmnopqrst");
+  await expect(hints.getByRole("listitem")).toHaveCount(1);
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await expect(form.getByRole("alert")).toContainText(
+    "TLS verification failed",
+  );
+  // Its CA, pasted, verifies it.
+  await form.locator("summary", { hasText: "Connection options" }).click();
+  await form.getByLabel("CA certificate (optional)").fill(ca);
+  await expect(hints).toHaveCount(0);
+  await expect(form.getByLabel("Connection name (optional)")).toHaveAttribute(
+    "placeholder",
+    "postgres (Supabase)",
+  );
+  await form.getByRole("button", { name: "Test connection" }).click();
+  await form
+    .getByRole("button", { name: "Connect and sync every table" })
+    .click();
+  await dialog(page)
+    .getByRole("button", { name: /^Open / })
+    .click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "postgres (Supabase)" }),
+  ).toBeVisible();
+
+  // Editing it, its guide is a disclosure and its hints still show.
+  await page.getByRole("button", { name: "Connection actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit connection" }).click();
+  const edit = page.getByRole("dialog", {
+    name: "Edit postgres (Supabase)",
+  });
+  await expect(edit.locator(".connection-guide")).toBeHidden();
+  await edit.locator("summary", { hasText: "How to connect Supabase" }).click();
+  await expect(edit.locator(".connection-guide")).toContainText(
+    "Session pooler",
+  );
+  await edit.getByLabel("Username", { exact: true }).fill("foundry_readonly");
+  await expect(
+    edit.getByRole("list", { name: "About this host" }),
+  ).toContainText("foundry_readonly.<project-ref>");
+  // Another service's host changes the guide, still open.
+  await edit
+    .getByLabel("Host", { exact: true })
+    .fill("ep-cool-darkness-123456-pooler.us-east-2.aws.neon.tech");
+  await expect(
+    edit.locator("summary", { hasText: "How to connect Neon" }),
+  ).toBeVisible();
+  await expect(edit.locator(".connection-guide")).toContainText(
+    "Connection pooling",
+  );
+  await expect(
+    edit.getByRole("list", { name: "About this host" }),
+  ).toContainText("remove -pooler from the host");
+  await page.keyboard.press("Escape");
+
+  // The card counts the connection; RDS offers both engines, its guide
+  // following the one chosen.
+  await openPicker(page);
+  await expect(
+    dialog(page).getByRole("button", { name: "Supabase", exact: true }),
+  ).toHaveAccessibleDescription(/· Connected$/);
+  await dialog(page)
+    .getByRole("button", { name: "Amazon RDS and Aurora", exact: true })
+    .click();
+  const rds = dialog(page);
+  const engine = rds.getByRole("radiogroup", { name: "Engine" });
+  await expect(engine.getByRole("radio", { name: "PostgreSQL" })).toBeChecked();
+  await expect(rds.locator(".connection-guide")).toContainText(
+    "Type PostgreSQL and Source Custom",
+  );
+  await engine.getByRole("radio", { name: "MySQL" }).click();
+  await expect(rds.locator(".connection-guide")).toContainText(
+    "Type MYSQL/Aurora and Source Custom",
+  );
+  // A host in eu-west-2 links that region's CA bundle, which a test needs.
+  await rds
+    .getByLabel("Host", { exact: true })
+    .fill("app.cluster-ro-c7tj4example.eu-west-2.rds.amazonaws.com");
+  await expect(
+    rds.getByRole("link", { name: "your region’s RDS CA bundle" }),
+  ).toHaveAttribute(
+    "href",
+    "https://truststore.pki.rds.amazonaws.com/eu-west-2/eu-west-2-bundle.pem",
+  );
+  await rds.getByLabel("Database", { exact: true }).fill("shop");
+  await rds.getByLabel("Username", { exact: true }).fill("foundry");
+  await rds.getByLabel("Password", { exact: true }).fill("secret");
+  await rds.getByRole("button", { name: "Test connection" }).click();
+  await expect(rds.getByRole("alert")).toContainText("TLS verification failed");
+  // A Supabase host on the MySQL form asks for PostgreSQL.
+  await rds
+    .getByLabel("Host", { exact: true })
+    .fill("db.abcdefghijklmnopqrst.supabase.co");
+  await expect(
+    rds.getByRole("list", { name: "About this host" }),
+  ).toContainText(
+    "This is Supabase, which runs PostgreSQL: connect it as PostgreSQL.",
+  );
+  await page.keyboard.press("Escape");
+
+  // A link opens a service's form, as add=<kind> does a kind's.
+  await page.goto("/data?add=neon");
+  await expect(dialog(page)).toHaveAttribute("aria-label", "Neon");
+  await expect(dialog(page).locator(".connection-guide")).toContainText(
+    "turn Connection pooling off",
+  );
+});
+
 test("offers databases once the workspace upgrades to Foundry Pro", async ({
   page,
 }) => {
@@ -1180,6 +2015,10 @@ test("offers databases once the workspace upgrades to Foundry Pro", async ({
   await expect(postgres).toHaveAccessibleDescription(/Needs Foundry Pro/);
   await expect(
     dialog(page).getByRole("button", { name: "Amazon S3", exact: true }),
+  ).toHaveAccessibleDescription(/Needs Foundry Pro/);
+  // A hosted database's card is gated as its engine is.
+  await expect(
+    dialog(page).getByRole("button", { name: "Supabase", exact: true }),
   ).toHaveAccessibleDescription(/Needs Foundry Pro/);
   await postgres.click();
   const gate = dialog(page).getByRole("note");
@@ -2407,7 +3246,7 @@ test("opens a connector's form from a link to its workspace", async ({
 
   // A workspace the user isn't in switches nothing, and a kind Foundry
   // doesn't offer opens the picker.
-  await page.goto("/data?add=oracle&workspace=ws_globex");
+  await page.goto("/data?add=foxpro&workspace=ws_globex");
   await expect(page.locator(".hf-toast")).toContainText(
     "That link is for a workspace you aren’t a member of.",
   );
@@ -2415,7 +3254,7 @@ test("opens a connector's form from a link to its workspace", async ({
     "aria-label",
     "Where is your data?",
   );
-  await expect(page).toHaveURL(/\/data\?add=oracle$/);
+  await expect(page).toHaveURL(/\/data\?add=foxpro$/);
   await expect(
     page.getByRole("button", { name: "Workspace: Acme" }),
   ).toBeVisible();

@@ -50,6 +50,7 @@ import {
   documentStreams,
   hint,
   kinds,
+  mongoURI,
   prepare,
   s3Setup,
   slackAudiences,
@@ -625,6 +626,28 @@ export function queueEventSync(c: StoredConnector) {
 
 // ---------------------------------------------------------------- Connectors
 
+// The field of a kind's config that holds its secret, where a kept one goes
+// back in on an edit; apiKey for any other kind.
+const secretFields: Partial<Record<string, string>> = {
+  postgres: "password",
+  mysql: "password",
+  sqlserver: "password",
+  oracle: "password",
+  sap_hana: "password",
+  clickhouse: "password",
+  mongodb: "password",
+  github: "token",
+  notion: "token",
+  slack: "botToken",
+  google: "serviceAccountKey",
+  bigquery: "serviceAccountKey",
+  snowflake: "privateKey",
+  salesforce: "consumerSecret",
+  atlassian: "apiToken",
+  microsoft365: "clientSecret",
+  powerbi: "clientSecret",
+};
+
 // configToProto: the settings with every write-only field empty, and an API
 // source's fields, learned from its pieces (none for a test).
 function responseConfig(
@@ -715,6 +738,16 @@ function responseConfig(
         historyDays: settings.databuddy.historyDays || 0,
       },
     };
+  if ("powerbi" in settings)
+    return {
+      powerbi: {
+        tenantId: settings.powerbi.tenantId || "",
+        clientId: settings.powerbi.clientId || "",
+        clientSecret: "",
+        workspaces: settings.powerbi.workspaces || [],
+        tables: settings.powerbi.tables || [],
+      },
+    };
   if ("microsoft365" in settings)
     return {
       microsoft365: {
@@ -734,6 +767,69 @@ function responseConfig(
         eventDays: settings.google.eventDays || 0,
       },
     };
+  if ("oracle" in settings)
+    return {
+      oracle: {
+        password: "",
+        schemas: [],
+        tables: [],
+        disableTls: false,
+        ca: "",
+        serverCertDn: "",
+        cursorColumns: {},
+        ...settings.oracle,
+      },
+    };
+  if ("databricks" in settings) {
+    const d = settings.databricks;
+    // The auth oneof: only the member set is emitted, its secret empty.
+    return {
+      databricks: {
+        schemas: [],
+        tables: [],
+        cursorColumns: {},
+        ...d,
+        ...("oauth" in d
+          ? { oauth: { clientId: d.oauth.clientId || "", clientSecret: "" } }
+          : { token: { token: "" } }),
+      },
+    };
+  }
+  if ("sapHana" in settings)
+    return {
+      sapHana: {
+        password: "",
+        schemas: [],
+        tables: [],
+        disableTls: false,
+        ca: "",
+        cursorColumns: {},
+        ...settings.sapHana,
+      },
+    };
+  if ("clickhouse" in settings)
+    return {
+      clickhouse: {
+        password: "",
+        databases: [],
+        tables: [],
+        cursorColumns: {},
+        keyColumns: {},
+        ...settings.clickhouse,
+      },
+    };
+  if ("mongodb" in settings)
+    return {
+      mongodb: {
+        password: "",
+        databases: [],
+        tables: [],
+        cursorFields: {},
+        ca: "",
+        changeStreams: false,
+        ...settings.mongodb,
+      },
+    };
   if ("snowflake" in settings)
     return {
       snowflake: {
@@ -743,6 +839,33 @@ function responseConfig(
         tables: [],
         cursorColumns: {},
         ...settings.snowflake,
+      },
+    };
+  if ("redshift" in settings) {
+    const r = settings.redshift;
+    return {
+      redshift: {
+        host: r.host || "",
+        port: r.port || 0,
+        database: r.database || "",
+        schema: r.schema || "",
+        tables: r.tables || [],
+        cursorColumns: r.cursorColumns || {},
+        // The auth oneof: only the member set is emitted, without a password.
+        ...("role" in r
+          ? { role: { roleArn: r.role.roleArn || "" } }
+          : { password: { user: r.password.user || "", password: "" } }),
+      },
+    };
+  }
+  if ("bigquery" in settings)
+    return {
+      bigquery: {
+        serviceAccountKey: "",
+        datasets: [],
+        tables: [],
+        cursorColumns: {},
+        ...settings.bigquery,
       },
     };
   if ("s3" in settings) {
@@ -1306,9 +1429,11 @@ export const dataRoutes: MockRoute[] = [
           requiresPro: k.requiresPro,
           available: !k.requiresPro || isFoundryPro(req.params.workspaceId!),
           signIn: signInOffered(k.name),
-          // The setup oneof: set for s3 where role access is configured,
+          // The setup oneof: set for s3 (and redshift, whose roles trust
+          // the same principal) where role access is configured,
           // and for GitHub where it signs in.
-          ...(k.name === "s3" && s3Setup(req.params.workspaceId!)
+          ...((k.name === "s3" || k.name === "redshift") &&
+          s3Setup(req.params.workspaceId!)
             ? { s3: s3Setup(req.params.workspaceId!) }
             : {}),
           ...(k.name === "github" && signInOffered(k.name)
@@ -1432,8 +1557,12 @@ export const dataRoutes: MockRoute[] = [
       if (body.config !== undefined && body.config !== null) {
         // A blank credential keeps the stored one.
         const config = structuredClone(body.config) as Record<string, any>;
+        // protojson's field: sap_hana's is sapHana.
+        const key = c.kind.replace(/_([a-z])/g, (_, l: string) =>
+          l.toUpperCase(),
+        );
         const kind = Object.keys(config)[0];
-        if (kind && kind !== c.kind)
+        if (kind && kind !== key)
           return fail(
             "INVALID_ARGUMENT",
             "a connector's kind cannot change; create a new connector",
@@ -1522,51 +1651,53 @@ export const dataRoutes: MockRoute[] = [
           source = tested.source;
           discovery = tested.discovery;
         } else {
-          const part = config[c.kind] || (config[c.kind] = {});
+          const part = config[key] || (config[key] = {});
           let kept = false;
           // S3 keeps it only in key mode: a role stores no secret, so moving
           // to one drops the old key.
           if (c.kind === "s3") {
             if (part.keys && !part.keys.secretAccessKey)
               part.keys.secretAccessKey = c.source.secret;
+          } else if (c.kind === "redshift") {
+            // As S3: a role stores no password, so moving to one drops it.
+            kept = !!part.password && !part.password.password;
+            if (kept) part.password.password = c.source.secret;
+          } else if (c.kind === "databricks") {
+            // The secret sits in the auth the request chose: an OAuth
+            // secret or a token.
+            const auth = part.oauth || part.token,
+              field = part.oauth ? "clientSecret" : "token";
+            kept = !!auth && !auth[field];
+            if (kept) auth[field] = c.source.secret;
           } else {
-            const field =
-              c.kind === "postgres" ||
-              c.kind === "mysql" ||
-              c.kind === "sqlserver"
-                ? "password"
-                : c.kind === "github" || c.kind === "notion"
-                  ? "token"
-                  : c.kind === "slack"
-                    ? "botToken"
-                    : c.kind === "google"
-                      ? "serviceAccountKey"
-                      : c.kind === "snowflake"
-                        ? "privateKey"
-                        : c.kind === "salesforce"
-                          ? "consumerSecret"
-                          : c.kind === "atlassian"
-                            ? "apiToken"
-                            : c.kind === "microsoft365"
-                              ? "clientSecret"
-                              : "apiKey";
-            kept = !part[field];
+            const field = secretFields[c.kind] ?? "apiKey";
+            // A MongoDB password may come in its connection string.
+            kept =
+              !part[field] &&
+              !(
+                c.kind === "mongodb" &&
+                mongoURI(part.connectionString || "")?.password
+              );
             if (kept) part[field] = c.source.secret;
           }
           const tested = testSource(c.workspaceId, config);
           if ("status" in tested) return tested;
           // As the backend's connector.Targeted: a kept credential goes only
           // to the server it was entered for (a database's host, port, TLS
-          // and CA, PostHog's region and host, a Snowflake account,
+          // and CA (Oracle's certificate DN too), PostHog's region and host, a Snowflake account,
           // Salesforce's org and app, an Atlassian site, Microsoft 365's
-          // tenant and app).
+          // and Power BI's tenant and app, a Databricks workspace and who signs in to it, a MongoDB deployment's hosts and CA).
           const target = (settings: ConnectorConfig) => {
-            const s: Record<string, unknown> = Object.values(settings)[0] || {};
+            const s: Record<string, any> = Object.values(settings)[0] || {};
             return JSON.stringify([
+              s.workspaceUrl,
+              s.oauth?.clientId,
+              !!s.token,
               s.host,
               s.port,
               s.disableTls,
               s.ca,
+              s.serverCertDn,
               s.region,
               s.account,
               s.myDomain,
@@ -1574,6 +1705,9 @@ export const dataRoutes: MockRoute[] = [
               s.siteUrl,
               s.tenantId,
               s.clientId,
+              typeof s.connectionString === "string"
+                ? mongoURI(s.connectionString)?.hosts
+                : undefined,
             ]);
           };
           if (

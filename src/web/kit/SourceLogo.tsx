@@ -1,6 +1,10 @@
 import {
   Braces,
+  ChartColumnBig,
+  Cloud,
+  CloudCog,
   Database,
+  DatabaseZap,
   FileStack,
   FileUp,
   Globe2,
@@ -8,6 +12,8 @@ import {
   type LucideIcon,
   Waypoints,
   Server,
+  ServerCog,
+  Warehouse,
 } from "lucide-react";
 import type { Theme } from "../../shared/theme";
 import { useCurrentTheme } from "../shell/theme";
@@ -35,6 +41,10 @@ const logoFiles: Record<string, string> = {
   supabase: "supabase",
   sqlserver: "sqlserver",
   snowflake: "snowflake",
+  databricks: "databricks",
+  bigquery: "bigquery",
+  clickhouse: "clickhouse",
+  mongodb: "mongodb",
   salesforce: "salesforce",
   atlassian: "atlassian",
 };
@@ -65,10 +75,21 @@ const labels: Record<string, string> = {
   pipeline: "Pipeline output",
   sqlserver: "SQL Server",
   snowflake: "Snowflake",
+  databricks: "Databricks",
+  bigquery: "BigQuery",
+  clickhouse: "ClickHouse",
+  mongodb: "MongoDB",
   salesforce: "Salesforce",
   atlassian: "Atlassian",
   microsoft365: "Microsoft 365",
+  powerbi: "Power BI",
   sharepoint_server: "SharePoint Server",
+  oracle: "Oracle",
+  redshift: "Amazon Redshift",
+  sap_hana: "SAP HANA",
+  rds: "Amazon RDS and Aurora",
+  cloudsql: "Google Cloud SQL",
+  azure: "Azure Database",
 };
 // Kinds without a logo file draw these; Microsoft's marks aren't vendored
 // (its brand guidelines license them case by case).
@@ -80,9 +101,28 @@ const generic: Record<string, LucideIcon> = {
   api: Braces,
   pipeline: Workflow,
   microsoft365: FileStack,
+  // Nor is its Power BI mark (public/connectors/README.md): a column chart
+  // stands for the reports' models.
+  powerbi: ChartColumnBig,
   // Microsoft's SharePoint mark has no licence that lets Foundry draw it
   // (public/connectors/README.md), so a server stands for the farm.
   sharepoint_server: Server,
+  // Oracle licenses its logos to its partners only (public/connectors/README.md),
+  // so a database stands for it.
+  oracle: Database,
+  // Amazon's Redshift mark isn't vendored either (public/connectors/README.md):
+  // a warehouse stands for it.
+  redshift: Warehouse,
+  // SAP licenses its logo to partners only (public/connectors/README.md),
+  // so an in-memory database stands for SAP HANA.
+  sap_hana: DatabaseZap,
+  // Hosted databases whose marks aren't vendored (AWS's, Google Cloud's
+  // and Microsoft's trademark terms license them case by case): a
+  // generic icon each (public/connectors/README.md), RDS's a managed
+  // server, so it isn't SAP HANA's.
+  rds: ServerCog,
+  cloudsql: CloudCog,
+  azure: Cloud,
 };
 const aliases: Record<string, string> = {
   postgresql: "postgres",
@@ -94,6 +134,14 @@ const aliases: Record<string, string> = {
   "ingestion api": "api",
   "microsoft sql server": "sqlserver",
   mssql: "sqlserver",
+  "oracle database": "oracle",
+  redshift: "redshift",
+  hana: "sap_hana",
+  "sap hana cloud": "sap_hana",
+  "google bigquery": "bigquery",
+  "mongodb atlas": "mongodb",
+  mongo: "mongodb",
+  "power bi": "powerbi",
 };
 
 // Logos drawn for light backgrounds that have a variant for dark ones,
@@ -110,6 +158,7 @@ const darkLogos = new Set([
   "databuddy",
   "attio",
   "atlassian",
+  "clickhouse",
 ]);
 /** The URL of a logo file in public/connectors, in the page's theme. */
 const logoUrl = (file: string, theme: Theme) =>

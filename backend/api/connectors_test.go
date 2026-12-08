@@ -1148,7 +1148,7 @@ func TestFoundryConnectorSchedules(t *testing.T) {
 		}
 		for _, k := range resp.GetKinds() {
 			wantPlan, wantAvailable := "free", true
-			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake"}, k.GetKind()) {
+			if slices.Contains([]string{"postgres", "mysql", "s3", "sqlserver", "snowflake", "bigquery", "clickhouse", "mongodb", "oracle", "redshift", "databricks", "sap_hana"}, k.GetKind()) {
 				wantPlan, wantAvailable = "pro", false
 			}
 			if k.GetPlanCode() != wantPlan || k.GetAvailable() != wantAvailable || k.GetRequiresPro() != !wantAvailable {
@@ -1261,6 +1261,50 @@ func TestSQLServerConnectorConfig(t *testing.T) {
 	}
 }
 
+// A MongoDB connector's password comes out of its connection string, or its
+// password field, which wins, and is kept byte for byte; neither the stored
+// settings nor the config rebuilt from them hold it. Atlas's placeholder
+// left in the string is refused, and change_streams is Discover's alone.
+func TestMongoDBConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	config := func(m *foundryv1.MongoDBConnectorConfig) *foundryv1.ConnectorConfig {
+		return &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Mongodb{Mongodb: m}}
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, config(&foundryv1.MongoDBConnectorConfig{
+		ConnectionString: "mongodb+srv://reader: p%40ss @cluster0.abcde.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0",
+		Databases:        []string{"shop"}, Tables: []string{"shop.orders"}, CursorFields: map[string]string{"shop.orders": "updatedAt"},
+		ChangeStreams: true,
+	}))
+	if err != nil || kind.Name() != "mongodb" || kind.DisplayName() != "MongoDB" || secretless || src.Secret != " p@ss " ||
+		strings.Contains(string(src.Settings), "p@ss") {
+		t.Fatalf("source = (%v, %s, %q, %v, %v)", kind, src.Settings, src.Secret, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("mongodb", settings)
+	want := &foundryv1.MongoDBConnectorConfig{ConnectionString: "mongodb+srv://reader@cluster0.abcde.mongodb.net/", Databases: []string{"shop"},
+		Tables: []string{"shop.orders"}, CursorFields: map[string]string{"shop.orders": "updatedAt"}, SampleSize: 1000}
+	if err != nil || !proto.Equal(got.GetMongodb(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	// The password field wins over the string's.
+	if _, src, _, err := sourceFromProto(catalog, config(&foundryv1.MongoDBConnectorConfig{
+		ConnectionString: "mongodb://reader:old@db.example.com/", Password: "new"})); err != nil || src.Secret != "new" {
+		t.Fatalf("password field = (%q, %v)", src.Secret, err)
+	}
+	if _, _, _, err := sourceFromProto(catalog, config(&foundryv1.MongoDBConnectorConfig{
+		ConnectionString: "mongodb+srv://reader:<db_password>@cluster0.abcde.mongodb.net/"})); status.Code(err) != codes.InvalidArgument ||
+		!strings.Contains(status.Convert(err).Message(), "replace <db_password>") {
+		t.Fatalf("placeholder = %v", err)
+	}
+	stored, err := configToProto("mongodb", json.RawMessage(`{"uri":"mongodb://h:27017/","change_streams":true,"ca":"PEM","sample_size":200}`))
+	if err != nil || !stored.GetMongodb().GetChangeStreams() || stored.GetMongodb().GetCa() != "PEM" || stored.GetMongodb().GetSampleSize() != 200 {
+		t.Fatalf("stored = (%v, %v)", stored, err)
+	}
+}
+
 // A Snowflake connector stores its account, user, role, warehouse, scope
 // and cursor columns; its private key never comes back.
 func TestSnowflakeConnectorConfig(t *testing.T) {
@@ -1292,6 +1336,180 @@ func TestSnowflakeConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Settings: src.Settings, Secret: "not a key"}); err == nil {
 		t.Fatal("Prepare took a secret that is no private key")
+	}
+}
+
+// An Oracle connector stores its server, service, user, scope, TLS checks
+// and cursor columns, names folded as Oracle stores them; its password never
+// comes back, and another server's settings need it entered again.
+func TestOracleConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	in := &foundryv1.OracleConnectorConfig{
+		Host: " db.example.com ", Port: 2484, ServiceName: "ORCLPDB1", User: "foundry", Password: " s3cret ",
+		Schemas: []string{"sales"}, Tables: []string{"sales.orders"}, ServerCertDn: "CN=db.example.com,O=Acme",
+		CursorColumns: map[string]string{"sales.orders": "updated_at"},
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Oracle{Oracle: in}})
+	if err != nil || kind.Name() != "oracle" || kind.DisplayName() != "Oracle" || secretless || src.Secret != " s3cret " {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("oracle", settings)
+	want := &foundryv1.OracleConnectorConfig{
+		Host: "db.example.com", Port: 2484, ServiceName: "ORCLPDB1", User: "foundry",
+		Schemas: []string{"SALES"}, Tables: []string{"SALES.ORDERS"}, ServerCertDn: "CN=db.example.com,O=Acme",
+		CursorColumns: map[string]string{"SALES.ORDERS": "UPDATED_AT"},
+	}
+	if err != nil || !proto.Equal(got.GetOracle(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	other := proto.Clone(want).(*foundryv1.OracleConnectorConfig)
+	other.Host = "other.example.com"
+	_, moved, _, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Oracle{Oracle: other}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved.Secret = "x"
+	prepared, err := kind.Prepare(moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	targeted := kind.(connector.Targeted)
+	a, _ := targeted.Target(settings)
+	b, _ := targeted.Target(prepared)
+	if a == b {
+		t.Fatalf("another host has the same target %s", a)
+	}
+}
+
+// A Redshift connector stores its endpoint, database, schema, scope,
+// cursor columns and either its user or its role; the password, kept byte
+// for byte, never comes back, and a role has none.
+func TestRedshiftConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{},
+		connector.S3Options{RoleARN: "arn:aws:iam::111122223333:role/example-foundry-connector"}, connector.EventsOptions{})
+	in := &foundryv1.RedshiftConnectorConfig{
+		Host: "sales.c1abc2.us-west-2.redshift.amazonaws.com", Port: 5439, Database: "dev", Schema: "sales",
+		Tables: []string{"orders"}, CursorColumns: map[string]string{"orders": "updated_at"},
+		Auth: &foundryv1.RedshiftConnectorConfig_Password{Password: &foundryv1.RedshiftPasswordAuth{User: "foundry_reader", Password: " pw "}},
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Redshift{Redshift: in}})
+	if err != nil || kind.Name() != "redshift" || kind.DisplayName() != "Amazon Redshift" || secretless || src.Secret != " pw " {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("redshift", settings)
+	want := proto.Clone(in).(*foundryv1.RedshiftConnectorConfig)
+	want.GetPassword().Password = ""
+	if err != nil || !proto.Equal(got.GetRedshift(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if kind.Hint(src.Secret) != "password set" {
+		t.Fatal(kind.Hint(src.Secret))
+	}
+
+	role := proto.Clone(in).(*foundryv1.RedshiftConnectorConfig)
+	role.Auth = &foundryv1.RedshiftConnectorConfig_Role{Role: &foundryv1.RedshiftRoleAuth{RoleArn: "arn:aws:iam::222222222222:role/helix-foundry"}}
+	kind, src, secretless, err = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Redshift{Redshift: role}})
+	if err != nil || !secretless || src.Secret != "" {
+		t.Fatalf("source = (%s, %v, %v)", src.Settings, secretless, err)
+	}
+	if settings, err = kind.Prepare(src); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = configToProto("redshift", settings); err != nil || !proto.Equal(got.GetRedshift(), role) || kind.Hint("") != "IAM role" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	// The same server with another user keeps its target; another host moves it.
+	targeted := kind.(connector.Targeted)
+	a, _ := targeted.Target(settings)
+	moved := proto.Clone(in).(*foundryv1.RedshiftConnectorConfig)
+	moved.Host = "other.c1abc2.us-west-2.redshift.amazonaws.com"
+	_, src, _, _ = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Redshift{Redshift: moved}})
+	prepared, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := targeted.Target(prepared); a == b {
+		t.Fatal("another host has the same target")
+	}
+}
+
+// An SAP HANA connector stores its server, user, scope, TLS and cursor
+// columns, folded as SAP HANA folds names; its password never comes back,
+// and an edit to another server needs it entered again (Targeted).
+func TestSAPHanaConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	in := &foundryv1.SapHanaConnectorConfig{
+		Host: "abc.hana.prod-eu10.hanacloud.ondemand.com:443", User: "FOUNDRY", Password: " pass word ", Schemas: []string{"sales"},
+		Tables: []string{"sales.orders"}, CursorColumns: map[string]string{"sales.orders": "updated_at"},
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_SapHana{SapHana: in}})
+	if err != nil || kind.Name() != "sap_hana" || kind.DisplayName() != "SAP HANA" || secretless || src.Secret != " pass word " {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("sap_hana", settings)
+	want := &foundryv1.SapHanaConnectorConfig{Host: "abc.hana.prod-eu10.hanacloud.ondemand.com", Port: 443, User: "FOUNDRY", Schemas: []string{"SALES"},
+		Tables: []string{"SALES.ORDERS"}, CursorColumns: map[string]string{"SALES.ORDERS": "UPDATED_AT"}}
+	if err != nil || !proto.Equal(got.GetSapHana(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	targeted := kind.(connector.Targeted)
+	same, _ := targeted.Target(settings)
+	moved, _ := kind.Prepare(connector.Source{Settings: json.RawMessage(`{"host":"other.example.com","user":"FOUNDRY"}`), Secret: "x"})
+	other, _ := targeted.Target(moved)
+	if same == other {
+		t.Fatal("another server has the same target")
+	}
+	disabled := &foundryv1.SapHanaConnectorConfig{Host: "abc.hana.prod-eu10.hanacloud.ondemand.com", User: "U", Password: "x", DisableTls: true}
+	kind, src, _, err = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_SapHana{SapHana: disabled}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kind.Prepare(src); err == nil {
+		t.Fatal("Prepare took SAP HANA Cloud without TLS")
+	}
+}
+
+// A ClickHouse connector stores its server (a pasted URL read as its host,
+// port and TLS), user, scope, cursor and key columns; its password is kept
+// byte for byte and never comes back.
+func TestClickHouseConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	in := &foundryv1.ClickHouseConnectorConfig{
+		Host: "https://abc123.eu-west-1.aws.clickhouse.cloud:8443", User: "foundry_reader", Password: " s3cret ",
+		Databases: []string{"analytics"}, Tables: []string{"analytics.events"}, Ca: "",
+		CursorColumns: map[string]string{"analytics.events": "updated_at"},
+		KeyColumns:    map[string]*foundryv1.ClickHouseKeyColumns{"analytics.events": {Columns: []string{"id", "day"}}},
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Clickhouse{Clickhouse: in}})
+	if err != nil || kind.Name() != "clickhouse" || kind.DisplayName() != "ClickHouse" || secretless || src.Secret != " s3cret " {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("clickhouse", settings)
+	want := proto.Clone(in).(*foundryv1.ClickHouseConnectorConfig)
+	want.Password, want.Host, want.Port = "", "abc123.eu-west-1.aws.clickhouse.cloud", 8443
+	if err != nil || !proto.Equal(got.GetClickhouse(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	// No key columns come back as none, not an empty map.
+	bare, err := configToProto("clickhouse", json.RawMessage(`{"host":"ch.example.com","port":8123,"user":"u","disable_tls":true}`))
+	if err != nil || bare.GetClickhouse().GetKeyColumns() != nil || !bare.GetClickhouse().GetDisableTls() {
+		t.Fatalf("config = (%v, %v)", bare, err)
 	}
 }
 
@@ -1376,6 +1594,40 @@ func TestAtlassianConnectorConfig(t *testing.T) {
 // A Microsoft 365 connector stores its IDs, sites and OneDrive switch,
 // normalized; its client secret never comes back, and its target is the
 // tenant and app the secret is sent for.
+func TestPowerBIConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	const secret = "pBi8Q~0123456789abcdefghijklmnopqrstuv"
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Powerbi{
+		Powerbi: &foundryv1.PowerBIConnectorConfig{TenantId: "Contoso.onmicrosoft.com", ClientId: "00000000-0000-0000-0000-0000000000B1",
+			ClientSecret: " " + secret + "\n", Workspaces: []string{"https://app.powerbi.com/groups/AAAAAAAA-0000-0000-0000-000000000001/list"},
+			Tables: []string{"semantic_models"}}}})
+	if err != nil || kind.Name() != "powerbi" || kind.DisplayName() != "Power BI" || secretless || src.Secret != secret {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	want := `{"tenant_id":"contoso.onmicrosoft.com","client_id":"00000000-0000-0000-0000-0000000000b1",` +
+		`"workspaces":["aaaaaaaa-0000-0000-0000-000000000001"],"tables":["semantic_models"]}`
+	if err != nil || string(settings) != want || kind.Hint(src.Secret) != "pBi…" {
+		t.Fatalf("prepare = (%s, %v), hint = %q", settings, err, kind.Hint(src.Secret))
+	}
+	got, err := configToProto("powerbi", settings)
+	wantConfig := &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Powerbi{Powerbi: &foundryv1.PowerBIConnectorConfig{
+		TenantId: "contoso.onmicrosoft.com", ClientId: "00000000-0000-0000-0000-0000000000b1",
+		Workspaces: []string{"aaaaaaaa-0000-0000-0000-000000000001"}, Tables: []string{"semantic_models"}}}}
+	if err != nil || !proto.Equal(got, wantConfig) || got.GetPowerbi().GetClientSecret() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if target, err := kind.(connector.Targeted).Target(settings); err != nil || target != "contoso.onmicrosoft.com/00000000-0000-0000-0000-0000000000b1" {
+		t.Fatalf("target = %q, %v", target, err)
+	}
+	if floor := kind.(connector.IntervalFloor).MinInterval(src); floor != time.Hour {
+		t.Fatalf("floor = %s", floor)
+	}
+	if _, err := configToProto("powerbi", json.RawMessage(`{"workspaces":1}`)); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+}
+
 func TestMicrosoft365ConnectorConfig(t *testing.T) {
 	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
 	const secret = "abC8Q~0123456789abcdefghijklmnopqrstuv"
@@ -1419,5 +1671,95 @@ func TestMicrosoft365ConnectorConfig(t *testing.T) {
 	}
 	if _, err := kind.Prepare(connector.Source{Secret: "short", Settings: src.Settings}); err == nil {
 		t.Fatal("Prepare took a secret too short to be one")
+	}
+}
+
+// A Databricks connector stores its workspace's host, warehouse, scope,
+// cursor columns and, signed in as a service principal, its client ID; its
+// OAuth secret or personal access token never comes back. Signing in
+// another way, or as another principal, is another target, so the stored
+// secret isn't kept for it.
+func TestDatabricksConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	in := &foundryv1.DatabricksConnectorConfig{
+		WorkspaceUrl: "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com/?o=1", WarehouseId: "abcdef0123456789", Catalogs: []string{"main"},
+		Schemas: []string{"main.sales"}, Tables: []string{"main.sales.orders"}, CursorColumns: map[string]string{"main.sales.orders": "updated_at"},
+		Auth: &foundryv1.DatabricksConnectorConfig_Oauth{Oauth: &foundryv1.DatabricksOAuth{
+			ClientId: "6f1c2b0e-8d3a-4c5e-9f00-0123456789ab", ClientSecret: " dose0123456789abcdef0123456789abcdef\n"}},
+	}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Databricks{Databricks: in}})
+	if err != nil || kind.Name() != "databricks" || kind.DisplayName() != "Databricks" || secretless || src.Secret != "dose0123456789abcdef0123456789abcdef" {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := configToProto("databricks", settings)
+	want := proto.Clone(in).(*foundryv1.DatabricksConnectorConfig)
+	want.WorkspaceUrl, want.GetOauth().ClientSecret = "https://dbc-a1b2c3d4-e5f6.cloud.databricks.com", ""
+	if err != nil || !proto.Equal(got.GetDatabricks(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	oauth, _ := kind.(connector.Targeted).Target(settings)
+
+	in.Auth = &foundryv1.DatabricksConnectorConfig_Token{Token: &foundryv1.DatabricksTokenAuth{Token: "dapi-fake-test-token-0000"}}
+	kind, src, _, err = sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Databricks{Databricks: in}})
+	if err != nil || src.Secret != "dapi-fake-test-token-0000" {
+		t.Fatalf("source = (%s, %v)", src.Settings, err)
+	}
+	if settings, err = kind.Prepare(src); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := configToProto("databricks", settings); err != nil || got.GetDatabricks().GetToken() == nil || got.GetDatabricks().GetToken().GetToken() != "" {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if token, _ := kind.(connector.Targeted).Target(settings); token == oauth {
+		t.Fatalf("a token and a service principal share the target %q", token)
+	}
+
+	in.Auth = nil
+	if _, _, _, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Databricks{Databricks: in}}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a config without its sign-in = %v", err)
+	}
+}
+
+// A BigQuery connector stores its project (the key's when left empty), its
+// datasets, tables and cursor columns; its key never comes back.
+func TestBigQueryConnectorConfig(t *testing.T) {
+	catalog := connector.NewCatalog(connector.DefaultEndpoints(), connector.Guard{}, connector.S3Options{}, connector.EventsOptions{})
+	private, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := json.Marshal(map[string]string{
+		"type": "service_account", "project_id": "acme-analytics", "client_email": "foundry@acme-analytics.iam.gserviceaccount.com",
+		"private_key_id": "5c1e0d9f1a2b", "private_key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
+	})
+	in := &foundryv1.BigQueryConnectorConfig{ServiceAccountKey: "\n" + string(key) + " ", Datasets: []string{"sales"},
+		Tables: []string{"sales.orders"}, CursorColumns: map[string]string{"sales.orders": "updated_at"}}
+	kind, src, secretless, err := sourceFromProto(catalog, &foundryv1.ConnectorConfig{Kind: &foundryv1.ConnectorConfig_Bigquery{Bigquery: in}})
+	if err != nil || kind.Name() != "bigquery" || kind.DisplayName() != "BigQuery" || secretless || src.Secret != string(key) {
+		t.Fatalf("source = (%v, %s, %v, %v)", kind, src.Settings, secretless, err)
+	}
+	settings, err := kind.Prepare(src)
+	if err != nil || kind.Hint(src.Secret) != "foundry@acme-analytics.iam.gserviceaccount.com…1a2b" {
+		t.Fatalf("prepare = (%s, %v)", settings, err)
+	}
+	got, err := configToProto("bigquery", settings)
+	want := proto.Clone(in).(*foundryv1.BigQueryConnectorConfig)
+	want.ServiceAccountKey, want.Project = "", "acme-analytics"
+	if err != nil || !proto.Equal(got.GetBigquery(), want) {
+		t.Fatalf("config = (%v, %v)", got, err)
+	}
+	if _, err := configToProto("bigquery", json.RawMessage(`{"datasets":1}`)); err == nil {
+		t.Fatal("configToProto read malformed settings")
+	}
+	if _, err := kind.Prepare(connector.Source{Settings: src.Settings, Secret: "not a key"}); err == nil {
+		t.Fatal("Prepare took a secret that is no key")
 	}
 }
