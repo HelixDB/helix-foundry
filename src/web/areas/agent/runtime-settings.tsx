@@ -28,7 +28,10 @@ import {
   RUNTIMES,
   accountText,
   helperAccount,
+  parsePendingSwitch,
+  pendingSwitchKey,
   threadRuntime,
+  type PendingSwitch,
   type ThreadRuntime,
 } from "./model";
 import {
@@ -46,7 +49,8 @@ import {
 // own Codex setup, and the owner confirms it once). A subscription is saved
 // only once a helper running its CLI is online: chosen before, new threads
 // keep running where they do, and switch on the helper's first hello (until
-// then the page waits for it, and the choice can be cancelled), so a helper
+// then the page waits for it, and the choice can be cancelled; it is kept in
+// this browser, so the page coming back to it switches then), so a helper
 // that never starts leaves no thread unsendable. Then a one-time pairing code
 // with the command that spends it, then, once a helper paired, how to start it (pairing starts
 // nothing) until it runs, and the install's helpers: whether each runs,
@@ -91,17 +95,29 @@ type Pairing =
   | ({ kind: "code"; before: string[] } & FoundryAgentHostPairingResponse)
   | { kind: "paired"; hostId: string; name: string };
 
-/** A subscription chosen before any helper running it was online: what it saves once one is. */
-type Switch = { to: AgentHelperRuntime; confirmCodex: boolean };
-
 export function AssistantRuntimePanel() {
   const { id: ws, notify } = useWorkspace(),
     qc = useQueryClient();
   const [pairing, setPairing] = useState<Pairing>();
   const [choosing, setChoosing] = useState<AgentRuntime>();
   // A subscription chosen while no helper running it is online: saved on
-  // that helper's first hello.
-  const [switching, setSwitching] = useState<Switch>();
+  // that helper's first hello, and kept in this browser until then.
+  const [switching, setSwitching] = useState<PendingSwitch | undefined>(() => {
+    try {
+      return parsePendingSwitch(localStorage.getItem(pendingSwitchKey(ws)));
+    } catch {
+      return undefined;
+    }
+  });
+  useEffect(() => {
+    try {
+      if (switching)
+        localStorage.setItem(pendingSwitchKey(ws), JSON.stringify(switching));
+      else localStorage.removeItem(pendingSwitchKey(ws));
+    } catch {
+      // Not kept: the switch lasts while the page is open.
+    }
+  }, [ws, switching]);
   // Codex chosen the first time: what it runs with, to confirm.
   const [confirming, setConfirming] = useState(false);
   const query = useQuery({
@@ -127,10 +143,12 @@ export function AssistantRuntimePanel() {
       setChoosing(undefined);
     }
   };
-  // The switch's helper said hello: switch.
+  // The switch's helper said hello: switch. Already saved (another tab):
+  // nothing left to switch.
   useEffect(() => {
-    if (!switching || choosing || !(data?.online || []).includes(switching.to))
-      return;
+    if (!switching || choosing || !data) return;
+    if (data.runtime === switching.to) return setSwitching(undefined);
+    if (!(data.online || []).includes(switching.to)) return;
     setSwitching(undefined);
     void save(switching.to, switching.confirmCodex);
   }, [data, switching, choosing]);
@@ -356,9 +374,9 @@ function Helpers({
       {switching && (
         <div className="ag-pairing" role="status">
           <p className="ag-pairing-step">
-            New threads switch to {RUNTIMES[switching].on} once a helper running{" "}
-            {RUNTIMES[switching].cli} starts on your computer. Until then they
-            run on {RUNTIMES[runtime].on}.
+            New threads switch to {RUNTIMES[switching].on} once this page sees a
+            helper running {RUNTIMES[switching].cli} on your computer. Until
+            then they run on {RUNTIMES[runtime].on}.
             {where.state === "unpaired" && !pairing
               ? " Pair one, then start it."
               : ""}

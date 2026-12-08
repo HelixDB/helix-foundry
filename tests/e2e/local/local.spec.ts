@@ -1323,7 +1323,7 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
   await expect(claude).toBeFocused();
   await expect(
     panel.getByText(
-      "New threads switch to your Claude subscription once a helper running Claude Code starts on your computer. Until then they run on the workspace’s AI model. Pair one, then start it.",
+      "New threads switch to your Claude subscription once this page sees a helper running Claude Code on your computer. Until then they run on the workspace’s AI model. Pair one, then start it.",
     ),
   ).toBeVisible();
   await expect(
@@ -1367,6 +1367,15 @@ test("pairs a helper and runs new Founder threads on the owner's Claude subscrip
   await expect(panel.getByRole("figure", { name: "run command" })).toHaveText(
     /npx -y @helixdb\/foundry-agent-host@0\.1\.1 run/,
   );
+  // Left and come back to, the choice still waits for its helper: this
+  // browser keeps it.
+  await page.goto("/data");
+  await page.goto("/settings/ai");
+  await expect(claude).toBeChecked();
+  await expect(
+    panel.getByText("Waiting for Claude Code’s helper…"),
+  ).toBeVisible();
+  await expect(row).toContainText("Not started");
   const started = await fetch(`${MOCK}/__mock/agent-host/hello`, {
     method: "POST",
     body: JSON.stringify({ host_id: (await paired.json()).host_id }),
@@ -1496,7 +1505,7 @@ test("runs new Founder threads on the owner's Codex once they confirm what it ru
   await expect(terms).toBeVisible();
   await expect(
     panel.getByText(
-      /^New threads switch to your ChatGPT subscription once a helper running Codex starts on your computer\./,
+      /^New threads switch to your ChatGPT subscription once this page sees a helper running Codex on your computer\./,
     ),
   ).toBeVisible();
   await panel.getByRole("button", { name: "Keep Foundry’s AI model" }).click();

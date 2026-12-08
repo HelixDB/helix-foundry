@@ -2394,6 +2394,40 @@ const helperRuntimeOf = (x: unknown): AgentHelperRuntime | undefined =>
   x === "claude_code" || x === "codex" ? x : undefined;
 
 /**
+ * A subscription chosen in Settings › AI models before any helper running it
+ * was online: saved on that helper's first hello, with whether the owner
+ * confirmed what Codex runs with. Kept per workspace in this browser's
+ * localStorage under `pendingSwitchKey`, so leaving or reloading the page
+ * keeps it until it is saved or cancelled.
+ */
+export type PendingSwitch = { to: AgentHelperRuntime; confirmCodex: boolean };
+
+export const pendingSwitchKey = (workspace: string) =>
+  `foundry.agent.switch.v1:${workspace}`;
+
+/**
+ * A kept switch, read without trust: anything but a helper's runtime is none.
+ *
+ * @example
+ * parsePendingSwitch('{"to":"codex","confirmCodex":true}'); // { to: "codex", confirmCodex: true }
+ * parsePendingSwitch('{"to":"api"}'); // undefined
+ * parsePendingSwitch("not json"); // undefined
+ */
+export function parsePendingSwitch(
+  raw: string | null,
+): PendingSwitch | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw ?? "");
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(value)) return undefined;
+  const to = helperRuntimeOf(value.to);
+  return to && { to, confirmCodex: value.confirmCodex === true };
+}
+
+/**
  * The helper's package, as the backend's agent.PairCommand pins it: the
  * command that runs it, and the one that keeps it running at every login.
  */

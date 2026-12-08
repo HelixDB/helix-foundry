@@ -279,7 +279,7 @@ List credentials with `GET /v1/workspaces/WORKSPACE_ID/service-credentials`. Rev
 
 Foundry's Assistant runs on the install's AI provider. It can instead run on the Claude Code or Codex you're signed in to on this computer, counting against your own Claude or ChatGPT plan's limits instead of the install's provider: a small helper, outside Docker (your CLIs' logins are this computer's), takes each turn and drives your own `claude` or `codex app-server`, with a token for that turn alone.
 
-1. In Foundry, Settings › AI models, choose your Claude subscription or your ChatGPT subscription (Codex). Codex runs with your own Codex setup (its MCP servers and plugins), so choosing it the first time says what it runs with, and you confirm that once. Then Pair a helper shows a one-time code, good for ten minutes, and the command that pairs a helper with it:
+1. In Foundry, Settings › AI models, choose your Claude subscription or your ChatGPT subscription (Codex). Codex runs with your own Codex setup (its MCP servers and plugins), so choosing it the first time says what it runs with, and you confirm that once. The choice applies once the page sees a helper running that CLI, on its first hello (this browser keeps the choice if you leave the page; come back to it to apply it); until then new threads run on the install's provider. Pair a helper shows a one-time code, good for ten minutes, and the command that pairs a helper with it:
 
    ```sh
    npx -y @helixdb/foundry-agent-host@0.1.1 pair hxp_…
@@ -288,7 +288,7 @@ Foundry's Assistant runs on the install's AI provider. It can instead run on the
    Run it here, with Node 24 and Claude Code (`claude`, then `/login`) or Codex 0.169.0 or later (`codex login`, with ChatGPT) installed and signed in. The helper keeps its token in `~/.config/helix-foundry/agent-host.json`, readable by you alone; Foundry keeps only its hash.
 
 2. `npx -y @helixdb/foundry-agent-host@0.1.1 install` keeps it running, now and at every login (a launchd agent on macOS, a systemd user unit on Linux), or `… run` runs it in a terminal. `… doctor` says what stands in the way.
-3. New threads of that workspace run on that CLI from then on; a thread keeps where it started. While no helper has called Foundry for 30 seconds, or its Codex is older than 0.169.0, the Assistant says so instead of sending.
+3. New threads of that workspace run on that CLI from then on; a thread keeps where it started while its helper runs. While no helper has called Foundry for 30 seconds, or its Codex is older than 0.169.0, the Assistant says so instead of sending, and offers to run new threads on the install's provider in one click: once they do, a thread whose helper isn't running goes on there too, from its next message, and leaves its CLI session behind.
 
 Claude Code can call nothing but Foundry's tools. Codex runs with your own setup, its shell, sub-agents, web search and image viewer off, read-only, and the helper declines every command or file change it asks for, and any tool call of your servers that asks for approval; one that doesn't ask can run. A managed Codex configuration that turns any of that back on stops its turns. [The helper's README](../agent-host/README.md#codex) says exactly what holds, and how it was tested.
 

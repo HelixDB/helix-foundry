@@ -18,6 +18,8 @@ import {
   madeDashboard,
   pageContext,
   parseAgentEvent,
+  parsePendingSwitch,
+  pendingSwitchKey,
   planName,
   promptHeight,
   payloadText,
@@ -1931,5 +1933,38 @@ describe("promptHeight", () => {
   });
   it("takes one row as both bounds", () => {
     expect(at(500, 1, 1)).toEqual({ height: 36, scrolls: true });
+  });
+});
+
+describe("a pending switch to a subscription", () => {
+  it("is kept per workspace", () => {
+    expect(pendingSwitchKey("ws-1")).toBe("foundry.agent.switch.v1:ws-1");
+  });
+  it("reads a helper's runtime, with whether Codex was confirmed", () => {
+    expect(parsePendingSwitch('{"to":"claude_code"}')).toEqual({
+      to: "claude_code",
+      confirmCodex: false,
+    });
+    expect(parsePendingSwitch('{"to":"codex","confirmCodex":true}')).toEqual({
+      to: "codex",
+      confirmCodex: true,
+    });
+    expect(
+      parsePendingSwitch('{"to":"codex","confirmCodex":"yes"}')?.confirmCodex,
+    ).toBe(false);
+  });
+  it("reads anything else as none", () => {
+    for (const raw of [
+      null,
+      "",
+      "not json",
+      "[]",
+      "null",
+      '"codex"',
+      '{"to":"api"}',
+      '{"to":"gpt"}',
+      "{}",
+    ])
+      expect(parsePendingSwitch(raw)).toBeUndefined();
   });
 });
