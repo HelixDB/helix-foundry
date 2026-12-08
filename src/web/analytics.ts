@@ -303,6 +303,9 @@ export type AnalyticsEvents = {
   };
   question_refused: { reason: Refusal };
   question_cancelled: undefined;
+  // A person graded an answer 1 (poor) to 5 (excellent), with a note or
+  // not (never its text); a new grade of the same answer replaces it.
+  answer_rated: { rating: number; note: boolean };
   // A suggested question asked with one click once a load is ready (the
   // setup's Explore or ask step, the current load's page, a first draft's
   // generation page once its load is ready, or Founder's new chat while the

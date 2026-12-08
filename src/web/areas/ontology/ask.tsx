@@ -52,6 +52,7 @@ import {
 import { sentence } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
+import { AnswerRating } from "./answer-rating";
 import { trackEvent } from "../../analytics";
 import { connectorsQuery } from "../data/data-api";
 import {
@@ -947,7 +948,7 @@ export function QuestionCard({
     ]),
   );
   const ran = new Map([...records].map(([e, r]) => [e, r.query]));
-  const known = knownOf(steps, citations, named);
+  const known = knownOf(steps, citations, named, naming);
   // Closed, the trace says how long the question worked once it ended, and
   // the step it is on while it runs. Shown inline without what was asked
   // (`asked` false: a one-click ask on Founder's new chat), it says what it
@@ -1540,7 +1541,7 @@ function Answer({
                     ontologyId={ctx.ontologyId}
                     questionId={q.id}
                     evidenceId={visual.evidence_id}
-                    title={visualPlan(d.output, d.query, visual).title}
+                    title={visualPlan(d.output, d.query, visual, naming).title}
                   />
                 }
               />
@@ -1554,6 +1555,7 @@ function Answer({
           took={answeredIn(q.startedAt, q.finishedAt)}
         />
       )}
+      {!embedded && <AnswerRating ontologyId={ctx.ontologyId} q={q} />}
     </section>
   );
 }

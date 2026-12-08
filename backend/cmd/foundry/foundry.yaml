@@ -138,6 +138,9 @@ foundry:
     max_usd: 0.5
     max_steps: 20
     max_wall_secs: 299
+    # The reads one question makes before it must answer with what it has:
+    # an agent that keeps reading a large load runs out of time instead.
+    max_reads: 12
     # Each read of a question: 150 s and 1,000,000 matches, so a read over
     # one type of a 500,000-entity load answers (50,000 orders of a
     # 300,000-order load took 6 to 8 s), where the agent's own 5 s and 20,000

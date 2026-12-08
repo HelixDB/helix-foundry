@@ -8,6 +8,7 @@ import {
   NO_NAMING,
   displayProp,
   isInternal,
+  keyText,
   nameRank,
   namingKeys,
   namingOf,
@@ -139,6 +140,48 @@ describe("readable", () => {
       name: "42",
       by: "names",
     });
+  });
+
+  it("skips a names value with no letter or digit for the next names prop, then the key", () => {
+    const placeholders: Naming = {
+      ...NO_NAMING,
+      version: "v",
+      types: new Map([
+        [
+          "Company",
+          {
+            name: "Company",
+            props: [],
+            key: ["code"],
+            names: ["short_name", "legal_name"],
+          },
+        ],
+        ["Tag", { name: "Tag", props: [], key: [], names: [] }],
+      ]),
+    };
+    const read = (props: Record<string, unknown>) =>
+      readable(placeholders, "Company", props, 9);
+    expect(
+      read({ code: "AC-1", short_name: ".", legal_name: "Acme Ltd" }),
+    ).toMatchObject({
+      name: "Acme Ltd",
+      by: "names",
+    });
+    expect(
+      read({ code: "AC-1", short_name: "..", legal_name: " - " }),
+    ).toMatchObject({
+      name: "AC-1",
+      by: "key",
+    });
+    expect(read({ code: "…", short_name: "." })).toMatchObject({
+      name: "#9",
+      by: "id",
+    });
+    // A name made of letters or digits anywhere keeps its punctuation.
+    expect(read({ short_name: "St. Louis" }).name).toBe("St. Louis");
+    expect(read({ short_name: "Ω." }).name).toBe("Ω.");
+    // A type known by its name skips a placeholder stored name too.
+    expect(readable(placeholders, "Tag", { name: ".." }, 3).name).toBe("#3");
   });
 
   it("falls back to the key props, joined", () => {
@@ -673,5 +716,34 @@ describe("normalizeName", () => {
       expect(normalizeName(normalizeName(name))).toBe(normalizeName(name));
       expect(normName(name)).toBe(normalizeName(name));
     }
+  });
+});
+
+describe("keyText", () => {
+  it("reads a key's tagged values in words", () => {
+    expect(keyText("sAA 100|d2026-03-14")).toBe("AA 100 · 2026-03-14");
+    expect(keyText("i42|t2026-03-14T08:30:00Z")).toBe(
+      "42 · 2026-03-14T08:30:00Z",
+    );
+    expect(keyText("i-7")).toBe("-7");
+    // Escapes in a string: a separator, a backslash and a control character.
+    expect(keyText("sa\\|b\\\\c\\u{1f}|sx")).toBe("a|b\\c\u001f · x");
+  });
+
+  it("is nothing for what no key encodes", () => {
+    for (const bad of [
+      "",
+      "x1",
+      "s",
+      "sa|",
+      "|sa",
+      "sa\\q",
+      "i4.2",
+      "i007",
+      "d2026-3-14",
+      "t2026-03-14",
+      "ord 0002",
+    ])
+      expect(keyText(bad), bad).toBe(undefined);
   });
 });

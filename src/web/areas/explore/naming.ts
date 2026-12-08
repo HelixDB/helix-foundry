@@ -113,13 +113,53 @@ export type Readable = {
 /** A node's short id, for a node with nothing better to show. */
 export const shortId = (dbId: number) => `#${dbId}`;
 
-// A value as name text: trimmed strings and numbers; anything else is none.
-const text = (v: unknown) =>
-  typeof v === "string"
-    ? v.replace(/\s+/g, " ").trim()
-    : typeof v === "number" && Number.isFinite(v)
-      ? String(v)
-      : "";
+// A value as name text: trimmed strings and numbers; anything else, and a
+// placeholder with no letter or digit ("." or ".."), is none.
+const text = (v: unknown) => {
+  const t =
+    typeof v === "string"
+      ? v.replace(/\s+/g, " ").trim()
+      : typeof v === "number" && Number.isFinite(v)
+        ? String(v)
+        : "";
+  return /[\p{L}\p{N}]/u.test(t) ? t : "";
+};
+
+// One tagged value of a key and the separator after it, and a whole key.
+const KEY_PART = String.raw`([sidt])((?:\\[\\|]|\\u\{[\da-f]+\}|[^\\|])*)`;
+const KEY_VALUE = new RegExp(`${KEY_PART}(?:\\||$)`, "g");
+const KEY = new RegExp(`^${KEY_PART}(?:\\|${KEY_PART})*$`);
+// A key's integers, dates and datetimes are canonical.
+const KEY_CANONICAL = {
+  i: /^-?(?:0|[1-9]\d*)$/,
+  d: /^\d{4}-\d{2}-\d{2}$/,
+  t: /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/,
+};
+
+/**
+ * A keyed entity's id (the engine's key encoding, schema::Key: each value
+ * tagged `s`tring, `i`nteger, `d`ate or date`t`ime, `|` between them, `\`
+ * escaping `\`, `|` and control characters in a string) as its values in
+ * words, joined by " · "; undefined for anything that isn't one.
+ *
+ * @example
+ * keyText("sAA 100|d2026-03-14"); // "AA 100 · 2026-03-14"
+ * keyText("sa\\|b|i42"); // "a|b · 42"
+ * keyText("ord 0002"); // undefined
+ */
+export function keyText(id: string): string | undefined {
+  if (!KEY.test(id)) return undefined;
+  const values = [...id.matchAll(KEY_VALUE)].map(([, tag, raw]) =>
+    tag === "s"
+      ? raw!.replace(/\\(?:([\\|])|u\{([\da-f]+)\})/g, (_, c, hex) =>
+          c ? c : String.fromCodePoint(parseInt(hex, 16)),
+        )
+      : KEY_CANONICAL[tag as "i" | "d" | "t"].test(raw!)
+        ? raw!
+        : undefined,
+  );
+  return values.every((v) => v) ? values.join(" · ") : undefined;
+}
 
 /**
  * Whether a value identifies rather than names: a bare number, a UUID or

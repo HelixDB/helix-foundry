@@ -272,7 +272,7 @@ func TestAHelpersTurnRunsAsTheWorkersDo(t *testing.T) {
 }
 
 func TestFounderIsToldWhatItRunsAtOnce(t *testing.T) {
-	assert.Equal(t, "assistant-24", PromptVersion)
+	assert.Equal(t, "assistant-25", PromptVersion)
 	assert.True(t, strings.HasPrefix(systemPrompt, "You are Founder in Helix Foundry"))
 	assert.NotContains(t, systemPrompt, "Assistant", "it names itself Founder")
 	assert.Contains(t, systemPrompt, "You change nothing yourself, with one exception: a new dashboard the person asked for")
@@ -316,7 +316,7 @@ func TestFounderOffersTheFixForAnOntologyGap(t *testing.T) {
 // Founder's voice, as the voice eval (voice_eval_test.go) measures it: the
 // rules its checks count, so a change to them is a change of both.
 func TestFounderIsToldHowItSounds(t *testing.T) {
-	assert.Equal(t, "assistant-24", PromptVersion)
+	assert.Equal(t, "assistant-25", PromptVersion)
 	for _, rule := range []string{
 		"direct, dry, terse, never sycophantic",
 		"Most replies are one to three sentences",

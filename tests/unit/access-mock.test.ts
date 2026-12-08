@@ -193,6 +193,7 @@ describe("mock source grants", () => {
       `GET ${F}/ontologies/{ontologyId}/questions/{id}`,
       `GET ${F}/ontologies/{ontologyId}/questions/{id}/events`,
       `POST ${F}/ontologies/{ontologyId}/questions/{id}:cancel`,
+      `POST ${F}/ontologies/{ontologyId}/questions/{id}:rate`,
       `GET ${F}/documents`,
       `GET ${F}/documents/{id}:content`,
       `GET ${F}/ontologies/{ontologyId}/documents`,

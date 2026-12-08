@@ -221,6 +221,36 @@ func TestLimitsFromEnvironment(t *testing.T) {
 	}
 }
 
+// An install sets a question's reads and steps with HELIX_ variables, and
+// the compose file passes each one empty when local/.env leaves it out, which
+// keeps foundry.yaml's value; a cap of 0 stops the install before it starts.
+func TestAskCapsFromEnvironment(t *testing.T) {
+	secrets(t)
+	for _, k := range []string{"MAX_READS", "MAX_STEPS", "READ_SCAN_ENTITIES"} {
+		t.Setenv("HELIX_FOUNDRY__ASK__"+k, "")
+	}
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := cfg.Foundry.Ask; a.MaxReads != 12 || a.MaxSteps != 20 || a.ReadScanEntities != 1_000_000 {
+		t.Fatalf("foundry.ask max_reads %d, max_steps %d, read_scan_entities %d", a.MaxReads, a.MaxSteps, a.ReadScanEntities)
+	}
+	t.Setenv("HELIX_FOUNDRY__ASK__MAX_READS", "30")
+	t.Setenv("HELIX_FOUNDRY__ASK__MAX_STEPS", "40")
+	t.Setenv("HELIX_FOUNDRY__ASK__READ_SCAN_ENTITIES", "500000")
+	if cfg, err = load("foundry.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	if a := cfg.Foundry.Ask; a.MaxReads != 30 || a.MaxSteps != 40 || a.ReadScanEntities != 500_000 {
+		t.Fatalf("foundry.ask max_reads %d, max_steps %d, read_scan_entities %d", a.MaxReads, a.MaxSteps, a.ReadScanEntities)
+	}
+	t.Setenv("HELIX_FOUNDRY__ASK__MAX_READS", "0")
+	if _, err := load("foundry.yaml"); err == nil || !strings.Contains(err.Error(), "max_reads must be positive") {
+		t.Fatalf("load = %v", err)
+	}
+}
+
 // An install's own default model provider comes from the compose file's
 // FOUNDRY_AI_* variables, any of them empty when unset; the ai package
 // checks it as the process starts.

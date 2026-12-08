@@ -757,3 +757,59 @@ func TestFoundryQuestionLists(t *testing.T) {
 		assert.Empty(t, none)
 	})
 }
+
+func TestFoundryQuestionRatings(t *testing.T) {
+	ctx := context.Background()
+	f := newQuestionFixture(t, "RT")
+	first, second := f.ask(t, 1, ""), f.ask(t, 2, "")
+	grade := func(n int32) model.QuestionGrade {
+		g, err := model.NewQuestionGrade(n)
+		require.NoError(t, err)
+		return g
+	}
+	ada, alan := "user-ada-"+f.tag, "user-alan-"+f.tag
+
+	none, err := f.db.ListFoundryQuestionRatings(ctx, ada, []string{first, second})
+	require.NoError(t, err)
+	assert.Empty(t, none)
+
+	before := time.Now().Add(-time.Second)
+	rated, err := f.db.RateFoundryQuestion(ctx, model.FoundryQuestionRating{QuestionID: first, UserID: ada, Grade: grade(2), Note: "wrong total"})
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), rated.Grade.Int())
+	assert.Equal(t, "wrong total", rated.Note)
+	assert.True(t, rated.RatedAt.After(before), rated.RatedAt)
+
+	// Rating again replaces the person's rating, a note left out included.
+	again, err := f.db.RateFoundryQuestion(ctx, model.FoundryQuestionRating{QuestionID: first, UserID: ada, Grade: grade(5)})
+	require.NoError(t, err)
+	assert.Equal(t, int32(5), again.Grade.Int())
+	assert.Empty(t, again.Note)
+	assert.False(t, again.RatedAt.Before(rated.RatedAt))
+
+	// Another person's rating is theirs alone.
+	_, err = f.db.RateFoundryQuestion(ctx, model.FoundryQuestionRating{QuestionID: first, UserID: alan, Grade: grade(1)})
+	require.NoError(t, err)
+	mine, err := f.db.ListFoundryQuestionRatings(ctx, ada, []string{first, second, "nope"})
+	require.NoError(t, err)
+	require.Len(t, mine, 1)
+	assert.Equal(t, int32(5), mine[first].Grade.Int())
+	theirs, err := f.db.ListFoundryQuestionRatings(ctx, alan, []string{first})
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), theirs[first].Grade.Int())
+	var count int
+	require.NoError(t, testDB.QueryRow(`SELECT COUNT(*) FROM foundry_question_ratings WHERE question_id=?`, first).Scan(&count))
+	assert.Equal(t, 2, count)
+
+	// Nothing to look up is nothing found, and a rating without a grade or person is refused.
+	empty, err := f.db.ListFoundryQuestionRatings(ctx, ada, nil)
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+	_, err = f.db.RateFoundryQuestion(ctx, model.FoundryQuestionRating{QuestionID: second, UserID: ada})
+	assert.Error(t, err)
+	_, err = f.db.RateFoundryQuestion(ctx, model.FoundryQuestionRating{QuestionID: second, Grade: grade(3)})
+	assert.Error(t, err)
+	// The table refuses a grade out of range, whoever writes it.
+	_, err = testDB.Exec(`INSERT INTO foundry_question_ratings (question_id, user_id, rating) VALUES (?, ?, 6)`, second, ada)
+	assert.Error(t, err)
+}

@@ -525,7 +525,7 @@ button.ak-call-head:hover {
   transform: rotate(90deg);
 }
 .ak-step-mark {
-  color: var(--hf-faint);
+  color: var(--hf-muted);
 }
 .ak-call.is-done .ak-step-mark {
   color: var(--hf-accent-text);
@@ -619,7 +619,7 @@ button.ak-call-head:hover {
   list-style: disc;
 }
 .ak-answer > ul ::marker {
-  color: var(--hf-faint);
+  color: var(--hf-muted);
 }
 /* The day the answer is as of, small, over its words. */
 .ak-answer-asof {
@@ -692,7 +692,7 @@ button.ak-card:hover {
 }
 .ak-card-n {
   flex: none;
-  color: var(--hf-faint);
+  color: var(--hf-muted);
   font-size: var(--hf-text-xs);
   font-variant-numeric: tabular-nums;
 }
@@ -813,6 +813,49 @@ button.ak-card:hover {
   color: var(--hf-muted);
   font-size: var(--hf-text-sm);
 }
+/* Under the foot: the reader's grade of the answer, 1 to 5, and a note. */
+.ak-rate {
+  display: grid;
+  gap: var(--hf-space-1);
+  margin-top: var(--hf-space-1);
+}
+.ak-rate-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--hf-space-1);
+}
+.ak-rate-label {
+  color: var(--hf-muted);
+  font-size: var(--hf-text-sm);
+}
+.ak-rate-stars {
+  display: flex;
+}
+.ak-rate-star {
+  color: var(--hf-muted);
+}
+.ak-rate-star.is-on {
+  color: var(--hf-warning);
+}
+.ak-rate-star.is-on svg {
+  fill: currentColor;
+}
+.ak-rate-note {
+  margin: 0;
+  color: var(--hf-text-2);
+  font-size: var(--hf-text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ak-rate-form .hf-field {
+  margin-top: 0;
+}
+.ak-rate-actions {
+  display: flex;
+  gap: var(--hf-space-1);
+  margin-top: var(--hf-space-1);
+}
 /* A query step's Output: its result as a table or chart (ask-visual.css). */
 .ak-step-result > .ak-visual,
 .ak-step-result > .hf-skeleton {
@@ -894,7 +937,7 @@ button.ak-card:hover {
 .ak-suggestion > svg {
   flex: none;
   margin-top: 2px;
-  color: var(--hf-faint);
+  color: var(--hf-muted);
 }
 .ak-suggestion:hover:not(:disabled) {
   border-color: var(--hf-border-strong);

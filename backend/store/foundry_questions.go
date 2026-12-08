@@ -502,6 +502,59 @@ WHERE id=?`, id); err != nil {
 	return out, err
 }
 
+// RateFoundryQuestion stores r, replacing the rating its person gave the
+// question before, and returns it as stored. The caller checked that the
+// question is one the person may see and that its answer is rateable.
+func (s *mysqlDB) RateFoundryQuestion(ctx context.Context, r model.FoundryQuestionRating) (model.FoundryQuestionRating, error) {
+	if r.QuestionID == "" || r.UserID == "" || r.Grade == (model.QuestionGrade{}) {
+		return model.FoundryQuestionRating{}, fmt.Errorf("a question rating needs its question, person and grade")
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO foundry_question_ratings (question_id, user_id, rating, note)
+VALUES (?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE rating=VALUES(rating), note=VALUES(note), updated_at=NOW(6)`,
+		r.QuestionID, r.UserID, r.Grade.Int(), nullString(r.Note)); err != nil {
+		return model.FoundryQuestionRating{}, err
+	}
+	stored, err := s.ListFoundryQuestionRatings(ctx, r.UserID, []string{r.QuestionID})
+	if err != nil {
+		return model.FoundryQuestionRating{}, err
+	}
+	return stored[r.QuestionID], nil
+}
+
+// ListFoundryQuestionRatings returns userID's ratings of the questions
+// questionIDs names, by question ID; a question they haven't rated is absent.
+func (s *mysqlDB) ListFoundryQuestionRatings(ctx context.Context, userID string, questionIDs []string) (map[string]model.FoundryQuestionRating, error) {
+	out := map[string]model.FoundryQuestionRating{}
+	if userID == "" || len(questionIDs) == 0 {
+		return out, nil
+	}
+	args := []any{userID}
+	for _, id := range questionIDs {
+		args = append(args, id)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT question_id, rating, note, updated_at FROM foundry_question_ratings
+WHERE user_id=? AND question_id IN (?`+strings.Repeat(", ?", len(questionIDs)-1)+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		r := model.FoundryQuestionRating{UserID: userID}
+		var rating int32
+		var note sql.NullString
+		if err := rows.Scan(&r.QuestionID, &rating, &note, &r.RatedAt); err != nil {
+			return nil, err
+		}
+		if r.Grade, err = model.NewQuestionGrade(rating); err != nil {
+			return nil, fmt.Errorf("question %s: %w", r.QuestionID, err)
+		}
+		r.Note = note.String
+		out[r.QuestionID] = r
+	}
+	return out, rows.Err()
+}
+
 func (s *mysqlDB) queryFoundryQuestions(ctx context.Context, query string, args ...any) ([]*model.FoundryQuestion, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {

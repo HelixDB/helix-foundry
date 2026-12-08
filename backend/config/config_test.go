@@ -339,13 +339,18 @@ func ExampleGraphConfig_MonthBudget() {
 	// Output: 2026-10-01T00:00:00Z 50000000 40000000
 }
 
-// A question runs under $0.50, 20 model calls and 240 s unless a deployment says
+// A question runs under $0.50, 20 model calls, 12 reads and 240 s unless a deployment says
 // otherwise, and its attempt allows AskReadyWait for the sidecar, then
 // outlasts the agent's wall-time cap by AskAttemptMargin, whatever the cap.
 func TestFoundryAskDefaults(t *testing.T) {
 	a := Defaults().Foundry.Ask
-	if a.MaxMicros() != 500_000 || a.MaxSteps != 20 || a.MaxWallSecs != 240 {
-		t.Fatalf("default foundry.ask caps = $%v, %d steps, %ds", a.MaxUSD, a.MaxSteps, a.MaxWallSecs)
+	if a.MaxMicros() != 500_000 || a.MaxSteps != 20 || a.MaxWallSecs != 240 || a.MaxReads != 12 {
+		t.Fatalf("default foundry.ask caps = $%v, %d steps, %ds, %d reads", a.MaxUSD, a.MaxSteps, a.MaxWallSecs, a.MaxReads)
+	}
+	bad := Defaults()
+	bad.Foundry.Ask.MaxReads = 0
+	if err := bad.Foundry.Ask.validate(); err == nil || !strings.Contains(err.Error(), "max_reads must be positive") {
+		t.Fatalf("no reads: %v", err)
 	}
 	for _, wall := range []int{1, 120, 240, AskWallSecsLimit - 1} {
 		a.MaxWallSecs = wall
