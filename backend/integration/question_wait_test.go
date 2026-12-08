@@ -74,6 +74,31 @@ func TestQuestionWaitOutlastsTheHostsWait(t *testing.T) {
 	assert.Contains(t, described[toolFoundryGetQuestion], "waiting up to 6 minutes for it to finish")
 }
 
+// WaitDeadline ends a wait waitDeadlineMargin before it, as a deadline on the call's context does,
+// whichever comes first: the in-process Assistant's client deadline never reaches the server.
+func TestWaitDeadlineEndsAQuestionsWait(t *testing.T) {
+	polls := []time.Duration{10 * time.Millisecond}
+	b := &slowQuestionBackend{answeredAt: 1 << 30}
+	began := time.Now()
+	result, err := questionSession(t, &Service{Foundry: b, QuestionWait: time.Minute, Polls: polls, WaitDeadline: began.Add(waitDeadlineMargin + 300*time.Millisecond)}).
+		CallTool(context.Background(), &mcp.CallToolParams{Name: toolFoundryAsk, Arguments: askArgs})
+	took := time.Since(began)
+	require.NoError(t, err)
+	require.False(t, result.IsError, result.Content)
+	assert.Equal(t, "running", result.StructuredContent.(map[string]any)["status"])
+	assert.Equal(t, "question-1", result.StructuredContent.(map[string]any)["id"], "it answers with the question's ID")
+	assert.Less(t, took, time.Second+waitDeadlineMargin)
+	assert.Greater(t, took, 200*time.Millisecond)
+
+	// A deadline already past ends it at once.
+	began = time.Now()
+	result, err = questionSession(t, &Service{Foundry: b, QuestionWait: time.Minute, Polls: polls, WaitDeadline: time.Now().Add(-time.Minute)}).
+		CallTool(context.Background(), &mcp.CallToolParams{Name: toolFoundryAsk, Arguments: askArgs})
+	require.NoError(t, err)
+	assert.Equal(t, "running", result.StructuredContent.(map[string]any)["status"])
+	assert.Less(t, time.Since(began), 200*time.Millisecond)
+}
+
 // A client that asks for progress hears from each look, so one that resets its timeout on progress
 // keeps waiting; one that doesn't ask hears nothing.
 func TestQuestionWaitTellsItsProgress(t *testing.T) {

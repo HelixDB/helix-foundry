@@ -1737,8 +1737,8 @@ func waitWords(d time.Duration) string {
 // bound (s.Wait when 0, else defaultFoundryWait) has passed since started, the call's start.
 // That bound is hard: the looks run under its deadline, so one in flight at it is cut. A look
 // that fails, cut or not, leaves the last one read, which the agent reads again by calling again.
-// A deadline on ctx ends the wait too, waitDeadlineMargin early so there is time to answer with
-// what was read; only the caller hanging up is an error, since it is the deadline's error that
+// A deadline on ctx, or s.WaitDeadline, ends the wait too, waitDeadlineMargin early so there is
+// time to answer with what was read; only the caller hanging up is an error, since it is the deadline's error that
 // would lose a running question's ID. After each look, a client that asked for progress (a
 // progressToken) is told what say makes of it, so one that resets its timeout on progress keeps
 // waiting. Ask and get_question always wait; the get tools of a generation, load or sync when
@@ -1750,7 +1750,11 @@ func waitWhile[T any](ctx context.Context, s *Service, started time.Time, bound 
 		polls = defaultFoundryPolls
 	}
 	end := started.Add(duration)
-	if deadline, ok := ctx.Deadline(); ok && deadline.Add(-waitDeadlineMargin).Before(end) {
+	deadline, bounded := ctx.Deadline()
+	if !s.WaitDeadline.IsZero() && (!bounded || s.WaitDeadline.Before(deadline)) {
+		deadline, bounded = s.WaitDeadline, true
+	}
+	if bounded && deadline.Add(-waitDeadlineMargin).Before(end) {
 		end = deadline.Add(-waitDeadlineMargin)
 	}
 	wait, cancel := context.WithDeadline(ctx, end)

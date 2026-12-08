@@ -121,6 +121,10 @@ type Service struct {
 	// MCP and HTTP Ask, and Founder's tools (ForAgent), so an agent asks once rather than
 	// polling get_question.
 	QuestionWait time.Duration
+	// WaitDeadline, when set, ends every wait waitDeadlineMargin before it, as a deadline on the
+	// call's context does: the in-process Assistant sets its turn's wall time here, since a
+	// client's deadline doesn't cross the MCP transport to its server's handlers.
+	WaitDeadline time.Time
 	RunTool      Runner
 	Logger       *slog.Logger
 	// SampleDatabase is where the host serves the sample company's tables, for add_sample_data;
