@@ -929,11 +929,11 @@ func TestHubSpotDocuments(t *testing.T) {
 			t.Fatalf("puts = %+v", docs.puts)
 		}
 		note := docs.puts[1]
-		want := "# Call went **well**.\n\n- When: 2026-03-01 10:00 UTC\n- Owner: Oat Benson\n" +
+		want := "# Call went well.\n\n- When: 2026-03-01 10:00 UTC\n- Owner: Oat Benson\n" +
 			"- Contacts: [Ada Lovelace](https://app-eu1.hubspot.com/contacts/4242/record/0-1/101)\n" +
 			"- Companies: [Acme \\[EU\\]](https://app-eu1.hubspot.com/contacts/4242/record/0-2/201)\n\n" +
 			"Call went **well**.\n\n- Renewal in May\n"
-		if string(note.Text) != want || note.Title != "Call went **well**." || note.URL != "https://app-eu1.hubspot.com/contacts/4242/record/0-1/101" ||
+		if string(note.Text) != want || note.Title != "Call went well." || note.URL != "https://app-eu1.hubspot.com/contacts/4242/record/0-1/101" ||
 			!note.At.Equal(time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)) || !strings.HasPrefix(note.Version, "1|") || len(note.Version) != 34 {
 			t.Fatalf("note = %+v\n%s", note, note.Text)
 		}
@@ -951,19 +951,37 @@ func TestHubSpotDocuments(t *testing.T) {
 			t.Fatalf("offers = %v, puts = %v", again.offers, again.puts)
 		}
 	})
-	t.Run("titles a note by its first line, without its block's marks and with its emphasis whole", func(t *testing.T) {
+	t.Run("titles a note by its first line of text, with no Markdown", func(t *testing.T) {
 		for body, want := range map[string]string{
-			"<p><strong>Discovery call recap.</strong> They run three clusters.</p>": "**Discovery call recap.** They run three clusters.",
+			"<p><strong>Discovery call recap.</strong> They run three clusters.</p>": "Discovery call recap. They run three clusters.",
 			"<h2>Pricing</h2><p>Asked for 10%.</p>":                                  "Pricing",
-			"<blockquote><p>Quoted <em>here</em></p></blockquote>":                   "Quoted *here*",
+			"<blockquote><p>Quoted <em>here</em></p></blockquote>":                   "Quoted here",
 			"<ol><li>First step</li><li>Second</li></ol>":                            "First step",
-			"<ul><li><strong>Pain:</strong> billing</li></ul>":                       "**Pain:** billing",
+			"<ul><li><strong>Pain:</strong> billing</li></ul>":                       "Pain: billing",
 			"<hr><p>After the rule</p>":                                              "After the rule",
-			"<p> </p>":                                                               "Note",
+			`<p>See <a href="https://example.com/x">the [draft]</a> \o/ *now*</p>`:  `See the [draft] \o/ *now*`,
+			"<div>First<br>Second</div>":                                             "First",
+			"<style>p{}</style><p>Styled &amp; <code>kept</code></p>":                "Styled & kept",
+			"Plain   text\nnext line":                                               "Plain text",
+			"<p>&nbsp;</p><p> </p>":                                                  "Note",
+			"":                                                                       "Note",
 		} {
 			if got := hubspotStreams[0].title(hubspotProps{"hs_note_body": body}); got != want {
 				t.Errorf("title(%q) = %q, want %q", body, got, want)
 			}
+		}
+	})
+	t.Run("escapes a title's Markdown in its heading, and cuts it at 120 runes", func(t *testing.T) {
+		a := &hubspotActivity{id: "1", at: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC),
+			props: hubspotProps{"hs_note_body": "<p>A *b* [c](d) `e` _f_ &lt;g&gt; \\h</p>"}}
+		doc := hubspotStreams[0].document(a, "", nil)
+		if doc.Title != "A *b* [c](d) `e` _f_ <g> \\h" ||
+			!strings.HasPrefix(string(doc.Text), "# A \\*b\\* \\[c\\](d) \\`e\\` \\_f\\_ \\<g> \\\\h\n\n") {
+			t.Fatalf("title %q, text:\n%s", doc.Title, doc.Text)
+		}
+		long := &hubspotActivity{id: "2", at: a.at, props: hubspotProps{"hs_note_body": "<p>" + strings.Repeat("é", 130) + "</p>"}}
+		if title := hubspotStreams[0].document(long, "", nil).Title; title != strings.Repeat("é", 119)+"…" {
+			t.Fatalf("title = %q", title)
 		}
 	})
 	t.Run("takes back the document of a note whose body was emptied, and makes none while paused", func(t *testing.T) {

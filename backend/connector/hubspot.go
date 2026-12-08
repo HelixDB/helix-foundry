@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	xhtml "golang.org/x/net/html"
 	"golang.org/x/time/rate"
 
 	"github.com/helixdb/helix-foundry/backend/config"
@@ -43,13 +44,15 @@ var (
 // hubspotVersion is the dated version of HubSpot's APIs every path names.
 const hubspotVersion = "2026-09"
 
+// hubspotSearchPage is the records a search page asks for (HubSpot's
+// most). The live test lowers it to page a small account by key.
+var hubspotSearchPage = 200
+
 const (
-	// hubspotListPage is the records a list page asks for (HubSpot's most),
-	// hubspotBatch the records a batch read asks for (its most) and
-	// hubspotSearchPage a search page's (its most).
-	hubspotListPage   = 100
-	hubspotBatch      = 100
-	hubspotSearchPage = 200
+	// hubspotListPage is the records a list page asks for (HubSpot's most)
+	// and hubspotBatch the records a batch read asks for (its most).
+	hubspotListPage = 100
+	hubspotBatch    = 100
 	// hubspotAssociationBatch is the records a batch read of associations
 	// asks about (its most).
 	hubspotAssociationBatch = 1000
@@ -220,10 +223,35 @@ func (p hubspotProps) md(name string) string {
 	return m365TeamsMarkdown(m365Body{ContentType: "html", Content: p[name]})
 }
 
-// hubspotBlockMark is what starts a Markdown line as a block: headings'
-// hashes, quotes' marks, and list items' bullets and numbers. A note's title
-// is its first line without them, keeping its emphasis whole.
-var hubspotBlockMark = regexp.MustCompile(`^(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)*`)
+// hubspotBlocks are the elements that start a line of a note's text.
+var hubspotBlocks = map[string]bool{"address": true, "article": true, "blockquote": true, "br": true, "dd": true, "div": true,
+	"dl": true, "dt": true, "footer": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+	"header": true, "hr": true, "li": true, "ol": true, "p": true, "pre": true, "section": true, "table": true, "td": true,
+	"th": true, "tr": true, "ul": true}
+
+// hubspotLines writes the text under n to b, each block on lines of its
+// own, leaving out scripts and styles: a note's title is its first line of
+// text, never its Markdown, so no mark of emphasis, link or escape reaches
+// the document's name.
+func hubspotLines(n *xhtml.Node, b *strings.Builder) {
+	switch {
+	case n.Type == xhtml.TextNode:
+		b.WriteString(n.Data)
+		return
+	case n.Type == xhtml.ElementNode && (n.Data == "script" || n.Data == "style"):
+		return
+	}
+	block := n.Type == xhtml.ElementNode && hubspotBlocks[n.Data]
+	if block {
+		b.WriteByte('\n')
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		hubspotLines(c, b)
+	}
+	if block {
+		b.WriteByte('\n')
+	}
+}
 
 // hubspotWords is a value of HubSpot's (INBOUND, NO_ANSWER) in words.
 func hubspotWords(v string) string {
@@ -246,10 +274,15 @@ var hubspotStreams = []hubspotStream{
 			"table holds each note's properties, and note_contacts, note_companies, note_deals and note_tickets its records."},
 		props: []string{"hs_note_body"},
 		title: func(p hubspotProps) string {
-			for _, line := range strings.Split(p.md("hs_note_body"), "\n") {
-				line = strings.TrimSpace(hubspotBlockMark.ReplaceAllString(strings.TrimSpace(line), ""))
-				if strings.Trim(line, "#-*_ ") != "" {
-					return line
+			doc, err := xhtml.Parse(strings.NewReader(p["hs_note_body"]))
+			if err != nil {
+				return "Note" // the parser fails only on a failing reader
+			}
+			var b strings.Builder
+			hubspotLines(doc, &b)
+			for line := range strings.Lines(b.String()) {
+				if words := strings.Fields(line); len(words) > 0 {
+					return strings.Join(words, " ")
 				}
 			}
 			return "Note"
@@ -1590,8 +1623,10 @@ func (c *hubspotClient) ownerName(ctx context.Context, id string) (string, error
 	return c.ownerNames[id], nil
 }
 
-// hubspotEscape keeps a name from closing the link it is the text of.
-var hubspotEscape = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`)
+// hubspotEscape keeps a plain-text name plain where Markdown shows it, as
+// a heading or a link's text: no mark of it starts emphasis, code or a
+// link, or closes the link it is the text of.
+var hubspotEscape = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`, "*", `\*`, "_", `\_`, "`", "\\`", "<", `\<`)
 
 // document is an activity's document: its title as a heading, a list of
 // when it was, its owner, its stream's details and the records it is on,
@@ -1604,7 +1639,7 @@ func (s hubspotStream) document(a *hubspotActivity, owner string, related [][]hu
 		title = string(r[:119]) + "…"
 	}
 	var b strings.Builder
-	b.WriteString("# " + title + "\n\n")
+	b.WriteString("# " + hubspotEscape.Replace(title) + "\n\n")
 	details := append([][2]string{{"When", a.at.UTC().Format("2006-01-02 15:04 UTC")}, {"Owner", owner}}, s.details(a.props)...)
 	link := ""
 	for i, links := range related {
