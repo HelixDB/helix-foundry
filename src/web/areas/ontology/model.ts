@@ -53,6 +53,7 @@ import {
 import { versionFormat } from "./format";
 import { EVENT_SOURCE_MODE_WORDS } from "./paths";
 import { isLive, isWaiting } from "./queries";
+import * as subgraphs from "./subgraphs";
 import { isRecord } from "../../../shared/json";
 
 // Reads an ontology version's definition, in either stored format, into what
@@ -1404,6 +1405,9 @@ export type AgentBundle = {
   enrichments: Parsed<AgentEnrichment[]>;
   // The draft's items by id ("type.Order"), for their rationale.
   items: Record<string, AgentDraftItem>;
+  // Its subgraphs, read from both files: whole for a version without any,
+  // which then reads everywhere as it did before subgraphs.
+  layout: subgraphs.Layout;
   competency: CompetencyQuestion[];
   gaps: Gap[];
   leftOut: LeftOut[];
@@ -1612,6 +1616,7 @@ export function readAgentBundle(
     routes: parseAgentRoutes(mappingsToml),
     enrichments: parseAgentEnrichments(mappingsToml),
     items,
+    layout: subgraphs.layoutOf(ontologyToml, mappingsToml),
     competency: review("cq", (id, t) => ({
       id,
       question: text(t.question),

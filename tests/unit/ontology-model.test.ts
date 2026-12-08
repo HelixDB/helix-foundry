@@ -112,6 +112,11 @@ describe("Definition v1", () => {
     });
     expect(byDegree(graph)[0]!.name).toBe("Customer");
   });
+  it("reads every draft without subgraphs as whole", () => {
+    for (const def of [agentBundle, contractsBundle, null, {}])
+      expect(readAgentBundle(def).layout).toEqual({ kind: "whole" });
+  });
+
   it("skips what it cannot read rather than failing", () => {
     const view = readFoundry({
       entities: [

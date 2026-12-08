@@ -23,7 +23,7 @@ import {
 import { liveTenant } from "./databases";
 import { documentCount } from "./documents";
 import { ontologyDeleted, ontologyLoads } from "./loads";
-import { currentVersionOf } from "./ontology";
+import { currentVersionOf, versionSubgraphs } from "./ontology";
 import { manages } from "./workspaces";
 
 // A workspace's ontologies, as the backend's foundry_ontologies table
@@ -93,6 +93,11 @@ onReset(() => {
   ];
 });
 
+/** Adds a fixture's ontology, for seeds that span areas (../fixtures/subgraphs.ts). */
+export function seedOntology(o: StoredOntology) {
+  state.ontologies.push(o);
+}
+
 /** A live ontology by id, for other mocks. */
 export const ontologyById = (ontologyId: string) =>
   state.ontologies.find((o) => o.id === ontologyId && !o.deletedAt);
@@ -141,6 +146,8 @@ const toOntology = (o: StoredOntology): FoundryOntology => ({
         databaseName: o.databaseName,
       }),
   currentVersionId: currentVersionOf(o.id) || "",
+  // Its current version's subgraphs: none for one that declares none.
+  subgraphs: versionSubgraphs(o.id, currentVersionOf(o.id) || ""),
   createdAt: o.createdAt,
   ...(o.deletedAt ? {} : ontologyLoads(o.id)),
   counts: { documents: documentCount(o.workspaceId, o.id) },

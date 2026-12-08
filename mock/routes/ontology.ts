@@ -11,8 +11,11 @@ import type {
   OntologyGenerationResponse,
   OntologyVersion,
   OntologyVersionResponse,
+  OntologyVersionSubgraph,
   SetCurrentOntologyVersionRequest,
 } from "../../src/shared/wfe";
+import { readAgentBundle } from "../../src/web/areas/ontology/model";
+import * as subgraphs from "../../src/web/areas/ontology/subgraphs";
 // A real ontology-agent result (its bench run on an orders fixture: a shop
 // database, a catalogue, returns and a warehouse export), its sources renamed
 // to the Shop database's tables as Foundry names them, and its rule and
@@ -119,6 +122,16 @@ import {
 // asked to continue it (`continueGenerationId`) reads what it read, under
 // its goal and title, and runs to the end. Any new draft lets earlier
 // stopped ones go, as the backend drops their turns.
+//
+// A version lists the subgraphs its ontology.toml declares (`subgraphs`,
+// none for one that declares none), kept with the version as the backend's
+// column is, and says whether it can be split (`splitAvailable`): an agent
+// version with a generation and a finished draft, read by no grantee, while
+// `subgraphSplit` isn't false (the deployment's flag, on in the mock).
+// `subgraphFixture: true`, or MOCK_SUBGRAPH_FIXTURES (pnpm dev:mock), seeds
+// Acme's "Contracts by area", whose current version is a split of the
+// contracts draft (../fixtures/subgraphs.ts): no version of the default
+// reset declares a subgraph.
 
 import { aiModel, aiRefusal, draftCallFailure, draftFailure } from "./ai";
 import { currentLoadVersionId, liveJob, queueLoad } from "./loads";
@@ -148,6 +161,10 @@ type Knobs = {
   // as a test's ontology would: what the site reads, and what loads and
   // settles check.
   oneValuedLinks?: string[];
+  // false: splitting an ontology into subgraphs is off in this deployment.
+  subgraphSplit?: boolean;
+  // Seeds "Contracts by area" (../fixtures/subgraphs.ts).
+  subgraphFixture?: boolean;
 };
 const knobs = config as typeof config & Knobs;
 // The local install's caps on one draft (foundry.yaml), and the backend's
@@ -179,8 +196,12 @@ type StoredVersion = OntologyVersion & {
   version: number;
   definition: Record<string, unknown>;
   documentSetIds: string[];
+  // What its ontology.toml declares, read once when it is stored.
+  subgraphs: OntologyVersionSubgraph[];
 };
-type StoredGeneration = OntologyGeneration & { ontologyId: string };
+/** A version before it is stored: `stored` reads its subgraphs. */
+export type NewVersion = Omit<StoredVersion, "subgraphs">;
+export type StoredGeneration = OntologyGeneration & { ontologyId: string };
 type Plan = {
   stepMs: number;
   outcome: Outcome;
@@ -188,7 +209,7 @@ type Plan = {
   asks?: false | AgentDraftQuestion[];
   // When its run is timed from: its creation, else when it was answered.
   from?: number;
-  revision?: ReviseOntologyVersionRequest & { overBudget: boolean };
+  revision?: { edits: OntologyEdit[]; dryRun: boolean; overBudget: boolean };
   // It stops early at its time cap, after its continues.
   stopsEarly?: boolean;
 };
@@ -202,6 +223,29 @@ const state = {
 
 const at = (iso: string, ms: number) =>
   new Date(Date.parse(iso) + ms).toISOString();
+
+/** A version as it is stored: with the subgraphs its definition declares. */
+const stored = (v: NewVersion): StoredVersion => ({
+  ...v,
+  subgraphs:
+    v.format === "ONTOLOGY_FORMAT_AGENT_BUNDLE"
+      ? subgraphs.subgraphsOf(readAgentBundle(v.definition).layout)
+      : [],
+});
+
+/**
+ * Adds a fixture's generations and versions to an ontology and makes one of
+ * the versions current, for seeds that span areas (../fixtures/subgraphs.ts).
+ */
+export function seedVersions(
+  generations: StoredGeneration[],
+  versions: NewVersion[],
+  current: { ontologyId: string; versionId: string },
+) {
+  state.generations.push(...generations);
+  state.versions.push(...versions.map(stored));
+  state.current.set(current.ontologyId, current.versionId);
+}
 
 function seed() {
   const ws = "ws_acme",
@@ -339,7 +383,7 @@ function seed() {
       nextAttemptAt: t0,
     },
   ];
-  state.versions = [
+  const versions: NewVersion[] = [
     {
       id: "ver_seed_1",
       workspaceId: ws,
@@ -406,6 +450,7 @@ function seed() {
       documentSetIds: [ACME_GENERAL],
     },
   ];
+  state.versions = versions.map(stored);
   // The Sales graph: version 1 maps public.people; version 2, current, also
   // looks its people up, as the agent suggested with consent on.
   const people = [{ connectorId: "conn_acme_shop", table: "people" }],
@@ -469,7 +514,7 @@ function seed() {
       "Contacts' titles and work history",
     );
   state.generations.push(second.generation, first.generation);
-  state.versions.push(first.version, second.version);
+  state.versions.push(stored(first.version), stored(second.version));
   state.current = new Map([
     [ont, "ver_seed_1"],
     [SALES_ONTOLOGY, "ver_sales_2"],
@@ -482,6 +527,8 @@ function seed() {
   delete knobs.ontologyStopsEarly;
   delete knobs.reviseOutcome;
   delete knobs.oneValuedLinks;
+  delete knobs.subgraphSplit;
+  delete knobs.subgraphFixture;
 }
 onReset(seed);
 
@@ -805,7 +852,7 @@ function advance(g: StoredGeneration) {
       finishedAt,
     });
     if (result.status === "revised" && !plan.revision.dryRun) {
-      const version: StoredVersion = {
+      const version = stored({
         id: id("ver"),
         workspaceId: g.workspaceId!,
         ontologyId: g.ontologyId,
@@ -828,7 +875,7 @@ function advance(g: StoredGeneration) {
           ...(g.documentSetIds || []),
           ...routedSets(String(definition!.mappings_toml || "")),
         ]),
-      };
+      });
       state.versions.push(version);
       g.resultVersionId = version.id;
     }
@@ -874,7 +921,7 @@ function advance(g: StoredGeneration) {
     });
     return;
   }
-  const version: StoredVersion = {
+  const version = stored({
     id: id("ver"),
     workspaceId: g.workspaceId!,
     ontologyId: g.ontologyId,
@@ -901,7 +948,7 @@ function advance(g: StoredGeneration) {
     createdByUserId: g.requestedByUserId,
     createdAt: finishedAt,
     documentSetIds: liveScope(g.workspaceId!, g.documentSetIds || []),
-  };
+  });
   // Stopped early at its time cap, after both its continues: the last
   // complete draft, its last table left unchecked, kept to continue.
   const last = picked.at(-1);
@@ -970,12 +1017,29 @@ const listed = (v: StoredVersion): OntologyVersion => ({
   isCurrent: state.current.get(v.ontologyId) === v.id,
   format: v.format || "ONTOLOGY_FORMAT_UNSPECIFIED",
   documentSetIds: [...v.documentSetIds],
+  subgraphs: structuredClone(v.subgraphs),
+  // Unset in lists.
+  splitAvailable: false,
 });
+/**
+ * Whether a version can be split into subgraphs now: the deployment's flag
+ * (`subgraphSplit`, on unless false), and what :revise asks of any version,
+ * an agent version with a generation and a finished draft.
+ */
+const splitAvailable = (v: StoredVersion) =>
+  knobs.subgraphSplit !== false &&
+  v.format === "ONTOLOGY_FORMAT_AGENT_BUNDLE" &&
+  state.generations.some((g) => g.id === v.generationId) &&
+  v.definition.status === "done" &&
+  !!v.definition.draft;
+/** The subgraphs an ontology's version declares, for ./ontologies.ts. */
+export const versionSubgraphs = (ontologyId: string, versionId: string) =>
+  structuredClone(ontologyVersion(ontologyId, versionId)?.subgraphs || []);
 // For a caller who can't query the ontology's database (the
 // `ontologyDatabaseHidden` knob), a revised version's draft items go without
 // their cards, which Revise measured on its load, as the backend answers; a
 // grantee's (`granted`) go without any draft's cards, and its definition
-// without what drafting found and cost.
+// without what drafting found and cost; no grantee can split a version.
 const full = (v: StoredVersion, granted = false): OntologyVersion => {
   const definition = structuredClone(v.definition) as AgentBundleDefinition &
     Record<string, unknown>;
@@ -995,6 +1059,7 @@ const full = (v: StoredVersion, granted = false): OntologyVersion => {
   return {
     ...listed(v),
     definition,
+    splitAvailable: !granted && splitAvailable(v),
     ...(withheld ? { evidenceWithheld: true } : {}),
   };
 };
@@ -1301,6 +1366,10 @@ export const ontologyRoutes: MockRoute[] = [
         };
         version.generationId = "";
         version.documentSetIds = [];
+        // Only the subgraphs of the file it reads.
+        version.subgraphs = subgraphs.subgraphsOf(
+          subgraphs.layoutOf(view.ontologyToml, view.mappingsToml),
+        );
       }
       return ok({ version } satisfies OntologyVersionResponse);
     },
