@@ -68,12 +68,14 @@ foundry:
   # Studio); "none", none, and model work waits. A model server
   # on this machine or its network (host.docker.internal) may be called over
   # http, and a local model on a CPU is slow: a call gets half an hour and a
-  # probe a quarter of an hour to pass.
+  # probe a quarter of an hour to pass. The key and the spend are the
+  # owner's own, so a workspace may save and test 120 settings an hour
+  # (hosted, 10).
   ai:
     kinds: [ollama, anthropic, openai, azure_openai, openai_compatible, bedrock, cohere]
     allow_private_hosts: true
     call_timeout: "30m"
-    probe: { timeout: "15m", lease: "20m" }
+    probe: { timeout: "15m", lease: "20m", per_hour: 120 }
   connectors:
     current_key_id: "local"
     # Connectors reach databases on this machine and its network.

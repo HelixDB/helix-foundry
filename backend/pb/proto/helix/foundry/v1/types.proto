@@ -2947,6 +2947,12 @@ message FoundryAIConfig {
   // on. A failed check never fails the setting: the rest of Foundry's model
   // work runs on it, and the Assistant refuses its turns, saying why.
   FoundryAIAssistantCheck assistant_check = 13;
+  // The task whose check failed first (draft, ask, extract, verify or
+  // title), with probe_failure; empty otherwise.
+  string probe_role = 14;
+  // What the provider said of that failure, trimmed to 400 characters and
+  // never holding the key; empty when it said nothing.
+  string probe_message = 15;
 }
 
 // FoundryAIAssistantCheck is what the Assistant's tool check of a setting
@@ -3014,6 +3020,10 @@ message FoundryAI {
   // machine (default, when it found one); unset hosted, and in an install
   // whose FOUNDRY_AI_PROVIDER names its default.
   FoundryAIDetected detected = 8;
+  // Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)
+  // can't be used, so default is unset: model work waits for an owner's
+  // choice. Empty when it can, and hosted.
+  string default_problem = 9;
 }
 
 // FoundryAIDetected is how a local install found its default, looking in

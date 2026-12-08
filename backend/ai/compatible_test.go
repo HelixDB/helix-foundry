@@ -369,7 +369,7 @@ func TestCompatibleModels(t *testing.T) {
 		report := ReportOf(ontologyagent.ProbeResult{Checks: []ontologyagent.ProbeCheckResult{
 			{Role: ontologyagent.ProbeDraft, Passed: true, Seconds: 12, Reasoning: false},
 			{Role: ontologyagent.ProbeAsk, Passed: true, Seconds: 9, Reasoning: true},
-		}})
+		}}, ontologyagent.ModelKey{})
 		if report.Ollama != nil || report.Reasoning(RoleDraft) || !report.Reasoning(RoleAsk) || !report.Reasoning(RoleExtract) {
 			t.Fatalf("report = %+v", report)
 		}
@@ -462,8 +462,9 @@ func TestCompatibleDefault(t *testing.T) {
 	} {
 		cfg := hostedConfig(sentinel)
 		local(def, true)(cfg)
-		if _, err := NewDeployment(cfg); err == nil || strings.Contains(err.Error(), "sentinel") {
-			t.Errorf("%s: NewDeployment() = %v", name, err)
+		// A local install starts with none, saying why.
+		if d, err := NewDeployment(cfg); err != nil || d.Default != nil || d.Problem == "" || strings.Contains(d.Problem, "sentinel") {
+			t.Errorf("%s: NewDeployment() = %+v, %v", name, d, err)
 		}
 	}
 }

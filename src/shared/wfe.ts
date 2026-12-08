@@ -6115,6 +6115,11 @@ export type FoundryAiConfig = {
   // its check's ProbeDetail (AgentProbeDetail).
   probeFailure?: string;
   probeDetail?: string;
+  // The task whose check failed first (draft, ask, extract, verify or
+  // title), and what its provider said (at most 400 characters, never the
+  // key); empty when unknown or when it said nothing.
+  probeRole?: string;
+  probeMessage?: string;
   createdAt?: string;
   createdByName?: string;
   // The provider as failure copy names it: "Claude", or a custom server's host.
@@ -6189,6 +6194,9 @@ export type FoundryAi = {
   // A local install that names no default: how it found `default`, or that
   // it found none. Unset hosted, and where the install's .env names one.
   detected?: FoundryAiDetected;
+  // Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)
+  // can't be used, so `default` is unset. Empty when it can, and hosted.
+  defaultProblem?: string;
 };
 
 /** v1FoundryAIResponse: GET, PUT's and detect's answer. */
@@ -6272,6 +6280,11 @@ export type AgentProbeDetail =
   | "text_missing"
   | "context_too_small"
   | "unpriced"
+  | "key_auth_disabled"
+  | "network_restricted"
+  | "api_unsupported"
+  | "output_too_large"
+  | "tpm_too_low"
   | "none";
 
 /** ProviderKind: which API a model is reached through. */

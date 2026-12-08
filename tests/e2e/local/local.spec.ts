@@ -42,6 +42,8 @@ const configure = (config: {
   aiDefault?: boolean;
   aiDefaultKind?: "ollama";
   aiDefaultNamed?: boolean;
+  // Its .env names a default it can't use: none, and why.
+  aiDefaultProblem?: string;
   aiDetect?: "anthropic" | "ollama" | "none";
   // false: the bundled Ollama isn't running.
   ollamaBundled?: boolean;
@@ -897,6 +899,43 @@ test("names an install default of Ollama its .env names", async ({ page }) => {
   // The default's own models aren't listed: only where its work goes.
   await holds(setting, "Ollama, from .env. Sent to your Ollama server.");
   await expect(setting).not.toContainText("Using ");
+});
+
+test("says why the default its .env names can't be used, and runs on a card", async ({
+  page,
+}) => {
+  await configure({
+    aiDefaultProblem:
+      "foundry.ai.default.endpoint must be an Azure OpenAI endpoint, like https://<resource>.openai.azure.com",
+    aiProbeMs: 600,
+  });
+  await page.goto("/settings/ai");
+  await expect(page.getByRole("alert").first()).toHaveText(
+    "The AI provider .env names (FOUNDRY_AI_PROVIDER) can’t be used: foundry.ai.default.endpoint must be an Azure OpenAI endpoint, like https://<resource>.openai.azure.com. Choose one below, or fix .env and restart Foundry.",
+  );
+  await expect(
+    page.getByRole("radio", { name: "Install default", exact: true }),
+  ).toHaveCount(0);
+  // The card is the way: an Azure resource's Target URI, its key typed.
+  await page.getByRole("radio", { name: "Azure OpenAI", exact: true }).check();
+  await page
+    .getByLabel("Endpoint")
+    .fill(
+      "https://acme.openai.azure.com/openai/deployments/local-gpt/chat/completions?api-version=2025-01-01-preview",
+    );
+  await expect(page.getByLabel("Deployment", { exact: true })).toHaveValue(
+    "local-gpt",
+  );
+  await choose(
+    page.getByRole("combobox", { name: "Priced as" }),
+    /^gpt-6\.1-sol/,
+  );
+  await page.getByLabel("API key").fill("0123456789abcdef0123456789abcdef");
+  await page.getByRole("button", { name: "Test and save" }).click();
+  await expect(
+    page.getByText("AI models now run on Azure OpenAI."),
+  ).toBeVisible();
+  await expect(page.getByText(/can’t be used/)).toHaveCount(0);
 });
 
 test("finds a model pulled since the install started once Settings › AI models opens", async ({

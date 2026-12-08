@@ -294,7 +294,7 @@ func (s *Service) foundryAIResponse(ctx context.Context, workspaceID string, hin
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the AI settings: %v", err)
 	}
-	out := &foundryv1.FoundryAI{PrivateHostsAllowed: d.Rules.AllowPrivate}
+	out := &foundryv1.FoundryAI{PrivateHostsAllowed: d.Rules.AllowPrivate, DefaultProblem: d.Problem}
 	for _, slot := range []struct {
 		from *foundrymodel.FoundryAIConfig
 		to   **foundryv1.FoundryAIConfig
@@ -358,6 +358,10 @@ func (s *Service) foundryAIConfigProto(ctx context.Context, c *foundrymodel.Foun
 			return nil, status.Errorf(codes.Internal, "read the AI config %s's probe report: %v", c.ID, err)
 		}
 		out.AssistantCheck = assistantCheckToProto[report.Assistant]
+		// The task whose check failed, and what its provider said.
+		if f := report.Failed(); f != nil && c.ProbeFailure != nil {
+			out.ProbeRole, out.ProbeMessage = f.Role, f.ProviderMessage
+		}
 	}
 	if c.ProbeFailure != nil {
 		out.ProbeFailure = *c.ProbeFailure

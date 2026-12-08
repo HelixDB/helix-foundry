@@ -50,9 +50,13 @@ func ExampleModelURL_normalForm() {
 func ExampleAzureEndpoint() {
 	endpoint, _ := ai.AzureEndpoint("https://acme.openai.azure.com/")
 	fmt.Println(endpoint)
+	// A Target URI the portal shows is its resource's endpoint.
+	endpoint, _ = ai.AzureEndpoint("https://acme.openai.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2025-01-01-preview")
+	fmt.Println(endpoint)
 	_, err := ai.AzureEndpoint("https://acme.example.com")
 	fmt.Println(err)
 	// Output:
+	// https://acme.openai.azure.com/openai/v1
 	// https://acme.openai.azure.com/openai/v1
 	// provider.endpoint must be an Azure OpenAI endpoint, like https://<resource>.openai.azure.com
 }
