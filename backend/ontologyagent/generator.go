@@ -1,6 +1,7 @@
 package ontologyagent
 
 import (
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -762,6 +763,7 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			descriptions[conn.ID] = *settings.Description
 		}
 	}
+	schemas := map[string]string{} // a database connector's schema (a MySQL database), which names the tables its keys reference
 	synced := map[[2]string]table{}
 	for _, pin := range pins {
 		synced[[2]string{pin.ConnectorID, pin.Table}] = table{names[pin.ConnectorID], pin, nil}
@@ -775,6 +777,11 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			return nil, nil, retry(fmt.Errorf("list connector %s tables: %w", conn.ID, err))
 		}
 		declares := record == nil && (conn.Kind == "postgres" || conn.Kind == "mysql")
+		if declares {
+			var settings connector.DatabaseSettings
+			_ = json.Unmarshal(conn.Config, &settings) // prepared settings: a Postgres schema is set, and MySQL has its database only
+			schemas[conn.ID] = cmp.Or(settings.Schema, settings.Database)
+		}
 		for _, row := range rows {
 			t := table{conn.Name, model.FoundryLoadSource{
 				ConnectorID: conn.ID, Table: row.TableName, S3Key: row.S3Key,
@@ -815,7 +822,7 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 	}
 	declared := map[string]*Declared{}
 	for connectorID, rows := range discovered {
-		maps.Copy(declared, DeclaredSchemas(connectorID, rows))
+		maps.Copy(declared, DeclaredSchemas(connectorID, schemas[connectorID], rows))
 	}
 	for i := range out {
 		out[i].Declared = declared[out[i].ID]

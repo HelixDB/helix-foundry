@@ -45,7 +45,7 @@ func TestDeclaredSchemas(t *testing.T) {
 			`[{"column":"from_cd","referenced_table":"regions","referenced_column":"cd"},{"column":"to_cd","referenced_table":"regions","referenced_column":"cd"},`+
 				`{"column":"o_id","referenced_table":"orders","referenced_column":"o_id"},{"column":"o_line","referenced_table":"orders","referenced_column":"c_ref"}]`),
 	}
-	got := DeclaredSchemas("conn-1", rows)
+	got := DeclaredSchemas("conn-1", "shop", rows)
 	want := map[string]*Declared{
 		customers: {
 			Columns: []DeclaredColumn{
@@ -55,8 +55,9 @@ func TestDeclaredSchemas(t *testing.T) {
 			},
 			PrimaryKey: []string{"c_id"},
 			// regions is sent and declares no columns, so it is taken at its word.
-			ForeignKeys:        []DeclaredForeignKey{{Columns: [][2]string{{"rgn", "cd"}}, References: regions}},
-			ForeignKeysOutside: 1,
+			ForeignKeys: []DeclaredForeignKey{{Columns: [][2]string{{"rgn", "cd"}}, References: regions}},
+			// accounts isn't sent: named in the connection's schema.
+			OutsideForeignKeys: []OutsideForeignKey{{Columns: []string{"c_id"}, Table: "shop.accounts"}},
 		},
 		TableSourceID("conn-1", "refunds"): {
 			Columns:    []DeclaredColumn{{Name: "r_id", DBType: "integer", NotNull: true}, {Name: "o_ref", DBType: "bigint", NotNull: true}},
@@ -106,6 +107,119 @@ func TestDeclaredSchemas(t *testing.T) {
 	}
 }
 
+// Discovery that names constraints sends each key whole: a composite key as
+// its pairs, two keys into one table as two, and a key into a table the
+// request leaves out, or into another schema, by that table's name. Unique
+// keys other than the primary key go as declared.
+func TestDeclaredSchemasNamedKeys(t *testing.T) {
+	customers, orders, lines := TableSourceID("conn-1", "customers"), TableSourceID("conn-1", "orders"), TableSourceID("conn-1", "lines")
+	fk := func(constraint, column, table, referenced, schema string) string {
+		out, _ := json.Marshal(map[string]string{"constraint": constraint, "column": column, "referenced_table": table, "referenced_column": referenced, "referenced_schema": schema})
+		return string(out)
+	}
+	keys := func(fks ...string) string { return "[" + strings.Join(fks, ",") + "]" }
+	rows := []*model.ConnectorTable{
+		discovered("customers",
+			`[{"name":"id","unique":[{"key":"customers_id_again","position":1}]},`+
+				`{"name":"code","unique":[{"key":"customers_code_key","position":2},{"key":"customers_code_idx","position":2}]},`+
+				`{"name":"region","unique":[{"key":"customers_code_key","position":1},{"key":"customers_code_idx","position":1}]},`+
+				`{"name":"email","unique":[{"key":"customers_email_key","position":1},{"key":"customers_gap","position":2}]}]`,
+			`["id"]`, `[]`),
+		discovered("orders",
+			`[{"name":"id"},{"name":"region"},{"name":"code"},{"name":"email"},{"name":"ledger_a"},{"name":"ledger_b"},{"name":"billed_to"}]`,
+			`["id"]`,
+			keys(
+				// A composite key in key order.
+				fk("orders_customer_fk", "region", "customers", "region", ""),
+				fk("orders_customer_fk", "code", "customers", "code", ""),
+				// A second key into the same table.
+				fk("orders_email_fk", "email", "customers", "email", ""),
+				// The same key declared twice goes once.
+				fk("orders_email_fk2", "email", "customers", "email", ""),
+				// A composite key into a table the request leaves out.
+				fk("orders_ledger_fk", "ledger_a", "ledgers", "a", ""),
+				fk("orders_ledger_fk", "ledger_b", "ledgers", "b", ""),
+				// A key into another schema, though a table of that name is sent.
+				fk("orders_billed_fk", "billed_to", "customers", "id", "billing"),
+			)),
+		discovered("lines",
+			`[{"name":"order_id"},{"name":"region"},{"name":"code"},{"name":"note"}]`,
+			`["order_id","code"]`,
+			keys(
+				fk("lines_order_fk", "order_id", "orders", "id", ""),
+				// A composite key naming a column its table doesn't declare
+				// goes whole, not as its other pair.
+				fk("lines_customer_fk", "region", "customers", "region", ""),
+				fk("lines_customer_fk", "code", "customers", "missing", ""),
+				// One from a column it doesn't declare goes too.
+				fk("lines_gone_fk", "gone", "orders", "id", ""),
+				fk("lines_gone_fk", "note", "orders", "email", ""),
+			)),
+	}
+	got := DeclaredSchemas("conn-1", "shop", rows)
+	want := map[string]*Declared{
+		customers: {
+			Columns: []DeclaredColumn{{Name: "id", NotNull: true}, {Name: "code", NotNull: true}, {Name: "region", NotNull: true}, {Name: "email", NotNull: true}},
+			// The constraint and the index over the same columns are one key;
+			// the primary key's columns, and a key with a gap, are none.
+			PrimaryKey: []string{"id"},
+			Unique:     [][]string{{"region", "code"}, {"email"}},
+		},
+		orders: {
+			Columns: []DeclaredColumn{
+				{Name: "id", NotNull: true}, {Name: "region", NotNull: true}, {Name: "code", NotNull: true}, {Name: "email", NotNull: true},
+				{Name: "ledger_a", NotNull: true}, {Name: "ledger_b", NotNull: true}, {Name: "billed_to", NotNull: true},
+			},
+			PrimaryKey: []string{"id"},
+			ForeignKeys: []DeclaredForeignKey{
+				{Columns: [][2]string{{"region", "region"}, {"code", "code"}}, References: customers},
+				{Columns: [][2]string{{"email", "email"}}, References: customers},
+			},
+			OutsideForeignKeys: []OutsideForeignKey{
+				{Columns: []string{"ledger_a", "ledger_b"}, Table: "shop.ledgers"},
+				{Columns: []string{"billed_to"}, Table: "billing.customers"},
+			},
+		},
+		lines: {
+			Columns:     []DeclaredColumn{{Name: "order_id", NotNull: true}, {Name: "region", NotNull: true}, {Name: "code", NotNull: true}, {Name: "note", NotNull: true}},
+			PrimaryKey:  []string{"order_id", "code"},
+			ForeignKeys: []DeclaredForeignKey{{Columns: [][2]string{{"order_id", "id"}}, References: orders}},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		gotJSON, _ := json.Marshal(got)
+		wantJSON, _ := json.Marshal(want)
+		t.Fatalf("declared = %s\nwant %s", gotJSON, wantJSON)
+	}
+	wire, _ := json.Marshal(got[orders])
+	if !bytes.Contains(wire, []byte(`"outside_foreign_keys":[{"columns":["ledger_a","ledger_b"],"table":"shop.ledgers"},{"columns":["billed_to"],"table":"billing.customers"}]`)) ||
+		bytes.Contains(wire, []byte(`"unique"`)) {
+		t.Fatalf("orders on the wire = %s", wire)
+	}
+	if wire, _ := json.Marshal(got[customers]); !bytes.Contains(wire, []byte(`"unique":[["region","code"],["email"]]`)) {
+		t.Fatalf("customers on the wire = %s", wire)
+	}
+}
+
+// Rows stored before discovery named constraints keep their reading, beside
+// named ones into the same table: rows without a name into one table that
+// name two of its columns go, wherever that table is, while a named key
+// into it is sent.
+func TestDeclaredSchemasUnnamedBesideNamed(t *testing.T) {
+	regions := TableSourceID("conn-1", "regions")
+	rows := []*model.ConnectorTable{
+		discovered("regions", `[{"name":"cd"},{"name":"iso"}]`, `["cd"]`, `[]`),
+		discovered("legs", `[{"name":"from_cd"},{"name":"to_iso"},{"name":"via"},{"name":"acct"},{"name":"acct_no"}]`, `[]`,
+			`[{"column":"from_cd","referenced_table":"regions","referenced_column":"cd"},{"column":"to_iso","referenced_table":"regions","referenced_column":"iso"},`+
+				`{"constraint":"legs_via_fk","column":"via","referenced_table":"regions","referenced_column":"iso"},`+
+				`{"column":"acct","referenced_table":"accounts","referenced_column":"id"},{"column":"acct_no","referenced_table":"accounts","referenced_column":"no"}]`),
+	}
+	legs := DeclaredSchemas("conn-1", "shop", rows)[TableSourceID("conn-1", "legs")]
+	if !reflect.DeepEqual(legs.ForeignKeys, []DeclaredForeignKey{{Columns: [][2]string{{"via", "iso"}}, References: regions}}) || legs.OutsideForeignKeys != nil {
+		t.Fatalf("legs declares %+v", legs)
+	}
+}
+
 // A generation's tables carry what their discovery declares, with foreign
 // keys only to tables it sends; a load's pinned tables carry none.
 func TestSourcesDeclared(t *testing.T) {
@@ -115,35 +229,45 @@ func TestSourcesDeclared(t *testing.T) {
 	_ = w.Close()
 	stripe := &model.ConnectorTable{ConnectorID: "conn-2", TableName: "charges", S3Key: "k-charges.jsonl.gz",
 		Columns: json.RawMessage(`[{"name":"id","type":"string"}]`), PrimaryKey: json.RawMessage(`["id"]`)}
+	contacts := &model.ConnectorTable{ConnectorID: "conn-3", TableName: "contacts", S3Key: "k-contacts.jsonl.gz",
+		Columns: json.RawMessage(`[{"name":"id"},{"name":"company_id"}]`), PrimaryKey: json.RawMessage(`["id"]`),
+		ForeignKeys: json.RawMessage(`[{"constraint":"contacts_ibfk_1","column":"company_id","referenced_table":"companies","referenced_column":"id"}]`)}
 	store := &memStore{workspace: &workspace{ID: "ws-1"}, connectors: []*model.Connector{
-		{ID: "conn-1", WorkspaceID: "ws-1", Kind: "postgres", Name: "Shop DB"},
+		{ID: "conn-1", WorkspaceID: "ws-1", Kind: "postgres", Name: "Shop DB", Config: json.RawMessage(`{"host":"db","schema":"shop"}`)},
 		{ID: "conn-2", WorkspaceID: "ws-1", Kind: "stripe", Name: "Stripe"},
+		{ID: "conn-3", WorkspaceID: "ws-1", Kind: "mysql", Name: "CRM", Config: json.RawMessage(`{"host":"db","database":"crm"}`)},
 	}, tables: []*model.ConnectorTable{
-		stripe,
+		stripe, contacts,
 		discovered("customers", `[{"name":"id","type":"integer"}]`, `["id"]`, `[]`),
 		discovered("orders", `[{"name":"id","type":"integer"},{"name":"customer_id","type":"integer","nullable":true},{"name":"note_id","type":"integer","nullable":true}]`, `["id"]`,
 			`[{"column":"customer_id","referenced_table":"customers","referenced_column":"id"},{"column":"note_id","referenced_table":"notes","referenced_column":"id"}]`),
 		discovered("notes", `[{"name":"id","type":"integer"}]`, `["id"]`, `[]`),
 	}}
 	objects := map[string][]byte{}
-	for _, table := range []string{"customers", "orders", "notes", "charges"} {
+	for _, table := range []string{"customers", "orders", "notes", "charges", "contacts"} {
 		objects["k-"+table+".jsonl.gz"] = gz.Bytes()
 	}
 	cache := &SnapshotCache{DB: store, Snapshots: &memSnapshots{objects: objects}, WorkDir: t.TempDir(), Dir: GenerationCache,
 		MaxBytes: 1 << 20, Now: func() time.Time { return testNow }}
-	tables := []model.OntologyGenerationTable{{ConnectorID: "conn-1", Table: "customers"}, {ConnectorID: "conn-1", Table: "orders"}, {ConnectorID: "conn-2", Table: "charges"}}
+	tables := []model.OntologyGenerationTable{{ConnectorID: "conn-1", Table: "customers"}, {ConnectorID: "conn-1", Table: "orders"}, {ConnectorID: "conn-2", Table: "charges"},
+		{ConnectorID: "conn-3", Table: "contacts"}}
 	sources, err := cache.Sources(context.Background(), "ws-1", tables, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A database's tables declare; a connector whose schema its own code
 	// writes doesn't.
-	if len(sources) != 3 || sources[0].Declared == nil || sources[1].Declared == nil || sources[2].Declared != nil {
+	if len(sources) != 4 || sources[0].Declared == nil || sources[1].Declared == nil || sources[2].Declared != nil || sources[3].Declared == nil {
 		t.Fatalf("sources = %+v", sources)
+	}
+	// A MySQL table names a table it references by its database.
+	if got := sources[3].Declared.OutsideForeignKeys; !reflect.DeepEqual(got, []OutsideForeignKey{{Columns: []string{"company_id"}, Table: "crm.companies"}}) {
+		t.Fatalf("contacts reference %+v", got)
 	}
 	orders := sources[1].Declared
 	wantKeys := []DeclaredForeignKey{{Columns: [][2]string{{"customer_id", "id"}}, References: TableSourceID("conn-1", "customers")}}
-	if !reflect.DeepEqual(orders.ForeignKeys, wantKeys) || orders.ForeignKeysOutside != 1 {
+	wantOutside := []OutsideForeignKey{{Columns: []string{"note_id"}, Table: "shop.notes"}}
+	if !reflect.DeepEqual(orders.ForeignKeys, wantKeys) || !reflect.DeepEqual(orders.OutsideForeignKeys, wantOutside) {
 		t.Fatalf("orders declares %+v", orders)
 	}
 	// A load's first attempt (no pins yet, its read recorded) and its retries

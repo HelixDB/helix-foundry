@@ -1,6 +1,7 @@
 package ontologyagent
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"unicode/utf8"
@@ -10,17 +11,22 @@ import (
 )
 
 // Declared is what a table's database declares of it, sent with the table's file (SourceDescriptor.declared,
-// contract 4.36.0): its columns in order with their types and nullability,
-// its primary key, and its foreign keys to the request's other tables. The
-// agent shows it beside the file's fields and refuses one naming a column or
-// a source it doesn't hold, so DeclaredSchemas sends only what checks out.
+// contract 4.36.0; unique and outside_foreign_keys from 4.39.0): its columns
+// in order with their types and nullability, its primary key, its unique
+// keys, its foreign keys to the request's other tables, and the tables it
+// references that the request leaves out. The agent shows it beside the
+// file's fields and refuses one naming a column or a source it doesn't
+// hold, so DeclaredSchemas sends only what checks out.
 type Declared struct {
-	Columns     []DeclaredColumn     `json:"columns"`
-	PrimaryKey  []string             `json:"primary_key,omitempty"`
+	Columns    []DeclaredColumn `json:"columns"`
+	PrimaryKey []string         `json:"primary_key,omitempty"`
+	// Unique are its unique keys other than the primary key, each its
+	// columns in key order.
+	Unique      [][]string           `json:"unique,omitempty"`
 	ForeignKeys []DeclaredForeignKey `json:"foreign_keys,omitempty"`
-	// ForeignKeysOutside counts the foreign keys to tables the request
-	// doesn't send.
-	ForeignKeysOutside int `json:"foreign_keys_outside,omitempty"`
+	// OutsideForeignKeys are its foreign keys to tables the request doesn't
+	// send, each naming its table.
+	OutsideForeignKeys []OutsideForeignKey `json:"outside_foreign_keys,omitempty"`
 }
 
 // DeclaredColumn is one declared column.
@@ -33,27 +39,41 @@ type DeclaredColumn struct {
 }
 
 // DeclaredForeignKey is a foreign key: each (local, referenced) column pair,
-// in key order, into the source References. connector_tables keeps one row
-// per column and no constraint name, so DeclaredSchemas sends single-column
-// keys only.
+// in key order, into the source References.
 type DeclaredForeignKey struct {
 	Columns    [][2]string `json:"columns"`
 	References string      `json:"references"`
 }
 
+// OutsideForeignKey is a foreign key to a table the request leaves out: its
+// local columns in key order, and the table as the database names it,
+// `<schema>.<table>`.
+type OutsideForeignKey struct {
+	Columns []string `json:"columns"`
+	Table   string   `json:"table"`
+}
+
 // DeclaredSchemas reads each table's stored discovery (connector_tables'
-// columns, primary key and foreign keys) into what it declares, by its
-// source id (TableSourceID). A table whose columns don't read, or that has
-// none with a name, declares nothing. A column named twice keeps its first
-// place, and a type past MaxDBTypeBytes is cut. A primary key naming a column
-// the table doesn't declare is left out whole. A foreign key from an
-// undeclared column, or to a column its table doesn't declare, is left out;
-// one to a table not in rows is counted in ForeignKeysOutside. Rows into one
-// table that reference more than one of its columns are left out together:
-// with no constraint name, one composite key and several single-column keys
-// read alike, and taking a composite key's columns apart would join wrong.
-// rows are the tables the request sends, all of connectorID.
-func DeclaredSchemas(connectorID string, rows []*model.ConnectorTable) map[string]*Declared {
+// columns, primary key, unique keys and foreign keys) into what it declares,
+// by its source id (TableSourceID). rows are the tables the request sends,
+// all of connectorID, whose tables are in schema (a MySQL database).
+//
+// A table whose columns don't read, or that has none with a name, declares
+// nothing. A column named twice keeps its first place, and a type past
+// MaxDBTypeBytes is cut. A primary key naming a column the table doesn't
+// declare is left out whole, and so is a unique key, or one with the primary
+// key's columns.
+//
+// A foreign key is its rows under one constraint name, into one table. One
+// from a column the table doesn't declare is left out. One into a table in
+// rows is sent unless it names a column that table doesn't declare (a table
+// that declares none is taken at its word); one into any other table, of
+// schema or another, is named in OutsideForeignKeys. Rows stored before
+// discovery named constraints are one key each, but rows without a name into
+// one table that reference more than one of its columns are left out
+// together: one composite key and several single-column keys read alike, and
+// taking a composite key's columns apart would join wrong.
+func DeclaredSchemas(connectorID, schema string, rows []*model.ConnectorTable) map[string]*Declared {
 	out := map[string]*Declared{}
 	names := map[string]map[string]bool{} // source id to its declared column names
 	for _, row := range rows {
@@ -73,18 +93,26 @@ func DeclaredSchemas(connectorID string, rows []*model.ConnectorTable) map[strin
 		if len(d.Columns) == 0 {
 			continue
 		}
+		holds := func(key []string) bool {
+			return len(key) > 0 && len(slices.Compact(slices.Sorted(slices.Values(key)))) == len(key) &&
+				!slices.ContainsFunc(key, func(c string) bool { return !seen[c] })
+		}
 		var key []string
 		_ = json.Unmarshal(row.PrimaryKey, &key)
-		distinct := slices.Compact(slices.Sorted(slices.Values(key)))
-		if len(key) > 0 && len(distinct) == len(key) && !slices.ContainsFunc(key, func(c string) bool { return !seen[c] }) {
+		if holds(key) {
 			d.PrimaryKey = key
+		}
+		for _, unique := range connector.UniqueKeys(columns) {
+			if holds(unique) && !slices.Equal(unique, d.PrimaryKey) {
+				d.Unique = append(d.Unique, unique)
+			}
 		}
 		id := TableSourceID(connectorID, row.TableName)
 		out[id], names[id] = d, seen
 	}
 	sent := map[string]bool{}
 	for _, row := range rows {
-		sent[TableSourceID(connectorID, row.TableName)] = true
+		sent[row.TableName] = true
 	}
 	for _, row := range rows {
 		id := TableSourceID(connectorID, row.TableName)
@@ -92,30 +120,83 @@ func DeclaredSchemas(connectorID string, rows []*model.ConnectorTable) map[strin
 		if d == nil {
 			continue
 		}
-		var keys []connector.ForeignKey
-		_ = json.Unmarshal(row.ForeignKeys, &keys)
-		referencedColumns := map[string]map[string]bool{} // referenced table to the columns its rows name
-		for _, fk := range keys {
-			if referencedColumns[fk.ReferencedTable] == nil {
-				referencedColumns[fk.ReferencedTable] = map[string]bool{}
-			}
-			referencedColumns[fk.ReferencedTable][fk.ReferencedColumn] = true
-		}
-		for _, fk := range keys {
-			if len(referencedColumns[fk.ReferencedTable]) > 1 {
+		var pairs []connector.ForeignKey
+		_ = json.Unmarshal(row.ForeignKeys, &pairs)
+		for _, key := range foreignKeys(pairs) {
+			first := key[0]
+			if slices.ContainsFunc(key, func(fk connector.ForeignKey) bool { return !names[id][fk.Column] }) {
 				continue
 			}
-			ref := TableSourceID(connectorID, fk.ReferencedTable)
-			// A referenced table that declares no columns is taken at its word.
+			if first.ReferencedSchema != "" || !sent[first.ReferencedTable] {
+				outside := OutsideForeignKey{Table: cmp.Or(first.ReferencedSchema, schema) + "." + first.ReferencedTable}
+				for _, fk := range key {
+					outside.Columns = append(outside.Columns, fk.Column)
+				}
+				if !slices.ContainsFunc(d.OutsideForeignKeys, func(o OutsideForeignKey) bool {
+					return o.Table == outside.Table && slices.Equal(o.Columns, outside.Columns)
+				}) {
+					d.OutsideForeignKeys = append(d.OutsideForeignKeys, outside)
+				}
+				continue
+			}
+			ref := TableSourceID(connectorID, first.ReferencedTable)
 			referenced, declares := names[ref]
-			switch {
-			case !names[id][fk.Column]:
-			case !sent[ref]:
-				d.ForeignKeysOutside++
-			case !declares || referenced[fk.ReferencedColumn]:
-				d.ForeignKeys = append(d.ForeignKeys, DeclaredForeignKey{Columns: [][2]string{{fk.Column, fk.ReferencedColumn}}, References: ref})
+			if declares && slices.ContainsFunc(key, func(fk connector.ForeignKey) bool { return !referenced[fk.ReferencedColumn] }) {
+				continue
+			}
+			sending := DeclaredForeignKey{References: ref}
+			for _, fk := range key {
+				sending.Columns = append(sending.Columns, [2]string{fk.Column, fk.ReferencedColumn})
+			}
+			if !slices.ContainsFunc(d.ForeignKeys, func(f DeclaredForeignKey) bool {
+				return f.References == ref && slices.Equal(f.Columns, sending.Columns)
+			}) {
+				d.ForeignKeys = append(d.ForeignKeys, sending)
 			}
 		}
+	}
+	return out
+}
+
+// foreignKeys groups a table's stored foreign-key rows into keys, each its
+// rows in key order, in the order their first rows are stored. Named rows
+// are grouped by constraint and referenced table. A row without a name is a
+// key of its own, unless rows without one into the same table reference more
+// than one of its columns: those are left out (see DeclaredSchemas).
+func foreignKeys(pairs []connector.ForeignKey) [][]connector.ForeignKey {
+	type target struct{ schema, table string }
+	unnamed := map[target]map[string]bool{} // a table to the columns the rows without a name reference
+	for _, fk := range pairs {
+		if fk.Constraint != "" {
+			continue
+		}
+		t := target{fk.ReferencedSchema, fk.ReferencedTable}
+		if unnamed[t] == nil {
+			unnamed[t] = map[string]bool{}
+		}
+		unnamed[t][fk.ReferencedColumn] = true
+	}
+	type named struct {
+		target
+		constraint string
+	}
+	var out [][]connector.ForeignKey
+	at := map[named]int{} // a named key to its place in out
+	for _, fk := range pairs {
+		t := target{fk.ReferencedSchema, fk.ReferencedTable}
+		if fk.Constraint == "" {
+			if len(unnamed[t]) == 1 {
+				out = append(out, []connector.ForeignKey{fk})
+			}
+			continue
+		}
+		k := named{t, fk.Constraint}
+		i, ok := at[k]
+		if !ok {
+			i, at[k] = len(out), len(out)
+			out = append(out, nil)
+		}
+		out[i] = append(out[i], fk)
 	}
 	return out
 }
