@@ -171,7 +171,9 @@ const state = {
   // each DetectFoundryAIDefault.
   detectedAt: Date.now(),
 };
-const PER_HOUR = 10;
+// Saves a workspace may test an hour: a local API's key and spend are its
+// owner's own (foundry.yaml's ai.probe.per_hour).
+const PER_HOUR = LOCAL_TOKEN ? 120 : 10;
 const MAX_KEY = 512;
 const COMPAT = "FOUNDRY_AI_KIND_OPENAI_COMPATIBLE";
 

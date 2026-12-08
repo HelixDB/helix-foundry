@@ -574,6 +574,18 @@ describe("hosted", () => {
     expect((await call("PUT", AI_PATH, CLAUDE)).status).toBe(200);
   });
 
+  // A local install's key and spend are its owner's own.
+  it("caps a local API's saves at 120 an hour", async () => {
+    const { call } = await load(true);
+    for (let i = 0; i < 120; i++)
+      expect((await call("PUT", AI_PATH, CLAUDE)).status).toBe(200);
+    const over = await call("PUT", AI_PATH, CLAUDE);
+    expect(over.status).toBe(429);
+    expect(over.body.message).toBe(
+      "a workspace may save its AI settings 120 times an hour; try again later",
+    );
+  });
+
   it("words a draft's failures for the provider in force", async () => {
     const { call, ai } = await load();
     expect(ai.draftFailure("ws_acme", "refused")).toBe(
