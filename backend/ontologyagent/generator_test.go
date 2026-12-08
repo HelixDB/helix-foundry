@@ -1156,9 +1156,9 @@ func TestGenerator(t *testing.T) {
 		}
 	})
 
-	// A pod runs one attempt at a time, so what this attempt does not read is
-	// only taking the volume's room: leftovers of crashed downloads included.
-	t.Run("removes cache files the attempt does not use", func(t *testing.T) {
+	// Files of earlier attempts stay for later ones, within the budget; a
+	// crashed download and anything that is not a file are removed.
+	t.Run("keeps earlier attempts' files and removes leftovers", func(t *testing.T) {
 		h := newHarness(t, respond(`"done"`))
 		cache := filepath.Join(h.generator.WorkDir, "cache")
 		if err := os.MkdirAll(filepath.Join(cache, "stale-dir"), 0o755); err != nil {
@@ -1172,10 +1172,14 @@ func TestGenerator(t *testing.T) {
 		if _, err := h.generator.Run(ctx, generation()); err != nil {
 			t.Fatal(err)
 		}
+		var names []string
 		entries, _ := os.ReadDir(cache)
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
 		keySum := sha256.Sum256([]byte(snapshotKey))
-		if len(entries) != 1 || entries[0].Name() != hex.EncodeToString(keySum[:])+".jsonl" {
-			t.Fatalf("cache holds %v", entries)
+		if want := []string{hex.EncodeToString(keySum[:]) + ".jsonl", "old.jsonl", "recent.jsonl"}; !slices.Equal(names, want) {
+			t.Fatalf("cache holds %v, want %v", names, want)
 		}
 	})
 }

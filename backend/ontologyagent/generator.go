@@ -1,7 +1,6 @@
 package ontologyagent
 
 import (
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -675,10 +674,11 @@ func turnFailure(err error, afterEvents bool) error {
 	return &ontologygen.Failure{Message: "the ontology agent is unavailable; Helix will retry", Err: err}
 }
 
-// The cache directories under the agent's files root: one per worker, since
-// each prunes what its own attempt doesn't use. In the cloud each worker has
-// a pod and a files root of its own; in local mode the ontology and graph
-// workers share one process and one files root, and run at once.
+// The cache directories under the agent's files root, one per worker: each
+// keeps, within its worker's work budget, the files its attempts used last.
+// In the cloud each worker has a pod and a files root of its own; in local
+// mode the ontology and graph workers share one process and one files root,
+// and run at once.
 const (
 	GenerationCache = "cache"
 	GraphCache      = "graph-cache"
@@ -686,18 +686,22 @@ const (
 
 // SnapshotCache gives the agent the tables as local files: each synced
 // table's newest snapshot, and each table file's read, decompressed into
-// WorkDir/Dir once per key. Generations and graph loads read through it,
-// each worker one attempt at a time.
+// WorkDir/Dir once per key, and shared by every attempt that reads it: the
+// graph worker's slots, and the generation worker's attempts. A file a live
+// attempt uses stays; the others are evicted, the least recently used first,
+// once the directory holds more than MaxBytes.
 type SnapshotCache struct {
 	DB        TableStore
 	Snapshots snapshot.Store
 	// WorkDir is the agent's files root.
 	WorkDir string
 	// Dir is this worker's cache directory under WorkDir, GenerationCache or
-	// GraphCache: the only one its Sources prunes.
+	// GraphCache: the only one its calls evict from.
 	Dir string
-	// MaxBytes caps the cache files one attempt uses, decompressed: the
-	// volume holding WorkDir is only so big.
+	// MaxBytes caps the cache files one attempt uses, decompressed, and what
+	// the directory keeps of files no attempt uses: the volume holding
+	// WorkDir is only so big. Attempts at once may each use MaxBytes, so the
+	// volume holds a worker's slots times MaxBytes.
 	MaxBytes int64
 	Now      func() time.Time
 }
@@ -708,9 +712,10 @@ type SnapshotCache struct {
 // Lines unless it is a JSON document. An event source's table carries the
 // source's description. Tables no longer synced are left out; with no table
 // synced and no file left, asking for some fails for good.
-// Cache files this call does not use are
-// removed first, so what it unpacks has the volume; more than MaxBytes in
-// all fails for good. Every failure is an ontologygen.Failure.
+// The files stay pinned until ctx ends, which must be when the attempt
+// that hands them to the agent ends: no other call evicts them meanwhile.
+// More than MaxBytes in all fails for good. Every failure is an
+// ontologygen.Failure.
 func (c *SnapshotCache) Sources(ctx context.Context, workspaceID string, tables []model.OntologyGenerationTable, documents []DocumentTable) (
 	[]Source, error) {
 	sources, _, err := c.Pinned(ctx, workspaceID, tables, documents, nil, nil)
@@ -736,9 +741,6 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 		panic(fmt.Sprintf("ontologyagent: SnapshotCache.Dir is %q, not GenerationCache or GraphCache", c.Dir))
 	}
 	cacheDir := filepath.Join(c.WorkDir, c.Dir)
-	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
-		return nil, nil, retry(err)
-	}
 	connectors, err := c.DB.ListConnectors(ctx, workspaceID)
 	if err != nil {
 		return nil, nil, retry(fmt.Errorf("list connectors: %w", err))
@@ -843,122 +845,8 @@ func (c *SnapshotCache) Pinned(ctx context.Context, workspaceID string, tables [
 			return nil, nil, err
 		}
 	}
-	c.removeUnused(ctx, cacheDir, keys)
-	// Files already here count first, so a download cannot take their room.
-	var used int64
-	var missing []string
-	for name := range keys {
-		info, err := os.Stat(filepath.Join(cacheDir, name))
-		if err != nil {
-			missing = append(missing, name)
-			continue
-		}
-		used += info.Size()
-		now := c.Now()
-		if err := os.Chtimes(filepath.Join(cacheDir, name), now, now); err != nil {
-			return nil, nil, retry(err)
-		}
-	}
-	tooBig := &ontologygen.Failure{Permanent: true,
-		Message: fmt.Sprintf("the tables chosen hold more than %s once unpacked; choose fewer tables", connector.FormatBytes(c.MaxBytes))}
-	if used > c.MaxBytes {
-		return nil, nil, tooBig
-	}
-	slices.Sort(missing)
-	for _, name := range missing {
-		n, err := c.cache(ctx, keys[name], filepath.Join(cacheDir, name), c.MaxBytes-used)
-		switch {
-		case errors.Is(err, errOverBudget):
-			return nil, nil, tooBig
-		case errors.Is(err, snapshot.ErrMissing) && len(pins) > 0:
-			return nil, nil, &ontologygen.Failure{Permanent: true, Err: err,
-				Message: "the tables this load started from were synced again and are gone; start a new load"}
-		case err != nil:
-			return nil, nil, retry(err)
-		}
-		used += n
+	if err := c.use(ctx, cacheDir, keys, len(pins) > 0); err != nil {
+		return nil, nil, err
 	}
 	return out, read, nil
-}
-
-// removeUnused deletes the cache files, leftovers of a crashed download
-// included, that are not keep's: the directory is this worker's, and the
-// worker runs one attempt at a time, so no other attempt reads them.
-func (c *SnapshotCache) removeUnused(ctx context.Context, dir string, keep map[string]string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		log.From(ctx).Warn("list ontology agent cache failed", "err", err)
-		return
-	}
-	for _, e := range entries {
-		if _, ok := keep[e.Name()]; ok {
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
-			log.From(ctx).Warn("remove ontology agent cache file failed", "file", e.Name(), "err", err)
-		}
-	}
-}
-
-// Forget removes the tables' files, so the next attempt downloads them again.
-// A document set's files are the attempt's own, staged afresh each time.
-func (c *SnapshotCache) Forget(sources []Source) {
-	for _, s := range sources {
-		if s.Kind != SourceTable {
-			continue
-		}
-		_ = os.Remove(filepath.Join(c.WorkDir, s.Path)) // best-effort: a missing file is downloaded anyway
-	}
-}
-
-// errOverBudget is a snapshot larger, decompressed, than the room left.
-var errOverBudget = errors.New("ontologyagent: snapshot over the work budget")
-
-// cache makes path a copy of the object at key, decompressed when its key
-// ends .gz (a snapshot, a table file's converted rows) and as it is
-// otherwise (a JSON or JSON Lines original), at most room bytes, and returns
-// its size. A rename puts each copy in place whole, and every object cached
-// is immutable, so a file named for its key never goes stale.
-func (c *SnapshotCache) cache(ctx context.Context, key, path string, room int64) (_ int64, err error) {
-	body, err := c.Snapshots.Open(ctx, key)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = body.Close() }() // best-effort: only read
-	var data io.Reader = body
-	if strings.HasSuffix(key, ".gz") {
-		gz, err := gzip.NewReader(body)
-		if err != nil {
-			return 0, fmt.Errorf("read snapshot %s: %w", key, err)
-		}
-		data = gz
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return 0, err
-	}
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tmp.Name()) // best-effort: the next attempt removes leftovers
-		}
-	}()
-	n, err := io.Copy(tmp, io.LimitReader(data, max(room, 0)+1))
-	if err == nil && n > room {
-		err = errOverBudget
-	}
-	if err != nil {
-		_ = tmp.Close()
-		if errors.Is(err, errOverBudget) {
-			return 0, err
-		}
-		return 0, fmt.Errorf("decompress snapshot %s: %w", key, err)
-	}
-	if err = tmp.Close(); err != nil {
-		return 0, err
-	}
-	now := c.Now()
-	if err = os.Chtimes(tmp.Name(), now, now); err != nil {
-		return 0, err
-	}
-	return n, os.Rename(tmp.Name(), path)
 }
