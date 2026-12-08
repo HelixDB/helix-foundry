@@ -43,6 +43,15 @@
             "passed": {
               "type": "object",
               "properties": {
+                "max_output_tokens": {
+                  "description": "The output bound the probe found the model accepts, when it had to lower the task's: the role's model runs under it. None when the model's default bound works.",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint32",
+                  "minimum": 0
+                },
                 "reasoning": {
                   "description": "Whether it passed with the provider's reasoning knob sent: the role's model runs so.",
                   "type": "boolean"
@@ -86,6 +95,13 @@
                 "failure": {
                   "description": "How the model failed.",
                   "$ref": "#/$defs/ModelFailure"
+                },
+                "provider_message": {
+                  "description": "The provider's own error text, trimmed, at most 400 characters, never holding the key; none when it said nothing.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "additionalProperties": false,
@@ -262,6 +278,31 @@
           "description": "Helix's price table has no row for the model, so no call was made.",
           "type": "string",
           "const": "unpriced"
+        },
+        {
+          "description": "The resource refuses key sign-in (Azure's AuthenticationTypeDisabled): only Microsoft Entra ID may call it.",
+          "type": "string",
+          "const": "key_auth_disabled"
+        },
+        {
+          "description": "The resource refuses calls from public networks: it takes only a private endpoint's.",
+          "type": "string",
+          "const": "network_restricted"
+        },
+        {
+          "description": "The deployment or model can't serve the API the agent calls (Azure's OperationNotSupported).",
+          "type": "string",
+          "const": "api_unsupported"
+        },
+        {
+          "description": "The request's output bound is more than the model writes, at every bound the probe tried.",
+          "type": "string",
+          "const": "output_too_large"
+        },
+        {
+          "description": "A tokens-per-minute rate limit that the request alone exceeds.",
+          "type": "string",
+          "const": "tpm_too_low"
         },
         {
           "description": "Nothing more than the failure.",

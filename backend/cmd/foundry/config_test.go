@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/base64"
 	"io"
 	"log/slog"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/helixdb/helix-foundry/backend/ai"
 	foundryconfig "github.com/helixdb/helix-foundry/backend/config"
 )
 
@@ -265,12 +268,6 @@ func TestValidate(t *testing.T) {
 		"a plan sold":       {func(c *Config) { c.Billing.Autumn.Foundry.Plans[0].AutumnPlanID = "pro" }, "local mode sells no plan"},
 		"no agent for read": {func(c *Config) { c.Foundry.Read.AgentAddr = "" }, "foundry.read.agent_addr must be set"},
 		"an ask listener":   {func(c *Config) { c.Foundry.Ask.HTTP.Listen = "" }, "foundry.ask"},
-		// The AI default, before the install migrates anything.
-		"an AI default's stray field": {func(c *Config) {
-			c.detectedAI = nil
-			c.Foundry.AI.Default = foundryconfig.AIDefault{Provider: "anthropic", APIKey: "test", BaseURL: "http://127.0.0.1:1",
-				Models: foundryconfig.AIModels{Draft: "claude-opus-5-5", Ask: "claude-sonnet-5-5", Extract: "claude-haiku-5-5", Verify: "claude-sonnet-5-5"}}
-		}, "foundry.ai.default.base_url is not used by anthropic"},
 		// A default configured and one found exclude each other.
 		"a default and a look for one": {func(c *Config) {
 			c.Foundry.AI.Default = foundryconfig.AIDefault{Provider: "anthropic", APIKey: "test",
@@ -332,5 +329,34 @@ func TestAIDefaultDetection(t *testing.T) {
 	}
 	if cfg, err = load("foundry.yaml"); err != nil || cfg.detectedAI != nil || cfg.Foundry.AI.Default.Provider != "openai" {
 		t.Fatalf("configured: %+v, %v", cfg, err)
+	}
+	// Every part reads the one test of it at start.
+	if first, again := cfg.foundry(), cfg.foundry(); cfg.defaultTest == nil || first.Host.DefaultTest != cfg.defaultTest || again.Host.DefaultTest != cfg.defaultTest {
+		t.Fatalf("default test = %v", cfg.defaultTest)
+	}
+}
+
+// A configured AI default that can't be used doesn't stop the install: it
+// starts with none, and says why in the log and in Settings › AI models.
+func TestUnusableAIDefaultStarts(t *testing.T) {
+	secrets(t)
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__PROVIDER", "anthropic")
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__API_KEY", "sk-ant-configured")
+	t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__BASE_URL", "http://127.0.0.1:1")
+	for _, role := range []string{"DRAFT", "ASK", "EXTRACT", "VERIFY"} {
+		t.Setenv("HELIX_FOUNDRY__AI__DEFAULT__MODELS__"+role, "claude-sonnet-5-5")
+	}
+	cfg, err := load("foundry.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := ai.NewDeployment(cfg.foundry())
+	if err != nil || d.Current() != nil || d.Problem != "foundry.ai.default.base_url is not used by anthropic" {
+		t.Fatalf("deployment = %+v, %v", d, err)
+	}
+	var logged bytes.Buffer
+	testAIDefault(context.Background(), cfg.foundry(), slog.New(slog.NewTextHandler(&logged, nil)))
+	if !strings.Contains(logged.String(), "base_url is not used by anthropic") || strings.Contains(logged.String(), "sk-ant-configured") {
+		t.Fatalf("logged %s", logged.String())
 	}
 }

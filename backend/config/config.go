@@ -55,7 +55,29 @@ type Host struct {
 	// change while it runs (it looks again as an owner opens Settings › AI
 	// models). Every resolve reads it. nil hosted.
 	DetectedAI *LiveAIDefault
+	// DefaultTest is set only by a local install whose foundry.ai.default
+	// names a provider: what testing that default once it started found,
+	// which every resolve of it reads. nil hosted.
+	DefaultTest *LiveAIReport
 }
+
+// LiveAIReport is what testing a default model provider found, as the ai
+// package's ProbeReport writes it in JSON: empty until a test ends, then
+// replaced by Store, and every reader sees the new one.
+type LiveAIReport struct {
+	v atomic.Pointer[[]byte]
+}
+
+// Load is the report last stored, or nil before any.
+func (l *LiveAIReport) Load() []byte {
+	if r := l.v.Load(); r != nil {
+		return *r
+	}
+	return nil
+}
+
+// Store makes report the one in force.
+func (l *LiveAIReport) Store(report []byte) { l.v.Store(&report) }
 
 // LiveAIDefault is a default model provider that may change while the
 // process runs: Store replaces it, and every reader sees the new one.

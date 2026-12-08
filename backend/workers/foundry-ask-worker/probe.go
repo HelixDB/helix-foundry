@@ -172,7 +172,7 @@ func (p *prober) probe(ctx context.Context, c *model.FoundryAIConfig) (model.Fou
 	if err != nil {
 		return cantRun("read the probe's result", err)
 	}
-	found := ai.ReportOf(result)
+	found := ai.ReportOf(result, key)
 	f := result.Failed()
 	if err := found.Usable(); f == nil && err != nil {
 		return cantRun("read the probe's result", err)

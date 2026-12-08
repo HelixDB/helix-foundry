@@ -35,6 +35,9 @@ type Config struct {
 	// detectedAI is the default found on this machine, set when
 	// foundry.ai.default names no provider (load).
 	detectedAI *foundryconfig.LiveAIDefault
+	// defaultTest is what testing the named default at start found, set
+	// when foundry.ai.default names one (load).
+	defaultTest *foundryconfig.LiveAIReport
 }
 
 // noAI is the foundry.ai.default.provider that means none, and no look for
@@ -150,7 +153,7 @@ func (c *Config) foundry() *foundryconfig.Config {
 	f.Slack.SiteURL = c.Local.SiteOrigin
 	return &foundryconfig.Config{
 		Foundry: f, Billing: c.Billing.Autumn.Foundry, Read: c.Backend.FoundryRead,
-		Host: foundryconfig.Host{Local: true, DetectedAI: c.detectedAI},
+		Host: foundryconfig.Host{Local: true, DetectedAI: c.detectedAI, DefaultTest: c.defaultTest},
 	}
 }
 
@@ -210,6 +213,8 @@ func load(path string) (*Config, error) {
 		cfg.detectedAI = &foundryconfig.LiveAIDefault{}
 	case noAI:
 		cfg.Foundry.AI.Default = foundryconfig.AIDefault{}
+	default:
+		cfg.defaultTest = &foundryconfig.LiveAIReport{}
 	}
 	if err := validator.New().Struct(cfg); err != nil {
 		return nil, fmt.Errorf("validate config: %w", err)

@@ -226,8 +226,8 @@ func TestOllamaDeployment(t *testing.T) {
 		} {
 			cfg := hostedConfig("")
 			local(tc.def, true)(cfg)
-			if _, err := NewDeployment(cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("%s: NewDeployment() = %v, want %q", name, err, tc.want)
+			if d, err := NewDeployment(cfg); err != nil || d.Default != nil || !strings.Contains(d.Problem, tc.want) {
+				t.Errorf("%s: NewDeployment() = %+v, %v, want a problem naming %q", name, d, err, tc.want)
 			}
 		}
 	})

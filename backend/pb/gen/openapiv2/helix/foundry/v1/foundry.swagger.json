@@ -9494,6 +9494,10 @@
         "detected": {
           "$ref": "#/definitions/v1FoundryAIDetected",
           "description": "How a local install that names no default provider found one on its\nmachine (default, when it found one); unset hosted, and in an install\nwhose FOUNDRY_AI_PROVIDER names its default."
+        },
+        "defaultProblem": {
+          "type": "string",
+          "description": "Why a local install's named default (its .env's FOUNDRY_AI_PROVIDER)\ncan't be used, so default is unset: model work waits for an owner's\nchoice. Empty when it can, and hosted."
         }
       },
       "description": "FoundryAI is a workspace's AI setting."
@@ -9616,6 +9620,14 @@
         "assistantCheck": {
           "$ref": "#/definitions/v1FoundryAIAssistantCheck",
           "description": "Whether the Assistant can run on it: its ask model's tool check on the\nAssistant's own wire, run once the probe passed while the Assistant is\non. A failed check never fails the setting: the rest of Foundry's model\nwork runs on it, and the Assistant refuses its turns, saying why."
+        },
+        "probeRole": {
+          "type": "string",
+          "description": "The task whose check failed first (draft, ask, extract, verify or\ntitle), with probe_failure; empty otherwise."
+        },
+        "probeMessage": {
+          "type": "string",
+          "description": "What the provider said of that failure, trimmed to 400 characters and\nnever holding the key; empty when it said nothing."
         }
       },
       "description": "FoundryAIConfig is a provider an owner saved."
