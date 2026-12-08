@@ -109,10 +109,13 @@ type Service struct {
 	FoundryURL, ResourceURI string
 	EventsURL               *url.URL
 	Events                  bool
-	Wait                    time.Duration
-	Polls                   []time.Duration
-	RunTool                 Runner
-	Logger                  *slog.Logger
+	// Wait bounds a call's wait for a question or a sign-in (0 is defaultFoundryWait), and JobWait
+	// one for a generation, load or sync (0 is Wait): a local install's MCP waits on jobs longer,
+	// since an agent there has nothing else to do while a draft runs.
+	Wait, JobWait time.Duration
+	Polls         []time.Duration
+	RunTool       Runner
+	Logger        *slog.Logger
 	// SampleDatabase is where the host serves the sample company's tables, for add_sample_data;
 	// nil where it serves none.
 	SampleDatabase *SampleDatabase
