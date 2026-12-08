@@ -1071,6 +1071,86 @@ message OntologyGeneration {
   // Which round of questions questions are, from 1 (0 without questions):
   // each answer lets the agent ask again. AnswerOntologyGeneration names it.
   int32 question_round = 26;
+  // What an AI draft's agent has done so far, written every few seconds
+  // while it runs and kept once it ends; unset for a sample, a revision,
+  // and a generation from before progress.
+  OntologyGenerationProgress progress = 27;
+  // Whether GenerateOntologyRequest.continue_generation_id may name it: its
+  // draft stopped early (progress.stopped) and the agent's turn is kept to
+  // go on from. A newer generation of the ontology, or deleting it, lets
+  // the turn go.
+  bool continuable = 28;
+  // The stopped-early generation this one goes on from
+  // (GenerateOntologyRequest.continue_generation_id); empty otherwise.
+  string continued_from_generation_id = 29;
+}
+
+// OntologyGenerationProgress is what a draft's agent turn has done against
+// its caps. A turn that stops short of them by its wall time, its steps, the
+// model's context or a model failure another try may clear goes on by
+// itself, up to max_continues times, within the same caps on spend and
+// steps: continues counts them.
+message OntologyGenerationProgress {
+  OntologyGenerationPhase phase = 1;
+  // Model calls made, of at most max_steps.
+  int32 steps = 2;
+  int32 max_steps = 3;
+  // What the model calls cost, in US dollars, of at most max_usd.
+  double usd = 4;
+  double max_usd = 5;
+  // Seconds the current turn has run, of at most max_wall_secs a turn.
+  int32 elapsed_secs = 6;
+  int32 max_wall_secs = 7;
+  // The tables (synced and table files) the agent has looked at, of tables.
+  int32 tables_read = 8;
+  int32 tables = 9;
+  int32 continues = 10;
+  int32 max_continues = 11;
+  // The agent is near a cap and finishing what it has.
+  bool wrapping_up = 12;
+  // Why the draft stopped early; unspecified while it runs and when it
+  // finished. A stopped draft lists what it left out in its definition.
+  OntologyGenerationStop stopped = 13;
+  google.protobuf.Timestamp updated_at = 14;
+}
+
+// OntologyGenerationPhase is what the agent is doing, from its last tool.
+enum OntologyGenerationPhase {
+  ONTOLOGY_GENERATION_PHASE_UNSPECIFIED = 0;
+  // Reading the sources before the agent's turn starts.
+  ONTOLOGY_GENERATION_PHASE_PREPARING = 1;
+  // Reading tables and documents.
+  ONTOLOGY_GENERATION_PHASE_READING = 2;
+  // Checking keys and joins.
+  ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS = 3;
+  // Writing the draft's items.
+  ONTOLOGY_GENERATION_PHASE_WRITING = 4;
+  // Trying the draft's mappings on the data.
+  ONTOLOGY_GENERATION_PHASE_DRY_RUN = 5;
+  // Trying the draft's extraction on documents.
+  ONTOLOGY_GENERATION_PHASE_PREVIEWING = 6;
+  // Evaluating the draft's rules on the data.
+  ONTOLOGY_GENERATION_PHASE_EVALUATING = 7;
+  // Checking the whole draft.
+  ONTOLOGY_GENERATION_PHASE_CHECKING = 8;
+  ONTOLOGY_GENERATION_PHASE_FINISHING = 9;
+}
+
+// OntologyGenerationStop is why a draft stopped early.
+enum OntologyGenerationStop {
+  ONTOLOGY_GENERATION_STOP_UNSPECIFIED = 0;
+  // Its turns ran out of time.
+  ONTOLOGY_GENERATION_STOP_WALL = 1;
+  // It made max_steps model calls.
+  ONTOLOGY_GENERATION_STOP_STEPS = 2;
+  // It spent max_usd.
+  ONTOLOGY_GENERATION_STOP_USD = 3;
+  // The conversation grew past the model's context.
+  ONTOLOGY_GENERATION_STOP_CONTEXT = 4;
+  // Evidence for its rules was still being gathered.
+  ONTOLOGY_GENERATION_STOP_PENDING = 5;
+  // The model failed in a way another try may clear.
+  ONTOLOGY_GENERATION_STOP_MODEL = 6;
 }
 
 message OntologyGenerationTable {

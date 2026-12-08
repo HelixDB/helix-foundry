@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -27,6 +28,10 @@ const maxOntologyGoalChars = 2000
 
 // generationLive refuses a generation while the ontology has a live one.
 const generationLive = "an ontology generation is already queued, running or waiting for answers: answer or cancel it first"
+
+// notContinuable refuses a continue of a generation that holds no
+// stopped-early draft to go on from.
+const notContinuable = "only a draft that stopped early can be continued, once, and only until the ontology's next generation: generate again instead"
 
 // GenerateOntology queues a draft of a version of the ontology for the
 // foundry-ontology-worker, from the synced tables of the chosen connectors
@@ -112,6 +117,9 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 		return nil, status.Error(codes.AlreadyExists, generationLive)
 	case !errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Errorf(codes.Internal, "get live ontology generation: %v", err)
+	}
+	if from := req.GetContinueGenerationId(); from != "" {
+		return s.continueGeneration(ctx, o, from, req)
 	}
 	connectors, err := s.deps.DB.ListConnectors(ctx, ws)
 	if err != nil {
@@ -305,6 +313,51 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 	return s.ontologyGenerationResponse(ctx, o.ID, gen.ID, false)
 }
 
+// continueGeneration queues a generation that goes on from from's
+// stopped-early draft: the same sources, goal and title, the agent's turn
+// carried on from its state with a fresh budget. The store takes that state
+// from from as it queues the new one, so only one continue of it is ever
+// queued.
+func (s *Service) continueGeneration(ctx context.Context, o *foundrymodel.FoundryOntology, from string, req *foundryv1.GenerateOntologyRequest) (*foundryv1.OntologyGenerationResponse, error) {
+	if req.GetGoal() != "" || len(req.GetConnectorIds()) > 0 || len(req.GetDocumentSetIds()) > 0 || req.GetNoConnectors() ||
+		len(req.GetEventSources()) > 0 || req.GetSample() != "" {
+		return nil, status.Error(codes.InvalidArgument, "a continue reads what the generation it continues read: leave goal, connectors, sets, event sources and sample unset")
+	}
+	stopped, err := s.deps.DB.GetOntologyGeneration(ctx, o.ID, from)
+	switch {
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return nil, status.Error(codes.NotFound, "ontology generation not found")
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "get ontology generation: %v", err)
+	case !stopped.Continuable:
+		return nil, status.Error(codes.FailedPrecondition, notContinuable)
+	}
+	gen := &foundrymodel.OntologyGeneration{ID: id.New(), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, Goal: stopped.Goal, Input: stopped.Input}
+	gen.Input.ContinueFrom, gen.Input.LoadWhenReady = stopped.ID, req.GetLoadWhenReady()
+	if userID := actor(ctx).UserID; userID != "" {
+		gen.RequestedByUserID = &userID
+	}
+	perHour := s.deps.Cfg.Foundry.Ontology.PerHour
+	switch err := s.deps.DB.EnqueueOntologyGeneration(ctx, gen, perHour); {
+	case errors.Is(err, foundrystore.ErrConflict):
+		return nil, status.Error(codes.AlreadyExists, generationLive)
+	case errors.Is(err, foundrystore.ErrLimitExceeded):
+		return nil, status.Errorf(codes.ResourceExhausted, "a workspace may start %d ontology generations an hour; try again later", perHour)
+	case errors.Is(err, foundrystore.ErrNotContinuable):
+		return nil, status.Error(codes.FailedPrecondition, notContinuable)
+	case errors.Is(err, foundrystore.ErrNotFound):
+		return nil, status.Error(codes.NotFound, "ontology not found")
+	case err != nil:
+		return nil, status.Errorf(codes.Internal, "queue ontology generation: %v", err)
+	}
+	if stopped.Title != nil {
+		if err := s.deps.DB.SetOntologyGenerationTitle(ctx, gen.ID, *stopped.Title); err != nil {
+			log.From(ctx).Warn("title ontology generation failed", "generation", gen.ID, "err", err)
+		}
+	}
+	return s.ontologyGenerationResponse(ctx, o.ID, gen.ID, false)
+}
+
 func (s *Service) GetOntologyGeneration(ctx context.Context, req *foundryv1.GetOntologyGenerationRequest) (*foundryv1.OntologyGenerationResponse, error) {
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
@@ -443,6 +496,27 @@ var generationStatusToProto = map[foundrymodel.OntologyGenerationStatus]foundryv
 	foundrymodel.OntologyGenerationCancelled:  foundryv1.OntologyGenerationStatus_ONTOLOGY_GENERATION_STATUS_CANCELLED,
 }
 
+var generationPhaseToProto = map[foundrymodel.OntologyGenerationPhase]foundryv1.OntologyGenerationPhase{
+	foundrymodel.GenerationPreparing:    foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_PREPARING,
+	foundrymodel.GenerationReading:      foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_READING,
+	foundrymodel.GenerationCheckingKeys: foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS,
+	foundrymodel.GenerationWriting:      foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_WRITING,
+	foundrymodel.GenerationDryRun:       foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_DRY_RUN,
+	foundrymodel.GenerationPreviewing:   foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_PREVIEWING,
+	foundrymodel.GenerationEvaluating:   foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_EVALUATING,
+	foundrymodel.GenerationChecking:     foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_CHECKING,
+	foundrymodel.GenerationFinishing:    foundryv1.OntologyGenerationPhase_ONTOLOGY_GENERATION_PHASE_FINISHING,
+}
+
+var generationStopToProto = map[foundrymodel.OntologyGenerationStop]foundryv1.OntologyGenerationStop{
+	foundrymodel.GenerationStopWall:    foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_WALL,
+	foundrymodel.GenerationStopSteps:   foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_STEPS,
+	foundrymodel.GenerationStopUSD:     foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_USD,
+	foundrymodel.GenerationStopContext: foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_CONTEXT,
+	foundrymodel.GenerationStopPending: foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_PENDING,
+	foundrymodel.GenerationStopModel:   foundryv1.OntologyGenerationStop_ONTOLOGY_GENERATION_STOP_MODEL,
+}
+
 // ontologyGenerationToProto answers gen; without evidence (see loadEvidence),
 // a revision's result is withheld, as it measures the ontology's load. Its
 // questions carry their answers once given; one waiting for them is
@@ -488,6 +562,15 @@ func ontologyGenerationToProto(gen *foundrymodel.OntologyGeneration, evidence bo
 	}
 	if gen.FinishedAt != nil {
 		out.FinishedAt = timestamppb.New(*gen.FinishedAt)
+	}
+	out.Continuable, out.ContinuedFromGenerationId = gen.Continuable, gen.Input.ContinueFrom
+	if p := gen.Progress; p != nil {
+		out.Progress = &foundryv1.OntologyGenerationProgress{
+			Phase: generationPhaseToProto[p.Phase], Steps: int32(p.Steps), MaxSteps: int32(p.MaxSteps), Usd: p.USD, MaxUsd: p.MaxUSD,
+			ElapsedSecs: int32(min(p.ElapsedSecs, math.MaxInt32)), MaxWallSecs: int32(min(p.MaxWallSecs, math.MaxInt32)),
+			TablesRead: int32(p.TablesRead), Tables: int32(p.Tables), Continues: int32(p.Continues), MaxContinues: int32(p.MaxContinues),
+			WrappingUp: p.WrappingUp, Stopped: generationStopToProto[p.Stopped], UpdatedAt: timestamppb.New(p.UpdatedAt),
+		}
 	}
 	asked := gen.Questions
 	if asked == nil {

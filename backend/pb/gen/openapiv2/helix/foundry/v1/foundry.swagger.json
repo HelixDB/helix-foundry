@@ -7786,6 +7786,10 @@
         "loadWhenReady": {
           "type": "boolean",
           "description": "Once the draft is stored, while the ontology still has no current\nversion, make it current and load it, as set-current then create-load\nwould, and email the requester when that load ends; for an ontology's\nfirst draft. The caller must be able to write the ontology's database,\nas create-load needs (PERMISSION_DENIED otherwise); an ontology that\nalready has a current version is FAILED_PRECONDITION, and a sample\nINVALID_ARGUMENT. A draft a load would refuse, or one drafted once the\nworkspace's month of loads is spent, waits for review as without it,\nand the email says so; so does a draft that fails."
+        },
+        "continueGenerationId": {
+          "type": "string",
+          "description": "A stopped-early generation of this ontology (continuable) to go on\nfrom: the new generation reads the same sources toward the same goal\nand continues the agent's turn from its draft, with a fresh budget.\nEvery other field but workspace_id, ontology_id and load_when_ready\nmust be empty (INVALID_ARGUMENT otherwise); a generation that isn't\ncontinuable is FAILED_PRECONDITION."
         }
       }
     },
@@ -15850,6 +15854,18 @@
           "type": "integer",
           "format": "int32",
           "description": "Which round of questions questions are, from 1 (0 without questions):\neach answer lets the agent ask again. AnswerOntologyGeneration names it."
+        },
+        "progress": {
+          "$ref": "#/definitions/v1OntologyGenerationProgress",
+          "description": "What an AI draft's agent has done so far, written every few seconds\nwhile it runs and kept once it ends; unset for a sample, a revision,\nand a generation from before progress."
+        },
+        "continuable": {
+          "type": "boolean",
+          "description": "Whether GenerateOntologyRequest.continue_generation_id may name it: its\ndraft stopped early (progress.stopped) and the agent's turn is kept to\ngo on from. A newer generation of the ontology, or deleting it, lets\nthe turn go."
+        },
+        "continuedFromGenerationId": {
+          "type": "string",
+          "description": "The stopped-early generation this one goes on from\n(GenerateOntologyRequest.continue_generation_id); empty otherwise."
         }
       },
       "description": "OntologyGeneration is one request to draft a version of an ontology."
@@ -15865,6 +15881,88 @@
         }
       },
       "description": "OntologyGenerationDocument is a table file a generation drafts from, and\nthe set it was in then."
+    },
+    "v1OntologyGenerationPhase": {
+      "type": "string",
+      "enum": [
+        "ONTOLOGY_GENERATION_PHASE_UNSPECIFIED",
+        "ONTOLOGY_GENERATION_PHASE_PREPARING",
+        "ONTOLOGY_GENERATION_PHASE_READING",
+        "ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS",
+        "ONTOLOGY_GENERATION_PHASE_WRITING",
+        "ONTOLOGY_GENERATION_PHASE_DRY_RUN",
+        "ONTOLOGY_GENERATION_PHASE_PREVIEWING",
+        "ONTOLOGY_GENERATION_PHASE_EVALUATING",
+        "ONTOLOGY_GENERATION_PHASE_CHECKING",
+        "ONTOLOGY_GENERATION_PHASE_FINISHING"
+      ],
+      "default": "ONTOLOGY_GENERATION_PHASE_UNSPECIFIED",
+      "description": "OntologyGenerationPhase is what the agent is doing, from its last tool.\n\n - ONTOLOGY_GENERATION_PHASE_PREPARING: Reading the sources before the agent's turn starts.\n - ONTOLOGY_GENERATION_PHASE_READING: Reading tables and documents.\n - ONTOLOGY_GENERATION_PHASE_CHECKING_KEYS: Checking keys and joins.\n - ONTOLOGY_GENERATION_PHASE_WRITING: Writing the draft's items.\n - ONTOLOGY_GENERATION_PHASE_DRY_RUN: Trying the draft's mappings on the data.\n - ONTOLOGY_GENERATION_PHASE_PREVIEWING: Trying the draft's extraction on documents.\n - ONTOLOGY_GENERATION_PHASE_EVALUATING: Evaluating the draft's rules on the data.\n - ONTOLOGY_GENERATION_PHASE_CHECKING: Checking the whole draft."
+    },
+    "v1OntologyGenerationProgress": {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "$ref": "#/definitions/v1OntologyGenerationPhase"
+        },
+        "steps": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Model calls made, of at most max_steps."
+        },
+        "maxSteps": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "usd": {
+          "type": "number",
+          "format": "double",
+          "description": "What the model calls cost, in US dollars, of at most max_usd."
+        },
+        "maxUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "elapsedSecs": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Seconds the current turn has run, of at most max_wall_secs a turn."
+        },
+        "maxWallSecs": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "tablesRead": {
+          "type": "integer",
+          "format": "int32",
+          "description": "The tables (synced and table files) the agent has looked at, of tables."
+        },
+        "tables": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "continues": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "maxContinues": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "wrappingUp": {
+          "type": "boolean",
+          "description": "The agent is near a cap and finishing what it has."
+        },
+        "stopped": {
+          "$ref": "#/definitions/v1OntologyGenerationStop",
+          "description": "Why the draft stopped early; unspecified while it runs and when it\nfinished. A stopped draft lists what it left out in its definition."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "description": "OntologyGenerationProgress is what a draft's agent turn has done against\nits caps. A turn that stops short of them by its wall time, its steps, the\nmodel's context or a model failure another try may clear goes on by\nitself, up to max_continues times, within the same caps on spend and\nsteps: continues counts them."
     },
     "v1OntologyGenerationQuestion": {
       "type": "object",
@@ -15935,6 +16033,20 @@
       ],
       "default": "ONTOLOGY_GENERATION_STATUS_UNSPECIFIED",
       "description": " - ONTOLOGY_GENERATION_STATUS_NEEDS_INPUT: The ontology agent asked questions only the user can answer: the\ngeneration waits, still the ontology's live one, until they are answered\n(AnswerOntologyGeneration), it is cancelled (CancelOntologyGeneration),\nor answers_due_at passes and Helix answers each with the agent's\ndefault. questions lists them.\n - ONTOLOGY_GENERATION_STATUS_CANCELLED: Cancelled (CancelOntologyGeneration) before it stored a draft."
+    },
+    "v1OntologyGenerationStop": {
+      "type": "string",
+      "enum": [
+        "ONTOLOGY_GENERATION_STOP_UNSPECIFIED",
+        "ONTOLOGY_GENERATION_STOP_WALL",
+        "ONTOLOGY_GENERATION_STOP_STEPS",
+        "ONTOLOGY_GENERATION_STOP_USD",
+        "ONTOLOGY_GENERATION_STOP_CONTEXT",
+        "ONTOLOGY_GENERATION_STOP_PENDING",
+        "ONTOLOGY_GENERATION_STOP_MODEL"
+      ],
+      "default": "ONTOLOGY_GENERATION_STOP_UNSPECIFIED",
+      "description": "OntologyGenerationStop is why a draft stopped early.\n\n - ONTOLOGY_GENERATION_STOP_WALL: Its turns ran out of time.\n - ONTOLOGY_GENERATION_STOP_STEPS: It made max_steps model calls.\n - ONTOLOGY_GENERATION_STOP_USD: It spent max_usd.\n - ONTOLOGY_GENERATION_STOP_CONTEXT: The conversation grew past the model's context.\n - ONTOLOGY_GENERATION_STOP_PENDING: Evidence for its rules was still being gathered.\n - ONTOLOGY_GENERATION_STOP_MODEL: The model failed in a way another try may clear."
     },
     "v1OntologyGenerationTable": {
       "type": "object",

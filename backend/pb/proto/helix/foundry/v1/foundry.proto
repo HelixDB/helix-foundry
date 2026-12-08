@@ -1547,6 +1547,13 @@ message GenerateOntologyRequest {
   // workspace's month of loads is spent, waits for review as without it,
   // and the email says so; so does a draft that fails.
   bool load_when_ready = 9;
+  // A stopped-early generation of this ontology (continuable) to go on
+  // from: the new generation reads the same sources toward the same goal
+  // and continues the agent's turn from its draft, with a fresh budget.
+  // Every other field but workspace_id, ontology_id and load_when_ready
+  // must be empty (INVALID_ARGUMENT otherwise); a generation that isn't
+  // continuable is FAILED_PRECONDITION.
+  string continue_generation_id = 10;
 }
 message OntologyGenerationResponse {
   OntologyGeneration generation = 1;
